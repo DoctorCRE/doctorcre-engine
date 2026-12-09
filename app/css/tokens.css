@@ -23,7 +23,8 @@
 
   /* lines */
   --line-1: rgba(255,255,255,.065); /* dividers, card rest edge */
-  --line-2: rgba(255,255,255,.11);  /* overlay edge, card hover edge */
+  --line-2: rgba(255,255,255,.11);  /* overlay edge */
+  --card-edge: var(--line-1);       /* card rest edge; light wells need the stronger line */
   --ring: #747c88;                  /* selected, field edge */
 
   --ring-on-state: #7d8591;
@@ -197,6 +198,7 @@
   --bg-app: #eff1f3; --bg-sheet: #fcfcfd; --bg-raised: #fff; --bg-overlay: #fff; --bg-thumb: #fff;
   --fg-1: #1b1e23; --fg-2: #4a5059; --fg-3: #636a73; --fg-4: #8a9099;
   --line-1: rgba(16,20,28,.07); --line-2: rgba(16,20,28,.12); --ring: #747b85; --ring-on-state: #747b85;
+  --card-edge: var(--line-2);
   --fill: rgba(16,20,28,.05); --hover: rgba(16,20,28,.035);
   --selected: rgba(16,20,28,.05); --pressed: rgba(16,20,28,.08);
   --accent-ink: #9a440a; --accent-mark: #cc5c0d; --focus: #b4520c;

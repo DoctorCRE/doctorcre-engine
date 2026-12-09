@@ -552,7 +552,8 @@ html[data-first-paint] body:not(.has-app-layout) > :not(#appShell, .app-first-lo
 }
 .app-layout-main > :is(main, .shell) { box-sizing: border-box; margin: 0 !important; padding: 0 !important; inline-size: 100% !important; max-inline-size: none !important; }
 .app-layout-main .hero { margin-top: 0; }
-#appLayout #appStatusLine { display: flex; }
+/* One inset on every screen, so Updated starts at the same x on Home, Deals and Invoices. */
+#appLayout #appStatusLine { display: flex; padding-inline: var(--space-5); }
 .app-freshness { border-radius: 0 0 var(--radius-3) var(--radius-3); }
 #appFreshnessSlot, #appStatusFacts, #appStatusFacts > [data-layout-slot="status"] { display: flex; align-items: center; gap: var(--space-2); min-inline-size: 0; }
 #appFreshnessSlot { white-space: nowrap; }
@@ -564,8 +565,10 @@ html[data-first-paint] body:not(.has-app-layout) > :not(#appShell, .app-first-lo
 #appStatusLine :is(.app-status-refresh, #appSyncRefresh):not([hidden]) {
   display: grid;
   place-items: center;
+  justify-content: normal;
   flex: none;
   inline-size: 24px;
+  min-inline-size: 0;
   block-size: 24px;
   min-block-size: 24px;
   padding: 0;
@@ -662,11 +665,12 @@ body.has-app-layout:has(.toast) .receipt-dock { display: none; }
   }
   .app-phone-tab:is(:hover, :active) { background: none; }
   /* A 44px touch box whose icon sits at its trailing edge, 6px before the Updated text. */
+  #appLayout #appStatusLine { padding-inline: var(--space-4); }
   #appStatusLine .app-status-refresh:not([hidden], #appSyncRefresh) {
     inline-size: 44px;
     block-size: 44px;
     min-block-size: 44px;
-    margin-inline-start: calc(0px - var(--space-5));
+    margin-inline-start: calc(0px - var(--space-4));
     padding-inline-end: 6px;
     place-items: center end;
   }

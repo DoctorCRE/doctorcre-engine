@@ -121,6 +121,7 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
   let detail = null, clientRead = null;
   let filterPopover;
 
+  paneHost.hidden = !(wide?.matches && !phone?.matches);
   toggle.append(icon('pane'));
   filter.prepend(icon('filter'));
   $('invoiceSearch').before(icon('search'));
@@ -176,12 +177,11 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
         type: 'button', class: 'invoice-age v2-btn v2-btn--ghost', 'data-age': index,
         'data-invoice-key': `age:${index}`, 'aria-pressed': age === index,
         'aria-label': `${label}, ${money}, ${count} ${count === 1 ? 'invoice' : 'invoices'}${missingAmounts(unknown)}`,
-      }, element('span', { class: 'invoice-age-bar', 'aria-hidden': 'true', ...(amount > 0 ? {} : { hidden: '' }) }),
+      }, element('span', { class: 'invoice-age-bar', 'aria-hidden': 'true' }),
       element('span', { class: 'invoice-age-label' }, element('span', { class: 'invoice-age-glyph', 'aria-hidden': 'true' }), label),
       element('strong', {}, money));
       const share = largest ? Math.max(0, amount) * 100 / largest : 0;
       segment.style.setProperty('--bucket-color', `var(--age-${index})`);
-      segment.style.setProperty('--bucket-weight', String(largest ? share : 1));
       segment.style.setProperty('--bucket-share', `${share}%`);
       return segment;
     }));
@@ -231,9 +231,11 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
   function render() {
     renderFreshness();
     $('invoiceRows').setAttribute('aria-busy', String(!rows));
-    $('invoiceSummary').hidden = !rows;
+    // The strip keeps its height while loading, so the table below never moves when totals arrive.
+    $('invoiceSummary').toggleAttribute('data-loading', !rows);
     renderFilters();
     if (!rows) {
+      renderSummary([]);
       visible = [];
       toggle.disabled = true;
       toggle.setAttribute('aria-expanded', 'false');
@@ -261,6 +263,7 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     if (!arrivalHandled) {
       arrivalHandled = true;
       if (!selected && visible.length && wide?.matches && !phone?.matches) openDetail(visible[0].key, null, false);
+      else if (!detail) paneHost.hidden = true;
     }
   }
 
@@ -279,10 +282,11 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     detail.querySelector('.v2-pane-title').textContent = amount;
     detail.setAttribute('aria-label', row.name);
     detail.querySelector('.v2-pane-eyebrow').textContent = row.name;
-    paint(field('invoiceDealAction'), dealAvailable(row.deal_id)
-      ? element('a', { class: 'v2-btn v2-btn--quiet', 'data-invoice-key': `deal:${row.key}`,
-        href: `/deals?deal=${encodeURIComponent(row.deal_id)}` }, 'Open deal')
-      : element('span', {}, '—'));
+    field('invoiceDealName').textContent = row.name;
+    const open = detail.querySelector('#invoiceOpenDeal');
+    open.hidden = !dealAvailable(row.deal_id);
+    if (open.hidden) open.removeAttribute('href');
+    else open.href = `/deals?deal=${encodeURIComponent(row.deal_id)}`;
     paint(field('invoiceDetailStatus'), invoiceTag(row));
     field('invoiceSent').textContent = invoiceDate(row.invoiceDay);
     field('invoiceDue').textContent = invoiceDate(row.due_on);
@@ -379,13 +383,15 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     const mark = button({ kind: 'primary', label: 'Mark paid' });
     mark.id = 'openInvoicePayment';
     mark.addEventListener('click', showPayment);
-    const installment = button({ kind: 'quiet', label: 'Record installment' });
+    const installment = button({ kind: 'secondary', label: 'Record installment' });
     installment.id = 'openInvoiceInstallment';
     installment.setAttribute('aria-controls', 'invoiceInstallment');
     installment.setAttribute('aria-expanded', String(Boolean(field('invoiceInstallment').firstElementChild?.open)));
     installment.addEventListener('click', showInstallment);
-    const reminder = element('a', { id: 'invoiceReminder', class: 'v2-btn v2-btn--quiet' }, 'Send reminder');
+    const reminder = element('a', { id: 'invoiceReminder', class: 'v2-btn v2-btn--secondary' }, 'Send reminder');
     view.querySelector('.v2-pane-actions').append(mark, installment, reminder);
+    // Open deal sits in the header band beside Details | Doc, as on Home.
+    close.before(element('a', { id: 'invoiceOpenDeal', class: 'v2-btn v2-btn--quiet' }, 'Open deal'));
     paneHost.hidden = false;
     paneHost.replaceChildren(view);
     render();
@@ -418,9 +424,7 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     void client.getDeal(deal, { signal: request.signal }).then(result => {
       const name = result?.deal?.client_name;
       if (!request.signal.aborted && typeof name === 'string' && name.trim()) target.textContent = name;
-    }).catch(() => {
-      if (!request.signal.aborted) target.textContent = 'Unavailable';
-    });
+    }).catch(() => {});
   }
   function closeDetail() {
     if (!detail) return;
@@ -525,7 +529,7 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
         ? element('a', { href: `/auth/login?return_to=${encodeURIComponent(returnTo)}` }, 'Sign in')
         : 'Invoices temporarily unavailable');
       if(signedOut){snapshot=null;rows=null;invoiceStates.clear();paymentStore=null;closeDetail();render();}
-      else if(!rows){$('invoiceRows').replaceChildren(element('p', {}, 'Invoices unavailable'));$('invoiceRows').setAttribute('aria-busy','false');}
+      else if(!rows){$('invoiceRows').replaceChildren(element('p', {}, 'Invoices unavailable'));$('invoiceRows').setAttribute('aria-busy','false');if(!detail)paneHost.hidden=true;}
     }
   }
   function selectSavedInstallment(deal) {

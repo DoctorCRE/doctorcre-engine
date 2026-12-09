@@ -1,9 +1,10 @@
-#appLayout > #appSheet:has(.home-v2) {
+/* Keyed to the root in the page HTML, so the first paint already has Home's rows and never shifts. */
+#appLayout > #appSheet:has(#homeRoot) {
   grid-template-rows: var(--topbar-height) minmax(0, 1fr) 24px;
   container: home-sheet / inline-size;
 }
-#appSheet:has(.home-v2) > .app-layout-tabbar { display: none; }
-#appSheet:has(.home-v2) > .app-layout-main { padding: 0; }
+#appSheet:has(#homeRoot) > .app-layout-tabbar { display: none; }
+#appSheet:has(#homeRoot) > .app-layout-main { padding: 0; }
 
 .home-topbar-slot {
   display: flex;
@@ -16,8 +17,8 @@
 .home-topbar-slot time { white-space: nowrap; }
 .home-topbar-slot .home-schedule-toggle:not([hidden]), .home-workspace .home-next-meeting { display: none; }
 
-#appMainSlot:has(.home-v2) > main,
-#appMainSlot .inbox-shell:has(.home-v2),
+#appMainSlot:has(#homeRoot) > main,
+#appMainSlot #homeRoot,
 .home-v2 {
   block-size: 100%;
   max-inline-size: none;
@@ -90,14 +91,28 @@ summary.home-group-heading { cursor: pointer; }
 .home-move-row .home-whole-word { white-space: normal; }
 .home-move-record { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .home-move-due { margin-inline-start: auto; white-space: nowrap; }
-.home-move-due.urgent { color: var(--danger-ink); }
+.home-move-due.urgent, .home-focus-host .v2-pane-facts dd[data-tone="danger"] { color: var(--danger-ink); }
 .home-v2 [data-inbox-row] { overflow: clip; }
 
 .home-schedule { display: block; }
 .home-day-rail { scrollbar-width: none; }
-.home-day-rail .home-band { position: sticky; inset-block-start: 0; z-index: 1; background: var(--bg-sheet); }
-.home-event-list { padding: var(--space-1) var(--space-2); }
-.home-today-row + .home-today-row { border-block-start: 1px solid var(--line-1); }
+/* The rail keeps one 16px inset: headings, times, figures and dividers start on the same edge, and each arrow ends 16px from the right. */
+.home-day-rail .home-band {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  padding-inline: var(--space-4) calc(var(--space-4) - (var(--touch) - 16px) / 2);
+  background: var(--bg-sheet);
+}
+.home-event-list { padding: var(--space-1); }
+.home-today-row + .home-today-row, .home-snapshot { position: relative; }
+.home-today-row + .home-today-row::before, .home-snapshot::before {
+  content: "";
+  position: absolute;
+  inset: 0 var(--space-3) auto;
+  block-size: 1px;
+  background-color: var(--line-1);
+}
 .home-today-row > summary, .home-tour {
   display: grid;
   grid-template-columns: 68px minmax(0, 1fr);
@@ -124,13 +139,13 @@ summary.home-group-heading { cursor: pointer; }
 }
 .home-now-line::after { content: ""; block-size: 1px; flex: 1; background: var(--line-1); }
 .home-now-dot { inline-size: 8px; block-size: 8px; border-radius: var(--radius-round); background: var(--accent-mark); }
-.home-board-figures { padding: 0 var(--space-2) var(--space-2); }
-.home-snapshot { padding-block: var(--space-1); border-block-start: 1px solid var(--line-1); }
-.home-snapshot h2 .v2-btn { gap: 6px; }
-/* Each figure is as wide as its one-line label; the spare width falls between figures. */
-.home-snapshot-counts { display: grid; grid-template-columns: repeat(4, auto); justify-content: space-between; column-gap: var(--space-1); }
+.home-board-figures { padding: 0 var(--space-1) var(--space-2); }
+.home-snapshot { padding-block: var(--space-1); }
+.home-snapshot h2 .v2-btn { inline-size: 100%; justify-content: space-between; gap: 6px; padding-inline: var(--space-3); }
+/* Left-aligned figures start on the rail's edge; spare width falls between them, and a two-word label wraps only when the rail is too narrow. */
+.home-snapshot-counts { display: grid; grid-template-columns: repeat(4, auto); justify-content: space-between; column-gap: var(--space-1); padding-inline: var(--space-2); }
 .home-snapshot-counts[data-size="3"] { grid-template-columns: repeat(3, auto); }
-.home-snapshot-count { padding: 0 var(--space-1) var(--space-1); color: var(--fg-2); text-align: center; white-space: nowrap; }
+.home-snapshot-count { padding: 0 var(--space-1) var(--space-1); color: var(--fg-2); text-align: start; }
 .home-snapshot-count strong { display: block; color: var(--fg-1); font-size: var(--font-size-figure); line-height: var(--line-height-figure); font-weight: var(--font-weight-strong); }
 .home-snapshot :is(.home-snapshot-count span, .home-read-message) { font-size: var(--font-size-small); line-height: var(--line-height-small); }
 .home-read-message { margin: var(--space-2) var(--space-3); color: var(--fg-2); }
@@ -176,7 +191,7 @@ summary.home-group-heading { cursor: pointer; }
 }
 
 @media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
-  #appLayout > #appSheet:has(.home-v2) { grid-template-rows: 52px auto 24px; }
+  #appLayout > #appSheet:has(#homeRoot) { grid-template-rows: 52px auto 24px; }
   .home-topbar-slot .home-schedule-toggle:not([hidden]) { display: none; }
   .home-workspace { padding-block-end: var(--space-4); }
   .home-v2 > :is(.inbox-notice, .inbox-empty, .home-read-status) { position: static; }
@@ -204,6 +219,8 @@ summary.home-group-heading { cursor: pointer; }
   .home-queue .home-band .v2-segment:focus-visible { outline-offset: -2px; }
   .home-queue .v2-segment { min-block-size: 44px; }
   .home-move-list { overflow: visible; padding-inline: var(--space-1); }
+  /* No reading pane sits beside the list on a phone, so the first move shows no selection at rest. */
+  .home-workspace:not(:has(.home-focus-host)) .home-move-row[aria-pressed="true"]:not(:hover, :active) { background-color: transparent; box-shadow: none; }
   #appMainSlot .home-workspace .home-move-row { min-block-size: 72px; }
   .home-group-heading { padding-inline: var(--space-3); min-block-size: 24px; }
   summary.home-group-heading { align-content: center; min-block-size: 44px; }

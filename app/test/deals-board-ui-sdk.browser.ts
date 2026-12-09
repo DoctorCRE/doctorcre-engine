@@ -230,10 +230,13 @@ test("the Deals band matches v2 tokens, navigates by keyboard, avoids overlap, a
           }
           return { count: controls.length, clipped, overlaps };
         });
-        assert.ok(toolbarOverlap.count >= 9, "the band renders view, owner, Needs attention, Filter and Display");
-        // A phone's band scrolls sideways, so only a computer must show every control at once.
-        if (width > 760) assert.deepEqual(toolbarOverlap.clipped, [], "no band control clips past the viewport");
-        else assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+        // A phone moves Needs attention into Filter, so its two band rows hold one control fewer.
+        assert.ok(
+          toolbarOverlap.count >= (width > 760 ? 9 : 8),
+          "the band renders view, owner, Needs attention, Filter and Display",
+        );
+        assert.deepEqual(toolbarOverlap.clipped, [], "no band control clips past the viewport");
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
         assert.deepEqual(toolbarOverlap.overlaps, [], "no toolbar controls overlap");
 
         const allToggle = page.locator('#boardChips [data-slot="toggle"]', { hasText: "All" });

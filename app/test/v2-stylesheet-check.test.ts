@@ -41,7 +41,10 @@ for (const path of paths) {
 }
 
 test("primitive state lists never outrank a variant such as the primary button", async () => {
-  const css = (await readFile(new URL("../css/primitives.css", import.meta.url), "utf8")).replace(/\/\*[\s\S]*?\*\//g, "");
+  const css = (await readFile(new URL("../css/primitives.css", import.meta.url), "utf8")).replace(
+    /\/\*[\s\S]*?\*\//g,
+    "",
+  );
   // `:is()` takes its most specific argument, so one `.v2-chip button` lifts every listed primitive above `.v2-btn--primary`.
   for (const [, list] of css.matchAll(/:is\(((?:[^()]|\([^()]*\))*)\)/g)) {
     for (const argument of (list ?? "").split(",")) {

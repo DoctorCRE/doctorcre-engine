@@ -19,7 +19,7 @@ export type DocProposal = {
 export interface RecordDetail {
   eyebrow: string;
   title: string;
-  facts: readonly { label: string; value: string }[];
+  facts: readonly { label: string; value: string; tone?: "danger" }[];
   quote?: string;
   openHref?: string;
   renderDetails?: (body: HTMLElement) => void;
@@ -87,8 +87,11 @@ function renderDetails(record: RecordDetail) {
     el("h2", { class: "v2-pane-title" }, record.title),
   );
   const facts = el("dl", { class: "v2-pane-facts" });
-  for (const { label, value } of record.facts)
-    facts.append(el("dt", { class: "" }, label), el("dd", { class: "" }, value));
+  for (const { label, value, tone } of record.facts) {
+    const definition = el("dd", { class: "" }, value);
+    if (tone) definition.dataset.tone = tone;
+    facts.append(el("dt", { class: "" }, label), definition);
+  }
   if (facts.childElementCount) body.append(facts);
   if (record.quote) body.append(el("blockquote", { class: "v2-pane-quote" }, record.quote));
   record.renderDetails?.(body);

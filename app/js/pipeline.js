@@ -277,7 +277,7 @@ function boardCard(deal, { attributes, pill }) {
   return el("article", { "class": `kanban-card deal-card v2-card${selected ? ' is-selected' : ''}`, "data-id": deal.id,
       "data-shortcut-card": "", ...(selected ? { "aria-current": "true" } : null), ...attributes },
     el("h4", { "class": "deal-card-heading" },
-      el("button", { "class": "card-open", "type": "button", "data-open": deal.id, "data-shortcut-open": "" },
+      el("button", { "class": "card-open", "type": "button", "title": dealTitle(deal), "data-open": deal.id, "data-shortcut-open": "" },
         el("span", { "class": "v2-card-title" }, dealTitle(deal)))),
     el("div", { "class": "v2-card-meta" }, ownerAvatar(actorName(deal.owner)), pill ? pillNode(pill) : ''));
 }

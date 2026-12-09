@@ -14,7 +14,7 @@ On a computer the board fills the screen and the page never scrolls, however man
 
 With the reading pane off, which is the default, a click opens the deal page. With it on, a click selects the card and the pane shows the phase and pill, name, owner, market, next step, critical date and last contact, with Open deal, Move phase and Add note. Enter, a double click or Open deal opens the page. Space toggles the pane and F opens Filter. The pane setting is kept per partner.
 
-On a phone the tabs move into the band, a strip of phases with counts jumps to each group, and each deal is one row with its name, owner and pill. A tap opens the deal. Nothing scrolls sideways and every target is at least 44px.
+On a phone the band takes two rows inside the side gutters: the Local and National accounts tabs with the view, then the owner scope, Filter, the open count and Display. Needs attention moves into Filter. A strip of phases with counts jumps to each group, and each deal is one row with its name, owner and pill. A tap opens the deal. Nothing scrolls sideways and every target is at least 44px.
 
 Compare live deals by phase. Board and List preserve the meaning of Local Deals and National Accounts. Keep parked deals apart from active work, and ended deals accessible in their outcomes. The counts describe the selected scope. Timeline compares progress and commitment dates across deals. Distinguish forecast time from recorded time.
 

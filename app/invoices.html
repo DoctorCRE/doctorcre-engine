@@ -26,7 +26,7 @@
   </div>
   <div data-layout-slot="sidebar" class="invoice-controls" role="group" aria-label="Invoice filters">
     <div id="invoiceOwner" class="v2-segmented" role="group" aria-label="Owner">
-      <button class="v2-segment" type="button" data-owner="" aria-pressed="true">All</button>
+      <button class="v2-segment" type="button" data-owner="" aria-pressed="true">Everyone</button>
       <button class="v2-segment" type="button" data-owner="joe" aria-pressed="false">Joe</button>
       <button class="v2-segment" type="button" data-owner="dell" aria-pressed="false">Dell</button>
     </div>
@@ -39,7 +39,7 @@
   <p id="invoiceNotice" class="notice" data-tone="warn" role="status" hidden></p>
   <div class="invoice-ledger">
     <section class="invoice-list" aria-label="Invoice ledger">
-      <div id="invoiceSummary" class="invoice-summary" hidden>
+      <div id="invoiceSummary" class="invoice-summary" data-loading>
         <div id="invoiceTotals"><span>Owed</span><strong id="invoiceOwed"></strong><small id="invoiceUnpaid"></small></div>
         <div id="invoiceAging" class="invoice-aging" role="group" aria-label="Owed by age"></div>
       </div>
@@ -49,12 +49,12 @@
         <div id="invoiceRows" aria-busy="true"><p>Updating…</p></div>
       </div>
     </section>
-    <div id="invoicePaneHost" hidden></div>
+    <div id="invoicePaneHost"></div>
   </div>
   <template id="invoiceDetails">
     <dl id="invoiceDetailFacts" class="v2-pane-facts">
       <dt>Client</dt><dd id="invoiceClient">—</dd>
-      <dt>Deal</dt><dd id="invoiceDealAction"></dd>
+      <dt>Deal</dt><dd id="invoiceDealName"></dd>
       <dt>Status</dt><dd id="invoiceDetailStatus"></dd>
       <dt>Invoice sent</dt><dd id="invoiceSent"></dd>
       <dt>Due date</dt><dd id="invoiceDue"></dd>

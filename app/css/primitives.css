@@ -109,7 +109,11 @@ body {
   cursor: default;
   transform: none;
 }
-:is(.v2-btn--secondary, .v2-btn--primary):disabled { background-color: var(--fill); }
+/* A disabled filled button keeps its container (spec 2.5), so it never reads as bare text. */
+.v2-btn:is(.v2-btn--secondary, .v2-btn--primary):is(:disabled, [aria-disabled="true"]:not([aria-busy="true"])) {
+  background-color: var(--fill);
+  color: var(--fg-4);
+}
 .v2-btn[aria-busy="true"] { position: relative; cursor: progress; }
 .v2-btn[aria-busy="true"] > :not(.v2-spinner) { visibility: hidden; }
 .v2-btn[aria-busy="true"] > .v2-spinner { position: absolute; }
@@ -202,11 +206,11 @@ body {
 .v2-card {
   padding: var(--space-2);
   background-color: var(--bg-raised);
-  box-shadow: inset 0 0 0 1px var(--line-1);
+  box-shadow: inset 0 0 0 1px var(--card-edge);
 }
 .v2-card-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .v2-card-meta { justify-content: space-between; margin-block-start: var(--space-2); }
-.v2-card:is(:hover, [data-preview-state="hover"]) { box-shadow: inset 0 0 0 1px var(--line-2), inset 0 0 0 99px var(--hover); }
+.v2-card:is(:hover, [data-preview-state="hover"]) { box-shadow: inset 0 0 0 1px var(--ring), inset 0 0 0 99px var(--hover); }
 .v2-card:is(:active, [data-preview-state="active"]) { box-shadow: inset 0 0 0 1px var(--ring), inset 0 0 0 99px var(--pressed); }
 .v2-card:is(.is-selected, [aria-selected="true"]) {
   box-shadow: inset 0 0 0 1px var(--ring), inset 0 0 0 99px var(--selected);
@@ -214,7 +218,17 @@ body {
   --ring: var(--ring-on-state);
 }
 .v2-card[aria-grabbed="true"] { box-shadow: var(--shadow); }
-.v2-drop-slot { border: 1px dashed var(--ring); border-radius: var(--radius-2); }
+/* Busy and disabled cards follow the row: a dimmed title with an inline spinner, or dimmed throughout. */
+.v2-card[aria-busy="true"] { cursor: progress; }
+.v2-card[aria-busy="true"] .v2-card-title { color: var(--fg-2); }
+.v2-card[aria-busy="true"] .v2-card-meta { justify-content: flex-start; }
+.v2-card-meta > .v2-spinner { margin-inline-start: auto; }
+.v2-card:is(:disabled, [aria-disabled="true"]:not([aria-busy="true"])) {
+  box-shadow: inset 0 0 0 1px var(--card-edge);
+  color: var(--fg-4);
+  opacity: .6;
+  cursor: default;
+}
 .v2-lane { display: grid; align-content: start; gap: var(--space-2); min-inline-size: 148px; }
 .v2-lane-heading { min-block-size: 24px; padding-inline: var(--space-2); font-weight: var(--font-weight-medium); }
 .v2-scroll { overflow: auto; padding: 2px; scroll-padding-block: var(--space-6) var(--space-2); }

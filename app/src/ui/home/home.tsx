@@ -475,8 +475,8 @@ function moveRecord(move: HomeMove) {
     { label: "Why now", value: why === move.title ? null : why },
     { label: item?.deal_id || move.kind === "date" ? "Deal" : "Record", value: move.record },
     { label: "Date", value: dates ? cardDate.format(new Date(dates)) : null },
-    { label: "Due", value: move.due },
-  ].flatMap(({ label, value }) => (value ? [{ label, value }] : []));
+    { label: "Due", value: move.due, late: move.group === "Overdue" },
+  ].flatMap(({ label, value, late }) => (value ? [{ label, value, ...(late && { tone: "danger" as const }) }] : []));
   return {
     facts,
     ...(openHref && { openHref }),

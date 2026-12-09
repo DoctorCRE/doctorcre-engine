@@ -89,6 +89,10 @@ export function CoverMenuItem({ partner, disabled, cover }: { partner: string; d
         cover();
       }}
     >
+      {/* Lucide users, matching the account menu's icon column. */}
+      <svg className="app-shell-icon" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0zM22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" />
+      </svg>
       Cover {partner}
     </button>,
     group,

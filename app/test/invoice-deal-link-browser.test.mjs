@@ -64,8 +64,8 @@ test('invoice details open the owning deal without recording payment', async t =
         if (i === 0) {
           await page.locator('#openInvoicePayment').click();
           await page.locator('#invoicePaidDate').fill('2026-10-01');
-          await page.locator('#invoiceDetail .v2-pane-band button').last().focus();
-          await page.keyboard.press('Tab');
+          await page.locator('#closeInvoiceDetail').focus();
+          await page.keyboard.press('Shift+Tab');
           await expect(link).toBeFocused();
           data.entries[0].gross_amount = '12501';
           await page.evaluate(() => document.querySelector('#appSyncRefresh').click());

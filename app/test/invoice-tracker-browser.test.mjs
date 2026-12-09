@@ -108,7 +108,7 @@ test('phone invoice keeps its title and actions in view while details scroll', a
   await row.click();
   const heading = page.locator('#invoiceDetail .v2-pane-band');
   const deal = page.getByRole('link', { name: 'Open deal', exact: true });
-  assert.equal(await page.locator('#invoiceDetailFacts').getByRole('link', { name: 'Open deal', exact: true }).count(), 1);
+  assert.equal(await heading.getByRole('link', { name: 'Open deal', exact: true }).count(), 1);
   assert.equal(await deal.getAttribute('href'), '/deals?deal=demo-invoice-deal-4');
   await page.locator('#invoiceClient').getByText('Demo Invoicing Client', { exact: true }).waitFor();
   const reminder = await page.getByRole('link', { name: 'Send reminder' }).getAttribute('href');
@@ -219,7 +219,7 @@ for (const [key, title] of [
   const data = invoiceTrackerFixture(today);
   data.entries.find(row => row.name === 'Demo Meadow Renewal').deal_id = awaitingDeal;
   const h = await open(t, { data, query: `&invoice=${encodeURIComponent(key)}`, liveNotices: true });
-  const drawer = h.page.locator('#invoiceDetail');
+  const drawer = h.page.locator('#invoiceDetail .v2-pane-eyebrow');
   await drawer.getByText(title, { exact: true }).waitFor();
 
   h.setDenied(true);

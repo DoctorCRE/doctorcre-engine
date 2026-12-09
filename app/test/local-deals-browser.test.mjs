@@ -1197,17 +1197,16 @@ test('parked deals stay hidden until Display shows the Parked lane, the headline
       const tabs = await page.locator('#appTabsSlot').evaluate(node => {
         const bounds = node.getBoundingClientRect();
         const buttons = [...node.querySelectorAll('button')].filter(button => button.getClientRects().length);
-        // The phone toolbar is one row that scrolls within itself (flows B2): every control sits inside its scroll width.
+        // The phone toolbar wraps into rows inside the gutters, so no control is cut at the screen edge.
         return {
-          overflowX: getComputedStyle(node).overflowX,
           fits: buttons.every(button => {
             const rect = button.getBoundingClientRect();
-            return rect.left + node.scrollLeft >= bounds.left && rect.right + node.scrollLeft <= bounds.left + node.scrollWidth;
+            return rect.left >= bounds.left && rect.right <= bounds.right;
           }),
           page: document.documentElement.scrollWidth <= innerWidth,
         };
       });
-      assert.deepEqual(tabs, { overflowX: 'auto', fits: true, page: true });
+      assert.deepEqual(tabs, { fits: true, page: true });
     }
     await showParked(page);
     assert.equal(await page.locator('[data-column="parked"] [data-id="demo-parked-on-deck"]').isVisible(), true);

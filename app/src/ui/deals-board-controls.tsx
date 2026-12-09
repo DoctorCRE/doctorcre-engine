@@ -89,13 +89,15 @@ function CheckField({
   label,
   checked,
   onChange,
+  className = "",
 }: {
   readonly label: string;
   readonly checked: boolean;
   readonly onChange: (checked: boolean) => void;
+  readonly className?: string;
 }) {
   return (
-    <Field className="deals-checkbox-field">
+    <Field className={`deals-checkbox-field ${className}`.trim()}>
       <Checkbox checked={checked} onCheckedChange={(next: CheckedState) => onChange(next === true)}>
         <CheckboxIndicator>
           <svg viewBox="0 0 16 16" aria-hidden="true">
@@ -198,6 +200,13 @@ function DealsBoardControls({
               onChange={(on) => handlers.onFilterChange(filter, on)}
             />
           ))}
+          {/* A phone has no room for the toggle in the toolbar, so it lives here. */}
+          <CheckField
+            className="deals-attention-field"
+            label={`Needs attention · ${state.attentionCount}`}
+            checked={state.attention}
+            onChange={handlers.onAttentionToggle}
+          />
         </PopoverContent>
       </Popover>
 

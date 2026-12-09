@@ -53,16 +53,35 @@ export function mountStatesGallery({
   const once = new Set(["Pane", "Phone sheet", "Decision card", "Field error"]);
   const specimenButton = (kind: ButtonKind, label: string) => (state: State) =>
     button({ kind, label, busy: state === "busy", disabled: state === "disabled" });
+  // Rows and cards show Busy the same way: a dimmed title and an inline spinner at the meta line's end.
+  const markBusy = (state: State, control: HTMLElement, meta: HTMLElement) => {
+    if (state !== "busy") return control;
+    const spinner = icon("spinner");
+    spinner.classList.add("v2-spinner");
+    meta.append(spinner);
+    control.setAttribute("aria-busy", "true");
+    return control;
+  };
   const statefulRow = (state: State) => {
     const meta = el("span", { class: "v2-row-meta" }, tag("Review", "warn"));
-    const row = el("button", { class: "v2-row" }, el("span", { class: "v2-row-title" }, "Harbor Point"), meta);
-    if (state === "busy") {
-      const spinner = icon("spinner");
-      spinner.classList.add("v2-spinner");
-      meta.append(spinner);
-      row.setAttribute("aria-busy", "true");
-    }
-    return row;
+    return markBusy(
+      state,
+      el("button", { class: "v2-row" }, el("span", { class: "v2-row-title" }, "Harbor Point"), meta),
+      meta,
+    );
+  };
+  const statefulCard = (state: State) => {
+    const meta = el(
+      "span",
+      { class: "v2-card-meta" },
+      el("span", { class: "v2-avatar" }, "A"),
+      tag("Overdue", "danger"),
+    );
+    return markBusy(
+      state,
+      el("button", { class: "v2-card" }, el("span", { class: "v2-card-title" }, "Harbor Point"), meta),
+      meta,
+    );
   };
   const examples: [string, (state: State) => HTMLElement][] = [
     ["Primary button", specimenButton("primary", "Confirm")],
@@ -158,16 +177,7 @@ export function mountStatesGallery({
       },
     ],
     ["Row", statefulRow],
-    [
-      "Card",
-      () =>
-        el(
-          "button",
-          { class: "v2-card" },
-          el("span", { class: "v2-card-title" }, "Harbor Point"),
-          el("span", { class: "v2-card-meta" }, el("span", { class: "v2-avatar" }, "A"), tag("Overdue", "danger")),
-        ),
-    ],
+    ["Card", statefulCard],
     [
       "Lane",
       (state) => {
@@ -237,10 +247,6 @@ export function mountStatesGallery({
         }
         if (state === "disabled") {
           for (const node of controls) node.disabled = true;
-        }
-        if (state === "busy" && control.matches(".v2-card")) {
-          control.dataset.dragging = "true";
-          return el("td", { class: "" }, example, el("div", { class: "v2-drop-slot" }));
         }
       }
       return el("td", { class: "" }, example);
