@@ -1,10 +1,21 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
-import { after, before, test } from "node:test";
+import { execFileSync } from "node:child_process";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
+import { mkdtempDisposable, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, describe, test } from "node:test";
+import { fileURLToPath, URL } from "node:url";
+import { Hono } from "hono";
 import { z } from "zod";
-import { runNextSave } from "../next-save.ts";
+import type { NextSaveEnv } from "../next-door.ts";
+import { runNextSave, type Stamp } from "../next-save.ts";
+import { SESSION_COOKIE, withPartnerAuth } from "../partner-auth.ts";
+import type { DatabaseEnv } from "../reader.ts";
 import { readSchema } from "../test-copy.ts";
 import { doorTest } from "../test-door.ts";
+import { partnerApp } from "../worker.ts";
+import { playbookSnapshots } from "./snapshots.ts";
 
 const door = doorTest();
 const { db } = door;
@@ -378,4 +389,279 @@ test("a client copy omits private, stale and internal material and keeps the exa
 		).visible,
 		0,
 	);
+});
+
+describe("released client copies", () => {
+	const id = (n: number) =>
+		`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+	const historyDeal = id(1);
+	const anotherDeal = id(2);
+	const emptyDeal = id(3);
+	const previewOnlyDeal = id(4);
+	const hiddenDeal = id(5);
+	const origin = "https://app.example.test";
+	const auth = {
+		appOrigin: origin,
+		connectionString: door.connectionString,
+		secret: randomBytes(32).toString("hex"),
+	};
+	const cookies = new Map<string, string>();
+	const reader = { DATABASE: { connectionString: door.readerUrl } };
+	const path = (dealId = historyDeal) =>
+		`/api/engine/deals/${dealId}/playbook-snapshots`;
+	const ordered = [
+		{
+			snapshot_id: id(102),
+			released_at: "2026-12-01T13:00:00.123Z",
+			released_by: "dell",
+		},
+		{
+			snapshot_id: id(101),
+			released_at: "2026-12-01T13:00:00.123Z",
+			released_by: "joe",
+		},
+		{
+			snapshot_id: id(109),
+			released_at: "2026-11-30T23:00:00.000Z",
+			released_by: "dell",
+		},
+	];
+	const approved = {
+		snapshot_id: id(199),
+		released_at: "2026-12-02T14:00:00.000Z",
+		released_by: "dell",
+	};
+	const hidden = {
+		snapshot_id: id(105),
+		released_at: "2026-12-02T16:00:00.000Z",
+		released_by: "dell",
+	};
+
+	before(async () => {
+		await db.query(await readSchema("partner-auth.sql"));
+		await db.query(`
+			insert into doctorcre_auth."user"
+				(id, partner_user_id, name, email, "emailVerified", "createdAt", "updatedAt")
+				select slug, id, 'Example Partner', slug || '@example.test', true, now(), now()
+				from app_user where slug in ('joe', 'dell');
+			insert into doctorcre_auth.account
+				(id, "userId", "providerId", "accountId", "createdAt", "updatedAt")
+				select id, id, 'google', id, now(), now() from doctorcre_auth."user";
+
+			begin;
+			set local engine.job = 'old_system';
+			set local engine.user_id = '';
+			insert into deal (id, kind, name, owner_user_id) values
+				('${historyDeal}', 'lease', 'Example release history', '${joe}'),
+				('${anotherDeal}', 'lease', 'Example unrelated history', '${joe}'),
+				('${emptyDeal}', 'lease', 'Example empty history', '${joe}'),
+				('${previewOnlyDeal}', 'lease', 'Example first preview', '${joe}'),
+				('${hiddenDeal}', 'lease', 'Example restricted history', '${dell}');
+
+			insert into playbook_snapshot
+				(id, deal_id, prepared_by_user_id, prepared_at, content, input_hash,
+					released_at, released_by_user_id)
+				select snapshot_id::uuid, deal_id::uuid, '${joe}', prepared_at::timestamptz,
+					'Example frozen copy' || chr(10), repeat('a', 64),
+					released_at::timestamptz, released_by::uuid
+				from (values
+					('${id(109)}', '${historyDeal}', '2026-11-29T14:00:00Z', '2026-11-30 18:00:00-05', '${dell}'),
+					('${id(101)}', '${historyDeal}', '2026-11-29T14:00:00Z', '2026-12-01 08:00:00.123-05', '${joe}'),
+					('${id(102)}', '${historyDeal}', '2026-11-29T14:00:00Z', '2026-12-01 08:00:00.123-05', '${dell}'),
+					('${id(103)}', '${historyDeal}', '2026-12-02T13:00:00Z', null, null),
+					('${id(104)}', '${anotherDeal}', '2026-12-02T13:00:00Z', '2026-12-02T17:00:00Z', '${dell}'),
+					('${hidden.snapshot_id}', '${hiddenDeal}', '2026-12-02T13:00:00Z', '${hidden.released_at}', '${dell}'),
+					('${approved.snapshot_id}', '${previewOnlyDeal}', '2026-12-02T13:00:00Z', null, null)
+				) copies(snapshot_id, deal_id, prepared_at, released_at, released_by);
+
+			alter table deal enable row level security;
+			create policy snapshot_history_default on deal using (true);
+			create policy snapshot_history_visibility on deal as restrictive for select to engine_reader
+				using (id <> '${hiddenDeal}' or knowledge_partner() = '${dell}');
+			commit;
+		`);
+		await withPartnerAuth(auth, async ({ auth: partnerAuth }) => {
+			const { internalAdapter } = await partnerAuth.$context;
+			for (const slug of ["joe", "dell"]) {
+				const { token } = await internalAdapter.createSession(slug);
+				const signature = createHmac("sha256", auth.secret)
+					.update(token)
+					.digest("base64");
+				cookies.set(
+					slug,
+					`${SESSION_COOKIE}=${encodeURIComponent(`${token}.${signature}`)}`,
+				);
+			}
+		});
+	});
+
+	function signedGet(route: string, { slug = "joe", database = true } = {}) {
+		const cookie = cookies.get(slug);
+		assert.ok(cookie);
+		return partnerApp.request(
+			`${origin}${route}`,
+			{ headers: { Cookie: cookie } },
+			{
+				...(database && reader),
+				PARTNER_AUTH_DATABASE: { connectionString: auth.connectionString },
+				PARTNER_APP_ORIGIN: auth.appOrigin,
+				PARTNER_AUTH_SECRET: auth.secret,
+			},
+		);
+	}
+
+	async function expectHistory(response: Response, snapshots: unknown[]) {
+		const body = await response.json();
+		assert.equal(response.status, 200, JSON.stringify(body));
+		assert.equal(response.headers.get("Cache-Control"), "no-store");
+		assert.deepEqual(body, { snapshots });
+	}
+
+	test("lists only this deal's released copies, newest first with descending IDs on ties", async () => {
+		await expectHistory(await signedGet(path()), ordered);
+
+		// Compile after the HTTP assertion so the base can report the missing route.
+		await using scratch = await mkdtempDisposable(
+			join(tmpdir(), "snapshot-types-"),
+		);
+		const fixture = join(scratch.path, "snapshot-list.ts");
+		const shared = fileURLToPath(
+			new URL("../../shared/knowledge.ts", import.meta.url),
+		);
+		await writeFile(
+			fixture,
+			`
+			import type { PlaybookSnapshotRelease, PlaybookSnapshotListItem, PlaybookSnapshotList } from ${JSON.stringify(shared)};
+			const snapshots: PlaybookSnapshotListItem[] = ${JSON.stringify(ordered)};
+			export const response: PlaybookSnapshotList = { snapshots };
+			export const shape: { snapshots: (PlaybookSnapshotRelease & {
+				released_at: string; released_by: string;
+			})[] } = response;
+		`,
+		);
+		execFileSync(process.execPath, [
+			fileURLToPath(
+				new URL("../../node_modules/typescript/bin/tsc", import.meta.url),
+			),
+			"--ignoreConfig",
+			"--noEmit",
+			"--strict",
+			"--target",
+			"esnext",
+			"--module",
+			"preserve",
+			"--moduleResolution",
+			"bundler",
+			"--allowImportingTsExtensions",
+			fixture,
+		]);
+	});
+
+	test("lists no copies before release and lists the same snapshot after release", async () => {
+		await expectHistory(await signedGet(path(emptyDeal)), []);
+		await expectHistory(await signedGet(path(previewOnlyDeal)), []);
+		await db.query(
+			"update playbook_snapshot set released_at = $2, released_by_user_id = $3 where id = $1",
+			[approved.snapshot_id, approved.released_at, dell],
+		);
+		await expectHistory(await signedGet(path(previewOnlyDeal)), [approved]);
+	});
+
+	test("the history route requires a direct partner stamp", async () => {
+		const cases: [string, Stamp | undefined][] = [
+			["no stamp", undefined],
+			["job stamp", { job: "workflow_suggestions" }],
+			["job acting for joe", { job: "workflow_suggestions", for_user: "joe" }],
+		];
+		for (const [label, stamp] of cases) {
+			const router = new Hono<DatabaseEnv & NextSaveEnv>();
+			router.use(async (c, next) => {
+				if (stamp) c.set("stamp", stamp);
+				await next();
+			});
+			router.route("/api/engine", playbookSnapshots);
+			const response = await router.request(path(), {}, reader);
+			const body = await response.text();
+			assert.equal(response.status, 403, `${label}: ${body}`);
+			assert.partialDeepStrictEqual(
+				JSON.parse(body),
+				{
+					error: "AUTHORIZATION_REFUSED",
+				},
+				label,
+			);
+		}
+	});
+
+	test("history returns the same not-found refusal for malformed, absent and hidden deals", async () => {
+		const notFound = z.strictObject({
+			error: z.literal("not_found"),
+			hint: z.literal("The requested record was not found."),
+			correlation_id: z.uuid(),
+		});
+		for (const dealId of ["not-a-uuid", id(999), hiddenDeal]) {
+			const response = await signedGet(path(dealId));
+			assert.equal(response.status, 404, dealId);
+			const body = await response.text();
+			assert.ok(
+				notFound.safeParse(JSON.parse(body)).success,
+				`${dealId}: ${body}`,
+			);
+			for (const value of [
+				hiddenDeal,
+				hidden.snapshot_id,
+				hidden.released_at,
+				hidden.released_by,
+			]) {
+				assert.ok(!body.includes(value), body);
+			}
+		}
+		await expectHistory(await signedGet(path(hiddenDeal), { slug: "dell" }), [
+			hidden,
+		]);
+	});
+
+	test("history rejects undeclared query fields and gives authority refusals precedence", async () => {
+		const authority = {
+			error: "caller_authority_field_forbidden",
+			fields: ["actor"],
+		};
+		const refusal = z.object({
+			error: z.string(),
+			fields: z.array(z.string()),
+		});
+		const cases = [
+			[
+				"?limit=5",
+				400,
+				{ error: "unregistered_operation_fields", fields: ["limit"] },
+			],
+			["?actor=dell", 403, authority],
+			["?limit=5&actor=dell", 403, authority],
+		] as const;
+		for (const [query, status, expected] of cases) {
+			const response = await signedGet(`${path()}${query}`);
+			const body = await response.json();
+			assert.equal(
+				response.status,
+				status,
+				`${query}: ${JSON.stringify(body)}`,
+			);
+			assert.deepEqual(refusal.parse(body), expected, query);
+		}
+		// The base deal route also refuses these fields.
+		await expectHistory(await signedGet(path()), ordered);
+	});
+
+	test("history reports an unavailable read database after the partner session resolves", async () => {
+		const bindings = { database: false };
+		const session = await signedGet("/api/engine/whoami", bindings);
+		assert.equal(session.status, 200);
+		assert.partialDeepStrictEqual(await session.json(), { slug: "joe" });
+
+		const response = await signedGet(path(), bindings);
+		const body = await response.json();
+		assert.equal(response.status, 503, JSON.stringify(body));
+		assert.partialDeepStrictEqual(body, { error: "database_unavailable" });
+	});
 });
