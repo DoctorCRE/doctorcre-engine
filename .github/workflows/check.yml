@@ -78,6 +78,7 @@ jobs:
           exit "$status"
       - run: node --test scripts/ci-test-*.test.mjs
       - run: node --test scripts/check-pr-body.test.ts
+      - run: node --test scripts/database-check.test.ts
       - name: Check plain-English PR explanation
         if: github.event_name == 'pull_request'
         env:
@@ -141,7 +142,31 @@ jobs:
       - if: matrix.shard == 1 || matrix.files[0]
         env:
           ENGINE_TEST_MODE: ${{ matrix.shard == 1 && '--ci-types' || '--ci' }}
+          ENGINE_TEST_JUNIT: ${{ matrix.files[0] && 'out/engine-results/junit.xml' || '' }}
         run: node scripts/database-check.ts "$ENGINE_TEST_MODE"
+      - name: Publish engine JUnit
+        if: always() && matrix.files[0] && hashFiles('out/engine-results/junit.xml') != ''
+        uses: mikepenz/action-junit-report@4a26df3e2ae132254ba12a53f65a388d0961e786 # v6.7.0
+        with:
+          report_paths: out/engine-results/junit.xml
+          exclude_sources: /build/, /__pycache__/, /node_modules/
+          annotate_only: true
+          job_summary: true
+          detailed_summary: true
+          fail_on_failure: false
+          fail_on_parse_error: true
+          require_tests: true
+          check_retries: false
+          comment: false
+          check_name: Engine JUnit (shard ${{ matrix.shard }})
+      - name: Upload engine JUnit artifact
+        if: always() && matrix.files[0] && hashFiles('out/engine-results/junit.xml') != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: engine-results-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}
+          path: out/engine-results/junit.xml
+          if-no-files-found: error
+          retention-days: 3
       - name: Check route and query plan budgets
         if: matrix.shard == 1
         env:
