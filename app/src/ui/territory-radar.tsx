@@ -1,0 +1,424 @@
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { createPortal } from "react-dom";
+import { createRoot } from "react-dom/client";
+import type { RadarFeed, RadarPartnerState, RadarSnapshot } from "../../../shared/territory-radar.ts";
+import { markPageEntryLoaded, resolveDealroomBoot } from "../../js/boot-mode.js";
+import { TOUCH_LAYOUT } from "../../js/touch-layout.js";
+import { createRadarClient, type RadarClient } from "./territory-radar/client.ts";
+import { FeedView, shownItems } from "./territory-radar/feed-view.tsx";
+import {
+  DEFAULT_RADAR_FILTERS,
+  feedQuery,
+  filtersFromParams,
+  findSignal,
+  type RadarFilters,
+  withFilters,
+} from "./territory-radar/model.ts";
+import { ReadingPane, ReadingSheet } from "./territory-radar/reading-pane.tsx";
+import { createRadarSession, type RadarSession, type RadarSessionState } from "./territory-radar/session-store.ts";
+import { SnapshotView } from "./territory-radar/snapshot-view.tsx";
+
+// The drawing docks the 400px pane from 1024px up and uses the bottom sheet below it.
+const SHEET_LAYOUT = "(max-width:1023px)";
+const VIEWS = [
+  { view: "snapshot", label: "Weekly Snapshot" },
+  { view: "all", label: "All Signals" },
+] as const;
+type View = (typeof VIEWS)[number]["view"];
+export type RadarHosts = { header: HTMLElement | null; tabs: HTMLElement | null };
+
+const runClock = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/Chicago",
+  weekday: "short",
+  hour: "numeric",
+  minute: "2-digit",
+});
+const runTime = (value: string | null) => {
+  const date = value ? new Date(value) : null;
+  return date && !Number.isNaN(date.getTime()) ? runClock.format(date).replace(",", "") : null;
+};
+
+const SAVED: Record<RadarPartnerState | "cleared", string> = {
+  watching: "Watching this signal.",
+  pinned: "Signal pinned.",
+  dismissed: "Signal dismissed.",
+  cleared: "Signal cleared.",
+};
+
+function useMedia(query: string) {
+  const [matches, setMatches] = useState(() => matchMedia(query).matches);
+  useEffect(() => {
+    const media = matchMedia(query);
+    const change = () => setMatches(media.matches);
+    change();
+    media.addEventListener("change", change);
+    return () => media.removeEventListener("change", change);
+  }, [query]);
+  return matches;
+}
+
+/** View, filters and the open signal live in the address so a link reopens the same place. */
+function useAddress() {
+  const [params, setParams] = useState(() => new URLSearchParams(location.search));
+  useEffect(() => {
+    const sync = () => setParams(new URLSearchParams(location.search));
+    window.addEventListener("popstate", sync);
+    return () => window.removeEventListener("popstate", sync);
+  }, []);
+  const navigate = useCallback((next: URLSearchParams, mode: "push" | "replace" = "replace") => {
+    const search = next.toString();
+    const url = `${location.pathname}${search ? `?${search}` : ""}${location.hash}`;
+    if (mode === "push") history.pushState(null, "", url);
+    else history.replaceState(null, "", url);
+    setParams(next);
+  }, []);
+  return { params, navigate };
+}
+
+function FreshnessPill({
+  sources,
+  collector,
+}: {
+  sources: RadarFeed["sources"] | null;
+  collector: RadarSnapshot["collector"] | null;
+}) {
+  const [open, setOpen] = useState(false);
+  if (!sources && !collector) return null;
+  const failed = sources?.failed_last_run ?? 0;
+  const missing = collector?.missing ?? false;
+  const finished = sources?.last_run_finished_at ?? collector?.last_run_finished_at ?? null;
+  const label = [
+    sources ? `${sources.ok_last_run}/${sources.enabled} sources healthy` : null,
+    failed > 0 ? `${failed} failed` : null,
+    missing ? "Sunday harvest missed" : null,
+    runTime(finished),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  return (
+    <div className="radar-freshness">
+      <button
+        type="button"
+        className="v2-tag radar-freshness-pill"
+        data-status={failed > 0 || missing ? "warn" : "ok"}
+        aria-expanded={open}
+        aria-controls="radar-freshness-note"
+        onClick={() => setOpen(!open)}
+      >
+        <span className="v2-status-glyph" aria-hidden="true" />
+        {label}
+      </button>
+      {open && (
+        <p id="radar-freshness-note" className="radar-freshness-note">
+          {sources
+            ? `Territory Radar reads ${sources.enabled} public sources every Sunday evening; ${sources.ok_last_run} succeeded and ${failed} failed in the last run. `
+            : ""}
+          When one source fails, signals from every healthy source still publish normally.
+          {missing
+            ? " The Sunday harvest did not report on schedule, so this week's newest signals may be missing."
+            : ""}
+        </p>
+      )}
+    </div>
+  );
+}
+
+const TAB_KEYS: Record<string, (index: number) => number> = {
+  ArrowRight: (index) => (index + 1) % VIEWS.length,
+  ArrowLeft: (index) => (index + VIEWS.length - 1) % VIEWS.length,
+  Home: () => 0,
+  End: () => VIEWS.length - 1,
+};
+
+function ViewTabs({ view, onView }: { view: View; onView: (view: View) => void }) {
+  const list = useRef<HTMLDivElement>(null);
+  const move = (event: KeyboardEvent<HTMLDivElement>) => {
+    const step = TAB_KEYS[event.key];
+    const next = step && VIEWS[step(VIEWS.findIndex((entry) => entry.view === view))];
+    if (!next) return;
+    event.preventDefault();
+    onView(next.view);
+    list.current?.querySelector<HTMLElement>(`#radar-tab-${next.view}`)?.focus();
+  };
+  return (
+    <div ref={list} className="radar-tabs" role="tablist" aria-label="Territory Radar views" onKeyDown={move}>
+      {VIEWS.map((entry) => (
+        <button
+          key={entry.view}
+          id={`radar-tab-${entry.view}`}
+          type="button"
+          role="tab"
+          className="v2-tab"
+          aria-selected={view === entry.view}
+          aria-controls="radar-panel"
+          tabIndex={view === entry.view ? 0 : -1}
+          onClick={() => onView(entry.view)}
+        >
+          {entry.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+const portal = (host: HTMLElement | null, node: ReactNode) => host && createPortal(node, host);
+
+type Navigate = ReturnType<typeof useAddress>["navigate"];
+
+/** Clears filters the link named but the Engine would refuse, or that the Engine did refuse, with a notice. */
+function useFilterRecovery(
+  params: URLSearchParams,
+  refused: boolean,
+  navigate: Navigate,
+  setMessage: (message: string) => void,
+) {
+  const latest = useRef(params);
+  latest.current = params;
+  const { rejected } = filtersFromParams(params);
+  useEffect(() => {
+    if (!rejected) return;
+    navigate(withFilters(latest.current, filtersFromParams(latest.current).filters));
+    setMessage("Some filters in the link were not recognized, so they were cleared.");
+  }, [rejected, navigate, setMessage]);
+  useEffect(() => {
+    if (!refused) return;
+    navigate(withFilters(latest.current, DEFAULT_RADAR_FILTERS));
+    setMessage("Those filters could not be used, so they were cleared.");
+  }, [refused, navigate, setMessage]);
+}
+
+/** Closing the pane returns focus to the card or row that opened it. */
+function useFocusReturn(paneOpen: boolean, selectedId: string | null) {
+  const opened = useRef<string | null>(null);
+  useEffect(() => {
+    if (paneOpen) {
+      opened.current = selectedId;
+      return;
+    }
+    const id = opened.current;
+    opened.current = null;
+    if (!id) return;
+    [...document.querySelectorAll<HTMLElement>("[data-signal-id]")]
+      .find((node) => node.dataset.signalId === id)
+      ?.focus();
+  }, [paneOpen, selectedId]);
+}
+
+function useEscape(active: boolean, close: () => void) {
+  useEffect(() => {
+    if (!active) return;
+    const closeOnEscape = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
+      close();
+    };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [active, close]);
+}
+
+function noticeText(notice: RadarSessionState["notice"]) {
+  if (notice?.kind === "saved") return SAVED[notice.state ?? "cleared"];
+  if (notice?.kind === "save_failed") return "Couldn't save that change. The previous choice is restored.";
+  return "";
+}
+
+/** One polite live region for result counts and saves, with Undo after a dismissal and Try again after a failure. */
+function StatusLine({ state, session, text }: { state: RadarSessionState; session: RadarSession; text: string }) {
+  const { notice } = state;
+  const retired = state.session === "retired";
+  return (
+    <div className="radar-notice">
+      <p className="radar-live" role="status" aria-live="polite">
+        {retired ? "Your session ended. Sign in again to see Territory Radar." : noticeText(notice) || text}
+      </p>
+      {notice?.kind === "saved" && notice.state === "dismissed" && (
+        <button
+          type="button"
+          className="v2-btn v2-btn--secondary"
+          onClick={() => void session.saveState(notice.itemId, notice.undo)}
+        >
+          Undo
+        </button>
+      )}
+      {notice?.kind === "save_failed" && (
+        <button
+          type="button"
+          className="v2-btn v2-btn--secondary"
+          onClick={() => void session.saveState(notice.itemId, notice.state)}
+        >
+          Try again
+        </button>
+      )}
+    </div>
+  );
+}
+
+function Controls({
+  state,
+  view,
+  onView,
+  onRefresh,
+}: {
+  state: RadarSessionState;
+  view: View;
+  onView: (view: View) => void;
+  onRefresh: () => void;
+}) {
+  if (state.session === "retired") return null;
+  return (
+    <>
+      <ViewTabs view={view} onView={onView} />
+      <FreshnessPill sources={state.feed.data?.sources ?? null} collector={state.snapshot.data?.collector ?? null} />
+      <button type="button" className="v2-btn v2-btn--ghost radar-refresh" onClick={onRefresh}>
+        Refresh
+      </button>
+    </>
+  );
+}
+
+function TerritoryRadar({ session, hosts }: { session: RadarSession; hosts: RadarHosts }) {
+  const state = useSyncExternalStore(session.subscribe, session.getState);
+  const { params, navigate } = useAddress();
+  const phone = useMedia(TOUCH_LAYOUT);
+  const sheet = useMedia(SHEET_LAYOUT);
+  const [message, setMessage] = useState("");
+  const latestParams = useRef(params);
+  latestParams.current = params;
+  const view: View = params.get("view") === "all" ? "all" : "snapshot";
+  const { filters } = filtersFromParams(params);
+  const query = feedQuery(filters).toString();
+  const selectedId = params.get("item");
+  const retired = state.session === "retired";
+
+  useEffect(() => {
+    void session.loadSnapshot();
+  }, [session]);
+  useEffect(() => {
+    void session.loadFeed(new URLSearchParams(query));
+  }, [session, query]);
+  useFilterRecovery(params, state.feed.refused, navigate, setMessage);
+  const close = useCallback(() => {
+    const next = new URLSearchParams(latestParams.current);
+    next.delete("item");
+    navigate(next);
+  }, [navigate]);
+  useEffect(() => {
+    if (retired && latestParams.current.has("item")) close();
+  }, [retired, close]);
+
+  const signal = selectedId ? findSignal(selectedId, state.snapshot.data, state.feed.data) : null;
+  const settled = state.snapshot.read !== "reading" && state.feed.read !== "reading";
+  const paneOpen = selectedId !== null && !retired && (signal !== null || settled);
+  useFocusReturn(paneOpen, selectedId);
+  useEscape(paneOpen && !sheet, close);
+
+  const open = (id: string) => {
+    const next = new URLSearchParams(latestParams.current);
+    next.set("item", id);
+    navigate(next);
+  };
+  const showView = (next: View, corridor: RadarFilters["corridor"] = null) => {
+    const address = new URLSearchParams(latestParams.current);
+    if (next === "all") address.set("view", "all");
+    else address.delete("view");
+    setMessage("");
+    navigate(corridor ? withFilters(address, { ...DEFAULT_RADAR_FILTERS, corridor }) : address, "push");
+  };
+  const setFilters = (next: RadarFilters) => {
+    setMessage("");
+    navigate(withFilters(latestParams.current, next));
+  };
+  const reloadFeed = () => void session.loadFeed(new URLSearchParams(query));
+  const reloadSnapshot = () => void session.loadSnapshot();
+  const refresh = () => {
+    if (view === "snapshot") reloadSnapshot();
+    reloadFeed();
+  };
+  const items = view === "all" ? shownItems(state.feed, filters.state) : null;
+  const results = items ? `${items.length} ${items.length === 1 ? "signal" : "signals"} shown` : "";
+  const paneProps = {
+    signal,
+    saving: signal ? state.saving.has(signal.id) : false,
+    onState: (next: RadarPartnerState | null) => {
+      if (signal) void session.saveState(signal.id, next);
+    },
+    onClose: close,
+  };
+  const content =
+    view === "snapshot" ? (
+      <div className="radar-scroll">
+        <SnapshotView
+          snapshot={state.snapshot}
+          selectedId={selectedId}
+          onOpen={open}
+          onCorridorMore={(corridor) => showView("all", corridor)}
+          onBrowseAll={() => showView("all")}
+          onReload={reloadSnapshot}
+        />
+      </div>
+    ) : (
+      <FeedView
+        feed={state.feed}
+        filters={filters}
+        selectedId={selectedId}
+        onFilters={setFilters}
+        onOpen={open}
+        onMore={() => void session.loadMore()}
+        onReload={reloadFeed}
+      />
+    );
+  const docked = paneOpen && !sheet;
+  return (
+    <>
+      {portal(
+        phone ? hosts.tabs : hosts.header,
+        <Controls state={state} view={view} onView={(next) => showView(next)} onRefresh={refresh} />,
+      )}
+      <div className={docked ? "radar-body has-pane" : "radar-body"}>
+        <div className="radar-panel" id="radar-panel" role="tabpanel" aria-labelledby={`radar-tab-${view}`}>
+          <StatusLine state={state} session={session} text={message || results} />
+          {!retired && content}
+        </div>
+        {docked && <ReadingPane {...paneProps} />}
+      </div>
+      {paneOpen && sheet && <ReadingSheet {...paneProps} />}
+    </>
+  );
+}
+
+/** Mounts the screen with its own private session; the returned dispose ends both. */
+export function mountTerritoryRadar(host: HTMLElement, hosts: RadarHosts, client: RadarClient = createRadarClient()) {
+  const session = createRadarSession(client, window);
+  const root = createRoot(host);
+  root.render(<TerritoryRadar session={session} hosts={hosts} />);
+  return {
+    session,
+    dispose() {
+      root.unmount();
+      session.dispose();
+    },
+  };
+}
+
+const page = typeof document === "undefined" ? null : document.getElementById("territoryRadar");
+if (page) {
+  markPageEntryLoaded();
+  if (resolveDealroomBoot(location).mode !== "live") {
+    page.textContent = "Sign in to the live DoctorCRE app to use Territory Radar.";
+  } else {
+    mountTerritoryRadar(page, {
+      header: document.getElementById("territoryRadarHeader"),
+      tabs: document.getElementById("territoryRadarTabs"),
+    });
+  }
+  document.documentElement.removeAttribute("data-first-paint");
+}

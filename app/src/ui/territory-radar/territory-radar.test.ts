@@ -1,0 +1,572 @@
+/// <reference types="node" />
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import test, { type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
+import { build } from "esbuild";
+import { JSDOM } from "jsdom";
+import type {
+  RadarCard,
+  RadarFeed,
+  RadarItem,
+  RadarPartnerState,
+  RadarSnapshot,
+} from "../../../../shared/territory-radar.ts";
+import type { mountTerritoryRadar as Mount } from "../territory-radar.tsx";
+
+// Synthetic Gulf Coast signals from the drawing's verification scenario; nothing here is a real record.
+const SIGNAL_A = "00000000-0000-4000-8000-00000000a001";
+const SIGNAL_B = "00000000-0000-4000-8000-00000000a002";
+const SIGNAL_C = "00000000-0000-4000-8000-00000000a003";
+const SIGNAL_D = "00000000-0000-4000-8000-00000000a004";
+
+const card = (id: string, overrides: Partial<RadarCard> = {}): RadarCard => ({
+  item_id: id,
+  title: "Westside Outpatient Surgery Center site plan review",
+  summary: "Development review committee set a hearing for a synthetic outpatient surgery center.",
+  corridor: "pensacola",
+  category: "medical",
+  stage: "hearing_scheduled",
+  previous_stage: "filed",
+  confidence: "official",
+  signal_tier: 1,
+  relevance: 90,
+  source_name: "Escambia Development Review Committee",
+  source_url: "https://example.test/agenda/101",
+  published_at: "2026-12-04T18:00:00Z",
+  my_state: null,
+  corroborations: 2,
+  ...overrides,
+});
+
+const signalB = card(SIGNAL_B, {
+  title: "Bayfront Commons Phase II retail and office pad",
+  corridor: "eastern-shore",
+  category: "mixed_use",
+  stage: "announced",
+  previous_stage: null,
+  confidence: "reported",
+  signal_tier: 4,
+  my_state: "pinned",
+  corroborations: 0,
+  source_url: "javascript:alert(1)",
+  source_name: "Synthetic regional business journal",
+});
+const signalC = card(SIGNAL_C, {
+  title: "Drive-thru coffee concept rumored near the State Road 85 corridor",
+  corridor: "okaloosa",
+  category: "restaurant",
+  stage: "rumored",
+  previous_stage: null,
+  confidence: "rumor",
+  signal_tier: 4,
+  corroborations: 0,
+});
+
+const snapshot = (overrides: Partial<RadarSnapshot> = {}): RadarSnapshot => ({
+  schema_version: "territory-radar-snapshot.v1",
+  week_of: "2026-12-07",
+  window: { from: "2026-11-30T12:30:00Z", to: "2026-12-07T12:30:00Z" },
+  collector: { last_run_finished_at: "2026-12-07T02:14:00Z", missing: false },
+  top: [card(SIGNAL_A)],
+  corridors: [
+    {
+      corridor: "eastern-shore",
+      label: "Eastern Shore · Daphne · Fairhope · Spanish Fort",
+      group: "core",
+      items: [signalB],
+      more: 3,
+    },
+    { corridor: "dothan", label: "Dothan · Houston County", group: "extended", items: [], more: 0 },
+    { corridor: "pensacola", label: "Pensacola · Escambia", group: "core", items: [card(SIGNAL_A)], more: 0 },
+  ],
+  rumor_watch: [signalC],
+  counts: { stories: 7, items: 9, stage_changes: 2 },
+  ...overrides,
+});
+
+const item = (id: string, overrides: Partial<RadarItem> = {}): RadarItem => ({
+  id,
+  story_key: "c".repeat(64),
+  source_id: "escambia-drc",
+  corridor: "pensacola",
+  market_id: null,
+  jurisdiction: "Escambia County",
+  category: "medical",
+  stage: "hearing_scheduled",
+  previous_stage: "filed",
+  stage_changed_at: "2026-12-05T15:00:00Z",
+  signal_tier: 1,
+  confidence: "official",
+  relevance: 90,
+  title: "Westside Outpatient Surgery Center site plan review",
+  summary: "Development review committee set a hearing for a synthetic outpatient surgery center.",
+  location_text: "Synthetic Parkway corridor",
+  source_url: "https://example.test/agenda/101",
+  source_name: "Escambia Development Review Committee",
+  published_at: "2026-12-04T18:00:00Z",
+  detected_at: "2026-12-06T02:00:00Z",
+  my_state: null,
+  ...overrides,
+});
+
+const signalD = item(SIGNAL_D, {
+  title: "14-acre commercial tract closing on Highway 59",
+  corridor: "south-baldwin",
+  category: "land_sale",
+  stage: "land_sold",
+  previous_stage: null,
+  jurisdiction: "Baldwin County",
+  location_text: null,
+  detected_at: "2026-11-20T02:00:00Z",
+});
+
+const feed = (items: RadarItem[] = [item(SIGNAL_A)], next: string | null = null): RadarFeed => ({
+  schema_version: "territory-radar-feed.v1",
+  items,
+  next_before: next,
+  sources: { enabled: 54, ok_last_run: 52, failed_last_run: 2, last_run_finished_at: "2026-12-07T02:14:00Z" },
+});
+
+const json = (status: number, body: unknown) =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+type Handler = (path: string, init: RequestInit) => Response | Promise<Response>;
+type Call = { path: string; method: string; body: unknown };
+
+const dom = new JSDOM("<!doctype html><html><body></body></html>", {
+  url: "https://app.example.test/territory-radar",
+});
+test.after(() => dom.window.close());
+const sheetMedia = { matches: false };
+for (const [name, value] of Object.entries({
+  window: dom.window,
+  document: dom.window.document,
+  location: dom.window.location,
+  history: dom.window.history,
+  HTMLElement: dom.window.HTMLElement,
+  matchMedia: (query: string) => ({
+    matches: query === "(max-width:1023px)" && sheetMedia.matches,
+    addEventListener() {},
+    removeEventListener() {},
+  }),
+}))
+  Reflect.set(globalThis, name, value);
+Reflect.set(dom.window.HTMLDialogElement.prototype, "showModal", function showModal(this: HTMLDialogElement) {
+  this.setAttribute("open", "");
+});
+Reflect.set(dom.window.HTMLDialogElement.prototype, "close", function close(this: HTMLDialogElement) {
+  this.removeAttribute("open");
+});
+
+async function loadScreen(): Promise<typeof Mount> {
+  const result = await build({
+    entryPoints: [fileURLToPath(new URL("../territory-radar.tsx", import.meta.url))],
+    bundle: true,
+    write: false,
+    platform: "node",
+    format: "cjs",
+    packages: "external",
+    jsx: "automatic",
+    logLevel: "silent",
+  });
+  const file = result.outputFiles[0];
+  assert.ok(file, "esbuild produced the screen bundle");
+  const screen = { exports: {} };
+  new Function("require", "module", "exports", file.text)(createRequire(import.meta.url), screen, screen.exports);
+  // The CJS bundle comes directly from the typed src/ui/territory-radar.tsx entry above.
+  const { mountTerritoryRadar } = screen.exports as { mountTerritoryRadar?: typeof Mount };
+  assert.ok(mountTerritoryRadar);
+  return mountTerritoryRadar;
+}
+const mountTerritoryRadar = await loadScreen();
+const { createRadarClient } = await import("./client.ts");
+
+const settle = async (rounds = 6): Promise<void> => {
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  if (rounds > 1) await settle(rounds - 1);
+};
+
+function open(t: TestContext, address: string, handler: Handler, phone = false) {
+  sheetMedia.matches = phone;
+  dom.window.history.replaceState(null, "", address);
+  const body = dom.window.document.body;
+  body.innerHTML = '<div id="header"></div><div id="tabs"></div><div id="host"></div>';
+  const host = dom.window.document.getElementById("host");
+  assert.ok(host);
+  const calls: Call[] = [];
+  const client = createRadarClient(async (path, init) => {
+    calls.push({ path, method: init.method ?? "GET", body: init.body ? JSON.parse(String(init.body)) : null });
+    return handler(path, init);
+  });
+  const screen = mountTerritoryRadar(
+    host,
+    { header: dom.window.document.getElementById("header"), tabs: dom.window.document.getElementById("tabs") },
+    client,
+  );
+  t.after(() => screen.dispose());
+  return { calls, host };
+}
+
+const routes =
+  (answers: {
+    snapshot?: () => Response | Promise<Response>;
+    feed?: (query: URLSearchParams) => Response | Promise<Response>;
+    save?: Handler;
+  }): Handler =>
+  (path, init) => {
+    const url = new URL(path, "https://app.example.test");
+    if (url.pathname.endsWith("/snapshot")) return answers.snapshot?.() ?? json(200, snapshot());
+    if (url.pathname.endsWith("/state")) return answers.save?.(path, init) ?? json(503, {});
+    return answers.feed?.(url.searchParams) ?? json(200, feed());
+  };
+
+const $ = (selector: string) => dom.window.document.querySelector<HTMLElement>(selector);
+const $$ = (selector: string) => [...dom.window.document.querySelectorAll<HTMLElement>(selector)];
+const text = (selector: string) => $(selector)?.textContent ?? "";
+const signal = (id: string) => $(`#host [data-signal-id="${id}"]`);
+const buttonNamed = (label: string, scope = "body") =>
+  $$(`${scope} button`).find((node) => node.textContent?.trim() === label);
+const feedCalls = (calls: Call[]) =>
+  calls.filter(({ path }) => /\/territory-radar\?/.test(path)).map(({ path }) => new URL(path, "https://x.test"));
+
+test("Weekly Snapshot opens by default with Top Don't-Miss, ordered corridors and badged Rumor Watch", async (t) => {
+  const { host } = open(t, "/territory-radar", routes({}));
+  await settle();
+  assert.equal($("#radar-tab-snapshot")?.getAttribute("aria-selected"), "true");
+  assert.equal($("#radar-tab-all")?.getAttribute("aria-selected"), "false");
+  assert.equal(text(".radar-week h2"), "Week of Dec 7");
+  assert.match(text(".radar-week p"), /7 stories · 2 moved stage/);
+
+  const top = $$('[aria-labelledby="radar-top-heading"] [data-signal-id]');
+  assert.deepEqual(
+    top.map((node) => node.dataset.signalId),
+    [SIGNAL_A],
+  );
+  assert.match(top[0]?.textContent ?? "", /Moved from Filed/);
+  assert.match(top[0]?.textContent ?? "", /\+2 sources/);
+  assert.equal(top[0]?.querySelector(".radar-rank")?.textContent, "1");
+
+  const corridors = $$(".radar-corridor h4").map((node) => node.textContent);
+  assert.deepEqual(corridors, ["Pensacola · Escambia", "Eastern Shore · Daphne · Fairhope · Spanish Fort"]);
+  assert.match(text(".radar-corridor:nth-of-type(2)"), /Pinned/);
+
+  const rumor = $('[aria-labelledby="radar-rumor-heading"]');
+  assert.match(rumor?.textContent ?? "", /Unconfirmed — rumors are unverified talk/);
+  const rumorCard = signal(SIGNAL_C);
+  assert.ok(rumorCard?.hasAttribute("data-rumor"));
+  assert.match(rumorCard?.textContent ?? "", /Unconfirmed rumor/);
+  assert.equal(rumorCard?.querySelector(".radar-confidence")?.getAttribute("data-status"), "warn");
+
+  const pill = $(".radar-freshness-pill");
+  assert.match(pill?.textContent ?? "", /^52\/54 sources healthy · 2 failed · Sun 8:14\sPM$/);
+  assert.equal(pill?.getAttribute("data-status"), "warn");
+  pill?.click();
+  await settle(2);
+  assert.match(text("#radar-freshness-note"), /healthy source still publish normally/);
+  assert.ok(host.querySelector(".radar-cards"));
+});
+
+test("a corridor's more link opens All Signals filtered to that corridor", async (t) => {
+  const { calls } = open(t, "/territory-radar", routes({}));
+  await settle();
+  buttonNamed("View 3 more in All Signals")?.click();
+  await settle();
+  assert.equal(dom.window.location.search, "?view=all&corridor=eastern-shore");
+  assert.equal($("#radar-tab-all")?.getAttribute("aria-selected"), "true");
+  const last = feedCalls(calls).at(-1);
+  assert.equal(last?.searchParams.get("corridor"), "eastern-shore");
+  assert.equal(last?.searchParams.get("state"), "active");
+  assert.equal(dom.window.document.querySelector<HTMLSelectElement>("select")?.value, "eastern-shore");
+});
+
+test("the snapshot's missed harvest, quiet week, first run and outage states stay calm", async (t) => {
+  const missed = open(
+    t,
+    "/territory-radar",
+    routes({
+      snapshot: () =>
+        json(200, snapshot({ collector: { last_run_finished_at: "2026-11-30T02:00:00Z", missing: true } })),
+    }),
+  );
+  await settle();
+  assert.match(
+    text('.radar-banner[data-status="warn"]'),
+    /Sunday harvest did not report on schedule\. Last finished Sun, Nov 29/,
+  );
+  assert.ok(signal(SIGNAL_A), "healthy signals stay visible");
+  assert.match(text(".radar-freshness-pill"), /Sunday harvest missed/);
+  assert.equal(missed.calls.length, 2);
+
+  open(
+    t,
+    "/territory-radar",
+    routes({
+      snapshot: () =>
+        json(
+          200,
+          snapshot({ top: [], corridors: [], rumor_watch: [], counts: { stories: 0, items: 0, stage_changes: 0 } }),
+        ),
+    }),
+  );
+  await settle();
+  assert.match(text(".radar-snapshot"), /Quiet week — no new development signals/);
+
+  open(t, "/territory-radar", routes({ snapshot: () => json(404, { error: "not_found" }) }));
+  await settle();
+  assert.match(text("#host"), /No weekly snapshot yet — check All Signals/);
+  buttonNamed("Browse All Signals")?.click();
+  await settle();
+  assert.equal(dom.window.location.search, "?view=all");
+
+  let answer = json(200, snapshot());
+  open(t, "/territory-radar", routes({ snapshot: () => answer }));
+  await settle();
+  answer = json(503, { error: "database_unavailable" });
+  buttonNamed("Refresh")?.click();
+  await settle();
+  assert.match(text('.radar-banner[data-status="danger"]'), /Weekly snapshot may be out of date/);
+  assert.ok(signal(SIGNAL_A), "the last snapshot stays on screen");
+});
+
+test("All Signals syncs filters with the address and Engine, searches after typing stops, and pages by cursor", async (t) => {
+  const { calls } = open(
+    t,
+    "/territory-radar?view=all&confidence=official&state=watching",
+    routes({
+      feed: (query) =>
+        query.get("before")
+          ? json(200, feed([item(SIGNAL_A), signalD]))
+          : json(200, feed([item(SIGNAL_A)], "2026-12-06T02:00:00Z|00000000-0000-4000-8000-00000000a001")),
+    }),
+  );
+  await settle();
+  const first = feedCalls(calls).at(-1);
+  assert.equal(first?.searchParams.get("confidence"), "official");
+  assert.equal(first?.searchParams.get("state"), "watching");
+  assert.equal(first?.searchParams.get("limit"), "50");
+  assert.match(text(".radar-live"), /^1 signal shown$/);
+
+  const category = dom.window.document.querySelectorAll<HTMLSelectElement>("select")[1];
+  assert.ok(category);
+  category.value = "land_sale";
+  category.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+  await settle();
+  assert.equal(dom.window.location.search, "?view=all&confidence=official&state=watching&category=land_sale");
+  assert.equal(feedCalls(calls).at(-1)?.searchParams.get("category"), "land_sale");
+
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const search = dom.window.document.querySelector<HTMLInputElement>("input[type=search]");
+  assert.ok(search);
+  const setValue = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")?.set;
+  setValue?.call(search, "hwy 59");
+  search.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+  await settle(2);
+  const before = feedCalls(calls).length;
+  t.mock.timers.tick(249);
+  await settle(2);
+  assert.equal(feedCalls(calls).length, before, "no search before 250ms");
+  t.mock.timers.tick(1);
+  await settle();
+  assert.equal(feedCalls(calls).at(-1)?.searchParams.get("q"), "hwy 59");
+  assert.match(dom.window.location.search, /q=hwy\+59/);
+  t.mock.timers.reset();
+
+  buttonNamed("Clear filters", ".radar-band")?.click();
+  await settle();
+  assert.equal(dom.window.location.search, "?view=all");
+  assert.equal(search.value, "");
+
+  buttonNamed("Load more signals")?.click();
+  await settle();
+  const page = feedCalls(calls).at(-1);
+  assert.equal(page?.searchParams.get("before"), "2026-12-06T02:00:00Z|00000000-0000-4000-8000-00000000a001");
+  assert.deepEqual(
+    $$(".radar-row").map((row) => row.dataset.signalId),
+    [SIGNAL_A, SIGNAL_D],
+  );
+  assert.ok(!buttonNamed("Load more signals"));
+});
+
+test("unrecognized filters in a link fall back to defaults with a notice", async (t) => {
+  const { calls } = open(t, "/territory-radar?view=all&corridor=atlantis&state=all", routes({}));
+  await settle();
+  assert.equal(dom.window.location.search, "?view=all");
+  assert.match(text(".radar-live"), /not recognized, so they were cleared/);
+  assert.ok(feedCalls(calls).every((url) => !url.searchParams.has("corridor")));
+  assert.ok(feedCalls(calls).every((url) => url.searchParams.get("state") === "active"));
+});
+
+test("the reading pane shows full evidence, a safe source link and Ask Doc, and Escape returns focus", async (t) => {
+  open(t, "/territory-radar", routes({}));
+  await settle();
+  const trigger = signal(SIGNAL_A);
+  trigger?.focus();
+  trigger?.click();
+  await settle();
+  assert.equal(new URLSearchParams(dom.window.location.search).get("item"), SIGNAL_A);
+  const pane = $("aside.v2-pane.radar-pane");
+  assert.ok(pane);
+  assert.equal(dom.window.document.activeElement?.textContent, "Westside Outpatient Surgery Center site plan review");
+  assert.match(pane.textContent ?? "", /Development review committee set a hearing/);
+  assert.match(pane.textContent ?? "", /JurisdictionEscambia County/);
+  assert.match(pane.textContent ?? "", /LocationSynthetic Parkway corridor/);
+  assert.match(pane.textContent ?? "", /Hearing set, moved from Filed on Sat, Dec 5/);
+  assert.match(pane.textContent ?? "", /Source typeAgendas and review committees/);
+  assert.match(pane.textContent ?? "", /Corroboration2 more sources/);
+  const link = pane.querySelector("a[target]");
+  assert.equal(link?.getAttribute("href"), "https://example.test/agenda/101");
+  assert.equal(link?.getAttribute("rel"), "noopener noreferrer");
+  assert.equal(link?.getAttribute("target"), "_blank");
+  const ask = pane.querySelector<HTMLAnchorElement>("a.radar-ask");
+  const askUrl = new URL(ask?.getAttribute("href") ?? "", "https://app.example.test");
+  assert.equal(askUrl.pathname, "/doc-chats");
+  assert.equal(askUrl.search, "");
+  assert.match(new URLSearchParams(askUrl.hash.slice(1)).get("question") ?? "", /Westside Outpatient Surgery Center/);
+  assert.equal(ask?.textContent, "Ask Doc about this signal");
+
+  dom.window.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape" }));
+  await settle();
+  assert.ok(!$("aside.radar-pane"));
+  assert.equal(new URLSearchParams(dom.window.location.search).has("item"), false);
+  assert.ok(dom.window.document.activeElement === signal(SIGNAL_A), "focus returns to the opening card");
+
+  signal(SIGNAL_B)?.click();
+  await settle();
+  const withheld = $("aside.radar-pane");
+  assert.ok(!withheld?.querySelector("a[target]"), "a javascript: source is never a link");
+  assert.match(withheld?.textContent ?? "", /SourceSynthetic regional business journal/);
+});
+
+test("a deep link opens its signal once the reads land, and a phone gets a closable bottom sheet", async (t) => {
+  open(t, `/territory-radar?item=${SIGNAL_C}`, routes({}), true);
+  await settle();
+  const sheet = $("dialog.v2-sheet.radar-sheet");
+  assert.ok(sheet?.hasAttribute("open"));
+  assert.ok(!$("aside.radar-pane"));
+  assert.match(sheet?.textContent ?? "", /Unconfirmed rumor\. Verify before acting on it\./);
+  sheet?.dispatchEvent(new dom.window.Event("cancel", { cancelable: true }));
+  await settle();
+  assert.ok(!$("dialog.radar-sheet"));
+  assert.equal(new URLSearchParams(dom.window.location.search).has("item"), false);
+});
+
+test("Watch saves privately, Dismiss hides the card with Undo, and a failed Pin rolls back", async (t) => {
+  const saves: { state: RadarPartnerState | null }[] = [];
+  let failNext = false;
+  let saved: RadarPartnerState | null = null;
+  const mine = (entry: RadarCard) => (entry.item_id === SIGNAL_A ? { ...entry, my_state: saved } : entry);
+  const { calls } = open(
+    t,
+    `/territory-radar?item=${SIGNAL_A}`,
+    routes({
+      snapshot: () => {
+        const base = snapshot();
+        return json(200, {
+          ...base,
+          top: base.top.map(mine),
+          corridors: base.corridors.map((corridor) => ({ ...corridor, items: corridor.items.map(mine) })),
+        });
+      },
+      save: (_path, init) => {
+        const sent: { state: RadarPartnerState | null } = JSON.parse(String(init.body));
+        saves.push(sent);
+        if (failNext) return json(503, { error: "database_unavailable" });
+        saved = sent.state;
+        return json(200, { item_id: SIGNAL_A, state: sent.state, updated_at: "2026-12-07T13:00:00Z" });
+      },
+    }),
+  );
+  await settle();
+  buttonNamed("Watch", ".radar-pane")?.click();
+  await settle();
+  assert.deepEqual(saves.at(-1), { state: "watching" });
+  assert.equal(buttonNamed("Watch", ".radar-pane")?.getAttribute("aria-pressed"), "true");
+  assert.match(signal(SIGNAL_A)?.textContent ?? "", /Watching/);
+  assert.equal(text(".radar-live"), "Watching this signal.");
+
+  failNext = true;
+  buttonNamed("Pin", ".radar-pane")?.click();
+  await settle();
+  assert.deepEqual(saves.at(-1), { state: "pinned" });
+  assert.equal(buttonNamed("Pin", ".radar-pane")?.getAttribute("aria-pressed"), "false");
+  assert.equal(buttonNamed("Watch", ".radar-pane")?.getAttribute("aria-pressed"), "true", "rolled back to Watching");
+  assert.match(text(".radar-live"), /Couldn't save that change/);
+  assert.ok(buttonNamed("Try again", ".radar-notice"));
+
+  failNext = false;
+  const snapshotsBefore = calls.filter(({ path }) => path.endsWith("/snapshot")).length;
+  buttonNamed("Dismiss", ".radar-pane")?.click();
+  await settle();
+  assert.deepEqual(saves.at(-1), { state: "dismissed" });
+  assert.ok(!signal(SIGNAL_A), "dismissed signals leave the active snapshot");
+  assert.equal(text(".radar-live"), "Signal dismissed.");
+  assert.equal(calls.filter(({ path }) => path.endsWith("/snapshot")).length, snapshotsBefore + 1);
+  buttonNamed("Undo", ".radar-notice")?.click();
+  await settle();
+  assert.deepEqual(saves.at(-1), { state: "watching" });
+  assert.ok(signal(SIGNAL_A), "Undo restores the signal");
+  assert.ok(calls.every(({ method, path }) => method === "GET" || path.endsWith(`/items/${SIGNAL_A}/state`)));
+});
+
+test("sign-out mid-read hides private state, closes the pane and ignores the late answer", async (t) => {
+  let release: (response: Response) => void = () => {};
+  let hold = false;
+  const { calls } = open(
+    t,
+    `/territory-radar?view=all&item=${SIGNAL_A}`,
+    routes({
+      feed: () =>
+        hold
+          ? new Promise<Response>((resolve) => {
+              release = resolve;
+            })
+          : json(200, feed([item(SIGNAL_A, { my_state: "pinned" })])),
+    }),
+  );
+  await settle();
+  assert.ok($("aside.radar-pane"));
+  assert.match($$(".radar-row")[0]?.textContent ?? "", /Pinned/);
+  hold = true;
+  buttonNamed("Refresh")?.click();
+  await settle();
+  const reads = calls.length;
+
+  dom.window.dispatchEvent(new dom.window.Event("doctorcre-session-invalidated"));
+  await settle();
+  assert.ok(!$("aside.radar-pane"));
+  assert.equal($$(".radar-row").length, 0);
+  assert.ok(!$(".radar-freshness-pill"));
+  assert.ok(!$("#radar-tab-all"));
+  assert.match(text(".radar-live"), /Your session ended\. Sign in again/);
+  assert.equal(new URLSearchParams(dom.window.location.search).has("item"), false);
+  release(json(200, feed([item(SIGNAL_A, { my_state: "pinned" })])));
+  await settle();
+  assert.equal($$(".radar-row").length, 0, "no late answer repaints");
+  assert.equal(calls.length, reads, "a retired screen starts no read");
+});
+
+test("the route, navigation, bundle and page register Territory Radar in the v2 shell", async () => {
+  const { routeContract, routeEntries, navigationItems } = await import("../../../js/routes.js");
+  assert.equal(routeContract.routes["/territory-radar"], "territory-radar.html");
+  assert.deepEqual(
+    routeEntries.find(([path]) => path === "/territory-radar"),
+    ["/territory-radar", "territory-radar.html", "/business"],
+  );
+  assert.deepEqual(
+    navigationItems.slice(-4).map(({ label, href }) => `${label} ${href}`),
+    ["Marketing /marketing", "Knowledge /knowledge", "Reports /reports", "Territory Radar /territory-radar"],
+  );
+  const bundle = readFileSync(new URL("../../../scripts/ui-bundle.mjs", import.meta.url), "utf8");
+  assert.match(bundle, /'ui-territory-radar': 'territory-radar',/);
+  const navigation = readFileSync(new URL("../../../js/navigation.js", import.meta.url), "utf8");
+  assert.match(navigation, /"\/territory-radar": "M[^"]+"/);
+  const page = readFileSync(new URL("../../../territory-radar.html", import.meta.url), "utf8");
+  for (const sheet of ["tokens", "primitives", "system", "app-shell", "territory-radar"])
+    assert.match(page, new RegExp(`<link rel="stylesheet" href="/css/${sheet}\\.css">`));
+  assert.match(page, /<div id="appShell"><\/div><script type="module" src="\/js\/app-shell\.js"><\/script>/);
+  assert.match(page, /<script type="module" src="\/js\/ui-territory-radar\.generated\.js" data-page-entry><\/script>/);
+  assert.match(page, /<a class="skip" href="#main">/);
+  assert.match(page, /data-layout-slot="title"/);
+});
