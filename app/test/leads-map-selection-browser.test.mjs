@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, readFile } from 'node:fs/promises';
 import { chromium } from './browser-harness.mjs';
-import { routeLeads } from './leads-browser-fixture.mjs';
+import { chooseFilter, routeLeads } from './leads-browser-fixture.mjs';
 import { workspace, lead, id } from './leads-workspace-fixture.mjs';
 
 for (const width of [1440, 390]) test(`every coincident place member opens its record and restores focus at ${width}px`, async t => {
@@ -21,9 +21,11 @@ for (const width of [1440, 390]) test(`every coincident place member opens its r
   await page.goto('http://localhost/leads');
   await page.getByRole('button', { name: 'Show territory', exact: true }).click();
   await page.locator('.market-marker').waitFor();
-  await page.evaluate(() => leadsRenderer.jumpTo({ center: [-87.2, 30.42], zoom: 11 }));
+  // The framed map refits whenever the docked pane changes its width, so compare cameras with the pane closed.
+  if (await page.locator('#leadDetail').evaluate(node => node.open)) await page.getByRole('button', { name: 'Close lead details', exact: true }).click();
   const canvas = await page.locator('#territoryMap canvas').elementHandle();
-  const camera = await page.evaluate(() => ({ center: leadsRenderer.getCenter().toArray(), zoom: leadsRenderer.getZoom() }));
+  const readCamera = () => page.evaluate(() => ({ center: leadsRenderer.getCenter().toArray().map(n => n.toFixed(9)), zoom: leadsRenderer.getZoom().toFixed(9) }));
+  const camera = await readCamera();
   await page.locator('.market-marker').focus();
   await page.keyboard.press('Enter');
   const chooser = page.getByRole('region', { name: 'Leads in this place', exact: true });
@@ -46,11 +48,11 @@ for (const width of [1440, 390]) test(`every coincident place member opens its r
     else { await member.focus(); await page.keyboard.press('Enter'); }
     await page.locator('#detailStage').waitFor();
     assert.equal(await page.locator('#detailTitle').innerText(), `Dr. Example ${n}`);
-    assert.equal(await page.locator('.lead-card[data-selected="true"]').getAttribute('data-lead-id'), id(n));
+    assert.equal(await page.locator('#leadBoard [data-lead-id]:has(.lead-open[aria-pressed="true"])').getAttribute('data-lead-id'), id(n));
     await page.getByRole('button', { name: 'Close lead details', exact: true }).click();
-    await member.waitFor();
-    assert.equal(await member.evaluate(node => node === document.activeElement), true, 'closing restores the exact member');
-    assert.deepEqual(await page.evaluate(() => ({ center: leadsRenderer.getCenter().toArray(), zoom: leadsRenderer.getZoom() })), camera);
+    // The dialog's close event runs after the click resolves, so wait for focus to land.
+    await page.waitForFunction(lead => document.activeElement?.dataset.mapLead === lead, id(n));
+    assert.deepEqual(await readCamera(), camera);
   }
   assert.equal(await canvas.evaluate(node => node.isConnected), true);
   if (process.env.UI_SCREENSHOT_DIR) {
@@ -93,7 +95,7 @@ test('a cluster zooms once then exposes every nearby place member at terminal zo
     await page.locator('#detailStage').waitFor();
     assert.equal(await page.locator('#detailTitle').innerText(), `Dr. Example ${n}`);
     await page.locator('#closeDetail').click();
-    assert.equal(await member.evaluate(node => node === document.activeElement), true);
+    await page.waitForFunction(lead => document.activeElement?.dataset.mapLead === lead, id(n));
   }
 });
 
@@ -110,7 +112,7 @@ for (const width of [1440, 390]) test(`place members follow filters across marke
   const chooser = page.getByRole('region', { name: 'Leads in this place', exact: true });
   await chooser.waitFor();
   assert.deepEqual(await chooser.locator('[data-map-lead]').evaluateAll(nodes => nodes.map(node => node.dataset.mapLead).sort()), [id(1), id(2), id(3)]);
-  await page.locator('#specialtyFilter').selectOption('Dental');
+  await chooseFilter(page, 'specialty', 'Dental');
   assert.deepEqual(await chooser.locator('[data-map-lead]').evaluateAll(nodes => nodes.map(node => node.dataset.mapLead).sort()), [id(1), id(3)]);
   await chooser.getByRole('button', { name: 'Dr. Example 1', exact: true }).click();
   await page.locator('#detailStage').waitFor();

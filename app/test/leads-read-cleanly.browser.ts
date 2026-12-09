@@ -92,7 +92,7 @@ for (const width of [1280, 1440]) {
       return box.left >= strip.left - 0.5 && box.right <= strip.right + 0.5;
     });
     assert.equal(inside, true, "the chip stays inside the strip");
-    assert.equal(await long.locator("b").textContent(), "3", "the count stays in the chip");
+    assert.equal(await long.locator(".v2-count").textContent(), "3", "the count stays in the chip");
     assert.equal(await long.getAttribute("title"), longMarket);
     assert.equal(await fits.getAttribute("title"), "", "a market that fits has no tip");
     await long.hover();

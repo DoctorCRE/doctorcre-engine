@@ -5,6 +5,8 @@ export const BOARD_STAGES = Object.freeze([
   ["engaged", "Engaged"], ["nurture_drip", "Nurture"], ["opportunity", "Opportunity"],
 ]);
 export const FILTER_STAGES = [...BOARD_STAGES, ["archived", "Archived"]];
+// The board shows five lanes; Nurture leads stay in List and the Stage filter.
+export const LANE_STAGES = Object.freeze(BOARD_STAGES.filter(([key]) => key !== "nurture_drip"));
 export const stageLabel = stage => FILTER_STAGES.find(([key]) => key === stage)?.[1] || ({ do_not_contact: "Do Not Contact", closed_lost: "Nurture", closed_won: "Converted to deal", active_deal: "Deal" }[stage]) || "Unassigned";
 export const normalizedStage = lead => lead.do_not_contact ? "do_not_contact" :
   ["nurture", "closed_lost"].includes(lead.stage) ? "nurture_drip" : lead.stage;

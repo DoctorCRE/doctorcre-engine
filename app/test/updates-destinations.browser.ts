@@ -210,7 +210,7 @@ for (const width of viewports)
       await retry.click();
       await page.getByRole("heading", { name: "Loading notifications…" }).waitFor();
       recovered.resolve({ json: { unread_count: 1, updates: [unread] } });
-      await page.getByRole("heading", { name: unread.title }).waitFor();
+      await page.locator("#feedList").getByRole("heading", { name: unread.title }).waitFor();
       assert.equal(await retry.count(), 0);
       assert.doesNotMatch((await page.locator("main").textContent()) ?? "", /\bunknown\b/i);
       await assertListOnly(page);
@@ -304,15 +304,16 @@ const screenFit = (page: Page) =>
       pageScrolls: scrolls("#appMainSlot") || document.documentElement.scrollHeight > innerHeight,
       sideways: document.documentElement.scrollWidth > innerWidth,
       feedScrolls: scrolls("#feedList"),
-      activityScrolls: scrolls("#activityList"),
       feedTop: Math.round(box("#feedList")?.top ?? 0),
       feedBottom: Math.round(box("#feedList")?.bottom ?? 0),
-      besideFeed: (box("#activityList")?.left ?? 0) > (box("#feedList")?.right ?? Infinity),
+      paneBeside: (box("#updatePane")?.left ?? 0) >= (box("#feedList")?.right ?? Infinity) - 1,
+      paneWidth: Math.round(box("#updatePane")?.width ?? 0),
       tallestRow: Math.round(Math.max(...rows)),
     };
   });
 
 const widthOf = async (locator: Locator) => (await locator.boundingBox())?.width ?? Number.NaN;
+const showActivity = (page: Page) => page.locator('[data-updates-view="activity"]').click();
 
 for (const [width, height] of [
   [1280, 800],
@@ -324,8 +325,14 @@ for (const [width, height] of [
         const { page } = await open(t, width, theme, fullFeed, true, height);
         await page.addInitScript((state) => localStorage.setItem("doctorcre:today", state), today);
         await page.goto(updatesPath);
-        await page.getByRole("heading", { name: `${unread.title} 1`, exact: true }).waitFor({ timeout: 2500 });
-        await page.locator("#activityList > li").first().waitFor();
+        await page
+          .locator("#feedList")
+          .getByRole("heading", { name: `${unread.title} 1`, exact: true })
+          .waitFor({ timeout: 2500 });
+        await page
+          .locator("#updatePaneTitle")
+          .filter({ hasText: `${unread.title} 1` })
+          .waitFor();
         assert.equal(
           await page.getByRole("heading", { level: 1 }).textContent(),
           "Updates 20 unread",
@@ -335,51 +342,69 @@ for (const [width, height] of [
         assert.equal(fit.pageScrolls, false, "the page itself does not scroll");
         assert.equal(fit.sideways, false, "nothing scrolls sideways");
         assert.equal(fit.feedScrolls, true, "the feed scrolls inside itself");
-        assert.equal(fit.activityScrolls, true, "Who did what scrolls inside itself");
-        assert.equal(fit.besideFeed, true, "Who did what sits beside the feed");
+        assert.equal(fit.paneBeside, true, "the first update opens beside the list");
+        assert.equal(fit.paneWidth, 400, "the pane is 400px");
         assert.ok(fit.feedTop <= 112, `the feed starts near the top, not at ${fit.feedTop}px`);
         assert.ok(fit.feedBottom <= height, "the feed ends on screen");
         assert.ok(fit.tallestRow <= 64, `a two-line row is at most 64px, not ${fit.tallestRow}px`);
+        assert.equal(
+          await page.locator(`[data-row="${manyUpdates[0]?.source_id}"]`).getAttribute("data-unread"),
+          "",
+          "arriving does not mark the first update read",
+        );
         await capture(page, `updates-fit-${today === "open" ? "today" : "wide"}`, width, theme);
       });
 
 for (const theme of themes)
-  test(`Updates stacks the feed over Who did what on a phone in ${theme} mode`, async (t) => {
+  test(`Updates is one list with a sheet on a phone in ${theme} mode`, async (t) => {
     const { page } = await open(t, 390, theme, fullFeed);
     await page.goto(updatesPath);
-    await page.getByRole("heading", { name: `${unread.title} 1`, exact: true }).waitFor({ timeout: 2500 });
+    await page
+      .locator("#feedList")
+      .getByRole("heading", { name: `${unread.title} 1`, exact: true })
+      .waitFor({ timeout: 2500 });
     const fit = await screenFit(page);
     assert.equal(fit.sideways, false, "nothing scrolls sideways");
-    assert.equal(fit.feedScrolls, false, "the page scrolls, not a box inside it");
-    assert.equal(fit.besideFeed, false, "Who did what follows the feed");
-    const act = await page.getByRole("button", { name: "Mark read" }).first().boundingBox();
-    assert.ok(act && act.height >= 44, "the row's button is a full touch target");
+    assert.equal(await page.locator("#updatePane").evaluate((node) => node.hasAttribute("open")), false);
+    const row = await page.locator("#feedList > .update-row > .v2-row").first().boundingBox();
+    assert.ok(row && row.height >= 44, "a row is a full touch target");
+    await page.getByRole("button", { name: `${unread.title} 1`, exact: true }).click();
+    const sheet = await page
+      .locator("#updatePane")
+      .evaluate((node) => ({ modal: node.matches(":modal"), sheet: node.classList.contains("v2-sheet") }));
+    assert.deepEqual(sheet, { modal: true, sheet: true }, "a phone reads an update in a sheet");
+    for (const name of ["Acknowledge", "Open record"]) {
+      const box = await page.locator("#updatePaneActions").getByRole("button", { name, exact: true }).boundingBox();
+      assert.ok(box && box.height >= 44, `${name} is a full touch target`);
+    }
     await capture(page, "updates-fit-phone", 390, theme);
   });
 
-test("Updates header shows both buttons whole on a phone with unread updates", async (t) => {
+test("Updates header shows its views and Acknowledge all whole on a phone", async (t) => {
   const { page } = await open(t, 390, "light", fullFeed);
   await page.goto(updatesPath);
-  await page.getByRole("heading", { name: `${unread.title} 1`, exact: true }).waitFor({ timeout: 2500 });
-  for (const name of ["Unread only", "Mark all read"]) {
-    const button = page.getByRole("button", { name, exact: true });
+  await page
+    .locator("#feedList")
+    .getByRole("heading", { name: `${unread.title} 1`, exact: true })
+    .waitFor({ timeout: 2500 });
+  for (const name of ["All", "Activity", "Acknowledge all"]) {
+    const button = page.getByRole("button", { name, exact: true }).filter({ visible: true }).first();
     const fits = await button.evaluate((node) => {
       const box = node.getBoundingClientRect();
-      return node.scrollWidth <= node.clientWidth && box.left >= 0 && box.right < innerWidth;
+      return node.scrollWidth <= node.clientWidth && box.left >= 0 && box.right <= innerWidth && box.height >= 44;
     });
-    assert.equal(fits, true, `${name} shows its whole label inside the screen`);
+    assert.equal(fits, true, `${name} shows its whole label inside the screen at touch size`);
   }
 });
 
-test("an update without an exact record opens inline and can still be marked read", async (t) => {
+test("an update without an exact record opens in the pane and is marked read", async (t) => {
   const fallback = { ...unread, open_url: "/deals?deal=" };
   const { page, sent } = await open(
     t,
     1280,
     "dark",
     {
-      "GET /api/engine/updates": () => ({ json: { unread_count: 1, updates: [fallback] } }),
-      "GET /api/engine/updates/changes": () => ({ json: { changes: [change("Joe", "moved it")], next_before: null } }),
+      "GET /api/engine/updates": () => ({ json: { unread_count: 1, updates: [fallback, seen] } }),
       "POST /api/engine/updates/read": () => ({
         json: { ok: true, updates: [{ id: unread.source_id, read_at: "2026-11-21T12:00:00Z" }], unread_count: 0 },
       }),
@@ -388,31 +413,21 @@ test("an update without an exact record opens inline and can still be marked rea
     800,
   );
   await page.goto(updatesPath);
-  const row = page.locator("#feedList > .update-row").first();
-  const toggle = row.getByRole("button", { name: unread.title });
+  const toggle = page.locator("#feedList").getByRole("button", { name: unread.title, exact: true });
   await toggle.waitFor({ timeout: 2500 });
-  assert.equal(await toggle.getAttribute("aria-expanded"), "false");
-  await row.locator(".note-subject").click();
-  assert.equal(await toggle.getAttribute("aria-expanded"), "true", "a click on the row opens it");
-  await toggle.press("Enter");
-  assert.equal(await toggle.getAttribute("aria-expanded"), "false", "Enter closes it again");
-  await toggle.press("Space");
-  assert.equal(await toggle.getAttribute("aria-expanded"), "true", "Space opens it");
-  assert.equal(await page.getByRole("dialog").count(), 0);
-  assert.equal(await row.getByText(fallback.why, { exact: true }).isVisible(), true);
-  const link = row.getByRole("link", { name: fallback.primary_action });
-  assert.equal(await link.getAttribute("href"), fallback.open_url);
-  assert.equal(await link.getAttribute("target"), "_blank");
-  const change_ = page.locator("#activityList > .update-row").first();
-  await change_.getByRole("button", { name: "moved it" }).click();
-  assert.equal(await change_.locator(".row-more").isVisible(), true, "Who did what rows open the same way");
-
-  await row.getByRole("button", { name: "Mark read", exact: true }).click();
-  await row.getByText("Read at 6:00 AM", { exact: true }).waitFor();
-  assert.equal(await toggle.getAttribute("aria-expanded"), "true", "the row stays open after the save");
+  await page.locator("#updatePaneTitle").filter({ hasText: unread.title }).waitFor();
+  assert.equal(sent.filter(({ key }) => key === "POST /api/engine/updates/read").length, 0, "arrival reads nothing");
+  await page.locator("#feedList").getByRole("button", { name: seen.title, exact: true }).click();
+  // The row toggle stretches over its whole row, so a click on the meta line still lands on it.
+  await page.locator(`[data-row="${unread.source_id}"] > .v2-row`).click({ position: { x: 24, y: 40 } });
+  assert.equal(await toggle.getAttribute("aria-pressed"), "true", "a click anywhere on the row selects it");
+  assert.equal(await page.locator("#updatePane").evaluate((node) => node.matches(":modal")), false);
+  await page.locator("#updatePane").getByText(fallback.why, { exact: true }).waitFor();
+  await page.getByText("Read at 6:00 AM", { exact: true }).waitFor();
   const [save] = sent.filter(({ key }) => key === "POST /api/engine/updates/read");
   assert.deepEqual(save?.body?.update_ids, [unread.source_id]);
   assert.equal(await page.locator("#unreadLine").textContent(), "");
+  assert.equal(await toggle.getAttribute("aria-pressed"), "true", "the row stays selected after the save");
 });
 
 test("Who did what leads with the record and folds a run of one change; an empty feed is one line", async (t) => {
@@ -428,23 +443,17 @@ test("Who did what leads with the record and folds a run of one change; an empty
   });
   await page.goto(updatesPath);
   await page.getByRole("heading", { name: "No notifications", exact: true }).waitFor({ timeout: 2500 });
+  await showActivity(page);
   const rows = page.locator("#activityList > .update-row");
+  await rows.first().waitFor();
   assert.equal(await rows.nth(0).getByRole("heading").textContent(), "Example Dental · moved the deal to LOI");
-  assert.equal(
-    await rows.nth(0).getByRole("link", { name: "Example Dental" }).getAttribute("href"),
-    `/deals?deal=${deal}`,
-  );
   assert.equal(await rows.nth(0).locator(".note-subject").textContent(), "Joe");
-  assert.equal(
-    await rows.nth(0).locator(".row-meta").textContent(),
-    "9:00 AM",
-    "the time sits at the row's end, as in the feed",
-  );
+  assert.equal(await rows.nth(0).locator(".row-clock").textContent(), "9:00 AM", "the time sits at the row's end");
   assert.equal(await rows.count(), 2, "the 24 notes read as one row");
   assert.equal(await rows.nth(1).locator(".note-subject").textContent(), "Dell");
   await rows.nth(1).getByRole("button", { name: "24 records · added a note", exact: true }).click();
-  const records = rows.nth(1).locator(".fold-list a");
-  assert.equal(await records.count(), 24, "it opens to every record");
+  const records = page.locator("#updatePane .fold-list a");
+  assert.equal(await records.count(), 24, "the pane lists every record");
   assert.deepEqual(
     [await records.first().textContent(), await records.first().getAttribute("href")],
     ["Clinic 1", `/deals?deal=${deal}`],
@@ -461,7 +470,7 @@ const byAssistant = (id: string, what: string, record: string) => ({
 });
 for (const width of viewports)
   for (const theme of themes)
-    test(`a run of the assistant's work is one line that opens in place at ${width}px in ${theme} mode`, async (t) => {
+    test(`a run of the assistant's work is one line that opens in the pane at ${width}px in ${theme} mode`, async (t) => {
       const { page } = await open(
         t,
         width,
@@ -484,29 +493,23 @@ for (const width of viewports)
         width === 390 ? 844 : 900,
       );
       await page.goto(updatesPath);
+      await showActivity(page);
       const rows = page.locator("#activityList > .update-row");
       const run = rows.nth(0);
       const line = run.getByRole("button", { name: "The assistant added 2 next steps and moved 1 deal", exact: true });
       await line.waitFor({ timeout: 2500 });
       assert.equal(await rows.count(), 3, "Joe's row splits the run and the lone assistant row stays a normal row");
-      assert.equal(await run.locator(":scope > .note-subject").textContent(), "Example Dental and Example Vision");
-      assert.equal(await run.locator(":scope > .row-meta").textContent(), "9:00 AM", "the time of the newest");
+      assert.equal(await run.locator(".note-subject").textContent(), "Example Dental and Example Vision");
+      assert.equal(await run.locator(".row-clock").textContent(), "9:00 AM", "the time of the newest");
       assert.equal(await rows.nth(1).locator(".note-subject").textContent(), "Joe");
       assert.equal(await rows.nth(2).getByRole("heading").textContent(), "Example Ortho · added a note");
-      const inside = run.locator(".run-list > .update-row");
-      assert.equal(await inside.first().isVisible(), false, "the run starts closed");
       await capture(page, "dl-1679-closed", width, theme);
       await line.focus();
       await page.keyboard.press("Enter");
-      assert.equal(await inside.count(), 3);
-      assert.equal(await inside.nth(2).isVisible(), true, "Enter opens every row the run covers");
-      assert.equal(await inside.nth(1).getByRole("heading").textContent(), "Example Vision · moved the deal to LOI");
-      await inside.nth(1).getByRole("button", { name: "moved the deal to LOI" }).click();
-      assert.equal(await inside.nth(1).locator(".row-more").isVisible(), true, "a row inside opens as it does today");
-      assert.equal(await line.getAttribute("aria-expanded"), "true", "opening a row inside keeps the run open");
+      const inside = page.locator("#updatePane .run-list > li");
+      await inside.first().waitFor();
+      assert.equal(await inside.count(), 3, "the pane lists every change the run covers");
       await capture(page, "dl-1679-open", width, theme);
-      await line.click();
-      assert.equal(await inside.first().isVisible(), false, "a second click closes the run");
     });
 
 test("Updates groups rows by day, marks unread with a dot and keeps row controls quiet", async (t) => {
@@ -538,11 +541,9 @@ test("Updates groups rows by day, marks unread with a dot and keeps row controls
   );
   await page.clock.setFixedTime(new Date("2026-11-25T18:00:00Z"));
   await page.goto(updatesPath);
-  await page.getByRole("heading", { name: "Update 0", exact: true }).waitFor({ timeout: 2500 });
-  await page.locator("#activityList > .update-row").first().waitFor();
+  await page.locator("#feedList").getByRole("heading", { name: "Update 0", exact: true }).waitFor({ timeout: 2500 });
   const headings = ["Today", "Yesterday", "Friday", "Nov 2", "Dec 1, 2025"];
   assert.deepEqual(await page.locator("#feedList > .day-head").allTextContents(), headings);
-  assert.deepEqual(await page.locator("#activityList > .day-head").allTextContents(), headings);
 
   assert.equal(
     await page.locator("#feedList").getByText("Update", { exact: true }).count(),
@@ -551,7 +552,7 @@ test("Updates groups rows by day, marks unread with a dot and keeps row controls
   );
   assert.equal(
     await page
-      .locator("#feedList .severity-chip")
+      .locator("#feedList .v2-tag")
       .allTextContents()
       .then((all) => all.join()),
     "Tour feedback",
@@ -559,21 +560,25 @@ test("Updates groups rows by day, marks unread with a dot and keeps row controls
 
   const row = (title: string) =>
     page.locator("#feedList > .update-row").filter({ has: page.getByRole("heading", { name: title, exact: true }) });
-  const edge = (title: string) => row(title).evaluate((node) => getComputedStyle(node).borderLeftWidth);
-  const dot = (title: string) => row(title).locator(".row-meta .unread-dot");
-  assert.equal(await edge("Update 0"), "0px", "unread is not a warning edge");
-  assert.notEqual(
-    await dot("Update 0").evaluate((node) => getComputedStyle(node).backgroundColor),
-    "rgba(0, 0, 0, 0)",
-    "unread shows a dot",
-  );
+  const dot = (title: string) => row(title).locator(".unread-dot");
+  const style = await dot("Update 0").evaluate((node) => {
+    const { backgroundColor, inlineSize } = getComputedStyle(node);
+    const probe = document.createElement("span");
+    probe.style.backgroundColor = "var(--accent-mark)";
+    document.body.append(probe);
+    const mark = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    return { backgroundColor, inlineSize, mark };
+  });
+  assert.deepEqual([style.backgroundColor, style.inlineSize], [style.mark, "8px"], "unread is an 8px accent dot");
   assert.equal(await dot(seen.title).count(), 0, "a read row has no dot");
   assert.equal(
-    await row("Update 0").locator(".row-meta").getByText("Unread", { exact: true }).count(),
+    await row("Update 0").getByText("Unread", { exact: true }).count(),
     1,
     "a screen reader hears the dot as Unread",
   );
   assert.equal(await row(seen.title).getByText("Unread", { exact: true }).count(), 0);
+  assert.equal(await row("Update 0").getByRole("button").count(), 1, "a row holds no hover-revealed actions");
 
   const clockEdges = (list: string) =>
     page
@@ -581,46 +586,29 @@ test("Updates groups rows by day, marks unread with a dot and keeps row controls
       .evaluateAll((clocks) => clocks.map((clock) => Math.round(clock.getBoundingClientRect().right)));
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 640 });
-    for (const list of ["#feedList", "#activityList"]) {
-      const edges = await clockEdges(list);
-      assert.ok(edges.length > 1, `${list} has rows to compare`);
-      assert.equal(new Set(edges).size, 1, `at ${width} every ${list} time ends at one edge, not ${edges}`);
-    }
+    const edges = await clockEdges("#feedList");
+    assert.ok(edges.length > 1, "the feed has rows to compare");
+    assert.equal(new Set(edges).size, 1, `at ${width} every time ends at one edge, not ${edges}`);
     await capture(page, "updates-days", width, "light");
   }
   await page.setViewportSize({ width: 1280, height: 640 });
-
-  const markRead = await row("Update 0").getByRole("button", { name: "Mark read", exact: true }).boundingBox();
-  assert.ok(
-    markRead && markRead.height >= 28 && markRead.height <= 32 && markRead.width <= 32,
-    "Mark read is a small control",
-  );
-  const decoration = (locator: ReturnType<Page["locator"]>) =>
-    locator.first().evaluate((node) => getComputedStyle(node).textDecorationLine);
-  assert.equal(await decoration(row("Update 0").getByRole("link")), "none", "the row's link is quiet until hovered");
-  assert.equal(
-    await decoration(page.locator("#activityList a.row-lead")),
-    "none",
-    "a record name is quiet until hovered",
-  );
+  await showActivity(page);
+  await page.locator("#activityList > .update-row").first().waitFor();
+  assert.deepEqual(await page.locator("#activityList > .day-head").allTextContents(), headings);
   assert.equal(
     await page
-      .locator("main")
       .getByText(/^As of /)
+      .filter({ visible: true })
       .count(),
     1,
     "one As of for the page",
   );
-  assert.equal(
-    await page.getByRole("button", { name: "Refresh", exact: true }).locator("svg.app-refresh-icon").count(),
-    1,
-  );
 });
 
-test("Mark read by keyboard keeps focus on its row, or the next row when it leaves", async (t) => {
+test("E acknowledges the selected update and keeps focus in the list", async (t) => {
   const second = { ...seen, read_at: null };
   let gone = false;
-  const { page } = await open(t, 1280, "dark", {
+  const { page, sent } = await open(t, 1280, "dark", {
     "GET /api/engine/updates": () => ({ json: { unread_count: 2, updates: gone ? [second] : [unread, second] } }),
     "POST /api/engine/updates/read": (request) => {
       const [id] = request.postDataJSON().update_ids;
@@ -631,22 +619,23 @@ test("Mark read by keyboard keeps focus on its row, or the next row when it leav
     },
   });
   await page.goto(updatesPath);
-  const focused = () =>
-    page.evaluate(
-      () =>
-        `${document.activeElement?.closest("[data-row]")?.getAttribute("data-row")} ${document.activeElement?.className}`,
-    );
-  const markRead = (id: string) =>
-    page.locator(`[data-row="${id}"]`).getByRole("button", { name: "Mark read", exact: true });
-  await markRead(unread.source_id).press("Enter", { timeout: 2500 });
+  await page.locator('[data-updates-view="needs"]').click({ timeout: 2500 });
+  await page.locator("#updatePaneTitle").filter({ hasText: unread.title }).waitFor();
+  const primary = page.locator("#updatePaneActions [data-pane-primary]");
+  assert.equal(await primary.textContent(), "Acknowledge");
+  assert.match((await primary.getAttribute("class")) ?? "", /v2-btn--primary/, "Acknowledge leads under Unread");
+  await page.locator("#feedList").getByRole("button", { name: unread.title, exact: true }).focus();
+  await page.keyboard.press("e");
   await page.locator(`[data-row="${unread.source_id}"]`).waitFor({ state: "detached" });
-  assert.equal(await focused(), `${second.source_id} row-toggle`, "focus moves to the next row");
-  await markRead(second.source_id).press("Enter");
-  await page.getByText("Read at 6:00 AM", { exact: true }).waitFor();
-  assert.equal(await focused(), `${second.source_id} row-toggle`, "focus stays on the same row");
+  assert.ok(sent.some(({ key }) => key === "POST /api/engine/updates/read"));
+  assert.equal(
+    await page.evaluate(() => document.activeElement?.closest("#feedList, #updatePane")?.id ?? null),
+    "feedList",
+    "focus stays in the list",
+  );
 });
 
-test("an activity change stays open when a refresh brings a newer one", async (t) => {
+test("a selected activity change stays selected when a refresh brings a newer one", async (t) => {
   const first = change("Joe", "changed the phase");
   const second = { ...change("Joe", "added a note"), changed_at: "2026-11-20T16:00:00Z" };
   let changes = [first];
@@ -654,14 +643,15 @@ test("an activity change stays open when a refresh brings a newer one", async (t
     "GET /api/engine/updates/changes": () => ({ json: { changes, next_before: null } }),
   });
   await page.goto(updatesPath);
-  const older = page.getByRole("button", { name: "changed the phase", exact: true });
+  await showActivity(page);
+  const older = page.getByRole("button", { name: "Example Dental · changed the phase", exact: true });
   await older.click({ timeout: 2500 });
   changes = [second, first];
-  await page.getByRole("button", { name: "Refresh", exact: true }).click();
-  const newer = page.getByRole("button", { name: "added a note", exact: true });
+  await page.locator("#retryRead").click();
+  const newer = page.getByRole("button", { name: "Example Dental · added a note", exact: true });
   await newer.waitFor();
   assert.deepEqual(
-    [await older.getAttribute("aria-expanded"), await newer.getAttribute("aria-expanded")],
+    [await older.getAttribute("aria-pressed"), await newer.getAttribute("aria-pressed")],
     ["true", "false"],
   );
 });
@@ -684,6 +674,14 @@ const savedFields = (sent: { key: string; body: Record<string, unknown> | null }
       return fields;
     });
 
+const selectUpdate = (page: Page, title: string) =>
+  page.locator("#feedList").getByRole("button", { name: title, exact: true }).click({ timeout: 2500 });
+// A row opens its update in the pane; the pane's Open record puts the record beside the list.
+const openRecordFrom = async (page: Page, title: string) => {
+  await selectUpdate(page, title);
+  await page.locator("#updatePaneActions").getByRole("button", { name: "Open record", exact: true }).click();
+};
+
 test("Updates lists the partner's engine updates with the unread count", async (t) => {
   const { page, sent, verbs } = await open(t, 390, "dark", {
     "GET /api/engine/updates": () => ({ json: { unread_count: 1, updates: [unread, seen, seen] } }),
@@ -692,14 +690,10 @@ test("Updates lists the partner's engine updates with the unread count", async (
     if (location.pathname === "/updates") history.replaceState(null, "", "/updates?mode=live");
   });
   await page.goto(updatesPath);
-  await page.getByRole("heading", { name: unread.title }).waitFor({ timeout: 2500 });
+  await page.locator("#feedList").getByRole("heading", { name: unread.title }).waitFor({ timeout: 2500 });
   assert.equal(await page.locator("#unreadLine").textContent(), "1 unread");
-  assert.equal(await page.getByText(unread.why, { exact: true }).count(), 1);
-  const open_ = page.getByRole("link", { name: "Open checklist item" });
-  assert.equal(await open_.getAttribute("href"), unread.open_url);
-  assert.equal(await page.getByRole("heading", { name: seen.title }).count(), 1);
-  assert.equal(await page.getByRole("link", { name: "Review feedback" }).getAttribute("href"), seen.open_url);
-  await page.getByText("No recent activity", { exact: true }).waitFor();
+  assert.equal(await page.locator("#feedList").getByText(unread.why, { exact: true }).count(), 1);
+  assert.equal(await page.locator("#feedList").getByRole("heading", { name: seen.title }).count(), 1);
   assert.equal(await page.locator("#prefForm").count(), 0, "settings live on their own page");
   assert.deepEqual([...new Set(sent.map(({ key }) => key))].sort(), [
     "GET /api/engine/preferences",
@@ -707,36 +701,53 @@ test("Updates lists the partner's engine updates with the unread count", async (
     "GET /api/engine/updates/changes",
   ]);
   assert.deepEqual(verbs, []);
-  const unreadCard = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: unread.title }) });
-  assert.equal(await unreadCard.getByText("9:00 AM", { exact: true }).count(), 1);
-  assert.equal(await unreadCard.getByRole("button", { name: "Mark read", exact: true }).count(), 1);
-  assert.equal(await page.getByText("Read at 10:00 AM", { exact: true }).count(), 1);
+  const unreadRow = page
+    .locator("#feedList > .update-row")
+    .filter({ has: page.getByRole("heading", { name: unread.title }) });
+  assert.equal(await unreadRow.getByText("9:00 AM", { exact: true }).count(), 1);
+  await page.locator("#feedList").getByRole("button", { name: seen.title, exact: true }).click();
+  const sheet = page.locator("#updatePane");
+  await sheet.getByText("Read at 10:00 AM", { exact: true }).waitFor();
+  // Open record goes beside the list when the record panel knows the record, so it may be a link or a button.
+  const openRecord = sheet.getByText("Open record", { exact: true });
+  assert.equal(
+    await openRecord.evaluate((node) => node.getAttribute("href") ?? node.getAttribute("data-href")),
+    seen.open_url,
+  );
 });
 
 test("opening an unread update uses the saved read time and returned badge count", async (t) => {
-  const { page, sent } = await open(t, 390, "dark", {
-    "GET /api/engine/updates": () => ({ json: { unread_count: 3, updates: [unread] } }),
-    "POST /api/engine/updates/read": () => ({
-      json: { ok: true, updates: [{ id: unread.source_id, read_at: "2026-11-21T12:00:00Z" }], unread_count: 2 },
-    }),
-    [`GET /api/engine/deals/${deal}`]: () => ({ json: { deal_id: deal, name: "Example Dental" } }),
-  });
+  const { page, sent } = await open(
+    t,
+    1280,
+    "dark",
+    {
+      "GET /api/engine/updates": () => ({ json: { unread_count: 3, updates: [unread, seen] } }),
+      "POST /api/engine/updates/read": () => ({
+        json: { ok: true, updates: [{ id: unread.source_id, read_at: "2026-11-21T12:00:00Z" }], unread_count: 2 },
+      }),
+      [`GET /api/engine/deals/${deal}`]: () => ({ json: { deal_id: deal, name: "Example Dental" } }),
+    },
+    true,
+    800,
+  );
   await page.goto(updatesPath);
-  await page.getByRole("button", { name: "Mark all read" }).waitFor({ timeout: 2500 });
-  await page.getByRole("link", { name: "Open checklist item" }).click();
-  const panel = page.getByRole("dialog");
-  await panel.getByRole("heading", { name: "Example Dental" }).waitFor();
-  assert.equal(new URL(page.url()).searchParams.get("beside"), `deal:${deal}`);
-  assert.equal(page.context().pages().length, 1);
-  await panel.getByRole("button", { name: "Close record" }).click();
-  await page.getByText("Read at 6:00 AM", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Acknowledge all" }).waitFor({ timeout: 2500 });
+  await selectUpdate(page, seen.title);
+  await selectUpdate(page, unread.title);
+  await page.locator("#updatePane").getByText("Read at 6:00 AM", { exact: true }).waitFor();
   assert.equal(await page.locator("#navUnreadBadge").getAttribute("aria-label"), "2 unread notifications");
   const [save] = sent.filter(({ key }) => key === "POST /api/engine/updates/read");
   assert.deepEqual(save?.body?.update_ids, [unread.source_id]);
   assert.match(String(save?.body?.idempotency_key), /^[0-9a-f-]{36}$/);
+  await page.locator("#updatePaneActions").getByRole("button", { name: "Open record", exact: true }).click();
+  const panel = page.getByRole("dialog", { name: "Example Dental" });
+  await panel.getByRole("heading", { name: "Example Dental" }).waitFor();
+  assert.equal(new URL(page.url()).searchParams.get("beside"), `deal:${deal}`);
+  assert.equal(page.context().pages().length, 1);
 });
 
-test("Mark all read reuses the key after an unanswered save", async (t) => {
+test("Acknowledge all reuses the key after an unanswered save", async (t) => {
   const second = { ...seen, read_at: null, unseen: true };
   const shown = [unread, second];
   const readAt = "2026-11-21T12:00:00Z";
@@ -753,7 +764,7 @@ test("Mark all read reuses the key after an unanswered save", async (t) => {
         : { json: { ok: true, replayed: true, cutoff: readAt, marked_count: 2 } },
   });
   await page.goto(updatesPath);
-  await page.getByRole("button", { name: "Mark all read", exact: true }).click({ timeout: 2500 });
+  await page.getByRole("button", { name: "Acknowledge all", exact: true }).click({ timeout: 2500 });
   await page.getByRole("button", { name: "Check outcome" }).click();
   await page.locator("#unreadLine:empty").waitFor({ state: "attached" });
   const writes = sent.filter(({ key }) => key === "POST /api/engine/updates/read-all").map(({ body }) => body);
@@ -768,52 +779,56 @@ test("checking a read outcome keeps the badge from counting an already read upda
   const second = { ...seen, read_at: null, unseen: true };
   let firstSaved = false;
   let secondSaved = false;
-  const { page } = await open(t, 390, "dark", {
-    "GET /api/engine/updates": () => ({
-      json: {
-        unread_count: 2 - Number(firstSaved) - Number(secondSaved),
-        updates: [
-          { ...unread, read_at: firstSaved ? firstReadAt : null },
-          { ...second, read_at: secondSaved ? secondReadAt : null },
-        ],
+  const { page } = await open(
+    t,
+    1280,
+    "dark",
+    {
+      "GET /api/engine/updates": () => ({
+        json: {
+          unread_count: 2 - Number(firstSaved) - Number(secondSaved),
+          updates: [
+            { ...unread, read_at: firstSaved ? firstReadAt : null },
+            { ...second, read_at: secondSaved ? secondReadAt : null },
+          ],
+        },
+      }),
+      "POST /api/engine/updates/read": (request) => {
+        const [id] = request.postDataJSON().update_ids;
+        if (id === second.source_id) {
+          secondSaved = true;
+          return { json: { ok: true, unread_count: 0, updates: [{ id, read_at: secondReadAt }] } };
+        }
+        if (firstSaved) {
+          return { json: { ok: true, replayed: true, unread_count: 1, updates: [{ id, read_at: firstReadAt }] } };
+        }
+        firstSaved = true;
+        return { status: 503, json: { error: "unavailable" } };
       },
-    }),
-    "POST /api/engine/updates/read": (request) => {
-      const [id] = request.postDataJSON().update_ids;
-      if (id === second.source_id) {
-        secondSaved = true;
-        return { json: { ok: true, unread_count: 0, updates: [{ id, read_at: secondReadAt }] } };
-      }
-      if (firstSaved) {
-        return { json: { ok: true, replayed: true, unread_count: 1, updates: [{ id, read_at: firstReadAt }] } };
-      }
-      firstSaved = true;
-      return { status: 503, json: { error: "unavailable" } };
     },
-  });
+    true,
+    800,
+  );
   await page.goto(updatesPath);
-  const markRead = (title: string) =>
-    page
-      .getByRole("listitem")
-      .filter({ has: page.getByRole("heading", { name: title, exact: true }) })
-      .getByRole("button", { name: "Mark read", exact: true });
-  await markRead(unread.title).click();
+  await page.locator("#updatePaneTitle").filter({ hasText: unread.title }).waitFor({ timeout: 2500 });
+  await page.locator("#updatePaneActions").getByRole("button", { name: "Acknowledge", exact: true }).click();
   const check = page.getByRole("button", { name: "Check outcome" });
   await check.waitFor();
-  await markRead(second.title).press("Enter");
-  await page.getByText("Read at 7:00 AM", { exact: true }).waitFor();
+  await selectUpdate(page, second.title);
+  const pane = page.locator("#updatePane");
+  await pane.getByText("Read at 7:00 AM", { exact: true }).waitFor();
   const badge = page.locator("#navUnreadBadge");
   assert.equal(await badge.getAttribute("aria-label"), null);
 
   await check.click();
-  await page.getByText("Read at 6:00 AM", { exact: true }).waitFor();
-  assert.equal(await page.getByText("Read at 7:00 AM", { exact: true }).count(), 1);
+  await selectUpdate(page, unread.title);
+  await pane.getByText("Read at 6:00 AM", { exact: true }).waitFor();
   assert.equal(await badge.getAttribute("aria-label"), null);
 });
 
 test("a missing update reloads the feed and badge", async (t) => {
   let missing = false;
-  const { page } = await open(t, 390, "dark", {
+  const { page } = await open(t, 1280, "dark", {
     "GET /api/engine/updates": () => ({ json: missing ? emptyFeed : { unread_count: 1, updates: [unread] } }),
     "POST /api/engine/updates/read": () => {
       missing = true;
@@ -821,9 +836,13 @@ test("a missing update reloads the feed and badge", async (t) => {
     },
   });
   await page.goto(updatesPath);
-  await page.getByRole("button", { name: "Mark read", exact: true }).click({ timeout: 2500 });
+  await page
+    .locator("#updatePaneActions")
+    .getByRole("button", { name: "Acknowledge", exact: true })
+    .click({ timeout: 2500 });
   await page.getByRole("heading", { name: "No updates yet", exact: true }).waitFor();
   assert.equal(await page.locator("#navUnreadBadge").getAttribute("aria-label"), null);
+  assert.equal(await page.locator("#updatePane").evaluate((node) => node.hasAttribute("open")), false);
 });
 
 test("Settings shows the Updates unread count in the navigation from the count endpoint", async (t) => {
@@ -903,12 +922,12 @@ test("reading on a filtered Updates tab refreshes the sidebar badge from the cou
   await page.goto(`${updatesPath}&updates=tour_feedback`);
   const badge = page.locator("#navUnreadBadge");
   await page.locator("#navUnreadBadge[aria-label='4 unread notifications']").waitFor({ state: "attached" });
-  await page.getByRole("button", { name: "Mark read", exact: true }).click();
+  await page.locator("#updatePaneActions").getByRole("button", { name: "Acknowledge", exact: true }).click();
   await page.locator("#navUnreadBadge[aria-label='3 unread notifications']").waitFor({ state: "attached" });
   const failedRefresh = page.waitForResponse(
     (response) => new URL(response.url()).pathname === "/api/engine/updates/count" && response.status() === 503,
   );
-  await page.getByRole("button", { name: "Mark all read", exact: true }).click();
+  await page.getByRole("button", { name: "Acknowledge all", exact: true }).click();
   await (await failedRefresh).text();
   assert.equal(await badge.textContent(), "3");
   assert.equal(await badge.getAttribute("aria-label"), "3 unread notifications");
@@ -1148,15 +1167,29 @@ test("Who did what shows the engine's first page and Show more follows next_befo
     }),
   });
   await page.goto(updatesPath);
-  await page.getByRole("heading", { name: "Example Dental · moved the deal to LOI" }).waitFor();
+  await showActivity(page);
+  await page
+    .locator("#activityList")
+    .getByRole("heading", { name: "Example Dental · moved the deal to LOI" })
+    .waitFor();
   assert.equal(await page.locator("#activityList").getByText("Alex Example", { exact: true }).count(), 1);
+  // The record opens from the pane, so the row carries no link of its own.
+  await page.locator("#activityList").getByRole("button", { name: "Example Dental · moved the deal to LOI" }).click();
+  const openRecord = page.locator("#updatePaneActions").getByText("Open record", { exact: true });
   assert.equal(
-    await page.locator("#activityList").getByRole("link", { name: "Example Dental" }).getAttribute("href"),
+    await openRecord.evaluate((node) => node.getAttribute("href") ?? node.getAttribute("data-href")),
     `/deals?deal=${deal}`,
   );
+  await page.locator("#closeUpdatePane").click();
   await page.getByRole("button", { name: "Show more" }).click();
-  await page.getByRole("heading", { name: "Example Dental · added a note" }).waitFor();
-  assert.equal(await page.getByRole("heading", { name: "Example Dental · moved the deal to LOI" }).count(), 1);
+  await page.locator("#activityList").getByRole("heading", { name: "Example Dental · added a note" }).waitFor();
+  assert.equal(
+    await page
+      .locator("#activityList")
+      .getByRole("heading", { name: "Example Dental · moved the deal to LOI" })
+      .count(),
+    1,
+  );
   assert.equal(await page.getByRole("button", { name: "Show more" }).isVisible(), false);
   assert.deepEqual(
     sent.filter(({ key }) => key === "GET /api/engine/updates/changes").map(({ search }) => search),
@@ -1177,9 +1210,10 @@ test("a rejected activity cursor can be reloaded from the first page", async (t)
     },
   });
   await page.goto(updatesPath);
+  await showActivity(page);
   await page.getByRole("button", { name: "Show more" }).click();
   await page.getByRole("button", { name: "Reload activity" }).click({ timeout: 2500 });
-  await page.getByRole("heading", { name: "Example Dental · opened the deal" }).waitFor();
+  await page.locator("#activityList").getByRole("heading", { name: "Example Dental · opened the deal" }).waitFor();
   assert.equal(await page.getByRole("button", { name: "Show more" }).isVisible(), false);
   assert.deepEqual(
     sent.filter(({ key }) => key.endsWith("/changes")).map(({ search }) => search),
@@ -1251,6 +1285,7 @@ test("automatic refresh fills in new activity and keeps the loaded rows and Show
   });
   await page.clock.install({ time: new Date("2026-11-21T12:00:00Z") });
   await page.goto(updatesPath);
+  await showActivity(page);
   const more = page.getByRole("button", { name: "Show more" });
   const rows = page.locator("#activityList").getByRole("heading");
   await more.click();
@@ -1307,9 +1342,9 @@ for (const [width, height] of [
         height,
       );
       await page.goto(updatesPath);
-      await page.getByRole("button", { name: update.title, exact: true }).click();
+      await openRecordFrom(page, update.title);
 
-      const panel = page.getByRole("dialog");
+      const panel = page.getByRole("dialog", { name: "Example Dental", exact: true });
       await panel.getByRole("heading", { name: "Example Dental", exact: true }).waitFor();
       assert.equal(await panel.getByText(update.title, { exact: true }).isVisible(), true);
       assert.equal(await panel.getByText(update.context_label, { exact: true }).count(), 1);
@@ -1339,7 +1374,8 @@ for (const [width, height] of [
         height,
       );
       await page.goto(updatesPath);
-      const row = page.getByRole("button", { name: checklist.title, exact: true });
+      const row = page.locator("#feedList").getByRole("button", { name: checklist.title, exact: true });
+      await row.waitFor();
       await row.scrollIntoViewIfNeeded();
       const position = () =>
         page.evaluate(() => [
@@ -1353,7 +1389,9 @@ for (const [width, height] of [
         "the row is below the initial view",
       );
       await row.press("Enter");
-      const panel = page.getByRole("dialog");
+      const openRecord = page.locator("#updatePaneActions").getByRole("button", { name: "Open record", exact: true });
+      await openRecord.click();
+      const panel = page.getByRole("dialog", { name: "Example Dental", exact: true });
       await panel.getByRole("heading", { name: "Example Dental" }).waitFor({ timeout: 3500 });
       assert.equal(new URL(page.url()).pathname, "/updates");
       assert.equal(new URL(page.url()).searchParams.get("beside"), `deal:${deal}`);
@@ -1368,7 +1406,9 @@ for (const [width, height] of [
 
       await panel.getByRole("button", { name: "Close record" }).click();
       await panel.waitFor({ state: "hidden" });
-      assert.equal(await row.evaluate((el) => document.activeElement === el), true);
+      // The docked record returns focus to its row; the phone sheet returns it to Open record.
+      const opener = width === 390 ? openRecord : row;
+      assert.equal(await opener.evaluate((el) => document.activeElement === el), true, "focus returns to the opener");
       assert.deepEqual(await position(), before);
     });
 
@@ -1444,6 +1484,14 @@ for (const [width, height] of [
             checkedAt = cutoff;
             return { json: { change_id: "17", checked_at: checkedAt } };
           },
+          // Opening an unread row reads it.
+          "POST /api/engine/updates/read": (request) => ({
+            json: {
+              ok: true,
+              updates: request.postDataJSON().update_ids.map((id: string) => ({ id, read_at: cutoff })),
+              unread_count: 141,
+            },
+          }),
           [readAll]: (request) => {
             assert.equal(request.headers()["x-carr-csrf"], "synthetic");
             marked = true;
@@ -1469,39 +1517,49 @@ for (const [width, height] of [
       await list.getByRole("heading", { name: unread.title }).waitFor({ timeout: 3000 });
       assert.equal(await list.getByRole("heading", { name: attention.title }).count(), 1);
       assert.equal(await list.locator(".day-head").count(), 2);
-      const unreadOnly = page.getByRole("button", { name: "Unread only" });
+      const unreadOnly = page.locator('[data-updates-view="needs"]');
       await unreadOnly.click();
       await list.getByRole("heading", { name: attention.title }).waitFor({ state: "hidden" });
+      const record = page.locator("#updateRecord");
+      const openRecord = page.locator("#updatePaneActions").getByRole("button", { name: "Open record", exact: true });
+      // The phone sheet sits over the band, so it closes before the next scope.
+      const closeSheet = async () => {
+        if (await page.locator("#updatePane").evaluate((el) => el.matches(":modal")))
+          await page.locator("#closeUpdatePane").click();
+      };
+      const filingCount = (text: string) =>
+        page.waitForFunction((text) => document.getElementById("filingCount")?.textContent === text, text);
       await page.getByRole("button", { name: "Your partner", exact: true }).click({ timeout: 3000 });
-      await page.getByText("moved the deal to LOI", { exact: true }).waitFor();
+      await list.getByRole("heading", { name: "Example Dental · moved the deal to LOI", exact: true }).waitFor();
       assert.equal(await page.locator("#unreadLine").textContent(), "");
       await page.getByRole("button", { name: "Show more", exact: true }).click();
-      await page.getByText("renamed the deal", { exact: true }).waitFor();
+      await list.getByRole("heading", { name: "Example Dental · renamed the deal", exact: true }).waitFor();
       assert.ok(sent.some(({ search }) => search === "?scope=partner&before=partner%2Bhistory"));
-      const panel = page.getByRole("dialog");
-      const partnerChange = list.getByRole("button", { name: "renamed the deal", exact: true });
-      await partnerChange.press("Enter");
-      await panel.getByText("renamed the deal", { exact: true }).waitFor();
+      await list.getByRole("button", { name: "Example Dental · renamed the deal", exact: true }).press("Enter");
+      await openRecord.click();
+      await record.getByText("renamed the deal", { exact: true }).waitFor();
       assert.equal(new URL(page.url()).searchParams.get("beside-source"), "partner_change:change:1");
-      await panel.getByRole("button", { name: "Close record" }).click();
-      await panel.waitFor({ state: "hidden" });
+      await record.getByRole("button", { name: "Close record" }).click();
+      await record.waitFor({ state: "hidden" });
+      await closeSheet();
 
       await page.getByRole("button", { name: "Client portal", exact: true }).click();
       await page.getByRole("heading", { name: "Client portal updates are unavailable", exact: true }).waitFor();
       assert.equal(await page.locator("#unreadLine").textContent(), "");
-      assert.equal(await page.getByRole("button", { name: "Mark all read" }).isVisible(), false);
+      assert.equal(await page.getByRole("button", { name: "Acknowledge all" }).isVisible(), false);
 
       await page.getByRole("button", { name: "Filed by the assistant", exact: true }).click();
-      await page.getByText("0 of 1 checked", { exact: true }).waitFor();
-      const filing = list.getByRole("button", { name: "Lease exhibit", exact: true });
-      await filing.click();
-      await panel.getByText("Exact lease exhibit.", { exact: true }).waitFor();
-      assert.equal(await panel.getByRole("link", { name: "Open filing review" }).getAttribute("href"), filingUrl);
-      await panel.getByRole("button", { name: "Close record" }).click();
-      await panel.waitFor({ state: "hidden" });
-      await list.getByRole("button", { name: "Check", exact: true }).click();
-      await page.getByText("1 of 1 checked", { exact: true }).waitFor();
+      await filingCount("0 of 1 checked");
+      await list.getByRole("button", { name: "Lease exhibit", exact: true }).click();
+      await openRecord.click();
+      await record.getByText("Exact lease exhibit.", { exact: true }).waitFor();
+      assert.equal(await record.getByRole("link", { name: "Open filing review" }).getAttribute("href"), filingUrl);
+      await record.getByRole("button", { name: "Close record" }).click();
+      await record.waitFor({ state: "hidden" });
+      await page.locator("#updatePaneActions").getByRole("button", { name: "Check", exact: true }).click();
+      await filingCount("1 of 1 checked");
       assert.ok(sent.some(({ key }) => key === filingCheck));
+      await closeSheet();
 
       await page.getByRole("button", { name: /^Tour feedback/ }).click();
       await page.getByText("142 unread", { exact: true }).first().waitFor();
@@ -1516,18 +1574,22 @@ for (const [width, height] of [
         ]);
       const before = await position();
       await row.press("Enter");
-      await panel.getByRole("heading", { name: "Example Dental" }).waitFor();
+      await openRecord.click();
+      await record.getByRole("heading", { name: "Example Dental" }).waitFor();
       const url = new URL(page.url());
       assert.equal(url.searchParams.get("beside"), `deal:${deal}`);
       assert.equal(url.searchParams.get("beside-source"), `tour_feedback:${seen.source_id}`);
       assert.equal(url.searchParams.get("beside-item"), `property:${property}`);
-      assert.equal(await panel.evaluate((el) => el.matches(":modal")), width === 390);
-      await panel.getByRole("button", { name: "Close record" }).click();
-      await panel.waitFor({ state: "hidden" });
-      assert.equal(await row.evaluate((el) => document.activeElement === el), true);
+      assert.equal(await record.evaluate((el) => el.matches(":modal")), width === 390);
+      await record.getByRole("button", { name: "Close record" }).click();
+      await record.waitFor({ state: "hidden" });
+      // The docked record returns focus to its row; the phone sheet returns it to Open record.
+      const opener = width === 390 ? openRecord : row;
+      assert.equal(await opener.evaluate((el) => document.activeElement === el), true, "focus returns to the opener");
       assert.deepEqual(await position(), before);
       assert.equal(await unreadOnly.getAttribute("aria-pressed"), "true");
-      await page.getByRole("button", { name: "Mark all read", exact: true }).click();
+      await closeSheet();
+      await page.getByRole("button", { name: "Acknowledge all", exact: true }).click();
       await list.getByText("Feedback after cutoff", { exact: true }).waitFor();
       assert.equal(await page.locator("#unreadLine").textContent(), "1 unread");
       const write = sent.find(({ key }) => key === readAll);
@@ -1614,6 +1676,10 @@ for (const action of ["reply", "make-step"] as const) {
             : emptyFeed,
       }),
       [`GET /api/engine/home/cards/partner_ask:${id}`]: () => ({ json: card() }),
+      // Opening the ask reads it.
+      [`POST /api/engine/home/partner-asks/${id}/read`]: () => ({
+        json: { notice_id: id, first_read_at: seen.read_at },
+      }),
       [path]: () => {
         resolved = true;
         return { json: receipt };
@@ -1623,7 +1689,9 @@ for (const action of ["reply", "make-step"] as const) {
     await page.getByRole("button", { name: /^Asks/ }).click({ timeout: 3000 });
     const row = page.locator("#feedList").getByRole("button", { name: "Review the exhibit", exact: true });
     await row.press("Enter");
-    const panel = page.getByRole("dialog");
+    await page.locator("#updatePaneActions").getByRole("button", { name: "Open record", exact: true }).click();
+    const panel = page.locator("#updateRecord");
+    await panel.waitFor();
     assert.equal(new URL(page.url()).searchParams.get("beside-item"), `activity:${note}`);
     const replying = action === "reply";
     await panel.getByRole("button", { name: replying ? "Reply" : "Make it my step", exact: true }).click();
@@ -1643,6 +1711,7 @@ for (const action of ["reply", "make-step"] as const) {
     await panel.waitFor({ state: "hidden" });
     assert.equal(await row.evaluate((el) => el === document.activeElement), true);
     await row.press("Enter");
+    await page.locator("#updatePaneActions").getByRole("button", { name: "Open record", exact: true }).click();
     await result.waitFor();
     assert.equal(
       new URL(page.url()).searchParams.get("beside-item"),
@@ -1729,11 +1798,14 @@ test("Mixed Updates open the exact Doc skill question and result", async (t) => 
   await page.goto(`${fixture.origin}/updates?mode=live`);
   await page.getByRole("button", { name: unread.title }).waitFor({ timeout: 5000 });
   for (const item of docRows) {
-    const link = page.getByRole("link", { name: item.primary_action });
+    // The row opens its sheet; the sheet's link carries the update's own action.
+    await page.locator("#feedList").getByRole("button", { name: item.title, exact: true }).click();
+    const link = page.locator("#updatePaneActions").getByRole("link", { name: item.primary_action });
     assert.equal(await link.getAttribute("href"), item.open_url);
     const [opened] = await Promise.all([page.waitForEvent("popup"), link.click()]);
     await opened.locator("li:focus").getByText(`Reply for ${item.title}`, { exact: true }).waitFor({ timeout: 5000 });
     await opened.close();
+    await page.locator("#closeUpdatePane").click();
   }
 });
 
@@ -1855,6 +1927,20 @@ test("SP-V9 Updates: two step Asks on one deal, same-parent mismatch, access los
       [`GET /api/engine/deals/${deal}`]: () => ({
         json: { deal_id: deal, name: "Example Dental", phase: "LOI", owner: "Dell" },
       }),
+      // Opening a row reads it.
+      ...Object.fromEntries(
+        [ask1Id, ask2Id, ask3Id].map((id) => [
+          `POST /api/engine/home/partner-asks/${id}/read`,
+          () => ({ json: { notice_id: id, first_read_at: seen.read_at } }),
+        ]),
+      ),
+      "POST /api/engine/updates/read": (request) => ({
+        json: {
+          ok: true,
+          unread_count: 110,
+          updates: request.postDataJSON().update_ids.map((id: string) => ({ id, read_at: seen.read_at })),
+        },
+      }),
     },
     true,
     900,
@@ -1864,13 +1950,19 @@ test("SP-V9 Updates: two step Asks on one deal, same-parent mismatch, access los
   await page.goto(updatesPath);
   await page.getByRole("button", { name: /^Asks/ }).click();
   const list = page.locator("#feedList");
-  const panel = page.getByRole("dialog");
+  const panel = page.locator("#updateRecord");
+  // A row opens its update in the pane; the pane's Open record puts the record beside the list.
+  const openRecord = page.locator("#updatePaneActions").getByRole("button", { name: "Open record", exact: true });
+  const openFrom = async (row: Locator) => {
+    await row.click();
+    await openRecord.click();
+  };
 
   const row1 = list.getByRole("button", { name: "Assigned step one", exact: true });
   const row2 = list.getByRole("button", { name: "Assigned step two", exact: true });
   const row3 = list.getByRole("button", { name: "Check lease note", exact: true });
 
-  await row1.click();
+  await openFrom(row1);
   await panel.getByRole("link", { name: "Open assigned step", exact: true }).waitFor();
   const url1 = new URL(page.url());
   assert.equal(url1.searchParams.get("beside"), `deal:${deal}`);
@@ -1885,7 +1977,7 @@ test("SP-V9 Updates: two step Asks on one deal, same-parent mismatch, access los
   await panel.waitFor({ state: "hidden" });
   assert.equal(await row1.evaluate((el) => document.activeElement === el), true);
 
-  await row2.click();
+  await openFrom(row2);
   await panel.getByRole("link", { name: "Open assigned step", exact: true }).waitFor();
   const url2 = new URL(page.url());
   assert.equal(url2.searchParams.get("beside-source"), `partner_ask:${ask2Id}`);
@@ -1905,9 +1997,7 @@ test("SP-V9 Updates: two step Asks on one deal, same-parent mismatch, access los
   await panel.getByRole("button", { name: "Close record" }).click();
   await panel.waitFor({ state: "hidden" });
 
-  const ask3Link = list.locator(`[data-row="${ask3Id}"]`).getByRole("link", { name: "Open source note", exact: true });
-  assert.equal(await ask3Link.getAttribute("target"), null);
-  await ask3Link.click();
+  await openFrom(row3);
   await panel.getByRole("button", { name: "Reply", exact: true }).waitFor();
   assert.equal(page.context().pages().length, 1);
   assert.equal(new URL(page.url()).searchParams.get("beside-source"), `partner_ask:${ask3Id}`);
@@ -1933,7 +2023,7 @@ test("SP-V9 Updates: two step Asks on one deal, same-parent mismatch, access los
   assert.equal(new URL(page.url()).searchParams.has("beside-item"), false);
 
   denyAsk = null;
-  await row3.click();
+  await openFrom(row3);
   await panel.getByRole("button", { name: "Reply", exact: true }).waitFor();
   denyAsk = ask3Id;
   await page.reload();
@@ -1954,11 +2044,7 @@ test("SP-V9 Updates: two step Asks on one deal, same-parent mismatch, access los
   const scrollBefore = await page.evaluate(() => document.querySelector("#feedList")?.scrollTop ?? 0);
   assert.ok(scrollBefore > 0, "scrolled to page 2 row");
 
-  const feedbackLink = list
-    .locator(`[data-row="${seen.source_id}"]`)
-    .getByRole("link", { name: "Review feedback", exact: true });
-  assert.equal(await feedbackLink.getAttribute("target"), null);
-  await feedbackLink.click();
+  await openFrom(olderRow);
   await panel.getByRole("heading", { name: "Example Dental", exact: true }).waitFor();
   assert.equal(page.context().pages().length, 1);
   assert.equal(new URL(page.url()).searchParams.get("beside-source"), `tour_feedback:${seen.source_id}`);
@@ -1974,6 +2060,7 @@ test("SP-V9 Updates: two step Asks on one deal, same-parent mismatch, access los
   assert.equal(await page.evaluate(() => document.querySelector("#feedList")?.scrollTop ?? 0), scrollBefore);
 
   await olderRow.press("Enter");
+  await openRecord.click();
   await panel.getByRole("heading", { name: "Example Dental", exact: true }).waitFor();
   holdFeedbackPage2 = Promise.withResolvers<void>();
   t.after(() => holdFeedbackPage2?.resolve());
@@ -2157,16 +2244,21 @@ test("SP-V9 Updates: unsupported-parent fallback and separate filing review, fil
   await page.goto(updatesPath);
 
   const list = page.locator("#feedList");
-  const panel = page.getByRole("dialog");
+  const panel = page.locator("#updateRecord");
+  const actions = page.locator("#updatePaneActions");
+  const openRecord = actions.getByRole("button", { name: "Open record", exact: true });
+  const filingCount = (text: string) =>
+    page.waitForFunction((text) => document.getElementById("filingCount")?.textContent === text, text);
 
+  // A record the side panel cannot show keeps a plain link to its page.
   await page.getByRole("button", { name: "Your partner", exact: true }).click();
-  const partyRow = list.getByRole("button", { name: "updated contact note", exact: true });
+  const partyRow = list.getByRole("button", { name: "Example Contact · updated contact note", exact: true });
   await partyRow.waitFor();
   assert.equal(await partyRow.getAttribute("aria-haspopup"), null);
   await partyRow.click();
-  assert.equal(await page.getByRole("dialog").count(), 0);
+  assert.equal(await panel.evaluate((el) => el.hasAttribute("open")), false);
   assert.equal(
-    await list.getByRole("link", { name: "Example Contact", exact: true }).getAttribute("href"),
+    await actions.getByRole("link", { name: "Open record", exact: true }).getAttribute("href"),
     `/relationships?node=party:${party}`,
   );
 
@@ -2175,11 +2267,13 @@ test("SP-V9 Updates: unsupported-parent fallback and separate filing review, fil
   await unlinkedFiling.waitFor();
   assert.equal(await unlinkedFiling.getAttribute("aria-haspopup"), null);
   await unlinkedFiling.click();
-  assert.equal(await page.getByRole("dialog").count(), 0);
+  assert.equal(await panel.evaluate((el) => el.hasAttribute("open")), false);
+  assert.equal(await actions.getByText("Open record", { exact: true }).count(), 0);
 
   const visitPostKey = `POST /api/engine/records/deal/${deal}/visits`;
   sent.length = 0;
   await list.getByRole("button", { name: "Lease exhibit", exact: true }).click();
+  await openRecord.click();
   await panel.getByText("Exact lease exhibit.", { exact: true }).waitFor();
   assert.deepEqual(
     sent.filter(({ key }) => key.startsWith("POST ") && key !== visitPostKey).map(({ key }) => key),
@@ -2190,41 +2284,37 @@ test("SP-V9 Updates: unsupported-parent fallback and separate filing review, fil
   await panel.waitFor({ state: "hidden" });
 
   sent.length = 0;
-  await list.locator('[data-row="17"]').getByRole("button", { name: "Check", exact: true }).click();
-  await page.getByText("1 of 2 checked", { exact: true }).waitFor();
+  await actions.getByRole("button", { name: "Check", exact: true }).click();
+  await filingCount("1 of 2 checked");
   assert.deepEqual(
     sent.filter(({ key }) => key.startsWith("POST ")).map(({ key }) => key),
     [filingCheck],
   );
 
-  await page.getByRole("button", { name: "All updates", exact: true }).click();
+  // Opening an unread row reads it; the record beside it adds only the visit.
+  await page.locator('[data-updates-tab="all"]').click();
   const feedbackRow = list.getByRole("button", { name: unreadFeedback.title, exact: true });
   await feedbackRow.waitFor();
   sent.length = 0;
   await feedbackRow.click();
+  await page.locator("#updatePane").getByText("Read at 6:05 AM", { exact: true }).waitFor();
+  await openRecord.click();
   await panel.getByRole("heading", { name: "Example Dental", exact: true }).waitFor();
   assert.deepEqual(
     sent.filter(({ key }) => key.startsWith("POST ") && key !== visitPostKey).map(({ key }) => key),
-    [],
-    "opening a row beside sends no Updates read mark or filing check",
+    ["POST /api/engine/updates/read"],
+    "opening a row reads it and sends no filing check",
   );
   await panel.getByRole("button", { name: "Close record" }).click();
   await panel.waitFor({ state: "hidden" });
   assert.equal(await feedbackRow.evaluate((el) => document.activeElement === el), true);
 
-  sent.length = 0;
-  await list.locator(`[data-row="${seen.source_id}"]`).getByRole("button", { name: "Mark read", exact: true }).click();
-  await list.getByText("Read at 6:05 AM", { exact: true }).waitFor();
-  assert.deepEqual(
-    sent.filter(({ key }) => key.startsWith("POST ")).map(({ key }) => key),
-    ["POST /api/engine/updates/read"],
-  );
-
   await page.getByRole("button", { name: /^Asks/ }).click();
-  await list.getByRole("button", { name: "Ask about lease draft", exact: true }).waitFor();
+  const askRow = list.getByRole("button", { name: "Ask about lease draft", exact: true });
+  await askRow.waitFor();
   sent.length = 0;
-  await list.locator(`[data-row="${askId}"]`).getByRole("button", { name: "Mark read", exact: true }).click();
-  await list.getByText("Read at 6:10 AM", { exact: true }).waitFor();
+  await askRow.click();
+  await page.locator("#updatePane").getByText("Read at 6:10 AM", { exact: true }).waitFor();
   assert.deepEqual(
     sent.filter(({ key }) => key.startsWith("POST ")).map(({ key }) => key),
     [`POST /api/engine/home/partner-asks/${askId}/read`],
@@ -2314,9 +2404,11 @@ test("Attention OS Updates open exact released items and keep quiet activity out
   await page.getByRole("button", { name: "Decide now" }).click();
   await page.locator("#feedList").getByText(unread.title).waitFor();
   await page.getByRole("button", { name: "Sweeps" }).click();
-  const sweep = page.locator("#feedList").getByRole("link", { name: "Open review" });
+  // A computer shows the scope's first row beside the list; a sweep opens its review and has nothing to acknowledge.
+  const actions = page.locator("#updatePaneActions");
+  const sweep = actions.getByRole("link", { name: "Open review" });
   assert.equal(await sweep.getAttribute("href"), `/inbox/card/suggestion%3A${proposal}?exact=1`);
-  assert.equal(await page.locator("#feedList").getByRole("button", { name: "Mark read" }).count(), 0);
+  assert.equal(await actions.getByRole("button", { name: "Acknowledge" }).count(), 0);
   unavailable = true;
   await page.locator("#retryRead").click();
   await page.getByText("Showing the last successful read.").waitFor();
@@ -2335,7 +2427,8 @@ test("Attention OS Updates open exact released items and keep quiet activity out
   await page.getByText("Showing the last successful read.").waitFor({ timeout: 5000 });
   historyUnavailable = false;
   await page.locator("#feedList").getByRole("button", { name: "Updated sample wording" }).press("Enter");
-  const panel = page.getByRole("dialog");
+  await actions.getByRole("button", { name: "Open record", exact: true }).click();
+  const panel = page.locator("#updateRecord");
   await panel.getByRole("heading", { name: "Example Dental" }).waitFor({ timeout: 5000 });
   assert.equal(await panel.getByRole("link", { name: "Open record" }).getAttribute("href"), `/deals?deal=${deal}`);
 });
@@ -2343,7 +2436,7 @@ test("Attention OS Updates open exact released items and keep quiet activity out
 test("Older engine keeps existing Updates and quiet-hours controls", async (t) => {
   const { page, sent } = await open(t, 390, "dark");
   await page.goto(server.origin + "/updates?mode=live&updates=sweep");
-  await page.getByRole("button", { name: "All updates" }).waitFor();
+  await page.locator('[data-updates-view="all"]').waitFor();
   assert.equal(await page.getByRole("button", { name: "Sweeps" }).isVisible(), false);
   assert.equal(
     sent.some(({ search }) => search.includes("attention_tier")),

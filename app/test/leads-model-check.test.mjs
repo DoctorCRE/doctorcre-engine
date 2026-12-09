@@ -209,7 +209,7 @@ test('stage clock orders exact fractional instants before limiting evidence', ()
 test('source email displays the saved summary and original outside the current page, with a body fallback', async () => {
  const dom = new JSDOM(await readFile(new URL('../leads.html', import.meta.url), 'utf8'), { url: 'https://example.test/leads', pretendToBeVisual: true });
  const w = dom.window, d = w.document, board = workspace();
- w.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+ w.HTMLDialogElement.prototype.showModal = w.HTMLDialogElement.prototype.show = function () { this.open = true; };
  w.HTMLDialogElement.prototype.close = function () { this.open = false; };
  const source = { id: id(800), kind: 'email', occurred_at: '2020-01-01T10:00:00Z', summary: 'Saved summary', detail: 'Original email body' };
  const client = { getActor: async () => 'example-partner', getWorkspace: async () => board, getQuietFollowUps: async () => emptyQuietFollowUps(), getLeadDetail: async () => ({ detail: { ...detail(board.leads[0]), correspondence_page: { total: 3, has_more: true, next_cursor: { occurred_at: '2026-09-30T12:00:00Z', id: id(601) } }, source_email: source } }) };

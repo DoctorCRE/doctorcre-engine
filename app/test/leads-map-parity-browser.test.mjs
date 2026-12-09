@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, readFile } from 'node:fs/promises';
 import { chromium } from './browser-harness.mjs';
-import { routeLeads } from './leads-browser-fixture.mjs';
+import { chooseFilter, routeLeads } from './leads-browser-fixture.mjs';
 import { workspace, lead, id, emptyQuietFollowUps } from './leads-workspace-fixture.mjs';
 
 test('lead tasks defer map assets until keyboard reveal and retain filters', async t => {
@@ -16,9 +16,9 @@ test('lead tasks defer map assets until keyboard reveal and retain filters', asy
   });
   await routeLeads(page);
   await page.goto('http://localhost/leads');
-  await page.locator('.lead-card').first().waitFor();
-  await page.locator('#marketFilter').selectOption('Mobile, AL');
-  const ids = () => page.locator('#leadBoard .lead-card').evaluateAll(nodes => nodes.map(node => node.dataset.leadId));
+  await page.locator('#leadBoard [data-lead-id]').first().waitFor();
+  await chooseFilter(page, 'market', 'Mobile, AL');
+  const ids = () => page.locator('#leadBoard [data-lead-id]').evaluateAll(nodes => nodes.map(node => node.dataset.leadId));
   const before = await ids();
   assert.deepEqual(requests, [], 'opening and filtering leads must not request map assets');
   await page.getByRole('button', { name: 'Show territory', exact: true }).focus();
@@ -31,7 +31,7 @@ test('lead tasks defer map assets until keyboard reveal and retain filters', asy
   assert.equal(requests.filter(path => path.endsWith('leads-market-locations.json')).length, 1);
   assert.ok(requests.some(path => path.endsWith('maplibre-gl.mjs')));
   const canvas = await page.locator('#territoryMap canvas').elementHandle();
-  await page.locator('#marketFilter').selectOption('');
+  await chooseFilter(page, 'market', '');
   await page.locator('#refreshBoard').click();
   await page.locator('#leadBoard[aria-busy="false"]').waitFor();
   assert.equal(await canvas.evaluate(node => node.isConnected), true);
@@ -71,8 +71,8 @@ test(`shared market location membership is order independent at ${width}px (reve
   await page.locator('.market-marker').first().waitFor();
   const located = await page.locator('.market-marker').evaluateAll(nodes => nodes.flatMap(node => JSON.parse(node.dataset.leadIds)));
   assert.deepEqual(located, [id(1)], 'only the located lead belongs to a marker');
-  assert.equal(await page.locator('[data-market="Synthetic shared market"] b').innerText(), '2');
-  assert.deepEqual(await page.locator('#leadBoard .lead-card').evaluateAll(nodes => nodes.map(node => node.dataset.leadId).sort()), [id(1), id(2)]);
+  assert.equal(await page.locator('[data-market="Synthetic shared market"] .v2-count').innerText(), '2');
+  assert.deepEqual(await page.locator('#leadBoard [data-lead-id]').evaluateAll(nodes => nodes.map(node => node.dataset.leadId).sort()), [id(1), id(2)]);
   assert.equal(await page.locator('.market-marker b').innerText(), '1');
 });
 
@@ -96,11 +96,11 @@ test('phone All stages count describes the destination membership', async t => {
   const board = { ...workspace(), leads: [lead(1), lead(2, { stage: 'qualified' }), lead(3, { stage: 'engaged' })] };
   await routeLeads(page, { getBoard: () => board });
   await page.goto('http://localhost/leads');
-  await page.locator('.lead-card').first().waitFor();
-  await page.locator('#stageFilter').selectOption('new');
+  await page.locator('#leadBoard [data-lead-id]').first().waitFor();
+  await chooseFilter(page, 'stage', 'new');
   const label = await page.locator('#stageFilter option[value=""]').innerText();
-  await page.locator('#stageFilter').selectOption('');
-  const count = await page.locator('.lead-card:visible').count();
+  await chooseFilter(page, 'stage', '');
+  const count = await page.locator('#leadBoard [data-lead-id]:visible').count();
   assert.equal(count, 3);
   assert.equal(label, `All stages · ${count}`);
 });
@@ -117,16 +117,16 @@ for (const width of [1440, 390]) test(`map marker and board select the same lead
   await page.locator('.market-marker').first().waitFor();
   await page.locator('.market-marker').click();
   await page.locator('#detailStage').waitFor();
-  assert.equal(await page.locator('.lead-card[data-selected="true"]').getAttribute('data-lead-id'), id(1));
+  assert.equal(await page.locator('#leadBoard [data-lead-id]:has(.lead-open[aria-pressed="true"])').getAttribute('data-lead-id'), id(1));
   assert.equal(await page.locator('.market-marker[aria-pressed="true"]').count(), 1);
   await page.locator('#closeDetail').click();
   if (process.env.LEADS_MAP_SCREENSHOT_DIR) {
     await mkdir(process.env.LEADS_MAP_SCREENSHOT_DIR, { recursive: true });
     await page.screenshot({ path: `${process.env.LEADS_MAP_SCREENSHOT_DIR}/leads-map-${width}.png`, fullPage: true });
   }
-  await page.locator(`.lead-card[data-lead-id="${id(2)}"]`).click();
+  await page.locator(`#leadBoard [data-lead-id="${id(2)}"] .lead-open`).click();
   await page.locator('#detailStage').waitFor();
-  assert.equal(await page.locator('.lead-card[data-selected="true"]').getAttribute('data-lead-id'), id(2));
+  assert.equal(await page.locator('#leadBoard [data-lead-id]:has(.lead-open[aria-pressed="true"])').getAttribute('data-lead-id'), id(2));
   assert.equal(await page.locator('.market-marker[aria-pressed="true"]').count(), 0);
 });
 
@@ -140,7 +140,7 @@ for (const width of [1440, 390]) test(`all stage view has identical visible map 
   await page.goto('http://localhost/leads');
   await page.getByRole('button', { name: 'Show territory', exact: true }).click();
   await page.locator('.market-marker').first().waitFor();
-  assert.equal(await page.locator('.lead-card:visible').count(), 2);
+  assert.equal(await page.locator('#leadBoard [data-lead-id]:visible').count(), 2);
 });
 
 const exposeRenderer = page => page.route('**/maplibre-gl.mjs', route => route.fulfill({ contentType: 'text/javascript', body: `
@@ -285,22 +285,24 @@ for (const width of [1440, 390]) test(`market counts, map markers and board IDs 
   await page.getByRole('button', { name: 'Show territory', exact: true }).click();
   await page.locator('.market-marker').first().waitFor();
   const canvas = await page.locator('#territoryMap canvas').elementHandle();
+  // The list holds every stage, Nurture included, so it is the view the matrix compares.
+  if (width > 760) await page.locator('[data-lead-view="list"]').click();
   const results = await page.evaluate(cases => {
     const $ = id => document.getElementById(id);
     const set = (id, value, type = 'change') => { $(id).value = value; $(id).dispatchEvent(new Event(type)); };
     const ids = selector => [...document.querySelectorAll(selector)].map(node => node.dataset.leadId).sort();
     return cases.map(filters => {
       set('stageFilter', filters.stage);
-      set('ownerFilter', filters.owner);
+      document.querySelector(`#ownerScope [data-owner="${CSS.escape(filters.owner)}"]`).click();
       set('marketFilter', filters.market);
       set('leadSearch', filters.search, 'input');
-      const cards = [...document.querySelectorAll('.lead-card')].filter(node => node.getBoundingClientRect().width > 0);
-      const marketCount = [...document.querySelectorAll('#marketCounts b')].reduce((n, node) => n + Number(node.textContent), 0);
+      const cards = [...document.querySelectorAll('#leadBoard [data-lead-id]')].filter(node => node.getBoundingClientRect().width > 0);
+      const marketCount = [...document.querySelectorAll('#marketCounts .v2-count')].reduce((n, node) => n + Number(node.textContent), 0);
       const markers = [...document.querySelectorAll('.market-marker')];
       const located = markers.flatMap(node => JSON.parse(node.dataset.leadIds));
       const selected = cards[0]?.dataset.leadId;
-      cards[0]?.click();
-      const boardHighlight = ids('.lead-card[data-selected="true"]');
+      cards[0]?.querySelector('.lead-open').click();
+      const boardHighlight = ids('#leadBoard [data-lead-id]:has(.lead-open[aria-pressed="true"])');
       const markerHighlight = [...document.querySelectorAll('.market-marker[aria-pressed="true"]')]
         .flatMap(node => JSON.parse(node.dataset.leadIds)).includes(selected);
       $('leadDetail').close();
@@ -333,22 +335,22 @@ for (const width of [1440,390]) test(`marker selection survives matching filters
   await page.goto('http://localhost/leads');
   await page.getByRole('button', { name: 'Show territory', exact: true }).click();
   await page.locator('.market-marker').first().waitFor();
-  await page.locator('#stageFilter').selectOption('qualified', { force: true });
+  await chooseFilter(page, 'stage', 'qualified');
   await page.getByRole('button', { name: 'Mobile, AL: 1 leads · 0 need action', exact: true }).click();
   await page.locator('#detailStage').waitFor();
   assert.equal(await page.locator('#detailTitle').innerText(), 'Dr. Example 2');
   await page.locator('#closeDetail').click();
-  await page.locator('#stageFilter').selectOption('', { force: true });
-  await page.locator('#ownerFilter').selectOption('example-partner', { force: true });
-  assert.equal(await page.locator('.lead-card[data-selected="true"]').getAttribute('data-lead-id'), id(2));
+  await chooseFilter(page, 'stage', '');
+  await chooseFilter(page, 'owner', 'example-partner');
+  assert.equal(await page.locator('#leadBoard [data-lead-id]:has(.lead-open[aria-pressed="true"])').getAttribute('data-lead-id'), id(2));
   assert.equal(await page.locator('.market-marker[aria-pressed="true"]').count(), 1);
-  await page.locator('#ownerFilter').selectOption('other', { force: true });
-  assert.equal(await page.locator('.lead-card[data-selected="true"]').count(), 0);
+  await chooseFilter(page, 'owner', 'other');
+  assert.equal(await page.locator('#leadBoard [data-lead-id]:has(.lead-open[aria-pressed="true"])').count(), 0);
   assert.equal(await page.locator('.market-marker[aria-pressed="true"]').count(), 0);
-  await page.locator('#ownerFilter').selectOption('', { force: true });
-  assert.equal(await page.locator('.lead-card[data-selected="true"]').count(), 0, 'cleared selection does not resurrect');
-  await page.locator('#stageFilter').selectOption('qualified', { force: true });
-  assert.equal(await page.locator('.lead-card:visible').count(), 1);
+  await chooseFilter(page, 'owner', '');
+  assert.equal(await page.locator('#leadBoard [data-lead-id]:has(.lead-open[aria-pressed="true"])').count(), 0, 'cleared selection does not resurrect');
+  await chooseFilter(page, 'stage', 'qualified');
+  assert.equal(await page.locator('#leadBoard [data-lead-id]:visible').count(), 1);
 });
 
 for (const width of [1440, 390]) test(`Leads opens on all of the partners' markets, Mobile to Tallahassee and down the coast, at ${width}px`, async t => {
@@ -366,14 +368,16 @@ for (const width of [1440, 390]) test(`Leads opens on all of the partners' marke
   assert.ok(frame.bounds[1][1] < 34, 'the working frame does not default to northern Alabama and Georgia');
   const canvas = await page.locator('#territoryMap canvas').elementHandle();
   const camera = await page.evaluate(() => ({ center: leadsRenderer.getCenter().toArray(), zoom: leadsRenderer.getZoom() }));
-  await page.locator('#specialtyFilter').selectOption('Dental');
-  await page.locator('#marketFilter').selectOption('Mobile, AL');
-  await page.locator('#marketFilter').selectOption('');
-  await page.locator('#specialtyFilter').selectOption('');
+  await chooseFilter(page, 'specialty', 'Dental');
+  await chooseFilter(page, 'market', 'Mobile, AL');
+  await chooseFilter(page, 'market', '');
+  await chooseFilter(page, 'specialty', '');
   await page.locator('#refreshBoard').click();
   await page.locator('#leadBoard[aria-busy="false"]').waitFor();
   assert.equal(await canvas.evaluate(node => node.isConnected), true);
-  assert.deepEqual(await page.evaluate(() => ({ center: leadsRenderer.getCenter().toArray(), zoom: leadsRenderer.getZoom() })), camera);
+  // The camera stays put; a resize may re-derive it to within floating-point noise.
+  const near = ({ center, zoom }) => [...center, zoom].map(value => Number(value.toFixed(9)));
+  assert.deepEqual(near(await page.evaluate(() => ({ center: leadsRenderer.getCenter().toArray(), zoom: leadsRenderer.getZoom() }))), near(camera));
   await page.evaluate(() => leadsRenderer.jumpTo({ center: [-87.2, 30.38], zoom: 8.5 }));
   const targets = await page.locator('.market-marker').evaluateAll(nodes => nodes.map(node => {
     const r = node.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
