@@ -1,25 +1,23 @@
 # Calendar
 
-Calendar shows when either partner's commitments happen in Central time. Month, Week and Day show Outlook events and meetings, planned tours, and proposed and confirmed critical deal dates. Next-step reminders live on Home. A shared meeting appears once with both owners. A meeting spanning midnight remains on its start day.
+Calendar shows when either partner's commitments happen in Central time: Outlook meetings, planned tours, and proposed and confirmed critical deal dates. Next-step reminders live on Home. A shared meeting appears once with both owners. A meeting spanning midnight stays on its start day.
 
 ## What a partner sees and does
 
-Open **More**, then **Calendar**, from the sidebar or the phone's bottom navigation. On Home, the calendar icon beside the date also opens Calendar.
+Open **Calendar** from the sidebar. On Home, **Open Calendar** in Today's Schedule also opens it.
 
-A phone defaults to List and a computer to Month unless the address names a view. On a phone List keeps its controls on one row without a period or count; Month, Week and Day keep navigation, period, Today and the view switcher on one row. Below 360px wide the view switcher takes its own row.
+The header shows the period, its event count, the pane toggle and **New meeting**, which opens Outlook's new meeting form on the chosen day. The band holds the period stepper with **Today**, **Month / Week / List**, the owner scope and **Filter**, which chooses critical dates, meetings or tours and shows each choice as a chip. The address keeps the view, period, chosen day, owner and filter. The status line shows when Calendar was last updated.
 
-The Calendar toolbar deliberately retains the period count by item type in Month, Week and Day. On a computer the toolbar is one row; a narrow one shows the views as icons. The footer shows when Calendar was last updated. [Header design rule](../design-principles.md#2-header-height-one-bar-and-one-toolbar-row)
+A computer opens on Month and a phone on List unless the address names a view.
 
-From 1024px wide Calendar is one bordered surface that fills the screen without page scroll, and the day's sheet or a List item opens beside it on a seam. Narrower, the day opens as a bottom sheet. A phone, or a turned touch screen, reads Month and Week as rows by day, and the turned screen scrolls to a full-height Day timeline. A list or column that scrolls shows a solid line at the edge that hides more.
+**Month** fills the screen without page scroll. A day shows its date, today in the orange circle, then up to three events and an `N more` line. An event is its title with a type mark: critical dates on the warning tint, proposals in a dashed outline, past meetings and tours in secondary text. **Week** shows the same seven days as an agenda without an hour grid.
 
-The wide Month fits the complete grid on screen, with a per-day overflow count. Day separates timed meetings from all-day entries and preserves real overlaps. Past meetings and tours remain on their scheduled day. **Today** opens and focuses today's Day view without opening its sheet.
+Clicking a day chooses it and the reading pane beside the grid lists every event on it, each linking its record. The pane's actions are **New meeting** on that day and **Add critical date**, which opens Quick Add to choose the deal. Arrow keys move the chosen day. Narrower than 1024px the day opens as a bottom sheet instead.
 
-An item shows its type and owner, the title, its related record, and its time or lateness when known. Keep the selected day and last successful result after a failed refresh and offer Retry. A signed-out view clears private data.
+**List** is a week strip of seven dates over that week's agenda, grouped by day: the time, the title, the record and a `Critical date` tag where it applies. Tapping an event opens its details in a bottom sheet. On a phone the Filter menu also holds the owner scope, and on screens narrower than 360px it holds Month, Week and List too. Month and Week read as rows by day.
+
+Keep the chosen day and the last successful result after a failed refresh and offer Retry. A signed-out view clears private data. Dates with an unreadable day stay reachable from the band rather than being assigned a day.
 
 ## Critical dates
 
-Open a proposal on its deal to confirm or resolve it. Calendar labels proposals and includes them in the toolbar count. Home Coming up and Calendar List show confirmed dates only. Dates with an unreadable day stay reachable from the header rather than being assigned a day.
-
-## Calendar List
-
-List shows upcoming confirmed critical dates. Group by Central time or by deal. Opening the exact item beside List preserves the owner, grouping and position when the partner returns. [Open beside](../side-panel/flows.md)
+Open a proposal on its deal to confirm or resolve it. Calendar labels proposals and counts them in the period's events.

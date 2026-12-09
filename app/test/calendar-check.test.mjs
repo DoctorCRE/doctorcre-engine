@@ -11,18 +11,17 @@ import { hasArtifactPage } from "./artifact-pages-fixture.mjs";
 //   2. the read is honest — a deal that could not be read makes the page
 //      PARTIAL and names the deal, a row with no readable date is listed as
 //      undated instead of being dropped, and a signed-out session shows nothing;
-//   3. the URL is the view's memory (view, anchor, selected day);
-//   4. the motion rule 9293d609: month/week transitions, approach pulses,
-//      hover/press, a staggered entrance under a second, and a reduced-motion
-//      fallback that leaves every date visible.
+//   3. the URL is the view's memory (view, anchor, selected day, owner, kinds);
+//   4. the stylesheet keeps the v2 craft rules: no motion of its own, no
+//      gradients, no edge stripes, token colours and the type ramp.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 import {
-  CALENDAR_VIEWS, addDays, addMonths, approach, calendarHref, calendarPhase,
-  criticalDateEntries, daysBetween, entriesByDay, entryWhen, localToday, monthGrid, motionDirection,
-  ownerNames, parseCalendarState, readCalendar, readMeetings, recordsFor, settleOpenDay, stepAnchor, timelineBlocks, toDay, UNDATED, weekStrip,
+  CALENDAR_VIEWS, addDays, addMonths, calendarHref, calendarPhase,
+  criticalDateEntries, daysBetween, entriesByDay, entryWhen, isPast, localToday, monthGrid,
+  ownerNames, parseCalendarState, readCalendar, readMeetings, recordsFor, settleOpenDay, shownEntries, stepAnchor, toDay, UNDATED, weekStrip,
 } from "../js/calendar-model.js";
 import { uiBundle } from "../scripts/ui-bundle.mjs";
 
@@ -88,44 +87,39 @@ test("the week strip is the anchor's Sunday-first week with a readable range tit
 
 /* ---------------------------------------------------------------- URL memory */
 
-test("the address is the view's memory: view, anchor and selected day round-trip, and junk is dropped", () => {
+test("the address is the view's memory: view, anchor, chosen day, owner and kinds round-trip, and junk is dropped", () => {
   const today = "2026-09-24";
-  assert.deepEqual(parseCalendarState("", today), { view: "month", anchor: today, day: null });
-  assert.deepEqual(parseCalendarState("", today, "list"), { view: "list", anchor: today, day: null });
+  const plain = { view: "month", anchor: today, day: null, owner: "both", kinds: [] };
+  assert.deepEqual(parseCalendarState("", today), plain);
+  assert.deepEqual(parseCalendarState("", today, "list"), { ...plain, view: "list" });
   assert.equal(parseCalendarState("?view=month", today, "list").view, "month");
   assert.equal(parseCalendarState("?day=2026-10-07", today, "list").view, "month");
-  const state = parseCalendarState("?view=week&d=2026-10-05&day=2026-10-07", today);
-  assert.deepEqual(state, { view: "week", anchor: "2026-10-05", day: "2026-10-07" });
-  assert.equal(calendarHref(state), "/calendar?view=week&d=2026-10-05&day=2026-10-07");
+  const state = parseCalendarState("?view=week&d=2026-10-05&day=2026-10-07&owner=dell&kind=meeting,tour", today);
+  assert.deepEqual(state, { view: "week", anchor: "2026-10-05", day: "2026-10-07", owner: "dell", kinds: ["meeting", "tour"] });
+  assert.equal(calendarHref(state), "/calendar?view=week&d=2026-10-05&day=2026-10-07&owner=dell&kind=meeting%2Ctour");
   assert.deepEqual(parseCalendarState(calendarHref(state).split("?")[1], today), state);
-  assert.deepEqual(parseCalendarState("?view=year&d=soon&day=2026-02-30", today), { view: "month", anchor: today, day: null });
-  assert.equal(calendarHref({ view: "month", anchor: today, day: null }), "/calendar?view=month&d=2026-09-24");
-  assert.deepEqual(CALENDAR_VIEWS, ["month", "week", "day"]);
-  const day = parseCalendarState("?view=day&d=2026-10-05&day=undated", today);
-  assert.deepEqual(day, { view: "day", anchor: "2026-10-05", day: UNDATED }, "the undated list survives any move");
-  assert.deepEqual(parseCalendarState(calendarHref(day).split("?")[1], today), day);
-  assert.equal(stepAnchor(day, 1).anchor, "2026-10-06", "a day view steps one day");
-  assert.equal(settleOpenDay({ ...day, day: "2026-10-06" }).day, null, "a day view shows only its own day");
+  assert.deepEqual(parseCalendarState("?view=year&d=soon&day=2026-02-30&owner=sam&kind=step", today), plain);
+  assert.equal(calendarHref(plain), "/calendar?view=month&d=2026-09-24");
+  assert.deepEqual(CALENDAR_VIEWS, ["month", "week", "list"]);
+  const undated = parseCalendarState("?view=list&d=2026-10-05&day=undated", today);
+  assert.equal(undated.day, UNDATED, "the undated list survives any move");
+  assert.deepEqual(parseCalendarState(calendarHref(undated).split("?")[1], today), undated);
+  assert.deepEqual(parseCalendarState("?view=day&d=2026-10-05", today), { ...plain, view: "week", anchor: "2026-10-05", day: "2026-10-05" },
+    "an old Day link opens that day in its week");
 });
 
-test("a day's timeline places meetings by Central minutes and puts overlaps side by side", () => {
-  const meeting = (key, at, end, all_day = false) => ({ key, at, end, all_day });
-  const blocks = timelineBlocks([
-    meeting("a", "2026-10-20T14:00:00Z", "2026-10-20T14:30:00Z"),
-    meeting("b", "2026-10-20T15:00:00Z", "2026-10-20T16:00:00Z"),
-    meeting("c", "2026-10-20T15:30:00Z", null),
-    meeting("d", "2026-10-21T04:30:00Z", "2026-10-21T06:00:00Z"),
-    meeting("e", "2026-10-20T05:00:00Z", "2026-10-21T05:00:00Z", true),
-    { key: "f", day: "2026-10-20" },
-    meeting("g", "2026-10-20T19:00:00Z", "2026-10-20T19:15:00Z"),
-  ]);
-  assert.deepEqual(blocks.map(({ entry, start, end, column, columns }) => [entry.key, start, end, column, columns]), [
-    ["a", 540, 570, 0, 1],
-    ["b", 600, 660, 0, 2],
-    ["c", 630, 660, 1, 2],
-    ["g", 840, 870, 0, 1],
-    ["d", 1410, 1440, 0, 1],
-  ]);
+test("the owner scope and the chosen kinds decide which entries are shown", () => {
+  const entries = [
+    { key: "a", type: "date", owner: "joe" },
+    { key: "b", type: "meeting", owners: ["joe", "dell"] },
+    { key: "c", type: "tour", owners: ["dell"] },
+    { key: "d", type: "date", owner: null },
+  ];
+  const keys = filters => shownEntries(entries, filters).map(entry => entry.key);
+  assert.deepEqual(keys({}), ["a", "b", "c", "d"]);
+  assert.deepEqual(keys({ owner: "dell" }), ["b", "c"], "a shared meeting shows for either partner");
+  assert.deepEqual(keys({ owner: "both", kinds: ["date"] }), ["a", "d"]);
+  assert.deepEqual(keys({ owner: "joe", kinds: ["meeting", "tour"] }), ["b"]);
 });
 
 test("the open day stays only while the shown period holds it", () => {
@@ -135,47 +129,28 @@ test("the open day stays only while the shown period holds it", () => {
   assert.equal(settleOpenDay({ ...open, view: "week", anchor: "2026-10-29" }).day, "2026-10-29", "its week keeps it");
   assert.equal(settleOpenDay({ ...open, view: "week" }).day, null, "another week closes it");
   assert.equal(parseCalendarState("?view=month&d=2026-10-01&day=2026-11-12", "2026-10-20").day, null, "an address cannot open a hidden day");
-  assert.deepEqual(parseCalendarState("?day=2026-12-15", "2026-10-20"), { view: "month", anchor: "2026-12-15", day: "2026-12-15" },
+  assert.deepEqual(parseCalendarState("?day=2026-12-15", "2026-10-20"), { view: "month", anchor: "2026-12-15", day: "2026-12-15", owner: "both", kinds: [] },
     "a link with a day and no anchor opens that day's month");
 });
 
-test("stepping moves a month or a week, and the motion direction follows the step", () => {
+test("stepping moves a month, or a week for Week and List", () => {
   const month = { view: "month", anchor: "2026-09-24", day: null };
   assert.equal(stepAnchor(month, 1).anchor, "2026-10-24");
   assert.equal(stepAnchor(month, -1).anchor, "2026-08-24");
   const week = { view: "week", anchor: "2026-09-24", day: "2026-09-25" };
   assert.equal(stepAnchor(week, 1).anchor, "2026-10-01");
   assert.equal(stepAnchor(week, 1).day, "2026-09-25", "a step keeps the selected day");
-  assert.equal(motionDirection(month, stepAnchor(month, 1)), "forward");
-  assert.equal(motionDirection(month, stepAnchor(month, -1)), "back");
-  assert.equal(motionDirection(month, { ...month, view: "week" }), "zoom-in");
-  assert.equal(motionDirection(week, { ...week, view: "month" }), "zoom-out");
-  assert.equal(motionDirection(month, { ...month, day: "2026-09-02" }), "none", "selecting a day moves nothing");
-  assert.equal(motionDirection(null, month), "enter");
+  assert.equal(stepAnchor({ ...week, view: "list" }, -1).anchor, "2026-09-17");
 });
 
-/* ------------------------------------------------------------ approach pulses */
+/* ------------------------------------------------------------------- the past */
 
-test("a date pulses faster as it approaches, and a settled date never pulses", () => {
+test("a past meeting or tour is past; a critical date stays open until it is resolved", () => {
   const today = "2026-09-24";
-  assert.deepEqual(approach({ day: "2026-09-20", settled: false }, today), { band: "overdue", days: -4, pulse: "urgent", label: "4 days ago" });
-  assert.deepEqual(approach({ day: today, settled: false }, today), { band: "today", days: 0, pulse: "urgent", label: "today" });
-  assert.deepEqual(approach({ day: "2026-09-25", settled: false }, today), { band: "soon", days: 1, pulse: "attention", label: "tomorrow" });
-  assert.equal(approach({ day: "2026-10-01", settled: false }, today).band, "soon", "seven days out is still this week");
-  assert.equal(approach({ day: "2026-10-02", settled: false }, today).band, "near");
-  assert.equal(approach({ day: "2026-10-02", settled: false }, today).pulse, "calm");
-  assert.equal(approach({ day: "2026-10-24", settled: false }, today).band, "near", "thirty days out is near");
-  assert.deepEqual(approach({ day: "2026-12-01", settled: false }, today), { band: "later", days: 68, pulse: "still", label: "in 68 days" });
-  assert.deepEqual(approach({ day: "2026-09-20", settled: true }, today), { band: "settled", days: -4, pulse: "still", label: "4 days ago" });
-  assert.equal(approach({ day: "2026-09-23", settled: false }, today).label, "yesterday");
-});
-
-test("a past meeting or tour is settled; a past step is overdue", () => {
-  const today = "2026-09-24";
-  assert.equal(approach({ day: "2026-09-20", type: "meeting", settled: false }, today).band, "settled");
-  assert.equal(approach({ day: "2026-09-20", type: "tour", settled: false }, today).band, "settled");
-  assert.equal(approach({ day: "2026-09-20", type: "step", settled: false }, today).band, "overdue");
-  assert.equal(approach({ day: today, type: "tour", settled: false }, today).band, "today");
+  assert.equal(isPast({ day: "2026-09-20", type: "meeting" }, today), true);
+  assert.equal(isPast({ day: "2026-09-20", type: "tour" }, today), true);
+  assert.equal(isPast({ day: "2026-09-20", type: "date" }, today), false);
+  assert.equal(isPast({ day: today, type: "meeting" }, today), false);
 });
 
 /* ------------------------------------------------------------- the entries */
@@ -465,93 +440,43 @@ test("the Calendar page carries the shared shell, an accessible grid and an agen
   assert.match(html, /id="calToday"/);
   assert.match(html, /id="calNext"/);
   assert.match(html, /id="calPeriod"[^>]*aria-live="polite"/);
-  assert.match(html, /id="calAgenda"/, "the Coming up list provides shortcuts to upcoming days");
+  assert.match(html, /data-view="list"[^>]*aria-pressed="false"/);
+  assert.match(html, /id="calOwner"[^>]*class="v2-segmented"|class="v2-segmented" id="calOwner"/);
+  assert.match(html, /id="calFilter"/);
+  assert.match(html, /id="calStrip"/, "List has its week strip");
+  assert.match(html, /id="calAgenda"/, "List has its agenda");
   assert.match(html, /id="calUndated"/, "undated rows have a place, so missing is not shown as empty");
-  assert.match(html, /id="dayPanel"/);
+  assert.match(html, /id="calPaneHost"/, "the chosen day reads in the docked pane");
+  assert.match(html, /class="v2-btn v2-btn--secondary" id="calNewMeeting"/, "New meeting is the quiet neutral button, never orange");
+  assert.doesNotMatch(html, /v2-btn--primary/);
   assert.match(html, /<script type="module" src="\/js\/calendar\.js"><\/script>/);
   assert.doesNotMatch(html, /<p class="(?:intro|lede|description)"/);
 });
 
-/* ------------------------------------------------------------------- motion */
+/* ------------------------------------------------------------------- craft */
 
-const css = await read("css/calendar.css");
+const css = (await read("css/calendar.css")).replace(/\/\*[\s\S]*?\*\//g, "");
 
-test("month and week transitions move once, on transform and opacity, with the V2 panel duration", () => {
-  const frames = { forward: "cal-slide-forward", back: "cal-slide-back", "zoom-in": "cal-zoom-in", "zoom-out": "cal-zoom-out" };
-  for (const [direction, frame] of Object.entries(frames)) {
-    assert.match(css, new RegExp(`\\.cal-grid\\[data-enter="${direction}"\\] \\{ animation: ${frame} var\\(--duration-panel\\) var\\(--ease-out\\); \\}`), direction);
-    const body = css.match(new RegExp(`@keyframes ${frame} \\{([^@]*?)\\}\\s*\\}`))?.[1] || "";
-    assert.match(body, /transform: (?:translateX|scale)\(/, `${frame} moves`);
-    assert.doesNotMatch(body.replace(/opacity:[^;]+;|transform:[^;]+;/g, ""), /[a-z-]+:/, `${frame} animates only transform and opacity`);
+test("the Calendar stylesheet keeps the v2 craft rules: flat colour, full rings, the type ramp and no motion of its own", () => {
+  assert.doesNotMatch(css, /gradient\(/i, "no gradients");
+  assert.doesNotMatch(css, /@keyframes|animation|transition/, "motion comes from the primitives only");
+  assert.doesNotMatch(css, /#[\da-f]{3,8}\b|\b(?:rgb|hsl|oklch)a?\(/i, "colours come from tokens");
+  for (const [, property, value] of css.matchAll(/(?:^|[;{])\s*([\w-]+)\s*:\s*([^;{}]+)/gm)) {
+    if (/^border-(?:top|bottom|left|right|(?:inline|block)-(?:start|end))$/.test(property))
+      assert.match(value, /^(?:0|1px solid var\(--line-1\))$/, `${property} is a hairline, never an accent or status stripe`);
+    if (/^font(?:-size)?$/.test(property)) assert.match(value, /^var\(--font-size-(?:small|body|title|figure)\)$/, `${property}: ${value}`);
   }
+  assert.match(css, /\.cal-chip\[data-proposed="true"\] \{[^}]*outline: 1px dashed var\(--ring\)/, "a proposal has a dashed full outline");
+  assert.match(css, /\.cal-chip\[data-kind="date"\] \{[^}]*var\(--warn\) 14%[^}]*color: var\(--warn-ink\)/, "a critical date is on the warning tint");
+  assert.match(css, /\.cal-day-num\[data-today="true"\] \{[^}]*background-color: var\(--accent-mark\)/, "today is in the orange circle");
+  assert.doesNotMatch(css, /:hover/, "nothing appears on hover");
 });
 
-test("a date's nearness is a still shape: no marker loops", () => {
-  assert.doesNotMatch(css, /infinite/, "nothing on the calendar loops");
-  assert.doesNotMatch(css, /breathe|receipt-in/, "the V1 pulse and entrance keyframes are gone");
-  assert.match(css, /\.cal-pulse\[data-pulse="urgent"\][^{]*\{[^}]*border: 3px double/, "urgent is a double ring");
-  assert.match(css, /\.cal-pulse\[data-pulse="attention"\][^{]*\{[^}]*content-box/, "attention is a ringed dot");
-  assert.match(css, /\.cal-pulse\[data-pulse="still"\][^{]*\{[^}]*background: transparent/, "still is a hollow ring");
-});
-
-test("every interactive calendar element answers hover and press with a surface step, never a lift", () => {
-  for (const selector of ["\\.cal-day", "\\.cal-chip", "\\.cal-agenda-item"]) {
-    assert.match(css, new RegExp(`${selector}:hover \\{[^}]*background:`), `${selector} hover`);
-    assert.match(css, new RegExp(`${selector}:active \\{[^}]*background:`), `${selector} press`);
-    assert.doesNotMatch(css, new RegExp(`${selector}:(?:hover|active) \\{[^}]*transform`), `${selector} does not move`);
-  }
-});
-
-test("no staggered entrance: every cell is painted whole", async () => {
-  assert.doesNotMatch(css, /--stagger|animation-delay/);
+test("the Calendar paints every cell whole and writes no inline style", async () => {
   const js = await read("js/calendar.js");
-  assert.doesNotMatch(js, /data-stagger-index|\.style\.(?!setProperty\(["`]--)/, "the calendar writes no inline style beyond the timeline's custom properties");
-  const durations = [...css.matchAll(/var\((--(?:motion|duration)-[a-z]+)\)/g)].map((match) => match[1]);
-  for (const token of durations) assert.match(token, /^--duration-(press|hover|menu|panel)$/, "only the V2 duration tokens");
-});
-
-/**
- * The reduced-motion fallback, FORCED rather than read. The shared floor in
- * css/system.css strips every animation and transition under
- * prefers-reduced-motion: reduce (and data-motion="reduced"). This test does
- * the same to the page sheet — removes every animation and transition
- * declaration — and then checks that what is left shows every date: no rule
- * leaves a cell, chip or agenda row invisible, collapsed or off-screen, which is
- * what a `from { opacity: 0 }` start state would do if a page relied on the
- * animation to reveal content.
- */
-test("reduced motion: forcing the fallback leaves every date visible and every state legible", () => {
-  assert.match(css, /@media \(prefers-reduced-motion: reduce\)/, "the page has its own reduced-motion block");
-  assert.match(css, /:root\[data-motion="reduced"\]/, "the in-app motion preference is honoured too");
-
-  const reducedBlock = css.match(/@media \(prefers-reduced-motion: reduce\) \{([\s\S]*?)\n\}/)?.[1] || "";
-  assert.match(reducedBlock, /animation: none/, "the period move is dropped outright");
-
-  const forced = css
-    .replace(/@keyframes[^{]+\{(?:[^{}]*\{[^}]*\})*[^}]*\}/g, "")
-    .replace(/(?:animation|transition)(?:-[a-z]+)?\s*:[^;}]+;?/g, "");
-  const rules = [...forced.matchAll(/([^{}]+)\{([^{}]*)\}/g)];
-  // `display: none` is not in this list on purpose: the sheet uses it for
-  // layout (the deal name inside a month cell, the weekday header on a phone),
-  // which is identical with motion on or off, and the same text is in the day
-  // panel and the cell's label. The fallback risk is a START state — something
-  // at zero opacity or hidden that only an animation would have revealed.
-  const hides = /opacity:\s*0(?![.\d])|visibility:\s*hidden|transform:\s*scale\(0\)/;
-  for (const [, selector, body] of rules) {
-    if (!/cal-(day|chip|agenda|grid|pulse|week|undated)/.test(selector)) continue;
-    if (/\[hidden\]|:not\(|\.sr-only/.test(selector)) continue;
-    assert.doesNotMatch(body, hides, `${selector.trim()} hides content once motion is gone`);
-  }
-  // The marker shape carries the state; it never depended on motion.
-  assert.match(css, /\.cal-pulse\[data-pulse="urgent"\][^{]*\{[^}]*double/, "urgent is a double ring, readable still");
-  assert.match(css, /\.cal-pulse\[data-pulse="still"\][^{]*\{[^}]*background: transparent/, "still is a hollow dot");
-});
-
-test("reduced motion is honoured by the script too: no programmatic scroll animation or timed reveal", async () => {
-  const js = await read("js/calendar.js");
-  assert.match(js, /prefers-reduced-motion: reduce/);
-  assert.match(js, /data-motion/);
-  assert.doesNotMatch(js, /behavior:\s*["']smooth["']\s*}/, "smooth scrolling is chosen per preference, never hard-coded");
+  assert.doesNotMatch(js, /\.style\./, "the Worker's CSP refuses inline styles");
+  assert.match(js, /cal-day-open v2-day/, "a day is one v2 day button");
+  assert.doesNotMatch(js, /behavior:\s*["']smooth["']/, "no hard-coded smooth scrolling");
 });
 
 test('Calendar bounds its batch read and reports the remaining deals as unread', async () => {
