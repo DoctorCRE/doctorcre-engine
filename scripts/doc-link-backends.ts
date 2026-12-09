@@ -655,6 +655,39 @@ function codexHome() {
 		: join(homedir(), ".codex");
 }
 
+async function sameDirectory(first: string, second: string) {
+	const resolvedFirst = resolve(first);
+	const resolvedSecond = resolve(second);
+	if (resolvedFirst === resolvedSecond) return true;
+	try {
+		const [canonicalFirst, canonicalSecond] = await Promise.all([
+			realpath(resolvedFirst),
+			realpath(resolvedSecond),
+		]);
+		if (canonicalFirst === canonicalSecond) return true;
+		const [infoFirst, infoSecond] = await Promise.all([
+			stat(canonicalFirst),
+			stat(canonicalSecond),
+		]);
+		return infoFirst.dev === infoSecond.dev && infoFirst.ino === infoSecond.ino;
+	} catch (error) {
+		if (error instanceof Error && "code" in error) return false;
+		throw error;
+	}
+}
+
+async function interactiveCodexHome(configuredIsolatedHome?: string) {
+	const personal = join(homedir(), ".codex");
+	const envHome = process.env.CODEX_HOME;
+	if (!envHome) return personal;
+	if (
+		configuredIsolatedHome &&
+		(await sameDirectory(envHome, configuredIsolatedHome))
+	)
+		return personal;
+	return resolve(envHome);
+}
+
 // Review the tool surface against the new release before adding a version.
 export const codexVersion = "0.172.0";
 const codexAuthConfig = [
@@ -723,14 +756,27 @@ const isolatedCodexCatalog = z.object({
 	models: z.array(isolatedCodexModel).min(1),
 });
 
-export async function isCodexCatalogValid(path = codexCatalog) {
+async function readIsolatedCodexCatalog(path = codexCatalog) {
 	try {
-		if (!(await lstat(path)).isFile()) return false;
+		if (!(await lstat(path)).isFile()) return undefined;
 		const parsed = readJson(await readFile(path, "utf8"));
-		return isolatedCodexCatalog.safeParse(parsed).success;
-	} catch {
-		return false;
+		return isolatedCodexCatalog.safeParse(parsed).data;
+	} catch (error) {
+		if (error instanceof Error && "code" in error) return undefined;
+		throw error;
 	}
+}
+
+export async function isCodexCatalogValid(path = codexCatalog) {
+	return (await readIsolatedCodexCatalog(path)) !== undefined;
+}
+
+async function isolatedCodexModelSlug(model: ModelTask["model"]) {
+	if (!model) return undefined;
+	const catalog = await readIsolatedCodexCatalog();
+	if (!catalog) return model;
+	const slugs = catalog.models.map(({ slug }) => slug);
+	return slugs.includes(model) ? model : slugs[0];
 }
 
 function codexEnvironment(home = codexHome()) {
@@ -917,11 +963,16 @@ const codexModels = z.object({
 	}),
 });
 
-async function listCodexModels(binary: string, home?: string) {
-	const isolated = home !== undefined;
+async function listCodexModels(
+	binary: string,
+	home?: string,
+	allowTools = false,
+) {
+	const isolated = !allowTools;
+	const resolvedHome = allowTools ? await interactiveCodexHome(home) : home;
 	const result = await codexRequest(
 		binary,
-		codexEnvironment(home),
+		codexEnvironment(resolvedHome),
 		{
 			method: "model/list",
 			params: { limit: 32, includeHidden: false },
@@ -972,9 +1023,11 @@ export async function checkCodexSignIn(
 	home: string | undefined,
 	allowTools = false,
 ): Promise<SignInStatus | "wrong_version" | "invalid_home"> {
-	const isolatedHome = allowTools ? undefined : await isolatedCodexHome(home);
-	if (!allowTools && !isolatedHome) return "invalid_home";
-	const env = codexEnvironment(allowTools ? undefined : isolatedHome);
+	const resolvedHome = allowTools
+		? await interactiveCodexHome(home)
+		: await isolatedCodexHome(home);
+	if (!allowTools && !resolvedHome) return "invalid_home";
+	const env = codexEnvironment(resolvedHome);
 	const cwd = allowTools ? homedir() : "/";
 	const version = await runCli(binary, ["--version"], 5_000, { env, cwd });
 	if (!version.ok)
@@ -1130,14 +1183,22 @@ function codexRunConfig(task: ModelTask, env: NodeJS.ProcessEnv) {
 	return args;
 }
 
-async function runCodex(binary: string, timeout: number, task: ModelTask) {
-	if (task.nativeSession)
-		return runCodexChat(binary, timeout, task, task.nativeSession);
+async function resolveCodexTask(task: ModelTask) {
 	const home = task.allowTools
-		? undefined
+		? await interactiveCodexHome(task.codexHome)
 		: task.chat
 			? await isolatedCodexHome(task.codexHome)
 			: task.codexHome;
+	const model = task.allowTools
+		? task.model
+		: await isolatedCodexModelSlug(task.model);
+	return { home, model };
+}
+
+async function runCodex(binary: string, timeout: number, task: ModelTask) {
+	if (task.nativeSession)
+		return runCodexChat(binary, timeout, task, task.nativeSession);
+	const { home, model } = await resolveCodexTask(task);
 	if (!task.allowTools && task.chat && !home)
 		return { kind: "startup_failed", reason: codexHomeIssue } as const;
 	const env = codexEnvironment(home);
@@ -1147,7 +1208,7 @@ async function runCodex(binary: string, timeout: number, task: ModelTask) {
 		"--ephemeral",
 		"--skip-git-repo-check",
 		...codexRunConfig(task, env),
-		...(task.model ? ["--model", task.model] : []),
+		...(model ? ["--model", model] : []),
 		...(task.allowTools
 			? ["--sandbox", "danger-full-access", "-c", 'approval_policy="never"']
 			: ["--ignore-user-config", "--ignore-rules", "--sandbox", "read-only"]),
@@ -1218,9 +1279,7 @@ async function runCodexChat(
 	session: NativeSession,
 ): Promise<LinkOutcome> {
 	if (!task.chat || !task.beforePrompt) return { kind: "startup_failed" };
-	const home = task.allowTools
-		? undefined
-		: await isolatedCodexHome(task.codexHome);
+	const { home, model } = await resolveCodexTask(task);
 	if (!task.allowTools && !home)
 		return { kind: "startup_failed", reason: codexHomeIssue };
 	const env = codexEnvironment(home);
@@ -1240,7 +1299,7 @@ async function runCodexChat(
 		approvalPolicy: "never",
 		sandbox,
 		modelProvider: "openai",
-		...(task.model && { model: task.model }),
+		...(model && { model }),
 		...(reuse ? { threadId: session.id, excludeTurns: true } : { ephemeral }),
 		...(session.mode === "fork" && { deferGoalContinuation: true }),
 	};

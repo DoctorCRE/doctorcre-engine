@@ -4,6 +4,7 @@ import {
 	mkdir,
 	mkdtempDisposable,
 	readFile,
+	realpath,
 	writeFile,
 } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -463,4 +464,77 @@ describe("Doc link optional diagram tools", { concurrency: 4 }, () => {
 				],
 			);
 		});
+});
+
+test("Codex interactive chat uses ~/.codex when LaunchAgent sets CODEX_HOME to the isolated home", async (t) => {
+	await using directory = await mkdtempDisposable(
+		join(process.cwd(), ".scratch."),
+	);
+	const isolatedHome = join(directory.path, "doc-codex");
+	await mkdir(isolatedHome, { mode: 0o700 });
+	const canonicalIsolated = await realpath(isolatedHome);
+	const previousCodexHome = process.env.CODEX_HOME;
+	process.env.CODEX_HOME = isolatedHome;
+	t.after(() => {
+		if (previousCodexHome === undefined) delete process.env.CODEX_HOME;
+		else process.env.CODEX_HOME = previousCodexHome;
+	});
+	const binary = await signedInFixture("codex", codex, directory.path);
+	const replies = [
+		claimed("Inspect"),
+		status(204),
+		summaryClaim("Inspect mail"),
+		status(204),
+	];
+	const results: unknown[] = [];
+	await runDocLink(
+		{
+			engine,
+			credential,
+			default_backend: "codex",
+			backends: [{ backend: "codex", binary }],
+			codex_home: isolatedHome,
+		},
+		{
+			now: () => 60_000,
+			wait: async () => {},
+			async fetch(url, init) {
+				const request = new Request(url, init);
+				const path = new URL(request.url).pathname;
+				if (path.endsWith("/mcp"))
+					return Response.json({
+						id: 1,
+						result: { serverInfo: { name: "doctorcre-doc" } },
+					});
+				if (path.endsWith("/result")) {
+					const body: unknown = await request.json();
+					if (!z.object({ kind: z.literal("started") }).safeParse(body).success)
+						results.push(body);
+					return status(204);
+				}
+				return replies.shift() ?? status(401);
+			},
+		},
+	);
+	const chatObserved = JSON.parse(
+		z
+			.object({
+				kind: z.literal("answered"),
+				answer: z.object({ text: z.string() }),
+			})
+			.parse(results[0]).answer.text,
+	);
+	const mailObserved = JSON.parse(
+		z
+			.object({
+				kind: z.literal("judgment"),
+				outcome: z.object({
+					kind: z.literal("answered"),
+					result: z.object({ summary: z.string() }),
+				}),
+			})
+			.parse(results[1]).outcome.result.summary,
+	);
+	assert.equal(chatObserved.codexHome, join(homedir(), ".codex"));
+	assert.equal(mailObserved.codexHome, canonicalIsolated);
 });

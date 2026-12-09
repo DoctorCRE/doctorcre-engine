@@ -604,7 +604,7 @@ function linkBackend(
 		const status = await backend.signIn(
 			binary,
 			tools,
-			tools ? undefined : verifiedCodexHome,
+			tools ? codexDirectory : verifiedCodexHome,
 		);
 		if (status === "ready") return true;
 		const signedOut = typeof status === "string";
@@ -678,7 +678,8 @@ function linkBackend(
 		if (kind === "chat" && "models" in backend)
 			models = await backend.models(
 				binary,
-				usesTools(kind) ? undefined : verifiedCodexHome,
+				usesTools(kind) ? codexDirectory : verifiedCodexHome,
+				usesTools(kind),
 			);
 		const input = '{"readiness":true}';
 		const task =
@@ -741,11 +742,10 @@ function linkBackend(
 	}
 
 	function run(timeout: number, task: ModelTask) {
+		const codexHome = task.allowTools ? codexDirectory : verifiedCodexHome;
 		return backend.run(binary, timeout, {
 			...task,
-			...(name === "codex" &&
-				!task.allowTools &&
-				verifiedCodexHome && { codexHome: verifiedCodexHome }),
+			...(name === "codex" && codexHome && { codexHome }),
 		});
 	}
 

@@ -943,3 +943,65 @@ for (const event of events) process.stdout.write(JSON.stringify(event) + "\\n");
 		assert.equal(stdin, input);
 	});
 });
+
+test("Isolated Codex substitutes the verified catalog model while interactive Codex passes the chosen model", async () => {
+	await using directory = await mkdtempDisposable(
+		join(tmpdir(), "doc-codex-model-"),
+	);
+	const capture = join(directory.path, "capture.json");
+	const binary = join(directory.path, "codex");
+	await writeFile(
+		binary,
+		`#!/usr/bin/env node
+const fs = require("node:fs");
+fs.writeFileSync(${JSON.stringify(capture)}, JSON.stringify({ args: process.argv.slice(2) }));
+const answer = ${JSON.stringify(rawAnswer)};
+for (const event of [
+	{ type: "thread.started" },
+	{ type: "item.completed", item: { type: "agent_message", text: answer } },
+	{ type: "turn.completed" },
+]) process.stdout.write(JSON.stringify(event) + "\\n");
+`,
+		{ mode: 0o700 },
+	);
+	const customModel = "example-custom-codex";
+
+	const isolatedOutcome = await backends.codex.run(binary, 10_000, {
+		allowTools: false,
+		prompt: "Isolated prompt",
+		input: "Isolated input",
+		model: customModel,
+		codexHome: directory.path,
+	});
+	assert.deepEqual(isolatedOutcome, { kind: "answered", answer: formatAnswer });
+	const isolatedArgs = z
+		.object({ args: z.array(z.string()) })
+		.parse(JSON.parse(await readFile(capture, "utf8"))).args;
+	assert.equal(
+		isolatedArgs[isolatedArgs.indexOf("--model") + 1],
+		"gpt-6.2-sol",
+	);
+	assert.ok(isolatedArgs.some((arg) => arg.startsWith("model_catalog_json=")));
+
+	const interactiveOutcome = await backends.codex.run(binary, 10_000, {
+		allowTools: true,
+		prompt: "Interactive prompt",
+		input: "Interactive input",
+		model: customModel,
+		codexHome: directory.path,
+	});
+	assert.deepEqual(interactiveOutcome, {
+		kind: "answered",
+		answer: formatAnswer,
+	});
+	const interactiveArgs = z
+		.object({ args: z.array(z.string()) })
+		.parse(JSON.parse(await readFile(capture, "utf8"))).args;
+	assert.equal(
+		interactiveArgs[interactiveArgs.indexOf("--model") + 1],
+		customModel,
+	);
+	assert.ok(
+		!interactiveArgs.some((arg) => arg.startsWith("model_catalog_json=")),
+	);
+});
