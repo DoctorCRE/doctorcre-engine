@@ -185,8 +185,8 @@ test("Home restores a completed step with the toast's Undo", async (t) => {
       });
     },
   });
-  const firstMove = page.getByRole("button", { name: overdue.title, exact: true });
-  const nextMove = page.getByRole("button", { name: step.title, exact: true });
+  const firstMove = page.getByRole("button", { name: overdue.title });
+  const nextMove = page.getByRole("button", { name: step.title });
   await firstMove.focus();
   await page.keyboard.press("e");
   await expect(firstMove).toHaveCount(0);

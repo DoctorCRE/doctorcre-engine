@@ -212,7 +212,7 @@ function mountAccount(root, host, pathname, ready) {
   const showPartner = (identity) => {
     if (!identity) return;
     const title = `${identity.name}'s Workspace`;
-    avatar.querySelector("#selfAvatarInitial").textContent = identity.initial;
+    avatar.querySelector("#selfAvatarInitial").dataset.initial = identity.initial;
     avatar.querySelector("#selfAvatarName").textContent = identity.name;
     avatar.setAttribute("aria-label", `${identity.name}: account and settings`);
     panel.querySelector("#accountWorkspace").textContent = title;

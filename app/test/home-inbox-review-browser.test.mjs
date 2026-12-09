@@ -976,7 +976,7 @@ for (const width of [390, 1440]) test(`Follow-up destinations retain exact steps
     const isProspect = id !== relationshipStep;
     await open('/?mode=live');
     const moves = page.getByRole('region', { name: 'Your Moves', exact: true });
-    const move = moves.getByRole('button', { name: title, exact: true });
+    const move = moves.getByRole('button', { name: title });
     if (id === completedStep) {
       await moves.locator('.home-move-row').first().waitFor();
       assert.equal(await move.count(), 0);
@@ -1139,7 +1139,7 @@ for (const scenario of ['after refreshing a conflict', 'without a current step',
     await route.fulfill({ status: response.status, headers: Object.fromEntries(response.headers), body: await response.text() });
   });
   await open('/?mode=live');
-  const row = page.getByRole('button', { name: card.title, exact: true });
+  const row = page.getByRole('button', { name: card.title });
   await row.click();
   const review = page.getByRole('region', { name: `Details for ${card.title}` });
   const draftStep = review.getByRole('textbox', { name: 'Next step', exact: true });
@@ -1182,8 +1182,8 @@ for (const available of [true, false]) test(`Home email suggestions ${available 
   if (!available) state.thread = [];
   await open('/?mode=live');
   const queue = page.getByRole('region', { name: /^(Email|Your Moves)$/ });
-  const row = queue.locator('[data-inbox-row]').filter({ has: page.getByRole('button', { name: mailCard.title, exact: true }) });
-  await row.getByRole('button', { name: mailCard.title, exact: true }).click();
+  const row = queue.locator('[data-inbox-row]').filter({ has: page.getByRole('button', { name: mailCard.title }) });
+  await row.getByRole('button', { name: mailCard.title }).click();
   const review = page.getByRole('region', { name: `Details for ${mailCard.title}` });
   await page.locator('.home-focus-host .v2-pane-facts').getByText(why).waitFor();
   if (available) {
@@ -1228,12 +1228,12 @@ for (const width of [390, 1440]) test(`Home lists each deal-choice email as its 
   }]));
   await open('/?mode=live');
   const queue = page.getByRole('region', { name: 'Your Moves', exact: true });
-  await queue.getByRole('button', { name: single.title, exact: true }).waitFor();
+  await queue.getByRole('button', { name: single.title }).waitFor();
   assert.equal(await queue.locator('details, summary').count(), 0, 'Email rows are flat');
-  assert.equal(await queue.getByRole('button', { name: first.title, exact: true }).count(), 2, "each of one sender's emails keeps its own row");
+  assert.equal(await queue.getByRole('button', { name: first.title }).count(), 2, "each of one sender's emails keeps its own row");
   // Rows name the sender; each email keeps its own row, told apart in the pane by its message.
   const row = email => queue.locator(`[data-inbox-row="${email.item_id}"]`);
-  const friday = row(first).getByRole('button', { name: first.title, exact: true });
+  const friday = row(first).getByRole('button', { name: first.title });
   // The chosen email opens in the focus pane, or in a sheet on a phone.
   const detail = page.locator('.home-focus-host');
   const filing = detail.getByRole('region', { name: 'File this email', exact: true });
@@ -1264,7 +1264,7 @@ for (const width of [390, 1440]) test(`Home lists each deal-choice email as its 
     await page.keyboard.press('Escape');
     await detail.waitFor({ state: 'detached' });
   }
-  await row(second).getByRole('button', { name: second.title, exact: true }).click();
+  await row(second).getByRole('button', { name: second.title }).click();
   await detail.getByText('More about Parking plan.', { exact: true }).waitFor();
   assert.match(await detail.innerText(), /Use the west entrance\./);
 });
@@ -1427,7 +1427,7 @@ for (const { name, choices, kind, focus, dismiss, reasonRefused, reasonRequired,
   if (focus) {
     const selected = page.locator('.home-move-row[aria-pressed="true"]');
     const name = (focus === 'next' ? next : previous).title;
-    assert.equal(await selected.getAttribute('aria-label'), name);
+    assert.equal(await selected.locator('.v2-row-title').textContent(), name);
   }
 });
 
@@ -1727,21 +1727,21 @@ test('Home keeps other moves reachable while a review is open', async t => {
   await open('/?mode=live');
   const moves = page.getByRole('region', { name: 'Your Moves', exact: true });
   const detail = page.locator('.home-focus-host');
-  await moves.getByRole('button', { name: draft.title, exact: true }).click();
+  await moves.getByRole('button', { name: draft.title }).click();
   const review = detail.getByRole('region', { name: `Details for ${draft.title}` });
   await review.getByRole('button', { name: 'Send reply', exact: true }).waitFor();
   if (process.env.HOME_THREAD_SCREENSHOTS) {
     await mkdir(process.env.HOME_THREAD_SCREENSHOTS, { recursive: true });
     await page.screenshot({ path: join(process.env.HOME_THREAD_SCREENSHOTS, 'review-open-1440.png'), fullPage: true });
   }
-  const otherRow = moves.getByRole('button', { name: other.title, exact: true });
+  const otherRow = moves.getByRole('button', { name: other.title });
   assert.equal(await otherRow.getAttribute('aria-disabled'), null);
   await otherRow.click();
   await detail.getByRole('heading', { name: other.title, exact: true }).waitFor();
   await detail.locator('.v2-pane-actions').getByRole('button', { name: 'Snooze', exact: true }).click();
   await page.getByRole('dialog', { name: 'Snooze cards' }).getByRole('button', { name: /^Tomorrow/ }).click();
   await page.getByRole('status').filter({ hasText: snoozedToast(other.title) }).waitFor();
-  await moves.getByRole('button', { name: draft.title, exact: true }).click();
+  await moves.getByRole('button', { name: draft.title }).click();
   await review.getByRole('button', { name: 'Send reply', exact: true }).waitFor();
 });
 
@@ -1761,14 +1761,14 @@ for (const [width, height] of [[1280, 800], [1440, 900]]) test(`Home holds the o
   await open('/?mode=live');
   const moves = page.getByRole('region', { name: 'Your Moves', exact: true });
   const detail = page.locator('.home-focus-host');
-  await moves.getByRole('button', { name: draft.title, exact: true }).click();
+  await moves.getByRole('button', { name: draft.title }).click();
   const review = detail.getByRole('region', { name: `Details for ${draft.title}` });
   await review.getByRole('button', { name: 'Send reply', exact: true }).waitFor();
   assert.equal(await review.locator('.inbox-guidance').count(), 0, 'no explainer under the review');
 
   await review.getByRole('region', { name: 'Next step' }).getByRole('button', { name: 'Accept', exact: true }).click();
   await review.getByText('Waiting for server confirmation…', { exact: true }).waitFor();
-  const otherRow = moves.getByRole('button', { name: other.title, exact: true });
+  const otherRow = moves.getByRole('button', { name: other.title });
   assert.equal(await otherRow.getAttribute('aria-disabled'), 'true', 'no other move replaces this review mid-save');
   await otherRow.click({ force: true });
   assert.equal(await review.isVisible(), true, 'the saving review stays open');
@@ -1854,7 +1854,7 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test(`Ho
   state.items = [draft, other];
   await open('/?mode=live');
   const moves = page.getByRole('region', { name: 'Your Moves', exact: true });
-  const title = moves.getByRole('button', { name: draft.title, exact: true });
+  const title = moves.getByRole('button', { name: draft.title });
   await title.click();
   const review = page.locator('.home-focus-host').getByRole('region', { name: `Details for ${draft.title}` });
   // Leaving the reply and choosing it again reloads it: a phone closes its sheet, a desktop picks another move first.
@@ -1862,7 +1862,7 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test(`Ho
     if (width < 760) {
       await page.keyboard.press('Escape');
       await page.locator('.home-focus-host').waitFor({ state: 'detached' });
-    } else await moves.getByRole('button', { name: other.title, exact: true }).click();
+    } else await moves.getByRole('button', { name: other.title }).click();
     await title.click();
   };
   const edit = review.getByRole('button', { name: 'Edit', exact: true });

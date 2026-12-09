@@ -274,7 +274,10 @@ async function openHome(
 }
 
 const queue = (page: Page) => page.getByRole("region", { name: "Your Moves", exact: true });
-const move = (page: Page, title: string) => queue(page).getByRole("button", { name: title, exact: true });
+const move = (page: Page, title: string) =>
+  queue(page)
+    .locator(".home-move-row")
+    .filter({ has: page.locator(".v2-row-title").getByText(title, { exact: true }) });
 const pane = (page: Page, title: string) =>
   page
     .locator(".home-focus-host :is(.v2-pane, .v2-sheet[open])")
@@ -629,7 +632,7 @@ for (const width of [390, 1440])
         folded: null,
       };
       const page = await openHome(t, cards, { cards, thread: [neighbor, outgoing] }, { width, height: 900 }, theme);
-      await page.getByRole("button", { name: title, exact: true }).click();
+      await page.getByRole("button", { name: title }).click();
       const evidence = pane(page, title).getByRole("region", { name: "Email thread" });
       const messages = evidence.getByRole("article");
       await evidence.getByText(outgoing.body, { exact: true }).waitFor();

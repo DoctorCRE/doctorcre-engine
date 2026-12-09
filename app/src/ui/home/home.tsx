@@ -2031,14 +2031,12 @@ function Inbox({
           className="v2-row home-move-row"
           type="button"
           data-shortcut-open=""
-          aria-label={move.title}
-          aria-describedby={`home-meta-${move.id}`}
           aria-pressed={chosenMove?.id === move.id}
           aria-disabled={openingLocked || undefined}
           onClick={(event) => selectMove(move, event.currentTarget, event.detail === 0)}
         >
           <span className="v2-row-title">{keepWordsWhole(move.title)}</span>
-          <span className="v2-row-meta" id={`home-meta-${move.id}`}>
+          <span className="v2-row-meta">
             <span className="v2-tag" data-status={move.status}>
               {move.category}
             </span>

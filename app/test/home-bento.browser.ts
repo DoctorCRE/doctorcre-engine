@@ -712,13 +712,13 @@ test("Waiting expands only on request and wakes the exact selected move", async 
   const page = await openBentoHome(t, { width: 1440, height: 900, onMark: (body) => marks.push(body) });
   const moves = page.getByRole("region", { name: "Your Moves", exact: true });
   const waiting = moves.locator("details");
-  const item = waiting.getByRole("button", { name: "Send parking study to landlord", exact: true });
+  const item = waiting.getByRole("button", { name: /^Send parking study to landlord/ });
   await expect(item).toBeHidden();
   await waiting.locator("summary").click();
   await item.click();
   await page.locator(".home-focus-host").getByRole("button", { name: "Wake", exact: true }).click();
   await expect(item).toHaveCount(0);
-  await expect(moves.getByRole("button", { name: "Send parking study to landlord", exact: true })).toBeVisible();
+  await expect(moves.getByRole("button", { name: /^Send parking study to landlord/ })).toBeVisible();
   assert.equal(marks.at(-1)?.action, "unsnooze");
 });
 
@@ -735,7 +735,7 @@ test("Failed-save alerts and Retry/Dismiss stay visible and clickable inside the
   });
 
   const title = "Send reply to Maya Example on tour times";
-  await page.getByRole("button", { name: title, exact: true }).click();
+  await page.getByRole("button", { name: title }).click();
   const dialog = page.getByRole("dialog", { name: title, exact: true });
   await dialog.getByRole("button", { name: "Snooze", exact: true }).click();
   const snoozeDialog = page.getByRole("dialog", { name: "Snooze cards" });
@@ -770,7 +770,7 @@ test("Failed-save alerts and Retry/Dismiss stay visible and clickable inside the
 
   failNext = true;
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: title, exact: true }).click();
+  await page.getByRole("button", { name: title }).click();
   await dialog.getByRole("button", { name: "Snooze", exact: true }).click();
   await snoozeDialog.waitFor();
   await snoozeDialog.getByRole("button", { name: /^Tomorrow/ }).click();

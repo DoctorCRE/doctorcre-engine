@@ -65,7 +65,7 @@ for (const { label, rowId, detailSource, hasJump } of [
     const page = await openHome(t, 1440, 900, [], comingUpDates, { ...dashboard, inbox }, undefined, {
       reviewReads,
     });
-    await page.getByRole("button", { name: busyReplyTitle, exact: true }).click();
+    await page.getByRole("button", { name: busyReplyTitle }).click();
     const review = page.getByRole("region", { name: `Details for ${busyReplyTitle}` });
     await review.getByRole("button", { name: "Send reply", exact: true }).waitFor();
     const jump = review.getByRole("link", { name: "Jump to the source email", exact: true });
@@ -153,7 +153,7 @@ for (const [width, height] of [
         };
         await assertHomeFits();
 
-        const opener = inbox.getByRole("button", { name: busyReplyTitle, exact: true });
+        const opener = inbox.getByRole("button", { name: busyReplyTitle });
         await (touch ? opener.tap() : opener.press("Enter"));
         const dialog = page.locator(".home-focus-host :is(.v2-pane, .v2-sheet[open])");
         const review = dialog.getByRole("region", { name: `Details for ${busyReplyTitle}` });
@@ -519,7 +519,7 @@ for (const view of ["row", "detail"] as const)
       assert.equal(await row.getByRole("checkbox").count(), 0);
       return;
     }
-    await row.getByRole("button", { name: title, exact: true }).click();
+    await row.getByRole("button", { name: title }).click();
     const scope = page.getByRole("region", { name: `Details for ${title}` });
     await scope.getByText("0 of 3 done", { exact: true }).waitFor();
     const item = scope.getByRole("checkbox", { name: "Send the sample plan", exact: true }).first();
@@ -597,7 +597,7 @@ for (const [width, height] of [
         .locator("[data-inbox-row]")
         .filter({ hasText: title });
       assert.equal(await row.getByRole("checkbox").count(), 0);
-      const open = () => row.getByRole("button", { name: title, exact: true }).click({ position: { x: 8, y: 8 } });
+      const open = () => row.getByRole("button", { name: title }).click({ position: { x: 8, y: 8 } });
       await open();
       const detail = page.getByRole("region", { name: `Details for ${title}` });
       await page.locator(".home-focus-host :is(.v2-pane, .v2-sheet[open])").evaluate(async (node) => {
