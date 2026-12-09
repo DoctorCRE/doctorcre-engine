@@ -7,8 +7,9 @@ import { ownedServer as startFixtureServer } from "./fixture-probe.ts";
 const server = await startFixtureServer();
 test.after(() => server.stop());
 
+// Ask Doc (/doc-chats) is a partner destination in v2; these builder pages never reach partner navigation.
 const builderLinks = [
-  '/ideas-events?tab=ideas', '/ideas-events', '/doc-chats', '/work-requests',
+  '/ideas-events?tab=ideas', '/ideas-events', '/work-requests',
   '/all-work', '/incidents', '/status', '/design-lab', '/control-room',
   '/control-room/progress', '/control-room/progress/work', '/control-room/observatory',
 ];
@@ -30,22 +31,26 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) {
       if (message.type() === 'error') errors.push(`${message.location().url}: ${message.text()}`);
     });
     await page.goto(server.url);
-    const nav = page.getByRole('navigation', { name: 'Primary navigation' });
-    await nav.getByRole('link', { name: 'Home', exact: true }).waitFor();
+    // A computer lists every destination in the grouped sidebar; a phone keeps five tabs and puts the rest in the More sheet.
+    const phone = width < 760;
+    const tabs = page.getByRole('navigation', { name: phone ? 'Phone navigation' : 'Primary navigation' });
+    await tabs.getByRole('link', { name: 'Home', exact: true }).waitFor();
     assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
-    await nav.getByRole('button', { name: 'More', exact: true }).click();
-    for (const [name, href] of [['Clients', '/clients']]) {
-      const link = nav.locator('.app-shell-more-list').getByRole('link', { name, exact: true });
-      assert.equal(await link.isVisible(), true, `${name} is in More`);
-      assert.equal(await link.getAttribute('href'), href);
+    let destinations = tabs;
+    if (phone) {
+      await tabs.getByRole('button', { name: 'More', exact: true }).click();
+      destinations = page.getByRole('dialog', { name: 'More destinations' }).getByRole('navigation', { name: 'All destinations' });
     }
-    const hrefs = await nav.getByRole('link').evaluateAll(links => links.map(link => link.getAttribute('href')));
+    const clients = destinations.getByRole('region', { name: 'People' }).getByRole('link', { name: 'Clients', exact: true });
+    assert.equal(await clients.isVisible(), true, 'Clients is listed under People');
+    assert.equal(await clients.getAttribute('href'), '/clients');
+    const hrefs = await page.locator('#appShell a[href]').evaluateAll(links => links.map(link => link.getAttribute('href')));
     assert.deepEqual(hrefs.filter(href => builderLinks.includes(href)), []);
     if (process.env.PARTNER_MENU_SCREENSHOT_DIR) {
       mkdirSync(process.env.PARTNER_MENU_SCREENSHOT_DIR, { recursive: true });
       await page.screenshot({ path: `${process.env.PARTNER_MENU_SCREENSHOT_DIR}/menu-${width}-${theme}.png` });
     }
-    await page.keyboard.press('Escape');
+    if (phone) await page.getByRole('dialog', { name: 'More destinations' }).getByRole('button', { name: 'Close', exact: true }).click();
     await page.getByRole('button', { name: 'Quick switcher' }).click();
     const switcher = page.getByRole('dialog', { name: 'Quick switcher' });
     const options = switcher.getByRole('option');
@@ -199,7 +204,7 @@ test('loading, retry, access narrowing, outside close and session retirement', a
       const { openQuickSwitcher } = await import('/js/ui-quick-switcher.generated.js');
       openQuickSwitcher({ opener: document.querySelector('.quick-switcher-toggle'), pages: [], read: () => new Promise(resolve => { window.finishSwitcherRead = resolve; }) });
     });
-    await page.getByText('Loading…').waitFor();
+    await page.locator('[data-quick-switcher]').getByText('Loading…').waitFor();
     await input.press('Escape');
     await page.evaluate(() => window.finishSwitcherRead({ board: { deals: [] }, network: { nodes: [] } }));
     assert.equal(await page.getByRole('combobox').count(), 0);
@@ -380,7 +385,7 @@ for (const query of ['needle', 'absent']) test(`held read completes with ${query
     });
     const input = page.getByRole('combobox');
     await input.fill(query);
-    await page.getByText('Loading…').waitFor();
+    await page.locator('[data-quick-switcher]').getByText('Loading…').waitFor();
     await page.evaluate(() => window.finishSwitcherRead({ board: { deals: [{ id: 'needle', name: 'Needle deal' }] }, network: { nodes: [] } }));
     if (query === 'needle') await page.getByRole('option', { name: 'Needle deal Deal' }).waitFor();
     else await page.getByText('No matches. Try a deal, contact or page name.').waitFor();
@@ -404,7 +409,7 @@ for (const phase of ['loading', 'error', 'open_empty', 'typing', 'no_results']) 
     }, phase);
     const input = page.getByRole('combobox');
     await input.waitFor();
-    if (phase === 'loading') await page.getByText('Loading…').waitFor();
+    if (phase === 'loading') await page.locator('[data-quick-switcher]').getByText('Loading…').waitFor();
     else if (phase === 'error') await page.getByText('Deals and contacts unavailable. Pages are still available.').waitFor();
     else {
       await page.getByText('4 results', { exact: true }).waitFor();
@@ -427,7 +432,7 @@ for (const phase of ['loading', 'error']) test(`${phase} page result navigates w
       const { openQuickSwitcher } = await import('/js/ui-quick-switcher.generated.js');
       openQuickSwitcher({ opener: document.querySelector('.quick-switcher-toggle'), pages: [{ label: 'Calendar', href: '/calendar' }], read: () => phase === 'loading' ? new Promise(() => {}) : Promise.reject(Error('Unavailable')) });
     }, phase);
-    await page.getByText(phase === 'loading' ? 'Loading…' : 'Deals and contacts unavailable. Pages are still available.').waitFor();
+    await page.locator('[data-quick-switcher]').getByText(phase === 'loading' ? 'Loading…' : 'Deals and contacts unavailable. Pages are still available.').waitFor();
     await page.getByRole('combobox').press('Enter');
     await page.waitForURL('**/calendar');
   } finally { await browser.close(); }

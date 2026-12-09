@@ -98,9 +98,9 @@ test('S1 browser: denied later Doc Chat page clears the view and retires previou
 });
 test('S1 browser: Back reloads private pages once and checks the current session', async t => {
  const app = await open(t);
- for (const path of ['/', '/deals', '/leads', '/leases', '/doc-chats', '/updates']) {
+ for (const path of ['/', '/deals', '/leads', '/clients', '/doc-chats', '/updates']) {
   await app.page.goto(`${app.origin}${path}?mode=live`);
-  await app.page.waitForFunction(() => document.querySelector('#selfAvatar')?.textContent === 'J');
+  await app.page.waitForFunction(() => document.querySelector('#selfAvatarName')?.textContent === 'Joe');
   const url = app.page.url();
   const navigations = [];
   const track = request => { if (request.isNavigationRequest()) navigations.push(request.url()); };
@@ -108,7 +108,7 @@ test('S1 browser: Back reloads private pages once and checks the current session
   const loaded = app.page.waitForEvent('load', { timeout: 5_000 });
   await app.page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
   await loaded;
-  await app.page.waitForFunction(() => document.querySelector('#selfAvatar')?.textContent === 'J');
+  await app.page.waitForFunction(() => document.querySelector('#selfAvatarName')?.textContent === 'Joe');
   app.page.off('request', track);
   assert.deepEqual(navigations, [url], path);
  }

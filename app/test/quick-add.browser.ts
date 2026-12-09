@@ -179,7 +179,7 @@ for (const [width, height] of [
       assert.equal(await plus.count(), 1);
       await page.locator(`html[data-theme=${theme}]`).waitFor();
       if (width === 390) {
-        await page.locator(".home-date-icon").waitFor();
+        await page.locator("#homeRoot[data-home-ready]").waitFor();
         assert.equal(
           await page.getByRole("button", { name: "+ Add", exact: true }).count(),
           0,

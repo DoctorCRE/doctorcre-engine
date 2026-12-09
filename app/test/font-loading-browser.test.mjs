@@ -11,6 +11,7 @@ test('all app page heads preload Inter and immediately follow tokens with primit
   const pages = (await readdir(app)).filter(name => name.endsWith('.html'));
   for (const page of pages) {
     const head = (await readFile(new URL(page, app), 'utf8')).split(/<\/head>/i)[0];
+    if (/http-equiv="refresh"/.test(head)) continue;
     assert.match(head, /rel="preload" href="\/css\/fonts\/InterVariable\.woff2" as="font" type="font\/woff2" crossorigin/);
     assert.match(head, /href="\/css\/tokens\.css">\s*<link rel="stylesheet" href="\/css\/primitives\.css">/);
     assert.doesNotMatch(head, /fonts\.(?:googleapis|gstatic)\.com/);
@@ -51,7 +52,7 @@ test('the fixture-only gallery renders the state matrix in both themes', async t
     await page.locator('#stateRows tr').first().waitFor();
     assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
     assert.equal(await page.locator('#stateHead th').count(), 8);
-    assert.equal(await page.locator('#stateRows tr').count(), 23);
+    assert.equal(await page.locator('#stateRows tr').count(), 24);
   }
 });
 

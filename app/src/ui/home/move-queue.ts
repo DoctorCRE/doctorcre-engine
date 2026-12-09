@@ -53,8 +53,10 @@ export function queueMoves(
   partner: string,
 ): HomeMove[] {
   const items = [...tiles.reminders, ...tiles.inbox, ...tiles.waiting].map((item): HomeMove => {
-    const waiting = tileOf(item) === "waiting";
-    const late = waiting ? 0 : (item.days_late ?? lateDays(item.due_on, today));
+    const tile = tileOf(item);
+    const waiting = tile === "waiting";
+    // Only a reminder is late, and only by the days the engine reports.
+    const late = tile === "reminders" ? (item.days_late ?? 0) : 0;
     const email = isEmailItem(item) && !item.action_id;
     const emailTag = email ? queueTagForItem(item, partner) : null;
     const group = itemGroup(waiting, late, item.due_on, today);

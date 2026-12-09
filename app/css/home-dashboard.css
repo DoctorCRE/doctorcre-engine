@@ -155,9 +155,10 @@ summary.home-group-heading { cursor: pointer; }
 .home-doc .v2-tag { margin-inline-end: auto; flex-basis: fit-content; }
 .home-doc .v2-field { flex: 1 1 100%; }
 .home-doc p { margin: 0; }
+/* A notice floats above the focus pane's action bar, so Mark done, Snooze and Drop stay reachable while it shows. */
 .home-v2 > :is(.inbox-notice, .inbox-empty, .home-read-status) {
   position: absolute;
-  inset: auto var(--space-3) var(--space-3);
+  inset: auto var(--space-3) calc(var(--space-3) * 3 + var(--touch) + 1px);
   z-index: 3;
 }
 .home-focus-host .home-embedded-review { padding: 0; border: 0; margin-block-start: var(--space-3); }

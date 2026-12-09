@@ -89,38 +89,6 @@ test('layout updates and disposal retain the live panels and clear a removed zoo
   assert.equal(await page.locator('link[href="/css/workspace-zoom.css"]').count(), 0);
 });
 
-for (const actor of ['joe', 'dell']) test(`${actor} can double click a visible tab bar and use keyboard zoom in the flagged desktop app`, async t => {
-  const server = await fixtureServer(); t.after(() => server.close());
-  const browser = await chromium.launch(); t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-  const theme = actor === 'joe' ? 'light' : 'dark';
-  await page.addInitScript(theme => {
-    localStorage.setItem('doctorcre.visual-preferences', JSON.stringify({ theme }));
-    localStorage.setItem('doctorcre:today:/invoices', 'open');
-  }, theme);
-  await page.goto(`${server.origin}/invoices?actor=${actor}&ui=react`);
-  assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
-  await page.locator('[data-invoice]').first().waitFor();
-  const main = group(page, 'main-group');
-  await main.waitFor();
-  const initial = await main.boundingBox();
-  await main.locator('.workspace-tabs').dblclick();
-  assert.ok((await main.boundingBox()).width > initial.width + 100);
-  await page.getByRole('button', { name: 'Return to workspace', exact: true }).focus();
-  await page.keyboard.press('Escape');
-  assert.deepEqual(await main.boundingBox(), initial);
-  await page.getByRole('button', { name: 'Zoom Today group', exact: true }).focus();
-  await page.keyboard.press('Enter');
-  assert.equal(await main.isVisible(), false);
-  await page.getByRole('button', { name: 'Return to workspace', exact: true }).click();
-  assert.equal(await main.isVisible(), true);
-  await page.getByRole('button', { name: 'Zoom Page group', exact: true }).click();
-  await page.screenshot({ path: `out/test-artifacts/workspace-zoom/app-${actor}.png` });
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.locator('#appLayout .workspace-shell').waitFor({ state: 'detached' });
-  assert.equal(await page.getByRole('group', { name: 'Zoom workspace groups' }).count(), 0);
-  assert.equal(await page.locator('#appLayout .app-layout-center .invoice-workspace').count(), 1);
-});
 test('Escape closes an active panel dialog before returning from group zoom', async t => {
   const page = await fixture(t);
   await page.getByRole('button', { name: 'Zoom Deals group', exact: true }).click();

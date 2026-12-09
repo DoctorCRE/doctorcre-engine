@@ -80,18 +80,23 @@ export function decisionCard(proposal: DocProposal): HTMLElement {
   return card;
 }
 
+export function paneFacts(entries: RecordDetail["facts"]): HTMLElement {
+  const facts = el("dl", { class: "v2-pane-facts" });
+  for (const { label, value, tone } of entries) {
+    const definition = el("dd", { class: "" }, value);
+    if (tone) definition.dataset.tone = tone;
+    facts.append(el("dt", { class: "" }, label), definition);
+  }
+  return facts;
+}
+
 function renderDetails(record: RecordDetail) {
   const body = document.createElement("div");
   body.append(
     el("div", { class: "v2-pane-eyebrow" }, record.eyebrow),
     el("h2", { class: "v2-pane-title" }, record.title),
   );
-  const facts = el("dl", { class: "v2-pane-facts" });
-  for (const { label, value, tone } of record.facts) {
-    const definition = el("dd", { class: "" }, value);
-    if (tone) definition.dataset.tone = tone;
-    facts.append(el("dt", { class: "" }, label), definition);
-  }
+  const facts = paneFacts(record.facts);
   if (facts.childElementCount) body.append(facts);
   if (record.quote) body.append(el("blockquote", { class: "v2-pane-quote" }, record.quote));
   record.renderDetails?.(body);

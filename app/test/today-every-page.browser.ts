@@ -33,9 +33,9 @@ test("The shared shell ignores old Today preferences and invoices refresh from t
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, path);
       }
       await page.goto(`${server.origin}/invoices?mode=live`);
-      const refresh = page.locator("#appStatusLine #refreshInvoices");
+      const refresh = page.locator("#appStatusLine #appSyncRefresh", { hasText: /^Updated / });
       await refresh.waitFor();
-      await page.locator("#appStatusLine #invoiceUpdated", { hasText: /^Updated / }).waitFor();
+      assert.match((await refresh.getAttribute("aria-label")) ?? "", /^Refresh invoices\. Updated /);
       const read = page.waitForRequest(
         (request) =>
           new URL(request.url()).pathname === "/mcp" && request.postDataJSON()?.params?.name === "read-invoice-tracker",

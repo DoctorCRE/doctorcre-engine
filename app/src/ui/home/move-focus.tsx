@@ -2,7 +2,7 @@ import { useMutation } from "@tanstack/react-query";
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { type DocLinkRequest, type DocRecordScope, submitScopedDocQuestion } from "../doc-link.ts";
-import { pane, type RecordDetail, sheet } from "../primitives/pane.ts";
+import { pane, paneFacts, type RecordDetail, sheet } from "../primitives/pane.ts";
 import { tag } from "../primitives/tag.ts";
 import type { HomeMove } from "./move-queue.ts";
 
@@ -114,6 +114,7 @@ export function MoveFocus({
   const [doc] = useState(() => document.createElement("div"));
   const [footer] = useState(() => document.createElement("div"));
   const initial = useRef({ record, move });
+  const surfaceRef = useRef<HTMLElement | null>(null);
 
   useLayoutEffect(() => {
     const first = initial.current;
@@ -154,9 +155,28 @@ export function MoveFocus({
     } else closeButton?.remove();
 
     anchor.current?.append(surface);
+    surfaceRef.current = surface;
     if (surface instanceof HTMLDialogElement) surface.showModal();
     return () => surface.remove();
   }, [details, doc, footer, phone]);
+
+  // A refresh can change the open move, such as a reply that didn't send; its title, status and facts follow.
+  const shown = useRef("");
+  useLayoutEffect(() => {
+    const surface = surfaceRef.current;
+    const title = surface?.querySelector(".v2-pane-title");
+    const key = JSON.stringify([move.title, move.category, move.status, record.facts]);
+    if (!surface || !title || key === shown.current) return;
+    shown.current = key;
+    surface.setAttribute("aria-label", move.title);
+    title.textContent = move.title;
+    surface.querySelector(".v2-pane-eyebrow > .v2-tag")?.replaceWith(tag(move.category, move.status));
+    const next = paneFacts(record.facts);
+    const current = surface.querySelector(".v2-pane-facts");
+    if (current && next.childElementCount) current.replaceWith(next);
+    else if (current) current.remove();
+    else if (next.childElementCount) title.after(next);
+  }, [move.title, move.category, move.status, record.facts]);
 
   const scope = record.docScope ?? scopeFrom(record.openHref);
   return (
