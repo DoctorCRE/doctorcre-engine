@@ -93,14 +93,16 @@ type Budget = {
 const contentTop = 96;
 // One heading row at the pointer's 44px reach: a list's group heading, a lane label or a weekday row.
 const headingRow = 44;
+// Flows B3's 200px for a deal tab's first record, below the sheet's 8px top margin (master spec 3.1).
+const dealTop = 200 + 8;
 
 const budgets: Budget[] = [
   {
     id: "B1 Home",
     path: "/",
     first: ".home-move-row",
-    // Today's Schedule rows are data too.
-    records: ".home-workspace :is([data-inbox-row], .home-today-row, .home-tour)",
+    // Today's Schedule rows are data too, and so is the selected move's record in the focus column (master spec 3.2).
+    records: ".home-workspace :is([data-inbox-row], .home-today-row, .home-tour, .home-focus .v2-pane-body)",
     firstRecord: contentTop + headingRow,
     data: 35,
     phoneChrome: 25,
@@ -122,7 +124,7 @@ const budgets: Budget[] = [
     path: "/deals?deal=d14",
     first: "#workspace-overview :is(.critical-date, .deal-path-tile)",
     records: "#workspace-overview :is(.critical-date, .deal-path-tile, .deal-next-steps li)",
-    firstRecord: 200,
+    firstRecord: dealTop,
     phoneChrome: 30,
   },
   {
@@ -130,7 +132,7 @@ const budgets: Budget[] = [
     path: "/deals?deal=d14&tab=activity",
     first: "#workspace-activity :is(.workspace-events > li, .activity-row:not([hidden]))",
     records: "#workspace-activity :is(.workspace-events > li, .activity-row:not([hidden]))",
-    firstRecord: 200,
+    firstRecord: dealTop,
     data: 30,
     phoneChrome: 30,
   },
@@ -176,7 +178,8 @@ const budgets: Budget[] = [
     first: ".playbook-step",
     records: ".playbook-step",
     firstRecord: contentTop + headingRow,
-    data: 35,
+    // A step is one 52px line in a lane, so the same playbook covers less of the screen, as B2's cards do.
+    data: 30,
     phoneChrome: 25,
     prepare: stubPlaybook,
   },
@@ -196,8 +199,8 @@ const budgets: Budget[] = [
     first: "#accountGrid [data-account]",
     records: "#accountGrid [data-account]",
     firstRecord: contentTop + headingRow,
-    // The horizontal portfolio exposes the remaining tiles by scrolling the row.
-    data: 20,
+    // Four whole 280px tiles fill the row beside v2's 232px sidebar (master spec 3.1); the row scrolls to the rest.
+    data: 18,
     phoneChrome: 25,
     prepare: stubAccounts,
   },
@@ -215,7 +218,8 @@ const budgets: Budget[] = [
     id: "B9 Invoices",
     path: "/invoices",
     first: ".invoice-row",
-    records: ".invoice-row",
+    // The selected invoice's record in the pane beside the table is data too (master spec 3.5).
+    records: ".invoice-row, #invoicePaneHost .v2-pane-body",
     // The 96px aging strip and the 32px table heading sit above the rows (master spec 1.3).
     firstRecord: contentTop + 96 + 32,
     data: 30,
@@ -230,7 +234,7 @@ function dealTab(name: string, tab: string, records: string, data?: number, shar
     path: `/deals?deal=${populatedDealId}&tab=${tab}&mode=live`,
     first: records,
     records: share,
-    firstRecord: 200,
+    firstRecord: dealTop,
     ...(data === undefined ? {} : { data }),
     phoneChrome: 30,
     prepare: stubDealRoom,
@@ -987,7 +991,7 @@ for (const [state, path, prepare] of planStates)
       const opening = await planFit(browser);
       // The chart starts right under the tabs, however many phases came before; at 1024px the deal header wraps.
       if (viewport.width >= 1280)
-        expect(opening.firstRow, `${state} ${viewport.width}x${viewport.height}`).toBeLessThanOrEqual(200);
+        expect(opening.firstRow, `${state} ${viewport.width}x${viewport.height}`).toBeLessThanOrEqual(dealTop);
       await expandPlan(browser);
       const fit = await planFit(browser);
       const report = `${state} ${viewport.width}x${viewport.height}: ${JSON.stringify({ opening, fit })}`;
@@ -1917,7 +1921,8 @@ test("B4 a new Ask Doc chat shows one line under the top bar and the composer at
   await expect(browser.locator(".doc-chat__empty")).toBeVisible();
   const place = await browser.evaluate(() => ({
     line: Math.round(document.querySelector(".doc-chat__empty")?.getBoundingClientRect().top ?? 9999),
-    composer: Math.round(document.querySelector("#docQuestion")?.getBoundingClientRect().bottom ?? 0),
+    // The composer is the field with its tools row (Send, attach) beneath it.
+    composer: Math.round(document.querySelector(".doc-chat__composer")?.getBoundingClientRect().bottom ?? 0),
     fold: innerHeight,
   }));
   expect(place.line, JSON.stringify(place)).toBeLessThanOrEqual(160);
@@ -2223,6 +2228,8 @@ test("ended Home appointments remain readable in every theme", {
     },
     reminders: { state: "empty", late: [], upcoming: [] },
   });
+  // A phone shows only the next meeting, in its Next strip (master spec 3.2), so ended appointments are a computer's.
+  if (await isPhone(browser)) return;
   await app.open("/");
   const row = ".home-day-rail .home-today-row[data-ended]";
   await showSchedule(browser);

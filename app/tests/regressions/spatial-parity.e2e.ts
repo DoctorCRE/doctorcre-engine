@@ -12,9 +12,10 @@ const screens = [
   { path: `/doc-chats?mode=live&id=${chat.id}`, ready: ".doc-chat__turns > li" },
   { path: "/knowledge", ready: ".knowledge-list li" },
 ];
-// The revision status on Knowledge is a plain span, the second in each row's button.
+// v2 statuses: tags, counts, a move's due text and a finished phase's check. Knowledge's revision status
+// ("Version 1 · Current") is a plain span, the first on each row's meta line.
 const status =
-  ':is([class*="badge"], [class*="status"], [class*="pill"], [class*="attention"], [class*="state"], [data-status], .chip[aria-pressed="true"], .knowledge-list li > button > span:nth-of-type(2))';
+  ':is([class*="badge"], [class*="status"], [class*="pill"], [class*="attention"], [class*="state"], [data-status], .chip[aria-pressed="true"], .v2-tag, .v2-count, .home-move-due, .deal-path-check, .knowledge-list .v2-row-meta > span:first-child)';
 
 /** Every status element on the page by a stable identity, with whether a partner can see it. */
 function statusVisibility(browser: Browser) {

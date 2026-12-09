@@ -22,22 +22,18 @@
 /* Pills: record-type filters, recent searches and saved views. A chosen pill is fill plus ring, never a stripe. */
 :is(#searchChips, #recentSearches, #savedViewList) { display: flex; flex-wrap: nowrap; gap: var(--space-1); min-inline-size: 0; overflow: auto hidden; overscroll-behavior-x: contain; scrollbar-width: none; padding: 2px; }
 :is(#searchChips, #recentSearches, #savedViewList)::-webkit-scrollbar { display: none; }
+/* system.css owns the chip's size and hairline; a pill here only drops its fill and ring until chosen. */
 :is(#searchChips, #recentSearches, #savedViewList) .chip {
-  display: inline-flex;
   flex: none;
-  align-items: center;
   gap: 6px;
-  min-inline-size: 0;
-  min-block-size: var(--touch);
   padding-inline: var(--space-2);
-  border: 0;
+  border-color: transparent;
   border-radius: var(--radius-2);
-  background: none;
+  background-color: transparent;
   color: var(--fg-2);
   font: inherit;
   font-weight: var(--font-weight-medium);
   text-decoration: none;
-  cursor: pointer;
 }
 :is(#searchChips, #recentSearches, #savedViewList) .chip:hover { background-color: var(--hover); color: var(--fg-1); }
 :is(#searchChips, #recentSearches, #savedViewList) .chip:active { background-color: var(--pressed); }
@@ -147,6 +143,6 @@
   :is(.search-state, .search-deal-links) a { display: inline-flex; align-items: center; min-inline-size: var(--touch); min-block-size: var(--touch); }
   /* Inline text flow preserves spaces around <mark> highlights while still giving a 44px touch target. */
   .search-row h3 a { display: block; box-sizing: border-box; min-block-size: var(--touch); padding-block: 10px; }
-  :is(#searchChips, #recentSearches, #savedViewList) .chip { justify-content: center; min-inline-size: var(--touch); }
+  :is(#searchChips, #recentSearches, #savedViewList) .chip { justify-content: center; }
   .search-pane .v2-pane-band .v2-btn { min-block-size: 44px; }
 }
