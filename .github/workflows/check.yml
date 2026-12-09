@@ -77,6 +77,12 @@ jobs:
           fi
           exit "$status"
       - run: node --test scripts/ci-test-*.test.mjs
+      - run: node --test scripts/check-pr-body.test.ts
+      - name: Check plain-English PR explanation
+        if: github.event_name == 'pull_request'
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: node scripts/check-pr-body.ts
       - run: npm run build
       - name: Check Worker size and test shard balance
         run: node scripts/perf-probe/perf-probe.mjs --dir . --mode fast --out out/perf-fast-report.json --markdown out/perf-fast-summary.md
