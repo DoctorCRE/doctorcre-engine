@@ -10,7 +10,7 @@ import {
   type RadarCard,
   type RadarConfidence,
   type RadarCorridor,
-} from "../../../../shared/territory-radar.ts";
+} from "../../../../shared/territory-radar-wire.ts";
 import {
   corridorLabel,
   formatCentralDate,

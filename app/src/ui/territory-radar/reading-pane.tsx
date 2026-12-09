@@ -5,7 +5,7 @@ import {
   RADAR_SIGNAL_TIER_LABELS,
   RADAR_STAGE_LABELS,
   type RadarPartnerState,
-} from "../../../../shared/territory-radar.ts";
+} from "../../../../shared/territory-radar-wire.ts";
 import {
   askDocHref,
   corridorLabel,

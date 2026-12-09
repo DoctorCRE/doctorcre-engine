@@ -9,7 +9,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
-import type { RadarFeed, RadarPartnerState, RadarSnapshot } from "../../../shared/territory-radar.ts";
+import type { RadarFeed, RadarPartnerState, RadarSnapshot } from "../../../shared/territory-radar-wire.ts";
 import { markPageEntryLoaded, resolveDealroomBoot } from "../../js/boot-mode.js";
 import { TOUCH_LAYOUT } from "../../js/touch-layout.js";
 import { createRadarClient, type RadarClient } from "./territory-radar/client.ts";

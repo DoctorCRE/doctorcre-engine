@@ -4,7 +4,7 @@ import type {
   RadarSnapshot,
   RadarStateRequest,
   RadarStateResponse,
-} from "../../../../shared/territory-radar.ts";
+} from "../../../../shared/territory-radar-wire.ts";
 import { parseRadarFeed, parseRadarSnapshot, parseRadarStateResponse } from "./model.ts";
 
 type RadarRequest = (path: string, init: RequestInit) => Promise<Response>;

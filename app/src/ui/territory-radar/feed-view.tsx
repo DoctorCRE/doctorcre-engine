@@ -4,7 +4,7 @@ import {
   RADAR_CONFIDENCE_LABELS,
   RADAR_CORRIDORS,
   type RadarConfidence,
-} from "../../../../shared/territory-radar.ts";
+} from "../../../../shared/territory-radar-wire.ts";
 import {
   corridorLabel,
   DEFAULT_RADAR_FILTERS,

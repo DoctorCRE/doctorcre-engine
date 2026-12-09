@@ -12,7 +12,7 @@ import type {
   RadarItem,
   RadarPartnerState,
   RadarSnapshot,
-} from "../../../../shared/territory-radar.ts";
+} from "../../../../shared/territory-radar-wire.ts";
 import type { mountTerritoryRadar as Mount } from "../territory-radar.tsx";
 
 // Synthetic Gulf Coast signals from the drawing's verification scenario; nothing here is a real record.

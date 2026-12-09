@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { z } from "zod";
-import type { RadarCard, RadarFeed, RadarItem, RadarSnapshot } from "../../../../shared/territory-radar.ts";
+import type { RadarCard, RadarFeed, RadarItem, RadarSnapshot } from "../../../../shared/territory-radar-wire.ts";
 import {
   askDocHref,
   askDocQuestion,

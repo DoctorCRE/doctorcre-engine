@@ -17,7 +17,7 @@ import {
   type RadarSignalTier,
   type RadarSnapshot,
   type RadarStateResponse,
-} from "../../../../shared/territory-radar.ts";
+} from "../../../../shared/territory-radar-wire.ts";
 import { centralWallTime } from "../central-time.ts";
 
 // The App's Content Security Policy forbids the eval Zod uses to speed up object parsing.

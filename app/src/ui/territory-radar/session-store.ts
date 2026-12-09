@@ -1,4 +1,4 @@
-import type { RadarFeed, RadarPartnerState, RadarSnapshot } from "../../../../shared/territory-radar.ts";
+import type { RadarFeed, RadarPartnerState, RadarSnapshot } from "../../../../shared/territory-radar-wire.ts";
 import type { RadarClient } from "./client.ts";
 import { snapshotCards } from "./model.ts";
 

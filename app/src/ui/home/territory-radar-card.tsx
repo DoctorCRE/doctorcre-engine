@@ -7,7 +7,7 @@ import {
   RADAR_STAGE_LABELS,
   type RadarCard,
   type RadarSnapshot,
-} from "../../../../shared/territory-radar.ts";
+} from "../../../../shared/territory-radar-wire.ts";
 import { createRadarClient, type RadarClient, type RadarOutcome } from "../territory-radar/client.ts";
 import {
   corridorLabel,

@@ -7,7 +7,7 @@ import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
-import type { RadarCard, RadarSnapshot } from "../../../../shared/territory-radar.ts";
+import type { RadarCard, RadarSnapshot } from "../../../../shared/territory-radar-wire.ts";
 import { createRadarClient } from "../territory-radar/client.ts";
 
 type CardModule = typeof import("./territory-radar-card.tsx");
