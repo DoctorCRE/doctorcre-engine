@@ -14,7 +14,7 @@ test("W1 shell shows status line freshness and keeps its controls across a reloa
   };
   await app.open("/?actor=dell");
 
-  await expect(browser.locator("#selfAvatarInitial")).toHaveText("D");
+  await expect(browser.locator("#selfAvatarInitial")).toHaveAttribute("data-initial", "D");
   await expect(browser.locator("#appToday")).toHaveCount(0);
   await app.open("/invoices?actor=dell");
   await expectTodayUpdate();
@@ -51,7 +51,7 @@ test("W1 a live session signs in as its partner and signs out with its token", a
   });
   await app.open("/?mode=live");
 
-  await expect(browser.locator("#selfAvatarInitial")).toHaveText("D");
+  await expect(browser.locator("#selfAvatarInitial")).toHaveAttribute("data-initial", "D");
   await expect(browser.locator("#selfAvatar")).toHaveAttribute("aria-label", "Dell: account and settings");
   // A partner's first live visit to Home opens the walkthrough over the page.
   await screen.getByRole("button", "Skip walkthrough").tap();

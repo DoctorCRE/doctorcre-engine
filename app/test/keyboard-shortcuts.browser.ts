@@ -444,12 +444,17 @@ test("no shortcut fires after the session ends", async (t) => {
 // A Home move row is a button named by its title; other controls are named by their text.
 const focused = (page: Page) =>
   page.evaluate(
-    () => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent?.trim() ?? "",
+    () =>
+      document.activeElement?.querySelector(".v2-row-title")?.textContent ??
+      document.activeElement?.getAttribute("aria-label") ??
+      document.activeElement?.textContent?.trim() ??
+      "",
   );
 const homeRows = (page: Page) => page.locator("[data-inbox-row] .home-move-row:visible");
 const rowNames = (page: Page) =>
-  homeRows(page).evaluateAll((rows) => rows.map((row) => row.getAttribute("aria-label") ?? ""));
-const homeRow = (page: Page, name: string) => homeRows(page).and(page.getByRole("button", { name, exact: true }));
+  homeRows(page).evaluateAll((rows) => rows.map((row) => row.querySelector(".v2-row-title")?.textContent ?? ""));
+const homeRow = (page: Page, name: string) =>
+  homeRows(page).filter({ has: page.locator(".v2-row-title").getByText(name, { exact: true }) });
 const isFocused = (locator: Locator) => locator.evaluate((node) => node === document.activeElement);
 
 test("j and k move between Home cards without wrapping, and Enter opens the selected card", async (t) => {
@@ -474,8 +479,9 @@ test("j and k move between Home cards without wrapping, and Enter opens the sele
   await page.keyboard.press("Enter");
   await page.waitForFunction(
     (name) =>
-      document.querySelector(`.home-move-row[aria-label="${CSS.escape(name)}"]`)?.getAttribute("aria-pressed") ===
-      "true",
+      [...document.querySelectorAll(".home-move-row")]
+        .find((row) => row.querySelector(".v2-row-title")?.textContent === name)
+        ?.getAttribute("aria-pressed") === "true",
     names[1] ?? "",
   );
   await page.getByRole("complementary", { name: names[1] ?? "", exact: true }).waitFor();

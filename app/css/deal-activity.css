@@ -248,12 +248,15 @@
   }
 }
 
-/* Phone and small touch screen: the page scrolls; the bar keeps one line and the filters slide on their own row. */
+/*
+ * Phone and small touch screen: the page scrolls and the bar keeps one line. The selected Activity tab just above
+ * names the panel, so the heading stays for screen readers and the filters slide in its place before Find.
+ */
 @media (width < 1024px) {
   #workspace-activity:has(> .deal-activity) { column-gap: var(--space-2); }
-  #workspace-activity > .workspace-tab-heading > h2 { min-height: var(--touch); }
-  #workspace-activity > .deal-activity > .activity-side > .chip-bar { grid-row: 2; margin-block-end: var(--space-1); }
-  #workspace-activity > #detailReadStatus { grid-row: 3; }
+  #workspace-activity > .workspace-tab-heading > h2 { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  #workspace-activity > .deal-activity > .activity-side > .chip-bar { grid-area: 1 / 1 / 2 / 3; }
+  #workspace-activity > #detailReadStatus { grid-row: 2; }
   #workspace-activity .activity-list h3 { padding-inline: 0; }
   #workspace-activity .activity-open { padding-inline: var(--space-1); }
   /* An opened item takes the screen; Back returns to the list where it was. */
@@ -265,6 +268,10 @@
 @media (width < 1024px) and (height > 500px) {
   #workspace-activity > .deal-activity > .activity-side > .activity-note { position: fixed; inset: auto var(--space-3) calc(var(--layout-bottom, 0px) + var(--space-2)); z-index: 5; max-inline-size: none; padding: var(--space-2); border: 1px solid var(--line-1); border-radius: var(--radius-3); background: var(--bg-sheet); box-shadow: var(--shadow); }
   #workspace-activity > .deal-activity > .activity-side > .activity-list { padding-block-end: calc(var(--touch) + var(--space-6)); }
+  /* A row scrolled or focused to the bottom edge stops above the docked note box, not under it. */
+  :root:has(#workspace-activity:not([hidden]) > .deal-activity:not([data-open])) {
+    scroll-padding-block-end: calc(var(--layout-bottom, 0px) + var(--touch) + 4 * var(--space-2) + 2px);
+  }
 }
 /* A turned phone is too short for a pinned header and a docked box: the header scrolls away and the note box sits above the list. */
 @media (width < 1024px) and (height <= 500px) {

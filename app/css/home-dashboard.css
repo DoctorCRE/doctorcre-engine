@@ -226,7 +226,7 @@ summary.home-group-heading { cursor: pointer; }
   .home-next time { flex: none; order: -1; color: var(--fg-1); }
   .home-next > strong { order: -2; }
   .home-queue, .home-focus { border-inline-end: 0; }
-  .home-queue .home-band { display: grid; justify-items: start; gap: var(--space-1); min-block-size: 0; padding: var(--space-3) var(--space-4) var(--space-2); }
+  .home-queue .home-band { display: grid; justify-items: start; gap: var(--space-1); min-block-size: 0; padding: var(--space-1) var(--space-4); }
   .home-queue .home-band .v2-segmented { display: flex; max-inline-size: 100%; overflow-x: auto; scrollbar-width: none; padding-block: 0; }
   .home-queue .home-band .v2-segment:focus-visible { outline-offset: -2px; }
   .home-queue .v2-segment { min-block-size: 44px; }

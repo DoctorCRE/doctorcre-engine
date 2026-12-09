@@ -240,7 +240,7 @@ for (const theme of ["light", "dark"] as const) {
     // Rechecks are not email, so they sit in Your Moves; a row opens its sheet and a snoozed row waits under Waiting.
     const moves = page.getByRole("region", { name: "Your Moves", exact: true });
     const waiting = moves.locator("details", { has: page.locator("summary", { hasText: "Waiting" }) });
-    const moveRow = (title: string) => moves.getByRole("button", { name: title, exact: true });
+    const moveRow = (title: string) => moves.getByRole("button", { name: title });
     // On a phone the open sheet covers the list, so another row is reached by closing it first.
     const shownSheet = page.getByRole("region", { name: "Selected move", exact: true }).getByRole("dialog");
     const closeSheet = async () => {
@@ -286,7 +286,7 @@ for (const theme of ["light", "dark"] as const) {
       await page.getByText(`Snoozed until Thu, Nov 26: ${title}.`).waitFor();
       await closeSheet();
       await waiting.locator("summary").click();
-      await waiting.getByRole("button", { name: title, exact: true }).waitFor();
+      await waiting.getByRole("button", { name: title }).waitFor();
       const item_id = `${review.kind}:${id}`;
       assert.deepEqual(writes.at(-1), {
         item_id,
@@ -296,7 +296,7 @@ for (const theme of ["light", "dark"] as const) {
       });
       sheet = await openSheet(title);
       await sheet.getByRole("button", { name: "Wake", exact: true }).click();
-      await waiting.getByRole("button", { name: title, exact: true }).waitFor({ state: "detached" });
+      await waiting.getByRole("button", { name: title }).waitFor({ state: "detached" });
       await row.waitFor();
       assert.deepEqual(writes.at(-1), { item_id, action: "unsnooze", base_version: "1:1:snoozed" });
       sheet = await openSheet(title);
