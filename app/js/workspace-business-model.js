@@ -292,23 +292,28 @@ const lastOf = (missing) => (a, b) => (a.label === missing) - (b.label === missi
  */
 export function groupRows(dataset, rows, group) {
   const vendors = dataset === "vendors";
-  const groupOf = {
-    type: (row) => vendors
-      ? { key: row.recorded_category ?? "", label: row.recorded_category_label || "No category" }
-      : { key: row.vertical ?? "", label: row.vertical || "Not set" },
-    owner: (row) => {
-      const owner = ownerPresentation(row);
-      return owner.known ? { key: owner.text, label: owner.text } : { key: "", label: "No owner" };
-    },
-    stage: (row) => {
-      if (vendors) {
-        const { key, word } = vendorRelationship(row);
-        return { key, label: word, rank: Object.keys(RELATIONSHIP_WORDS).indexOf(key) };
+  const groupOf = (row) => {
+    switch (group) {
+      case "type":
+        return vendors
+          ? { key: row.recorded_category ?? "", label: row.recorded_category_label || "No category" }
+          : { key: row.vertical ?? "", label: row.vertical || "Not set" };
+      case "owner": {
+        const owner = ownerPresentation(row);
+        return owner.known ? { key: owner.text, label: owner.text } : { key: "", label: "No owner" };
       }
-      const rank = CLIENT_STAGES.indexOf(row.recorded_status);
-      return rank < 0 ? { key: "", label: "Not recorded", rank: CLIENT_STAGES.length } : { key: row.recorded_status, label: clientStatusWord(row.recorded_status), rank };
-    },
-  }[group];
+      case "stage": {
+        if (vendors) {
+          const { key, word } = vendorRelationship(row);
+          return { key, label: word, rank: Object.keys(RELATIONSHIP_WORDS).indexOf(key) };
+        }
+        const rank = CLIENT_STAGES.indexOf(row.recorded_status);
+        return rank < 0 ? { key: "", label: "Not recorded", rank: CLIENT_STAGES.length } : { key: row.recorded_status, label: clientStatusWord(row.recorded_status), rank };
+      }
+      default:
+        throw new Error(`Unknown group: ${group}`);
+    }
+  };
   const groups = new Map();
   for (const row of rows) {
     const { key, label, rank = 0 } = groupOf(row);
