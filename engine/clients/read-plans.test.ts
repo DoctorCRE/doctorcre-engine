@@ -110,6 +110,10 @@ before(async () => {
 			('${importedLostNoDateClient}', '2026-01-01T12:00:00Z', 'negotiation');
 		insert into deal_phase_change (deal_id, happened_at, phase, reason) values
 			('${deadClient}', '2026-01-06T18:00:00Z', 'dead', 'Example reason');
+		insert into outside_id (source, value, party_id) values
+			('old_system_ref', 'C-101', '${pastClient}'),
+			('old_system_ref', 'C-102', '${deadClient}'),
+			('old_system_ref', 'C-103', '${deadClient}');
 		insert into imported_deal_invoiced (deal_id, invoiced_on) values
 			('${invoicedClient}', '2026-01-02');
 		insert into imported_deal_board (deal_id, phase, outcome, closed_on, phase_at) values
@@ -167,6 +171,20 @@ const scannedTables = (
 	}
 	return tables;
 };
+
+// The most times one plan visits any of these tables; above 1 means a per-client lookup.
+const maxLoopsOver = (
+	plans: Parameters<typeof planNodes>[0][],
+	tables: string[],
+) =>
+	Math.max(
+		0,
+		...plans.flatMap((plan) =>
+			[...planNodes(plan)]
+				.filter((node) => tables.includes(node["Relation Name"] ?? ""))
+				.map((node) => node["Actual Loops"]),
+		),
+	);
 
 const totalBuffers = (
 	plans: { "Shared Hit Blocks": number; "Shared Read Blocks": number }[],
@@ -355,4 +373,52 @@ test("Client drawer runs in one statement and touches only that client's deals",
 			drawerBuffers: totalBuffers(drawer.plans),
 		}),
 	);
+});
+
+test("Clients list and drawer read refs, closed phases and last deal dates once, not once per client", async () => {
+	const list = (query: clients.ClientQuery) =>
+		readWithPlans(
+			readerUrl,
+			joe,
+			(tx) => clients.readNextClientList(tx, "joe", query, stamp),
+			() => true,
+		);
+	const [byName, byLastDeal, drawer] = await Promise.all([
+		list(baseQuery()),
+		list(baseQuery({ sort: "last_deal_desc", page: 2 })),
+		readWithPlans(
+			readerUrl,
+			joe,
+			(tx) =>
+				clients.readNextClient(
+					tx,
+					"joe",
+					pastClient,
+					"vendor-directory.v2",
+					stamp,
+				),
+			() => true,
+		),
+	]);
+	const perClient = ["outside_id", "deal_phase_change"];
+	assert.equal(maxLoopsOver(byName.plans, perClient), 1);
+	assert.equal(maxLoopsOver(byLastDeal.plans, perClient), 1);
+	assert.equal(maxLoopsOver(drawer.plans, [...perClient, "deal"]), 1);
+
+	assert.ok("rows" in byName.result && "rows" in byLastDeal.result);
+	const refs = new Map(byName.result.rows.map((row) => [row.id, row.ref]));
+	assert.equal(refs.get(pastClient), "C-101");
+	assert.equal(
+		refs.get(deadClient),
+		deadClient,
+		"an ambiguous ref is not shown",
+	);
+	assert.equal(refs.get(activeLocal), activeLocal);
+	assert.deepEqual(
+		byLastDeal.result.rows.map(
+			(row) => "last_deal_at" in row && row.last_deal_at,
+		),
+		Array(clients.PAGE_SIZE).fill(null),
+	);
+	assert.equal(drawer.result.record.ref, "C-101");
 });
