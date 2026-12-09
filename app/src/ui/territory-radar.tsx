@@ -289,6 +289,69 @@ function Controls({
   );
 }
 
+function RadarSubbar({ state, phone }: { state: RadarSessionState; phone: boolean }) {
+  if (!phone || state.session === "retired") return null;
+  const sources = state.feed.data?.sources ?? null;
+  const collector = state.snapshot.data?.collector ?? null;
+  if (!sources && !collector) return null;
+  return (
+    <div className="radar-subbar">
+      <FreshnessPill sources={sources} collector={collector} />
+    </div>
+  );
+}
+
+function RadarContent({
+  view,
+  state,
+  filters,
+  selectedId,
+  onOpen,
+  onShowAll,
+  onFilters,
+  onMore,
+  onReloadSnapshot,
+  onReloadFeed,
+}: {
+  view: View;
+  state: RadarSessionState;
+  filters: RadarFilters;
+  selectedId: string | null;
+  onOpen: (id: string) => void;
+  onShowAll: (corridor?: RadarFilters["corridor"]) => void;
+  onFilters: (next: RadarFilters) => void;
+  onMore: () => void;
+  onReloadSnapshot: () => void;
+  onReloadFeed: () => void;
+}) {
+  if (state.session === "retired") return null;
+  if (view === "snapshot") {
+    return (
+      <div className="radar-scroll">
+        <SnapshotView
+          snapshot={state.snapshot}
+          selectedId={selectedId}
+          onOpen={onOpen}
+          onCorridorMore={(corridor) => onShowAll(corridor)}
+          onBrowseAll={() => onShowAll()}
+          onReload={onReloadSnapshot}
+        />
+      </div>
+    );
+  }
+  return (
+    <FeedView
+      feed={state.feed}
+      filters={filters}
+      selectedId={selectedId}
+      onFilters={onFilters}
+      onOpen={onOpen}
+      onMore={onMore}
+      onReload={onReloadFeed}
+    />
+  );
+}
+
 function TerritoryRadar({ session, hosts }: { session: RadarSession; hosts: RadarHosts }) {
   const state = useSyncExternalStore(session.subscribe, session.getState);
   const { params, navigate } = useAddress();
@@ -357,32 +420,7 @@ function TerritoryRadar({ session, hosts }: { session: RadarSession; hosts: Rada
     },
     onClose: close,
   };
-  const content =
-    view === "snapshot" ? (
-      <div className="radar-scroll">
-        <SnapshotView
-          snapshot={state.snapshot}
-          selectedId={selectedId}
-          onOpen={open}
-          onCorridorMore={(corridor) => showView("all", corridor)}
-          onBrowseAll={() => showView("all")}
-          onReload={reloadSnapshot}
-        />
-      </div>
-    ) : (
-      <FeedView
-        feed={state.feed}
-        filters={filters}
-        selectedId={selectedId}
-        onFilters={setFilters}
-        onOpen={open}
-        onMore={() => void session.loadMore()}
-        onReload={reloadFeed}
-      />
-    );
   const docked = paneOpen && !sheet;
-  const sources = state.feed.data?.sources ?? null;
-  const collector = state.snapshot.data?.collector ?? null;
   return (
     <>
       {portal(
@@ -391,13 +429,20 @@ function TerritoryRadar({ session, hosts }: { session: RadarSession; hosts: Rada
       )}
       <div className={docked ? "radar-body has-pane" : "radar-body"}>
         <div className="radar-panel" id="radar-panel" role="tabpanel" aria-labelledby={`radar-tab-${view}`}>
-          {phone && !retired && (sources || collector) && (
-            <div className="radar-subbar">
-              <FreshnessPill sources={sources} collector={collector} />
-            </div>
-          )}
+          <RadarSubbar state={state} phone={phone} />
           <StatusLine state={state} session={session} text={message || results} />
-          {!retired && content}
+          <RadarContent
+            view={view}
+            state={state}
+            filters={filters}
+            selectedId={selectedId}
+            onOpen={open}
+            onShowAll={(corridor) => showView("all", corridor)}
+            onFilters={setFilters}
+            onMore={() => void session.loadMore()}
+            onReloadSnapshot={reloadSnapshot}
+            onReloadFeed={reloadFeed}
+          />
         </div>
         {docked && <ReadingPane {...paneProps} />}
       </div>
