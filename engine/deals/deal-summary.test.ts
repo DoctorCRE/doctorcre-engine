@@ -184,3 +184,61 @@ test("updated_at is the newest signal, independent of the clock", () => {
 	);
 	assert.equal(buildDealSummaryBrief(facts)?.source, "synthesized");
 });
+
+test("ended and parked deals claim no live work, waits or issues", () => {
+	const history = {
+		attention: { reason: "Example stale attention" },
+		offers: [{ status: "open", from_party_name: "Example Landlord" }],
+		next_actions: [step("Example send the survey", "2026-03-01", "joe")],
+		next_critical_date: { kind: "due_diligence", due_on: "2026-03-15" },
+		email_follow_ups: [{ title: "Example reply to the broker" }],
+		holders: [{ display_name: "Dell" }],
+	};
+	const ended = [
+		{ cohort: "lost", outcome: "lost" as const, parked: false },
+		{ cohort: "closed_won", outcome: "won" as const, parked: false },
+		{ cohort: "open", outcome: null, parked: true },
+	].map((state) => buildDealSummaryBrief({ ...quiet, ...history, ...state }));
+	for (const brief of ended) {
+		assert.ok(brief);
+		assert.equal(brief.waiting_on, null);
+		assert.deepEqual(brief.open_issues, []);
+		assert.doesNotMatch(
+			`${brief.headline} ${brief.narrative}`,
+			/Overdue|open offer|Open offer|next step|Next:/,
+		);
+	}
+	assert.deepEqual(
+		ended.map((brief) => brief?.headline),
+		[
+			"Lost · Due diligence due 2026-03-15",
+			"Closed · Due diligence due 2026-03-15",
+			"Parked in Touring · Due diligence due 2026-03-15",
+		],
+	);
+});
+
+test("a closed renewal keeps its option notice as information", () => {
+	const brief = buildDealSummaryBrief({
+		...quiet,
+		cohort: "closed_won",
+		outcome: "won",
+		next_actions: [step("Example confirm the renewal", "2026-03-01", "joe")],
+		next_critical_date: { kind: "option_notice", due_on: "2026-03-12" },
+	});
+	assert.equal(
+		brief?.narrative,
+		"The deal closed. The next deadline is Option notice on 2026-03-12.",
+	);
+	assert.deepEqual(brief?.open_issues, []);
+});
+
+test("updated_at falls back to the read day and never throws on bad times", () => {
+	assert.equal(
+		buildDealSummaryBrief({ ...quiet, signal_times: ["2025-01-02"] })
+			?.updated_at,
+		"2025-01-02T00:00:00.000Z",
+	);
+	const blank = { ...quiet, today: "", signal_times: [null, "not a time"] };
+	assert.equal(buildDealSummaryBrief(blank)?.updated_at, "");
+});

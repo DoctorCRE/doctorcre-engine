@@ -186,7 +186,20 @@ function newest(times: Text[]) {
 	const stamps = times
 		.map((time) => (time ? Date.parse(time) : Number.NaN))
 		.filter((stamp) => !Number.isNaN(stamp));
-	return stamps.length ? new Date(Math.max(...stamps)).toISOString() : null;
+	return stamps.length ? new Date(Math.max(...stamps)).toISOString() : "";
+}
+
+// Only open work on an active deal is current; an ended or parked deal keeps
+// its history without claiming overdue steps or live offers.
+const isActive = ({ cohort, parked }: DealSummaryFacts) =>
+	cohort === "open" && !parked;
+
+function settled(facts: DealSummaryFacts): DealSummaryFacts {
+	return {
+		...facts,
+		offers: facts.offers.filter(({ status }) => status !== "open"),
+		next_actions: [],
+	};
 }
 
 function hasSignals(facts: DealSummaryFacts) {
@@ -203,8 +216,10 @@ function hasSignals(facts: DealSummaryFacts) {
 }
 
 export function buildDealSummaryBrief(
-	facts: DealSummaryFacts,
+	given: DealSummaryFacts,
 ): DealSummaryBrief | null {
+	const active = isActive(given);
+	const facts = active ? given : settled(given);
 	const state = standing(facts);
 	const synthesized = hasSignals(facts);
 	if (!state && !synthesized) return null;
@@ -219,10 +234,9 @@ export function buildDealSummaryBrief(
 	return {
 		headline: clip(headline || "Deal activity recorded", HEADLINE_MAX),
 		narrative: narrative || "Activity is recorded on this deal.",
-		waiting_on: waitingOn(facts),
-		open_issues: openIssues(facts),
-		updated_at:
-			newest(facts.signal_times) ?? new Date(facts.today).toISOString(),
+		waiting_on: active ? waitingOn(facts) : null,
+		open_issues: active ? openIssues(facts) : [],
+		updated_at: newest(facts.signal_times) || newest([facts.today]),
 		source: synthesized ? "synthesized" : "fallback",
 	};
 }

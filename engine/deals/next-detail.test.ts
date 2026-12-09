@@ -5,7 +5,7 @@ import { readSnapshot } from "../reader.ts";
 import { copyTest, readSchema } from "../test-copy.ts";
 import worker from "../test-worker.ts";
 import { readDealDetail } from "./detail.ts";
-import { readNextDealDetail } from "./next-detail.ts";
+import { readNextDealDetail, readNextDealPage } from "./next-detail.ts";
 
 const id = (n: number) =>
 	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -818,6 +818,67 @@ test("Deal Detail summarizes the deal and tags who wrote each note", async (t) =
 			source: "synthesized",
 		},
 	});
+});
+
+test("the deal summary shows each partner only their own mailbox follow-ups", async (t) => {
+	const fixture = copyTest();
+	await fixture.setup();
+	t.after(fixture.cleanup);
+	const joe = id(940);
+	const dell = id(941);
+	const deal = id(942);
+	const privateStep = id(943);
+	const unfiled = id(944);
+	await fixture.db.query(`
+		begin;
+		set local engine.job = 'mail_capture';
+		insert into deal_kind (slug, label) values ('lease', 'Lease') on conflict do nothing;
+		insert into phase (slug, label) values ('touring', 'Touring') on conflict do nothing;
+		insert into party (id, kind, name) values ('${joe}', 'person', 'Example Joe'), ('${dell}', 'person', 'Example Dell');
+		insert into app_user (id, slug, is_account_partner) values ('${joe}', 'joe', true), ('${dell}', 'dell', true);
+		insert into deal (id, name, kind, owner_user_id) values ('${deal}', 'Example Shared Search', 'lease', '${dell}');
+		insert into deal_phase_change (deal_id, happened_at, phase) values ('${deal}', '2025-03-01T18:00Z', 'touring');
+		insert into activity (id, kind, happened_at) values
+			('${privateStep}', 'email', '2025-03-02T18:00Z'), ('${unfiled}', 'email', '2025-03-03T18:00Z');
+		insert into email (activity_id, message_id, sender, sender_name, subject, body) values
+			('${privateStep}', 'private-step@example.test', 'private-step@example.test', 'Example Private Broker', 'Example private terms', 'Example private body'),
+			('${unfiled}', 'unfiled@example.test', 'unfiled-sender@example.test', 'Example Unfiled Sender', 'Example unfiled note', 'Example unfiled body');
+		insert into email_summary (activity_id, source_activity_id, source_hash, generator_version, status, text, provenance, recorded_at)
+			values ('${privateStep}', '${privateStep}', 'sha256:' || repeat('a', 64), 'example.v1', 'available',
+				'Example private summary.', '{"action_title":"Example private counter for the broker"}', '2025-03-02');
+		insert into email_mailbox (activity_id, user_id) values ('${privateStep}', '${joe}'), ('${unfiled}', '${joe}');
+		insert into party (id, kind, name) values ('${id(947)}', 'person', 'Example Unfiled Sender');
+		insert into activity_about (activity_id, deal_id) values ('${privateStep}', '${deal}');
+		insert into activity_about (activity_id, party_id) values ('${unfiled}', '${id(947)}');
+		insert into proposal (id, kind, activity_id, activity_kind, deal_id, proposed_by_job, evidence, what) values
+			('${id(945)}', 'next_step', '${privateStep}', 'email', '${deal}', 'mail_capture', 'Example private evidence', 'Example private step'),
+			('${id(946)}', 'file_to_deal', '${unfiled}', 'email', '${deal}', 'mail_capture', 'Example unfiled evidence', null);
+		commit;
+	`);
+	const summaryOf = async (partner: string, userId: string) => {
+		const page = await nextPartnerRead(
+			fixture.connectionString,
+			partner,
+			(tx) => readNextDealPage(tx, deal, userId),
+		);
+		assert.ok(!("error" in page));
+		return JSON.stringify([page.deal_summary, page.stand_summary]);
+	};
+	const leaks = /Example private counter for the broker|Example Unfiled Sender/;
+	const own = await summaryOf("joe", joe);
+	assert.match(own, /Example private counter for the broker/);
+	assert.match(own, /Example Unfiled Sender/);
+	assert.doesNotMatch(await summaryOf("dell", dell), leaks);
+	const detail = await nextPartnerRead(
+		fixture.connectionString,
+		"joe",
+		(tx, viewer) => readNextDealDetail(tx, deal, viewer),
+	);
+	assert.ok(!("error" in detail));
+	assert.doesNotMatch(
+		JSON.stringify([detail.deal_summary, detail.stand_summary]),
+		leaks,
+	);
 });
 
 test("both partners see a deal's active client website", async () => {
