@@ -138,12 +138,13 @@ for (const theme of ["light", "dark"])
     }, theme);
     await page.addScriptTag({ url: "http://localhost/__axe.js" });
     const toolbar = page.getByRole("button", { name: "Inquiries (3)", exact: true });
-    const card = page.locator(".lead-card");
+    // A phone lists leads as rows.
+    const card = page.locator(".lead-row");
     await card.getByText("Lease timeline audit · Paid", { exact: true }).waitFor();
     await card.getByText("New inquiry", { exact: true }).waitFor();
     await toolbar.waitFor();
     await checkLayout(page, card);
-    await checkLayout(page, page.locator(".board-status"));
+    await checkLayout(page, page.locator(".leads-band"));
 
     await toolbar.click();
     const pane = page.getByRole("dialog", { name: "Inquiries", exact: true });

@@ -10,6 +10,16 @@ import { requireContainingRelease } from "./containing-release.ts";
 import { prove as runProof } from "./prove-activity-attribution-panel.mjs";
 import { warnScriptError } from "./script-errors.ts";
 
+// Market and contact evidence wait in the Leads Filter panel.
+async function chooseFilter(page: Page, filter: "market" | "reachability", value: string) {
+  const panel = page.locator("#leadFilterPanel");
+  if (!(await panel.evaluate((node) => node.matches(":popover-open")))) await page.locator("#leadFilter").click();
+  await page.locator(`#${filter}Filter`).selectOption(value);
+  await panel.evaluate((node) => {
+    if (node instanceof HTMLElement) node.hidePopover();
+  });
+}
+
 const unavailable = (message: string) => Object.assign(Error(message), { exitCode: 78 });
 export function compareReachability(expected: unknown, displayed: string) {
   assert.equal(displayed, reachabilityText(expected), "Exact displayed classification and reasons");
@@ -38,6 +48,8 @@ async function observe(page: Page, origin: string) {
     throw unavailable("Natural reachable lead required");
   if (!leads.some((lead) => parseReachability(lead.reachability)?.classification === "research"))
     throw unavailable("Natural research lead required");
+  // The list shows every lead, Nurture included, so its count matches the board read.
+  await page.locator('[data-lead-view="list"]').click();
   await page.locator("#showTerritory").click();
   await page.locator("#territoryMap canvas").waitFor();
   await page.locator('#showTerritory[aria-expanded="true"]', { hasText: "Hide territory" }).waitFor();
@@ -48,14 +60,14 @@ async function observe(page: Page, origin: string) {
         document.documentElement.dataset.theme = theme;
       }, theme);
       for (const view of ["reachable", "research"]) {
-        await page.locator("#reachabilityFilter").selectOption(view);
+        await chooseFilter(page, "reachability", view);
         const expected = visibleLeads(leads, { reachability: view });
         assert.equal(
           await page.locator("#leadCount").textContent(),
           `${expected.length} ${expected.length === 1 ? "lead" : "leads"}`,
         );
         const marketTotal = await page
-          .locator("#marketCounts b")
+          .locator("#marketCounts .v2-count")
           .evaluateAll((nodes) => nodes.reduce((sum, node) => sum + Number(node.textContent), 0));
         assert.equal(marketTotal, expected.length);
         const markers = await page
@@ -64,7 +76,6 @@ async function observe(page: Page, origin: string) {
         assert.ok(markers.every((id) => expected.some((lead) => lead.id === id)));
         const first = expected[0];
         if (!first) throw unavailable("Displayed positive cohort required");
-        const card = page.locator(".lead-card").filter({ has: page.locator(`[data-open="${first.id}"]`) });
         const [detailResponse] = await Promise.all([
           page.waitForResponse((response) => {
             if (new URL(response.url()).pathname !== "/mcp") return false;
@@ -76,7 +87,7 @@ async function observe(page: Page, origin: string) {
               return false;
             }
           }),
-          card.locator(".lead-open").click(),
+          page.locator(`#leadBoard [data-open="${first.id}"]`).click(),
         ]);
         assert.equal(detailResponse.request().postDataJSON().params.arguments.lead_id, first.id);
         await page.locator("#leadDetail[open]").waitFor();
@@ -85,13 +96,13 @@ async function observe(page: Page, origin: string) {
         await page.locator("#closeDetail").click();
         const market = await page.locator("#marketFilter option").nth(1).getAttribute("value");
         if (market) {
-          await page.locator("#marketFilter").selectOption(market);
+          await chooseFilter(page, "market", market);
           const filtered = visibleLeads(leads, { reachability: view, market });
           assert.equal(
             await page.locator("#filterSummary").textContent(),
             `${filtered.length} matching ${filtered.length === 1 ? "lead" : "leads"}`,
           );
-          await page.locator("#marketFilter").selectOption("");
+          await chooseFilter(page, "market", "");
         }
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
       }

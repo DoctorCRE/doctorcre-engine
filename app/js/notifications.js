@@ -18,8 +18,10 @@ import {
   preferenceSaveView, preferenceTimeLabel,
 } from "./notifications-model.js";
 import { uuidv4 } from "./uuid.js";
+import { TOUCH_LAYOUT } from "./touch-layout.js";
+import { icon } from "./ui-primitives.generated.js";
 
-const { el, svg } = domElements();
+const { el } = domElements();
 const $ = (id) => document.getElementById(id);
 /** Updates shows the feed and Settings the preference form; both read preferences. */
 const updatesPage = Boolean($("feedList"));
@@ -42,6 +44,7 @@ const view = {
   activity: { state: "pending" },
   preference: { state: "pending" },
   unreadOnly: false,
+  panel: "feed",
   tab: "all",
   day: null,
 };
@@ -176,10 +179,6 @@ function recordDetails(details, path = null) {
 }
 
 const unreadDot = () => el("span", { class: "unread-dot" }, el("span", { class: "sr-only" }, "Unread"));
-const checkIcon = () =>
-  svg("svg", { viewBox: "0 0 24 24", "aria-hidden": "true", focusable: "false" },
-    svg("path", { d: "M5 12.5l4.5 4.5L19 7.5" }),
-  );
 
 /** Each day's rows sit under one quiet heading, so a row's clock never needs its date. */
 const rowsByDay = (rows, renderRows) =>
@@ -188,48 +187,57 @@ const rowsByDay = (rows, renderRows) =>
     renderRows(dayRows),
   ]);
 
-/** Rows a partner opened stay open across refreshes. */
-const openRows = new Set();
+/**
+ * What the reading pane shows for each painted row, by row key. A row is one
+ * button; its facts, delivery, details and actions live in the pane, so no
+ * control ever sits on a row or appears under the pointer.
+ */
+const panes = new Map();
+const selection = { key: null, list: null, arrival: false };
+/** Rows read by opening them stay in Unread until the view changes, so reading one never swaps the pane to another. */
+const readOnOpen = new Set();
+const STATUS_OF = { action_required: "warn", failure: "danger" };
+const categoryTag = (label, severity) => {
+  const node = el("span", { class: "v2-tag", "data-status": STATUS_OF[severity] ?? null },
+    STATUS_OF[severity] ? el("span", { class: "v2-status-glyph", "aria-hidden": "true" }) : null, label);
+  return node;
+};
 
-/** A compact row: its title opens it, and everything in `more` stays folded until then. */
-function updateRow({
-  key,
-  source,
-  chip = "",
-  lead = "",
-  title,
-  detail,
-  meta = "",
-  actions = "",
-  more = "",
-  attrs = {},
-}) {
-  const open = openRows.has(key);
-  const panel = `more-${key.replace(/[^\w-]/g, "_")}`;
+/** A two-line row: what happened, then its category, record and time. */
+function updateRow({ key, source, tagLabel = null, severity = null, title, detail = "", clock = "", unread = false, quiet = null, attrs = {}, pane }) {
+  panes.set(key, { source, ...pane });
+  const selected = selection.key === key;
   return el("li", {
       class: "update-row",
       "data-row": key ?? "",
       "data-source-kind": source ? source : null,
-      "data-open": open ? "" : null,
+      "data-unread": unread ? "" : null,
+      "data-shortcut-card": "",
       ...attrs,
     },
-    "\n    ",
-    chip,
-    "\n    ", el("h3", { class: "row-title" },
-      lead,
-      el("button", {
-          type: "button",
-          class: "row-toggle",
-          ...(source ? { "aria-haspopup": "dialog" } : { "aria-expanded": open, "aria-controls": panel ?? "" }),
-        },
-        String(title ?? ""),
+    // The title is the row's heading; its button stretches over the whole row, so a click anywhere selects it.
+    el("div", { class: `v2-row${selected ? " is-selected" : ""}` },
+      el("div", { class: "v2-row-title" },
+        unread ? unreadDot() : null,
+        el("h3", { class: "row-heading" },
+          el("button", {
+              type: "button",
+              class: "row-toggle",
+              "aria-pressed": selected,
+              "aria-controls": "updatePane",
+              "data-shortcut-open": "",
+            },
+            String(title ?? ""),
+          ),
+        ),
+      ),
+      el("p", { class: "v2-row-meta" },
+        tagLabel ? categoryTag(tagLabel, severity) : null,
+        detail ? el("span", { class: "note-subject" }, String(detail)) : null,
+        quiet,
+        el("span", { class: "row-clock" }, String(clock ?? "")),
       ),
     ),
-    "\n    ", el("span", { class: "row-meta" }, meta),
-    "\n    ", el("p", { class: "note-subject" }, String(detail ?? "")),
-    "\n    ", el("div", { class: "row-act" }, actions),
-    "\n    ", el("div", { class: "row-more", id: panel ?? "", hidden: open ? null : "" }, more),
-    "\n  ",
   );
 }
 
@@ -242,94 +250,71 @@ function deliveryList(delivery) {
   );
 }
 
-function notificationLink(card, beside, unread) {
-  if (!card.link.path || !card.link.href) return null;
-  const target = beside
-    ? { "data-open-beside": "", "aria-haspopup": "dialog" }
-    : { target: "_blank", rel: "noopener" };
-  const openUnread = unread && card.canMarkRead && card.kind !== "partner_ask";
-  return el("span", { class: "note-link", "data-link": "routed" },
-    el("a", { href: card.link.href, ...target, "data-open-unread": openUnread ? card.id : null }, card.link.label),
-  );
+/** Open record goes beside the list when the record panel knows the record; otherwise the update's own link opens a new tab. */
+function openRecordAction(kind, id, href, label = "Open record") {
+  if (!href) return null;
+  const beside = scopedUpdates && kind && recordPanel?.canOpen(kind, id, href);
+  return beside
+    ? el("button", { type: "button", class: "v2-btn v2-btn--secondary", "data-open-beside": kind, "data-open-id": id, "data-href": href }, "Open record")
+    : el("a", { class: "v2-btn v2-btn--secondary", href, target: "_blank", rel: "noopener" }, label);
 }
 
 function readMark(card, unread) {
-  const attrs = { class: "read-mark", "data-read": "true" };
-  if (card.reading) return unread || !card.readClock ? null : el("span", attrs, "Read at ", card.readClock);
-  return card.read ? el("span", attrs, "Acknowledged", card.readClock ? ` at ${card.readClock}` : "") : null;
+  if (card.reading) return unread || !card.readClock ? null : `Read at ${card.readClock}`;
+  return card.read ? `Acknowledged${card.readClock ? ` at ${card.readClock}` : ""}` : null;
 }
 
-function notificationAction(card, unread) {
+/** Acknowledge is the update's one decision: orange under Unread, neutral under All. */
+function acknowledgeAction(card, unread) {
+  const kind = view.unreadOnly ? "v2-btn--primary" : "v2-btn--secondary";
   if (!card.reading) {
-    return card.read ? null : el("button", { class: "btn", type: "button", "data-ack": card.id }, "Acknowledge");
+    return card.read ? null : el("button", { class: `v2-btn ${kind}`, type: "button", "data-ack": card.id, "data-pane-primary": "" }, "Acknowledge");
   }
   return unread && card.canMarkRead
-    ? el("button", {
-          class: "btn icon-act",
-          type: "button",
-          "data-mark-read": card.id,
-          "aria-label": "Mark read",
-          title: "Mark read",
-        },
-        checkIcon(),
-      )
+    ? el("button", { class: `v2-btn ${kind}`, type: "button", "data-mark-read": card.id, "data-pane-primary": "" }, "Acknowledge")
     : null;
 }
 
 function notificationRow(card) {
   const unread = card.reading?.kind === "unread";
   const routed = card.link.path && card.link.href;
-  const beside = scopedUpdates && routed && recordPanel?.canOpen(card.kind, card.id, routed) ? card.kind : null;
+  const kind = routed && recordPanel?.canOpen(card.kind, card.id, routed) ? card.kind : null;
   const unreadRow = unread || (!card.reading && !card.read);
-  const priority = card.severity === "failure" ? "overdue" : "deadline";
   const quiet = card.quietSuppressed
-    ? el("span", {
-          class: "quiet-mark",
-          "data-quiet": "suppressed",
-          title: QUIET_SUPPRESSED_MARK,
-        },
-        el("span", { class: "sr-only" }, QUIET_SUPPRESSED_MARK),
-      )
+    ? el("span", { class: "quiet-mark", "data-quiet": "suppressed", title: QUIET_SUPPRESSED_MARK },
+        el("span", { class: "sr-only" }, QUIET_SUPPRESSED_MARK))
     : null;
   return updateRow({
     key: card.id,
-    source: beside,
-    attrs: {
-      "data-priority": card.reading ? null : priority,
-      "data-notification": card.id,
-      "data-update-kind": card.kind === "partner_ask" ? "partner_ask" : null,
-      "data-unread": unreadRow ? "" : null,
-    },
-    chip: card.severityLabel
-      ? el("span", { class: "severity-chip", "data-severity": card.severity || "" }, card.severityLabel)
-      : null,
+    source: kind,
+    tagLabel: card.severityLabel,
+    severity: card.severity,
     title: card.reason,
     detail: card.subject,
-    meta: [quiet, unreadRow ? unreadDot() : null, el("span", { class: "row-clock" }, card.clock)],
-    actions: [notificationLink(card, beside, unread), notificationAction(card, unread), readMark(card, unread)],
-    more: [
-      deliveryList(card.delivery),
-      card.link.path && !routed
-        ? el("p", { class: "note-link", "data-link": "unrouted" }, card.link.sentence)
-        : null,
-      card.reading ? null : recordDetails(card.details, card.link.path),
-    ],
+    clock: card.clock,
+    unread: unreadRow,
+    quiet,
+    attrs: {
+      "data-priority": card.reading ? null : card.severity === "failure" ? "overdue" : "deadline",
+      "data-notification": card.id,
+      "data-update-kind": card.kind === "partner_ask" ? "partner_ask" : null,
+    },
+    pane: {
+      card,
+      eyebrow: card.severityLabel,
+      title: card.reason,
+      facts: [["Detail", card.subject], ["When", card.clock], ["Status", readMark(card, unread) ?? (unreadRow ? "Unread" : null)]],
+      more: () => [
+        deliveryList(card.delivery),
+        card.link.path && !routed ? el("p", { class: "note-link", "data-link": "unrouted" }, card.link.sentence) : null,
+        card.reading ? null : recordDetails(card.details, card.link.path),
+      ],
+      actions: () => [acknowledgeAction(card, unread), routed ? openRecordAction(kind, card.id, card.link.href, card.link.label) : null],
+    },
   });
 }
 
-function toggleRow(row) {
-  const key = row.dataset.row;
-  const open = !openRows.delete(key);
-  if (open) openRows.add(key);
-  row.toggleAttribute("data-open", open);
-  row.querySelector(":scope > .row-title .row-toggle").setAttribute("aria-expanded", String(open));
-  row.querySelector(":scope > .row-more").hidden = !open;
-}
-
-/**
- * Repaints a list and keeps keyboard focus on the row it was in, or on the row
- * that took its place when that row left the list.
- */
+/** Repaints a list and keeps keyboard focus on the row it was in, or on the row that took its place. */
 function paintList(list, children) {
   const rowsOf = () => [...list.querySelectorAll(".update-row[data-row]")];
   const row = document.activeElement?.closest(".update-row[data-row]");
@@ -343,25 +328,101 @@ function paintList(list, children) {
   target?.querySelector(".row-toggle").focus({ preventScroll: true });
 }
 
-/** A click anywhere on a row that is not one of its own controls opens or closes it. */
-function onRowClick(event) {
-  const target = event.target instanceof Element ? event.target : null;
-  const row = target?.closest(".update-row[data-row]");
-  // A row inside an open run sits in the run's panel, so only the row's own panel is off limits.
-  if (!row || row.contains(target.closest(".row-more"))) return false;
-  const control = target.closest("a, button");
-  const besideLink = control?.matches("a[data-open-beside]");
-  if (control && !besideLink && !control.matches(".row-toggle")) return false;
-  if (besideLink && (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)) return false;
-  if (recordPanel && row.dataset.sourceKind) {
-    const link = row.querySelector(".note-link a, .row-lead")?.getAttribute("href");
-    if (link && recordPanel.open(row.dataset.sourceKind, row.dataset.row, link)) {
-      if (besideLink) event.preventDefault();
-      return !besideLink;
+const paneDialog = () => $("updatePane");
+const phoneLayout = () => globalThis.matchMedia?.(TOUCH_LAYOUT).matches ?? false;
+
+/** The docked pane on a computer, a sheet on a phone; both show the selected row. */
+function paintPane() {
+  const pane = paneDialog();
+  if (!pane) return;
+  const entry = selection.key ? panes.get(selection.key) : null;
+  for (const button of document.querySelectorAll(".update-row[data-row] .row-toggle")) {
+    const on = button.closest(".update-row").dataset.row === selection.key;
+    button.closest(".v2-row").classList.toggle("is-selected", on);
+    button.setAttribute("aria-pressed", String(on));
+  }
+  if (!entry) {
+    if (pane.open) pane.close();
+    return;
+  }
+  $("updatePaneEyebrow").textContent = entry.eyebrow ?? "";
+  $("updatePaneTitle").textContent = entry.title ?? "";
+  $("updatePaneFacts").replaceChildren(...entry.facts.filter(([, value]) => value)
+    .flatMap(([label, value]) => [el("dt", null, label), el("dd", null, String(value))]));
+  $("updatePaneMore").replaceChildren(...[entry.more()].flat(Infinity).filter(Boolean));
+  $("updatePaneActions").replaceChildren(...[entry.actions()].flat(Infinity).filter(Boolean));
+  const sheet = phoneLayout();
+  pane.classList.toggle("v2-sheet", sheet);
+  pane.classList.toggle("v2-pane", !sheet);
+  if (pane.open && pane.matches(":modal") !== sheet) pane.close();
+  if (!pane.open) {
+    if (sheet) pane.showModal();
+    else {
+      // show() would pull focus into the docked pane; the list keeps it unless a row asks for the pane.
+      const keep = document.activeElement;
+      pane.show();
+      if (keep instanceof HTMLElement && keep !== document.body) keep.focus({ preventScroll: true });
+      else if (pane.contains(document.activeElement)) document.activeElement.blur();
     }
   }
-  if (besideLink) return false;
-  toggleRow(row);
+}
+
+/** Reading a row is opening it: an unread engine update a partner picks is marked read. */
+function markOpened(card) {
+  if (card?.reading?.kind !== "unread" || !card.canMarkRead) return;
+  const operationKey = acknowledgeOperationKey(card.id);
+  if (card.kind === "partner_ask") {
+    if (commandState[operationKey]) return;
+    dock.record(operationKey, { summary: "Mark ask as read", status: "sending", undo: false });
+    sendRead(operationKey, { id: card.id }, "Mark ask as read", "ask");
+  } else markUpdates([card.id], operationKey);
+}
+
+function selectRow(key, { arrival = false, focus = false, list = view.panel === "activity" ? "activityList" : "feedList" } = {}) {
+  selection.key = key;
+  selection.list = list;
+  selection.arrival = arrival;
+  paintPane();
+  if (!arrival) {
+    readOnOpen.add(key);
+    markOpened(panes.get(key)?.card);
+  }
+  if (focus) $("updatePaneTitle")?.focus({ preventScroll: true });
+}
+
+/** After a repaint the selection stays on its row, or moves to the row that took its place. */
+function keepSelection(list, priorKeys) {
+  if (!selection.key || selection.list !== list.id) return;
+  if (panes.has(selection.key) && list.querySelector(`[data-row="${CSS.escape(selection.key)}"]`)) return paintPane();
+  const rows = [...list.querySelectorAll(".update-row[data-row]")];
+  const index = priorKeys.indexOf(selection.key);
+  const next = index < 0 ? null : rows[Math.min(index, rows.length - 1)];
+  selection.key = next?.dataset.row ?? null;
+  paintPane();
+}
+
+/** A computer opens the first row beside the list once per view; it is shown, not read. */
+let arrivalHandled = false;
+function selectOnArrival(list) {
+  if (arrivalHandled || selection.key || !globalThis.matchMedia?.("(min-width: 1280px)").matches || phoneLayout()) return;
+  const first = list.querySelector(".update-row[data-row]");
+  if (!first) return;
+  arrivalHandled = true;
+  selectRow(first.dataset.row, { arrival: true, list: list.id });
+}
+
+function clearSelection() {
+  selection.key = null;
+  selection.list = null;
+  paintPane();
+}
+
+function onRowClick(event) {
+  const target = event.target instanceof Element ? event.target : null;
+  const toggle = target?.closest(".row-toggle");
+  const row = toggle?.closest(".update-row[data-row]");
+  if (!row) return false;
+  selectRow(row.dataset.row, { list: row.closest(".update-list").id });
   return true;
 }
 
@@ -384,28 +445,32 @@ function currentFeedState() {
 }
 
 function filingRow(row) {
+  const source = row.open_url && recordPanel?.canOpen("filing", row.change_id, row.open_url) ? "filing" : null;
+  const clock = String(meetingTime(row.filed_at, savedZone()) ?? "");
+  const detail = [row.deal_name, row.sender_name].filter(Boolean).join(" · ");
   return updateRow({
     key: row.change_id,
-    source: row.open_url && recordPanel?.canOpen("filing", row.change_id, row.open_url) ? "filing" : null,
+    source,
+    tagLabel: "Filing",
     title: row.subject || "Email filing",
-    detail: [row.deal_name, row.sender_name].filter(Boolean).join(" · "),
-    meta: el("span", { class: "row-clock" }, String(meetingTime(row.filed_at, savedZone()) ?? "")),
-    actions: [
-      row.open_url
-        ? el("span", { class: "note-link" }, el("a", { href: row.open_url ?? "" }, "Open filing review"))
-        : "",
-      "\n      ",
-      row.checked_at
-        ? el("span", { class: "read-mark" }, "Checked")
-        : el("button", {
-              class: "btn",
-              type: "button",
-              "data-filing-check": row.change_id,
-              disabled: checkingFilings.has(row.change_id) ? "" : null,
-            },
-            "Check",
-          ),
-    ],
+    detail,
+    clock,
+    pane: {
+      eyebrow: "Filed by the assistant",
+      title: row.subject || "Email filing",
+      facts: [["Deal", row.deal_name], ["From", row.sender_name], ["Filed", clock], ["Status", row.checked_at ? "Checked" : "Not checked yet"]],
+      more: () => [],
+      actions: () => [
+        row.checked_at ? null : el("button", {
+            class: view.unreadOnly ? "v2-btn v2-btn--primary" : "v2-btn v2-btn--secondary",
+            type: "button",
+            "data-filing-check": row.change_id,
+            "data-pane-primary": "",
+            disabled: checkingFilings.has(row.change_id) ? "" : null,
+          }, "Check"),
+        openRecordAction(source, row.change_id, row.open_url),
+      ],
+    },
   });
 }
 
@@ -418,17 +483,8 @@ function renderFeed() {
   block.setAttribute("data-state", state.state);
   const failed = ["refused", "unavailable", "unknown"].includes(state.state);
   const retry = $("retryRead");
-  if (failed) {
-    retry.textContent = "Retry";
-  } else {
-    retry.replaceChildren(
-      svg("svg", { class: "app-shell-icon app-refresh-icon", viewBox: "0 0 24 24", "aria-hidden": "true" },
-        svg("path", { d: "M21 12a9 9 0 1 1-2.64-6.36L21 8" }),
-        svg("path", { d: "M21 3v5h-5" }),
-      ),
-    );
-  }
-  retry.classList.toggle("icon-btn", !failed);
+  if (failed) retry.textContent = "Retry";
+  else retry.replaceChildren(icon("refresh"));
   retry.title = failed ? "" : "Refresh";
   if (failed) retry.removeAttribute("aria-label");
   else retry.setAttribute("aria-label", "Refresh");
@@ -441,6 +497,7 @@ function renderFeed() {
   const unread = unreadLine(payload);
   $("unreadLine").textContent = unread;
   announceFeed(state.sentence || unread);
+  const priorKeys = [...$("feedList").querySelectorAll(".update-row[data-row]")].map((row) => row.dataset.row);
   if (payload?.filings) {
     paintList(
       $("feedList"),
@@ -452,18 +509,20 @@ function renderFeed() {
   } else if (payload?.changes) {
     paintList(
       $("feedList"),
-      rowsByDay(changeRows(payload.changes, savedZone()), (rows) => rows.map((row) => changeRow([row], true))),
+      rowsByDay(changeRows(payload.changes, savedZone()), (rows) => rows.map((row) => changeRow([row]))),
     );
   } else {
-    const cards = unreadCards(notificationCards(payload, undefined, savedZone()), view.unreadOnly);
+    const all = notificationCards(payload, undefined, savedZone());
+    const shown = new Set(unreadCards(all, view.unreadOnly));
+    const cards = all.filter((card) => shown.has(card) || readOnOpen.has(card.id));
     paintList(
       $("feedList"),
       rowsByDay(cards, (rows) => rows.map(notificationRow)),
     );
   }
-  $("unreadOnly").hidden = !personalFeed() && !attentionTier(view.tab);
-  $("unreadOnly").setAttribute("aria-pressed", String(view.unreadOnly));
-  $("filingControls").hidden = view.tab !== "filings";
+  paintViews();
+  $("updatesFilter").hidden = !scopedUpdates;
+  $("updatesFilter").setAttribute("aria-pressed", String(view.tab === "filings"));
   $("filingDay").value = view.day ?? "";
   $("filingCount").textContent = payload?.filings ? `${payload.checked_count} of ${payload.total_count} checked` : "";
   $("feedMore").hidden = !payload?.next_before;
@@ -481,6 +540,19 @@ function renderFeed() {
   banner.setAttribute("data-quiet", sentence ? "now" : "off");
   banner.hidden = !sentence;
   renderEmpty();
+  keepSelection($("feedList"), priorKeys);
+  if (view.panel === "feed" && state.state === "ready") selectOnArrival($("feedList"));
+}
+
+/** Unread is the unread view of the chosen scope, All the whole scope, and Activity who did what. */
+function paintViews() {
+  const unreadView = personalFeed() || Boolean(attentionTier(view.tab));
+  for (const button of document.querySelectorAll("[data-updates-view]")) {
+    const name = button.dataset.updatesView;
+    if (name === "needs") button.hidden = !unreadView;
+    const on = name === "activity" ? view.panel === "activity" : view.panel === "feed" && (name === "needs") === view.unreadOnly;
+    button.setAttribute("aria-pressed", String(on));
+  }
 }
 
 /**
@@ -520,53 +592,53 @@ function renderPreference() {
   $("sweepTimes").value = model.sweepTimes?.join(", ") ?? "";
 }
 
-const recordName = (row, className = "") =>
-  row.link?.href
-    ? el("a", { class: className, href: row.link.href ?? "" }, String(row.subject ?? ""))
-    : el("span", { class: className }, String(row.subject ?? ""));
+const recordLine = (one) => el("li", null,
+  one.link?.href ? el("a", { href: one.link.href }, String(one.subject ?? "")) : String(one.subject ?? ""),
+  " · ", String(one.verb ?? ""), " ", el("span", { class: "row-clock" }, String(one.clock ?? "")),
+  recordDetails(one.details));
 
 /** One change led by its record and action, or a run of the same change folded into one row that lists its records. */
-function changeRow(group, beside = false) {
+function changeRow(group) {
   const [row] = group;
   const many = group.length > 1;
+  const kind = !many && row.link?.href && recordPanel?.canOpen("partner_change", row.id, row.link.href) ? "partner_change" : null;
+  const title = many ? `${group.length} records · ${row.verb}` : `${row.subject ?? ""} · ${row.verb}`;
   return updateRow({
     key: `activity:${group.at(-1).id}`,
-    source:
-      beside && row.link?.href && recordPanel?.canOpen("partner_change", row.id, row.link.href)
-        ? "partner_change"
-        : null,
-    attrs: { "data-priority": "ordinary" },
-    lead: many ? "" : [recordName(row, "row-lead"), el("span", { class: "row-sep" }, " · ")],
-    title: many ? `${group.length} records · ${row.verb}` : row.verb,
+    source: kind,
+    tagLabel: "Activity",
+    title,
     detail: row.actor,
-    meta: el("span", { class: "row-clock" }, String(row.clock ?? "" ?? "")),
-    more: many
-      ? el("ul", { class: "fold-list" },
-          group.map((one) =>
-            el("li", null,
-              recordName(one),
-              el("span", { class: "row-clock" }, String(one.clock ?? "")),
-              recordDetails(one.details),
-            ),
-          ),
-        )
-      : recordDetails(row.details),
+    clock: row.clock,
+    attrs: { "data-priority": "ordinary" },
+    pane: {
+      eyebrow: "Activity",
+      title,
+      facts: [["Who", row.actor], ["When", row.clock]],
+      more: () => many ? el("ul", { class: "fold-list" }, group.map(recordLine)) : recordDetails(row.details),
+      actions: () => [many ? null : openRecordAction(kind, `activity:${row.id}`, row.link?.href)],
+    },
   });
 }
 
-/** A run of the assistant's work is one line that opens, in place, to each of its changes as its own row. */
+/** A run of the assistant's work is one row; the pane lists each of its changes. */
 function activityGroupRow(group) {
   const line = assistantRunLine(group);
   if (!line) return changeRow(group);
   return updateRow({
     key: `activity:run:${group.at(-1).id}`,
-    attrs: { "data-priority": "ordinary" },
+    tagLabel: "Activity",
     title: line,
     detail: groupRecords(group),
-    meta: el("span", { class: "row-clock" }, String(group[0].clock ?? "" ?? "")),
-    more: el("ul", { class: "run-list" },
-      group.map((row) => changeRow([row])),
-    ),
+    clock: group[0].clock,
+    attrs: { "data-priority": "ordinary" },
+    pane: {
+      eyebrow: "Activity",
+      title: line,
+      facts: [["Records", groupRecords(group)], ["When", group[0].clock]],
+      more: () => el("ul", { class: "fold-list run-list" }, group.map(recordLine)),
+      actions: () => [],
+    },
   });
 }
 
@@ -582,7 +654,11 @@ function renderEmpty() {
   $("feedStateTitle").textContent = both ? NOTHING_YET : feed.sentence || "";
   if (both) announceFeed(NOTHING_YET);
   // The old change feed retires when Deals reads move to the engine before its saves do.
-  $("activityBlock").hidden = view.tab !== "all" || both || activity.state === "retired" || activity.state === "pending";
+  const activityOpen = activity.state !== "retired";
+  document.querySelector('[data-updates-view="activity"]').hidden = !activityOpen;
+  if (!activityOpen && view.panel === "activity") view.panel = "feed";
+  $("activityBlock").hidden = view.panel !== "activity";
+  $("feedBlock").hidden = view.panel === "activity";
 }
 
 function renderActivity() {
@@ -591,6 +667,7 @@ function renderActivity() {
   const rows = activityRowsOf(payload);
   $("activityState").hidden = read.state === "pending" || (Boolean(payload) && !read.refreshFailed);
   $("retryActivity").hidden = source === sources.fixture;
+  const priorKeys = [...$("activityList").querySelectorAll(".update-row[data-row]")].map((row) => row.dataset.row);
   const more = $("activityMore");
   more.hidden = payload?.cursor?.kind !== "more";
   more.disabled = read.loadingMore === true;
@@ -601,10 +678,11 @@ function renderActivity() {
     rows.length
       ? rowsByDay(rows, (dayRows) => foldChanges(dayRows).map(activityGroupRow))
       : payload
-        ? el("li", { class: "update-row empty-row" }, el("h3", { class: "row-title" }, "No recent activity"))
+        ? el("li", { class: "empty-row" }, "No recent activity")
         : "",
   );
   renderEmpty();
+  keepSelection($("activityList"), priorKeys);
 }
 
 function render() {
@@ -675,12 +753,14 @@ function syncScope(url) {
   const unreadOnly = tab !== "quiet" && query.get("unread_only") === "true";
   const day = /^\d{4}-\d{2}-\d{2}$/.test(query.get("day") ?? "") ? query.get("day") : businessDay();
   if (tab === view.tab && unreadOnly === view.unreadOnly && day === view.day) return;
-  Object.assign(view, { tab, unreadOnly, day, feed: { state: "pending" } });
+  Object.assign(view, { tab, unreadOnly, day, panel: "feed", feed: { state: "pending" } });
   $("filingStatus").textContent = "";
   if (!$("updatesTabs").hidden) void takeFeed();
 }
 
 function selectScope(tab, unreadOnly = view.unreadOnly, day = view.day) {
+  arrivalHandled = false;
+  readOnOpen.clear();
   const url = new URL(location.href);
   for (const key of ["updates", "unread_only", "day", "beside", "beside-source", "beside-item"]) url.searchParams.delete(key);
   if (tab !== "all") url.searchParams.set("updates", tab);
@@ -944,7 +1024,7 @@ async function checkFiling(button) {
     }
   } finally {
     checkingFilings.delete(id);
-    const current = $("feedList").querySelector(`[data-filing-check="${CSS.escape(id)}"]`);
+    const current = document.querySelector(`[data-filing-check="${CSS.escape(id)}"]`);
     if (current) current.disabled = false;
   }
 }
@@ -1159,12 +1239,21 @@ async function boot() {
   $("retryRead")?.addEventListener("click", () => load());
   $("retryPreference")?.addEventListener("click", () => takePreference());
   $("retryActivity")?.addEventListener("click", () => takeActivity());
-  $("unreadOnly")?.addEventListener("click", () => {
-    if (scopedUpdates) selectScope(view.tab, !view.unreadOnly);
-    else {
-      view.unreadOnly = !view.unreadOnly;
-      renderFeed();
+  $("updatesViews")?.addEventListener("click", (event) => {
+    const name = event.target.closest?.("[data-updates-view]")?.dataset.updatesView;
+    if (!name) return;
+    const panel = name === "activity" ? "activity" : "feed";
+    const unreadOnly = name === "needs";
+    if (panel !== view.panel) clearSelection();
+    // A new view is a new arrival: a computer shows its first row beside the list again.
+    arrivalHandled = false;
+    readOnOpen.clear();
+    view.panel = panel;
+    if (panel === "feed" && unreadOnly !== view.unreadOnly) {
+      if (scopedUpdates) return selectScope(view.tab, unreadOnly);
+      view.unreadOnly = unreadOnly;
     }
+    render();
   });
   $("markAllRead")?.addEventListener("click", markAllUpdates);
   $("feedMore")?.addEventListener("click", () => takeFeed({ more: true }));
@@ -1175,6 +1264,7 @@ async function boot() {
   // Chrome leaves a view half past the edge of the shell's sideways bar when Tab reaches it, clipping its ring.
   $("updatesTabs")?.addEventListener("focusin", (event) => event.target.scrollIntoView({ block: "nearest", inline: "nearest" }));
   $("activityMore")?.addEventListener("click", () => takeMoreChanges());
+  $("updatesFilter")?.prepend(icon("filter"));
   $("prefForm")?.addEventListener("submit", (event) => {
     event.preventDefault();
     savePreference(formValues());
@@ -1196,22 +1286,48 @@ async function boot() {
   $("prefClear")?.addEventListener("click", () => {
     savePreference({ clear_quiet_hours: true });
   });
-  $("feedList")?.addEventListener("click", (event) => {
-    const check = event.target.closest?.("[data-filing-check]");
-    if (check) return checkFiling(check);
-    if (onRowClick(event)) return;
-    const target = event.target instanceof Element ? event.target.closest("[data-ack], [data-open-unread], [data-mark-read]") : null;
-    if (!target) return;
-    const read = target.dataset.openUnread ?? target.dataset.markRead;
-    const operationKey = acknowledgeOperationKey(read);
-    if (read && target.closest("[data-update-kind='partner_ask']")) {
-      if (commandState[operationKey]) return;
-      dock.record(operationKey, { summary: "Mark ask as read", status: "sending", undo: false });
-      sendRead(operationKey, { id: read }, "Mark ask as read", "ask");
-    } else if (read) markUpdates([read], operationKey);
-    else acknowledge(target.dataset.ack);
-  });
+  $("feedList")?.addEventListener("click", onRowClick);
   $("activityList")?.addEventListener("click", onRowClick);
+  $("closeUpdatePane")?.append(icon("close"));
+  $("closeUpdatePane")?.addEventListener("click", () => {
+    const key = selection.key;
+    clearSelection();
+    document.querySelector(`[data-row="${CSS.escape(key ?? "")}"] .row-toggle`)?.focus({ preventScroll: true });
+  });
+  // Escape on a docked pane closes it the way Close does; a phone sheet closes itself.
+  paneDialog()?.addEventListener("cancel", () => { selection.key = null; paintPane(); });
+  paneDialog()?.addEventListener("click", (event) => {
+    if (event.target === event.currentTarget && event.clientY < event.currentTarget.getBoundingClientRect().top) clearSelection();
+  });
+  document.addEventListener("keydown", (event) => {
+    const pane = paneDialog();
+    if (event.key !== "Escape" || event.defaultPrevented || !pane?.open || pane.matches(":modal") || document.querySelector("dialog:modal, :popover-open")) return;
+    event.preventDefault();
+    $("closeUpdatePane").click();
+  });
+  $("updatePaneTabs")?.addEventListener("click", (event) => {
+    const control = event.target.closest?.("[data-pane-tab]");
+    if (!control) return;
+    const docTab = control.dataset.paneTab === "doc";
+    for (const tab of $("updatePaneTabs").querySelectorAll("[data-pane-tab]")) tab.setAttribute("aria-pressed", String(tab === control));
+    $("updatePaneDetails").hidden = docTab;
+    $("updatePaneDoc").hidden = !docTab;
+    $("updatePaneActions").hidden = docTab;
+  });
+  $("updatePaneActions")?.addEventListener("click", (event) => {
+    const target = event.target instanceof Element ? event.target.closest("[data-ack], [data-mark-read], [data-filing-check], [data-open-beside]") : null;
+    if (!target || target.disabled) return;
+    if (target.dataset.filingCheck) return checkFiling(target);
+    if (target.dataset.openBeside) return void recordPanel?.open(target.dataset.openBeside, target.dataset.openId, target.dataset.href);
+    if (target.dataset.ack) return acknowledge(target.dataset.ack);
+    markOpened(panes.get(selection.key)?.card);
+  });
+  $("updatesFilterPanel")?.addEventListener("toggle", (event) => {
+    if (event.newState !== "open") return;
+    const panel = event.currentTarget, anchor = $("updatesFilter").getBoundingClientRect();
+    panel.style.left = `${Math.max(8, Math.min(anchor.left, document.documentElement.clientWidth - panel.offsetWidth - 8))}px`;
+    panel.style.top = `${anchor.bottom + 4}px`;
+  });
   const boot_ = resolveDealroomBoot(location);
   const docLink = $("docLinkSettings");
   const session = privateSession();

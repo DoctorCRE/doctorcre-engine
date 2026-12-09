@@ -5,7 +5,6 @@ import assert from 'node:assert/strict';
 import { chromium, settles } from './browser-harness.mjs';
 import { routeLeads } from './leads-browser-fixture.mjs';
 import { detail, workspace } from './leads-workspace-fixture.mjs';
-import { controlFloor } from "./control-floor.ts";
 
 const screenshots = process.env.LEAD_GUIDANCE_EVIDENCE || `test-artifacts/lead-guidance-${randomUUID()}`;
 await mkdir(screenshots, { recursive: true });
@@ -44,7 +43,8 @@ for (const width of [1280, 390]) for (const theme of ['light', 'dark']) {
     assert.match(await page.locator('#leadGuidance').innerText(), /Decision window\s+Unavailable/);
     assert.match(await page.locator('#leadGuidance').innerText(), /not verified prospect intent/);
     assert.equal(await page.locator('#leadGuidance').evaluate(el => el.scrollWidth <= el.clientWidth), true);
-    assert.ok((await page.locator('#leadGuidance summary').boundingBox()).height >= controlFloor(width));
+    // v2 controls are 28px with a pointer and 44px on a touch screen.
+    assert.ok((await page.locator('#leadGuidance summary').boundingBox()).height >= (width > 760 ? 28 : 44));
     if (width === 1280) assert.equal(await page.getByText('Decision window', { exact: true }).evaluate(el =>
       el.getBoundingClientRect().height <= parseFloat(getComputedStyle(el).lineHeight) + 1), true);
     await page.locator('#leadGuidance').screenshot({ path: `${screenshots}/${width}-${theme}-strategy.png` });
@@ -141,7 +141,7 @@ test('online resume preserves the open strategy and dialog scroll on a phone', a
   await page.locator('#leadBoard[aria-busy="false"]').waitFor();
   await page.locator('[data-open]').first().click();
   await page.locator('#leadGuidance summary').click();
-  const scroll = await page.locator('#leadDetail').evaluate(el => {
+  const scroll = await page.locator('#leadDetail .v2-pane-body').evaluate(el => {
     document.activeElement.blur();
     el.scrollTop = 600;
     return el.scrollTop;
@@ -150,7 +150,7 @@ test('online resume preserves the open strategy and dialog scroll on a phone', a
   current = { ...guidance, handling_advice: 'Advice refreshed after online resume.' };
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
   await page.getByText(current.handling_advice, { exact: true }).waitFor();
-  assert.deepEqual(await page.locator('#leadDetail').evaluate(el => ({
+  assert.deepEqual(await page.locator('#leadDetail .v2-pane-body').evaluate(el => ({
     strategyOpen: el.querySelector('#leadGuidance details').open, scroll: el.scrollTop,
   })), { strategyOpen: true, scroll });
 });
@@ -237,11 +237,11 @@ for (const width of [1280, 390]) for (const theme of ['light', 'dark']) {
             const style = getComputedStyle(el);
             const panel = el.parentElement;
             const panelStyle = getComputedStyle(panel);
-            return parseFloat(style.borderTopWidth) > 0 && parseFloat(style.paddingTop) > 0
+            return parseFloat(style.paddingTop) > 0
               && parseFloat(style.marginBottom) > 0 && style.backgroundColor !== 'rgba(0, 0, 0, 0)'
               && Math.abs(el.getBoundingClientRect().width - (panel.clientWidth
                 - parseFloat(panelStyle.paddingLeft) - parseFloat(panelStyle.paddingRight))) <= 1;
-          }), true, 'unavailable guidance is a full-width warning separated from advice');
+          }), true, 'unavailable guidance is a full-width tinted warning separated from advice');
         }
       });
       if (hold === null || expected === 'unavailable' && hold === undefined) {

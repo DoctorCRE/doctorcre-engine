@@ -29,7 +29,7 @@ test('quiet reads keep the latest cohort and clear on session refusal', async t 
   t.after(() => { app.dispose(); w.close(); });
   const settle = () => new Promise(resolve => setImmediate(resolve));
   const button = w.document.getElementById('quietFilter');
-  const badges = () => w.document.querySelectorAll('.lead-card .work-card-status').length;
+  const badges = () => w.document.querySelectorAll('#leadBoard .lead-badge[data-status="danger"]').length;
   const snapshot = { ...recording, proposals: [{
     ...recording.proposals.find(row => row.subject_type === 'lead'), subject_id: id(1), ref: 'L-1', days_overdue: 2,
   }] };
@@ -49,7 +49,7 @@ test('quiet reads keep the latest cohort and clear on session refusal', async t 
   assert.equal(badges(), 1);
   await app.refresh(); pending.at(-1).reject({ status: 403 }); await settle();
   assert.equal(button.disabled, true);
-  assert.equal(w.document.querySelectorAll('.lead-card').length, 0);
+  assert.equal(w.document.querySelectorAll('#leadBoard [data-lead-id]').length, 0);
   assert.match(w.document.getElementById('leadBoardError').textContent, /Sign-in required/);
 });
 
@@ -101,11 +101,11 @@ test('quiet badges and research clear on hidden, reject delayed reads, resume an
   });
   await page.goto('http://localhost/leads');
   const counts = () => page.evaluate(() => ({
-    quiet: document.querySelectorAll('.lead-card .work-card-status').length,
+    quiet: document.querySelectorAll('#leadBoard .lead-badge[data-status="danger"]').length,
     research: document.querySelectorAll('#sourcedResearch li').length,
   }));
   const mounted = async () => {
-    await page.waitForFunction(() => document.querySelectorAll('.lead-card .work-card-status').length === 1 && document.querySelectorAll('#sourcedResearch li').length === 4);
+    await page.waitForFunction(() => document.querySelectorAll('#leadBoard .lead-badge[data-status="danger"]').length === 1 && document.querySelectorAll('#sourcedResearch li').length === 4);
     assert.deepEqual(await counts(), { quiet: 1, research: 4 });
   };
   const holdReads = async () => {
@@ -126,7 +126,7 @@ test('quiet badges and research clear on hidden, reject delayed reads, resume an
   const hide = () => page.evaluate(() => {
     Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
     document.dispatchEvent(new Event('visibilitychange'));
-    return { quiet: document.querySelectorAll('.lead-card .work-card-status').length, research: document.querySelectorAll('#sourcedResearch li').length };
+    return { quiet: document.querySelectorAll('#leadBoard .lead-badge[data-status="danger"]').length, research: document.querySelectorAll('#sourcedResearch li').length };
   });
   const resume = () => page.evaluate(async () => {
     fixture.held = false;

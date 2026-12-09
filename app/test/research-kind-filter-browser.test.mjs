@@ -120,7 +120,7 @@ test('disposal clears rendered dates and ignores a late detail response', async 
   const { mountLeadsWorkspace } = await import('../js/leads-workspace-app.js');
   const dom = new JSDOM(await readFile(new URL('../leads.html', import.meta.url), 'utf8'), { url: 'https://example.test/leads', pretendToBeVisual: true });
   const w = dom.window;
-  w.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  w.HTMLDialogElement.prototype.showModal = w.HTMLDialogElement.prototype.show = function () { this.open = true; };
   w.HTMLDialogElement.prototype.close = function () { this.open = false; };
   let resolveLate;
   let late = false;
@@ -145,7 +145,7 @@ for (const closeAt of ['before identity', 'after identity', 'after reopen']) {
     const { mountLeadsWorkspace } = await import('../js/leads-workspace-app.js');
     const dom = new JSDOM(await readFile(new URL('../leads.html', import.meta.url), 'utf8'), { url: 'https://example.test/leads', pretendToBeVisual: true });
     const w = dom.window;
-    w.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+    w.HTMLDialogElement.prototype.showModal = w.HTMLDialogElement.prototype.show = function () { this.open = true; };
     w.HTMLDialogElement.prototype.close = function () { this.open = false; };
     let releaseBoard;
     let boardStarted;

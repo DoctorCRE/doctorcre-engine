@@ -911,13 +911,13 @@ test("Unread only hides already-read rows and keeps the payload unread count", (
 
   const dom = new JSDOM(html);
   try {
-    const button = dom.window.document.getElementById("unreadOnly");
-    assert.equal(button?.tagName, "BUTTON");
-    assert.equal(button.getAttribute("type"), "button");
-    assert.equal(button.className, "btn");
-    assert.equal(button.getAttribute("aria-pressed"), "false");
-    assert.equal(button.textContent, "Unread only");
-    assert.equal(button.nextElementSibling?.id, "markAllRead");
+    const views = [...dom.window.document.querySelectorAll("[data-updates-view]")];
+    assert.deepEqual(views.map((view) => [view.tagName, view.className, view.textContent, view.getAttribute("aria-pressed")]), [
+      ["BUTTON", "v2-tab", "Unread", "false"],
+      ["BUTTON", "v2-tab", "All", "true"],
+      ["BUTTON", "v2-tab", "Activity", "false"],
+    ]);
+    assert.equal(dom.window.document.getElementById("markAllRead")?.textContent, "Acknowledge all");
   } finally {
     dom.window.close();
   }

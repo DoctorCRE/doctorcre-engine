@@ -7,6 +7,7 @@ import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
 import { parseReachability } from "../src/ui/lead-reachability.ts";
 import { chromium } from "./browser-harness.mjs";
+import { chooseFilter } from "./leads-browser-fixture.mjs";
 
 test("views, keyboard selection, refresh, source change and retirement at both widths and themes", async (t) => {
   const recording = JSON.parse(
@@ -128,17 +129,17 @@ test("views, keyboard selection, refresh, source change and retirement at both w
           await page.goto(`${server.origin}/leads`);
           await page.locator('#leadBoard[aria-busy="false"]').waitFor();
           assert.equal(await page.locator("#leadBoardError").isVisible(), false, mutation);
-          assert.equal(await page.locator(".lead-card").count(), 3, mutation);
-          await page.locator("#reachabilityFilter").selectOption("research");
-          assert.equal(await page.locator(".lead-card").count(), 1, mutation);
-          assert.equal(await page.locator(".lead-open").textContent(), "Example Research Lead");
+          assert.equal(await page.locator("#leadBoard [data-lead-id]").count(), 3, mutation);
+          await chooseFilter(page, "reachability", "research");
+          assert.equal(await page.locator("#leadBoard [data-lead-id]").count(), 1, mutation);
+          assert.equal(await page.locator("#leadBoard [data-lead-name]").textContent(), "Example Research Lead");
         }
         failure = "";
         await page.goto(`${server.origin}/leads`);
         await page.evaluate((theme) => {
           document.documentElement.dataset.theme = theme;
         }, theme);
-        await page.locator(".lead-card").waitFor();
+        await page.locator("#leadBoard [data-lead-id]").waitFor();
         assert.equal(await page.locator("#reachabilityFilter").isVisible(), false);
         await page.locator(".lead-open").focus();
         await page.keyboard.press("Enter");
@@ -147,7 +148,7 @@ test("views, keyboard selection, refresh, source change and retirement at both w
         await page.locator("#closeDetail").click();
         await page.locator("#refreshBoard").click();
         await page.locator('#leadBoard[aria-busy="false"]').waitFor();
-        assert.equal(await page.locator(".lead-card").getAttribute("data-selected"), "true");
+        assert.equal(await page.locator(".lead-open").getAttribute("aria-pressed"), "true");
         await page.locator("#leadBoard").scrollIntoViewIfNeeded();
         await page.screenshot({ path: `${screenshots}/${width}-${theme}.png` });
         await page.locator("#showTerritory").click();
@@ -160,14 +161,14 @@ test("views, keyboard selection, refresh, source change and retirement at both w
         });
         const membership = async () => {
           const boardIds = await page
-            .locator("#leadBoard .lead-card")
+            .locator("#leadBoard [data-lead-id]")
             .evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-lead-id")).sort());
           const markers = await page
             .locator(".market-marker")
             .evaluateAll((nodes) => nodes.flatMap((node) => JSON.parse(node.getAttribute("data-lead-ids") || "[]")));
           assert.ok(markers.every((id) => boardIds.includes(id)));
           const marketTotal = await page
-            .locator("#marketCounts b")
+            .locator("#marketCounts .v2-count")
             .evaluateAll((nodes) => nodes.reduce((sum, node) => sum + Number(node.textContent), 0));
           assert.equal(marketTotal, boardIds.length);
         };
@@ -176,9 +177,15 @@ test("views, keyboard selection, refresh, source change and retirement at both w
         current = recording.cases.unknown;
         await page.locator("#refreshBoard").click();
         await page.locator('#leadBoard[aria-busy="false"]').waitFor();
-        assert.equal(await page.locator(".lead-card").count(), 1);
+        assert.equal(await page.locator("#leadBoard [data-lead-id]").count(), 1);
         assert.equal(await page.locator("#reachabilityFilter").isVisible(), false);
-        assert.equal(await page.locator(".lead-card .work-card-body").count(), 0);
+        assert.equal(
+          await page
+            .locator("[data-lead-id] .lead-source")
+            .filter({ hasText: /Reachable|Research/ })
+            .count(),
+          0,
+        );
         await membership();
         assert.equal(await canvas.evaluate((node) => node.isConnected), true);
         assert.deepEqual(
@@ -189,19 +196,19 @@ test("views, keyboard selection, refresh, source change and retirement at both w
           camera,
         );
         await page.evaluate(() => window.dispatchEvent(new Event("doctorcre-session-invalidated")));
-        assert.equal(await page.locator(".lead-card").count(), 0);
+        assert.equal(await page.locator("#leadBoard [data-lead-id]").count(), 0);
         assert.equal(await page.locator(".market-marker").count(), 0);
         await page.locator("#refreshBoard").click();
-        await page.locator(".lead-card").waitFor();
+        await page.locator("#leadBoard [data-lead-id]").waitFor();
         failure = "stale";
         await page.locator("#refreshBoard").click();
         await page.locator("#leadBoardError").waitFor();
         assert.match((await page.locator("#leadBoardError").textContent()) || "", /Source stale/);
-        assert.equal(await page.locator(".lead-card").count(), 1);
+        assert.equal(await page.locator("#leadBoard [data-lead-id]").count(), 1);
         failure = "";
         await page.locator("#refreshBoard").click();
         await page.locator("#leadBoardError").waitFor({ state: "hidden" });
-        assert.equal(await page.locator(".lead-card").count(), 1);
+        assert.equal(await page.locator("#leadBoard [data-lead-id]").count(), 1);
         failure = "workspace";
         await page.locator("#refreshBoard").click();
         await page.waitForFunction(
@@ -212,7 +219,7 @@ test("views, keyboard selection, refresh, source change and retirement at both w
         failure = "denied";
         await page.locator("#refreshBoard").click();
         await page.getByText("Sign-in required", { exact: false }).first().waitFor();
-        assert.equal(await page.locator(".lead-card").count(), 0);
+        assert.equal(await page.locator("#leadBoard [data-lead-id]").count(), 0);
         await page.evaluate(() => window.dispatchEvent(new Event("doctorcre-session-invalidated")));
         assert.equal(await page.locator(".market-marker").count(), 0);
       } catch (error) {

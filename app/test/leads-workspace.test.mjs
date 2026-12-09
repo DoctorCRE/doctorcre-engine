@@ -6,7 +6,7 @@ import {routeLeads} from './leads-browser-fixture.mjs';
 const tick=()=>new Promise(r=>setTimeout(r,10));
 async function setup(overrides={},mapFactory=async()=>({update(){},dispose(){}}),configure=()=>{},locationFactory){
  const dom=new JSDOM(await readFile(new URL('../leads.html',import.meta.url),'utf8'),{url:'https://example.test/leads',pretendToBeVisual:true});const w=dom.window,d=w.document;
- w.HTMLDialogElement.prototype.showModal=function(){this.open=true};w.HTMLDialogElement.prototype.close=function(){if(this.open){this.open=false;this.dispatchEvent(new w.Event('close'))}};
+ w.HTMLDialogElement.prototype.showModal=w.HTMLDialogElement.prototype.show=function(){this.open=true};w.HTMLDialogElement.prototype.close=function(){if(this.open){this.open=false;this.dispatchEvent(new w.Event('close'))}};
  let board=workspace(),actor='example-partner',writes=[];
  const client={getActor:async()=>actor,getWorkspace:async()=>structuredClone(board),getLeadDetail:async l=>({detail:detail(board.leads.find(x=>x.id===l.id))}),getQuietFollowUps:async()=>({schema_version:'quiet-follow-ups.v1',cadence:{lead_days:45,vendor_days:90},proposals:[],sent:false,tasks_created:false}),
  recordStage:async(l,stage,review,key)=>{writes.push({l,stage,review,key});let r=board.leads.find(x=>x.id===l.id);r.stage=stage;r.base_version++;r.last_stage_move={idempotency_key:key};return{ok:true}},
@@ -35,11 +35,11 @@ test('Leads renders markup-like names and notes as text', async t => {
   assert.equal(details.querySelector('[data-fixture-text]'), null);
 });
 
-test('Reach out uses the board lead ID on the card and in its drawer',async t=>{
+test('Reach out waits in the lead pane, never on the card, and uses the board lead ID',async t=>{
  const s=await setup({},undefined,w=>{w.document.documentElement.dataset.partnerSignIn='engine'});
  t.after(s.close);
  const card=s.d.querySelector(`[data-lead-id="${id(1)}"]`);
- assert.equal(card.querySelector('[data-reach-out]')?.dataset.reachOut,id(1));
+ assert.equal(card.querySelector('[data-reach-out]'),null,'Claim is the only card action');
  await s.app.readDetail(id(1));
  assert.equal(s.d.querySelector('#leadDetail [data-reach-out]')?.dataset.reachOut,id(1));
 });
@@ -57,7 +57,7 @@ test('specialty filters board, territory membership and counts together without 
   assert.equal(s.d.querySelectorAll('#hotLeads .hot-row').length,0,'the board is the only lead ranking');
   s.d.getElementById('showTerritory').click();await tick();
   assert.deepEqual(updates.at(-1).flatMap(g=>g.unlocatedIds).sort(),[id(1),id(3),id(8)]);
-  const owner=s.d.getElementById('ownerFilter');owner.value='other-partner';owner.dispatchEvent(new s.w.Event('change'));
+  s.d.querySelector('#ownerScope [data-owner="other-partner"]').click();
   assert.deepEqual([...s.d.querySelectorAll('#leadBoard .lead-card')].map(n=>n.dataset.leadId),[id(3)]);
   assert.deepEqual(updates.at(-1).flatMap(g=>g.unlocatedIds),[id(3)]);
   select.value='Veterinary';select.dispatchEvent(new s.w.Event('change'));
@@ -153,10 +153,10 @@ test('a remounted workspace reveals territory without starting the disposed work
   assert.equal(oldCalls,0);assert.equal(newCalls,1);
  }finally{remounted?.dispose();s.close()}
 });
-test('board renders six bounded columns, no duplicate ranking, names and owners; filter-only archive',async()=>{
- const s=await setup();try{assert.equal(s.d.querySelectorAll('[data-stage]').length,6);assert.equal(s.d.querySelectorAll('.hot-row').length,0);assert.equal(s.d.querySelectorAll('.lead-card').length,10);
- assert.match(s.d.getElementById('searchUpdated').textContent,/Oct 1/);assert.equal(s.d.querySelector('.lead-card .work-card-meta').textContent,'Unclaimed');assert.equal(s.d.querySelector('.lead-card .party-id'),null);assert.match(s.d.querySelector('.stage-column[data-stage="opportunity"]').textContent,/Opportunity/);assert.equal(s.d.querySelector('.lead-card .auto-move'),null);
- const select=s.d.getElementById('stageFilter');select.value='archived';select.dispatchEvent(new s.w.Event('change'));assert.equal(s.d.querySelectorAll('[data-stage]').length,0);assert.equal(s.d.querySelectorAll('.lead-card').length,1);
+test('board renders five bounded lanes, no duplicate ranking, names and owners; filter-only archive',async()=>{
+ const s=await setup();try{assert.equal(s.d.querySelectorAll('[data-stage]').length,5);assert.equal(s.d.querySelectorAll('.hot-row').length,0);assert.equal(s.d.querySelectorAll('.lead-card').length,9);
+ assert.match(s.d.getElementById('searchUpdated').textContent,/Oct 1/);assert.equal(s.d.querySelector('.lead-card [data-claim]').textContent,'Claim');assert.equal(s.d.querySelector('[data-stage="qualified"] .lead-card .v2-tag').textContent,'Unclaimed');assert.equal(s.d.querySelector('.lead-card .party-id'),null);assert.match(s.d.querySelector('.stage-column[data-stage="opportunity"]').textContent,/Opportunity/);assert.equal(s.d.querySelector('.lead-card .auto-move'),null);
+ const select=s.d.getElementById('stageFilter');select.value='archived';select.dispatchEvent(new s.w.Event('change'));assert.equal(s.d.querySelectorAll('.lead-card').length,0,'one stage reads as a list');assert.equal(s.d.querySelectorAll('.lead-row').length,1);
  }finally{s.close()}
 });
 test('all New leads claimed stay on the board without Claim actions or a duplicate ranking',async()=>{
@@ -167,7 +167,7 @@ test('all New leads claimed stay on the board without Claim actions or a duplica
 });
 test('empty stage columns say so in words',async()=>{
  const s=await setup({getWorkspace:async()=>{const b=workspace();b.leads=b.leads.filter(l=>l.stage==='new');return b}});
- try{assert.equal(s.d.querySelector('.stage-column[data-stage="engaged"] .stage-empty').textContent,'No leads in Engaged');}finally{s.close()}
+ try{assert.equal(s.d.querySelector('.stage-column[data-stage="engaged"] .stage-empty').textContent,'No leads');}finally{s.close()}
 });
 test('card opens wide details with original entries; polling preserves expanded details',async()=>{
  const s=await setup();try{s.d.querySelector('.lead-card').click();await tick();assert.equal(s.d.getElementById('leadDetail').open,true);assert.match(s.d.getElementById('detailBody').textContent,/Contact.*Market.*Vertical.*Plans.*Captured correspondence.*Stage history/s);
@@ -183,7 +183,7 @@ function returnToLeadTab({ d, w }) {
 test('Lead resumes the same eligible record and reading position after a tab return',async()=>{
  const s=await setup();let release,releaseDetail;try{
   await s.app.readDetail(id(1));const expanded=s.d.querySelector('#detailBody details');expanded.open=true;
-  const key=expanded.dataset.entryKey;s.d.getElementById('leadDetail').scrollTop=173;
+  const key=expanded.dataset.entryKey;s.d.querySelector('#leadDetail .v2-pane-body').scrollTop=173;
   s.client.getActor=()=>new Promise(resolve=>release=resolve);
   s.client.getLeadDetail=()=>new Promise(resolve=>releaseDetail=resolve);
   returnToLeadTab(s);
@@ -194,8 +194,8 @@ test('Lead resumes the same eligible record and reading position after a tab ret
   releaseDetail({detail:{...detail(s.board.leads[0]),phone:'+1-555-010-0099'}});await tick();
   assert.equal(s.d.querySelector('#detailBody a[href="tel:+1-555-010-0099"]').textContent,'(555) 010-0099');
   assert.equal(s.d.getElementById('leadDetail').open,true);assert.match(s.d.getElementById('detailTitle').textContent,/Example 1/);
-  assert.equal(s.d.querySelector(`[data-entry-key="${key}"]`).open,true);assert.equal(s.d.getElementById('leadDetail').scrollTop,173);
-  assert.equal(s.d.querySelector('.lead-card[data-selected="true"]').dataset.leadId,id(1));assert.equal(s.writes.length,0);
+  assert.equal(s.d.querySelector(`[data-entry-key="${key}"]`).open,true);assert.equal(s.d.querySelector('#leadDetail .v2-pane-body').scrollTop,173);
+  assert.equal(s.d.querySelector('.lead-card.is-selected').dataset.leadId,id(1));assert.equal(s.writes.length,0);
  }finally{release?.('example-partner');releaseDetail?.({detail:detail(s.board.leads[0])});s.close()}
 });
 for (const refusal of ['actor change','denied','vanished','ineligible']) test(`Lead resume forgets the record after ${refusal}`,async()=>{
@@ -228,28 +228,12 @@ for(const finish of ['dragend','drop'])test(`map readiness preserves the native 
   start.dataTransfer={setData(){}};card.dispatchEvent(start);
   ready();await tick();
   assert.equal(card.isConnected,true,'map readiness must not replace the browser drag source');
-  assert.equal(card.classList.contains('dragging'),true);
+  assert.equal(card.getAttribute('aria-grabbed'),'true');
   assert.equal(card.querySelector('.lead-open').textContent,'Dr. Example 1');
   const target=finish==='drop'?s.d.querySelector('[data-stage="engaged"]'):card;
   target.dispatchEvent(new s.w.Event(finish,{bubbles:true,cancelable:true}));
   if(finish==='drop')card.dispatchEvent(new s.w.Event('dragend',{bubbles:true}));
-  assert.equal(s.d.querySelector('.dragging'),null);
-  assert.ok(s.d.querySelector('#marketCounts [data-market="Pensacola, FL"]'));
-  assert.equal(s.writes.length,0);
- }finally{s.close()}
-});
-for(const finish of ['pointerup','pointercancel','lostpointercapture'])test(`map readiness preserves the touch drag source until ${finish}`,async()=>{
- let ready;const map={locate:()=>true,update(){},dispose(){}};
- const s=await setup({},()=>new Promise(resolve=>{ready=()=>resolve(map)}));
- try{
-  s.d.getElementById('showTerritory').click();
-  const card=s.d.querySelector('.lead-card'),handle=card.querySelector('[data-drag-handle]');
-  const pointer=type=>{const event=new s.w.Event(type,{bubbles:true});Object.assign(event,{pointerId:1,clientX:0,clientY:0});handle.dispatchEvent(event)};
-  pointer('pointerdown');ready();await tick();
-  assert.equal(handle.isConnected,true,'map readiness must not replace the captured pointer target');
-  assert.equal(s.d.getElementById('leadBoard').dataset.touchDragging,'true');
-  pointer(finish);
-  assert.equal(s.d.getElementById('leadBoard').dataset.touchDragging,undefined);
+  assert.equal(s.d.querySelector('[aria-grabbed="true"]'),null);
   assert.ok(s.d.querySelector('#marketCounts [data-market="Pensacola, FL"]'));
   assert.equal(s.writes.length,0);
  }finally{s.close()}
@@ -409,13 +393,9 @@ test('late detail from card A cannot replace card B; private view clears after a
  s.client.getActor=async()=>{throw Object.assign(new Error(),{code:'unauthorized'})};await s.app.refresh();assert.equal(s.d.querySelectorAll('.lead-card').length,0);assert.equal(s.d.getElementById('leadDetail').open,false);
  }finally{s.close()}
 });
-test('touch drop and keyboard move open review; cancelled touch never writes',async()=>{
+test('Alt+Arrow moves a card to the next lane through review without writing',async()=>{
  const s=await setup();try{
- const pointer=(type,x,y)=>{const e=new s.w.Event(type,{bubbles:true});Object.assign(e,{pointerId:1,clientX:x,clientY:y});s.d.querySelector('[data-drag-handle]').dispatchEvent(e)};
- s.d.elementFromPoint=()=>s.d.querySelector('[data-stage="engaged"]');
- pointer('pointerdown',0,0);pointer('pointermove',50,50);assert.ok(s.d.querySelector('[data-drop-active]'));pointer('pointercancel',50,50);pointer('pointerup',50,50);await tick();assert.equal(s.d.getElementById('stageDialog').open,false);assert.equal(s.writes.length,0);
- pointer('pointerdown',0,0);pointer('pointerup',50,50);await tick();assert.equal(s.d.getElementById('stageDialog').open,true);assert.equal(s.app.state.proposal.target,'engaged');assert.equal(s.writes.length,0);
- s.d.getElementById('stageDialog').close();s.d.querySelector('.lead-card').dispatchEvent(new s.w.KeyboardEvent('keydown',{key:'ArrowRight',altKey:true,bubbles:true}));await tick();assert.equal(s.app.state.proposal.target,'qualified');assert.equal(s.writes.length,0);
+ s.d.querySelector('.lead-card').dispatchEvent(new s.w.KeyboardEvent('keydown',{key:'ArrowRight',altKey:true,bubbles:true}));await tick();assert.equal(s.d.getElementById('stageDialog').open,true);assert.equal(s.app.state.proposal.target,'qualified');assert.equal(s.writes.length,0);
  }finally{s.close()}
 });
 test('new correspondence preserves the expanded original by identity, not position',async()=>{
@@ -463,7 +443,7 @@ test('blocking 2: shared transport clears private workspace on authorization hea
   try {
    await s.app.readDetail(id(1));
    assert.match(s.d.getElementById('detailBody').textContent, /Contact/);
-   assert.equal(s.d.querySelectorAll('.lead-card').length, 10);
+   assert.equal(s.d.querySelectorAll('.lead-card').length, 9);
    if (surface === 'mutation') await s.app.openReview(id(1), 'engaged');
    deny = true;
    if (surface === 'mutation') {
@@ -594,11 +574,14 @@ test('blocking 9: polling preserves focused lead/action identity and resolves th
 });
 
 test('blocking 11: removed owner and market selections normalize before filtering the next board',async()=>{
- for(const [filter,key,value] of [['ownerFilter','owner','example-partner'],['marketFilter','market','Mobile, AL']]){
+ for(const [key,value] of [['owner','example-partner'],['market','Mobile, AL']]){
  const s=await setup();try{
- const select=s.d.getElementById(filter);select.value=value;select.dispatchEvent(new s.w.Event('change'));assert.equal(s.d.querySelectorAll('.lead-card').length,1);
+ if(key==='owner')s.d.querySelector(`#ownerScope [data-owner="${value}"]`).click();
+ else{const select=s.d.getElementById('marketFilter');select.value=value;select.dispatchEvent(new s.w.Event('change'))}
+ assert.equal(s.d.querySelectorAll('.lead-card').length,1);
  if(key==='owner')s.board.leads.find(l=>l.owner===value).owner=null;else{const l=s.board.leads.find(l=>l.city==='Mobile');l.city='Pensacola';l.state='FL'}
- await s.app.refresh();assert.equal(select.value,'');assert.equal(s.app.state.filters[key],'');assert.equal(s.d.querySelectorAll('.lead-card').length,10);
+ await s.app.refresh();assert.equal(s.app.state.filters[key],'');assert.equal(s.d.querySelectorAll('.lead-card').length,9);
+ if(key==='owner')assert.equal(s.d.querySelector('#ownerScope [data-owner=""]').getAttribute('aria-pressed'),'true');else assert.equal(s.d.getElementById('marketFilter').value,'');
  }finally{s.close()}
  }
 });
@@ -677,7 +660,7 @@ test('a failed first read waits for reconnection without polling',async(t)=>{
   await tick();
   assert.equal(reads,1,'elapsed time alone does not retry a failed read');
   s.w.dispatchEvent(new s.w.Event('online'));await tick();
-  assert.equal(reads,2);assert.equal(s.d.querySelectorAll('.lead-card').length,10);
+  assert.equal(reads,2);assert.equal(s.d.querySelectorAll('.lead-card').length,9);
   assert.equal(s.d.getElementById('leadBoardError').hidden,true);assert.equal(s.writes.length,0);
  }finally{s.close()}
 });
@@ -712,14 +695,14 @@ for (const phase of ['identity', 'workspace']) test(`PR136 #1 resume during pend
   await settles(() => {
    assert.equal(actorReads, 2);
    assert.equal(workspaceReads, 2, 'each refresh starts its board read beside the identity check');
-   assert.equal(s.d.querySelectorAll('.lead-card').length, 10);
+   assert.equal(s.d.querySelectorAll('.lead-card').length, 9);
   });
   assert.equal(s.d.getElementById('leadBoard').getAttribute('aria-busy'), 'false');
   assert.equal(s.d.getElementById('leadBoardError').hidden, true);
   release(phase === 'identity' ? 'stale-example-partner' : { leads: [] });
   await tick();
   assert.equal(s.app.state.actor, 'example-partner');
-  assert.equal(s.d.querySelectorAll('.lead-card').length, 10);
+  assert.equal(s.d.querySelectorAll('.lead-card').length, 9);
   assert.equal(s.writes.length, 0);
  } finally { release(phase === 'identity' ? 'example-partner' : workspace()); s.close(); }
 });
@@ -786,7 +769,7 @@ test('a returned prospect can be activated from Leads using its fresh client ver
   const row=s.board.leads.find(l=>l.stage==='nurture_drip');
   Object.assign(row,{client_id:'synthetic-client',is_client:true,is_deal:true,prospect_client_id:'synthetic-client',prospect_client_version:7,prospect_engagement_status:'inactive'});
   s.client.setProspectEngagementStatus=async args=>{s.writes.push(args);row.prospect_engagement_status='active';return{ok:true}};
-  await s.app.refresh();s.d.querySelector(`[data-lead-id="${row.id}"]`).click();await tick();
+  await s.app.refresh();await s.app.readDetail(row.id);
   const form=s.d.getElementById('activateProspect');assert.ok(form);
   form.querySelector('[name="reason"]').value='Synthetic renewed interest';
   form.dispatchEvent(new s.w.Event('submit',{bubbles:true,cancelable:true}));await tick();
@@ -933,15 +916,14 @@ test('authenticated session controls claim identity and clears owner scope acros
  const s = await setup(client);
  try {
   assert.equal(s.app.state.actor, actor);
-  const owner = s.d.getElementById('ownerFilter');
-  owner.value = actor; owner.dispatchEvent(new s.w.Event('change'));
+  s.d.querySelector(`#ownerScope [data-owner="${actor}"]`).click();
   assert.equal(s.d.querySelectorAll('.lead-card').length, 1);
   assert.equal(s.d.querySelector('.lead-card').dataset.leadId, id(20));
   actor = 'another-example-partner';
   await s.app.refresh();
   assert.equal(s.app.state.actor, actor);
   assert.equal(s.app.state.filters.owner, '');
-  assert.equal(owner.value, '');
+  assert.equal(s.d.querySelector('#ownerScope [data-owner=""]').getAttribute('aria-pressed'), 'true');
   s.d.querySelector(`[data-claim="${id(1)}"]`).click();
   await tick();
   const writes = calls.filter(call => call.name === 'claim-lead');

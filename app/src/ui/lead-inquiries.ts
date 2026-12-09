@@ -1,5 +1,7 @@
 import { BUSINESS_TIME_ZONE } from "../../js/business-date.js";
+import { TOUCH_LAYOUT } from "../../js/touch-layout.js";
 import { dom } from "./dom.ts";
+import { icon } from "./primitives/icons.ts";
 
 const path = "/api/engine/marketing/inquiries";
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -207,21 +209,29 @@ export function mountLeadInquiries({
 }) {
   const doc = trigger.ownerDocument;
   const { el } = dom(doc);
-  const close = el("button", { type: "button", "aria-label": "Close inquiries" }, "×");
+  const close = el(
+    "button",
+    { type: "button", class: "v2-btn v2-btn--quiet v2-btn--icon", "aria-label": "Close inquiries" },
+    // The primitives draw icons in the global document; a page mounted in another window (a unit test) goes without them.
+    globalThis.document ? doc.importNode(icon("close"), true) : "",
+  );
   const title = el("h2", { id: "inquiryPaneTitle", tabindex: -1 }, "Inquiries");
   const list = el("div", null);
   const notice = el("p", { role: "status" });
   const pane = el(
     "dialog",
-    { id: "inquiryPane", class: "detail-dialog", "data-view": "beside", "aria-labelledby": title.id },
-    el("div", { class: "dialog-heading" }, title, close),
-    notice,
-    list,
+    { id: "inquiryPane", class: "lead-inquiry-pane", "data-view": "beside", "aria-labelledby": title.id },
+    el("header", { class: "v2-pane-band" }, title, close),
+    el("div", { class: "v2-pane-body" }, notice, list),
   );
   leadDialog.after(pane);
-  const breakpoint = doc.defaultView?.matchMedia?.("(max-width: 1023px)");
+  const breakpoint = doc.defaultView?.matchMedia?.(TOUCH_LAYOUT);
+  // A computer docks the tray beside the board like a lead; a phone raises it as a sheet.
   function showPane() {
-    if (breakpoint?.matches) pane.showModal();
+    const sheet = Boolean(breakpoint?.matches);
+    pane.classList.toggle("v2-sheet", sheet);
+    pane.classList.toggle("v2-pane", !sheet);
+    if (sheet) pane.showModal();
     else pane.show();
     trigger.setAttribute("aria-expanded", "true");
     title.focus();
@@ -241,7 +251,11 @@ export function mountLeadInquiries({
   }
 
   function markSeen(id: string) {
-    const button = el("button", { type: "button", "data-inquiry-seen": id }, "Mark seen");
+    const button = el(
+      "button",
+      { type: "button", class: "v2-btn v2-btn--secondary", "data-inquiry-seen": id },
+      "Mark seen",
+    );
     button.disabled = attempts.get(id)?.pending === true;
     const status = el("span", { role: "status" });
     button.addEventListener("click", () => {
@@ -256,7 +270,7 @@ export function mountLeadInquiries({
       id || newLead
         ? `/leads?${new URLSearchParams({ lead: id ?? record.party_id })}`
         : `/relationships?${new URLSearchParams({ node: `party:${record.party_id}` })}`;
-    const link = el("a", { href, class: "btn" }, label);
+    const link = el("a", { href, class: "v2-btn v2-btn--secondary" }, label);
     if (id)
       link.addEventListener("click", (event) => {
         if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
@@ -431,17 +445,10 @@ export function mountLeadInquiries({
       doc.removeEventListener("keydown", onEscape);
       breakpoint?.removeEventListener("change", resize);
     },
+    /** The card's one source line: the offer that brought the lead in, and whether it was paid. */
     card(lead: LeadInquirySummary) {
       const source = parseSummary(lead.inquiry);
-      if (!source && lead.new_inquiry !== true) return "";
-      return el(
-        "div",
-        { class: "lead-inquiry-chips" },
-        source
-          ? el("span", { class: "lead-inquiry-source" }, source.offer_label, " · ", source.paid ? "Paid" : "Organic")
-          : "",
-        lead.new_inquiry === true ? el("span", { class: "lead-email-badge" }, "New inquiry") : "",
-      );
+      return source ? `${source.offer_label} · ${source.paid ? "Paid" : "Organic"}` : "";
     },
     detail(lead: { inquiries?: unknown; email?: string | null; phone?: string | null }) {
       const parsed = parseLeadHistory(lead.inquiries);
