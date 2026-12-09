@@ -33,8 +33,17 @@ export function sourceInMailbox(
 		requireMailbox = false,
 	}: { requireMailbox?: boolean | Expression<boolean> } = {},
 ) {
-	return sql<boolean>`coalesce((select bool_or(user_id = ${userId}::uuid)
-		from email_mailbox where activity_id = ${source}), not (${requireMailbox}))`;
+	const user = sql`${userId}::uuid`;
+	const inMine = sql<boolean>`exists (select from email_mailbox mine
+		where mine.activity_id = ${source} and mine.user_id = ${user})`;
+	// One NOT EXISTS, unlike an OR of two, lets PostgreSQL join instead of probing per row.
+	const notOnlyOthers = sql<boolean>`not exists (select from email_mailbox other
+		where other.activity_id = ${source} and other.user_id <> ${user}
+			and not exists (select from email_mailbox mine
+				where mine.activity_id = other.activity_id and mine.user_id = ${user}))`;
+	if (requireMailbox === true) return inMine;
+	if (requireMailbox === false) return notOnlyOthers;
+	return sql<boolean>`(${inMine} or (not (${requireMailbox}) and ${notOnlyOthers}))`;
 }
 
 export const replyDraftNeedsMailbox = sql<boolean>`release.draft_id is not null or exists (
