@@ -238,7 +238,9 @@ test("Vendors side panel defers Since last visit until visible (Q08)", async (t)
           if (url.pathname.startsWith("/api/engine/records/vendor/")) {
             vendorVisitCalls.push(request.method);
             return Response.json(
-              request.method === "GET" ? visitSnapshot("vendor", vendorId(url), "31") : visitAck("vendor", vendorId(url), "31"),
+              request.method === "GET"
+                ? visitSnapshot("vendor", vendorId(url), "31")
+                : visitAck("vendor", vendorId(url), "31"),
             );
           }
           return Response.json({ error: "not_found" }, { status: 404 });

@@ -859,7 +859,10 @@ test("Closing anniversaries shows all 21 engine matches and opens records with b
   // Closing anniversaries is a Clients tab, not a destination of its own.
   const navigation = page.getByRole("navigation", { name: "Primary navigation" });
   assert.equal(await navigation.getByRole("link", { name: "Closing anniversaries" }).count(), 0);
-  assert.equal(await navigation.getByRole("link", { name: "Clients", exact: true }).getAttribute("aria-current"), "page");
+  assert.equal(
+    await navigation.getByRole("link", { name: "Clients", exact: true }).getAttribute("aria-current"),
+    "page",
+  );
   await panel.getByRole("link", { name: "Unnamed client", exact: true }).click();
   await page.getByRole("complementary", { name: anniversaryClientName }).waitFor({ timeout: 5000 });
   assert.equal(new URL(page.url()).searchParams.get("record"), anniversaryClientId);
@@ -3414,7 +3417,10 @@ for (const [signIn, width] of [
       ["/leads", page.getByRole("button", { name: "Dr. Example 1", exact: true })],
       ["/vendors", page.getByRole("link", { name: /^Demo Partner 01\b/ })],
       ["/clients", page.getByRole("link", { name: /^Demo Practice 01\b/ })],
-      ["/calendar?view=list&d=2026-11-24", page.locator(".cal-agenda-record").getByText(dealName, { exact: false }).first()],
+      [
+        "/calendar?view=list&d=2026-11-24",
+        page.locator(".cal-agenda-record").getByText(dealName, { exact: false }).first(),
+      ],
       ["/invoices", page.getByText(invoiceName, { exact: true }).first()],
       ["/doc-chats", page.getByRole("complementary", { name: "Chats" }).getByText(chat.title, { exact: true })],
       ["/leases", page.getByText("Synthetic Clinic", { exact: true })],

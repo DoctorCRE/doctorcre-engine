@@ -644,7 +644,10 @@ test("Engine Home keeps Today's Schedule in place while the calendar reads, then
   const before = await schedule.boundingBox();
   release();
   await meeting.waitFor();
-  assert.deepEqual(await schedule.boundingBox().then((box) => box && { x: box.x, y: box.y }), before && { x: before.x, y: before.y });
+  assert.deepEqual(
+    await schedule.boundingBox().then((box) => box && { x: box.x, y: box.y }),
+    before && { x: before.x, y: before.y },
+  );
   assert.deepEqual(errors, []);
 });
 
@@ -666,7 +669,10 @@ test("A failed first board read leaves the board empty, not grey", async (t) => 
         () => {},
       ),
   );
-  await page.getByRole("status").filter({ hasText: /The board could not be read/ }).waitFor();
+  await page
+    .getByRole("status")
+    .filter({ hasText: /The board could not be read/ })
+    .waitFor();
   assert.equal(await page.locator(".board-placeholder").count(), 0);
   assert.equal(await page.locator("#kanban").getAttribute("aria-busy"), "false");
   assert.equal(reads, 1);

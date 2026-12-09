@@ -842,7 +842,9 @@ test("E and S do nothing on a focused row whose buttons are hidden", async (t) =
   await homeRows(page).first().waitFor();
   await page.keyboard.press("j");
   await page.evaluate(() => {
-    for (const button of document.querySelectorAll<HTMLElement>(".home-focus-host :is([data-pane-primary], [data-home-snooze])"))
+    for (const button of document.querySelectorAll<HTMLElement>(
+      ".home-focus-host :is([data-pane-primary], [data-home-snooze])",
+    ))
       button.hidden = true;
   });
   await page.keyboard.press("e");

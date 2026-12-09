@@ -85,11 +85,11 @@ for (const width of PHONES) {
   });
 }
 
+// A computer's week chip is one line that may end in an ellipsis; the day pane beside it names each meeting whole.
 for (const [width, height] of [
   [1280, 640],
   [1440, 900],
 ] as const)
-  // A computer's week chip is one line that may end in an ellipsis; the day pane beside it names each meeting whole.
   test(`Calendar week names each meeting whole in the day pane ${width} wide`, async (t) => {
     const page = await open(t, width, height);
     await openCalendar(page, "week");

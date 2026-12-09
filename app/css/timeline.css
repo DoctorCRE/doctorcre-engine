@@ -15,7 +15,7 @@
 
 .timeline-tools { height: 44px; flex: none; display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2); padding: 0 var(--space-2); }
 .timeline-zoom { display: flex; gap: 2px; margin: 0; padding: 0; border: 0; min-width: 0; }
-:is(.timeline-tools, .deal-plan-mobile .timeline-filters) button { height: var(--touch); padding: 0 10px; border-radius: var(--radius-2); display: flex; align-items: center; gap: 6px; color: var(--fg-3); font-size: var(--font-size-small); white-space: nowrap; transition: background var(--duration-hover), color var(--duration-hover); }
+.timeline-tools button, .deal-plan-mobile .timeline-filters button { height: var(--touch); padding: 0 10px; border-radius: var(--radius-2); display: flex; align-items: center; gap: 6px; color: var(--fg-3); font-size: var(--font-size-small); white-space: nowrap; transition: background var(--duration-hover), color var(--duration-hover); }
 .timeline-tools button:hover { background: var(--hover); color: var(--fg-1); }
 .timeline-zoom [aria-pressed="true"] { background: var(--selected); box-shadow: inset 0 0 0 1px var(--ring); color: var(--fg-1); }
 :is(.timeline, .deal-plan-tools) button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }

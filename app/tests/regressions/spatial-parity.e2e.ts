@@ -6,7 +6,7 @@ import { settled, spatialTest, statusContrast, stubJson } from "./spatial.ts";
 const test = spatialTest();
 /** Each screen and the record that shows it has finished reading. */
 const screens = [
-  { path: "/", ready: '#homeRoot[data-home-ready="true"] .home-deals-snapshot' },
+  { path: "/", ready: ".home-move-row" },
   { path: "/deals", ready: ".kanban-card" },
   { path: "/deals?deal=d14", ready: ".deal-path" },
   { path: `/doc-chats?mode=live&id=${chat.id}`, ready: ".doc-chat__turns > li" },

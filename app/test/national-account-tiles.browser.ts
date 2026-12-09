@@ -166,7 +166,13 @@ test("An account's link keeps its Filter choice pressed from the grouped read", 
   const account = (await accountChoices(page)).filter({ hasText: "Demo Music Studios" });
   assert.equal(await account.getAttribute("aria-pressed"), "true");
   assert.equal(accountCountRequests.length, 1);
-  assert.equal(asked.filter((url) => !url.searchParams.has("tiles")).at(-1)?.searchParams.get("national_account"), ACCOUNT);
+  assert.equal(
+    asked
+      .filter((url) => !url.searchParams.has("tiles"))
+      .at(-1)
+      ?.searchParams.get("national_account"),
+    ACCOUNT,
+  );
   assert.deepEqual(perAccountTileReads(asked), []);
   assert.deepEqual(dealsRequests, []);
 });
