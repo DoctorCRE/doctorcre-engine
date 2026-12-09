@@ -15,7 +15,9 @@ export function boardPlaceholder(document: Document, view: string | null) {
       Array.from({ length: 6 }, () => el("div", { class: "board-placeholder-row" }, line(el), line(el, true))),
     );
   }
+  // A phone's phase strip arrives with the read, so its row is held here and the lanes stay put.
   return fragment(
+    el("div", { class: "deals-phase-jump", "aria-hidden": "true" }),
     [3, 2, 2, 1, 1, 1, 1].map((cards) =>
       el(
         "div",

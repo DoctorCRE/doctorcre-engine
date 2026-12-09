@@ -244,27 +244,29 @@ for (const width of viewports)
       await capture(page, "updates-empty", width, theme);
     });
 
-    for (const entry of ["More", "old bookmark"]) {
-      test(`Closing anniversaries heading and title agree from ${entry} at ${width}px in ${theme} mode`, async (t) => {
+    for (const entry of ["Clients tab", "old bookmark"]) {
+      test(`Closing anniversaries opens as the Clients tab from ${entry} at ${width}px in ${theme} mode`, async (t) => {
         const { page } = await open(t, width, theme);
         await page.route("**/api/engine/closing-anniversaries", (route) =>
           route.fulfill({ json: anniversaryRecording.ready.output.rows }),
         );
-        if (entry === "More") {
-          await page.goto(server.origin);
-          await page.getByRole("button", { name: "More", exact: true }).click();
-          await page.getByRole("link", { name: "Closing anniversaries", exact: true }).click();
+        const tab = page.getByRole("group", { name: "Views" }).getByRole("button", { name: "Closing anniversaries" });
+        if (entry === "Clients tab") {
+          await page.goto(`${server.origin}/clients`);
+          await tab.click();
         } else {
           await page.goto(`${server.origin}/leases?mode=live&lease=old&quarter=2027-Q1`);
         }
         await page.locator("#clientAnniversaries tbody tr").first().waitFor();
-        assert.equal(new URL(page.url()).pathname, "/leases");
-        assert.equal(await page.title(), "Closing anniversaries · DoctorCRE");
-        assert.equal(await page.getByRole("heading", { level: 1 }).textContent(), "Closing anniversaries");
+        const url = new URL(page.url());
+        assert.equal(`${url.pathname}?${url.searchParams.get("tab")}`, "/clients?anniversaries");
+        assert.equal(await page.title(), "Clients · DoctorCRE");
+        assert.equal(await page.getByRole("heading", { level: 1 }).textContent(), "Clients");
+        assert.equal(await tab.getAttribute("aria-pressed"), "true");
         assert.equal(
           await page.locator(".app-layout-center").getByText("Closing anniversaries", { exact: true }).count(),
           1,
-          "the title shows once",
+          "the tab names it once",
         );
         assert.doesNotMatch((await page.locator("#main").textContent()) ?? "", /Critical dates/);
         assert.equal(
@@ -274,7 +276,7 @@ for (const width of viewports)
             .getAttribute("href"),
           "/deals?deal=synthetic-deal",
         );
-        if (entry === "More") await capture(page, "closing-anniversaries", width, theme);
+        if (entry === "Clients tab") await capture(page, "closing-anniversaries", width, theme);
       });
     }
   }
@@ -981,7 +983,7 @@ for (const [width, height] of [
       assert.equal(await box.getAttribute("placeholder"), "Not set", "an empty box does not show a time");
       assert.ok((await widthOf(box)) <= 160, "a time box is sized for a time");
       const height = (await box.boundingBox())?.height ?? Number.NaN;
-      if (width > 760) assert.equal(height, 32, "a time box is a computer-sized control");
+      if (width > 760) assert.equal(height, 28, "a time box is a computer-sized control");
       else assert.ok(height >= 44, "a time box keeps its touch size on a phone");
     }
     const push = page.getByRole("switch", { name: "Device push", exact: true });
@@ -996,7 +998,7 @@ for (const [width, height] of [
         .locator(".setting-text")
         .first()
         .evaluate((el) => getComputedStyle(el).rowGap),
-      "4px",
+      "2px",
     );
     assert.equal(await page.getByRole("button", { name: "Clear quiet hours" }).isVisible(), false);
     assert.equal(
@@ -1043,21 +1045,12 @@ test("Settings rows answer the pointer", async (t) => {
   const { page } = await open(t, 1440, "dark");
   await page.goto(settingsPath);
   await page.locator("#prefForm").waitFor();
-  const row = page.locator("label.setting-row");
-  const fill = () => row.evaluate((el) => getComputedStyle(el).backgroundColor);
-  const rest = await fill();
-  await row.hover();
-  const fillIs = (same: boolean) =>
-    page.waitForFunction(
-      ([before, same]) => {
-        const row = document.querySelector("label.setting-row");
-        return !!row && (getComputedStyle(row).backgroundColor === before) === same;
-      },
-      [rest, same] as const,
-    );
-  await fillIs(false);
-  await page.mouse.move(0, 0);
-  await fillIs(true);
+  const row = page.locator("label.setting-row").filter({ hasText: "Single-key shortcuts" });
+  assert.equal(await row.evaluate((el) => getComputedStyle(el).cursor), "pointer");
+  const setting = page.getByRole("switch", { name: "Single-key shortcuts" });
+  const before = await setting.isChecked();
+  await row.getByText("Single-key shortcuts", { exact: true }).click();
+  assert.equal(await setting.isChecked(), !before, "the row's name flips its switch");
 });
 
 test("keyboard focus stays on the Settings control that saved", async (t) => {

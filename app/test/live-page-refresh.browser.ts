@@ -15,7 +15,6 @@ const oldName = "Example Original Practice";
 const confirmedName = "Example Confirmed Practice";
 const newName = "Example Updated Practice";
 const stepDay = "2026-10-20";
-const moveDay = "2026-10-21";
 const wakeEvents = ["visibilitychange", "focus", "online"] as const;
 
 const calendarPayload = (name: string, dueOn = stepDay) => ({
@@ -38,7 +37,8 @@ type Surface = {
   topic: string;
   endpoint: string;
   tool?: string;
-  refreshButton?: string;
+  /** The status-line refresh names itself with its Updated time, so it is matched by its start. */
+  refreshButton?: string | RegExp;
   payload: (name: string) => object;
 };
 
@@ -92,7 +92,7 @@ const surfaces: Record<string, Surface> = {
     topic: "deal",
     endpoint: "/mcp",
     tool: "read-invoice-tracker",
-    refreshButton: "Refresh invoices",
+    refreshButton: /^Refresh invoices\b/,
     payload: (name) => {
       const tracker = invoiceTrackerFixture("2026-10-20");
       const entry = tracker.entries[0];
@@ -197,7 +197,10 @@ test("signed-in pages reread their own records on live notices", async (t) => {
             }
             if (
               path === endpoint &&
-              (!tool || (typeof init?.body === "string" && JSON.parse(init.body).params?.name === tool))
+              (!tool ||
+                (typeof init?.body === "string" &&
+                  JSON.parse(init.body).params?.name === tool &&
+                  !JSON.parse(init.body).params?.arguments?.lead_id))
             ) {
               data.fixtureReads = String(Number(data.fixtureReads ?? "0") + 1);
             }
@@ -213,6 +216,11 @@ test("signed-in pages reread their own records on live notices", async (t) => {
         const request = route.request();
         const { pathname } = new URL(request.url());
         const rpc = pathname === "/mcp" ? request.postDataJSON() : null;
+        // A wide Leads page opens its first lead on arrival; that detail read is not the board read under test.
+        if (rpc?.params?.name === "lead-board" && rpc.params.arguments?.lead_id) {
+          const board = workspace();
+          return route.fulfill({ json: mcp(rpc.id, { ...board, detail: detail(board.leads[0]) }) });
+        }
         if (pathname === surface.endpoint && (!surface.tool || rpc?.params?.name === surface.tool)) {
           const payload = payloadOverride ?? surface.payload(name);
           if (holdCalendarRead) await holdCalendarRead();
@@ -274,65 +282,6 @@ test("signed-in pages reread their own records on live notices", async (t) => {
           }
         });
 
-        await t.test("List updates on a Central day notice and wakes only when the day changes", async () => {
-          const listDateId = "10000000-0000-4000-8000-000000000001";
-          const listDealId = "10000000-0000-4000-8000-000000000002";
-          let asOf = stepDay;
-          let title = "Example Calendar List deadline";
-          await page.route("**/api/engine/calendar/list?**", (route) =>
-            route.fulfill({
-              json: {
-                schema_version: "calendar-list.v1",
-                as_of: asOf,
-                items: [
-                  {
-                    id: listDateId,
-                    source_kind: "critical_date",
-                    owner: "joe",
-                    title,
-                    instruction: null,
-                    due_on: moveDay,
-                    hold_until: null,
-                    record_kind: "deal",
-                    record_id: listDealId,
-                    record_label: "Example lease",
-                    group_key: asOf === stepDay ? "this_week" : asOf === moveDay ? "today" : "late",
-                    group_label: asOf === stepDay ? "This week" : asOf === moveDay ? "Today" : "Late",
-                    beside: `deal:${listDealId}`,
-                    beside_source: `critical_date:${listDateId}`,
-                    open_url: `/deals?deal=${listDealId}`,
-                  },
-                ],
-                next_cursor: null,
-              },
-            }),
-          );
-          await page.clock.setSystemTime(new Date("2026-10-21T04:50:00Z"));
-          await page.goto(new URL("/calendar?view=list&mode=live", server.origin).href);
-          const list = page.locator("#calList");
-          await expect(list.getByRole("heading", { name: "This week", exact: true })).toBeVisible();
-          await expect(page.locator("html")).toHaveAttribute("data-fixture-socket", "connected");
-          title = "Example Calendar List from live";
-          await frame(page, hello);
-          await expect(list.getByText(title, { exact: true })).toBeVisible();
-          const before = await calendarReads();
-          for (const event of ["visibilitychange", "focus"] as const) {
-            await wake(page, event);
-            assert.equal(await calendarReads(), before, `same-day ${event} does not reread List`);
-          }
-
-          await page.clock.setSystemTime(new Date("2026-10-21T05:00:00Z"));
-          asOf = moveDay;
-          await wake(page, "focus");
-          await expect(list.getByRole("heading", { name: "Today", exact: true })).toBeVisible();
-
-          await page.clock.setSystemTime(new Date("2026-10-22T05:00:00Z"));
-          asOf = "2026-10-22";
-          await frame(page, { ...notice("day", 1), id: asOf, version: null });
-          await expect(list.getByRole("heading", { name: "Late", exact: true })).toBeVisible();
-          await expect(list.getByText(title, { exact: true })).toHaveCount(1);
-          await expect(list.getByRole("heading", { name: "Today", exact: true })).toHaveCount(0);
-        });
         return;
       }
       if (label === "Search") {

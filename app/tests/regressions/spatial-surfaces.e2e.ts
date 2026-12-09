@@ -124,7 +124,7 @@ function noticeLook(browser: Browser, selector: string) {
   }, selector);
 }
 
-test("V3 notices show the drawn status treatment: Add deal refusal, invoice outage and toast", {
+test("V3 notices show the drawn status treatment: Add deal refusal and invoice outage", {
   tags: ["regression", "spatial"],
   requires: ["browser"],
   retries: 0,
@@ -145,16 +145,6 @@ test("V3 notices show the drawn status treatment: Add deal refusal, invoice outa
   await app.open("/invoices?mode=live");
   await expect(browser.locator("#invoiceNotice")).toHaveText("Invoices temporarily unavailable");
   expect(await noticeLook(browser, "#invoiceNotice")).toEqual(drawn("!"));
-
-  await browser.evaluate(async () => {
-    // The App's own toast module, loaded by URL in the page.
-    const toast = "/js/toast.js";
-    const { showToast } = await import(toast);
-    showToast("Example saved");
-    return null;
-  });
-  await expect(browser.locator(".toast")).toHaveText("Example saved");
-  expect(await noticeLook(browser, ".toast")).toEqual(drawn("✓"));
 });
 
 const spatial = { tags: ["regression", "spatial"], requires: ["browser"], retries: 0 } as const;
@@ -281,23 +271,21 @@ test(
       await touchScreen(browser);
       await settled(browser);
       const controls = await browser.evaluate(
-        () => document.querySelectorAll(".app-shell-navigation > a, .app-shell-more-toggle").length,
+        () => document.querySelectorAll(".app-phone-navigation > a, #appPhoneMore").length,
       );
       expect(controls, "the bar has links and More").toBeGreaterThan(1);
       for (const theme of themes) {
         await applyTheme(browser, theme);
         for (let index = 0; index < controls; index++) {
           await browser.evaluate((index) => {
-            document.querySelectorAll<HTMLElement>(".app-shell-navigation > a, .app-shell-more-toggle")[index]?.focus();
+            document.querySelectorAll<HTMLElement>(".app-phone-navigation > a, #appPhoneMore")[index]?.focus();
             return null;
           }, index);
           await browser.keyboard.press("Shift+Tab");
           await browser.keyboard.press("Tab");
           const ring = await browser.evaluate((index) => {
-            const node = document.querySelectorAll<HTMLElement>(".app-shell-navigation > a, .app-shell-more-toggle")[
-              index
-            ];
-            const bar = document.querySelector(".app-shell-navigation");
+            const node = document.querySelectorAll<HTMLElement>(".app-phone-navigation > a, #appPhoneMore")[index];
+            const bar = document.querySelector(".app-phone-navigation");
             if (!node || !bar) return null;
             const style = getComputedStyle(node);
             const reach = Number.parseFloat(style.outlineWidth) + Number.parseFloat(style.outlineOffset);

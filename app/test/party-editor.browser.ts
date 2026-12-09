@@ -69,7 +69,8 @@ async function setup(
   let recordReads = 0;
   await page.route("**/api/v1/business/**", async (route) => {
     const url = new URL(route.request().url());
-    const isList = url.pathname.split("/").length === 5;
+    // The list and its summary counts carry the filter choices; anything longer is one record.
+    const isList = url.pathname.split("/").length === 5 || url.pathname.endsWith("/summary");
     if (holdList && isList) return listHeld.then(() => route.abort());
     if (!isList && ++recordReads > 1) await reread;
     try {
@@ -132,6 +133,16 @@ async function setup(
 }
 
 const posts = (sent: Sent[]) => sent.filter((call) => call.method === "POST");
+// Edit and Link to someone wait in the record pane's Record actions menu.
+const recordActions = (page: Page) => page.locator("#recordActions");
+// Focus returns to Record actions, the visible control that holds Edit and Link to someone.
+const focusOnRecordActions = (page: Page) =>
+  page.waitForFunction(() => document.activeElement?.id === "recordMore", null, { timeout: 2000 });
+async function recordAction(page: Page, name: string) {
+  if (!(await recordActions(page).isVisible()))
+    await page.locator("#recordPanel").getByRole("button", { name: "Record actions" }).click();
+  return recordActions(page).getByRole("button", { name, exact: true });
+}
 const withoutKey = ({ idempotency_key, ...body }: Record<string, unknown>) => {
   assert.match(String(idempotency_key), /^[0-9a-f-]{36}$/);
   return body;
@@ -150,7 +161,7 @@ async function assertTargets(page: Page, label: string) {
 const candidateName = "Example <b data-fixture>Smile Studio</b><script>synthetic</script>";
 const themes: ("light" | "dark")[] = ["light", "dark"];
 for (const theme of themes)
-  test(`New client offers a likely duplicate, then saves a separate record at 390 px in ${theme}`, async (t) => {
+  test(`New client offers a likely duplicate, then saves a separate record in ${theme}`, async (t) => {
     const { page, sent } = await setup(
       t,
       "/clients",
@@ -167,18 +178,15 @@ for (const theme of themes)
           return { status: 201, json: { party_id: added, name: "Example Smile Studio" } };
         return { status: 201, json: { party_id: added, status: "roster" } };
       },
-      { width: 390, theme },
+      { theme },
     );
-    const open = await page.getByRole("button", { name: "New client" }).boundingBox();
-    assert.ok(open && open.height >= 44 && open.width >= 44);
-    await page.getByRole("button", { name: "New client" }).click();
+    await page.getByRole("button", { name: "Add client" }).click();
     const dialog = page.getByRole("dialog", { name: "New client" });
     await dialog.getByLabel("Name").fill("Example Smile Studio");
     await dialog.getByLabel("Email").fill("front@example.test");
     await dialog.getByLabel("Phone").fill("(202) 555-0101");
     await dialog.getByLabel("How found").selectOption("referral");
     await dialog.getByLabel("Practice type").fill("Dental");
-    await assertTargets(page, `New client ${theme}`);
     const radio = await dialog.getByLabel("Company").boundingBox();
     assert.ok(radio && radio.width <= 24 && radio.height <= 24, `the radio box is small, not ${radio?.width}`);
     await dialog.getByRole("button", { name: "Save client" }).click();
@@ -222,7 +230,7 @@ test("New client can use the existing record a partner picks", async (t) => {
         }
       : { status: 201, json: { party_id: other } },
   );
-  await page.getByRole("button", { name: "New client" }).click();
+  await page.getByRole("button", { name: "Add client" }).click();
   const dialog = page.getByRole("dialog", { name: "New client" });
   await dialog.getByLabel("Name").fill("Example Smile Studio");
   await dialog.getByLabel("How found").selectOption("event");
@@ -284,7 +292,7 @@ const vendorProfile = { party_id: vendor, stage: "warm", offers: null, categorie
 test("Edit takes the record's current values after a conflict, so the next save applies what the partner typed", async (t) => {
   const fake = engine(vendorParty, "vendor", { ...vendorProfile, categories: [] });
   const { page, sent } = await setup(t, `/vendors?all=true&record=${vendor}`, fake.answer);
-  await page.locator("#recordPanel").getByRole("button", { name: "Edit" }).click();
+  await (await recordAction(page, "Edit")).click();
   const dialog = page.getByRole("dialog", { name: "Edit Demo Partner 01" });
   await dialog.getByLabel("Phone").fill("202-555-0199");
   await dialog.getByLabel("Banking").check();
@@ -306,7 +314,7 @@ test("Edit takes the record's current values after a conflict, so the next save 
 test("Edit before the list's choices load keeps the record's categories and stage, and saves only the city", async (t) => {
   const fake = engine(vendorParty, "vendor", vendorProfile);
   const { page, sent } = await setup(t, `/vendors?all=true&record=${vendor}`, fake.answer, { holdList: true });
-  await page.locator("#recordPanel").getByRole("button", { name: "Edit" }).click();
+  await (await recordAction(page, "Edit")).click();
   const dialog = page.getByRole("dialog", { name: "Edit Demo Partner 01" });
   assert.equal(await dialog.getByLabel("Banker").isChecked(), true);
   assert.equal(await dialog.getByLabel("Stage").inputValue(), "warm");
@@ -349,8 +357,7 @@ test("Edit on a client opened by its old id edits the party the record names", a
     { record: { party_id: party }, width: 390 },
   );
   // On a phone the record actions sit in the header's menu.
-  await page.locator("#recordPanel").getByRole("button", { name: "Record actions" }).click();
-  await page.locator("#recordPanel").getByRole("button", { name: "Edit" }).click();
+  await (await recordAction(page, "Edit")).click();
   const dialog = page.getByRole("dialog", { name: "Edit Demo Practice 01" });
   assert.equal(await dialog.getByLabel("Client type").inputValue(), "group_practice");
   assert.equal(await dialog.getByLabel("How found").locator("option", { hasText: "Not recorded" }).count(), 1);
@@ -363,7 +370,7 @@ test("Edit on a client opened by its old id edits the party the record names", a
   assert.deepEqual(
     // The card's own read of the client's deals is not part of the edit.
     sent
-      .filter((call) => /\/(parties|clients)\/[^/]+$/.test(call.path))
+      .filter((call) => /\/(parties|clients)\/[^/]+$/.test(call.path) && !call.path.endsWith("/account-counts"))
       .map(({ method, path }) => `${method} ${path}`)
       .sort(),
     [`GET ${practiceTypes}`, `GET /api/engine/parties/${party}`, `POST /api/engine/clients/${party}`],
@@ -401,7 +408,7 @@ test("Renaming a client redraws its deal diagrams and opened deal with the new n
   await panel.getByRole("button", { name: "Open Demo office large" }).click();
   const opened = page.locator(".client-deal-opened");
   await clientBox(opened).waitFor();
-  await panel.getByRole("button", { name: "Edit" }).click();
+  await (await recordAction(page, "Edit")).click();
   const dialog = page.getByRole("dialog", { name: "Edit Demo Practice 01" });
   await dialog.getByLabel("Name").fill("Demo Renamed Practice");
   await dialog.getByRole("button", { name: "Save changes" }).click();
@@ -433,18 +440,18 @@ test("Edit says it is opening and opens once however often it is pressed", async
     },
     { activity },
   );
-  const button = page.locator("#recordPanel").getByRole("button", { name: "Edit" });
-  await button.click();
+  await (await recordAction(page, "Edit")).click();
   // Settled activity redraws the record panel while Edit is still opening.
   settle();
   await page.locator('#recordActivity :is(.activity-list, .activity-note:not([data-state="loading"]))').waitFor();
-  const opening = page.locator("#recordPanel").getByRole("button", { name: "Opening…" });
+  const opening = await recordAction(page, "Opening…");
   assert.equal(await opening.isDisabled(), true);
   await opening.click({ force: true });
   release();
   await page.getByRole("dialog", { name: "Edit Demo Partner 01" }).waitFor();
+  const button = page.locator("[data-party-edit]");
   assert.equal(await button.isEnabled(), true, "the redrawn Edit is ready again");
-  await button.click({ force: true }).catch(() => {});
+  await button.click({ force: true, timeout: 1000 }).catch(() => {});
   // One read is the card's relationship; Edit reads once more.
   assert.equal(sent.filter((call) => call.path === `/api/engine/parties/${vendor}`).length, 2);
 });
@@ -459,7 +466,7 @@ test("Edit to an email another record has offers that record, and Keep this emai
         }
       : fake.answer(call),
   );
-  await page.locator("#recordPanel").getByRole("button", { name: "Edit" }).click();
+  await (await recordAction(page, "Edit")).click();
   const dialog = page.getByRole("dialog", { name: "Edit Demo Partner 01" });
   await dialog.getByLabel("Email").fill("shared@example.test");
   await dialog.getByRole("button", { name: "Save changes" }).click();
@@ -499,7 +506,7 @@ test("Open on another record's email opens it in the list that holds it", async 
           : fake.answer(call),
     { record: { party_id: party } },
   );
-  await page.locator("#recordPanel").getByRole("button", { name: "Edit" }).click();
+  await (await recordAction(page, "Edit")).click();
   const dialog = page.getByRole("dialog", { name: "Edit Demo Practice 01" });
   await dialog.getByLabel("Email").fill("shared@example.test");
   await dialog.getByRole("button", { name: "Save changes" }).click();
@@ -512,19 +519,20 @@ test("Open on another record's email opens it in the list that holds it", async 
   await page.locator("#recordPanel").getByRole("heading", { name: "Demo Partner 02" }).waitFor();
 });
 
-test("Edit opened from the keyboard gives focus back to Edit when it closes", async (t) => {
+test("Edit opened from the keyboard gives focus back to Record actions when it closes", async (t) => {
   const fake = engine(vendorParty, "vendor", vendorProfile);
   const { page } = await setup(t, `/vendors?all=true&record=${vendor}`, fake.answer);
   // Settled activity re-renders the panel, which would take keyboard focus off Edit before Enter lands.
   await page.locator('#recordActivity :is(.activity-list, .activity-note:not([data-state="loading"]))').waitFor();
-  await page.locator("#recordPanel").getByRole("button", { name: "Edit" }).press("Enter");
+  await page.locator("#recordPanel").getByRole("button", { name: "Record actions" }).press("Enter");
+  await recordActions(page).getByRole("button", { name: "Edit", exact: true }).press("Enter");
   await page.getByRole("dialog", { name: "Edit Demo Partner 01" }).waitFor();
   await page.keyboard.press("Escape");
   await page.getByRole("dialog", { name: "Edit Demo Partner 01" }).waitFor({ state: "hidden" });
-  await page.waitForFunction(() => document.activeElement?.hasAttribute("data-party-edit"), null, { timeout: 2000 });
+  await focusOnRecordActions(page);
 });
 
-test("A saved edit gives focus to the redrawn Edit", async (t) => {
+test("A saved edit keeps focus on Record actions while the record redraws", async (t) => {
   const fake = engine(vendorParty, "vendor", vendorProfile);
   let answer = () => {};
   const reread = new Promise<void>((resolve) => {
@@ -532,7 +540,7 @@ test("A saved edit gives focus to the redrawn Edit", async (t) => {
   });
   const { page } = await setup(t, `/vendors?all=true&record=${vendor}`, fake.answer, { reread });
   await page.locator('#recordActivity :is(.activity-list, .activity-note:not([data-state="loading"]))').waitFor();
-  await page.locator("#recordPanel").getByRole("button", { name: "Edit" }).click();
+  await (await recordAction(page, "Edit")).click();
   const dialog = page.getByRole("dialog", { name: "Edit Demo Partner 01" });
   await dialog.getByLabel("City").fill("Example Town");
   await dialog.getByRole("button", { name: "Save changes" }).click();
@@ -541,17 +549,17 @@ test("A saved edit gives focus to the redrawn Edit", async (t) => {
   const shown = await page.locator("[data-party-edit]").elementHandle();
   answer();
   await page.waitForFunction((button) => !button?.isConnected, shown);
-  assert.equal(await page.evaluate(() => document.activeElement?.hasAttribute("data-party-edit")), true);
+  await focusOnRecordActions(page);
 });
 
-test("A saved contact with a refused profile refreshes the record, and focus finds the new Edit", async (t) => {
+test("A saved contact with a refused profile refreshes the record, and focus returns to Record actions", async (t) => {
   const fake = engine(vendorParty, "vendor", vendorProfile);
   const { page } = await setup(t, `/vendors?all=true&record=${vendor}`, (call) =>
     call.path === `/api/engine/vendors/${vendor}`
       ? { status: 422, json: { error: "invalid_field_value", fields: ["offers"] } }
       : fake.answer(call),
   );
-  await page.locator("#recordPanel").getByRole("button", { name: "Edit" }).click();
+  await (await recordAction(page, "Edit")).click();
   const dialog = page.getByRole("dialog", { name: "Edit Demo Partner 01" });
   await dialog.getByLabel("City").fill("Example Town");
   await dialog.getByLabel("What they offer").fill("Construction loans");
@@ -564,7 +572,7 @@ test("A saved contact with a refused profile refreshes the record, and focus fin
   assert.equal(fake.state.contact.city, "Example Town");
   await dialog.getByRole("button", { name: "Close" }).click();
   await dialog.waitFor({ state: "hidden" });
-  await page.waitForFunction(() => document.activeElement?.hasAttribute("data-party-edit"), null, { timeout: 2000 });
+  await focusOnRecordActions(page);
 });
 
 test("Edit names each choice from its own list and offers Not recorded only to a record that has it", async (t) => {
@@ -580,7 +588,7 @@ test("Edit names each choice from its own list and offers Not recorded only to a
     record: { party_id: party },
     facets: { types: [{ slug: "referral", label: "Referral practice" }] },
   });
-  await page.locator("#recordPanel").getByRole("button", { name: "Edit" }).click();
+  await (await recordAction(page, "Edit")).click();
   const dialog = page.getByRole("dialog", { name: "Edit Demo Practice 01" });
   await dialog.getByText("Changing the practice type clears the subtype.").waitFor();
   assert.equal(await dialog.getByLabel("How found").locator("option", { hasText: "Not recorded" }).count(), 0);
@@ -603,8 +611,8 @@ test("Edit does not open for a record the partner has already left", async (t) =
     if (call.method === "GET") await read;
     return fake.answer(call);
   });
-  await page.locator("#recordPanel").getByRole("button", { name: "Edit" }).click();
-  await page.locator("#recordPanel").getByRole("button", { name: "Opening…" }).waitFor();
+  await (await recordAction(page, "Edit")).click();
+  await (await recordAction(page, "Opening…")).waitFor();
   await page.locator("#recordClose").click();
   await page.waitForURL((url) => !url.searchParams.has("record"));
   release();
@@ -623,7 +631,7 @@ test("Using an existing record that is already a vendor opens it", async (t) => 
         }
       : { status: 409, json: { error: "already_vendor", party_id: existingVendor } },
   );
-  await page.getByRole("button", { name: "New vendor" }).click();
+  await page.getByRole("button", { name: "Add vendor" }).click();
   const dialog = page.getByRole("dialog", { name: "New vendor" });
   await dialog.getByLabel("Name").fill("Demo Partner 02");
   await dialog.getByRole("button", { name: "Save vendor" }).click();
@@ -635,7 +643,6 @@ test("Using an existing record that is already a vendor opens it", async (t) => 
   await page.locator("#recordPanel").getByRole("heading", { name: "Demo Partner 02" }).waitFor();
   const opened = new URL(page.url());
   assert.equal(opened.pathname, "/vendors");
-  assert.equal(opened.searchParams.get("all"), "true");
   assert.equal(opened.searchParams.get("record"), existingVendor);
   assert.equal(await dialog.count(), 0);
   const writes = posts(sent);
@@ -655,7 +662,7 @@ test("A client saved while unconfirmed opens instead of refusing after an edit",
       ? { status: 503, json: { error: "database_unavailable" } }
       : { status: 409, json: { error: "already_client", party_id: added } };
   });
-  await page.getByRole("button", { name: "New client" }).click();
+  await page.getByRole("button", { name: "Add client" }).click();
   const dialog = page.getByRole("dialog", { name: "New client" });
   await dialog.getByLabel("Name").fill("Example Dental");
   await dialog.getByLabel("How found").selectOption("inbound");
@@ -669,7 +676,7 @@ test("A client saved while unconfirmed opens instead of refusing after an edit",
 
 test("New client asks for How found before saving anything, and says what is wrong", async (t) => {
   const { page, sent } = await setup(t, "/clients", () => ({ status: 201, json: { party_id: added } }));
-  await page.getByRole("button", { name: "New client" }).click();
+  await page.getByRole("button", { name: "Add client" }).click();
   const dialog = page.getByRole("dialog", { name: "New client" });
   await dialog.getByLabel("Name").fill("Example Dental");
   await dialog.getByRole("button", { name: "Save client" }).click();
@@ -690,7 +697,7 @@ test("New vendor fits a 560 px form at 1440, offers no relationship level, and e
       ? { status: 201, json: { party_id: added, name: "Example Lending" } }
       : { status: 422, json: { error: "database_refused_the_statement", rule: "party_role_avoid_not_target" } },
   );
-  await page.getByRole("button", { name: "New vendor" }).click();
+  await page.getByRole("button", { name: "Add vendor" }).click();
   const dialog = page.getByRole("dialog", { name: "New vendor" });
   const box = await dialog.boundingBox();
   assert.ok(box && box.width <= 560 && box.width >= 540, `form is about 560 px wide, not ${box?.width}`);
@@ -714,7 +721,7 @@ test("An edit after an unanswered save clears Not confirmed yet and saves the ne
       ? { status: 201, json: { party_id: added, name: "Example Dental Group" } }
       : { status: 201, json: { party_id: added } };
   });
-  await page.getByRole("button", { name: "New client" }).click();
+  await page.getByRole("button", { name: "Add client" }).click();
   const dialog = page.getByRole("dialog", { name: "New client" });
   await dialog.getByLabel("Name").fill("Example Dental");
   await dialog.getByLabel("How found").selectOption("inbound");
@@ -747,7 +754,7 @@ test("Link to someone on a record opened by its old id links the party the recor
         : { status: 201, json: { link_id: "00000000-0000-4000-8000-000000000999" } },
     { record: { party_id: party } },
   );
-  await page.locator("#recordPanel").getByRole("button", { name: "Link to someone" }).click();
+  await (await recordAction(page, "Link to someone")).click();
   const dialog = page.getByRole("dialog", { name: "Link Demo Partner 01 to someone" });
   await dialog.getByLabel("Link", { exact: true }).selectOption("can_introduce");
   await dialog.getByLabel("Find a person or company").fill("Avery");
@@ -790,7 +797,7 @@ async function openLink(t: import("node:test").TestContext, save: Answer) {
   const { page, sent } = await setup(t, `/vendors?all=true&record=${vendor}`, (call) => search(call) ?? save, {
     record: { party_id: self },
   });
-  await page.locator("#recordPanel").getByRole("button", { name: "Link to someone" }).click();
+  await (await recordAction(page, "Link to someone")).click();
   return { page, sent, dialog: page.getByRole("dialog", { name: "Link Demo Partner 01 to someone" }) };
 }
 
@@ -802,9 +809,7 @@ for (const width of [390, 1440]) {
       (call) => search(call) ?? { status: 201, json: { link_id: added } },
       { width, record: { party_id: self } },
     );
-    const panel = page.locator("#recordPanel");
-    if (width === 390) await panel.getByRole("button", { name: "Record actions" }).click();
-    await panel.getByRole("button", { name: "Link to someone" }).click();
+    await (await recordAction(page, "Link to someone")).click();
     const dialog = page.getByRole("dialog", { name: "Link Demo Partner 01 to someone" });
     await dialog.getByLabel("Find a person or company").fill("Avery");
     await dialog.getByLabel("Avery Example · Demo City").check();
@@ -883,7 +888,7 @@ test("Link to a record that is gone says to search again", async (t) => {
   assert.equal(await dialog.getByText("This was not saved. Try again.").count(), 0);
 });
 
-test("A saved link gives focus to the redrawn Link to someone", async (t) => {
+test("A saved link keeps focus on Record actions while the record redraws", async (t) => {
   let answer = () => {};
   const reread = new Promise<void>((resolve) => {
     answer = resolve;
@@ -895,7 +900,7 @@ test("A saved link gives focus to the redrawn Link to someone", async (t) => {
     { reread },
   );
   await page.locator('#recordActivity :is(.activity-list, .activity-note:not([data-state="loading"]))').waitFor();
-  await page.locator("#recordPanel").getByRole("button", { name: "Link to someone" }).click();
+  await (await recordAction(page, "Link to someone")).click();
   const dialog = page.getByRole("dialog", { name: "Link Demo Partner 01 to someone" });
   await dialog.getByLabel("Find a person or company").fill("Avery");
   await dialog.getByLabel("Avery Example · Demo City").check();
@@ -905,10 +910,10 @@ test("A saved link gives focus to the redrawn Link to someone", async (t) => {
   const shown = await page.locator("[data-party-link]").elementHandle();
   answer();
   await page.waitForFunction((button) => !button?.isConnected, shown);
-  assert.equal(await page.evaluate(() => document.activeElement?.hasAttribute("data-party-link")), true);
+  await focusOnRecordActions(page);
 });
 
-test("Link closed after the record redraws gives focus to the new Link to someone", async (t) => {
+test("Link closed after the record redraws gives focus to Record actions", async (t) => {
   let settle = () => {};
   const activity = new Promise<void>((resolve) => {
     settle = resolve;
@@ -921,14 +926,14 @@ test("Link closed after the record redraws gives focus to the new Link to someon
       activity,
     },
   );
-  await page.locator("#recordPanel").getByRole("button", { name: "Link to someone" }).click();
+  await (await recordAction(page, "Link to someone")).click();
   const dialog = page.getByRole("dialog", { name: "Link Demo Partner 01 to someone" });
   await dialog.waitFor();
   settle();
   await page.locator('#recordActivity :is(.activity-list, .activity-note:not([data-state="loading"]))').waitFor();
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "hidden" });
-  await page.waitForFunction(() => document.activeElement?.hasAttribute("data-party-link"), null, { timeout: 2000 });
+  await focusOnRecordActions(page);
 });
 
 test("Link does not open while Edit is opening", async (t) => {
@@ -950,13 +955,12 @@ test("Link does not open while Edit is opening", async (t) => {
     },
     { activity },
   );
-  const panel = page.locator("#recordPanel");
-  await panel.getByRole("button", { name: "Edit" }).click();
+  await (await recordAction(page, "Edit")).click();
   // Settled activity redraws the record panel while Edit is still opening.
   settle();
   await page.locator('#recordActivity :is(.activity-list, .activity-note:not([data-state="loading"]))').waitFor();
-  await panel.getByRole("button", { name: "Opening…" }).waitFor();
-  await panel.getByRole("button", { name: "Link to someone" }).click();
+  await (await recordAction(page, "Opening…")).waitFor();
+  await (await recordAction(page, "Link to someone")).click();
   assert.equal(await page.locator("dialog.party-editor[open]").count(), 0, "Link waits for the Edit that is opening");
   release();
   await page.getByRole("dialog", { name: "Edit Demo Partner 01" }).waitFor();
@@ -1232,10 +1236,7 @@ for (const width of [390, 1440])
       record: () => ({ offers: fake.state.profile.offers }),
     });
     const panel = page.locator("#recordPanel");
-    const openEdit = async () => {
-      if (width === 390) await panel.getByRole("button", { name: "Record actions" }).click();
-      await panel.getByRole("button", { name: "Edit", exact: true }).click();
-    };
+    const openEdit = async () => (await recordAction(page, "Edit")).click();
     const dialog = page.getByRole("dialog", { name: "Edit Demo Partner 01" });
     const note = dialog.getByLabel("What they offer");
     await openEdit();

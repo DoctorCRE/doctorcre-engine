@@ -214,11 +214,14 @@ test("Deals and Clients keep the rail steady and show controls only after the pa
             await route.fulfill({ json: { ok: true, items: [] } });
           });
 
-          const rail = page.getByRole("navigation", { name: "Primary navigation" });
+          const rail = page.getByRole("navigation", {
+            name: width === 390 ? "Phone navigation" : "Primary navigation",
+          });
+          // A phone keeps Clients under More.
           const active =
-            screen.title === "Clients"
+            screen.title === "Clients" && width === 390
               ? rail.getByRole("button", { name: "More", exact: true })
-              : rail.getByRole("link", { name: "Deals", exact: true });
+              : rail.getByRole("link", { name: screen.title === "Clients" ? "Clients" : "Deals", exact: true });
           const loading = page.getByRole("status").filter({ hasText: /^Loading…$/ });
           const pageControls = page.locator(
             "body :is(h1, h2, a, button, input, select, textarea, summary):visible:not(#appShell *)",
@@ -226,6 +229,10 @@ test("Deals and Clients keep the rail steady and show controls only after the pa
           const expectLoadingFrame = async () => {
             assert.equal(await page.title(), `${screen.title} · DoctorCRE`);
             assert.ok(await loading.isVisible(), "The page shows a single loading status");
+          };
+          // Before the shell mounts, only the rail and the loading status show.
+          const expectFirstPaint = async () => {
+            await expectLoadingFrame();
             assert.deepEqual(
               await pageControls.allTextContents(),
               [],
@@ -239,11 +246,11 @@ test("Deals and Clients keep the rail steady and show controls only after the pa
             ...(screen.referrer && { referer: server.origin + screen.referrer }),
           });
           await page.waitForFunction(() => performance.getEntriesByName("first-contentful-paint").length > 0);
-          await expectLoadingFrame();
-          assert.equal(await rail.evaluate((node) => getComputedStyle(node).display), "flex");
+          await expectFirstPaint();
           const first = await Promise.all([rail.boundingBox(), active.boundingBox()]);
           assert.ok(first[0] && first[1], "The styled rail and current destination are visible");
 
+          // The shell then draws the page's skeleton while the page module still loads.
           shellModule.resolve();
           await page.locator("#appLayout").waitFor({ state: "attached" });
           await expectLoadingFrame();
@@ -251,6 +258,7 @@ test("Deals and Clients keep the rail steady and show controls only after the pa
           pageModule.resolve();
           const topbar = page.getByRole("region", { name: "App controls" });
           await topbar.waitFor();
+          await loading.waitFor({ state: "hidden" });
           if (screen.title === "Clients") {
             const search = page.getByPlaceholder("Find a client", { exact: true });
             await search.fill("Sample");
@@ -259,7 +267,7 @@ test("Deals and Clients keep the rail steady and show controls only after the pa
           } else if (screen.back) {
             await topbar.getByRole("button", { name: screen.back, exact: true }).waitFor();
           } else {
-            await topbar.getByRole("link", { name: "Local Deals", exact: true }).waitFor();
+            await page.getByRole("link", { name: "Local", exact: true }).waitFor();
           }
           assert.equal(await loading.isVisible(), false);
           assert.equal(await page.getByText("This page couldn’t load.", { exact: false }).count(), 0);
@@ -294,7 +302,7 @@ test("Deals and Clients offer Reload when their page entry script fails", async 
   };
   for (const screen of [
     { name: "Deals", path: "/deals?view=list", entry: "/js/pipeline.js" },
-    { name: "Clients", path: "/clients?all=true", entry: "/js/workspace-business.js" },
+    { name: "Clients", path: "/clients", entry: "/js/workspace-business.js" },
   ]) {
     for (const [failure, fail] of Object.entries(failures)) {
       await t.test(`${screen.name}, ${failure}`, async (t) => {
@@ -333,7 +341,7 @@ test("A startup error offers Reload until the page mounts", async (t) => {
 
   for (const { name, path, element } of [
     { name: "Deals", path: "/deals?view=list", element: "deploymentBadge" },
-    { name: "Clients", path: "/clients?all=true", element: "vendorTerritories" },
+    { name: "Clients", path: "/clients", element: "filterButton" },
   ]) {
     await t.test(`${name} offers Reload when startup throws`, async (t) => {
       const page = await browser.newPage();
@@ -577,18 +585,20 @@ for (const width of [1440, 390]) {
         },
       );
       const moves = page.getByRole("region", { name: "Your Moves", exact: true });
-      await moves.getByText("Loading your steps…", { exact: true }).waitFor();
-      assert.equal(await moves.getByRole("link", { name: task.title, exact: true }).count(), 0);
-      assert.equal(await moves.getByText("No steps due.", { exact: true }).count(), 0);
+      const loading = page.getByRole("status").filter({ hasText: /^Loading your inbox…$/ });
+      await loading.waitFor();
+      await moves.waitFor();
+      assert.equal(await moves.getByRole("button", { name: task.title }).count(), 0);
+      assert.equal(await moves.getByText("No open moves", { exact: true }).count(), 0);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       held.resolve();
-      await moves.getByRole("link", { name: task.title, exact: true }).waitFor();
-      assert.equal(await moves.getByText("Loading your steps…", { exact: true }).count(), 0);
+      await moves.getByRole("button", { name: task.title }).waitFor();
+      assert.equal(await loading.count(), 0);
     });
   }
 }
 
-test("Engine Home holds a grey tile where Today's meetings will appear while the calendar reads", async (t) => {
+test("Engine Home keeps Today's Schedule in place while the calendar reads, then lists the meeting", async (t) => {
   let release = () => {};
   const held = new Promise<void>((resolve) => {
     release = resolve;
@@ -627,14 +637,17 @@ test("Engine Home holds a grey tile where Today's meetings will appear while the
       });
     },
   );
-  await page
-    .getByRole("link", { name: /^Send the sample floor plan|Confirm the sample showing/ })
-    .first()
-    .waitFor();
-  assert.equal(await page.locator(".home-bento-grid .home-placeholder").count(), 1);
+  await page.getByRole("region", { name: "Your Moves" }).getByRole("button", { name: task.title }).waitFor();
+  const schedule = page.getByRole("region", { name: "Today's Schedule" });
+  const meeting = schedule.getByText("Sample site walk").first();
+  assert.equal(await meeting.count(), 0);
+  const before = await schedule.boundingBox();
   release();
-  await page.getByRole("region", { name: "Today's Schedule" }).waitFor();
-  await page.waitForFunction(() => !document.querySelector(".home-placeholder"));
+  await meeting.waitFor();
+  assert.deepEqual(
+    await schedule.boundingBox().then((box) => box && { x: box.x, y: box.y }),
+    before && { x: before.x, y: before.y },
+  );
   assert.deepEqual(errors, []);
 });
 
@@ -656,7 +669,10 @@ test("A failed first board read leaves the board empty, not grey", async (t) => 
         () => {},
       ),
   );
-  await page.getByText(/The board could not be read/).waitFor();
+  await page
+    .getByRole("status")
+    .filter({ hasText: /The board could not be read/ })
+    .waitFor();
   assert.equal(await page.locator(".board-placeholder").count(), 0);
   assert.equal(await page.locator("#kanban").getAttribute("aria-busy"), "false");
   assert.equal(reads, 1);
@@ -695,6 +711,6 @@ test("The first board column holds still at 390px when the read lands", async (t
   const before = await top("#kanban > .kanban-column");
   release();
   await page.locator('.kanban-card[data-id="demo-deal"]').waitFor();
-  assert.equal(await top('#kanban > .kanban-column:has(.kanban-card[data-id="demo-deal"])'), before);
+  assert.equal(await top("#kanban > .kanban-column"), before);
   assert.deepEqual(errors, []);
 });
