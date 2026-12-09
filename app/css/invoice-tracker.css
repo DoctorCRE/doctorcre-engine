@@ -193,6 +193,8 @@
   text-overflow: ellipsis;
 }
 .invoice-sub, .row-date, .row-age { font-size: var(--font-size-small); }
+/* The sub-line flows as text, so each " · " keeps one space either side and a long line ends in an ellipsis. */
+.invoice-row .invoice-sub { display: block; }
 .row-date, .row-age { color: var(--fg-2); }
 .row-date, .invoice-state, .row-age, .row-money { grid-row: 1 / span 2; }
 .row-date { grid-column: 2; }
@@ -281,7 +283,7 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
-    gap: var(--space-1) var(--space-2);
+    gap: var(--space-2);
     padding-block: var(--space-1);
   }
   #invoiceOwner { grid-row: 1; grid-column: 1; justify-self: start; flex-wrap: nowrap; }
@@ -293,7 +295,8 @@
     grid-row: 3;
     grid-column: 1;
   }
-  #invoiceSearch { inline-size: 100%; max-inline-size: none; block-size: 44px; }
+  /* Outranks the tools slot's 10rem field cap, so search fills its track up to Filter. */
+  #appToolsSlot #invoiceSearch { inline-size: 100%; max-inline-size: none; block-size: 44px; }
   #invoiceOwner .v2-segment, .invoice-tabs .v2-tab, #invoiceFilter, #clearInvoiceFilters { min-block-size: 44px; padding-inline: var(--space-2); }
   /* The selected tab's ring stays clear of the hairlines above and below it. */
   #invoicePhoneTabs { padding: var(--space-1) var(--space-4) var(--space-2); border-block-end: 1px solid var(--line-1); }
@@ -308,7 +311,5 @@
   .invoice-age.v2-btn { grid-template: 8px auto / minmax(0, 1fr) auto; gap: 6px var(--space-2); min-inline-size: 0; min-block-size: 44px; }
   .invoice-age-bar { grid-column: 1 / -1; }
   .invoice-age strong { grid-row: 2; grid-column: 2; white-space: nowrap; }
-  #invoiceDetail .v2-pane-actions { gap: var(--space-1); padding-inline: var(--space-3); }
   #invoiceDetail :is(.v2-pane-band, .v2-pane-actions) .v2-btn { min-block-size: 44px; }
-  #invoiceDetail .v2-pane-actions .v2-btn { padding-inline: 6px; }
 }

@@ -9,6 +9,7 @@
 .app-section-tabs .deals-tabs .v2-tab { min-block-size: var(--touch); padding-inline: var(--space-2); color: var(--fg-2); font-size: var(--font-size-body); }
 .app-section-tabs .deals-tabs .v2-tab[aria-current="page"] { background-color: var(--selected); box-shadow: inset 0 0 0 1px var(--ring); color: var(--fg-1); }
 .deals-header-actions { display: flex; align-items: center; gap: var(--space-2); }
+.deals-title-count { display: none; }
 .workspace-open .deals-header-actions { display: none; }
 .app-layout-tabs:has(> .board-toolbar) { flex: 1; container-type: inline-size; }
 .board-toolbar { display: flex; flex: 1; align-items: center; gap: var(--space-2); min-inline-size: 0; }
@@ -88,11 +89,21 @@ body.has-app-layout .pipeline-layout { display: flex; flex: 1; align-items: stre
 /* ------------------------------------------------------ phone: one grouped list */
 @media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
   #main:has(> .pipeline-layout > #kanban:not([hidden])) { block-size: auto; }
-  /* Two toolbar rows inside the 16px gutters: pages and view first, then owner, Filter and display; Needs attention moves into Filter. */
+  /* Two toolbar rows inside the 16px gutters: pages and view first, then owner, Filter and display; Needs attention moves into Filter.
+     The pages keep a segmented group's 2px inset, so Local's pill lines up with All's; the count moves beside the title. */
   #appLayout > #appSheet:has(.board-toolbar) { grid-template-rows: 52px auto minmax(0, 1fr) 24px; }
-  .app-layout-tabs:has(> .board-toolbar) { flex-wrap: wrap; row-gap: 0; max-block-size: none; overflow: visible; }
-  .app-layout-tabs:has(> .board-toolbar)::before { content: ""; order: -1; flex-basis: 100%; }
+  .app-layout-tabbar:has(.board-toolbar) { padding-block: var(--space-1); }
+  .app-layout-tabbar:has(.board-toolbar) > #appToolsSlot:empty { display: none; }
+  /* The line break is its own flex line, so it is the 8px gap between the rows. */
+  .app-layout-tabs:has(> .board-toolbar) { flex-wrap: wrap; row-gap: 0; max-block-size: none; padding: 0; overflow: visible; }
+  .app-layout-tabs:has(> .board-toolbar)::before { content: ""; order: -1; flex-basis: 100%; block-size: var(--space-2); }
   .app-layout-tabs > .deals-tabs, #dealView { order: -2; }
+  .app-layout-tabs > .deals-tabs { padding: 2px; }
+  #dealView, #dealDisplayOpen { margin-inline-start: auto; }
+  #boardSummary { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .deals-header { gap: var(--space-2); }
+  .deals-title-count { display: block; min-inline-size: 0; overflow: hidden; color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); text-overflow: ellipsis; white-space: nowrap; }
+  .workspace-open .deals-title-count { display: none; }
   #appTabsSlot > .board-toolbar { display: contents; }
   #attentionToggle { display: none; }
   .v2-popover .deals-attention-field { display: flex; }
@@ -101,10 +112,14 @@ body.has-app-layout .pipeline-layout { display: flex; flex: 1; align-items: stre
   .kanban { flex-direction: column; align-items: stretch; gap: 0; margin: 0; padding: 0; border-radius: 0; background: none; overflow: visible; }
   .kanban > .kanban-column { flex: none; gap: 0; min-inline-size: 0; padding: 0; overflow: visible; }
   .kanban > .kanban-column[data-empty]:not([data-drop="true"]), .deals-phase-jump [hidden] { display: none; }
-  .deals-header-actions { display: none; }
-  /* The strip runs off the trailing edge so a cut chip shows it scrolls; its rule separates it from the first lane heading. */
-  .deals-phase-jump { position: sticky; inset-block-start: var(--topbar-height); z-index: 2; display: flex; align-items: center; gap: var(--space-1); min-block-size: 48px; padding-inline: var(--space-3) 0; overflow-x: auto; scrollbar-width: none; border-block-end: 1px solid var(--line-1); background-color: var(--bg-sheet); }
-  .deals-phase-jump .v2-tab { flex: none; gap: 6px; min-block-size: 32px; padding-inline: var(--space-3); color: var(--fg-2); }
+  /* Add deal opens its form in one tap; the reading pane has no room beside a phone list. */
+  #paneToggle { display: none; }
+  #addDealOpen { min-block-size: 44px; }
+  /* Phase names start on the 16px gutter like the lanes below, and the next chip is cut at the trailing edge so the strip reads as scrollable.
+     The phase last jumped to, or the first, is marked; its rule separates the strip from the first lane heading. */
+  .deals-phase-jump { position: sticky; inset-block-start: var(--topbar-height); z-index: 2; display: flex; align-items: center; gap: 0; min-block-size: 48px; padding-inline: var(--space-2) 0; overflow-x: auto; scrollbar-width: none; border-block-end: 1px solid var(--line-1); background-color: var(--bg-sheet); }
+  .deals-phase-jump .v2-tab { flex: none; gap: 6px; min-block-size: 32px; padding-inline: var(--space-2); color: var(--fg-2); }
+  .deals-phase-jump .v2-tab[aria-current] { color: var(--fg-1); font-weight: var(--font-weight-strong); }
   .kanban > .kanban-column > .v2-lane-heading { position: sticky; inset-block-start: calc(var(--topbar-height) + 48px); z-index: 1; min-block-size: 36px; padding-inline: var(--space-4); background-color: var(--bg-sheet); color: var(--fg-2); font-size: var(--font-size-small); }
   .kanban .v2-lane-heading > button { min-block-size: 44px; padding-inline: 0; color: inherit; }
   .kanban .kanban-card.v2-card { display: flex; align-items: center; gap: var(--space-2); min-block-size: 44px; padding: 10px var(--space-4); border-radius: 0; background: none; box-shadow: none; }

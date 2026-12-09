@@ -30,7 +30,7 @@
 .home-workspace {
   position: relative;
   display: grid;
-  grid-template-columns: 400px minmax(0, 1fr) 304px;
+  grid-template-columns: 400px minmax(0, 1fr) 320px;
   block-size: 100%;
 }
 .home-workspace :is(h2, h3, p) { margin-block-start: 0; }
@@ -142,10 +142,10 @@ summary.home-group-heading { cursor: pointer; }
 .home-board-figures { padding: 0 var(--space-1) var(--space-2); }
 .home-snapshot { padding-block: var(--space-1); }
 .home-snapshot h2 .v2-btn { inline-size: 100%; justify-content: space-between; gap: 6px; padding-inline: var(--space-3); }
-/* Left-aligned figures start on the rail's edge; spare width falls between them, and a two-word label wraps only when the rail is too narrow. */
-.home-snapshot-counts { display: grid; grid-template-columns: repeat(4, auto); justify-content: space-between; column-gap: var(--space-1); padding-inline: var(--space-2); }
-.home-snapshot-counts[data-size="3"] { grid-template-columns: repeat(3, auto); }
-.home-snapshot-count { padding: 0 var(--space-1) var(--space-1); color: var(--fg-2); text-align: start; }
+/* Equal left-aligned columns between the rail's 16px insets; each figure's hover box reaches 4px into the gaps around its column. The rail's 320px keeps Negotiating on one line in a quarter. */
+.home-snapshot-counts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); column-gap: var(--space-2); padding-inline: var(--space-3); }
+.home-snapshot-counts[data-size="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.home-snapshot-count { margin-inline: calc(0px - var(--space-1)); padding: 0 var(--space-1) var(--space-1); color: var(--fg-2); text-align: start; }
 .home-snapshot-count strong { display: block; color: var(--fg-1); font-size: var(--font-size-figure); line-height: var(--line-height-figure); font-weight: var(--font-weight-strong); }
 .home-snapshot :is(.home-snapshot-count span, .home-read-message) { font-size: var(--font-size-small); line-height: var(--line-height-small); }
 .home-read-message { margin: var(--space-2) var(--space-3); color: var(--fg-2); }
@@ -170,6 +170,16 @@ summary.home-group-heading { cursor: pointer; }
   overflow-wrap: anywhere;
 }
 
+/* A short screen keeps the whole schedule and both boards in the rail: meetings take one line each and the bands sit closer. */
+@media (max-height: 700px) {
+  .home-day-rail .home-today-row > summary { padding-block: 2px; }
+  .home-day-rail .home-event-copy > .v2-row-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .home-day-rail .home-event-copy > .v2-row-meta { margin-block-start: 0; }
+  .home-day-rail .home-now-line { padding-block: 0; }
+  .home-day-rail .home-read-message { margin-block: var(--space-1); }
+  .home-day-rail .home-snapshot { padding-block: 0; }
+}
+
 @container home-sheet (max-width: 1104px) {
   .home-topbar-slot .home-schedule-toggle:not([hidden]) { display: inline-flex; }
   .home-workspace { grid-template-columns: clamp(0px, 44cqw, 400px) minmax(0, 1fr); }
@@ -179,7 +189,7 @@ summary.home-group-heading { cursor: pointer; }
     position: absolute;
     z-index: 2;
     inset: 0 0 0 auto;
-    inline-size: min(304px, 100%);
+    inline-size: min(320px, 100%);
     border-inline-start: 1px solid var(--line-1);
     background-color: var(--bg-sheet);
     box-shadow: var(--shadow-overlay);
@@ -227,10 +237,8 @@ summary.home-group-heading { cursor: pointer; }
   .home-focus-empty, .home-schedule { display: none; }
   .home-workspace .home-day-rail { display: block; }
   .home-focus-host > dialog.v2-sheet { inline-size: 100%; max-inline-size: none; max-block-size: calc(100dvh - 48px); }
-  .home-focus-host .v2-pane-band { min-block-size: 44px; block-size: auto; gap: var(--space-1); padding-inline: var(--space-3); }
+  .home-focus-host .v2-pane-band { min-block-size: 44px; block-size: auto; }
   .home-focus-host .v2-pane-band :is(button, a) { min-block-size: 44px; }
-  .home-focus-host .v2-pane-body { padding-inline: var(--space-4); }
-  .home-focus-host .v2-pane-actions { padding-inline: var(--space-4); }
   .home-focus-host .v2-pane-actions :is(button, a), .home-snapshot h2 a { min-block-size: 44px; }
 }
 

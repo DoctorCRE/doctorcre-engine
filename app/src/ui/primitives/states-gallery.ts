@@ -167,7 +167,7 @@ export function mountStatesGallery({
       "Field error",
       () => {
         const input = el("input", { class: "v2-field" });
-        input.value = "Harbor";
+        input.placeholder = "Record name";
         input.setAttribute("aria-label", "Record name");
         input.setAttribute("aria-invalid", "true");
         input.setAttribute("aria-describedby", "fieldErrorSpecimen");

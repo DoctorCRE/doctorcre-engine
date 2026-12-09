@@ -200,7 +200,7 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     }, element('strong', { class: 'v2-row-title', title: row.name }, row.name),
     element('span', { class: 'invoice-sub v2-row-meta' },
       ...(row.splitPending ? [element('span', { class: 'invoice-split' }, SPLIT_PENDING), ' · '] : []), partner,
-      element('span', { class: 'invoice-sub-date' }, ` · ${shortDay}`),
+      ...(row.invoiceDay ? [element('span', { class: 'invoice-sub-date' }, ` · ${shortDay}`)] : []),
       ...(row.age === null ? [] : [element('span', { class: 'invoice-sub-age' }, ` · ${ageLabel}`)])),
     element('span', { class: 'row-date' }, invoiceDay),
     element('span', { class: 'invoice-state' }, invoiceTag(row)),

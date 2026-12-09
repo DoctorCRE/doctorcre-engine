@@ -75,7 +75,8 @@ for (const [name, tokens] of Object.entries({ dark, light })) {
         for (const age of ["age-0", "age-1", "age-2", "age-3"]) check(age, base, surface, 3);
       }
     }
-    for (const color of ["accent", "accent-hover"]) check("on-accent", rgb(tokens[color]), color, 4.5);
+    for (const color of ["accent", "accent-hover", "accent-pressed"])
+      check("on-accent", rgb(tokens[color]), color, 4.5);
     assert.deepEqual(failures, []);
   });
 }

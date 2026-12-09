@@ -442,6 +442,15 @@ body.has-app-layout, html[data-first-paint] body {
 .app-shell-account-menu .v2-menu-item:not(:has(svg)) { padding-inline-start: calc(var(--space-2) + 22px); }
 .app-shell-workspace-group:not(:has(button, a)) { display: none; }
 .app-shell-account-menu [aria-pressed="true"] { background-color: var(--selected); box-shadow: inset 0 0 0 1px var(--ring); }
+/* Each preference names its current value at the trailing edge; screen readers already hear it in the button's name. */
+.app-shell-account-menu .app-shell-control::after { margin-inline-start: auto; padding-inline-start: var(--space-4); color: var(--fg-3); font-size: var(--font-size-small); }
+.app-shell-account-menu [data-pref="theme"]::after { content: "Light" / ""; }
+.app-shell-account-menu [data-pref="theme"][aria-pressed="true"]::after { content: "Dark" / ""; }
+.app-shell-account-menu #colorAssistButton::after { content: "Off" / ""; }
+.app-shell-account-menu #colorAssistButton[aria-pressed="true"]::after { content: "On" / ""; }
+/* Sign out stands apart from the account controls and the call recorder line above it. */
+.app-shell-account-menu #accountSignOut { position: relative; margin-block-start: 9px; }
+.app-shell-account-menu #accountSignOut::before { content: ""; position: absolute; inset: -6px 0 auto; block-size: 1px; background-color: var(--line-1); }
 #callModeButton.recording { color: var(--danger-ink); }
 body:has(#callModeButton.recording) #selfAvatar::after {
   content: "";
@@ -674,7 +683,8 @@ body.has-app-layout:has(.toast) .receipt-dock { display: none; }
     padding-inline-end: 6px;
     place-items: center end;
   }
-  .app-phone-tab .app-shell-nav-mark { inline-size: min(56px, 100%); block-size: 28px; border-radius: var(--radius-round); }
+  /* A fixed stadium on links and the More button alike; a percentage width collapses inside a button's grid. */
+  .app-phone-tab .app-shell-nav-mark { inline-size: 56px; max-inline-size: 100%; block-size: 28px; border-radius: var(--radius-round); }
   .app-phone-tab .app-shell-nav-label { max-inline-size: 100%; overflow: hidden; text-overflow: ellipsis; }
   .app-phone-tab[aria-current="page"] { color: var(--fg-1); }
   .app-phone-tab[aria-current="page"] .app-shell-nav-mark { background-color: var(--selected); box-shadow: inset 0 0 0 1px var(--ring); }

@@ -163,7 +163,9 @@ function appShell(api, pathname, search, items) {
       el("button", { type: "button", class: "app-phone-tab v2-phone-tab", id: "appPhoneMore",
         "aria-expanded": "false", "aria-controls": "appPhoneMoreSheet", "aria-haspopup": "dialog",
         "aria-current": !phoneDestinations.has(current) ? "page" : null },
-      el("span", { class: "app-shell-nav-mark" }, icon(svg, "M5 12h.01M12 12h.01M19 12h.01")),
+      // Filled dots carry the same optical weight as the 1.5px outline icons beside them.
+      el("span", { class: "app-shell-nav-mark" }, svg("svg", { class: "app-shell-icon", viewBox: "0 0 24 24", "aria-hidden": "true" },
+        [5, 12, 19].map(cx => svg("circle", { cx, cy: 12, r: 1.75, fill: "currentColor", stroke: "none" })))),
       el("span", { class: "app-shell-nav-label" }, "More"))),
     el("dialog", { id: "appPhoneMoreSheet", class: "v2-sheet app-phone-more", "aria-label": "More destinations" },
       el("header", { class: "v2-pane-band" }, el("h2", null, "More"), shellButton("Close", closeIcon, { "data-close-more": "" })),

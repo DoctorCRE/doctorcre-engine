@@ -158,6 +158,9 @@ function announce(text) {
 function say(text) {
   const live = $('boardLive');
   if (live && live.textContent !== text) live.textContent = text;
+  // A phone shows the same words beside the title instead of in the toolbar.
+  const title = $('boardTitleCount');
+  if (title) title.textContent = text;
 }
 
 const dateWords = (value) => (value ? formatCalendarDate(value) || value : 'no date recorded');
@@ -774,10 +777,13 @@ function stageColumnHtml(column) {
   return laneHtml({ slug: column.slug, label: column.label, cards: urgencyOrder(column.deals, businessDay()).map(cardHtml) });
 }
 
-// On a phone the phases are one grouped list; this strip jumps between them.
+// On a phone the phases are one grouped list; this strip jumps between them and marks the phase last jumped to, or the first.
+let jumpedPhase = null;
 function phaseJumpHtml(columns) {
+  const shown = columns.filter(column => column.deals.length || column.slug === 'pending');
+  const current = shown.some(column => column.slug === jumpedPhase) ? jumpedPhase : shown[0]?.slug;
   return el("nav", { "class": "deals-phase-jump", "aria-label": "Jump to phase" },
-    columns.map(column => el("button", { "type": "button", "class": "v2-tab", "data-jump-phase": column.slug, "hidden": column.deals.length || column.slug === 'pending' ? null : "" },
+    columns.map(column => el("button", { "type": "button", "class": "v2-tab", "data-jump-phase": column.slug, "hidden": shown.includes(column) ? null : "", "aria-current": column.slug === current ? "location" : null },
       el("span", null, column.slug === 'pending' ? 'Prospects' : column.label), el("span", { "class": "v2-count" }, column.deals.length))));
 }
 
@@ -4448,7 +4454,14 @@ function wireBoard() {
 
   board.addEventListener('click', (event) => {
     const jump = event.target.closest('[data-jump-phase]');
-    if (jump) { board.querySelector(`.kanban-column[data-column="${CSS.escape(jump.dataset.jumpPhase)}"]`)?.scrollIntoView({ block: 'start' }); return; }
+    if (jump) {
+      jumpedPhase = jump.dataset.jumpPhase;
+      for (const chip of jump.parentElement.querySelectorAll('[data-jump-phase]')) {
+        if (chip === jump) chip.setAttribute('aria-current', 'location'); else chip.removeAttribute('aria-current');
+      }
+      board.querySelector(`.kanban-column[data-column="${CSS.escape(jumpedPhase)}"]`)?.scrollIntoView({ block: 'start' });
+      return;
+    }
     const toggle = event.target.closest('[data-collapse-stage]');
     if (!toggle) return;
     const slug = toggle.dataset.collapseStage;

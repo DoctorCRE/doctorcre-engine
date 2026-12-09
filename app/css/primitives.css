@@ -68,9 +68,8 @@ body {
 .v2-btn--primary { background-color: var(--accent); color: var(--on-accent); }
 .v2-btn--primary:is(:hover, [data-preview-state="hover"]) { background-color: var(--accent-hover); color: var(--on-accent); }
 .v2-btn--primary:is(:active, [data-preview-state="active"]) {
-  background-color: var(--accent);
+  background-color: var(--accent-pressed);
   color: var(--on-accent);
-  box-shadow: inset 0 0 0 99px var(--pressed);
   transform: scale(var(--press-scale));
 }
 .v2-btn--ghost { min-block-size: 24px; padding-inline: 6px; }
@@ -116,7 +115,7 @@ body {
 }
 .v2-btn[aria-busy="true"] { position: relative; cursor: progress; }
 .v2-btn[aria-busy="true"] > :not(.v2-spinner) { visibility: hidden; }
-.v2-btn[aria-busy="true"] > .v2-spinner { position: absolute; }
+.v2-btn[aria-busy="true"] > .v2-spinner { position: absolute; inset: 0; margin: auto; }
 .v2-spinner { animation: v2-spin .7s linear infinite; }
 @keyframes v2-spin { to { transform: rotate(360deg); } }
 
@@ -203,6 +202,7 @@ body {
 .v2-row[aria-busy="true"] { cursor: progress; }
 .v2-row[aria-busy="true"] .v2-row-title { color: var(--fg-2); }
 .v2-row .v2-spinner { margin-inline-start: auto; }
+.v2-row:is(:disabled, [aria-disabled="true"]:not([aria-busy="true"])) { opacity: .6; }
 .v2-card {
   padding: var(--space-2);
   background-color: var(--bg-raised);
@@ -317,6 +317,10 @@ dialog.v2-sheet {
   animation: v2-rise var(--duration-sheet) var(--ease-out);
 }
 .v2-sheet::backdrop { background-color: var(--scrim); }
+/* Every phone sheet keeps one 16px gutter, 8px between actions, and clears its grabber and the band's rule alike. */
+.v2-sheet .v2-pane-band { padding-block: 14px 10px; }
+.v2-sheet :is(.v2-pane-band, .v2-pane-body, .v2-pane-actions) { padding-inline: var(--space-4); }
+.v2-sheet .v2-pane-actions { gap: var(--space-2); }
 .v2-sheet .v2-pane-band::before {
   content: "";
   position: absolute;

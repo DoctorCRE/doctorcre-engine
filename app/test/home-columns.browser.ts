@@ -77,7 +77,7 @@ for (const [width, height] of [
           };
         });
         assert.equal(sizes.queue, 400);
-        assert.equal(sizes.day, 304);
+        assert.equal(sizes.day, 320);
         assert.equal(sizes.scroll, 0);
         assert.equal(new Set(sizes.bands).size, 1, JSON.stringify(sizes));
       }

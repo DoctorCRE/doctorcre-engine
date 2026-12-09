@@ -38,6 +38,7 @@
   /* accent */
   --accent: #f57f29;
   --accent-hover: #f79348;
+  --accent-pressed: #d9661a;
   --on-accent: #1b1006;
   --accent-ink: #f8a267;   /* accent-coloured text */
   --accent-mark: #f57f29;  /* dots, today circle */
