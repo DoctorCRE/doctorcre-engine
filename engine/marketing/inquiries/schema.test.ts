@@ -276,10 +276,11 @@ test("the writer and reader have only the drawn inquiry grants", async () => {
 	);
 });
 
-test("the inquiry migration matches the fresh catalog and rolls back a repeat", async () => {
+test("the inquiry migrations match the fresh catalog and a repeat changes nothing", async () => {
 	const { db: migrated, setup, cleanup } = copyTest();
 	const migration = await readSchema("add-marketing-inquiries.sql");
 	const conversion = await readSchema("add-marketing-inquiry-conversion.sql");
+	const offers = await readSchema("add-marketing-inquiry-offers.sql");
 	const catalog = async () =>
 		(
 			await migrated.query(`
@@ -331,7 +332,24 @@ test("the inquiry migration matches the fresh catalog and rolls back a repeat", 
 		await migrated.query(conversion);
 		// A later migration redefines marketing_week.
 		await migrated.query(await readSchema("add-performance-lesson-expiry.sql"));
+		await migrated.query(offers);
+		await migrated.query(offers);
 		assert.deepEqual(await catalog(), fresh);
+		assert.deepEqual(
+			(
+				await migrated.query(
+					"select slug from inquiry_offer where active order by slug",
+				)
+			).rows.map(({ slug }) => slug),
+			[
+				"fl_rent_tax",
+				"lease_checklist",
+				"lease_math_review",
+				"lease_timeline_audit",
+				"own_vs_lease_model",
+				"site_benchmark",
+			],
+		);
 		assert.deepEqual(
 			(
 				await migrated.query(

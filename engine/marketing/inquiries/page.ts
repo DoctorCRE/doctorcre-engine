@@ -20,6 +20,9 @@ export type InquiryBindings = PushConfigBindings &
 		INQUIRY_FORM_SECRET: string;
 		INQUIRY_SUBMIT_LIMIT: Pick<RateLimit, "limit">;
 		MARKETING_INQUIRY_DISCLOSURE?: string | undefined;
+		MARKETING_INQUIRY_BROKERAGE?: string | undefined;
+		MARKETING_INQUIRY_ADVISOR?: string | undefined;
+		MARKETING_HUB_LINKS?: string | undefined;
 		DATABASE?: { connectionString: string } | undefined;
 		DATABASE_WRITER?: { connectionString: string } | undefined;
 	};
@@ -47,6 +50,7 @@ export const pageText = {
 	notSaved: "We couldn't save this. Try again in a few minutes.",
 	fixFields: "Check the fields marked below and send again.",
 	thanks: "Thanks. Your advisor will be in touch.",
+	hub: "How we can help",
 	consent: "By sending this you agree to be contacted about your request.",
 	smsConsent:
 		"I agree to receive text messages about this inquiry at the phone number I provide. Reply STOP to opt out. (optional)",
@@ -56,6 +60,13 @@ const styles = `*{box-sizing:border-box}
 body{margin:0;background:#f7f5f0;color:#1d2a33;font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
 main{max-width:30rem;margin:0 auto;padding:24px 16px 40px}
 h1{font-size:1.5rem;line-height:1.25;margin:0 0 8px}
+header{margin:0 0 24px}
+.brokerage{margin:0;font-size:1.5rem;line-height:1.25;font-weight:700}
+.advisor{margin:4px 0 0;color:#4a5963;font-size:.9375rem}
+.hub-card{display:block;min-height:44px;margin:0 0 12px;padding:16px;border:1px solid #8a969e;border-radius:8px;background:#fff;color:inherit;text-decoration:none}
+.hub-card:focus-visible{outline:3px solid #0f4c5c;outline-offset:2px}
+.hub-card h2{margin:0 0 4px;color:#0f4c5c;font-size:1.125rem;line-height:1.3}
+.hub-card p{margin:0}
 .ask{margin:0 0 24px}
 .field{margin:0 0 16px}
 label{display:block;font-weight:600;margin:0 0 4px}
@@ -85,8 +96,22 @@ function securityHeaders(styleNonce = randomToken(16)) {
 	});
 }
 
-const disclosureOf = (env: InquiryBindings) =>
-	env.MARKETING_INQUIRY_DISCLOSURE?.trim() || undefined;
+const configured = (value: string | undefined) => value?.trim() || undefined;
+
+// An advisor is never named without the brokerage, which must be the largest text on the page.
+function brokerageHeader(env: InquiryBindings) {
+	const brokerage = configured(env.MARKETING_INQUIRY_BROKERAGE);
+	if (!brokerage) return "";
+	const advisor = configured(env.MARKETING_INQUIRY_ADVISOR);
+	return html`<header><p class="brokerage">${brokerage}</p>${advisor ? html`<p class="advisor">${advisor}</p>` : ""}</header>`;
+}
+
+function disclosureFooter(env: InquiryBindings) {
+	const disclosure = configured(env.MARKETING_INQUIRY_DISCLOSURE);
+	return disclosure
+		? html`<footer class="disclosure">${disclosure}</footer>`
+		: "";
+}
 
 async function page(
 	status: number,
@@ -153,8 +178,8 @@ function field(
 }
 
 function formBody(view: FormView, nonce: string, env: InquiryBindings) {
-	const disclosure = disclosureOf(env);
-	return html`${view.offer ? html`<h1>${view.offer.label}</h1><p class="ask">${view.offer.ask}</p>` : html`<h1>Send your request</h1>`}${summary(view)}<form method="post" action="/inquire/${view.code}" novalidate>
+	const disclosure = configured(env.MARKETING_INQUIRY_DISCLOSURE);
+	return html`${brokerageHeader(env)}${view.offer ? html`<h1>${view.offer.label}</h1><p class="ask">${view.offer.ask}</p>` : html`<h1>Send your request</h1>`}${summary(view)}<form method="post" action="/inquire/${view.code}" novalidate>
 ${field("name", "Your name (required)", view, html` type="text" autocomplete="name" maxlength="120" required`)}
 ${field("email", "Email (optional)", view, html` type="email" autocomplete="email" inputmode="email" maxlength="254"`)}
 ${field("phone", "Phone (optional)", view, html` type="tel" autocomplete="tel" inputmode="tel"`)}
@@ -224,10 +249,52 @@ export async function showThanks(env: InquiryBindings, code: string) {
 	if (!env.DATABASE) return plainPage(503, pageText.unavailableNow);
 	const offer = await readOffer(env.DATABASE.connectionString, code);
 	if (!offer) return plainPage(404, pageText.notAvailable);
-	const disclosure = disclosureOf(env);
 	return page(
 		200,
 		offer.label,
-		html`<h1>${offer.label}</h1><p>${pageText.thanks}</p>${disclosure ? html`<footer class="disclosure">${disclosure}</footer>` : ""}`,
+		html`${brokerageHeader(env)}<h1>${offer.label}</h1><p>${pageText.thanks}</p>${disclosureFooter(env)}`,
+	);
+}
+
+const hubCode = /^[a-z0-9]{7}$/;
+const hubLimit = 12;
+
+function hubCodes(links: string | undefined) {
+	const codes = (links ?? "")
+		.split(",")
+		.map((code) => code.trim())
+		.filter((code) => hubCode.test(code));
+	return [...new Set(codes)].slice(0, hubLimit);
+}
+
+function readHubOffers(connectionString: string, codes: string[]) {
+	return nextTransaction(connectionString, "read", (db) =>
+		db
+			.selectFrom("tracked_link as l")
+			.innerJoin("inquiry_offer as o", "o.slug", "l.offer")
+			.select(["l.code", "o.label", "o.ask"])
+			.where("l.code", "in", codes)
+			.where("o.active", "=", true)
+			.limit(hubLimit)
+			.execute(),
+	);
+}
+
+export async function showHub(env: InquiryBindings) {
+	const codes = hubCodes(env.MARKETING_HUB_LINKS);
+	if (!codes.length) return plainPage(404, pageText.notAvailable);
+	if (!env.DATABASE) return plainPage(503, pageText.unavailableNow);
+	const offers = await readHubOffers(env.DATABASE.connectionString, codes);
+	const cards = codes.flatMap((code) =>
+		offers.filter((offer) => offer.code === code),
+	);
+	if (!cards.length) return plainPage(404, pageText.notAvailable);
+	return page(
+		200,
+		pageText.hub,
+		html`${brokerageHeader(env)}<h1>${pageText.hub}</h1>${cards.map(
+			({ code, label, ask }) =>
+				html`<a class="hub-card" href="/inquire/${code}"><h2>${label}</h2><p>${ask}</p></a>`,
+		)}${disclosureFooter(env)}`,
 	);
 }
