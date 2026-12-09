@@ -17,6 +17,8 @@
 #addRecord { flex: none; white-space: nowrap; }
 
 /* Band: owner scope, search, Filter, chips and Group by on one line, the count at the trailing edge. */
+.directory-band { align-items: center; }
+.directory-band .v2-segmented { flex: none; }
 .directory-page #appToolsSlot > .directory-band { flex: 1; flex-wrap: nowrap; gap: var(--space-2); }
 .directory-search { display: flex; align-items: center; min-inline-size: 0; }
 .directory-page #appToolsSlot #searchInput { inline-size: 11rem; max-inline-size: none; block-size: 28px; }
@@ -197,6 +199,48 @@ body:not([data-directory="vendors"]) #vendorTerritories { display: none; }
 .anniversary-table td a:hover { text-decoration: underline; }
 .anniversary-table tbody tr:hover td { background-color: var(--hover); }
 .anniversary-table :is(th, td):last-child { text-align: end; font-variant-numeric: tabular-nums; }
+
+/* Group selection floats over the table's foot, so choosing rows never moves the table. */
+.directory-page .table-toolbar { display: contents; }
+.directory-page .directory-selection:not([hidden]) {
+  position: fixed;
+  z-index: var(--z-sticky);
+  inset-inline-start: 50%;
+  inset-block-end: calc(var(--layout-bottom, 0px) + var(--space-3));
+  translate: -50%;
+  padding: var(--space-1);
+  border-radius: var(--radius-round);
+  background-color: var(--bg-overlay);
+  box-shadow: var(--shadow-overlay);
+}
+.directory-page .directory-selection > button,
+:is(.directory-selection-dialog, .directory-selection-review) :is(button, select, textarea) {
+  max-inline-size: 100%;
+  min-block-size: var(--touch);
+  padding: var(--space-1) var(--space-3);
+  border: 0;
+  border-radius: var(--radius-2);
+  background-color: var(--fill);
+  color: var(--fg-1);
+  font: inherit;
+}
+.directory-page .directory-selection > button { border-radius: var(--radius-round); }
+:is(.directory-selection-dialog, .directory-selection-review) {
+  inline-size: min(32rem, calc(100vw - 2 * var(--space-4)));
+  max-block-size: 80dvh;
+  padding: var(--space-4);
+  border: 0;
+  border-radius: var(--radius-3);
+  background-color: var(--bg-overlay);
+  box-shadow: var(--shadow-overlay);
+  color: var(--fg-1);
+}
+:is(.directory-selection-dialog, .directory-selection-review)::backdrop { background-color: var(--scrim); }
+.directory-selection-dialog form:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-block: var(--space-3); }
+.directory-selection-results { max-block-size: min(16rem, 40dvh); overflow-y: auto; overflow-wrap: anywhere; }
+.directory-selection-review button + button { margin-inline-start: var(--space-2); }
+.directory-select { display: grid; place-items: center; cursor: pointer; }
+.directory-select input { inline-size: 1rem; block-size: 1rem; margin: 0; cursor: inherit; }
 
 /* Phone: tabs above a grouped list of two-line rows, and a record in a bottom sheet. */
 #directoryPhoneTabs:empty { display: none; }
