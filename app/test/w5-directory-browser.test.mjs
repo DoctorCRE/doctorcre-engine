@@ -38,7 +38,8 @@ test('V01 shared directory has neutral loading identity before its module starts
 for (const width of [1440, 390]) test(`V01 vendor search destination keeps Vendors identity at ${width}px`, async t => {
   const { page, errors } = await open(t, width);
   await page.goto(`${origin}/search?q=Demo&mode=fixture`);
-  await page.getByRole('link', { name: 'Demo Pensacola Buildout Contractors', exact: true }).click();
+  // A click previews a result; Enter opens its record.
+  await page.getByRole('link', { name: 'Demo Pensacola Buildout Contractors', exact: true }).press('Enter');
   await page.waitForURL(/\/vendors\?/);
   await page.waitForFunction(() => document.querySelector('#resultsTitle').textContent === 'Vendors');
   assert.equal(await page.title(), 'Vendors · DoctorCRE');

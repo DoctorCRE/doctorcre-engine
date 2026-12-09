@@ -18,7 +18,7 @@ for (const width of [1280, 390]) for (const theme of ['light', 'dark']) {
     const browser = await chromium.launch(); t.after(() => browser.close());
     const page = await browser.newPage({ viewport: { width, height: 1000 } });
     const errors = []; page.on('pageerror', error => errors.push(error.message));
-    await page.addInitScript(theme => localStorage.setItem('doctorcre.visual-preferences', JSON.stringify({ theme })), theme);
+    await page.addInitScript(theme => localStorage.setItem('doctorcre.visual-preferences', JSON.stringify({ theme, walkthroughSeen: { joe: true } })), theme);
     let reads = [], boardReads = 0, mode = 'ready', held;
     await page.route(/\/(?:auth\/session|api\/system-work\/session)$/, route => route.fulfill({ json: { actor: { slug: 'joe' }, csrf_token: 'synthetic-session' } }));
     await page.route('**/mcp', async route => {

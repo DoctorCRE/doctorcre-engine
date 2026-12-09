@@ -151,7 +151,7 @@ test("Claude consent page names partner, client, and permissions and handles app
         assert.equal(
           await control.evaluate((element) => {
             const { left, right, height } = element.getBoundingClientRect();
-            const minHeight = matchMedia("(pointer: coarse)").matches ? 44 : 32;
+            const minHeight = matchMedia("(pointer: coarse)").matches ? 44 : 28; // v2: 28px controls for a mouse, 44px on touch
             return left >= 0 && right <= innerWidth && height >= minHeight;
           }),
           true,
@@ -424,7 +424,7 @@ test("Settings lists Claude connections, disconnects with write proof, and sign-
       assert.equal(
         await disconnectCode.evaluate((element) => {
           const { left, right, height } = element.getBoundingClientRect();
-          const minHeight = matchMedia("(pointer: coarse)").matches ? 44 : 32;
+          const minHeight = matchMedia("(pointer: coarse)").matches ? 44 : 28; // v2: 28px controls for a mouse, 44px on touch
           return left >= 0 && right <= innerWidth && height >= minHeight;
         }),
         true,

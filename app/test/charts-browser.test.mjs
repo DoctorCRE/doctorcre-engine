@@ -13,6 +13,8 @@ async function open(t, { width = 1280, motion = 'no-preference', onBoardRead = (
   const browser = await chromium.launch({ args: [...CHROMIUM_SAFETY_ARGS] }); t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: motion });
   const errors = []; page.on('pageerror', error => errors.push(error.message));
+  // Reports lives at /, where a first visit opens the walkthrough; these tests read the page after it.
+  await page.addInitScript(() => localStorage.setItem('doctorcre.visual-preferences', JSON.stringify({ walkthroughSeen: { joe: true } })));
   await page.route('**/*', async route => {
     const url = new URL(route.request().url());
     if(['/api/system-work/session','/auth/session'].includes(url.pathname)) return route.fulfill({json:{actor:{slug:'joe'},csrf_token:'synthetic-session'}});

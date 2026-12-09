@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { readFile, mkdir } from 'node:fs/promises';
 import { chromium, componentDocument, waitForAsync } from './browser-harness.mjs';
 import { ownedFixtureServer as fixtureServer } from './fixture-probe.ts';
-import { controlFloor } from "./control-floor.ts";
+// v2 draws controls 28px high for a mouse and 44px on touch.
+const controlFloor=width=>width>760?28:44;
 const id='11111111-1111-4111-8111-111111111111';
 const recordings=JSON.parse(await readFile(new URL('./fixtures/activity-attribution-panel/recordings.json',import.meta.url)));
 const provenance=JSON.parse(await readFile(new URL('./fixtures/activity-attribution-panel/provenance.json',import.meta.url)));

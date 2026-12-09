@@ -425,7 +425,7 @@ test("Claude review page displays all 5 actions safely and handles confirm, decl
         assert.equal(
           await control.evaluate((element) => {
             const { left, right, height } = element.getBoundingClientRect();
-            const minHeight = matchMedia("(pointer: coarse)").matches ? 44 : 32;
+            const minHeight = matchMedia("(pointer: coarse)").matches ? 44 : 28; // v2: 28px controls for a mouse, 44px on touch
             return left >= 0 && right <= innerWidth && height >= minHeight;
           }),
           true,

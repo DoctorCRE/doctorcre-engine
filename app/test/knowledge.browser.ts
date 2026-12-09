@@ -237,22 +237,34 @@ for (const theme of ["light", "dark"] as const) {
       });
     });
     await page.goto(`${origin}/?mode=live`);
-    // Rechecks are not email, so they and their waiting rows sit in Your Moves.
+    // Rechecks are not email, so they sit in Your Moves; a row opens its sheet and a snoozed row waits under Waiting.
     const moves = page.getByRole("region", { name: "Your Moves", exact: true });
-    const queued = moves.locator("article:not(.home-waiting-card)");
-    const waiting = moves.locator("article.home-waiting-card");
+    const waiting = moves.locator("details", { has: page.locator("summary", { hasText: "Waiting" }) });
+    const moveRow = (title: string) => moves.getByRole("button", { name: title, exact: true });
+    // On a phone the open sheet covers the list, so another row is reached by closing it first.
+    const shownSheet = page.getByRole("region", { name: "Selected move", exact: true }).getByRole("dialog");
+    const closeSheet = async () => {
+      if (await shownSheet.isVisible()) await shownSheet.getByRole("button", { name: "Close", exact: true }).click();
+    };
+    const openSheet = async (title: string) => {
+      const sheet = page.getByRole("dialog", { name: title, exact: true });
+      if (!(await sheet.isVisible())) {
+        await closeSheet();
+        await moveRow(title).click();
+      }
+      await sheet.waitFor();
+      return sheet;
+    };
     for (const { id, title, path, heading, detail, reason, review } of reviews) {
-      const titleLink = page.getByRole("link", { name: title, exact: true });
-      const queueRow = queued.filter({ has: titleLink });
-      const waitingRow = waiting.filter({ has: titleLink });
-      const queuedLink = queueRow.getByRole("link", { name: title, exact: true });
-      await queuedLink.waitFor();
-      assert.equal(await page.getByRole("link", { name: title, exact: true }).count(), 1);
-      await queueRow.getByText(`Last checked November 19, 2026 · ${reason}`, { exact: true }).waitFor();
-      await queueRow.getByText("Due Nov 24, 2026", { exact: true }).waitFor();
-      assert.equal(await queueRow.getByRole("button", { name: /done/ }).count(), 0);
+      const row = moveRow(title);
+      await row.waitFor();
+      assert.equal(await row.count(), 1);
+      let sheet = await openSheet(title);
+      await sheet.getByText(`Last checked November 19, 2026 · ${reason}`, { exact: true }).waitFor();
+      await sheet.getByText("Nov 24, 2026", { exact: true }).waitFor();
+      assert.equal(await sheet.getByRole("button", { name: /done/i }).count(), 0);
       assert.ok(await page.locator("body").evaluate((body) => body.scrollWidth <= innerWidth));
-      await queuedLink.click();
+      await sheet.getByRole("link", { name: "Open record", exact: true }).click();
       await page.waitForURL(`${origin}${path}`);
       await page.getByRole("heading", { name: heading, exact: true }).waitFor();
       await page.getByText(detail, { exact: true }).waitFor();
@@ -265,13 +277,16 @@ for (const theme of ["light", "dark"] as const) {
         assert.deepEqual(townReads, [`/api/engine/home/cards/town_confirmation:${id}`]);
       }
       await page.goto(`${origin}/?mode=live`);
-      await queueRow.getByRole("button", { name: "Snooze", exact: true }).click();
+      sheet = await openSheet(title);
+      await sheet.getByRole("button", { name: "Snooze", exact: true }).click();
       await page
         .getByRole("dialog", { name: "Snooze cards" })
         .getByRole("button", { name: /Tomorrow/ })
         .click();
-      await waitingRow.getByRole("link", { name: title, exact: true }).waitFor();
-      assert.equal(await queuedLink.count(), 0);
+      await page.getByText(`Snoozed until Thu, Nov 26: ${title}.`).waitFor();
+      await closeSheet();
+      await waiting.locator("summary").click();
+      await waiting.getByRole("button", { name: title, exact: true }).waitFor();
       const item_id = `${review.kind}:${id}`;
       assert.deepEqual(writes.at(-1), {
         item_id,
@@ -279,14 +294,17 @@ for (const theme of ["light", "dark"] as const) {
         base_version: "1:0:inbox",
         until: "2026-11-26T14:00:00.000Z",
       });
-      await waitingRow.getByRole("button", { name: "Wake", exact: true }).click();
-      await queuedLink.waitFor();
+      sheet = await openSheet(title);
+      await sheet.getByRole("button", { name: "Wake", exact: true }).click();
+      await waiting.getByRole("button", { name: title, exact: true }).waitFor({ state: "detached" });
+      await row.waitFor();
       assert.deepEqual(writes.at(-1), { item_id, action: "unsnooze", base_version: "1:1:snoozed" });
-      await queueRow.getByRole("button", { name: "Drop", exact: true }).click();
+      sheet = await openSheet(title);
+      await sheet.getByRole("button", { name: "Drop", exact: true }).click();
       const prompt = page.getByRole("dialog", { name: "Drop with a reason" });
       await prompt.getByLabel("Reason for dropping").fill("Checked against the sample source");
       await prompt.getByRole("button", { name: "Drop", exact: true }).click();
-      await queuedLink.waitFor({ state: "detached" });
+      await row.waitFor({ state: "detached" });
       assert.deepEqual(writes.at(-1), {
         item_id,
         action: "drop",
@@ -394,9 +412,9 @@ for (const theme of ["light", "dark"] as const) {
         route.fulfill({ status: 307, headers: { location: liveObservation } }),
       );
       await page.goto(`${origin}/?mode=live`);
-      const recheck = queued.getByRole("link", { name: card.title, exact: true });
+      const recheck = moveRow(card.title);
       await recheck.waitFor();
-      await recheck.click();
+      await (await openSheet(card.title)).getByRole("link", { name: "Open record", exact: true }).click();
       await page.waitForURL(`${origin}${liveObservation}`);
       await page.getByRole("heading", { name: observationTitle }).waitFor();
       await page.getByRole("button", { name: "Start revision" }).click();

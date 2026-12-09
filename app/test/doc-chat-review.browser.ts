@@ -2743,10 +2743,10 @@ for (const width of [1440, 1280, 390]) {
       await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
       await expect(page.getByRole("button", { name, exact: true })).toHaveCount(2);
       const firstCard = page.locator(`[data-lead-id="${first.id}"]`);
-      if (width === 390) await firstCard.getByRole("button", { name, exact: true }).click();
-      const reach = (width === 390 ? page.locator("#leadDetail") : firstCard).getByRole("button", {
-        name: "Reach out",
-      });
+      const pick = firstCard.getByRole("button", { name, exact: true });
+      if ((await pick.getAttribute("aria-pressed")) !== "true") await pick.click();
+      await expect(page.locator("#openLeadPage")).toHaveAttribute("href", new RegExp(`lead=${first.id}`));
+      const reach = page.locator("#leadDetail").getByRole("button", { name: "Reach out" });
       await expect(reach).toBeVisible({ timeout: 2500 });
       assert.ok(await fits());
       if (width === 390) {
