@@ -419,11 +419,14 @@ body.has-app-layout, html[data-first-paint] body {
 .app-shell-nav-row .nav-badge[hidden] { display: none; }
 .app-shell-avatar { position: relative; justify-content: flex-start; padding-inline: var(--space-2); inline-size: 100%; min-block-size: max(36px, var(--touch)); }
 .app-shell-avatar > svg { margin-inline-start: auto; }
+/* Anchored above the account row, inside the sidebar edge. */
 .app-shell-account-menu {
   position: fixed;
-  inset: auto auto var(--space-2) var(--layout-rail);
+  inset: auto auto calc(var(--space-2) + max(36px, var(--touch)) + var(--space-1)) var(--space-2);
   display: grid;
-  inline-size: min(260px, calc(100vw - var(--layout-rail) - var(--space-2)));
+  inline-size: max-content;
+  min-inline-size: min(calc(232px - var(--space-4)), calc(100vw - var(--space-4)));
+  max-inline-size: calc(100vw - var(--space-4));
   gap: 2px;
   box-sizing: border-box;
   transform-origin: bottom left;
@@ -433,6 +436,10 @@ body.has-app-layout, html[data-first-paint] body {
 .app-shell-account-menu h3, .app-shell-account-menu p, .app-shell-call-availability { font-size: var(--font-size-small); color: var(--fg-2); }
 .app-shell-account-menu p:empty { display: none; }
 .app-shell-account-menu :is(.app-shell-account-group, .app-shell-workspace-group) { display: grid; gap: 2px; }
+.app-shell-account-menu .v2-menu-item { font-size: var(--font-size-body); line-height: var(--line-height-body); white-space: nowrap; }
+.app-shell-call-availability > [role="status"] { display: block; padding: var(--space-1) var(--space-2) 0; }
+/* Items without an icon start their label on the same line as the labels after an icon. */
+.app-shell-account-menu .v2-menu-item:not(:has(svg)) { padding-inline-start: calc(var(--space-2) + 22px); }
 .app-shell-workspace-group:not(:has(button, a)) { display: none; }
 .app-shell-account-menu [aria-pressed="true"] { background-color: var(--selected); box-shadow: inset 0 0 0 1px var(--ring); }
 #callModeButton.recording { color: var(--danger-ink); }
@@ -568,6 +575,9 @@ html[data-first-paint] body:not(.has-app-layout) > :not(#appShell, .app-first-lo
   cursor: pointer;
 }
 #appStatusLine :is(.app-status-refresh, #appSyncRefresh):hover { background-color: var(--hover); }
+/* A 12px icon centred in its 24px button sits 6px from the Updated text. */
+#appStatusLine > :is(.app-status-refresh, #appSyncRefresh):not([hidden]) + #appFreshnessSlot { margin-inline-start: calc(0px - var(--space-3)); }
+#appFreshnessSlot { gap: 0; }
 #appStatusLine :is(.app-status-refresh, #appSyncRefresh):focus-visible { outline-offset: -2px; }
 .has-app-layout .skip { z-index: var(--z-popover); }
 
@@ -630,7 +640,7 @@ body.has-app-layout:has(.toast) .receipt-dock { display: none; }
     align-items: center;
     min-block-size: var(--layout-bottom);
     box-sizing: border-box;
-    padding-block-end: env(safe-area-inset-bottom);
+    padding: 0 var(--space-3) env(safe-area-inset-bottom);
     border-block-start: 1px solid var(--line-1);
     background-color: var(--bg-sheet);
   }
@@ -638,7 +648,8 @@ body.has-app-layout:has(.toast) .receipt-dock { display: none; }
     display: grid;
     justify-items: center;
     align-content: center;
-    min-block-size: 44px;
+    gap: 2px;
+    min-block-size: 56px;
     padding: 0 2px;
     white-space: nowrap;
     border: 0;
@@ -649,12 +660,18 @@ body.has-app-layout:has(.toast) .receipt-dock { display: none; }
     text-decoration: none;
     cursor: pointer;
   }
-  #appStatusLine :is(.app-status-refresh, #appSyncRefresh):not([hidden]) {
+  .app-phone-tab:is(:hover, :active) { background: none; }
+  /* A 44px touch box whose icon sits at its trailing edge, 6px before the Updated text. */
+  #appStatusLine .app-status-refresh:not([hidden], #appSyncRefresh) {
     inline-size: 44px;
     block-size: 44px;
     min-block-size: 44px;
+    margin-inline-start: calc(0px - var(--space-5));
+    padding-inline-end: 6px;
+    place-items: center end;
   }
   .app-phone-tab .app-shell-nav-mark { inline-size: min(56px, 100%); block-size: 28px; border-radius: var(--radius-round); }
+  .app-phone-tab .app-shell-nav-label { max-inline-size: 100%; overflow: hidden; text-overflow: ellipsis; }
   .app-phone-tab[aria-current="page"] { color: var(--fg-1); }
   .app-phone-tab[aria-current="page"] .app-shell-nav-mark { background-color: var(--selected); box-shadow: inset 0 0 0 1px var(--ring); }
   .app-phone-tab:active .app-shell-nav-mark { background-color: var(--pressed); }

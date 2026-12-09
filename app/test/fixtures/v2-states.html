@@ -16,7 +16,17 @@
     table { border-collapse: separate; border-spacing: 0; background: var(--bg-sheet); border-radius: var(--radius-3); }
     td, th { padding: var(--space-2); text-align: start; border-block-end: 1px solid var(--line-1); vertical-align: middle; }
     tbody th { font-weight: var(--font-weight-medium); white-space: nowrap; }
-    .v2-pane, .v2-sheet { inline-size: 240px; block-size: 220px; }
+    td .v2-field { inline-size: 100%; }
+    td[colspan] .v2-field { inline-size: 240px; }
+    /* A still gallery: the Busy column shows its spinner without turning. */
+    .v2-spinner { animation-play-state: paused; }
+    td > .tag-set { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+    .v2-pane, .v2-sheet { inline-size: 320px; }
+    /* A computer shows every state column inside the window; a phone scrolls the matrix sideways. */
+    @media (min-width: 1024px) {
+      table { table-layout: fixed; inline-size: 100%; }
+      thead th:first-child { inline-size: 136px; }
+    }
     .v2-pane-band, .v2-pane-actions, .v2-pane-body { padding-inline: var(--space-2); }
     .v2-popover { min-inline-size: 140px; }
   </style>
@@ -27,6 +37,6 @@
     <h1>Primitive states</h1>
     <nav aria-label="Theme"><a class="v2-tab" href="/states?theme=dark">Dark</a> <a class="v2-tab" href="/states?theme=light">Light</a></nav>
   </header>
-  <main><table><thead><tr id="stateHead"><th scope="col">Primitive</th></tr></thead><tbody id="stateRows"></tbody></table></main>
+  <main tabindex="0" aria-label="Primitive states by state"><table><thead><tr id="stateHead"><th scope="col">Primitive</th></tr></thead><tbody id="stateRows"></tbody></table></main>
 </body>
 </html>

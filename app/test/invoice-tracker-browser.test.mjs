@@ -237,8 +237,24 @@ for (const [key, title] of [
   assert.deepEqual(h.errors, []);
 });
 
+test('a computer opens the first invoice beside the table on arrival, once, without taking focus', async t => {
+  const wide = await open(t, { width: 1440 });
+  const first = await wide.page.locator('[data-invoice]').first().getAttribute('data-invoice');
+  await wide.page.locator('#invoiceDetail').waitFor();
+  assert.equal(await wide.page.locator('[data-invoice][aria-current="true"]').getAttribute('data-invoice'), first);
+  assert.equal(await wide.page.evaluate(() => Boolean(document.activeElement?.closest('#invoiceDetail'))), false);
+  await wide.page.locator('#closeInvoiceDetail').click();
+  await wide.page.locator('#appSyncRefresh').click();
+  await wide.page.waitForFunction(() => document.querySelector('#appSyncRefresh').textContent.includes('Updated'));
+  assert.equal(await wide.page.locator('#invoiceDetail').count(), 0);
+  const narrow = await open(t, { width: 1024 });
+  await narrow.page.locator('[data-invoice]').first().waitFor();
+  assert.equal(await narrow.page.locator('#invoiceDetail').count(), 0);
+});
+
 test('unsafe session return destinations sign in to the local invoice list', async t => {
-  const h = await open(t);
+  // Below 1280px nothing opens on arrival, so any open invoice would have come from the return destination.
+  const h = await open(t, { width: 1024 });
   for (const target of [
     '/invoices?invoice=',
     '//other.example/invoices',
@@ -301,7 +317,7 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) {
     for (const cell of ['.row-date', '.row-age', '.row-money']) assert.equal(await rows.locator(cell).textContent(), '—');
     assert.doesNotMatch(awaiting, /days outstanding/);
     assert.match(await rows.innerText(), /Joe/);
-    assert.equal(await page.locator('#invoiceOwner [data-owner="dell"]').innerText(), 'B');
+    assert.equal(await page.locator('#invoiceOwner [data-owner="dell"]').innerText(), 'Dell');
 
     h.update(data => {
       const [known] = data.entries;

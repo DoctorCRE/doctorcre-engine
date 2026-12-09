@@ -67,7 +67,8 @@ test("body text and controls take their size from the pointer on every screen", 
             controls: [...document.querySelectorAll(interactive)]
               // A link inside a sentence is text, not a control.
               .filter((node) => !node.matches(notControls) && getComputedStyle(node).display !== "inline")
-              .map((node) => ({ node, box: node.getBoundingClientRect() }))
+              // A segment is drawn 24px inside its 2px-padded track; the 28px track is the control.
+              .map((node) => ({ node, box: (node.closest(".v2-segmented") ?? node).getBoundingClientRect() }))
               // A skip link waits above the page until it has focus.
               .filter(({ box }) => box.height > 0 && box.bottom > 0)
               .map(({ node, box }) => ({

@@ -474,7 +474,7 @@ function moveRecord(move: HomeMove) {
   const facts = [
     { label: "Why now", value: why === move.title ? null : why },
     { label: item?.deal_id || move.kind === "date" ? "Deal" : "Record", value: move.record },
-    { label: "Dates", value: dates ? cardDate.format(new Date(dates)) : null },
+    { label: "Date", value: dates ? cardDate.format(new Date(dates)) : null },
     { label: "Due", value: move.due },
   ].flatMap(({ label, value }) => (value ? [{ label, value }] : []));
   return {
@@ -2113,6 +2113,9 @@ function Inbox({
             today={meetingDay}
             expanded={scheduleOpen}
             toggleSchedule={() => setScheduleOpen(!scheduleOpen)}
+            updatedAt={query.dataUpdatedAt}
+            refreshing={query.isFetching}
+            refresh={() => void query.refetch()}
           />
           {coverPartner && <CoverMenuItem partner={partner} disabled={openingLocked} cover={coverPartner} />}
         </div>

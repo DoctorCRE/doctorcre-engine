@@ -1,17 +1,25 @@
 import { useLayoutEffect, useState } from "react";
 import { createPortal } from "react-dom";
+import { formatClock } from "../primitives/formatters.ts";
 import { formatFullCentralDate } from "./bento.ts";
 
 export function HomeActions({
   today,
   expanded,
   toggleSchedule,
+  updatedAt,
+  refreshing,
+  refresh,
 }: {
   today: string;
   expanded?: boolean;
   toggleSchedule?: () => void;
+  updatedAt?: number;
+  refreshing?: boolean;
+  refresh?: () => void;
 }) {
   const [slot, setSlot] = useState<HTMLElement | null>(null);
+  const [statusSlot] = useState(() => document.getElementById("appFreshnessSlot"));
   useLayoutEffect(() => {
     const title = document.querySelector("#appTopbar .app-layout-title");
     if (!title) return;
@@ -21,25 +29,48 @@ export function HomeActions({
     setSlot(host);
     return () => host.remove();
   }, []);
+  const status =
+    statusSlot && refresh && updatedAt
+      ? createPortal(
+          <>
+            <button
+              type="button"
+              className="app-status-refresh"
+              aria-label="Refresh Home"
+              disabled={refreshing}
+              onClick={refresh}
+            >
+              <svg className="app-shell-icon app-refresh-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M21 12a9 9 0 1 1-2.64-6.36L21 8m0-5v5h-5" />
+              </svg>
+            </button>
+            <time dateTime={new Date(updatedAt).toISOString()}>Updated {formatClock(new Date(updatedAt))}</time>
+          </>,
+          statusSlot,
+        )
+      : null;
   return (
-    slot &&
-    createPortal(
-      <>
-        <time dateTime={today}>{formatFullCentralDate(today)}</time>
-        {toggleSchedule && (
-          <button
-            type="button"
-            className="v2-btn v2-btn--quiet home-schedule-toggle"
-            aria-expanded={expanded}
-            aria-controls="home-schedule"
-            onClick={toggleSchedule}
-          >
-            Today's Schedule
-          </button>
+    <>
+      {status}
+      {slot &&
+        createPortal(
+          <>
+            <time dateTime={today}>{formatFullCentralDate(today)}</time>
+            {toggleSchedule && (
+              <button
+                type="button"
+                className="v2-btn v2-btn--quiet home-schedule-toggle"
+                aria-expanded={expanded}
+                aria-controls="home-schedule"
+                onClick={toggleSchedule}
+              >
+                Today's Schedule
+              </button>
+            )}
+          </>,
+          slot,
         )}
-      </>,
-      slot,
-    )
+    </>
   );
 }
 
@@ -50,7 +81,7 @@ export function CoverMenuItem({ partner, disabled, cover }: { partner: string; d
   return createPortal(
     <button
       type="button"
-      className="home-cover-entry"
+      className="v2-menu-item home-cover-entry"
       disabled={disabled}
       onClick={() => {
         document.getElementById("accountMenu")?.setAttribute("hidden", "");

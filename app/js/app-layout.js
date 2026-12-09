@@ -8,8 +8,8 @@ function createAppLayout(root, title) {
   layout.id = 'appLayout';
   layout.className = 'app-layout';
   layout.innerHTML = `<div id="appSheet" class="app-layout-center">
-    <header id="appTopbar" class="app-layout-topbar" role="region" aria-label="App controls"><h1 class="app-layout-title"></h1><div id="appActionsSlot"></div></header>
-    <div class="app-layout-tabbar" aria-label="Page controls"><div id="appTabsSlot" class="app-layout-tabs" role="group"></div><div id="appToolsSlot" class="app-layout-tools"></div></div>
+    <div id="appTopbar" class="app-layout-topbar" role="region" aria-label="App controls"><h1 class="app-layout-title"></h1><div id="appActionsSlot"></div></div>
+    <div class="app-layout-tabbar" role="region" aria-label="Page controls"><div id="appTabsSlot" class="app-layout-tabs" role="group"></div><div id="appToolsSlot" class="app-layout-tools"></div></div>
     <div id="appMainSlot" class="app-layout-main"></div>
     <footer id="appStatusLine" class="app-freshness v2-status-line"><button id="appSyncRefresh" class="v2-btn v2-btn--ghost" type="button" aria-label="Refresh workspace" hidden>${REFRESH_ICON}</button><div id="appFreshnessSlot"></div><div id="appStatusFacts"></div></footer>
   </div>`;

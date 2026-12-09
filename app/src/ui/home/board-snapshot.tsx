@@ -1,5 +1,26 @@
 import type { ReactNode, Ref } from "react";
 
+/** The 16px arrow-up-right from the shared icon set, for headings that open another screen. */
+export function OpenArrow() {
+  return (
+    <svg
+      className="v2-icon"
+      viewBox="0 0 24 24"
+      width="16"
+      height="16"
+      aria-hidden="true"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.25"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M7 7h10v10" />
+      <path d="M7 17 17 7" />
+    </svg>
+  );
+}
+
 export type SnapshotCount = readonly [label: string, count: number, href: string];
 
 export function BoardSnapshot({
@@ -25,7 +46,8 @@ export function BoardSnapshot({
     <section className="home-snapshot" ref={sectionRef} aria-label={title}>
       <h2 tabIndex={-1} ref={headingRef}>
         <a className="v2-btn v2-btn--quiet" href={href}>
-          {title} <span aria-hidden="true">↗</span>
+          {title}
+          <OpenArrow />
         </a>
       </h2>
       {status ? (

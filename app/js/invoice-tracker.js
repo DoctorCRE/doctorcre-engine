@@ -16,6 +16,7 @@ const ownerLabel = owner => partnerName(owner) || 'Unassigned';
 const summaryMoney = amount => amount === 0 ? invoiceMoney(amount) : compactMoney.format(amount);
 const missingAmounts = count => count ? ` · ${count} without a recorded amount` : '';
 const statusLabel=row=>row.status==='paid'?'Paid':row.status==='awaiting'?'Awaiting invoice':row.overdue?'Overdue':'Unpaid';
+const ageText = row => row.age === null ? '—' : row.status === 'paid' ? `Paid in ${row.age} days` : `${row.age} days open`;
 const isEarlierVersion = (version, current) => current != null && (version === null || version < current);
 const paymentRefusals = new Map([
   ['version_conflict', 'Invoice changed before the payment could be saved.'],
@@ -112,6 +113,9 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
   const refreshButton = $('appSyncRefresh');
   const refreshIcon = refreshButton?.firstElementChild;
   let requestHandled = false;
+  // A computer opens the first invoice beside the table once; closing the pane keeps it closed.
+  let arrivalHandled = false;
+  const wide = window.matchMedia?.('(min-width: 1280px)');
   let owner = '', overThreshold = false;
   let visible = [], lastSelected = null;
   let detail = null, clientRead = null;
@@ -119,6 +123,7 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
 
   toggle.append(icon('pane'));
   filter.prepend(icon('filter'));
+  $('invoiceSearch').before(icon('search'));
   toggle.setAttribute('aria-controls', paneHost.id);
   function element(tag, attributes, ...children) {
     const node = document.createElement(tag);
@@ -185,7 +190,7 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     const invoiceDay = invoiceDate(row.invoiceDay);
     const shortDay = invoiceDay.replace(/,\s*\d{4}$/, '');
     const amount = invoiceMoney(row.amount);
-    const ageLabel = row.age === null ? '—' : `${row.age} days`;
+    const ageLabel = ageText(row);
     const partner = ownerLabel(row.owner);
     return element('button', {
       type: 'button', class: `invoice-row v2-row${row.key === selected ? ' is-selected' : ''}`,
@@ -195,7 +200,8 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     }, element('strong', { class: 'v2-row-title', title: row.name }, row.name),
     element('span', { class: 'invoice-sub v2-row-meta' },
       ...(row.splitPending ? [element('span', { class: 'invoice-split' }, SPLIT_PENDING), ' · '] : []), partner,
-      element('span', { class: 'invoice-sub-date' }, ` · ${shortDay}`)),
+      element('span', { class: 'invoice-sub-date' }, ` · ${shortDay}`),
+      ...(row.age === null ? [] : [element('span', { class: 'invoice-sub-age' }, ` · ${ageLabel}`)])),
     element('span', { class: 'row-date' }, invoiceDay),
     element('span', { class: 'invoice-state' }, invoiceTag(row)),
     element('span', { class: 'row-age' }, ageLabel),
@@ -249,7 +255,12 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     if (selected) renderDetail();
     if (requested && !requestHandled && rows.some(row => row.key === requested)) {
       requestHandled = true;
+      arrivalHandled = true;
       openDetail(requested);
+    }
+    if (!arrivalHandled) {
+      arrivalHandled = true;
+      if (!selected && visible.length && wide?.matches && !phone?.matches) openDetail(visible[0].key, null, false);
     }
   }
 
@@ -347,7 +358,7 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     if (disclosure.open) disclosure.querySelector('input:not(:disabled), button:not(:disabled)')?.focus();
     detail.querySelector('#openInvoiceInstallment').setAttribute('aria-expanded', String(disclosure.open));
   }
-  function mountDetail(tab) {
+  function mountDetail(tab, focus = true) {
     const row = selectedRow();
     const makePane = phone?.matches ? sheet : pane;
     const view = makePane({
@@ -379,10 +390,10 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     paneHost.replaceChildren(view);
     render();
     if (phone?.matches) view.showModal();
-    close.focus({ preventScroll: true });
+    if (focus) close.focus({ preventScroll: true });
   }
   const rowButton = key => [...$('invoiceRows').querySelectorAll('[data-invoice]')].find(node => node.dataset.invoice === key);
-  function openDetail(key, from) {
+  function openDetail(key, from, focus = true) {
     const first = !detail;
     if (selected !== key) {
       const previousDeal = selectedRow()?.deal_id;
@@ -393,7 +404,7 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
       if (row.deal_id !== previousDeal) readClient(row.deal_id);
     }
     opener = from || rowButton(key);
-    if (first) mountDetail();
+    if (first) mountDetail(undefined, focus);
     else render();
     rowButton(key)?.scrollIntoView?.({ block: 'nearest' });
   }

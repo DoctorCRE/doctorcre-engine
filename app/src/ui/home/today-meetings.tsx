@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Fragment, type ReactNode, useEffect, useState } from "react";
 import { formatClock } from "../primitives/formatters.ts";
+import { OpenArrow } from "./board-snapshot.tsx";
 import { object } from "./inbox";
 import type { MeetingRead } from "./meetings";
 import { ended, type MeetingRow, meetingRows, nextChange, nowLine } from "./today-lines.ts";
@@ -91,7 +92,7 @@ function MeetingLine({ row: { meeting }, now, isNext }: { row: MeetingRow; now: 
         <span className="home-event-copy">
           <span className="v2-row-title">{meeting.title}</span>
           <span className="v2-row-meta">
-            {text(meeting.context_label) && <span>{meeting.context_label}</span>}
+            {text(meeting.context_label) && <span className="home-event-record">{meeting.context_label}</span>}
             {status && (
               <span className="v2-tag" data-status={current ? "ok" : undefined}>
                 {status}
@@ -216,7 +217,7 @@ export function DayRail({
               Today's Schedule <span className="v2-count">{rows.length + tours.length}</span>
             </h2>
             <a className="v2-btn v2-btn--quiet v2-btn--icon" href={calendar} aria-label="Open Calendar">
-              ↗<span className="sr-only">Open Calendar</span>
+              <OpenArrow />
             </a>
           </header>
           <div className="home-event-list">

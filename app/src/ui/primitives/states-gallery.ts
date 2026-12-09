@@ -9,9 +9,18 @@ export function mountStatesGallery({
   sheet,
   tag,
 }: typeof import("./index.ts")) {
-  const theme = new URLSearchParams(location.search).get("theme") === "light" ? "light" : "dark";
-  document.documentElement.dataset.theme = theme;
-  document.querySelector(`a[href="/states?theme=${theme}"]`)?.setAttribute("aria-selected", "true");
+  const root = document.documentElement;
+  const requested = new URLSearchParams(location.search).get("theme");
+  root.dataset.theme = requested === "light" || (!requested && root.dataset.theme === "light") ? "light" : "dark";
+  // The theme links follow whatever sets data-theme, including a capture that switches it after load.
+  const markTheme = () => {
+    for (const link of document.querySelectorAll<HTMLAnchorElement>('nav[aria-label="Theme"] a')) {
+      if (link.href.endsWith(`theme=${root.dataset.theme}`)) link.setAttribute("aria-current", "true");
+      else link.removeAttribute("aria-current");
+    }
+  };
+  markTheme();
+  new MutationObserver(markTheme).observe(root, { attributeFilter: ["data-theme"] });
 
   const el = <T extends keyof HTMLElementTagNameMap>(
     tagName: T,
@@ -40,6 +49,8 @@ export function mountStatesGallery({
     doc: { proposal },
   };
   type State = (typeof states)[number][0];
+  // Specimens without interactive states render once across the state columns.
+  const once = new Set(["Pane", "Phone sheet", "Decision card", "Field error"]);
   const specimenButton = (kind: ButtonKind, label: string) => (state: State) =>
     button({ kind, label, busy: state === "busy", disabled: state === "disabled" });
   const statefulRow = (state: State) => {
@@ -89,7 +100,7 @@ export function mountStatesGallery({
       () =>
         el(
           "div",
-          { class: "" },
+          { class: "tag-set" },
           tag("Ready", "ok"),
           tag("Due soon", "warn"),
           tag("Overdue", "danger"),
@@ -124,16 +135,26 @@ export function mountStatesGallery({
       (state) => {
         const input = el("input", { class: "v2-field" });
         input.placeholder = "Find a record";
-        if (state === "active") {
-          input.setAttribute("aria-invalid", "true");
-          return el("div", { class: "" }, input, el("div", { class: "v2-field-error" }, "Enter a record name."));
-        }
+        input.setAttribute("aria-label", "Find a record");
         if (state !== "busy") return input;
         const spinner = icon("spinner");
         spinner.classList.add("v2-spinner");
         const wrap = el("span", { class: "v2-field-wrap" }, input, spinner);
         wrap.setAttribute("aria-busy", "true");
         return wrap;
+      },
+    ],
+    [
+      "Field error",
+      () => {
+        const input = el("input", { class: "v2-field" });
+        input.value = "Harbor";
+        input.setAttribute("aria-label", "Record name");
+        input.setAttribute("aria-invalid", "true");
+        input.setAttribute("aria-describedby", "fieldErrorSpecimen");
+        const message = el("div", { class: "v2-field-error" }, "Enter a record name.");
+        message.id = "fieldErrorSpecimen";
+        return el("div", { class: "" }, input, message);
       },
     ],
     ["Row", statefulRow],
@@ -194,6 +215,12 @@ export function mountStatesGallery({
   for (const [label, render] of examples) {
     const name = el("th", { class: "" }, label);
     name.scope = "row";
+    if (once.has(label)) {
+      const cell = el("td", { class: "" }, render("rest"));
+      cell.colSpan = states.length;
+      document.getElementById("stateRows")?.append(el("tr", { class: "" }, name, cell));
+      continue;
+    }
     const cells = states.map(([state]) => {
       const example = render(state);
       const controls =

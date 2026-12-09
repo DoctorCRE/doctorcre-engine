@@ -36,6 +36,9 @@ function dueText(due: string | null, today: string, late: number) {
   return (ahead <= 2 ? weekday : monthDay).format(new Date(due));
 }
 
+/** Every move filed under Today says so, dated or not. */
+const groupDue = (group: HomeMove["group"], due: string | null) => due ?? (group === "Today" ? "Today" : null);
+
 function itemGroup(waiting: boolean, late: number, due: string | null, today: string): HomeMove["group"] {
   if (waiting) return "Waiting";
   if (late > 0) return "Overdue";
@@ -54,6 +57,7 @@ export function queueMoves(
     const late = waiting ? 0 : (item.days_late ?? lateDays(item.due_on, today));
     const email = isEmailItem(item) && !item.action_id;
     const emailTag = email ? queueTagForItem(item, partner) : null;
+    const group = itemGroup(waiting, late, item.due_on, today);
     return {
       kind: "item",
       item,
@@ -63,8 +67,8 @@ export function queueMoves(
       category: emailTag?.label ?? (item.partnerAsk ? `From ${partner}` : item.action_id ? "Step" : item.kind_label),
       status: waiting ? "hold" : emailTag?.tone === "danger" ? "danger" : email ? "info" : undefined,
       filter: email ? "email" : "steps",
-      group: itemGroup(waiting, late, item.due_on, today),
-      due: dueText(item.due_on, today, late),
+      group,
+      due: groupDue(group, dueText(item.due_on, today, late)),
     };
   });
   const dateMoves = dates.map(
@@ -92,7 +96,7 @@ export function queueMoves(
       status: undefined,
       filter: "steps",
       group: "Today",
-      due: null,
+      due: "Today",
     }),
   );
   const moves = [...items, ...meetingMoves, ...dateMoves];

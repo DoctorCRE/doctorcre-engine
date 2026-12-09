@@ -222,7 +222,7 @@ for (const width of [390, 1440])
     paid.received_on = paid.commission_invoiced_on;
     await page.locator("#appSyncRefresh").click();
     await page.locator('[data-status="paid"]').click();
-    await page.waitForFunction(() => document.querySelector(".row-age")?.textContent.startsWith("0"));
+    await page.waitForFunction(() => document.querySelector(".row-age")?.textContent === "Paid in 0 days");
     await page.locator("[data-invoice]").click();
     assert.equal(await page.locator("#invoiceAgeLabel").textContent(), "Days to payment");
     assert.equal(await page.locator("#invoiceAge").textContent(), "0");
@@ -243,7 +243,7 @@ for (const width of [390, 1440])
     fail = false;
     await page.locator("#appSyncRefresh").click();
     await page.waitForFunction(() => document.querySelector<HTMLElement>("#invoiceNotice")?.hidden);
-    await page.waitForFunction(() => document.querySelector(".row-age")?.textContent.startsWith("16"));
+    await page.waitForFunction(() => document.querySelector(".row-age")?.textContent === "Paid in 16 days");
     assert.equal(writes, 0);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   });
