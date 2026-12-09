@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en" data-first-paint>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>Territory Radar · DoctorCRE</title>
+  <script src="/js/theme-boot.js"></script>
+  <link rel="preload" href="/css/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/css/tokens.css">
+  <link rel="stylesheet" href="/css/primitives.css">
+  <link rel="stylesheet" href="/css/system.css">
+  <link rel="stylesheet" href="/css/app-shell.css">
+  <link rel="stylesheet" href="/css/territory-radar.css">
+</head>
+<body>
+  <div id="appShell"></div><script type="module" src="/js/app-shell.js"></script>
+  <a class="skip" href="#main">Skip to Territory Radar</a>
+  <h1 data-layout-slot="title">Territory Radar</h1>
+  <div id="territoryRadarHeader" class="radar-header" data-layout-slot="actions"></div>
+  <div id="territoryRadarTabs" data-layout-slot="tabs"></div>
+  <main id="main" class="radar"><div id="territoryRadar"></div></main>
+  <script type="module" src="/js/ui-territory-radar.generated.js" data-page-entry></script>
+</body>
+</html>

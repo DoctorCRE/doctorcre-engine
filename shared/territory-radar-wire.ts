@@ -1,0 +1,191 @@
+export const RADAR_CORRIDORS = [
+	{ corridor: "pensacola", label: "Pensacola · Escambia", group: "core" },
+	{
+		corridor: "santa-rosa",
+		label: "Pace · Milton · Gulf Breeze · Navarre",
+		group: "core",
+	},
+	{
+		corridor: "okaloosa",
+		label: "Fort Walton Beach · Destin · Niceville · Crestview",
+		group: "core",
+	},
+	{
+		corridor: "south-walton",
+		label: "Miramar Beach · 30A · Freeport",
+		group: "core",
+	},
+	{
+		corridor: "bay",
+		label: "Panama City · Panama City Beach",
+		group: "core",
+	},
+	{
+		corridor: "eastern-shore",
+		label: "Eastern Shore · Daphne · Fairhope · Spanish Fort",
+		group: "core",
+	},
+	{
+		corridor: "south-baldwin",
+		label: "Orange Beach · Gulf Shores · Foley",
+		group: "core",
+	},
+	{ corridor: "mobile", label: "Mobile", group: "core" },
+	{ corridor: "tallahassee", label: "Tallahassee · Leon", group: "extended" },
+	{ corridor: "dothan", label: "Dothan · Houston County", group: "extended" },
+] as const;
+
+export type RadarCorridorDisplay = (typeof RADAR_CORRIDORS)[number];
+export type RadarCorridor = RadarCorridorDisplay["corridor"];
+
+export const RADAR_CATEGORY_LABELS = {
+	medical: "Medical",
+	mixed_use: "Mixed use",
+	restaurant: "Restaurant",
+	retail: "Retail",
+	hospitality: "Hospitality",
+	multifamily: "Housing",
+	industrial: "Industrial",
+	office: "Office",
+	infrastructure: "Roads and utilities",
+	land_sale: "Land sale",
+	other: "Other",
+} as const;
+
+export const RADAR_STAGE_LABELS = {
+	rumored: "Rumored",
+	announced: "Announced",
+	pre_application: "Early look",
+	filed: "Filed",
+	hearing_scheduled: "Hearing set",
+	approved: "Approved",
+	permitted: "Permitted",
+	under_construction: "Under construction",
+	land_sold: "Land sold",
+	withdrawn: "Withdrawn or denied",
+} as const;
+
+export const RADAR_CONFIDENCE_LABELS = {
+	official: "Official",
+	reported: "Reported",
+	rumor: "Rumor",
+} as const;
+
+export const RADAR_SIGNAL_TIER_LABELS = {
+	1: "Agendas and review committees",
+	2: "Regulatory and health filings",
+	3: "Land and entity records",
+	4: "Local news and EDCs",
+	5: "Firms and health-system news",
+} as const;
+
+export const RADAR_PARTNER_STATE_LABELS = {
+	watching: "Watching",
+	pinned: "Pinned",
+	dismissed: "Dismissed",
+} as const;
+
+export type RadarCategory = keyof typeof RADAR_CATEGORY_LABELS;
+export type RadarStage = keyof typeof RADAR_STAGE_LABELS;
+export type RadarConfidence = keyof typeof RADAR_CONFIDENCE_LABELS;
+export type RadarSignalTier = keyof typeof RADAR_SIGNAL_TIER_LABELS;
+export type RadarPartnerState = keyof typeof RADAR_PARTNER_STATE_LABELS;
+
+export const RADAR_SOURCES_VERSION = "territory-radar-sources.v1";
+export const RADAR_RECENT_VERSION = "territory-radar-recent.v1";
+export const RADAR_INGEST_VERSION = "territory-radar-ingest.v1";
+export const RADAR_RECEIPT_VERSION = "territory-radar-receipt.v1";
+export const RADAR_FEED_VERSION = "territory-radar-feed.v1";
+export const RADAR_SNAPSHOT_VERSION = "territory-radar-snapshot.v1";
+
+export const RADAR_TOP_PICKS = 5;
+export const RADAR_CORRIDOR_LIMIT = 8;
+export const RADAR_RUMOR_LIMIT = 5;
+export const RADAR_BATCH_LIMIT = 2000;
+export const RADAR_SEND_FROM = "06:30";
+export const RADAR_SEND_UNTIL = "12:00";
+export const RADAR_COLLECTOR_STALE_HOURS = 36;
+export const RADAR_APP_PATH = "/territory-radar";
+
+export type RadarReceipt = {
+	schema_version: typeof RADAR_RECEIPT_VERSION;
+	run_id: string;
+	items_new: number;
+	items_updated: number;
+	stage_changes: number;
+	replayed: boolean;
+};
+
+export type RadarStateRequest = { state: RadarPartnerState | null };
+
+export type RadarStateResponse = RadarStateRequest & {
+	item_id: string;
+	updated_at: string | null;
+};
+
+export type RadarItem = {
+	id: string;
+	story_key: string;
+	source_id: string;
+	corridor: RadarCorridor;
+	market_id: string | null;
+	jurisdiction: string;
+	category: RadarCategory;
+	stage: RadarStage;
+	previous_stage: RadarStage | null;
+	stage_changed_at: string | null;
+	signal_tier: RadarSignalTier;
+	confidence: RadarConfidence;
+	relevance: number;
+	title: string;
+	summary: string;
+	location_text: string | null;
+	source_url: string;
+	source_name: string;
+	published_at: string | null;
+	detected_at: string;
+	my_state: RadarPartnerState | null;
+};
+
+export type RadarFeed = {
+	schema_version: typeof RADAR_FEED_VERSION;
+	items: RadarItem[];
+	next_before: string | null;
+	sources: {
+		enabled: number;
+		ok_last_run: number;
+		failed_last_run: number;
+		last_run_finished_at: string | null;
+	};
+};
+
+export type RadarCard = Pick<
+	RadarItem,
+	| "title"
+	| "summary"
+	| "corridor"
+	| "category"
+	| "stage"
+	| "previous_stage"
+	| "confidence"
+	| "signal_tier"
+	| "relevance"
+	| "source_name"
+	| "source_url"
+	| "published_at"
+	| "my_state"
+> & {
+	item_id: string;
+	corroborations: number;
+};
+
+export type RadarSnapshot = {
+	schema_version: typeof RADAR_SNAPSHOT_VERSION;
+	week_of: string;
+	window: { from: string; to: string };
+	collector: { last_run_finished_at: string | null; missing: boolean };
+	top: RadarCard[];
+	corridors: (RadarCorridorDisplay & { items: RadarCard[]; more: number })[];
+	rumor_watch: RadarCard[];
+	counts: { stories: number; items: number; stage_changes: number };
+};

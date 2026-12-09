@@ -1,0 +1,38 @@
+%%{init: {"layout": "elk", "flowchart": {"htmlLabels": false}}}%%
+flowchart TD
+	open(["Partner opens Home"])
+	window{{"Inside weekly visibility window?"}}
+	outside(["Card stays hidden so Home stays calm"])
+	fetch["Home loads weekly snapshot independently"]
+	loaded{{"Did the weekly snapshot load?"}}
+	busy(["Compact retry notice while other tiles stay live"])
+	empty_first(["No snapshot stored yet so card stays silent"])
+	fresh_check{{"Did Sunday harvest report on time?"}}
+	stale["Show calm missed-harvest warning line"]
+	story_check{{"Any new development stories this week?"}}
+	quiet(["Show one-line quiet week summary"])
+	highlights(["Show top highlights, stage moves, and Radar link"])
+
+	open --> window
+	window -.->|"Outside window"| outside
+	window -->|"In window"| fetch
+	fetch --> loaded
+	loaded -.->|"Service unavailable"| busy
+	loaded -.->|"Not created yet"| empty_first
+	loaded -->|"Snapshot ready"| fresh_check
+	fresh_check -.->|"Harvest missed"| stale
+	stale --> story_check
+	fresh_check -->|"On schedule"| story_check
+	story_check -.->|"Zero stories"| quiet
+	story_check -->|"Stories found"| highlights
+
+	class open,outside,busy,empty_first,quiet,highlights terminal
+	class fetch stage
+	class stale step
+	class window,loaded,fresh_check,story_check gate
+
+	classDef stage fill:#dcebf8,stroke:#315675,color:#172939
+	classDef step fill:#edf3f8,stroke:#597187,color:#172939
+	classDef worker fill:#d7f0e8,stroke:#357369,color:#172939
+	classDef gate fill:#fff0c9,stroke:#89641f,color:#172939
+	classDef terminal fill:#f0f0f0,stroke:#666666,color:#172939

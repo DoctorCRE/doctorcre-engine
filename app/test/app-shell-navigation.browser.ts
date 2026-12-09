@@ -17,6 +17,7 @@ const desktopDestinations = [
   "Marketing",
   "Knowledge",
   "Reports",
+  "Territory Radar",
 ];
 
 test("the fixture shell carries the same navigation and account actions across layouts", async (t) => {

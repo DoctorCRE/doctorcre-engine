@@ -1,0 +1,35 @@
+%%{init: {"layout": "elk", "flowchart": {"htmlLabels": false}}}%%
+flowchart TD
+	enter(["Partner opens Territory Radar"])
+	header["Fixed header shows source freshness and view tabs"]
+	view{{"Which view is selected?"}}
+	snap["Weekly Snapshot: Top Picks, By Corridor, Rumor Watch"]
+	all["All Signals: Corridor, Category, Confidence, State, Search"]
+	select(["Partner selects any signal card"])
+	pane["Right reading pane shows full summary and public link"]
+	act{{"Choose an action in the pane"}}
+	state(["Save private Watch, Pin, Dismiss, or Clear"])
+	doc(["Open Ask Doc with signal context prefilled"])
+
+	enter --> header
+	header --> view
+	view -->|"Weekly Snapshot"| snap
+	view -->|"All Signals"| all
+	snap --> select
+	all --> select
+	select --> pane
+	pane --> act
+	act -->|"Track or hide"| state
+	act -->|"Ask Doc"| doc
+
+	class enter,state,doc terminal
+	class header,snap,all stage
+	class pane step
+	class select worker
+	class view,act gate
+
+	classDef stage fill:#dcebf8,stroke:#315675,color:#172939
+	classDef step fill:#edf3f8,stroke:#597187,color:#172939
+	classDef worker fill:#d7f0e8,stroke:#357369,color:#172939
+	classDef gate fill:#fff0c9,stroke:#89641f,color:#172939
+	classDef terminal fill:#f0f0f0,stroke:#666666,color:#172939
