@@ -20,6 +20,7 @@ const step3 = id(22);
 const completionProposal = id(30);
 const emailId = id(40);
 const draftId = id(41);
+const suggestionCount = 30;
 
 before(async () => {
 	await setup();
@@ -69,6 +70,21 @@ before(async () => {
 		insert into next_step (deal_id, owner_party_id, what)
 		select id, '${dell}', 'Example Dell step'
 		from deal where name like 'Example Dell Deal %';
+		-- Joe has a page of email suggestions, each with its own change history
+		insert into activity (id, kind, happened_at)
+		select ('00000000-0000-4000-8000-' || lpad((300 + n)::text, 12, '0'))::uuid, 'email', '2026-05-01'::date + n
+		from generate_series(1, ${suggestionCount}) n;
+		insert into email (activity_id, message_id, conversation_id, sender, subject, body)
+		select id, '<home-review-' || id || '@example.test>', 'home-review-' || id, 'client@example.test',
+			'Plan review', 'Please review the plan.'
+		from activity where id::text like '00000000-0000-4000-8000-0000000003%';
+		insert into email_mailbox (activity_id, user_id)
+		select activity_id, '${joe}' from email where conversation_id like 'home-review-%';
+		insert into activity_about (activity_id, deal_id)
+		select activity_id, '${deal1}' from email where conversation_id like 'home-review-%';
+		insert into proposal (kind, activity_id, activity_kind, deal_id, owner_party_id, proposed_by_job, what, evidence)
+		select 'next_step', activity_id, 'email', '${deal1}', '${joe}', 'old_system', 'Check the plan', 'Please review the plan.'
+		from email where conversation_id like 'home-review-%';
 		set local engine.job = '';
 		set local engine.user_id = '${joe}';
 		insert into home_mark (user_id, next_step_id, disposition, snoozed_until)
@@ -193,5 +209,34 @@ test("readCoveredHome batches partner check, today, and scoped steps into one qu
 	assert.deepEqual(
 		result.reminders.items.map((item) => item.source_id).sort(),
 		[step1, step2, step3].sort(),
+	);
+});
+
+test("readHomeInbox reads review and mark versions in one pass however many suggestions are shown", async () => {
+	const { result, plans } = await readWithPlans(
+		readerUrl,
+		joe,
+		(tx) =>
+			readHomeInbox(tx, joe, "home-inbox.v6", "2026-06-01T14:00:00.000Z"),
+		({ sql }) => sql.includes("draft_groups as ("),
+	);
+	assert.ok("inbox" in result);
+	const suggestions = result.inbox.items.filter((item) =>
+		item.item_id.startsWith("suggestion:"),
+	);
+	assert.equal(suggestions.length, suggestionCount);
+	assert.ok(
+		suggestions.every(
+			(item) => Number(item.base_version.split(":")[0]) > 0,
+		),
+	);
+	const [plan] = plans;
+	assert.ok(plan);
+	const changeLoops = [...planNodes(plan)]
+		.filter((node) => node["Relation Name"] === "change")
+		.reduce((total, node) => total + node["Actual Loops"], 0);
+	assert.ok(
+		changeLoops <= 6,
+		`expected change history read once per table, not once per card; got ${changeLoops} change scans`,
 	);
 });

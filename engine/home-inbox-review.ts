@@ -151,6 +151,14 @@ const mailSource = sql<
 >`coalesce(${mailGroup}, 'conversation:' || lead_email.conversation_id)`;
 const sourceKey = decisionSource("p", mailSource);
 
+// Change rows are read under row security, which keeps a correlated `record = ...` lookup off the change_record index, so read each table's versions in one pass.
+const changeVersions = (table: string, records: RawBuilder<unknown>) => sql`
+	select (c.record ->> 'id')::uuid as record_id, max(c.id) as change_id from change c
+	where c.table_name = ${table}
+		and c.record = any(array(select jsonb_build_object('id', id) from ${records}))
+	group by c.record
+`;
+
 function draftRows(
 	userId: string,
 	mailGroups: RawBuilder<unknown> | undefined,
@@ -164,8 +172,6 @@ function draftRows(
 			select r.id, r.status, r.sent_at, delivery.sent_confirmed, r.failure_reason, r.revision::text as source_version,
 				coalesce(release.scheduled_for = release.ready_at and release.dispatched_at is null
 					and release.review_required_at is null and release.outcome = 'pending', false) as schedule_waiting,
-				(select coalesce(max(id), 0) from change where table_name = 'reply_draft'
-					and record = jsonb_build_object('id', r.id)) as draft_change_id,
 				${mailGroup} as mail_group, 'email:' || md5(${mailGroup}) as mail_card_id,
 				${repliedFromOutlook} as replaced,
 				exists (select from home_mark m where m.user_id = r.owner_user_id
@@ -205,9 +211,11 @@ function draftRows(
 					r.status in ('pending', 'approved', 'failed')
 					or (r.status = 'sent' and (not delivery.sent_confirmed or r.sent_at >= now() - interval '7 days'))
 				)
-		)
+		),
 		-- A replaced or dropped draft keeps its rank so an older draft in the same conversation stays hidden.
-		select * from drafts where position = 1 and not replaced and not dropped
+		shown as (select * from drafts where position = 1 and not replaced and not dropped)
+		select shown.*, coalesce(version.change_id, 0) as draft_change_id
+		from shown left join (${changeVersions("reply_draft", sql`shown`)}) version on version.record_id = shown.id
 	`;
 }
 
@@ -440,8 +448,6 @@ function visibleSuggestions(
 				p.evidence,
 				case when p.kind = 'possible_new_deal' then ${filingScope("p")} end as filing_scope,
 				coalesce(phase.label, lead_stage.label) as decision_label,
-				(select coalesce(max(id), 0) from change where table_name = 'proposal'
-					and record = jsonb_build_object('id', p.id)) as proposal_version,
 				coalesce(d.name, party.name, property.name, property.address, candidate.name,
 					${senderLabel("e")}) as context_label,
 				case when p.activity_kind = 'call' then '/calls?session=' || a.id
@@ -531,13 +537,15 @@ function suggestionRows(dashboard: boolean) {
 			select visible.*,
 				first_value(group_activity_id) over latest_source as latest_activity_id,
 				row_number() over same_source as position,
-				max(proposal_version) over source_group as suggestion_change_id,
+				coalesce(version.change_id, 0) as proposal_version,
+				max(coalesce(version.change_id, 0)) over source_group as suggestion_change_id,
 				array_agg(id) over all_members as member_ids,
 				array_agg(id) filter (where status = 'pending' and kind <> 'email_lead') over all_members as pending_member_ids,
 				md5(string_agg(id::text, ':') filter (where status = 'pending') over all_members) as source_version,
 				jsonb_agg(reference)
 					filter (where status = 'pending' and decision_position = 1 ${dashboard ? sql`and kind <> 'email_lead'` : sql``}) over all_members as suggestions
 			from visible_suggestions visible
+			left join (${changeVersions("proposal", sql`visible_suggestions`)}) version on version.record_id = visible.id
 			window source_group as (partition by activity_kind, source_key), latest_source as (source_group order by (status = 'pending') desc, group_source_at desc, group_activity_id desc),
 			same_source as (source_group order by (status = 'pending') desc, (kind = 'email_lead'), activity_at desc, id),
 			all_members as (same_source rows between unbounded preceding and unbounded following)
@@ -647,21 +655,31 @@ function markedReviews<Row extends ReviewRow>(
 	userId: string,
 	kind: ReviewKind,
 ) {
-	return sql<Row & ReviewMark>`
+	const members =
+		kind === "proposal" ? sql`card.member_ids` : sql`array[card.id]`;
+	return sql<Row & ReviewMark>`select * from (
+		with cards as (${rows}), marks as materialized (
+			select (h.record ->> 'item_id')::uuid as item_id, max(h.id) as mark_version
+			from change h
+			where h.table_name = 'home_mark' and h.record = any(array(
+				select jsonb_build_object('user_id', ${userId}::uuid, 'item_kind', ${kind}::text, 'item_id', member.item_id)
+				from cards card cross join unnest(${members}) member(item_id)
+			))
+			group by h.record
+		)
 		select card.*, history.mark_version::text, coalesce(history.item_id, card.id) as mark_item_id,
 			case when m.snoozed_until > now() then m.snoozed_until end as snoozed_until,
 			m.waiting_reason
-		from (${rows}) card
+		from cards card
 		left join lateral (
-			select member.item_id, max(h.id) as mark_version
-			from unnest(${kind === "proposal" ? sql`card.member_ids` : sql`array[card.id]`}) member(item_id)
-			join change h on h.table_name = 'home_mark'
-				and h.record = jsonb_build_object('user_id', ${userId}::uuid, 'item_kind', ${kind}::text, 'item_id', member.item_id)
-			group by member.item_id order by mark_version desc limit 1
+			select marks.item_id, marks.mark_version
+			from unnest(${members}) member(item_id)
+			join marks on marks.item_id = member.item_id
+			order by marks.mark_version desc limit 1
 		) history on true
 		left join home_mark m on m.user_id = ${userId}::uuid
 			and m.item_kind = ${kind} and m.item_id = coalesce(history.item_id, card.id)
-	`;
+	) marked`;
 }
 
 export async function lockHomeReview(
