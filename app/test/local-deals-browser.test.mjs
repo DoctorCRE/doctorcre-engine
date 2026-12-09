@@ -896,6 +896,7 @@ for (const width of [390,1280]) test(`Undo survives workspace navigation without
   const {page, errors} = await open(t, {width, reducedMotion:'reduce'});
   await page.locator('.kanban-column [data-id="d14"] .card-open').click();
   await page.locator('.deal-path button[data-path-phase="legal"]').click();
+  await freezeClock(page);
   await page.locator('.deal-path-ask button[type="submit"]').click();
   await page.locator('.deal-path-ask').waitFor({state:'detached'});
   await waitForAsync(page, () => document.querySelector('.toast')?.parentElement === document.body);
@@ -912,10 +913,10 @@ for (const width of [390,1280]) test(`Undo survives workspace navigation without
   const box = await undo.boundingBox();
   assert.ok(box && box.x >= 0 && box.y >= 0 && box.x+box.width <= width && box.y+box.height <= 960,'Undo stays inside the viewport while the detail scrolls');
   assert.equal(await undo.evaluate(n=>{const r=n.getBoundingClientRect();return n.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));}),true,'the scrolled detail never covers Undo');
-  await page.clock.runFor(3701);
+  await page.clock.runFor(4411);
   assert.equal(await undo.isEnabled(),true);
   assert.equal(await page.locator('.toast').evaluate(n=>n.classList.contains('is-leaving')),true);
-  await page.clock.runFor(800);
+  await page.clock.runFor(90);
   assert.equal(await page.locator('.toast').count(),0);
   assert.deepEqual(errors,[]);
 });
@@ -924,9 +925,10 @@ for (const width of [390,1280]) test(`move success fades after its hold and Undo
   const {page,errors}=await open(t,{width});
   await page.locator('.kanban-column [data-id="d14"] .card-open').click();
   await page.locator('.deal-path button[data-path-phase="legal"]').click();
+  await freezeClock(page);
   await page.locator('.deal-path-ask button[type="submit"]').click();
   await page.locator('.deal-path-ask').waitFor({state:'detached'});
-  await page.clock.runFor(4201);
+  await page.clock.runFor(4911);
   assert.equal(await page.locator('.toast').evaluate(n=>n.classList.contains('is-leaving')),true,'moves use the ordinary success fade');
   const undo=page.locator('.toast [data-undo]');
   assert.equal(await undo.isEnabled(),true);
@@ -950,6 +952,9 @@ test('legacy next-step writes do not replace structured checklist items',async t
 
 for (const width of [390, 1440]) test(`missing action items stay visible across deal views and refresh at ${width}px`, async t => {
   const { page, errors } = await open(t, { width });
+  // A phone shows only the grouped board; the List view and its rows are a computer's.
+  const phone = width < 768;
+  const openDeal = () => page.locator(phone ? '.kanban-column [data-id="d14"] .card-open' : '.deal-row[data-id="d14"]').click();
   await page.evaluate(async () => {
     const { state } = await import('/js/pipeline.js');
     const { createFixtureClient, createFixtureDealStore } = await import('/js/fixture-client.js');
@@ -970,10 +975,11 @@ for (const width of [390, 1440]) test(`missing action items stay visible across 
     await refresh(page);
     const card = page.locator('.kanban-column [data-id="d14"]');
     assert.equal(await card.getByText('No next step set', { exact: true }).count(), 0);
-    await showView(page, 'list');
-    const row = page.locator('.deal-row[data-id="d14"]');
-    assert.equal(await row.getByText('Next step missing', { exact: true }).isVisible(), true);
-    await row.click();
+    if (!phone) {
+      await showView(page, 'list');
+      assert.equal(await page.locator('.deal-row[data-id="d14"]').getByText('Next step missing', { exact: true }).isVisible(), true);
+    }
+    await openDeal();
     const snapshot = page.locator('.deal-opening-snapshot');
     await snapshot.waitFor();
     assert.equal(await snapshot.getByText('No next step or key date set.', { exact: true }).isVisible(), true);
@@ -990,17 +996,19 @@ for (const width of [390, 1440]) test(`missing action items stay visible across 
     await mkdir(new URL('out/test-artifacts/next-step-gap/', root), { recursive: true });
     if (value === null) await page.screenshot({ path: new URL(`out/test-artifacts/next-step-gap/${width}-detail.png`, root).pathname });
     await page.getByRole('button', { name: 'Back to deals', exact: true }).click();
-    await showView(page, 'board');
+    if (!phone) await showView(page, 'board');
   }
   await page.evaluate(() => { window.demoNextStep = { text: 'Confirm the demo appointment' }; window.demoItems = [{ id: 'demo-gap-item', title: window.demoNextStep.text, status: 'open', due_on: null, bullets: [] }]; });
   await refresh(page);
   assert.equal(await page.locator('.kanban-column [data-id="d14"]').getByText('Confirm the demo appointment', { exact: true }).count(), 0);
-  await showView(page, 'list');
-  const row = page.locator('.deal-row[data-id="d14"]');
-  assert.equal(await row.getByText('Confirm the demo appointment', { exact: true }).isVisible(), true);
-  assert.equal(await row.getByText('Next step missing', { exact: true }).count(), 0);
+  if (!phone) {
+    await showView(page, 'list');
+    const row = page.locator('.deal-row[data-id="d14"]');
+    assert.equal(await row.getByText('Confirm the demo appointment', { exact: true }).isVisible(), true);
+    assert.equal(await row.getByText('Next step missing', { exact: true }).count(), 0);
+  }
   await page.evaluate(() => { window.demoNextStep = null; window.demoParked = true; });
-  await row.click();
+  await openDeal();
   await page.locator('.deal-opening-snapshot').waitFor();
   assert.equal(await page.locator('#recordPanel').getByText('Next step missing', { exact: true }).count(), 0);
   await page.getByRole('button', { name: 'Back to deals', exact: true }).click();
@@ -1214,14 +1222,15 @@ test('parked deals stay hidden until Display shows the Parked lane, the headline
   });
 });
 
-test('the Deals header refresh updates the footer timestamp', async t => {
+test('the status line refresh updates its timestamp and the Deals header shows no clock', async t => {
   const { page, errors } = await open(t, { width: 1440 });
-  const band = await page.locator('.dealroom-heading').evaluate(node => {
-    const visible = [...node.querySelectorAll('button, time, .as-of')].filter(n => n.getClientRects().length && getComputedStyle(n).visibility !== 'hidden');
-    return { refresh: visible.filter(n => n.matches('[data-layout-refresh]') && Boolean(n.querySelector('svg.app-refresh-icon'))).length, clocks: visible.filter(n => /\d:\d\d/.test(n.textContent)).length };
+  const band = await page.evaluate(() => {
+    const visible = selector => [...document.querySelectorAll(selector)].filter(n => n.getClientRects().length && getComputedStyle(n).visibility !== 'hidden');
+    return { refresh: visible('#appStatusLine [data-layout-refresh]').filter(n => n.querySelector('svg.app-refresh-icon')).length,
+      clocks: visible('.deals-header :is(button, time, .as-of)').filter(n => /\d:\d\d/.test(n.textContent)).length };
   });
   assert.deepEqual(band, { refresh: 1, clocks: 0 });
-  const stamp = page.locator('footer #boardAsOf');
+  const stamp = page.locator('#appStatusLine #boardAsOf');
   const before = await stamp.textContent();
   assert.match(before, /^Updated /);
   await page.clock.fastForward(61_000);
@@ -1282,9 +1291,9 @@ test('Park and Revive keep the reason, note, date and original phase on the new 
 
     await page.locator('#recordPanel').waitFor({ state: 'hidden' });
     await showParked(page);
-    const parked = page.locator('.parked-card[data-id="d14"]');
+    const parked = page.locator('[data-column="parked"] [data-id="d14"]');
     await parked.getByText('Parked', { exact: true }).waitFor();
-    assert.equal((await parked.innerText()).replace(/\s+/g, ' '), `${dealName} Parked J Owner: Joe`);
+    assert.equal((await parked.innerText()).replace(/\s+/g, ' '), `${dealName} J Owner: Joe Parked`);
     assert.equal(await originalColumn.locator('[data-id="d14"]').count(), 0);
     await parked.screenshot({ path: new URL(`${width}-card.png`, artifacts).pathname });
     await parked.getByRole('button', { name: dealName, exact: true }).press('Enter');
@@ -1308,7 +1317,7 @@ test('Park and Revive keep the reason, note, date and original phase on the new 
     await openDeal.waitFor();
     assert.equal(await parked.count(), 0);
 
-    const automatic = page.locator('.parked-card[data-id="d06"]');
+    const automatic = page.locator('[data-column="parked"] [data-id="d06"]');
     await automatic.waitFor();
     assert.equal(await automatic.getByText('Parked automatically', { exact: true }).count(), 0);
     await automatic.screenshot({ path: new URL(`${width}-import-card.png`, artifacts).pathname });

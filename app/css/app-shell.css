@@ -705,6 +705,8 @@ body.has-app-layout:has(.toast) .receipt-dock { display: none; }
   .app-layout-main :is(button, input, select, textarea, summary, [role="button"]):not(.v2-chip button, .v2-segment) { min-block-size: 44px; touch-action: manipulation; }
   .app-layout-main :is(.v2-sheet, .shared-record-panel) { max-inline-size: 100%; }
   .has-app-layout .stage-columns, .has-app-layout #panelBody { grid-template-columns: 1fr; }
+  /* A scripted scroll lands at once; animated, the page moves under the next tap. */
+  :root { scroll-behavior: auto; }
 }
 
 :root[data-motion="reduced"] { scroll-behavior: auto; }
