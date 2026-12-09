@@ -132,7 +132,7 @@ test("formatSummary renders a clean run", () => {
 			"",
 			"### Mutation Sample Results",
 			"",
-			"No changed lines were sampled.",
+			"No mutation results.",
 			"",
 		].join("\n"),
 	);

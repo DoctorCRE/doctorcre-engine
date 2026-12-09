@@ -148,7 +148,7 @@ function listOrNone<T>(render: (item: T) => string) {
 }
 
 function mutationLines(items: MutationOutcome[]): string[] {
-	if (!items.length) return ["No changed lines were sampled."];
+	if (!items.length) return ["No mutation results."];
 	const survived = items.filter((item) => item.result === "survived");
 	return [
 		`${items.length - survived.length} killed, ${survived.length} survived of ${items.length} sampled.`,
@@ -261,7 +261,8 @@ function runMutationSample(options: Options): Section<MutationOutcome> {
 		collectMutableLines(git("diff", "-U0", `${options.base}..${options.head}`)),
 		options.maxMutations,
 	);
-	if (!lines.length) return { items: [], notes: [] };
+	if (!lines.length)
+		return { items: [], notes: ["No mutable changed lines to sample."] };
 	const run = spawnSync(process.execPath, ["scripts/mutate.ts"], {
 		input: lines.map(({ file, line }) => `${file}:${line}\n`).join(""),
 		encoding: "utf8",
@@ -269,17 +270,24 @@ function runMutationSample(options: Options): Section<MutationOutcome> {
 		maxBuffer: 16 * 1024 * 1024,
 	});
 	const items = parseMutationOutput(run.stdout ?? "");
-	const notes = [
-		...(run.status === 0
-			? []
-			: [`mutate.ts exited with ${run.status ?? run.signal}.`]),
-		...(items.length < lines.length
-			? [
-					`${lines.length - items.length} sampled lines had no result (no matching tests).`,
-				]
-			: []),
-	];
-	return { items, notes };
+	if (run.status !== 0)
+		return {
+			items,
+			notes: [
+				`mutate.ts stopped (${run.status ?? run.signal}): ${firstLine(run.stderr ?? "")}`,
+			],
+		};
+	const missing = lines.length - items.length;
+	return {
+		items,
+		notes: missing
+			? [`${missing} of ${lines.length} sampled lines had no matching tests.`]
+			: [],
+	};
+}
+
+function firstLine(text: string): string {
+	return text.trim().split("\n")[0] ?? "";
 }
 
 function guarded<T>(run: () => Section<T>): Section<T> {
@@ -287,7 +295,7 @@ function guarded<T>(run: () => Section<T>): Section<T> {
 		return run();
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error);
-		return { items: [], notes: [`Section failed: ${message.split("\n")[0]}`] };
+		return { items: [], notes: [`Section failed: ${firstLine(message)}`] };
 	}
 }
 
