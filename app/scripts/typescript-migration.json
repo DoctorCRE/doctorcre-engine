@@ -632,7 +632,6 @@
     "src/ui/workspace-zoom.tsx": "2fe929080c90a916411fef82b8e9d8d119686048b37c08da16539b0e9d6231df",
     "tests/journeys/w15-invoices.e2e.ts": "78085b4edb9551f10b36886505633550db575f17a8c4b6f949816c41ca2668a0",
     "tests/regressions/network-isolation.e2e.ts": "62cfb3ba12a83f864c6c2d1947d7abe1c9b190f7544b52c90f65b9c6d04d3236",
-    "tests/regressions/qa-002-light-titles.e2e.ts": "8f8ba9ef0e127d788f7601ca871ae3fd5e360d042b6ab4fe4bae0011896beb69",
     "tests/regressions/qa-003-deals-failure.e2e.ts": "c6012b43c76ec4369638767030814d69469d74ad1c2364c7b01b013e8e5a05cc",
     "tests/regressions/qa-016-leads-sign-in.e2e.ts": "f364ddb27357de99d86b80b5e1bb191cd1a66445e7e3f40c2feebb0f5bb4414e",
     "tests/regressions/qa-017-vendor-error-semantics.e2e.ts": "781ca214bd02876c8459ee3575690c50b6d4393733769f10da9ac49e08638f58",

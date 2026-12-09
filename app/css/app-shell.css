@@ -605,12 +605,13 @@ body.has-app-layout:has(.toast) .receipt-dock { display: none; }
   :root, :root[data-sidebar-mode] { --layout-rail: 0px; --layout-bottom: calc(56px + env(safe-area-inset-bottom)); --topbar-height: var(--mobile-topbar-height); }
   body.has-app-layout, html[data-first-paint] body { padding: 0 0 var(--layout-bottom) !important; overflow-x: clip; }
   #appShell { inset: auto 0 0; inline-size: 100%; }
-  .app-shell-header { display: contents; }
+  .app-shell-header { display: contents; --sidebar-rail: 0; }
   .app-shell-header > :is(.app-shell-brand-row, .app-shell-navigation) { display: none; }
   .app-shell-tools, .app-shell-account {
     position: fixed;
     inset: 4px 48px auto auto;
     display: flex;
+    flex-direction: row;
     align-items: center;
     gap: 0;
   }
