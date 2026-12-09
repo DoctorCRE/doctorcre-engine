@@ -1094,7 +1094,8 @@ for (const layout of viewports) {
     await queueRow(page, /Example post 3 for/).click();
     await detail(page).getByText(ownerB.name, { exact: true }).waitFor();
     await detail(page).getByText(`Read only. Owned by ${ownerB.name}.`, { exact: true }).waitFor();
-    assert.deepEqual(await paneButtons(page), ["Details", "Doc", "Close"]);
+    // A read-only post keeps only view controls: the pane tabs, Close and the feed preview.
+    assert.deepEqual(await paneButtons(page), ["Details", "Doc", "Close", "Full", "Feed"]);
     await page.keyboard.press("Escape");
     await tab("LinkedIn day 7");
     const missingNumbers = page.getByRole("list", { name: "Missing day-7 numbers" });
@@ -1826,12 +1827,12 @@ test("a company post is read only in its owner view and reviewable in Mine", asy
   const page = await openMarketing(t, viewports[0], engine, `partner=${company.id}&post=${id(8)}`);
   const panel = workspace(page);
   await panel.getByText("Needs review", { exact: true }).waitFor();
-  assert.deepEqual(await paneButtons(page), ["Details", "Doc", "Close"]);
+  assert.deepEqual(await paneButtons(page), ["Details", "Doc", "Close", "Full", "Feed"]);
   await queueRow(page, /Example post 5 for/)
     .or(card(page, /Example post 5 for/))
     .click();
   await panel.getByText("Scheduled", { exact: true }).waitFor();
-  assert.deepEqual(await paneButtons(page), ["Details", "Doc", "Close"]);
+  assert.deepEqual(await paneButtons(page), ["Details", "Doc", "Close", "Full", "Feed"]);
 
   await partnerButton(page, "Mine").click();
   await panel.getByRole("button", { name: "Edit", exact: true }).waitFor();
@@ -2176,6 +2177,164 @@ test("failed posts say why in plain words", async (t) => {
   await queueRow(page, /Example post 6 for/).click();
   await detail(page).getByText("Failed: X refused it", { exact: true }).waitFor();
   assert.equal(await page.getByText(/_refused_|needs_sign_in|delivery_unconfirmed/).count(), 0);
+});
+
+const reelPath = `/api/engine/marketing/media/${id(13)}`;
+const reelPost = (sequence: number) =>
+  post(sequence, {
+    platform: "instagram",
+    social_account_id: id(100),
+    account_handle: "example-instagram-a",
+    format: "video",
+    text: { version: 1, body: `Example Reel ${sequence} caption.` },
+    media: [{ position: 1, document_id: id(13), media_type: "video/mp4", filename: "example-reel.mp4" }],
+  });
+/** The fixture serves no real video, so a test gives the element its shape and announces the metadata. */
+const loadVideo = (page: Page, width: number, height: number) =>
+  detail(page)
+    .locator("video")
+    .evaluate(
+      (video, [width, height]) => {
+        Object.defineProperty(video, "videoWidth", { configurable: true, value: width });
+        Object.defineProperty(video, "videoHeight", { configurable: true, value: height });
+        video.dispatchEvent(new Event("loadedmetadata"));
+      },
+      [width, height],
+    );
+
+for (const layout of viewports)
+  test(`a video post plays inline and only a vertical Reel offers Safe zones on ${layout.name}`, async (t) => {
+    const engine = freshEngine();
+    engine.posts = [reelPost(4)];
+    const page = await openMarketing(t, layout, engine);
+    await queueRow(page, /Example Reel 4/).click();
+    const video = detail(page).locator("video[controls][playsinline]");
+    await video.waitFor({ state: "attached" });
+    assert.equal(await video.getAttribute("src"), reelPath);
+    assert.equal(await video.getAttribute("preload"), "metadata");
+    assert.equal(await video.getAttribute("aria-label"), "Slide 1");
+    assert.equal(await detail(page).locator("iframe").count(), 0);
+    const safeZones = detail(page).getByRole("button", { name: "Safe zones", exact: true });
+    const zones = detail(page).locator(".marketing-safe-zones > span");
+    assert.equal(await safeZones.count(), 0, "no Safe zones before the video's shape is known");
+
+    await loadVideo(page, 1080, 1920);
+    await safeZones.click();
+    assert.equal(await safeZones.getAttribute("aria-pressed"), "true");
+    assert.deepEqual(await zones.evaluateAll((spans) => spans.map((span) => span.getAttribute("data-zone"))), [
+      "top",
+      "bottom",
+      "side",
+    ]);
+    assert.deepEqual(await zones.allTextContents(), ["Top bar", "Caption and buttons", "Like · Comment · Share"]);
+    assert.equal(await detail(page).locator(".marketing-safe-zones").getAttribute("aria-hidden"), "true");
+    // Each ghost covers its share of the frame: top and bottom bands by height, the side column by width.
+    const shares = await detail(page)
+      .locator(".marketing-safe-zones")
+      .evaluate((frame) => {
+        const box = frame.getBoundingClientRect();
+        const zone = (name: string) => {
+          const rect = frame.querySelector(`[data-zone="${name}"]`)?.getBoundingClientRect();
+          return rect
+            ? { top: rect.top - box.top, right: box.right - rect.right, width: rect.width, height: rect.height }
+            : null;
+        };
+        const [top, bottom, side] = [zone("top"), zone("bottom"), zone("side")];
+        const share = (value: number | undefined, of: number) => Math.round(((value ?? 0) / of) * 100);
+        return {
+          top: share(top?.height, box.height),
+          bottom: share(bottom?.height, box.height),
+          side: share(side?.width, box.width),
+          sideTop: share(side?.top, box.height),
+          sideRight: share(side?.right, box.width),
+          sideHeight: share(side?.height, box.height),
+        };
+      });
+    assert.deepEqual(shares, { top: 14, bottom: 20, side: 15, sideTop: 14, sideRight: 0, sideHeight: 66 });
+    assert.ok(await noOverflow(page), "no horizontal overflow with the zones on");
+    await safeZones.click();
+    assert.equal(await safeZones.getAttribute("aria-pressed"), "false");
+    assert.equal(await zones.count(), 0);
+
+    await safeZones.click();
+    await zones.first().waitFor();
+    await loadVideo(page, 1920, 1080);
+    await safeZones.waitFor({ state: "detached" });
+    assert.equal(await zones.count(), 0, "the zones leave with the button when the video turns out landscape");
+    assert.ok(await noOverflow(page), "no horizontal overflow");
+  });
+
+test("Feed folds a long Facebook caption behind more, and editing shows it whole", async (t) => {
+  const engine = freshEngine();
+  const body = `Example Facebook caption. ${"Demo practices weigh a second office. ".repeat(5)}`.trim();
+  assert.ok(Array.from(body).length >= 200);
+  engine.posts = [post(4, { platform: "facebook", text: { version: 1, body } })];
+  const page = await openMarketing(t, viewports[0], engine);
+  await queueRow(page, /Example Facebook caption/).click();
+  const previewMode = detail(page).getByRole("group", { name: "Preview" });
+  const caption = detail(page).locator(".marketing-caption");
+  assert.equal(
+    await previewMode.getByRole("button", { name: "Full", exact: true }).getAttribute("aria-pressed"),
+    "true",
+  );
+  assert.equal(await caption.textContent(), body);
+
+  await previewMode.getByRole("button", { name: "Feed", exact: true }).click();
+  assert.equal(
+    await previewMode.getByRole("button", { name: "Feed", exact: true }).getAttribute("aria-pressed"),
+    "true",
+  );
+  await caption.getByText("… more", { exact: true }).waitFor();
+  const shown = (await caption.textContent())?.replace(/… more$/, "") ?? "";
+  assert.ok(Array.from(shown).length <= 125 && body.startsWith(`${shown} `), shown);
+  await detail(page)
+    .getByText(`Facebook folds at 125 characters · ${Array.from(body).length - Array.from(shown).length} hidden`, {
+      exact: true,
+    })
+    .waitFor();
+
+  await detail(page).getByRole("button", { name: "Edit", exact: true }).click();
+  assert.equal(await detail(page).getByLabel("Caption").inputValue(), body);
+  assert.equal(await detail(page).getByText("… more").count(), 0);
+  await detail(page)
+    .getByText(`${Array.from(body).length} characters`, { exact: true })
+    .waitFor();
+  await detail(page).getByRole("button", { name: "Discard edits", exact: true }).click();
+  await caption.getByText("… more", { exact: true }).waitFor();
+  await previewMode.getByRole("button", { name: "Full", exact: true }).click();
+  assert.equal(await caption.textContent(), body);
+});
+
+test("an Instagram carousel in Feed shows where a reshow opens, and X has no feed preview", async (t) => {
+  const engine = freshEngine();
+  engine.posts = [
+    post(4, {
+      platform: "instagram",
+      social_account_id: id(100),
+      account_handle: "example-instagram-a",
+      text: { version: 1, body: "Example carousel caption." },
+      media: [media(21, 1), media(22, 2), media(23, 3)],
+    }),
+    post(5, { platform: "x", text: { version: 1, body: `Example X post. ${"Demo words. ".repeat(20)}`.trim() } }),
+  ];
+  const page = await openMarketing(t, viewports[0], engine);
+  await queueRow(page, /Example carousel caption/).click();
+  await detail(page).getByText("Slide 1 of 3", { exact: true }).waitFor();
+  const reshow = detail(page).getByText("Reshow opens on slide 2", { exact: true });
+  const showSlide2 = detail(page).locator(".marketing-actions").getByRole("button", { name: "Show slide 2" });
+  assert.equal(await reshow.count(), 0, "Full mode never shows the reshow hint");
+  await detail(page).getByRole("group", { name: "Preview" }).getByRole("button", { name: "Feed" }).click();
+  await reshow.waitFor();
+  await showSlide2.click();
+  await detail(page).getByText("Slide 2 of 3", { exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+
+  await queueRow(page, /Example X post/).click();
+  await detail(page)
+    .getByText(/Example X post/)
+    .waitFor();
+  assert.equal(await detail(page).getByRole("group", { name: "Preview" }).count(), 0);
+  assert.equal(await detail(page).getByText("… more").count(), 0);
 });
 
 /** Visible Marketing controls and links narrower or shorter than a 44px tap target. */

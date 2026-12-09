@@ -1,7 +1,16 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { mineStatus, resolvePartnerView, syncFor, syncNoticeFor, teamSnapshot } from "../src/ui/marketing-view.ts";
+import {
+  feedFold,
+  feedFolds,
+  mineStatus,
+  reelSafeZones,
+  resolvePartnerView,
+  syncFor,
+  syncNoticeFor,
+  teamSnapshot,
+} from "../src/ui/marketing-view.ts";
 
 const state = JSON.parse(
   readFileSync(new URL("../../docs/marketing-ui-v2/replay-starting-state.json", import.meta.url), "utf8"),
@@ -117,4 +126,73 @@ test("the Mine strip counts shared company accounts with the partner's own", () 
   const later = mineStatus({ posts: minePosts, accounts: mineAccounts, now: "2026-12-06T00:00:00Z" });
   assert.equal(later.next_auto_publish?.id, id(207));
   assert.equal(mineStatus({ posts: [], accounts: mineAccounts, now: state.now }).next_auto_publish, null);
+});
+
+const words = (count: number) => Array.from({ length: count }, (_, index) => `word${index}`).join(" ");
+
+test("Facebook and Instagram fold at 125 characters and LinkedIn at 210", () => {
+  for (const [platform, { chars }] of Object.entries(feedFolds)) {
+    const body = "a".repeat(chars + 40);
+    assert.deepEqual(feedFold(platform, body), { shown: "a".repeat(chars), hidden: 40, limit: chars }, platform);
+  }
+});
+
+test("a caption that fits shows whole, and X or an unknown platform never folds", () => {
+  for (const [platform, { chars }] of Object.entries(feedFolds)) {
+    assert.equal(feedFold(platform, "Demo caption that fits."), null, platform);
+    assert.equal(feedFold(platform, "a".repeat(chars)), null, platform);
+  }
+  assert.equal(feedFold("x", "a".repeat(400)), null);
+  assert.equal(feedFold("threads", "a".repeat(400)), null);
+  assert.equal(feedFold("toString", "a".repeat(400)), null);
+});
+
+test("LinkedIn folds at the end of the third line when that comes first", () => {
+  const body = "Demo line one\nDemo line two\nDemo line three\nDemo line four";
+  assert.deepEqual(feedFold("linkedin", body), {
+    shown: "Demo line one\nDemo line two\nDemo line three",
+    hidden: Array.from("\nDemo line four").length,
+    limit: 210,
+  });
+  assert.equal(feedFold("linkedin", "Demo line one\nDemo line two\nDemo line three"), null);
+  // Facebook counts characters only, so the same four short lines fit.
+  assert.equal(feedFold("facebook", body), null);
+});
+
+test("a cut inside a word backs up to the space before it, within 20 characters", () => {
+  const body = words(40);
+  const fold = feedFold("facebook", body);
+  assert.ok(fold);
+  assert.ok(Array.from(fold.shown).length <= 125);
+  assert.ok(body.startsWith(`${fold.shown} `), "ends on a whole word");
+  assert.equal(fold.hidden, Array.from(body).length - Array.from(fold.shown).length);
+  // A word longer than 20 characters is cut at the limit rather than backing up across it.
+  const long = `Demo ${"x".repeat(200)}`;
+  assert.equal(feedFold("instagram", long)?.shown, Array.from(long).slice(0, 125).join(""));
+});
+
+test("folds count characters, so emoji never split", () => {
+  const body = "🦷".repeat(130);
+  assert.deepEqual(feedFold("instagram", body), { shown: "🦷".repeat(125), hidden: 5, limit: 125 });
+});
+
+test("the Reel safe zones in marketing.css match reelSafeZones", () => {
+  const css = readFileSync(new URL("../css/marketing.css", import.meta.url), "utf8");
+  const rule = (zone: string) => {
+    const body = new RegExp(`\\.marketing-safe-zones > \\[data-zone="${zone}"\\] \\{([^}]*)\\}`).exec(css)?.[1];
+    assert.ok(body, `rule for ${zone}`);
+    return (property: string) => {
+      const value = new RegExp(`(?:^|[;\\s])${property}:\\s*([\\d.]+)%`).exec(body)?.[1];
+      assert.ok(value, `${zone} ${property}`);
+      return Number(value) / 100;
+    };
+  };
+  const top = rule("top");
+  const bottom = rule("bottom");
+  const side = rule("side");
+  assert.deepEqual({ top: top("block-size"), bottom: bottom("block-size"), side: side("width") }, { ...reelSafeZones });
+  assert.deepEqual(
+    { top: side("top"), bottom: side("bottom") },
+    { top: reelSafeZones.top, bottom: reelSafeZones.bottom },
+  );
 });
