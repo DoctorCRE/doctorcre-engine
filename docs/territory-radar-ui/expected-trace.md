@@ -245,25 +245,25 @@ The partner ends on the sign-in notice with `Session: Retired` and `Read: Hidden
 
 The runner copies this table to its own log. Status is `pass`, `fail-first` (the inputs matched the trace), `fail-after-stand-in` (name the changed input) or `not-exercised`. `tw check-trace <trace> --run <log>` checks it, and `--unaided` checks the rerun.
 
-| Row | Actual and evidence | Input differences | Status | Stand-in applied and what was left over |
-| --- | --- | --- | --- | --- |
-| S01 | {{fill: result, field or halt, with evidence}} | none | pass | none |
-| S02 | {{fill: result, field or halt, with evidence}} | none | pass | none |
-| S03 | {{fill: result, field or halt, with evidence}} | none | pass | none |
-| S04 | {{fill: result, field or halt, with evidence}} | none | pass | none |
-| S05 | {{fill: result, field or halt, with evidence}} | none | pass | none |
-| S06 | {{fill: result, field or halt, with evidence}} | none | pass | none |
-| S07 | {{fill: result, field or halt, with evidence}} | none | pass | none |
-| S08 | {{fill: result, field or halt, with evidence}} | none | pass | none |
-| S09 | {{fill: result, field or halt, with evidence}} | none | pass | none |
-| S10 | {{fill: result, field or halt, with evidence}} | none | pass | none |
-| S11 | {{fill: result, field or halt, with evidence}} | none | pass | none |
-| S12 | {{fill: result, field or halt, with evidence}} | none | pass | none |
-| S13 | {{fill: result, field or halt, with evidence}} | none | pass | none |
-| S14 | {{fill: result, field or halt, with evidence}} | none | pass | none |
-| S15 | {{fill: result, field or halt, with evidence}} | none | pass | none |
-| S16 | {{fill: result, field or halt, with evidence}} | none | pass | none |
-| S17 | {{fill: result, field or halt, with evidence}} | none | pass | none |
-| S18 | {{fill: result, field or halt, with evidence}} | none | pass | none |
-| S19 | {{fill: result, field or halt, with evidence}} | none | pass | none |
-| S20 | {{fill: result, field or halt, with evidence}} | none | pass | none |
+| Row | Actual and evidence                            | Input differences | Status | Stand-in applied and what was left over |
+| --- | ---------------------------------------------- | ----------------- | ------ | --------------------------------------- |
+| S01 | {{fill: result, field or halt, with evidence}} | none              | pass   | none                                    |
+| S02 | {{fill: result, field or halt, with evidence}} | none              | pass   | none                                    |
+| S03 | {{fill: result, field or halt, with evidence}} | none              | pass   | none                                    |
+| S04 | {{fill: result, field or halt, with evidence}} | none              | pass   | none                                    |
+| S05 | {{fill: result, field or halt, with evidence}} | none              | pass   | none                                    |
+| S06 | {{fill: result, field or halt, with evidence}} | none              | pass   | none                                    |
+| S07 | {{fill: result, field or halt, with evidence}} | none              | pass   | none                                    |
+| S08 | {{fill: result, field or halt, with evidence}} | none              | pass   | none                                    |
+| S09 | {{fill: result, field or halt, with evidence}} | none              | pass   | none                                    |
+| S10 | {{fill: result, field or halt, with evidence}} | none              | pass   | none                                    |
+| S11 | {{fill: result, field or halt, with evidence}} | none              | pass   | none                                    |
+| S12 | {{fill: result, field or halt, with evidence}} | none              | pass   | none                                    |
+| S13 | {{fill: result, field or halt, with evidence}} | none              | pass   | none                                    |
+| S14 | {{fill: result, field or halt, with evidence}} | none              | pass   | none                                    |
+| S15 | {{fill: result, field or halt, with evidence}} | none              | pass   | none                                    |
+| S16 | {{fill: result, field or halt, with evidence}} | none              | pass   | none                                    |
+| S17 | {{fill: result, field or halt, with evidence}} | none              | pass   | none                                    |
+| S18 | {{fill: result, field or halt, with evidence}} | none              | pass   | none                                    |
+| S19 | {{fill: result, field or halt, with evidence}} | none              | pass   | none                                    |
+| S20 | {{fill: result, field or halt, with evidence}} | none              | pass   | none                                    |
