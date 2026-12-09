@@ -1,8 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useState } from "react";
+import { formatClock } from "../primitives/formatters.ts";
 import { object } from "./inbox";
 import type { MeetingRead } from "./meetings";
-import { TileIcon } from "./tile-icon.tsx";
 import { ended, type MeetingRow, meetingRows, nextChange, nowLine } from "./today-lines.ts";
 
 const sibling = (path: string) => import(new URL(path, import.meta.url).href);
@@ -51,23 +51,23 @@ function upcomingLabel(startIso: string, now: number): string | null {
   if (deltaMin < 60) return `In ${deltaMin}m`;
   const hours = Math.floor(deltaMin / 60);
   const mins = deltaMin % 60;
-  return mins ? `${hours}h ${mins}m` : `${hours}h`;
+  return mins ? `In ${hours}h ${mins}m` : `In ${hours}h`;
 }
 
-export function formatMeetingTime(meeting: MeetingRow["meeting"]): string {
+function formatMeetingTime(meeting: MeetingRow["meeting"]): string {
   return meeting.all_day === true ? "All day" : clock.format(new Date(meeting.start));
 }
 
-export function meetingAttendees(meeting: MeetingRow["meeting"]): string[] {
+function meetingAttendees(meeting: MeetingRow["meeting"]): string[] {
   const attendees = Array.isArray(meeting.attendees) ? meeting.attendees.filter(object) : [];
   return attendees.map((person) => (text(person.name) ? person.name : person.email)).filter(text);
 }
 
-export function meetingDealHref(meeting: MeetingRow["meeting"]): string | undefined {
+function meetingDealHref(meeting: MeetingRow["meeting"]): string | undefined {
   return href(meeting.open_url);
 }
 
-export function meetingMatches(meeting: MeetingRow["meeting"]): { name: string; url: string }[] {
+function meetingMatches(meeting: MeetingRow["meeting"]): { name: string; url: string }[] {
   const matches = Array.isArray(meeting.possible_deals) ? meeting.possible_deals.filter(object) : [];
   return matches.flatMap((match) => {
     const url = href(match.open_url);
@@ -80,25 +80,25 @@ function MeetingLine({ row: { meeting }, now, isNext }: { row: MeetingRow; now: 
   const deal = meetingDealHref(meeting);
   const matches = meetingMatches(meeting);
   const past = ended(meeting, now);
-  const soon = !past && meeting.all_day !== true ? upcomingLabel(meeting.start, now) : null;
+  const current = !past && meeting.all_day !== true && Date.parse(meeting.start) <= now;
+  const status = past ? "Ended" : current ? "Now" : isNext ? upcomingLabel(meeting.start, now) : null;
   return (
     <details className="home-today-row" data-ended={past || undefined}>
-      <summary>
+      <summary className="v2-row">
         <time className="home-today-time" dateTime={meeting.start}>
           {formatMeetingTime(meeting)}
         </time>
-        <span className="home-today-title">{meeting.title}</span>
-        {text(meeting.context_label) && (
-          <span className="home-today-context">
-            <span className="sr-only"> · </span>
-            {meeting.context_label}
+        <span className="home-event-copy">
+          <span className="v2-row-title">{meeting.title}</span>
+          <span className="v2-row-meta">
+            {text(meeting.context_label) && <span>{meeting.context_label}</span>}
+            {status && (
+              <span className="v2-tag" data-status={current ? "ok" : undefined}>
+                {status}
+              </span>
+            )}
           </span>
-        )}
-        {past ? (
-          <span className="home-today-mark">Ended</span>
-        ) : (
-          soon && <span className={isNext ? "home-today-mark home-today-next" : "home-today-mark"}>{soon}</span>
-        )}
+        </span>
       </summary>
       <p>
         {meeting.title}
@@ -137,122 +137,124 @@ export function useMeetingRows(data: MeetingRead | undefined, today: string): Me
   return view.rows;
 }
 
-/** The day's tours, then its meetings in time order, auto-sized with a line at the current time. */
-export function TodayMeetings({
+export function NextMeeting({
   rows,
   today,
-  toursData,
-  toursPending,
-  toursError,
-  onOpenModal,
+  now = Date.now(),
+  className = "home-next",
+  unavailable = false,
+  pending = false,
 }: {
   rows: readonly MeetingRow[];
   today: string;
-  toursData: readonly TodayTour[] | undefined;
-  toursPending: boolean;
-  toursError: boolean;
-  onOpenModal?: ((opener: HTMLElement) => void) | undefined;
+  now?: number;
+  className?: string;
+  unavailable?: boolean;
+  pending?: boolean;
 }) {
-  const [, setClock] = useState(0);
+  const meeting = rows[nowLine(rows, now)]?.meeting;
+  return (
+    <a className={`v2-btn v2-btn--quiet ${className}`} href={`/calendar?view=day&d=${today}`}>
+      <strong>Next</strong>
+      <span>
+        {meeting?.title ?? (unavailable ? "Meetings unavailable" : pending ? "Loading…" : "No more meetings today")}
+      </span>
+      {meeting && <time dateTime={meeting.start}>{formatMeetingTime(meeting)}</time>}
+    </a>
+  );
+}
+
+export function DayRail({
+  rows,
+  today,
+  tours,
+  pending,
+  failed,
+  toursError,
+  expanded,
+  children,
+}: {
+  rows: readonly MeetingRow[];
+  today: string;
+  tours: readonly TodayTour[];
+  pending: boolean;
+  failed: boolean;
+  toursError: boolean;
+  expanded: boolean;
+  children: ReactNode;
+}) {
+  const [, redrawClock] = useState(0);
   const now = Date.now();
-  const redraw = nextChange(rows, now);
+  const redraw = Math.min(nextChange(rows, now), now + 60_000 - (now % 60_000));
   useEffect(() => {
-    if (!Number.isFinite(redraw)) return;
-    // eslint-disable-next-line no-restricted-syntax -- One timer for the next meeting start or end, cleared when the rows change.
-    const timer = window.setTimeout(() => setClock((tick) => tick + 1), Math.max(0, redraw - Date.now()));
+    // eslint-disable-next-line no-restricted-syntax -- One timer for the next meeting or minute, cleared when the day rail unmounts.
+    const timer = window.setTimeout(() => redrawClock((tick) => tick + 1), Math.max(0, redraw - Date.now()));
     return () => window.clearTimeout(timer);
   }, [redraw]);
-
-  const tourRows = toursData ?? [];
-  const count = tourRows.length + rows.length;
-  const showCount = !toursError || count > 0;
-  const calendar = `/calendar?${new URLSearchParams({ view: "day", d: today })}`;
-  const line = nowLine(rows, now);
-  const timed = rows.some(({ meeting }) => meeting.all_day !== true);
-  const nextRow = rows.find(({ meeting }) => !ended(meeting, now) && meeting.all_day !== true);
-
+  const marker = nowLine(rows, now);
+  const calendar = `/calendar?view=day&d=${today}`;
+  const timeLine = (
+    <div className="home-now-line">
+      <span className="home-now-dot" aria-hidden="true" />
+      <span>Now {formatClock(new Date(now))}</span>
+    </div>
+  );
   return (
-    <section className="home-slice home-bento-tile home-today" aria-label="Today's Schedule" aria-busy={toursPending}>
-      <header className="home-tile-head">
-        <div className="home-tile-title-group">
-          <h2 tabIndex={-1}>
-            {onOpenModal ? (
-              <button
-                type="button"
-                className="home-tile-title-btn"
-                onClick={(event) => onOpenModal(event.currentTarget)}
-              >
-                <TileIcon name="schedule" />
-                Today's Schedule {showCount && <span className="home-count-pill">{count}</span>}
-              </button>
-            ) : (
-              <>
-                <TileIcon name="schedule" />
-                <a href={calendar}>Today's Schedule</a> {showCount && <span className="home-count-pill">{count}</span>}
-              </>
-            )}
-          </h2>
-        </div>
-        {onOpenModal && (
-          <a className="home-tile-link" href={calendar}>
-            Calendar
-            <TileIcon name="open" />
-          </a>
-        )}
-      </header>
-      {toursError && (
-        <p className="home-tile-status" role="status">
-          Tours unavailable.
-        </p>
-      )}
-      {!count && !toursError && !toursPending && <p className="home-tile-status">Nothing scheduled today.</p>}
-      {count > 0 && (
-        <section className="home-today-list">
-          {tourRows.map((tour) => {
-            const deal = href(tour.records[0]?.url);
-            const body = (
-              <>
+    <>
+      <NextMeeting
+        rows={rows}
+        today={today}
+        now={now}
+        className="home-next home-next-meeting"
+        unavailable={failed}
+        pending={pending}
+      />
+      <aside className="home-day-rail" data-expanded={expanded || undefined}>
+        <section className="home-schedule" aria-label="Today's Schedule" id="home-schedule">
+          <header className="home-band">
+            <h2>
+              Today's Schedule <span className="v2-count">{rows.length + tours.length}</span>
+            </h2>
+            <a className="v2-btn v2-btn--quiet v2-btn--icon" href={calendar} aria-label="Open Calendar">
+              ↗<span className="sr-only">Open Calendar</span>
+            </a>
+          </header>
+          <div className="home-event-list">
+            {tours.map((tour) => (
+              <a key={tour.key} className="v2-row home-tour" href={tour.records[0]?.url ?? calendar}>
                 <span className="home-today-time">Tour</span>
-                <span className="home-tour-copy">
-                  <span className="home-today-title">{tour.records[0]?.name}</span>
-                  <span className="home-today-context">
-                    <span className="sr-only"> · </span>
-                    {tour.label}
-                  </span>
+                <span>
+                  <span className="v2-row-title">{tour.records[0]?.name ?? tour.label}</span>
+                  <span className="v2-row-meta">{tour.records[0] ? tour.label : ""}</span>
                 </span>
-              </>
-            );
-            return deal ? (
-              <a className="home-today-row home-tour" href={deal} key={tour.key}>
-                {body}
               </a>
-            ) : (
-              <div className="home-today-row home-tour" key={tour.key}>
-                {body}
-              </div>
-            );
-          })}
-          {rows.map((row, index) => (
-            <Fragment key={row.id}>
-              {timed && index === line && (
-                <div className="home-now-line">
-                  <span className="home-now-dot" aria-hidden="true" />
-                  <span className="home-now-label">{clock.format(new Date(now))}</span>
-                  <hr className="home-now-rule" aria-label="Now" />
-                </div>
-              )}
-              <MeetingLine row={row} now={now} isNext={nextRow?.id === row.id} />
-            </Fragment>
-          ))}
-          {timed && line === rows.length && (
-            <div className="home-now-line">
-              <span className="home-now-dot" aria-hidden="true" />
-              <span className="home-now-label">{clock.format(new Date(now))}</span>
-              <hr className="home-now-rule" aria-label="Now" />
-            </div>
-          )}
+            ))}
+            {rows.map((row, index) => (
+              <Fragment key={row.id}>
+                {index === marker && timeLine}
+                <MeetingLine row={row} now={now} isNext={index === marker} />
+              </Fragment>
+            ))}
+            {rows.length > 0 && marker === rows.length && timeLine}
+            {failed && (
+              <p className="home-read-message" role="status">
+                Meetings unavailable.
+              </p>
+            )}
+            {toursError && (
+              <p className="home-read-message" role="status">
+                Tours unavailable.
+              </p>
+            )}
+            {!rows.length && !tours.length && !failed && !toursError && (
+              <p className="home-read-message" role="status">
+                {pending ? "Loading schedule…" : "Nothing scheduled today."}
+              </p>
+            )}
+          </div>
         </section>
-      )}
-    </section>
+        <div className="home-board-figures">{children}</div>
+      </aside>
+    </>
   );
 }

@@ -13,7 +13,7 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test(`sh
   const page = await browser.newPage({ viewport: { width, height: 1000 }, reducedMotion: 'reduce' });
   t.after(() => page.close());
   await page.addInitScript(theme => localStorage.setItem('doctorcre.visual-preferences', JSON.stringify({ theme, walkthroughSeen: { joe: true, dell: true } })), theme);
-  for (const [surface, path, selector] of [['home', '/', '.home-slice [data-inbox-row]'],['deals-board', '/deals', '.kanban-column .kanban-card'], ['deals-list', '/deals?view=list', '.deal-row'], ['parked', '/deals', '.parked-card'], ['email-deal', '/deals?deal=d01', '#panelEmailFollowups article'], ['leads', '/leads', '.lead-card'], ['leads-list', '/leads', '.filtered-list .lead-card']]) {
+  for (const [surface, path, selector] of [['home', '/', '.home-move-row, .home-slice [data-inbox-row]'],['deals-board', '/deals', '.kanban-column .kanban-card'], ['deals-list', '/deals?view=list', '.deal-row'], ['parked', '/deals', '.parked-card'], ['email-deal', '/deals?deal=d01', '#panelEmailFollowups article'], ['leads', '/leads', '.lead-card'], ['leads-list', '/leads', '.filtered-list .lead-card']]) {
     if (surface.startsWith('leads')) await routeLeads(page);
     await page.goto(`${surface.startsWith('leads') ? 'http://localhost' : server.origin}${path}`);
     if (surface === 'leads-list') { await page.locator('.lead-card').first().waitFor(); await page.locator('#stageFilter').selectOption('archived'); }
@@ -26,8 +26,10 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test(`sh
     await writeFile(`${dir}/${surface}-${width}-${theme}.json`, JSON.stringify(await page.locator(selector).evaluateAll(cards => cards.map(card => ({ height: card.getBoundingClientRect().height, text: card.textContent, radius: getComputedStyle(card).borderRadius, border: getComputedStyle(card).borderWidth }))), null, 2));
     const card = page.locator(selector).first();
     if (surface === 'home') {
-      assert.equal(await card.getByRole('heading', { level: 3 }).count(), 1);
-      assert.ok((await card.getByRole('heading', { level: 3 }).innerText()).trim());
+      const title = card.locator('.v2-row-title, h3');
+      assert.equal(await title.count(), 1);
+      assert.ok((await title.innerText()).trim());
+      assert.ok((await card.boundingBox()).height >= controlFloor(width));
     } else {
       assert.equal(await card.locator('.work-card-title').count(), 1);
       assert.equal(await card.locator('.work-card-meta').count(), 1);

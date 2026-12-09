@@ -69,7 +69,6 @@ test("Check call recorder status works on Home before the inbox finishes loading
   );
   await page.getByRole("button", { name: /account and settings/i }).click();
   await page.getByRole("button", { name: "Check call recorder status" }).click();
-  await page.keyboard.press("Escape");
   const callMode = page.getByRole("button", { name: "Call mode", exact: true });
   await callMode.waitFor({ state: "visible", timeout: 3000 });
   assert.equal(probes, 1);

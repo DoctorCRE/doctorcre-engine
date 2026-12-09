@@ -397,7 +397,7 @@ test('Home restores reply edits after Back and reload and compares a newer revis
   state.items = [draft, otherDraft];
   state.otherDraft = { ...state.draft, draft_id: id(21), body: 'Different saved draft.' };
   await open('/?mode=live');
-  const title = page.getByRole('region', { name: /^(Email|Your Moves)$/ }).getByRole('link', { name: draft.title });
+  const title = page.getByRole('region', { name: /^(Email|Your Moves)$/ }).getByRole('button', { name: draft.title });
   const review = page.getByRole('region', { name: `Details for ${draft.title}` });
   const subject = review.getByRole('textbox', { name: 'Subject', exact: true });
   const message = review.getByRole('textbox', { name: 'Message', exact: true });
@@ -457,7 +457,7 @@ for (const event of ['sign-out', 'partner change', 'drop']) test(`Home clears re
   });
 
   await open('/?mode=live');
-  const title = page.getByRole('region', { name: /^(Email|Your Moves)$/ }).getByRole('link', { name: draft.title });
+  const title = page.getByRole('region', { name: /^(Email|Your Moves)$/ }).getByRole('button', { name: draft.title });
   const review = page.getByRole('region', { name: `Details for ${draft.title}` });
   await title.click();
   await review.getByRole('button', { name: 'Edit', exact: true }).click();
@@ -505,7 +505,7 @@ test('Home skips edits from a retired session when the same partner signs back i
   await open('/?mode=live');
   const home = page.url();
   const review = page.getByRole('region', { name: `Details for ${draft.title}` });
-  await page.getByRole('link', { name: draft.title }).click();
+  await page.getByRole('button', { name: draft.title }).click();
   await review.getByRole('button', { name: 'Edit', exact: true }).click();
   await review.getByRole('textbox', { name: 'Message', exact: true }).fill(edit);
   await review.getByRole('button', { name: closeReview }).click();
@@ -540,7 +540,7 @@ test('Home skips edits from a retired session when the same partner signs back i
   }
 
   await page.goto(home);
-  await page.getByRole('link', { name: draft.title }).click();
+  await page.getByRole('button', { name: draft.title }).click();
   await review.getByRole('button', { name: 'Send reply', exact: true }).waitFor();
   assert.equal(await review.getByRole('textbox', { name: 'Message', exact: true }).count(), 0);
   assert.equal(await review.getByText('First draft.', { exact: true }).count(), 1);
@@ -551,7 +551,7 @@ test('Home evicts the old reply edit when browser storage rejects its replacemen
   const draft = draftCard();
   state.items = [draft];
   await open('/?mode=live');
-  const title = page.getByRole('region', { name: /^(Email|Your Moves)$/ }).getByRole('link', { name: draft.title });
+  const title = page.getByRole('region', { name: /^(Email|Your Moves)$/ }).getByRole('button', { name: draft.title });
   const review = page.getByRole('region', { name: `Details for ${draft.title}` });
   const message = review.getByRole('textbox', { name: 'Message', exact: true });
   await title.click();
@@ -581,7 +581,7 @@ async function openHomeReplyEditor(t) {
   const draft = draftCard();
   state.items = [draft];
   await open('/?mode=live');
-  const title = page.getByRole('region', { name: /^(Email|Your Moves)$/ }).getByRole('link', { name: draft.title });
+  const title = page.getByRole('region', { name: /^(Email|Your Moves)$/ }).getByRole('button', { name: draft.title });
   const review = page.getByRole('region', { name: `Details for ${draft.title}` });
   await title.click();
   await review.getByRole('button', { name: 'Edit', exact: true }).click();
@@ -834,7 +834,7 @@ test('Home keeps a drop reason through Back and reload and clears it on Cancel o
   const draft = draftCard();
   state.items = [draft];
   await open('/?mode=live');
-  const title = page.getByRole('region', { name: /^(Email|Your Moves)$/ }).getByRole('link', { name: draft.title });
+  const title = page.getByRole('region', { name: /^(Email|Your Moves)$/ }).getByRole('button', { name: draft.title });
   const review = page.getByRole('region', { name: `Details for ${draft.title}` });
   const dialog = page.getByRole('dialog', { name: 'Drop with a reason' });
   const reason = dialog.getByRole('textbox', { name: 'Reason for dropping' });
@@ -1149,7 +1149,7 @@ test('The Home query link still opens its loaded draft', async t => {
   await review.getByRole('button', { name: 'Send reply', exact: true }).waitFor();
   await review.getByRole('button', { name: closeReview }).click();
   assert.equal(await review.count(), 0);
-  await page.getByRole('link', { name: draft.title }).waitFor();
+  await page.getByRole('button', { name: draft.title }).waitFor();
 });
 
 for (const save of ['single', 'review']) test(`Home keeps grouped cards after a ${save} save`, async t => {
@@ -1176,7 +1176,7 @@ for (const save of ['single', 'review']) test(`Home keeps grouped cards after a 
   }
   if (save === 'review') {
     const inbox = page.getByRole('region', { name: /^(Email|Your Moves)$/ });
-    await inbox.getByRole('link', { name: draft.title }).click();
+    await inbox.getByRole('button', { name: draft.title }).click();
     const review = page.getByRole('region', { name: `Details for ${draft.title}` });
     await review.getByRole('button', { name: 'Edit', exact: true }).click();
     await review.getByRole('textbox', { name: 'Message', exact: true }).fill('Edited sample draft.');
@@ -1207,7 +1207,7 @@ for (const width of [390, 900, 1440]) for (const theme of ['light', 'dark']) tes
   const removedTask = reminders.getByRole('link', { name: tasks[0].title, exact: true });
   await removedTask.waitFor();
   const inbox = page.getByRole('region', { name: /^(Email|Your Moves)$/ });
-  const draftTitle = inbox.getByRole('link', { name: draft.title });
+  const draftTitle = inbox.getByRole('button', { name: draft.title });
   await draftTitle.click();
   const modal = page.getByRole('dialog', { name: 'Action Queue' });
   const review = modal.getByRole('region', { name: `Details for ${draft.title}` });

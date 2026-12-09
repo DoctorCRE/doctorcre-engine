@@ -273,9 +273,22 @@ async function openHome(
   return page;
 }
 
-const pane = (page: Page, title: string) => page.getByRole("region", { name: `Details for ${title}` });
-async function rowTitles(page: Page, tile: string) {
-  return page.getByRole("region", { name: tile, exact: true }).locator("[data-inbox-row] h3").allTextContents();
+const queue = (page: Page) => page.getByRole("region", { name: "Your Moves", exact: true });
+const move = (page: Page, title: string) => queue(page).getByRole("button", { name: title, exact: true });
+const pane = (page: Page, title: string) =>
+  page
+    .locator(".home-focus-host :is(.v2-pane, .v2-sheet[open])")
+    .filter({ has: page.getByRole("heading", { name: title, exact: true }) })
+    .or(
+      page
+        .locator(".home-inline-review:not(.home-embedded-review)")
+        .and(page.getByRole("region", { name: `Details for ${title}`, exact: true })),
+    );
+const rowTitles = (page: Page) => queue(page).locator(".home-move-row .v2-row-title").allTextContents();
+
+async function showWaiting(page: Page) {
+  const waiting = queue(page).locator("details");
+  if ((await waiting.getAttribute("open")) === null) await waiting.locator("summary").click();
 }
 
 test("Accepting an Inbox item keeps it open while decisions are left, then removes its row and opens the next one, and the last one closes the pane", async (t) => {
@@ -283,9 +296,12 @@ test("Accepting an Inbox item keeps it open while decisions are left, then remov
     suggestion(11, "Choose the deal for Maya's email", 2),
     suggestion(12, "Send the plan to Pat"),
   ]);
+  await queue(page)
+    .getByRole("button", { name: /^Email / })
+    .click();
   await page
-    .getByRole("region", { name: "Email", exact: true })
-    .getByRole("link", { name: "Choose the deal for Maya's email" })
+    .getByRole("region", { name: "Your Moves", exact: true })
+    .getByRole("button", { name: "Choose the deal for Maya's email" })
     .click();
   const first = pane(page, "Choose the deal for Maya's email");
   const accept = first.getByRole("button", { name: "Accept", exact: true });
@@ -297,35 +313,38 @@ test("Accepting an Inbox item keeps it open while decisions are left, then remov
         (button) => button.textContent === "Accept",
       ).length === 1,
   );
-  assert.deepEqual(await rowTitles(page, "Email"), ["Choose the deal for Maya's email", "Send the plan to Pat"]);
+  assert.deepEqual(await rowTitles(page), ["Choose the deal for Maya's email", "Send the plan to Pat"]);
   await accept.click();
   const second = pane(page, "Send the plan to Pat");
   await second.getByRole("button", { name: "Accept", exact: true }).waitFor();
   assert.equal(await first.count(), 0);
-  assert.deepEqual(await rowTitles(page, "Email"), ["Send the plan to Pat"]);
+  assert.deepEqual(await rowTitles(page), ["Send the plan to Pat"]);
   await second.getByRole("button", { name: "Accept", exact: true }).click();
   await second.waitFor({ state: "detached" });
-  assert.deepEqual(await rowTitles(page, "Email"), []);
+  assert.deepEqual(await rowTitles(page), []);
 });
 
 test("Mark done in an opened reminder removes its row and opens the next reminder, and the last one closes the pane", async (t) => {
   const page = await openHome(t, [step(1, "Call the sample practice"), step(2, "Send the sample floor plan")]);
+  await queue(page)
+    .getByRole("button", { name: /^Steps / })
+    .click();
   await page
     .getByRole("region", { name: "Your Moves", exact: true })
-    .getByRole("link", { name: "Call the sample practice" })
+    .getByRole("button", { name: "Call the sample practice" })
     .click();
   const first = pane(page, "Call the sample practice");
   await first.getByRole("button", { name: "Mark done", exact: true }).click();
   const second = pane(page, "Send the sample floor plan");
   await second.waitFor();
   assert.equal(await first.count(), 0);
-  assert.deepEqual(await rowTitles(page, "Your Moves"), ["Send the sample floor plan"]);
+  assert.deepEqual(await rowTitles(page), ["Send the sample floor plan"]);
   await second.getByRole("button", { name: "Mark done", exact: true }).click();
   await second.waitFor({ state: "detached" });
-  assert.deepEqual(await rowTitles(page, "Your Moves"), []);
+  assert.deepEqual(await rowTitles(page), []);
 });
 
-test("The opened item's heading says where it sits in its tile, and Next walks the rows as drawn, and moves on from an item finished elsewhere", async (t) => {
+test("Keyboard selection follows the drawn order and a refresh advances past a finished move", async (t) => {
   const remote = {
     cards: [
       step(1, "Call the sample practice"),
@@ -334,26 +353,28 @@ test("The opened item's heading says where it sits in its tile, and Next walks t
     ],
   };
   const page = await openHome(t, remote.cards, remote);
-  assert.deepEqual(await rowTitles(page, "Your Moves"), [
+  await queue(page)
+    .getByRole("button", { name: /^Steps / })
+    .click();
+  assert.deepEqual(await rowTitles(page), [
     "Send the sample floor plan",
     "Book the sample tour",
     "Call the sample practice",
   ]);
   await page
     .getByRole("region", { name: "Your Moves", exact: true })
-    .getByRole("link", { name: "Send the sample floor plan" })
+    .getByRole("button", { name: "Send the sample floor plan" })
     .click();
-  const first = pane(page, "Send the sample floor plan");
-  await first.getByText("1 of 3", { exact: true }).waitFor();
-  await first.getByRole("button", { name: "Next", exact: true }).click();
+  await move(page, "Send the sample floor plan").focus();
+  await page.keyboard.press("j");
+  await page.keyboard.press("Enter");
   const second = pane(page, "Book the sample tour");
-  await second.getByText("2 of 3", { exact: true }).waitFor();
+  await second.waitFor();
   remote.cards = remote.cards.filter((card) => card.action_id !== id(3));
   await page.clock.fastForward(1000);
   await returnToTab(page);
-  await second.getByText("This card was finished elsewhere.").waitFor();
-  await second.getByRole("button", { name: "Next", exact: true }).click();
-  await pane(page, "Call the sample practice").getByText("2 of 2", { exact: true }).waitFor();
+  await second.waitFor({ state: "detached" });
+  await pane(page, "Send the sample floor plan").waitFor();
 });
 
 test("Accepting one decision keeps the card open with the text typed into another decision", async (t) => {
@@ -362,8 +383,8 @@ test("Accepting one decision keeps the card open with the text typed into anothe
     suggestion(12, "Send the plan to Pat"),
   ]);
   await page
-    .getByRole("region", { name: "Email", exact: true })
-    .getByRole("link", { name: "Choose the deal for Maya's email" })
+    .getByRole("region", { name: "Your Moves", exact: true })
+    .getByRole("button", { name: "Choose the deal for Maya's email" })
     .click();
   const open = pane(page, "Choose the deal for Maya's email");
   const words = open.locator("textarea.home-suggestion-instruction");
@@ -376,9 +397,12 @@ test("Accepting one decision keeps the card open with the text typed into anothe
 // With its last item done, the Email column is confirmed empty, so focus lands on the next column's heading.
 test("Finishing the last item on Home closes the pane and puts focus on a tile heading, not the whole page", async (t) => {
   const page = await openHome(t, [suggestion(12, "Send the plan to Pat")]);
+  await queue(page)
+    .getByRole("button", { name: /^Email / })
+    .click();
   await page
-    .getByRole("region", { name: "Email", exact: true })
-    .getByRole("link", { name: "Send the plan to Pat" })
+    .getByRole("region", { name: "Your Moves", exact: true })
+    .getByRole("button", { name: "Send the plan to Pat" })
     .click();
   const open = pane(page, "Send the plan to Pat");
   await open.getByRole("button", { name: "Accept", exact: true }).click();
@@ -394,7 +418,7 @@ test("Home accepts a suggested next step for the selected partner", async (t) =>
   const cards = [suggestion(12, title)];
   const writes: Record<string, unknown>[] = [];
   const page = await openHome(t, cards, { cards, stepOwner: id(1), decide: (args) => writes.push(args) });
-  await page.getByRole("link", { name: title }).click();
+  await page.getByRole("button", { name: title }).click();
   const open = pane(page, title);
   const owner = open.getByRole("combobox", { name: "Owner", exact: true });
   assert.equal(await owner.inputValue(), id(1));
@@ -416,7 +440,7 @@ test("Home keeps the second suggestion's owner edit when the partner list return
   const cards = [suggestion(11, title, 2)];
   const writes: Record<string, unknown>[] = [];
   const page = await openHome(t, cards, { cards, stepOwner: id(1), decide: (args) => writes.push(args) });
-  await page.getByRole("link", { name: title }).click();
+  await page.getByRole("button", { name: title }).click();
   const open = pane(page, title);
   const owners = open.getByRole("combobox", { name: "Owner", exact: true });
   const accept = open.getByRole("button", { name: "Accept", exact: true });
@@ -447,18 +471,14 @@ for (const viewport of [
   { width: 390, height: 844 },
   { width: 1440, height: 900 },
 ])
-  test(`At ${viewport.width}px an exact reply below the phone preview keeps both sources and its revision's edit`, async (t) => {
+  test(`At ${viewport.width}px an exact reply link keeps both sources and its revision's edit`, async (t) => {
     const others = Array.from({ length: 5 }, (_, n) => suggestion(31 + n, `Review sample plan ${n + 1}`));
     const remote = {
       cards: [...others, draftCard(3)],
       draft: { version: 3, subject: `Re: ${tourSubject}`, body: "Here is the larger suite plan." },
     };
     const page = await openHome(t, remote.cards, remote, viewport);
-    const inbox = page.getByRole("region", { name: "Email", exact: true });
-    if (viewport.width === 390) {
-      await inbox.locator(".home-tile-title-btn").waitFor();
-      assert.equal(await inbox.getByRole("link", { name: replyTitle, exact: true }).count(), 0);
-    }
+    await move(page, replyTitle).waitFor();
     const exact = `/inbox/card/${encodeURIComponent(draftCard(3).item_id)}?mode=live`;
     await page.goto(new URL(exact, server.origin).href);
     const reply = pane(page, replyTitle);
@@ -516,8 +536,9 @@ for (const [width, height] of [
 ] as const)
   for (const theme of ["light", "dark"] as const) {
     test(`Home retains waiting work with a full queue and after sending at ${width}x${height} in ${theme}`, async (t) => {
+      const waitingTitle = "Send the sample parking study";
       const snoozed = {
-        ...step(5, "Send the sample parking study"),
+        ...step(5, waitingTitle),
         tile: "waiting",
         section: "snoozed",
         disposition: "snoozed",
@@ -544,31 +565,23 @@ for (const [width, height] of [
         },
       };
       const page = await openHome(t, remote.cards, remote, { width, height }, theme);
-      const queue = page.getByRole("region", { name: "Email", exact: true });
-      const waiting = page.getByRole("region", { name: "Your Moves", exact: true });
-      await t.test("Wake stays visible beside a full queue", async () => {
-        assert.ok(await waiting.getByRole("button", { name: "Wake", exact: true }).isVisible());
-        const activeCount = await queue.locator("[data-inbox-row]").count();
-        assert.equal(activeCount, width === 390 ? 4 : 6, "a phone previews four queue rows; a computer lists all six");
-      });
-      await queue.getByRole("link", { name: replyTitle, exact: true }).click();
+      await showWaiting(page);
+      await move(page, waitingTitle).click();
+      await pane(page, waitingTitle).getByRole("button", { name: "Wake", exact: true }).waitFor();
+      if (width === 390) await page.getByRole("button", { name: "Close", exact: true }).click();
+      await move(page, replyTitle).click();
       await pane(page, replyTitle).getByRole("button", { name: "Send reply", exact: true }).click();
       const next = pane(page, "Review sample plan 1");
-      await next.getByRole("button", { name: /^(Close review|Back)$/ }).click();
-      await next.waitFor({ state: "detached" });
-      const pending = waiting.getByRole("article").filter({ hasText: replyTitle });
-      await pending.getByText("Pending", { exact: true }).waitFor();
-      assert.ok(await waiting.getByRole("button", { name: "Wake", exact: true }).isVisible());
-      await queue.locator(".home-tile-title-btn").click();
-      const modal = page.getByRole("dialog", { name: "Action Queue" });
-      await modal.getByRole("button", { name: "Doc", exact: true }).click();
-      await modal.getByRole("button", { name: "All", exact: true }).click();
-      await page.keyboard.press("Escape");
-      await modal.waitFor({ state: "hidden" });
-      assert.ok(await pending.getByText("Pending", { exact: true }).isVisible());
+      await next.waitFor();
+      if (width === 390) await page.getByRole("button", { name: "Close", exact: true }).click();
+      await move(page, replyTitle).click();
+      await pane(page, replyTitle).getByText("Pending", { exact: true }).first().waitFor();
+      if (width === 390) await page.getByRole("button", { name: "Close", exact: true }).click();
+      await move(page, waitingTitle).click();
+      await pane(page, waitingTitle).getByRole("button", { name: "Wake", exact: true }).waitFor();
     });
 
-    test(`Home places an engine failed delivery in Action Queue at ${width}x${height} in ${theme}`, async (t) => {
+    test(`Home keeps failed delivery in the Email filter at ${width}x${height} in ${theme}`, async (t) => {
       const failed = {
         ...draftCard(3),
         tile: "reminders",
@@ -586,13 +599,11 @@ for (const [width, height] of [
         send_outcome: failed.send_outcome,
       };
       const page = await openHome(t, cards, { cards, draft }, { width, height }, theme);
-      const queue = page.getByRole("region", { name: "Email", exact: true });
-      const moves = page.getByRole("region", { name: "Your Moves", exact: true });
-      assert.equal(await moves.getByRole("link", { name: replyTitle, exact: true }).count(), 0);
-      await queue.locator(".home-tile-title-btn").click();
-      const modal = page.getByRole("dialog", { name: "Action Queue" });
-      await modal.getByRole("button", { name: "Replies", exact: true }).click();
-      await modal.getByRole("link", { name: replyTitle, exact: true }).click();
+      await queue(page)
+        .getByRole("button", { name: /^Email / })
+        .click();
+      await move(page, "Check the sample lease").waitFor({ state: "detached" });
+      await move(page, replyTitle).click();
       await pane(page, replyTitle).getByRole("button", { name: "Send again", exact: true }).waitFor();
     });
   }
@@ -618,7 +629,7 @@ for (const width of [390, 1440])
         folded: null,
       };
       const page = await openHome(t, cards, { cards, thread: [neighbor, outgoing] }, { width, height: 900 }, theme);
-      await page.getByRole("link", { name: title, exact: true }).click();
+      await page.getByRole("button", { name: title, exact: true }).click();
       const evidence = pane(page, title).getByRole("region", { name: "Email thread" });
       const messages = evidence.getByRole("article");
       await evidence.getByText(outgoing.body, { exact: true }).waitFor();
@@ -667,20 +678,18 @@ for (const width of [390, 1440])
       };
       const page = await openHome(t, remote.cards, remote, { width, height: 900 }, theme);
       const row = page.locator("[data-inbox-row]", { hasText: fallbackTitle });
-      await row.getByText("Pending", { exact: true }).waitFor();
-      await row.getByRole("link", { name: fallbackTitle }).click();
+      await row.getByRole("button", { name: fallbackTitle }).click();
       const mixed = pane(page, fallbackTitle);
-      await mixed.getByText("Pending", { exact: true }).waitFor();
+      await mixed.getByText("Pending", { exact: true }).first().waitFor();
       await mixed.getByText("Your reply to Sam", { exact: true }).waitFor();
 
       remote.cards = [failed];
       remote.draft = { ...draft, status: "failed", send_outcome: outcome("failed") };
       await page.goto(new URL("/?mode=live", server.origin).href);
       const failedRow = page.locator("[data-inbox-row]", { hasText: replyTitle });
-      await failedRow.getByText("Failed", { exact: true }).waitFor();
-      await failedRow.getByRole("link", { name: replyTitle }).click();
+      await failedRow.getByRole("button", { name: replyTitle }).click();
       const review = pane(page, replyTitle);
-      await review.getByText("Outlook refused the submission.", { exact: true }).waitFor();
+      await review.getByText("Outlook refused the submission.", { exact: true }).first().waitFor();
       assert.equal(await review.getByRole("button", { name: "Send again", exact: true }).count(), 0);
 
       remote.cards = [{ ...failed, send_outcome: outcome("failed", true) }];
@@ -695,13 +704,18 @@ for (const width of [390, 1440])
         return { draft_id: replyId, status: "approved", version: 4, attempt_id: args.attempt_id };
       };
       await page.reload();
-      await failedRow.getByRole("link", { name: replyTitle }).click();
+      await failedRow.getByRole("button", { name: replyTitle }).click();
       const retry = review.getByRole("button", { name: "Send again", exact: true });
       await retry.evaluate((button: HTMLButtonElement) => {
         button.click();
         button.click();
       });
-      await page.getByText("Pending", { exact: true }).first().waitFor();
+      if (!(await review.count())) {
+        const submitted = move(page, replyTitle);
+        if (!(await submitted.isVisible())) await showWaiting(page);
+        if (!(await review.count())) await submitted.click();
+      }
+      await review.getByText("Pending", { exact: true }).first().waitFor();
       assert.equal(retries.length, 1);
       assert.deepEqual(retries[0], {
         version: 3,
@@ -730,7 +744,7 @@ for (const width of [390, 1440])
         },
       };
       await page.goto(new URL("/?mode=live", server.origin).href);
-      await page.getByRole("link", { name: replyTitle }).click();
+      await page.getByRole("button", { name: replyTitle }).click();
       await review.getByText("I have already answered the tour question.", { exact: true }).waitFor();
       await review.getByRole("button", { name: "Edit", exact: true }).click();
       const body = review.getByRole("textbox", { name: "Message", exact: true });
@@ -830,7 +844,7 @@ test("A live stale-reply refusal keeps the local edit and cannot approve unseen 
     },
   };
   const page = await openHome(t, cards, remote);
-  await page.getByRole("link", { name: replyTitle }).click();
+  await page.getByRole("button", { name: replyTitle }).click();
   const review = pane(page, replyTitle);
   await review.getByRole("button", { name: "Edit", exact: true }).click();
   const body = review.getByRole("textbox", { name: "Message", exact: true });
@@ -890,8 +904,8 @@ test("Home opens the decisions for a deal-targeted call handoff alongside ordina
     },
   };
   const page = await openHome(t, [ask, step(81, "Ordinary sample reminder")]);
-  await page.getByText("Ordinary sample reminder", { exact: true }).waitFor();
-  await page.getByRole("link", { name: "Sample proposal handoff" }).click();
+  await move(page, "Ordinary sample reminder").waitFor();
+  await page.getByRole("button", { name: "Sample proposal handoff" }).click();
   const exactCard = {
     ...suggestion(83, "Sample call proposal"),
     source_type: "capture_session",

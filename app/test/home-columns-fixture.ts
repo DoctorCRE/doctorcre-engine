@@ -223,13 +223,19 @@ async function openHome(
     { actor: right.actor ?? "joe", theme: right.theme },
   );
   await page.route("**/auth/session", (route) =>
-    route.fulfill({ json: { actor: { slug: right.actor ?? "joe" }, csrf_token: "synthetic" } }),
+    route.fulfill({
+      headers: { "x-doctorcre-partner-sign-in": "engine" },
+      json: { actor: { slug: right.actor ?? "joe" }, csrf_token: "synthetic" },
+    }),
   );
   await page.route(
     (url) => url.pathname === "/" && url.searchParams.get("mode") === "live",
     async (route) => {
       const response = await route.fetch();
-      const body = (await response.text()).replace("<html ", "<html data-home-today-from-engine ");
+      const body = (await response.text()).replace(
+        "<html ",
+        '<html data-home-today-from-engine data-partner-sign-in="engine" ',
+      );
       await route.fulfill({ response, body });
     },
   );
@@ -301,22 +307,17 @@ async function openHome(
 }
 
 async function waitForHome(page: Page) {
-  const schedule = page.getByRole("region", { name: "Today's Schedule", exact: true });
   await Promise.all([
+    page.locator("#homeRoot[data-home-ready]").waitFor(),
+    page.locator(".home-schedule").filter({ hasNotText: "Loading schedule…" }).waitFor({ state: "attached" }),
     page
-      .locator("#homeRoot[data-home-ready]")
-      .filter({ hasNot: page.getByText("Loading your inbox…", { exact: true }) })
-      .waitFor(),
-    schedule
-      .and(page.locator('[aria-busy="false"]'))
-      .or(schedule.getByText("Meetings unavailable.", { exact: true }))
-      .waitFor(),
+      .locator('.home-snapshot[aria-label="Deal Board"]')
+      .filter({ hasNotText: "Loading deals…" })
+      .waitFor({ state: "attached" }),
     page
-      .locator('section[aria-label="Your Moves"][aria-busy="false"]')
-      .or(page.locator(".home-columns:not(:has(> .home-work-tile))"))
-      .waitFor(),
-    page.locator(".home-deals-snapshot").filter({ hasNotText: "Loading deals…" }).waitFor(),
-    page.locator(".home-leads-snapshot").filter({ hasNotText: "Loading leads…" }).waitFor(),
+      .locator('.home-snapshot[aria-label="Lead Board"]')
+      .filter({ hasNotText: "Loading leads…" })
+      .waitFor({ state: "attached" }),
   ]);
 }
 

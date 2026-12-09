@@ -83,26 +83,6 @@ const dashboardWith = (reminders: (typeof reminder)[]) => ({
   waiting: { count: 0, items: [] },
 });
 
-const firstLineCharacterCount = (root: Element) => {
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  let firstTop: number | undefined;
-  let count = 0;
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    const value = node.nodeValue ?? "";
-    for (let i = 0; i < value.length; i += 1) {
-      const range = document.createRange();
-      range.setStart(node, i);
-      range.setEnd(node, i + 1);
-      const rect = range.getBoundingClientRect();
-      if (rect.width === 0 && rect.height === 0) continue;
-      if (firstTop === undefined) firstTop = rect.top;
-      if (rect.top > firstTop + 1) return count;
-      count += 1;
-    }
-  }
-  return count;
-};
-
 async function openHome(
   browser: Awaited<ReturnType<typeof chromium.launch>>,
   { reminders = 1, hasTouch = false, width = 1024, timezoneId = "America/Chicago", time = "2026-11-25T16:00:00Z" } = {},
@@ -181,152 +161,18 @@ async function openHome(
   return { page, region };
 }
 
-test("a long Reminders title shows at least 40 characters on its first line at 1024x768 in the workspace, and hovering the row does not change its height", {
-  timeout: 180_000,
-}, async (t: TestContext) => {
-  assert.ok(title.length >= 60, "the seeded title is long enough to wrap");
+test("Long move titles fit the queue and keep their full text in Details", async (t) => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const { page, region: reminders } = await openHome(browser);
-
-  const inbox = page.getByRole("region", { name: "Email", exact: true });
-  const side = page.getByRole("region", { name: "Today's Schedule", exact: true });
-  const left = (await reminders.boundingBox()) ?? assert.fail("Reminders is not drawn");
-  const middle = (await inbox.boundingBox()) ?? assert.fail("Inbox is not drawn");
-  const right = (await side.boundingBox()) ?? assert.fail("the day column is not drawn");
-  assert.ok(middle.x + middle.width <= left.x, "Action Queue sits beside Your Moves");
-  assert.ok(left.x + left.width <= right.x, "Your Moves sits beside Today's Schedule");
-
-  const row = reminders.locator("article.inbox-row").filter({ hasText: title });
-  await row.getByRole("button", { name: "Snooze", exact: true }).waitFor();
-  await row.getByRole("button", { name: "Drop", exact: true }).waitFor();
-
-  const heading = row.locator("h3");
-  const firstLine = await heading.evaluate(firstLineCharacterCount);
-  assert.ok(firstLine >= 40, `the first line shows ${firstLine} characters, expected at least 40`);
-
-  const heightBefore = await row.evaluate((node) => node.getBoundingClientRect().height);
-  await row.hover();
-  const heightAfter = await row.evaluate((node) => node.getBoundingClientRect().height);
-  assert.equal(heightAfter, heightBefore, "hovering the row does not change its height");
-});
-
-test("with a pointer, hidden Snooze and Drop take no clicks and the keyboard-focused overlay matches its row", {
-  timeout: 180_000,
-}, async (t: TestContext) => {
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
-  const { page, region } = await openHome(browser);
-  const row = region.locator("article.inbox-row").filter({ hasText: title });
-  const actions = row.locator(".inbox-actions");
-  await page.mouse.move(0, 0);
-
-  const hiddenHit = await actions.evaluate((node) => {
-    const box = node.getBoundingClientRect();
-    return (
-      document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)?.closest(".inbox-actions") !== null
-    );
-  });
-  assert.equal(hiddenHit, false, "a click where hidden Snooze and Drop sit does not reach them");
-
-  await row.getByRole("button", { name: "Snooze", exact: true }).focus();
-  await row.evaluate((node) => Promise.all(node.getAnimations().map((animation) => animation.finished)));
-  const overlay = await actions.evaluate((node) => {
-    const style = getComputedStyle(node);
-    return { background: style.backgroundColor, shadow: style.boxShadow, radius: style.borderRadius };
-  });
-  const rowStyle = await row.evaluate((node) => {
-    const style = getComputedStyle(node);
-    return { background: style.backgroundColor, radius: style.borderRadius };
-  });
-  assert.equal(
-    overlay.background,
-    rowStyle.background,
-    "focus without hover paints the overlay in the row's own background",
-  );
-  assert.ok(
-    overlay.shadow.startsWith(rowStyle.background) && /-\d+px 0px [1-9]\d*px/.test(overlay.shadow),
-    "the overlay feathers its left edge in the row's background",
-  );
-  assert.equal(overlay.radius, rowStyle.radius, "the overlay keeps the row's corner radius");
-});
-
-test("a click on the right of a Reminders title opens it, and the sticky header stays over a focused row's actions", {
-  timeout: 180_000,
-}, async (t: TestContext) => {
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
-  const { page, region } = await openHome(browser, { reminders: 30 });
-  const row = region.locator("article.inbox-row").first();
-  const link = row.locator("h3 a");
-  await link.scrollIntoViewIfNeeded();
-  const linkBox = (await link.boundingBox()) ?? assert.fail("the title link is not drawn");
-  const actionsBox = (await row.locator(".inbox-actions").boundingBox()) ?? assert.fail("actions are not drawn");
-  const clickX = Math.min(actionsBox.x, linkBox.x + linkBox.width) - 4;
-  assert.ok(clickX > linkBox.x + linkBox.width / 2, "the click lands on the right half of the title");
-  const y = linkBox.y + 8;
-  await page.mouse.move(clickX, y);
-  const hit = await page.evaluate(
-    ({ x, top }) => document.elementFromPoint(x, top)?.closest("h3 a")?.getAttribute("href"),
-    { x: clickX, top: y },
-  );
-  assert.match(hit ?? "", /^\/inbox\/card\//, "a click there lands on the title link, not on Snooze");
-  assert.equal(
-    await page.evaluate(() => {
-      const slot = document.getElementById("appMainSlot");
-      return (
-        document.documentElement.scrollHeight <= innerHeight + 1 &&
-        (slot?.scrollHeight ?? 0) <= (slot?.clientHeight ?? 0) + 1
-      );
-    }),
-    true,
-    "Home never scrolls; the tile scrolls its own rows",
-  );
-  await region.locator(".home-tile-title-btn").click();
-  const dialog = page.getByRole("dialog", { name: "Your Moves" });
-  await dialog.waitFor();
-  const list = dialog.locator(".home-focus-list");
-  const header = dialog.locator(".home-focus-head");
-  const target = dialog.locator("article.inbox-row").nth(10);
-  const headerBox = (await header.boundingBox()) ?? assert.fail("the modal header is not drawn");
-  const targetTop = (await target.boundingBox())?.y ?? assert.fail("the tenth row is not drawn");
-  await list.evaluate(
-    (node, delta) => node.scrollTo({ top: node.scrollTop + delta, behavior: "instant" }),
-    targetTop - (headerBox.y + headerBox.height) + 20,
-  );
-  await page.mouse.move(0, 0);
-  const beforeFocus = await list.evaluate((node) => node.scrollTop);
-  await target.getByRole("button", { name: "Snooze", exact: true }).evaluate((node) => {
-    if (node instanceof HTMLElement) node.focus({ preventScroll: true });
-  });
-  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  assert.equal(await list.evaluate((node) => node.scrollTop), beforeFocus);
-  const stuck = (await header.boundingBox()) ?? assert.fail("the modal header is not drawn");
-  assert.ok(stuck.height > 0, "the modal header stays pinned above the scrollable list");
-});
-
-test("by touch, Snooze and Drop stay reachable without hovering", { timeout: 180_000 }, async (t: TestContext) => {
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
-  const { page, region } = await openHome(browser, { hasTouch: true });
-  const none = await page.evaluate(() => matchMedia("(hover: none)").matches);
-  assert.ok(none, "the emulated device cannot hover");
-  const row = region.locator("article.inbox-row").filter({ hasText: title });
-  for (const name of ["Snooze", "Drop"]) {
-    const button = row.getByRole("button", { name, exact: true });
-    assert.equal(
-      await button.evaluate((node) => getComputedStyle(node.closest(".inbox-actions") ?? node).opacity),
-      "1",
-    );
-    assert.ok(await button.isVisible(), `${name} is visible`);
-    assert.ok(
-      await button.evaluate((node) => {
-        const box = node.getBoundingClientRect();
-        return document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2) === node;
-      }),
-      `${name} takes the tap`,
-    );
-  }
+  const { page, region } = await openHome(browser, { width: 1024 });
+  const row = region.locator(".home-move-row").first();
+  const title = await row.getAttribute("aria-label");
+  assert.ok(title);
+  assert.equal(await row.evaluate((node) => node.scrollWidth <= node.clientWidth), true);
+  await row.click();
+  await page.getByRole("heading", { name: title, exact: true }).waitFor();
+  assert.equal(await row.getByRole("button", { name: "Drop", exact: true }).count(), 0);
+  await page.locator(".v2-pane-actions").getByRole("button", { name: "Drop", exact: true }).waitFor();
 });
 
 async function verifyTypedSnooze(t: TestContext, width: number) {
@@ -382,17 +228,14 @@ async function verifyTypedSnooze(t: TestContext, width: number) {
       },
     });
   });
-  await page.mouse.move(0, 0);
-  const snooze = region.getByRole("button", { name: "Snooze", exact: true });
-  await snooze.focus();
+  await region.locator(".home-move-row").first().click();
+  const snooze = page.locator(".home-focus-host .v2-pane-actions").getByRole("button", { name: "Snooze", exact: true });
   await snooze.click();
   const dialog = page.getByRole("dialog", { name: "Snooze cards" });
   await dialog.getByText("Pick a time", { exact: true }).click({ timeout: 10_000 });
   const input = dialog.getByRole("textbox", { name: "Type a date" });
   const save = dialog.getByRole("button", { name: "Snooze until this day" });
 
-  await dialog.getByRole("group", { name: "Quick dates" }).getByRole("button", { name: "Tomorrow" }).click();
-  assert.equal(await dialog.getByRole("status").textContent(), "Sunday, March 14, 2027");
   await input.fill("fri");
   assert.equal(await dialog.getByRole("status").textContent(), "Choose or type a specific date.");
   assert.equal(await save.isDisabled(), true);
