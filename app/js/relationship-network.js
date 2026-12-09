@@ -465,6 +465,7 @@ export function mountRelationshipNetwork({
       ? svg("svg", {
           viewBox: `0 0 ${width} ${height}`,
           preserveAspectRatio: "xMidYMid meet",
+          "data-layout": elk ? "layered" : "grid",
           ...(zoom === 1 ? { "data-fitted": "true" } : {}),
           role: "group",
           "aria-labelledby": "networkHeading",

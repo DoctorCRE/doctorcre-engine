@@ -2284,7 +2284,11 @@ function renderWorkspaceFacts(detail) {
   const markup = el("dl", { "class": "workspace-facts" },
     workspaceFacts(detail).map(({ label, value, href, note, slvField }) => {
     const text = note ? `${value} · ${note}` : value;
-    return el("div", { "data-slv-field": slvField, class: label === "Client" ? "workspace-client" : null },
+    return el("div", {
+      "data-slv-field": slvField,
+      ...(slvField && slvHighlightedFields.has(slvField) ? { "data-since-last-visit-changed": "" } : null),
+      class: label === "Client" ? "workspace-client" : null,
+    },
         el("dt", null, label),
         el("dd", { "title": text }, href ? el("a", { "href": href, "data-detail-focus": `workspace-fact:${label}` }, text) : text),
       );
@@ -2427,6 +2431,7 @@ function workspaceEventsHtml(detail, nextItem) {
 }
 let dealToursPanel, dealDocumentsPanel, heldInvoicePanel, dealInstallmentPanel;
 let checklistPanel, dealSkillsPanel, dealSinceLastVisitPanel;
+let slvHighlightedFields = new Set();
 function refreshDealInstallments() {
   if (state.panelDetail?.invoice?.payments?.length) void dealInstallmentPanel?.refresh();
 }
@@ -4007,9 +4012,9 @@ function paintPanel(detail) {
   if (sinceLastVisitHost && isEngineDealDetail(detail) && engineMode && session) {
     let retired = false, mounted, visible = !$('recordPanel').hidden && (pendingWorkspaceTab ?? workspaceTab) === 'overview';
     const highlightFields = fields => {
-      const active = new Set(fields);
+      slvHighlightedFields = new Set(fields);
       for (const node of $('recordPanel')?.querySelectorAll('[data-slv-field]') ?? []) {
-        node.toggleAttribute('data-since-last-visit-changed', active.has(node.dataset.slvField));
+        node.toggleAttribute('data-since-last-visit-changed', slvHighlightedFields.has(node.dataset.slvField));
       }
     };
     dealSinceLastVisitPanel = {

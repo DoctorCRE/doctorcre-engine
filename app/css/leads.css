@@ -313,7 +313,7 @@
   .map-place-members { position: static; grid-area: auto; inline-size: auto; block-size: 280px; margin-block-start: var(--space-2); }
   #leadDetail.v2-sheet .v2-pane-actions .v2-btn, #leadDetail.v2-sheet .v2-pane-band .v2-btn, #inquiryPane .v2-btn { min-block-size: 44px; }
   #leadDetail.v2-sheet .v2-pane-band .v2-segment { min-block-size: 44px; min-inline-size: 44px; }
-  :is(#leadDetail, #inquiryPane, #stageDialog) :is(a[href], summary) { display: inline-flex; align-items: center; max-inline-size: 100%; min-block-size: var(--touch); }
+  :is(#leadDetail, #inquiryPane, #stageDialog) :is(a[href], summary) { display: inline-flex; align-items: center; max-inline-size: 100%; min-block-size: 44px; }
   :is(#leadDetail, #inquiryPane, #stageDialog) summary { display: list-item; }
   .stage-dialog { padding: var(--space-4); }
   .directory-selection { inset-inline-start: var(--space-2); translate: none; max-inline-size: calc(100vw - var(--space-4)); }
