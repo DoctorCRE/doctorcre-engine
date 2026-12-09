@@ -76,10 +76,13 @@ export function datasetForPath(pathname) {
   return DATASETS.find((dataset) => DATASET_ROUTE[dataset] === pathname) || null;
 }
 
+const GROUPS = ["type", "owner", "stage"];
+
+
 export function defaultQuery(dataset) {
-  const base = { dataset, scope: DEFAULT_SCOPE, owner: "all", territory: "", q: "", sort: defaultSort(dataset), page: 1, all: "" };
+  const base = { dataset, scope: DEFAULT_SCOPE, owner: "all", territory: "", q: "", sort: defaultSort(dataset), page: 1, group: "type" };
   return dataset === "clients"
-    ? { ...base, status: "", practice_type: "", not_set: "", national_account: "", accounts: "" }
+    ? { ...base, status: "", practice_type: "", not_set: "", national_account: "", tab: "" }
     : { ...base, category: "", no_category: "", stage: "", disposition: "", quiet: "", relationship: "" };
 }
 
@@ -115,8 +118,8 @@ export function parseViewState(pathname, search) {
     query.not_set = params.get("not_set") === "true" && !query.practice_type ? "true" : "";
     const account = params.get("national_account") || "";
     query.national_account = account === "any" || UUID.test(account) ? account.toLowerCase() : "";
-    // The tile per national account, before one is chosen.
-    query.accounts = params.get("accounts") === "true" && !query.q && !query.national_account && !query.practice_type && !query.not_set ? "true" : "";
+    // Closing anniversaries is a tab of its own; it reads no list.
+    query.tab = params.get("tab") === "anniversaries" ? "anniversaries" : "";
   } else {
     query.category = readSlug(params, "category");
     query.stage = readSlug(params, "stage");
@@ -127,7 +130,7 @@ export function parseViewState(pathname, search) {
     const market = params.get("market");
     if (market === "elsewhere" || market === "no_territory" || UUID.test(market ?? "")) query.market = market.toLowerCase();
   }
-  query.all = params.get("all") === "true" ? "true" : "";
+  query.group = GROUPS.includes(params.get("group")) ? params.get("group") : "type";
   query.owner = ["joe", "dell"].includes(params.get("owner")) ? params.get("owner") : "all";
   query.territory = dataset === "vendors" ? (params.get("territory") || "").slice(0,80) : "";
   const record = params.get("record") ?? (dataset === "vendors" ? params.get("id") : null);
@@ -170,11 +173,11 @@ export function viewHref(query, recordId = null, { recordView = null } = {}) {
     return `${DATASET_ROUTE[query.dataset]}?${params.toString()}`;
   }
   const params = new URLSearchParams(queryPairs(query));
-  if (query.all) params.set("all", "true");
-  if (query.accounts) params.set("accounts", "true");
-  // Filtered in the browser over the whole category, so it never reaches the read.
+  // Grouped, filtered or tabbed in the browser, so none of these reach the read.
   if (query.relationship) params.set("relationship", query.relationship);
   if (query.market) params.set("market", query.market);
+  if (query.group && query.group !== "type") params.set("group", query.group);
+  if (query.tab) params.set("tab", query.tab);
   if (recordId) {
     if (recordView === "beside") params.set("beside", `${SOURCE_FOR[query.dataset]}:${recordId}`);
     else params.set("record", recordId);
@@ -184,27 +187,18 @@ export function viewHref(query, recordId = null, { recordView = null } = {}) {
 }
 
 /** The read the server answers. `record` is a UI concern and never travels here. */
-export function listRequestUrl(query) {
+export function listRequestUrl(query, { tiles = false } = {}) {
   const params = new URLSearchParams(queryPairs(query));
   // The engine names Not set as an empty practice type.
   if (params.has("not_set")) {
     params.delete("not_set");
     params.set("practice_type", "");
   }
-  if (showsTiles(query)) params.set("tiles", "true");
+  if (tiles) params.set("tiles", "true");
   if (query.markets) params.set("markets", "true");
   params.set("contract", query.dataset === "clients" ? "vendor-directory.v2" : "vendor-directory.v1");
   const search = params.toString();
   return `${API_PREFIX}${query.dataset}${search ? `?${search}` : ""}`;
-}
-
-/**
- * Vendors and Clients open on tiles. A search, any filter, All or My work shows the
- * list instead. The vendor summary counts by owner chip, not by the signed-in partner.
- */
-export function showsTiles(query) {
-  const base = defaultQuery(query.dataset);
-  return !query.all && ["scope", "q", "territory", ...FILTER_KEYS[query.dataset]].every((key) => query[key] === base[key]);
 }
 
 function summaryRequestUrl(owner) {
@@ -227,10 +221,11 @@ function validSummary(payload) {
     && payload.categories.every((tile) => validCounts(tile) && SLUG.test(tile.slug) && typeof tile.label === "string");
 }
 
-/** Vendors read a summary; Clients ride the list read, which carries their tiles. */
-export const tilesRequestUrl = (query) => query.dataset === "vendors" ? summaryRequestUrl(query.owner) : listRequestUrl({ ...query, page: 1 });
+/** The counts behind the tabs and Filter: Vendors read a summary; Clients ride a list read that carries them. */
+export const tilesRequestUrl = (query) => query.dataset === "vendors" ? summaryRequestUrl(query.owner)
+  : listRequestUrl({ ...defaultQuery(query.dataset), owner: query.owner }, { tiles: true });
 
-/** The counts the tiles draw from an answer, or null when the answer is not one. */
+/** Those counts from an answer, or null when the answer is not one. */
 export function tilesFrom(dataset, body) {
   if (dataset === "vendors") return validSummary(body) ? body : null;
   return validListPayload(body, dataset) && body.tiles ? body.tiles : null;
@@ -243,7 +238,7 @@ export function recordRequestUrl(dataset, id, { people = false, clientNeeds = fa
 
 export function sameQuery(left, right) {
   if (!left || !right || left.dataset !== right.dataset) return false;
-  const keys = ["scope", "owner", "territory", "q", "sort", "page", "all", "accounts", ...FILTER_KEYS[left.dataset]];
+  const keys = ["scope", "owner", "territory", "q", "sort", "page", ...FILTER_KEYS[left.dataset]];
   return keys.every((key) => left[key] === right[key]);
 }
 
@@ -281,39 +276,48 @@ export const accountCountsUrl = (owner) =>
   `/api/engine/clients/account-counts${owner && owner !== "all" ? `?owner=${encodeURIComponent(owner)}` : ""}`;
 
 /** The one word the Clients screen uses for a client's state, the same as its tiles and chips. */
-export function clientStatusWord(status) {
+function clientStatusWord(status) {
   if (!status) return null;
   return status === "active_deal" ? "Open deal" : status === "past_client" ? "Past client" : "No deal yet";
 }
 
-/** The status chips inside a Clients tile: the engine's status filter and the tile count each one shows. */
-export const CLIENT_STATUS_CHIPS = [
-  { status: "active_deal", word: "Open deal", count: "open_deal" },
-  { status: "past_client", word: "Past client", count: "past_client" },
-  { status: "no_deal_yet", word: "No deal yet", count: "no_deal_yet" },
-];
+/** Clients' stages in the order a partner reads them; the tabs name the first two. */
+const CLIENT_STAGES = ["active_deal", "past_client", "no_deal_yet"];
 
-/** The Clients tile a list was opened from, or null for a search across every tile. */
-export function clientPlace(query, accounts = null) {
-  if (query.dataset !== "clients") return null;
-  if (query.all) return "All clients";
-  if (query.accounts) return "National Accounts";
-  if (query.national_account === "any") return "All locations";
-  if (query.national_account) return accounts?.find((account) => account.id === query.national_account)?.name ?? "National Accounts";
-  if (query.not_set) return "Not set";
-  return query.practice_type || null;
-}
+const lastOf = (missing) => (a, b) => (a.label === missing) - (b.label === missing) || a.label.localeCompare(b.label);
 
-/** That tile's counts from the tiles answer, so the chips count what the tile counted. */
-export function placeCounts(tiles, query, accounts = null) {
-  if (query.national_account && query.national_account !== "any")
-    return accounts?.find((account) => account.id === query.national_account)?.counts ?? null;
-  if (!tiles) return null;
-  if (query.all) return tiles.all;
-  if (query.national_account) return tiles.national_accounts;
-  if (query.not_set) return tiles.not_set;
-  const type = query.practice_type.toLowerCase();
-  return type ? tiles.practice_types.find((tile) => tile.practice_type.toLowerCase() === type) ?? null : null;
+/**
+ * The table's groups, in reading order, each keeping the server's row order. A
+ * missing value is its own group, said plainly and placed last.
+ */
+export function groupRows(dataset, rows, group) {
+  const vendors = dataset === "vendors";
+  const groupOf = {
+    type: (row) => vendors
+      ? { key: row.recorded_category ?? "", label: row.recorded_category_label || "No category" }
+      : { key: row.vertical ?? "", label: row.vertical || "Not set" },
+    owner: (row) => {
+      const owner = ownerPresentation(row);
+      return owner.known ? { key: owner.text, label: owner.text } : { key: "", label: "No owner" };
+    },
+    stage: (row) => {
+      if (vendors) {
+        const { key, word } = vendorRelationship(row);
+        return { key, label: word, rank: Object.keys(RELATIONSHIP_WORDS).indexOf(key) };
+      }
+      const rank = CLIENT_STAGES.indexOf(row.recorded_status);
+      return rank < 0 ? { key: "", label: "Not recorded", rank: CLIENT_STAGES.length } : { key: row.recorded_status, label: clientStatusWord(row.recorded_status), rank };
+    },
+  }[group];
+  const groups = new Map();
+  for (const row of rows) {
+    const { key, label, rank = 0 } = groupOf(row);
+    if (!groups.has(key)) groups.set(key, { key, label, rank, rows: [] });
+    groups.get(key).rows.push(row);
+  }
+  const missing = { type: vendors ? "No category" : "Not set", owner: "No owner" }[group];
+  return [...groups.values()].sort(group === "stage" ? (a, b) => a.rank - b.rank : lastOf(missing))
+    .map(({ key, label, rows: members }) => ({ key, label, rows: members }));
 }
 
 /** Visible chips: every narrowing currently applied, each removable on its own. */
@@ -325,16 +329,17 @@ export function filterChips(query, facets = {}) {
   if (query.q) chips.push({ key: "q", label: "Search", value: query.q, reset: "" });
   const labelFor = (list, slug) => (list || []).find((option) => option.slug === slug)?.label || slug;
   if (query.dataset === "clients") {
-    // The tile a list was opened from stays visible at every width, and removing it returns to the tiles.
-    if (query.all) chips.push({ key: "all", label: "Showing", value: "All clients", reset: "", tile: true });
-    if (query.practice_type) chips.push({ key: "practice_type", label: "Practice type", value: query.practice_type, reset: "", tile: true });
-    if (query.not_set) chips.push({ key: "not_set", label: "Practice type", value: "Not set", reset: "", tile: true });
-    if (query.national_account) chips.push({ key: "national_account", label: "Showing", value: "National account locations", reset: "", tile: true });
+    // Active and Past are tabs, so only No deal yet needs a chip to show it.
+    if (query.status === "no_deal_yet") chips.push({ key: "status", label: "Stage", value: clientStatusWord(query.status), reset: "" });
+    if (query.practice_type) chips.push({ key: "practice_type", label: "Practice type", value: query.practice_type, reset: "" });
+    if (query.not_set) chips.push({ key: "not_set", label: "Practice type", value: "Not set", reset: "" });
+    if (query.national_account) chips.push({ key: "national_account", label: "Showing", value: "National account locations", reset: "" });
   } else {
-    if (query.category) chips.push({ key: "category", label: "Category", value: labelFor(facets.categories, query.category), reset: "" });
-    if (query.no_category) chips.push({ key: "no_category", label: "Showing", value: "No category", reset: "" });
+    // A category is a tab, so it needs no chip.
     if (query.stage) chips.push({ key: "stage", label: "Stage", value: labelFor(facets.stages, query.stage), reset: "" });
     if (query.disposition) chips.push({ key: "disposition", label: "Disposition", value: labelFor(facets.dispositions, query.disposition), reset: "" });
+    if (query.relationship) chips.push({ key: "relationship", label: "Relationship", value: RELATIONSHIP_WORDS[query.relationship], reset: "" });
+    if (query.quiet) chips.push({ key: "quiet", label: "Showing", value: "Quiet", reset: "" });
   }
   return chips;
 }
@@ -371,24 +376,6 @@ export function searchBoxValue({ current, query, editing = false, fromLocation =
   return editing ? null : wanted;
 }
 
-/**
- * Where a Tab inside the phone dialog must land, or null to let the browser
- * move focus itself. Total on purpose: the heading the panel opens on carries
- * `tabindex="-1"`, so it is INSIDE the dialog but is not one of the tab stops,
- * and "inside but not a stop" was the case that fell through to the browser —
- * the very first Shift+Tab after opening then walked out into the background
- * wherever `inert` is not supported, which is the only place this trap matters.
- * Anything inside that is not a stop clamps: back to the last stop, forward to
- * the first, which is also where the heading's own forward Tab already goes.
- */
-export function panelTabTarget({ inside, stopIndex, stopCount, shiftKey = false }) {
-  if (stopCount === 0) return "title";
-  if (!inside) return "first";
-  if (stopIndex === -1) return shiftKey ? "last" : "first";
-  if (!shiftKey && stopIndex === stopCount - 1) return "first";
-  if (shiftKey && stopIndex === 0) return "last";
-  return null;
-}
 
 // ----------------------------------------------------------- session state
 //

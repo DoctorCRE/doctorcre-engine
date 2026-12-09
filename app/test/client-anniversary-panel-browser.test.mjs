@@ -1,8 +1,9 @@
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, mkdir } from 'node:fs/promises';
-test('leases publishes an automatically opened anniversary island', async () => {
-  assert.match(await readFile(new URL('../lease-anniversaries.html',import.meta.url),'utf8'), /id="clientAnniversaries"/);
+test('Clients hosts the anniversary island and the old address opens its tab', async () => {
+  assert.match(await readFile(new URL('../business.html',import.meta.url),'utf8'), /id="clientAnniversaries"/);
+  assert.match(await readFile(new URL('../lease-anniversaries.html',import.meta.url),'utf8'), /url=\/clients\?tab=anniversaries/);
 });
 import { transformSync, stop } from 'esbuild';
 import { readFileSync } from 'node:fs';

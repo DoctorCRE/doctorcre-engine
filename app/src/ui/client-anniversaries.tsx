@@ -261,7 +261,7 @@ function Panel({ load, fromEngine, cutover, win, dispose }: PanelProps) {
         {state.kind === "refusal" && (
           <div className="anniversary-state">
             <p role="alert">{state.message}</p>
-            <button type="button" className="action" onClick={() => void read()}>
+            <button type="button" className="v2-btn v2-btn--secondary" onClick={() => void read()}>
               Retry closing anniversaries
             </button>
           </div>
@@ -283,7 +283,7 @@ function Panel({ load, fromEngine, cutover, win, dispose }: PanelProps) {
                     ? "Closing anniversaries are unavailable."
                     : "Closing anniversaries need input."}
                 </p>
-                <button type="button" className="action" onClick={() => void read()}>
+                <button type="button" className="v2-btn v2-btn--secondary" onClick={() => void read()}>
                   Retry closing anniversaries
                 </button>
               </div>

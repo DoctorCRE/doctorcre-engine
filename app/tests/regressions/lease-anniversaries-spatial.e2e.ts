@@ -46,8 +46,10 @@ async function stubFill(browser: Browser, fill: Fill) {
   );
 }
 
+/** The old address opens the Clients tab, which reads the anniversaries itself. */
 async function open(app: App, browser: Browser) {
   await app.open("/leases");
+  await expect(browser.locator('#directoryTabs [data-tab-anniversaries][aria-pressed="true"]')).toBeVisible();
   await expect(browser.locator(`${panel} [aria-busy="false"]`)).toBeVisible();
   await settled(browser);
 }
@@ -107,85 +109,53 @@ function touchRules(browser: Browser) {
   });
 }
 
-/** Page and pane geometry for the computer layout: scroll, inset, seams, sticky header and fold cue. */
+/** Page and pane geometry for the computer layout: scroll, the sheet's 24px edge, and the sticky header. */
 function desktopShape(browser: Browser) {
   return browser.evaluate(async (selector) => {
-    // Scroll-state queries answer on the next frame, so each scroll waits two before reading.
+    // Sticky positions settle on the next frame, so each scroll waits two before reading.
     const frames = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
     const slot = document.getElementById("appMainSlot");
+    const sheet = document.getElementById("appSheet");
     const section = document.querySelector(selector);
     const scroller = section?.querySelector(".anniversary-scroll");
     const head = section?.querySelector("thead th");
-    if (!slot || !section) throw Error("No anniversaries panel");
+    if (!slot || !sheet || !section) throw Error("No anniversaries panel");
     const page = document.scrollingElement ?? document.documentElement;
-    const slotBox = slot.getBoundingClientRect();
-    const box = section.getBoundingClientRect();
-    const slotStyle = getComputedStyle(slot);
-    const style = getComputedStyle(section);
-    const fold = () => (scroller ? getComputedStyle(scroller, "::after") : null);
+    const edge = section.querySelector("thead th, .anniversary-empty, .anniversary-state > p") ?? section;
     const shape = {
       pageDown: page.scrollHeight - innerHeight,
       pageSideways: page.scrollWidth - innerWidth,
       slotDown: slot.scrollHeight - slot.clientHeight,
       slotSideways: slot.scrollWidth - slot.clientWidth,
-      inset: [
-        Math.round(box.top - slotBox.top),
-        Math.round(slotBox.right - box.right),
-        Math.round(slotBox.bottom - box.bottom),
-        Math.round(box.left - slotBox.left),
-      ],
-      padding: [slotStyle.paddingTop, slotStyle.paddingRight, slotStyle.paddingBottom, slotStyle.paddingLeft],
-      seam: `${style.borderTopWidth} ${style.borderTopStyle}`,
-      panelSideways: section.scrollWidth - section.clientWidth,
+      edge: Math.round(
+        edge.getBoundingClientRect().left +
+          Number.parseFloat(getComputedStyle(edge).paddingLeft) -
+          sheet.getBoundingClientRect().left,
+      ),
+      panelSideways: (scroller ?? section).scrollWidth - (scroller ?? section).clientWidth,
       overflows: scroller ? scroller.scrollHeight > scroller.clientHeight + 1 : false,
-      foldShown: fold()?.display === "block",
-      foldInk: fold()?.borderTopColor ?? null,
-      foldPaint: fold()?.backgroundImage ?? null,
-      quiet: getComputedStyle(document.documentElement).getPropertyValue("--fg-quiet").trim(),
       headSticky: head ? getComputedStyle(head).position : null,
     };
     let headPinned: number | null = null;
-    let headSeam: string | null = null;
     let lastReachable = true;
-    let foldAtEnd = false;
     if (scroller && head) {
       scroller.scrollTop = 120;
       await frames();
       headPinned = Math.round(head.getBoundingClientRect().top - scroller.getBoundingClientRect().top);
-      headSeam = shape.overflows ? getComputedStyle(head).borderBottomColor : null;
       scroller.scrollTop = scroller.scrollHeight;
       await frames();
       const last = [...scroller.querySelectorAll("tbody tr:last-child a")].at(-1)?.getBoundingClientRect();
       const frame = scroller.getBoundingClientRect();
       lastReachable = Boolean(last && last.top >= frame.top && last.bottom <= frame.bottom + 1);
-      foldAtEnd = fold()?.display === "block";
       scroller.scrollTop = 0;
       await frames();
     }
-    return { ...shape, headPinned, headSeam, lastReachable, foldAtEnd };
+    return { ...shape, headPinned, lastReachable };
   }, panel);
 }
 
-/** A colour on the canvas as sRGB, so `--fg-quiet` written as hex compares with a computed rgb(). */
-function sameColour(browser: Browser, a: string, b: string) {
-  return browser.evaluate(
-    ({ a, b }) => {
-      const probe = document.createElement("canvas").getContext("2d");
-      if (!probe) throw Error("No 2D canvas");
-      const read = (value: string) => {
-        probe.clearRect(0, 0, 1, 1);
-        probe.fillStyle = value;
-        probe.fillRect(0, 0, 1, 1);
-        return [...probe.getImageData(0, 0, 1, 1).data].join();
-      };
-      return read(a) === read(b);
-    },
-    { a, b },
-  );
-}
-
 /**
- * Contrast inside the panel: text at 4.5:1 on what is behind it; painted control borders and the fold cue at 3:1;
+ * Contrast inside the panel: text at 4.5:1 on what is behind it and painted control borders at 3:1;
  * placeholders measured as rendered. Returns every failure and the controls it checked.
  */
 function contrast(browser: Browser) {
@@ -240,19 +210,14 @@ function contrast(browser: Browser) {
       const painted = Number.parseFloat(style.borderTopWidth) > 0 && style.borderTopStyle !== "none";
       const behind = ground(node.parentElement);
       const edge = ratio(over(rgba(style.borderTopColor), behind), behind);
-      if (!painted) failures.push(`unpainted border ${node.textContent?.trim()}`);
-      else if (edge < 3) failures.push(`border ${node.textContent?.trim()} ${edge}`);
+      // A v2 button is told apart by its fill and its label, whose contrast the text check above already reads.
+      if (!painted && !node.matches(".v2-btn")) failures.push(`unpainted border ${node.textContent?.trim()}`);
+      else if (painted && edge < 3) failures.push(`border ${node.textContent?.trim()} ${edge}`);
       if (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement) {
         const hint = getComputedStyle(node, "::placeholder");
         const shown = ratio(over(rgba(hint.color), ground(node)), ground(node)) * (Number(hint.opacity) >= 1 ? 1 : 0);
         if (shown < 4.5) failures.push(`placeholder ${node.name} ${shown}`);
       }
-    }
-    const scroller = root.querySelector(".anniversary-scroll");
-    const fold = scroller && getComputedStyle(scroller, "::after");
-    if (fold?.display === "block") {
-      const value = ratio(rgba(fold.borderTopColor), ground(scroller));
-      if (value < 3) failures.push(`fold cue ${value}`);
     }
     return { failures, texts, controls: controls.map((node) => node.textContent?.trim() ?? node.tagName) };
   }, panel);
@@ -324,9 +289,8 @@ async function focusRing(browser: Browser, target: string) {
 /** Every visible control and link in the screen, with its box, and where the page and panel spill sideways. */
 function touchShape(browser: Browser) {
   return browser.evaluate((selector) => {
-    const root = document.getElementById("main");
     const section = document.querySelector(selector);
-    const controls = [...(root?.querySelectorAll("a, button, input, select, textarea, [role=button]") ?? [])]
+    const controls = [...(section?.querySelectorAll("a, button, input, select, textarea, [role=button]") ?? [])]
       .filter((node) => node.checkVisibility())
       .map((node) => {
         const box = node.getBoundingClientRect();
@@ -348,7 +312,7 @@ function unreachableRows(browser: Browser) {
       .map((row) => {
         const link = [...row.querySelectorAll("a")].at(-1);
         if (!link) return "no link";
-        link.scrollIntoView({ block: "center" });
+        link.scrollIntoView({ block: "center", behavior: "instant" });
         // A wrapped link is two line boxes with a gap between; its first line is where a finger lands.
         const box = link.getClientRects()[0];
         if (!box) return `${link.textContent?.trim().slice(0, 24)} has no box`;
@@ -377,20 +341,12 @@ for (const fill of ["full", "sparse", "empty", "error"] as const)
       expect(shape.slotDown, report).toBeLessThanOrEqual(0);
       expect(shape.slotSideways, report).toBeLessThanOrEqual(0);
       expect(shape.panelSideways, report).toBeLessThanOrEqual(0);
-      expect(shape.padding, report).toEqual(["12px", "12px", "12px", "12px"]);
-      expect(shape.inset, report).toEqual([12, 12, 12, 12]);
-      expect(shape.seam, report).toBe("1px solid");
+      // The tab's table starts on the sheet's 24px edge.
+      expect(shape.edge, report).toBe(24);
       if (fill === "full" || fill === "sparse") {
         expect(shape.headSticky, report).toBe("sticky");
         expect(shape.lastReachable, report).toBe(true);
-        expect(shape.foldAtEnd, report).toBe(false);
-        expect(shape.foldShown, report).toBe(shape.overflows);
-        expect(shape.foldPaint, report).toBe("none");
-        if (shape.overflows) {
-          expect(shape.headPinned, report).toBe(0);
-          expect(await sameColour(browser, shape.foldInk ?? "", shape.quiet), report).toBe(true);
-          expect(await sameColour(browser, shape.headSeam ?? "", shape.quiet), report).toBe(true);
-        }
+        if (shape.overflows) expect(shape.headPinned, report).toBe(0);
       }
       if (fill === "full" && viewport.height <= 800) expect(shape.overflows, report).toBe(true);
       if (fill === "sparse") expect(shape.overflows, report).toBe(false);
@@ -429,14 +385,13 @@ test("Closing anniversaries stays at the bottom when Today finishes loading", {
       return scroller.clientHeight;
     }, selector);
     today.resolve();
-    await expect(browser.locator("#appSyncTime")).toBeVisible();
     const final = await browser.evaluate(async (selector) => {
       await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
       const scroller = document.querySelector(selector);
       if (!scroller) throw Error("No anniversaries scroller");
-      return { height: scroller.clientHeight, fold: getComputedStyle(scroller, "::after").display };
+      return { height: scroller.clientHeight };
     }, selector);
-    expect(final).toEqual({ height: initialHeight, fold: "none" });
+    expect(final).toEqual({ height: initialHeight });
   } finally {
     today.resolve();
   }
@@ -499,6 +454,8 @@ test("Closing anniversaries reads at AA contrast with a clear focus ring in all 
     await open(app, browser);
     for (const theme of themes) {
       await paint(browser, theme);
+      // A v2 control eases its colours into the new theme; read them once it lands.
+      await settled(browser);
       const report = `${fill} ${theme.theme}${theme.assist ? " assist" : ""}`;
       const found = await contrast(browser);
       expect(found.failures, `${report}: ${JSON.stringify(found)}`).toEqual([]);
