@@ -338,7 +338,12 @@ test("the protected board read batches phase, audit and activity lookups", async
 						(node) => (node["Relation Name"] ?? node["CTE Name"]) === name,
 					)
 					.map((node) => node["Actual Loops"]);
-			const singleScans = ["deal_phase_change", "change", "activity_about"];
+			const singleScans = [
+				"deal_phase_change",
+				"change",
+				"activity_about",
+				"market",
+			];
 			const batchedScans = ["activity", "board_audit"];
 			for (const relation of [...singleScans, ...batchedScans]) {
 				t.diagnostic(`${relation} loops: ${loops(relation).join(", ")}`);
