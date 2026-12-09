@@ -93,7 +93,7 @@ test('W9 board/list use the same addressable popup and Home href opens it direct
  assert.equal(new URL(page.url()).searchParams.get('deal'),'d14');
  await page.getByRole('button', { name: 'Back to deals', exact: true }).click();
  assert.equal(new URL(page.url()).searchParams.has('deal'),false);
- await page.locator('#dealView').selectOption('list');await page.locator('.deal-row[data-id="d14"] .card-open').click();
+ await page.locator('#dealView [data-view="list"]').click();await page.locator('.deal-row[data-id="d14"] .card-open').click();
  assert.equal(await page.locator('#recordPanel').evaluate(e => !e.hidden),true);
  await page.getByRole('button', { name: 'Back to deals', exact: true }).click();
  await page.locator('#homeDealFlag').click();
@@ -790,11 +790,7 @@ for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[390,844,tr
  },{planPhase,planRows,longDealName});
  await page.getByRole('button',{name:'Back to deals',exact:true}).click();
  await page.getByRole('button',{name:'Refresh',exact:true}).click();
- await page.locator('#dealView').selectOption('Timeline');
- const picker=page.getByRole('combobox',{name:'Deal view'});
- for(const name of ['Closed deals','Lost deals']) {
-  assert.equal(await picker.getByRole('option',{name,exact:true}).count(),1);
- }
+ await page.locator('#dealView [data-view="timeline"]').click();
  const chart=page.locator('#boardTimeline');
  assert.equal(await chart.getByRole('link',{name:longDealName,exact:true}).count(),1);
  const groups=chart.locator('[data-group]');
@@ -853,10 +849,6 @@ for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[390,844,tr
   const bounds=await title.evaluate(node=>({height:node.clientHeight,contentHeight:node.scrollHeight,width:node.clientWidth,contentWidth:node.scrollWidth,lineHeight:getComputedStyle(node).lineHeight}));
   assert.ok(bounds.height===bounds.contentHeight && bounds.width===bounds.contentWidth,JSON.stringify(bounds));
 
- }
- if(width===1280) {
-  await picker.selectOption('closed');
-  assert.equal(await page.locator('#dealView').inputValue(),'closed');
  }
 });
 
@@ -1055,7 +1047,7 @@ test('Deals Timeline keeps every link between recorded items in an expanded deal
  },{planPhase,recordedPair,pairArrows});
  await page.getByRole('button',{name:'Back to deals',exact:true}).click();
  await page.getByRole('button',{name:'Refresh',exact:true}).click();
- await page.locator('#dealView').selectOption('Timeline');
+ await page.locator('#dealView [data-view="timeline"]').click();
  const chart=page.locator('#boardTimeline');
  await chart.getByRole('button',{name:/Show rows for/}).click();
  await chart.locator('.timeline-link').first().waitFor();

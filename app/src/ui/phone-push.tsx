@@ -290,3 +290,9 @@ if (preferences instanceof HTMLFormElement && preferenceSave instanceof HTMLButt
     () => !preferences.querySelector('[aria-invalid="true"]') && preferenceSave.textContent === "Save preferences",
   );
 }
+
+// Chromium leaves a half-shown band link where it is when Tab reaches it; bring the whole link in.
+const band = typeof document === "undefined" ? null : document.querySelector(".settings-nav");
+band?.addEventListener("focusin", (event) => {
+  if (event.target instanceof HTMLElement) event.target.scrollIntoView({ block: "nearest", inline: "nearest" });
+});

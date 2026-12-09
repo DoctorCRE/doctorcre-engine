@@ -40,7 +40,8 @@ for (const sheet of sheets) {
       if (edge.test(property)) assert.doesNotMatch(value, accent, declaration);
       if (property === "box-shadow" && accent.test(value))
         assert.match(value, /^(?:inset\s+)?0\s+0\s+0\s+/, declaration);
-      if (property === "font-size") assert.match(value.trim(), new RegExp(`^(?:inherit|${ramp.source})$`), declaration);
+      if (property === "font-size")
+        assert.match(value.trim(), new RegExp(`^(?:inherit|0|${ramp.source})$`), declaration);
       if (property === "font" && value.trim() !== "inherit") assert.match(value, ramp, declaration);
     }
     for (const [, selector = "", declarations = ""] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {

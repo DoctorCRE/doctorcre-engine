@@ -391,7 +391,7 @@ function searchPhone(browser: Browser) {
     const covered = [".search-row:last-child", "#saveViewButton", "#resetViewsButton"].flatMap((selector) => {
       const node = [...document.querySelectorAll(selector)].filter(visible).at(-1);
       if (!node) return [`${selector} missing`];
-      node.scrollIntoView({ block: "end" });
+      node.scrollIntoView({ behavior: "instant", block: "end" });
       return node.getBoundingClientRect().bottom > floor + 1 ? [selector] : [];
     });
     const scope = document.getElementById("searchChips");

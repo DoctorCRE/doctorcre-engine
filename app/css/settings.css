@@ -10,8 +10,9 @@ body:has(#main.settings) #appMainSlot { overflow: auto; scroll-padding-block: va
 #dateReminderSettings:not(:empty) { display: grid; }
 
 /* The band: one row of jump links that slides sideways, listing only the sections this sign-in shows. */
-.settings-nav { display: flex; gap: var(--space-1); min-inline-size: 0; }
-.settings-nav .v2-tab { flex: none; white-space: nowrap; }
+/* The band keeps the links' full width so it scrolls to the last one, with room for its focus ring at either end. */
+.app-layout-tabs > .settings-nav[data-layout-slot] { display: flex; flex: none; gap: var(--space-1); min-inline-size: max-content; padding-inline: 2px; }
+.settings-nav .v2-tab { flex: none; white-space: nowrap; scroll-margin-inline: var(--space-1); }
 body:has(#dateReminderSettings:empty) .settings-nav a[href="#dateReminderSettings"],
 body:has(#signIns:empty) .settings-nav a[href="#signIns"],
 body:has(#claudeConnections:empty) .settings-nav a[href="#claudeConnections"],
@@ -39,6 +40,8 @@ body:not(:has(#docApprovals)) .settings-nav a[href="#docApprovals"] { display: n
 .settings .card-heading { display: block; margin: 0; }
 .settings .card > p { margin: 0; color: var(--fg-2); }
 .settings .card > .v2-btn { justify-self: start; }
+/* Sign-ins still draws legacy buttons; give their edge the same 3:1 ring as a field. */
+.settings .btn:not(.btn-primary, .btn-danger) { border-color: var(--ring); }
 .settings .state-block { margin-block-start: var(--space-3); }
 
 .setting-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-5); min-block-size: 44px; padding: var(--space-2) 0; }
@@ -65,6 +68,8 @@ label.setting-row { cursor: pointer; }
 .settings :is(input, textarea)::placeholder { color: var(--fg-3); opacity: 1; }
 .settings :is(input:not([type="checkbox"], [type="radio"]), select, textarea):enabled:hover { border-color: var(--fg-3); }
 .settings :is(input:not([type="checkbox"], [type="radio"]), select, textarea):focus-visible { border-color: var(--focus); outline: 2px solid var(--focus); outline-offset: -1px; }
+/* A time field's picker button takes focus inside the field; the field keeps its ring while it does. */
+.settings input[type="time"]:focus-within { border-color: var(--focus); outline: 2px solid var(--focus); outline-offset: -1px; }
 .settings :is(input, select, textarea):disabled { border-color: var(--line-2); background-color: transparent; color: var(--fg-4); }
 .settings [aria-invalid="true"] { border-color: var(--danger); }
 
@@ -91,7 +96,7 @@ label.setting-row { cursor: pointer; }
 /* A touch screen gets the full 44px target around a drawn 28px switch. */
 @media (pointer: coarse) {
   .setting-switch { --switch-width: 52px; --switch-height: 32px; --thumb: 24px; margin-block: 6px; }
-  .setting-switch::before { content: ""; position: absolute; inset: -7px -4px; }
+  .setting-switch::before { content: ""; position: absolute; inset: -7px 0; }
 }
 .setting-switch::after {
   content: "";

@@ -126,6 +126,9 @@
   .search-body > .search-pane { min-block-size: 0; }
 }
 
+/* A row or button scrolled to the page end stops above the phone tab bar, never under it. */
+:root:has(#main.search-page) { scroll-padding-block-end: calc(var(--layout-bottom) + var(--space-2)); }
+
 /* Phone and small touch screens: the toolbar wraps the pills under the field, rows clear 44px, the pane is a sheet. */
 @media (max-width: 1023px) {
   .search-toolbar { flex-wrap: wrap; padding: var(--space-2) var(--space-4); }
