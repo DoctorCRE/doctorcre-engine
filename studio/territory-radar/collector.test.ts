@@ -148,6 +148,8 @@ test("uses ArcGIS ZIP5 for county placement when a city is unavailable", async (
 	);
 });
 
+const publicLookup = async () => [{ address: "93.184.216.34" }];
+
 const config = {
 	ENGINE_ORIGIN: "https://engine.example.test/",
 	ENGINE_ACCESS_CLIENT_ID: "fixture-id",
@@ -246,6 +248,7 @@ test("runs the weekly collector and groups a moved item with two other signals",
 	await runWeekly({
 		env: config,
 		fetcher,
+		lookup: publicLookup,
 		now: () => instant,
 		validators: sentValidators,
 	});
