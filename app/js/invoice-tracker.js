@@ -424,7 +424,9 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     void client.getDeal(deal, { signal: request.signal }).then(result => {
       const name = result?.deal?.client_name;
       if (!request.signal.aborted && typeof name === 'string' && name.trim()) target.textContent = name;
-    }).catch(() => {});
+    }).catch(error => {
+      if (!request.signal.aborted) console.warn('Could not read invoice client name', { name: error?.name });
+    });
   }
   function closeDetail() {
     if (!detail) return;
