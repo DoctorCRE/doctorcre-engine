@@ -4,4 +4,4 @@ set -euo pipefail
   echo 'Failed to start PostgreSQL cluster.' >&2
   exit 126
 }
-exec node .foreman/mutate.ts "$@"
+exec node scripts/mutate.ts "$@"
