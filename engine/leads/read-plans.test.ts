@@ -81,6 +81,8 @@ after(async () => {
 
 type Plan = {
 	"Relation Name"?: string;
+	"Parent Relationship"?: string;
+	"Subplan Name"?: string;
 	"Actual Loops": number;
 	"Actual Rows": number;
 	"Shared Hit Blocks": number;
@@ -147,6 +149,23 @@ test("lead reads preserve results and batch the expensive scans under the reader
 		assert.equal(
 			row.last_touch,
 			row.reachability.successful_contact?.occurred_at,
+		);
+
+		await t.test(
+			"the board shapes every lead without a per-lead subquery",
+			async () => {
+				const plan = await explain(boardQuery);
+				assert.deepEqual(
+					nodes(plan)
+						.filter(
+							(node) =>
+								node["Parent Relationship"] === "SubPlan" &&
+								node["Actual Loops"] > 1,
+						)
+						.map((node) => [node["Subplan Name"], node["Actual Loops"]]),
+					[],
+				);
+			},
 		);
 
 		await t.test(
