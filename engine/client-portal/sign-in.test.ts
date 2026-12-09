@@ -394,6 +394,25 @@ test("CP2 sign-in and session routes run through the portal login", async (t) =>
 	);
 
 	await t.test(
+		"staging sign-in links leave from the staging sender",
+		async () => {
+			await clearSignIn();
+			env.ENGINE_ENVIRONMENT = "staging";
+			try {
+				assert.equal((await submit()).status, 202);
+				await pending();
+			} finally {
+				delete env.ENGINE_ENVIRONMENT;
+			}
+			assert.deepEqual(sent.at(-1)?.from, {
+				name: "DoctorCRE Client Portal",
+				email: "portal-staging@doctorcre.com",
+			});
+			await clearSignIn();
+		},
+	);
+
+	await t.test(
 		"V-AU-03 enforces rolling mailbox and IP quotas and the edge burst refusal",
 		async () => {
 			await clearSignIn();

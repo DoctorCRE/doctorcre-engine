@@ -69,6 +69,20 @@ async function mailFixture(
 	};
 }
 
+test("staging radar mail leaves from the staging sender", async (t) => {
+	const senders: string[] = [];
+	const { env } = await mailFixture(t, async (message) => {
+		assert.ok("from" in message && typeof message.from === "object");
+		senders.push(message.from.email);
+		return { messageId: "example" };
+	});
+	await runTerritoryRadar({ ...env, ENGINE_ENVIRONMENT: "staging" }, monday);
+	assert.deepEqual(senders, [
+		"portal-staging@doctorcre.com",
+		"portal-staging@doctorcre.com",
+	]);
+});
+
 test("overlapping ticks share one snapshot and send once to each partner's first party email", async (t) => {
 	const recipients: unknown[] = [];
 	const { env, db } = await mailFixture(t, async (message) => {
