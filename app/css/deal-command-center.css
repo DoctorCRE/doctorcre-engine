@@ -192,6 +192,10 @@
   .dcc-col { overflow: visible; }
   .dcc-track { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .dcc-stand { grid-template-columns: minmax(0, 1fr); }
+  .dcc-stand-head { flex-wrap: wrap; align-items: center; gap: 4px var(--space-3); }
+  .dcc-stand-head > h2 { flex: none; white-space: nowrap; }
+  .dcc-vitals { order: 2; flex: 1 1 100%; flex-wrap: wrap; gap: 2px var(--space-3); white-space: normal; }
+  .dcc-date { min-width: 0; }
   .dcc-offers { grid-template-columns: minmax(0, 1fr); }
   .dcc-quick { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .dcc-popover { min-width: min(320px, calc(100vw - 32px)); }
@@ -204,6 +208,11 @@
   /* A phone scrolls, so long text reads in full. */
   .dcc-stand p { display: block; }
   .dcc-stand-meta { flex-wrap: wrap; }
+  .dcc-court { overflow: hidden; }
   .dcc-next dd { white-space: normal; }
+}
+@media (pointer: coarse) {
+  .dcc-who > a { box-sizing: border-box; min-inline-size: 44px; min-block-size: 44px; padding-block: 11px; }
+  .dcc-way { justify-content: center; min-inline-size: 44px; min-block-size: 44px; height: auto; }
 }
 @media (prefers-reduced-motion: reduce) { .dcc * { transition: none !important; } }

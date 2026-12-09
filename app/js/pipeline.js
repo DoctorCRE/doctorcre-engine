@@ -85,12 +85,21 @@ import { pageScroller } from './touch-layout.js';
 
 const $ = (id) => document.getElementById(id);
 const { el, svg, fragment, template: templateNode } = dom(document);
-// A phone's top bar holds two lines of the title, so a long deal name steps down a size to show whole.
+// A phone's top bar holds two lines of the title; measure actual overflow so any wrapping name steps down cleanly.
+function fitPanelTitle() {
+  const title = $('panelTitle');
+  if (!title) return;
+  title.removeAttribute('data-long');
+  if (title.clientHeight > 0 && title.scrollHeight > title.clientHeight + 1) {
+    title.setAttribute('data-long', '');
+  }
+}
 function showPanelTitle(name) {
   const title = $('panelTitle');
   title.textContent = name;
-  title.toggleAttribute('data-long', name.length > 36);
+  fitPanelTitle();
 }
+globalThis.addEventListener?.('resize', fitPanelTitle);
 const disclosureSummary = label => el("summary", null, disclosureChevron(document), label);
 const actorName = (slug) => ACTOR_LABEL[slug] || slug || 'Unassigned';
 const incomingScope = new URLSearchParams(globalThis.location?.search);
@@ -4310,6 +4319,7 @@ async function openWorkspace(dealId, trigger, { fromHistory = false } = {}) {
   dealPlan?.dispose(); dealPlan = null;
   $('main').hidden = true; panel.hidden = false;
   document.body.classList.add('workspace-open');
+  fitPanelTitle();
   pageScroller().scrollTo({ top: 0, behavior: 'instant' });
   $('panelTitle').focus({preventScroll:true});
   await refreshPanel();
