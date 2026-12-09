@@ -56,6 +56,9 @@ for (const [width, height] of [
         const sheet = page.getByRole("dialog", { name: "Confirm the signed lease" });
         await expect(sheet).toBeVisible();
         await expect(sheet.getByRole("button", { name: "Mark done", exact: true })).toBeVisible();
+        await sheet.evaluate((el) =>
+          Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished.catch(() => null))),
+        );
         assert.ok(((await sheet.getByRole("button", { name: "Snooze" }).boundingBox())?.height ?? 0) >= 44);
         await sheet.getByRole("button", { name: "Close", exact: true }).click();
         await expect(first).toBeFocused();

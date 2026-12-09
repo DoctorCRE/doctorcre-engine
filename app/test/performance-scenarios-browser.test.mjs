@@ -120,7 +120,7 @@ test('Home performance card opening survives calendar, month and Chicago DST bou
         await page.goto(server.url + home.route, { waitUntil: 'domcontentloaded' });
         assert.equal(await page.evaluate(() => Date.now()), Date.parse(now));
         await page.locator(home.ready).first().waitFor();
-        await page.locator(home.tap).and(page.getByRole('button', { name: homeReminder.title, exact: true })).tap();
+        await page.locator(home.tap).filter({ has: page.locator('.v2-row-title').getByText(homeReminder.title, { exact: true }) }).tap();
         await page.getByRole('dialog', { name: homeReminder.title }).waitFor();
         assert.equal(await page.evaluate(home.complete), true);
         assert.equal(await page.locator('.home-inline-review').count(), 1, 'timed opening shows the selected card review');

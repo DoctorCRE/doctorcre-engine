@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { expect } from '@playwright/test';
 import { openHome, prepareHomeColumnsArtifact } from './home-columns-fixture.ts';
@@ -7,6 +7,8 @@ prepareHomeColumnsArtifact();
 
 const fixtureTime = Date.parse('2026-11-25T16:00:00Z');
 
+// The file suite names each case the way the shard's critical list reads it.
+describe('test/calendar-rail-fit-browser.test.mjs', () => {
 for (const theme of ['light', 'dark']) for (const count of [0, 1, 2, 3, 6]) {
   test(`Home schedule fits ${count} meetings in ${theme}`, async t => {
     const meetings = Array.from({ length: count }, (_, index) => ({
@@ -30,3 +32,4 @@ for (const theme of ['light', 'dark']) for (const count of [0, 1, 2, 3, 6]) {
     }
   });
 }
+});

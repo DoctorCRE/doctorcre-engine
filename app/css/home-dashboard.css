@@ -234,6 +234,8 @@ summary.home-group-heading { cursor: pointer; }
   /* No reading pane sits beside the list on a phone, so the first move shows no selection at rest. */
   .home-workspace:not(:has(.home-focus-host)) .home-move-row[aria-pressed="true"]:not(:hover, :active) { background-color: transparent; box-shadow: none; }
   #appMainSlot .home-workspace .home-move-row { min-block-size: 72px; }
+  /* A phone row is narrower than any desktop list, so a long move takes a third line instead of an ellipsis. */
+  .home-move-row .v2-row-title { -webkit-line-clamp: 3; }
   .home-group-heading { padding-inline: var(--space-3); min-block-size: 24px; }
   summary.home-group-heading { align-content: center; min-block-size: 44px; }
   .home-focus-empty, .home-schedule { display: none; }
