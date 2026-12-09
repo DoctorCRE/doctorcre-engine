@@ -12,6 +12,10 @@ Wire shapes for every route and binding this drawing adds or changes. Tests asse
 | `INQUIRY_TURNSTILE_SITE_KEY`, `INQUIRY_TURNSTILE_SECRET` | `wrangler.jsonc` `secrets.required`          | Worker secrets                                                                     | A widget whose only hostname is the `go` host (Q4).        |
 | `INQUIRY_FORM_SECRET`                                    | `wrangler.jsonc` `secrets.required`          | Worker secret, 32 random bytes                                                     | Seals the form cookie and keys the IP digest.              |
 | `MARKETING_INQUIRY_ORIGIN`                               | `wrangler.jsonc` & `app/wrangler.jsonc` vars | Engine & App var (`https://go.doctorcre.com` / `https://go-staging.doctorcre.com`) | Dedicated inquiry host; offer links are minted on it (Q1). |
+| `MARKETING_INQUIRY_BROKERAGE`                            | Engine var, optional                         | Brokerage name                                                                     | Heads the hub, form and thanks pages when set.             |
+| `MARKETING_INQUIRY_ADVISOR`                              | Engine var, optional                         | Advisor line                                                                       | Shown under the brokerage; never without it.               |
+| `MARKETING_INQUIRY_DISCLOSURE`                           | Engine var, optional                         | Brokerage disclosure                                                               | Above **Send**, and in the thanks and hub footers.         |
+| `MARKETING_HUB_LINKS`                                    | Engine var, optional                         | Comma-separated tracked-link codes                                                 | The hub's cards, in this order (`GET /`).                  |
 
 No value of any secret appears in this repository, a log line, a response or a database row.
 
@@ -25,6 +29,19 @@ Friday intake (`POST /intake/posts`, `links[]`) and the ad draft (`POST /api/eng
 ```
 
 `link` in `engine/marketing/links.ts` becomes a `z.union` of the two strict objects. For an ad, the body has `offer` in place of `destination`, exactly one of the two. An unknown or inactive `offer` refuses with `422 {"error":"unknown_offer"}` in both routes, before any row is written. The minted `destination` is `${MARKETING_INQUIRY_ORIGIN}/inquire/<code>`. A missing or non-`https` `MARKETING_INQUIRY_ORIGIN` refuses with `503 {"error":"inquiry_origin_unavailable"}`.
+
+## GET / (resource hub)
+
+Served on `MARKETING_INQUIRY_ORIGIN`. `HEAD` answers the same headers without a body; any other method answers `404`. `MARKETING_HUB_LINKS` is split on commas; codes not matching `^[a-z0-9]{7}$` are dropped, repeats keep their first place, and only the first 12 are used.
+
+| Case                                                 | Response                                                |
+| ---------------------------------------------------- | ------------------------------------------------------- |
+| No usable code in `MARKETING_HUB_LINKS`              | `404` plain page "This page isn't available."           |
+| No `DATABASE` (the reader)                           | `503` plain page "This page isn't available right now." |
+| No configured code names a link with an active offer | `404` plain page                                        |
+| Otherwise                                            | `200` the hub, with no form and no cookie               |
+
+The hub reads, in one read-only transaction, each configured link with its active offer, and shows one card per offer in configured order. Each card links to `/inquire/<code>` and shows the offer `label` and `ask`. Unknown, offer-less and inactive codes are skipped.
 
 ## GET /inquire/:code (MI-4)
 
@@ -78,7 +95,7 @@ Success: `303 Location: /inquire/<code>/thanks`, clearing the form cookie. A rep
 
 ## GET /inquire/:code/thanks (MI-7)
 
-`200` page: the offer label and "Thanks. Your advisor will be in touch." and, when `MARKETING_INQUIRY_DISCLOSURE` is set, the brokerage disclosure line. It holds no submitted value. Unknown or offer-less code: `404` plain page.
+`200` page: the brokerage header when configured, the offer label and "Thanks. Your advisor will be in touch." and, when `MARKETING_INQUIRY_DISCLOSURE` is set, the brokerage disclosure line. It holds no submitted value. Unknown or offer-less code: `404` plain page.
 
 ## Partner routes (MI-8, MI-10)
 

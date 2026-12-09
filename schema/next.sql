@@ -12618,7 +12618,10 @@ create table inquiry_offer (
 insert into inquiry_offer (slug, label, ask) values
 	('lease_timeline_audit', 'Lease timeline audit', 'Tell us about your lease and we''ll map every date that matters before your renewal window closes.'),
 	('lease_math_review', 'Lease math review', 'Send us the basics and we''ll check the rent, escalations and pass-throughs in your current lease.'),
-	('own_vs_lease_model', 'Own-versus-lease model', 'Tell us about your practice and we''ll model what owning would cost against renewing your lease.');
+	('own_vs_lease_model', 'Own-versus-lease model', 'Tell us about your practice and we''ll model what owning would cost against renewing your lease.'),
+	('site_benchmark', 'Site benchmark', 'Tell us where your practice is and we''ll compare your site and rent with nearby options and growing corridors.'),
+	('fl_rent_tax', 'Florida rent tax check', 'Send us your recent rent and CAM invoices and we''ll check that the repealed Florida rent tax is gone from every line.'),
+	('lease_checklist', 'Healthcare lease and site checklist', 'Tell us where to send it and we''ll email the pre-signing lease and site checklist for healthcare practices.');
 
 alter table tracked_link add column offer text references inquiry_offer,
 	add constraint tracked_link_offer_page
