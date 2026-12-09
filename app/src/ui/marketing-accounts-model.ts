@@ -71,3 +71,29 @@ const signInNotices = new Map([
 ]);
 
 export const signInNotice = (value: string | null) => (value === null ? null : (signInNotices.get(value) ?? null));
+
+/**
+ * The band's one warning, most urgent first: accounts that cannot post, a LinkedIn sync waiting on a
+ * sign-in, a LinkedIn page that changed, then a source with no run in 48 hours. Nothing shows while
+ * the accounts load or when every signal is healthy.
+ */
+export function connectionWarning<
+  T extends { connection: { state: ConnectionState }; publisher: { direct_from: string | null } },
+>({
+  accounts,
+  now,
+  syncNotice,
+  stale,
+}: {
+  accounts: T[] | null;
+  now: string;
+  syncNotice: "needs_sign_in" | "page_changed" | "none";
+  stale: readonly string[];
+}): string | null {
+  if (accounts === null) return null;
+  const broken = brokenConnections({ accounts, now }).length;
+  if (broken) return `${broken} ${broken === 1 ? "account needs" : "accounts need"} sign-in`;
+  if (syncNotice === "needs_sign_in") return "LinkedIn sync needs sign-in";
+  if (syncNotice === "page_changed") return "LinkedIn sync stopped";
+  return stale.length ? "Numbers stopped syncing" : null;
+}

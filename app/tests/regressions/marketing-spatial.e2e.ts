@@ -7,6 +7,7 @@ import {
   marketingPreviewHtml,
   marketingQueue,
   marketingReel,
+  marketingScorecard,
   marketingSlideSvg,
   marketingSyncs,
   marketingTemplates,
@@ -52,6 +53,7 @@ async function stubMarketing(app: App, browser: Browser) {
     if (path === marketingPaths.week) return route.fulfill({ json: marketingBrief });
     if (path === marketingPaths.brain) return route.fulfill({ json: marketingBrain });
     if (path === marketingPaths.templates) return route.fulfill({ json: marketingTemplates });
+    if (path === marketingPaths.scorecard) return route.fulfill({ json: marketingScorecard });
     if (path === "/api/engine/marketing/accounts") return route.fulfill({ json: { accounts: [] } });
     if (marketingPaths.preview.test(path))
       return route.fulfill({ contentType: "text/html", body: marketingPreviewHtml });

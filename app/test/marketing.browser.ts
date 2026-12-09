@@ -3,7 +3,7 @@ import test, { type TestContext } from "node:test";
 import type { Page, Request, Route } from "playwright";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
-import type { QueuePost, VisualRevision } from "../src/ui/marketing.tsx";
+import type { ChannelRanking, QueuePost, VisualRevision } from "../src/ui/marketing.tsx";
 import type { Ad, AdVersion, PaidAds, PaidScorecard } from "../src/ui/marketing-ads-model.ts";
 import { chromium } from "./browser-harness.mjs";
 import { ownedServer } from "./fixture-probe.ts";
@@ -254,7 +254,8 @@ const brief = {
     links: [{ code: "abc1234", post_id: id(80), destination: "https://example.com/guide", human_clicks: 7 }],
     attributions: [{ party_id: id(96), post_id: id(80), how: "tracked_link", link_code: "abc1234" }],
   },
-  stale_sources: [],
+  // Widened from the empty literal so a test can name stale sources.
+  stale_sources: [] as string[],
 };
 
 const partners = [ownerA, ownerB, ownerC, company].map((owner) => ({ ...owner, is_self: owner.id === ownerA.id }));
@@ -305,6 +306,8 @@ const voiceDraft = pendingRow(72, "marketing_voice", "Example private voice draf
 const visualDraft = pendingRow(73, "marketing_visuals", "Example waiting visual rule", "proposed");
 const brain = {
   week_start: week,
+  // Widened from the empty literal so a test can add rankings.
+  channel_rankings: [] as ChannelRanking[],
   averages: {
     ideas: [
       {
@@ -3117,3 +3120,221 @@ for (const theme of ["light", "dark"] as const)
       assert.ok(await noOverflow(page));
       assert.deepEqual(await lowContrast(page), []);
     });
+
+const rankedPost = (
+  sequence: number,
+  platform: string,
+  account: { id: string; handle: string },
+  published_at: string,
+  rate: number,
+): ChannelRanking["posts"][number] => ({
+  post_id: id(sequence),
+  published_at,
+  impressions: 1200,
+  rate,
+  rpi_vs_median: rate / 0.025,
+  wilson_lb_90: rate * 0.75,
+  social_account_id: account.id,
+  account_handle: account.handle,
+  text_preview: `Demo ${platform} caption ${sequence}`,
+});
+const mineLinkedIn = { id: id(90), handle: "demo-dental-co" };
+const partnerBFacebook = { id: id(97), handle: "demo-partner-b" };
+const partnerCLinkedIn = { id: id(98), handle: "demo-partner-c" };
+const channelRankings = (): ChannelRanking[] => [
+  {
+    platform: "facebook",
+    basis: "engagement",
+    median_rate: 0.03,
+    mature_posts: 2,
+    impressions: 2400,
+    sample_sufficient: false,
+    posts: [
+      rankedPost(901, "Facebook", partnerBFacebook, "2026-11-23T15:00:00+00:00", 0.04),
+      rankedPost(902, "Facebook", partnerBFacebook, "2026-11-24T15:00:00+00:00", 0.02),
+    ],
+  },
+  {
+    platform: "linkedin",
+    basis: "native",
+    median_rate: 0.025,
+    mature_posts: 6,
+    impressions: 7200,
+    sample_sufficient: true,
+    posts: [
+      rankedPost(911, "LinkedIn", mineLinkedIn, "2026-11-23T15:00:00+00:00", 0.04),
+      rankedPost(912, "LinkedIn", partnerCLinkedIn, "2026-11-20T15:00:00+00:00", 0.035),
+      rankedPost(913, "LinkedIn", mineLinkedIn, "2026-11-19T15:00:00+00:00", 0.03),
+      rankedPost(914, "LinkedIn", mineLinkedIn, "2026-11-18T15:00:00+00:00", 0.025),
+      rankedPost(915, "LinkedIn", mineLinkedIn, "2026-11-17T15:00:00+00:00", 0.02),
+      rankedPost(916, "LinkedIn", mineLinkedIn, "2026-11-16T15:00:00+00:00", 0.01),
+    ],
+  },
+];
+const channelBlock = (page: Page, name: string) =>
+  page.getByRole("region", { name: "Channel rankings" }).getByRole("article", { name, exact: true });
+const rankedCaptions = (page: Page, name: string) =>
+  channelBlock(page, name)
+    .locator(".marketing-row-title")
+    .evaluateAll((titles) => titles.map((title) => title.textContent));
+
+for (const layout of viewports)
+  test(`Scorecard ranks each channel on its own, busiest first, for Mine and All partners on ${layout.name}`, async (t) => {
+    const engine = freshEngine();
+    engine.brain.channel_rankings = channelRankings();
+    const page = await openMarketing(t, layout, engine, "tab=scorecard");
+    const rankings = page.getByRole("region", { name: "Channel rankings" });
+    await channelBlock(page, "LinkedIn · 30 days").waitFor();
+    assert.deepEqual(await rankings.getByRole("heading", { level: 3 }).allTextContents(), [
+      "LinkedIn · 30 days",
+      "Facebook · 30 days",
+    ]);
+    await rankings.getByText("Median and counts cover the whole team.", { exact: true }).waitFor();
+    const linkedIn = channelBlock(page, "LinkedIn · 30 days");
+    await linkedIn.getByText("6 posts · 7,200 views", { exact: true }).waitFor();
+    assert.equal(await linkedIn.getByText("Too few posts to rank").count(), 0);
+    await linkedIn.getByText("2.5% high-intent actions per view", { exact: true }).waitFor();
+    assert.deepEqual(await rankedCaptions(page, "LinkedIn · 30 days"), [
+      "Demo LinkedIn caption 911",
+      "Demo LinkedIn caption 913",
+      "Demo LinkedIn caption 914",
+      "Demo LinkedIn caption 916",
+    ]);
+    await linkedIn
+      .getByText("Mon, Nov 23 · demo-dental-co · 4.0% · 1.6× median · at least 3.0% (90% sure)", {
+        exact: true,
+      })
+      .waitFor();
+    const facebook = channelBlock(page, "Facebook · 30 days");
+    await facebook.getByText("2 posts · 2,400 views", { exact: true }).waitFor();
+    await facebook.getByText("Too few posts to rank", { exact: true }).waitFor();
+    await facebook.getByText("3.0% engagement per view", { exact: true }).waitFor();
+    await facebook.getByText("None of your posts in this channel are old enough to rank.", { exact: true }).waitFor();
+    assert.deepEqual(await rankedCaptions(page, "Facebook · 30 days"), []);
+    assert.equal(await page.getByRole("region", { name: "How they heard about us" }).count(), 0, "an older Engine");
+    assert.ok(await noOverflow(page), "no horizontal overflow");
+
+    await partnerButton(page, "All partners").click();
+    await facebook.getByText("Demo Facebook caption 901", { exact: true }).waitFor();
+    assert.deepEqual(await rankedCaptions(page, "LinkedIn · 30 days"), [
+      "Demo LinkedIn caption 911",
+      "Demo LinkedIn caption 912",
+      "Demo LinkedIn caption 913",
+      "Demo LinkedIn caption 916",
+    ]);
+    assert.deepEqual(await rankedCaptions(page, "Facebook · 30 days"), [
+      "Demo Facebook caption 901",
+      "Demo Facebook caption 902",
+    ]);
+    assert.equal(await rankings.getByText("Median and counts cover the whole team.").count(), 0);
+    assert.ok(await noOverflow(page), "no horizontal overflow");
+  });
+
+test("Scorecard says when no post is old enough to rank", async (t) => {
+  const page = await openMarketing(t, viewports[0], freshEngine(), "tab=scorecard");
+  await page
+    .getByRole("region", { name: "Channel rankings" })
+    .getByText("No posts are old enough to rank yet. Rankings use posts 7 to 30 days old.", { exact: true })
+    .waitFor();
+});
+
+for (const layout of viewports)
+  test(`Scorecard shows how this month's inquiries heard about us on ${layout.name}`, async (t) => {
+    const engine = freshEngine();
+    engine.paidScorecard.heard_about = {
+      answers: [
+        { answer: "Podcast", inquiries: 3 },
+        { answer: "Saw a Reel", inquiries: 1 },
+      ],
+      other: 2,
+      unanswered: 1,
+    };
+    const page = await openMarketing(t, layout, engine, "tab=scorecard");
+    const heard = page.getByRole("region", { name: "How they heard about us" });
+    await heard.getByText("Podcast · 3 inquiries", { exact: true }).waitFor();
+    await heard.getByText("Saw a Reel · 1 inquiry", { exact: true }).waitFor();
+    await heard.getByText("Other answers 2 · No answer 1", { exact: true }).waitFor();
+    const shares = await heard
+      .locator(".marketing-share")
+      .evaluateAll((bars) =>
+        bars.map((bar) => Math.round((100 * (bar.firstElementChild?.clientWidth ?? 0)) / bar.clientWidth)),
+      );
+    assert.deepEqual(shares, [43, 14], "each bar is its share of the month's inquiries");
+    assert.ok(await noOverflow(page), "no horizontal overflow");
+
+    engine.paidScorecard.heard_about = { answers: [], other: 0, unanswered: 0 };
+    await page.reload();
+    await heard.getByText("No inquiries this month", { exact: true }).waitFor();
+    assert.equal(await heard.getByRole("listitem").count(), 0);
+  });
+
+const reachRead = (page: Page) => page.getByText("Reach 20 last week", { exact: true }).waitFor();
+const bandWarning = (page: Page) => band(page).locator(".marketing-warning");
+const syncsRegion = (page: Page) => page.getByRole("region", { name: "Syncs" });
+
+for (const layout of viewports)
+  test(`the band warns only when a sync or sign-in is unhealthy and opens Accounts on ${layout.name}`, async (t) => {
+    const engine = freshEngine();
+    const expired = engine.socialAccounts.filter(({ connection }) => connection.state === "expired");
+    engine.socialAccounts = engine.socialAccounts.filter((account) => !expired.includes(account));
+    const page = await openMarketing(t, layout, engine, "");
+    await reachRead(page);
+    await page.getByRole("tab", { name: "Accounts", exact: true }).click();
+    await accountList(page).waitFor();
+    await syncsRegion(page).getByText("Your LinkedIn sync", { exact: true }).waitFor();
+    assert.equal(await bandWarning(page).count(), 0, "healthy shows nothing");
+    assert.equal(await syncsRegion(page).getByText("No run in 48 hours").count(), 0);
+
+    engine.brief.stale_sources = ["linkedin_chrome"];
+    await page.goto(page.url().replace("tab=accounts", "tab=queue"));
+    await reachRead(page);
+    const stale = band(page).getByRole("button", { name: "Numbers stopped syncing", exact: true });
+    await stale.waitFor();
+    assert.equal(await bandWarning(page).count(), 1, "one warning at most");
+    assert.ok(await noOverflow(page), "no horizontal overflow");
+    await stale.click();
+    assert.equal(param(page, "tab"), "accounts");
+    const rows = syncsRegion(page).getByRole("listitem");
+    const row = (name: string) => rows.filter({ has: page.getByText(name, { exact: true }) });
+    await row("Meta sync").getByText("Current", { exact: true }).waitFor();
+    assert.equal(await row("Meta sync").getByText("No run in 48 hours").count(), 0);
+    await row("Office Mac LinkedIn sync").getByText("No run yet", { exact: true }).waitFor();
+    await row("Office Mac LinkedIn sync").getByText("No run in 48 hours", { exact: true }).waitFor();
+    await row("Your LinkedIn sync").getByText("Current", { exact: true }).waitFor();
+    await row("Your LinkedIn sync").getByText("Ran Today", { exact: true }).waitFor();
+    await row("Your LinkedIn sync").getByText("No run in 48 hours", { exact: true }).waitFor();
+    assert.equal(await rows.count(), 3, "Mine lists the office syncs and the partner's own");
+    const scroll = page.locator("#marketing-panel .marketing-scroll");
+    assert.equal(await scroll.count(), 1, "Syncs and the accounts share one scroll box, not a split");
+    await scroll.getByRole("region", { name: "Syncs" }).waitFor();
+    await scroll.getByRole("list", { name: "Social accounts" }).waitFor();
+    assert.ok(await noOverflow(page), "no horizontal overflow");
+
+    engine.socialAccounts.push(...expired);
+    await page.reload();
+    await reachRead(page);
+    await band(page).getByRole("button", { name: "1 account needs sign-in", exact: true }).waitFor();
+    assert.equal(await bandWarning(page).count(), 1, "a broken account outranks a stale source");
+  });
+
+test("Accounts lists every partner's LinkedIn sync for All partners", async (t) => {
+  const engine = freshEngine();
+  engine.syncs = [
+    ...engine.syncs,
+    sync("linkedin_chrome", "needs_sign_in", "2026-12-01", ownerB),
+    sync("linkedin_chrome", "failed", "2026-12-02", ownerC),
+  ];
+  const page = await openMarketing(t, viewports[0], engine, "tab=accounts&partner=all");
+  const rows = syncsRegion(page).getByRole("listitem");
+  await rows.nth(4).waitFor();
+  assert.deepEqual(await rows.locator(".marketing-row-title").allTextContents(), [
+    "Meta sync",
+    "Office Mac LinkedIn sync",
+    "Your LinkedIn sync",
+    `${ownerB.name}'s LinkedIn sync`,
+    `${ownerC.name}'s LinkedIn sync`,
+  ]);
+  await rows.nth(3).getByText("Needs sign-in", { exact: true }).waitFor();
+  await rows.nth(3).getByText("Ran Tue, Dec 1", { exact: true }).waitFor();
+  await rows.nth(4).getByText("Page changed", { exact: true }).waitFor();
+});

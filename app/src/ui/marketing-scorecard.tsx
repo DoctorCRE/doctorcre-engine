@@ -1,5 +1,6 @@
 import { words } from "./knowledge-values.tsx";
 import {
+  type ChannelRanking,
   centralDay,
   type MarketingBrain,
   type MarketingQueue,
@@ -9,6 +10,9 @@ import {
   type Week,
 } from "./marketing.tsx";
 import { adBadge, capMeter, dollars, type PaidScorecard } from "./marketing-ads-model.ts";
+import { BadgeView } from "./marketing-review.tsx";
+import { channelBlocks } from "./marketing-scorecard-model.ts";
+import type { PartnerView } from "./marketing-view.ts";
 
 const platformCounts = (counts: Record<string, number>) =>
   Object.entries(counts)
@@ -17,6 +21,115 @@ const platformCounts = (counts: Record<string, number>) =>
 
 const count = new Intl.NumberFormat("en-US");
 const costPerLead = (cents: number | null) => (cents === null ? "No leads yet" : dollars(cents));
+const plural = (n: number, one: string, many: string) => `${count.format(n)} ${n === 1 ? one : many}`;
+const basisWords = { native: "high-intent actions per view", engagement: "engagement per view" } as const;
+
+function rankedLine(post: ChannelRanking["posts"][number]) {
+  return [
+    centralDay(post.published_at),
+    post.account_handle,
+    percent(post.rate),
+    post.rpi_vs_median === null ? undefined : `${post.rpi_vs_median.toFixed(1)}× median`,
+    `at least ${percent(post.wilson_lb_90)} (90% sure)`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+function ChannelRankings({
+  rankings,
+  view,
+  accountIds,
+}: {
+  rankings: ChannelRanking[];
+  view: PartnerView;
+  accountIds: ReadonlySet<string>;
+}) {
+  const filtered = view.kind !== "all";
+  const blocks = channelBlocks(rankings, filtered ? accountIds : null);
+  return (
+    <section className="marketing-scroll marketing-score-channels" aria-label="Channel rankings">
+      <h2>Channel rankings</h2>
+      {blocks.length === 0 ? (
+        <p className="marketing-muted">No posts are old enough to rank yet. Rankings use posts 7 to 30 days old.</p>
+      ) : (
+        filtered && <p className="marketing-muted">Median and counts cover the whole team.</p>
+      )}
+      {blocks.map((block) => {
+        const title = `${platformLabels[block.platform] ?? words(block.platform)} · 30 days`;
+        return (
+          <article key={block.platform} className="marketing-section" aria-label={title}>
+            <h3>{title}</h3>
+            <div className="marketing-checks">
+              <span className="marketing-badges">
+                <BadgeView
+                  badge={{
+                    tone: "quiet",
+                    label: `${plural(block.mature_posts, "post", "posts")} · ${plural(block.impressions, "view", "views")}`,
+                  }}
+                />
+                {!block.sample_sufficient && <BadgeView badge={{ tone: "hold", label: "Too few posts to rank" }} />}
+              </span>
+              <dl className="v2-pane-facts marketing-facts">
+                <dt>Median</dt>
+                <dd>
+                  {percent(block.median_rate)} {basisWords[block.basis]}
+                </dd>
+              </dl>
+              {block.noneMine ? (
+                <p className="marketing-muted">
+                  {view.kind === "mine" ? "None of your posts" : "None of this partner's posts"} in this channel are old
+                  enough to rank.
+                </p>
+              ) : (
+                <ul className="marketing-rows">
+                  {block.posts.map((post) => (
+                    <li key={post.post_id}>
+                      <span className="marketing-row-title">{post.text_preview || "No caption"}</span>
+                      <span>{rankedLine(post)}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </article>
+        );
+      })}
+    </section>
+  );
+}
+
+function HeardAbout({ read }: { read: Read<PaidScorecard> }) {
+  if (read.state !== "ready" || !read.data.heard_about) return null;
+  const { answers, other, unanswered } = read.data.heard_about;
+  const total = answers.reduce((sum, { inquiries }) => sum + inquiries, other + unanswered);
+  return (
+    <section className="marketing-scroll marketing-score-heard" aria-label="How they heard about us">
+      <h2>How they heard about us</h2>
+      {total === 0 ? (
+        <p className="marketing-muted">No inquiries this month</p>
+      ) : (
+        <>
+          <ul className="marketing-rows">
+            {answers.map(({ answer, inquiries }) => (
+              <li key={answer}>
+                <span className="marketing-row-title">
+                  {answer} · {plural(inquiries, "inquiry", "inquiries")}
+                </span>
+                <span className="marketing-share" aria-hidden="true">
+                  <span style={{ inlineSize: `${(inquiries / total) * 100}%` }} />
+                </span>
+              </li>
+            ))}
+          </ul>
+          <p className="marketing-muted">
+            Other answers {count.format(other)} · No answer {count.format(unanswered)}
+          </p>
+        </>
+      )}
+    </section>
+  );
+}
 
 function PaidNumbers({ results }: { results: PaidScorecard["paid"] }) {
   return (
@@ -115,7 +228,7 @@ export function Scorecard({
   brief,
   brain,
   queue,
-  allPartners,
+  view,
   paid,
   reloadPaid,
   reload,
@@ -123,7 +236,7 @@ export function Scorecard({
   brief: Read<Week>;
   brain: Read<MarketingBrain>;
   queue: Read<MarketingQueue>;
-  allPartners: boolean;
+  view: PartnerView;
   paid: Read<PaidScorecard>;
   reloadPaid: () => Promise<unknown>;
   reload: () => void;
@@ -145,6 +258,7 @@ export function Scorecard({
     );
 
   const week = brief.data;
+  const allPartners = view.kind === "all";
   const { accounts, detector_summary: detector } = queue.data;
   const { ideas, templates } = brain.data.averages;
   const accountIds = new Set(accounts.map(({ id }) => id));
@@ -179,6 +293,8 @@ export function Scorecard({
           <dd>{bestFormat ? words(bestFormat) : "Not enough day-7 numbers"}</dd>
         </dl>
       </section>
+      <ChannelRankings rankings={brain.data.channel_rankings} view={view} accountIds={accountIds} />
+      <HeardAbout read={paid} />
       <PaidSection read={paid} reload={reloadPaid} />
       <section className="marketing-scroll marketing-score-posts" aria-label="Top and bottom posts">
         <h2>Top and bottom posts</h2>

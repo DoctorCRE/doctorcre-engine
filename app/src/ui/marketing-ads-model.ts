@@ -87,6 +87,14 @@ export const paidScorecardSchema = z.object({
   paid: results.extend({ inquiries: inquiryCounts.optional() }),
   organic: results.pick({ human_clicks: true, leads: true }).extend({ inquiries: inquiryCounts.optional() }),
   ads: z.array(results.extend({ ad_id: z.string(), name: z.string(), status: adStatus })),
+  // Optional so the App reads an Engine from before the answers were counted.
+  heard_about: z
+    .object({
+      answers: z.array(z.object({ answer: z.string(), inquiries: z.int().nonnegative() })),
+      other: z.int().nonnegative(),
+      unanswered: z.int().nonnegative(),
+    })
+    .optional(),
 });
 export type PaidAds = z.infer<typeof adsSchema>;
 export type PaidScorecard = z.infer<typeof paidScorecardSchema>;

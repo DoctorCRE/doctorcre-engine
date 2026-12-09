@@ -11,6 +11,7 @@ export const marketingPaths = {
   week: "/api/engine/marketing/week",
   brain: "/api/engine/marketing/brain",
   templates: "/api/engine/marketing/templates",
+  scorecard: "/api/engine/marketing/ads/scorecard",
   media: /\/api\/engine\/marketing\/media\/[^/]+$/,
   preview: /\/api\/engine\/marketing\/templates\/[^/]+\/preview$/,
 };
@@ -300,8 +301,46 @@ const average = (posts: number, share: number) => ({
   engagement_per_view: share,
   platform_post_counts: { linkedin: posts - 1, instagram: 1 },
 });
+const rankedAccounts = {
+  averyLinkedIn: { id: id(910), handle: "demo-avery-linkedin" },
+  averyInstagram: { id: id(911), handle: "demo-avery-instagram" },
+  blakeLinkedIn: { id: id(912), handle: "demo-blake-linkedin" },
+};
+const rankedPost = (sequence: number, where: { id: string; handle: string }) => ({
+  post_id: id(1300 + sequence),
+  published_at: "2026-11-20T15:00:00+00:00",
+  impressions: 1800,
+  rate: 0.06 - sequence * 0.005,
+  rpi_vs_median: 1.9 - sequence * 0.2,
+  wilson_lb_90: 0.045 - sequence * 0.004,
+  social_account_id: where.id,
+  account_handle: where.handle,
+  text_preview: `Demo ranked caption ${sequence}: what a second Example Metro office costs a growing practice`,
+});
 export const marketingBrain = {
   week_start: marketingWeek,
+  channel_rankings: [
+    {
+      platform: "linkedin",
+      basis: "native",
+      median_rate: 0.031,
+      mature_posts: 7,
+      impressions: 12600,
+      sample_sufficient: true,
+      posts: Array.from({ length: 7 }, (_, index) =>
+        rankedPost(index, index % 2 ? rankedAccounts.blakeLinkedIn : rankedAccounts.averyLinkedIn),
+      ),
+    },
+    {
+      platform: "instagram",
+      basis: "engagement",
+      median_rate: 0.044,
+      mature_posts: 2,
+      impressions: 3600,
+      sample_sufficient: false,
+      posts: [rankedPost(8, rankedAccounts.averyInstagram), rankedPost(9, rankedAccounts.averyInstagram)],
+    },
+  ],
   averages: {
     ideas: Array.from({ length: 6 }, (_, index) => ({
       idea_id: id(980 + index),
@@ -363,6 +402,30 @@ export const marketingTemplates = {
     cooldowns: index < 2 ? [cooldown(0), cooldown(5)] : [],
     day_7: index < 4 ? { posts: 2 + index, engagement_per_view: 0.04 - index * 0.003 } : null,
   })),
+};
+
+export const marketingScorecard = {
+  month: "2026-12",
+  ceiling_cents: 100000,
+  paid: {
+    spend_cents: 4210,
+    impressions: 9100,
+    link_clicks: 120,
+    human_clicks: 96,
+    leads: 2,
+    cost_per_lead_cents: 2105,
+  },
+  organic: { human_clicks: 210, leads: 3 },
+  ads: [],
+  heard_about: {
+    answers: [
+      { answer: "Podcast", inquiries: 4 },
+      { answer: "Saw a Reel from a demo partner about second offices", inquiries: 2 },
+      { answer: "A friend", inquiries: 1 },
+    ],
+    other: 3,
+    unanswered: 2,
+  },
 };
 
 export const marketingPreviewHtml =

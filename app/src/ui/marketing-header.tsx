@@ -22,7 +22,7 @@ import {
   teamSnapshot,
 } from "./marketing-view.ts";
 
-const syncBadges: Record<string, Badge> = {
+export const syncBadges: Record<string, Badge> = {
   ok: { tone: "ok", label: "Current" },
   partial: { tone: "warn", label: "Partial" },
   needs_sign_in: { tone: "warn", label: "Needs sign-in" },
