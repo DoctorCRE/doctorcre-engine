@@ -118,23 +118,24 @@ async function expectClosedPlan(page: Page) {
   ).toBeVisible();
 }
 
+async function showClosed(page: Page, count: number) {
+  await page.getByRole("button", { name: "Display options" }).click();
+  await page.getByRole("checkbox", { name: `Closed · ${count}` }).click();
+  await page.keyboard.press("Escape");
+}
+
 test("Board Closed shows recent local wins for the selected owner and opens their recorded Plan", async (t) => {
   const { server, browser, snapshot } = await boardFixture(t);
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, reducedMotion: "reduce" });
   await page.clock.setFixedTime(new Date("2026-12-04T18:00:00Z"));
   await page.goto(`${server.origin}/deals?mode=live`);
   const headline = page.locator("#boardLive");
-  await expect(headline).toHaveText(/1 open deals/);
-  const closed = page.locator(".closed-column");
-  assert.equal(await closed.count(), 1, "the board renders a rightmost Closed column");
-  const toggle = closed.locator("[data-collapse-stage='closed']");
-  await expect(toggle).toHaveAccessibleName("Closed · 3");
-  await expect(toggle).toHaveAttribute("aria-expanded", "false");
-  await expect(closed).toHaveAttribute("data-collapsed", "true");
-  await expect(closed.getByRole("button", { name: won.name })).toBeHidden();
-  await toggle.click();
-  assert.equal(await page.locator("#kanban").evaluate((board) => board.getAnimations().length), 0);
-  const cards = closed.locator(".closed-cards .work-card");
+  await expect(headline).toHaveText("1 open");
+  const closed = page.locator('.kanban-column[data-column="closed"]');
+  await expect(closed).toHaveCount(0);
+  await showClosed(page, 3);
+  await expect(page.locator("#kanban > .kanban-column").last()).toHaveAttribute("data-column", "closed");
+  const cards = closed.locator(".kanban-card");
   await expect(cards.locator("button[data-open]")).toHaveText([invoiced.name, datedPhase.name, won.name]);
   assert.deepEqual(await cards.evaluateAll((nodes) => nodes.map((node) => node.getAttribute("draggable"))), [
     null,
@@ -159,8 +160,6 @@ test("Board Closed shows recent local wins for the selected owner and opens thei
     ["All", [invoiced.name, datedPhase.name, won.name]],
   ] as const) {
     await page.getByRole("button", { name: owner, exact: true }).click();
-    await expect(toggle).toHaveAccessibleName(`Closed · ${names.length}`);
-    await expect(closed).toHaveAttribute("data-collapsed", "false");
     await expect(cards.locator("button[data-open]")).toHaveText([...names]);
   }
 
@@ -169,15 +168,13 @@ test("Board Closed shows recent local wins for the selected owner and opens thei
     { ...won, id: "another-win", name: "Example Recent Win", closed_on: "2026-11-28" },
   ];
   await page.getByRole("button", { name: "Refresh", exact: true }).click();
-  await expect(toggle).toHaveAccessibleName("Closed · 4");
-  await expect(closed).toHaveAttribute("data-collapsed", "false");
   await expect(cards.locator("button[data-open]").first()).toHaveText("Example Recent Win");
-  await expect(headline).toHaveText(/1 open deals/);
+  await expect(headline).toHaveText("1 open");
   await closed.getByRole("button", { name: won.name, exact: true }).click();
   await expectClosedPlan(page);
 });
 
-test("Closed opens and folds in place and fits both themes at desktop and phone widths", async (t) => {
+test("Display shows the Closed lane last and hides it again, in both themes at desktop and phone widths", async (t) => {
   const { server, browser } = await boardFixture(t);
   for (const width of [390, 1280, 1440]) {
     for (const theme of ["light", "dark"] as const) {
@@ -187,63 +184,26 @@ test("Closed opens and folds in place and fits both themes at desktop and phone 
         await page.goto(`${server.origin}/deals?mode=live`);
         await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
         await expect(page.getByText("No prospects in this view", { exact: true })).toBeVisible();
-        const board = page.locator("#kanban");
-        const closed = board.locator(".closed-column");
-        const toggle = closed.locator("[data-collapse-stage='closed']");
-        const cards = closed.locator(".closed-cards");
-        await expect(toggle).toHaveAttribute("aria-expanded", "false");
-        const bounds = await closed.evaluate((column) => {
-          const closing = column.previousElementSibling?.getBoundingClientRect();
+        const closed = page.locator('#kanban > .kanban-column[data-column="closed"]');
+        await expect(closed).toHaveCount(0);
+        await showClosed(page, 3);
+        const fit = await closed.evaluate((lane) => {
+          const closing = lane.parentElement?.querySelector('[data-column="closing"]')?.getBoundingClientRect();
+          const box = lane.getBoundingClientRect();
           return {
-            spine: column.getBoundingClientRect().width,
-            rightOfClosing: !!closing && closing.right < column.getBoundingClientRect().left,
+            width: box.width,
+            afterClosing: !!closing && (closing.right < box.left || closing.bottom <= box.top),
+            pageFits: document.documentElement.scrollWidth <= innerWidth,
           };
         });
-        assert.equal(bounds.rightOfClosing, width > 760);
-        if (width > 760) assert.ok(bounds.spine >= 40 && bounds.spine <= 48);
-        await expect(cards).toHaveAttribute("inert", "");
-        const column = await closed.elementHandle();
-        assert.ok(column);
-        for (const expanded of [true, false]) {
-          const animations = await toggle.evaluate(async (button) => {
-            if (!(button instanceof HTMLButtonElement)) return [];
-            button.click();
-            const column = button.closest(".closed-column");
-            const board = column?.parentElement;
-            if (!column || !board) return [];
-            void board.offsetWidth;
-            const animations = board
-              .getAnimations({ subtree: true })
-              .filter((animation) => animation instanceof CSSTransition);
-            await Promise.all(animations.map((animation) => animation.finished));
-            return animations.map((animation) => animation.transitionProperty);
-          });
-          assert.ok(animations.includes(width > 760 ? "grid-template-columns" : "grid-template-rows"));
-          assert.ok(await column.evaluate((node) => node.isConnected), "the column stays mounted during the toggle");
-          await expect(toggle).toHaveAttribute("aria-expanded", String(expanded));
-          await expect(closed).toHaveAttribute("data-collapsed", String(!expanded));
-          const fit = await closed.evaluate((column) => ({
-            width: column.getBoundingClientRect().width,
-            verticalLabel:
-              new DOMMatrixReadOnly(getComputedStyle(column.querySelector("button > span") ?? column).transform).b <
-              -0.9,
-            pageFits: document.documentElement.scrollWidth <= innerWidth,
-            boardFits: !!column.parentElement && column.parentElement.scrollWidth <= column.parentElement.clientWidth,
-          }));
-          assert.ok(fit.pageFits, `${width}px ${theme} page has no horizontal overflow`);
-          // Below a wide screen an open Closed beside Prospects slides the board sideways rather than clip phase names.
-          if (!expanded || width >= 1440 || width <= 760)
-            assert.ok(fit.boardFits, `${width}px ${theme} board has no horizontal overflow`);
-          if (width > 760) {
-            assert.ok(expanded ? fit.width >= 176 : fit.width <= 48);
-            assert.equal(fit.verticalLabel, !expanded);
-          }
-          if (expanded) await expect(cards.getByRole("button", { name: won.name, exact: true })).toBeVisible();
-          else await expect(cards).toHaveAttribute("inert", "");
-        }
-        await page.locator("html").evaluate((html) => html.setAttribute("data-motion", "reduced"));
-        await toggle.click();
-        assert.equal(await board.evaluate((node) => node.getAnimations({ subtree: true }).length), 0);
+        assert.ok(fit.afterClosing, `${width}px ${theme} Closed follows Closing`);
+        assert.ok(fit.pageFits, `${width}px ${theme} page has no horizontal overflow`);
+        if (width > 760) assert.ok(fit.width >= 148, `${width}px ${theme} Closed is a full lane`);
+        await expect(closed.getByRole("button", { name: won.name, exact: true })).toBeVisible();
+        await page.getByRole("button", { name: "Display options" }).click();
+        await page.getByRole("checkbox", { name: "Closed · 3" }).click();
+        await page.keyboard.press("Escape");
+        await expect(closed).toHaveCount(0);
       } finally {
         await page.close();
       }
@@ -256,7 +216,7 @@ test("List Closed starts folded and opens the same recorded Plan", async (t) => 
   const page = await browser.newPage({ viewport: { width: 320, height: 700 }, colorScheme: "dark" });
   await page.clock.setFixedTime(new Date("2026-12-04T18:00:00Z"));
   await page.goto(`${server.origin}/deals?mode=live&view=list&owner=me`);
-  await expect(page.locator("#boardLive")).toHaveText(/1 open deals/);
+  await expect(page.locator("#boardLive")).toHaveText("1 open");
   const closed = page.locator(".deal-list-phase[data-column='closed']");
   assert.equal(await closed.count(), 1, "the list renders a Closed group");
   const toggle = closed.getByRole("button", { name: "Closed 2", exact: true });
@@ -274,9 +234,7 @@ test("A legacy board can find closed deals without a separate snapshot", async (
   const { server, browser } = await boardFixture(t, { legacy: true });
   const page = await browser.newPage();
   await page.goto(`${server.origin}/deals?mode=live`);
-  const closed = page.locator(".closed-column");
-  const toggle = closed.getByRole("button", { name: "Closed · 3", exact: true });
-  await expect(toggle).toBeVisible();
-  await toggle.click();
+  await showClosed(page, 3);
+  const closed = page.locator('.kanban-column[data-column="closed"]');
   await expect(closed.locator("button[data-open]")).toHaveText([invoiced.name, datedPhase.name, won.name]);
 });

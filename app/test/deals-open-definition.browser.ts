@@ -65,7 +65,7 @@ async function openBoard(t: TestContext, partner: "joe" | "dell", viewport: { wi
   ]);
   const page = await context.newPage();
   await page.goto(`${server.origin}/deals?mode=live`);
-  await page.getByRole("status").filter({ hasText: "2 open deals · 1 parked" }).waitFor();
+  await page.getByRole("status").filter({ hasText: "2 open" }).waitFor();
   return { page, reads };
 }
 
@@ -76,7 +76,7 @@ for (const [partner, width, height] of [
   test(`the Deals toolbar shows the count without loading a definition at ${width}px`, async (t) => {
     const { page, reads } = await openBoard(t, partner, { width, height });
     const summary = page.locator("#boardSummary");
-    await expect(summary).toContainText("2 open deals · 1 parked");
+    await expect(summary).toContainText("2 open");
     await expect(page.getByRole("button", { name: "What counts?" })).toHaveCount(0);
     await expect(page.getByRole("dialog", { name: "Open deals" })).toHaveCount(0);
     assert.deepEqual(reads, []);

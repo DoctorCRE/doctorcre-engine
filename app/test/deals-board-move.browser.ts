@@ -239,10 +239,10 @@ test("a folded Board phase stays folded for this partner and still accepts a con
   const expand = legal.getByRole("button", { name: "Expand Legal" });
 
   await collapse.click();
-  await page.locator("#dealView").selectOption("List");
+  await page.locator('#dealView [data-view="list"]').click();
   const listLegal = page.locator('.deal-list-phase[data-column="legal"]').getByRole("button");
   assert.equal(await listLegal.getAttribute("aria-expanded"), "true", "the Board fold leaves List expanded");
-  await page.locator("#dealView").selectOption("Board");
+  await page.locator('#dealView [data-view="board"]').click();
 
   await page.reload();
   await expand.waitFor();
