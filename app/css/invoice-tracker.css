@@ -276,6 +276,8 @@
   .invoices-page #appStatusLine { padding-block-end: var(--space-2); }
   .invoices-page #appShell .app-shell-tools { flex-direction: row; }
   .invoice-tabs { gap: 2px; }
+  /* The status tabs belong under the summary on a phone; until the script moves them they would widen the header past the screen. */
+  .invoice-header-actions > .invoice-tabs { display: none; }
   .invoices-page #appTopbar:has(.invoice-header-actions) { gap: var(--space-2); }
   .invoices-page #appSheet .app-layout-tabbar { min-block-size: 44px; padding-inline: var(--space-4); }
   #invoicePaneToggle { display: none; }

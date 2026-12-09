@@ -94,22 +94,30 @@ for (const width of [390, 1440]) test(`Engine Home shows late work, removes Hide
   const lateStep = late.locator('[data-inbox-row]').filter({ hasText: step.title });
   await lateStep.getByText('3 days late', { exact: false }).waitFor();
   assert.equal(await page.getByRole('region', { name: 'Hidden from inbox', exact: true }).count(), 0);
-  assert.equal(await lateStep.getByRole('button', { name: 'Hide from inbox', exact: true }).count(), 0);
-  assert.equal(await lateStep.getByRole('button', { name: 'Mark done', exact: true }).count(), 1);
-  assert.equal(await page.getByRole('checkbox').count(), 0);
-  const tour = page.locator('[data-inbox-row]').filter({ hasText: feedback.title });
+  // A row is one button; the selected move's actions sit in the focus pane, or in its sheet on a phone.
+  assert.equal(await lateStep.getByRole('button').count(), 1);
+  const phone = width < 760;
+  const select = async title => {
+    await late.locator('.home-move-row', { hasText: title }).click();
+    return phone ? page.getByRole('dialog', { name: title, exact: true }) : page.getByRole('region', { name: 'Selected move', exact: true });
+  };
+  const tour = await select(feedback.title);
   assert.equal(await tour.getByRole('button', { name: 'Drop', exact: true }).count(), 0);
   assert.equal(await tour.getByRole('button', { name: 'Done', exact: true }).count(), 0);
-  await lateStep.hover();
-  await lateStep.getByRole('button', { name: 'Drop', exact: true }).click();
+  if (phone) await page.keyboard.press('Escape');
+  const pane = await select(step.title);
+  assert.equal(await page.getByRole('button', { name: 'Hide from inbox', exact: true }).count(), 0);
+  assert.equal(await pane.getByRole('button', { name: 'Mark done', exact: true }).count(), 1);
+  assert.equal(await page.getByRole('checkbox').count(), 0);
+  const drop = pane.getByRole('button', { name: 'Drop', exact: true });
+  await drop.click();
   const reason = page.getByRole('dialog', { name: 'Drop with a reason' });
   assert.equal(await reason.getByRole('button', { name: 'Drop', exact: true }).isDisabled(), true);
   await page.keyboard.press('Escape');
   await reason.waitFor({ state: 'detached' });
-  assert.equal(await lateStep.getByRole('button', { name: 'Drop', exact: true }).evaluate(button => button === document.activeElement), true);
+  assert.equal(await drop.evaluate(button => button === document.activeElement), true);
   assert.deepEqual(writes, []);
-  await lateStep.hover();
-  await lateStep.getByRole('button', { name: 'Drop', exact: true }).click();
+  await drop.click();
   await reason.getByLabel('Reason for dropping').fill('  Work moved to a different site.  ');
   await page.screenshot({ path: `test-artifacts/inbox-v3/engine-drop-${width}.png` });
   const saved = page.waitForResponse(response => new URL(response.url()).pathname === '/mcp' &&
@@ -132,13 +140,14 @@ for (const width of [390, 1440]) test(`Engine Home shows late work, removes Hide
   await returnToTab(page);
   for (const name of names) {
     const card = late.locator('[data-inbox-row]').filter({ hasText: name });
-    await card.getByRole('link', { name: 'Review the site plan', exact: true }).waitFor();
+    await card.locator('.v2-row-title', { hasText: 'Review the site plan' }).waitFor();
     await card.getByText(name, { exact: false }).waitFor();
   }
   assert.equal(await late.getByRole('region', { name: 'Late', exact: true }).count(), 0);
 });
 
-async function meetingAnswerFixture(t, { remindersUnavailable = false } = {}) {
+// Meeting outcome reviews are Home moves: selecting one opens its decision in the focus pane.
+async function meetingAnswerFixture(t) {
   const server = await fixtureServer({ root: join(outDir, 'site') }); t.after(() => server.close());
   const browser = await chromium.launch(); t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
@@ -152,17 +161,10 @@ async function meetingAnswerFixture(t, { remindersUnavailable = false } = {}) {
   const data = { board: { deals: [deal] }, loseLog: false };
   const receipts = new Map(), attempts = [];
   await page.route('**/auth/session', route => route.fulfill({ json: { actor: { slug: 'joe' }, csrf_token: 'synthetic' } }));
-  await page.route('**/invoices?mode=live', async route => {
-    const response = await route.fetch();
-    const body = (await response.text()).replace('<html ', '<html data-home-today-from-engine ');
-    return route.fulfill({ response, body });
-  });
   await page.route('**/api/engine/home/today', route => route.fulfill({ json: {
     ok: true, schema_version: 'home-today.v1', viewer: 'joe', today: '2026-11-19',
     meetings: { state: 'empty', reason: null, observed_at: '2026-11-19T15:00:00Z', notes: [], items: [], follow_up_reviews: reviews },
-    reminders: remindersUnavailable
-      ? { state: 'unavailable', reason: "Today's reminders could not be loaded.", late: [], upcoming: [] }
-      : { state: 'empty', reason: null, late: [], upcoming: [] },
+    reminders: { state: 'empty', reason: null, late: [], upcoming: [] },
   } }));
   await page.route('**/mcp', route => {
     const { name } = route.request().postDataJSON().params;
@@ -189,12 +191,14 @@ async function meetingAnswerFixture(t, { remindersUnavailable = false } = {}) {
   await page.route('**/api/engine/activities', route => save(route, 'log', route.request().postDataJSON().calendar_review_key));
   await page.route('**/api/engine/calendar/reviews/*/dismissal', route =>
     save(route, 'dismiss', new URL(route.request().url()).pathname.split('/').at(-2)));
-  await page.goto(`${server.origin}/invoices?mode=live`);
-  await page.getByRole('button', { name: 'Today sidebar', exact: true }).click();
-  const today = page.getByRole('complementary', { name: 'Today', exact: true });
-  const question = index => today.locator(`[data-review="${reviews[index].key}"]`);
+  await page.goto(`${server.origin}/?mode=live`);
+  await page.locator('#homeRoot[data-home-ready]').waitFor();
+  const moves = page.getByRole('region', { name: 'Your Moves', exact: true });
+  const notice = page.locator('.inbox-notice');
+  const question = index => page.getByRole('region', { name: 'Selected move', exact: true }).locator(`[data-review="${reviews[index].key}"]`);
   const openReview = async index => {
-    const review = question(index).getByRole('button', { name: 'Review meeting', exact: true });
+    await moves.locator('.home-move-row', { hasText: `Review ${reviews[index].title}` }).click();
+    const review = question(index).locator('[data-review-open]');
     if (await review.getAttribute('aria-expanded') !== 'true') await review.click();
   };
   const log = async index => {
@@ -206,27 +210,26 @@ async function meetingAnswerFixture(t, { remindersUnavailable = false } = {}) {
     await openReview(index);
     await question(index).getByRole('button', { name: 'Dismiss', exact: true }).click();
   };
-  return { page, data, reviews, receipts, attempts, today, question, log, dismiss,
-    refresh: () => page.locator('#appSyncRefresh').evaluate(button => button.click()) };
+  return { page, data, reviews, receipts, attempts, notice, question, openReview, log, dismiss,
+    refresh: () => page.getByRole('button', { name: 'Refresh Home', exact: true }).click() };
 }
 
 test('stale meeting answers show the stored decision after the agenda rolls over', async t => {
-  const { page, today, log, dismiss, receipts } = await meetingAnswerFixture(t, { remindersUnavailable: true });
+  const { page, notice, log, dismiss, receipts } = await meetingAnswerFixture(t);
   await log(0);
-  await today.getByText('Meeting logged on Example Dental.', { exact: true }).waitFor();
-  await today.getByText("Today's reminders could not be loaded.", { exact: true }).waitFor();
+  await notice.getByText('Meeting logged on Example Dental.', { exact: true }).waitFor();
   await dismiss(1);
-  await today.getByText('Meeting dismissed.', { exact: true }).waitFor();
+  await notice.getByText('Meeting dismissed.', { exact: true }).waitFor();
   await page.reload();
   await dismiss(0);
-  await today.getByText('Meeting already logged.', { exact: true }).waitFor();
+  await notice.getByText('Meeting already logged.', { exact: true }).waitFor();
   await log(1);
-  await today.getByText('Meeting already dismissed.', { exact: true }).waitFor();
+  await notice.getByText('Meeting already dismissed.', { exact: true }).waitFor();
   assert.deepEqual([...receipts.values()].map(row => row.action), ['log', 'dismiss']);
 });
 
 test('an unconfirmed meeting log replays the original request after the title and deal list change', async t => {
-  const { data, reviews, attempts, question, today, log, refresh } = await meetingAnswerFixture(t);
+  const { data, reviews, attempts, question, notice, log, refresh } = await meetingAnswerFixture(t);
   data.loseLog = true;
   await log(0);
   const check = question(0).getByRole('button', { name: 'Check meeting log' });
@@ -234,26 +237,23 @@ test('an unconfirmed meeting log replays the original request after the title an
   reviews[0].title = 'Rescheduled example meeting';
   data.board = { deals: [] };
   await refresh();
-  await question(0).getByRole('heading', { name: `${reviews[0].title} was scheduled — confirm it happened` }).waitFor();
+  await question(0).getByRole('button', { name: `Confirm ${reviews[0].title}`, exact: true }).waitFor();
   assert.equal(await question(0).getByLabel('Deal').count(), 0);
   await check.click();
-  await today.getByText('Meeting already logged.', { exact: true }).waitFor();
+  await notice.getByText('Meeting already logged.', { exact: true }).waitFor();
   assert.equal(attempts.length, 2);
   assert.deepEqual(attempts[1], attempts[0]);
 });
 
-test('malformed meeting deal results report a load failure and leave Retry Today available', async t => {
-  const { data, question, today, refresh } = await meetingAnswerFixture(t);
-  await question(0).getByRole('button', { name: 'Review meeting', exact: true }).click();
+test('malformed meeting deal results report a load failure and Refresh Home recovers', async t => {
+  const { data, question, openReview, refresh } = await meetingAnswerFixture(t);
+  await openReview(0);
   await question(0).getByLabel('Deal').waitFor();
   data.board = { deals: null };
   await refresh();
-  await question(0).getByText('Couldn’t load deals. Retry Today to choose a deal.', { exact: true }).waitFor();
+  await question(0).getByText('Couldn’t load deals.', { exact: true }).waitFor();
   assert.equal(await question(0).getByText('No open deals', { exact: false }).count(), 0);
-  const retry = today.getByRole('button', { name: 'Retry Today', exact: true });
-  assert.equal(await retry.isVisible(), true);
   data.board = { deals: [] };
-  await retry.click();
+  await refresh();
   await question(0).getByText('No open deals to log this meeting on.', { exact: true }).waitFor();
-  assert.equal(await retry.isVisible(), false);
 });

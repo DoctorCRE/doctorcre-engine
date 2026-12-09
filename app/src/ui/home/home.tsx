@@ -147,6 +147,12 @@ function snoozeLabel(item: InboxItem) {
     : null;
 }
 
+function holdLabel(item: InboxItem) {
+  if (!item.hold_until) return null;
+  const until = item.hold_until.length === 10 ? cardDate : snoozeDate;
+  return `On hold until ${until.format(new Date(item.hold_until))}`;
+}
+
 const SAVED: Record<Exclude<Command["action"], "cover" | "snooze">, string> = {
   complete: "Marked done",
   done: "Marked done",
@@ -467,10 +473,12 @@ function PartnerAskCard({
 function moveRecord(move: HomeMove) {
   const item = move.kind === "item" ? move.item : null;
   const dates = move.kind === "date" ? move.date.day : item?.due_on;
-  const exact = item && (item.knowledgeReviewUrl ?? recordRoutes.source(item));
+  const exact = item && (item.knowledgeReviewUrl ?? recordRoutes.checklist(item) ?? recordRoutes.source(item));
   const dealId = move.kind === "date" ? move.date.dealId : item?.deal_id;
   const openHref = exact ?? (dealId ? `/deals?deal=${encodeURIComponent(dealId)}` : undefined);
-  const why = item && (snoozeLabel(item) || item.waiting_reason || draftCardStatus(item) || item.presentation?.why);
+  const why =
+    item &&
+    (snoozeLabel(item) || holdLabel(item) || item.waiting_reason || draftCardStatus(item) || item.presentation?.why);
   const facts = [
     { label: "Why now", value: why === move.title ? null : why },
     { label: item?.deal_id || move.kind === "date" ? "Deal" : "Record", value: move.record },
@@ -1418,13 +1426,7 @@ function Inbox({
       item.returns_at && !item.hold_until && !item.snoozed_until
         ? `Returns ${snoozeDate.format(new Date(item.returns_at))}`
         : null;
-    const hold =
-      item.hold_until &&
-      `On hold until ${
-        item.hold_until.length === 10
-          ? cardDate.format(new Date(item.hold_until))
-          : `${snoozeDate.format(new Date(item.hold_until))}`
-      }`;
+    const hold = holdLabel(item);
     const propertyFeedback =
       feedbackReview &&
       source &&
@@ -2115,7 +2117,11 @@ function Inbox({
             toggleSchedule={() => setScheduleOpen(!scheduleOpen)}
             updatedAt={query.dataUpdatedAt}
             refreshing={query.isFetching}
-            refresh={() => void query.refetch()}
+            refresh={() => {
+              void query.refetch();
+              void meetings.refetch();
+              void cache.refetchQueries({ queryKey: ["home-leads"], exact: true, type: "active" });
+            }}
           />
           {coverPartner && <CoverMenuItem partner={partner} disabled={openingLocked} cover={coverPartner} />}
         </div>

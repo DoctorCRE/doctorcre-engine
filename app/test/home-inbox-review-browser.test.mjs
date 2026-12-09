@@ -7,10 +7,8 @@ import { animationsSettled } from './browser-harness.mjs';
 import { scenario } from './browser-scenario.mjs';
 import worker from '../src/worker.js';
 import { controlFloor } from "./control-floor.ts";
-import { closeReview, snoozedToast, refreshOnReturn, NOW, outDir, now, id, step, dashboardOf, dashboard, mailSource, mailThread, mailCard, dealChoice, vendorChoice, draftCard, mailSuggestions, useHomeSectionsArtifact } from './home-sections-fixture.mjs';
+import { snoozedToast, refreshOnReturn, NOW, outDir, now, id, step, dashboardOf, dashboard, mailSource, mailThread, mailCard, dealChoice, vendorChoice, draftCard, mailSuggestions, useHomeSectionsArtifact } from './home-sections-fixture.mjs';
 
-const closeItem = /^(Close|Back)$/;
-const closeAny = /^(Close|Back)/;
 
 describe('test/home-inbox-review-browser.test.mjs', () => {
 useHomeSectionsArtifact();
@@ -184,105 +182,116 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
   await page.clock.install({ time: NOW });
   await open('/?mode=live#homeEmailFollowups');
   const reader = 'new inbox';
+  const phone = width < 760;
   const inbox = page.getByRole('region', { name: 'Inbox cards', exact: true });
-  // One item is open at a time and on a computer it covers the other Inbox rows, so another open item closes first.
-  const closeOther = async row => {
-    const close = page.locator('.home-inline-review > header button:last-child');
-    if (!(await row.locator('.home-inline-review').count()) && (await close.count())) await close.click();
+  const today = inbox.getByRole('region', { name: 'Your Moves', exact: true });
+  // Each card is one row in Your Moves; selecting it shows the card in the focus pane, or in a sheet on a phone.
+  const detail = page.locator('.home-focus-host');
+  const actions = () => detail.locator('.v2-pane-actions button');
+  const rowFor = name => today.locator('[data-inbox-row]').filter({ has: page.locator('.home-move-row', { hasText: name }) });
+  const activeRow = name => today.locator('.home-move-group [data-inbox-row]').filter({ has: page.locator('.home-move-row', { hasText: name }) });
+  const waitingRow = name => today.locator('details [data-inbox-row]').filter({ has: page.locator('.home-move-row', { hasText: name }) });
+  const closeSheet = async () => {
+    const sheet = page.locator('dialog.v2-sheet[open]');
+    if (phone && await sheet.count()) {
+      // The sheet ignores Escape while a save settles, so press again until it closes.
+      for (let attempt = 0; attempt < 10 && await sheet.count(); attempt++) {
+        await page.keyboard.press('Escape');
+        await sheet.waitFor({ state: 'detached', timeout: 1000 }).catch(() => {});
+      }
+      // The dialog closes at once; Home lets it go on the close event that follows.
+      await detail.waitFor({ state: 'detached' });
+    }
   };
-  // A save from an open item opens the next one; the steps below go on from the list.
-  const closeOpen = async () => {
-    const close = page.locator('.home-inline-review > header button:last-child');
-    if (await close.count()) await close.click();
+  const select = async row => {
+    await closeSheet();
+    // On a phone a confirmation toast sits above the sheet's action bar until it fades; one offering Undo is used first.
+    if (phone) await page.waitForFunction(() => !document.querySelector('#toast[data-transient]:not(:has(button))')?.matches(':popover-open'), null, { timeout: 10_000 });
+    await row.locator('.home-move-row').click();
   };
-  const openRow = async row => {
-    await closeOther(row);
-    await row.locator('h3 a').click();
+  // Held and snoozed cards wait in the collapsed Waiting group.
+  const showWaiting = async () => {
+    const waiting = today.locator('details');
+    if (!(await waiting.evaluate(node => node.open))) await waiting.locator('summary').click();
   };
-  // A row opens from its title and closes from inside the review.
-  const toggle = async row => {
-    await closeOther(row);
-    const close = row.getByRole('button', { name: closeReview });
-    return (await close.count()) ? close.click() : row.locator('h3 a').click();
-  };
-  const waiting = inbox.getByRole('region', { name: 'Your Moves', exact: true });
   const confirmDrop = async (reason) => {
     const dialog = page.getByRole('dialog', { name: 'Drop with a reason' });
     await dialog.getByRole('textbox', { name: 'Reason for dropping' }).fill(reason);
     await dialog.getByRole('button', { name: 'Drop', exact: true }).click();
   };
-  const first = inbox.getByRole('link', { name: new RegExp(`^${tasks[0].title}`) });
+  const first = rowFor(tasks[0].title);
   await first.waitFor();
   assert.equal(await inbox.getByText('Partner inbox', { exact: true }).count(), 0);
   assert.equal(await inbox.getByText(/Completed today in Chicago/).count(), 0);
   assert.equal(await page.locator('#appWorkingList').count(), 0);
-  assert.equal(await first.textContent(), `${tasks[0].title} (${reader})`);
+  assert.equal(await first.locator('.v2-row-title').textContent(), `${tasks[0].title} (${reader})`);
   assert.equal(new URL(page.url()).pathname, '/');
   assert.equal(new URL(page.url()).hash, '');
   assert.equal(await inbox.getByRole('navigation', { name: 'Review workflows' }).count(), 0);
-  const held = waiting.locator('[data-inbox-row].home-waiting-card');
-  await held.getByText(/On hold until Nov 5, 2026/).waitFor();
-  assert.doesNotMatch(await held.innerText(), /needs attention|Ready for your attention/i);
-  assert.equal(await held.getByRole('button').count(), 0);
-  assert.match(await held.getByRole('link', { name: /^Wait for sample terms/ }).getAttribute('href'), /^\/inbox\/card\//);
   assert.equal(await inbox.locator('[data-inbox-row]').count(), state.items.length);
   assert.equal(await inbox.getByText('needs attention', { exact: true }).count(), 0);
   assert.equal(await inbox.getByText(/Ready for your attention/).count(), 0);
   for (const task of tasks) {
     const title = `${task.title} (${reader})`;
-    const link = inbox.getByRole('link', { name: title, exact: true });
-    assert.equal(await link.count(), 1);
-    const card = inbox.locator('[data-inbox-row]').filter({ has: page.getByRole('link', { name: title, exact: true }) });
-    assert.deepEqual(await card.getByRole('button').allTextContents(), ['Mark done', 'Snooze', 'Drop']);
-    assert.ok(await card.getByRole('button', { name: 'Mark done' }).isEnabled());
-    assert.equal(await card.getByText('Today', { exact: true }).count(), 1);
-    await link.click();
-    const details = page.getByRole('region', { name: `Details for ${title}` });
-    assert.equal(await details.getByRole('link', { name: task.label, exact: true }).getAttribute('href'), task.path);
+    const row = rowFor(title);
+    assert.equal(await row.count(), 1);
+    assert.equal(await row.getByText('Today', { exact: true }).count(), 1);
+    await select(row);
+    await detail.getByRole('heading', { name: title, exact: true }).waitFor();
+    assert.deepEqual(await actions().allTextContents(), ['Mark done', 'Snooze', 'Drop']);
+    assert.ok(await detail.getByRole('button', { name: 'Mark done' }).isEnabled());
+    assert.ok((await detail.locator('a[href]').evaluateAll(links => links.map(link => link.getAttribute('href')))).includes(task.path), task.title);
     if (task.call) {
-      assert.equal(await details.getByText(/Discussed plans/).textContent(), 'Discussed plans & schedules.');
-      assert.equal(await details.locator('blockquote').textContent(), 'Send the plan <today> to R&D.');
+      assert.equal(await detail.getByText(/Discussed plans/).textContent(), 'Discussed plans & schedules.');
+      assert.equal(await detail.locator('blockquote').textContent(), 'Send the plan <today> to R&D.');
     }
-    await details.getByRole('button', { name: closeItem }).click();
   }
-  assert.deepEqual(reads, ['dashboard']);
-  const today = inbox.getByRole('region', { name: 'Your Moves', exact: true });
-  const card = today.locator('[data-inbox-row]:not(.home-waiting-card)').filter({ has: page.getByRole('link', { name: /^Read the sample lease/ }) });
+  await closeSheet();
+  // Opening cards reads only the Home dashboard, never the legacy inbox.
+  assert.deepEqual([...new Set(reads)], ['dashboard']);
+  const held = rowFor('Wait for sample terms');
+  await showWaiting();
+  await select(held);
+  await detail.getByText(/On hold until Nov 5, 2026/).waitFor();
+  assert.doesNotMatch(await detail.innerText(), /needs attention|Ready for your attention/i);
+  assert.equal(await actions().count(), 0);
+  await closeSheet();
   const undo = page.getByRole('button', { name: 'Undo', exact: true });
   const clickSnooze = async () => {
-    await card.hover();
-    await card.getByRole('button', { name: 'Snooze', exact: true }).click();
+    await select(activeRow(/Read the (revised )?sample lease/));
+    await detail.getByRole('button', { name: 'Snooze', exact: true }).click();
     await page.getByRole('dialog', { name: 'Snooze cards' }).getByRole('button', { name: /^Tomorrow/ }).click();
   };
   const original = state.items[0].base_version;
   const id = state.items[0].item_id;
   await clickSnooze();
-  await card.waitFor({ state: 'detached' });
+  await activeRow(/^Read the sample lease/).waitFor({ state: 'detached' });
   assert.equal(writes.length, 1);
   const [door, applied] = writes[0];
   assert.deepEqual(applied, { item_id: id, base_version: original, action: 'snooze', until: applied.until, idempotency_key: applied.idempotency_key });
   assert.equal(door, '/api/engine/home/marks');
-  const snoozed = waiting.locator('[data-inbox-row].home-waiting-card').filter({ has: page.getByRole('link', { name: /^Read the sample lease/ }) });
-  await snoozed.getByText(/^Snoozed until .* [AP]M$/).waitFor();
-  assert.deepEqual(await snoozed.getByRole('button').allTextContents(), ['Wake']);
+  const snoozed = waitingRow(/^Read the sample lease/);
+  await select(snoozed);
+  await detail.getByText(/^Snoozed until .* [AP]M$/).waitFor();
+  assert.deepEqual(await actions().allTextContents(), ['Wake']);
+  await closeSheet();
   const snoozedVersion = state.items[0].base_version;
   await undo.click();
-  await card.waitFor();
+  await activeRow(/^Read the sample lease/).waitFor();
   assert.equal(writes.length, 2);
   assert.notEqual(writes[1][1].idempotency_key, applied.idempotency_key);
   assert.deepEqual(writes[1][1], { item_id: id, base_version: snoozedVersion, action: 'unsnooze', idempotency_key: writes[1][1].idempotency_key });
-  assert.equal(await inbox.getByRole('region', { name: 'Your Moves', exact: true }).getByRole('checkbox').count(), 0);
+  assert.equal(await today.getByRole('checkbox').count(), 0);
   assert.equal(await page.getByRole('button', { name: 'Snooze selected', exact: true }).count(), 0);
   conflict = true;
   await clickSnooze();
   await page.getByText('This card changed. Refreshing your inbox. Your change was not saved.', { exact: true }).waitFor();
-  await today.getByRole('link', { name: /Read the revised sample lease/ }).waitFor();
+  await activeRow(/Read the revised sample lease/).waitFor();
   assert.equal(writes.length, 3);
   const notice = { ...state.items[3] };
-  const update = inbox.getByRole('region', { name: /^(Email|Your Moves)$/ }).locator('[data-inbox-row]')
-    .filter({ has: page.getByRole('link', { name: /The sample deal moved ahead/ }) });
-  await update.hover();
-  await update.getByRole('button', { name: 'Drop', exact: true }).click();
+  const update = rowFor(/The sample deal moved ahead/);
+  await select(update);
+  await detail.getByRole('button', { name: 'Drop', exact: true }).click();
   await confirmDrop('Already reviewed.');
   await update.waitFor({ state: 'detached' });
   assert.equal(writes[3][1].action, 'drop');
@@ -290,28 +299,27 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
   assert.equal(writes[3][1].reason, 'Already reviewed.');
   assert.equal(await undo.count(), 0);
 
-  const revised = today.locator('[data-inbox-row]').filter({ has: page.getByRole('link', { name: /Read the revised sample lease/ }) });
-  await revised.locator('h3 a').focus();
-
-  await revised.getByRole('button', { name: 'Mark done', exact: true }).click();
+  const revised = activeRow(/Read the revised sample lease/);
+  await select(revised);
+  await detail.getByRole('button', { name: 'Mark done', exact: true }).click();
   await revised.waitFor({ state: 'detached' });
   const completed = writes.at(-1);
   assert.match(completed[0], /\/next-steps\/.+\/end$/);
   assert.equal(completed[1].base_version, 2147483648);
+  await closeSheet();
   await undo.click();
   await revised.waitFor();
   assert.match(writes.at(-1)[0], /\/reopen$/);
   assert.equal(writes.at(-1)[1].base_version, 2147483649);
 
-  const prospect = today.locator('[data-inbox-row]').filter({ has: page.getByRole('link', { name: /Check in about the sample site/ }) });
-  await prospect.locator('h3 a').focus();
-
-  await prospect.getByRole('button', { name: 'Mark done', exact: true }).click();
+  const prospect = rowFor(/Check in about the sample site/);
+  await select(prospect);
+  await detail.getByRole('button', { name: 'Mark done', exact: true }).click();
   await prospect.waitFor({ state: 'detached' });
   assert.equal(writes.at(-1)[0], '/api/engine/next-steps/00000000-0000-0000-0000-000000000012/end');
+  await closeSheet();
   await undo.click();
   await prospect.waitFor();
-
   const proposal = '00000000-0000-0000-0000-000000000020';
   const log = '00000000-0000-0000-0000-000000000021';
   const draft = '00000000-0000-0000-0000-000000000022';
@@ -363,49 +371,17 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
     source_activity: { kind: 'email', id: null, sender: 'new@example.test', sender_name: 'New Example',
       happened_at: '2026-01-08T12:00:00Z', subject: null, body: null, summary: null } });
   await refreshOnReturn(page);
-  await inbox.getByRole('region', { name: 'Your Moves', exact: true }).locator('.home-tile-title-btn').click();
-  const queueModal = page.getByRole('dialog', { name: 'Action Queue' });
-  await queueModal.waitFor();
-  // Emails open in the Email column's window and every other card in Your Moves'; one window is open at a time.
-  const movesModal = page.getByRole('dialog', { name: 'Your Moves' });
-  const columnOf = window => window === queueModal ? 'Email' : 'Your Moves';
-  const windowOf = new Map();
-  const detail = page.locator('.home-focus-detail');
-  const closeWindow = async window => {
-    await window.getByRole('button', { name: 'Close focus window' }).click();
-    await window.waitFor({ state: 'hidden' });
-  };
-  const ensureModalOpen = async (window = queueModal) => {
-    if (await window.isVisible()) return;
-    const other = window === queueModal ? movesModal : queueModal;
-    if (await other.isVisible()) await closeWindow(other);
-    await inbox.getByRole('region', { name: columnOf(window), exact: true }).locator('.home-tile-title-btn').click();
-    await window.waitFor();
-  };
+  // Every card, email or not, opens from Your Moves into the one focus pane.
+  // The open review keeps what it loaded, so choosing its row again first moves to another row and back.
   const openModalRow = async row => {
-    await ensureModalOpen(windowOf.get(row));
-    if (width < 1000) {
-      const back = detail.getByRole('button', { name: closeReview });
-      if (await back.count()) await back.click();
-    }
-    await row.locator('h3 a').click();
+    if (!phone && await row.locator('.home-move-row[aria-pressed="true"]').count())
+      await today.locator('.home-move-row[aria-pressed="false"]').first().click();
+    await select(row);
   };
-  const closeModalReview = async () => {
-    // Every Your Moves card here is followed by an email, so its window closes.
-    if (await movesModal.isVisible()) await closeWindow(movesModal);
-    else if (width < 1000) {
-      const back = detail.getByRole('button', { name: closeReview });
-      if (await back.count()) await back.click();
-    } else {
-      for (const window of [queueModal, movesModal]) if (await window.isVisible()) await closeWindow(window);
-    }
-  };
-  const cardFor = (name, window = queueModal) => {
-    const row = window.locator('[data-inbox-row]').filter({ has: page.getByRole('link', { name }) });
-    windowOf.set(row, window);
-    return row;
-  };
-  const leadCard = queueModal.locator(`[data-inbox-row="suggestion:${lead}"]`);
+  const closeModalReview = closeSheet;
+  const ensureModalOpen = async () => {};
+  const cardFor = name => activeRow(name);
+  const leadCard = today.locator(`[data-inbox-row="suggestion:${lead}"]`);
   await openModalRow(leadCard);
   await detail.getByRole('heading', { name: 'Possible lead · New Example' }).waitFor();
   await detail.getByText('Asked about leasing a suite.', { exact: true }).waitFor();
@@ -414,12 +390,12 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
   await detail.getByText(/Jan 8, 2026/).waitFor();
   const leadReview = detail.getByRole('region', { name: /Details for New Example/ });
   assert.equal(await leadReview.getByRole('button', { name: 'Accept', exact: true }).count(), 1);
-  assert.equal(await leadReview.getByRole('button', { name: 'Drop', exact: true }).count(), 1);
+  assert.equal(await detail.getByRole('button', { name: 'Drop', exact: true }).count(), 1);
   await leadReview.getByRole('button', { name: 'Accept', exact: true }).click();
   await leadCard.waitFor({ state: 'detached' });
   await closeModalReview();
   assert.equal(writes.at(-1)[1].decision, 'accept');
-  const review = cardFor(/Did this happen\? Review the sample site/, movesModal);
+  const review = cardFor(/Did this happen\? Review the sample site/);
   await openModalRow(review);
   await detail.getByRole('button', { name: 'Snooze', exact: true }).click();
   await page.getByRole('dialog', { name: 'Snooze cards' }).getByRole('button', { name: /^Tomorrow/ }).click();
@@ -428,7 +404,6 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
   assert.equal(writes.at(-1)[1].item_id, state.items[2].item_id);
   await undo.click();
   await page.getByText('Undone.', { exact: true }).waitFor();
-  await ensureModalOpen(movesModal);
   await review.waitFor();
   await openModalRow(review);
   await detail.getByText('Discussed next steps.', { exact: true }).waitFor();
@@ -440,22 +415,21 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
   await review.waitFor({ state: 'detached' });
   await closeModalReview();
   assert.equal(writes.at(-1)[1].decision, 'dismiss');
-  const suggestions = cardFor(/Call suggestions/, movesModal);
+  const suggestions = cardFor(/Call suggestions/);
   const reply = cardFor(/Reply to the sample email/);
   for (const [row, id] of [[suggestions, `suggestion:${log}`], [reply, `reply_draft:${draft}`]]) {
     const base_version = state.items.find(card => card.item_id === id).base_version;
     await openModalRow(row);
     await detail.getByRole('button', { name: 'Snooze', exact: true }).click();
     await snoozeSaved(page, () => page.getByRole('dialog', { name: 'Snooze cards' }).getByRole('button', { name: /^Tomorrow/ }).click());
-    // A snoozed card stays in its column's window, marked snoozed; on a phone its open detail covers the list.
-    const snoozed = windowOf.get(row).locator(`[data-inbox-row="${id}"]`).getByText(/^Snoozed until/);
+    // A snoozed card waits in the Waiting group.
+    const snoozed = today.locator(`details [data-inbox-row="${id}"]`);
     await snoozed.waitFor({ state: 'attached' });
     await closeModalReview();
     assert.equal(writes.at(-1)[1].item_id, id);
     assert.equal(writes.at(-1)[1].base_version, base_version);
     await undo.click();
     await page.getByText('Undone.', { exact: true }).waitFor();
-    await ensureModalOpen(windowOf.get(row));
     await snoozed.waitFor({ state: 'detached' });
   }
   const writesBeforeReview = writes.length;
@@ -484,7 +458,7 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
   await detail.getByRole('alert').filter({ hasText: /This deal has moved since the suggestion/ }).waitFor();
   assert.equal(await detail.getByRole('button', { name: 'Review updated card' }).count(), 0);
   const callReview = detail.getByRole('region', { name: /Details for Call suggestions/ });
-  const callDrop = callReview.getByRole('button', { name: 'Drop', exact: true });
+  const callDrop = detail.locator('.v2-pane-actions').getByRole('button', { name: 'Drop', exact: true });
   await callDrop.click();
   await page.keyboard.press('Escape');
   await page.getByRole('dialog', { name: 'Drop with a reason' }).waitFor({ state: 'detached' });
@@ -495,20 +469,14 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
   await suggestions.waitFor({ state: 'detached' });
   await closeModalReview();
   assert.equal(writes.at(-1)[1].decision, 'dismiss');
-  await ensureModalOpen();
-  const email = queueModal.locator(`[data-inbox-row="suggestion:${leading}"]`);
-  const sameSubject = queueModal.locator(`[data-inbox-row="suggestion:${otherEmail}"]`);
-  const subjectLinks = queueModal.getByRole('link', { name: /Sample Sender · Floor plan/ });
-  assert.equal(await subjectLinks.count(), 2);
-  await sameSubject.getByText(/Nov 2, 2026, 9:30 PM/).waitFor();
-  await email.getByText(/Nov 1, 2026, 10:00 AM/).waitFor();
-  assert.equal(await subjectLinks.first().locator('xpath=ancestor::article').getAttribute('data-inbox-row'), `suggestion:${otherEmail}`);
+  const email = today.locator(`[data-inbox-row="suggestion:${leading}"]`);
+  const sameSubject = today.locator(`[data-inbox-row="suggestion:${otherEmail}"]`);
+  // Two emails with one subject stay separate rows.
+  assert.equal(await today.locator('.home-move-row', { hasText: /Sample Sender · Floor plan/ }).count(), 2);
+  assert.equal(await sameSubject.count(), 1);
   await openModalRow(reply);
   await detail.getByRole('textbox', { name: 'Subject', exact: true }).waitFor();
-  await closeModalReview();
-  await ensureModalOpen();
-  await email.getByRole('link', { name: /Sample Sender · Floor plan/ }).focus();
-  await page.keyboard.press('Enter');
+  await select(email);
   await detail.getByRole('region', { name: /Details for Reply to the sample email/ }).waitFor({ state: 'detached' });
   assert.equal(await email.getByText('Suggestion', { exact: true }).count(), 0);
   assert.equal(await email.getByText(/days late/).count(), 0);
@@ -529,8 +497,9 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
     await step.getByRole('button', { name: 'Accept', exact: true }).click();
     await detail.getByRole('alert').filter({ hasText: message }).waitFor();
     assert.equal(await detail.getByRole('button', { name: 'Retry same review request' }).count(), 0);
-    await page.keyboard.press('Escape');
-    if (width >= 1000) await queueModal.waitFor({ state: 'hidden' });
+    await closeSheet();
+    // Reopening the card starts a fresh review.
+    if (!phone) await openModalRow(sameSubject);
     await openModalRow(email);
   }
   await step.getByRole('textbox', { name: 'Next step', exact: true }).fill('Share the revised plan');
@@ -575,7 +544,9 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
   Object.assign(draftCard, { source_version: '3', title: 'Reply to the sample email (updated)' });
   await refreshOnReturn(page);
   await ensureModalOpen();
-  await reply.getByRole('link', { name: `Reply to the sample email (updated) (${reader})`, exact: true }).waitFor();
+  await reply.locator('.v2-row-title', { hasText: `Reply to the sample email (updated) (${reader})` }).waitFor();
+  // The open review keeps the draft it loaded; choosing the row again loads the saved version.
+  await openModalRow(email);
   await openModalRow(reply);
   const message = detail.getByRole('textbox', { name: 'Message', exact: true });
   await detail.getByText('Saved again from another tab.', { exact: true }).waitFor();
@@ -588,7 +559,8 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
   await closeModalReview();
   await ensureModalOpen();
   const fallback = cardFor(/Remaining email suggestion/);
-  await fallback.locator('.inbox-why').getByText(/(^| · )Sending( · |$)/).waitFor();
+  await select(fallback);
+  await detail.getByText(/(^| · )Sending( · |$)/).first().waitFor();
   assert.deepEqual(writes.at(-1)[1], { idempotency_key: writes.at(-1)[1].idempotency_key, version: 3, subject: 'Revised sample reply',
     body: 'Final edited reply.', to: 'sender@example.test', cc: 'partner@example.test', document_ids: [dealId] });
   await openModalRow(fallback);
@@ -601,7 +573,8 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
   Object.assign(fallbackCard.fallback_reply_draft, { status: 'failed', failure_reason: draftRecord.failure_reason });
   await refreshOnReturn(page);
   await ensureModalOpen();
-  await fallback.locator('.inbox-why').getByText(/Didn't send/).waitFor();
+  await select(fallback);
+  await detail.getByText(/Didn't send/).first().waitFor();
   await openModalRow(fallback);
   await detail.getByRole('status').filter({ hasText: /^Didn't send/ }).waitFor();
   await detail.getByRole('status').filter({ hasText: /Correct them and send again/ }).waitFor();
@@ -626,7 +599,8 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
   Object.assign(fallbackCard.fallback_reply_draft, { status: 'failed', failure_reason: draftRecord.failure_reason });
   await refreshOnReturn(page);
   await ensureModalOpen();
-  await fallback.locator('.inbox-why').getByText(/Didn't send/).waitFor();
+  await select(fallback);
+  await detail.getByText(/Didn't send/).first().waitFor();
   await openModalRow(fallback);
   await detail.getByRole('status').filter({ hasText: /Reply from Outlook/ }).waitFor();
   assert.equal(await detail.getByRole('button', { name: 'Send reply', exact: true }).count(), 0);
@@ -636,14 +610,16 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
   Object.assign(fallbackCard.fallback_reply_draft, { status: 'failed', failure_reason: draftRecord.failure_reason });
   await refreshOnReturn(page);
   await ensureModalOpen();
-  await fallback.getByText(/Sending stopped before delivery/).waitFor();
+  await select(fallback);
+  await detail.getByText(/Sending stopped before delivery/).first().waitFor();
   await openModalRow(fallback);
   await detail.getByRole('button', { name: 'Send reply', exact: true }).click();
   // The card keeps its suggestion, so it stays open.
   await detail.getByRole('status').filter({ hasText: 'Sending' }).waitFor();
   await closeModalReview();
   await ensureModalOpen();
-  await fallback.locator('.inbox-why').getByText(/(^| · )Sending( · |$)/).waitFor();
+  await select(fallback);
+  await detail.getByText(/(^| · )Sending( · |$)/).first().waitFor();
   assert.equal(writes.at(-1)[1].version, 5);
   details.set(decline, { ...details.get(draft), draft_id: decline, version: 1, status: 'pending' });
   state.items.push({ ...notice, title: 'Another sample draft', item_id: `reply_draft:${decline}`, source_id: decline,
@@ -666,25 +642,23 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
   await confirmDrop('Already answered.');
   await declined.waitFor({ state: 'detached' });
   await closeModalReview();
-  if (await queueModal.isVisible()) {
-    await page.keyboard.press('Escape');
-    await queueModal.waitFor({ state: 'hidden' });
-  }
   assert.deepEqual(writes.at(-1)[1], { idempotency_key: writes.at(-1)[1].idempotency_key, version: 1, reason: 'Already answered.' });
-  const lease = inbox.locator('[data-inbox-row]').filter({ has: page.getByRole('link', { name: /Read the revised sample lease/ }) });
-  await lease.hover();
-  await lease.getByRole('button', { name: 'Snooze', exact: true }).click();
+  const lease = /Read the revised sample lease/;
+  await select(activeRow(lease));
+  await detail.getByRole('button', { name: 'Snooze', exact: true }).click();
   await snoozeSaved(page, () => page.getByRole('dialog', { name: 'Snooze cards' }).getByRole('button', { name: /^Tomorrow/ }).click());
   const earlierUntil = writes.at(-1)[1].until;
   async function undoRestore(label, action, until, advanceClock = false) {
-    // The bottom toast sits over In motion and waiting at 1440px, so this uses the keyboard.
-    await lease.getByRole('button', { name: label, exact: true }).press('Enter');
-    await today.getByRole('link', { name: /Read the revised sample lease/ }).waitFor();
+    await showWaiting();
+    await select(waitingRow(lease));
+    await detail.getByRole('button', { name: label, exact: true }).press('Enter');
+    await activeRow(lease).waitFor();
+    await closeSheet();
     const version = state.items[0].base_version;
     const key = writes.at(-1)[1].idempotency_key;
     if (advanceClock) await page.clock.setFixedTime(new Date(Date.parse(earlierUntil) + 60_000));
     await undo.click();
-    await page.locator('.toast').getByText('Undone.', { exact: true }).waitFor();
+    await page.getByText('Undone.', { exact: true }).waitFor();
     const restored = writes.at(-1)[1];
     assert.deepEqual(restored, { item_id: id, base_version: version, action, idempotency_key: restored.idempotency_key,
       ...(until && { until }) });
@@ -692,9 +666,9 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
   }
   await undoRestore('Wake', 'snooze', earlierUntil);
   await undoRestore('Wake', 'unsnooze', undefined, true);
-  assert.equal(await lease.getByRole('button', { name: 'Hide from inbox', exact: true }).count(), 0);
-  await lease.locator('h3 a').click();
-  await page.locator('.home-inline-review a.inbox-source').first().click();
+  await select(activeRow(lease));
+  assert.equal(await detail.getByRole('button', { name: 'Hide from inbox', exact: true }).count(), 0);
+  await detail.getByRole('link', { name: 'Open deal', exact: true }).click();
   await page.waitForURL(url => url.pathname === '/deals' && url.searchParams.get('step') === state.items[0].action_id);
 });
 
@@ -811,17 +785,25 @@ for (const [width, theme, planner] of [[390, 'light'], [390, 'dark'], [1440, 'li
     return route.fulfill({ json: { result: { content: [{ type: 'text', text: JSON.stringify(result) }] } } });
   });
   await open('/?mode=live');
+  const phone = width < 760;
   const card = item => page.locator(`[data-inbox-row="${item.item_id}"]`);
-  // A save from an open item opens the next one; the steps below go on from the list.
-  const closeOpen = async () => {
-    const close = page.locator('.home-inline-review > header button:last-child');
-    if (await close.count()) await close.click();
+  const moveRow = item => card(item).locator('.home-move-row');
+  // Selecting a move shows it in the focus pane, or in a sheet on a phone.
+  const detail = page.locator('.home-focus-host');
+  const review = detail.getByRole('region', { name: /Details for/ });
+  const paneActions = () => detail.locator('.v2-pane-actions button').allTextContents();
+  const closeSheet = async () => {
+    const sheet = page.locator('dialog.v2-sheet[open]');
+    if (phone && await sheet.count()) {
+      await page.keyboard.press('Escape');
+      await detail.waitFor({ state: 'detached' });
+    }
   };
-  const section = name => page.getByRole('region', { name, exact: true });
-  const reminder_ = item => item.action_id !== null;
-  // With a pointer, a move's Mark done shows once its row has keyboard focus.
-  const button = item => reminder_(item) ? card(item).getByRole('button', { name: 'Mark done', exact: true }) : card(item).locator('h3 a');
-  const reveal = item => reminder_(item) ? card(item).locator('h3 a').focus() : undefined;
+  const select = async item => {
+    await closeSheet();
+    await moveRow(item).click();
+    await detail.getByRole('heading', { name: item.title, exact: true }).waitFor();
+  };
   await card(task).waitFor();
   const gone = item => page.waitForFunction(id =>
     ![...document.querySelectorAll('[data-inbox-row]')].some(row => row.dataset.inboxRow === id), item.item_id);
@@ -838,58 +820,52 @@ for (const [width, theme, planner] of [[390, 'light'], [390, 'dark'], [1440, 'li
 
   for (const item of [task, followUp, reminder, requirement, completion, meeting, call, feedback]) {
     await show(item);
-    const title = card(item).getByRole('heading', { name: item.title, exact: true });
-    assert.ok((await title.evaluate(heading => heading.parentElement.querySelector(':scope > .inbox-why')?.textContent)).endsWith(item.why));
-    await reveal(item);
-    const box = await (reminder_(item) ? button(item) : card(item).getByRole('button').first()).boundingBox();
-    assert.ok(box?.width >= controlFloor(width) && box?.height >= controlFloor(width), `${item.primary_action} touch target`);
+    assert.equal(await moveRow(item).locator('.v2-row-title').textContent(), item.title);
+    const box = await moveRow(item).boundingBox();
+    assert.ok(box?.width >= controlFloor(width) && box?.height >= controlFloor(width), `${item.title} touch target`);
+    await select(item);
+    assert.ok((await detail.innerText()).includes(item.why), `${item.title} shows why`);
+    const actions = await paneActions();
+    if (item.action_id !== null) assert.deepEqual(actions, ['Mark done', 'Snooze', 'Drop']);
+    else assert.ok(actions.includes('Snooze') && !actions.includes('Review'), `${item.title} snoozes from its pane: ${actions}`);
   }
+  await closeSheet();
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   if (width === 390) {
     await page.addScriptTag({ content: axe.source });
-    const violations = await section('Inbox cards').evaluate(async root =>
+    const violations = await page.getByRole('region', { name: 'Inbox cards', exact: true }).evaluate(async root =>
       (await window.axe.run(root, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21aa'] } })).violations);
     assert.deepEqual(violations, []);
-  }
-  for (const item of [task, followUp, reminder, requirement, completion, meeting, call, feedback]) {
-    await show(item);
-    const actions = await card(item).getByRole('button').allTextContents();
-    if (reminder_(item)) assert.deepEqual(actions, ['Mark done', 'Snooze', 'Drop']);
-    else assert.ok(actions.includes('Snooze') && !actions.includes('Review'), `${item.title} snoozes from its row: ${actions}`);
   }
   await show(task);
   await card(task).getByText('1 day late', { exact: false }).waitFor();
   assert.equal(await card(ownDone).count(), 0);
   assert.equal(await card(otherDone).count(), 0);
   await show(legacy);
-  assert.deepEqual(await card(legacy).getByRole('button').allTextContents(), ['Snooze', 'Drop']);
+  await select(legacy);
+  assert.deepEqual(await paneActions(), ['Snooze', 'Drop']);
 
   await show(meeting);
-  await button(meeting).click();
-  await page.getByText(/From this meeting.*Nov 2/).waitFor();
-  await page.getByRole('region', { name: /Details for/ }).getByRole('button', { name: closeAny }).click();
+  await select(meeting);
+  await detail.getByText(/From this meeting.*Nov 2/).waitFor();
   await show(call);
-  await button(call).click();
-  await page.getByText(/From your call.*Nov 2/).waitFor();
-  assert.equal(await card(meeting).getByRole('region', { name: /Details for/ }).count(), 0);
-  await page.getByRole('region', { name: /Details for/ }).getByRole('button', { name: 'Accept', exact: true }).click();
+  await select(call);
+  await detail.getByText(/From your call.*Nov 2/).waitFor();
+  await review.getByRole('button', { name: 'Accept', exact: true }).click();
   await gone(call);
   assert.deepEqual(writes.at(-1), ['decide-engine-home-proposal', id(13), 'accept']);
-  await closeOpen();
   await show(completion);
-  await button(completion).click();
-  const detail = page.getByRole('region', { name: /Details for/ });
-  await detail.getByText('Discussed the plan.', { exact: true }).waitFor();
-  assert.equal(await detail.getByRole('link', { name: 'Example Dental', exact: true }).getAttribute('href'), stepUrl(reviewStep));
-  await detail.getByRole('button', { name: 'Yes, it’s done', exact: true }).click();
+  await select(completion);
+  await review.getByText('Discussed the plan.', { exact: true }).waitFor();
+  assert.equal(await detail.getByRole('link', { name: 'Open deal', exact: true }).getAttribute('href'), stepUrl(reviewStep));
+  await review.getByRole('button', { name: 'Yes, it’s done', exact: true }).click();
   await gone(completion);
-  await closeOpen();
   assert.deepEqual(writes.at(-1), ['decide-engine-home-proposal', id(8), 'accept']);
   await show(feedback);
-  await button(feedback).click();
-  const feedbackReview = page.getByRole('region', { name: /Details for/ });
-  await feedbackReview.getByText(feedback.why, { exact: true }).waitFor();
-  await feedbackReview.getByRole('link', { name: 'Open property', exact: true }).click();
+  await select(feedback);
+  // Tour feedback has nothing to decide in the pane; its record link opens the property on the deal.
+  assert.ok((await detail.locator('.v2-pane-facts').innerText()).includes(feedback.why));
+  await detail.getByRole('link', { name: 'Open deal', exact: true }).click();
   if (planner) await page.locator('html[data-deal-tours-from-engine]').waitFor({ state: 'attached' });
   const propertyView = page.getByRole('region', { name: 'Property from tour feedback' });
   await propertyView.getByText('100 Cedar Suite', { exact: true }).waitFor();
@@ -897,27 +873,24 @@ for (const [width, theme, planner] of [[390, 'light'], [390, 'dark'], [1440, 'li
   assert.equal(await propertyView.getByText('200 Other Suite', { exact: true }).count(), 0);
   // The deal page counts its tours to fold an empty Tours tab; the property view reads none of its own.
   assert.ok(tourRequests.every(url => url.endsWith(`/api/engine/deals/${deal}/tours`)), tourRequests.join());
-  await open('/?mode=live');
   await show(feedback);
-  await button(feedback).click();
-  await feedbackReview.getByRole('button', { name: 'Done', exact: true }).click();
+  await select(feedback);
+  await detail.locator('.v2-pane-actions').getByRole('button', { name: 'Mark done', exact: true }).click();
   await gone(feedback);
-  await closeOpen();
   assert.deepEqual(writes.at(-1), ['save-engine-home-mark', feedback.item_id, 'done']);
   await show(task);
-  await reveal(task);
-  await button(task).click();
+  await select(task);
+  await detail.locator('.v2-pane-actions').getByRole('button', { name: 'Mark done', exact: true }).click();
   await gone(task);
   assert.deepEqual(writes.at(-1), ['end-engine-home-step', step, 'done']);
-  // A checklist item opens beside the list; its record link opens the item on the deal page.
+  // A checklist item's record link opens the item on the deal page.
   await show(reminder);
-  await button(reminder).click();
-  await page.locator('.home-inline-review a.inbox-source').click();
+  await select(reminder);
+  await detail.getByRole('link', { name: 'Open deal', exact: true }).click();
   await page.getByRole('dialog', { name: 'Review lease clauses', exact: true }).waitFor();
-  await open('/?mode=live');
   await show(requirement);
-  await button(requirement).click();
-  await page.locator('.home-inline-review a.inbox-source').click();
+  await select(requirement);
+  await detail.getByRole('link', { name: 'Open deal', exact: true }).click();
   await page.getByText('Example attorney memo', { exact: true }).waitFor();
   await open(`${stepUrl(step)}&mode=live`);
   const completedStep = page.getByRole('region', { name: 'Completed step', exact: true });
@@ -997,24 +970,28 @@ for (const width of [390, 1440]) test(`Follow-up destinations retain exact steps
     } });
   });
 
+  // A contact opens beside the map, or in a sheet on a phone.
+  const contactView = () => page.getByRole(width < 760 ? 'dialog' : 'complementary', { name: 'Example Contact' });
   for (const [id, title] of tasks) {
     const isProspect = id !== relationshipStep;
     await open('/?mode=live');
-    const link = page.getByRole('link', { name: title, exact: true });
+    const moves = page.getByRole('region', { name: 'Your Moves', exact: true });
+    const move = moves.getByRole('button', { name: title, exact: true });
     if (id === completedStep) {
-      await page.getByRole('region', { name: 'Your Moves', exact: true }).waitFor();
-      assert.equal(await link.count(), 0);
+      await moves.locator('.home-move-row').first().waitFor();
+      assert.equal(await move.count(), 0);
       await open(tasks.find(([stepId]) => stepId === id)[2]);
     } else {
-      await link.click();
-      await page.getByRole('region', { name: `Details for ${title}` }).locator('a.inbox-source').click();
+      await move.click();
+      await page.locator('.home-focus-host').getByRole('link', { name: /^Open (deal|record)$/ }).click();
     }
-    const dialog = page.getByRole('dialog', { name: isProspect ? 'Example Practice' : 'Example Contact' });
+    const dialog = isProspect ? page.getByRole('dialog', { name: 'Example Practice' }) : contactView();
     const step = dialog.locator(':focus');
     await step.getByText(/Set by Example Partner · Nov 3.*10:00 AM · From an? (email|meeting)/).waitFor();
     assert.match(await step.innerText(), new RegExp(title));
     assert.match(await step.innerText(), isProspect ? /From an email/ : /From a meeting/);
     if (id === completedStep) assert.match(await step.innerText(), /Done/);
+    await animationsSettled(page);
     const box = await step.boundingBox();
     assert.ok(box && box.y >= 0 && box.y + box.height <= 900);
     if (isProspect) {
@@ -1024,7 +1001,7 @@ for (const width of [390, 1440]) test(`Follow-up destinations retain exact steps
   }
   olderEngine = true;
   await open(tasks[1][2]);
-  const contact = page.getByRole('dialog', { name: 'Example Contact' });
+  const contact = contactView();
   await contact.waitFor();
   assert.equal(await contact.getByText(tasks[1][1], { exact: true }).count(), 0);
   assert.equal(await page.getByText('Connections temporarily unavailable').isVisible(), false);
@@ -1036,18 +1013,6 @@ for (const fragment of ['homeCallTasks', 'homeEmailFollowups', 'homeOverdueRevie
   await run.open(`/?review=2#${fragment}`);
   await page.waitForURL(url => url.pathname === '/' && url.search === '?review=2' && !url.hash, { timeout: 5000 });
   await page.locator('#homeRoot[data-home-ready]').waitFor();
-});
-
-test('Calendar rail stays empty with no Page tools at narrow desktop sizes', async t => {
-  const run = await scenario(t, { root: join(outDir, 'site'), now: NOW, page: {} });
-  const { page } = run;
-  for (const width of [1024, 1280, 1440]) {
-    await page.setViewportSize({ width, height: 700 });
-    await run.open(`/calendar`);
-    assert.equal(await page.locator('#appSidebar .app-layout-working, #appSidebar [data-layout-slot=sidebar], #appSidebar .calendar-panel-followup').count(), 0);
-    assert.equal(await page.locator('.app-layout-page-tools').count(), 0);
-    assert.ok(await page.locator('#appSidebar').evaluate(node => node.scrollHeight <= node.clientHeight));
-  }
 });
 
 test('late automatic Home walkthrough preserves an open account menu', async t => {
@@ -1084,19 +1049,18 @@ test('Home uses reported lateness', async t => {
     step(2, 'Ask the surveyor for pricing', { card_id: 'pricing', due_on: '2026-11-02' }),
   ];
   await open('/?mode=live');
-  const reminders = page.getByRole('region', { name: 'Your Moves', exact: true });
-  const email = page.getByRole('region', { name: 'Your Moves', exact: true });
-  await email.getByRole('link', { name: 'Review where to file the email' }).waitFor();
+  const moves = page.getByRole('region', { name: 'Your Moves', exact: true });
+  const titles = rows => rows.locator('.v2-row-title').allTextContents();
+  await moves.locator('.home-move-row', { hasText: 'Review where to file the email' }).waitFor();
   assert.equal(await page.getByRole('link', { name: 'All reasons', exact: true }).count(), 0);
-  assert.deepEqual(await email.locator('article h3').allTextContents(), ['Review where to file the email']);
-  assert.deepEqual(await reminders.locator('article h3').allTextContents(), [
-    'Review the completed site visit', 'Send the signed lease', 'Check in with the surveyor', 'Ask the surveyor for pricing',
+  // Only reminders are late, by the days the engine reports: the completion review, the email and an unreported due date are not.
+  const late = moves.locator('.home-move-group').filter({ has: page.getByRole('heading', { name: /^Overdue/ }) });
+  assert.deepEqual(await titles(late), ['Send the signed lease', 'Check in with the surveyor']);
+  for (const label of ['3 days late', '2 days late']) assert.ok(await late.getByText(label, { exact: true }).isVisible(), await moves.innerText());
+  assert.equal(await moves.locator('.home-move-group').filter({ hasNot: page.getByRole('heading', { name: /^Overdue/ }) }).getByText(/days? late/).count(), 0);
+  assert.deepEqual((await titles(moves)).sort(), [
+    'Ask the surveyor for pricing', 'Check in with the surveyor', 'Review the completed site visit', 'Review where to file the email', 'Send the signed lease',
   ]);
-  const late = reminders.locator('article').filter({ has: page.locator('.home-tag', { hasText: /^Overdue$/ }) });
-  assert.deepEqual(await late.locator('h3').allTextContents(), ['Send the signed lease', 'Check in with the surveyor']);
-  for (const label of ['3 days late', '2 days late']) {
-    assert.ok(await late.getByText(new RegExp(`${label}$`)).isVisible(), await reminders.innerText());
-  }
 });
 
 for (const width of [390, 1440]) test(`Home review shows the whole next-step instruction at ${width}px`, async t => {
@@ -1267,34 +1231,42 @@ for (const width of [390, 1440]) test(`Home lists each deal-choice email as its 
   await queue.getByRole('button', { name: single.title, exact: true }).waitFor();
   assert.equal(await queue.locator('details, summary').count(), 0, 'Email rows are flat');
   assert.equal(await queue.getByRole('button', { name: first.title, exact: true }).count(), 2, "each of one sender's emails keeps its own row");
-  const row = text => queue.locator('article').filter({ hasText: text });
-  await row(/Friday morning works\. · Received Nov 3, 2026, 9:00 AM/).waitFor();
-  await row(/Use the west entrance\. · Received Nov 2, 2026, 2:00 PM/).waitFor();
-  const friday = row('Friday morning works.').getByRole('button', { name: first.title, exact: true });
+  // Rows name the sender; each email keeps its own row, told apart in the pane by its message.
+  const row = email => queue.locator(`[data-inbox-row="${email.item_id}"]`);
+  const friday = row(first).getByRole('button', { name: first.title, exact: true });
+  // The chosen email opens in the focus pane, or in a sheet on a phone.
+  const detail = page.locator('.home-focus-host');
+  const filing = detail.getByRole('region', { name: 'File this email', exact: true });
   await friday.focus();
   await page.keyboard.press('Enter');
-  const dialog = page.getByRole('dialog', { name: 'Action Queue', exact: true });
-  const filing = dialog.getByRole('region', { name: 'File this email', exact: true });
-  await dialog.getByText('More about Friday tour.', { exact: true }).waitFor();
-  await page.keyboard.press('Escape');
-  await dialog.waitFor({ state: 'detached' });
-  assert.equal(await friday.evaluate(link => link === document.activeElement), true);
-  await page.keyboard.press('Enter');
+  await detail.getByText('More about Friday tour.', { exact: true }).waitFor();
+  assert.match(await detail.innerText(), /Friday morning works\./);
+  if (width < 760) {
+    await page.keyboard.press('Escape');
+    // The dialog closes at once; Home lets it go on the close event that follows.
+    await detail.waitFor({ state: 'detached' });
+    assert.equal(await friday.evaluate(link => link === document.activeElement), true);
+    await page.keyboard.press('Enter');
+    await detail.getByText('More about Friday tour.', { exact: true }).waitFor();
+  }
   await filing.getByRole('button', { name: 'Choose deal', exact: true }).click();
   await filing.getByRole('combobox', { name: 'Selected deal' }).selectOption({ label: 'Sample clinic' });
   await filing.getByRole('button', { name: 'File email' }).click();
-  await dialog.getByText('More about Suite photos.', { exact: true }).waitFor();
+  await detail.getByText('More about Suite photos.', { exact: true }).waitFor();
   assert.deepEqual(state.filingWrites.map(({ id, decision, deal_id }) => [id, decision, deal_id]), [[id(71), 'accept', id(61)]]);
-  await page.locator('.home-focus-host .v2-pane-actions').getByRole('button', { name: 'Drop', exact: true }).click();
+  await detail.locator('.v2-pane-actions').getByRole('button', { name: 'Drop', exact: true }).click();
   const drop = page.getByRole('dialog', { name: 'Drop with a reason' });
   await drop.getByRole('textbox', { name: 'Reason for dropping' }).fill('A copy was already filed.');
   await drop.getByRole('button', { name: 'Drop', exact: true }).click();
-  await dialog.getByText('More about Parking plan.', { exact: true }).waitFor();
+  await detail.getByText('More about Parking plan.', { exact: true }).waitFor();
   assert.deepEqual(state.filingWrites.map(({ id, decision }) => [id, decision]), [[id(71), 'accept'], [id(73), 'dismiss']]);
-  await page.keyboard.press('Escape');
-  await dialog.waitFor({ state: 'detached' });
-  await queue.getByRole('button', { name: second.title, exact: true }).click();
-  await dialog.getByText('More about Parking plan.', { exact: true }).waitFor();
+  if (width < 760) {
+    await page.keyboard.press('Escape');
+    await detail.waitFor({ state: 'detached' });
+  }
+  await row(second).getByRole('button', { name: second.title, exact: true }).click();
+  await detail.getByText('More about Parking plan.', { exact: true }).waitFor();
+  assert.match(await detail.innerText(), /Use the west entrance\./);
 });
 
 for (const width of [390, 1440]) test(`Home refresh keeps focus on a surviving email row at ${width}px`, async t => {
@@ -1303,12 +1275,13 @@ for (const width of [390, 1440]) test(`Home refresh keeps focus on a surviving e
   await page.clock.install({ time: now });
   await open('/?mode=live');
   const queue = page.getByRole('region', { name: 'Your Moves', exact: true });
-  const link = text => queue.locator('article').filter({ hasText: text }).getByRole('button', { name: fridayEmail.title, exact: true });
-  await link('Friday morning works.').focus();
-  state.items = [{ ...fridayEmail, why: 'Friday afternoon works.' }, parkingEmail];
+  const link = queue.locator(`[data-inbox-row="${fridayEmail.item_id}"] .home-move-row`);
+  await link.focus();
+  const title = "Choose the deal for Maya Example's Friday email";
+  state.items = [{ ...fridayEmail, title }, parkingEmail];
   await refreshOnReturn(page);
-  await queue.getByText(/Friday afternoon works/).waitFor();
-  assert.equal(await link('Friday afternoon works.').evaluate(node => node === document.activeElement), true, 'focus stays on the same email');
+  await link.getByText(title, { exact: true }).waitFor();
+  assert.equal(await link.evaluate(node => node === document.activeElement), true, 'focus stays on the same email');
 });
 
 
@@ -1746,47 +1719,38 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test(`Ho
   assert.equal(state.draft.body, 'Edited sample draft.');
 });
 
-for (const width of [1440]) test(`Home keeps other cards usable while a review is open at ${width}px`, async t => {
-  const { page, open, state } = await dashboard(t, width, 'light');
+test('Home keeps other moves reachable while a review is open', async t => {
+  const { page, open, state } = await dashboard(t, 1440, 'light');
   const draft = draftCard();
   const other = { ...step(30, 'Call the practice manager', { card_id: 'other' }), tile: 'inbox', action_id: null, action_version: null, deal_id: null, open_url: null, source_type: 'email_proposal', kind_label: 'Suggestion', item_id: `suggestion:${id(30)}` };
-  const swiped = { ...step(31, 'Ask the surveyor for pricing', { card_id: 'swiped' }), tile: 'inbox', action_id: null, action_version: null, deal_id: null, open_url: null, source_type: 'email_proposal', kind_label: 'Suggestion', item_id: `suggestion:${id(31)}` };
-  state.items = [draft, other, swiped];
+  state.items = [draft, other];
   await open('/?mode=live');
-  await page.getByRole('button', { name: draft.title }).click();
-  const modal = page.locator('.home-focus-host :is(.v2-pane, .v2-sheet[open])');
-  const review = modal.getByRole('region', { name: `Details for ${draft.title}` });
+  const moves = page.getByRole('region', { name: 'Your Moves', exact: true });
+  const detail = page.locator('.home-focus-host');
+  await moves.getByRole('button', { name: draft.title, exact: true }).click();
+  const review = detail.getByRole('region', { name: `Details for ${draft.title}` });
   await review.getByRole('button', { name: 'Send reply', exact: true }).waitFor();
-  const card = title => modal.locator('[data-inbox-row]').filter({ has: page.getByRole('link', { name: title }) });
-  const button = (title, name) => card(title).locator(':scope > .inbox-actions > button, :scope > .home-done > input')
-    .and(page.getByRole(name === 'Mark done' ? 'checkbox' : 'button', { name, exact: true }));
-  for (const name of ['Snooze', 'Drop']) assert.equal(await button(draft.title, name).count(), 0, `the card under review shows no ${name} of its own`);
   if (process.env.HOME_THREAD_SCREENSHOTS) {
     await mkdir(process.env.HOME_THREAD_SCREENSHOTS, { recursive: true });
-    await page.screenshot({ path: join(process.env.HOME_THREAD_SCREENSHOTS, `review-open-${width}.png`), fullPage: true });
+    await page.screenshot({ path: join(process.env.HOME_THREAD_SCREENSHOTS, 'review-open-1440.png'), fullPage: true });
   }
-  for (const name of ['Snooze', 'Drop']) assert.equal(await button(other.title, name).isDisabled(), false, name);
-  await card(other.title).hover();
-  await button(other.title, 'Snooze').click();
+  const otherRow = moves.getByRole('button', { name: other.title, exact: true });
+  assert.equal(await otherRow.getAttribute('aria-disabled'), null);
+  await otherRow.click();
+  await detail.getByRole('heading', { name: other.title, exact: true }).waitFor();
+  await detail.locator('.v2-pane-actions').getByRole('button', { name: 'Snooze', exact: true }).click();
   await page.getByRole('dialog', { name: 'Snooze cards' }).getByRole('button', { name: /^Tomorrow/ }).click();
   await page.getByRole('status').filter({ hasText: snoozedToast(other.title) }).waitFor();
-  await card(swiped.title).evaluate(node => {
-    const touch = x => new Touch({ identifier: 1, target: node, clientX: x, clientY: 100 });
-    node.dispatchEvent(new TouchEvent('touchstart', { bubbles: true, touches: [touch(300)] }));
-    node.dispatchEvent(new TouchEvent('touchend', { bubbles: true, changedTouches: [touch(180)] }));
-  });
-  await page.getByRole('dialog', { name: 'Snooze cards' }).getByRole('button', { name: /^Tomorrow/ }).click();
-  await page.getByRole('status').filter({ hasText: snoozedToast(swiped.title) }).waitFor();
-  assert.equal(await review.getByRole('button', { name: 'Send reply', exact: true }).isVisible(), true, 'the review stays open');
+  await moves.getByRole('button', { name: draft.title, exact: true }).click();
+  await review.getByRole('button', { name: 'Send reply', exact: true }).waitFor();
 });
 
-for (const [width, height] of [[1280, 800], [1440, 900]]) test(`Home keeps other cards usable while the open review saves at ${width}px`, async t => {
+for (const [width, height] of [[1280, 800], [1440, 900]]) test(`Home holds the open review while it saves at ${width}px`, async t => {
   const { page, open, state } = await dashboard(t, width, 'light');
   await page.setViewportSize({ width, height });
   const draft = { ...draftCard(), suggestions: [{ id: id(42) }] };
-  const snoozed = { ...step(30, 'Call the practice manager', { card_id: 'snoozed' }), tile: 'inbox', action_id: null, action_version: null, deal_id: null, open_url: null, source_type: 'email_proposal', kind_label: 'Suggestion', item_id: `suggestion:${id(30)}`, suggestions: [{ id: id(130) }] };
-  const dropped = { ...step(32, 'Send the sample floor plan', { card_id: 'dropped' }), tile: 'inbox', action_id: null, action_version: null, deal_id: null, open_url: null, source_type: 'email_proposal', kind_label: 'Suggestion', item_id: `suggestion:${id(32)}`, suggestions: [{ id: id(132) }] };
-  state.items = [draft, snoozed, dropped];
+  const other = { ...step(32, 'Send the sample floor plan', { card_id: 'other' }), tile: 'inbox', action_id: null, action_version: null, deal_id: null, open_url: null, source_type: 'email_proposal', kind_label: 'Suggestion', item_id: `suggestion:${id(32)}`, suggestions: [{ id: id(132) }] };
+  state.items = [draft, other];
   state.filingWrites = [];
   let decide;
   const decided = new Promise(resolve => { decide = resolve; });
@@ -1795,39 +1759,25 @@ for (const [width, height] of [[1280, 800], [1440, 900]]) test(`Home keeps other
     await route.fallback();
   });
   await open('/?mode=live');
-  await page.getByRole('button', { name: draft.title }).click();
-  const modal = page.locator('.home-focus-host :is(.v2-pane, .v2-sheet[open])');
-  const review = modal.getByRole('region', { name: `Details for ${draft.title}` });
+  const moves = page.getByRole('region', { name: 'Your Moves', exact: true });
+  const detail = page.locator('.home-focus-host');
+  await moves.getByRole('button', { name: draft.title, exact: true }).click();
+  const review = detail.getByRole('region', { name: `Details for ${draft.title}` });
   await review.getByRole('button', { name: 'Send reply', exact: true }).waitFor();
-  const card = title => modal.locator('[data-inbox-row]').filter({ has: page.getByRole('link', { name: title }) });
-  const button = (title, name) => card(title).locator(':scope > .inbox-actions > button, :scope > .home-done > input')
-    .and(page.getByRole(name === 'Mark done' ? 'checkbox' : 'button', { name, exact: true }));
-  for (const name of ['Snooze', 'Drop', 'Mark done'])
-    assert.equal(await button(draft.title, name).count(), 0, `the card under review shows no ${name} of its own`);
-  assert.equal(await card(draft.title).locator(':scope > .inbox-actions .inbox-guidance').count(), 0, 'no explainer under the card');
+  assert.equal(await review.locator('.inbox-guidance').count(), 0, 'no explainer under the review');
 
   await review.getByRole('region', { name: 'Next step' }).getByRole('button', { name: 'Accept', exact: true }).click();
   await review.getByText('Waiting for server confirmation…', { exact: true }).waitFor();
-  const otherTitle = modal.getByRole('link', { name: dropped.title });
-  assert.equal(await otherTitle.getAttribute('aria-disabled'), 'true', 'no other review replaces this one mid-save');
-  for (const other of [snoozed, dropped]) for (const name of ['Snooze', 'Drop'])
-    assert.equal(await button(other.title, name).isDisabled(), false, `${name} on ${other.title} stays usable while the review saves`);
-  await card(snoozed.title).hover();
-  await button(snoozed.title, 'Snooze').click();
-  await page.getByRole('dialog', { name: 'Snooze cards' }).getByRole('button', { name: /^Tomorrow/ }).click();
-  await page.getByRole('status').filter({ hasText: snoozedToast(snoozed.title) }).waitFor();
-  await button(dropped.title, 'Drop').click();
-  const reason = page.getByRole('dialog', { name: 'Drop with a reason' });
-  await reason.waitFor();
-  await page.keyboard.press('Escape');
-  await reason.waitFor({ state: 'detached' });
+  const otherRow = moves.getByRole('button', { name: other.title, exact: true });
+  assert.equal(await otherRow.getAttribute('aria-disabled'), 'true', 'no other move replaces this review mid-save');
+  await otherRow.click({ force: true });
+  assert.equal(await review.isVisible(), true, 'the saving review stays open');
 
   decide();
   await review.getByText('Suggestion accepted.', { exact: true }).waitFor();
   assert.equal(await review.getByRole('button', { name: 'Send reply', exact: true }).isVisible(), true, 'the review stays open');
-  assert.equal(await otherTitle.getAttribute('aria-disabled'), 'false');
+  assert.equal(await otherRow.getAttribute('aria-disabled'), null);
   assert.deepEqual(state.filingWrites.map(({ id: proposal, decision }) => [proposal, decision]), [[id(42), 'accept']]);
-  assert.equal(state.items.find(item => item.item_id === snoozed.item_id).section, 'snoozed');
 });
 
 test('Home refreshes on return around a review save and stays quiet during the save', async t => {
@@ -1877,47 +1827,6 @@ test('Home refreshes on return around a review save and stays quiet during the s
   assert.equal(state.dashboardReads, reads + 3, 'returning after the save reads again');
 });
 
-test('Home moves a snoozed card while the open review saves', async t => {
-  const { page, open, state } = await dashboard(t, 1440, 'light');
-  const draft = { ...draftCard(), suggestions: [{ id: id(42) }] };
-  const snoozed = { ...step(30, 'Call the practice manager', { card_id: 'snoozed' }), tile: 'inbox', action_id: null, action_version: null, deal_id: null, open_url: null, source_type: 'email_proposal', kind_label: 'Suggestion', item_id: `suggestion:${id(30)}`, suggestions: [{ id: id(130) }] };
-  state.items = [draft, snoozed];
-  state.filingWrites = [];
-  let release;
-  let hold;
-  let decide;
-  const decided = new Promise(resolve => { decide = resolve; });
-  await page.route('**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6', async route => {
-    await hold;
-    await route.fallback().catch(() => {});
-  });
-  await page.route('**/mcp', async route => {
-    if (route.request().postDataJSON().params.name === 'decide-engine-home-proposal') await decided;
-    await route.fallback();
-  });
-  await open('/?mode=live');
-  await page.getByRole('button', { name: draft.title }).click();
-  const modal = page.locator('.home-focus-host :is(.v2-pane, .v2-sheet[open])');
-  const review = modal.getByRole('region', { name: `Details for ${draft.title}` });
-  await review.getByRole('button', { name: 'Send reply', exact: true }).waitFor();
-  const snoozedRow = modal.locator('[data-inbox-row]').filter({ has: page.getByRole('link', { name: snoozed.title }) });
-
-  hold = new Promise(resolve => { release = resolve; });
-  await snoozedRow.hover();
-  const followUp = page.waitForRequest('**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6');
-  await snoozedRow.locator(':scope > .inbox-actions').getByRole('button', { name: 'Snooze', exact: true }).click();
-  await page.getByRole('dialog', { name: 'Snooze cards' }).getByRole('button', { name: /^Tomorrow/ }).click();
-  await followUp;
-  await review.getByRole('region', { name: 'Next step' }).getByRole('button', { name: 'Accept', exact: true }).click();
-  await review.getByText('Waiting for server confirmation…', { exact: true }).waitFor();
-  release();
-  // A snoozed email stays in the Email window, marked snoozed.
-  await snoozedRow.getByText(/^Snoozed until/).waitFor();
-  assert.equal(await review.getByText('Waiting for server confirmation…', { exact: true }).isVisible(), true, 'the review is still saving');
-  decide();
-  await review.getByText('Suggestion accepted.', { exact: true }).waitFor();
-});
-
 test('Inbox keeps Undo on another finished card usable while a review is open', async t => {
   const { page, open, state } = await dashboard(t, 1440, 'light');
   const draft = draftCard();
@@ -1941,11 +1850,21 @@ test('Inbox keeps Undo on another finished card usable while a review is open', 
 for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test(`Home shows a stale edit alongside the saved draft at ${width}px in ${theme}`, async t => {
   const { page, open, state } = await dashboard(t, width, theme);
   const draft = draftCard();
-  state.items = [draft];
+  const other = step(30, 'Call the practice manager', { card_id: 'other' });
+  state.items = [draft, other];
   await open('/?mode=live');
-  const title = page.getByRole('region', { name: /^(Email|Your Moves)$/ }).getByRole('button', { name: draft.title });
+  const moves = page.getByRole('region', { name: 'Your Moves', exact: true });
+  const title = moves.getByRole('button', { name: draft.title, exact: true });
   await title.click();
-  const review = page.getByRole('region', { name: `Details for ${draft.title}` });
+  const review = page.locator('.home-focus-host').getByRole('region', { name: `Details for ${draft.title}` });
+  // Leaving the reply and choosing it again reloads it: a phone closes its sheet, a desktop picks another move first.
+  const reopen = async () => {
+    if (width < 760) {
+      await page.keyboard.press('Escape');
+      await page.locator('.home-focus-host').waitFor({ state: 'detached' });
+    } else await moves.getByRole('button', { name: other.title, exact: true }).click();
+    await title.click();
+  };
   const edit = review.getByRole('button', { name: 'Edit', exact: true });
   const send = review.getByRole('button', { name: 'Send reply', exact: true });
   await edit.click();
@@ -1954,9 +1873,8 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test(`Ho
   await subject.fill('My sample subject');
   await message.fill('Keep this local edit.');
   Object.assign(state.draft, { version: 2, subject: 'New saved subject', body: 'Saved somewhere else.' });
-  state.items = [{ ...draft, source_version: '2' }];
+  state.items = [{ ...draft, source_version: '2' }, other];
   const save = review.getByRole('button', { name: 'Save draft' });
-  const close = review.getByRole('button', { name: closeReview });
   if (width === 390) {
     await save.click();
     await review.getByRole('alert').filter({ hasText: 'Your edits are kept.' }).waitFor();
@@ -1965,8 +1883,7 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test(`Ho
     await review.getByRole('button', { name: 'Review updated card' }).click();
     await review.getByText(/Updated evidence loaded/).waitFor();
   } else {
-    await close.click();
-    await title.click();
+    await reopen();
     await send.waitFor();
   }
 
@@ -1992,8 +1909,7 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test(`Ho
     await edit.waitFor();
     assert.equal(await send.isEnabled(), true);
     assert.equal(await unsaved.count(), 0);
-    await close.click();
-    await title.click();
+    await reopen();
     await edit.click();
     assert.equal(await subject.inputValue(), 'New saved subject');
     assert.equal(await message.inputValue(), 'Saved somewhere else.');
@@ -2005,8 +1921,7 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test(`Ho
   assert.equal(await subject.inputValue(), 'My sample subject');
   assert.equal(await message.inputValue(), 'Keep this local edit.');
   assert.equal(await send.isEnabled(), true);
-  await close.click();
-  await title.click();
+  await reopen();
   assert.equal(await message.inputValue(), 'Keep this local edit.');
   await save.click();
   await review.getByText('Saved as a draft. Nothing was sent.', { exact: true }).waitFor();

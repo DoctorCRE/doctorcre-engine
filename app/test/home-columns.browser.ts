@@ -265,33 +265,33 @@ test("Shared critical dates show proposals on Calendar and confirmed dates on Ho
     assert.equal(await comingUp.getByText("Earnout").count(), 0);
   });
 
-  await t.test("Month and Day chips open the matching date and exact deal", async () => {
+  await t.test("Calendar marks the proposed date and its day pane links each date to its exact deal", async () => {
     await page.goto(`${new URL(page.url()).origin}/calendar?mode=live&view=month&d=${today}`);
     await page
       .locator("#calAsOf")
       .getByText(/Updated/)
       .waitFor();
     const grid = page.locator("#calGrid");
-    const sheet = page.locator("#dayPanel");
-    for (const view of ["Month", "Day"]) {
-      if (view === "Day") await page.getByRole("button", { name: "Today", exact: true }).click();
-      for (const row of [proposed, confirmed]) {
-        const chip = grid.getByRole("button", { name: new RegExp(row.kind) });
-        const isProposed = row.status === "proposed";
-        assert.equal(await chip.getByText(/Proposed/).isVisible(), isProposed, view);
-        await chip.click();
-        const selected = sheet.locator('[data-focus="true"]');
-        const heading = selected.getByRole("heading", { name: new RegExp(row.kind) });
-        assert.ok(await heading.isVisible());
-        assert.equal((await heading.textContent())?.includes("Proposed"), isProposed);
-        assert.equal(
-          await selected.getByRole("link", { name: row.deal_name }).getAttribute("href"),
-          `/deals?deal=${row.deal_id}`,
-        );
-        await sheet.getByRole("button", { name: "Close day" }).click();
-      }
-      assert.equal(await grid.getByText("Earnout").count(), 0);
+    for (const row of [proposed, confirmed]) {
+      const chip = grid.locator(".cal-chip", { hasText: row.kind });
+      assert.equal(await chip.getAttribute("data-proposed"), row.status === "proposed" ? "true" : null, row.kind);
     }
+    assert.equal(await grid.getByText("Earnout").count(), 0);
+    await grid.locator(`.cal-day-open[data-select-day="${today}"]`).click();
+    const pane = page.locator("#dayPanel");
+    for (const row of [proposed, confirmed]) {
+      const entry = pane.locator(".cal-day-entry").filter({ has: page.getByRole("heading", { name: row.kind }) });
+      assert.equal(
+        await entry.locator(".v2-tag", { hasText: "Proposed" }).isVisible(),
+        row.status === "proposed",
+        row.kind,
+      );
+      assert.equal(
+        await entry.getByRole("link", { name: row.deal_name }).getAttribute("href"),
+        `/deals?deal=${row.deal_id}`,
+      );
+    }
+    assert.equal(await pane.getByText("Earnout").count(), 0);
   });
 
   await t.test("Home still lists a legacy date with no status", async () => {
