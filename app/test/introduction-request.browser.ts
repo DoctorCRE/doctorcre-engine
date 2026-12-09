@@ -112,7 +112,7 @@ for (const width of [1440, 390])
   test(`switched relationships keep suggestions without a request action at ${width}`, async (t) => {
     const { page, origin, setMode, writes } = await open(t, width);
     setMode("switched");
-    await page.goto(`${origin}/relationships?mode=live`);
+    await page.goto(`${origin}/relationships?mode=live&view=referrals`);
     const suggestion = page.locator("#networkIntroductions [data-node]").first();
     await suggestion.click();
     assert.equal(await page.locator("[data-review-introduction]").count(), 0);
@@ -133,7 +133,7 @@ for (const width of [1440, 390])
           ),
         theme,
       );
-      await page.goto(`${origin}/relationships?mode=live`);
+      await page.goto(`${origin}/relationships?mode=live&view=referrals`);
       await page.locator("#networkIntroductions [data-node]").click();
       await page.locator("[data-review-introduction]").click();
       const panel = page.locator(".introduction-review");
@@ -169,9 +169,7 @@ for (const width of [1440, 390])
       assert.equal(writes[0]?.kind, "intro_requested");
       await panel.locator("[data-close]").click();
       await page.waitForFunction(() =>
-        document
-          .querySelector(".relationship-dialog:not(.introduction-review)")
-          ?.textContent?.includes("Introduction requested"),
+        document.querySelector("#networkDetail")?.textContent?.includes("Introduction requested"),
       );
       assert.deepEqual(errors, []);
     });
@@ -179,7 +177,7 @@ for (const width of [1440, 390])
 test("V03 lost response survives closing and refresh then replays the same session-bound request", async (t) => {
   const { page, origin, setMode, writes, errors } = await open(t, 390);
   setMode("intro-lost");
-  await page.goto(`${origin}/relationships?mode=live`);
+  await page.goto(`${origin}/relationships?mode=live&view=referrals`);
   await page.locator("#networkIntroductions [data-node]").click();
   await page.locator("[data-review-introduction]").click();
   const panel = page.locator(".introduction-review");
@@ -207,7 +205,7 @@ test("V03 lost response survives closing and refresh then replays the same sessi
 test("V03 changed-session recovery sends no second write and clears private review identities", async (t) => {
   const { page, origin, setMode, writes } = await open(t, 390);
   setMode("intro-lost");
-  await page.goto(`${origin}/relationships?mode=live`);
+  await page.goto(`${origin}/relationships?mode=live&view=referrals`);
   await page.locator("#networkIntroductions [data-node]").click();
   await page.locator("[data-review-introduction]").click();
   const panel = page.locator(".introduction-review");
@@ -388,6 +386,8 @@ for (const scenario of ["late launch", "stalled evaluation"])
 test("V03 paced proof finishes within the original total deadline", async (t) => {
   const { page, origin, requestCount } = await open(t, 1440, () => t.mock.timers.tick(110));
   t.mock.timers.enable({ apis: ["setTimeout"] });
+  // Time also passes while the page is quiet, so the proof's own reads after the last page request still settle.
+  const clock = setInterval(() => t.mock.timers.tick(110), 50);
   try {
     const result = await proveIntroduction({
       origin,
@@ -404,6 +404,7 @@ test("V03 paced proof finishes within the original total deadline", async (t) =>
     assert.equal(result.observations.length, 4);
     assert.ok(requestCount() > 1, "the proof consumed multiple request intervals");
   } finally {
+    clearInterval(clock);
     t.mock.timers.reset();
   }
 });

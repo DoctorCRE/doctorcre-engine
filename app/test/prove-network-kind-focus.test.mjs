@@ -28,7 +28,7 @@ async function fixture(t, mode) {
   const released = { older, descendant, unrelated, unknown: 'f'.repeat(40) }[mode] || expectedCommit;
   const snapshot = new Map([...assets].map(([path, value]) => [path, {
     ...value, body: mode === 'failure' && path === '/js/relationship-network.js'
-      ? value.body.toString().replace(/(networkCount"\)\.textContent=)`\$\{\w+\.nodes\.length\}`/, '$1"12"') : value.body,
+      ? value.body.toString().replace(/(networkSummary"\)\.textContent=)`\$\{\w+\.nodes\.length\} /, '$1`12 ') : value.body,
   }]));
   const server = await startWorkerFixture({ assets: snapshot, env: {
     APP_ENV: 'production', GIT_SHA: released, WORKSPACE_COMMAND_CENTER_READ_ENABLED: 'true',
@@ -67,7 +67,7 @@ for (const mode of ['equal','descendant','older','unrelated','unknown','failure'
   assert.equal((await prove({...options,engine,cdpUrl:'fixture'})).status,'passed');
 });
 
-test('proof rejects reset when it restores every directory record in the wrong order', async t => {
+test('proof rejects reset when it restores every List record in the wrong order', async t => {
   const options = await fixture(t, 'equal');
   const browser = await chromium.launch();
   t.after(() => browser.close());
@@ -82,7 +82,7 @@ test('proof rejects reset when it restores every directory record in the wrong o
   const engine = { connectOverCDP: async () => browser };
   await assert.rejects(
     prove({ ...options, engine, cdpUrl: 'fixture' }),
-    /reset restores the exact initial connected-first directory/,
+    /reset restores the exact initial connected-first List/,
   );
 });
 
@@ -187,8 +187,8 @@ test('proof CLI rejects a leading-digit near-miss count', async t => {
       const connection = await connect(...args);
       await connection.contexts()[0].addInitScript(() => {
         new MutationObserver(() => {
-          const element = document.querySelector('#networkCount');
-          if (element && element.textContent === '2') element.textContent = '12';
+          const element = document.querySelector('#networkSummary');
+          if (element && element.textContent === '2 records') element.textContent = '12 records';
         }).observe(document, { childList: true, subtree: true });
       });
       return connection;

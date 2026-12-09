@@ -193,7 +193,7 @@ test('Global Search shows openable records with one count in both themes', async
       const links = [
         [parties[0].name, `/clients?record=${id(2)}`, '#recordTitle'],
         [lead.doctor_name, `/leads?lead=${lead.id}`, '#leadDetail #detailTitle'],
-        [parties[2].name, '/relationships?node=party%3Ademo-therapy', 'dialog[open] #relationshipTitle'],
+        [parties[2].name, '/relationships?node=party%3Ademo-therapy', '#networkDetail #relationshipTitle'],
         [parties[3].name, `/vendors?record=${id(5)}`, '#recordTitle'],
         [deal.name, `/deals?deal=${deal.id}`, '#panelTitle'],
       ];

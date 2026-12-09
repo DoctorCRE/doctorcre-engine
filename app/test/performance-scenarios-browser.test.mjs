@@ -33,8 +33,8 @@ test('the phone Relationships performance scenario opens the visible connection 
   await page.locator(screen.ready).first().waitFor({ state: 'visible', timeout: 10000 });
   await page.locator(screen.tap).first().tap();
   await page.waitForFunction(screen.complete);
-  assert.match(await page.locator('.relationship-dialog').innerText(), /Demo Healthcare Lending/);
-  assert.match(await page.locator('.relationship-dialog').innerText(), /Can introduce/);
+  assert.match(await page.locator('#networkDetail').innerText(), /Demo Healthcare Lending/);
+  assert.match(await page.locator('#networkDetail').innerText(), /Can introduce/);
   await Promise.all(reads);
   const budget = JSON.parse(await readFile(new URL('../contracts/performance-budget.v1.json', import.meta.url)));
   const bytes = [...scripts.values()].reduce((total, size) => total + size, 0);

@@ -20,41 +20,6 @@ async function open(t, width) {
   return page;
 }
 
-for (const width of [390, 1440]) {
-    test(`Relationship preserves a reopened selection through native close, then truly closes at ${width}px`, async t => {
-      const page = await open(t, width);
-      const result = await page.evaluate(async () => {
-        const {mountRelationshipDialog} = await import('/js/relationship-dialog.js');
-        const detail = mountRelationshipDialog({document});
-        const dialog = document.querySelector('.relationship-dialog');
-        const rows = [{id: 'a', name: 'Synthetic first', kind: 'person', verticals: []}, {id: 'b', name: 'Synthetic second', kind: 'person', verticals: []}];
-        window.dialogOwner = detail;
-        const snapshot = () => ({nodes: rows, edges: [], referrals: []});
-        const show = index => detail.open(snapshot(), rows[index].id);
-        document.getElementById('first').focus(); show(0);
-        const staleClose = new Promise(resolve => dialog.addEventListener('close', event => resolve({trusted: event.isTrusted, open: dialog.open}), {once: true}));
-        dialog.close();
-        document.getElementById('second').focus(); show(1);
-        const stale = await staleClose;
-        const focusInside = dialog.contains(document.activeElement);
-        rows[1] = {...rows[1], title: 'Synthetic updated', name: 'Synthetic updated'};
-        detail.update(snapshot());
-        const reopened = {open: dialog.open, text: dialog.textContent, focusInside};
-        const trueClose = new Promise(resolve => dialog.addEventListener('close', event => resolve(event.isTrusted), {once: true}));
-        dialog.close();
-        const trusted = await trueClose;
-        return {stale, reopened, closed: !dialog.open, trusted, focus: document.activeElement.id};
-      });
-      assert.deepEqual(result.stale, {trusted: true, open: true});
-      assert.equal(result.reopened.open, true);
-      assert.match(result.reopened.text, /Synthetic updated/);
-      assert.equal(result.reopened.focusInside, true);
-      assert.equal(result.closed, true);
-      assert.equal(result.trusted, true);
-      assert.equal(result.focus, 'second');
-    });
-}
-
 test('shared close cleanup runs only for true native closes and can be disposed', async t => {
   const page = await open(t, 1440);
   const result = await page.evaluate(async () => {
