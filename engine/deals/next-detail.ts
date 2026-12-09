@@ -1,8 +1,4 @@
-import {
-	type Expression,
-	sql,
-	type Transaction,
-} from "kysely";
+import { type Expression, sql, type Transaction } from "kysely";
 import {
 	jsonArrayFrom,
 	jsonBuildObject,
