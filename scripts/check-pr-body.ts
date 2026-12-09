@@ -10,10 +10,19 @@ const risk =
 
 type Line = { text: string; code: boolean };
 
+function stripHtmlComments(body: string): string {
+	let text = body;
+	for (;;) {
+		const open = text.indexOf("<!--");
+		const close = open < 0 ? -1 : text.indexOf("-->", open + 4);
+		if (close < 0) return text;
+		text = text.slice(0, open) + text.slice(close + 3);
+	}
+}
+
 function readLines(body: string): Line[] {
 	let code = false;
-	return body
-		.replace(/<!--[\s\S]*?-->/g, "")
+	return stripHtmlComments(body)
 		.split(/\r?\n/)
 		.map((raw) => {
 			const text = raw.trim();

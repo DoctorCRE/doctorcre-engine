@@ -71,6 +71,21 @@ test("a section holding only an HTML comment is empty", () => {
 	]);
 });
 
+test("nested or split comment markers cannot hide or spoof a heading", () => {
+	const spoof = valid.replace(
+		"## What changed and why",
+		"<!<!---->-- ## What changed and why -->",
+	);
+	assert.deepEqual(checkPrBody(spoof), [
+		'Missing "## What changed and why" section.',
+	]);
+	const hidden = valid.replace(
+		"Revert this pull request.",
+		"<!-- a <!-- b --> c -->Revert this pull request.",
+	);
+	assert.deepEqual(checkPrBody(hidden), []);
+});
+
 test("missing or empty Success fails", () => {
 	const message = [
 		'"## How you can check it" needs a filled-in "Success:" line.',
