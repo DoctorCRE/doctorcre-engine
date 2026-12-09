@@ -3145,6 +3145,10 @@ for (const layout of viewports)
     await row("Your LinkedIn sync").getByText("Ran Today", { exact: true }).waitFor();
     await row("Your LinkedIn sync").getByText("No run in 48 hours", { exact: true }).waitFor();
     assert.equal(await rows.count(), 3, "Mine lists the office syncs and the partner's own");
+    const scroll = page.locator("#marketing-panel .marketing-scroll");
+    assert.equal(await scroll.count(), 1, "Syncs and the accounts share one scroll box, not a split");
+    await scroll.getByRole("region", { name: "Syncs" }).waitFor();
+    await scroll.getByRole("list", { name: "Social accounts" }).waitFor();
     assert.ok(await noOverflow(page), "no horizontal overflow");
 
     engine.socialAccounts.push(...expired);

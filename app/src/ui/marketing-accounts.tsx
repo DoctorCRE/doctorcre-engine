@@ -113,7 +113,7 @@ function Syncs({
 }) {
   if (read.state !== "ready") return null;
   return (
-    <section className="marketing-scroll" aria-label="Syncs">
+    <section aria-label="Syncs">
       <h2>Syncs</h2>
       <ul className="marketing-rows">
         {syncRows(read.data, partners, view).map(({ label, source, sync }) => (
@@ -156,38 +156,6 @@ export function Accounts({
   api: Api;
   reload: () => Promise<unknown>;
 }) {
-  const status = (
-    <>
-      {notice && (
-        <p className="marketing-notice" role="status">
-          {notice}
-        </p>
-      )}
-      <Syncs read={syncs} stale={stale} partners={partners} view={view} today={api.today} />
-    </>
-  );
-  if (read.state === "loading")
-    return (
-      <>
-        {status}
-        <p className="marketing-state" role="status">
-          Reading the social accounts…
-        </p>
-      </>
-    );
-  if (read.state === "failed")
-    return (
-      <>
-        {status}
-        <p className="marketing-state" role="status">
-          The social accounts are unavailable.{" "}
-          <button className="v2-btn v2-btn--secondary" type="button" onClick={() => void reload()}>
-            Try again
-          </button>
-        </p>
-      </>
-    );
-
   const disconnect = async (account: SocialAccount) => {
     const saved = await api.save(accountPath(account, "disconnect"), {});
     setNotice(saved.ok ? "Account disconnected." : "The account is still connected. Try again.");
@@ -196,31 +164,68 @@ export function Accounts({
   };
   return (
     <>
-      {status}
-      {read.data.length === 0 ? (
-        <p className="marketing-state">No social accounts.</p>
-      ) : (
-        <ul className="marketing-accounts marketing-scroll" aria-label="Social accounts">
-          {read.data.map((account) => {
-            const name = `${platformLabels[account.platform] ?? words(account.platform)} · ${account.handle}`;
-            const signIn = signedIn(account.connection);
-            return (
-              <li key={account.id} className="marketing-account" aria-label={name}>
-                <div className="marketing-account-head">
-                  <h3 className="marketing-row-title">
-                    {name}
-                    {!mine && <span className="marketing-owner">{account.owner.name}</span>}
-                  </h3>
-                  <BadgeView badge={connectionBadge({ connection: account.connection })} />
-                </div>
-                <p>{publisherLine({ direct_from: account.publisher.direct_from, now })}</p>
-                {signIn && <p className="marketing-muted">{signIn}</p>}
-                {mine && account.can_connect && <Actions account={account} disconnect={disconnect} />}
-              </li>
-            );
-          })}
-        </ul>
+      {notice && (
+        <p className="marketing-notice" role="status">
+          {notice}
+        </p>
       )}
+      <div className="marketing-scroll">
+        <Syncs read={syncs} stale={stale} partners={partners} view={view} today={api.today} />
+        <AccountList read={read} mine={mine} now={now} disconnect={disconnect} reload={reload} />
+      </div>
     </>
+  );
+}
+
+function AccountList({
+  read,
+  mine,
+  now,
+  disconnect,
+  reload,
+}: {
+  read: Read<SocialAccount[]>;
+  mine: boolean;
+  now: string;
+  disconnect: (account: SocialAccount) => Promise<boolean>;
+  reload: () => Promise<unknown>;
+}) {
+  if (read.state === "loading")
+    return (
+      <p className="marketing-section" role="status">
+        Reading the social accounts…
+      </p>
+    );
+  if (read.state === "failed")
+    return (
+      <p className="marketing-section" role="status">
+        The social accounts are unavailable.{" "}
+        <button className="v2-btn v2-btn--secondary" type="button" onClick={() => void reload()}>
+          Try again
+        </button>
+      </p>
+    );
+  if (read.data.length === 0) return <p className="marketing-section">No social accounts.</p>;
+  return (
+    <ul className="marketing-accounts marketing-section" aria-label="Social accounts">
+      {read.data.map((account) => {
+        const name = `${platformLabels[account.platform] ?? words(account.platform)} · ${account.handle}`;
+        const signIn = signedIn(account.connection);
+        return (
+          <li key={account.id} className="marketing-account" aria-label={name}>
+            <div className="marketing-account-head">
+              <h3 className="marketing-row-title">
+                {name}
+                {!mine && <span className="marketing-owner">{account.owner.name}</span>}
+              </h3>
+              <BadgeView badge={connectionBadge({ connection: account.connection })} />
+            </div>
+            <p>{publisherLine({ direct_from: account.publisher.direct_from, now })}</p>
+            {signIn && <p className="marketing-muted">{signIn}</p>}
+            {mine && account.can_connect && <Actions account={account} disconnect={disconnect} />}
+          </li>
+        );
+      })}
+    </ul>
   );
 }
