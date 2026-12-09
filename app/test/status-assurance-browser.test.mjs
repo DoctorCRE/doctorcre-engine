@@ -66,8 +66,7 @@ test('refused read renders unknown without server error prose and retry stays re
   await page.waitForFunction(() => document.querySelector('[data-gap="v5-a01"]')?.textContent.includes('refused'));
   assert.equal(await covered.getAttribute('data-state'), 'unknown');
   assert.doesNotMatch(await covered.textContent(), /healthy|private runbook|no producer yet/);
-  await page.locator('#selfAvatar').click();
-  await page.locator('#appSyncRefresh').click();
+  await page.locator('#retryRead').click();
   await page.waitForFunction(() => document.querySelector('[data-gap="v5-a01"]')?.textContent.includes('refused'));
   assert.ok(calls.every(call => ['read-assurance-health', 'incident-board', 'current-work-item', 'current-work-requests', 'read-session-identity', 'notification-feed', 'deal-room-board', 'morning-brief','today-triage', 'list-feature-switches','list-doc-suggestions'].includes(call.name)));
 });
@@ -208,7 +207,9 @@ test('assurance health uses status tokens in both themes and Color Assist', asyn
         probe.remove();
         return color;
       }, state === 'degraded' ? '--status-warn' : '--status-danger');
-      assert.equal(await covered.locator('.orb').evaluate(node => getComputedStyle(node).borderTopColor), expected);
+      // Color Assist draws the orb as a filled shape, so its colour is the fill rather than the ring.
+      const paint = assist === 'on' ? 'backgroundColor' : 'borderTopColor';
+      assert.equal(await covered.locator('.orb').evaluate((node, paint) => getComputedStyle(node)[paint], paint), expected);
       assert.match(await covered.textContent(), new RegExp(state));
       assert.deepEqual(errors, []);
     });

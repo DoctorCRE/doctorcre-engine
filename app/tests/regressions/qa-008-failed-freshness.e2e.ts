@@ -66,7 +66,7 @@ for (const viewport of [
           await browser.unroute(`${origin}/api/**`);
           await browser.unroute(`${origin}/mcp`);
           await app.open(surface.path);
-          await expect(browser.locator("#selfAvatarInitial")).toHaveText("J");
+          await expect(browser.locator("#selfAvatarInitial")).toHaveAttribute("data-initial", "J");
           await expect(browser.locator(surface.freshness)).toContainText(/Updated/i);
           return;
         }

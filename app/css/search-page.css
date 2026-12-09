@@ -22,6 +22,8 @@
 /* Pills: record-type filters, recent searches and saved views. A chosen pill is fill plus ring, never a stripe. */
 :is(#searchChips, #recentSearches, #savedViewList) { display: flex; flex-wrap: nowrap; gap: var(--space-1); min-inline-size: 0; overflow: auto hidden; overscroll-behavior-x: contain; scrollbar-width: none; padding: 2px; }
 :is(#searchChips, #recentSearches, #savedViewList)::-webkit-scrollbar { display: none; }
+/* The band keeps one height whether or not the pills show. */
+#searchChips { padding-block: 0; }
 /* system.css owns the chip's size and hairline; a pill here only drops its fill and ring until chosen. */
 :is(#searchChips, #recentSearches, #savedViewList) .chip {
   flex: none;
