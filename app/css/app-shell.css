@@ -618,7 +618,7 @@ body.has-app-layout:has(.toast) .receipt-dock { display: none; }
   .app-layout-main { --tabbar-height: 0px; --scroll-edge: calc(0px - var(--space-4)); position: relative; overflow: auto; scroll-padding: var(--space-6) var(--space-2); }
 }
 @media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
-  :root, :root[data-sidebar-mode] { --layout-rail: 0px; --layout-bottom: calc(56px + env(safe-area-inset-bottom)); --topbar-height: var(--mobile-topbar-height); }
+  :root, :root[data-sidebar-mode], :root:not([data-sidebar-mode="expanded"]) { --layout-rail: 0px; --layout-bottom: calc(56px + env(safe-area-inset-bottom)); --topbar-height: var(--mobile-topbar-height); }
   body.has-app-layout, html[data-first-paint] body { padding: 0 0 var(--layout-bottom) !important; overflow-x: clip; }
   #appShell { inset: auto 0 0; inline-size: 100%; }
   .app-shell-header { display: contents; --sidebar-rail: 0; }
@@ -691,7 +691,7 @@ body.has-app-layout:has(.toast) .receipt-dock { display: none; }
   html[data-first-paint] body:not(.has-app-layout) .app-shell-phone-title { display: block; position: fixed; inset: 0 136px auto var(--space-4); padding-block: var(--space-3); font-size: var(--font-size-title); }
   html[data-first-paint] body > .app-first-loading { margin-block-start: 52px; }
   .app-layout { padding: 0; }
-  #appLayout > #appSheet { grid-template-rows: 52px 44px minmax(0, 1fr) 24px; border-radius: 0; box-shadow: none; }
+  #appLayout > #appSheet { grid-template-rows: 52px 45px minmax(0, 1fr) 24px; border-radius: 0; box-shadow: none; }
   .app-layout-topbar, .app-layout-tabbar { padding-inline: var(--space-4); }
   .app-layout-topbar {
     position: sticky;
