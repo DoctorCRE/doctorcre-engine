@@ -1,3 +1,5 @@
+import { lookup as dnsLookup } from "node:dns/promises";
+import { isIP } from "node:net";
 import { ZodError } from "zod";
 import type {
 	RadarAdapter,
@@ -183,17 +185,127 @@ type RequestOutcome<T> =
 	| { kind: "redirect"; url: URL }
 	| { kind: "retry" };
 
+const reservedIpv4: readonly (readonly [string, number])[] = [
+	["0.0.0.0", 8],
+	["10.0.0.0", 8],
+	["100.64.0.0", 10],
+	["127.0.0.0", 8],
+	["169.254.0.0", 16],
+	["172.16.0.0", 12],
+	["192.0.0.0", 24],
+	["192.0.2.0", 24],
+	["192.168.0.0", 16],
+	["198.18.0.0", 15],
+	["198.51.100.0", 24],
+	["203.0.113.0", 24],
+	["224.0.0.0", 4],
+	["240.0.0.0", 4],
+];
+
+function ipv4Number(address: string): number {
+	return address
+		.split(".")
+		.reduce((total, octet) => total * 256 + Number(octet), 0);
+}
+
+function isPublicIpv4(value: number): boolean {
+	return !reservedIpv4.some(
+		([base, bits]) =>
+			Math.floor(value / 2 ** (32 - bits)) ===
+			Math.floor(ipv4Number(base) / 2 ** (32 - bits)),
+	);
+}
+
+function ipv6Groups(address: string): number[] | null {
+	if (address.includes("%")) return null;
+	const dotted = /\d+\.\d+\.\d+\.\d+$/.exec(address)?.[0];
+	let text = address;
+	if (dotted) {
+		if (isIP(dotted) !== 4) return null;
+		const value = ipv4Number(dotted);
+		text = `${address.slice(0, -dotted.length)}${Math.floor(value / 65536).toString(16)}:${(value % 65536).toString(16)}`;
+	}
+	const [head = "", tail, extra] = text.split("::");
+	if (extra !== undefined) return null;
+	const left = head ? head.split(":") : [];
+	const right = tail ? tail.split(":") : [];
+	const gap = tail === undefined ? 0 : 8 - left.length - right.length;
+	const groups = [...left, ...Array(Math.max(gap, 0)).fill("0"), ...right].map(
+		(group) => Number.parseInt(group, 16),
+	);
+	return groups.length === 8 && groups.every((group) => group >= 0)
+		? groups
+		: null;
+}
+
+export function isPublicIp(address: string): boolean {
+	const family = isIP(address);
+	if (family === 4) return isPublicIpv4(ipv4Number(address));
+	const groups = family === 6 ? ipv6Groups(address) : null;
+	if (!groups) return false;
+	const [first = 0, second = 0, third = 0] = groups;
+	const embedded = (high = 0, low = 0) => isPublicIpv4(high * 65536 + low);
+	if (groups.slice(0, 5).every((group) => group === 0)) {
+		const marker = groups[5];
+		if (marker === 0 || marker === 0xffff)
+			return embedded(groups[6], groups[7]);
+	}
+	if (
+		first === 0x64 &&
+		second === 0xff9b &&
+		groups.slice(2, 6).every((group) => group === 0)
+	)
+		return embedded(groups[6], groups[7]);
+	if (first === 0x2002) return embedded(second, third);
+	return (
+		(first & 0xe000) === 0x2000 &&
+		!(first === 0x2001 && (second < 0x200 || second === 0xdb8)) &&
+		!(first === 0x3fff && second < 0x1000)
+	);
+}
+
+function isLocalName(hostname: string): boolean {
+	return (
+		hostname === "localhost" || /\.(?:localhost|local|internal)$/.test(hostname)
+	);
+}
+
+export type RadarLookup = (
+	hostname: string,
+	options: { all: true; verbatim: true },
+) => Promise<{ address: string }[]>;
+
 export function createRadarHttp({
 	fetcher = globalThis.fetch,
 	now = Date.now,
 	sleep = (ms: number) =>
 		new Promise<void>((resolve) => setTimeout(resolve, ms)),
+	lookup = dnsLookup,
 }: {
 	fetcher?: typeof fetch;
 	now?: () => number;
 	sleep?: (ms: number) => Promise<void>;
+	lookup?: RadarLookup | undefined;
 } = {}) {
 	const hosts = new Map<string, Host>();
+
+	async function isPublicDestination(url: URL): Promise<boolean> {
+		const hostname = url.hostname
+			.replace(/^\[|\]$/g, "")
+			.toLowerCase()
+			.replace(/\.$/, "");
+		if (isLocalName(hostname)) return false;
+		if (isIP(hostname)) return isPublicIp(hostname);
+		try {
+			const addresses = await lookup(hostname, { all: true, verbatim: true });
+			return (
+				addresses.length > 0 &&
+				addresses.every(({ address }) => isPublicIp(address))
+			);
+		} catch {
+			return false;
+		}
+	}
 
 	async function send<T>({
 		url,
@@ -285,6 +397,8 @@ export function createRadarHttp({
 			) {
 				return { kind: "failed", error_kind: "http_error" };
 			}
+			if (!(await isPublicDestination(url)))
+				return { kind: "failed", error_kind: "http_error" };
 			const host = hosts.get(url.hostname) ?? {
 				pending: Promise.resolve(),
 				blocked: false,

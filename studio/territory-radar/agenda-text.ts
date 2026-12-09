@@ -59,7 +59,16 @@ export function agendaSignals({
 
 const runPdfToText = promisify(execFile);
 
-async function pdfToText(bytes: Uint8Array): Promise<string> {
+type RunPdfToText = (
+	file: string,
+	args: string[],
+	options: { timeout: number; maxBuffer: number },
+) => Promise<{ stdout: string }>;
+
+export async function pdfToText(
+	bytes: Uint8Array,
+	run: RunPdfToText = runPdfToText,
+): Promise<string> {
 	const directory = await mkdtemp(join(tmpdir(), "territory-radar-"));
 	try {
 		const file = join(directory, "agenda.pdf");
@@ -68,15 +77,11 @@ async function pdfToText(bytes: Uint8Array): Promise<string> {
 			process.platform === "darwin"
 				? "/opt/homebrew/bin/pdftotext"
 				: "pdftotext";
-		const { stdout } = await runPdfToText(extractor, [
-			"-layout",
-			"-f",
-			"1",
-			"-l",
-			"25",
-			file,
-			"-",
-		]);
+		const { stdout } = await run(
+			extractor,
+			["-layout", "-f", "1", "-l", "25", file, "-"],
+			{ timeout: 60_000, maxBuffer: 16 * 1024 * 1024 },
+		);
 		return stdout;
 	} finally {
 		await rm(directory, { recursive: true, force: true });
