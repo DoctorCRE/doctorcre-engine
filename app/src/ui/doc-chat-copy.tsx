@@ -37,7 +37,7 @@ export function answerTableClip(table: AnswerTable): Clip {
   return tableClip(tableGrid(table));
 }
 
-export function answerClip(text: string, rendered: HTMLDivElement | null): Clip {
+export function answerClip(text: string, rendered: HTMLDivElement | null, links: ReadonlySet<string>): Clip {
   const page = document.createElement("div");
   if (rendered) page.append(...[...rendered.childNodes].map((node) => node.cloneNode(true)));
   const tables = answerBlocks(text).flatMap(({ table }) => (table ? [table] : []));
@@ -49,7 +49,7 @@ export function answerClip(text: string, rendered: HTMLDivElement | null): Clip 
     paragraph.removeAttribute("class");
     if (paragraph.textContent.includes("\n")) paragraph.setAttribute("style", "white-space: pre-wrap");
   }
-  return { plain: markdownPlainText(text), html: page.outerHTML };
+  return { plain: markdownPlainText(text, links), html: page.outerHTML };
 }
 
 async function writeClip({ plain, html }: Clip) {

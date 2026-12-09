@@ -1,3 +1,7 @@
+import { createHash } from "node:crypto";
+import { mkdtempDisposable, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { z } from "zod";
 import { isUuid } from "../../engine/uuid.ts";
 import { visualCopyBlocks, visualSpec } from "./formats.ts";
@@ -91,7 +95,8 @@ export const visualProposal = z
 	);
 
 type Post = z.infer<typeof postShape>;
-type Task = { post: Post; revision: z.infer<typeof revisionShape> };
+type Revision = z.infer<typeof revisionShape>;
+type Task = { post: Post; revision: Revision };
 type Proposal = z.infer<typeof visualProposal>;
 type Jpeg = {
 	bytes: Uint8Array<ArrayBuffer>;
@@ -103,9 +108,22 @@ type QA = { findings: string[]; proposal?: Proposal };
 type Redraw =
 	| { file: Jpeg; attempts: number }
 	| { findings: string[]; attempts: number };
+type MediaFile = { bytes: Uint8Array; contentType: string };
+type ImageType = keyof typeof imageExtension;
+type ReferenceImage = { path: string; contentType: ImageType };
+type Reference = {
+	original_image?: ReferenceImage;
+	annotated_image?: ReferenceImage;
+	reference_unavailable?: string;
+};
+type FailureCounts = Record<string, number>;
 type Adapters = {
 	revise(
-		input: Task & { brandMarkAvailable: boolean; previous?: QA },
+		input: Task & {
+			brandMarkAvailable: boolean;
+			previous?: QA;
+			reference?: Reference;
+		},
 	): Promise<Proposal | Jpeg>;
 	renderVisual(
 		post: Post,
@@ -113,12 +131,19 @@ type Adapters = {
 	): Promise<{ file: Jpeg; slides: [Geometry] }>;
 	measurePrepared?(file: Jpeg): Promise<Geometry>;
 	critic(file: Jpeg): Promise<z.infer<typeof assessment>>;
+	downloadMedia?(documentId: string): Promise<MediaFile>;
+	renderOverlay?(html: string): Promise<Jpeg>;
 };
 type Options = {
 	weeks?: readonly string[];
 	now?: Date;
 	brandMarkAvailable?: boolean;
 	brandTerms?: readonly string[];
+	failures?: {
+		read(): Promise<FailureCounts>;
+		write(counts: FailureCounts): Promise<void>;
+	};
+	maxConsecutiveFailures?: number;
 };
 type Failure = {
 	post_id: string;
@@ -127,6 +152,14 @@ type Failure = {
 	stage: "quality" | "upload" | "attach";
 	attempts: number;
 	findings: string[];
+};
+
+type Paused = {
+	post_id: string;
+	revision_id: string;
+	position: number;
+	status: "paused_after_failures";
+	failures: number;
 };
 
 function centralWeeks(now: Date) {
@@ -165,6 +198,68 @@ export async function collectOpenRevisions(
 				.toSorted((a, b) => a.position - b.position)
 				.map((revision) => ({ post, revision })),
 		);
+}
+
+const imageExtension = {
+	"image/jpeg": "jpg",
+	"image/png": "png",
+	"image/webp": "webp",
+} as const;
+
+function isImageType(type: string): type is ImageType {
+	return Object.hasOwn(imageExtension, type);
+}
+
+function escapeHtml(text: string) {
+	return text.replace(
+		/[&<>"']/g,
+		(character) => `&#${character.charCodeAt(0)};`,
+	);
+}
+
+function markerAt(annotation: Revision["annotations"][number]) {
+	return annotation.kind === "path" ? annotation.points[0] : annotation;
+}
+
+// Numbered markers follow annotation order, so Doc can match each to its comment.
+export function annotatedSlideHtml(original: MediaFile, revision: Revision) {
+	const percent = (value: number) => `${(value * 100).toFixed(3)}%`;
+	const shapes = revision.annotations.flatMap((annotation) =>
+		annotation.kind === "box"
+			? [
+					`<rect x="${annotation.x}" y="${annotation.y}" width="${annotation.width}" height="${annotation.height}"/>`,
+				]
+			: annotation.kind === "path"
+				? [
+						`<polyline points="${annotation.points.map(({ x, y }) => `${x},${y}`).join(" ")}"/>`,
+					]
+				: [],
+	);
+	const markers = revision.annotations.map((annotation, index) => {
+		const { x, y } = markerAt(annotation) ?? { x: 0, y: 0 };
+		return `<b style="left:${percent(x)};top:${percent(y)}">${index + 1}</b>`;
+	});
+	const comments = revision.annotations.map(
+		({ comment }) => `<li>${escapeHtml(comment)}</li>`,
+	);
+	const image = Buffer.from(original.bytes).toString("base64");
+	return `<!doctype html><meta charset="utf-8"><style>
+body{margin:0;background:#fff;font:600 30px/1.35 system-ui,sans-serif}
+[data-marketing-slide]{width:1080px;background:#111;color:#fff}
+.slide{position:relative}.slide img{display:block;width:100%}
+svg{position:absolute;inset:0;width:100%;height:100%}
+svg *{fill:none;stroke:#ff3d00;stroke-width:8;vector-effect:non-scaling-stroke;stroke-linejoin:round;stroke-linecap:round}
+b{position:absolute;transform:translate(-50%,-50%);width:60px;height:60px;border-radius:50%;background:#ff3d00;color:#fff;border:4px solid #fff;box-shadow:0 0 0 3px #111;display:grid;place-items:center;font-weight:800}
+ol{margin:0;padding:24px 40px 28px 96px}li{margin:8px 0}li::marker{color:#ff7a3d;font-weight:800}
+</style><div data-marketing-slide><div class="slide"><img src="data:${original.contentType};base64,${image}" alt=""><svg viewBox="0 0 1 1" preserveAspectRatio="none">${shapes.join("")}</svg>${markers.join("")}</div>${comments.length ? `<ol>${comments.join("")}</ol>` : ""}</div>`;
+}
+
+function failureKey({ id, document_id, note, annotations }: Revision) {
+	const version = createHash("sha256")
+		.update(JSON.stringify({ document_id, note, annotations }))
+		.digest("hex")
+		.slice(0, 16);
+	return `${id}:${version}`;
 }
 
 function errorFinding(error: unknown) {
@@ -211,10 +306,62 @@ async function renderCandidate(
 	return { file, findings: layoutFindings(slides), proposal };
 }
 
+const notImage = "The current slide is not a still image";
+
+async function withReference<T>(
+	{ post, revision }: Task,
+	adapters: Adapters,
+	run: (reference?: Reference) => Promise<T>,
+): Promise<T> {
+	const { downloadMedia, renderOverlay } = adapters;
+	if (!downloadMedia) return run();
+	const slide = post.media.find(
+		({ position }) => position === revision.position,
+	);
+	if (!slide || !isImageType(slide.content_type))
+		return run({ reference_unavailable: notImage });
+	let original: MediaFile;
+	try {
+		original = await downloadMedia(slide.document_id);
+	} catch (error) {
+		return run({
+			reference_unavailable: `The current slide could not be read: ${errorFinding(error)}`,
+		});
+	}
+	const { contentType } = original;
+	if (!isImageType(contentType))
+		return run({ reference_unavailable: notImage });
+	await using temp = await mkdtempDisposable(
+		join(tmpdir(), "studio-marketing-revision-"),
+	);
+	const originalPath = join(
+		temp.path,
+		`original.${imageExtension[contentType]}`,
+	);
+	await writeFile(originalPath, original.bytes, { mode: 0o600 });
+	const reference: Reference = {
+		original_image: { path: originalPath, contentType },
+	};
+	if (renderOverlay && revision.annotations.length) {
+		try {
+			const annotated = await renderOverlay(
+				annotatedSlideHtml(original, revision),
+			);
+			const path = join(temp.path, "annotated.jpg");
+			await writeFile(path, annotated.bytes, { mode: 0o600 });
+			reference.annotated_image = { path, contentType: annotated.contentType };
+		} catch (error) {
+			reference.reference_unavailable = `The marked-up slide could not be drawn: ${errorFinding(error)}`;
+		}
+	}
+	return await run(reference);
+}
+
 async function reviseSlide(
 	task: Task,
 	options: Options,
 	adapters: Adapters,
+	reference?: Reference,
 ): Promise<Redraw> {
 	let previous: QA = { findings: [] };
 	for (let attempts = 1; attempts <= 3; attempts += 1) {
@@ -223,6 +370,7 @@ async function reviseSlide(
 				...task,
 				brandMarkAvailable:
 					Boolean(options.brandMarkAvailable) && task.post.platform !== "x",
+				...(reference && { reference }),
 				...(attempts > 1 && { previous }),
 			});
 			const { file, findings, proposal } = await renderCandidate(
@@ -251,7 +399,9 @@ async function replaceSlide(
 	intake: Intake,
 ): Promise<Failure | undefined> {
 	const { post, revision } = task;
-	const result = await reviseSlide(task, options, adapters);
+	const result = await withReference(task, adapters, (reference) =>
+		reviseSlide(task, options, adapters, reference),
+	);
 	const details = {
 		post_id: post.id,
 		revision_id: revision.id,
@@ -295,14 +445,38 @@ export async function runVisualRevisions(
 		intake,
 		options.weeks ?? centralWeeks(options.now ?? new Date()),
 	);
+	const limit = options.maxConsecutiveFailures ?? 3;
+	const counts = (await options.failures?.read()) ?? {};
+	const remaining: FailureCounts = {};
 	const failed: Failure[] = [];
+	const paused: Paused[] = [];
 	for (const task of tasks) {
+		const { post, revision } = task;
+		const key = failureKey(revision);
+		const failures = counts[key] ?? 0;
+		if (failures >= limit) {
+			remaining[key] = failures;
+			paused.push({
+				post_id: post.id,
+				revision_id: revision.id,
+				position: revision.position,
+				status: "paused_after_failures",
+				failures,
+			});
+			continue;
+		}
 		const failure = await replaceSlide(task, options, adapters, intake);
-		if (failure) failed.push(failure);
+		if (failure) {
+			failed.push(failure);
+			remaining[key] = failures + 1;
+		}
 	}
+	// Only open, unchanged requests keep a count, so an edited or new request starts fresh.
+	await options.failures?.write(remaining);
 	return {
 		processed: tasks.length,
-		replaced: tasks.length - failed.length,
+		replaced: tasks.length - failed.length - paused.length,
 		failed,
+		paused,
 	};
 }

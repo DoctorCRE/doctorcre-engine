@@ -31,6 +31,7 @@ import { territoryRadarClient } from "./engine-client.ts";
 import {
 	createRadarHttp,
 	type RadarHttp,
+	type RadarLookup,
 	type RadarSignal,
 	type RadarValidators,
 	readSource,
@@ -135,18 +136,20 @@ export async function runWeekly({
 	fetcher = fetch,
 	now = Date.now,
 	sleep = setTimeout,
+	lookup,
 	validators = new Map<string, RadarValidators>(),
 }: {
 	env: Record<string, string | undefined>;
 	fetcher?: typeof fetch;
 	now?: () => number;
 	sleep?: (ms: number) => Promise<void>;
+	lookup?: RadarLookup;
 	validators?: Map<string, RadarValidators>;
 }) {
 	const run_key = randomUUID();
 	const started_at = new Date(now()).toISOString();
 	const engine = territoryRadarClient(env, fetcher, sleep);
-	const http = createRadarHttp({ fetcher, now, sleep });
+	const http = createRadarHttp({ fetcher, now, sleep, lookup });
 	const readAgenda = createAgendaReader({ http });
 	const registry = await engine.sources();
 	const sources: RadarIngestBatch["sources"] = [];

@@ -1,6 +1,6 @@
 import { sql } from "kysely";
 import { isUuid } from "../uuid.ts";
-import { sendSignInMail } from "./mail.ts";
+import { type PortalMailSenderBindings, sendSignInMail } from "./mail.ts";
 import {
 	cookieNames,
 	isCredential,
@@ -16,7 +16,7 @@ import {
 import { portalTransaction } from "./transaction.ts";
 import { turnstileAction, verifyTurnstile } from "./turnstile.ts";
 
-export type SignInBindings = {
+export type SignInBindings = PortalMailSenderBindings & {
 	CLIENT_PORTAL_ORIGIN: string;
 	CLIENT_PORTAL_DATABASE: { connectionString: string };
 	PORTAL_TURNSTILE_SITE_KEY: string;
@@ -163,6 +163,7 @@ async function issueAndSend(
 			env.CLIENT_PORTAL_ORIGIN,
 			delivery,
 			token,
+			env,
 		);
 }
 

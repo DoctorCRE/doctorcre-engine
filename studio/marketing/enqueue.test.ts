@@ -1,0 +1,436 @@
+import assert from "node:assert/strict";
+import { mkdtempDisposableSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { intake as engineIntake } from "../../engine/post-intake.ts";
+import { enqueueFile, enqueuePost } from "./enqueue.ts";
+import { intakeClient } from "./intake.ts";
+
+const id = (n: number) =>
+	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const origin = "https://engine.example.invalid";
+const env = {
+	ENGINE_ORIGIN: origin,
+	ENGINE_ACCESS_CLIENT_ID: "fixture-id",
+	ENGINE_ACCESS_CLIENT_SECRET: "fixture-secret",
+};
+const caption =
+	"Find the renewal notice deadline in the lease before you compare a move. Ask the landlord for the new terms in writing.";
+
+type Sent = { path: string; headers: Headers; body: Uint8Array | string };
+
+function engine() {
+	const sent: Sent[] = [];
+	let documents = 0;
+	const fetcher: typeof fetch = async (url, request) => {
+		const path = String(url).replace(origin, "");
+		const body =
+			typeof request?.body === "string"
+				? request.body
+				: new Uint8Array(request?.body as Uint8Array);
+		sent.push({ path, headers: new Headers(request?.headers), body });
+		if (path.startsWith("/intake/media"))
+			return Response.json(
+				{ document_id: id(500 + ++documents), content_type: "image/jpeg" },
+				{ status: 201 },
+			);
+		const post = JSON.parse(String(body));
+		return Response.json(
+			{ id: post.id, status: "drafted", approval_mode: "explicit_required" },
+			{ status: 201 },
+		);
+	};
+	return { sent, intake: intakeClient(env, fetcher) };
+}
+
+// The Engine route validates the request before it needs its database.
+async function engineAccepts({ path, headers, body }: Sent) {
+	const response = await engineIntake.request(
+		path.replace("/intake", ""),
+		{ method: "POST", headers, body },
+		{ POST_MEDIA: {} },
+	);
+	assert.deepEqual(
+		[response.status, await response.json()],
+		[503, { error: "database_unavailable" }],
+		path,
+	);
+}
+
+function bank() {
+	const temp = mkdtempDisposableSync(join(tmpdir(), "marketing-enqueue-"));
+	const file = (name: string, bytes: number) => {
+		const path = join(temp.path, name);
+		writeFileSync(path, new Uint8Array(bytes).fill(7));
+		return path;
+	};
+	return { path: temp.path, file, [Symbol.dispose]: () => temp.remove() };
+}
+
+const spec = (updates: object = {}) => ({
+	id: id(1),
+	social_account_id: id(2),
+	platform: "linkedin",
+	format: "text",
+	scheduled_at: "2026-12-14T11:00:00-06:00",
+	text: caption,
+	...updates,
+});
+
+test("a dry run checks the bank entry and makes no requests", async () => {
+	using files = bank();
+	const { sent, intake } = engine();
+	const result = await enqueuePost(
+		intake,
+		spec({
+			platform: "instagram",
+			format: "photo_set",
+			media_paths: [files.file("one.jpg", 10), files.file("two.JPEG", 15)],
+		}),
+		{ dryRun: true },
+	);
+	assert.deepEqual(sent, []);
+	assert.deepEqual(result, {
+		status: "dry_run",
+		post_id: id(1),
+		media_count: 2,
+		bytes_total: 25,
+		checks: [
+			{
+				check_kind: "writing_lint",
+				attempt: 1,
+				provider: "studio/enqueue",
+				result: "passed",
+				findings: [],
+			},
+			{
+				check_kind: "compliance_firewall",
+				attempt: 1,
+				provider: "studio/enqueue",
+				result: "passed",
+				findings: [],
+			},
+		],
+	});
+});
+
+test("writing tells are refused before any media upload", async () => {
+	using files = bank();
+	const { sent, intake } = engine();
+	const result = await enqueuePost(
+		intake,
+		spec({
+			format: "photo",
+			text: "In today's market, renewal notice deadlines matter — read the lease.",
+			media_paths: [files.file("chart.png", 4)],
+			voice: [{ banned_openers: ["In today's market"], banned_patterns: [] }],
+		}),
+	);
+	assert.deepEqual(sent, []);
+	assert.deepEqual(result, {
+		status: "refused",
+		findings: [
+			"Caption: banned voice pattern —",
+			"Caption: banned opener In today's market",
+		],
+	});
+});
+
+test("uncited figures and incomplete links are refused", async () => {
+	const { sent, intake } = engine();
+	const result = await enqueuePost(
+		intake,
+		spec({
+			text: "Give 90 days of notice. Read more at http://example.invalid/lease",
+		}),
+	);
+	assert.deepEqual(sent, []);
+	assert.deepEqual(result, {
+		status: "refused",
+		findings: ["Caption: cite 90", "Use a complete HTTPS link"],
+	});
+	assert.equal(
+		(
+			await enqueuePost(
+				intake,
+				spec({
+					text: "Give 90 days of notice before the renewal date.",
+					citations: [{ number: "90", source: "Example lease" }],
+				}),
+				{ dryRun: true },
+			)
+		).status,
+		"dry_run",
+	);
+});
+
+test("a personal X post is refused for a brand term or more than 280 characters", async () => {
+	const { sent, intake } = engine();
+	const x = (text: string) =>
+		enqueuePost(
+			intake,
+			spec({ platform: "x", text, brand_terms: ["Example Brokerage"] }),
+		);
+	assert.deepEqual(
+		await x(
+			"Check the renewal notice deadline before touring. example brokerage reads it first.",
+		),
+		{
+			status: "refused",
+			findings: ["Brand firewall: company_term:Example Brokerage"],
+		},
+	);
+	assert.deepEqual(
+		await x(
+			`Check the renewal notice deadline. ${"Read it twice. ".repeat(20)}`,
+		),
+		{
+			status: "refused",
+			findings: [
+				"X caption exceeds 280 characters",
+				"Platform rule: text too long",
+			],
+		},
+	);
+	assert.deepEqual(sent, []);
+});
+
+test("media must exist and fit the platform and format", async () => {
+	using files = bank();
+	const { sent, intake } = engine();
+	const refused = async (updates: object) => {
+		const result = await enqueuePost(intake, spec(updates));
+		assert.equal(result.status, "refused");
+		return "findings" in result ? result.findings : [];
+	};
+	assert.deepEqual(
+		await refused({
+			platform: "instagram",
+			format: "photo",
+			media_paths: [files.file("tour.png", 3)],
+		}),
+		["tour.png: Instagram photos must be JPEG"],
+	);
+	assert.deepEqual(
+		await refused({
+			format: "photo_set",
+			media_paths: [files.file("only.jpg", 3)],
+		}),
+		["Platform rule: too few images", "A photo set needs at least two images"],
+	);
+	assert.deepEqual(
+		await refused({
+			format: "video",
+			media_paths: [files.file("clip.mov", 3)],
+		}),
+		["clip.mov: use a .jpg, .jpeg, .png, .pdf or .mp4 file"],
+	);
+	assert.deepEqual(
+		await refused({
+			format: "document",
+			media_paths: [files.file("empty.pdf", 0), join(files.path, "gone.pdf")],
+		}),
+		[
+			"A document post needs exactly one file",
+			"empty.pdf: file is empty",
+			"gone.pdf: file not found",
+		],
+	);
+	assert.deepEqual(
+		await refused({
+			platform: "x",
+			format: "document",
+			text: "Read the renewal notice deadline before touring.",
+			media_paths: [files.file("brief.pdf", 3)],
+		}),
+		["x does not offer document posts"],
+	);
+	assert.deepEqual(await refused({ format: "text", text: " " }), [
+		"text: Invalid string: must match pattern /\\S/",
+	]);
+	assert.deepEqual(sent, []);
+});
+
+test("a live enqueue uploads each file with a stable key and drafts the post", async () => {
+	using files = bank();
+	const cases = [
+		{
+			platform: "linkedin",
+			format: "document",
+			media_paths: [files.file("brief.pdf", 12)],
+			types: ["application/pdf"],
+			reasons: ["quality_warning"],
+		},
+		{
+			platform: "instagram",
+			format: "photo_set",
+			media_paths: [files.file("a.jpg", 5), files.file("b.jpeg", 6)],
+			types: ["image/jpeg", "image/jpeg"],
+			reasons: ["quality_warning"],
+		},
+		{
+			platform: "facebook",
+			format: "video",
+			text: "Find the renewal notice deadline first. Then ask for new terms in writing.",
+			media_paths: [files.file("walkthrough.mp4", 9)],
+			types: ["video/mp4"],
+			reasons: ["video"],
+		},
+	];
+	for (const { types, reasons, ...updates } of cases) {
+		const runs = [];
+		for (let run = 0; run < 2; run += 1) {
+			const { sent, intake } = engine();
+			const input = spec({
+				...updates,
+				id: undefined,
+				idea: {
+					angle: "Renewal notice",
+					hook: "The deadline comes first",
+					pillar: "leases",
+					scope: [{ practice_type: "dental" }],
+				},
+			});
+			const result = await enqueuePost(intake, input);
+			assert.equal(result.status, "enqueued");
+			for (const request of sent) await engineAccepts(request);
+			runs.push(sent);
+		}
+		const [first, second] = runs;
+		assert.ok(first && second);
+		const uploads = first.slice(0, -1);
+		assert.deepEqual(
+			uploads.map(({ path, headers }) => [
+				path,
+				headers.get("Content-Type"),
+				headers.get("Content-Length"),
+			]),
+			updates.media_paths.map((path, index) => {
+				const name = path.split("/").at(-1) ?? "";
+				return [
+					`/intake/media?name=${name}`,
+					types[index],
+					String(uploads[index]?.body.length),
+				];
+			}),
+		);
+		const keys = uploads.map(({ headers }) => headers.get("Idempotency-Key"));
+		assert.equal(new Set(keys).size, keys.length);
+		assert.deepEqual(
+			second.slice(0, -1).map(({ headers }) => headers.get("Idempotency-Key")),
+			keys,
+		);
+		const post = JSON.parse(String(first.at(-1)?.body));
+		assert.equal(first.at(-1)?.path, "/intake/posts");
+		assert.deepEqual(post, {
+			...JSON.parse(String(second.at(-1)?.body)),
+			media: uploads.map((_, index) => id(501 + index)),
+		});
+		assert.deepEqual(post.approval_reasons, reasons);
+		assert.deepEqual(
+			post.quality_checks.map(
+				({ check_kind, result }: Record<string, string>) => [
+					check_kind,
+					result,
+				],
+			),
+			[
+				["writing_lint", "passed"],
+				["compliance_firewall", "passed"],
+			],
+		);
+		assert.equal(post.idea.scope[0].practice_type, "dental");
+		assert.equal(post.idea.is_exploration, true);
+		assert.notEqual(post.idea.id, post.id);
+	}
+});
+
+test("an idea outside the lineage rule is refused before any media upload", async () => {
+	using files = bank();
+	const { sent, intake } = engine();
+	const idea = {
+		angle: "Renewal notice",
+		hook: "Deadline first",
+		pillar: "leases",
+	};
+	const ideaSpec = (updates: object) =>
+		spec({
+			format: "photo",
+			media_paths: [files.file("chart.png", 4)],
+			idea: { ...idea, ...updates },
+		});
+	for (const updates of [
+		{ is_exploration: false },
+		{ builds_on_idea_id: id(9) },
+		{ builds_on_idea_id: id(9), what_changed: " " },
+		{ id: id(9), builds_on_idea_id: id(9), what_changed: "New hook" },
+	])
+		assert.deepEqual(await enqueuePost(intake, ideaSpec(updates)), {
+			status: "refused",
+			findings: [
+				"idea: An idea is an exploration or names another parent idea and what changed",
+			],
+		});
+	assert.deepEqual(sent, []);
+	await enqueuePost(
+		intake,
+		ideaSpec({ builds_on_idea_id: id(9), what_changed: "New hook" }),
+	);
+	const post = JSON.parse(String(sent.at(-1)?.body));
+	assert.equal(post.idea.is_exploration, false);
+	for (const request of sent) await engineAccepts(request);
+});
+
+test("the spec file resolves media beside it and refuses the batch before any upload", async () => {
+	using files = bank();
+	files.file("one.jpg", 4);
+	files.file("two.jpg", 4);
+	const path = join(files.path, "bank.json");
+	const photo = spec({ format: "photo", media_paths: ["one.jpg"] });
+	writeFileSync(
+		path,
+		JSON.stringify([photo, { ...photo, id: id(3), media_paths: ["two.jpg"] }]),
+	);
+	const { sent, intake } = engine();
+	assert.deepEqual(
+		(await enqueueFile(path, { dryRun: false, intake: () => intake })).map(
+			({ status }) => status,
+		),
+		["enqueued", "enqueued"],
+	);
+	assert.deepEqual(
+		sent.map(({ path: sentPath }) => sentPath),
+		[
+			"/intake/media?name=one.jpg",
+			"/intake/posts",
+			"/intake/media?name=two.jpg",
+			"/intake/posts",
+		],
+	);
+
+	writeFileSync(
+		path,
+		JSON.stringify([photo, { ...photo, media_paths: ["missing.jpg"] }]),
+	);
+	const unused = () => assert.fail("a refused batch makes no requests");
+	assert.deepEqual(
+		(await enqueueFile(path, { dryRun: false, intake: unused })).map(
+			({ status }) => status,
+		),
+		["dry_run", "refused"],
+	);
+});
+
+test("an Engine refusal is reported per post", async () => {
+	using files = bank();
+	const path = join(files.path, "bank.json");
+	writeFileSync(path, JSON.stringify(spec()));
+	const intake = intakeClient(env, async () =>
+		Response.json({ error: "post_exists" }, { status: 409 }),
+	);
+	assert.deepEqual(
+		await enqueueFile(path, { dryRun: false, intake: () => intake }),
+		[{ status: "failed", error: "/intake/posts returned 409 post_exists" }],
+	);
+});

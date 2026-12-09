@@ -8,18 +8,15 @@ import {
 	type PushConfigBindings,
 	phonePushConfig,
 } from "../phone-push/web-push.ts";
+import { type PortalMailSenderBindings, portalMailSender } from "./mail.ts";
 
-export type NoticeBindings = PushConfigBindings & {
-	DATABASE_WRITER?: { connectionString: string };
-	LIVE_CHANNEL?: LiveChannelBinding;
-	PORTAL_MAIL?: Pick<SendEmail, "send">;
-	CLIENT_PORTAL_ORIGIN?: string;
-};
-
-const sender = {
-	name: "DoctorCRE Client Portal",
-	email: "portal@doctorcre.com",
-};
+export type NoticeBindings = PushConfigBindings &
+	PortalMailSenderBindings & {
+		DATABASE_WRITER?: { connectionString: string };
+		LIVE_CHANNEL?: LiveChannelBinding;
+		PORTAL_MAIL?: Pick<SendEmail, "send">;
+		CLIENT_PORTAL_ORIGIN?: string;
+	};
 
 /**
  * MS-4. Runs only after the client's transaction commits: tells the owning partners' tabs and
@@ -84,17 +81,17 @@ function mailer(env: NoticeBindings) {
 	const mail = env.PORTAL_MAIL;
 	const origin = env.CLIENT_PORTAL_ORIGIN;
 	if (!writer || !mail || !origin) throw new Error("Portal mail unavailable");
-	return { writer, origin, mail };
+	return { writer, origin, mail, sender: portalMailSender(env) };
 }
 
 function send(
-	mail: Pick<SendEmail, "send">,
+	{ mail, sender }: Pick<ReturnType<typeof mailer>, "mail" | "sender">,
 	{ address, reply_to }: Recipient,
 	subject: string,
 	text: string,
 ) {
 	return mail.send({
-		from: sender,
+		from: { name: "DoctorCRE Client Portal", email: sender },
 		to: address,
 		...(reply_to && { replyTo: reply_to }),
 		subject,
@@ -115,7 +112,7 @@ export async function sendMessageNotices(
 	env: NoticeBindings,
 	messageId: string,
 ) {
-	const { writer, origin, mail } = mailer(env);
+	const { writer, origin, ...outbound } = mailer(env);
 	const recipients = await nextTransaction(writer, "save", async (tx) => {
 		const { rows } = await sql<Recipient>`
 			with recipient as (
@@ -137,7 +134,7 @@ export async function sendMessageNotices(
 	});
 	for (const recipient of recipients)
 		await send(
-			mail,
+			outbound,
 			recipient,
 			"You have a new message in your DoctorCRE portal",
 			`You have a new message from your broker in your DoctorCRE portal.\n\n${origin}/m/${messageId}\n\nSign in with this email address to read it.`,
@@ -150,7 +147,7 @@ export async function sendPortalInvite(
 	deal: string,
 	party: string,
 ) {
-	const { writer, origin, mail } = mailer(env);
+	const { writer, origin, ...outbound } = mailer(env);
 	const recipient = await nextTransaction(writer, "save", async (tx) => {
 		const { rows } = await sql<Recipient>`
 			with recipient as (
@@ -174,7 +171,7 @@ export async function sendPortalInvite(
 	});
 	if (!recipient) return;
 	await send(
-		mail,
+		outbound,
 		recipient,
 		"Your DoctorCRE portal is ready",
 		`Your broker invited you to your DoctorCRE portal.\n\n${origin}/sign-in\n\nSign in with this email address. We'll email you a one-time sign-in link.`,

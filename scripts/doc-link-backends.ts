@@ -63,10 +63,16 @@ type NativeSession =
 	| { mode: "fresh" | "ephemeral" }
 	| { mode: "resume" | "fork"; id: string };
 
+type ModelImage = {
+	path: string;
+	contentType: "image/jpeg" | "image/png" | "image/webp";
+};
+
 export type ModelTask = {
 	input: string;
 	prompt: string;
 	allowTools: boolean;
+	images?: readonly ModelImage[];
 	chat?: {
 		url: string;
 		claimId: string;
@@ -304,6 +310,27 @@ function claudeProgress(report: (text: string) => void) {
 	};
 }
 
+async function claudeImageMessage(text: string, images: readonly ModelImage[]) {
+	const content = [
+		...(await Promise.all(
+			images.map(async ({ path, contentType }) => ({
+				type: "image",
+				source: {
+					type: "base64",
+					media_type: contentType,
+					data: (await readFile(path)).toString("base64"),
+				},
+			})),
+		)),
+		{ type: "text", text },
+	];
+	return `${JSON.stringify({
+		type: "user",
+		message: { role: "user", content },
+		parent_tool_use_id: null,
+	})}\n`;
+}
+
 async function runClaude(
 	binary: string,
 	timeout: number,
@@ -313,6 +340,7 @@ async function runClaude(
 	const session =
 		task?.nativeSession?.mode === "ephemeral" ? undefined : task?.nativeSession;
 	const freshId = session?.mode === "fresh" ? randomUUID() : undefined;
+	const images = task && !task.chat ? (task.images ?? []) : [];
 	const args = session ? [] : ["--no-session-persistence"];
 	if (!allowTools)
 		args.push(
@@ -340,7 +368,7 @@ async function runClaude(
 			"--output-format",
 			"stream-json",
 			"--verbose",
-			...(task.chat ? ["--input-format", "stream-json"] : []),
+			...(task.chat || images.length ? ["--input-format", "stream-json"] : []),
 			...(allowTools ? [] : ["--tools", ""]),
 			"--mcp-config",
 			JSON.stringify({
@@ -407,7 +435,9 @@ async function runClaude(
 							child.kill("SIGKILL");
 						},
 					)
-			: task?.input,
+			: images.length && task
+				? await claudeImageMessage(task.input, images)
+				: task?.input,
 		env: {
 			...childEnvironment(),
 			...(allowTools ? {} : { CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1" }),
@@ -1110,13 +1140,23 @@ async function runCodex(binary: string, timeout: number, task: ModelTask) {
 	if (remaining <= 0) return { kind: "failed" } as const;
 	if (!ready) return { kind: "startup_failed", reason: docMcpIssue } as const;
 	const outcome = codexOutcome(
-		await runCli(binary, [...args, "-"], remaining, {
-			cwd: task.allowTools || task.chat ? homedir() : "/",
-			env,
-			input: task.input,
-			...(task.signal && { signal: task.signal }),
-			...(task.onProgress && { onLine: codexProgress(task.onProgress) }),
-		}),
+		await runCli(
+			binary,
+			[
+				...args,
+				// Codex's variadic -i would take the trailing "-" as another image.
+				...(task.images ?? []).map(({ path }) => `--image=${path}`),
+				"-",
+			],
+			remaining,
+			{
+				cwd: task.allowTools || task.chat ? homedir() : "/",
+				env,
+				input: task.input,
+				...(task.signal && { signal: task.signal }),
+				...(task.onProgress && { onLine: codexProgress(task.onProgress) }),
+			},
+		),
 		Boolean(task.chat),
 	);
 	if (task.beforePrompt && outcome.kind === "startup_failed")

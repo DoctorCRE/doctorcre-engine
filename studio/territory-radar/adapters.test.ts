@@ -12,13 +12,14 @@ import { readHtmlIndexSource } from "./adapters/html-index.ts";
 import { nwfwmdSignals, readNwfwmdSource } from "./adapters/nwfwmd-json.ts";
 import { readRssSource, rssSignals } from "./adapters/rss.ts";
 import { readShpdaSource } from "./adapters/shpda-http.ts";
-import { agendaSignals, createAgendaReader } from "./agenda-text.ts";
+import { agendaSignals, createAgendaReader, pdfToText } from "./agenda-text.ts";
 import arcgis from "./fixtures/arcgis-erp.json" with { type: "json" };
 import civicEvents from "./fixtures/civicclerk-events.json" with {
 	type: "json",
 };
 import nwfRows from "./fixtures/nwfwmd-notices.json" with { type: "json" };
 import { createRadarHttp, type RadarSignal } from "./http.ts";
+import "./http.test.ts";
 
 const studioRoot = new URL("./", import.meta.url);
 const fixture = (name: string) =>
@@ -65,6 +66,7 @@ function recordedHttp(reply: (request: Request) => Response) {
 	};
 	const http = createRadarHttp({
 		fetcher,
+		lookup: async () => [{ address: "93.184.216.34" }],
 		now: () => now,
 		sleep: async (ms: number) => {
 			sleeps.push(ms);
@@ -499,6 +501,18 @@ test("Agenda packets emit numbered development lines and stop at both run PDF li
 		}),
 		[],
 	);
+
+	const extractorCalls: unknown[] = [];
+	assert.equal(
+		await pdfToText(new Uint8Array([1]), async (_file, _args, options) => {
+			extractorCalls.push(options);
+			return { stdout: packet };
+		}),
+		packet,
+	);
+	assert.deepEqual(extractorCalls, [
+		{ timeout: 60_000, maxBuffer: 16 * 1024 * 1024 },
+	]);
 
 	const smallPdf = new Uint8Array(512);
 	const pdfsRequested: string[] = [];

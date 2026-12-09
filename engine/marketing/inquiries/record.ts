@@ -2,6 +2,7 @@ import { sql, type Transaction } from "kysely";
 import { failureKind } from "../../failure.ts";
 import { nextTransaction } from "../../next-connection.ts";
 import type { DB } from "../../next-database.d.ts";
+import { admitPhonePush } from "../../phone-push/outbox.ts";
 import type { InquiryInput } from "./input.ts";
 
 export type InquiryRecord = InquiryInput & {
@@ -10,6 +11,7 @@ export type InquiryRecord = InquiryInput & {
 };
 export type RecordOutcome = "recorded" | "replayed" | "gone" | "failed";
 type OfferLink = { post_id: string; offer: string; label: string };
+export type InquiryPush = { origin: string; keyVersion: string; now: Date };
 
 const constraintName = (error: unknown) =>
 	typeof error === "object" &&
@@ -24,10 +26,11 @@ const constraintName = (error: unknown) =>
 export async function recordInquiry(
 	connectionString: string,
 	record: InquiryRecord,
+	push: InquiryPush | null,
 ): Promise<RecordOutcome> {
 	try {
 		return await nextTransaction(connectionString, "save", (tx) =>
-			saveInquiry(tx, record),
+			saveInquiry(tx, record, push),
 		);
 	} catch (error) {
 		const constraint = constraintName(error);
@@ -41,7 +44,11 @@ export async function recordInquiry(
 	}
 }
 
-async function saveInquiry(tx: Transaction<DB>, record: InquiryRecord) {
+async function saveInquiry(
+	tx: Transaction<DB>,
+	record: InquiryRecord,
+	push: InquiryPush | null,
+) {
 	await sql`select set_config('engine.job', 'marketing_inquiry', true)`.execute(
 		tx,
 	);
@@ -76,7 +83,42 @@ async function saveInquiry(tx: Transaction<DB>, record: InquiryRecord) {
 			party_id,
 		})
 		.execute();
+	if (push) await alertPartners(tx, record.submission_id, link.post_id, push);
 	return "recorded";
+}
+
+// The push carries no target or wording of its own, so a lock screen shows nothing of the prospect.
+async function alertPartners(
+	tx: Transaction<DB>,
+	inquiryId: string,
+	postId: string,
+	{ origin, keyVersion, now }: InquiryPush,
+) {
+	for (const { id } of await inquiryPartners(tx, postId))
+		await admitPhonePush(
+			tx,
+			{ id: inquiryId, userId: id, targetRef: null },
+			origin,
+			keyVersion,
+			now,
+		);
+}
+
+// The partner whose account carried the post; a company account alerts every partner.
+async function inquiryPartners(tx: Transaction<DB>, postId: string) {
+	const { rows } = await sql<{ id: string }>`
+		with owner as (
+			select u.id from post p
+			join social_account a on a.id = p.social_account_id
+			join app_user u on u.id = a.owner_party_id and u.is_account_partner
+			where p.id = ${postId}
+		)
+		select id from owner
+		union all
+		select id from app_user where is_account_partner and not exists (select from owner)
+		order by id
+		limit 10`.execute(tx);
+	return rows;
 }
 
 // Exact email or phone only: names never match.

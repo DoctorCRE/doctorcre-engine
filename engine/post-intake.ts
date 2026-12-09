@@ -432,6 +432,39 @@ intake.post("/media", async (c) => {
 	}
 });
 
+// Only a file a post uses comes back, so this route never reads deal documents or unattached uploads.
+intake.get("/media/:document_id", async (c) => {
+	const id = c.req.param("document_id");
+	if (!isUuid(id)) return c.json({ error: "not_found" }, 404);
+	const found = await inTransaction(c, "job", (db) =>
+		db
+			.selectFrom("document")
+			.select("r2_key")
+			.where("id", "=", id)
+			.where("r2_bucket", "=", "post_media")
+			.where(({ exists, selectFrom }) =>
+				exists(
+					selectFrom("post_media")
+						.select("post_media.document_id")
+						.whereRef("post_media.document_id", "=", "document.id"),
+				),
+			)
+			.executeTakeFirst(),
+	);
+	if (found instanceof Response) return found;
+	const file = found && (await c.env.POST_MEDIA.get(found.r2_key));
+	const type = file?.httpMetadata?.contentType;
+	if (!file || !type) return c.json({ error: "not_found" }, 404);
+	return new Response(file.body, {
+		headers: {
+			"Content-Type": type,
+			"Content-Length": String(file.size),
+			"Cache-Control": "private, no-store",
+			"X-Content-Type-Options": "nosniff",
+		},
+	});
+});
+
 async function savePostMedia(
 	tx: Transaction<DB>,
 	postId: string,

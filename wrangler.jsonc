@@ -119,7 +119,7 @@
 			"send_email": [
 				{
 					"name": "PORTAL_MAIL",
-					"allowed_sender_addresses": ["portal@doctorcre.com"]
+					"allowed_sender_addresses": ["portal-staging@doctorcre.com"]
 				}
 			],
 			"ratelimits": [
@@ -164,6 +164,7 @@
 			],
 			"vars": {
 				"ENGINE_ENVIRONMENT": "staging",
+				"PORTAL_MAIL_SENDER": "portal-staging@doctorcre.com",
 				"DOC_BACKUP": "false",
 				"DOC_BACKUP_MODEL": "claude-sonnet-5-5",
 				"POST_MEDIA_BUCKET": "doctorcre-post-media-staging",

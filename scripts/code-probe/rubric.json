@@ -47,7 +47,7 @@
     "overlappingLibraries": [["oxc-parser", "@babel/*", "es-module-lexer"], ["ajv", "zod"]],
     "versionSkewPackages": ["@biomejs/biome", "knip", "wrangler", "typescript", "zod"],
     "syntheticEmails": ["example.com", "example.org", "example.net", "invalid", "test", "localhost"],
-    "allowedFixtureEmails": ["portal@doctorcre.com"],
+    "allowedFixtureEmails": ["portal@doctorcre.com", "portal-staging@doctorcre.com"],
     "syntheticPhones": ["55501\\d{2}$", "^0+$", "^1?20255501\\d{2}$"],
     "heavyClientLibraries": { "maplibre-gl": ["**/*map*", "**/map/**", "**/maps/**"], "elkjs": ["**/*diagram*", "**/diagram/**", "**/*graph*", "**/*statechart*", "**/doc-visuals.*"] },
     "subsystems": {},

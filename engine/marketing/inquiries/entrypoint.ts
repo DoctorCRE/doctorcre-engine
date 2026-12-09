@@ -4,6 +4,6 @@ import { routeInquiry } from "./router.ts";
 
 export class MarketingInquiry extends WorkerEntrypoint<InquiryBindings> {
 	fetch(request: Request) {
-		return routeInquiry(request, this.env);
+		return routeInquiry(request, this.env, this.ctx);
 	}
 }
