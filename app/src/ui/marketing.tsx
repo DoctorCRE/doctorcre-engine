@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { z } from "zod";
@@ -499,6 +499,136 @@ export function useMedia(query: string) {
   return matches;
 }
 
+const portal = (host: HTMLElement | null, node: ReactNode) => host && createPortal(node, host);
+
+/** An explicit non-Mine partner in the address waits for the partner list before its accounts show. */
+function visibleAccounts(
+  read: Read<z.infer<typeof accountsSchema>>,
+  view: PartnerView,
+  mine: boolean,
+): Read<SocialAccount[]> {
+  if (read.state !== "ready") return read;
+  if (view.kind === "mine" && !mine) return { state: "loading" };
+  return { state: "ready", data: accountsFor({ accounts: read.data.accounts, view }) };
+}
+
+/** The band's sign-in warning: accounts that cannot post come first, then a stopped LinkedIn sync. */
+function connectionWarning({
+  accounts,
+  now,
+  syncs,
+  partners,
+  view,
+}: {
+  accounts: Read<SocialAccount[]>;
+  now: string;
+  syncs: Read<Sync[]>;
+  partners: MarketingPartner[] | null;
+  view: PartnerView;
+}): string | null {
+  const broken = accounts.state === "ready" ? brokenConnections({ accounts: accounts.data, now }).length : 0;
+  const syncNotice =
+    syncs.state === "ready" && partners ? syncNoticeFor({ syncs: syncs.data, partners, view }) : "none";
+  if (broken) return `${broken} ${broken === 1 ? "account needs" : "accounts need"} sign-in`;
+  if (syncNotice === "needs_sign_in") return "LinkedIn sync needs sign-in";
+  if (syncNotice === "page_changed") return "LinkedIn sync stopped";
+  return null;
+}
+
+function queueSummary({
+  queue,
+  partners,
+  allPartners,
+  view,
+  syncs,
+  brief,
+  today,
+  onPost,
+}: {
+  queue: Read<MarketingQueue>;
+  partners: MarketingPartner[] | null;
+  allPartners: boolean;
+  view: PartnerView;
+  syncs: Read<Sync[]>;
+  brief: Read<Week>;
+  today: string;
+  onPost: (id: string) => void;
+}) {
+  if (queue.state !== "ready" || !partners) return null;
+  if (allPartners) {
+    return (
+      <TeamSnapshot
+        queue={queue.data}
+        syncs={syncs.state === "ready" ? syncs.data : []}
+        day7Accounts={brief.state === "ready" ? brief.data.day_7.accounts : []}
+        today={today}
+      />
+    );
+  }
+  return <WeekSummary queue={queue.data} partners={partners} view={view} syncs={syncs} today={today} onPost={onPost} />;
+}
+
+/** The queue's review shortcut, Filter menu and the chips that undo each filter. */
+function QueueTools({
+  waiting,
+  platform,
+  setPlatform,
+  queueFocus,
+  setQueueFocus,
+}: {
+  waiting: number;
+  platform: Platform;
+  setPlatform: (platform: Platform) => void;
+  queueFocus: QueueFocus;
+  setQueueFocus: (focus: QueueFocus) => void;
+}) {
+  const platformLabel = platforms.find(({ id }) => id === platform)?.label;
+  const focusLabel = focuses.find(({ id }) => id === queueFocus)?.label;
+  return (
+    <>
+      <button
+        className="v2-btn v2-btn--quiet marketing-quick"
+        type="button"
+        aria-pressed={queueFocus === "review"}
+        onClick={() => setQueueFocus(queueFocus === "review" ? "all" : "review")}
+      >
+        {waiting} {waiting === 1 ? "needs" : "need"} review
+      </button>
+      <button
+        className="v2-btn v2-btn--quiet"
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded="false"
+        onClick={(event) =>
+          openFilter(event.currentTarget, { platform, focus: queueFocus }, (change) => {
+            if (change.platform) setPlatform(change.platform);
+            if (change.focus) setQueueFocus(change.focus);
+          })
+        }
+      >
+        {glyph("M3 6h18M7 12h10M10 18h4")}
+        Filter
+      </button>
+      {platform !== "all" && (
+        <span className="v2-chip">
+          {platformLabel}
+          <button type="button" aria-label={`Remove ${platformLabel} filter`} onClick={() => setPlatform("all")}>
+            {glyph("M18 6 6 18M6 6l12 12")}
+          </button>
+        </span>
+      )}
+      {queueFocus !== "all" && queueFocus !== "review" && (
+        <span className="v2-chip">
+          {focusLabel}
+          <button type="button" aria-label={`Remove ${focusLabel} filter`} onClick={() => setQueueFocus("all")}>
+            {glyph("M18 6 6 18M6 6l12 12")}
+          </button>
+        </span>
+      )}
+    </>
+  );
+}
+
 function Marketing({ hosts }: { hosts: Record<"header" | "tabs" | "band" | "status", HTMLElement | null> }) {
   const today = businessDay();
   // A phone's header holds only the title and New post, so the tabs move to the row below it.
@@ -577,12 +707,7 @@ function Marketing({ hosts }: { hosts: Record<"header" | "tabs" | "band" | "stat
   const queueView = resolveQueueView({ selection: params.get("view") });
   const selectedQueue = selectPartnerQueue(queue, view);
   const now = new Date().toISOString();
-  const accounts: Read<SocialAccount[]> =
-    accountsRead.state !== "ready"
-      ? accountsRead
-      : view.kind === "mine" && !mine
-        ? { state: "loading" }
-        : { state: "ready", data: accountsFor({ accounts: accountsRead.data.accounts, view }) };
+  const accounts = visibleAccounts(accountsRead, view, mine);
   const postId = params.get("post");
 
   // Each value the screen cannot use is rewritten once to its canonical form; nothing adds a history entry.
@@ -607,23 +732,12 @@ function Marketing({ hosts }: { hosts: Record<"header" | "tabs" | "band" | "stat
   const queuePosts = selectedQueue.state === "ready" ? selectedQueue.data.posts : [];
   const channelPosts = queuePosts.filter((post) => platform === "all" || post.platform === platform);
   const waiting = channelPosts.filter((post) => postFocus(post) === "review").length;
-  const broken = accounts.state === "ready" ? brokenConnections({ accounts: accounts.data, now }).length : 0;
-  const syncNotice =
-    syncs.state === "ready" && partners ? syncNoticeFor({ syncs: syncs.data, partners, view }) : "none";
-  const warning = broken
-    ? `${broken} ${broken === 1 ? "account needs" : "accounts need"} sign-in`
-    : syncNotice === "needs_sign_in"
-      ? "LinkedIn sync needs sign-in"
-      : syncNotice === "page_changed"
-        ? "LinkedIn sync stopped"
-        : null;
+  const warning = connectionWarning({ accounts, now, syncs, partners, view });
   const reach =
     brief.state === "ready"
       ? brief.data.posts.reduce((total, post) => total + (post.day_7?.views?.value ?? 0), 0)
       : null;
   const scheduled = queuePosts.filter((post) => post.status === "scheduled" && postFocus(post) !== "held").length;
-  const platformLabel = platforms.find(({ id }) => id === platform)?.label;
-  const focusLabel = focuses.find(({ id }) => id === queueFocus)?.label;
 
   const tabList = (
     <div className="marketing-tabs" role="tablist" aria-label="Marketing views">
@@ -694,47 +808,13 @@ function Marketing({ hosts }: { hosts: Record<"header" | "tabs" | "band" | "stat
         choose={(selection) => setParams({ partner: selection })}
       />
       {tab === "queue" && (
-        <>
-          <button
-            className="v2-btn v2-btn--quiet marketing-quick"
-            type="button"
-            aria-pressed={queueFocus === "review"}
-            onClick={() => setQueueFocus(queueFocus === "review" ? "all" : "review")}
-          >
-            {waiting} {waiting === 1 ? "needs" : "need"} review
-          </button>
-          <button
-            className="v2-btn v2-btn--quiet"
-            type="button"
-            aria-haspopup="menu"
-            aria-expanded="false"
-            onClick={(event) =>
-              openFilter(event.currentTarget, { platform, focus: queueFocus }, (change) => {
-                if (change.platform) setPlatform(change.platform);
-                if (change.focus) setQueueFocus(change.focus);
-              })
-            }
-          >
-            {glyph("M3 6h18M7 12h10M10 18h4")}
-            Filter
-          </button>
-          {platform !== "all" && (
-            <span className="v2-chip">
-              {platformLabel}
-              <button type="button" aria-label={`Remove ${platformLabel} filter`} onClick={() => setPlatform("all")}>
-                {glyph("M18 6 6 18M6 6l12 12")}
-              </button>
-            </span>
-          )}
-          {queueFocus !== "all" && queueFocus !== "review" && (
-            <span className="v2-chip">
-              {focusLabel}
-              <button type="button" aria-label={`Remove ${focusLabel} filter`} onClick={() => setQueueFocus("all")}>
-                {glyph("M18 6 6 18M6 6l12 12")}
-              </button>
-            </span>
-          )}
-        </>
+        <QueueTools
+          waiting={waiting}
+          platform={platform}
+          setPlatform={setPlatform}
+          queueFocus={queueFocus}
+          setQueueFocus={setQueueFocus}
+        />
       )}
       {warning && (
         <span className="v2-tag marketing-warning" data-status="warn" role="status">
@@ -752,24 +832,16 @@ function Marketing({ hosts }: { hosts: Record<"header" | "tabs" | "band" | "stat
     </>
   );
 
-  const summary =
-    selectedQueue.state !== "ready" || !partners ? null : allPartners ? (
-      <TeamSnapshot
-        queue={selectedQueue.data}
-        syncs={syncs.state === "ready" ? syncs.data : []}
-        day7Accounts={brief.state === "ready" ? brief.data.day_7.accounts : []}
-        today={today}
-      />
-    ) : (
-      <WeekSummary
-        queue={selectedQueue.data}
-        partners={partners}
-        view={view}
-        syncs={syncs}
-        today={today}
-        onPost={(id) => setParams({ post: id })}
-      />
-    );
+  const summary = queueSummary({
+    queue: selectedQueue,
+    partners,
+    allPartners,
+    view,
+    syncs,
+    brief,
+    today,
+    onPost: (id) => setParams({ post: id }),
+  });
 
   function renderTab() {
     switch (tab) {
@@ -868,17 +940,16 @@ function Marketing({ hosts }: { hosts: Record<"header" | "tabs" | "band" | "stat
 
   return (
     <>
-      {hosts.header &&
-        createPortal(
-          <>
-            {!phone && tabList}
-            {newPost}
-          </>,
-          hosts.header,
-        )}
-      {hosts.tabs && phone && createPortal(tabList, hosts.tabs)}
-      {hosts.band && createPortal(band, hosts.band)}
-      {hosts.status && createPortal(status, hosts.status)}
+      {portal(
+        hosts.header,
+        <>
+          {!phone && tabList}
+          {newPost}
+        </>,
+      )}
+      {phone && portal(hosts.tabs, tabList)}
+      {portal(hosts.band, band)}
+      {portal(hosts.status, status)}
       <div
         id="marketing-panel"
         role="tabpanel"

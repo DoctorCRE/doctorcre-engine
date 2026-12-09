@@ -37,8 +37,6 @@
 /* ------------------------------------------------------------- chips and filters */
 .chip-bar { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
 .chip-label { color: var(--fg-muted); font-size: var(--font-size-small); font-weight: var(--font-weight-regular); }
-.chip-remove { color: var(--fg-muted); font-size: var(--font-size-2); line-height: 1; }
-.chip-reset { border-style: dashed; }
 
 
 .app-shell-profile, #callModeDialog { box-sizing: border-box; width: min(1050px, calc(100vw - 32px)); max-width: none; max-height: 85vh; overflow: auto; border: var(--hairline-width) solid var(--hairline-strong); border-radius: var(--radius-3); background: var(--surface-1); color: var(--fg); padding: var(--space-5); box-shadow: var(--shadow-overlay); }
@@ -70,7 +68,7 @@ body .shell, body .workspace-shell { max-width: none; width: 100%; box-sizing: b
 @media (max-width: 480px) { .app-section-tabs .wide-only, .app-layout-tabs .wide-only { display:none; } }
 
 #appToolsSlot > [data-layout-slot=sidebar] { display: flex; flex-flow: row wrap; align-items: center; gap: var(--space-1) var(--space-2); width: auto; max-width: none; min-width: 0; margin: 0; padding: 0; border: 0; box-shadow: none; background: transparent; position: static; }
-#appToolsSlot :is([data-layout-slot] > div, .hero-meta, .controls) { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0; }
+#appToolsSlot :is([data-layout-slot] > div, .hero-meta) { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0; }
 #appToolsSlot :is(input, select) { width: auto; max-width: 10rem; }
 #appToolsSlot a { padding-inline: var(--space-2); }
 /* Each tool control names itself by its placeholder or first option; the label stays for assistive tech. */
@@ -130,7 +128,6 @@ html[data-deals-from-engine] :is([data-layout-slot="moves"], #receiptsOpen, #rec
 .receipt-message.refused { border-color: color-mix(in srgb, var(--status-danger) 45%, transparent); background: color-mix(in srgb, var(--status-danger) 8%, var(--surface-1)); color: var(--status-danger-ink); }
 @keyframes receipt-in { from { opacity: 0; } }
 
-.has-app-layout .scope-switch small { display: none; }
 .has-app-layout .sticky-table-header { display: none; }
 @media (min-width: 681px) {
   .has-app-layout .table-frame thead { position: static; width: auto; height: auto; margin: 0; overflow: visible; clip: auto; white-space: normal; }
@@ -250,7 +247,6 @@ body.has-app-layout:has(> .app-walkthrough[data-position=bottom]) { padding-bott
   .work-card--row .deal-row-next { grid-column: 3; grid-row: 1; }
 }
 .home-flag .deal-items-empty { font-size: var(--font-size-small); }
-@media (max-width: 650px) { .stages-hidden { padding-left: var(--space-2); } }
 
 .contact-reason-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr)); gap: var(--space-3); }
 .contact-reason-note, .contact-reason-coverage { color: var(--fg-muted); font-size: var(--font-size-small); }
@@ -318,9 +314,6 @@ body.has-app-layout:has(> .app-walkthrough[data-position=bottom]) { padding-bott
   cursor: pointer;
 }
 .quick-add button:disabled { color: var(--fg-muted); cursor: default; }
-.record-card .quick-add-trigger { grid-row: 1; grid-column: -2; justify-self: end; }
-.record-card:not([aria-modal=true]) .quick-add-trigger { display: none; }
-.record-card[aria-modal=true]:has(.quick-add-trigger) .panel-back { grid-column: 1; }
 .quick-add textarea {
   display: block;
   box-sizing: border-box;

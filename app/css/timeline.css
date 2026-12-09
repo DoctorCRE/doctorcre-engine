@@ -260,14 +260,7 @@
 }
 #workspace-plan .timeline :is(.timeline-name, .timeline-label, .timeline-bar, .timeline-date-mark) { min-height: 0; min-width: 0; }
 
-#appTopbar > .dealroom-heading { flex: none; gap: 4px; margin: 0; }
-#appTopbar > .dealroom-heading .hero-meta { flex: none; gap: 4px; }
-body:has(#boardTimelineTools:not([hidden])) #appTopbar > .dealroom-heading :is(#deploymentBadge, #receiptsOpen, .deal-heading-actions:not(:has(a:not([hidden])))) { display: none; }
-.workspace-open #appTopbar > .dealroom-heading { display: none; }
-
 @media (min-width: 1024px), (min-width: 761px) and (pointer: fine) {
-  #appTopbar:has(.dealroom-heading) { gap: 2px; }
-  #appTopbar:has(.dealroom-heading) .app-section-tabs { margin-inline: 4px; }
   #appTopbar .board-toolbar:has(#boardTimelineTools:not([hidden])) { flex-wrap: nowrap; }
   #appTopbar .board-toolbar:has(#boardTimelineTools:not([hidden])) .chip-bar { flex-wrap: nowrap; gap: 2px; }
   #appTopbar .board-toolbar:has(#boardTimelineTools:not([hidden])) .chip { padding-inline: 6px; }
@@ -280,12 +273,6 @@ body:has(#boardTimelineTools:not([hidden])) #appTopbar > .dealroom-heading :is(#
   #boardTimeline:not([hidden]) { flex: 1; height: auto; min-height: 0; }
 }
 @media (max-width: 760px) {
-  #appTopbar > .dealroom-heading .hero-meta { margin: 0; }
-  #appTopbar > .dealroom-heading :is(#syncStatus, #deploymentBadge) { display: none; }
-  /* The page says why the board is out; the top bar keeps the orb and Retry, and the word stays for screen readers. */
-  #appTopbar > .dealroom-heading #boardStatusLabel { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  /* Local Deals and National stay whole beside Monday review and refresh. */
-  #appTopbar:has(.dealroom-heading) { gap: 2px; }
   #appTopbar #addDealOpen { padding-inline: var(--space-2); }
   .deal-plan[data-board] .timeline { --list: 184px; --row: 56px; }
   .deal-plan[data-board] .timeline-group .timeline-label {

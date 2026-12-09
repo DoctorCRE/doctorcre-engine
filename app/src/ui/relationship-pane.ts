@@ -119,11 +119,10 @@ export function mountRelationshipPane({ host, onSelect, onClose, onReviewIntrodu
 
   function linkedEntry(linked: RelationshipRecordView["linked"]): Child {
     if (!linked) return "";
-    const attributes = { class: "rel-linked", tabindex: "-1", "data-linked-entry": "" };
     if (linked.kind === "step") {
       return el(
         "p",
-        { ...attributes, "data-card-key": "next-step" },
+        { class: "rel-linked", tabindex: "-1", "data-linked-entry": "", "data-card-key": "next-step" },
         el("strong", null, `${linked.lead}:`),
         ` ${linked.text}`,
         linked.origin ? el("small", null, ` · ${linked.origin}`) : "",
@@ -131,7 +130,7 @@ export function mountRelationshipPane({ host, onSelect, onClose, onReviewIntrodu
     }
     return el(
       "article",
-      { ...attributes, "data-card-key": "note" },
+      { class: "rel-linked", tabindex: "-1", "data-linked-entry": "", "data-card-key": "note" },
       el("span", null, linked.author ? `Note · ${linked.author}` : "Note"),
       linked.date ? el("time", { datetime: linked.date.iso }, linked.date.text) : "",
       el("p", null, linked.text),
@@ -144,6 +143,116 @@ export function mountRelationshipPane({ host, onSelect, onClose, onReviewIntrodu
       { class: "rel-detail-section", "aria-labelledby": id },
       el("h3", { id }, heading, count ? [" ", el("span", { class: "v2-count" }, count)] : ""),
       ...children,
+    );
+  }
+
+  function paintBand(view: HTMLElement, shownRecord: RelationshipRecordView) {
+    view.setAttribute("aria-label", shownRecord.name);
+    const eyebrow = view.querySelector(".v2-pane-eyebrow");
+    const title = view.querySelector(".v2-pane-title");
+    const open = view.querySelector<HTMLAnchorElement>("#networkDetailOpen");
+    if (eyebrow) eyebrow.textContent = shownRecord.kind;
+    if (title) title.textContent = shownRecord.name;
+    if (open) {
+      open.hidden = !shownRecord.open;
+      open.href = shownRecord.open?.href ?? "";
+      open.textContent = shownRecord.open?.label ?? "";
+    }
+  }
+
+  function lead(current: RelationshipRecordView) {
+    const { summary } = current;
+    return el(
+      "div",
+      { class: "rel-detail-lead" },
+      current.facts.length
+        ? el(
+            "dl",
+            { class: "v2-pane-facts" },
+            current.facts.map(({ label, value }) => [el("dt", null, label), el("dd", null, value)]),
+          )
+        : "",
+      linkedEntry(current.linked),
+      current.hold ? el("span", { class: "v2-tag", "data-status": "hold" }, "Contact hold") : "",
+      summary ? el("p", { class: "rel-summary" }, summary.short) : "",
+      summary?.full
+        ? el(
+            "details",
+            { "data-entry": "summary" },
+            el("summary", { "data-card-key": "summary" }, "Details"),
+            el("p", null, summary.full),
+          )
+        : "",
+    );
+  }
+
+  function offerSection(offers: RelationshipRecordView["offers"]) {
+    return offers.length
+      ? section(
+          "relationshipOffers",
+          "Introductions on offer",
+          String(offers.length),
+          el(
+            "ul",
+            { class: "rel-connections" },
+            offers.map((offer) =>
+              el(
+                "li",
+                null,
+                el(
+                  "button",
+                  {
+                    type: "button",
+                    class: "v2-row",
+                    "data-review-introduction": offer.id,
+                    "data-card-key": `introduction:${offer.id}`,
+                  },
+                  el("span", { class: "v2-row-title" }, "Review introduction"),
+                  el("span", { class: "v2-row-meta" }, offer.route),
+                ),
+              ),
+            ),
+          ),
+        )
+      : "";
+  }
+
+  function connectionSection(connections: readonly RelationshipConnectionView[]) {
+    return section(
+      "relationshipConnections",
+      "Connections",
+      readFailed && !connections.length ? "" : String(connections.length),
+      readFailed
+        ? el(
+            "p",
+            { class: "rel-detail-notice", role: "status" },
+            "Connections temporarily unavailable. ",
+            el(
+              "button",
+              {
+                type: "button",
+                class: "v2-btn v2-btn--secondary",
+                "data-read-again": "",
+                "data-card-key": "read-again",
+              },
+              "Retry",
+            ),
+          )
+        : "",
+      !readFailed && !connections.length ? el("p", { class: "rel-empty" }, "No connections recorded") : "",
+      connections.length ? el("ul", { class: "rel-connections" }, connections.slice(0, visible).map(connection)) : "",
+      connections.length > visible
+        ? el(
+            "button",
+            {
+              type: "button",
+              class: "v2-btn v2-btn--secondary",
+              "data-more-connections": "",
+              "data-card-key": "more-connections",
+            },
+            "Show more",
+          )
+        : "",
     );
   }
 
@@ -162,106 +271,8 @@ export function mountRelationshipPane({ host, onSelect, onClose, onReviewIntrodu
     const expanded = new Set(
       [...content.querySelectorAll<HTMLDetailsElement>("details[open]")].map((d) => d.dataset.entry),
     );
-    view.setAttribute("aria-label", record.name);
-    const eyebrow = view.querySelector(".v2-pane-eyebrow");
-    const title = view.querySelector(".v2-pane-title");
-    const open = view.querySelector<HTMLAnchorElement>("#networkDetailOpen");
-    if (eyebrow) eyebrow.textContent = record.kind;
-    if (title) title.textContent = record.name;
-    if (open) {
-      open.hidden = !record.open;
-      open.href = record.open?.href ?? "";
-      open.textContent = record.open?.label ?? "";
-    }
-    const { connections, offers, summary } = record;
-    content.replaceChildren(
-      el(
-        "div",
-        { class: "rel-detail-lead" },
-        record.facts.length
-          ? el(
-              "dl",
-              { class: "v2-pane-facts" },
-              record.facts.map(({ label, value }) => [el("dt", null, label), el("dd", null, value)]),
-            )
-          : "",
-        linkedEntry(record.linked),
-        record.hold ? el("span", { class: "v2-tag", "data-status": "hold" }, "Contact hold") : "",
-        summary ? el("p", { class: "rel-summary" }, summary.short) : "",
-        summary?.full
-          ? el(
-              "details",
-              { "data-entry": "summary" },
-              el("summary", { "data-card-key": "summary" }, "Details"),
-              el("p", null, summary.full),
-            )
-          : "",
-      ),
-      offers.length
-        ? section(
-            "relationshipOffers",
-            "Introductions on offer",
-            String(offers.length),
-            el(
-              "ul",
-              { class: "rel-connections" },
-              offers.map((offer) =>
-                el(
-                  "li",
-                  null,
-                  el(
-                    "button",
-                    {
-                      type: "button",
-                      class: "v2-row",
-                      "data-review-introduction": offer.id,
-                      "data-card-key": `introduction:${offer.id}`,
-                    },
-                    el("span", { class: "v2-row-title" }, "Review introduction"),
-                    el("span", { class: "v2-row-meta" }, offer.route),
-                  ),
-                ),
-              ),
-            ),
-          )
-        : "",
-      section(
-        "relationshipConnections",
-        "Connections",
-        readFailed && !connections.length ? "" : String(connections.length),
-        readFailed
-          ? el(
-              "p",
-              { class: "rel-detail-notice", role: "status" },
-              "Connections temporarily unavailable. ",
-              el(
-                "button",
-                {
-                  type: "button",
-                  class: "v2-btn v2-btn--secondary",
-                  "data-read-again": "",
-                  "data-card-key": "read-again",
-                },
-                "Retry",
-              ),
-            )
-          : "",
-        !readFailed && !connections.length ? el("p", { class: "rel-empty" }, "No connections recorded") : "",
-        connections.length ? el("ul", { class: "rel-connections" }, connections.slice(0, visible).map(connection)) : "",
-        connections.length > visible
-          ? el(
-              "button",
-              {
-                type: "button",
-                class: "v2-btn v2-btn--secondary",
-                "data-more-connections": "",
-                "data-card-key": "more-connections",
-              },
-              "Show more",
-            )
-          : "",
-      ),
-    );
+    paintBand(view, record);
+    content.replaceChildren(lead(record), offerSection(record.offers), connectionSection(record.connections));
     for (const details of content.querySelectorAll<HTMLDetailsElement>("details"))
       details.open = expanded.has(details.dataset.entry);
     if (anchor && !active?.isConnected) {

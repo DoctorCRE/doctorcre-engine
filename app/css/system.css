@@ -68,7 +68,6 @@ small, .small { font-size: var(--font-size-1); color: var(--fg-muted); }
 .brand-mark { display: grid; place-items: center; width: 32px; height: 32px; border: var(--hairline-width) solid var(--hairline-strong); border-radius: var(--radius-2); color: var(--fg); font: var(--font-weight-strong) var(--font-size-3) var(--font-text); }
 .global-controls { display: flex; align-items: center; gap: var(--space-2); margin-left: auto; }
 .shell { width: min(1400px, 100%); margin: 0 auto; padding: var(--space-6) max(var(--space-4), 4vw) var(--space-7); }
-.mobile-nav { display: none; }
 
 /* ------------------------------------------------------------- surfaces and cards */
 /* A panel is one tone step off the ground; no box inside a box. */
@@ -167,8 +166,6 @@ small, .small { font-size: var(--font-size-1); color: var(--fg-muted); }
 .pref-icons { display: flex; gap: var(--space-1); }
 
 /* ------------------------------------------------------------- panels: nonmodal aside vs modal dialog */
-.panel-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-2); }
-.panel-head h2 { font-size: var(--font-size-3); }
 .panel-section { display: grid; gap: var(--space-1); padding-top: var(--space-3); border-top: var(--hairline-width) solid var(--hairline); }
 .panel-section h3 { color: var(--fg-muted); font: var(--font-weight-strong) var(--font-size-1) var(--font-text); }
 .dialog { width: min(640px, calc(100vw - 24px)); max-height: calc(100vh - 24px); padding: 0; border: var(--hairline-width) solid var(--hairline-strong); border-radius: var(--radius-3); background: var(--surface-1); color: var(--fg); box-shadow: var(--shadow-overlay); }
@@ -239,12 +236,6 @@ small, .small { font-size: var(--font-size-1); color: var(--fg-muted); }
   .receipt-dock { right: var(--space-3); left: var(--space-3); bottom: calc(var(--layout-bottom, 134px) + 16px); width: auto; }
   .tabs { margin-bottom: var(--space-3); }
   .tab { padding: var(--space-2) var(--space-3); }
-  /* The item count varies by surface (Doc is the floating button, never a nav
-     item), so the columns are derived rather than fixed at five. */
-  .mobile-nav { position: fixed; right: var(--space-3); bottom: var(--space-3); left: var(--space-3); z-index: 25; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); padding: var(--space-1) max(var(--space-1), env(safe-area-inset-left)) max(var(--space-1), env(safe-area-inset-bottom)); border: var(--hairline-width) solid var(--hairline); border-radius: var(--radius-3); background: var(--surface-1); box-shadow: var(--shadow-overlay); }
-  .mobile-nav a { display: grid; justify-items: center; gap: 2px; min-height: var(--touch); padding: var(--space-1) 2px; border-radius: var(--radius-2); color: var(--fg-muted); font-size: var(--font-size-1); font-weight: var(--font-weight-strong); text-decoration: none; }
-  .mobile-nav a:focus-visible, .mobile-nav a[aria-current="page"] { background: var(--surface-3); color: var(--fg); }
-  .mobile-nav a span { font-size: var(--font-size-3); line-height: 1; }
 }
 
 /* ------------------------------------------------------------- motion floor */

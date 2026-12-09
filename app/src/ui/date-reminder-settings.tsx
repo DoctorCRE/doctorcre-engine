@@ -310,6 +310,12 @@ function formatEffectiveFrom(value: string | null): string | null {
   return centralTimestamp.format(parsed);
 }
 
+function settingsStatus(kind: ViewState["kind"], saving: boolean, notice: string): string {
+  if (kind === "loading") return "Loading contract-date warning settings…";
+  if (kind === "error") return "Couldn’t load contract-date warning settings.";
+  return saving ? "Saving…" : notice;
+}
+
 function DateReminderSettings({ request, partnerName }: DateReminderSettingsOptions) {
   const [view, setView] = useState<ViewState>({ kind: "loading" });
   const [saving, setSaving] = useState(false);
@@ -492,14 +498,7 @@ function DateReminderSettings({ request, partnerName }: DateReminderSettingsOpti
   const effectiveLabel = view.kind === "ready" ? formatEffectiveFrom(view.saved.effective_from) : null;
   const changed = view.kind === "ready" && JSON.stringify(view.draft) !== JSON.stringify(draftFromSaved(view.saved));
   const headingId = "dateReminderSettingsTitle";
-  const statusText =
-    view.kind === "loading"
-      ? "Loading contract-date warning settings…"
-      : view.kind === "error"
-        ? "Couldn’t load contract-date warning settings."
-        : saving
-          ? "Saving…"
-          : notice;
+  const statusText = settingsStatus(view.kind, saving, notice);
 
   return (
     <section

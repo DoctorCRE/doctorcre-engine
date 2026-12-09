@@ -86,18 +86,25 @@ function connectionView({ other, links }) {
   };
 }
 
+/** The focused next step or note, when the record is the party it belongs to. */
+function linkedView(snapshot, node) {
+  const step = snapshot.focused_step;
+  const activity = snapshot.focused_activity;
+  if (step && node.id === `party:${step.party_id}` && typeof step.what === "string") {
+    return { kind: "step", lead: step.status === "done" ? "Done" : "Next step", text: step.what, ...(stepOriginLabel(step) ? { origin: stepOriginLabel(step) } : {}) };
+  }
+  if (activity?.kind === "note" && node.id === `party:${activity.party_id}`) {
+    return { kind: "note", text: String(activity.summary ?? ""), ...(activity.author_name ? { author: activity.author_name } : {}), date: dated(activity.occurred_at, Date.parse(activity.occurred_at)) };
+  }
+  return undefined;
+}
+
 /** What the pane shows for one record, read from the snapshot. */
 function recordView(snapshot, node) {
   const refs = snapshot.referrals.find((r) => r.node_id === node.id);
   const page = Object.hasOwn(RECORD_PAGES, node.kind) && typeof node.record_id === "string" && node.record_id ? RECORD_PAGES[node.kind] : null;
   const names = (id) => snapshot.nodes.find((n) => n.id === id)?.name;
-  const step = snapshot.focused_step;
-  const activity = snapshot.focused_activity;
-  const linked = step && node.id === `party:${step.party_id}` && typeof step.what === "string"
-    ? { kind: "step", lead: step.status === "done" ? "Done" : "Next step", text: step.what, ...(stepOriginLabel(step) ? { origin: stepOriginLabel(step) } : {}) }
-    : activity?.kind === "note" && node.id === `party:${activity.party_id}`
-      ? { kind: "note", text: String(activity.summary ?? ""), ...(activity.author_name ? { author: activity.author_name } : {}), date: dated(activity.occurred_at, Date.parse(activity.occurred_at)) }
-      : undefined;
+  const linked = linkedView(snapshot, node);
   const short = node.summary ? shortSummary(node.summary) : "";
   return {
     kind: NODE_LABELS[node.kind] ?? "",
@@ -296,6 +303,14 @@ function bindCanvasNodeHandlers({ canvas, visiblePositions, width, height, zoom,
   }
 }
 
+/** The step or note the address asks to open with a party; anything else in it is ignored. */
+function linkedEntryFromAddress(focus, step, activity) {
+  if (!focus?.startsWith("party:")) return null;
+  if (step && UUID.test(step)) return { step: step.toLowerCase() };
+  if (activity && UUID.test(activity)) return { activity: activity.toLowerCase() };
+  return null;
+}
+
 export function mountRelationshipNetwork({
   document,
   window,
@@ -348,11 +363,7 @@ export function mountRelationshipNetwork({
   let paneOpen = wide.matches && !phone.matches;
   field("networkSearch").value = currentFilters.q;
   focus = params.get("node");
-  const step = params.get("step"), activity = params.get("activity");
-  let linkedEntry = focus?.startsWith("party:")
-    ? step && UUID.test(step) ? { step: step.toLowerCase() }
-      : activity && UUID.test(activity) ? { activity: activity.toLowerCase() } : null
-    : null;
+  let linkedEntry = linkedEntryFromAddress(focus, params.get("step"), params.get("activity"));
   let openLinkedRecord = Boolean(focus);
   $("networkPaneToggle").append(icon("pane"));
   $("networkFilter").prepend(icon("filter"));
@@ -649,6 +660,20 @@ export function mountRelationshipNetwork({
     render();
     $("networkUpdated").textContent = "Updating…";
   };
+  const showReadFailure = (error) => {
+    const expired = [401, 403].includes(error.status);
+    if (expired) intro.retire();
+    if (expired || !snapshot || Date.parse(snapshot.valid_until) <= Date.now()) invalidate();
+    $("networkNotice").hidden = false;
+    $("networkNotice").replaceChildren(fragment(expired
+      ? el("a", { href: "/auth/login?return_to=%2Frelationships" }, "Sign in")
+      : ["Connections temporarily unavailable. ", el("button", { type: "button", class: "v2-btn v2-btn--secondary" }, "Retry")]));
+    if (!expired) {
+      $("networkNotice").querySelector("button").onclick = auto.refresh;
+      detail.showReadError();
+    }
+    $("networkUpdated").textContent = "Updating…";
+  };
   const refresh = async ({ signal } = {}) => {
     const seq = ++epoch;
     $("networkRefresh").setAttribute("aria-busy", "true");
@@ -680,18 +705,7 @@ export function mountRelationshipNetwork({
       paintChrome();
     } catch (error) {
       if (disposed || seq !== epoch) return;
-      const expired = [401, 403].includes(error.status);
-      if (expired) intro.retire();
-      if (expired || !snapshot || Date.parse(snapshot.valid_until) <= Date.now()) invalidate();
-      $("networkNotice").hidden = false;
-      $("networkNotice").replaceChildren(fragment(expired
-        ? el("a", { href: "/auth/login?return_to=%2Frelationships" }, "Sign in")
-        : ["Connections temporarily unavailable. ", el("button", { type: "button", class: "v2-btn v2-btn--secondary" }, "Retry")]));
-      if (!expired) {
-        $("networkNotice").querySelector("button").onclick = auto.refresh;
-        detail.showReadError();
-      }
-      $("networkUpdated").textContent = "Updating…";
+      showReadFailure(error);
     } finally {
       if (seq === epoch) $("networkRefresh").setAttribute("aria-busy", "false");
     }
