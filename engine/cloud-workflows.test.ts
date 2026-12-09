@@ -110,7 +110,7 @@ test("the privacy corpus is read only by the protected push and merge queue job"
 	assert.match(job, /^ {4}environment: privacy$/m);
 	assert.ok(
 		job.includes(
-			"if: needs.changes.outputs.app == 'true' && (github.event_name == 'merge_group' || github.event_name == 'push')",
+			"if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.app == 'true' && (github.event_name == 'merge_group' || github.event_name == 'push') }}",
 		),
 	);
 	assert.match(job, /secrets\.DOCTORCRE_PRIVACY_CORPUS_JSON/);
@@ -343,4 +343,49 @@ test("check passes a merge-queue-verified main push only when every suite job sk
 		status({ VERIFIED: "", RUN_ENGINE: "false", RUN_APP: "false" }),
 		1,
 	);
+});
+
+test("every job downstream of queued guards against transitive skip on pull requests", () => {
+	const text = workflow("check");
+	const jobBlocks = [
+		...text.matchAll(/^ {2}([a-z][a-z0-9-]*):\n((?: {4}.*\n|\n)*)/gm),
+	];
+	const needsMap = new Map<string, string[]>();
+	const ifMap = new Map<string, string>();
+	for (const [, name, body] of jobBlocks) {
+		const inline = body.match(/^ {4}needs:\s*\[([^\]]+)\]/m);
+		const single = body.match(/^ {4}needs:\s*([a-z][a-z0-9-]*)\s*$/m);
+		const list = body.match(/^ {4}needs:\n((?: {6}-\s+[a-z][a-z0-9-]*\n)+)/m);
+		const deps = inline
+			? inline[1].split(",").map((item) => item.trim())
+			: single
+				? [single[1]]
+				: list
+					? [...list[1].matchAll(/-\s+([a-z][a-z0-9-]*)/g)].map((m) => m[1])
+					: [];
+		needsMap.set(name, deps);
+		const cond = body.match(/^ {4}if:\s*(.+)$/m);
+		if (cond) ifMap.set(name, cond[1].trim());
+	}
+	const downstream = new Set<string>();
+	let changed = true;
+	while (changed) {
+		changed = false;
+		for (const [name, deps] of needsMap) {
+			if (downstream.has(name)) continue;
+			if (deps.includes("queued") || deps.some((dep) => downstream.has(dep))) {
+				downstream.add(name);
+				changed = true;
+			}
+		}
+	}
+	assert.ok(downstream.has("engine") && downstream.has("app-browser"));
+	for (const job of downstream) {
+		const cond = ifMap.get(job) ?? "";
+		assert.match(
+			cond,
+			/(!cancelled\(\)|always\(\))/,
+			`${job} must include !cancelled() or always() so a skipped queued job does not transitively skip it`,
+		);
+	}
 });

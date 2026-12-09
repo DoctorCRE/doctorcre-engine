@@ -209,7 +209,7 @@ jobs:
   engine:
     name: engine (shard ${{ matrix.shard }})
     needs: changes
-    if: needs.changes.outputs.run_engine == 'true'
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.run_engine == 'true' }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.changes.outputs.engine) }}
@@ -299,7 +299,7 @@ jobs:
 
   app-static:
     needs: changes
-    if: needs.changes.outputs.app == 'true'
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.app == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     defaults:
@@ -334,7 +334,7 @@ jobs:
 
   app-privacy:
     needs: changes
-    if: needs.changes.outputs.app == 'true' && (github.event_name == 'merge_group' || github.event_name == 'push')
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.app == 'true' && (github.event_name == 'merge_group' || github.event_name == 'push') }}
     environment: privacy
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -354,7 +354,7 @@ jobs:
 
   app-unit:
     needs: changes
-    if: needs.changes.outputs.app == 'true'
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.app == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     defaults:
@@ -378,7 +378,7 @@ jobs:
 
   app-build:
     needs: changes
-    if: needs.changes.outputs.app == 'true'
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.app == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     defaults:
@@ -395,7 +395,7 @@ jobs:
   app-browser:
     name: app-browser (${{ matrix.lane }}${{ matrix.shard }})
     needs: changes
-    if: needs.changes.outputs.app == 'true'
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.app == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
