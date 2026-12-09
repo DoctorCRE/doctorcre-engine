@@ -166,7 +166,7 @@ test("Long move titles fit the queue and keep their full text in Details", async
   t.after(() => browser.close());
   const { page, region } = await openHome(browser, { width: 1024 });
   const row = region.locator(".home-move-row").first();
-  const title = await row.getAttribute("aria-label");
+  const title = (await row.locator(".v2-row-title").textContent())?.trim();
   assert.ok(title);
   assert.equal(await row.evaluate((node) => node.scrollWidth <= node.clientWidth), true);
   await row.click();

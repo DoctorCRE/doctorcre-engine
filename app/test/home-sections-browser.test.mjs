@@ -32,7 +32,8 @@ for (const width of [390, 1440]) {
     await open('/?mode=live');
     const row = moveButton(page.getByRole('region', { name: 'Your Moves', exact: true }), title);
     await row.waitFor();
-    // A move reads without being opened: a 90-character title fits the row's two lines.
+    await page.evaluate(() => document.fonts.ready);
+    // A move reads without being opened: a 90-character title fits the row's clamped lines.
     const hidden = await row.locator('.v2-row-title').evaluate(node => node.scrollHeight > node.clientHeight + 1 || node.scrollWidth > node.clientWidth + 1);
     assert.equal(hidden, false);
     await row.click();

@@ -577,7 +577,9 @@ async function focusWalk(browser: Browser, presses: number, from: "top" | "here"
         still = now === last ? still + 1 : 0;
         last = now;
       }
-      for (const animation of node.getAnimations({ subtree: false })) animation.finish();
+      // A row's ring is its own box shadow, which fades in on the row rather than on the focused toggle.
+      const host = node.matches(".row-toggle") ? node.closest(".v2-row") : null;
+      for (const animation of [...node.getAnimations(), ...(host?.getAnimations() ?? [])]) animation.finish();
       const probe = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
       const channels = (color: string) => {
         if (!probe) return [0, 0, 0, 0];

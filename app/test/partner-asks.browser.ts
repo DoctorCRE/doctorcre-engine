@@ -124,6 +124,10 @@ async function signIn(page: Page, theme: "light" | "dark", actor: keyof typeof p
   );
 }
 
+// A Home move row is named by its whole content, so it is found by its title line.
+const moveRow = (page: Page, title: string) =>
+  page.locator("button.home-move-row").filter({ has: page.locator(".v2-row-title").getByText(title, { exact: true }) });
+
 async function pageFlags(page: Page, path: string, flags: string) {
   await page.route(
     (url) => url.pathname === path,
@@ -359,7 +363,7 @@ for (const width of [390, 1440]) {
           });
 
           await page.goto(`${server.origin}/?mode=live`);
-          await page.getByRole("button", { name: card.title, exact: true }).click();
+          await moveRow(page, card.title).click();
           await page.getByRole("link", { name: isStep ? "Open assigned step" : "Open source note" }).click();
 
           const name = kind === "lead" ? "Dr. Example 20" : "Example Vendor";
@@ -445,7 +449,7 @@ for (const width of [390, 1440]) {
       await page.goto(`${server.origin}/?mode=live`);
       // An answered ask leaves Your Moves and Home selects the next one, so it may already be showing.
       const exact = async (card: typeof note) => {
-        const row = page.getByRole("button", { name: card.title, exact: true });
+        const row = moveRow(page, card.title);
         const shown = page.getByRole("heading", { name: card.title, exact: true, level: 2 });
         if ((await row.getAttribute("aria-pressed")) === "true" && (await shown.isVisible())) return;
         const response = page.waitForResponse(

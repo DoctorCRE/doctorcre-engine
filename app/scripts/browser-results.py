@@ -11,10 +11,10 @@ import xml.etree.ElementTree as ET
 CRITICAL = (
     'test/inbox-freshness-feedback-browser.test.mjs::authentication loss during a refresh retires all private cards',
     'test/deal-tours-browser.test.mjs::creation and pending-write departures preserve history and saved notes::1440 pending keep',
-    *(f'test/calendar-rail-fit-browser.test.mjs::Calendar rail fits {count} meetings in {theme}'
+    *(f'test/calendar-rail-fit-browser.test.mjs::Home schedule fits {count} meetings in {theme}'
       for theme in ('light', 'dark') for count in (0, 1, 2, 3, 6)),
     *(f'test/home-sections-browser.test.mjs::{scenario} at {width}px in {theme}'
-      for scenario in ('Home dashboard', 'Home refreshes in place on return')
+      for scenario in ('Home confirms a snooze at the bottom with Undo', 'Home refreshes in place on return')
       for width in (390, 1440) for theme in ('light', 'dark')),
 )
 
