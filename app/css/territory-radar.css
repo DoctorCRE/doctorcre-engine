@@ -1,0 +1,133 @@
+/* Territory Radar keeps layout only; buttons, tabs, tags, cards, rows, panes and sheets come from primitives.css. */
+.radar { min-inline-size: 0; overflow-wrap: anywhere; }
+.radar :is(h2, h3, h4, p, ol, ul, dl) { margin-block: 0; }
+.radar :is(ol, ul) { padding: 0; list-style: none; }
+.radar fieldset, .radar-pane fieldset, .radar-sheet fieldset { min-inline-size: 0; margin: 0; border: 0; }
+.radar-muted { color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); }
+.radar a:not(.v2-btn), .radar-pane a:not(.v2-btn), .radar-sheet a:not(.v2-btn) { color: var(--accent-ink); }
+
+/* Header: the view tabs, then source freshness and Refresh at the trailing edge. */
+#appActionsSlot:has(> .radar-header) { flex: 1; margin: 0; }
+.radar-header { display: flex; flex: 1; align-items: center; gap: var(--space-3); min-inline-size: 0; }
+.radar-tabs { display: flex; flex: none; align-items: center; gap: 2px; }
+.radar-tabs .v2-tab { white-space: nowrap; }
+.radar-freshness { position: relative; flex: 0 1 auto; min-inline-size: 0; margin-inline-start: auto; }
+.radar-freshness-pill { display: inline-flex; align-items: center; gap: var(--space-2); max-inline-size: 100%; border: 0; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.radar-freshness-note {
+  position: absolute;
+  inset-block-start: calc(100% + var(--space-2));
+  inset-inline-end: 0;
+  z-index: var(--z-popover);
+  inline-size: min(320px, calc(100vw - var(--space-6)));
+  padding: var(--space-3);
+  border-radius: var(--radius-2);
+  background-color: var(--bg-overlay);
+  box-shadow: var(--shadow-overlay);
+  color: var(--fg-1);
+  white-space: normal;
+}
+.radar-refresh { flex: none; }
+
+/* Content fills the sheet; the list scrolls inside itself and the pane docks beside it on a computer. */
+.app-layout-main:has(> #main.radar) { display: flex; flex-direction: column; padding: 0; }
+#main.radar, #main.radar > #territoryRadar { display: flex; flex: 1; flex-direction: column; min-block-size: 0; }
+.radar-body { display: grid; flex: 1; grid-template-columns: minmax(0, 1fr); min-block-size: 0; }
+.radar-body.has-pane { grid-template-columns: minmax(0, 1fr) var(--pane-width, 400px); }
+.radar-panel { display: flex; flex-direction: column; min-block-size: 0; min-inline-size: 0; }
+.radar-scroll { flex: 1; min-block-size: 0; overflow: auto; padding: var(--space-4) var(--space-5); }
+.radar-pane { min-block-size: 0; border-inline-start: 1px solid var(--line-1); }
+.radar-pane:focus-within .v2-pane-title:focus { outline: none; }
+.v2-pane-title:focus-visible { outline: var(--focus-width) solid var(--focus-ring); }
+
+/* Status: one polite live region for results and saves, with Undo or Try again beside it. */
+.radar-notice { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding-inline: var(--space-5); }
+.radar-notice:has(.radar-live:not(:empty)) { padding-block: var(--space-2); border-block-end: 1px solid var(--line-1); }
+.radar-live { color: var(--fg-2); }
+
+/* Filter band under the header. */
+.radar-band {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-3) var(--space-5);
+  border-block-end: 1px solid var(--line-1);
+}
+.radar-field { display: grid; gap: var(--space-1); min-inline-size: 0; }
+.radar-label { color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); }
+.radar-band .v2-field { box-sizing: border-box; max-inline-size: 100%; padding-inline: var(--space-2); }
+.radar-band .v2-segmented { flex-wrap: wrap; max-inline-size: 100%; }
+.radar-search { flex: 1 1 220px; min-inline-size: 0; }
+
+/* Shared states and banners; the banner glyph shape and text carry the meaning, never colour alone. */
+.radar-state { display: grid; justify-items: start; gap: var(--space-3); padding-block: var(--space-4); color: var(--fg-2); }
+.radar-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-block-end: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-2);
+  background-color: color-mix(in srgb, var(--tag-mark) 12%, transparent);
+  color: var(--tag-ink);
+}
+.radar-banner > span:not(.v2-status-glyph) { flex: 1 1 200px; }
+[data-color-assist="on"] .radar-banner[data-status="warn"] { outline: 1px dashed var(--ring); outline-offset: -1px; }
+[data-color-assist="on"] .radar-banner[data-status="danger"] { outline: 3px double var(--ring); outline-offset: -3px; }
+
+/* Weekly Snapshot. */
+.radar-snapshot { display: grid; gap: var(--space-5); }
+.radar-week { display: grid; gap: var(--space-1); }
+.radar-week h2 { font-size: var(--font-size-title); line-height: var(--line-height-title); }
+.radar-section { display: grid; gap: var(--space-3); }
+.radar-section > h3 { font-size: var(--font-size-body); font-weight: var(--font-weight-strong); }
+.radar-corridor { display: grid; gap: var(--space-2); }
+.radar-corridor > h4 { color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); font-weight: var(--font-weight-medium); }
+.radar-more { justify-self: start; }
+.radar-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: var(--space-2); }
+
+/* Cards and rows: title, place, then stage, confidence and the partner's own state. */
+.radar-card, .radar-row { display: grid; gap: var(--space-1); text-align: start; }
+.radar-card-head { display: flex; align-items: flex-start; gap: var(--space-2); }
+.radar-rank {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  inline-size: 24px;
+  block-size: 24px;
+  border-radius: var(--radius-round);
+  background-color: var(--fill);
+  font-weight: var(--font-weight-strong);
+}
+.radar-card-place { color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); }
+.radar-badges { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); }
+.radar-badges > .v2-tag { max-inline-size: 100%; white-space: normal; }
+.radar-confidence { display: inline-flex; align-items: center; gap: var(--space-1); }
+.radar-mine { font-weight: var(--font-weight-medium); }
+/* A rumor is never mistaken for a filing: a dashed edge on every rumor card and row, beside its Unconfirmed tag. */
+:is(.radar-card, .radar-row)[data-rumor] { outline: 1px dashed var(--warn); outline-offset: -1px; }
+.radar-rows { display: grid; gap: 2px; }
+.radar-more-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--space-3); padding-block: var(--space-4); }
+
+/* Reading pane and sheet. */
+.radar-summary { margin-block-end: var(--space-4); white-space: pre-wrap; }
+.radar-facts { grid-template-columns: 112px minmax(0, 1fr); }
+.radar-fact { display: contents; }
+.radar-pane-actions { justify-content: flex-start; }
+.radar-ask { margin-inline-start: auto; }
+
+/* Touch layout: the page scrolls, the band wraps, and every control is at least 44px tall. */
+@media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
+  .app-layout-main:has(> #main.radar) { display: block; }
+  #main.radar, #main.radar > #territoryRadar, .radar-body, .radar-panel { display: block; }
+  .radar-scroll { overflow: visible; padding: var(--space-3) var(--space-4); }
+  .radar-band, .radar-notice { padding-inline: var(--space-4); }
+  .radar-field { flex: 1 1 140px; }
+  .radar-search { flex-basis: 100%; }
+  .radar-freshness { margin-inline-start: 0; }
+  :is(.radar-tabs .v2-tab, .radar-band .v2-field, .radar-band .v2-segment, .radar-band .v2-btn, .radar-notice .v2-btn,
+    .radar-refresh, .radar-freshness-pill, .radar-more, .radar-more-row .v2-btn, .radar-sheet .v2-segment, .radar-sheet .v2-btn,
+    .radar-card, .radar-row) { min-block-size: 44px; }
+  .radar-ask { flex-basis: 100%; margin-inline-start: 0; justify-content: center; }
+}

@@ -21,13 +21,14 @@ export const routeEntries = [
   ["/search","search.html","/business"],
   ["/settings","settings.html","/notifications"],
   ["/status","status.html","/status"],
+  ["/territory-radar","territory-radar.html","/business"],
   ["/tours","tours/index.html","/tours"],
   ["/updates","notifications.html","/notifications"],
   ["/vendors","business.html","/vendors"],
 ];
 export const routeContract = {
   schema: "doctorcre-app-routes.v1",
-  version: "1.32.0",
+  version: "1.33.0",
   routes: Object.fromEntries(routeEntries.map(([path, asset]) => [path, asset])),
   redirects: {
   "/reports": "/?view=charts",
@@ -73,6 +74,7 @@ export const navigationGroups = [
     { label: "Marketing", href: "/marketing" },
     { label: "Knowledge", href: "/knowledge" },
     { label: "Reports", href: "/reports" },
+    { label: "Territory Radar", href: "/territory-radar" },
   ] },
 ];
 
