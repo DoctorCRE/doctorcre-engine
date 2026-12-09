@@ -75,8 +75,14 @@ for (const [name, tokens] of Object.entries({ dark, light })) {
         for (const age of ["age-0", "age-1", "age-2", "age-3"]) check(age, base, surface, 3);
       }
     }
-    for (const color of ["accent", "accent-hover", "accent-pressed"])
+    for (const color of ["accent", "accent-hover", "accent-pressed", "accent-mark"])
       check("on-accent", rgb(tokens[color]), color, 4.5);
     assert.deepEqual(failures, []);
   });
 }
+
+test("light theme fills every orange mark with one accent and white ink", () => {
+  assert.equal(light.accent, "#c2550a");
+  assert.equal(light["accent-mark"], light.accent);
+  assert.equal(light["on-accent"], "#ffffff");
+});

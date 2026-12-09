@@ -21,7 +21,7 @@
 .rel-views .v2-tab { flex: none; white-space: nowrap; }
 #networkPaneToggle { margin-inline-start: auto; }
 
-/* Band: what the map is centred on, owner scope, Filter and its chips, then zoom at the trailing edge. */
+/* Band: what the map is centered on, owner scope, Filter and its chips, then zoom at the trailing edge. */
 #appToolsSlot > .rel-band { flex: 1; flex-wrap: nowrap; gap: var(--space-2); }
 .rel-band > * { flex: none; }
 #networkCentre { gap: 6px; min-inline-size: 0; max-inline-size: 280px; flex: 0 1 auto; white-space: nowrap; }
@@ -109,7 +109,8 @@
 .rel-edge[data-edge="introducer"] { stroke-dasharray: 2 4; }
 .rel-arrow { fill: var(--fg-3); }
 .rel-arrow-active { fill: var(--fg-2); }
-.rel-edge.is-active { stroke: var(--fg-2); marker-end: url(#relationshipArrowActive); }
+.rel-edge.is-active { stroke: var(--fg-2); }
+.rel-edge.is-active[marker-end] { marker-end: url(#relationshipArrowActive); }
 /* With a record selected, everything not linked to it steps back. */
 .rel-canvas svg[data-focused] .rel-node:not(.is-near) { opacity: .25; }
 .rel-canvas svg[data-focused] :is(.rel-edge, .rel-edge-halo):not(.is-active) { opacity: .25; }
@@ -234,6 +235,8 @@ body.relationships-page > dialog.introduction-review {
   .rel-views .v2-tab { flex: 1; padding-inline: var(--space-3); }
   #appToolsSlot > .rel-band { gap: var(--space-1); }
   #networkCentre { min-inline-size: var(--touch); max-inline-size: 150px; }
+  /* Centering moves the map only, so a phone's List and Referrals leave the band to Owner and Filter. */
+  body:has(#mapTab[aria-selected="false"]) #networkCentre { display: none; }
   .rel-layout { grid-template-columns: minmax(0, 1fr); }
   /* The sheet sits in the top layer, so its host takes no room in the page. */
   .rel-pane-host { display: contents; }

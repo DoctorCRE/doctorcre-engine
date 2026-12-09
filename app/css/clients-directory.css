@@ -20,12 +20,15 @@
 .directory-band { align-items: center; }
 .directory-band .v2-segmented { flex: none; }
 .directory-page #appToolsSlot > .directory-band { flex: 1; flex-wrap: nowrap; gap: var(--space-2); }
-.directory-search { display: flex; align-items: center; min-inline-size: 0; }
-.directory-page #appToolsSlot #searchInput { inline-size: 11rem; max-inline-size: none; block-size: 28px; }
+.directory-search { position: relative; display: flex; align-items: center; min-inline-size: 0; }
+.directory-search > .v2-icon { position: absolute; inset-inline-start: var(--space-2); color: var(--fg-3); pointer-events: none; }
+.directory-page #appToolsSlot #searchInput { inline-size: 11rem; max-inline-size: none; block-size: 28px; padding-inline-start: calc(var(--space-2) + 22px); }
 #filterButton, #vendorTerritoryPicker { flex: none; white-space: nowrap; }
 .directory-page #appToolsSlot .directory-chips { display: flex; flex: 0 1 auto; flex-wrap: nowrap; align-items: center; gap: var(--space-1); min-inline-size: 0; overflow-x: auto; scrollbar-width: none; padding: 2px; }
 .directory-chips .v2-chip { flex: none; }
 .directory-group { display: flex; flex: none; align-items: center; gap: var(--space-2); color: var(--fg-3); font-size: var(--font-size-small); white-space: nowrap; }
+/* The label is small; its segments read at the owner scope's size. */
+.directory-group > .v2-segmented { font-size: var(--font-size-body); }
 .directory-count { flex: none; margin: 0 0 0 auto; color: var(--fg-3); font-size: var(--font-size-small); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .directory-count:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
@@ -82,10 +85,12 @@
 /* The checkbox column has no heading; holding it keeps every heading over its own column. */
 .record-list:has(.directory-select) .list-head::before { content: ""; grid-area: 1 / 1; }
 .column-sort { appearance: none; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
-.column-sort:hover, .column-sort.on { color: var(--fg-1); }
+.column-sort:hover { color: var(--fg-1); }
+/* The sorted column keeps the headings' quiet ink, one step brighter and heavier. */
+.column-sort.on { color: var(--fg-2); font-weight: var(--font-weight-medium); }
 .column-sort:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius-1); }
 .group-heading { inset-block-start: 32px; }
-.group-heading h3 { grid-column: 1 / -1; margin: 0; font-size: var(--font-size-small); line-height: var(--line-height-small); font-weight: var(--font-weight-medium); color: var(--fg-2); }
+.group-heading h2 { grid-column: 1 / -1; margin: 0; font-size: var(--font-size-small); line-height: var(--line-height-small); font-weight: var(--font-weight-medium); color: var(--fg-2); }
 .record-item { position: relative; min-block-size: 36px; border-radius: var(--radius-2); transition: background-color var(--duration-hover) var(--ease-out); }
 .record-item:hover { background-color: var(--hover); }
 .record-item.is-selected { background-color: var(--selected); box-shadow: inset 0 0 0 1px var(--ring); --fg-3: var(--fg-2); }
@@ -259,22 +264,21 @@ body:not([data-directory="vendors"]) #vendorTerritories { display: none; }
   .directory-page #appToolsSlot { max-block-size: none; }
   #recordPaneToggle, #addRecord { display: none; }
   body[data-directory-tab="anniversaries"] #appToolsSlot > .directory-band { display: none; }
-  /* Owner and Group by on the first line; search, Filter and the count on the second; chips on a third. */
+  /* Owner and the count, then search and Filter, then Group by under its label; each control keeps one line. */
   .directory-page #appToolsSlot > .directory-band {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
     gap: var(--space-2);
     padding-block: var(--space-1);
   }
-  #scopeSwitch { grid-row: 1; grid-column: 1; justify-self: start; }
-  .directory-group { grid-row: 1; grid-column: 2 / -1; justify-self: end; }
-  #groupByLabel { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  #scopeSwitch { grid-row: 1; grid-column: 1; justify-self: start; max-inline-size: 100%; overflow-x: auto; scrollbar-width: none; }
+  .directory-count { grid-row: 1; grid-column: 2; margin: 0; }
   .directory-search { grid-row: 2; grid-column: 1; }
   #filterButton { grid-row: 2; grid-column: 2; }
-  .directory-count { grid-row: 2; grid-column: 3; margin: 0; }
-  #vendorTerritories { grid-row: 3; grid-column: 1 / -1; }
-  .directory-chips { grid-row: 4; grid-column: 1 / -1; }
+  .directory-group { grid-row: 3; grid-column: 1 / -1; justify-self: start; }
+  #vendorTerritories { grid-row: 4; grid-column: 1 / -1; }
+  .directory-chips { grid-row: 5; grid-column: 1 / -1; }
   .directory-page #appToolsSlot #searchInput { inline-size: 100%; block-size: 44px; }
   :is(#scopeSwitch, #groupBy) .v2-segment, #filterButton, #vendorTerritoryPicker { min-block-size: 44px; padding-inline: var(--space-2); }
   :is(#filterMenu, #vendorTerritoryList) .v2-menu-item { min-block-size: 44px; }
@@ -302,12 +306,15 @@ body:not([data-directory="vendors"]) #vendorTerritories { display: none; }
     padding-block: var(--space-1);
   }
   .record-list:has(.directory-select) > .record-item > .record-row { grid-column: 2; }
-  .record-row > .row-head { grid-area: 1 / 1 / 2 / 4; }
+  .record-row > .row-head { grid-area: 1 / 1 / 2 / -1; }
   .record-row > :is([data-fact="Type"], .row-owner, .row-updated, .contact-note) { grid-row: 2; font-size: var(--font-size-small); }
   .record-row > .row-owner { color: var(--fg-3); }
   .record-row > [data-fact="Type"]:has(.fact-value:not(:empty)) + .row-owner:not(:empty)::before { content: "· "; }
-  .record-row > :is(.row-updated, .contact-note) { grid-column: 3; justify-self: end; }
-  .record-row > [data-fact="Relationship"] { display: none; }
+  .record-row > :is(.row-updated, .contact-note) { grid-column: -2; justify-self: end; }
+  /* A vendor's second line also names its relationship beside the shape, as Invoices names a status. */
+  body[data-directory="vendors"] .record-list > .record-item > .record-row { grid-template-columns: minmax(0, max-content) minmax(0, max-content) minmax(0, 1fr) auto; }
+  .record-row > [data-fact="Relationship"] { grid-row: 2; font-size: var(--font-size-small); }
+  .record-row > [data-fact="Relationship"] .fact-value::before { content: "· "; }
   .record-item > .client-deals { display: none; }
   .record-item > [data-quick-menu] { grid-column: -2; inline-size: 44px; block-size: 44px; }
   .record-item:has(> .record-row:focus-visible) { outline-offset: -2px; }

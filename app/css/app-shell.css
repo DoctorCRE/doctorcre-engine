@@ -68,7 +68,8 @@ body .shell, body .workspace-shell { max-width: none; width: 100%; box-sizing: b
 @media (max-width: 480px) { .app-section-tabs .wide-only, .app-layout-tabs .wide-only { display:none; } }
 
 #appToolsSlot > [data-layout-slot=sidebar] { display: flex; flex-flow: row wrap; align-items: center; gap: var(--space-1) var(--space-2); width: auto; max-width: none; min-width: 0; margin: 0; padding: 0; border: 0; box-shadow: none; background: transparent; position: static; }
-#appToolsSlot :is([data-layout-slot] > div, .hero-meta) { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0; }
+/* A segmented control is one pill track: its segments never wrap to a second line. */
+#appToolsSlot :is([data-layout-slot] > div:not(.v2-segmented), .hero-meta) { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0; }
 #appToolsSlot :is(input, select) { width: auto; max-width: 10rem; }
 #appToolsSlot a { padding-inline: var(--space-2); }
 /* Each tool control names itself by its placeholder or first option; the label stays for assistive tech. */

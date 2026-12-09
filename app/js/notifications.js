@@ -154,9 +154,9 @@ const savedZone = () => {
   // An unsaved preference row carries a default UTC placeholder; show business Central time until a partner saves a zone.
   return (pref?.exists === false ? null : pref?.timezone) || BUSINESS_TIME_ZONE;
 };
-const asOf = (read) => {
+const updatedLine = (read) => {
   const clock = read.state === "read" && Number.isFinite(Date.parse(read.observed_at)) ? meetingTime(read.observed_at, savedZone()) : "";
-  return clock ? `As of ${clock}` : "";
+  return clock ? `Updated ${clock}` : "";
 };
 
 /* -------------------------------------------------------------------- painting */
@@ -171,7 +171,7 @@ function recordDetails(details, path = null) {
   ].filter(([, value]) => value);
   if (!rows.length) return "";
   return el("details", { class: "record-details" },
-    el("summary", null, "Details"),
+    el("summary", null, "Record details"),
     el("dl", null,
       rows.map(([label, value]) => [el("dt", null, label), el("dd", { class: "mono" }, String(value ?? ""))]),
     ),
@@ -303,7 +303,7 @@ function notificationRow(card) {
       card,
       eyebrow: card.severityLabel,
       title: card.reason,
-      facts: [["Detail", card.subject], ["When", card.clock], ["Status", readMark(card, unread) ?? (unreadRow ? "Unread" : null)]],
+      facts: [["About", card.subject], ["When", card.clock], ["Status", readMark(card, unread) ?? (unreadRow ? "Unread" : null)]],
       more: () => [
         deliveryList(card.delivery),
         card.link.path && !routed ? el("p", { class: "note-link", "data-link": "unrouted" }, card.link.sentence) : null,
@@ -477,7 +477,7 @@ function filingRow(row) {
 function renderFeed() {
   const read = view.feed;
   const payload = read.state === "read" ? read.payload : null;
-  $("feedAsOf").textContent = asOf(read);
+  $("feedAsOf").textContent = updatedLine(read);
   const state = currentFeedState();
   const block = $("feedState");
   block.setAttribute("data-state", state.state);
@@ -1228,9 +1228,40 @@ function mountOpeningPageSetting() {
   });
 }
 
+/** The jump link for the section now under the band carries the selected state, as a tab does. */
+function mountSectionTabs() {
+  const nav = document.querySelector(".settings-nav");
+  if (!nav) return;
+  const links = [...nav.querySelectorAll('a.v2-tab[href^="#"]')];
+  const shownLinks = () => links.filter((link) => link.getClientRects().length > 0);
+  const section = (link) => document.getElementById(link.hash.slice(1));
+  const mark = (current) => {
+    for (const link of links) {
+      if (link === current) link.setAttribute("aria-current", "true");
+      else link.removeAttribute("aria-current");
+    }
+  };
+  const sync = () => {
+    const shown = shownLinks().filter(section);
+    const scroller = [$("appMainSlot"), document.scrollingElement].find((node) => node && node.scrollHeight > node.clientHeight + 1);
+    // The last sections may never reach the band; at the end of the page the last one shown is current.
+    const atEnd = scroller && scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2;
+    const line = nav.getBoundingClientRect().bottom + 48;
+    const reached = shown.filter((link) => section(link).getBoundingClientRect().top <= line);
+    mark((atEnd && scroller.scrollTop > 0 ? shown.at(-1) : reached.at(-1)) ?? shown[0]);
+  };
+  document.addEventListener("scroll", sync, { capture: true, passive: true });
+  nav.addEventListener("click", (event) => {
+    const link = event.target.closest?.("a.v2-tab");
+    if (link) mark(link);
+  });
+  sync();
+}
+
 async function boot() {
   mountPrefs();
   mountOpeningPageSetting();
+  mountSectionTabs();
 
   mountDock();
   const location = globalThis.location || { hostname: "", search: "" };

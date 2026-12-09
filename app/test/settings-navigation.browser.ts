@@ -392,3 +392,22 @@ test("Settings turns off single-key shortcuts and keeps command shortcuts active
   await page.getByRole("dialog", { name: "Quick switcher" }).waitFor();
   assert.equal(await page.getByRole("combobox", { name: "Jump to" }).isVisible(), true);
 });
+
+test("The settings band marks the section in view as its selected tab", async (t) => {
+  const server = await (await createQaServer()).start();
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  await signIn(page, server.origin, "settings-section-tabs");
+  await page.goto(`${server.origin}/settings`);
+  const band = page.getByRole("navigation", { name: "Settings sections" });
+  const current = () => band.locator('[aria-current="true"]').allTextContents();
+  await band.locator('[aria-current="true"]').waitFor();
+  assert.deepEqual(await current(), ["App status"], "the first section starts selected");
+  await band.getByRole("link", { name: "Notifications", exact: true }).click();
+  await page.waitForFunction(
+    () => document.querySelector('.settings-nav [aria-current="true"]')?.textContent === "Notifications",
+  );
+  assert.deepEqual(await current(), ["Notifications"], "one tab is selected at a time");
+});

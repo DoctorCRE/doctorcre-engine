@@ -209,6 +209,8 @@ function edgeKind(kind) {
 }
 
 function buildGraphLines({ edges, visiblePositions, elkRoutes, draggedIds, viewNodes, svg }) {
+  // Two kinds of link from one record to another end on the same spot; one arrowhead marks it, never a stacked pair.
+  const tipped = new Set();
   return edges.flatMap((e, index) => {
     const a = visiblePositions.get(e.from);
     const b = visiblePositions.get(e.to);
@@ -217,9 +219,12 @@ function buildGraphLines({ edges, visiblePositions, elkRoutes, draggedIds, viewN
     const label = EDGE_LABELS[e.kind];
     const introducer = e.via && viewNodes.find((node) => node.id === e.via)?.name;
     const ends = { "data-edge-from": e.from, "data-edge-to": e.to, "data-edge-via": e.via || "" };
+    const tip = `${e.from}>${e.to}`;
+    const arrow = tipped.has(tip) ? null : "url(#relationshipArrow)";
+    tipped.add(tip);
     const lines = [
       svg("path", { class: "rel-edge-halo", "aria-hidden": "true", d }),
-      svg("path", { class: "rel-edge", "data-kind": e.kind, "data-edge": edgeKind(e.kind), ...ends, d, "marker-end": "url(#relationshipArrow)" },
+      svg("path", { class: "rel-edge", "data-kind": e.kind, "data-edge": edgeKind(e.kind), ...ends, d, "marker-end": arrow },
         svg("title", null, e.via ? `${label} · via ${introducer || ""}` : label)),
     ];
     const v = e.via && visiblePositions.get(e.via);
@@ -472,9 +477,9 @@ export function mountRelationshipNetwork({
           "aria-describedby": "networkSummary",
         },
           svg("defs", null,
-            svg("marker", { id: "relationshipArrow", markerUnits: "userSpaceOnUse", viewBox: "0 0 10 10", refX: 9.5, refY: 5, markerWidth: 9, markerHeight: 9, orient: "auto-start-reverse" },
+            svg("marker", { id: "relationshipArrow", markerUnits: "userSpaceOnUse", viewBox: "0 0 10 10", refX: 9.5, refY: 5, markerWidth: 12, markerHeight: 12, orient: "auto-start-reverse" },
               svg("path", { class: "rel-arrow", d: "M1 1.2L9.5 5L1 8.8L3.4 5Z" })),
-            svg("marker", { id: "relationshipArrowActive", markerUnits: "userSpaceOnUse", viewBox: "0 0 10 10", refX: 9.5, refY: 5, markerWidth: 9, markerHeight: 9, orient: "auto-start-reverse" },
+            svg("marker", { id: "relationshipArrowActive", markerUnits: "userSpaceOnUse", viewBox: "0 0 10 10", refX: 9.5, refY: 5, markerWidth: 12, markerHeight: 12, orient: "auto-start-reverse" },
               svg("path", { class: "rel-arrow rel-arrow-active", d: "M1 1.2L9.5 5L1 8.8L3.4 5Z" })),
           ),
           svg("g", { id: "networkScene", transform: `translate(${width * (1 - zoom) / 2} ${height * (1 - zoom) / 2}) scale(${zoom})` },
