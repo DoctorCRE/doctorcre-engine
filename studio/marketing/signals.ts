@@ -294,6 +294,8 @@ export const presentation = z.enum([
 	"ledger",
 	"carousel",
 	"video",
+	"curve_chart",
+	"photo_frame",
 ]);
 type Presentation = z.infer<typeof presentation>;
 export const platform = z.enum(["linkedin", "instagram", "facebook", "x"]);
@@ -431,12 +433,17 @@ export function selectSlotTicket({
 		...(signal && { primary_signal_id: signalId(signal) }),
 	};
 }
-const photoFormats: readonly Presentation[] = [
+const photoRotation: readonly Presentation[] = [
 	"chart",
 	"corridor_map",
 	"lease_redline",
 	"ledger",
-] as const;
+];
+const photoFormats: readonly Presentation[] = [
+	...photoRotation,
+	"curve_chart",
+	"photo_frame",
+];
 const fixedPresentation = {
 	text: undefined,
 	video: "video",
@@ -471,9 +478,12 @@ export function selectPresentationFormat({
 	if (hasTerritorySignals && recency("corridor_map") === -1)
 		return "corridor_map";
 	const latest = recentFormats.findLast((format) =>
-		presentationMatches("photo", format),
+		photoRotation.includes(format),
 	);
-	const start = latest ? photoFormats.indexOf(latest) + 1 : 0;
-	const cycle = [...photoFormats.slice(start), ...photoFormats.slice(0, start)];
+	const start = latest ? photoRotation.indexOf(latest) + 1 : 0;
+	const cycle = [
+		...photoRotation.slice(start),
+		...photoRotation.slice(0, start),
+	];
 	return cycle.toSorted((a, b) => recency(a) - recency(b))[0];
 }

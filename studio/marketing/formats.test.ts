@@ -540,6 +540,17 @@ const singleCurve = visualSpec.parse({
 	takeaway: "Escalators compound quietly across the term.",
 	citations: cite(...quarters.map((_, i) => String(i + 1)), "11"),
 });
+const diverging = visualSpec.parse({
+	kind: "curve_chart",
+	...editorial,
+	headline: "One cost climbs while the other falls away",
+	x_labels: ["Start", "Middle", "End"],
+	series: [
+		{ label: "Climbing cost", values: [10, 50, 100], accent: "parchment" },
+		{ label: "Falling cost", values: [50, 20, 0], accent: "cyan" },
+	],
+	takeaway: "The spread widens every year the terms stay open.",
+});
 const pixel =
 	"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 const photo = visualSpec.parse({
@@ -764,6 +775,13 @@ test("curve charts draw smooth monotone series, a shaded gap and direct end labe
 	assert.ok(Math.abs((tops[0] ?? 0) - (tops[1] ?? 0)) >= 92, String(tops));
 	for (const top of tops) assert.ok(top >= 0 && top <= 216, String(top));
 
+	const apart = [
+		...renderVisualHtml(diverging).matchAll(/<li style="top:(-?[\d.]+)px/g),
+	].map(([, top]) => Number(top));
+	assert.equal(apart.length, 2);
+	assert.ok(Math.abs((apart[0] ?? 0) - (apart[1] ?? 0)) >= 92, String(apart));
+	for (const top of apart) assert.ok(top >= 0 && top <= 216, String(top));
+
 	const markup = `<&>"'<b>`;
 	const escaped = renderVisualHtml(
 		visualSpec.parse({
@@ -939,7 +957,14 @@ test("carousel slides render distinct roles, infer them for legacy drafts and sh
 test("offline Chromium lays out the new editorial formats inside the portrait safe zone", (t) => {
 	const chromium = offlineChromium(t);
 	if (!chromium) return;
-	for (const spec of [curve, singleCurve, sixLongCorridors, photo, roles]) {
+	for (const spec of [
+		curve,
+		singleCurve,
+		diverging,
+		sixLongCorridors,
+		photo,
+		roles,
+	]) {
 		using temp = mkdtempDisposableSync(
 			join(tmpdir(), "marketing-formats-test-"),
 		);

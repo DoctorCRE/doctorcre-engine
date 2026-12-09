@@ -298,7 +298,10 @@ const plot = { width: 640, height: 300, inset: 60, top: 18, bottom: 14 };
 const endLabel = { height: 84, gap: 92, valueCenter: 17 };
 
 function endLabelTops(ends: readonly number[]) {
-	const tops = ends.map((y) => y - endLabel.valueCenter);
+	const lowest = plot.height - endLabel.height;
+	const tops = ends.map((y) =>
+		Math.min(Math.max(y - endLabel.valueCenter, 0), lowest),
+	);
 	const [a, b] = tops;
 	if (a !== undefined && b !== undefined && Math.abs(a - b) < endLabel.gap) {
 		const middle = (a + b) / 2;
@@ -307,7 +310,7 @@ function endLabelTops(ends: readonly number[]) {
 		tops[1] = middle + (direction * endLabel.gap) / 2;
 	}
 	const floor = Math.min(...tops);
-	const ceiling = plot.height - endLabel.height - Math.max(...tops);
+	const ceiling = lowest - Math.max(...tops);
 	const shift = floor < 0 ? -floor : Math.min(0, ceiling);
 	return tops.map((top) => round(top + shift));
 }
