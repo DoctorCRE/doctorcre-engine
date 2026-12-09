@@ -13,16 +13,12 @@ const access = z.object({
 	ENGINE_ACCESS_CLIENT_SECRET: z.string().min(1),
 });
 
-export function intakeClient(
+function accessFetch(
 	env: Record<string, string | undefined>,
-	send = fetch,
+	send: typeof fetch,
 ) {
 	const config = access.parse(env);
-	return async <T>(
-		path: `/intake/${string}`,
-		schema: z.ZodType<T>,
-		request?: RequestInit,
-	): Promise<T> => {
+	return async (path: `/intake/${string}`, request?: RequestInit) => {
 		const headers = new Headers(request?.headers);
 		headers.set("CF-Access-Client-Id", config.ENGINE_ACCESS_CLIENT_ID);
 		headers.set("CF-Access-Client-Secret", config.ENGINE_ACCESS_CLIENT_SECRET);
@@ -38,7 +34,35 @@ export function intakeClient(
 				`${path.split("?")[0]} returned ${response.status}${body.success ? ` ${body.data.error}` : ""}`,
 			);
 		}
-		return schema.parse(await response.json());
+		return response;
+	};
+}
+
+export function intakeClient(
+	env: Record<string, string | undefined>,
+	send = fetch,
+) {
+	const call = accessFetch(env, send);
+	return async <T>(
+		path: `/intake/${string}`,
+		schema: z.ZodType<T>,
+		request?: RequestInit,
+	): Promise<T> => schema.parse(await (await call(path, request)).json());
+}
+
+export function intakeMediaReader(
+	env: Record<string, string | undefined>,
+	send = fetch,
+) {
+	const call = accessFetch(env, send);
+	return async (documentId: string) => {
+		const response = await call(
+			`/intake/media/${encodeURIComponent(documentId)}`,
+		);
+		return {
+			bytes: new Uint8Array(await response.arrayBuffer()),
+			contentType: response.headers.get("Content-Type") ?? "",
+		};
 	};
 }
 

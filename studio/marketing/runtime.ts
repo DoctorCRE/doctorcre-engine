@@ -11,7 +11,12 @@ import { fileURLToPath, URL } from "node:url";
 import { z } from "zod";
 import { backends } from "../../scripts/doc-link-backends.ts";
 import { renderVisualHtml, visualSpec } from "./formats.ts";
-import { centralDate, type Intake, intakeClient } from "./intake.ts";
+import {
+	centralDate,
+	type Intake,
+	intakeClient,
+	intakeMediaReader,
+} from "./intake.ts";
 import { chromeBrowser, collectLinkedIn } from "./linkedin.ts";
 import {
 	assessment,
@@ -67,6 +72,7 @@ const runtimeSettings = z.strictObject({
 	brand_mark: z.string().min(1).optional(),
 	brand_terms: z.array(z.string().trim().min(1)).default([]),
 	visual_critic: command,
+	revision_failures: z.string().min(1).optional(),
 });
 const planShape = z.union([
 	runtimeSettings.extend(partnerPlan.shape),
@@ -82,6 +88,7 @@ const revisionSettings = runtimeSettings.pick({
 	visual_critic: true,
 	brand_mark: true,
 	brand_terms: true,
+	revision_failures: true,
 });
 const revisionsPlan = z.union([revisionSettings, planShape]);
 
@@ -403,11 +410,53 @@ export async function runWeeklyPlan(
 	}
 }
 
+function failureFile(file: string) {
+	const counts = z.record(z.string(), z.int().nonnegative());
+	return {
+		read: async () =>
+			counts.parse(
+				JSON.parse(
+					await readFile(file, "utf8").catch((error: unknown) => {
+						if (
+							error instanceof Error &&
+							"code" in error &&
+							error.code === "ENOENT"
+						)
+							return "{}";
+						throw error;
+					}),
+				),
+			),
+		write: (value: z.infer<typeof counts>) =>
+			writeFile(file, `${JSON.stringify(value)}\n`, { mode: 0o600 }),
+	};
+}
+
+async function renderJpeg(python: string, browser: string, html: string) {
+	await using temp = await mkdtempDisposable(
+		join(tmpdir(), "studio-marketing-render-"),
+	);
+	const slides = z.tuple([geometry]).parse(
+		await invoke([python, script("render.py")], {
+			html,
+			browser,
+			width: 1080,
+			height: 1350,
+			format: "photo",
+			output: temp.path,
+		}),
+	);
+	const name = "slide-001.jpg";
+	const bytes = await readFile(join(temp.path, name));
+	return { file: { name, bytes, contentType: "image/jpeg" as const }, slides };
+}
+
 export async function runRevisionsPlan(
 	intake: Intake,
 	input: unknown,
 	weeks?: readonly string[],
 	now = new Date(),
+	downloadMedia?: ReturnType<typeof intakeMediaReader>,
 ) {
 	const plan = revisionsPlan.parse(input);
 	return runVisualRevisions(
@@ -417,9 +466,23 @@ export async function runRevisionsPlan(
 			now,
 			brandMarkAvailable: Boolean(plan.brand_mark),
 			brandTerms: plan.brand_terms,
+			...(plan.revision_failures && {
+				failures: failureFile(plan.revision_failures),
+			}),
 		},
 		{
-			async revise({ post, revision, brandMarkAvailable, previous }) {
+			...(downloadMedia && {
+				downloadMedia,
+				renderOverlay: async (html: string) =>
+					(await renderJpeg(plan.python, plan.chromium, html)).file,
+			}),
+			async revise({
+				post,
+				revision,
+				brandMarkAvailable,
+				previous,
+				reference,
+			}) {
 				const response = await backends[plan.doc.provider].run(
 					plan.doc.binary,
 					180_000,
@@ -432,7 +495,12 @@ export async function runRevisionsPlan(
 							"Return only one JSON object matching output_schema, with a visual and no other fields for a single slide.",
 							"For a carousel, include the visual and optionally the zero-based slide_index for the requested slide. The runner will render only that slide.",
 							"For personal X, omit brokerage terms and logos. When previous is present, address its findings.",
+							"Attached image 1 is the current slide. Attached image 2, when present, is the same slide with the partner's marks numbered in annotation order. reference_unavailable says why either is missing.",
 						].join("\n"),
+						images: [
+							reference?.original_image,
+							reference?.annotated_image,
+						].filter((image) => image !== undefined),
 						input: JSON.stringify({
 							platform: post.platform,
 							format: post.format,
@@ -442,6 +510,9 @@ export async function runRevisionsPlan(
 							document_id: revision.document_id,
 							note: revision.note,
 							annotations: revision.annotations,
+							...(reference?.reference_unavailable && {
+								reference_unavailable: reference.reference_unavailable,
+							}),
 							brand_mark_available: brandMarkAvailable,
 							brand_terms: post.platform === "x" ? plan.brand_terms : [],
 							previous,
@@ -458,25 +529,14 @@ export async function runRevisionsPlan(
 					post.platform !== "x" && plan.brand_mark
 						? await readBrandMark(plan.brand_mark)
 						: undefined;
-				await using temp = await mkdtempDisposable(
-					join(tmpdir(), "studio-marketing-render-"),
-				);
-				const slides = z.tuple([geometry]).parse(
-					await invoke([plan.python, script("render.py")], {
-						html: renderVisualHtml(visual, {
-							...(brandMarkDataUri && { brandMarkDataUri }),
-							slideIndex: slide_index,
-						}),
-						browser: plan.chromium,
-						width: 1080,
-						height: 1350,
-						format: "photo",
-						output: temp.path,
+				return renderJpeg(
+					plan.python,
+					plan.chromium,
+					renderVisualHtml(visual, {
+						...(brandMarkDataUri && { brandMarkDataUri }),
+						slideIndex: slide_index,
 					}),
 				);
-				const name = "slide-001.jpg";
-				const bytes = await readFile(join(temp.path, name));
-				return { file: { name, bytes, contentType: "image/jpeg" }, slides };
 			},
 			critic: (file) => critiqueFiles(plan.visual_critic, [file]),
 		},
@@ -500,11 +560,12 @@ if (import.meta.main) {
 			intake,
 			JSON.parse(await readFile(argument, "utf8")),
 			weeks?.split(","),
+			undefined,
+			intakeMediaReader(process.env),
 		);
-		if (summary.failed.length) {
+		if (summary.failed.length || summary.paused.length)
 			process.stderr.write(`${JSON.stringify(summary)}\n`);
-			process.exitCode = 1;
-		}
+		if (summary.failed.length) process.exitCode = 1;
 	} else {
 		throw new Error(
 			"Use runtime.ts linkedin [owner_slug], runtime.ts weekly <plan.json> or runtime.ts revisions <plan.json> [weeks]",

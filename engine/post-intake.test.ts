@@ -80,6 +80,7 @@ const stored = new Map<
 	string,
 	{
 		size: number;
+		bytes: Uint8Array;
 		httpMetadata: { contentType: string };
 		customMetadata?: Record<string, string>;
 	}
@@ -95,10 +96,14 @@ const env = () => ({
 				customMetadata?: Record<string, string>;
 			},
 		) {
-			const bytes = await new Response(file).arrayBuffer();
+			const bytes = new Uint8Array(await new Response(file).arrayBuffer());
 			if (stored.has(key)) return null;
-			stored.set(key, { size: bytes.byteLength, ...options });
+			stored.set(key, { size: bytes.byteLength, bytes, ...options });
 			return {};
+		},
+		async get(key: string) {
+			const file = stored.get(key);
+			return file ? { ...file, body: new Response(file.bytes).body } : null;
 		},
 		async head(key: string) {
 			return stored.get(key) ?? null;
@@ -1238,4 +1243,58 @@ test("a new file for a slide resolves its redraw request and leaves the post dra
 	} finally {
 		await partner.end();
 	}
+});
+
+test("intake returns a file only while a post uses it", async () => {
+	const [attached, missing, loose] = [
+		await uploaded(),
+		await uploaded(),
+		await uploaded(),
+	];
+	const saved = await create(
+		photoPost(130, [attached], { scheduled_at: "2027-07-06T15:00:00Z" }),
+	);
+	assert.equal(saved.status, 201, await saved.clone().text());
+	const other = await create(
+		photoPost(131, [missing], { scheduled_at: "2027-07-06T16:00:00Z" }),
+	);
+	assert.equal(other.status, 201, await other.clone().text());
+
+	const answer = await read(`/media/${attached.toUpperCase()}`);
+	assert.equal(answer.status, 200);
+	assert.equal(answer.headers.get("content-type"), "image/jpeg");
+	assert.equal(answer.headers.get("cache-control"), "private, no-store");
+	assert.equal(answer.headers.get("x-content-type-options"), "nosniff");
+	assert.deepEqual(new Uint8Array(await answer.arrayBuffer()), jpeg);
+
+	const deal = id(132);
+	const partner = new pg.Client({ connectionString: target.href });
+	await partner.connect();
+	try {
+		await partner.query("select set_config('engine.user_id', $1, false)", [
+			USER,
+		]);
+		await partner.query(
+			`insert into document (id, name, r2_key, r2_bucket, content_type)
+			values ($1, 'Example lease.pdf', $2, 'deal_documents', 'image/jpeg')`,
+			[deal, deal],
+		);
+	} finally {
+		await partner.end();
+	}
+	stored.set(deal, {
+		size: jpeg.length,
+		bytes: jpeg,
+		httpMetadata: { contentType: "image/jpeg" },
+	});
+	stored.delete(missing);
+	for (const path of [
+		`/media/${loose}`,
+		`/media/${deal}`,
+		`/media/${UNTYPED}`,
+		`/media/${missing}`,
+		`/media/${id(999)}`,
+		"/media/not-a-document",
+	])
+		assert.deepEqual(await refusal(await read(path)), [404, "not_found"], path);
 });

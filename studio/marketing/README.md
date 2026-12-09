@@ -35,7 +35,9 @@ The weekly runtime uses external signals during drafting. Saving them as draft k
 
 ## Redraw annotated images
 
-Run `runtime.ts revisions <plan.json>` with the private intake environment. Reuse the weekly plan or supply a plan with `python`, `chromium`, `doc`, `visual_critic`, and optional `brand_mark` and `brand_terms`. The job checks the current Central week and the next two weeks. To choose weeks, add comma-separated Monday dates after the plan path.
+Run `runtime.ts revisions <plan.json>` with the private intake environment. Reuse the weekly plan or supply a plan with `python`, `chromium`, `doc`, `visual_critic`, and optional `brand_mark` and `brand_terms`. The job checks the current Central week and the next two weeks. To choose weeks, add comma-separated Monday dates after the plan path. Each redraw downloads the current slide from the Engine and renders a copy with the partner's marks numbered in annotation order. Doc receives the current slide as attached image 1 and the marked-up copy as attached image 2. The job deletes both temporary files after the redraw. If either image cannot be produced, Doc receives the reason and the redraw continues.
+
+Set optional `revision_failures` to a private JSON file path to cap retries. After three runs in a row fail on the same request, the job skips it and reports it as `paused_after_failures` until the partner edits it or opens a new request. A successful redraw clears the count.
 
 Replace the placeholders in the [revisions LaunchAgent](launchd/com.doctorcre.marketing-revisions.plist) and install it in the partner’s GUI launchd domain to check every 15 minutes. Review uploaded replacements in Queue’s Before/After Compare view and approve the draft there. If a redraw fails, the job reports the post, slide, and findings on standard error after processing the remaining requests.
 
