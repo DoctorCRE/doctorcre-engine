@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
 import { VENDOR_RELATIONSHIPS } from "../leads/follow-up-reads.ts";
 import { doorTest } from "../test-door.ts";
+import { planNodes, readWithPlans } from "../test-read-plan.ts";
+import { readVendorSummary } from "./summary.ts";
 
 const uuid = (n: number) =>
 	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -43,7 +45,13 @@ type Body = {
 	proposals: { subject_type: string }[];
 };
 
-async function summaryDoor(t: TestContext, seed: string) {
+type PlanNode = {
+	"Node Type": string;
+	"Parent Relationship"?: string;
+	"Actual Loops": number;
+};
+
+async function seededDoor(t: TestContext, seed: string) {
 	const door = doorTest();
 	await door.setup();
 	t.after(door.cleanup);
@@ -58,6 +66,11 @@ async function summaryDoor(t: TestContext, seed: string) {
 		select set_config('engine.job', '', true), set_config('engine.user_id', '${JOE}', true);
 		${seed}
 		commit;`);
+	return door;
+}
+
+async function summaryDoor(t: TestContext, seed: string) {
+	const door = await seededDoor(t, seed);
 	const get = async (path: string) => {
 		const response = await door.request(
 			{ user: "joe" },
@@ -181,6 +194,7 @@ test("quiet counts the same vendors as quiet follow-ups", async (t) => {
 			vendor(14, { created_at: old }),
 			`insert into do_not_contact (party_id, reason) values ('${uuid(14)}', 'Example request');`,
 			vendor(15, { created_at: old }),
+			recentTouch(13),
 			vendor(16),
 		].join(""),
 	);
@@ -217,17 +231,14 @@ test("a partner's summary counts only that partner's vendors", async (t) => {
 	assert.equal(refused.body.error, "value_not_in_declared_vocabulary");
 });
 
-test("market counts follow current territories, owners, and categories", async (t) => {
-	const west = { id: uuid(31), name: "Example West" };
-	const east = { id: uuid(32), name: "Example East" };
-	const get = await summaryDoor(
-		t,
-		[
-			vendor(10, { owner: JOE, categories: ["lender", "attorney"] }),
-			vendor(11, { owner: DELL, categories: ["lender"] }),
-			vendor(12, { owner: JOE, categories: ["lender"] }),
-			vendor(13),
-			`insert into market (id, name) values ('${west.id}', '${west.name}'), ('${east.id}', '${east.name}');
+const west = { id: uuid(31), name: "Example West" };
+const east = { id: uuid(32), name: "Example East" };
+const marketSeed = [
+	vendor(10, { owner: JOE, categories: ["lender", "attorney"] }),
+	vendor(11, { owner: DELL, categories: ["lender"] }),
+	vendor(12, { owner: JOE, categories: ["lender"] }),
+	vendor(13),
+	`insert into market (id, name) values ('${west.id}', '${west.name}'), ('${east.id}', '${east.name}');
 		insert into market_county (market_id, county_fips) values ('${west.id}', '01001'), ('${east.id}', '01003');
 		insert into territory (id, name) values ('${uuid(41)}', 'Example State'), ('${uuid(42)}', 'Example West'),
 			('${uuid(43)}', 'Example Typed Territory'), ('${uuid(44)}', 'Example East');
@@ -239,8 +250,10 @@ test("market counts follow current territories, owners, and categories", async (
 			('${uuid(11)}', '${uuid(42)}', null, null), ('${uuid(12)}', '${uuid(43)}', null, null),
 			('${uuid(12)}', '${uuid(44)}', '2001-01-01', '2001-02-01'),
 			('${uuid(13)}', '${uuid(42)}', '2001-01-01', '2001-02-01');`,
-		].join(""),
-	);
+].join("");
+
+test("market counts follow current territories, owners, and categories", async (t) => {
+	const get = await summaryDoor(t, marketSeed);
 	const { body } = await get("vendors/summary");
 	assert.partialDeepStrictEqual(body.all, {
 		markets: [
@@ -289,4 +302,39 @@ test("market counts follow current territories, owners, and categories", async (
 			],
 		});
 	}
+});
+
+test("the summary reads each vendor fact once, not per vendor", async (t) => {
+	const old = "2020-01-01T12:00:00Z";
+	const door = await seededDoor(
+		t,
+		[
+			marketSeed,
+			vendor(14, { created_at: old }),
+			vendor(15, { created_at: old }),
+			`insert into do_not_contact (party_id, reason) values ('${uuid(14)}', 'Example request');`,
+			`insert into next_step (party_id, what) values ('${uuid(15)}', 'Example step');`,
+		].join(""),
+	);
+	const { plans } = await readWithPlans(
+		door.readerUrl,
+		JOE,
+		(tx) => readVendorSummary(tx, "all"),
+		(statement) => statement.sql.includes("grouping sets"),
+	);
+	const [plan] = plans;
+	assert.ok(plan && plans.length === 1);
+	const nodes: PlanNode[] = [...planNodes(plan)];
+	const repeated = nodes.filter(
+		(node) =>
+			node["Actual Loops"] > 1 &&
+			(node["Node Type"] === "Seq Scan" ||
+				node["Parent Relationship"] === "SubPlan" ||
+				node["Parent Relationship"] === "InitPlan"),
+	);
+	assert.deepEqual(
+		repeated.map((node) => [node["Node Type"], node["Actual Loops"]]),
+		[],
+		"a lookup runs once per vendor",
+	);
 });

@@ -7,6 +7,7 @@ import { PAGE_SIZE } from "../clients/read.ts";
 import type { DB } from "../next-database.d.ts";
 import { isArguments } from "../save-door.ts";
 import { doorTest } from "../test-door.ts";
+import { readWithPlans } from "../test-read-plan.ts";
 import worker from "../test-worker.ts";
 import { readNextVendor, readNextVendorList } from "./read.ts";
 
@@ -161,6 +162,7 @@ type PlanNode = {
 	Filter?: string;
 	"Index Cond"?: string;
 	"Recheck Cond"?: string;
+	"Parent Relationship"?: string;
 	"Actual Loops": number;
 	"Shared Hit Blocks": number;
 	"Shared Read Blocks": number;
@@ -552,6 +554,80 @@ test("the Vendors list and drawer keep the same revisions and activity", async (
 			} finally {
 				await db.destroy();
 			}
+		},
+	);
+	await t.test(
+		"the plain list reads its page's refs and categories once, not per vendor",
+		async () => {
+			const vendor = id(10);
+			await door.db.query(`
+				select set_config('engine.user_id', '${joe}', true);
+				insert into outside_id (party_id, source, value) values
+					('${vendor}', 'old_system_ref', 'X-1'), ('${vendor}', 'old_system_ref', 'V-9'),
+					('${vendor}', 'old_system_ref', 'V-2');
+				insert into party_role (party_id, role) values
+					('${vendor}', 'category_3'), ('${vendor}', 'category_2');
+				insert into territory (id, name) values
+					('${id(5001)}', 'Example North'), ('${id(5002)}', 'Example South');
+				insert into party_territory (party_id, territory_id) values
+					('${vendor}', '${id(5001)}'), ('${vendor}', '${id(5002)}');
+			`);
+			const south = await getNext("?territory=Example%20South");
+			assert.deepEqual(
+				objects(south.rows).map((row) => row.id),
+				[vendor],
+			);
+			const { result, plans } = await readWithPlans(
+				door.readerUrl,
+				joe,
+				(tx) =>
+					readNextVendorList(
+						tx,
+						"joe",
+						{
+							dataset: "vendors",
+							scope: "team",
+							q: null,
+							owner: "all",
+							territory: null,
+							sort: "name",
+							page: 1,
+							page_size: PAGE_SIZE,
+							category: null,
+							stage: null,
+							disposition: null,
+						},
+						{ observedAt: new Date(0), correlationId: "example" },
+						joe,
+					),
+				(statement) => statement.sql.includes(' as "revision"'),
+			);
+			const rows = objects(result.rows);
+			assert.partialDeepStrictEqual(
+				rows.find((row) => row.id === vendor),
+				{ ref: "V-2", recorded_category: "category_2" },
+			);
+			assert.partialDeepStrictEqual(
+				rows.find((row) => row.id !== vendor),
+				{
+					recorded_category: null,
+				},
+			);
+			assert.ok(rows.every((row) => row.id === vendor || row.ref === row.id));
+			const [plan] = plans;
+			assert.ok(plan && plans.length === 1);
+			const repeated = planNodes(plan).filter(
+				(node) =>
+					node["Actual Loops"] > 1 &&
+					(node["Node Type"] === "Limit" ||
+						node["Parent Relationship"] === "SubPlan" ||
+						node["Parent Relationship"] === "InitPlan"),
+			);
+			assert.deepEqual(
+				repeated.map((node) => [node["Node Type"], node["Actual Loops"]]),
+				[],
+				"a lookup runs once per listed vendor",
+			);
 		},
 	);
 });
