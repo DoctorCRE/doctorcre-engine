@@ -9,7 +9,7 @@ import { snoozedToast, refreshOnReturn, NOW, outDir, now, id, step, dashboardOf,
 describe('test/home-sections-browser.test.mjs', () => {
 useHomeSectionsArtifact();
 // Each move is a row button; opening one fills the Selected move pane, or a sheet on a phone.
-const moveButton = (scope, title) => scope.getByRole('button', { name: title, exact: true });
+const moveButton = (scope, title) => scope.locator('button.home-move-row').filter({ has: (scope.page ? scope.page() : scope).locator('.v2-row-title').getByText(title, { exact: true }) });
 const moveRow = (page, title) => page.locator('[data-inbox-row]').filter({ has: moveButton(page, title) });
 const movePane = (page, title) => page.locator('.home-focus aside.v2-pane, dialog.v2-sheet[open]')
   .filter({ has: page.getByRole('heading', { level: 2, name: title, exact: true }) });
