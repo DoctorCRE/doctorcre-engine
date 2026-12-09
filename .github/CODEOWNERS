@@ -1,3 +1,8 @@
 /AGENTS.md @jbookout
 /CLAUDE.md @jbookout
 /.github/ @jbookout
+/.code-audit-baseline.json @jbookout
+/scripts/code-probe/rubric.json @jbookout
+/.perf-audit.json @jbookout
+/biome.json @jbookout
+/.claude/skills/verify-engine/ @jbookout
