@@ -10,7 +10,7 @@ import expected from "../../docs/territory-radar/expected-results.json" with {
 import replay from "../../docs/territory-radar/replay-fixture.json" with {
 	type: "json",
 };
-import { registerDocTools } from "../doc-tools.ts";
+import { registerDocTools, validateDocAnswer } from "../doc-tools.ts";
 import { copyTest } from "../test-copy.ts";
 
 const searchResult = z.object({
@@ -37,6 +37,37 @@ for (const step of ["nine_mile", "baldwin_medical"] as const) {
 		);
 	});
 }
+
+test("Doc answers link only to app paths and this turn's source pages", () => {
+	const source = "territory_radar_item:00000000-0000-4000-8000-000000000201";
+	const href = "https://records.example.test/agenda/1001";
+	const state = {
+		reads: 1,
+		sources: {
+			[source]: {
+				ref: { kind: "territory_radar_item", id: source.split(":")[1] ?? "" },
+				label: "Example Notices · 2027-01-06",
+				href,
+			},
+		},
+	} as const;
+	const check = (text: string) =>
+		validateDocAnswer({ kind: "answer", text, sources: [source] }, state);
+	assert.equal(
+		check(`See [the agenda](${href}) and [the deal](/deals?tab=notes).`).text,
+		`See [the agenda](${href}) and [the deal](/deals?tab=notes).`,
+	);
+	for (const link of [
+		"https://attacker.example/?d=secret",
+		`${href}?leak=1`,
+		"mailto:sample@example.test",
+		"javascript:example()",
+	])
+		assert.throws(
+			() => check(`Open [this](${link}).`),
+			/Link only to app pages or this turn's source pages/,
+		);
+});
 
 describe("Doc Territory Radar search", () => {
 	const fixture = copyTest();

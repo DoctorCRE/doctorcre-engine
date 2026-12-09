@@ -18,11 +18,12 @@ const hook = registerHooks({
     };
   },
 });
-const { DocMarkdown, answerBlocks, markdownPlainText } = await import("../src/ui/doc-markdown.tsx");
+const { DocMarkdown, answerBlocks, markdownPlainText, sourceLinks } = await import("../src/ui/doc-markdown.tsx");
 hook.deregister();
 
-function render(text: string) {
-  return new JSDOM(renderToStaticMarkup(createElement(DocMarkdown, { text }))).window.document.body;
+function render(text: string, allowedExternalUrls: ReadonlySet<string> = new Set()) {
+  return new JSDOM(renderToStaticMarkup(createElement(DocMarkdown, { text, allowedExternalUrls }))).window.document
+    .body;
 }
 
 test("light Markdown renders headings, paragraphs, emphasis, code and lists", () => {
@@ -72,20 +73,42 @@ test("light Markdown renders headings, paragraphs, emphasis, code and lists", ()
   );
 });
 
-test("Markdown links allow web, mail and root-relative destinations", () => {
-  const text =
-    "[Rules](/knowledge?tab=rules) [Guide](https://example.test/a_(b)) [Site](http://example.test) [Mail](mailto:sample@example.test)";
-  const links = [...render(text).querySelectorAll("a")];
+test("Markdown links open app paths and only this turn's source pages", () => {
+  const allowed = sourceLinks([
+    { href: "/deals/1" },
+    { href: "https://allowed.example/a_(b)" },
+    { href: "http://allowed.example" },
+    { href: null },
+  ]);
+  const text = "[Rules](/knowledge?tab=rules) [Guide](https://allowed.example/a_(b)) [Site](http://allowed.example)";
+  const links = [...render(text, allowed).querySelectorAll("a")];
   assert.deepEqual(
     links.map((link) => link.getAttribute("href")),
-    ["/knowledge?tab=rules", "https://example.test/a_(b)", "http://example.test", "mailto:sample@example.test"],
+    ["/knowledge?tab=rules", "https://allowed.example/a_(b)", "http://allowed.example"],
   );
   assert.equal(links[0]?.hasAttribute("target"), false);
   for (const link of links.slice(1)) {
     assert.equal(link.target, "_blank");
     assert.equal(link.rel, "noopener noreferrer");
   }
-  assert.match(markdownPlainText(text), /Rules \(\/knowledge\?tab=rules\)/);
+  assert.match(markdownPlainText(text, allowed), /Rules \(\/knowledge\?tab=rules\) Guide \(https:/);
+});
+
+test("external links missing from this turn's sources stay literal text", () => {
+  const allowed = sourceLinks([
+    { href: "https://allowed.example/item" },
+    { href: "mailto:sample@example.test" },
+    { href: "javascript:example()" },
+  ]);
+  const text = [
+    "[Open](https://attacker.example/?d=secret) [Plain](http://attacker.example)",
+    "[Mail](mailto:sample@example.test) [Leak](https://allowed.example/item?leak=1) [Run](javascript:example())",
+  ].join("\n");
+  for (const body of [render(text, allowed), render(text)]) {
+    assert.equal(body.querySelectorAll("a").length, 0);
+    assert.equal(body.textContent, text);
+  }
+  assert.equal(markdownPlainText(text, allowed), text);
 });
 
 test("HTML tags and rejected links stay literal text", () => {

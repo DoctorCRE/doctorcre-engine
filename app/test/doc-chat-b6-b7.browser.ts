@@ -25,9 +25,15 @@ const answer = {
     "- First term\n- Second term",
     "1. Review the lease\n2. Check the notice",
     "| Item | Value |\n| --- | --- |\n| Term | Example |",
-    "[Read the guide](https://example.test) [Open deals](/deals) [Bad](javascript:example()) <script>example()</script>",
+    "[Read the guide](https://example.test/guide) [Open deals](/deals) [Bad](javascript:example()) [Leak](https://example.test/guide?d=1) <script>example()</script>",
   ].join("\n\n"),
-  sources: [],
+  sources: [
+    {
+      ref: { kind: "territory_radar_item", id: "00000000-0000-4000-8000-000000000304" },
+      label: "Example Notices",
+      href: "https://example.test/guide",
+    },
+  ],
   proposal: null,
   follow_ups: [followUp, "Which notice applies?", "Can you draft a note?"],
 };
@@ -163,6 +169,7 @@ test("formatted answers can be found, quoted and copied and follow-ups only fill
   await expect(reply.getByRole("link", { name: "Read the guide" })).toHaveAttribute("rel", "noopener noreferrer");
   await expect(reply.getByRole("link", { name: "Open deals" })).toHaveAttribute("href", "/deals");
   await expect(reply.getByRole("link", { name: "Bad" })).toHaveCount(0);
+  await expect(reply.getByRole("link", { name: "Leak" })).toHaveCount(0);
   await expect(reply.locator("script")).toHaveCount(0);
 
   await page.getByRole("button", { name: "Find in chat" }).click();
