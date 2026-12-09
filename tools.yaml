@@ -1,4 +1,0 @@
-source: bookout-labs/tools
-ref: delivery-30
-graph: delivery
-check: npm run check
