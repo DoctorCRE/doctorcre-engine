@@ -1,17 +1,17 @@
 .deal-suggestions { list-style: none; margin: 0; padding: 0; }
 .deal-suggestion { padding: var(--space-2) var(--space-4); overflow-wrap: anywhere; }
-.deal-suggestion + .deal-suggestion { border-top: var(--hairline-width) solid var(--hairline); }
+.deal-suggestion + .deal-suggestion { border-top: 1px solid var(--line-1); }
 .deal-suggestion-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); }
 .deal-suggestion-row > div { flex: 1 1 16rem; min-width: 0; }
-.deal-suggestion h3 { margin: 0; font-size: var(--font-size-2); font-weight: var(--font-weight-strong); }
-.deal-suggestion-row p { margin: 2px 0 0; color: var(--fg-quiet); font-size: var(--font-size-1); }
+.deal-suggestion h3 { margin: 0; font-size: var(--font-size-body); font-weight: var(--font-weight-strong); }
+.deal-suggestion-row p { margin: 2px 0 0; color: var(--fg-3); font-size: var(--font-size-small); }
 .deal-suggestion-actions { display: contents; }
 .deal-suggestion-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); }
 .deal-suggestion-buttons > [data-edit-suggestion], .deal-suggestion-buttons > [data-cancel-edit] { min-width: 6.5em; }
 .deal-suggestion-actions .deal-next-step-fields { flex-basis: 100%; padding-top: var(--space-1); }
 .deal-suggestion-actions .deal-next-step-fields input { display: block; width: 100%; min-height: var(--touch); }
-.deal-suggestion-email { margin: var(--space-2) 0 0; padding: var(--space-2) var(--space-3); border-radius: var(--radius-3); background: var(--surface-2); }
+.deal-suggestion-email { margin: var(--space-2) 0 0; padding: var(--space-2) var(--space-3); border-radius: var(--radius-3); background: var(--bg-raised); }
 .deal-suggestion-email p { margin: 0; max-width: 72ch; }
 .deal-suggestion-email p + p { margin-top: var(--space-2); }
-.deal-suggestion-email .deal-suggestion-from { color: var(--fg-quiet); font-size: var(--font-size-1); }
+.deal-suggestion-email .deal-suggestion-from { color: var(--fg-3); font-size: var(--font-size-small); }
 @media (min-width: 720px) { .deal-suggestion-actions .deal-next-step-fields { grid-template-columns: minmax(0, 1fr) auto; } }

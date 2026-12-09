@@ -143,29 +143,29 @@ body.has-app-layout .pipeline-layout { display: flex; flex: 1; align-items: stre
 /* ------------------------------------------------------ dialogs, pending writes and the List view */
 .field-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--space-3); margin-top: var(--space-3); }
 /* What an eyebrow used to say, as a quiet line under the dialog heading. */
-.dialog-context { margin: var(--space-1) 0 0; color: var(--fg-muted); font-size: var(--font-size-1); }
+.dialog-context { margin: var(--space-1) 0 0; color: var(--fg-2); font-size: var(--font-size-small); }
 
 /* ------------------------------------------------------ unconfirmed writes */
 /* A write that was never answered belongs to the page, not to a column: it stays
    above the board until the person settles it, whatever the filter is showing. */
-.pending-bar { display: grid; gap: var(--space-2); margin: var(--space-3) 0; padding: var(--space-3); border: var(--hairline-width) dashed var(--status-warn); border-radius: var(--radius-2); background: var(--surface-2); font-size: var(--font-size-1); }
+.pending-bar { display: grid; gap: var(--space-2); margin: var(--space-3) 0; padding: var(--space-3); border: 1px dashed var(--warn); border-radius: var(--radius-2); background: var(--bg-raised); font-size: var(--font-size-small); }
 .pending-bar span { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
 
 /* ------------------------------------------------------ dialog additions */
-.field-hint.error { color: var(--status-danger-ink); font-size: var(--font-size-1); font-weight: var(--font-weight-strong); }
+.field-hint.error { color: var(--danger-ink); font-size: var(--font-size-small); font-weight: var(--font-weight-strong); }
 
 /* ------------------------------------------------------ Recent changes in Today */
 .receipt-list { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
 
 .workspace-open .app-freshness:has(#boardAsOf) { display: none; }
 /* A visible bar would undo the borderless board (owner, 2026-11-25); this faint thumb shows only while a scroller moves. */
-.scroll-thumb { position: fixed; z-index: 3; width: 4px; border-radius: var(--radius-round); background: color-mix(in srgb, var(--fg) 22%, transparent); pointer-events: none; }
+.scroll-thumb { position: fixed; z-index: 3; width: 4px; border-radius: var(--radius-round); background: color-mix(in srgb, var(--fg-1) 22%, transparent); pointer-events: none; }
 /* List: the board's screen-tall row and column cap would slide the list under Prospects or clip it. */
-.kanban:has(> .deal-list) { display: block; padding: var(--space-2) var(--space-5); background: none; overflow: auto; overflow-anchor: none; }
+.kanban:has(> .deal-list) { display: block; margin: 0; padding: 2px var(--space-3) var(--space-4); border-radius: 0; background: none; overflow: auto; overflow-anchor: none; scroll-padding-block: var(--space-6) var(--space-2); }
 #prospectsLane .work-card { overflow-wrap: anywhere; }
 #prospects-title { display: none; }
 .deal-list :is(#prospectDealCards, #prospectRecords:not([hidden])) { gap: var(--space-1); }
-.deal-list #prospectRecords > p { padding-inline: var(--space-1); color: var(--fg-muted); font-size: var(--font-size-1); }
+.deal-list #prospectRecords > p { padding-inline: var(--space-1); color: var(--fg-2); font-size: var(--font-size-small); }
 #prospectsLane.deal-list-phase { padding: 0; }
 #prospectsLane.deal-list-phase[data-collapsed="true"] .closed-cards { display: none; }
 #prospectsLane.deal-list-phase .closed-cards { padding-inline: 0; }
@@ -193,53 +193,61 @@ body.has-app-layout .pipeline-layout { display: flex; flex: 1; align-items: stre
 .prospect-management { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .prospect-dialog form label { display: grid; gap: var(--space-2); }
 .prospect-dialog li p { white-space: pre-wrap; overflow-wrap: anywhere; }
-:is(.kanban-column, .deal-list-phase) { --phase: var(--fg-quiet); }
-:is(.kanban-column, .deal-list-phase)[data-column="research"] { --phase: var(--status-info); }
-:is(.kanban-column, .deal-list-phase)[data-column="site_selection"] { --phase: var(--accent); }
-:is(.kanban-column, .deal-list-phase)[data-column="negotiation"] { --phase: var(--status-warn); }
-:is(.kanban-column, .deal-list-phase)[data-column="legal"] { --phase: var(--status-hold); }
-:is(.kanban-column, .deal-list-phase)[data-column="due_diligence"] { --phase: var(--status-danger); }
-:is(.kanban-column, .deal-list-phase)[data-column="closing"] { --phase: var(--status-ok); }
-.kanban-card.deal-row .work-card-meta .owner { display: inline-grid; flex: none; place-items: center; box-sizing: border-box; margin-left: auto; width: 20px; height: 20px; border: var(--hairline-width) solid var(--fg-quiet); border-radius: var(--radius-round); background: transparent; color: var(--fg-muted); font-size: 11px; font-weight: var(--font-weight-strong); line-height: 1; }
-.kanban-card.deal-row .work-card-meta .owner[data-unassigned="true"] { border-style: dashed; color: var(--fg-muted); }
+.deal-list-phase { --phase: var(--phase-pending); }
+.deal-list-phase[data-column="research"] { --phase: var(--phase-research); }
+.deal-list-phase[data-column="site_selection"] { --phase: var(--phase-site-selection); }
+.deal-list-phase[data-column="negotiation"] { --phase: var(--phase-negotiation); }
+.deal-list-phase[data-column="legal"] { --phase: var(--phase-legal); }
+.deal-list-phase[data-column="due_diligence"] { --phase: var(--phase-due-diligence); }
+.deal-list-phase[data-column="closing"] { --phase: var(--phase-closing); }
+/* The owner initial is the v2 avatar: a 20px circle on the pressed fill. */
+.kanban-card.deal-row .work-card-meta .owner { display: inline-grid; flex: none; place-items: center; margin-inline-start: auto; inline-size: 20px; block-size: 20px; border: 0; border-radius: var(--radius-round); background-color: var(--pressed); color: var(--fg-1); font-size: var(--font-size-small); font-weight: var(--font-weight-medium); line-height: 1; }
+.kanban-card.deal-row .work-card-meta .owner[data-unassigned="true"] { background-color: transparent; box-shadow: inset 0 0 0 1px var(--ring); color: var(--fg-2); }
 .owner .owner-word { display: none; }
 .work-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); min-width: 0; font-variant-numeric: tabular-nums; }
-.next-line { white-space: normal; overflow-wrap: anywhere; margin: 0; font-size: var(--font-size-1); color: var(--fg-muted); }
+.next-line { white-space: normal; overflow-wrap: anywhere; margin: 0; font-size: var(--font-size-small); color: var(--fg-2); }
 .auto-move button { justify-self: start; padding: 0 var(--space-2); min-height: var(--touch); }
-.deal-row .deal-board-badge, #prospectsLane .work-card--row .work-card-status { padding: 2px var(--space-1); border-radius: var(--radius-1); background: color-mix(in srgb, var(--status-warn) 12%, var(--surface-2)); color: var(--status-warn-ink); font-size: 0.75rem; font-weight: var(--font-weight-strong); line-height: 1.3; }
+.deal-row .deal-board-badge, #prospectsLane .work-card--row .work-card-status { display: inline-flex; align-items: center; min-block-size: 20px; padding-inline: 6px; border-radius: var(--radius-1); background-color: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--warn-ink); font-size: var(--font-size-small); font-weight: var(--font-weight-medium); line-height: var(--line-height-small); }
 .deal-row .deal-board-badge { white-space: nowrap; }
-.deal-row.parked-card .deal-board-badge { background: color-mix(in srgb, var(--status-hold) 12%, var(--surface-2)); color: var(--status-hold-ink); }
-.deal-row.closed-card .deal-board-badge { background: var(--surface-3); color: var(--fg-muted); }
-.attention-flag { display: inline-flex; align-items: center; min-width: var(--touch); min-height: var(--touch); padding: 0 var(--space-1); border: 0; background: transparent; color: var(--status-warn-ink); font: inherit; font-size: var(--font-size-1); font-weight: var(--font-weight-strong); white-space: nowrap; text-decoration: underline; text-decoration-color: var(--hairline); text-underline-offset: 4px; cursor: pointer; }
-.attention-flag:hover { text-decoration-color: currentColor; }
+.deal-row.parked-card .deal-board-badge { background-color: color-mix(in srgb, var(--hold) 14%, transparent); color: var(--hold-ink); }
+.deal-row.closed-card .deal-board-badge { background-color: var(--fill); color: var(--fg-2); }
+.attention-flag { display: inline-flex; align-items: center; min-width: var(--touch); min-height: var(--touch); padding: 0 var(--space-1); border: 0; border-radius: var(--radius-2); background: transparent; color: var(--warn-ink); font: inherit; font-size: var(--font-size-small); font-weight: var(--font-weight-medium); white-space: nowrap; cursor: pointer; }
+.attention-flag:hover { background-color: var(--hover); }
 .board-placeholder > h3 { display: flex; align-items: center; }
 .board-placeholder-card, .board-placeholder-row { display: grid; gap: var(--space-2); padding: var(--space-3) var(--space-2); }
-.board-placeholder-card { min-height: 64px; border-radius: var(--radius-2); background: var(--surface-2); }
-.board-placeholder-row { border-top: var(--hairline-width) solid var(--hairline); }
+.board-placeholder-card { min-height: 64px; border-radius: var(--radius-2); background: var(--bg-raised); }
+.board-placeholder-row { border-top: 1px solid var(--line-1); }
 .deal-placeholder .panel-section { gap: var(--space-3); padding-block: var(--space-4); }
-.deal-list { display: grid; grid-column: 1/-1; gap: var(--space-2); }
+/* List: the grouped table. Sticky phase headings with counts, flush one-line rows whose text lands on the 24px gutter. */
+.deal-list { display: grid; grid-column: 1/-1; gap: 0; }
 .deal-list-head { display: none; }
 .deal-list-facts { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); }
-.deal-list-fact { color: var(--fg-muted); font-size: var(--font-size-1); }
+.deal-list-fact { color: var(--fg-2); font-size: var(--font-size-small); }
 .deal-list-phase { min-width: 0; }
-.deal-list-phase > h3 { margin: 0; font-size: var(--font-size-2); }
+.deal-list-phase > h3 { position: sticky; inset-block-start: 0; z-index: var(--z-sticky); margin: 0; background-color: var(--bg-sheet); font-size: var(--font-size-small); line-height: var(--line-height-small); }
 .deal-list .deal-list-phase > h3 button {
-  display: flex; align-items: center; gap: var(--space-2); width: 100%; min-height: var(--touch);
-  padding: 0 var(--space-3); border: 0; background: var(--surface-1); color: var(--fg); font: inherit; text-align: left; cursor: pointer;
+  display: flex; align-items: center; gap: 6px; width: 100%; min-height: 32px;
+  padding: 0 var(--space-3); border: 0; border-radius: var(--radius-2); background: none; color: var(--fg-2); font: inherit; font-weight: var(--font-weight-medium); text-align: left; cursor: pointer;
 }
+.deal-list .deal-list-phase > h3 button:hover { background-color: var(--hover); color: var(--fg-1); }
+.deal-list .deal-list-phase > h3 button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .deal-list-phase > h3 button::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: var(--radius-round); background: var(--phase); }
 .deal-list-phase > h3 button::after {
   content: ""; flex: none; width: 6px; height: 6px; margin-inline-start: auto;
-  border: solid var(--fg-muted); border-width: 0 1px 1px 0; transform: rotate(-45deg);
+  border: solid var(--fg-2); border-width: 0 1px 1px 0; transform: rotate(-45deg);
 }
 .deal-list-phase > h3 button[aria-expanded="true"]::after { transform: rotate(45deg); }
-.deal-list-phase small { color: var(--fg-muted); font-variant-numeric: tabular-nums; }
+.deal-list-phase small { color: var(--fg-3); font-size: inherit; font-weight: var(--font-weight-regular); font-variant-numeric: tabular-nums; }
 
 .deal-list .deal-row {
   grid-template-columns: minmax(var(--touch), 1fr) auto;
   grid-template-areas: "name meta" "step step";
-  align-items: center; gap: 0 var(--space-2); padding: 0 var(--space-3);
+  align-items: center; gap: 0 var(--space-2); min-block-size: 36px; padding: var(--space-1) var(--space-3);
+  border: 0; border-radius: var(--radius-2); background: none; box-shadow: none;
 }
+.deal-list .deal-row + .deal-row { box-shadow: inset 0 1px 0 var(--line-1); }
+.deal-list .deal-row:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.deal-list .deal-row .card-open { font-weight: var(--font-weight-medium); }
 .deal-list .deal-row .work-card-title { grid-area: name; min-width: 0; }
 .deal-list .deal-row .card-open, .deal-list-next-step {
   min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
@@ -253,22 +261,22 @@ body.has-app-layout .pipeline-layout { display: flex; flex: 1; align-items: stre
 .deal-list .deal-row .work-card-meta .owner { margin-inline-start: 0; }
 .deal-list .deal-row .deal-row-next {
   grid-area: step; display: flex; min-width: 0; align-items: center; gap: var(--space-2);
-  color: var(--fg-muted); font-size: var(--font-size-1);
+  color: var(--fg-2); font-size: var(--font-size-small);
 }
 .deal-list-next-step { flex: 1; }
 .deal-attention-reason { margin: 0; color: var(--warn-ink); font-size: var(--font-size-small); line-height: var(--line-height-small); }
 .deal-row-next > :not(p) { flex: none; white-space: nowrap; }
-.deal-row-next [data-tone="today"] { color: var(--status-warn-ink); }
-.deal-row-next [data-tone="late"] { color: var(--status-danger-ink); }
+.deal-row-next [data-tone="today"] { color: var(--warn-ink); }
+.deal-row-next [data-tone="late"] { color: var(--danger-ink); }
 .deal-row-due .attention-flag { margin-inline-start: var(--space-1); padding-inline: 0; }
 .deal-attention-label {
-  padding: 2px var(--space-1); border-radius: var(--radius-1);
-  background: color-mix(in srgb, var(--status-warn) 12%, var(--surface-2)); color: var(--status-warn-ink);
-  white-space: nowrap;
+  display: inline-flex; align-items: center; min-block-size: 20px; padding-inline: 6px; border-radius: var(--radius-1);
+  background-color: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--warn-ink);
+  font-weight: var(--font-weight-medium); white-space: nowrap;
 }
 .deal-list .work-card-actions {
   grid-column: 1 / -1; min-width: 0; gap: var(--space-1) var(--space-2);
-  color: var(--fg-muted); font-size: var(--font-size-1);
+  color: var(--fg-2); font-size: var(--font-size-small);
 }
 .deal-list .work-card-actions > :is(.client-portal-link, [data-revive]) { padding: 0 var(--space-1); }
 .deal-list .auto-move, .deal-list .auto-move > :is(span, div) { display: inline; }
@@ -292,7 +300,7 @@ body.has-app-layout .pipeline-layout { display: flex; flex: 1; align-items: stre
     display: grid; grid-template-columns: var(--deal-list-columns);
     column-gap: var(--space-2);
   }
-  .deal-list-head { padding-inline: var(--space-3); color: var(--fg-muted); font-size: var(--font-size-1); }
+  .deal-list-head { min-block-size: 32px; align-items: center; padding-inline: var(--space-3); color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); }
   .deal-list .deal-row { grid-template-areas: "name step meta"; }
   .deal-list[data-facts="1"] { --list-fact-count: 1; }
   .deal-list[data-facts="2"] { --list-fact-count: 2; }
@@ -311,7 +319,7 @@ body.has-app-layout .pipeline-layout { display: flex; flex: 1; align-items: stre
   .deal-list .deal-row .work-card-meta { flex-direction: row; }
   .deal-list #prospectsLane .work-card--row:not(.deal-row) .work-card-body { grid-area: 1 / 2; }
   .deal-list #prospectsLane .work-card--row:not(.deal-row) .work-card-meta { grid-area: 1 / 3; }
-  .deal-list .work-card-actions { column-gap: var(--space-1); line-height: var(--line-height-heading); }
+  .deal-list .work-card-actions { column-gap: var(--space-1); line-height: var(--line-height-small); }
   .deal-list .work-card-actions:not(:has(.deal-vendor-details[open], .deal-vendors li + li, .deal-vendor-group + .deal-vendor-group)) {
     --deal-extras-wrap: nowrap;
   }
@@ -335,29 +343,30 @@ body.has-app-layout .pipeline-layout { display: flex; flex: 1; align-items: stre
   .deal-list .deal-list-phase > h3 button { min-height: calc(var(--space-5) + var(--space-1)); }
   .deal-list .deal-row { min-height: calc(var(--space-6) + 2px); }
 }
-@media (hover: hover) {
-  .deal-list .deal-row:hover { background: var(--surface-2); }
-}
+.deal-list .deal-row:hover { background-color: var(--hover); }
+.deal-list .deal-row:active { background-color: var(--pressed); }
 .detail-controls { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); }
 .detail-controls label { display: grid; gap: var(--space-2); }
 .detail-controls select, .detail-controls input, .detail-controls textarea { width: 100%; min-height: var(--touch); }
-.deal-note, .workspace-note { padding: var(--space-3) 0; border-bottom: var(--hairline-width) solid var(--hairline); }
+.deal-note, .workspace-note { padding: var(--space-3) 0; border-bottom: 1px solid var(--line-1); }
 .deal-note p { margin: var(--space-2) 0; line-height: var(--line-height-body); }
-.deal-note time { color: var(--fg-muted); font-size: var(--font-size-1); font-variant-numeric: tabular-nums; }
+.deal-note time { color: var(--fg-2); font-size: var(--font-size-small); font-variant-numeric: tabular-nums; }
 .deal-note details { margin-top: var(--space-2); }
-.deal-note summary { cursor: pointer; color: var(--fg-muted); min-height: var(--touch); }
+.deal-note summary { cursor: pointer; color: var(--fg-2); min-height: var(--touch); }
 .note-original { white-space: pre-wrap; overflow-wrap: anywhere; }
-.park-control { color: var(--status-danger-ink); }
+.park-control { color: var(--danger-ink); }
 @media(max-width:650px) { .detail-controls { grid-template-columns: 1fr; } }
 
-.deal-detail select, .deal-detail input, .deal-detail textarea { min-width: var(--touch); min-height: var(--touch); color: var(--fg); background: var(--ground); border: var(--hairline-width) solid var(--hairline-strong); border-radius: var(--radius-2); padding: 0 var(--space-3); font: inherit; }
+.deal-detail select, .deal-detail input, .deal-detail textarea { min-width: var(--touch); min-height: var(--touch); color: var(--fg-1); background: var(--bg-raised); border: 1px solid var(--ring); border-radius: var(--radius-2); padding: 0 var(--space-2); font: inherit; }
+.deal-detail :is(select, input, textarea)::placeholder { color: var(--fg-3); }
+.deal-detail :is(select, input, textarea):hover { border-color: var(--fg-3); }
 .deal-detail textarea { padding-block: var(--space-2); }
-.deal-detail :is(select,input,textarea):focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }
+.deal-detail :is(select,input,textarea):focus-visible { border-color: var(--focus); outline: 2px solid var(--focus); outline-offset: -1px; }
 .detail-controls { margin-bottom: var(--space-4); align-items: start; }
-.detail-controls label { color: var(--fg-muted); font-size: var(--font-size-1); }
+.detail-controls label { color: var(--fg-2); font-size: var(--font-size-small); }
 /* Parking is one reason and a note; the shell sizes dialogs for wide forms. */
 .has-app-layout dialog.deal-park-dialog { width: min(440px, calc(100vw - 32px)); }
-.has-app-layout dialog.deal-park-dialog h2 { font-size: var(--font-size-3); }
+.has-app-layout dialog.deal-park-dialog h2 { font-size: var(--font-size-title); }
 #detailParkForm label { display: grid; gap: var(--space-2); }
 
 .has-app-layout .deal-detail #panelBody { display: block; }
@@ -376,12 +385,12 @@ body.has-app-layout .pipeline-layout { display: flex; flex: 1; align-items: stre
 .deal-step-editor summary, .deal-update-form summary { cursor:pointer; min-height:var(--touch); line-height:var(--touch); }
 .deal-document-upload label { display:grid; gap:var(--space-1); min-width:0; }
 .deal-document-upload select { max-width:100%; width:100%; }
-.deal-file-drop { position:relative; display:grid; justify-items:center; gap:var(--space-1); padding:var(--space-6) var(--space-4); border:var(--hairline-width) dashed var(--hairline-strong); border-radius:var(--radius-2); background:var(--surface-1); text-align:center; cursor:pointer; transition:border-color .15s, background-color .15s; }
-.deal-file-drop:hover, .deal-file-drop[data-dragging] { border-color:var(--accent); }
-.deal-file-drop[data-dragging] { background:var(--surface-2); }
-.deal-file-drop:has(input:focus-visible) { outline:var(--focus-width) solid var(--focus-ring); outline-offset:2px; }
-.deal-file-drop strong { max-width:100%; overflow-wrap:anywhere; font-weight:var(--font-weight-strong); }
-.deal-file-drop small { color:var(--fg-muted); }
+.deal-file-drop { position:relative; display:grid; justify-items:center; gap:var(--space-1); padding:var(--space-6) var(--space-4); border:1px dashed var(--line-2); border-radius:var(--radius-2); background:var(--bg-sheet); text-align:center; cursor:pointer; transition:border-color var(--duration-hover) var(--ease-out), background-color var(--duration-hover) var(--ease-out); }
+.deal-file-drop:hover, .deal-file-drop[data-dragging] { border-color:var(--ring); }
+.deal-file-drop[data-dragging] { background:var(--bg-raised); }
+.deal-file-drop:has(input:focus-visible) { outline:2px solid var(--focus); outline-offset:2px; }
+.deal-file-drop strong { max-width:100%; overflow-wrap:anywhere; font-weight:var(--font-weight-medium); }
+.deal-file-drop small { color:var(--fg-2); }
 .deal-next-step-fields { display:grid; align-items:start; gap:var(--space-2); }
 .deal-date-input { grid-column: 1 / -1; display: grid; gap: var(--space-1); min-width: 0; margin: 0; padding: 0; border: 0; }
 .deal-date-input > [role="group"] { display: flex; flex-wrap: wrap; gap: var(--space-1); }
@@ -396,7 +405,7 @@ body.has-app-layout .pipeline-layout { display: flex; flex: 1; align-items: stre
 }
 .deal-snapshot-facts { display:flex; flex-wrap:wrap; gap:var(--space-3) var(--space-6); margin:0 0 var(--space-4); }
 .deal-snapshot-facts div { min-width:0; }
-.deal-snapshot-facts dt { color:var(--fg-muted); font-size:var(--font-size-1); }
+.deal-snapshot-facts dt { color:var(--fg-2); font-size:var(--font-size-small); }
 .deal-snapshot-facts dd { margin:0; overflow-wrap:anywhere; }
 /* Facts sit beside the next steps so both fit the first screen on a computer. */
 @media (min-width:1100px) {
@@ -405,12 +414,12 @@ body.has-app-layout .pipeline-layout { display: flex; flex: 1; align-items: stre
   .deal-opening-snapshot > [data-detail-read="snapshot"] { grid-column:2; grid-row:1 / span 2; }
   .deal-opening-snapshot .deal-snapshot-facts { flex-direction:column; }
 }
-.deal-vendors { display:grid; gap:var(--space-4); margin:var(--space-3) 0; min-width:0; overflow-wrap:anywhere; font-size:var(--font-size-1); }
-.deal-vendor-role { color:var(--fg-muted); font-weight:600; }
+.deal-vendors { display:grid; gap:var(--space-4); margin:var(--space-3) 0; min-width:0; overflow-wrap:anywhere; font-size:var(--font-size-small); }
+.deal-vendor-role { color:var(--fg-2); font-weight:var(--font-weight-medium); }
 .deal-vendors dd { margin:0; }
 .deal-vendors ul { list-style:none; padding:0; margin:0; display:grid; gap:var(--space-2); }
 .deal-vendor-company, .deal-vendor-contact { display:block; }
-.deal-vendor-contact { color:var(--fg-muted); }
+.deal-vendor-contact { color:var(--fg-2); }
 .deal-vendor-details > summary { cursor:pointer; min-height:var(--touch); min-width:var(--touch); line-height:var(--touch); }
 .deal-vendor-details p { display:grid; grid-template-columns:4em minmax(0,1fr); align-items:center; column-gap:var(--space-2); margin:0; }
 .deal-vendor-details p + p { margin-top:var(--space-2); }
@@ -422,10 +431,10 @@ body.has-app-layout .pipeline-layout { display: flex; flex: 1; align-items: stre
 
 #panelEmailFollowups { overflow-wrap: anywhere; }
 
-.client-portal-link { display: inline-block; min-height: var(--touch); padding: var(--space-2) 0; font-size: var(--font-size-1); }
+.client-portal-link { display: inline-block; min-height: var(--touch); padding: var(--space-2) 0; font-size: var(--font-size-small); }
 button.client-portal-link { border: 0; background: none; color: var(--accent-ink); text-decoration: underline; text-underline-offset: 0.15em; cursor: pointer; }
 button.client-portal-link:disabled { cursor: wait; }
-#detailUpdateDateHint { margin-top: calc(-1 * var(--space-1)); color: var(--status-danger); }
+#detailUpdateDateHint { margin-top: calc(-1 * var(--space-1)); color: var(--danger-ink); }
 #detailUpdateStatus { overflow-wrap: anywhere; scroll-margin-bottom: 10rem; }
 
 @keyframes deal-workspace-enter {
@@ -445,25 +454,26 @@ body.workspace-open #appLayout > #appSheet:has(> .app-layout-tabbar .board-toolb
 .deal-crumb { display: none; }
 .workspace-open .app-section-tabs > :is(nav, #pageTitle) { display: none; }
 .workspace-open .deal-crumb { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
-#panelClose { display: flex; flex: none; align-items: center; gap: var(--space-1); min-height: var(--touch); padding: 0; color: var(--fg-muted); background: none; border: 0; font: inherit; font-size: var(--font-size-2); cursor: pointer; }
-#panelClose::before { content: "‹" / ""; font-size: var(--font-size-3); line-height: 1; }
-#panelClose:hover { color: var(--fg); }
+#panelClose { display: flex; flex: none; align-items: center; gap: var(--space-1); min-height: var(--touch); padding: 0; color: var(--fg-2); background: none; border: 0; font: inherit; font-size: var(--font-size-body); cursor: pointer; }
+#panelClose::before { content: "‹" / ""; font-size: var(--font-size-title); line-height: 1; }
+#panelClose:hover { color: var(--fg-1); }
 #panelTitle:focus { outline: none; }
-.deal-crumb h1::before { content: "/" / ""; margin-inline-end: var(--space-2); color: var(--fg-quiet); font-weight: var(--font-weight-regular); }
-.deal-detail > .workspace-header { position: sticky; top: var(--scroll-edge, var(--tabbar-height)); z-index: 70; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 var(--space-5); padding: var(--space-1) var(--space-3); background: var(--ground); }
+.deal-crumb h1::before { content: "/" / ""; margin-inline-end: var(--space-2); color: var(--fg-3); font-weight: var(--font-weight-regular); }
+/* The deal page band: the tabs, then the facts, on the sheet with one hairline under it. */
+.deal-detail > .workspace-header { position: sticky; top: var(--scroll-edge, var(--tabbar-height)); z-index: 70; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 var(--space-5); min-block-size: 40px; padding: var(--space-1) var(--space-5); border-block-end: 1px solid var(--line-1); background-color: var(--bg-sheet); }
 #workspaceFacts { flex: 0 1 auto; min-width: 0; }
 /* The deal's summary card: each fact is a short label over its value, cells split by faint seams. */
-.workspace-facts { display: flex; flex-wrap: wrap; inline-size: fit-content; max-inline-size: 100%; margin: 0 0 0 auto; padding-block: calc(var(--space-1) / 2); border-radius: var(--radius-3); background: var(--surface-1); }
+.workspace-facts { display: flex; flex-wrap: wrap; inline-size: fit-content; max-inline-size: 100%; margin: 0 0 0 auto; padding-block: 2px; }
 .workspace-facts > div { display: grid; align-content: center; min-width: 0; padding-inline: var(--space-3); white-space: nowrap; }
 /* Only the client name gives way when the facts run out of room. */
 .workspace-facts > div:not(.workspace-client) { flex: none; }
-.workspace-facts > div + div { border-inline-start: var(--hairline-width) solid var(--hairline); }
-.workspace-facts dt { color: var(--fg-muted); font-size: var(--font-size-1); line-height: 1.2; }
-.workspace-facts dd { min-width: 0; margin: 0; overflow: hidden; color: var(--fg); font-size: var(--font-size-2); line-height: 1.3; text-overflow: ellipsis; }
+.workspace-facts > div + div { border-inline-start: 1px solid var(--line-1); }
+.workspace-facts dt { color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); }
+.workspace-facts dd { min-width: 0; margin: 0; overflow: hidden; color: var(--fg-1); font-size: var(--font-size-body); font-weight: var(--font-weight-medium); text-overflow: ellipsis; }
 .workspace-facts a { color: inherit; text-decoration: none; }
-.workspace-facts a:hover { color: var(--fg); text-decoration: underline; }
+.workspace-facts a:hover { color: var(--fg-1); }
 #workspaceTabs { display: flex; flex-wrap: wrap; gap: var(--space-1); }
-#workspaceStatus { flex-basis: 100%; min-width: 0; display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-2); color: var(--fg-muted); font-size: var(--font-size-1); }
+#workspaceStatus { flex-basis: 100%; min-width: 0; display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-2); color: var(--fg-2); font-size: var(--font-size-small); }
 #workspaceStatus:not(:has(button, summary, [role=status])), #workspaceStatus > :empty, #recordPanel:not(:has(#workspace-plan:not([hidden]))) #workspacePlanStatus { display: none; }
 #workspacePlanStatus { scroll-margin-block-start: var(--topbar-height); flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 #workspaceSigning { min-width: 0; }
@@ -497,19 +507,18 @@ body.workspace-open #appLayout > #appSheet:has(> .app-layout-tabbar .board-toolb
   .workspace-facts { align-items: center; gap: 0 var(--space-2); margin-inline-start: 0; padding-inline: var(--space-3); }
   .workspace-facts > div { display: flex; align-items: center; padding: 0; }
   .workspace-facts > div + div { border-inline-start: 0; }
-  .workspace-facts > div + div::before { content: "·" / ""; margin-inline-end: var(--space-2); color: var(--fg-quiet); }
+  .workspace-facts > div + div::before { content: "·" / ""; margin-inline-end: var(--space-2); color: var(--fg-3); }
   .workspace-facts dt { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
 
-.workspace-tab { flex: none; min-height: var(--touch); min-width: var(--touch); padding: 0 var(--space-3); color: var(--fg-muted); background: transparent; border: 0; border-radius: var(--radius-2); font: inherit; white-space: nowrap; cursor: pointer; }
-.workspace-tab:hover { color: var(--fg); }
-.workspace-tab[aria-selected="true"] { color: var(--fg); background: var(--surface-3); box-shadow: inset 0 0 0 var(--hairline-width) var(--fg-quiet); }
-.workspace-tab:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+/* The tabs are v2 tabs; the ring sits inside so the band's sideways scroll never clips it. */
+.workspace-tab { flex: none; min-inline-size: var(--touch); white-space: nowrap; }
+.workspace-tab:focus-visible { outline-offset: -2px; }
 .deal-workspace #panelBody { position: relative; padding-block: var(--space-2) var(--space-4); }
 /* A tab without a heading of its own shows its update time over its first row's right end, not on a row above it. */
 #panelBody > .deal-freshness:first-child { position: absolute; inset-block-start: var(--space-2); inset-inline-end: 0; z-index: 1; margin: 0; }
 .deal-workspace [role="tabpanel"] > * { margin-block-end: var(--space-4); }
-.deal-workspace [role="tabpanel"] :is(h2, h3) { font-size: var(--font-size-2); }
+.deal-workspace [role="tabpanel"] :is(h2, h3) { font-size: var(--font-size-body); }
 .deal-workspace [role="tabpanel"] > h2:first-child,
 .deal-workspace [role="tabpanel"] > :first-child > h2:first-child { display: flex; align-items: center; min-block-size: var(--touch); margin-block-start: 0; }
 .workspace-tab-heading { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
@@ -525,14 +534,15 @@ body.workspace-open #appLayout > #appSheet:has(> .app-layout-tabbar .board-toolb
 .deal-workspace [role="tabpanel"][hidden] { display: none; }
 .deal-workspace :is(button, summary) { min-height: var(--touch); min-width: var(--touch); }
 .workspace-events { list-style: none; margin-block-start: 0; padding: 0; }
-.workspace-events li { border-bottom: 1px solid var(--hairline); padding-block: var(--space-2); font-size: var(--font-size-1); }
-.workspace-events p { margin: 0; font-size: var(--font-size-2); }
-.workspace-events small { margin-inline-start: var(--space-3); color: var(--fg-muted); }
+.workspace-events li { border-bottom: 1px solid var(--line-1); padding-block: var(--space-2); font-size: var(--font-size-small); }
+.workspace-events p { margin: 0; font-size: var(--font-size-body); }
+.workspace-events small { margin-inline-start: var(--space-3); color: var(--fg-2); }
 @media(max-width:650px) {
   .app-layout-main:has(#recordPanel:not([hidden])) { padding-block-start: 0; }
   .deal-detail > .workspace-header { padding-block: 0; }
   .deal-workspace #panelBody { padding-block-start: 0; }
-  #panelClose { font-size: 0; }
+  #panelClose { inline-size: var(--touch); justify-content: flex-start; padding-inline-start: var(--space-4); overflow: hidden; color: transparent; white-space: nowrap; }
+  #panelClose::before { color: var(--fg-2); }
   .deal-crumb h1::before { content: none; }
   #workspaceFacts { order: -2; flex: 1 1 100%; padding-block: 0; }
   /* A signing date shares the facts line; the Plan status keeps a row of its own under the tabs. */
@@ -546,8 +556,8 @@ body.workspace-open #appLayout > #appSheet:has(> .app-layout-tabbar .board-toolb
 }
 /* On a phone, upright or turned, the facts wrap so every fact shows; the tabs keep one line and scroll sideways. */
 @media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
-  .workspace-facts { inline-size: auto; padding-block: 0; font-size: var(--font-size-1); line-height: 1.3; }
-  .workspace-facts dd { font-size: var(--font-size-1); }
+  .workspace-facts { inline-size: auto; padding-block: 0; font-size: var(--font-size-small); line-height: 1.3; }
+  .workspace-facts dd { font-size: var(--font-size-small); }
   /* A long client name may take two lines; its link is already a full touch target tall. */
   .workspace-facts .workspace-client dd { white-space: normal; overflow-wrap: anywhere; }
   #workspaceTabs { flex-wrap: nowrap; max-inline-size: 100%; overflow-x: auto; scrollbar-width: none; }
@@ -564,12 +574,12 @@ body.workspace-open #appLayout > #appSheet:has(> .app-layout-tabbar .board-toolb
   /* The tabs, facts, and any signing shortcut each occupy a row in the pinned header. */
   :root:has(.workspace-open :is(#workspace-overview, #workspace-plan, #workspace-documents, #workspace-tours, #workspace-client-portal):not([hidden])) {
     scroll-padding-block-start: calc(
-      var(--mobile-topbar-height) + var(--deal-header-clearance, var(--deal-header-rows, 2) * max(44px, var(--touch)) + 2 * var(--space-1)) + var(--focus-width)
+      var(--mobile-topbar-height) + var(--deal-header-clearance, var(--deal-header-rows, 2) * max(44px, var(--touch)) + 2 * var(--space-1)) + 2px
     );
   }
   :root:has(#workspaceSigning > .deal-plan-signing-link) { --deal-header-rows: 3; }
   .workspace-open .app-layout-topbar { position: sticky; top: 0; z-index: 71; }
-  .workspace-open .app-layout-topbar .deal-crumb h1 { font-size: var(--font-size-1); white-space: normal; max-block-size: 48px; overflow: auto; scrollbar-width: none; }
+  .workspace-open .app-layout-topbar .deal-crumb h1 { font-size: var(--font-size-small); white-space: normal; max-block-size: 48px; overflow: auto; scrollbar-width: none; }
   .deal-detail > .workspace-header { top: var(--mobile-topbar-height); scroll-margin-block-start: var(--mobile-topbar-height); }
   .tour-editor [data-tour-layout].field-grid { grid-template-columns: minmax(0, 1fr); }
   .tour-editor [data-tour-layout].field-grid > [data-linked-properties] { order: 0; }
@@ -604,12 +614,12 @@ html:has(#workspace-tours:not([hidden]) .tour-editor) { scroll-padding-bottom: v
   .deal-workspace:has(#workspace-tours:not([hidden]) .tour-editor) > .workspace-header { position: static; }
 }
 .tour-editor input[type="date"], .tour-editor input[type="time"] { max-inline-size: 14rem; }
-.tour-editor h3 { margin: 0; font-size: var(--font-size-2); }
+.tour-editor h3 { margin: 0; font-size: var(--font-size-body); }
 .tour-linked-properties { max-block-size: 7rem; overflow: auto; list-style: none; margin: var(--space-2) 0 0; padding: 0; }
 .tour-linked-properties .btn { text-align: start; }
 [data-tour-property][disabled] .tour-choice-add,
 [data-tour-property]:not([disabled]) .tour-choice-added { display: none; }
-.tour-editor-dock { position: sticky; bottom: var(--layout-bottom, 0px); z-index: 1; background: var(--ground); padding-block: var(--space-2); border-top: 1px solid var(--hairline); }
+.tour-editor-dock { position: sticky; bottom: var(--layout-bottom, 0px); z-index: 1; background: var(--bg-app); padding-block: var(--space-2); border-top: 1px solid var(--line-1); }
 .tour-editor-dock > .tour-fields { margin-block: 0 var(--space-2); }
 .tour-editor-dock :is([role="alert"], [role="status"]):empty { position: absolute; }
 .tour-editor-dock [role="status"] { margin: 0; }
@@ -622,10 +632,10 @@ html:has(#workspace-tours:not([hidden]) .tour-editor) { scroll-padding-bottom: v
 .tour-stops li:first-child [data-up], .tour-stops li:last-child [data-down] { display: none; }
 
 .deal-document-list { list-style: none; padding: 0; }
-.deal-document-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: var(--space-3); padding-block: var(--space-2); border-bottom: var(--hairline-width) solid var(--hairline); overflow-wrap: anywhere; }
+.deal-document-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: var(--space-3); padding-block: var(--space-2); border-bottom: 1px solid var(--line-1); overflow-wrap: anywhere; }
 .deal-document-list li > :not(button) { grid-column: 1; margin: 0; }
 .deal-document-list li > button { grid-column: 2; grid-row: 1 / span 2; }
-.deal-document-list p { color: var(--fg-muted); font-size: var(--font-size-1); }
+.deal-document-list p { color: var(--fg-2); font-size: var(--font-size-small); }
 .deal-document-list dd { margin-inline-start: 0; overflow-wrap: anywhere; }
 .deal-document-list summary { cursor: pointer; }
 .deal-document-text [role="status"]:empty { display: none; }
@@ -646,7 +656,7 @@ html:has(#workspace-tours:not([hidden]) .tour-editor) { scroll-padding-bottom: v
 .monday-review-controls { border: 0; padding: 0; }
 .monday-review-stages { display: flex; flex-wrap: wrap; gap: var(--space-1); margin: var(--space-2) 0 0; }
 .monday-review-stages .chip { white-space: nowrap; }
-.monday-review-items[data-layout="list"] .monday-review-item h2 { font-size: var(--font-size-3); }
+.monday-review-items[data-layout="list"] .monday-review-item h2 { font-size: var(--font-size-title); }
 @media (min-width: 761px) {
   .monday-review-items[data-layout="list"] .monday-review-item {
     display: grid; grid-template-columns: minmax(0, 1fr) minmax(12rem, 30%); align-items: start; gap: var(--space-4);

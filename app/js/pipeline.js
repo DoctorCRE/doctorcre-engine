@@ -4279,7 +4279,7 @@ async function openWorkspace(dealId, trigger, { fromHistory = false } = {}) {
   $('panelBody').replaceChildren(dealPlaceholder(document));
   $('workspaceFacts').replaceChildren();
   $('workspaceSigning').replaceChildren();
-  $('workspaceTabs').replaceChildren(...dealTabs(document, linkedTab));
+  $('workspaceTabs').replaceChildren(...dealTabs(document, linkedTab).map(tab => { tab.classList.add('v2-tab'); return tab; }));
   emptyDealTabs.clear();
   if (linkedTab !== 'documents') $('tab-documents').hidden = true;
   toursEmpty = dealToursFromEngine() ? null : false;

@@ -5,7 +5,7 @@
 
 .settings {
   /* An edge at 3:1 or more against the surface in every theme, for fields, buttons and the switch. */
-  --settings-edge: color-mix(in srgb, var(--fg-quiet) 75%, var(--surface-1));
+  --settings-edge: color-mix(in srgb, var(--fg-3) 75%, var(--bg-sheet));
   display: grid;
   align-content: start;
 }
@@ -13,38 +13,38 @@
 .settings-panes, .settings-pane { display: grid; align-content: start; min-width: 0; }
 .settings-pane > :empty, .settings-pane:empty { display: none; }
 /* An island that could not load leaves a bare sentence; it keeps the groups' inset. */
-:is(.settings-pane, #dateReminderSettings):not(:empty, :has(> *)) { padding: var(--space-4); color: var(--fg-muted); }
+:is(.settings-pane, #dateReminderSettings):not(:empty, :has(> *)) { padding: var(--space-4); color: var(--fg-2); }
 #dateReminderSettings:not(:empty) { display: grid; }
 
-.settings :is(.settings-group, .card) { box-sizing: border-box; min-width: 0; margin: 0; padding: var(--space-4) var(--space-4) var(--space-5); border: 0; border-block-end: var(--hairline-width) solid var(--hairline); border-radius: 0; background: none; }
-.settings h2 { margin: 0 0 var(--space-1); color: var(--fg); font: var(--font-weight-strong) var(--font-size-2)/1.3 var(--font-text); }
+.settings :is(.settings-group, .card) { box-sizing: border-box; min-width: 0; margin: 0; padding: var(--space-4) var(--space-4) var(--space-5); border: 0; border-block-end: 1px solid var(--line-1); border-radius: 0; background: none; }
+.settings h2 { margin: 0 0 var(--space-1); color: var(--fg-1); font: var(--font-weight-strong) var(--font-size-body)/1.3 var(--font-text); }
 .settings .card { display: grid; gap: var(--space-3); }
 .settings .card-heading { display: block; margin: 0; }
-.settings .card > p { margin: 0; color: var(--fg-muted); font-size: var(--font-size-1); line-height: var(--line-height-body); }
+.settings .card > p { margin: 0; color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-body); }
 .settings .card > .btn { justify-self: start; }
 .settings .state-block { margin-top: var(--space-3); }
 
-.setting-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-5); padding: var(--space-3) 0; border-bottom: var(--hairline-width) solid var(--hairline); cursor: default; }
+.setting-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-5); padding: var(--space-3) 0; border-bottom: 1px solid var(--line-1); cursor: default; }
 label.setting-row { cursor: pointer; transition: background-color var(--duration-hover) var(--ease-out), box-shadow var(--duration-hover) var(--ease-out); }
 /* The fill reaches past the column's side padding with a shadow, so the row's text and hairline stay on the column's edge. */
-@media (hover: hover) { label.setting-row:hover { background: var(--surface-2); box-shadow: calc(-1 * var(--space-3)) 0 0 var(--surface-2), var(--space-3) 0 0 var(--surface-2); } }
+@media (hover: hover) { label.setting-row:hover { background: var(--bg-raised); box-shadow: calc(-1 * var(--space-3)) 0 0 var(--bg-raised), var(--space-3) 0 0 var(--bg-raised); } }
 /* A group's seam closes its last row, so the row drops its own hairline. */
 .settings :is(.settings-group, .card) > .setting-row:last-child, #openOn > .setting-row, .settings :is(#signIns, #claudeConnections) li:last-child { border-bottom: 0; padding-bottom: 0; }
 .setting-text { display: grid; gap: var(--space-1); flex: 1 1 12rem; min-width: 0; }
-.setting-name { color: var(--fg); font-size: var(--font-size-2); font-weight: var(--font-weight-strong); }
-.setting-hint { color: var(--fg-muted); font-size: var(--font-size-1); line-height: var(--line-height-body); }
+.setting-name { color: var(--fg-1); font-size: var(--font-size-body); font-weight: var(--font-weight-strong); }
+.setting-hint { color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-body); }
 
 /* Fields, selects and bordered buttons carry the 3:1 edge; a primary button's edge is the accent ink. */
 .settings :is(input:not([type="checkbox"], [type="radio"]), select, textarea, .btn:not(.btn-primary, .btn-danger)) { border-color: var(--settings-edge); }
 .settings .btn-primary { border-color: var(--accent-ink); }
-.settings :is(input, textarea)::placeholder { color: var(--fg-muted); opacity: 1; }
+.settings :is(input, textarea)::placeholder { color: var(--fg-2); opacity: 1; }
 
 /* A switch, not a checkbox: the thumb slides right and the track takes the accent. A touch screen gets a 44px switch. */
 .setting-switch {
   --switch-width: 40px;
   --switch-height: 24px;
   --thumb: 16px;
-  --thumb-inset: calc((var(--switch-height) - 2 * var(--hairline-width) - var(--thumb)) / 2);
+  --thumb-inset: calc((var(--switch-height) - 2 * 1px - var(--thumb)) / 2);
   appearance: none;
   position: relative;
   flex: none;
@@ -54,42 +54,42 @@ label.setting-row { cursor: pointer; transition: background-color var(--duration
   height: var(--switch-height);
   min-height: var(--switch-height);
   margin: 0;
-  border: var(--hairline-width) solid var(--settings-edge);
+  border: 1px solid var(--settings-edge);
   border-radius: var(--radius-round);
-  background: var(--surface-2);
+  background: var(--bg-raised);
   cursor: pointer;
   transition: background-color var(--duration-hover) var(--ease-out), border-color var(--duration-hover) var(--ease-out);
 }
 @media (pointer: coarse) { .setting-switch { --switch-width: 60px; --switch-height: 44px; --thumb: 28px; } }
-.setting-switch::after { content: ""; position: absolute; top: var(--thumb-inset); left: var(--thumb-inset); width: var(--thumb); height: var(--thumb); border-radius: var(--radius-round); background: var(--fg-muted); transition: transform var(--duration-hover) var(--ease-out); }
+.setting-switch::after { content: ""; position: absolute; top: var(--thumb-inset); left: var(--thumb-inset); width: var(--thumb); height: var(--thumb); border-radius: var(--radius-round); background: var(--fg-2); transition: transform var(--duration-hover) var(--ease-out); }
 .setting-switch:checked { border-color: var(--accent-ink); background: var(--accent); }
-.setting-switch:checked::after { background: var(--on-accent); transform: translateX(calc(var(--switch-width) - 2 * var(--hairline-width) - 2 * var(--thumb-inset) - var(--thumb))); }
+.setting-switch:checked::after { background: var(--on-accent); transform: translateX(calc(var(--switch-width) - 2 * 1px - 2 * var(--thumb-inset) - var(--thumb))); }
 .setting-switch:disabled { opacity: 0.5; cursor: default; }
 /* A time field's picker button takes focus inside the field; the field keeps its ring while it does. */
-.settings input[type="time"]:focus-within { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }
+.settings input[type="time"]:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
 
-.quiet-range { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--fg-muted); font-size: var(--font-size-1); }
+.quiet-range { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--fg-2); font-size: var(--font-size-small); }
 .quiet-range input { width: 7.5em; }
-:is(.quiet-range input, .sweep-times) { box-sizing: border-box; max-width: 100%; min-height: var(--touch); padding: var(--space-1) var(--space-3); border: var(--hairline-width) solid var(--settings-edge); border-radius: var(--radius-2); background: var(--surface-1); color: var(--fg); font: var(--font-weight-regular) var(--font-size-2)/1.2 var(--font-text); font-variant-numeric: tabular-nums; transition: border-color var(--duration-hover) var(--ease-out); }
-@media (hover: hover) { :is(.quiet-range input, .sweep-times):not(:disabled):hover { border-color: var(--fg-quiet); } }
+:is(.quiet-range input, .sweep-times) { box-sizing: border-box; max-width: 100%; min-height: var(--touch); padding: var(--space-1) var(--space-3); border: 1px solid var(--settings-edge); border-radius: var(--radius-2); background: var(--bg-sheet); color: var(--fg-1); font: var(--font-weight-regular) var(--font-size-body)/1.2 var(--font-text); font-variant-numeric: tabular-nums; transition: border-color var(--duration-hover) var(--ease-out); }
+@media (hover: hover) { :is(.quiet-range input, .sweep-times):not(:disabled):hover { border-color: var(--fg-3); } }
 /* A field in error keeps its focus ring free: the error is its edge, not an outline. */
-.settings [aria-invalid="true"] { border-color: var(--status-danger); box-shadow: inset 0 0 0 var(--hairline-width) var(--status-danger); }
-:is(.quiet-range input, .sweep-times):disabled { color: var(--fg-muted); border-style: dashed; }
+.settings [aria-invalid="true"] { border-color: var(--danger); box-shadow: inset 0 0 0 1px var(--danger); }
+:is(.quiet-range input, .sweep-times):disabled { color: var(--fg-2); border-style: dashed; }
 
 .pref-form { display: grid; }
 .pref-form[data-disabled="true"] { opacity: 0.6; }
 .pref-act { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); padding-top: var(--space-3); }
 .settings .pref-act .doc-link-copy { min-width: calc(8ch + 2 * var(--space-4)); }
-.doc-link-health { display: grid; gap: var(--space-2); color: var(--fg-muted); font-size: var(--font-size-1); line-height: var(--line-height-body); overflow-wrap: anywhere; }
+.doc-link-health { display: grid; gap: var(--space-2); color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-body); overflow-wrap: anywhere; }
 .doc-link-health :is(p, ul) { margin: 0; }
 .doc-link-health ul { padding-inline-start: var(--space-4); }
-.doc-link-health h3 { margin: var(--space-2) 0 0; color: var(--fg); font: var(--font-weight-strong) var(--font-size-2)/1.3 var(--font-text); }
-.pref-summary { margin-left: 0; color: var(--fg-muted); }
-.pref-message { margin-top: var(--space-2); color: var(--status-warn-ink); overflow-wrap: anywhere; }
+.doc-link-health h3 { margin: var(--space-2) 0 0; color: var(--fg-1); font: var(--font-weight-strong) var(--font-size-body)/1.3 var(--font-text); }
+.pref-summary { margin-left: 0; color: var(--fg-2); }
+.pref-message { margin-top: var(--space-2); color: var(--warn-ink); overflow-wrap: anywhere; }
 .pref-message:empty { display: none; }
 
-.settings .setting-row select { min-height: var(--touch); max-width: 100%; padding-inline: var(--space-2); border: var(--hairline-width) solid var(--settings-edge); border-radius: var(--radius-2); background: var(--surface-1); color: var(--fg); font: inherit; }
-@media (hover: hover) { .settings .setting-row select:enabled:hover { border-color: var(--fg-quiet); } }
+.settings .setting-row select { min-height: var(--touch); max-width: 100%; padding-inline: var(--space-2); border: 1px solid var(--settings-edge); border-radius: var(--radius-2); background: var(--bg-sheet); color: var(--fg-1); font: inherit; }
+@media (hover: hover) { .settings .setting-row select:enabled:hover { border-color: var(--fg-3); } }
 .doc-preference-settings .pref-act { flex-basis: 100%; padding-top: 0; }
 .doc-preference-settings [role="status"]:empty { display: none; }
 
@@ -103,10 +103,10 @@ label.setting-row { cursor: pointer; transition: background-color var(--duration
   max-width: 100%;
   min-height: var(--touch);
   padding: var(--space-1) var(--space-2);
-  border: var(--hairline-width) solid var(--settings-edge);
+  border: 1px solid var(--settings-edge);
   border-radius: var(--radius-2);
-  background: var(--surface-1);
-  color: var(--fg);
+  background: var(--bg-sheet);
+  color: var(--fg-1);
   font: inherit;
 }
 .standing-job-fields textarea { width: 100%; resize: vertical; }
@@ -117,13 +117,13 @@ label.setting-row { cursor: pointer; transition: background-color var(--duration
 
 #signIns ul, #claudeConnections ul { margin: 0; padding: 0; list-style: none; }
 #signIns > .btn, #claudeConnections > .btn { margin-top: var(--space-3); }
-#signIns > [role="status"], #claudeConnections > [role="status"] { margin: var(--space-2) 0 0; color: var(--fg-muted); }
+#signIns > [role="status"], #claudeConnections > [role="status"] { margin: var(--space-2) 0 0; color: var(--fg-2); }
 #signIns > [role="status"]:empty, #claudeConnections > [role="status"]:empty { display: none; }
-.sign-ins-current { display: inline-block; margin-inline-start: var(--space-2); padding: 0 var(--space-2); border: var(--hairline-width) solid var(--settings-edge); border-radius: var(--radius-round); color: var(--fg-muted); font-size: var(--font-size-1); }
+.sign-ins-current { display: inline-block; margin-inline-start: var(--space-2); padding: 0 var(--space-2); border: 1px solid var(--settings-edge); border-radius: var(--radius-round); color: var(--fg-2); font-size: var(--font-size-small); }
 .sign-ins-confirm { box-sizing: border-box; max-width: 420px; padding: var(--space-5); }
 .sign-ins-confirm h3 { margin: 0 0 var(--space-4); overflow-wrap: anywhere; }
 .sign-ins-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); }
-.sign-ins-confirm .btn:not(.btn-danger) { border-color: color-mix(in srgb, var(--fg-quiet) 75%, var(--surface-1)); }
+.sign-ins-confirm .btn:not(.btn-danger) { border-color: color-mix(in srgb, var(--fg-3) 75%, var(--bg-sheet)); }
 
 /* A link inside a sentence stays a sentence; a touch screen still gets a 44px target for it. */
 @media (pointer: coarse) {
@@ -146,17 +146,17 @@ label.setting-row { cursor: pointer; transition: background-color var(--duration
   .app-layout-main > .settings {
     height: 100%;
     grid-template: minmax(0, 1fr) / 12.5rem minmax(0, 1fr);
-    border: var(--hairline-width) solid var(--hairline);
-    border-radius: var(--panel-radius);
-    background: var(--surface-1);
+    border: 1px solid var(--line-1);
+    border-radius: var(--radius-3);
+    background: var(--bg-sheet);
     overflow: clip;
   }
   .settings > :is(.settings-nav, .settings-panes) { grid-row: 1; }
-  .settings-nav { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-2); border-inline-end: var(--hairline-width) solid var(--hairline); }
+  .settings-nav { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-2); border-inline-end: 1px solid var(--line-1); }
   .settings-nav ul { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
-  .settings-nav ul + ul { padding-block-start: var(--space-2); border-block-start: var(--hairline-width) solid var(--hairline); }
-  .settings-nav a { display: flex; align-items: center; min-height: var(--touch); padding-inline: var(--space-3); border-radius: var(--radius-2); color: var(--fg-muted); font-size: var(--font-size-1); font-weight: var(--font-weight-strong); text-decoration: none; transition: background-color var(--duration-hover) var(--ease-out), color var(--duration-hover) var(--ease-out); }
-  @media (hover: hover) { .settings-nav a:hover { background: var(--surface-2); color: var(--fg); } }
+  .settings-nav ul + ul { padding-block-start: var(--space-2); border-block-start: 1px solid var(--line-1); }
+  .settings-nav a { display: flex; align-items: center; min-height: var(--touch); padding-inline: var(--space-3); border-radius: var(--radius-2); color: var(--fg-2); font-size: var(--font-size-small); font-weight: var(--font-weight-strong); text-decoration: none; transition: background-color var(--duration-hover) var(--ease-out), color var(--duration-hover) var(--ease-out); }
+  @media (hover: hover) { .settings-nav a:hover { background: var(--bg-raised); color: var(--fg-1); } }
   /* The group last jumped to is marked by an edge and a fill, never an outline, so focus stays distinct. */
   .settings:has(#app-status:target) a[href="#app-status"],
   .settings:has(#openOn:target) a[href="#openOn"],
@@ -170,9 +170,9 @@ label.setting-row { cursor: pointer; transition: background-color var(--duration
   .settings:has(#docAssistant:target) a[href="#docAssistant"],
   .settings:has(#docPreferences:target) a[href="#docPreferences"],
   .settings:has(#docApprovals:target) a[href="#docApprovals"] {
-    background: var(--surface-3);
-    box-shadow: inset 0 0 0 var(--hairline-width) var(--fg-quiet);
-    color: var(--fg);
+    background: var(--bg-overlay);
+    box-shadow: inset 0 0 0 1px var(--fg-3);
+    color: var(--fg-1);
   }
   /* The index lists only the groups this sign-in shows. */
   .settings:has(#dateReminderSettings:empty) li:has(> a[href="#dateReminderSettings"]),
@@ -210,8 +210,8 @@ label.setting-row { cursor: pointer; transition: background-color var(--duration
     flex: none;
     height: 0;
   }
-  :is(.settings-nav, .settings-panes)::before { top: 0; order: -1; margin-block-end: calc(-1 * var(--hairline-width)); border-block-end: var(--hairline-width) solid var(--fg-quiet); }
-  :is(.settings-nav, .settings-panes)::after { bottom: 0; margin-block-start: auto; border-block-start: var(--hairline-width) solid var(--fg-quiet); }
+  :is(.settings-nav, .settings-panes)::before { top: 0; order: -1; margin-block-end: calc(-1 * 1px); border-block-end: 1px solid var(--fg-3); }
+  :is(.settings-nav, .settings-panes)::after { bottom: 0; margin-block-start: auto; border-block-start: 1px solid var(--fg-3); }
   .settings-nav::before { top: calc(-1 * var(--space-2)); margin-inline: calc(-1 * var(--space-2)); }
   .settings-nav::after { bottom: calc(-1 * var(--space-2)); margin-inline: calc(-1 * var(--space-2)); }
   @container scroll-state(scrollable: top) {
@@ -234,11 +234,11 @@ label.setting-row { cursor: pointer; transition: background-color var(--duration
     scrollbar-width: none;
   }
   .settings-pane > * { flex: none; }
-  .settings-pane + .settings-pane { border-inline-start: var(--hairline-width) solid var(--hairline); }
+  .settings-pane + .settings-pane { border-inline-start: 1px solid var(--line-1); }
   .settings-panes::before, .settings-panes::after { content: none; }
   .settings-pane::before, .settings-pane::after { content: ""; position: sticky; z-index: 2; display: none; flex: none; height: 0; }
-  .settings-pane::before { top: 0; order: -1; margin-block-end: calc(-1 * var(--hairline-width)); border-block-end: var(--hairline-width) solid var(--fg-quiet); }
-  .settings-pane::after { bottom: 0; margin-block-start: auto; border-block-start: var(--hairline-width) solid var(--fg-quiet); }
+  .settings-pane::before { top: 0; order: -1; margin-block-end: calc(-1 * 1px); border-block-end: 1px solid var(--fg-3); }
+  .settings-pane::after { bottom: 0; margin-block-start: auto; border-block-start: 1px solid var(--fg-3); }
   @container scroll-state(scrollable: top) {
     .settings-pane::before { display: block; }
   }
