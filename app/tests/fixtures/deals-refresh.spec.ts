@@ -122,7 +122,7 @@ test("a Client portal link keeps Overview selected when the deal read fails", as
 for (const [path, ready] of [
   [local, "footer #boardAsOf"],
   [national, "footer #nationalUpdated"],
-  ["/search?mode=live", "#appSyncTime"],
+  ["/search?mode=live", "#appStatusLine .app-live-status"],
   ["/notifications?mode=live", "#feedState"],
 ] as const) {
   test(`Engine pages skip the old activity feed at ${path}`, async ({ page }) => {
@@ -130,6 +130,10 @@ for (const [path, ready] of [
     await page.goto(server.url + path);
     if (ready === "#feedState") {
       await expect(page.locator(ready)).toHaveAttribute("data-state", /^(?!loading$)/);
+    } else if (ready === "#appStatusLine .app-live-status") {
+      // Search reads nothing until a query, so the status line's live channel is its ready signal.
+      await expect(page.getByRole("searchbox", { name: "Name, email or domain" })).toBeVisible();
+      await expect(page.locator(ready)).toBeAttached();
     } else {
       await expect(page.locator(ready)).toHaveText(updated);
     }
@@ -167,7 +171,11 @@ test("The Notifications bookmark opens Updates and refreshes its Engine activity
   const requests = await mockReads(page);
   await page.goto(`${server.url}/notifications?mode=live`);
   await expect(page).toHaveURL(/\/updates\?mode=live$/);
-  await expect(page.getByRole("heading", { name: "Who did what" })).toBeVisible();
+  await page
+    .getByRole("group", { name: "Updates views" })
+    .getByRole("button", { name: "Activity", exact: true })
+    .click();
+  await expect(page.getByRole("heading", { name: "Who did what" })).toBeAttached();
   await expect(page.locator("#activityList")).toContainText("Review the demo layout");
   const { activity, updates } = requests;
   await page.locator("#retryRead").click();

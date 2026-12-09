@@ -1,17 +1,21 @@
 import { test } from "@e2e-dev/web";
 import { expect } from "e2e";
 
-test("W1 shell shows footer freshness and keeps its controls across a reload", async ({ app, browser, screen }) => {
+test("W1 shell shows status line freshness and keeps its controls across a reload", async ({
+  app,
+  browser,
+  screen,
+}) => {
   const expectTodayUpdate = async () => {
-    const stamp = browser.locator("footer #appSyncTime");
-    await expect(stamp).toBeVisible();
-    await expect(stamp).toHaveText(/^Updated \d{1,2}:\d{2} (AM|PM)$/);
-    await expect(browser.locator("#appToday time#appSyncTime")).toHaveCount(0);
+    const statusLine = browser.locator("footer#appStatusLine");
+    await expect(statusLine).toBeVisible();
+    await expect(statusLine).toContainText(/Updated \d{1,2}:\d{2} (AM|PM)/);
+    await expect(browser.locator("#appToday")).toHaveCount(0);
   };
   await app.open("/?actor=dell");
 
-  await expect(browser.locator("#selfAvatar")).toHaveText("D");
-  await expect(browser.locator("#appToday")).toBeHidden();
+  await expect(browser.locator("#selfAvatarInitial")).toHaveText("D");
+  await expect(browser.locator("#appToday")).toHaveCount(0);
   await app.open("/invoices?actor=dell");
   await expectTodayUpdate();
   if (!(await browser.locator("[data-pref=theme]").isVisible())) await browser.locator("#selfAvatar").tap();
@@ -47,8 +51,10 @@ test("W1 a live session signs in as its partner and signs out with its token", a
   });
   await app.open("/?mode=live");
 
-  await expect(browser.locator("#selfAvatar")).toHaveText("D");
+  await expect(browser.locator("#selfAvatarInitial")).toHaveText("D");
   await expect(browser.locator("#selfAvatar")).toHaveAttribute("aria-label", "Dell: account and settings");
+  // A partner's first live visit to Home opens the walkthrough over the page.
+  await screen.getByRole("button", "Skip walkthrough").tap();
   await browser.locator("#selfAvatar").tap();
   await expect(browser.locator("#accountMenu")).toBeVisible();
   await screen.getByText("Sign out", { exact: true }).tap();

@@ -17,11 +17,12 @@ test("Invoices switch all statuses and inspect original invoice facts", async ({
     await expect(button).toHaveAttribute("aria-pressed", "true");
   }
   await page.locator(".invoice-row").first().click();
-  await expect(page.locator("#invoiceDetail")).toBeVisible();
-  await page.locator("#invoiceOriginal summary").click();
-  await expect(page.locator("#invoiceOriginalFacts")).not.toBeEmpty();
+  const facts = page.locator("#invoiceDetailFacts");
+  await expect(facts).toBeVisible();
+  for (const fact of ["#invoiceDealName", "#invoiceDetailStatus"]) await expect(page.locator(fact)).not.toBeEmpty();
+  await expect(page.getByRole("region", { name: "Payment history", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Close invoice", exact: true }).click();
-  await expect(page.locator("#invoiceDetail")).toBeHidden();
+  await expect(facts).toBeHidden();
 });
 
 test("Invoices search, reset and refresh without marking a payment", async ({ page }) => {
@@ -31,9 +32,10 @@ test("Invoices search, reset and refresh without marking a payment", async ({ pa
   await expect(search).toBeVisible();
   await search.fill("No matching synthetic invoice");
   await expect(page.locator(".invoice-row")).toHaveCount(0);
-  await page.getByRole("button", { name: "Clear filters", exact: true }).click();
+  await expect(page.getByText("No invoices match", { exact: true })).toBeVisible();
+  await search.clear();
   await expect(page.locator(".invoice-row").first()).toBeVisible();
-  await page.getByRole("button", { name: "Refresh invoices", exact: true }).click();
+  await page.getByRole("button", { name: /^Refresh invoices/ }).click();
   await expect(page.locator("#invoiceRows")).toHaveAttribute("aria-busy", "false");
   await expect(page.locator(".invoice-row").first()).toBeVisible();
 });

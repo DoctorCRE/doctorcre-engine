@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { test as base, expect } from '@playwright/test';
 import { ownedServer as startFixtureServer } from '../../test/fixture-probe.ts';
-import { controlFloor } from '../../test/control-floor.ts';
+import { targetFloor } from './target-floor.ts';
 import { steadyHistory } from '../../test/steady-history.ts';
 
 const test = base.extend({ page: async ({ page }, use) => use(steadyHistory(page)) });
@@ -130,7 +130,8 @@ test('opening a deal replaces the board with a workspace and Back restores its s
   await page.route('**/data/board-seed.json', route => route.fulfill({json:seed}));
   await page.setViewportSize({width:390,height:844});
   await page.goto(`${server.url}/deals`);
-  await page.locator('#dealView').selectOption('list');
+  // A phone shows only the grouped board; the List view is a computer's.
+  await expect(page.locator('#dealView [data-view="board"]')).toHaveAttribute('aria-pressed', 'true');
   const deal = page.locator('.card-open:visible').last();
   const name = await deal.innerText();
   await page.evaluate(() => document.fonts.ready);
@@ -146,7 +147,7 @@ test('opening a deal replaces the board with a workspace and Back restores its s
   await expect(page.getByRole('tab', { name: 'Overview', exact: true })).toHaveAttribute('aria-selected', 'true');
   await page.getByRole('button', { name: 'Back to deals' }).click();
   await expect(page.locator('#main')).toBeVisible();
-  await expect(page.locator('#dealView')).toHaveValue('list');
+  await expect(page.locator('#dealView [data-view="board"]')).toHaveAttribute('aria-pressed', 'true');
   await expect.poll(async () => Math.abs((await page.evaluate(() => scrollY)) - scroll)).toBeLessThanOrEqual(1);
   expect(await page.locator('#kanban').evaluate(board => ({top:board.scrollTop,left:board.scrollLeft}))).toEqual(boardScroll);
   await page.goForward();
@@ -264,7 +265,7 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test.des
         expect(await event.evaluate(el => el.getBoundingClientRect().top)).toBeLessThan(700);
       }
       const targets = await page.getByRole('tab').evaluateAll(tabs => tabs.map(tab => ({ width: tab.getBoundingClientRect().width, height: tab.getBoundingClientRect().height })));
-      const floor = controlFloor(width);
+      const floor = targetFloor(width);
       for (const target of targets) { expect(target.width).toBeGreaterThanOrEqual(floor); expect(target.height).toBeGreaterThanOrEqual(floor); }
       const path = testInfo.outputPath(`workspace-${width}-${theme}-${tab}.png`);
       // A full-page capture repeats fixed bars mid-page and hides rows behind them; hide them so every row is visible.

@@ -56,13 +56,19 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) {
     await page.setViewportSize({ width, height: width === 1440 ? 900 : 844 });
     await page.addInitScript(theme => localStorage.setItem('doctorcre.visual-preferences', JSON.stringify({ theme })), theme);
     await page.goto(`${server.url}/deals`);
-    await expect(page.locator('#dealView')).toHaveValue('board');
+    const view = name => page.locator(`#dealView [data-view="${name}"]`);
+    await expect(view('board')).toHaveAttribute('aria-pressed', 'true');
     await page.locator('body').evaluate(() => document.fonts.ready);
     await page.screenshot({ path: testInfo.outputPath(`local-deals-${width}-${theme}.png`), animations: 'disabled' });
-    await page.locator('#dealView').selectOption('list');
-    await expect(page.locator('#dealView')).toHaveValue('list');
-    await page.locator('#dealView').selectOption('board');
-    await expect(page.locator('#dealView')).toHaveValue('board');
+    // A phone shows only the grouped board; the List view is a computer's.
+    if (width <= 760) {
+      await expect(page.locator('#dealView')).toBeHidden();
+      return;
+    }
+    await view('list').click();
+    await expect(view('list')).toHaveAttribute('aria-pressed', 'true');
+    await view('board').click();
+    await expect(view('board')).toHaveAttribute('aria-pressed', 'true');
   });
 }
 
@@ -73,16 +79,17 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) {
       await page.addInitScript(theme => localStorage.setItem('doctorcre.visual-preferences', JSON.stringify({ theme })), theme);
     });
 
-    test(width === 390 ? 'page tabs have their own row' : 'page tabs share the top bar', async ({ page }) => {
+    test(width === 390 ? 'page tabs have their own row' : 'page controls sit in the 40px band', async ({ page }) => {
       await page.goto(`${server.url}/deals`);
       const search = page.getByRole('button', { name: /Search and quick switcher/ });
       await expect(search).toBeVisible();
       await expect(page.locator('#boardChips button').first()).toBeVisible();
+      const views = page.getByRole('region', { name: 'Page controls' });
+      await expect(views.locator('#boardChips')).toBeVisible();
       if (width !== 390) {
-        await expect(page.locator('.app-layout-topbar #appTabsSlot #boardChips')).toBeVisible();
+        expect((await views.boundingBox()).height, 'the band is always 40px').toBe(40);
         return;
       }
-      const views = page.getByRole('navigation', { name: 'Page controls' });
       const [viewBox, searchBox] = await Promise.all([views.boundingBox(), search.boundingBox()]);
       expect(searchBox.y + searchBox.height, 'Search fits above the page tabs').toBeLessThanOrEqual(viewBox.y);
       expect(viewBox.height, 'Deals tabs stay compact').toBeLessThanOrEqual(170);

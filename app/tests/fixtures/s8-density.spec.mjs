@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { readFile, mkdir } from 'node:fs/promises';
 import { relationshipNetworkFixture } from '../../js/relationship-network-fixture.js';
-import { controlFloor } from '../../test/control-floor.ts';
+import { targetFloor } from './target-floor.ts';
 
 const root = new URL('../../', import.meta.url);
 const at = '2026-10-04T17:00:00Z';
@@ -55,12 +55,14 @@ for (const width of [1440, 390]) for (const theme of ['dark', 'light']) {
     test('Deals lists keep touch targets and metadata readable', async ({ page }) => {
       await page.goto('http://localhost/deals');
       await expect(page.locator('.kanban-card').first()).toBeVisible();
-      await page.locator('#dealView').selectOption('list');
-      await capture(page, 'deals-list');
-      const row = page.locator('.deal-row').filter({ hasNot: page.locator('.auto-move') }).first();
+      // A phone shows only the grouped board; the List view is a computer's.
+      const phone = width <= 760;
+      if (!phone) await page.locator('#dealView [data-view="list"]').click();
+      await capture(page, phone ? 'deals-board' : 'deals-list');
+      const row = page.locator(phone ? '.kanban-column .kanban-card' : '.deal-row').filter({ hasNot: page.locator('.auto-move') }).first();
       const target = row.getByRole('button').first();
-      expect((await target.boundingBox()).height).toBeGreaterThanOrEqual(controlFloor(width));
-      await expect(row.locator('.next-line')).toBeVisible();
+      expect((await target.boundingBox()).height).toBeGreaterThanOrEqual(targetFloor(width));
+      if (!phone) await expect(row.locator('.next-line')).toBeVisible();
       const bounds = await row.boundingBox();
       for (const slot of await row.locator('.work-card-title, .work-card-meta, .deal-stage, .deal-row-next').all()) {
         const box = await slot.boundingBox();

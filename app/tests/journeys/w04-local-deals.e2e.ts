@@ -24,7 +24,7 @@ test("W4 Local Deals board moves a deal and undoes only the move just made", asy
   await browser.route("**/data/board-seed.json", (route) => route.fulfill({ json: seed }));
   await app.open("/deals");
 
-  await expect(browser.locator("#pageTitle")).toHaveText("Local Deals");
+  await expect(browser.locator("#pageTitle")).toHaveText("Deals");
   await expect(browser.locator(".kanban-column")).toHaveCount(7);
   await expect(browser.locator("footer #boardAsOf")).toContainText("Updated");
   const prospects = browser.locator("#prospectsLane [data-collapse-stage]");
@@ -35,20 +35,23 @@ test("W4 Local Deals board moves a deal and undoes only the move just made", asy
   await expect(prospects).toHaveAttribute("aria-expanded", "false");
   await prospects.tap();
   await expect(prospects).toHaveAttribute("aria-expanded", "true");
-  await expect(browser.locator(".board-actions #addDealOpen")).toBeVisible();
+  await expect(browser.locator(".deals-header-actions #addDealOpen")).toBeVisible();
   await expect(browser.locator("#kanban [data-add-to]")).toHaveCount(0);
   await expect(browser.locator('[data-column="negotiation"] [data-id="d14"] .auto-move')).toHaveCount(0);
-  await browser.locator("#dealView").selectOption("List");
-  const negotiating = '.deal-list [data-column="negotiation"]';
-  await expect(browser.locator(`${negotiating} h3`)).toContainText("Negotiating");
-  await expect(browser.locator(`${negotiating} .deal-row[data-id="d14"]`)).toBeVisible();
-  await expect(browser.locator('.deal-row[data-id="d14"] .auto-move')).toContainText("Moved automatically: LOI sent");
-  await expect(browser.locator('.deal-row[data-id="d14"] [data-undo]')).toHaveCount(0);
-  await browser.locator("#dealView").selectOption("Board");
+  // A phone shows only the grouped board; the List view is a computer's.
+  const phone = await browser.evaluate(() => innerWidth <= 760);
+  if (!phone) {
+    await browser.locator('#dealView [data-view="list"]').tap();
+    const negotiating = '.deal-list [data-column="negotiation"]';
+    await expect(browser.locator(`${negotiating} h3`)).toContainText("Negotiating");
+    await expect(browser.locator(`${negotiating} .deal-row[data-id="d14"]`)).toBeVisible();
+    await expect(browser.locator('.deal-row[data-id="d14"] .auto-move')).toContainText("Moved automatically: LOI sent");
+    await expect(browser.locator('.deal-row[data-id="d14"] [data-undo]')).toHaveCount(0);
+    await browser.locator('#dealView [data-view="board"]').tap();
+  }
 
   await expect(browser.locator('[data-id="d14"] [data-undo]')).toHaveCount(0);
 
-  const phone = await browser.evaluate(() => innerWidth <= 760);
   const move = async () => {
     if (phone) {
       // Phones use the deal path; HTML drag remains desktop-only.

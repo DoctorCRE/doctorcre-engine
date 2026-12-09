@@ -20,13 +20,13 @@ const test = base.extend({
 });
 
 const screens = [
-  { name: "Leads", path: "/leads", title: "Leads · DoctorCRE", more: false },
-  { name: "Deals", path: "/deals", title: "Deals · DoctorCRE", more: false },
-  { name: "Vendors", path: "/vendors", title: "Vendors · DoctorCRE", more: false },
-  { name: "Clients", path: "/clients", title: "Clients · DoctorCRE", more: true },
-  { name: "Relationships", path: "/relationships", title: "Relationships · DoctorCRE", more: true },
-  { name: "Invoices", path: "/invoices", title: "Invoices · DoctorCRE", more: true },
-  { name: "Home", path: "/", title: /^(?:\([1-9]\d*\) )?Home · DoctorCRE$/, more: false },
+  { name: "Leads", path: "/leads", title: "Leads · DoctorCRE" },
+  { name: "Deals", path: "/deals", title: "Deals · DoctorCRE" },
+  { name: "Vendors", path: "/vendors", title: "Vendors · DoctorCRE" },
+  { name: "Clients", path: "/clients", title: "Clients · DoctorCRE" },
+  { name: "Relationships", path: "/relationships", title: "Relationships · DoctorCRE" },
+  { name: "Invoices", path: "/invoices", title: "Invoices · DoctorCRE" },
+  { name: "Home", path: "/", title: /^(?:\([1-9]\d*\) )?Home · DoctorCRE$/ },
 ];
 
 for (const screen of screens) {
@@ -45,11 +45,6 @@ for (const screen of screens) {
     };
     await visit(() => page.goto(screen.path === "/" ? "/leads" : "/"));
     const navigation = page.getByRole("navigation", { name: "Primary navigation" });
-    if (screen.more) {
-      const more = navigation.getByRole("button", { name: "More", exact: true });
-      await more.click();
-      await expect(more).toHaveAttribute("aria-expanded", "true");
-    }
     await visit(() => navigation.getByRole("link", { name: screen.name, exact: true }).click());
     await expect(page).toHaveURL(screen.path);
     await expect(page).toHaveTitle(screen.title);

@@ -10,6 +10,10 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) {
     await page.goto('http://localhost/leads');
     await page.getByRole('button', { name: 'Show territory', exact: true }).click();
     const marker = page.locator('.market-marker');
+    // A computer opens the first lead beside the board on arrival; hover only previews and never changes the pane.
+    const paneLead = () => page.locator('#leadDetail').evaluate(pane => pane.open ? pane.querySelector('#detailTitle').textContent : null);
+    await expect.poll(paneLead).toBe(width > 760 ? 'Dr. Example 1' : null);
+    const shown = await paneLead();
     await marker.hover();
     const preview = page.getByRole('tooltip');
     await expect(preview).toBeVisible();
@@ -18,7 +22,7 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) {
     await expect(preview).toContainText('Market area only');
     await expect(preview).toContainText('Dr. Example 1');
     await expect(preview).toContainText('Dr. Example 2');
-    await expect(page.locator('#leadDetail')).toBeHidden();
+    expect(await paneLead()).toBe(shown);
     await expect(page.locator('#marketFilter')).toHaveValue('');
     const box = await preview.boundingBox();
     expect(box.x).toBeGreaterThanOrEqual(0);
