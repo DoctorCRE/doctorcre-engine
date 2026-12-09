@@ -16,6 +16,8 @@ Today's Schedule shows Central time and marks ended, current, and next meetings.
 
 Deal Board shows Active, Negotiating, Site Selection, and Closing Soon for non-parked Local Deals from Research onward. Lead Board shows Hot Leads, Engaged, and ETL Sent. The Lead Board uses the Opportunity stage as its interim measure for ETL Sent. A failed read shows its own status and keeps any figures already loaded.
 
+From Monday 06:30 through Wednesday 23:59 Central, the Monday Morning Territory Radar card follows the boards. It shows the week, the Top Don't-Miss count, stories and stage moves, and up to three top signals with corridor, a Moved from badge, confidence, and Pinned or Watching. Each signal opens on [Territory Radar](territory-radar.md), and Open Territory Radar opens the weekly snapshot. A missed Sunday harvest shows a warning with the last finish time. A quiet week shows one line and a link to All Signals. The card reads on its own: with no snapshot stored it stays hidden, and a failed read shows Retry and keeps any snapshot already loaded. Collapsing it lasts for that week in the browser session. Sign-out removes it at once.
+
 The desktop queue and day rail scroll independently. When the sidebar takes up room at 1280 pixels, Today's Schedule opens from the header. On a phone, the Next strip precedes the queue and the board figures follow it. Tapping a move opens its detail sheet with the actions at the bottom.
 
 ## Email and Inbox
