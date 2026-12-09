@@ -289,22 +289,28 @@ export function createRadarHttp({
 } = {}) {
 	const hosts = new Map<string, Host>();
 
-	async function isPublicDestination(url: URL): Promise<boolean> {
+	async function checkPublicDestination(
+		url: URL,
+	): Promise<{ allowed: true } | { allowed: false; error_kind: FailureKind }> {
 		const hostname = url.hostname
 			.replace(/^\[|\]$/g, "")
 			.toLowerCase()
 			.replace(/\.$/, "");
-		if (isLocalName(hostname)) return false;
-		if (isIP(hostname)) return isPublicIp(hostname);
-		try {
-			const addresses = await lookup(hostname, { all: true, verbatim: true });
-			return (
-				addresses.length > 0 &&
-				addresses.every(({ address }) => isPublicIp(address))
-			);
-		} catch {
-			return false;
-		}
+		const rejected = { allowed: false, error_kind: "http_error" } as const;
+		if (isLocalName(hostname)) return rejected;
+		if (isIP(hostname))
+			return isPublicIp(hostname) ? { allowed: true } : rejected;
+		const addresses = await lookup(hostname, {
+			all: true,
+			verbatim: true,
+		}).then(
+			(found) => found,
+			() => [],
+		);
+		return addresses.length > 0 &&
+			addresses.every(({ address }) => isPublicIp(address))
+			? { allowed: true }
+			: rejected;
 	}
 
 	async function send<T>({
@@ -397,8 +403,9 @@ export function createRadarHttp({
 			) {
 				return { kind: "failed", error_kind: "http_error" };
 			}
-			if (!(await isPublicDestination(url)))
-				return { kind: "failed", error_kind: "http_error" };
+			const destination = await checkPublicDestination(url);
+			if (!destination.allowed)
+				return { kind: "failed", error_kind: destination.error_kind };
 			const host = hosts.get(url.hostname) ?? {
 				pending: Promise.resolve(),
 				blocked: false,
