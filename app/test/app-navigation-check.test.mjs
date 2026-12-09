@@ -51,12 +51,12 @@ test("the shared navigation has one stable set of destinations, including every 
   const { appShellMarkup, activeDestination } = await import("../js/navigation.js");
   for (const route of Object.keys(routes)) {
     const html = appShellMarkup(route);
-    const labels = [...html.matchAll(/data-app-nav-item[^>]*aria-label="([^"]+)"/g)].map((match) => match[1]);
+    const desktop = html.match(/<nav[^>]+id="appShellNavigation"[^>]*>(.*?)<\/nav>/s)[1];
+    const labels = [...desktop.matchAll(/data-app-nav-item[^>]*aria-label="([^"]+)"/g)].map((match) => match[1]);
     assert.deepEqual(labels, expected, `${route}: same order and items`);
     assert.doesNotMatch(html, />Agent (?:Room|Queue)<\/a>/);
-    const current = navigationItems.some(item => item.href === activeDestination(route))
-      || ["/search", "/doc-chats", "/settings"].includes(route);
-    assert.equal((html.match(/aria-current="page"/g) || []).length, Number(current), `${route}: current when present in navigation`);
+    const current = navigationItems.some(item => item.href === activeDestination(route));
+    assert.equal((desktop.match(/aria-current="page"/g) || []).length, Number(current), `${route}: current when present in navigation`);
   }
 });
 

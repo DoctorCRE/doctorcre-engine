@@ -30,7 +30,7 @@ button:disabled { cursor: not-allowed; opacity: 0.55; }
 .capture { color: var(--fg); font-size: var(--font-size-1); }
 .icon-button { display: grid; place-items: center; min-width: var(--touch); min-height: var(--touch); border: var(--hairline-width) solid var(--hairline); border-radius: var(--radius-2); background: transparent; color: inherit; font-size: var(--font-size-3); line-height: 1; }
 .icon-button:hover { border-color: var(--hairline-strong); background: var(--surface-2); }
-.offline { position: sticky; top: 0; z-index: 45; padding: var(--space-2) var(--space-4); border-bottom: var(--hairline-width) solid var(--status-warn); background: var(--surface-1); color: var(--status-warn-ink); font-size: var(--font-size-1); text-align: center; }
+.offline { position: sticky; top: 0; z-index: 45; padding: var(--space-2) var(--space-4); border: 1px solid var(--ring); background: var(--surface-1); color: var(--status-warn-ink); font-size: var(--font-size-1); text-align: center; }
 
 /* ------------------------------------------------------------ page head */
 .shell { max-width: 1320px; margin: 0 auto; padding: var(--space-5) var(--space-5) var(--space-7); }
@@ -281,18 +281,17 @@ tr.parked .park-button { border-color: var(--hairline-strong); color: var(--fg);
 
 /* ------------------------------------------------------------ confirmations, toast */
 body:has(#confirmDock:not([hidden])) { --confirm-clearance: calc(var(--touch) + 2 * var(--space-1) + 2 * var(--space-2) + 4 * var(--hairline-width) + 2 * var(--space-3)); }
-body:has(#confirmDock:not([hidden])) :is(.app-layout-center, .app-layout-sidebar, .app-layout-today) { padding-bottom: var(--confirm-clearance); }
 body.has-app-layout:has(#confirmDock:not([hidden])) .toast { bottom: calc(var(--layout-bottom) + var(--confirm-clearance)); }
 .confirm-dock { position: fixed; left: calc(var(--layout-rail, 0px) + var(--space-3)); right: var(--space-3); bottom: calc(var(--layout-bottom, 0px) + var(--space-3)); z-index: 80; display: flex; gap: var(--space-2); overflow: auto; padding: var(--space-2); border: var(--hairline-width) solid var(--hairline-strong); border-radius: var(--radius-3); background: var(--surface-2); box-shadow: var(--shadow-overlay); }
 .confirm-chip { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-2); border: var(--hairline-width) solid var(--hairline); border-radius: var(--radius-2); font-size: var(--font-size-1); white-space: nowrap; }
 .confirm-chip button { min-height: var(--touch); padding: 0 var(--space-3); border: var(--hairline-width) solid var(--hairline-strong); border-radius: var(--radius-2); background: var(--surface-1); color: var(--fg); font-weight: var(--font-weight-strong); }
 .confirm-chip .yes { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
 .confirm-chip .skip-confirm { color: var(--fg-muted); }
-.toast { position: fixed; left: 50%; bottom: var(--space-5); z-index: 120; padding: var(--space-2) var(--space-4); border: var(--hairline-width) solid var(--hairline-strong); border-radius: var(--radius-2); background: var(--surface-3); color: var(--fg); box-shadow: var(--shadow-overlay); font-size: var(--font-size-1); opacity: 0; pointer-events: none; transform: translate(-50%, 8px); transition: opacity 800ms var(--ease-out); }
+.toast { position: fixed; left: 50%; bottom: var(--space-5); z-index: 120; padding: var(--space-2) var(--space-4); border: var(--hairline-width) solid var(--hairline-strong); border-radius: var(--radius-2); background: var(--surface-3); color: var(--fg); box-shadow: var(--shadow-overlay); font-size: var(--font-size-1); opacity: 0; pointer-events: none; transform: translate(-50%, 8px); transition: opacity var(--duration-press) var(--ease-out); }
 .toast[popover] { top: auto; margin: 0; max-width: calc(100vw - 24px); }
 .toast.is-leaving:has([data-undo]) { pointer-events: auto; }
 .toast.is-leaving { opacity: 0; pointer-events: none; transform: translate(-50%, 0); }
-.toast.show:not(.is-leaving) { opacity: 1; pointer-events: auto; transform: translate(-50%, 0); }
+.toast.show:not(.is-leaving) { opacity: 1; pointer-events: auto; }
 .toast button { margin-left: var(--space-3); border: 0; background: transparent; color: var(--fg); font-weight: var(--font-weight-strong); text-decoration: underline; text-underline-offset: 3px; }
 
 /* ------------------------------------------------------------ dialogs and forms */
@@ -403,18 +402,18 @@ body.has-app-layout:has(#confirmDock:not([hidden])) .toast { bottom: calc(var(--
 /* ------------------------------------------------------------ Color Assist */
 /* Pattern encoding: every status keeps its word or glyph, and also gets a shape
    that survives without colour (dashed for attention, double for overdue,
-   dotted for parked, hatching for a highlighted surface). */
-:root[data-color-assist="on"] tr.attention { box-shadow: none; border-left: 4px dashed var(--status-warn); background-image: repeating-linear-gradient(135deg, transparent 0 7px, color-mix(in srgb, var(--status-warn) 14%, transparent) 7px 9px); }
-:root[data-color-assist="on"] tr.overdue { box-shadow: none; border-left: 5px double var(--status-danger); }
-:root[data-color-assist="on"] tr.attention.overdue { border-left: 5px double var(--status-danger); }
-:root[data-color-assist="on"] tr.parked { border-left: 4px dotted var(--fg-muted); }
-:root[data-color-assist="on"] .due.soon { padding-bottom: 2px; border-bottom: 2px dashed currentColor; }
-:root[data-color-assist="on"] .due.over { padding: 2px var(--space-1); border: 3px double currentColor; border-radius: var(--radius-1); }
-:root[data-color-assist="on"] .stat.risk { border: 3px double var(--status-danger); background-image: repeating-linear-gradient(135deg, transparent 0 7px, color-mix(in srgb, var(--status-danger) 12%, transparent) 7px 9px); }
+   dotted for parked). */
+:root[data-color-assist="on"] tr.attention { box-shadow: none; outline: 1px dashed var(--ring); outline-offset: -1px; }
+:root[data-color-assist="on"] tr.overdue { box-shadow: none; outline: 3px double var(--ring); outline-offset: -3px; }
+:root[data-color-assist="on"] tr.attention.overdue { outline: 3px double var(--ring); outline-offset: -3px; }
+:root[data-color-assist="on"] tr.parked { outline: 1px dotted var(--ring); outline-offset: -1px; }
+:root[data-color-assist="on"] .due.soon { outline: 1px dashed var(--ring); outline-offset: -1px; }
+:root[data-color-assist="on"] .due.over { padding: 2px var(--space-1); outline: 3px double var(--ring); outline-offset: -3px; border-radius: var(--radius-1); }
+:root[data-color-assist="on"] .stat.risk { outline: 3px double var(--ring); outline-offset: -3px; }
 :root[data-color-assist="on"] .badge { border-style: dashed; }
-:root[data-color-assist="on"] .account-card[data-pulse="overdue"] { border: 3px double var(--status-danger); }
-:root[data-color-assist="on"] .account-card[data-pulse="attention"] { border-style: dashed; border-color: var(--status-warn); }
-:root[data-color-assist="on"] .account-metrics .is-alert { padding-left: var(--space-2); border-left: 3px double var(--status-danger); }
+:root[data-color-assist="on"] .account-card[data-pulse="overdue"] { outline: 3px double var(--ring); outline-offset: -3px; }
+:root[data-color-assist="on"] .account-card[data-pulse="attention"] { outline: 1px dashed var(--ring); outline-offset: -1px; }
+:root[data-color-assist="on"] .account-metrics .is-alert { outline: 3px double var(--ring); outline-offset: -3px; }
 
 /* ------------------------------------------------------------ phone */
 /* QA batch 1: at phone width the strips scroll inside their own regions, never the page. */
@@ -495,3 +494,18 @@ body.has-app-layout:has(#confirmDock:not([hidden])) .toast { bottom: calc(var(--
 
 .skip:not(:focus) { clip-path: inset(50%); }
 .skip:focus { min-width: var(--touch); min-height: var(--touch); align-content: center; }
+
+[data-color-assist="on"] :is(tr.attention, tr.overdue) td:first-child::before,
+[data-color-assist="on"] :is(.stat.risk, .account-metrics .is-alert)::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-inline-end: var(--space-1);
+  background-color: var(--warn);
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+}
+[data-color-assist="on"] :is(tr.overdue td:first-child, .stat.risk, .account-metrics .is-alert)::before {
+  background-color: var(--danger);
+  clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+}

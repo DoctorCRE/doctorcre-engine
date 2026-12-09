@@ -27,9 +27,10 @@ export const routeEntries = [
 ];
 export const routeContract = {
   schema: "doctorcre-app-routes.v1",
-  version: "1.31.0",
+  version: "1.32.0",
   routes: Object.fromEntries(routeEntries.map(([path, asset]) => [path, asset])),
   redirects: {
+  "/reports": "/?view=charts",
   "/workspace": "/",
   "/pipeline": "/deals?view=board",
   "/business": "/",
@@ -51,23 +52,35 @@ const retiredPages = new Set([
 ]);
 export const isRetiredPage = (path) => retiredPages.has(path) || path.startsWith("/control-room/") || path.startsWith("/design/");
 
-export const navigationItems = [
-  { label: "Home", href: "/" },
-  { label: "Deals", href: "/deals" },
-  { label: "Leads", href: "/leads" },
-  { label: "Marketing", href: "/marketing" },
-  { label: "Vendors", href: "/vendors" },
-  { label: "Calendar", href: "/calendar", secondary: true },
-  { label: "Clients", href: "/clients", secondary: true },
-  { label: "Relationships", href: "/relationships", secondary: true },
-  { label: "Invoices", href: "/invoices", secondary: true },
-  { label: "Closing anniversaries", href: "/leases", secondary: true },
-  { label: "Updates", href: "/updates", secondary: true },
+export const navigationGroups = [
+  { label: "", items: [
+    { label: "Home", href: "/" },
+    { label: "Updates", href: "/updates" },
+    { label: "Calendar", href: "/calendar" },
+    { label: "Ask Doc", href: "/doc-chats" },
+  ] },
+  { label: "Pipeline", items: [
+    { label: "Deals", href: "/deals" },
+    { label: "Leads", href: "/leads" },
+    { label: "Invoices", href: "/invoices" },
+  ] },
+  { label: "People", items: [
+    { label: "Clients", href: "/clients" },
+    { label: "Vendors", href: "/vendors" },
+    { label: "Relationships", href: "/relationships" },
+  ] },
+  { label: "Practice", items: [
+    { label: "Marketing", href: "/marketing" },
+    { label: "Knowledge", href: "/knowledge" },
+    { label: "Reports", href: "/reports" },
+  ] },
 ];
 
+export const navigationItems = navigationGroups.flatMap(({ items }) => items);
+
 export const switcherUtilityPages = [
-  { label: "Knowledge", href: "/knowledge" },
   { label: "Inbox", href: "/inbox" },
+  { label: "Closing anniversaries", href: "/leases" },
   { label: "Review workflows", href: "/review-workflows" },
   { label: "Search", href: "/search" },
   { label: "Settings", href: "/settings" },
@@ -75,6 +88,7 @@ export const switcherUtilityPages = [
 
 export const sectionForRoute = {
   "/review-workflows": "/",
+  "/leases": "/clients",
   "/doc/conversations/:conversation_id/turns/:msg_id": "/doc-chats",
   "/inbox": "/",
   "/inbox/card/:item_id": "/",

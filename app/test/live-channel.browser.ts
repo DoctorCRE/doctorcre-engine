@@ -9,7 +9,7 @@ import { chromium } from "./browser-harness.mjs";
 const captures = "out/test-artifacts/live-channel";
 const hint = "Changes show when you come back to this tab or reload";
 
-test("the live channel warning fits the shared top bar in both themes", { timeout: 120_000 }, async (t) => {
+test("the live channel warning fits the shared status line in both themes", { timeout: 120_000 }, async (t) => {
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),
     env: {
@@ -45,24 +45,24 @@ test("the live channel warning fits the shared top bar in both themes", { timeou
           else socket.send(JSON.stringify({ type: "hello", epoch: "demo", seq: 0 }));
         });
         await page.goto(`${server.origin}/deals?mode=live`);
-        const topbar = page.getByRole("region", { name: "App controls" });
-        const warning = topbar.getByText("Not live", { exact: true });
-        await topbar.getByRole("link", { name: "Ask Doc" }).waitFor();
+        const statusLine = page.locator("#appStatusLine");
+        const warning = statusLine.getByText("Not live", { exact: true });
+        await statusLine.waitFor();
         assert.equal(await warning.isVisible(), false);
         for (let attempt = 1; attempt <= 9; attempt++) {
           await expect.poll(() => attempts).toBe(attempt);
           if (attempt < 9) await page.clock.fastForward(61_000);
         }
         await warning.waitFor();
-        assert.equal(await topbar.locator(".app-live-status").getAttribute("title"), hint);
+        assert.equal(await statusLine.locator(".app-live-status").getAttribute("title"), hint);
         assert.equal(await page.locator("html").getAttribute("data-theme"), theme);
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
         assert.equal(await warning.evaluate((node) => getComputedStyle(node).whiteSpace), "nowrap");
-        const box = await topbar.boundingBox();
+        const box = await statusLine.boundingBox();
         const mark = await warning.boundingBox();
         assert.ok(box && mark && mark.x >= box.x && mark.x + mark.width <= box.x + box.width);
         assert.ok(mark.y >= box.y && mark.y + mark.height <= box.y + box.height);
-        await topbar.screenshot({ path: `${captures}/${width}-${theme}.png` });
+        await statusLine.screenshot({ path: `${captures}/${width}-${theme}.png` });
 
         await page.evaluate(() => window.dispatchEvent(new Event("focus")));
         await warning.waitFor({ state: "hidden" });

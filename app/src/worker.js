@@ -276,8 +276,8 @@ function secure(response, path, portalOrigin = null) {
     "default-src 'self'", "base-uri 'none'", "object-src 'none'", `frame-ancestors ${tourEditor ? "'self'" : "'none'"}`,
     `form-action 'self'${portalOrigin ? ` ${portalOrigin}` : ''}`, scriptSource,
     // The sandboxed srcdoc website preview inherits this page's style policy.
-    `style-src 'self' https://fonts.googleapis.com${path === "/doc-chats.html" ? " 'unsafe-inline'" : ""}`,
-    "font-src 'self' https://fonts.gstatic.com",
+    `style-src 'self'${path === "/doc-chats.html" ? " 'unsafe-inline'" : ""}`,
+    "font-src 'self'",
     // Ask Doc previews a chosen photo from a local object URL before it is sent.
     `img-src 'self' data:${path === "/doc-chats.html" ? " blob:" : ""}`,
     "connect-src 'self' http://127.0.0.1:4682", "worker-src 'self'",

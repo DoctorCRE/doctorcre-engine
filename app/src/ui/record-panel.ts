@@ -1,6 +1,7 @@
 import * as z from "zod";
 import { isStorageUnavailable, reportAppFailure } from "./failure-report.ts";
 import { hasOpenModal, isReopenRecordShortcut } from "./keyboard-shortcuts.ts";
+import { pane, type RecordDetail } from "./primitives/pane.ts";
 import { mountSinceLastVisit, type SinceLastVisitHandle } from "./since-last-visit.tsx";
 
 type RecordKind = "deal" | "lead" | "client" | "vendor";
@@ -13,7 +14,10 @@ export type PanelSelection = { parent: Reference<BesideKind> } & (
   | { source: Reference; item?: Reference }
 );
 
-export type PanelRead = { kind: "ready"; title: string; render(body: HTMLElement): void } | { kind: "unavailable" };
+export type PanelRead =
+  | { kind: "ready"; title: string; render(body: HTMLElement): void }
+  | { kind: "detail"; record: RecordDetail }
+  | { kind: "unavailable" };
 
 type Mode = "beside" | "native" | "page";
 type Route = { mode: "host" } | { mode: Mode; selection: PanelSelection | null };
@@ -247,6 +251,8 @@ export function mountRecordPanel(options: Options) {
   visitHost.className = "shared-record-panel-visit";
   visitHost.hidden = true;
   body.className = "shared-record-panel-body";
+  header.className = "v2-pane-band";
+  for (const control of [expand, returnButton, close, retry]) control.classList.add("v2-btn", "v2-btn--quiet");
   header.append(title, expand, returnButton, close);
   panel.replaceChildren(header, visitHost, body);
 
@@ -301,6 +307,8 @@ export function mountRecordPanel(options: Options) {
     disposeVisit();
     expand.hidden = true;
     body.replaceChildren();
+    header.classList.remove("record-detail-heading");
+    panel.classList.remove("has-record-detail");
     if (selection.mode === "host" || !partner || leaving) return;
     if (!selection.selection) {
       title.textContent = "Record unavailable";
@@ -316,9 +324,23 @@ export function mountRecordPanel(options: Options) {
         title.textContent = "Record unavailable";
         return;
       }
-      title.textContent = result.title;
-      result.render(body);
-      expand.hidden = selection.mode !== "beside" || selection.selection.parent.kind === "home_item";
+      if (result.kind === "detail") {
+        title.textContent = result.record.title;
+        header.classList.add("record-detail-heading");
+        panel.classList.add("has-record-detail");
+        body.append(
+          pane({
+            record: result.record,
+            onClose: () => {
+              void closeRecord();
+            },
+          }),
+        );
+      } else {
+        title.textContent = result.title;
+        result.render(body);
+        expand.hidden = selection.mode !== "beside" || selection.selection.parent.kind === "home_item";
+      }
       const parent = selection.selection.parent;
       if (
         options.visitRequest &&

@@ -277,3 +277,21 @@ small, .small { font-size: var(--font-size-1); color: var(--fg-muted); }
 .commission-installment-form label { display: grid; gap: var(--space-1); min-inline-size: 0; color: var(--fg-muted); font-size: var(--font-size-1); }
 .commission-installment-form input { min-inline-size: 0; min-block-size: var(--touch); max-inline-size: 100%; }
 .commission-installment-form .btn { justify-self: start; min-block-size: var(--touch); }
+
+/* Keep a shape cue on status readings when the Color Assist palette is active. */
+[data-color-assist="on"] .orb:is([data-state="healthy"], [data-state="attention"], [data-state="urgent"]) {
+  inline-size: 8px;
+  block-size: 8px;
+  border: 0;
+  outline: 0;
+  background-color: var(--ok);
+}
+[data-color-assist="on"] .orb[data-state="attention"] {
+  background-color: var(--warn);
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+}
+[data-color-assist="on"] .orb[data-state="attention"]::after { content: none; }
+[data-color-assist="on"] .orb[data-state="urgent"] {
+  background-color: var(--danger);
+  clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+}

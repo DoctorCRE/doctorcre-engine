@@ -1,5 +1,5 @@
 const zone = "America/Chicago";
-function localParts(date: Date) {
+export function centralWallTime(date: Date) {
   const parts = new Intl.DateTimeFormat("sv-SE", {
     timeZone: zone,
     year: "numeric",
@@ -12,9 +12,9 @@ function localParts(date: Date) {
   const get = (type: string) => parts.find((part) => part.type === type)?.value || "";
   return `${get("year")}-${get("month")}-${get("day")}T${get("hour")}:${get("minute")}`;
 }
-export const centralToday = (now: Date) => localParts(now).slice(0, 10);
+export const centralToday = (now: Date) => centralWallTime(now).slice(0, 10);
 export function tomorrowCentral(now: Date) {
-  const date = new Date(`${localParts(now).slice(0, 10)}T12:00:00Z`);
+  const date = new Date(`${centralWallTime(now).slice(0, 10)}T12:00:00Z`);
   date.setUTCDate(date.getUTCDate() + 1);
   return `${date.toISOString().slice(0, 10)}T09:00`;
 }
@@ -23,7 +23,7 @@ export function centralInstant(value: string) {
   const wall = Date.parse(`${value}:00Z`);
   const candidates = [5, 6]
     .map((offset) => new Date(wall + offset * 3600000))
-    .filter((date) => localParts(date) === value);
+    .filter((date) => centralWallTime(date) === value);
   if (candidates.length !== 1) throw Error("Choose a time outside the daylight-saving clock change.");
   const chosen = candidates[0];
   if (!chosen) throw Error("Choose a valid return time.");

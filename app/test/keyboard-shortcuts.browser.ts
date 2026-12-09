@@ -221,7 +221,9 @@ for (const width of [390, 1440])
         "j or ↓Next card (Home, Deals)",
         "k or ↑Previous card (Home, Deals)",
         "EnterOpen the selected card",
-        "EDone (Home)",
+        "SpaceOpen the reading pane",
+        "ETake the selected action",
+        "FOpen filters",
         "SSnooze (Home)",
       ]);
       assert.equal(await dialog.locator("tr td:first-child kbd").first().textContent(), "g");
@@ -252,7 +254,9 @@ for (const width of [390, 1440])
 
 test("closing the shortcut list returns focus to the element that had it", async (t) => {
   const page = await open(t, "/");
-  const home = page.getByRole("navigation", { name: "Primary navigation" }).locator(":scope > a").first();
+  const home = page
+    .getByRole("navigation", { name: "Primary navigation" })
+    .getByRole("link", { name: "Home", exact: true });
   await home.focus();
   await page.keyboard.press("?");
   await helpDialog(page).getByRole("button", { name: "Close keyboard shortcuts" }).click();
@@ -687,7 +691,7 @@ async function keepsArrows(control: Locator, name: string) {
   assert.equal(await isFocused(control), true, `${name} keeps focus`);
 }
 
-test("ArrowDown and ArrowUp stay with the More list, the account menu and an open Home item", async (t) => {
+test("ArrowDown and ArrowUp stay with the sidebar, the account menu and an open Home item", async (t) => {
   const page = await open(t, "/");
   await page.locator("[data-inbox-row] h3 a:visible").first().waitFor();
   await page.evaluate(() => {
@@ -696,8 +700,7 @@ test("ArrowDown and ArrowUp stay with the More list, the account menu and an ope
     review.innerHTML = '<button id="shortcutReviewButton" type="button">Send</button>';
     document.querySelector("[data-inbox-row]")?.append(review);
   });
-  await page.locator(".app-shell-more-toggle").click();
-  await keepsArrows(page.locator(".app-shell-more-list a").locator("visible=true").first(), "the More list");
+  await keepsArrows(page.locator("#appShellNavigation a").first(), "the sidebar");
   await page.locator("#selfAvatar").click();
   await keepsArrows(
     page.locator("#accountMenu button, #accountMenu a").locator("visible=true").first(),
@@ -706,19 +709,18 @@ test("ArrowDown and ArrowUp stay with the More list, the account menu and an ope
   await keepsArrows(page.locator("#shortcutReviewButton"), "an open Home item");
 });
 
-test("ArrowDown and ArrowUp stay with the Today drawer on Relationships", async (t) => {
-  const page = await open(t, "/relationships?mode=live", {
-    before: async (page) => {
-      await page.addInitScript(() => localStorage.setItem("doctorcre:today:/relationships", "open"));
-    },
-  });
-  await page.locator("#appToday").waitFor({ state: "visible" });
-  await keepsArrows(page.locator("#appToday button, #appToday a").locator("visible=true").first(), "the Today drawer");
+test("ArrowDown and ArrowUp stay with the refresh control on Relationships", async (t) => {
+  const page = await open(t, "/relationships?mode=live");
+  const refresh = page.locator("#appStatusLine [data-layout-refresh]");
+  assert.equal(await page.locator("#appToday").count(), 0);
+  if (await refresh.isVisible()) await keepsArrows(refresh, "the status line");
 });
 
 test("j and k do nothing on a page without cards", async (t) => {
   const page = await open(t, "/leads");
-  const home = page.getByRole("navigation", { name: "Primary navigation" }).locator(":scope > a").first();
+  const home = page
+    .getByRole("navigation", { name: "Primary navigation" })
+    .getByRole("link", { name: "Home", exact: true });
   await home.focus();
   const prevented = await page.evaluate(() =>
     ["j", "k"].map((key) => {
@@ -819,13 +821,13 @@ test("E and S do nothing in a text box or an open item", async (t) => {
   assert.equal(await page.locator("[data-inbox-row] h3 a:visible").first().getAttribute("aria-expanded"), "true");
 });
 
-test("? lists E Done (Home) and S Snooze (Home)", async (t) => {
+test("? lists the selected action and Snooze shortcuts", async (t) => {
   const page = await open(t, "/");
   await page.keyboard.press("?");
   const dialog = helpDialog(page);
   await dialog.waitFor();
   const rows = await dialog.getByRole("row").evaluateAll((nodes) => nodes.map((node) => node.textContent ?? ""));
-  assert.equal(rows.includes("EDone (Home)"), true);
+  assert.equal(rows.includes("ETake the selected action"), true);
   assert.equal(rows.includes("SSnooze (Home)"), true);
 });
 

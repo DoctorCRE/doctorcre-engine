@@ -109,7 +109,7 @@ for (const width of PHONES) {
     const page = await open(t, width, 844);
     await routeLeads(page);
     await page.goto("http://localhost/leads");
-    await page.locator("#leadBoard .lead-card").first().click();
+    await page.locator("#leadBoard .lead-card .lead-open").first().click();
     for (const link of [page.locator('#detailBody a[href^="tel:"]'), page.locator('#detailBody a[href^="mailto:"]')]) {
       const box = await link.boundingBox();
       assert.ok(box && box.height >= 44, `${await link.textContent()} is ${box?.height}px tall`);

@@ -1,5 +1,6 @@
 import { isStorageUnavailable, reportAppFailure } from "./failure-report.ts";
 import { blocksShortcut } from "./keyboard-input.ts";
+import { icon } from "./primitives/icons.ts";
 
 type CreateKind = "prospect" | "deal";
 type RecordKind = "step" | "note" | "critical-date";
@@ -91,11 +92,11 @@ export function takeQuickAdd(deal: string | null): DealAction | null {
 export function createQuickAddButton(root: Document) {
   const button = root.createElement("button");
   button.type = "button";
-  button.className = "quick-add-trigger";
+  button.className = "quick-add-trigger v2-btn v2-btn--quiet v2-btn--icon";
   button.dataset.quickAddTrigger = "";
   button.setAttribute("aria-label", "Quick add");
   button.setAttribute("aria-haspopup", "dialog");
-  button.textContent = "+";
+  button.append(icon("plus"));
   return button;
 }
 

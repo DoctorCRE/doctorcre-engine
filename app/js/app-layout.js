@@ -1,84 +1,61 @@
 import { TOUCH_LAYOUT } from './touch-layout.js';
-import { resolveDealroomBoot } from './boot-mode.js';
-import { mountAutoRefresh, updatedLabel } from './auto-refresh.mjs';
+import { activeDestination } from './navigation.js';
 
-const waiting = '<span class="skeleton-line"></span><span class="skeleton-line short"></span>';
-const DRAWN_NO_TODAY_PATHS = new Set([
-  '/deals',
-  '/clients',
-  '/leads',
-  '/marketing',
-  '/vendors',
-  '/updates',
-  '/notifications',
-  '/settings',
-  '/doc-chats',
-]);
-function hasGenericToday(pathname, search, hasCalendarPanel) {
-  if (hasCalendarPanel) return false;
-  if (pathname === '/' && new URLSearchParams(search).get('view') !== 'charts') return false;
-  return !DRAWN_NO_TODAY_PATHS.has(pathname) && !pathname.startsWith('/doc/conversations/');
-}
+const REFRESH_ICON = '<svg class="app-shell-icon app-refresh-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8m0-5v5h-5"/></svg>';
 
-const SIDEBAR_ICON = '<svg class="app-shell-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>';
-const TODAY_ICON = '<svg class="app-shell-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';
-const REFRESH_ICON = '<svg class="app-shell-icon app-refresh-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg>';
-
-function createAppLayout(root, title = '', genericToday) {
-  const todayContent = `<section class="calendar-panel" aria-label="Meetings"><h3>Meetings</h3><div id="appScheduleSlot" role="status" aria-busy="true">${waiting}</div><div id="appMeetingReviews" hidden></div></section>
-      <section aria-labelledby="appRemindersTitle"><h3 id="appRemindersTitle">Dated reminders</h3><div id="appTodayOwners" hidden></div><div id="appTodayLate" hidden><h4>Late</h4><div id="appTodayNeeds"></div></div><div id="appTodayNext" role="status" aria-busy="true">${waiting}</div></section>
-      <button type="button" id="appTodayRetry" class="app-layout-item" hidden>Retry Today</button>`;
+function createAppLayout(root, title) {
   const layout = root.createElement('div');
   layout.id = 'appLayout';
   layout.className = 'app-layout';
-  layout.innerHTML = `<aside id="appSidebar" class="app-layout-sidebar"><div class="app-layout-sidebar-head"><h2></h2><button type="button" data-layout-close="sidebar" aria-label="Close workspace">‹</button></div></aside>
-    <div class="app-layout-center"><div id="appTopbar" class="app-layout-topbar" role="region" aria-label="App controls"><button type="button" id="appSidebarToggle" aria-label="Workspace sidebar" aria-controls="appSidebar" aria-expanded="false" title="Workspace sidebar">${SIDEBAR_ICON}</button><span class="app-layout-title"></span><button type="button" id="appTodayToggle" aria-label="Today sidebar" aria-controls="appToday" aria-expanded="true" title="Today">${TODAY_ICON}</button></div><div class="app-layout-tabbar" role="navigation" aria-label="Page controls"><div id="appTabsSlot" class="app-layout-tabs" role="group"></div></div><div id="appToolsSlot" class="app-layout-tools"></div><div id="appMainSlot" class="app-layout-main"></div><footer class="app-freshness">${genericToday ? '<time id="appSyncTime" hidden></time>' : ''}</footer></div>
-    <aside id="appToday" class="app-layout-today" aria-labelledby="appTodayTitle"><div class="app-layout-sidebar-head"><h2 id="appTodayTitle">Today</h2><button type="button" data-layout-close="today" aria-label="Close Today">›</button></div><p id="appConnection" role="status" hidden></p>${todayContent}</aside>
-    <button class="app-layout-scrim" id="appDrawerScrim" type="button" aria-label="Close sidebar" hidden></button>`;
-  layout.querySelector('#appSidebar').setAttribute('aria-label', `${title} workspace`);
+  layout.innerHTML = `<div id="appSheet" class="app-layout-center">
+    <header id="appTopbar" class="app-layout-topbar" role="region" aria-label="App controls"><h1 class="app-layout-title"></h1><div id="appActionsSlot"></div></header>
+    <div class="app-layout-tabbar" aria-label="Page controls"><div id="appTabsSlot" class="app-layout-tabs" role="group"></div><div id="appToolsSlot" class="app-layout-tools"></div></div>
+    <div id="appMainSlot" class="app-layout-main"></div>
+    <footer id="appStatusLine" class="app-freshness v2-status-line"><button id="appSyncRefresh" class="v2-btn v2-btn--ghost" type="button" aria-label="Refresh workspace" hidden>${REFRESH_ICON}</button><div id="appFreshnessSlot"></div><div id="appStatusFacts"></div></footer>
+  </div>`;
+  layout.querySelector('.app-layout-title').textContent = title;
   layout.querySelector('#appTabsSlot').setAttribute('aria-label', `${title} views`);
-  layout.querySelector('#appSidebar h2').textContent = layout.querySelector('.app-layout-title').textContent = title;
   return layout;
 }
 
-// Slots contain the page's original nodes, not copies. IDs, listeners, drafts and
-// lazy tab reads therefore retain their existing owner across layout changes.
+// Move the original nodes so page listeners, pending edits and reads keep their owners.
 export function mountAppLayout(root, host, pathname) {
   if (root.getElementById('appLayout')) return;
-  const win = root.defaultView || globalThis.window;
-  const pageKey = pathname === '/deals' ? '/deals' : pathname;
-  const calendarPanel = pathname === '/calendar' && root.getElementById('dayPanel');
-  const genericToday = hasGenericToday(pathname, win.location.search, Boolean(calendarPanel));
-  if (!genericToday) delete root.documentElement.dataset.firstToday;
-  const title = pathname === '/' ? 'Home' : pathname === '/vendors' ? 'Vendors' : pathname === '/clients' ? 'Clients' : pathname === '/deals' ? 'Local Deals' : root.title.split('·')[0].trim() || root.querySelector('main h1, .page-kicker')?.textContent.trim();
-  const engineToday = root.documentElement.hasAttribute('data-home-today-from-engine');
-  const layout = createAppLayout(root, title, genericToday);
+  const win = root.defaultView;
+  if (!win) return;
+  const current = activeDestination(pathname, win.location.search);
+  const label = host.querySelector('[aria-current="page"][data-app-nav-item]')?.getAttribute('aria-label');
+  const title = (current === '/reports' ? 'Reports' : label) ?? root.title.split('·')[0].trim();
+  const layout = createAppLayout(root, title);
   host.after(layout);
   const skip = root.querySelector('.skip');
-  if (skip) host.querySelector('header')?.prepend(skip);
+  if (skip) root.body.prepend(skip);
   const main = layout.querySelector('#appMainSlot');
-  // Modals and fixed feedback belong to the viewport, outside page regions.
   root.querySelectorAll('.record-backdrop, aside.record-panel, .room-toast').forEach(node => root.body.append(node));
-  // Lift declarative page slots before putting the remaining page into main.
-  const pageViews = layout.querySelector('#appTabsSlot');
   const slots = {
     title: layout.querySelector('.app-layout-title'),
-    tabs: pageViews,
-    actions: pageViews,
+    tabs: layout.querySelector('#appTabsSlot'),
+    actions: layout.querySelector('#appActionsSlot'),
     sidebar: layout.querySelector('#appToolsSlot'),
-    freshness: layout.querySelector('.app-freshness'),
-    moves: !engineToday && genericToday && layout.querySelector('#appToday'),
+    freshness: layout.querySelector('#appFreshnessSlot'),
+    status: layout.querySelector('#appStatusFacts'),
   };
   for (const node of [...root.querySelectorAll('[data-layout-slot]')]) {
     const slot = node.dataset.layoutSlot;
     const target = slots[slot];
     if (!target) continue;
-    if (slot === 'title') { node.classList.add('app-layout-title'); target.replaceWith(node); slots.title = node; }
-    else target.append(node);
+    if (slot === 'title') {
+      node.classList.add('app-layout-title');
+      target.replaceWith(node);
+      slots.title = node;
+    } else target.append(node);
   }
-  // A page heading lifted into the toolbar row would repeat the top bar title, so it becomes that title.
   const toolsHeading = layout.querySelector('#appToolsSlot h1');
-  if (toolsHeading && !root.querySelector('[data-layout-slot="title"]')) { toolsHeading.classList.add('app-layout-title'); slots.title.replaceWith(toolsHeading); slots.title = toolsHeading; }
+  if (toolsHeading && !root.querySelector('[data-layout-slot="title"]')) {
+    toolsHeading.classList.add('app-layout-title');
+    slots.title.replaceWith(toolsHeading);
+    slots.title = toolsHeading;
+  }
   for (const node of [...root.body.children]) {
     if (node === host || node === layout || ['SCRIPT','DIALOG'].includes(node.tagName) || node.matches('.app-first-loading, .app-shell-account-menu, .skip, .toast, .receipt-dock, .record-backdrop, aside.record-panel, .room-toast')) continue;
     const focusedSearch = pathname === '/search' && node.contains(root.getElementById('searchQuery')) && node.contains(root.activeElement);
@@ -101,136 +78,15 @@ export function mountAppLayout(root, host, pathname) {
     else main.append(node);
   }
   root.body.classList.add('has-app-layout');
-  const pageRefresh = layout.querySelector('[data-layout-slot="status"] [data-layout-refresh]');
-  const pageMoves = layout.querySelector('[data-layout-slot="moves"]');
-  const phone = win.matchMedia(pathname === "/leads" ? "(max-width:1023px)" : TOUCH_LAYOUT);
-  // Desktop tabs share the top bar with the title until they would wrap or squeeze it; then, like the phone, they get their own row.
-  const topbar = layout.querySelector('#appTopbar');
-  const tabbar = layout.querySelector('.app-layout-tabbar');
-  const crowded = node => node.scrollWidth > node.clientWidth + 1 || node.offsetHeight > topbar.clientHeight;
-  // A page can hand its title links to the phone's tab row, leaving its heading as the title,
-  // unless that heading only repeats the current link and is hidden.
+  const phone = win.matchMedia(TOUCH_LAYOUT);
   const phoneTabs = [...slots.title.querySelectorAll('[data-phone-slot="tabs"]')];
   const placeTabs = () => {
-    const home = phone.matches && !slots.title.querySelector('h1.repeats-page') ? pageViews : slots.title;
-    for (const node of phoneTabs) if (node.parentNode !== home) home.prepend(node);
-    // Re-inserting the row would drop focus from a control inside it, so it moves only when misplaced.
-    if (!phone.matches) {
-      if (slots.title.nextElementSibling !== pageViews) slots.title.after(pageViews);
-      if (!crowded(slots.title) && !crowded(pageViews)) return;
-    }
-    if (tabbar.firstElementChild !== pageViews) tabbar.prepend(pageViews);
+    const target = phone.matches && !slots.title.querySelector('h1.repeats-page') ? slots.tabs : slots.title;
+    for (const node of phoneTabs) if (node.parentNode !== target) target.prepend(node);
   };
   placeTabs();
   phone.addEventListener('change', placeTabs);
-  // Moving the tabs never resizes the top bar, so watching it cannot loop; page scripts fill some tabs after mount.
-  if (win.ResizeObserver) new win.ResizeObserver(placeTabs).observe(topbar);
-  new win.MutationObserver(placeTabs).observe(pageViews, { childList: true, subtree: true, characterData: true });
-  if (phoneTabs.length) new win.MutationObserver(() => phone.matches && placeTabs()).observe(slots.title, { attributeFilter: ['class'], subtree: true });
-  // Today starts collapsed so each main view keeps the full width, and every page remembers its own choice.
-  // National Accounts and Monday review share /deals with the board but are pages of their own.
-  const view = pathname === '/deals' && { national: 'national', review: 'review', 'dropped-prospect': 'review' }[new URLSearchParams(win.location.search).get('view')];
-  const todayKey = `doctorcre:today:${pathname}${view ? `?view=${view}` : ''}`;
-  let sidebar = false, today = false, drawer = null;
-  let drawerOpener = null;
-  const background = new Map();
-  try {
-    const saved = win.localStorage.getItem(`doctorcre:sidebar:${pageKey}`);
-    if (!engineToday && saved !== null) sidebar = saved === 'open';
-    if (genericToday) {
-      const savedToday = win.localStorage.getItem(todayKey);
-      if (savedToday !== null) today = savedToday !== 'closed';
-    }
-  } catch (error) {
-    if (error?.name !== 'SecurityError' && error?.name !== 'QuotaExceededError')
-      console.warn('Could not read layout preferences', { name: error?.name });
-  }
-  const sidebarToggle = layout.querySelector('#appSidebarToggle'), todayToggle = layout.querySelector('#appTodayToggle');
-  const todayPanel = layout.querySelector('#appToday');
-  sidebarToggle.hidden = engineToday;
-  if (!genericToday) {
-    today = false;
-    todayToggle.remove();
-    // Keep the empty hidden host so the flagged desktop workspace still mounts without touching app-shell.js.
-    todayPanel.replaceChildren();
-    todayPanel.removeAttribute('aria-labelledby');
-    todayPanel.hidden = true;
-  }
-  const paint = () => {
-    layout.dataset.sidebar = sidebar ? 'open' : 'closed'; layout.dataset.today = today ? 'open' : 'closed'; layout.dataset.drawer = drawer || '';
-    const leftOpen = phone.matches ? drawer === 'sidebar' : sidebar;
-    const rightOpen = genericToday && (phone.matches ? drawer === 'today' : today);
-    layout.querySelector('#appSidebar').inert = !leftOpen;
-    todayPanel.inert = !rightOpen;
-    sidebarToggle.setAttribute('aria-expanded', String(leftOpen));
-    if (genericToday) todayToggle.setAttribute('aria-expanded', String(rightOpen));
-    layout.querySelectorAll('[data-layout-close]').forEach(button => button.setAttribute('aria-expanded', String(button.dataset.layoutClose === 'sidebar' ? leftOpen : rightOpen)));
-    layout.querySelector('#appDrawerScrim').hidden = !phone.matches || !drawer;
-    if (phone.matches && drawer) {
-      for (const node of [layout.querySelector('.app-layout-center'), ...root.body.children]) {
-        if (node === layout || node.tagName === 'DIALOG') continue;
-        if (!background.has(node)) background.set(node, node.inert);
-        node.inert = true;
-      }
-    } else {
-      for (const [node, inert] of background) node.inert = inert;
-      background.clear();
-    }
-  };
-  const openRegion = (region, opener = root.activeElement) => {
-    if (region === 'today' && !genericToday) return;
-    if (phone.matches) {
-      drawerOpener = opener;
-      drawer = region;
-    } else if (region === 'sidebar') sidebar = true;
-    else today = true;
-    paint();
-    if (phone.matches) layout.querySelector(`#${region === 'sidebar' ? 'appSidebar' : 'appToday'} button`).focus();
-  };
-  const toggle = region => {
-    if (region === 'today' && !genericToday) return;
-    if (phone.matches) { if (drawer === region) closeDrawer(); else openRegion(region); return; }
-    const isSidebar = region === 'sidebar';
-    if (isSidebar) sidebar = !sidebar;
-    else today = !today;
-    try {
-      win.localStorage.setItem(isSidebar ? `doctorcre:sidebar:${pageKey}` : todayKey, (isSidebar ? sidebar : today) ? 'open' : 'closed');
-    } catch (error) {
-      if (error?.name !== 'SecurityError' && error?.name !== 'QuotaExceededError')
-        console.warn('Could not save layout preferences', { name: error?.name });
-    }
-    paint();
-    if (region === 'sidebar' && !sidebar) sidebarToggle.focus();
-    if (region === 'today' && !today) todayToggle.focus();
-  };
-  const closeDrawer = () => {
-    const previous = drawer; drawer = null; paint();
-    if (previous) (drawerOpener?.isConnected && !drawerOpener.closest("[inert]") ? drawerOpener : previous === 'sidebar' ? sidebarToggle : todayToggle).focus();
-    drawerOpener = null;
-  };
-  layout.querySelector('#agendaButton')?.addEventListener('click', () => { if (phone.matches) closeDrawer(); });
-  sidebarToggle.onclick = () => toggle('sidebar');
-  if (genericToday) todayToggle.onclick = () => toggle('today');
-  layout.querySelector('#appDrawerScrim').onclick = closeDrawer;
-  layout.querySelectorAll('[data-layout-close]').forEach(button => button.onclick = () => phone.matches ? closeDrawer() : toggle(button.dataset.layoutClose));
-  root.addEventListener('keydown', event => {
-    if (!phone.matches || !drawer || root.querySelector('dialog:modal')) return;
-    if (event.key === 'Escape') { event.preventDefault(); closeDrawer(); }
-    if (event.key === 'Tab') {
-      const panel = layout.querySelector(drawer === 'sidebar' ? '#appSidebar' : '#appToday');
-      const focusable = [...panel.querySelectorAll(`a,button,input,select,textarea,[tabindex="0"]${drawer === 'today' ? ',summary' : ''}`)].filter(n => !n.disabled && n.getClientRects().length);
-      const first = focusable[0], last = focusable.at(-1);
-      if (!panel.contains(root.activeElement)) { event.preventDefault(); (event.shiftKey ? last : first)?.focus(); }
-      else if (event.shiftKey && root.activeElement === first) { event.preventDefault(); last?.focus(); }
-      else if (!event.shiftKey && root.activeElement === last) { event.preventDefault(); first?.focus(); }
-    }
-  });
-  phone.addEventListener('change', () => { drawer = null; paint(); });
-  paint();
-  root.addEventListener('doctorcre:open-today', () => {
-    if ((engineToday || !genericToday) && pageMoves) pageMoves.scrollIntoView({ block: 'start' });
-    else if (genericToday) openRegion('today');
-  });
+  if (phoneTabs.length) new win.MutationObserver(placeTabs).observe(slots.title, { attributeFilter: ['class'], subtree: true });
   // Page tab controllers retain selection and lazy reads. Give groups without
   // their own roving focus the same left/right keyboard affordance.
   const tabs = layout.querySelector('#appTabsSlot');
@@ -251,90 +107,16 @@ export function mountAppLayout(root, host, pathname) {
     event.preventDefault(); const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 : (i + (event.key === 'ArrowRight' ? 1 : -1) + items.length) % items.length;
     items[next]?.focus();
   });
-  if (calendarPanel && engineToday) tabbar.remove();
-  let fanOut = false;
-  let refreshToday = null;
-  const refreshButton = root.createElement('button');
-  refreshButton.id = 'appSyncRefresh';
-  refreshButton.type = 'button';
-  refreshButton.setAttribute('aria-label', 'Refresh workspace');
-  refreshButton.innerHTML = REFRESH_ICON;
-  (root.getElementById('accountWorkspaceControls') || layout.querySelector('.app-layout-sidebar-head')).append(refreshButton);
-  refreshButton.onclick = () => {
-    refreshToday?.();
-    fanOut = true;
-    try { root.querySelectorAll('[data-layout-refresh]').forEach(button => button.click()); } finally { fanOut = false; }
-  };
-  if (!genericToday) return;
-  const boot = resolveDealroomBoot(globalThis.location);
-  let client;
-  const homeToday = import('./ui-home-today.generated.js')
-    .then(module => module.mountHomeTodayPanel(layout.querySelector('#appToday'), async signal => {
-      // Imported here so Home, which has no Today panel, never downloads them.
-      const [{ createClient }, { scopedDeals }] = await Promise.all([import('./client.js'), import('./deal-review-model.js')]);
-      client ??= await createClient(boot.mode, { ...boot.options, docContext: false });
-      const deals = scopedDeals(await client.getBoard({ workspace: 'all', signal }), 'team');
-      if (!deals) throw new Error('Could not load meeting deals');
-      return deals;
-    }, { waiting })).catch(() => {
-      for (const [slot, message] of [['#appScheduleSlot', "Couldn't load meetings."], ['#appTodayNext', "Couldn't load dated reminders."]]) {
-        layout.querySelector(slot).textContent = message;
-        layout.querySelector(slot).setAttribute('aria-busy', 'false');
-      }
-      return null;
-    });
-  const connection = connected => {
-    connected = connected && win.navigator.onLine !== false;
-    const notice = layout.querySelector('#appConnection');
-    notice.hidden = connected;
-    const message = connected ? '' : 'Connection unavailable';
-    if (notice.textContent !== message) notice.textContent = message;
-  };
-  const failedRead = () => {
-    void homeToday.then(panel => panel?.clear(win.navigator.onLine === false ? 'offline' : 'unavailable'));
-    connection(false);
-  };
-  const lifetime = new AbortController();
-  const loadingRead = () => {
-    connection(true);
-    void homeToday.then(panel => panel?.clear('loading'));
-  };
-  const stampSyncTime = () => {
-    const observed = new Date().toISOString();
-    const stamp = layout.querySelector('#appSyncTime');
-    stamp.textContent = updatedLabel(observed);
-    stamp.dateTime = observed;
-    stamp.hidden = false;
-  };
-  const refresh = async ({ signal } = {}) => {
-    signal = signal ? AbortSignal.any([signal, lifetime.signal]) : lifetime.signal;
-    if (signal.aborted) return;
-    if (win.navigator.onLine === false) { failedRead(); return; }
-    const panel = await homeToday;
-    if (signal.aborted) return;
-    const connected = await panel?.refresh(signal);
-    if (!signal.aborted) {
-      connection(connected);
-      if (connected) stampSyncTime();
-    }
-  };
-  win.addEventListener('offline', failedRead);
-  const auto = mountAutoRefresh({ document:root, window:win, refresh, onResume:loadingRead, onError:failedRead });
-  refreshToday = () => auto.refresh();
-  layout.querySelector('#appTodayRetry').onclick = refreshToday;
-  pageRefresh?.addEventListener('click', () => { if (!fanOut) auto.refresh(); });
-  void homeToday.then(() => auto.refresh());
-  const invalidateSession = () => {
-    lifetime.abort();
-    auto.dispose();
-    failedRead();
-    void homeToday.then(panel => panel?.dispose());
-  };
-  win.addEventListener('doctorcre-session-invalidated', invalidateSession);
-  win.addEventListener('pagehide', () => {
-    lifetime.abort();
-    win.removeEventListener('doctorcre-session-invalidated', invalidateSession);
-    auto.dispose();
-    win.removeEventListener('offline', failedRead);
-  });
+  const sourceRefresh = [...root.querySelectorAll('[data-layout-refresh]')];
+  const refresh = layout.querySelector('#appSyncRefresh');
+  if (sourceRefresh.length === 1) {
+    const [original] = sourceRefresh;
+    refresh.replaceWith(original);
+    original.classList.add('app-status-refresh');
+  } else if (sourceRefresh.length > 1) {
+    refresh.hidden = false;
+    refresh.onclick = () => sourceRefresh.forEach(control => control.click());
+  }
+  const pageMoves = main.querySelector('[data-layout-slot="moves"]');
+  if (pageMoves) root.addEventListener('doctorcre:open-today', () => pageMoves.scrollIntoView({ block: 'start' }));
 }

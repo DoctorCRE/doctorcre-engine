@@ -1,0 +1,217 @@
+import type { ButtonKind } from "./button.ts";
+
+export function mountStatesGallery({
+  button,
+  decisionCard,
+  icon,
+  pane,
+  segmented,
+  sheet,
+  tag,
+}: typeof import("./index.ts")) {
+  const theme = new URLSearchParams(location.search).get("theme") === "light" ? "light" : "dark";
+  document.documentElement.dataset.theme = theme;
+  document.querySelector(`a[href="/states?theme=${theme}"]`)?.setAttribute("aria-selected", "true");
+
+  const el = <T extends keyof HTMLElementTagNameMap>(
+    tagName: T,
+    attributes: { class: string },
+    ...children: (string | Node)[]
+  ) => {
+    const node = document.createElement(tagName);
+    node.className = attributes.class;
+    node.append(...children);
+    return node;
+  };
+  const noop = () => {};
+  const proposal = {
+    finding: "The review date changed.",
+    change: "Set the next review to Thursday.",
+    source: { label: "Review notes" },
+    confirm: noop,
+    dismiss: noop,
+    undo: noop,
+  };
+  const record = {
+    eyebrow: "Invoice",
+    title: "Harbor Point",
+    facts: [{ label: "Due", value: "Thu, Dec 10" }],
+    actions: { primary: { label: "Mark paid", run: noop } },
+    doc: { proposal },
+  };
+  type State = (typeof states)[number][0];
+  const specimenButton = (kind: ButtonKind, label: string) => (state: State) =>
+    button({ kind, label, busy: state === "busy", disabled: state === "disabled" });
+  const statefulRow = (state: State) => {
+    const meta = el("span", { class: "v2-row-meta" }, tag("Review", "warn"));
+    const row = el("button", { class: "v2-row" }, el("span", { class: "v2-row-title" }, "Harbor Point"), meta);
+    if (state === "busy") {
+      const spinner = icon("spinner");
+      spinner.classList.add("v2-spinner");
+      meta.append(spinner);
+      row.setAttribute("aria-busy", "true");
+    }
+    return row;
+  };
+  const examples: [string, (state: State) => HTMLElement][] = [
+    ["Primary button", specimenButton("primary", "Confirm")],
+    ["Secondary button", specimenButton("secondary", "Filter")],
+    ["Quiet button", specimenButton("quiet", "Open")],
+    ["Ghost button", specimenButton("ghost", "Undo")],
+    [
+      "Icon button",
+      (state) =>
+        button({
+          kind: "quiet",
+          label: "Close",
+          icon: "close",
+          iconOnly: true,
+          busy: state === "busy",
+          disabled: state === "disabled",
+        }),
+    ],
+    [
+      "Segmented",
+      (state) =>
+        segmented({
+          label: "View",
+          options: [
+            { value: "all", label: "All" },
+            { value: "mine", label: "Mine", disabled: state === "disabled" },
+          ],
+          value: state === "selected" ? "mine" : "all",
+          onChange: noop,
+        }),
+    ],
+    ["Tab", () => el("button", { class: "v2-tab" }, "Details")],
+    [
+      "Tag",
+      () =>
+        el(
+          "div",
+          { class: "" },
+          tag("Ready", "ok"),
+          tag("Due soon", "warn"),
+          tag("Overdue", "danger"),
+          tag("New", "info"),
+          tag("On hold", "hold"),
+        ),
+    ],
+    [
+      "Chip",
+      () =>
+        el(
+          "span",
+          { class: "v2-chip" },
+          "Mine",
+          button({ kind: "quiet", label: "Remove filter", icon: "close", iconOnly: true }),
+        ),
+    ],
+    [
+      "Count",
+      () =>
+        el(
+          "span",
+          { class: "" },
+          el("span", { class: "v2-count" }, "24"),
+          " ",
+          el("span", { class: "v2-count v2-count--unread" }, "3"),
+        ),
+    ],
+    ["Avatar", () => el("span", { class: "v2-avatar" }, "A")],
+    [
+      "Field",
+      (state) => {
+        const input = el("input", { class: "v2-field" });
+        input.placeholder = "Find a record";
+        if (state === "active") {
+          input.setAttribute("aria-invalid", "true");
+          return el("div", { class: "" }, input, el("div", { class: "v2-field-error" }, "Enter a record name."));
+        }
+        if (state !== "busy") return input;
+        const spinner = icon("spinner");
+        spinner.classList.add("v2-spinner");
+        const wrap = el("span", { class: "v2-field-wrap" }, input, spinner);
+        wrap.setAttribute("aria-busy", "true");
+        return wrap;
+      },
+    ],
+    ["Row", statefulRow],
+    [
+      "Card",
+      () =>
+        el(
+          "button",
+          { class: "v2-card" },
+          el("span", { class: "v2-card-title" }, "Harbor Point"),
+          el("span", { class: "v2-card-meta" }, el("span", { class: "v2-avatar" }, "A"), tag("Overdue", "danger")),
+        ),
+    ],
+    [
+      "Lane",
+      (state) =>
+        el(
+          "div",
+          { class: "v2-lane v2-scroll" },
+          el("div", { class: "v2-lane-heading" }, "Negotiation ", el("span", { class: "v2-count" }, "1")),
+          statefulRow(state),
+        ),
+    ],
+    ["Pane", () => pane({ record, onClose: noop })],
+    ["Popover", () => el("div", { class: "v2-popover" }, el("button", { class: "v2-menu-item" }, "Mine"))],
+    ["Toast", () => el("div", { class: "v2-toast" }, "Saved", button({ kind: "ghost", label: "Undo" }))],
+    ["Status line", () => el("div", { class: "v2-status-line" }, "Updated 3:15 PM")],
+    [
+      "Phone sheet",
+      () => {
+        const phone = sheet({ record, onClose: noop });
+        return el("div", { class: phone.className }, ...phone.childNodes);
+      },
+    ],
+    ["Decision card", () => decisionCard(proposal)],
+    ["Calendar day", () => el("button", { class: "v2-day" }, "8")],
+    ["Phone tab", () => el("button", { class: "v2-phone-tab" }, icon("home", 20), "Home")],
+  ];
+
+  const states = [
+    ["rest", "Rest"],
+    ["hover", "Hover"],
+    ["focus", "Focus-visible"],
+    ["active", "Active"],
+    ["selected", "Selected"],
+    ["disabled", "Disabled"],
+    ["busy", "Busy"],
+  ] as const;
+  const stateHead = document.getElementById("stateHead");
+  for (const [, label] of states) {
+    const heading = el("th", { class: "" }, label);
+    heading.scope = "col";
+    stateHead?.append(heading);
+  }
+  for (const [label, render] of examples) {
+    const name = el("th", { class: "" }, label);
+    name.scope = "row";
+    const cells = states.map(([state]) => {
+      const example = render(state);
+      const controls =
+        example instanceof HTMLButtonElement || example instanceof HTMLInputElement
+          ? [example]
+          : [...example.querySelectorAll<HTMLButtonElement | HTMLInputElement>("button, input")];
+      const control = controls.find((node) => node.matches(".v2-btn--primary")) ?? controls.at(-1);
+      if (control) {
+        control.dataset.previewState = state;
+        if (state === "selected" && !control.matches("input, .v2-btn--primary")) {
+          control.setAttribute("aria-selected", "true");
+          control.classList.add("is-selected");
+        }
+        if (state === "disabled") control.disabled = true;
+        if (state === "busy" && control.matches(".v2-card")) {
+          control.setAttribute("aria-grabbed", "true");
+          return el("td", { class: "" }, example, el("div", { class: "v2-drop-slot" }));
+        }
+      }
+      return el("td", { class: "" }, example);
+    });
+    document.getElementById("stateRows")?.append(el("tr", { class: "" }, name, ...cells));
+  }
+}

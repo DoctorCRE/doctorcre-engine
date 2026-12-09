@@ -1,130 +1,119 @@
 import assert from "node:assert/strict";
-import { mkdir } from "node:fs/promises";
 import test from "node:test";
 import { createQaServer } from "../scripts/qa-fixture-server.mjs";
 import { chromium } from "./browser-harness.mjs";
 
-const screens = [
-  { path: "/", name: "Home", ready: "#homeRoot[data-home-ready]" },
-  { path: "/deals", name: "Deals", ready: ".card-open" },
-  { path: "/leads", name: "Leads", ready: "#leadBoard .lead-card" },
+const desktopDestinations = [
+  "Home",
+  "Updates",
+  "Calendar",
+  "Ask Doc",
+  "Deals",
+  "Leads",
+  "Invoices",
+  "Clients",
+  "Vendors",
+  "Relationships",
+  "Marketing",
+  "Knowledge",
+  "Reports",
 ];
-const primaryDestinations = ["Home", "Deals", "Leads", "Marketing", "Vendors"];
-const moreDestinations = ["Calendar", "Clients", "Relationships", "Invoices", "Closing anniversaries", "Updates"];
-const captures = "out/test-artifacts/app-shell-navigation";
 
-test("Shared shell navigation and controls work on real fixture pages at desktop and phone widths", async (t) => {
+test("the fixture shell carries the same navigation and account actions across layouts", async (t) => {
   const server = await (await createQaServer()).start();
   t.after(() => server.close());
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  await mkdir(captures, { recursive: true });
 
-  for (const width of [1440, 390])
-    for (const theme of ["light", "dark"]) {
+  for (const width of [1440, 1280, 390]) {
+    for (const theme of ["dark", "light"]) {
       await t.test(`${width} ${theme}`, async (t) => {
-        const page = await browser.newPage({ viewport: { width, height: 900 }, hasTouch: width === 390 });
+        const phone = width === 390;
+        const page = await browser.newPage({ viewport: { width, height: 844 }, hasTouch: phone, isMobile: phone });
         t.after(() => page.close());
         await page.addInitScript((theme) => {
           localStorage.setItem(
             "doctorcre.visual-preferences",
-            JSON.stringify({
-              theme,
-              walkthroughSeen: { joe: true, dell: true },
-            }),
+            JSON.stringify({ theme, walkthroughSeen: { joe: true } }),
           );
         }, theme);
         await page.request.post(`${server.origin}/api/test/seed`, {
           data: { namespace: `shell-${width}-${theme}`, viewer: "joe", reset: true },
         });
-        for (const screen of screens) {
-          await page.goto(`${server.origin}${screen.path}`);
-          await page.locator(screen.ready).first().waitFor({ state: "attached" });
-          const primary = page.getByRole("navigation", { name: "Primary navigation" });
-          const links = primary.locator(":scope > a");
-          assert.deepEqual(await links.allTextContents(), primaryDestinations);
-          assert.equal(
-            await primary.getByRole("link", { name: screen.name, exact: true }).getAttribute("aria-current"),
-            "page",
-          );
-          assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+        await page.goto(`${server.origin}/settings`);
+        await page.locator("#appStatusLine").waitFor();
+        assert.equal(await page.locator("html").getAttribute("data-theme"), theme);
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+        assert.equal(await page.locator("#appTopbar").evaluate((node) => node.clientHeight), phone ? 52 : 48);
+        assert.equal(
+          await page.locator(".app-layout-tabbar").evaluate((node) => node.getBoundingClientRect().height),
+          phone ? 44 : 40,
+        );
+        assert.equal(await page.locator("#appStatusLine").evaluate((node) => node.getBoundingClientRect().height), 24);
 
-          const shell = page.locator(".app-shell-header");
-          const box = await shell.boundingBox();
-          assert.ok(box);
-          if (width === 1440) {
-            assert.ok(box.x > 0 && box.y > 0 && box.width <= 56, "desktop rail floats with a narrow inset");
-            assert.equal(await shell.evaluate((node) => getComputedStyle(node).borderRightWidth), "0px");
-          } else assert.ok(box.y >= 840 && box.width === width, "phone navigation is one bottom row");
-
-          const appControls = page.getByRole("region", { name: "App controls" });
-          const display = width === 390 ? page.locator("#accountMenu") : appControls;
-          const darkMode = display.getByRole("button", { name: "Dark mode", exact: true });
-          const colorAssist = display.getByRole("button", { name: "Color assist", exact: true });
-          assert.ok(await appControls.getByRole("button", { name: /Search.*Quick switcher/i }).isVisible());
-          assert.equal(await page.locator(".app-shell-search").count(), 1);
-          assert.equal(await darkMode.isVisible(), width === 1440);
-          assert.equal(await colorAssist.isVisible(), width === 1440);
-          assert.equal(await page.locator("html").getAttribute("data-theme"), theme);
-          await page.screenshot({ path: `${captures}/${screen.name.toLowerCase()}-${width}-${theme}.png` });
-
-          await links.first().focus();
-          for (const destination of [...primaryDestinations, "More"]) {
-            assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), destination);
-            if (destination !== "More") await page.keyboard.press("Tab");
-          }
-          await page.keyboard.press("Enter");
-          const more = primary.locator(".app-shell-more-list");
-          assert.deepEqual(await more.locator("a > .app-shell-nav-label").allTextContents(), moreDestinations);
-          assert.equal(await more.getByRole("link", { name: "Knowledge", exact: true }).count(), 0);
-          assert.equal(await primary.locator('a[href="/tours"]').count(), 0);
-          assert.equal(await primary.locator("a:not(:has(svg))").count(), 0);
-          if (screen.path === "/") {
-            await page.screenshot({ path: `${captures}/more-${width}-${theme}.png` });
-          }
-          await page.keyboard.press("Escape");
-          assert.equal(await more.isHidden(), true);
-
-          await page.locator("#selfAvatar").click();
-          assert.ok((await darkMode.isVisible()) && (await colorAssist.isVisible()));
-          assert.ok(await page.getByRole("button", { name: "Check call recorder status" }).isVisible());
-          await page.keyboard.press("Escape");
-        }
         const primary = page.getByRole("navigation", { name: "Primary navigation" });
-        const marketing = primary.getByRole("link", { name: "Marketing", exact: true });
-        const more = primary.getByRole("button", { name: "More", exact: true });
-        const calendar = primary.getByRole("link", { name: "Calendar", exact: true });
-        await marketing.click();
-        await page.waitForURL("**/marketing");
-        await marketing.locator("svg").waitFor();
-        assert.equal(await marketing.getAttribute("aria-current"), "page");
-        assert.equal(await more.evaluate((node) => node.classList.contains("app-shell-more-current")), false);
-        assert.equal(await calendar.isVisible(), false);
-        await more.click();
-        await calendar.click();
-        await page.waitForURL("**/calendar");
-        await more.waitFor();
-        assert.equal(await more.evaluate((node) => node.classList.contains("app-shell-more-current")), true);
-        await more.click();
-        assert.equal(await calendar.getAttribute("aria-current"), "page");
-        await page.keyboard.press("Escape");
+        if (phone) {
+          assert.equal(await primary.isVisible(), false);
+          const bar = page.getByRole("navigation", { name: "Phone navigation" });
+          assert.deepEqual(await bar.locator(".app-shell-nav-label").allTextContents(), [
+            "Home",
+            "Deals",
+            "Leads",
+            "Ask Doc",
+            "More",
+          ]);
+          await bar.getByRole("button", { name: "More" }).click();
+          const more = page.getByRole("dialog", { name: "More destinations" });
+          assert.deepEqual(await more.locator(".app-shell-nav-label").allTextContents(), desktopDestinations);
+          await page.keyboard.press("Escape");
+          assert.equal(await more.isVisible(), false);
+        } else {
+          assert.deepEqual(await primary.locator(".app-shell-nav-label").allTextContents(), desktopDestinations);
+          assert.equal(await page.getByRole("button", { name: "More" }).isVisible(), false);
+          const rail = page.locator("#appShell");
+          assert.equal((await rail.boundingBox())?.width, width === 1440 ? 232 : 52);
+          await page.keyboard.press("ControlOrMeta+Backslash");
+          assert.equal((await rail.boundingBox())?.width, width === 1440 ? 52 : 232);
+          await page.reload();
+          await page.locator("#appStatusLine").waitFor();
+          assert.equal((await rail.boundingBox())?.width, width === 1440 ? 52 : 232);
+        }
 
-        const search = page.getByRole("button", { name: /Search.*Quick switcher/i });
-        await search.focus();
+        const account = page.getByRole("button", { name: /account and settings/i });
+        await account.click();
+        const menu = page.locator("#accountMenu");
+        await menu.getByRole("button", { name: "Color assist" }).click();
+        assert.equal(await page.locator("html").getAttribute("data-color-assist"), "on");
+        await menu.getByRole("button", { name: "Dark mode" }).click();
+        assert.equal(await page.locator("html").getAttribute("data-theme"), theme === "dark" ? "light" : "dark");
+        assert.equal(await menu.locator("#callModeButton svg").count(), 1);
+        assert.equal(await menu.locator("#accountWorkspaceControls").count(), 1);
+        assert.equal(await menu.getByRole("link", { name: "Status" }).isVisible(), true);
+        await page.keyboard.press("Escape");
+        assert.equal(await menu.isVisible(), false);
+
         await page.keyboard.press("ControlOrMeta+K");
         const switcher = page.getByRole("dialog", { name: "Quick switcher" });
         await switcher.getByRole("combobox", { name: "Jump to" }).fill("Calendar");
-        assert.ok(await switcher.getByRole("option", { name: /Calendar/ }).isVisible());
-        await switcher.getByRole("combobox", { name: "Jump to" }).fill("Demo Dental");
-        await switcher.getByRole("link", { name: "Search all records" }).click();
-        await page.waitForURL(/\/search\?q=Demo(?:%20|\+)Dental$/);
-        await page.waitForFunction(() => {
-          const input = document.getElementById("searchQuery");
-          return input instanceof HTMLInputElement && input.value === "Demo Dental";
-        });
-        assert.equal((await page.request.get(`${server.origin}/tours`)).ok(), true);
-        await page.goto(`${server.origin}/knowledge?tab=playbook`);
-        await page.locator("#knowledgeTabPlaybook[aria-selected=true]").waitFor();
+        assert.equal(await switcher.getByRole("option", { name: /Calendar/ }).isVisible(), true);
+        await page.keyboard.press("Escape");
+        assert.equal(await page.locator("#appToday, #appTodayToggle").count(), 0);
       });
     }
+  }
+});
+
+test("Reports opens the existing Charts view and selects Reports in the sidebar", async (t) => {
+  const server = await (await createQaServer()).start();
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  await page.request.post(`${server.origin}/api/test/seed`, {
+    data: { namespace: "reports-route", viewer: "joe", reset: true },
+  });
+  await page.goto(`${server.origin}/reports`);
+  assert.equal(new URL(page.url()).searchParams.get("view"), "charts");
+  assert.equal(await page.locator("#appShellNavigation a[href='/reports']").getAttribute("aria-current"), "page");
 });

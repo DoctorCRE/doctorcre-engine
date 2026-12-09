@@ -420,11 +420,11 @@ test("confirmed command feedback uses one transient toast instead of a dock rece
   t.mock.timers.tick(1000);
   dock.record("deal:1|phase", { summary: "Move deal", status: "ok" });
   dock.render();
-  t.mock.timers.tick(3199);
+  t.mock.timers.tick(3909);
   assert.equal(toast.classList.contains("is-leaving"), false);
   t.mock.timers.tick(1);
   assert.equal(toast.classList.contains("is-leaving"), true, "re-record and render do not restart its timer");
-  t.mock.timers.tick(799);
+  t.mock.timers.tick(89);
   assert.equal(toast.isConnected, true);
   t.mock.timers.tick(1);
   assert.equal(doc.querySelector("#toast"), null);

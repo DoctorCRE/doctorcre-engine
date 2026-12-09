@@ -14,10 +14,11 @@ const originalPaths = [
   "/", "/workspace", "/deals", "/leads",
   "/clients", "/vendors", "/calendar",
   "/pipeline", "/business", "/status", "/notifications",
-  "/conversations", "/deal-workflow", "/calls", "/calls.html",
+  "/conversations", "/deal-workflow", "/calls", "/calls.html", "/reports",
 ];
 
 const newHomes = {
+  "/reports": "/?view=charts",
   "/workspace": "/",
   "/pipeline": "/deals?view=board",
   "/business": "/",
@@ -57,7 +58,7 @@ test("the approved map accounts for every original path with a permanent home", 
     assert.match(page, /id="appShell"/, `${path}: shared shell mount`);
     assert.match(page, /src="(?:\.\.\/)?\/?js\/app-shell\.js"/, `${path}: shared shell script`);
     assert.deepEqual(
-      [...appShellMarkup(new URL(destination, origin).pathname).matchAll(/data-app-nav-item[^>]*aria-label="([^"]+)"/g)].map((match) => match[1]),
+      [...desktopNavigation(appShellMarkup(new URL(destination, origin).pathname)).matchAll(/data-app-nav-item[^>]*aria-label="([^"]+)"/g)].map((match) => match[1]),
       navigationItems.map((item) => item.label), `${path}: identical navigation`,
     );
   }
@@ -75,16 +76,15 @@ test("the old Tours index leads to the Deals board", async () => {
   assert.equal(response.headers.get("location"), "/deals?tours-moved=1");
 });
 
-test("the menu marks More and Calendar current on the Calendar route", () => {
+const desktopNavigation = shell => shell.match(/<nav[^>]+id="appShellNavigation"[^>]*>(.*?)<\/nav>/s)[1];
+
+test("Calendar is current in the sidebar and the phone has a current More tab", () => {
   const shell = appShellMarkup("/calendar");
-  const menu = shell.slice(shell.indexOf('aria-label="Primary navigation"'), shell.indexOf('class="app-shell-more-list"'));
-  assert.deepEqual([...menu.matchAll(/(?:data-app-nav-item|app-shell-more-toggle)[^>]*aria-label="([^"]+)"/g)].map(match => match[1]),
-    ["Home", "Deals", "Leads", "Marketing", "Vendors", "More"]);
-  assert.match(menu, /app-shell-more-toggle app-shell-more-current/);
-  const more = shell.match(/<div class="app-shell-more-list" hidden>(.*?)<\/div>/s)[1];
-  assert.deepEqual([...more.matchAll(/data-app-nav-item[^>]*aria-label="([^"]+)"/g)].map(match => match[1]),
-    ["Calendar", "Clients", "Relationships", "Invoices", "Closing anniversaries", "Updates"]);
-  assert.match(more, /aria-label="Calendar"[^>]*href="\/calendar" aria-current="page"/);
+  const desktop = desktopNavigation(shell);
+  assert.match(desktop, /aria-label="Calendar"[^>]*href="\/calendar" aria-current="page"/);
+  assert.doesNotMatch(desktop, /More/);
+  assert.match(shell, /id="appPhoneMore"[^>]*aria-current="page"/);
+  assert.match(shell, /id="appPhoneMoreSheet"[^>]*>.*aria-label="Calendar"[^>]*aria-current="page"/s);
 });
 
 test("the menu marks Marketing current on the Marketing route", () => {

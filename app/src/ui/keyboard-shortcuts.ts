@@ -29,7 +29,9 @@ const shortcuts: Shortcut[] = [
   { keys: ["k", "↑"], or: true, description: "Previous card (Home, Deals)" },
   // Enter is the focused open control's own activation: listed, not handled.
   { keys: ["Enter"], description: "Open the selected card" },
-  { keys: ["E"], description: "Done (Home)" },
+  { keys: ["Space"], description: "Open the reading pane" },
+  { keys: ["E"], description: "Take the selected action" },
+  { keys: ["F"], description: "Open filters" },
   { keys: ["S"], description: "Snooze (Home)" },
 ];
 
@@ -158,6 +160,51 @@ export function shellSequenceWatcher(): (event: KeyboardEvent) => boolean {
   };
 }
 
+const singleKeySetting = "doctorcre:single-key-shortcuts";
+
+function singleKeysEnabled(win: Window): boolean {
+  try {
+    return win.localStorage.getItem(singleKeySetting) !== "off";
+  } catch (error) {
+    reportAppFailure("Could not read shortcut preference", error);
+    return true;
+  }
+}
+
+export function mountSingleKeySetting(root: Document) {
+  const win = root.defaultView;
+  const opening = root.getElementById("openOn");
+  if (!win || !opening) return;
+  const label = root.createElement("label");
+  label.className = "setting-row";
+  const name = root.createElement("span");
+  name.className = "setting-name";
+  name.textContent = "Single-key shortcuts";
+  const control = root.createElement("input");
+  control.type = "checkbox";
+  control.className = "setting-switch";
+  control.setAttribute("role", "switch");
+  control.checked = singleKeysEnabled(win);
+  control.addEventListener("change", () => {
+    try {
+      win.localStorage.setItem(singleKeySetting, control.checked ? "on" : "off");
+    } catch (error) {
+      reportAppFailure("Could not save shortcut preference", error);
+      control.checked = singleKeysEnabled(win);
+    }
+  });
+  label.append(name, control);
+  opening.append(label);
+}
+
+function activateShortcut(root: ParentNode, selector: string): boolean {
+  const control = [...root.querySelectorAll<HTMLElement>(selector)].find(
+    (node) => shown(node) && !node.matches(":disabled, [aria-disabled='true']") && !node.closest("[inert]"),
+  );
+  control?.click();
+  return Boolean(control);
+}
+
 export function mountKeyboardShortcuts({
   root,
   openSearch,
@@ -204,7 +251,16 @@ export function mountKeyboardShortcuts({
 
   const onKeydown = (event: KeyboardEvent) => {
     if (disposed || event.defaultPrevented || MODIFIER_KEYS.has(event.key)) return;
-    if (blocksShortcut(event) || root.querySelector("dialog:modal")) {
+    if (blocksShortcut(event) || (event.key.length === 1 && !singleKeysEnabled(win))) {
+      pendingG = null;
+      return;
+    }
+    const modal = root.querySelector("dialog:modal");
+    if (!event.repeat && event.key.toLowerCase() === "e" && activateShortcut(modal ?? root, "[data-pane-primary]")) {
+      event.preventDefault();
+      return;
+    }
+    if (modal) {
       pendingG = null;
       return;
     }
@@ -227,6 +283,19 @@ export function mountKeyboardShortcuts({
     else if (event.key === "?") {
       event.preventDefault();
       showHelp();
+    } else if (event.key.toLowerCase() === "f") {
+      if (activateShortcut(root, "[data-shortcut-filter]")) event.preventDefault();
+    } else if (event.key === " ") {
+      const focused = root.activeElement;
+      const card = focused?.closest(CARD);
+      if (
+        focused?.matches("[data-shortcut-pane]") ||
+        (card && activateShortcut(card, "[data-shortcut-pane]")) ||
+        (!focused?.closest("button, a, summary, [role='button']") && activateShortcut(root, "[data-pane-toggle]"))
+      ) {
+        if (focused instanceof HTMLElement && focused.matches("[data-shortcut-pane]")) focused.click();
+        event.preventDefault();
+      }
     } else if (homeRowShortcut(root, event.key)) event.preventDefault();
     else {
       const step = CARD_STEP.get(event.key);

@@ -24,6 +24,7 @@ test("The shell gives every desktop page the full window without a page scroll o
       for (const path of pages) {
         await page.goto(`${server.origin}${path}`);
         await page.getByRole("region", { name: "App controls" }).waitFor();
+        await page.waitForFunction(() => document.documentElement.scrollHeight === innerHeight);
         const room = await page.evaluate(() => {
           const main = document.getElementById("appMainSlot");
           if (!main) throw Error("no main region");
@@ -36,7 +37,7 @@ test("The shell gives every desktop page the full window without a page scroll o
             title: document.querySelector(".app-layout-topbar .app-layout-title")?.textContent?.trim(),
           };
         });
-        assert.ok(room.bottomBand <= 28, `${path} bottom band ${room.bottomBand}px`);
+        assert.ok(room.bottomBand === 32, `${path} bottom band ${room.bottomBand}px`);
         assert.ok(room.mainTop <= 112, `${path} main view starts at ${room.mainTop}px`);
         assert.equal(room.pageScroll, 0, `${path} scrolls inside the main region, not the page`);
         assert.equal(room.pageTools, false, `${path} has no Page tools`);
@@ -57,7 +58,7 @@ test("Clients uses the Engine shell without a workspace sidebar", async (t) => {
   await page.goto(`${server.origin}/clients`);
   const layout = page.locator("#appLayout");
   await layout.waitFor({ state: "attached" });
-  assert.equal(await layout.getAttribute("data-sidebar"), "closed");
+  assert.equal((await page.locator("#appShell").boundingBox())?.width, 52);
   assert.equal(await page.getByRole("button", { name: "Workspace sidebar" }).count(), 0);
   assert.equal(await page.locator("#appSidebar").isVisible(), false);
 });

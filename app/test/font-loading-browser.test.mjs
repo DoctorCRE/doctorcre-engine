@@ -1,76 +1,81 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
+import test from 'node:test';
+import { createQaServer } from '../scripts/qa-fixture-server.mjs';
 import { chromium } from './browser-harness.mjs';
-import { ownedFixtureServer as fixtureServer } from './fixture-probe.ts';
-import { homeReminderDashboard } from './fixtures/home-reminder.ts';
-import { routeLeads } from './leads-browser-fixture.mjs';
 
-test('Slice A every optional Google font stylesheet is a nonblocking preload', async () => {
-  const files = execFileSync('git', ['ls-files', '*.html'], { encoding: 'utf8' }).trim().split('\n');
-  const blocking = [];
-  for (const file of files) {
-    const html = await readFile(file, 'utf8');
-    for (const link of html.matchAll(/<link\b[^>]*https:\/\/fonts\.googleapis\.com\/css[^>]*>/g)) {
-      if (!/rel="preload"/.test(link[0]) || !/as="style"/.test(link[0]) || !/data-font-stylesheet/.test(link[0])) blocking.push(file);
-    }
+const app = new URL('../', import.meta.url);
+const fontPath = '/css/fonts/InterVariable.woff2';
+
+test('all app page heads preload Inter and immediately follow tokens with primitives', async () => {
+  const pages = (await readdir(app)).filter(name => name.endsWith('.html'));
+  for (const page of pages) {
+    const head = (await readFile(new URL(page, app), 'utf8')).split(/<\/head>/i)[0];
+    assert.match(head, /rel="preload" href="\/css\/fonts\/InterVariable\.woff2" as="font" type="font\/woff2" crossorigin/);
+    assert.match(head, /href="\/css\/tokens\.css">\s*<link rel="stylesheet" href="\/css\/primitives\.css">/);
+    assert.doesNotMatch(head, /fonts\.(?:googleapis|gstatic)\.com/);
   }
-  assert.deepEqual(blocking, []);
 });
 
-for (const path of ['/', '/leads', '/deals']) for (const fonts of ['held', 'available']) {
-  test(`Slice A ${path} paints and exposes primary controls with ${fonts} font CSS`, async t => {
-    const browser = await chromium.launch(); t.after(() => browser.close());
-    const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
-    const server = await fixtureServer(); t.after(() => server.close());
-    const origin = path === '/leads' ? 'http://localhost' : server.origin;
-    if (path === '/leads') await routeLeads(page);
-    if (path === '/') await page.route('**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6', route => route.fulfill({ json: homeReminderDashboard }));
-    let fontRequests = 0, fontCompleted = false;
-    await page.route('https://fonts.googleapis.com/**', route => {
-      fontRequests++;
-      if (fonts === 'available') {
-        fontCompleted = true;
-        return route.fulfill({ contentType: 'text/css', body: ':root { --synthetic-font-loaded: yes; }' });
-      }
-    });
-    await page.goto(origin + path, { waitUntil: 'commit' });
-    await page.waitForFunction(() => performance.getEntriesByType('paint').some(entry => entry.name === 'first-contentful-paint'), null);
-    assert.ok(fontRequests > 0, 'the font request really started');
-    assert.equal(fontCompleted, fonts === 'available', 'held CSS has not completed at first contentful paint');
-    await page.getByRole('button', { name: 'Joe: account and settings', exact: true }).waitFor();
-    const primary = page.locator(path === '/' ? '.home-slice [data-inbox-row] h3 a:visible' : path === '/leads' ? '#leadSearch' : '#dealView').first();
-    await primary.waitFor();
-    assert.ok(await primary.isEnabled());
-    if (fonts === 'available') {
-      await page.waitForFunction(() => getComputedStyle(document.documentElement).getPropertyValue('--synthetic-font-loaded').trim() === 'yes');
-    }
-    assert.match(await page.locator('body').evaluate(node => getComputedStyle(node).fontFamily), /Arial|system-ui|sans-serif/);
+test('the shipped Inter asset loads before application modules and supplies the full weight range', async t => {
+  const server = await (await createQaServer()).start();
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  await page.request.post(`${server.origin}/api/test/seed`, { data: { namespace: 'font-preload', viewer: 'joe', reset: true } });
+  await page.route('**/js/**', route => route.abort());
+  const fontResponse = page.waitForResponse(response => new URL(response.url()).pathname === fontPath);
+  await page.goto(`${server.origin}/settings`);
+  const response = await fontResponse;
+  assert.equal(response.ok(), true);
+  assert.equal(response.headers()['content-type'], 'font/woff2');
+  const loaded = await page.evaluate(async () => {
+    await document.fonts.load('500 14px Inter');
+    return [...document.fonts].some(font => font.family === 'Inter' && font.weight === '100 900' && font.status === 'loaded');
   });
-}
+  assert.equal(loaded, true);
+});
 
-test('Home applies available font CSS before the application modules finish downloading', async t => {
-  const browser = await chromium.launch(); t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
-  const server = await fixtureServer(); t.after(() => server.close());
-  await page.route('**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6', route => route.fulfill({ json: homeReminderDashboard }));
-  let release;
-  const modules = new Promise(resolve => { release = resolve; });
-  await page.route(/\/js\/(?:app-shell|ui-inbox\.generated)\.js$/, async route => {
-    await modules;
-    await route.continue();
-  });
-  await page.route('https://fonts.googleapis.com/**', route => route.fulfill({
-    contentType: 'text/css', body: ':root { --synthetic-font-loaded: yes; }',
-  }));
-  await page.goto(server.origin + '/', { waitUntil: 'commit' });
-  try {
-    await page.waitForFunction(() => getComputedStyle(document.documentElement)
-      .getPropertyValue('--synthetic-font-loaded').trim() === 'yes', null, { timeout: 3000 });
-    assert.ok(await page.getByRole('heading', { name: 'Home', exact: true }).count());
-    assert.equal(await page.locator('#homeRoot[data-home-ready]').count(), 0);
-  } finally { release(); }
-  await page.locator('.home-slice [data-inbox-row] h3 a').first().waitFor();
-  assert.equal(await page.getByRole('region', { name: 'Your Moves', exact: true }).count(), 1);
+test('the fixture-only gallery renders the state matrix in both themes', async t => {
+  const server = await (await createQaServer()).start();
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  for (const theme of ['dark', 'light']) {
+    const response = await page.goto(`${server.origin}/states?theme=${theme}`);
+    assert.equal(response.status(), 200);
+    await page.locator('#stateRows tr').first().waitFor();
+    assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
+    assert.equal(await page.locator('#stateHead th').count(), 8);
+    assert.equal(await page.locator('#stateRows tr').count(), 23);
+  }
+});
+
+test('the reading pane keeps one decision visible as Details and Doc change', async t => {
+  const server = await (await createQaServer()).start();
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  await page.goto(`${server.origin}/states`);
+  const pane = page.locator('.v2-pane').first();
+  const details = pane.getByRole('button', { name: 'Details', exact: true });
+  const doc = pane.getByRole('button', { name: 'Doc', exact: true });
+  const primary = pane.locator('.v2-btn--primary:visible');
+  assert.equal(await pane.getByRole('heading', { name: 'Harbor Point' }).isVisible(), true);
+  assert.equal(await primary.textContent(), 'Mark paid');
+  await doc.click();
+  assert.equal(await primary.textContent(), 'Confirm');
+  await primary.click();
+  await pane.getByRole('status').getByText('Saved').waitFor();
+  await pane.getByRole('button', { name: 'Undo', exact: true }).click();
+  await primary.waitFor();
+  assert.equal(await primary.textContent(), 'Confirm');
+  await details.click();
+  assert.equal(await primary.textContent(), 'Mark paid');
 });

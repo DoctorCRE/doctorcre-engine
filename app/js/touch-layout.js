@@ -1,5 +1,6 @@
 // Phones, and touch tablets narrower than a landscape iPad, use the touch
 // layout. Every stylesheet's touch-layout media query spells this exactly.
+export const RAIL_LAYOUT = "(max-width:1359px)";
 export const TOUCH_LAYOUT = "(max-width:760px),(hover:none) and (pointer:coarse) and (max-width:1023px)";
 
 // Off the touch layout the page never scrolls; the shell's main region does.

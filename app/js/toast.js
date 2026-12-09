@@ -1,11 +1,11 @@
 // Visible about five seconds in all: the hold, then the fade.
-const SUCCESS_HOLD_MS = 4_200;
-const FADE_MS = 800;
+const SUCCESS_HOLD_MS = 4_910;
+const FADE_MS = 90;
 
 let active = null;
 
 function timer(callback, delay, state) {
-  // eslint-disable-next-line no-restricted-syntax -- Each toast schedules a max of two callbacks: 4200ms hold then 800ms fade, or one 5000ms undo expiry; replacement calls clearTimeout for all handles.
+  // eslint-disable-next-line no-restricted-syntax -- Each toast schedules a max of two callbacks: 4910ms hold then 90ms fade, or one 5000ms undo expiry; replacement calls clearTimeout for all handles.
   const handle = setTimeout(callback, delay);
   handle?.unref?.();
   state.timers.push(handle);
@@ -47,20 +47,24 @@ export function showToast(message, { eventId = null, onUndo = null, error = fals
   active = state;
   node.id = 'toast';
   node.dataset.transient = '';
-  node.className = 'toast notice show';
+  node.className = 'toast show v2-toast';
   node.dataset.tone = error ? 'danger' : 'ok';
+  node.dataset.status = error ? 'danger' : 'ok';
   node.setAttribute('role', error ? 'alert' : 'status');
   node.setAttribute('aria-atomic', 'true');
+  const glyph = doc.createElement('span');
+  glyph.className = 'v2-status-glyph';
+  glyph.setAttribute('aria-hidden', 'true');
   const text = doc.createElement('span');
   text.textContent = String(message ?? '');
-  node.append(text);
+  node.append(glyph, text);
 
   let undo = null;
   const receiptUndo = eventId !== null && eventId !== undefined && String(eventId);
   if (receiptUndo || onUndo) {
     undo = doc.createElement('button');
     undo.type = 'button';
-    undo.className = 'receipt-undo';
+    undo.className = 'receipt-undo v2-btn v2-btn--ghost';
     undo.textContent = 'Undo';
     if (receiptUndo) undo.dataset.undo = String(eventId);
     else undo.addEventListener('click', () => { remove(state); onUndo(); }, { once: true });
@@ -71,7 +75,7 @@ export function showToast(message, { eventId = null, onUndo = null, error = fals
   if (error) {
     const close = doc.createElement('button');
     close.type = 'button';
-    close.className = 'receipt-undo';
+    close.className = 'receipt-undo v2-btn v2-btn--ghost';
     close.dataset.toastClose = '';
     close.setAttribute('aria-label', 'Dismiss notification');
     close.textContent = 'Close';
