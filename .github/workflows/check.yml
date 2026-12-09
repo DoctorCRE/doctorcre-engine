@@ -14,7 +14,39 @@ concurrency:
   group: check-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
+  queued:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      verified: ${{ steps.lookup.outputs.verified }}
+    steps:
+      - name: Find the passing merge queue check for this commit
+        id: lookup
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/check.yml/runs?event=merge_group&head_sha=$GITHUB_SHA&per_page=100" |
+            jq -r --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" '.workflow_runs[]
+              | select(.event == "merge_group" and .head_sha == $sha and .path == ".github/workflows/check.yml"
+                and .repository.full_name == $repo and .head_repository.full_name == $repo) | .id')
+          for run in $runs; do
+            passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?filter=latest&per_page=100" |
+              jq --arg sha "$GITHUB_SHA" '[.jobs[] | select(.name == "check" and .head_sha == $sha and .conclusion == "success")] | length')
+            if [[ "$passed" -gt 0 ]]; then
+              echo 'verified=true' >> "$GITHUB_OUTPUT"
+              echo "Merge queue run $run already passed check for $GITHUB_SHA." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          done
+          echo "No passing merge queue check for $GITHUB_SHA. Running the full suite." >> "$GITHUB_STEP_SUMMARY"
+
   changes:
+    needs: queued
+    if: ${{ !cancelled() && needs.queued.outputs.verified != 'true' }}
     runs-on: ubuntu-24.04
     outputs:
       app: ${{ steps.shards.outputs.app }}
@@ -35,6 +67,8 @@ jobs:
         run: node scripts/ci-test-shards.mjs
 
   engine-static:
+    needs: queued
+    if: ${{ !cancelled() && needs.queued.outputs.verified != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
@@ -59,7 +93,7 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
         run: |
           mkdir -p out
-          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+          if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then
             scope=(--all)
           else
             scope=(--diff "$BASE_SHA")
@@ -93,7 +127,7 @@ jobs:
         if: always() && hashFiles('out/perf-fast-summary.md') != ''
         run: cat out/perf-fast-summary.md >> "$GITHUB_STEP_SUMMARY"
       - name: Test Studio mail
-        if: github.event_name == 'push' || steps.code-audit.outputs.studio-mail == 'true'
+        if: github.event_name != 'pull_request' || steps.code-audit.outputs.studio-mail == 'true'
         run: |
           python3 -m venv "$RUNNER_TEMP/studio-mail-venv"
           source "$RUNNER_TEMP/studio-mail-venv/bin/activate"
@@ -101,6 +135,8 @@ jobs:
           python3 -m unittest discover -s studio/mail/tests
 
   formal:
+    needs: queued
+    if: ${{ !cancelled() && needs.queued.outputs.verified != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
@@ -500,6 +536,7 @@ jobs:
     if: always()
     needs:
       [
+        queued,
         changes,
         engine-static,
         formal,
@@ -514,6 +551,8 @@ jobs:
     steps:
       - name: Require all applicable jobs to pass
         env:
+          QUEUED: ${{ needs.queued.result }}
+          VERIFIED: ${{ needs.queued.outputs.verified }}
           CHANGES: ${{ needs.changes.result }}
           ENGINE_STATIC: ${{ needs.engine-static.result }}
           FORMAL: ${{ needs.formal.result }}
@@ -527,6 +566,14 @@ jobs:
           APP_BUILD: ${{ needs.app-build.result }}
           APP_BROWSER: ${{ needs.app-browser.result }}
         run: |
+          if [[ "$VERIFIED" == true ]]; then
+            test "$EVENT_NAME" = push
+            test "$QUEUED" = success
+            for result in "$CHANGES" "$ENGINE_STATIC" "$FORMAL" "$ENGINE" "$APP_STATIC" "$APP_PRIVACY" "$APP_UNIT" "$APP_BUILD" "$APP_BROWSER"; do
+              test "$result" = skipped
+            done
+            exit 0
+          fi
           test "$CHANGES" = success
           test "$ENGINE_STATIC" = success
           test "$FORMAL" = success

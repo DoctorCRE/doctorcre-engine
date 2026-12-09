@@ -240,3 +240,107 @@ esac
 	assert.equal(success.status, 0, success.stdout + success.stderr);
 	assert.match(success.stdout, /R2 readback matched the encrypted backup/);
 });
+
+test("a main push skips the suite only when the merge queue passed check for the same commit", async () => {
+	await using fixture = await mkdtempDisposable(
+		join(tmpdir(), "check-queued-"),
+	);
+	const { path } = fixture;
+	const sha = "a".repeat(40);
+	const repo = "Example/repo";
+	writeFileSync(
+		join(path, "gh"),
+		`#!/bin/bash
+case "$2" in
+  */workflows/check.yml/runs*) cat "$RUNNER_TEMP/runs.json" ;;
+  */runs/*/jobs*) id="\${2#*/runs/}"; cat "$RUNNER_TEMP/jobs-\${id%%/*}.json" ;;
+esac
+`,
+		{ mode: 0o700 },
+	);
+	const run = (fields: Record<string, unknown>, conclusion: string) => ({
+		id: 7,
+		event: "merge_group",
+		head_sha: sha,
+		path: ".github/workflows/check.yml",
+		repository: { full_name: repo },
+		head_repository: { full_name: repo },
+		...fields,
+		conclusion,
+	});
+	const command = shellStep(
+		workflow("check"),
+		"Find the passing merge queue check for this commit",
+	).replace(/\n\n[\s\S]*/, "");
+	const verified = (
+		runFields: Record<string, unknown>,
+		job: Record<string, unknown> = {},
+	) => {
+		writeFileSync(
+			join(path, "runs.json"),
+			JSON.stringify({ workflow_runs: [run(runFields, "success")] }),
+		);
+		writeFileSync(
+			join(path, "jobs-7.json"),
+			JSON.stringify({
+				jobs: [{ name: "check", head_sha: sha, conclusion: "success", ...job }],
+			}),
+		);
+		writeFileSync(join(path, "output"), "");
+		const result = runShell(command, {
+			PATH: `${path}:${process.env.PATH}`,
+			RUNNER_TEMP: path,
+			GITHUB_SHA: sha,
+			GITHUB_REPOSITORY: repo,
+			GITHUB_OUTPUT: join(path, "output"),
+			GITHUB_STEP_SUMMARY: join(path, "summary"),
+		});
+		assert.equal(result.status, 0, result.stdout + result.stderr);
+		return readFileSync(join(path, "output"), "utf8") === "verified=true\n";
+	};
+	assert.equal(verified({}), true);
+	assert.equal(verified({}, { conclusion: "failure" }), false);
+	assert.equal(verified({}, { name: "engine (shard 1)" }), false);
+	assert.equal(verified({}, { head_sha: "b".repeat(40) }), false);
+	assert.equal(verified({ head_sha: "b".repeat(40) }), false);
+	assert.equal(verified({ event: "push" }), false);
+	assert.equal(verified({ path: ".github/workflows/other.yml" }), false);
+	assert.equal(
+		verified({ head_repository: { full_name: "Example/fork" } }),
+		false,
+	);
+});
+
+test("check passes a merge-queue-verified main push only when every suite job skipped", () => {
+	const command = shellStep(
+		workflow("check"),
+		"Require all applicable jobs to pass",
+	);
+	const jobs = [
+		"CHANGES",
+		"ENGINE_STATIC",
+		"FORMAL",
+		"ENGINE",
+		"APP_STATIC",
+		"APP_PRIVACY",
+		"APP_UNIT",
+		"APP_BUILD",
+		"APP_BROWSER",
+	];
+	const status = (overrides: Record<string, string>) =>
+		runShell(command, {
+			EVENT_NAME: "push",
+			QUEUED: "success",
+			VERIFIED: "true",
+			...Object.fromEntries(jobs.map((job) => [job, "skipped"])),
+			...overrides,
+		}).status;
+	assert.equal(status({}), 0);
+	assert.equal(status({ EVENT_NAME: "merge_group" }), 1);
+	assert.equal(status({ QUEUED: "failure" }), 1);
+	for (const job of jobs) assert.equal(status({ [job]: "success" }), 1, job);
+	assert.equal(
+		status({ VERIFIED: "", RUN_ENGINE: "false", RUN_APP: "false" }),
+		1,
+	);
+});
