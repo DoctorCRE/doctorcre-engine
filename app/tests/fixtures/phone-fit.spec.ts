@@ -20,7 +20,20 @@ test.beforeEach(async ({ page }) => {
   await page.clock.setFixedTime(new Date("2026-10-18T17:05:00Z"));
 });
 
+// A sheet scales in; measure its settled size.
+async function settle(page: Page) {
+  await page.evaluate(() =>
+    Promise.all(
+      document
+        .getAnimations()
+        .filter((animation) => animation.effect?.getComputedTiming().iterations !== Infinity)
+        .map((animation) => animation.finished.catch(() => undefined)),
+    ),
+  );
+}
+
 async function expectTouchTargets(controls: Locator) {
+  await settle(controls.page());
   const boxes = await controls.evaluateAll((nodes) =>
     nodes.map((node) => ({
       name: node.getAttribute("aria-label") || node.textContent?.trim() || node.id,
@@ -49,12 +62,13 @@ for (const width of [360, 390, 500]) {
     test("Calendar timestamp clears Search and the day panel has 44px targets on phones", async ({ page }) => {
       await enableSwitch(page, "**/calendar?*", "data-home-today-from-engine");
       await page.goto(`${server.url}/calendar?view=month&d=2026-10-18`);
-      const updated = page.getByRole("main").getByText(/^Updated /);
+      const updated = page.getByRole("contentinfo").getByText(/^Updated /);
       const search = page.getByRole("button", { name: /Search and quick switcher/ });
       const dayPanel = page.getByRole("dialog", { name: /Oct 15/ });
       await expect(updated).toBeVisible();
       await expect(search).toBeVisible();
-      await page.getByRole("button", { name: /Oct 15, 2026.*critical date/ }).click();
+      await page.getByRole("button", { name: /Oct 15, 2026, 1 event/ }).click();
+      await expect(dayPanel.getByText("Critical date", { exact: true })).toBeVisible();
       await expect(dayPanel.getByRole("link").first()).toBeVisible();
       const [time, button] = await Promise.all([updated.boundingBox(), search.boundingBox()]);
       assert.ok(time && button);
@@ -101,10 +115,14 @@ for (const width of [360, 390, 500]) {
         }),
       );
       await page.goto(`${server.url}/updates?mode=live`);
-      for (const name of ["Open deal", "Open checklist item"]) {
-        await expect(page.getByRole("link", { name, exact: true })).toBeVisible();
-      }
+      const rows = page.getByRole("main").getByRole("button", { name: /^Demo update \d$/ });
+      await expect(rows).toHaveCount(2);
       await expectTouchTargets(page.locator("main :is(a, button, summary, input, select):visible"));
+      // A tapped update opens the sheet that carries its actions.
+      await rows.first().click();
+      const sheet = page.getByRole("dialog", { name: "Demo update 1", exact: true });
+      await expect(sheet.getByRole("button", { name: "Open record", exact: true })).toBeVisible();
+      await expectTouchTargets(sheet.locator(":is(a, button):visible"));
       await page.goto(`${server.url}/settings?mode=live`);
       const optIn = page.getByRole("switch", { name: "Device push", exact: true });
       await expect(optIn).toBeEnabled();
@@ -160,18 +178,22 @@ for (const width of [360, 390, 500]) {
       );
       await page.goto(server.url);
       const cards = page.getByRole("region", { name: "Your Moves", exact: true });
-      // Rows carry tags, not checkboxes; a focused row shows its Mark done at full size.
+      // Rows carry tags, not checkboxes; a tapped row opens the sheet with Mark done at full size.
       await expect(cards.getByRole("checkbox")).toHaveCount(0);
-      await cards.locator("[data-inbox-row] h3 a").first().focus();
-      const done = cards.getByRole("button", { name: "Mark done", exact: true });
+      await cards.getByRole("button", { name: "Confirm the sample showing" }).click();
+      const sheet = page.getByRole("dialog", { name: "Confirm the sample showing", exact: true });
+      const done = sheet.getByRole("button", { name: "Mark done", exact: true });
       await expect(done).toBeEnabled();
+      await settle(page);
       const target = await done.boundingBox();
       assert.ok(target);
       expect(target.width).toBeGreaterThanOrEqual(44);
       expect(target.height).toBeGreaterThanOrEqual(44);
       await expect(done).toHaveCount(1);
-      await expect(cards.getByRole("button", { name: "Snooze", exact: true })).toBeVisible();
-      const navLabels = page.locator("#appShell .app-shell-navigation .app-shell-nav-label:visible");
+      await expect(sheet.getByRole("button", { name: "Snooze", exact: true })).toBeVisible();
+      const navLabels = page
+        .getByRole("navigation", { name: "Phone navigation" })
+        .locator(".app-shell-nav-label:visible");
       const sizes = await navLabels.evaluateAll((nodes) =>
         nodes.map((node) => parseFloat(getComputedStyle(node).fontSize)),
       );

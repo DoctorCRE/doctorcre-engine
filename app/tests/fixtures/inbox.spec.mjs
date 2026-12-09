@@ -11,7 +11,7 @@ let server, outDir;
 test.beforeAll(async () => { outDir = await temporaryDirectory('doctorcre-inbox-'); await buildArtifact({ root: process.cwd(), outDir }); server = await startFixtureServer({ env: { DOCTORCRE_FIXTURE_ROOT: join(outDir, 'site') } }); });
 test.afterAll(async () => { await server?.stop(); if (outDir) await rm(outDir, { recursive: true, force: true }); });
 
-test('Sectioned Home opens a card in the full inbox', async ({ page }) => {
+test('Sectioned Home selects a move into its pane and the full inbox opens the same card', async ({ page }) => {
   await page.clock.setFixedTime(new Date('2026-11-05T18:00:00Z'));
   await page.route('**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6', route => route.fulfill({ json: homeReminderDashboard }));
   await page.route('**/auth/session', route => route.fulfill({ json: { actor: { slug: 'joe' }, csrf_token: 'synthetic' } }));
@@ -26,11 +26,11 @@ test('Sectioned Home opens a card in the full inbox', async ({ page }) => {
     await route.fulfill({ status: response.status, body: await response.text(), contentType: 'application/json' });
   });
   await page.goto(`${server.url}/`);
-  const card = page.getByRole('region', { name: 'Your Moves', exact: true }).getByRole('link', { name: homeReminder.title });
-  await expect(card).toBeVisible();
-  const destination = new URL(await card.getAttribute('href'), server.url);
-  destination.searchParams.set('mode', 'live');
-  await page.goto(destination.href);
+  const row = page.getByRole('region', { name: 'Your Moves', exact: true }).getByRole('button', { name: homeReminder.title });
+  await row.click();
+  await expect(row).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('complementary', { name: homeReminder.title }).getByRole('heading', { name: homeReminder.title })).toBeVisible();
+  await page.goto(`${server.url}/inbox/card/${encodeURIComponent(homeReminder.item_id)}?mode=live`);
   await expect(page).toHaveURL(/\/inbox\/card\//);
   await expect(page.getByRole('heading', { name: 'Inbox', level: 1 })).toBeVisible();
   await expect(page.locator('[data-current="true"]')).toContainText(homeReminder.title);

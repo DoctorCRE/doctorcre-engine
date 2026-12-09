@@ -1,9 +1,8 @@
 import { expect, type Page, test } from "@playwright/test";
 
-// Clients opens on tiles; All clients is the tile that opens the whole list.
-async function openAllClients(page: Page) {
+// Clients opens on one table grouped by type.
+async function openClients(page: Page) {
   await page.goto("/clients");
-  await page.locator("a.directory-tile", { hasText: "All clients" }).click();
   await expect(page.locator(".record-row").first()).toBeVisible();
 }
 
@@ -14,19 +13,19 @@ test.beforeEach(async ({ page }) => {
 });
 
 test("Clients search, clear and a column sort keep the place in the URL", async ({ page }) => {
-  await openAllClients(page);
+  await openClients(page);
   await page.locator("#searchInput").fill("V2 no matching client 35f9009c");
   await expect(page.locator(".record-row")).toHaveCount(0);
-  await page.getByRole("button", { name: "Clear all filters", exact: true }).click();
+  await page.getByRole("button", { name: "Clear filters", exact: true }).click();
   await expect(page.locator(".record-row").first()).toBeVisible();
-  await expect(page).toHaveURL(/all=true/);
-  await page.locator('[data-column-sort="status"]').click();
-  await expect(page).toHaveURL(/sort=status/);
-  await expect(page.locator('[data-column-sort="status"]')).toHaveAttribute("aria-pressed", "true");
+  await expect(page).not.toHaveURL(/[?&]q=/);
+  await page.locator('[data-column-sort="owner"]').click();
+  await expect(page).toHaveURL(/sort=owner/);
+  await expect(page.locator('[data-column-sort="owner"]')).toHaveAttribute("aria-pressed", "true");
 });
 
 test("Clients open a complete record and return to results", async ({ page }) => {
-  await openAllClients(page);
+  await openClients(page);
   // The row's open deal name opens the deal, so the client is opened by its own name.
   await page.locator(".record-row .row-name").first().click();
   await expect(page.locator("#recordPanel")).toBeVisible();
@@ -38,16 +37,20 @@ test("Clients open a complete record and return to results", async ({ page }) =>
 });
 
 test("Clients apply owner and business filters, then return to all records", async ({ page }) => {
-  await openAllClients(page);
-  const scope = page.getByRole("group", { name: "Record scope", exact: true });
-  await scope.getByRole("button", { name: "Joe", exact: true }).click();
-  await expect(scope.getByRole("button", { name: "Joe", exact: true })).toHaveAttribute("aria-pressed", "true");
-  const openDeal = page.locator('#tableFilters [data-status-filter="active_deal"]');
-  await openDeal.click();
-  await expect(page).toHaveURL(/status=active_deal/);
-  await scope.getByRole("button", { name: "All", exact: true }).click();
-  await expect(openDeal).toHaveAttribute("aria-pressed", "true");
-  await openDeal.click();
+  await openClients(page);
+  const owner = page.getByRole("group", { name: "Owner", exact: true });
+  await owner.getByRole("button", { name: "Joe", exact: true }).click();
+  await expect(owner.getByRole("button", { name: "Joe", exact: true })).toHaveAttribute("aria-pressed", "true");
+  const filter = page.getByRole("button", { name: "Filter", exact: true });
+  const noDeal = page.locator('[data-status-filter="no_deal_yet"]');
+  await filter.click();
+  await noDeal.click();
+  await expect(page).toHaveURL(/status=no_deal_yet/);
+  await owner.getByRole("button", { name: "All", exact: true }).click();
+  await expect(page).toHaveURL(/status=no_deal_yet/);
+  await filter.click();
+  await expect(noDeal).toHaveAttribute("aria-pressed", "true");
+  await noDeal.click();
   await expect(page).not.toHaveURL(/status=/);
   await expect(page.locator(".record-row").first()).toBeVisible();
 });

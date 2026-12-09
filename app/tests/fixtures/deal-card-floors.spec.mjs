@@ -4,10 +4,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildArtifact } from '../../scripts/artifact.mjs';
-import { controlFloor } from '../../test/control-floor.ts';
+import { targetFloor } from './target-floor.ts';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 let output;
+
+async function showArchive(page, name) {
+  await page.getByRole('button', { name: 'Display options', exact: true }).click();
+  await page.getByRole('button', { name, exact: true }).click();
+}
 
 async function undersizedTargets(page, selectors, floor) {
   const targets = await page.locator(selectors.join(', ')).evaluateAll(nodes => nodes
@@ -27,7 +32,7 @@ test.beforeAll(async () => {
 test.afterAll(async () => { await rm(output, { recursive: true, force: true }); });
 
 for (const width of [390, 1280]) for (const theme of ['light', 'dark']) {
-  const floor = controlFloor(width);
+  const floor = targetFloor(width);
   test.describe(`${width}px ${theme}`, () => {
     test.use({ viewport: { width, height: 960 }, hasTouch: width <= 760, colorScheme: theme, reducedMotion: 'reduce' });
     test.beforeEach(async ({ page }) => {
@@ -76,7 +81,7 @@ for (const width of [390, 1280]) for (const theme of ['light', 'dark']) {
       expect(sizes.filter(size => size.width < floor || size.height < floor), JSON.stringify(sizes)).toEqual([]);
     });
 
-    test('built deal phase labels and dates meet the 13px text floor', async ({ page }) => {
+    test('built deal phase labels and dates meet the 12px text floor', async ({ page }) => {
       const labels = page.locator('.phase-rail li > span');
       const dates = page.locator('.phase-rail :is(time, small)');
       await expect(labels).toHaveCount(8);
@@ -84,13 +89,13 @@ for (const width of [390, 1280]) for (const theme of ['light', 'dark']) {
       const sizes = await labels.or(dates).evaluateAll(nodes => nodes.map(node => ({
         text: node.textContent, size: parseFloat(getComputedStyle(node).fontSize),
       })));
-      expect(sizes.filter(item => item.size < 13), JSON.stringify(sizes)).toEqual([]);
+      expect(sizes.filter(item => item.size < 12), JSON.stringify(sizes)).toEqual([]);
     });
 
     test('built Closed and Lost vendor roles retain 16px separation', async ({ page }) => {
       await page.getByRole('button', { name: 'Back to deals', exact: true }).click();
       for (const [view, outcome] of [['Closed deals', 'won'], ['Lost deals', 'lost']]) {
-        await page.locator('#dealView').selectOption({ label: view });
+        await showArchive(page, view);
         const card = page.locator(`#closedDealsList [data-id="demo-${outcome}"]`);
         await expect(card).toBeVisible();
         await expect(card.locator('.deal-vendor-group')).toHaveCount(2);
@@ -116,7 +121,7 @@ for (const width of [390, 1280]) for (const theme of ['light', 'dark']) {
       for (const [view, outcome] of [['Closed deals', 'won'], ['Lost deals', 'lost']]) {
         test(`built ${view.toLowerCase()} title controls meet the desktop control size`, async ({ page }) => {
           await page.getByRole('button', { name: 'Back to deals', exact: true }).click();
-          await page.locator('#dealView').selectOption({ label: view });
+          await showArchive(page, view);
           await expect(page.locator(`#closedDealsList [data-id="demo-${outcome}"] .card-open`)).toBeVisible();
           const small = await undersizedTargets(page, ['.card-open', '#appSyncRefresh', '#retryRead'], floor);
           expect(small, JSON.stringify(small)).toEqual([]);

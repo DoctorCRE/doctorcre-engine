@@ -227,6 +227,7 @@
   .cal-day-weekday { display: block; color: var(--fg-3); }
   .cal-chip { block-size: auto; min-block-size: 24px; }
   .cal-chip-time { display: block; }
+  .cal-entry-for a { display: inline-flex; align-items: center; min-block-size: 44px; }
   .cal-strip { padding-inline: var(--space-2); }
   .cal-agenda { overflow: visible; padding-inline: 0; }
   .cal-agenda-row.v2-row { padding-inline: var(--space-4); }

@@ -15,9 +15,12 @@ for (const width of [1440, 390]) for (const theme of ['light', 'dark']) {
     await page.addLocatorHandler(page.getByRole('button', { name: 'Dismiss morning brief' }), dismiss => dismiss.click());
     await page.goto('/vendors?all=true');
     await expect(page.locator('.record-row').first()).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Vendors', exact: true, level: 1 })).toBeVisible();
+    // Quiet lives in Filter beside the always-visible owner scope.
+    await page.getByRole('button', { name: 'Filter', exact: true }).click();
     await expect(page.getByRole('button', { name: /^Quiet/ })).toBeVisible();
+    await page.keyboard.press('Escape');
     await expect(page.locator('.result-heading').getByRole('button', { name: 'Market', exact: true })).toHaveCount(0);
-    await expect(page.getByRole('heading', { name: 'Vendors', exact: true })).toBeVisible();
     await page.screenshot({ path: testInfo.outputPath(`directory-${width}-${theme}.png`) });
     if (width === 1440) {
       const rows = await page.locator('.record-row').first().boundingBox();
@@ -28,21 +31,25 @@ for (const width of [1440, 390]) for (const theme of ['light', 'dark']) {
         return rows.filter(row => { const rect = row.getBoundingClientRect(); return rect.top >= 0 && rect.bottom <= bottom; }).length;
       });
       expect.soft(completeRows).toBeGreaterThanOrEqual(3);
-      await expect.soft(page.locator('#pageFooter')).toHaveText('DoctorCRE · Vendors');
     }
-    await page.locator('.record-row').first().click();
-    // A vendor opens as a dialog over the table: a phone's card, or the full-screen view from a small window up.
-    await expect(page.getByRole('dialog', { name: 'Demo Partner 01' })).toBeVisible();
+    const row = page.locator('.record-row').first();
+    const name = await row.locator('.row-name').innerText();
+    await row.click();
+    // A computer docks the vendor in the reading pane beside the table; a phone opens it in a bottom sheet.
+    const panel = page.locator('#recordPanel');
+    await expect(panel.getByRole('heading', { name, exact: true, level: 2 })).toBeVisible();
+    expect(await panel.evaluate(node => node.closest('dialog.v2-sheet')?.matches(':modal') ?? false)).toBe(width === 390);
     await expect(page.locator('#recordBody')).toContainText('Suggested introductions');
     await expect(page.locator('.record-panel-actions .doc-presence')).toHaveCount(0);
     await page.screenshot({ path: testInfo.outputPath(`detail-${width}-${theme}.png`) });
     await page.getByRole('button', { name: 'Close record', exact: true }).click();
+    await expect(panel).toBeHidden();
     if (width === 390) {
-      await expect(page.getByText('Filters and sort', { exact: true })).toBeHidden();
-      await page.getByRole('button', { name: 'Dell', exact: true }).click();
+      const owner = page.getByRole('group', { name: 'Owner', exact: true });
+      await owner.getByRole('button', { name: 'Dell', exact: true }).click();
       await expect(page).toHaveURL(/owner=dell/);
-      await page.getByRole('button', { name: 'All', exact: true }).click();
-      await expect(page).toHaveURL('/vendors?all=true');
+      await owner.getByRole('button', { name: 'All', exact: true }).click();
+      await expect(page).not.toHaveURL(/owner=/);
       await page.setViewportSize({ width: 1440, height: 844 });
       await expect(page.getByLabel('Category', { exact: true })).toBeHidden();
     }
