@@ -5,7 +5,17 @@ description: Verify a DoctorCRE Engine change offline with the existing checks a
 
 # Verify the DoctorCRE Engine
 
-Verify the candidate head in its isolated checkout. In a Foreman attempt use `bash .foreman/check.sh` and the start command in [the contract](../../../.foreman/contract.yaml). Foreman prepares the synthetic `engine_verify` snapshot. Elsewhere use [the PostgreSQL 18 recipe](../../../README.md#local-check-with-docker) and `npm run check`. For an isolated database case, also load the contract's synthetic snapshot at the disposable server address and set `TEST_COPY_SNAPSHOT=engine_verify` and `TEST_DATABASE_URL`. Use the actual local port. Never connect these checks to a business database.
+Verify the candidate head in its isolated checkout with [the PostgreSQL 18 recipe](../../../README.md#local-check-with-docker) and `npm run check`. For an isolated database case or a partner door, also build the synthetic `engine_verify` database on the disposable server, then set `TEST_COPY_SNAPSHOT=engine_verify` and `TEST_DATABASE_URL`. Use the actual local port in `$server`. Never connect these checks to a business database.
+
+```sh
+server=postgres://postgres@127.0.0.1:5432
+psql -X -v ON_ERROR_STOP=1 "$server/postgres" -c 'create database engine_verify'
+psql -X -v ON_ERROR_STOP=1 "$server/engine_verify" -f schema/business.sql
+PGOPTIONS='-c search_path=next' psql -X -v ON_ERROR_STOP=1 "$server/engine_verify" \
+  -c 'alter default privileges revoke execute on functions from public' -c 'create schema next' \
+  -f schema/next.sql -f schema/copy-attribution.sql
+psql -X -v ON_ERROR_STOP=1 "$server/engine_verify" -f schema/partner-auth.sql -f schema/add-ontology.sql
+```
 
 For each acceptance criterion, record the command and the assertion or synthetic request that exercised the changed behavior. Migration evidence should apply the SQL to its expected predecessor schema and check repeat application where promised. If existing tests leave a drive criterion uncovered, set up made-up state in the disposable database, drive that criterion directly and discard the state afterwards.
 
@@ -15,7 +25,7 @@ Include the measured budgets and any failed checks in the offline evidence.
 
 ## Drive a partner door
 
-The default local Worker listener and the named `PartnerApp` binding are separate entrypoints. Drive a partner request through the binding with a synthetic session. Use the disposable Foreman database and a freshly generated local `PARTNER_AUTH_SECRET`. Adjust the loopback port below if needed. Keep the cookie in its owner-only file.
+The default local Worker listener and the named `PartnerApp` binding are separate entrypoints. Drive a partner request through the binding with a synthetic session. Use the disposable `engine_verify` database and a freshly generated local `PARTNER_AUTH_SECRET`. Adjust the loopback port below if needed. Keep the cookie in its owner-only file.
 
 ```sh
 mkdir -p out && node --input-type=module -e '
@@ -75,7 +85,7 @@ The coordinator verifies the deployed Worker, live identity providers, Hyperdriv
 
 ## Drive the App with Playwright (offline)
 
-The Foreman image ships Chromium and WebKit at `/ms-playwright` and sets `PLAYWRIGHT_BROWSERS_PATH` to that directory. Run these from the repository root with `--network=none` after setup. Pick the fixture covering the changed behavior.
+Install Playwright's Chromium and WebKit first, or set `PLAYWRIGHT_BROWSERS_PATH` to an existing browser directory. Run these from the repository root with `--network=none` after setup. Pick the fixture covering the changed behavior.
 
 ```sh
 npm --prefix app exec -- playwright test --project=fixtures --config app/playwright.config.ts tests/fixtures/phone-fit.spec.ts

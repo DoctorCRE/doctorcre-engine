@@ -108,7 +108,7 @@ Replay rows `token.tampered` (one ciphertext byte flipped), `token.wrong_account
 
 ### NC-2 · A company-owned X account and an X video post are refused, and NC-3 · No post is held by both publishers
 
-Both run as one rolled-back script on a disposable PostgreSQL 18 database built the way [the Foreman contract](../../.foreman/contract.yaml) builds `engine_verify` (`schema/business.sql`, then `schema/next.sql` in schema `next`), plus `schema/add-direct-publishing.sql` on the integrated head. Partner A's slug is read from the schema's own `is_account_partner` expression, so the script names no real partner.
+Both run as one rolled-back script on a disposable PostgreSQL 18 database built the way `npm run check` builds `engine_verify` (`schema/business.sql`, then `schema/next.sql` in schema `next`), plus `schema/add-direct-publishing.sql` on the integrated head. Partner A's slug is read from the schema's own `is_account_partner` expression, so the script names no real partner.
 
 ```sql
 begin;

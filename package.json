@@ -4,8 +4,7 @@
 	"type": "module",
 	"knip": {
 		"entry": [
-			".foreman/mutate.ts",
-			".foreman/production-check.ts",
+			"scripts/mutate.ts",
 			"scripts/perf-probe/engine-routes.ts"
 		],
 		"ignore": [
