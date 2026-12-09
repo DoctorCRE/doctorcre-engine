@@ -3,6 +3,7 @@
   grid-template-rows: var(--topbar-height) minmax(0, 1fr) 24px;
   container: home-sheet / inline-size;
 }
+#appSheet:has(#homeRoot) > .app-layout-topbar { border-block-end: 1px solid var(--line-1); }
 #appSheet:has(#homeRoot) > .app-layout-tabbar { display: none; }
 #appSheet:has(#homeRoot) > .app-layout-main { padding: 0; }
 
@@ -142,9 +143,9 @@ summary.home-group-heading { cursor: pointer; }
 .home-board-figures { padding: 0 var(--space-1) var(--space-2); }
 .home-snapshot { padding-block: var(--space-1); }
 .home-snapshot h2 .v2-btn { inline-size: 100%; justify-content: space-between; gap: 6px; padding-inline: var(--space-3); }
-/* Equal left-aligned columns between the rail's 16px insets; each figure's hover box reaches 4px into the gaps around its column. The rail's 320px keeps Negotiating on one line in a quarter. */
-.home-snapshot-counts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); column-gap: var(--space-2); padding-inline: var(--space-3); }
-.home-snapshot-counts[data-size="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+/* Two-by-two for the four Deal Board figures keeps every label on one uncrowded line; Lead Board's three short labels share one row. */
+.home-snapshot-counts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-1) var(--space-3); padding-inline: var(--space-3); }
+.home-snapshot-counts[data-size="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: var(--space-2); }
 .home-snapshot-count { margin-inline: calc(0px - var(--space-1)); padding: 0 var(--space-1) var(--space-1); color: var(--fg-2); text-align: start; }
 .home-snapshot-count strong { display: block; color: var(--fg-1); font-size: var(--font-size-figure); line-height: var(--line-height-figure); font-weight: var(--font-weight-strong); }
 .home-snapshot :is(.home-snapshot-count span, .home-read-message) { font-size: var(--font-size-small); line-height: var(--line-height-small); }
@@ -173,7 +174,7 @@ summary.home-group-heading { cursor: pointer; }
 /* A short screen keeps the whole schedule and both boards in the rail: meetings take one line each and the bands sit closer. */
 @media (max-height: 700px) {
   .home-day-rail .home-today-row > summary { padding-block: 2px; }
-  .home-day-rail .home-event-copy > .v2-row-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .home-day-rail .home-event-copy > .v2-row-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
   .home-day-rail .home-event-copy > .v2-row-meta { margin-block-start: 0; }
   .home-day-rail .home-now-line { padding-block: 0; }
   .home-day-rail .home-read-message { margin-block: var(--space-1); }

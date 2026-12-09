@@ -205,6 +205,10 @@
   font-weight: var(--font-weight-strong);
   overflow-wrap: anywhere;
 }
+.row-money[data-empty="true"] {
+  color: var(--fg-3);
+  font-weight: var(--font-weight-regular);
+}
 .invoice-state .v2-tag { max-inline-size: 100%; }
 .invoice-sub-date, .invoice-sub-age { display: none; }
 #invoiceRows > p { margin: var(--space-4) var(--space-3); color: var(--fg-2); }

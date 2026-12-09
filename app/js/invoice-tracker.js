@@ -205,7 +205,7 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     element('span', { class: 'row-date' }, invoiceDay),
     element('span', { class: 'invoice-state' }, invoiceTag(row)),
     element('span', { class: 'row-age' }, ageLabel),
-    element('span', { class: 'row-money' }, amount));
+    element('span', { class: 'row-money', ...(row.amount === null ? { 'data-empty': 'true' } : {}) }, amount));
   }
   function renderFilters() {
     const chip = (label, key, remove) => {
@@ -290,7 +290,7 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     paint(field('invoiceDetailStatus'), invoiceTag(row));
     field('invoiceSent').textContent = invoiceDate(row.invoiceDay);
     field('invoiceDue').textContent = invoiceDate(row.due_on);
-    field('invoiceAgeLabel').textContent = row.status === 'paid' ? 'Days to payment' : 'Days outstanding';
+    field('invoiceAgeLabel').textContent = row.status === 'paid' ? 'Days to payment' : 'Days open';
     field('invoiceAge').textContent = row.age ?? '—';
     field('invoiceSplit').hidden = !row.splitPending;
     const installments = rows.filter(entry => entry.deal_id === row.deal_id && entry.commission_id)
@@ -306,7 +306,7 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     const reminder = detail.querySelector('#invoiceReminder');
     reminder.hidden = row.status !== 'unpaid';
     reminder.href = docHref(row, `Draft a payment reminder for ${subject}.`);
-    paint(field('invoiceTimeline'), ...[['Closed', row.closed_on], ['Invoice sent', row.invoiceDay], ['Payment received', row.received_on]]
+    paint(field('invoiceTimeline'), ...[['Closed', row.closed_on], ['Payment received', row.received_on]]
       .flatMap(([label, day]) => [element('dt', {}, label), element('dd', {}, day
         ? element('time', { datetime: day }, invoiceDate(day)) : '—')]));
 

@@ -41,7 +41,7 @@ body {
   background-color: var(--hover);
   color: var(--fg-1);
 }
-:is(.v2-btn, .v2-tab, .v2-menu-item, :where(.v2-chip) button, .v2-row, .v2-day, .v2-phone-tab):is(:active, [data-preview-state="active"]) {
+:is(.v2-btn, .v2-tab, .v2-segment, .v2-menu-item, :where(.v2-chip) button, .v2-row, .v2-day, .v2-phone-tab):is(:active, [data-preview-state="active"]) {
   background-color: var(--pressed);
   color: var(--fg-1);
 }
@@ -297,7 +297,7 @@ body:has(a[href="/marketing"][aria-current="page"]) { --pane-width: 432px; }
 .v2-pane-actions { padding-block: var(--space-3); border-block-start: 1px solid var(--line-1); }
 .v2-pane-actions:is(:empty, [hidden]) { display: none; }
 .v2-pane-title { margin-block: var(--space-2) var(--space-4); font-size: var(--font-size-title); line-height: var(--line-height-title); font-weight: var(--font-weight-strong); letter-spacing: var(--tracking-title); }
-.v2-pane-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-2) var(--space-3); margin: 0; }
+.v2-pane-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: var(--space-2) var(--space-3); margin: 0; }
 .v2-pane-facts dd { margin: 0; overflow-wrap: anywhere; }
 .v2-pane-eyebrow, .v2-pane-facts dt { color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); }
 .v2-pane-quote { margin: var(--space-4) 0 0; padding: var(--space-3); border-radius: var(--radius-2); background-color: var(--fill); white-space: pre-wrap; }

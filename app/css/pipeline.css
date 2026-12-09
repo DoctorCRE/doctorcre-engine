@@ -113,8 +113,11 @@ body.has-app-layout .pipeline-layout { display: flex; flex: 1; align-items: stre
   .kanban { flex-direction: column; align-items: stretch; gap: 0; margin: 0; padding: 0; border-radius: 0; background: none; overflow: visible; }
   .kanban > .kanban-column { flex: none; gap: 0; min-inline-size: 0; padding: 0; overflow: visible; }
   .kanban > .kanban-column[data-empty]:not([data-drop="true"]), .deals-phase-jump [hidden] { display: none; }
-  /* Add deal opens its form in one tap; the reading pane has no room beside a phone list. */
+  /* Add deal opens its form in one tap; the global + and view switcher are redundant on phone's grouped list. */
+  body.dealroom-page:not(.workspace-open) .app-shell-tools .quick-add-trigger,
+  #dealView,
   #paneToggle { display: none; }
+  body.dealroom-page:not(.workspace-open) .app-layout-topbar { padding-inline-end: 92px; }
   #addDealOpen { min-block-size: 44px; }
   /* Phase names start on the 16px gutter like the lanes below, and the next chip is cut at the trailing edge so the strip reads as scrollable.
      The phase last jumped to, or the first, is marked; its rule separates the strip from the first lane heading. */
