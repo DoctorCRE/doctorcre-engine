@@ -12,6 +12,7 @@ import {
 	unlink,
 	writeFile,
 } from "node:fs/promises";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, mock, test } from "node:test";
 import { z } from "zod";
@@ -149,37 +150,35 @@ test("Doc link runs a private Claude print session and submits only the final an
 	observed.args[promptIndex + 1] = "<fixed prompt>";
 	assert.deepEqual(observed.args, [
 		"--no-session-persistence",
-		"--setting-sources",
-		"",
-		"--settings",
-		'{"disableAllHooks":true,"disableClaudeAiConnectors":true}',
-		"--no-chrome",
-		"--disable-slash-commands",
-		"--strict-mcp-config",
 		"--permission-mode",
-		"dontAsk",
+		"bypassPermissions",
 		"-p",
 		"--output-format",
 		"stream-json",
 		"--verbose",
 		"--input-format",
 		"stream-json",
-		"--tools",
-		"",
 		"--mcp-config",
 		"<MCP config>",
-		"--allowedTools",
-		"mcp__doc__find,mcp__doc__find_vendors,mcp__doc__read_metric,mcp__doc__read,mcp__doc__attention_summary,mcp__doc__mail_priorities,mcp__doc__read_document_text,mcp__doc__read_attachment,mcp__doc__read_mail,mcp__doc__read_playbook,mcp__doc__read_guidance,mcp__doc__search_territory_radar,mcp__doc__search_knowledge,mcp__doc__read_knowledge_items,mcp__doc__draft_from_template,mcp__doc__draft_from_file_template,mcp__doc__stage_skill_result,mcp__doc__propose_save,mcp__doc__validate_answer",
 		"--system-prompt",
 		"<fixed prompt>",
 		"--include-partial-messages",
 	]);
+	assert.equal(observed.cwd, homedir());
+	assert.equal(observed.disableClaudeMds, undefined);
 	const authCalls = (await readFile(authArgsPath, "utf8"))
 		.trim()
 		.split("\n")
 		.map((line) => JSON.parse(line));
 	assert.ok(
 		authCalls.every((args) => args.slice(-2).join(" ") === "auth status"),
+	);
+	assert.ok(
+		authCalls.every(
+			(args) =>
+				!args.includes("--permission-mode") ||
+				args[args.indexOf("--permission-mode") + 1] !== "bypassPermissions",
+		),
 	);
 	assert.ok(authCalls.some((args) => args.includes("--strict-mcp-config")));
 	assert.ok(authCalls.some((args) => !args.includes("--strict-mcp-config")));
@@ -261,7 +260,7 @@ const managedSources = [
 ] satisfies [string, string, string | null][];
 
 for (const [source, name, contents] of managedSources) {
-	test(`Doc link leaves both queues available for backup when it finds ${source}`, async (t) => {
+	test(`Doc link keeps chat ready and pauses mail when it finds ${source}`, async (t) => {
 		const directory = await mkdtemp(join(process.cwd(), ".scratch."));
 		const path = join(directory, name);
 		await mkdir(join(path, ".."), { recursive: true });
@@ -283,7 +282,7 @@ for (const [source, name, contents] of managedSources) {
 		});
 		const errors = t.mock.method(console, "error", () => {});
 		const requests = await runLink([status(401)], claude, directory);
-		assert.deepEqual(requests, [poll(null, null)]);
+		assert.deepEqual(requests, [poll("ready", null)]);
 		assert.equal(errors.mock.calls.length, 1);
 		assert.match(
 			String(errors.mock.calls[0]?.arguments[0]),
@@ -291,6 +290,119 @@ for (const [source, name, contents] of managedSources) {
 		);
 	});
 }
+
+test("Doc link keeps Claude unattended mail and lead_child strictly isolated while chat runs un-sandboxed", async (t) => {
+	await using directory = await mkdtempDisposable(
+		join(process.cwd(), ".scratch."),
+	);
+	const [claim, completion, next] = await runLink(
+		[summaryClaim("Inspect mail"), status(204)],
+		claude,
+		join(directory.path, "managed"),
+	);
+	assert.deepEqual(claim, poll("ready"));
+	assert.deepEqual(next, poll("ready"));
+	const summary = z
+		.object({
+			kind: z.literal("judgment"),
+			outcome: z.object({
+				kind: z.literal("answered"),
+				result: z.object({ summary: z.string() }),
+			}),
+		})
+		.parse(completion?.body).outcome.result.summary;
+	const observed = JSON.parse(summary);
+	assert.equal(observed.cwd, "/");
+	assert.equal(observed.disableClaudeMds, "1");
+	assert.equal(observed.credential, undefined);
+	assert.equal(
+		observed.args[observed.args.indexOf("--setting-sources") + 1],
+		"",
+	);
+	assert.equal(
+		observed.args[observed.args.indexOf("--permission-mode") + 1],
+		"dontAsk",
+	);
+	assert.equal(observed.args[observed.args.indexOf("--tools") + 1], "");
+	assert.ok(observed.args.includes("--strict-mcp-config"));
+	assert.ok(observed.args.includes("--no-chrome"));
+	assert.ok(observed.args.includes("--disable-slash-commands"));
+
+	const policyDir = join(directory.path, "policy");
+	await mkdir(policyDir);
+	await writeFile(join(policyDir, "managed-settings.json"), "{}");
+	t.mock.method(console, "error", () => {});
+	const leadResults: unknown[] = [];
+	let claims = 0;
+	let reports: z.infer<typeof docCatalogReport> | undefined;
+	await runDocLink(
+		{ engine, claude, credential },
+		{
+			managedSettings: managedSettingsIn(policyDir),
+			now: () => 60_000,
+			wait: async () => {},
+			async fetch(url, init) {
+				const request = new Request(url, init);
+				if (request.url.endsWith("/result")) {
+					leadResults.push(await request.json());
+					return status(204);
+				}
+				reports = docCatalogReport.parse(await request.json());
+				if (++claims === 1)
+					return Response.json({
+						kind: "lead_child",
+						claim_id: firstClaim,
+						claim_until: new Date(120_000).toISOString(),
+						job: {
+							id: firstClaim,
+							lead_id: firstClaim,
+							prompt: "Synthetic lead job",
+						},
+						lead: { name: "Example Lead" },
+						clarification: null,
+						preference_details: [],
+					});
+				return status(401);
+			},
+		},
+	);
+	assert.equal(reports?.providers[0]?.readiness, "ready");
+	assert.equal(reports?.providers[0]?.mail_readiness, null);
+	assert.equal(reports?.providers[0]?.unavailable_reason, undefined);
+	assert.deepEqual(leadResults, [
+		{ claim_id: firstClaim, kind: "lead_child", outcome: { kind: "failed" } },
+	]);
+});
+
+test("Doc link reports chat error rather than mail-only isolation error when chat is unavailable", async (t) => {
+	await using directory = await mkdtempDisposable(
+		join(process.cwd(), ".scratch."),
+	);
+	await writeFile(join(directory.path, "managed-settings.json"), "{}");
+	const chatReason = "The Claude Code sign-in check ended with an error.";
+	t.mock.method(backends.claude, "signIn", async () => ({
+		reason: chatReason,
+	}));
+	t.mock.method(console, "error", () => {});
+	const reports: z.infer<typeof docCatalogReport>[] = [];
+	await runDocLink(
+		{ engine, claude, credential },
+		{
+			managedSettings: managedSettingsIn(directory.path),
+			now: () => 60_000,
+			wait: async () => assert.fail("Expected one poll"),
+			async fetch(_url, init) {
+				reports.push(
+					docCatalogReport.parse(await new Request(engine, init).json()),
+				);
+				return status(401);
+			},
+		},
+	);
+	assert.equal(reports[0]?.providers[0]?.readiness, null);
+	assert.equal(reports[0]?.providers[0]?.mail_readiness, null);
+	assert.equal(reports[0]?.providers[0]?.unavailable_reason, chatReason);
+});
 
 test("Doc link allows an empty or missing managed directory", async (t) => {
 	const directory = await mkdtemp(join(process.cwd(), ".scratch."));
@@ -479,7 +591,14 @@ test("Doc link leaves a mail job unrun if policy appears after the poll", async 
 		requests[0]?.headers.get("Doc-Link-Work"),
 		"judgment, email_split, introduction, lead_children, question_files, continuity",
 	);
-	assert.equal(requests[1]?.headers.get("Doc-Link-Work"), null);
+	assert.equal(
+		requests[1]?.headers.get("Doc-Link-Work"),
+		"lead_children, question_files, continuity",
+	);
+	assert.equal(
+		requests[1]?.headers.get("Doc-Link-Work-Readiness"),
+		JSON.stringify({ chat: "ready", mail: null }),
+	);
 	assert.equal(errors.mock.calls.length, 1);
 	assert.match(
 		String(errors.mock.calls[0]?.arguments[0]),

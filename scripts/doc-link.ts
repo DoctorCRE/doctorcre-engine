@@ -249,7 +249,7 @@ function chatTask(
 	return {
 		input,
 		prompt,
-		allowTools: false,
+		allowTools: true,
 		chat: {
 			url: new URL("/api/engine/doc/mcp", config.engine).href,
 			claimId,
@@ -600,10 +600,11 @@ function linkBackend(
 		readinessChanged();
 	}
 	async function verifyPlan(kind: DocWorkKind) {
+		const tools = usesTools(kind);
 		const status = await backend.signIn(
 			binary,
-			usesTools(kind),
-			verifiedCodexHome,
+			tools,
+			tools ? undefined : verifiedCodexHome,
 		);
 		if (status === "ready") return true;
 		const signedOut = typeof status === "string";
@@ -675,7 +676,10 @@ function linkBackend(
 	async function probe(kind: DocWorkKind) {
 		if (!(await verifyPlan(kind))) return;
 		if (kind === "chat" && "models" in backend)
-			models = await backend.models(binary, verifiedCodexHome);
+			models = await backend.models(
+				binary,
+				usesTools(kind) ? undefined : verifiedCodexHome,
+			);
 		const input = '{"readiness":true}';
 		const task =
 			kind === "chat"
@@ -701,16 +705,16 @@ function linkBackend(
 	}
 	async function refresh(mail: boolean) {
 		const previous = { ...checks };
-		const isolated = await canIsolate();
-		const mailPolicy = mail && (allowMailTools || isolated);
-		if (!isolated) checks.chat = { status: null, checkAt: 0 };
+		const chatPolicy = usesTools("chat") || (await canIsolate());
+		const mailPolicy = mail && (allowMailTools || (await canIsolate()));
+		if (!chatPolicy) checks.chat = { status: null, checkAt: 0 };
 		if (!mailPolicy) checks.mail = { status: null, checkAt: 0 };
 		readinessChanged();
 		await Promise.all(
 			kinds
 				.filter(
 					(kind) =>
-						(kind === "chat" ? isolated : mailPolicy) &&
+						(kind === "chat" ? chatPolicy : mailPolicy) &&
 						now() >= checks[kind].checkAt,
 				)
 				.map(probe),
@@ -729,8 +733,8 @@ function linkBackend(
 			mail_readiness: checks.mail.status,
 			resets_at: resetsAt ? new Date(resetsAt * 1_000).toISOString() : null,
 			...(status === null &&
-				(policyError || reason) && {
-					unavailable_reason: policyError ?? reason,
+				reason && {
+					unavailable_reason: reason,
 				}),
 			models,
 		};
@@ -740,6 +744,7 @@ function linkBackend(
 		return backend.run(binary, timeout, {
 			...task,
 			...(name === "codex" &&
+				!task.allowTools &&
 				verifiedCodexHome && { codexHome: verifiedCodexHome }),
 		});
 	}
@@ -1253,14 +1258,14 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 			: mailDriver;
 		if (
 			driver?.checks[kind].status !== "ready" ||
-			((chat || !allowMailTools) && !(await driver.canIsolate()))
+			(!chat && !allowMailTools && !(await driver.canIsolate()))
 		)
 			return "more";
 		if (signal?.aborted) return "empty";
 		const verified = await driver.verifyPlan(kind);
 		if (
 			(!runWith && !verified) ||
-			((chat || !allowMailTools) && !(await driver.canIsolate()))
+			(!chat && !allowMailTools && !(await driver.canIsolate()))
 		)
 			return "more";
 		if (signal?.aborted) return "empty";
@@ -1275,7 +1280,7 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 		const remainingTime = () => startedAt + timeout - now();
 
 		const heartbeat = setInterval(async () => {
-			if ((!chat && allowMailTools) || (await driver.canIsolate()))
+			if (chat || allowMailTools || (await driver.canIsolate()))
 				void postDocLink(config, "claim", {}, fetch);
 			if (chat) void fileLocal(claim.claim_id);
 		}, 10_000);
@@ -1310,7 +1315,7 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 			task.beforePrompt = async () => {
 				const canRelease = () =>
 					!progress?.signal.aborted && remainingTime() > 0;
-				if (!(await driver.canIsolate())) return false;
+				if (!task.allowTools && !(await driver.canIsolate())) return false;
 				if (
 					(driver.name === "codex" || released) &&
 					!(await connectsToDocMcp(chatConfig, fetch))

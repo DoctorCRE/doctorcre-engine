@@ -54,8 +54,13 @@ test("Doc continuity sends real Link claims through Claude and Codex CLI stubs",
 	const codexHome = join(temp.path, "codex");
 	const claudeBin = join(temp.path, "fake-doc-claude.ts");
 	const codexBin = join(temp.path, "fake-doc-codex.ts");
+	const codexRunner = join(codexHome, "fake-doc-codex.ts");
 	await mkdir(codexHome, { mode: 0o700 });
-	await Promise.all([copyFile(claude, claudeBin), copyFile(codex, codexBin)]);
+	await Promise.all([
+		copyFile(claude, claudeBin),
+		copyFile(codex, codexBin),
+		copyFile(codex, codexRunner),
+	]);
 	const env = {
 		DATABASE_WRITER: { connectionString },
 		DATABASE: { connectionString },
@@ -126,7 +131,7 @@ test("Doc continuity sends real Link claims through Claude and Codex CLI stubs",
 		const directory = provider === "claude" ? temp.path : codexHome;
 		const binary = await signedInFixture(
 			provider,
-			provider === "claude" ? claudeBin : codexBin,
+			provider === "claude" ? claudeBin : codexRunner,
 			directory,
 		);
 		const tracePath = join(directory, "trace.jsonl");

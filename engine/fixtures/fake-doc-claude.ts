@@ -120,6 +120,19 @@ if (args.includes("auth")) {
 	const question = input.turn?.question ?? input.subject;
 	if (question === "Write synthetic marker" && valueAfter("--tools") !== "")
 		appendFileSync(join(import.meta.dirname, "unsupported.log"), "ran\n");
+	if (question === "Inspect mail") {
+		finished({
+			summary: JSON.stringify({
+				args,
+				cwd: process.cwd(),
+				disableClaudeMds: process.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS,
+				credential: process.env.DOC_LINK_CREDENTIAL,
+			}),
+			action_title: null,
+			quote: input.body,
+		});
+		process.exit(0);
+	}
 	let prompt = "";
 	if (isolated) {
 		assert.equal(valueAfter("--setting-sources"), "");
@@ -261,6 +274,8 @@ if (args.includes("auth")) {
 				question === "Inspect"
 					? JSON.stringify({
 							args,
+							cwd: process.cwd(),
+							disableClaudeMds: process.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS,
 							input,
 							credential: process.env.DOC_LINK_CREDENTIAL,
 							inheritedKey: process.env.ANTHROPIC_API_KEY,

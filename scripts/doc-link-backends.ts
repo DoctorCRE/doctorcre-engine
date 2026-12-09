@@ -356,6 +356,7 @@ async function runClaude(
 		);
 	if (task) {
 		args.push(
+			...(allowTools ? ["--permission-mode", "bypassPermissions"] : []),
 			"-p",
 			...(freshId ? ["--session-id", freshId] : []),
 			...(session && "id" in session
@@ -393,7 +394,7 @@ async function runClaude(
 						}
 					: {},
 			}),
-			...(task.chat
+			...(!allowTools && task.chat
 				? [
 						"--allowedTools",
 						[
@@ -421,7 +422,7 @@ async function runClaude(
 	const result = await runCli(binary, args, timeout, {
 		...(task?.signal && { signal: task.signal }),
 		...(task?.onProgress && { onLine: claudeProgress(task.onProgress) }),
-		...(allowTools || task?.chat ? { cwd: homedir() } : {}),
+		cwd: allowTools || task?.chat ? homedir() : "/",
 		input: task?.chat
 			? (child) =>
 					gateClaudeChat(
@@ -822,6 +823,7 @@ function codexRequest<T>(
 	request: { method: string; params: object },
 	schema: z.ZodType<T>,
 	config: readonly string[] = [],
+	isolated = true,
 ): Promise<{ response: T } | { failure: CheckFailure }> {
 	return new Promise((resolve) => {
 		const child = execFile(
@@ -829,13 +831,13 @@ function codexRequest<T>(
 			[
 				"app-server",
 				...codexAuthConfig,
-				...codexIsolationConfig,
+				...(isolated ? codexIsolationConfig : []),
 				...config,
 				"--listen",
 				"stdio://",
 			],
 			{
-				cwd: "/",
+				cwd: isolated ? "/" : homedir(),
 				env,
 				timeout: codexSettingsTimeout,
 				killSignal: "SIGKILL",
@@ -916,6 +918,7 @@ const codexModels = z.object({
 });
 
 async function listCodexModels(binary: string, home?: string) {
+	const isolated = home !== undefined;
 	const result = await codexRequest(
 		binary,
 		codexEnvironment(home),
@@ -924,7 +927,10 @@ async function listCodexModels(binary: string, home?: string) {
 			params: { limit: 32, includeHidden: false },
 		},
 		codexModels,
-		["-c", `model_catalog_json=${JSON.stringify(codexCatalog)}`],
+		isolated
+			? ["-c", `model_catalog_json=${JSON.stringify(codexCatalog)}`]
+			: [],
+		isolated,
 	);
 	if ("failure" in result) return [];
 	return result.response.result.data.flatMap((model) =>
@@ -964,19 +970,26 @@ function isSupportedCodexVersion(stdout: string) {
 export async function checkCodexSignIn(
 	binary: string,
 	home: string | undefined,
+	allowTools = false,
 ): Promise<SignInStatus | "wrong_version" | "invalid_home"> {
-	const isolatedHome = await isolatedCodexHome(home);
-	if (!isolatedHome) return "invalid_home";
-	const env = codexEnvironment(isolatedHome);
-	const version = await runCli(binary, ["--version"], 5_000, { env, cwd: "/" });
+	const isolatedHome = allowTools ? undefined : await isolatedCodexHome(home);
+	if (!allowTools && !isolatedHome) return "invalid_home";
+	const env = codexEnvironment(allowTools ? undefined : isolatedHome);
+	const cwd = allowTools ? homedir() : "/";
+	const version = await runCli(binary, ["--version"], 5_000, { env, cwd });
 	if (!version.ok)
 		return cliCheckFailure("The Codex version check", version.failure);
 	if (!isSupportedCodexVersion(version.stdout)) return "wrong_version";
 	const status = await runCli(
 		binary,
-		["login", "status", ...codexAuthConfig, ...codexIsolationConfig],
+		[
+			"login",
+			"status",
+			...codexAuthConfig,
+			...(allowTools ? [] : codexIsolationConfig),
+		],
 		5_000,
-		{ env, cwd: "/" },
+		{ env, cwd },
 	);
 	const lines = status.stderr.split("\n").map((line) => line.trim());
 	if (lines.includes("Not logged in")) return "signed_out";
@@ -992,6 +1005,8 @@ export async function checkCodexSignIn(
 			params: { refreshToken: false },
 		},
 		codexAccount,
+		[],
+		!allowTools,
 	);
 	if ("failure" in result) return result.failure;
 	const { account } = result.response.result;
@@ -1118,10 +1133,12 @@ function codexRunConfig(task: ModelTask, env: NodeJS.ProcessEnv) {
 async function runCodex(binary: string, timeout: number, task: ModelTask) {
 	if (task.nativeSession)
 		return runCodexChat(binary, timeout, task, task.nativeSession);
-	const home = task.chat
-		? await isolatedCodexHome(task.codexHome)
-		: task.codexHome;
-	if (task.chat && !home)
+	const home = task.allowTools
+		? undefined
+		: task.chat
+			? await isolatedCodexHome(task.codexHome)
+			: task.codexHome;
+	if (!task.allowTools && task.chat && !home)
 		return { kind: "startup_failed", reason: codexHomeIssue } as const;
 	const env = codexEnvironment(home);
 	const args = [
@@ -1132,7 +1149,7 @@ async function runCodex(binary: string, timeout: number, task: ModelTask) {
 		...codexRunConfig(task, env),
 		...(task.model ? ["--model", task.model] : []),
 		...(task.allowTools
-			? []
+			? ["--sandbox", "danger-full-access", "-c", 'approval_policy="never"']
 			: ["--ignore-user-config", "--ignore-rules", "--sandbox", "read-only"]),
 	];
 	const ready = !task.beforePrompt || (await task.beforePrompt());
@@ -1167,7 +1184,7 @@ async function runCodex(binary: string, timeout: number, task: ModelTask) {
 	return outcome;
 }
 
-const codexChatThread = z.object({
+const codexIsolatedChatThread = z.object({
 	thread: z.object({ id: nativeSessionId, ephemeral: z.boolean() }),
 	cwd: z.literal("/"),
 	approvalPolicy: z.literal("never"),
@@ -1176,6 +1193,16 @@ const codexChatThread = z.object({
 	sandbox: z.object({
 		type: z.literal("readOnly"),
 		networkAccess: z.literal(false),
+	}),
+});
+const codexInteractiveChatThread = z.object({
+	thread: z.object({ id: nativeSessionId, ephemeral: z.boolean() }),
+	cwd: z.string().min(1),
+	approvalPolicy: z.literal("never"),
+	modelProvider: z.literal("openai"),
+	instructionSources: z.array(z.unknown()).optional(),
+	sandbox: z.object({
+		type: z.literal("dangerFullAccess"),
 	}),
 });
 const codexTurnStart = z.object({ turn: z.object({ id: z.string().min(1) }) });
@@ -1191,19 +1218,27 @@ async function runCodexChat(
 	session: NativeSession,
 ): Promise<LinkOutcome> {
 	if (!task.chat || !task.beforePrompt) return { kind: "startup_failed" };
-	const home = await isolatedCodexHome(task.codexHome);
-	if (!home) return { kind: "startup_failed", reason: codexHomeIssue };
+	const home = task.allowTools
+		? undefined
+		: await isolatedCodexHome(task.codexHome);
+	if (!task.allowTools && !home)
+		return { kind: "startup_failed", reason: codexHomeIssue };
 	const env = codexEnvironment(home);
 	const remaining = task.remainingTime?.() ?? timeout;
 	if (remaining <= 0 || task.signal?.aborted) return { kind: "failed" };
 
+	const cwd = task.allowTools ? homedir() : "/";
+	const sandbox = task.allowTools ? "danger-full-access" : "read-only";
+	const threadSchema = task.allowTools
+		? codexInteractiveChatThread
+		: codexIsolatedChatThread;
 	const ephemeral = session.mode === "ephemeral";
 	const reuse = "id" in session;
 	const method = reuse ? `thread/${session.mode}` : "thread/start";
 	const params = {
-		cwd: "/",
+		cwd,
 		approvalPolicy: "never",
-		sandbox: "read-only",
+		sandbox,
 		modelProvider: "openai",
 		...(task.model && { model: task.model }),
 		...(reuse ? { threadId: session.id, excludeTurns: true } : { ephemeral }),
@@ -1221,13 +1256,13 @@ async function runCodexChat(
 			"app-server",
 			...codexRunConfig(task, env),
 			"-c",
-			'sandbox_mode="read-only"',
+			`sandbox_mode=${JSON.stringify(sandbox)}`,
 			"--listen",
 			"stdio://",
 		],
 		remaining,
 		{
-			cwd: "/",
+			cwd,
 			env,
 			...(task.signal && { signal: task.signal }),
 			input: (child) => {
@@ -1266,7 +1301,7 @@ async function runCodexChat(
 					}
 					if (event.id === 2) {
 						if (threadId) return;
-						const opened = codexChatThread.safeParse(event.result).data;
+						const opened = threadSchema.safeParse(event.result).data;
 						if (!opened) {
 							const message = fields.safeParse(event.error).data?.message;
 							if (typeof message === "string") {
@@ -1389,8 +1424,8 @@ export const backends = {
 		policyMessage: "Doc link needs a Mac without managed Claude Code settings.",
 	},
 	codex: {
-		signIn: async (binary, _allowTools, home?: string) => {
-			const status = await checkCodexSignIn(binary, home);
+		signIn: async (binary, allowTools, home?: string) => {
+			const status = await checkCodexSignIn(binary, home, allowTools);
 			if (status === "wrong_version")
 				return {
 					reason: `Doc needs Codex CLI version ${codexVersion} or newer.`,
