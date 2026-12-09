@@ -433,7 +433,7 @@ body:has(.doc-chat-page) #appMainSlot { padding: 0; overflow: hidden; }
   .doc-chat-topbar h1 { flex: 1 1 auto; }
   .doc-chat-topbar h1:has(.doc-chat__title) :is(.doc-chat__page, .doc-chat__separator) { display: none; }
   .doc-chat__title { display: block; min-inline-size: 0; overflow: hidden; color: var(--fg-1); font-weight: var(--font-weight-strong); text-overflow: ellipsis; white-space: nowrap; }
-  .doc-chat__title-edit { display: block; max-inline-size: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .doc-chat__title-edit { display: block; min-block-size: var(--touch); max-inline-size: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .doc-chat__toolbar { justify-content: flex-start; }
   .doc-chat__chats {
     position: fixed;

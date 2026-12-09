@@ -114,7 +114,7 @@
 }
 .cal-strip-day .cal-day-num:not([data-today="true"]) { color: var(--fg-1); }
 .cal-day-num[data-today="true"] { background-color: var(--accent-mark); color: var(--on-accent); }
-.cal-day[data-out-month="true"] .cal-day-num { color: var(--fg-4); }
+.cal-day[data-out-month="true"] .cal-day-num { color: var(--fg-3); }
 .cal-chips { display: flex; flex-direction: column; gap: 2px; min-inline-size: 0; }
 
 /* A chip is title first in neutral text: critical dates on the warning tint, proposals in a dashed outline, the past in secondary text. */

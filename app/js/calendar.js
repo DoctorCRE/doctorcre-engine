@@ -172,7 +172,7 @@ function paintList(layout) {
   ))));
   const days = layout.days.filter(({ day }) => dayRows(day).length || day === chosen);
   $("calAgenda").replaceChildren(fragment(days.map(({ day }) => el("section", { "class": "cal-agenda-group", "data-day": day },
-    el("h3", { "class": "cal-agenda-day" }, dayHeading(day), day === view.today ? el("span", { "class": "v2-count" }, " Today") : ""),
+    el("h2", { "class": "cal-agenda-day" }, dayHeading(day), day === view.today ? el("span", { "class": "v2-count" }, " Today") : ""),
     dayRows(day).length ? el("ul", { "class": "cal-agenda-rows" }, dayRows(day).map(entry => el("li", null,
       el("button", { "class": "cal-agenda-row v2-row", "type": "button", "data-entry": entry.key, "data-day": day, "data-past": isPast(entry, view.today) ? "true" : null },
         el("span", { "class": "cal-agenda-time" }, clock(entry)),
