@@ -26,11 +26,12 @@ const pointers = [
 ];
 const interactive =
   "a[href], button, select, summary, input:not([type=checkbox], [type=radio], [type=hidden]), [role=button], [role=tab]";
-// Not controls: deal cards and Today reminder rows are rows, a heading's link is its title, a critical date's name
+// Not controls: deal and lead cards and Today reminder rows are rows, a heading's link is its title, a critical date's name
 // is its tile's title and the whole tile is the target, calendar days are a grid, map pins mark places.
+// The status line is 24px tall, so its quiet buttons are drawn to fit it.
 // The collapsed Closed rail is vertical, so its width is the control dimension; expanded headers remain checked.
 const notControls =
-  '.card-open, a.app-layout-item, :is(h1, h2, h3, h4) a, .date-open, [class^=cal-], .market-marker, .app-status-refresh, #appSyncRefresh, .app-shell-avatar, .closed-column[data-collapsed="true"] [data-collapse-stage="closed"]';
+  '.card-open, .lead-card .lead-open, a.app-layout-item, :is(h1, h2, h3, h4) a, .date-open, [class^=cal-], .market-marker, .app-status-refresh, #appSyncRefresh, .v2-status-line .v2-btn--ghost, .app-shell-avatar, .closed-column[data-collapsed="true"] [data-collapse-stage="closed"]';
 
 test("body text and controls take their size from the pointer on every screen", async (t) => {
   const server = await startWorkerFixture({
@@ -53,7 +54,8 @@ test("body text and controls take their size from the pointer on every screen", 
         if (path === "leads") {
           await routeLeads(page);
           await page.goto("http://localhost/leads");
-          await page.locator("#leadBoard .lead-card").first().waitFor();
+          // A phone shows the lead list rather than the lanes.
+          await page.locator("#leadBoard :is(.lead-card, .lead-row)").first().waitFor();
         } else {
           await page.route("https://**", (route) => route.abort());
           await page.goto(server.origin + path);

@@ -1187,7 +1187,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     return el("section", { "class": "detail-summary" },
       el("label", { "class": "detail-stage" },
         "Stage",
-        el("select", { "id": "detailStage" },
+        el("select", { "id": "detailStage", "class": "v2-field" },
           FILTER_STAGES.filter(([key]) => key !== "do_not_contact").map(([key,text]) => el("option", { "value": key, ...(normalizedStage(detail) === key ? { "selected": "" } : null) }, text)),
         ),
       ),
