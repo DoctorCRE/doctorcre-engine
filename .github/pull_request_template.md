@@ -1,5 +1,12 @@
 Closes #
 
-## What changed
+## What changed and why
 
-## How I checked it
+## How you can check it
+
+Success:
+Failure:
+
+## How to stop or reverse it
+
+Risk: low —
