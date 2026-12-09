@@ -73,7 +73,7 @@ async function open(t, { width = 1440, height = 960, actor = 'joe', live = false
     catch { return route.fulfill({ status: 404, body: '' }); }
   });
   await page.goto(`http://localhost/?actor=${actor}${live ? '&mode=live' : ''}`);
-  await page.waitForFunction(() => ['J','D'].includes(document.querySelector('#selfAvatarInitial')?.textContent));
+  await page.waitForFunction(() => ['J','D'].includes(document.querySelector('#selfAvatarInitial')?.dataset.initial));
   return { page, errors, consoleErrors, calls };
 }
 // Theme, Color assist and Call mode live in the account menu.
@@ -102,7 +102,7 @@ test('the live shell verifies identity on boot and return without an idle clock'
     };
   });
   await page.reload();
-  await page.waitForFunction(() => document.querySelector('#selfAvatarInitial')?.textContent === 'J');
+  await page.waitForFunction(() => document.querySelector('#selfAvatarInitial')?.dataset.initial === 'J');
   const sessionReads = () => page.locator('html').getAttribute('data-session-reads');
   assert.equal(await sessionReads(), '1');
   for (const event of ['visibilitychange', 'focus', 'online']) {
@@ -144,7 +144,7 @@ for (const actor of ['joe','dell']) test(`signed-in ${actor} gets workspace, acc
   const { page, errors, calls } = await open(t, { actor, live: true, minimal: true });
   const name = actor === 'joe' ? 'Joe' : 'Dell';
   assert.equal(await page.locator('#viewerWorkspace').textContent(), `${name}'s Workspace`);
-  assert.equal(await page.locator('#selfAvatarInitial').textContent(), name[0]);
+  assert.equal(await page.locator('#selfAvatarInitial').getAttribute('data-initial'), name[0]);
   await accountItem(page, 'Dark mode'); assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
   await accountItem(page, 'Color assist');
   await page.reload(); await page.waitForFunction(() => document.documentElement.dataset.colorAssist === 'on');
@@ -309,7 +309,7 @@ test('workspace pages have global controls and the old client portal bookmark fi
         assert.equal(await page.getByRole('link', { name: 'Deals', exact: true }).getAttribute('href'), '/deals');
         assert.equal(await page.locator('#appShell, #selfAvatar, #callModeButton, #colorAssistButton').count(), 0);
       } else {
-        await page.waitForFunction(() => document.querySelector('#selfAvatarInitial')?.textContent === 'J').catch(error => { error.message = `${path} ${width}px identity: ${error.message}`; throw error; });
+        await page.waitForFunction(() => document.querySelector('#selfAvatarInitial')?.dataset.initial === 'J').catch(error => { error.message = `${path} ${width}px identity: ${error.message}`; throw error; });
         assert.equal(await page.getByLabel('Dark mode',{exact:true}).count(),1,path); assert.equal(await page.locator('#callModeButton').count(),1,path); assert.equal(await page.locator('#colorAssistButton').count(),1,path);
         assert.equal(await page.locator('[data-pref="density"], [data-pref="motion"]').count(),0,path);
       }
@@ -572,7 +572,7 @@ for (const actor of ['joe', 'dell']) test(`first verified ${actor} sign-in opens
   assert.equal(await guide.count(), 0);
   await accountItem(page, 'Dark mode');
   await page.reload();
-  await page.waitForFunction(() => ['J','D'].includes(document.querySelector('#selfAvatarInitial')?.textContent));
+  await page.waitForFunction(() => ['J','D'].includes(document.querySelector('#selfAvatarInitial')?.dataset.initial));
   await page.waitForLoadState('networkidle');
   assert.equal(await guide.count(), 0, 'theme changes and reload preserve the first-use preference');
   await page.locator('#selfAvatar').click();

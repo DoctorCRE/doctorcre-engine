@@ -83,6 +83,7 @@ deal-client-portal-access > .deal-client-portal > :is(.deal-client-portal-none, 
 .deal-client-portal-list > li > .deal-client-portal-stops { flex-basis: 100%; display: grid; gap: var(--space-1); margin: 0; padding-inline-start: var(--space-4); }
 
 /* The site line opens the client's website in a new tab. The tab strip names the website, so its heading is for screen readers. */
+.deal-client-portal:has(> .deal-client-portal-preview) { padding-block-start: var(--space-2); }
 .deal-client-portal:has(> .deal-client-portal-preview) > .deal-client-portal-line { display: contents; }
 .deal-client-portal:has(> .deal-client-portal-preview) > .deal-client-portal-line > h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .deal-client-portal > button.deal-client-portal-preview {
@@ -90,7 +91,7 @@ deal-client-portal-access > .deal-client-portal > :is(.deal-client-portal-none, 
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  min-height: var(--portal-bar);
+  min-height: max(var(--portal-bar), 44px);
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--portal-edge);
   border-radius: var(--radius-2);
@@ -185,12 +186,12 @@ deal-client-portal-website-parity .btn { justify-self: start; }
  * Activity. The bar runs across the top beside the update time; the panes meet at a hairline seam and each scrolls itself.
  */
 @media (min-width: 1024px) {
-  #workspace-client-portal { --portal-ground: var(--bg-sheet); }
+  #workspace-client-portal { --portal-ground: var(--bg-sheet); --portal-bar: 40px; }
   .app-layout-main:has(#workspace-client-portal:not([hidden]) .deal-client-portal-pane) > #recordPanel { display: flex; flex-direction: column; height: 100%; }
   #recordPanel:has(#workspace-client-portal:not([hidden]) .deal-client-portal-pane) > #panelBody { display: flex; flex-direction: column; flex: 1; min-height: 0; padding-block-end: 0; }
   #panelBody:has(> #workspace-client-portal:not([hidden]) .deal-client-portal-pane) > .deal-freshness:first-child {
     /* The update time sits outside the tab, so it takes the bar's height here. */
-    --portal-bar: 48px;
+    --portal-bar: 40px;
     inset-block-start: calc(var(--space-2) + 1px);
     inset-inline-end: var(--space-2);
     display: flex;
@@ -240,8 +241,8 @@ deal-client-portal-website-parity .btn { justify-self: start; }
   #workspace-client-portal .deal-client-portal-pane > *, #workspace-client-portal .deal-client-portal-pane deal-client-portal-sharing > * { flex: none; }
   #workspace-client-portal .deal-client-portal-pane > :is(section, p), #workspace-client-portal .deal-client-portal-pane > * > :is(section, p) { padding: 0 var(--space-3) var(--space-3); }
   #workspace-client-portal .deal-client-portal-pane > p,
-  #workspace-client-portal .deal-client-portal-pane > * > p,
-  #workspace-client-portal .deal-client-portal-pane > .deal-client-portal:has(> .deal-client-portal-preview) { padding-block-start: var(--space-3); }
+  #workspace-client-portal .deal-client-portal-pane > * > p { padding-block-start: var(--space-3); }
+  #workspace-client-portal .deal-client-portal-pane > .deal-client-portal:has(> .deal-client-portal-preview) { padding-block-start: var(--space-2); }
   /* Each section's heading stays at the top of its pane while that section scrolls under it. */
   #workspace-client-portal .deal-client-portal-pane section > :is(h2, h3):first-child {
     position: sticky;
@@ -274,7 +275,7 @@ deal-client-portal-website-parity .btn { justify-self: start; }
 
 /* Phone and small touch screen: the page scrolls and the tab reads top to bottom; the bar keeps one sideways line. */
 @media (width < 1024px) {
-  #workspace-client-portal deal-client-portal-access { margin-block-end: var(--space-1); padding-inline-end: calc(var(--touch) + var(--space-2)); }
+  #workspace-client-portal deal-client-portal-access { padding-inline-end: calc(var(--touch) + var(--space-2)); }
   #workspace-client-portal deal-client-portal-access .deal-client-portal-line { margin-inline: calc(-1 * var(--space-1)); }
   #workspace-client-portal .deal-client-portal-pane { border-block-start: 1px solid var(--line-1); }
   #workspace-client-portal :is(#dealPortalWebsiteSkill, #deal-client-copy) { padding-block: var(--space-3); border-block-start: 1px solid var(--line-1); }

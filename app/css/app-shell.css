@@ -718,10 +718,10 @@ body.has-app-layout:has(.toast) .receipt-dock { display: none; }
 }
 
 :root[data-motion="reduced"] { scroll-behavior: auto; }
-:root[data-motion="reduced"] :is(.skeleton-line, .receipt, .app-walkthrough-target) { animation: none; }
+:root[data-motion="reduced"] :is(.skeleton-line, .receipt, .app-walkthrough-target, #askDocLink.app-walkthrough-target) { animation: none; }
 @media (prefers-reduced-motion: reduce) {
   :root { scroll-behavior: auto; }
-  :is(.skeleton-line, .receipt, .app-walkthrough-target) { animation: none; }
+  :is(.skeleton-line, .receipt, .app-walkthrough-target, #askDocLink.app-walkthrough-target) { animation: none; }
 }
 
 @media (pointer: coarse) {
