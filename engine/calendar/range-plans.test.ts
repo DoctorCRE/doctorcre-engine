@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
+import { readNextCalendarDates } from "../deals/calendar.ts";
 import { doorTest } from "../test-door.ts";
-import { readWithPlans } from "../test-read-plan.ts";
+import { planNodes, readWithPlans } from "../test-read-plan.ts";
 import { readCalendarMeetings } from "./range.ts";
 
 const { db, setup, cleanup, readerUrl } = doorTest();
@@ -54,6 +55,21 @@ before(async () => {
 		insert into property (id, address) values ('${property}', '100 Example Way');
 		insert into tour_plan (id, deal_id, planned_on) values ('${tour}', '${openDeal}', '2026-01-18');
 		insert into tour_stop (tour_plan_id, property_id, position) values ('${tour}', '${property}', 1);
+		insert into deal (id, name, owner_user_id)
+			select md5('example-busy-deal-' || n)::uuid, 'Example Busy Deal ' || n, '${dell}'
+			from generate_series(1, 30) n;
+		insert into deal_phase_change (deal_id, happened_at, phase)
+			select md5('example-busy-deal-' || n)::uuid, '2026-01-01T12:00:00Z', 'research'
+			from generate_series(1, 30) n;
+		insert into tour_plan (id, deal_id, planned_on)
+			select md5('example-busy-tour-' || n)::uuid, md5('example-busy-deal-' || n)::uuid, date '2026-03-01' + n % 10
+			from generate_series(1, 30) n;
+		insert into tour_stop (tour_plan_id, property_id, position)
+			select md5('example-busy-tour-' || n)::uuid, '${property}', position
+			from generate_series(1, 30) n, generate_series(1, 1 + n % 3) position;
+		insert into critical_date (deal_id, kind, due_on, source)
+			select md5('example-busy-deal-' || n)::uuid, 'other', date '2026-03-01' + n, 'Example date'
+			from generate_series(1, 30) n;
 		insert into calendar_agenda (user_id, observed_at, snapshot) values
 			('${joe}', '2026-01-15T14:00:00Z', jsonb_build_object(
 				'schema', 'carr-calendar-agenda.v1',
@@ -276,5 +292,46 @@ test("Calendar meetings and tours degrade independently when table grants are re
 		} finally {
 			await db.query(`grant select on ${table} to engine_reader`);
 		}
+	}
+});
+
+test("Calendar tours and critical dates read each table once, not once per open deal", async () => {
+	const runs = [
+		await readWithPlans(
+			readerUrl,
+			joe,
+			(tx) =>
+				readCalendarMeetings(
+					tx,
+					joe,
+					{ from: "2026-03-01", to: "2026-03-14" },
+					now,
+				),
+			(statement) => /\btour_plan\b/.test(statement.sql),
+		),
+		await readWithPlans(
+			readerUrl,
+			joe,
+			(tx) => readNextCalendarDates(tx, joe, now),
+			(statement) =>
+				/^\s*select distinct\b.*\bcritical_date\b/s.test(statement.sql),
+		),
+	];
+	const [tours, dates] = runs;
+	assert.ok(tours && "tours" in tours.result);
+	assert.equal(tours.result.tours.items.length, 30);
+	assert.deepEqual(
+		tours.result.tours.items.map((item) => item.stop_count).sort(),
+		[...Array(10).fill(1), ...Array(10).fill(2), ...Array(10).fill(3)],
+	);
+	assert.ok(dates && "critical_dates" in dates.result);
+	assert.equal(dates.result.critical_dates.length, 30);
+	for (const run of runs) {
+		assert.equal(run.plans.length, 1);
+		const repeated = run.plans
+			.flatMap((plan) => [...planNodes(plan)])
+			.filter((node) => node["Relation Name"] && node["Actual Loops"] > 2)
+			.map((node) => `${node["Relation Name"]} x${node["Actual Loops"]}`);
+		assert.deepEqual(repeated, []);
 	}
 });
