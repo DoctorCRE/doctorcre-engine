@@ -495,8 +495,12 @@ export async function runRevisionsPlan(
 							"Return only one JSON object matching output_schema, with a visual and no other fields for a single slide.",
 							"For a carousel, include the visual and optionally the zero-based slide_index for the requested slide. The runner will render only that slide.",
 							"For personal X, omit brokerage terms and logos. When previous is present, address its findings.",
-							"original_image_path is the current slide. annotated_image_path is the same slide with the partner's marks numbered in annotation order. reference_unavailable says why either is missing.",
+							"Attached image 1 is the current slide. Attached image 2, when present, is the same slide with the partner's marks numbered in annotation order. reference_unavailable says why either is missing.",
 						].join("\n"),
+						images: [
+							reference?.original_image,
+							reference?.annotated_image,
+						].filter((image) => image !== undefined),
 						input: JSON.stringify({
 							platform: post.platform,
 							format: post.format,
@@ -506,7 +510,9 @@ export async function runRevisionsPlan(
 							document_id: revision.document_id,
 							note: revision.note,
 							annotations: revision.annotations,
-							...reference,
+							...(reference?.reference_unavailable && {
+								reference_unavailable: reference.reference_unavailable,
+							}),
 							brand_mark_available: brandMarkAvailable,
 							brand_terms: post.platform === "x" ? plan.brand_terms : [],
 							previous,

@@ -657,12 +657,17 @@ test("Doc gets the current slide and the partner's numbered marks, and the files
 			},
 			async revise({ reference }) {
 				assert.ok(reference && !reference.reference_unavailable);
-				assert.match(reference.original_image_path ?? "", /original\.jpg$/);
-				assert.match(reference.annotated_image_path ?? "", /annotated\.jpg$/);
+				const { original_image, annotated_image } = reference;
+				assert.match(original_image?.path ?? "", /original\.jpg$/);
+				assert.match(annotated_image?.path ?? "", /annotated\.jpg$/);
+				assert.deepEqual(
+					[original_image?.contentType, annotated_image?.contentType],
+					["image/jpeg", "image/jpeg"],
+				);
 				seen.push(
-					Object.values(reference).map((path) => ({
-						path,
-						bytes: [...readFileSync(path)],
+					[original_image, annotated_image].map((image) => ({
+						path: image?.path ?? "",
+						bytes: [...readFileSync(image?.path ?? "")],
 					})),
 				);
 				return visual;
@@ -794,12 +799,15 @@ test("a slide the Engine cannot return, or a non-image slide, still gets redrawn
 		},
 		{ reference_unavailable: "The current slide is not a still image" },
 	]);
-	const [, , drawn] = references as { original_image_path?: string }[];
-	assert.match(drawn?.original_image_path ?? "", /original\.jpg$/);
+	const [, , drawn] = references as { original_image?: { path: string } }[];
+	assert.match(drawn?.original_image?.path ?? "", /original\.jpg$/);
 	assert.deepEqual(
-		{ ...drawn, original_image_path: "original" },
 		{
-			original_image_path: "original",
+			...drawn,
+			original_image: { ...drawn?.original_image, path: "original" },
+		},
+		{
+			original_image: { path: "original", contentType: "image/jpeg" },
 			reference_unavailable:
 				"The marked-up slide could not be drawn: Chromium unavailable",
 		},
@@ -874,7 +882,7 @@ test("a request that fails three runs in a row pauses until it changes, and a su
 	assert.deepEqual(counts, {});
 });
 
-test("the runtime renders the marked-up slide and hands Doc both image paths", async () => {
+test("the runtime renders the marked-up slide and attaches both images to Doc's request", async () => {
 	using temp = mkdtempDisposableSync(
 		join(tmpdir(), "marketing-revisions-test-"),
 	);
@@ -887,13 +895,14 @@ test("the runtime renders the marked-up slide and hands Doc both image paths", a
 		`#!/usr/bin/env node
 const fs = require("node:fs");
 const path = require("node:path");
-const data = JSON.parse(fs.readFileSync(0, "utf8"));
+const stdin = JSON.parse(fs.readFileSync(0, "utf8"));
 const mode = process.argv.slice(2).includes("--system-prompt") ? "doc" : path.basename(process.argv[2]);
+const data = mode === "doc" ? JSON.parse(stdin.message.content.at(-1).text) : stdin;
 const record = (details) => fs.appendFileSync(${JSON.stringify(capture)}, JSON.stringify({ mode, ...details }) + "\\n");
 const answer = (value) => process.stdout.write(JSON.stringify(value) + "\\n");
 if (mode === "doc") {
-	const read = (file) => file && [...fs.readFileSync(file)];
-	record({ data, original: read(data.original_image_path), annotated: read(data.annotated_image_path), prompt: process.argv[process.argv.indexOf("--system-prompt") + 1] });
+	const images = stdin.message.content.slice(0, -1).map(({ source }) => ({ type: source.media_type, bytes: [...Buffer.from(source.data, "base64")] }));
+	record({ data, images, prompt: process.argv[process.argv.indexOf("--system-prompt") + 1] });
 	answer({ type: "result", subtype: "success", is_error: false, result: JSON.stringify(${JSON.stringify(visual)}) });
 } else if (mode === "render.py") {
 	const overlay = data.html.includes("<ol>");
@@ -940,13 +949,12 @@ if (mode === "doc") {
 		[overlayRender.mode, overlayRender.overlay, doc.mode, redraw.overlay],
 		["render.py", true, "doc", false],
 	);
-	assert.deepEqual(doc.original, [...original.bytes]);
-	assert.deepEqual(doc.annotated, [9, 9]);
-	assert.match(doc.prompt, /annotated_image_path is the same slide/);
-	for (const file of [
-		doc.data.original_image_path,
-		doc.data.annotated_image_path,
-	])
-		assert.equal(existsSync(file), false, file);
+	assert.deepEqual(doc.images, [
+		{ type: "image/jpeg", bytes: [...original.bytes] },
+		{ type: "image/jpeg", bytes: [9, 9] },
+	]);
+	assert.match(doc.prompt, /Attached image 2, when present, is the same slide/);
+	assert.equal(doc.data.position, revision(1).position);
+	assert.equal("original_image" in doc.data, false);
 	assert.equal(readFileSync(failures, "utf8"), "{}\n");
 });

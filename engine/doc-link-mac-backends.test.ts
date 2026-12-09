@@ -9,6 +9,7 @@ import fs, {
 	writeFile,
 } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { after, before, describe, mock, test } from "node:test";
@@ -830,5 +831,105 @@ describe("Doc link execution boundaries", { concurrency: 3 }, () => {
 				poll(null, "ready"),
 			],
 		);
+	});
+});
+
+describe("Doc attaches images to a tool-free run", () => {
+	const images = [
+		{ name: "original.png", contentType: "image/png", bytes: [1, 2, 3] },
+		{ name: "annotated.jpg", contentType: "image/jpeg", bytes: [4, 5] },
+	] as const;
+	const prompt = "Fixture redraw instructions";
+	const input = "Fixture redraw context";
+
+	async function invoke(backend: "claude" | "codex", attach: boolean) {
+		await using directory = await mkdtempDisposable(
+			join(tmpdir(), "doc-images-"),
+		);
+		const capture = join(directory.path, "capture.json");
+		const binary = join(directory.path, backend);
+		await writeFile(
+			binary,
+			`#!/usr/bin/env node
+const fs = require("node:fs");
+fs.writeFileSync(${JSON.stringify(capture)}, JSON.stringify({ args: process.argv.slice(2), stdin: fs.readFileSync(0, "utf8") }));
+const answer = ${JSON.stringify(rawAnswer)};
+const events = ${backend === "claude"} ? [{ type: "result", subtype: "success", is_error: false, result: answer }] : [{ type: "thread.started" }, { type: "item.completed", item: { type: "agent_message", text: answer } }, { type: "turn.completed" }];
+for (const event of events) process.stdout.write(JSON.stringify(event) + "\\n");
+`,
+			{ mode: 0o700 },
+		);
+		const attached = await Promise.all(
+			images.map(async ({ name, contentType, bytes }) => {
+				const path = join(directory.path, name);
+				await writeFile(path, Buffer.from(bytes));
+				return { path, contentType };
+			}),
+		);
+		const outcome = await backends[backend].run(binary, 10_000, {
+			allowTools: false,
+			prompt,
+			input,
+			...(attach && { images: attached }),
+		});
+		assert.deepEqual(outcome, { kind: "answered", answer: formatAnswer });
+		const { args, stdin } = z
+			.object({ args: z.array(z.string()), stdin: z.string() })
+			.parse(JSON.parse(await readFile(capture, "utf8")));
+		return { args, stdin, paths: attached.map(({ path }) => path) };
+	}
+
+	test("Claude sends both images before the text as one stream-json message, with tools still off", async () => {
+		const { args, stdin } = await invoke("claude", true);
+		assert.ok(args.includes("-p"));
+		assert.equal(args[args.indexOf("--input-format") + 1], "stream-json");
+		assert.equal(args[args.indexOf("--output-format") + 1], "stream-json");
+		assert.equal(args[args.indexOf("--tools") + 1], "");
+		assert.equal(args[args.indexOf("--system-prompt") + 1], prompt);
+		assert.ok(!args.includes("--allowedTools"));
+		assert.deepEqual(JSON.parse(stdin), {
+			type: "user",
+			message: {
+				role: "user",
+				content: [
+					...images.map(({ contentType, bytes }) => ({
+						type: "image",
+						source: {
+							type: "base64",
+							media_type: contentType,
+							data: Buffer.from(bytes).toString("base64"),
+						},
+					})),
+					{ type: "text", text: input },
+				],
+			},
+			parent_tool_use_id: null,
+		});
+	});
+
+	test("Claude keeps plain text input without images", async () => {
+		const { args, stdin } = await invoke("claude", false);
+		assert.ok(!args.includes("--input-format"));
+		assert.equal(args[args.indexOf("--tools") + 1], "");
+		assert.equal(stdin, input);
+	});
+
+	test("Codex attaches each image before the stdin prompt, with the sandbox and image viewer still off", async () => {
+		const { args, stdin, paths } = await invoke("codex", true);
+		assert.deepEqual(args.slice(-3), [
+			...paths.map((path) => `--image=${path}`),
+			"-",
+		]);
+		assert.equal(args[args.indexOf("--sandbox") + 1], "read-only");
+		assert.equal(args[args.indexOf("view_image") - 1], "--disable");
+		assert.equal(stdin, input);
+	});
+
+	test("Codex keeps its arguments without images", async () => {
+		const { args, stdin } = await invoke("codex", false);
+		assert.equal(args.at(-1), "-");
+		assert.ok(!args.some((arg) => arg.startsWith("--image")));
+		assert.equal(args[args.indexOf("--sandbox") + 1], "read-only");
+		assert.equal(stdin, input);
 	});
 });

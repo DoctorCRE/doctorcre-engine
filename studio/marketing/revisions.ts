@@ -109,9 +109,11 @@ type Redraw =
 	| { file: Jpeg; attempts: number }
 	| { findings: string[]; attempts: number };
 type MediaFile = { bytes: Uint8Array; contentType: string };
+type ImageType = keyof typeof imageExtension;
+type ReferenceImage = { path: string; contentType: ImageType };
 type Reference = {
-	original_image_path?: string;
-	annotated_image_path?: string;
+	original_image?: ReferenceImage;
+	annotated_image?: ReferenceImage;
 	reference_unavailable?: string;
 };
 type FailureCounts = Record<string, number>;
@@ -198,11 +200,15 @@ export async function collectOpenRevisions(
 		);
 }
 
-const imageExtension: Record<string, string> = {
+const imageExtension = {
 	"image/jpeg": "jpg",
 	"image/png": "png",
 	"image/webp": "webp",
-};
+} as const;
+
+function isImageType(type: string): type is ImageType {
+	return Object.hasOwn(imageExtension, type);
+}
 
 function escapeHtml(text: string) {
 	return text.replace(
@@ -312,7 +318,7 @@ async function withReference<T>(
 	const slide = post.media.find(
 		({ position }) => position === revision.position,
 	);
-	if (!slide || !imageExtension[slide.content_type])
+	if (!slide || !isImageType(slide.content_type))
 		return run({ reference_unavailable: notImage });
 	let original: MediaFile;
 	try {
@@ -322,14 +328,20 @@ async function withReference<T>(
 			reference_unavailable: `The current slide could not be read: ${errorFinding(error)}`,
 		});
 	}
-	const extension = imageExtension[original.contentType];
-	if (!extension) return run({ reference_unavailable: notImage });
+	const { contentType } = original;
+	if (!isImageType(contentType))
+		return run({ reference_unavailable: notImage });
 	await using temp = await mkdtempDisposable(
 		join(tmpdir(), "studio-marketing-revision-"),
 	);
-	const originalPath = join(temp.path, `original.${extension}`);
+	const originalPath = join(
+		temp.path,
+		`original.${imageExtension[contentType]}`,
+	);
 	await writeFile(originalPath, original.bytes, { mode: 0o600 });
-	const reference: Reference = { original_image_path: originalPath };
+	const reference: Reference = {
+		original_image: { path: originalPath, contentType },
+	};
 	if (renderOverlay && revision.annotations.length) {
 		try {
 			const annotated = await renderOverlay(
@@ -337,7 +349,7 @@ async function withReference<T>(
 			);
 			const path = join(temp.path, "annotated.jpg");
 			await writeFile(path, annotated.bytes, { mode: 0o600 });
-			reference.annotated_image_path = path;
+			reference.annotated_image = { path, contentType: annotated.contentType };
 		} catch (error) {
 			reference.reference_unavailable = `The marked-up slide could not be drawn: ${errorFinding(error)}`;
 		}
