@@ -1,0 +1,213 @@
+{
+	"title": "Territory Radar App UI & Monday Home Card",
+	"subtitle": "Surfaces weekly Gulf Coast and extended development signals inside the DoctorCRE partner app with a calm Monday Home card, a dedicated Territory Radar screen, private Watch, Pin, and Dismiss controls, and one-click Ask Doc handoff.",
+	"footer": "Gate 1 target drawing for owner approval. Built on the live Territory Radar Engine API and planned natively for the DoctorCRE unified workspace shell. Engineering detail lives in the Major TypeScript Files tab and linked Gate 1 docs.",
+	"views": [
+		{
+			"id": "overview",
+			"navLabel": "Overview",
+			"title": "End-to-End Partner Journey",
+			"lead": "Every Sunday evening harvest feeds Monday morning highlights on Home, a scannable Territory Radar screen, private tracking choices, and Ask Doc research.",
+			"diagram": "views/01-overview.mmd",
+			"alt": "Sunday evening public harvest runs and composes Monday morning weekly snapshot. When a partner opens Home on Monday, the Monday Radar Card highlights top moves. The partner can tuck the card away for the week or open Territory Radar, inspect full summaries and public links in the right reading pane, save private Watch, Pin, or Dismiss states, or open Ask Doc with the signal prefilled.",
+			"cards": {
+				"what": "Each Monday morning, the weekly snapshot appears as a compact card on Home and as a full screen in the workspace sidebar. Selecting any highlight opens complete details, public source links, tracking buttons, and an Ask Doc shortcut.",
+				"why": "Partners catch early development moves across eight core Gulf Coast corridors and two extended corridors in seconds without digging through email or leaving their daily workspace.",
+				"edgeCases": "Zero Engine changes are required, partial source failures never hide healthy signals, and private Watch, Pin, and Dismiss choices never leak between partners or after sign-out."
+			},
+			"files": [
+				{
+					"path": "shared/territory-radar.ts",
+					"summary": "Shared corridors, categories, stages, confidence labels, and wire contracts"
+				},
+				{
+					"path": "engine/territory-radar/routes.ts",
+					"summary": "Live signed-in partner feed, snapshot, and state endpoints"
+				},
+				{
+					"path": "engine/territory-radar/snapshot.ts",
+					"summary": "Weekly snapshot composition and per-partner personalisation"
+				}
+			]
+		},
+		{
+			"id": "monday-home-card",
+			"navLabel": "1. Monday Home Card",
+			"title": "1. Monday Morning Home Card States",
+			"lead": "Home loads the weekly snapshot independently so top development moves shine early in the week without ever blocking or crowding daily work.",
+			"diagram": "views/02-monday-home-card.mmd",
+			"alt": "When a partner opens Home, the card checks whether today is inside the weekly visibility window. Outside the window it stays hidden. Inside the window it loads the weekly snapshot independently: service outages show a compact retry line while sibling tiles stay live, missing first-run snapshots stay silent, missed Sunday harvests show a calm warning banner, quiet weeks show one summary line, and active weeks show top highlights with stage moves and a jump into Territory Radar.",
+			"cards": {
+				"what": "During the weekly window, Home displays a compact card in the third column with the week date, top highlight count, stage-change badges, and a single focal button straight into Territory Radar.",
+				"why": "Email, Your Moves, Today's Schedule, Deal Board, and Lead Board keep their calm, non-scrolling desktop layout while Monday development news stays one glance away.",
+				"edgeCases": "An unavailable backend never delays or breaks other Home tiles, a first run with no stored snapshot stays silently out of the way, and a missed Sunday harvest shows a calm warning without hiding available signals."
+			},
+			"files": [
+				{
+					"path": "engine/territory-radar/snapshot.ts",
+					"summary": "Supplies top picks, stage changes, quiet-week counts, and collector status"
+				},
+				{
+					"path": "engine/territory-radar/schedule.ts",
+					"summary": "Central-time Monday week boundaries and window rules"
+				},
+				{
+					"path": "app/src/ui/home/lead-snapshot.tsx",
+					"summary": "Independent Home tile read and degradation pattern reused by the card"
+				}
+			]
+		},
+		{
+			"id": "radar-screen-and-pane",
+			"navLabel": "2. Radar Screen & Pane",
+			"title": "2. Territory Radar Screen and Reading Pane",
+			"lead": "One unified workspace sheet pairs source freshness, Weekly Snapshot and All Signals views, full filtering, and a shared right reading pane.",
+			"diagram": "views/03-radar-screen-and-pane.mmd",
+			"alt": "Opening Territory Radar shows a fixed header with the source freshness pill and view tabs. Partners switch between Weekly Snapshot (Top Picks, By Corridor, and clearly badged Rumor Watch) and All Signals (filtered by corridor, category, confidence, partner state, and street-aware keyword search with pagination). Picking any card opens the shared right reading pane with full summary, validated public link, Watch, Pin, Dismiss, and Clear actions, and Ask Doc handoff.",
+			"cards": {
+				"what": "The header shows healthy versus failed public sources and switches cleanly between Weekly Snapshot and All Signals. Picking any card opens the docked right reading pane on desktop or a bottom sheet on phone.",
+				"why": "Partners get the Monday briefing hierarchy right away, can drill into any of ten corridors or search by street name, and always see the unconfirmed Rumor badge before acting.",
+				"edgeCases": "External source links are strictly checked before rendering, Rumor Watch uses both distinct border styling and text icons for Color Assist accessibility, and Escape closes the pane while restoring keyboard focus."
+			},
+			"files": [
+				{
+					"path": "engine/territory-radar/routes.ts",
+					"summary": "Filtered feed queries, cursor pagination, and source health counts"
+				},
+				{
+					"path": "engine/territory-radar/doc-tool.ts",
+					"summary": "Street-abbreviation-aware search and Ask Doc signal lookup"
+				},
+				{
+					"path": "app/src/ui/record-panel.ts",
+					"summary": "Shared desktop right pane and phone bottom-sheet focus rules"
+				},
+				{
+					"path": "app/src/ui/doc-chat.tsx",
+					"summary": "Existing Ask Doc rendering for Territory Radar public source citations"
+				}
+			]
+		},
+		{
+			"id": "watch-states-and-safety",
+			"navLabel": "3. Watch States & Safety",
+			"title": "3. Private Watch States and Session Safety",
+			"lead": "Watch, Pin, Dismiss, and Clear feel instant with optimistic updates, roll back cleanly on failure, and vanish immediately if a session retires.",
+			"diagram": "views/04-watch-states-and-safety.mmd",
+			"alt": "When a partner clicks Watch, Pin, Dismiss, or Clear, the screen first verifies the session is active. If signed out, active reads cancel immediately, private states clear, and late responses are ignored. When signed in, the chip updates immediately and sends the private choice to Engine: confirmed saves refresh the snapshot, expired sessions immediately hide all private states, and failed saves restore the prior state with a calm retry notice.",
+			"cards": {
+				"what": "Partners mark signals Watching, Pinned, or Dismissed (or clear back to none) with immediate feedback and an Undo option after dismissing from the active list.",
+				"why": "Tracking choices stay private to each partner, pinned items rise to the top of their corridor, and dismissed items stay out of both the feed and future snapshot reads.",
+				"edgeCases": "Sign-out or session expiration aborts every in-flight request, clears all private state from view, and ignores late-arriving responses. Any failed save rolls back cleanly so the screen never disagrees with the database."
+			},
+			"files": [
+				{
+					"path": "engine/territory-radar/partner-state.ts",
+					"summary": "Per-partner Watch, Pin, Dismiss, and Clear persistence"
+				},
+				{
+					"path": "app/src/ui/watches/model.ts",
+					"summary": "Existing strict client validation pattern for partner watch state"
+				}
+			]
+		}
+	],
+	"safeguards": [
+		{
+			"title": "Zero Engine or contract edits",
+			"detail": "The App consumes the already-tested partner feed, snapshot, state, and Ask Doc endpoints without changing database tables or backend routes."
+		},
+		{
+			"title": "Independent Home loading",
+			"detail": "If Territory Radar is temporarily unavailable or has no first snapshot yet, Home keeps Email, Your Moves, Today's Schedule, Deal Board, and Lead Board fast and unaffected."
+		},
+		{
+			"title": "Session retirement safety",
+			"detail": "Signing out immediately cancels in-flight reads, clears private Watch, Pin, and Dismiss chips, and discards any late network response."
+		},
+		{
+			"title": "Clear rumor separation",
+			"detail": "Unconfirmed rumors stay in their own Rumor Watch section with distinct border, icon, and text labels so they are never mistaken for official filings."
+		},
+		{
+			"title": "Public repository privacy",
+			"detail": "All drawings, examples, and tests use made-up signals only. Zero real client, contact, deal, email, phone, or secret data appears anywhere."
+		}
+	],
+	"modules": [
+		{
+			"group": "Shared contract",
+			"items": [
+				{
+					"path": "shared/territory-radar.ts",
+					"role": "Single source of truth for Radar vocabulary and wire types",
+					"consists": "Defines `RADAR_APP_PATH`, the ten `RADAR_CORRIDORS` in display order, `RADAR_CATEGORY_LABELS`, `RADAR_STAGE_LABELS`, `RADAR_CONFIDENCE_LABELS`, `RADAR_SIGNAL_TIER_LABELS`, `RADAR_PARTNER_STATE_LABELS`, and `RadarFeed`, `RadarSnapshot`, `RadarItem`, `RadarCard`, and `RadarStateResponse`."
+				}
+			]
+		},
+		{
+			"group": "Live Engine Territory Radar API",
+			"items": [
+				{
+					"path": "engine/territory-radar/routes.ts",
+					"role": "Signed-in partner HTTP endpoints",
+					"consists": "Serves `GET /api/engine/territory-radar`, `POST /api/engine/territory-radar/items/:id/state`, and `GET /api/engine/territory-radar/snapshot` with `Cache-Control: private, no-store`, cursor pagination, and source-health totals."
+				},
+				{
+					"path": "engine/territory-radar/snapshot.ts",
+					"role": "Weekly snapshot builder and partner personalisation",
+					"consists": "Implements `composeSnapshot` and `personalSnapshot` for Top 5 Don't-Miss, By Corridor (pinned first, up to 8 plus `more`), Rumor Watch, stage-change tracking, and collector freshness."
+				},
+				{
+					"path": "engine/territory-radar/partner-state.ts",
+					"role": "Private Watch, Pin, Dismiss, and Clear saves",
+					"consists": "Implements `partnerStateChange` and `saveRadarState` with per-partner advisory locking and idempotent upsert or delete."
+				},
+				{
+					"path": "engine/territory-radar/doc-tool.ts",
+					"role": "Ask Doc search tool and street-abbreviation expansion",
+					"consists": "Implements `radarSearchTerms` and `searchTerritoryRadar`, expanding road abbreviations both ways and returning partner-filtered items with public source citations."
+				},
+				{
+					"path": "engine/territory-radar/schedule.ts",
+					"role": "Central-time Monday week calculation",
+					"consists": "Implements `radarWeekOf`, `radarDeliveryDue`, and `radarSnapshotWindow` in `America/Chicago` wall time."
+				}
+			]
+		},
+		{
+			"group": "Reused App UI patterns",
+			"items": [
+				{
+					"path": "app/src/ui/home/lead-snapshot.tsx",
+					"role": "Independent Home tile pattern",
+					"consists": "Demonstrates `useQuery`, `sessionFetch`, 10-second `AbortSignal.timeout`, strict Zod parsing, and non-blocking Home degradation."
+				},
+				{
+					"path": "app/src/ui/record-panel.ts",
+					"role": "Shared reading pane and focus management",
+					"consists": "Defines the desktop side-panel and phone bottom-sheet lifecycle, Escape closing, and focus restoration rules reused by the signal reading pane."
+				},
+				{
+					"path": "app/src/ui/doc-chat.tsx",
+					"role": "Ask Doc conversation UI and Radar citations",
+					"consists": "Already parses `territory_radar_item` references, validates `http` or `https` URLs via `radarSourceUrl`, and renders safe external links."
+				},
+				{
+					"path": "app/src/ui/watches/model.ts",
+					"role": "Strict client validation pattern for watches",
+					"consists": "Shows defensive client-side response validation and explicit unavailable-state handling for partner watch reads."
+				}
+			]
+		}
+	],
+	"links": [
+		{ "label": "Overview & boundaries", "href": "README.md" },
+		{ "label": "Drawn flows", "href": "flows.md" },
+		{ "label": "Keep or drop & probes", "href": "current-state.md" },
+		{ "label": "Open Gate 1 questions", "href": "questions.md" },
+		{ "label": "Settled decisions", "href": "decisions.md" },
+		{ "label": "Build plan", "href": "plan.json" },
+		{ "label": "Verification scenario", "href": "verification.md" }
+	]
+}

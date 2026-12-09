@@ -1,0 +1,14 @@
+# Glossary
+
+| Term                     | Meaning                                                                                                                                                                                                      |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Territory Radar          | Weekly public-source development monitoring feed and Monday morning briefing inside DoctorCRE covering eight core Gulf Coast corridors and two extended corridors.                                           |
+| Weekly Snapshot          | The curated Monday 06:30 Central summary grouped into Top 5 Don't-Miss, By Corridor, and Rumor Watch, personalised privately per signed-in partner at read time.                                             |
+| Monday Morning Home Card | Compact, collapsible summary tile on Home that highlights the week's top development signals and jumps directly to Territory Radar without crowding daily work.                                              |
+| Corridor                 | One of ten named geographic areas in display order: eight core Gulf Coast corridors (Pensacola through Mobile) and two extended corridors (Tallahassee and Dothan).                                          |
+| Stage change             | A development signal whose tracked milestone moved during the current weekly window (for example, from Filed to Hearing set), highlighted with a "Moved from" badge.                                         |
+| Confidence               | How confirmed a signal is: Official (public agenda, notice, permit, or filing), Reported (local news, economic development council, or firm release), or Rumor (unconfirmed talk, always badged separately). |
+| Partner state            | A signed-in partner's private Watch, Pin, or Dismiss choice on a signal. States are never shared with the other partner and can be cleared back to none at any time.                                         |
+| Source Freshness Pill    | Compact header indicator on Territory Radar showing how many enabled public sources succeeded in the latest Sunday run, whether any sources failed, and when the run finished.                               |
+| Reading pane             | The shared DoctorCRE v2 side panel (400px docked on desktop, bottom sheet on phone) that shows a signal's full summary, public source link, Watch/Pin/Dismiss actions, and Ask Doc handoff.                  |
+| Session retirement       | Immediate teardown of private watch states and cancellation of in-flight requests when a partner signs out or their session expires, guaranteeing no late read can repaint private choices.                  |

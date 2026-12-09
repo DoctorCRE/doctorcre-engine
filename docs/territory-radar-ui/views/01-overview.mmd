@@ -1,0 +1,34 @@
+%%{init: {"layout": "elk", "flowchart": {"htmlLabels": false}}}%%
+flowchart TD
+	sunday(["Sunday evening public harvest runs"])
+	snapshot["Monday morning weekly snapshot is composed"]
+	home(["Partner opens Home on Monday"])
+	card["Monday Radar Card shows top moves"]
+	decide{{"Open full Territory Radar now?"}}
+	tuck(["Card collapses cleanly for this week"])
+	screen["Territory Radar screen opens in the app"]
+	pane["Right reading pane shows full story and public link"]
+	watch(["Private Watch, Pin, or Dismiss saved"])
+	askdoc(["Ask Doc opens with signal question ready"])
+
+	sunday --> snapshot
+	snapshot --> home
+	home --> card
+	card --> decide
+	decide -.->|"Tuck away"| tuck
+	decide -->|"Open Radar"| screen
+	screen --> pane
+	pane -->|"Track or hide"| watch
+	pane -->|"Ask Doc"| askdoc
+
+	class sunday,tuck,watch,askdoc terminal
+	class snapshot,screen stage
+	class card,pane step
+	class home worker
+	class decide gate
+
+	classDef stage fill:#dcebf8,stroke:#315675,color:#172939
+	classDef step fill:#edf3f8,stroke:#597187,color:#172939
+	classDef worker fill:#d7f0e8,stroke:#357369,color:#172939
+	classDef gate fill:#fff0c9,stroke:#89641f,color:#172939
+	classDef terminal fill:#f0f0f0,stroke:#666666,color:#172939

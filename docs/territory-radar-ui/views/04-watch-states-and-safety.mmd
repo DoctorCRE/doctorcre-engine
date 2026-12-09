@@ -1,0 +1,33 @@
+%%{init: {"layout": "elk", "flowchart": {"htmlLabels": false}}}%%
+flowchart TD
+	start(["Partner clicks Watch, Pin, Dismiss, or Clear"])
+	active{{"Is the partner still signed in?"}}
+	retire["Cancel active reads and clear private states"]
+	signed_out(["Show sign-in prompt and ignore late responses"])
+	optimistic["Update status chip immediately in the screen"]
+	send["Send private choice to Engine"]
+	outcome{{"How does Engine respond?"}}
+	saved(["Keep confirmed state and refresh snapshot"])
+	expired(["Session retired: hide all private states"])
+	failed["Restore prior state and show calm retry"]
+
+	start --> active
+	active -.->|"Signed out"| retire
+	retire --> signed_out
+	active -->|"Signed in"| optimistic
+	optimistic --> send
+	send --> outcome
+	outcome -->|"Confirmed"| saved
+	outcome -.->|"Session expired"| expired
+	outcome -.->|"Save failed"| failed
+
+	class start,signed_out,saved,expired terminal
+	class send stage
+	class retire,optimistic,failed step
+	class active,outcome gate
+
+	classDef stage fill:#dcebf8,stroke:#315675,color:#172939
+	classDef step fill:#edf3f8,stroke:#597187,color:#172939
+	classDef worker fill:#d7f0e8,stroke:#357369,color:#172939
+	classDef gate fill:#fff0c9,stroke:#89641f,color:#172939
+	classDef terminal fill:#f0f0f0,stroke:#666666,color:#172939
