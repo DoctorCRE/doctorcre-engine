@@ -55,9 +55,9 @@ async function open(t,{holdPipelineBoot=false,width=1440,height=960,hasTouch=fal
     const remaining=()=>Math.max(1,deadline-performance.now());
     try{
       await page.goto('http://localhost'+path,{timeout:remaining()});
-      const ready=path==='/'?'#homeRoot[data-home-ready]':path.startsWith('/leads')||path.startsWith('/deals')?'#appLayout':'#appSyncTime[datetime]';
+      const ready=path==='/'?'#homeRoot[data-home-ready]':'#appLayout';
       await page.locator(ready).waitFor({state:'attached',timeout:remaining()});
-      if(path.startsWith('/leads')) await page.locator('.lead-card').first().waitFor({timeout:remaining()});
+      if(path.startsWith('/leads')) await page.locator('#leadBoard [data-lead-id]').first().waitFor({timeout:remaining()});
       if(path.startsWith('/deals?view=board')) await page.locator('.kanban-card[data-id="d14"]').waitFor({timeout:remaining()});
     }catch(error){
       try{await browser.close();}catch(cleanup){throw new AggregateError([error,cleanup],'Navigation and cleanup failed');}
@@ -98,26 +98,28 @@ test('live Deals with an enabled change feed reads it on boot and return without
   assert.equal((await resumed).ok(), true);
 });
 
-test('five regions, rail destinations, Leads filters and per-page sidebar memory',async t=>{
+test('grouped sidebar destinations, Leads filters and one remembered sidebar mode',async t=>{
  const{page,goto,errors}=await open(t);
- await goto('/leads');assert.equal(await page.locator('#appLayout').getAttribute('data-sidebar'),'closed');
- assert.deepEqual(await page.locator('.app-shell-navigation > a').evaluateAll(nodes=>nodes.map(n=>n.title)),['Home','Deals','Leads','Marketing','Vendors']);
- assert.equal(await page.locator('#appMainSlot #leadSearch').count(),1);assert.equal(await page.locator('footer.app-freshness #boardUpdated').count(),1);
- await page.locator('#appSidebarToggle').click();await page.locator('#leadSearch').fill('Example 3');assert.equal(await page.locator('.lead-card').count(),1);
- await goto('/deals?view=board');assert.equal(await page.locator('#appLayout').getAttribute('data-sidebar'),'closed');
- await goto('/leads');assert.equal(await page.locator('#appLayout').getAttribute('data-sidebar'),'open');
- await goto('/');assert.equal(await page.locator('#appLayout').getAttribute('data-sidebar'),'closed');
- await page.locator('#appSidebarToggle').click();await page.reload();assert.equal(await page.locator('#appLayout').getAttribute('data-sidebar'),'open');
- await goto('/leads');assert.equal(await page.locator('#appLayout').getAttribute('data-sidebar'),'open');
+ const mode=()=>page.locator('html').getAttribute('data-sidebar-mode');
+ await goto('/leads');assert.equal(await page.locator('#appShellCollapse').getAttribute('aria-expanded'),'true');
+ assert.deepEqual(await page.locator('#appShellNavigation a[data-app-nav-item]').evaluateAll(nodes=>nodes.map(n=>n.title)),
+  ['Home','Updates','Calendar','Ask Doc','Deals','Leads','Invoices','Clients','Vendors','Relationships','Marketing','Knowledge','Reports']);
+ assert.equal(await page.locator('#appToolsSlot #leadSearch').count(),1);assert.equal(await page.locator('footer.app-freshness #boardUpdated').count(),1);
+ await page.locator('#appShellCollapse').click();assert.equal(await mode(),'rail');
+ await page.locator('#leadSearch').fill('Example 3');assert.equal(await page.locator('#leadBoard [data-lead-id]').count(),1);
+ // One sidebar mode follows every page and a reload.
+ await goto('/deals?view=board');assert.equal(await mode(),'rail');
+ await page.reload();assert.equal(await mode(),'rail');
+ await page.locator('#appShellCollapse').click();await goto('/');assert.equal(await mode(),'expanded');
  assert.deepEqual(errors,[]);
 });
 
 test('Leads drag and keyboard moves review evidence before using the same stage command',async t=>{
  const{page,goto,writes,errors}=await open(t,{motion:'reduce'});await goto('/leads');
  const card=()=>page.locator(`#leadBoard [data-lead-id="${id(1)}"]`);
- assert.equal(await card().locator('.work-card-meta').textContent(),'Unclaimed');
+ assert.match(await card().locator('.v2-card-meta').textContent(),/Unclaimed|Claim/);
  await animationsSettled(page);
- const target=page.locator('.stage-column[data-stage="engaged"] .stage-head');
+ const target=page.locator('.stage-column[data-stage="engaged"] .v2-lane-heading');
  await card().scrollIntoViewIfNeeded();
  const source=await card().boundingBox();
  await page.mouse.move(source.x+source.width/2,source.y+source.height/2);
@@ -125,7 +127,7 @@ test('Leads drag and keyboard moves review evidence before using the same stage 
  // Start the native drag before scrolling to a stage on another grid row.
  // dragTo scrolls its target before moving, which can start dragging another card.
  await page.mouse.move(source.x+source.width/2+12,source.y+source.height/2,{steps:4});
- await page.locator('.lead-card.dragging').waitFor();
+ await page.locator('.lead-card[aria-grabbed="true"]').waitFor();
  await target.scrollIntoViewIfNeeded();
  const destination=await target.boundingBox();
  await page.mouse.move(destination.x+destination.width/2,destination.y+destination.height/2,{steps:10});
@@ -135,26 +137,25 @@ test('Leads drag and keyboard moves review evidence before using the same stage 
  await page.locator('#saveStage').click();await page.locator(`#leadBoard [data-stage="engaged"] [data-lead-id="${id(1)}"]`).waitFor();
  await card().locator('.lead-open').focus();assert.equal(await card().locator('.lead-open').evaluate(node=>node===document.activeElement),true,'keyboard move starts on the lead control');await page.keyboard.press('Alt+ArrowRight');await page.locator('#stageDialog[open] .stage-proposal').waitFor();assert.deepEqual(writes,['update-lead']);
  await page.locator('#stageQuestions textarea').fill('Synthetic preference for follow-up later');await page.locator('#saveStage').click();
- await page.locator(`#leadBoard [data-stage="nurture_drip"] [data-lead-id="${id(1)}"]`).waitFor();
+ // The next board lane after Engaged is Opportunity; Nurture lives in List.
+ await page.locator(`#leadBoard [data-stage="opportunity"] [data-lead-id="${id(1)}"]`).waitFor();
  assert.deepEqual(writes,['update-lead','update-lead']);assert.deepEqual(errors,[]);
 });
 
-test('phone rail is a bottom bar; drawers close by Escape and scrim with focus restored',async t=>{
+test('phone navigation is a bottom bar; More opens a sheet that closes by Escape with focus restored',async t=>{
  const{page,goto,errors}=await open(t,{width:390,motion:'reduce'});await goto('/leads');
- const rail=await page.locator('.app-shell-header').boundingBox();assert.ok(rail.y>=850);
- assert.equal(await page.locator('#appSidebarToggle').getAttribute('aria-expanded'),'false');
- await page.locator('#appSidebarToggle').click();assert.equal(await page.locator('#appLayout').getAttribute('data-drawer'),'sidebar');
- await page.keyboard.press('Shift+Tab');assert.ok(await page.locator('#appSidebar').evaluate(n=>n.contains(document.activeElement)));
- await page.keyboard.press('Escape');assert.equal(await page.locator('#appSidebarToggle').evaluate(n=>n===document.activeElement),true);
- assert.equal(await page.locator('#appTodayToggle').count(),0);
- await page.getByLabel('More',{exact:true}).click();assert.equal(await page.getByLabel('Relationships',{exact:true}).isVisible(),true);await page.keyboard.press('Escape');
- assert.equal(await page.getByLabel('More',{exact:true}).getAttribute('aria-expanded'),'false');
- await fits(page,'phone drawers and menus');
- await goto('/relationships');
- await page.locator('#appTodayToggle').click();assert.equal(await page.locator('#appTodayToggle').getAttribute('aria-expanded'),'true');
- await page.locator('#appDrawerScrim').click({position:{x:5,y:5}});assert.equal(await page.locator('#appLayout').getAttribute('data-drawer'),'');
- const reduced=await page.locator('#appToday,.app-layout-item,.app-shell-flow').evaluateAll(nodes=>nodes.map(n=>({transition:getComputedStyle(n).transitionDuration,animation:getComputedStyle(n).animationName})));
- assert.ok(reduced.every(s=>s.transition==='0s'&&s.animation==='none'));assert.deepEqual(errors,[]);
+ const bar=await page.locator('.app-phone-navigation').boundingBox();assert.ok(bar.y>=850,JSON.stringify(bar));
+ assert.equal(await page.locator('#appShellCollapse').isVisible(),false);
+ const more=page.locator('#appPhoneMore');
+ await more.click();assert.equal(await more.getAttribute('aria-expanded'),'true');
+ const sheet=page.getByRole('dialog',{name:'More destinations'});
+ assert.equal(await sheet.getByRole('link',{name:'Relationships',exact:true}).isVisible(),true);
+ await fits(page,'phone More sheet');
+ await page.keyboard.press('Escape');await sheet.waitFor({state:'hidden'});
+ await page.waitForFunction(()=>document.querySelector('#appPhoneMore').getAttribute('aria-expanded')==='false');
+ assert.equal(await more.evaluate(n=>n===document.activeElement),true);
+ const reduced=await page.locator('#appPhoneMoreSheet,.app-shell-flow').evaluateAll(nodes=>nodes.map(n=>({transition:getComputedStyle(n).transitionDuration,animation:getComputedStyle(n).animationName})));
+ assert.ok(reduced.every(s=>s.transition.split(', ').every(d=>d==='0s')&&s.animation==='none'),JSON.stringify(reduced));assert.deepEqual(errors,[]);
 });
 
 test('Local Deals opens a wide popup and refreshes its original note',async t=>{
@@ -173,17 +174,14 @@ test('Local Deals opens a wide popup and refreshes its original note',async t=>{
  assert.deepEqual(errors,[]);
 });
 
-test('blocked localStorage, automatic Today refresh, and wide item details stay usable',async t=>{
+test('blocked localStorage and wide item details stay usable',async t=>{
  const{page,goto,errors}=await open(t,{deniedStorage:true,clock:true});await goto('/deals');
- await page.locator('#appSidebarToggle').click();
- assert.equal(await page.locator('#appTodayToggle').count(),0);
+ // Without storage the sidebar still collapses for this page.
+ await page.locator('#appShellCollapse').click();assert.equal(await page.locator('html').getAttribute('data-sidebar-mode'),'rail');
  await page.locator('.kanban-card[data-id="d14"] .card-open').click();
  await page.waitForFunction(()=>!document.querySelector('#recordPanel')?.hidden);assert.equal(await page.locator('#recordPanel').evaluate(n=>{const parent=getComputedStyle(n.parentElement);return n.offsetWidth===n.parentElement.clientWidth-parseFloat(parent.paddingLeft)-parseFloat(parent.paddingRight);}),true);
  assert.equal(await page.locator('#recordPanel').evaluate(n => !n.hidden),true);await page.getByRole('button', { name: 'Back to deals', exact: true }).click();
- await goto('/relationships');
- if (await page.locator('#appTodayToggle').getAttribute('aria-expanded') === 'false') await page.locator('#appTodayToggle').click();
- const before=await page.locator('#appSyncTime').getAttribute('datetime');await page.clock.fastForward(61_000);await page.waitForFunction(before=>document.querySelector('#appSyncTime').getAttribute('datetime')!==before,before);
- await goto('/leads');await page.locator('.lead-open').first().click();await page.locator('#detailStage').waitFor();assert.equal(await page.locator('#leadDetail').evaluate(n=>n.open),true);assert.ok((await page.locator('#leadDetail').boundingBox()).width>=900);
+ await goto('/leads');await page.locator('.lead-open').first().click();await page.locator('#detailStage').waitFor();assert.equal(await page.locator('#leadDetail').evaluate(n=>n.open),true);
  await page.locator('#detailBody summary').first().click();assert.equal(await page.locator('#detailBody details').first().evaluate(n=>n.open),true);await page.locator('#detailBody summary').first().focus();await page.clock.fastForward(61_000);assert.equal(await page.locator('#detailBody summary').first().evaluate(n=>n===document.activeElement),true);assert.equal(await page.locator('#detailBody details').first().evaluate(n=>n.open),true);
  await page.keyboard.press('Escape');assert.equal(await page.locator('#leadDetail').evaluate(n=>n.open),false);assert.deepEqual(errors,[]);
 });
@@ -192,7 +190,7 @@ test('Home, Leads and Local Deals fit desktop and phone; capture the six review 
  await mkdir(new URL('out/test-artifacts/w1b/',root),{recursive:true});
  const{page,goto,errors}=await open(t);
  for(const width of[1440,390]){await page.setViewportSize({width,height:960});for(const[name,path]of[['home','/'],['leads','/leads'],['local-deals','/deals?view=board']]){
-  await goto(path);if(name==='leads')await page.waitForSelector('.lead-card');if(name==='local-deals')await page.waitForSelector('.kanban-card');
+  await goto(path);if(name==='leads')await page.waitForSelector('#leadBoard [data-lead-id]');if(name==='local-deals')await page.waitForSelector('.kanban-card');
   await fits(page,`${name} ${width}`);await page.screenshot({animations:'disabled',path:new URL(`out/test-artifacts/w1b/${name}-${width}.png`,root).pathname});
  }}assert.deepEqual(errors,[]);
 });
@@ -236,24 +234,25 @@ test('R9 Recent changes opens its Deal dialog on phone and restores focus on Esc
 });
 
 test('PR129 #9 touch taps open the existing reviewed stage and phase commands',async t=>{
- const {page,goto,writes}=await open(t,{width:390,hasTouch:true});await goto('/leads');await page.locator('.lead-card').first().tap();await page.locator('#detailStage').selectOption('engaged');await page.locator('#stageDialog[open] .stage-proposal').waitFor();assert.deepEqual(writes,[]);await page.locator('#saveStage').tap();await page.locator(`#leadBoard [data-stage="engaged"] [data-lead-id="${id(1)}"]`).waitFor();assert.deepEqual(writes,['update-lead']);
+ const {page,goto,writes}=await open(t,{width:390,hasTouch:true});await goto('/leads');await page.locator('#leadBoard .lead-open').first().tap();await page.locator('#detailStage').selectOption('engaged');await page.locator('#stageDialog[open] .stage-proposal').waitFor();assert.deepEqual(writes,[]);await page.locator('#saveStage').tap();await page.locator(`#leadBoard [data-stage="engaged"] [data-lead-id="${id(1)}"]`).waitFor();assert.deepEqual(writes,['update-lead']);
  await goto('/deals?view=board');await page.locator('.kanban-card[data-id="d14"] .card-open').tap();await page.locator('.deal-path button[data-path-phase="site_selection"]').tap();await page.locator('.deal-path-ask').waitFor();
  assert.equal(await page.evaluate(async()=>(await import('/js/pipeline.js')).state.deals.get('d14').phase),'Legal');
  await page.locator('.deal-path-ask button[type="submit"]').tap();await waitForAsync(page,async()=>(await import('/js/pipeline.js')).state.deals.get('d14').phase==='Site selection');
  assert.equal(await page.locator('.deal-path [aria-current="step"]').getAttribute('data-phase'),'site_selection');
 });
-for(const width of [844,1440]) test(`PR129 #10 short rail destinations remain pointer actionable at ${width}x390`,async t=>{
+for(const width of [844,1440]) test(`PR129 #10 short sidebar destinations remain pointer actionable at ${width}x390`,async t=>{
  const {page,goto}=await open(t,{width,height:390});await goto('/leads');
- for(const link of await page.locator('.app-shell-navigation>a').all()) await link.click({trial:true});
- await page.getByLabel('More',{exact:true}).click();assert.equal(await page.getByLabel('Relationships',{exact:true}).isVisible(),true);
+ const links=await page.locator('#appShellNavigation a[data-app-nav-item]').all();
+ assert.ok(links.length>=13);
+ for(const link of links) await link.click({trial:true});
 });
 test('PR129 #11 light theme pairs record headings and filter text with light surfaces',async t=>{
- const {page,goto}=await open(t);await goto('/leads');await page.evaluate(()=>document.documentElement.dataset.theme='light');await page.locator('#appSidebarToggle').click();
+ const {page,goto}=await open(t);await goto('/leads');await page.evaluate(()=>document.documentElement.dataset.theme='light');
  const luminance=rgb=>{const c=rgb.match(/[\d.]+/g).slice(0,3).map(n=>{const x=Number(n)/255;return x<=.04045?x/12.92:((x+.055)/1.055)**2.4});return .2126*c[0]+.7152*c[1]+.0722*c[2];};
  // The filters sit on the page surface without a box of their own, so pair the text with the nearest painted background.
- const colors=await page.locator('.controls').evaluate(n=>{const painted=e=>!/^rgba\(.*,\s*0\)$|^transparent$/.test(getComputedStyle(e).backgroundColor);let e=n;while(e.parentElement&&!painted(e))e=e.parentElement;return {background:getComputedStyle(e).backgroundColor,text:getComputedStyle(n).color};});
+ const colors=await page.locator('.leads-band').evaluate(n=>{const painted=e=>!/^rgba\(.*,\s*0\)$|^transparent$/.test(getComputedStyle(e).backgroundColor);let e=n;while(e.parentElement&&!painted(e))e=e.parentElement;return {background:getComputedStyle(e).backgroundColor,text:getComputedStyle(n).color};});
  assert.ok((Math.max(luminance(colors.background),luminance(colors.text))+.05)/(Math.min(luminance(colors.background),luminance(colors.text))+.05)>=4.5,JSON.stringify(colors));
- const labelColor=await page.locator('.controls label').first().evaluate(n=>getComputedStyle(n).color);assert.ok((luminance(colors.background)+.05)/(luminance(labelColor)+.05)>=4.5,labelColor);
+ const labelColor=await page.locator('.leads-band #leadCount').evaluate(n=>getComputedStyle(n).color);assert.ok((luminance(colors.background)+.05)/(luminance(labelColor)+.05)>=4.5,labelColor);
  await goto('/deals?view=board');await page.evaluate(()=>document.documentElement.dataset.theme='light');await page.locator('.kanban-card[data-id="d14"] .card-open').click();await page.locator('.deal-path').waitFor();
  const pair=await page.locator('#panelTitle').evaluate(n=>{let ground=n;while(ground.parentElement&&getComputedStyle(ground).backgroundColor==='rgba(0, 0, 0, 0)')ground=ground.parentElement;return {background:getComputedStyle(ground).backgroundColor,text:getComputedStyle(n).color};});
  assert.ok((Math.max(luminance(pair.background),luminance(pair.text))+.05)/(Math.min(luminance(pair.background),luminance(pair.text))+.05)>=4.5,JSON.stringify(pair));

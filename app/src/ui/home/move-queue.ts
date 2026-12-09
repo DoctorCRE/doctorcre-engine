@@ -66,8 +66,22 @@ export function queueMoves(
       id: cardKey(item),
       title: item.title,
       record: item.context_label,
-      category: emailTag?.label ?? (item.partnerAsk ? `From ${partner}` : item.action_id ? "Step" : item.kind_label),
-      status: waiting ? "hold" : emailTag?.tone === "danger" ? "danger" : email ? "info" : undefined,
+      category:
+        emailTag?.label ??
+        (item.partnerAsk
+          ? `From ${partner}`
+          : item.source_state === "failed"
+            ? "Didn't go through"
+            : item.action_id
+              ? "Step"
+              : item.kind_label),
+      status: waiting
+        ? "hold"
+        : emailTag?.tone === "danger" || item.source_state === "failed"
+          ? "danger"
+          : email
+            ? "info"
+            : undefined,
       filter: email ? "email" : "steps",
       group,
       due: groupDue(group, dueText(item.due_on, today, late)),

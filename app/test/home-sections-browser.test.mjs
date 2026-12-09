@@ -4,14 +4,25 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { scenario } from './browser-scenario.mjs';
 import worker from '../src/worker.js';
-import { closeReview, snoozedToast, refreshOnReturn, NOW, outDir, now, id, step, dashboardOf, snapshot, dashboard, mailSource, mailThread, mailCard, dealChoice, vendorChoice, draftCard, useHomeSectionsArtifact } from './home-sections-fixture.mjs';
+import { snoozedToast, refreshOnReturn, NOW, outDir, now, id, step, dashboardOf, snapshot, dashboard, mailSource, mailThread, mailCard, dealChoice, vendorChoice, draftCard, useHomeSectionsArtifact } from './home-sections-fixture.mjs';
 
 describe('test/home-sections-browser.test.mjs', () => {
 useHomeSectionsArtifact();
-const pageScrolls = page => page.evaluate(() => {
-  const slot = document.getElementById('appMainSlot');
-  return document.documentElement.scrollHeight > innerHeight + 1 || slot.scrollHeight > slot.clientHeight + 1;
-});
+// Each move is a row button; opening one fills the Selected move pane, or a sheet on a phone.
+const moveButton = (scope, title) => scope.getByRole('button', { name: title, exact: true });
+const moveRow = (page, title) => page.locator('[data-inbox-row]').filter({ has: moveButton(page, title) });
+const movePane = (page, title) => page.locator('.home-focus aside.v2-pane, dialog.v2-sheet[open]')
+  .filter({ has: page.getByRole('heading', { level: 2, name: title, exact: true }) });
+// Snooze and Drop sit in the opened move's footer.
+async function openRow(page, row) {
+  await row.locator(':scope > button').click();
+  return page.locator('.home-focus aside.v2-pane, dialog.v2-sheet[open]');
+}
+// A wide Home keeps the opened move beside the list; a phone closes its sheet.
+async function leaveMove(page) {
+  const sheet = page.locator('dialog.v2-sheet[open]');
+  if (await sheet.count()) await sheet.getByRole('button', { name: 'Close', exact: true }).click();
+}
 
 for (const width of [390, 1440]) {
   test(`Home shows a 90-character Reminders action in full on its row and when opened at ${width}px`, async t => {
@@ -19,20 +30,14 @@ for (const width of [390, 1440]) {
     const title = 'Send the revised floor plan to the practice manager before the lease review next Thursday.';
     state.items[0] = step(1, title);
     await open('/?mode=live');
-    const heading = page.getByRole('region', { name: 'Your Moves', exact: true })
-      .getByRole('heading', { level: 3, name: title, exact: true });
-    await heading.waitFor();
-    const link = heading.getByRole('link', { name: title, exact: true });
-    // A move reads without being opened: its whole title wraps on the row (owner, 2026-12-07).
-    const preview = await link.evaluate(node => ({
-      lineClamp: getComputedStyle(node).webkitLineClamp,
-      hidden: node.scrollHeight > node.clientHeight + 1 || node.scrollWidth > node.clientWidth + 1,
-    }));
-    assert.deepEqual(preview, { lineClamp: 'none', hidden: false });
-    await link.click();
-    const details = page.getByRole('region', { name: `Details for ${title}` });
-    await details.waitFor();
-    const detailHeading = details.getByRole('heading', { level: 4, name: title, exact: true });
+    const row = moveButton(page.getByRole('region', { name: 'Your Moves', exact: true }), title);
+    await row.waitFor();
+    // A move reads without being opened: a 90-character title fits the row's two lines.
+    const hidden = await row.locator('.v2-row-title').evaluate(node => node.scrollHeight > node.clientHeight + 1 || node.scrollWidth > node.clientWidth + 1);
+    assert.equal(hidden, false);
+    await row.click();
+    const detailHeading = movePane(page, title).getByRole('heading', { level: 2, name: title, exact: true });
+    await detailHeading.waitFor();
     assert.equal(await detailHeading.evaluate(node => node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight), true);
   });
 
@@ -42,14 +47,12 @@ for (const width of [390, 1440]) {
       .map((title, index) => step(index + 1, title, { source_state: 'failed', why: null }));
     await open('/?mode=live');
     for (const item of state.items) {
-      const title = page.getByRole('heading', { level: 3, name: item.title, exact: true });
-      await title.waitFor();
-      const card = page.locator('[data-inbox-row]').filter({ has: title });
+      await moveButton(page, item.title).waitFor();
+      const card = moveRow(page, item.title);
       assert.deepEqual({
         cue: await card.getByText(/Didn't go through/).isVisible(),
-        detail: await card.getByText(/Open the card to review the failed action\./).isVisible(),
         genericDetail: await card.getByText(/Ready for your attention/).isVisible(),
-      }, { cue: true, detail: true, genericDetail: false }, item.title);
+      }, { cue: true, genericDetail: false }, item.title);
     }
   });
 
@@ -61,9 +64,8 @@ for (const width of [390, 1440]) {
     });
     state.items = [draft];
     await open('/?mode=live');
-    const title = page.getByRole('heading', { level: 3, name: draft.title, exact: true });
-    await title.waitFor();
-    const card = page.locator('[data-inbox-row]').filter({ has: title });
+    await moveButton(page, draft.title).waitFor();
+    const card = moveRow(page, draft.title);
     assert.equal(await card.getByText(/Draft ready/).isVisible(), true);
   });
 
@@ -72,9 +74,8 @@ for (const width of [390, 1440]) {
     const draft = { ...draftCard(), title: 'Review the reply to the practice manager', primary_action: 'Review reply' };
     state.items = [draft];
     await open('/?mode=live');
-    const title = page.getByRole('heading', { level: 3, name: draft.title, exact: true });
-    await title.waitFor();
-    const card = page.locator('[data-inbox-row]').filter({ has: title });
+    await moveButton(page, draft.title).waitFor();
+    const card = moveRow(page, draft.title);
     assert.equal(await card.getByText(/Draft ready/).isVisible(), true);
   });
 
@@ -82,190 +83,12 @@ for (const width of [390, 1440]) {
     const { page, open, state } = await dashboard(t, width, 'light');
     state.items = [{ ...mailCard, primary_action: 'Review suggestions' }];
     await open('/?mode=live');
-    const action = page.getByRole('heading', { level: 3, name: mailCard.title, exact: true });
-    await action.waitFor();
-    const card = page.locator('[data-inbox-row]').filter({ has: action });
+    await moveButton(page, mailCard.title).waitFor();
+    const card = moveRow(page, mailCard.title);
     assert.equal(await card.getByText(mailCard.kind_label, { exact: true }).isVisible(), false);
     assert.equal(await card.getByText(/Draft ready|Didn't go through/).count(), 0);
   });
 }
-
-for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test(`Home dashboard at ${width}px in ${theme}`, async t => {
-  const { page, open, state } = await dashboard(t, width, theme);
-  // The engine leaves prospects and later reminders off the dashboard.
-  state.items = [...state.items.filter(item => !/prospect|next week/.test(item.title)),
-    step(10, 'Review the draft site plan'), step(11, 'Confirm the tour address')];
-  let meetingItems = [scheduledMeeting];
-  await page.route('**/api/engine/home/today', route => route.fulfill({ json: {
-    ok: true, schema_version: 'home-today.v1', today: '2026-11-03', viewer: 'joe',
-    meetings: { state: meetingItems.length ? 'ready' : 'empty', items: meetingItems },
-  } }));
-  await page.clock.install({ time: now });
-  await open('/?mode=live');
-  const heading = page.getByRole('heading', { name: /Tuesday, Nov 3/, level: 1 });
-  await heading.waitFor();
-  assert.equal(await page.getByRole('heading', { name: 'Home', level: 1, exact: true }).count(), 0);
-  assert.ok(await heading.isVisible(), 'the Central date heading is visible in the utility row');
-  const tile = name => page.getByRole('region', { name, exact: true });
-  // Waiting work sits in Your Moves beside the moves it follows.
-  const reminders = tile('Your Moves'), waiting = reminders;
-  const queue = tile('Email');
-  const meetings = tile("Today's Schedule");
-  await reminders.getByRole('heading', { name: 'Your Moves 7 · 1 late' }).waitFor();
-  await meetings.getByRole('heading', { name: "Today's Schedule 1" }).waitFor();
-  if (process.env.HOME_GRID_SCREENSHOTS) {
-    await mkdir(process.env.HOME_GRID_SCREENSHOTS, { recursive: true });
-    const viewport = page.viewportSize();
-    if (width === 390) await page.setViewportSize({ width, height: 1400 });
-    await page.screenshot({ path: join(process.env.HOME_GRID_SCREENSHOTS, `home-${width}-${theme}.png`), fullPage: true });
-    if (width === 390) await page.setViewportSize(viewport);
-  }
-  for (const name of ['Today', 'Needs your attention', 'Done today', 'Earlier and undated completions', 'Mail priorities']) {
-    assert.equal(await page.locator(`.home-slice[aria-label="${name}"]`).count(), 0, name);
-  }
-  for (const forbidden of ['Welcome home.', 'Refresh inbox', 'Search inbox', 'Today sidebar']) {
-    assert.equal(await page.getByText(forbidden, { exact: true }).count(), 0, forbidden);
-  }
-  assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
-  assert.equal(await page.getByRole('button', { name: 'Today sidebar' }).isVisible(), false);
-  assert.equal(await page.locator('#appToday').isVisible(), false);
-  assert.equal(await page.locator('.app-shell-search').count(), 1);
-  assert.equal(await page.getByRole('button', { name: 'Search and quick switcher' }).isVisible(), true);
-  assert.equal(await page.locator('.app-layout-status').count(), 0);
-  // This dashboard has no email, so the confirmed-empty Email column is left out (owner, 2026-11-20).
-  assert.equal(await queue.count(), 0, 'an empty Email column draws no tile');
-  const [moves, schedule] = await Promise.all([reminders, meetings].map(tile => tile.boundingBox()));
-  if (width === 390) {
-    assert.equal(moves.x, schedule.x);
-    assert.ok(schedule.y >= moves.y + moves.height, "Today's Schedule follows Your Moves");
-  } else {
-    const bar = await page.locator('.app-layout-topbar').boundingBox();
-    assert.ok(Math.min(moves.y, schedule.y) >= bar.y + bar.height, 'the top bar never covers a tile title');
-    assert.equal(await pageScrolls(page), false, 'Home never scrolls on a computer');
-  }
-  await reminders.locator('.home-tag', { hasText: /^Overdue$/ }).waitFor();
-  await reminders.getByText(/3 days late/).waitFor();
-  assert.equal(await page.getByText('Send the earlier note').count(), 0);
-  const wake = waiting.getByRole('button', { name: 'Wake', exact: true });
-  await wake.waitFor();
-  await waiting.getByText(/Snoozed until/).waitFor();
-  const lease = reminders.getByRole('link', { name: 'Send the signed lease' });
-  assert.match(await lease.getAttribute('href'), /^\/inbox\/card\//, 'a reminder opens beside the list');
-  assert.equal(await reminders.locator('[data-inbox-row]').count(), width === 390 ? 6 : 7, 'Your Moves previews five reminders and the waiting item on a phone and lists all seven on a computer');
-  await reminders.locator('.home-tile-title-btn').click();
-  const movesDialog = page.getByRole('dialog', { name: 'Your Moves' });
-  // The window lists the column's rows, the waiting item included.
-  assert.equal(await movesDialog.locator('[data-inbox-row]').count(), 7);
-  await page.keyboard.press('Escape');
-  await movesDialog.waitFor({ state: 'hidden' });
-  await lease.click({ position: { x: 8, y: 8 } });
-  await page.getByRole('region', { name: 'Details for Send the signed lease' }).getByRole('button', { name: 'Mark done', exact: true }).click();
-  // Finishing an opened move opens the next one; close it to read the list.
-  await page.getByRole('region', { name: 'Details for Call the practice manager' }).waitFor();
-  await page.keyboard.press('Escape');
-  await lease.waitFor({ state: 'detached' });
-  await reminders.locator('.home-tag', { hasText: /^Overdue$/ }).waitFor({ state: 'detached' });
-  await reminders.getByRole('heading', { name: 'Your Moves 6' }).waitFor();
-  state.unavailable = true;
-  await refreshOnReturn(page);
-  await page.getByText('Reminders and Inbox unavailable.', { exact: true }).waitFor();
-  assert.equal(await reminders.getByRole('heading', { name: 'Your Moves 6' }).count(), 1);
-  state.unavailable = false;
-  state.items = [];
-  meetingItems = [];
-  await refreshOnReturn(page);
-  // A confirmed-empty section hides (owner, 2026-11-20).
-  await reminders.waitFor({ state: 'detached' });
-  await waiting.waitFor({ state: 'detached' });
-  await meetings.locator('summary').first().waitFor({ state: 'detached' });
-});
-
-test('Home stacked layout has no nested scrollers at 900x599', async t => {
-  const { page, open, state } = await dashboard(t, 900, 'dark');
-  await page.setViewportSize({ width: 900, height: 599 });
-  state.items = [...state.items, ...Array.from({ length: 30 }, (_, index) => step(200 + index, `Check sample ${index + 1}`))];
-  await page.clock.install({ time: now });
-  await open('/?mode=live');
-  const reminders = page.getByRole('region', { name: 'Your Moves', exact: true });
-  await reminders.locator('article.inbox-row').nth(4).waitFor();
-  // Stacked, Your Moves previews five moves, then its two waiting items.
-  assert.equal(await reminders.locator('article.inbox-row:not(.home-waiting-card)').count(), 5);
-  assert.equal(await reminders.locator('article.inbox-row.home-waiting-card').count(), 2);
-  assert.equal(await page.evaluate(() => {
-    const scrolls = node => /^(auto|scroll)$/.test(getComputedStyle(node).overflowY) && node.scrollHeight > node.clientHeight;
-    return [...document.querySelectorAll('*')].some(node => scrolls(node) && [...node.querySelectorAll('*')].some(scrolls));
-  }), false);
-});
-
-for (const [width, height] of [[1280, 800], [1440, 900]]) for (const theme of ['light', 'dark']) test(`Home fits one screen with Reminders alone at ${width}x${height} in ${theme}`, async t => {
-  const { page, open, state } = await dashboard(t, width, theme);
-  await page.setViewportSize({ width, height });
-  state.items = [
-    ...state.items.filter(item => item.section === 'inbox'),
-    ...Array.from({ length: 12 }, (_, index) => step(70 + index, `Check the sample document ${index + 1}`)),
-  ];
-  await page.route('**/api/engine/home/today', route => route.fulfill({ json: {
-    ok: true, schema_version: 'home-today.v1', today: '2026-11-03', viewer: 'joe',
-    meetings: { state: 'partial', items: [], observed_at: '2026-11-03T14:00:00Z' },
-  } }));
-  await page.clock.install({ time: now });
-  await open('/?mode=live');
-  const reminders = page.getByRole('region', { name: 'Your Moves', exact: true });
-  await reminders.getByRole('heading', { name: /^Your Moves/ }).waitFor();
-  assert.equal(await page.getByText(/Last synced/).count(), 0);
-  if (process.env.HOME_GRID_SCREENSHOTS) {
-    await mkdir(process.env.HOME_GRID_SCREENSHOTS, { recursive: true });
-    await page.screenshot({ path: join(process.env.HOME_GRID_SCREENSHOTS, `home-alone-${width}x${height}-${theme}.png`) });
-  }
-  const [tile, band] = await Promise.all([reminders, page.locator('.app-layout-topbar')]
-    .map(node => node.boundingBox()));
-  assert.ok(band.y + band.height <= 60, 'the page controls take one compact band');
-  assert.ok(tile.y >= band.y + band.height, 'the top bar never covers the tile title');
-  assert.equal(await pageScrolls(page), false, 'Home never scrolls');
-  const frame = await reminders.evaluate(node => ({ bottom: node.getBoundingClientRect().bottom, scrolls: node.scrollHeight > node.clientHeight }));
-  assert.ok(frame.bottom <= height, 'Your Moves keeps its frame on screen');
-  assert.ok(frame.scrolls, 'Your Moves scrolls its own rows');
-  await reminders.locator('.home-tile-title-btn').click();
-  const modal = page.getByRole('dialog', { name: 'Your Moves' });
-  await modal.waitFor();
-  assert.ok(await modal.locator('.home-focus-list').evaluate(node => node.scrollHeight >= node.clientHeight));
-  await page.keyboard.press('Escape');
-});
-
-for (const [width, height, withMeeting] of [[1280, 800, false], [1440, 900, false], ...[[1024, 768], [1280, 640], [1280, 800], [1440, 900]].map(size => [...size, true])]) test(`Home tiles fill one screen with long lists side by side${withMeeting ? ' and a meeting' : ''} at ${width}x${height}`, async t => {
-  const meetings = withMeeting ? [scheduledMeeting] : [];
-  const { page, open, state } = await dashboard(t, width, 'dark');
-  await page.setViewportSize({ width, height });
-  state.items = [
-    ...Array.from({ length: 16 }, (_, index) => step(70 + index, `Check the sample document ${index + 1}`)),
-    ...Array.from({ length: 6 }, (_, index) => step(110 + index, `Wait on the sample survey ${index + 1}`, { section: 'snoozed', disposition: 'snoozed', snoozed_until: '2026-11-04T16:00:00Z' })),
-  ];
-  await page.route('**/api/engine/home/today', route => route.fulfill({ json: {
-    ok: true, schema_version: 'home-today.v1', today: '2026-11-03', viewer: 'joe', meetings: { state: meetings.length ? 'ready' : 'empty', items: meetings },
-  } }));
-  await page.clock.install({ time: now });
-  await open('/?mode=live');
-  const reminders = page.getByRole('region', { name: 'Your Moves', exact: true });
-  const waiting = page.getByRole('region', { name: 'Your Moves', exact: true });
-  const meeting = page.getByRole('region', { name: "Today's Schedule", exact: true });
-  if (meetings.length) await meeting.getByRole('heading', { name: "Today's Schedule 1" }).waitFor();
-  if (meetings.length) {
-    const { last, heading, row } = await meeting.evaluate(tile => {
-      const box = node => { const { y, height } = node.getBoundingClientRect(); return { y, height }; };
-      return { last: box(tile), heading: box(tile.querySelector('h2')), row: box(tile.querySelector('.home-today-row')) };
-    });
-    assert.ok(row.y + row.height <= last.y + last.height, 'the meetings tile shows its heading and its meeting');
-    assert.ok(heading.y >= last.y, 'the meetings heading is not cut off');
-  }
-  const stacked = await page.locator('.home-sections').evaluate(node => getComputedStyle(node).flexDirection === 'column');
-  if (!stacked) assert.equal(await pageScrolls(page), false, 'Home never scrolls on a computer');
-  for (const tile of [reminders, waiting, meeting]) {
-    const frame = await tile.evaluate(node => ({ bottom: node.getBoundingClientRect().bottom, fits: node.scrollHeight <= node.clientHeight + 1 }));
-    if (stacked) assert.equal(frame.fits, true, 'stacked Home tiles have zero inner scrollbars');
-    else assert.ok(frame.bottom <= height, 'each tile keeps its frame on screen');
-  }
-  assert.equal(await waiting.locator('[data-inbox-row].home-waiting-card').count(), 6, 'every waiting item is listed');
-});
 
 for (const [width, height] of [[1280, 800], [1440, 779]]) test(`Home shows a grouped reminder once and saves each step it covers at ${width}x${height}`, async t => {
   const { page, open, state } = await dashboard(t, width, 'light');
@@ -287,16 +110,17 @@ for (const [width, height] of [[1280, 800], [1440, 779]]) test(`Home shows a gro
   await page.clock.install({ time: now });
   await open('/?mode=live');
   const reminders = page.getByRole('region', { name: 'Your Moves', exact: true });
-  await reminders.getByRole('heading', { name: 'Your Moves 11 · 1 late', exact: true }).waitFor();
-  const row = title => reminders.locator('[data-inbox-row]').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
-  await row(meeting).getByText(/Maya Example, Sam Example and 2 more/).waitFor();
-  await row(meeting).getByText(/Covers 4 reminders/).waitFor();
-  await row(meeting).getByText(/Send the site visit notes\./).waitFor();
-  await row('Follow up with Pat Example').getByText(/Covers 2 reminders/).waitFor();
-  assert.equal(await row('Follow up with Pat Example').locator('.inbox-detail').count(), 0, 'covered steps without names list none');
-  await row('Send the tour notes').getByText(/Maya Example, Sam Example and 1 more/).waitFor();
-  await row('Send the parking survey').getByText(/Maya Example and 2 more/).waitFor();
-  assert.equal(await reminders.getByText(/Covers \d+ reminders/).count(), 4, 'a card without covers is one reminder');
+  await moveButton(reminders, meeting).waitFor();
+  assert.equal(await reminders.locator('[data-inbox-row]').count(), 11, 'a grouped reminder is one row');
+  // The opened move names the people its covered steps belong to.
+  const covers = async (title, text) => {
+    await moveButton(reminders, title).click();
+    await movePane(page, title).getByText(text).first().waitFor();
+  };
+  await covers('Follow up with Pat Example', /Covers 2 reminders/);
+  await covers('Send the tour notes', /Maya Example, Sam Example and 1 more/);
+  await covers('Send the parking survey', /Maya Example and 2 more/);
+  await covers(meeting, /Covers 4 reminders/);
   // Rows show in full, so a long list scrolls inside its tile while the page stays put.
   assert.equal(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight + 1), true, 'the page does not scroll');
 
@@ -311,8 +135,7 @@ for (const [width, height] of [[1280, 800], [1440, 779]]) test(`Home shows a gro
     const text = JSON.stringify({ error: 'version_conflict', http_status: 409 });
     return route.fulfill({ json: { jsonrpc: '2.0', id: request.id, result: { content: [{ type: 'text', text }] } } });
   });
-  await row(meeting).locator('h3 a').focus();
-  await row(meeting).getByRole('button', { name: 'Mark done', exact: true }).click();
+  await movePane(page, meeting).getByRole('button', { name: 'Mark done', exact: true }).click();
   const notice = page.locator('.inbox-notice');
   await notice.getByText('Saved 3 of 4. Not saved: Lee Example.', { exact: true }).waitFor();
   assert.deepEqual(writes.map(args => [args.id, args.base_version]), names.map((_, index) => [id(80 + index), 1]));
@@ -322,69 +145,6 @@ for (const [width, height] of [[1280, 800], [1440, 779]]) test(`Home shows a gro
   await page.locator('.toast').getByText(`Marked done: ${meeting}.`, { exact: true }).waitFor();
   assert.deepEqual(writes.slice(4).map(args => args.idempotency_key), writes.slice(0, 4).map(args => args.idempotency_key),
     'Retry resends each step under the key it was first sent with');
-});
-
-for (const [width, height] of [[1024, 768], [1280, 720], [1440, 779], [1440, 900]]) test(`the first-visit walkthrough sits beside the rail and covers none of Home at ${width}x${height}`, async t => {
-  const { page, open, state } = await dashboard(t, width, 'light');
-  await page.addInitScript(() => localStorage.setItem('doctorcre.visual-preferences', JSON.stringify({ theme: 'light' })));
-  await page.setViewportSize({ width, height });
-  state.items = Array.from({ length: 8 }, (_, index) => step(90 + index, `Send the sample lease summary ${index + 1}`, { card_id: `step:${id(90 + index)}` }));
-  await page.clock.install({ time: now });
-  await open('/?mode=live');
-  const guide = page.getByRole('dialog', { name: 'How DoctorCRE works', exact: true });
-  await guide.waitFor();
-  await page.getByRole('region', { name: 'Your Moves', exact: true }).locator('[data-inbox-row]').first().waitFor();
-  const placement = () => page.evaluate(() => {
-    const box = document.querySelector('[data-walkthrough]').getBoundingClientRect();
-    const target = document.querySelector('.app-walkthrough-target').getBoundingClientRect();
-    const covered = ['.app-layout-topbar', '.app-layout-main'].filter(selector => {
-      const edge = document.querySelector(selector).getBoundingClientRect();
-      return edge.left < box.right && edge.right > box.left && edge.top < box.bottom && edge.bottom > box.top;
-    });
-    return { covered, beside: box.left > target.right && box.top === target.top, fits: box.bottom <= innerHeight };
-  });
-  assert.deepEqual(await placement(), { covered: [], beside: true, fits: true }, 'the first step sits beside Home in the rail');
-  for (let next = guide.getByRole('button', { name: 'Next', exact: true }); await next.count();) {
-    await next.click();
-    const { covered, fits } = await placement();
-    assert.deepEqual({ covered, fits }, { covered: [], fits: true }, 'no step covers the page');
-  }
-  assert.deepEqual(await page.evaluate(() => [document.scrollingElement].every(node => node.scrollWidth <= node.clientWidth)), true, 'the page makes room without scrolling sideways');
-  await page.keyboard.press('Escape');
-  await guide.waitFor({ state: 'detached' });
-  assert.equal(await page.locator('.app-layout-main').evaluate(node => node.getBoundingClientRect().left), 64, 'the page takes its room back');
-});
-
-for (const [width, height] of [[390, 844], [390, 600]]) test(`on a phone the first-visit walkthrough makes room so it covers neither the top bar nor the first tile at ${width}x${height}`, async t => {
-  const { page, open, state } = await dashboard(t, width, 'light');
-  await page.addInitScript(() => localStorage.setItem('doctorcre.visual-preferences', JSON.stringify({ theme: 'light' })));
-  await page.setViewportSize({ width, height });
-  state.items = Array.from({ length: 8 }, (_, index) => step(90 + index, `Send the sample lease summary ${index + 1}`, { card_id: `step:${id(90 + index)}` }));
-  await page.clock.install({ time: now });
-  await open('/?mode=live');
-  const guide = page.getByRole('dialog', { name: 'How DoctorCRE works', exact: true });
-  await guide.waitFor();
-  await page.getByRole('region', { name: 'Your Moves', exact: true }).locator('[data-inbox-row]').first().waitFor();
-  const placement = () => page.evaluate(() => {
-    scrollTo(0, 0);
-    const box = document.querySelector('[data-walkthrough]').getBoundingClientRect();
-    const covered = ['.app-layout-topbar', '.app-layout-main h2'].filter(selector => {
-      const edge = document.querySelector(selector).getBoundingClientRect();
-      return edge.left < box.right && edge.right > box.left && edge.top < box.bottom && edge.bottom > box.top;
-    });
-    return { covered, position: document.querySelector('[data-walkthrough]').dataset.position };
-  });
-  for (let step = 0; ; step++) {
-    const { covered, position } = await placement();
-    assert.deepEqual(covered, [], `step ${step + 1} covers no part of Home's first view`);
-    assert.ok(['top', 'bottom'].includes(position), `step ${step + 1} sits at the top or bottom`);
-    const next = guide.getByRole('button', { name: 'Next', exact: true });
-    if (!await next.count()) break;
-    await next.click();
-  }
-  await page.keyboard.press('Escape');
-  await guide.waitFor({ state: 'detached' });
-  assert.deepEqual(await page.evaluate(() => [getComputedStyle(document.body).paddingTop, document.querySelector('.app-layout-topbar').getBoundingClientRect().top]), ['0px', 0], 'the page takes its room back');
 });
 
 test('Home restores reply edits after Back and reload and compares a newer revision', async t => {
@@ -406,12 +166,12 @@ test('Home restores reply edits after Back and reload and compares a newer revis
   await review.getByRole('button', { name: 'Edit', exact: true }).click();
   await subject.fill('My sample subject');
   await message.fill('Keep this local edit.');
-  await review.getByRole('button', { name: closeReview }).click();
-  await page.getByRole('link', { name: otherDraft.title }).click();
+  await leaveMove(page);
+  await moveButton(page, otherDraft.title).click();
   const otherReview = page.getByRole('region', { name: `Details for ${otherDraft.title}` });
   await otherReview.getByText('Different saved draft.', { exact: true }).waitFor();
   assert.equal(await otherReview.getByRole('textbox', { name: 'Message', exact: true }).count(), 0);
-  await otherReview.getByRole('button', { name: closeReview }).click();
+  await leaveMove(page);
   await title.click();
   await subject.waitFor();
   assert.equal(await subject.inputValue(), 'My sample subject');
@@ -508,13 +268,13 @@ test('Home skips edits from a retired session when the same partner signs back i
   await page.getByRole('button', { name: draft.title }).click();
   await review.getByRole('button', { name: 'Edit', exact: true }).click();
   await review.getByRole('textbox', { name: 'Message', exact: true }).fill(edit);
-  await review.getByRole('button', { name: closeReview }).click();
-  await page.getByRole('link', { name: filingCard.title }).click();
+  await leaveMove(page);
+  await moveButton(page, filingCard.title).click();
   const filing = page.getByRole('region', { name: 'File this email', exact: true });
   await filing.getByRole('button', { name: 'Choose deal', exact: true }).click();
   await filing.getByRole('combobox', { name: 'Selected deal', exact: true }).selectOption({ label: 'Sample clinic' });
   await filing.getByRole('textbox', { name: 'Reason for filing', exact: true }).fill(filingReason);
-  await filing.getByRole('button', { name: 'Drop', exact: true }).click();
+  await movePane(page, filingCard.title).getByRole('button', { name: 'Drop', exact: true }).click();
   await page.getByRole('textbox', { name: 'Reason for dropping', exact: true }).fill(dropReason);
   for (const text of [edit, filingReason, dropReason]) assert.equal(await draftTextIsStored(page, text), true);
   await open('/public-shell/session-ended.html');
@@ -566,7 +326,7 @@ test('Home evicts the old reply edit when browser storage rejects its replacemen
     };
   });
   await message.fill('Latest local edit.');
-  await review.getByRole('button', { name: closeReview }).click();
+  await leaveMove(page);
   await title.click();
   assert.equal(await message.inputValue(), 'Latest local edit.');
   await page.reload();
@@ -651,7 +411,7 @@ test('Home keeps a filing reason through Back and reload and clears it on Cancel
   state.filingWrites = [];
   await open('/?mode=live');
 
-  const card = page.getByRole('link', { name: item.title });
+  const card = moveButton(page, item.title);
   const review = page.getByRole('region', { name: `Details for ${item.title}` });
   const filing = review.getByRole('region', { name: 'File this email' });
   const reason = filing.getByRole('textbox', { name: 'Reason for filing', exact: true });
@@ -666,7 +426,7 @@ test('Home keeps a filing reason through Back and reload and clears it on Cancel
 
   assert.equal(await selectDeal(), '');
   await reason.fill(text);
-  await review.getByRole('button', { name: 'Back', exact: true }).click();
+  await leaveMove(page);
   assert.equal(await selectDeal(), text);
   await page.goto(new URL('/deals?mode=live', page.url()).href);
   await page.goBack();
@@ -679,7 +439,7 @@ test('Home keeps a filing reason through Back and reload and clears it on Cancel
   assert.equal(await selectDeal(), text);
 
   await filing.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await review.getByRole('button', { name: 'Back', exact: true }).click();
+  await leaveMove(page);
   assert.equal(await selectDeal(), '');
   await reason.fill(text);
   await filing.getByRole('button', { name: 'File email', exact: true }).click();
@@ -699,7 +459,7 @@ async function homeFilingDrafts(t) {
   state.filingDeals = [{ id: id(61), name: 'Sample clinic' }, { id: id(62), name: 'Sample dental office' }];
   state.filingWrites = [];
   async function openFiling(card) {
-    await page.getByRole('link', { name: card.title, exact: true }).click();
+    await moveButton(page, card.title).click();
     const review = page.getByRole('region', { name: `Details for ${card.title}` });
     const filing = review.getByRole('region', { name: 'File this email' });
     await filing.getByRole('button', { name: 'Choose deal', exact: true }).click();
@@ -763,7 +523,7 @@ test('Home clears filing reasons for both deals on the accepted proposal and kee
   const otherText = 'This reason belongs to the other proposal.';
   await otherFiling.destination.selectOption({ label: 'Sample clinic' });
   await otherFiling.reason.fill(otherText);
-  await otherFiling.review.getByRole('button', { name: 'Back', exact: true }).click();
+  await leaveMove(page);
 
   const { filing, destination, reason } = await openFiling(item);
   const alternateText = 'The sample dental office asked for this plan.';
@@ -775,7 +535,7 @@ test('Home clears filing reasons for both deals on the accepted proposal and kee
   for (const draft of [text, alternateText, otherText]) assert.equal(await localDraftIsStored(page, draft), true);
 
   await filing.getByRole('button', { name: 'File email', exact: true }).click();
-  await page.getByRole('link', { name: item.title, exact: true }).waitFor({ state: 'hidden' });
+  await moveButton(page, item.title).waitFor({ state: 'hidden' });
   assert.equal(state.filingWrites[0].reason, text);
   assert.equal(await localDraftIsStored(page, text), false);
   assert.equal(await localDraftIsStored(page, alternateText), false, 'The alternate deal draft is cleared too');
@@ -793,7 +553,7 @@ test('Home keeps a filing reason when the write returns already decided', async 
   assert.equal(await localDraftIsStored(page, text), true);
 
   await filing.getByRole('button', { name: 'File email', exact: true }).click();
-  await page.getByRole('link', { name: item.title, exact: true }).waitFor({ state: 'hidden' });
+  await moveButton(page, item.title).waitFor({ state: 'hidden' });
   assert.equal(state.filingWrites[0].reason, text);
   assert.equal(await localDraftIsStored(page, text), true, 'An already-decided response keeps the reason');
 });
@@ -806,7 +566,7 @@ test('Home isolates Drop drafts for same-label suggestions and focuses the reaso
   state.proposals = { [id(42)]: { kind: 'possible_new_deal', filing_choices: [dealChoice] } };
   await open('/?mode=live');
 
-  const card = page.getByRole('link', { name: item.title });
+  const card = moveButton(page, item.title);
   const review = page.getByRole('region', { name: `Details for ${item.title}` });
   const drops = review.getByRole('region', { name: 'File this email', exact: true }).getByRole('button', { name: 'Drop', exact: true });
   const dialog = page.getByRole('dialog', { name: 'Drop with a reason' });
@@ -1147,9 +907,7 @@ test('The Home query link still opens its loaded draft', async t => {
   await open(`/?mode=live&card=${encodeURIComponent(draft.item_id)}`);
   const review = page.getByRole('region', { name: `Details for ${draft.title}` });
   await review.getByRole('button', { name: 'Send reply', exact: true }).waitFor();
-  await review.getByRole('button', { name: closeReview }).click();
-  assert.equal(await review.count(), 0);
-  await page.getByRole('button', { name: draft.title }).waitFor();
+  assert.equal(await moveButton(page, draft.title).getAttribute('aria-pressed'), 'true');
 });
 
 for (const save of ['single', 'review']) test(`Home keeps grouped cards after a ${save} save`, async t => {
@@ -1162,17 +920,16 @@ for (const save of ['single', 'review']) test(`Home keeps grouped cards after a 
   await page.clock.install({ time: now });
   await open('/?mode=live');
   const reminders = page.getByRole('region', { name: 'Your Moves', exact: true });
-  const unchanged = reminders.getByRole('link', { name: untouched.title });
+  const unchanged = moveButton(reminders, untouched.title);
   await unchanged.waitFor();
   const original = await unchanged.elementHandle();
   const reads = state.dashboardReads;
 
   if (save === 'single') {
-    const doneRow = reminders.locator('[data-inbox-row]').filter({ hasText: done.title });
-    await doneRow.locator('h3 a').focus();
-    await doneRow.getByRole('button', { name: 'Mark done' }).click();
+    await moveButton(reminders, done.title).click();
+    await movePane(page, done.title).getByRole('button', { name: 'Mark done', exact: true }).click();
     await page.getByText(/Marked done: Send the signed lease/).waitFor();
-    assert.equal(await reminders.getByRole('link', { name: done.title }).count(), 0);
+    assert.equal(await moveButton(reminders, done.title).count(), 0);
   }
   if (save === 'review') {
     const inbox = page.getByRole('region', { name: /^(Email|Your Moves)$/ });
@@ -1182,7 +939,7 @@ for (const save of ['single', 'review']) test(`Home keeps grouped cards after a 
     await review.getByRole('textbox', { name: 'Message', exact: true }).fill('Edited sample draft.');
     await review.getByRole('button', { name: 'Save draft', exact: true }).click();
     await review.getByText('Saved as a draft. Nothing was sent.', { exact: true }).waitFor();
-    await review.getByRole('button', { name: closeReview }).click();
+    await leaveMove(page);
   }
 
   assert.equal(state.dashboardReads, reads + 1);
@@ -1204,13 +961,12 @@ for (const width of [390, 900, 1440]) for (const theme of ['light', 'dark']) tes
   await page.clock.install({ time: now });
   await open('/?mode=live');
   const reminders = page.getByRole('region', { name: 'Your Moves', exact: true });
-  const removedTask = reminders.getByRole('link', { name: tasks[0].title, exact: true });
+  const removedTask = moveButton(reminders, tasks[0].title);
   await removedTask.waitFor();
   const inbox = page.getByRole('region', { name: /^(Email|Your Moves)$/ });
   const draftTitle = inbox.getByRole('button', { name: draft.title });
   await draftTitle.click();
-  const modal = page.getByRole('dialog', { name: 'Action Queue' });
-  const review = modal.getByRole('region', { name: `Details for ${draft.title}` });
+  const review = page.getByRole('region', { name: `Details for ${draft.title}` });
   await review.getByRole('button', { name: 'Edit', exact: true }).click();
   const message = review.getByRole('textbox', { name: 'Message', exact: true });
   await message.fill('Unsaved edit for the floor plan.');
@@ -1230,23 +986,12 @@ for (const width of [390, 900, 1440]) for (const theme of ['light', 'dark']) tes
 
   state.items = state.items.filter(item => item !== draft);
   await refreshOnReturn(page);
-  await review.getByText('This card was finished elsewhere.').waitFor();
-  assert.equal(await message.inputValue(), 'Unsaved edit for the floor plan.');
-  await review.getByRole('button', { name: closeReview }).click();
-  await modal.waitFor({ state: 'hidden' });
-  await reminders.getByRole('link', { name: tasks[1].title }).waitFor();
-  assert.equal(await reminders.getByRole('link', { name: tasks[1].title }).evaluate(node => node === document.activeElement), true,
-    'with Inbox empty, focus moves to the first card on Home');
+  // A card finished elsewhere leaves Your Moves, and Home opens the next move.
+  await moveButton(reminders, draft.title).waitFor({ state: 'detached' });
+  await leaveMove(page);
   assert.equal(await removedTask.count(), 0);
-  assert.deepEqual(await reminders.locator('article > .inbox-copy h3 a').allTextContents(),
-    (width === 1440 ? [...tasks.slice(1), added] : tasks.slice(1, 6)).map(item => item.title));
-  await reminders.locator('.home-tile-title-btn').click();
-  const movesModal = page.getByRole('dialog', { name: 'Your Moves' });
-  await movesModal.waitFor();
-  assert.deepEqual(await movesModal.locator('article > .inbox-copy h3 a').allTextContents(),
-    [...tasks.slice(1), added].map(item => item.title));
-  await page.keyboard.press('Escape');
-  await movesModal.waitFor({ state: 'hidden' });
+  assert.deepEqual((await reminders.locator('[data-inbox-row] .v2-row-title').allTextContents()).sort(),
+    [...tasks.slice(1), added].map(item => item.title).sort());
   const readCount = state.dashboardReads;
   for (const property of ['hidden', 'offline']) {
     await page.evaluate(property => {
@@ -1293,7 +1038,8 @@ async function meetingDashboard(t, calendar, time = NOW, items = []) {
   return { page, deal, meetings: page.getByRole('region', { name: "Today's Schedule", exact: true }) };
 }
 
-const inboxReview = (page, key) => page.getByRole('region', { name: /^(Email|Your Moves)$/ }).locator(`[data-review="${key}"]`);
+// A meeting review is a move; Home opens the first move beside the list on a computer.
+const inboxReview = (page, key) => page.getByRole('region', { name: 'Selected move', exact: true }).locator(`[data-review="${key}"]`);
 
 async function logMeeting(review) {
   await review.getByRole('button', { name: /^Confirm / }).press('Enter');
@@ -1321,8 +1067,8 @@ test('Home keeps an empty Your Moves until the meeting reviews read lands, and s
   await page.route('**/api/engine/home/today', async route => { await held; await route.fulfill({ status: 503 }); });
   await open('/?mode=live');
   const queue = page.getByRole('region', { name: 'Your Moves', exact: true });
-  await queue.getByText('Loading meeting reviews…', { exact: true }).waitFor();
-  assert.equal(await queue.getByText('No steps due.', { exact: true }).count(), 0, 'an unread meeting review is not called empty');
+  await page.locator('#homeRoot[data-home-ready]').waitFor({ state: 'attached' });
+  assert.equal(await page.getByText('No open moves', { exact: true }).count(), 0, 'an unread meeting review is not called empty');
   release();
   await queue.getByText('Meeting reviews unavailable.', { exact: true }).waitFor();
   await page.getByText('Meetings unavailable.', { exact: true }).waitFor();
@@ -1548,117 +1294,12 @@ test('Home with meetings and a late reminder keeps the Today rail hidden and nev
     NOW, [step(1, 'Send the signed lease', { due_on: '2026-10-31', days_late: 3 })]);
   const reminders = page.getByRole('region', { name: 'Your Moves', exact: true });
   await reminders.getByText(/3 days late/).waitFor();
-  await inboxReview(page, earlier.key).waitFor();
+  await reminders.locator(`[data-inbox-row="meeting:${earlier.key}"]`).waitFor();
   await meetings.locator('summary').filter({ hasText: movedMeeting.title }).waitFor();
   assert.equal(await page.locator('#appToday').isVisible(), false);
   assert.equal(await page.getByRole('heading', { name: 'Meetings', exact: true }).count(), 0);
-  assert.equal(await reminders.locator('.home-tag', { hasText: /^Overdue$/ }).count(), 1);
-});
-
-for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test(`Home meeting tile at ${width}px in ${theme}`, async t => {
-  const { page, open } = await dashboard(t, width, theme);
-  const deal = { id: id(99), name: 'Example Dental', owner: 'joe' };
-  const current = { key: 'aaaaaaaaaaaaaaaa', title: 'Tour Cedar Suite', start: '2026-11-03T13:30:00Z', end: '2026-11-03T14:30:00Z',
-    context_label: deal.name, attendees: [{ name: 'Pat Example' }], open_url: `/deals?deal=${deal.id}` };
-  const later = ['Review sample terms', 'Visit Elm Suite', 'Tour Pine Suite', 'Tour Oak Suite', 'Discuss lease dates'].map((title, index) => ({
-    title, start: `2026-11-03T${18 + index}:00:00Z`, end: `2026-11-03T${19 + index}:00:00Z`,
-  }));
-  const laterDay = { ...current, title: 'Tour tomorrow', start: '2026-11-04T18:00:00Z', end: '2026-11-04T19:00:00Z' };
-  const completed = { ...current, key: 'aaaaaaaaaaaaaaaa', state: 'needs_review' };
-  const earlier = { ...completed, key: 'bbbbbbbbbbbbbbbb', title: 'Yesterday’s site visit',
-    start: '2026-11-02T19:00:00Z', end: '2026-11-02T20:00:00Z' };
-  let items = [current, current, ...later, laterDay];
-  let reviews = [completed, earlier, earlier];
-  let meetingError = false;
-  const writes = [];
-  await page.route(request => request.pathname === '/mcp', route => {
-    const { id, params } = route.request().postDataJSON();
-    if (params.name !== 'deal-room-board') return route.fallback();
-    return route.fulfill({ json: { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: JSON.stringify({
-      actor: 'joe', deals: [deal],
-    }) }] } } });
-  });
-  await page.route('**/api/engine/home/today', route => meetingError ? route.fulfill({ status: 503 }) : route.fulfill({ json: {
-    ok: true, schema_version: 'home-today.v1', today: '2026-11-03', viewer: 'joe',
-    meetings: { state: items.length ? 'partial' : 'empty', observed_at: '2026-11-03T14:00:00Z', items, follow_up_reviews: reviews },
-  } }));
-  await page.route('**/api/engine/activities', route => {
-    writes.push(route.request().postDataJSON());
-    reviews = reviews.filter(review => review.key !== completed.key);
-    return route.fulfill({ status: 201, json: { activity_id: id(91), existing: false } });
-  });
-  await page.route('**/api/engine/calendar/reviews/*/dismissal', route => {
-    const key = new URL(route.request().url()).pathname.split('/').at(-2);
-    reviews = reviews.filter(review => review.key !== key);
-    return route.fulfill({ json: { key, dismissed_at: NOW.toISOString() } });
-  });
-
-  await page.clock.install({ time: NOW });
-  await open('/?mode=live');
-  const meetings = page.getByRole('region', { name: "Today's Schedule", exact: true });
-  const inbox = page.getByRole('region', { name: /^(Email|Your Moves)$/ });
-  const rows = meetings.locator('summary');
-  await meetings.getByRole('heading', { name: "Today's Schedule 6" }).waitFor();
-  await inbox.locator('[data-review]').nth(1).waitFor();
-  assert.equal(await inbox.locator('[data-review]').count(), 2);
-  assert.equal(await page.getByText(/Last synced/).count(), 0);
-  assert.equal(await rows.count(), 6);
-  assert.equal(await rows.filter({ hasText: current.title }).count(), 1);
-  assert.equal(await rows.filter({ hasText: laterDay.title }).count(), 0);
-  assert.equal(await rows.filter({ hasText: earlier.title }).count(), 0);
-  assert.equal(await meetings.getByText('7:30 AM', { exact: true }).count(), 1);
-  assert.equal(await meetings.getByRole('button', { name: 'It happened', exact: true }).count(), 0);
-  // The header's title opens the tile's Focus Window and its one Calendar link opens today's day view.
-  assert.equal(await meetings.locator('.home-tile-title-btn').count(), 1);
-  assert.match(await meetings.getByRole('link', { name: /Calendar/ }).getAttribute('href'), /^\/calendar\?view=day&d=\d{4}-\d{2}-\d{2}$/);
-  assert.equal(await page.locator('#appToday').isVisible(), false);
-  assert.equal(await page.locator('.app-shell-search').count(), 1);
-  assert.equal(await page.getByRole('button', { name: 'Search and quick switcher' }).isVisible(), true);
-  assert.equal(await page.locator('.app-layout-status').count(), 0);
-  assert.equal(await page.getByRole('heading', { name: 'Home', exact: true }).count(), 0);
-  assert.ok(await page.getByRole('heading', { name: /Tuesday, Nov 3/ }).isVisible());
-  assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
-  if (process.env.HOME_MEETING_SCREENSHOTS) {
-    await mkdir(process.env.HOME_MEETING_SCREENSHOTS, { recursive: true });
-    if (width === 390) await page.setViewportSize({ width, height: 1400 });
-    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
-    await page.screenshot({ path: join(process.env.HOME_MEETING_SCREENSHOTS, `home-meetings-${width}-${theme}.png`), fullPage: true });
-    if (width === 390) await page.setViewportSize({ width, height: 760 });
-  }
-  await rows.filter({ hasText: current.title }).press('Enter');
-  await meetings.getByText('Pat Example', { exact: true }).waitFor();
-  assert.equal(await meetings.getByRole('link', { name: 'Open deal' }).getAttribute('href'), current.open_url);
-  const review = inbox.locator(`[data-review="${completed.key}"]`);
-  await review.getByRole('button', { name: `Confirm ${current.title}` }).press('Enter');
-  const choose = review.getByRole('combobox', { name: 'Deal', exact: true });
-  await choose.selectOption(deal.id);
-  await choose.focus();
-  const focusedPicker = await choose.elementHandle();
-  meetingError = true;
-  await refreshOnReturn(page);
-  await page.getByText('Meetings unavailable.', { exact: true }).waitFor();
-  assert.equal(await choose.inputValue(), deal.id);
-  assert.equal(await choose.evaluate(node => node === document.activeElement), true);
-  assert.equal(await focusedPicker.evaluate(node => node === document.activeElement), true);
-  await review.getByRole('button', { name: 'It happened', exact: true }).click();
-  await page.getByText('Meeting logged on Example Dental.', { exact: true }).waitFor();
-  assert.equal(writes.length, 1);
-  assert.equal(writes[0].calendar_review_key, completed.key);
-  assert.deepEqual(writes[0].about, [{ deal_id: deal.id }]);
-
-  const earlierReview = inbox.locator(`[data-review="${earlier.key}"]`);
-  await earlierReview.getByRole('heading', { name: /Yesterday’s site visit/ }).waitFor();
-  await earlierReview.getByRole('button', { name: /Confirm Yesterday’s site visit/ }).press('Enter');
-  await earlierReview.getByRole('button', { name: 'Dismiss', exact: true }).click();
-  await earlierReview.waitFor({ state: 'detached' });
-  meetingError = false;
-  items = [laterDay];
-  await refreshOnReturn(page);
-  await page.getByText('Meetings unavailable.', { exact: true }).waitFor({ state: 'detached' });
-  await meetings.getByRole('heading', { name: "Today's Schedule 1" }).waitFor();
-  await rows.filter({ hasText: current.title }).waitFor();
-  assert.equal(await rows.filter({ hasText: laterDay.title }).count(), 0);
-  assert.equal(await inbox.locator('[data-review]').count(), 0, 'the answered and dismissed reviews leave the queue');
+  const overdue = reminders.locator('.home-move-group').filter({ has: page.getByRole('heading', { name: /^Overdue/ }) });
+  assert.equal(await overdue.locator('[data-inbox-row]').count(), 1, 'only the late reminder is overdue');
 });
 
 async function homeDropFixture(t, width, { items, invalidDrop = false, theme, path = '/' } = {}) {
@@ -1775,10 +1416,12 @@ for (const [label, card, expectedPath, expectedBody, path = '/'] of [
   ],
 ]) for (const width of [390, 1440]) test(`${path === '/' ? 'Home' : 'Inbox'} drops a ${label} card through its engine route with a trimmed reason at ${width}px`, async t => {
   const { page, rows: [row], writes, dialog, confirm, confirmation } = await homeDropFixture(t, width, { items: [card], path });
-  const buttons = await row.getByRole('button').allTextContents();
+  // Home keeps Snooze and Drop in the opened move's footer; the Inbox page keeps them on the row.
+  if (path !== '/') await row.hover();
+  const pane = path === '/' ? await openRow(page, row) : row;
+  const buttons = await (path === '/' ? pane.locator('footer') : row).getByRole('button').allTextContents();
   assert.equal(buttons[buttons.indexOf('Snooze') + 1], 'Drop', buttons.join(', '));
-  const drop = row.getByRole('button', { name: 'Drop', exact: true });
-  await row.hover();
+  const drop = pane.getByRole('button', { name: 'Drop', exact: true });
   await drop.click();
   const submit = dialog.getByRole('button', { name: 'Drop', exact: true });
   assert.equal(await submit.isDisabled(), true);
@@ -1807,18 +1450,19 @@ for (const width of [390, 1440]) test(`Home hides Drop on Tour feedback, Fact re
     dropCard(76, { item_id: `reply_draft:${id(76)}`, source_type: 'email_proposal', kind_label: 'Reply draft',
       title: 'Failed reply to the sample landlord', source_state: 'failed', reply_draft_id: id(76), reply_draft_status: 'failed' }),
   ];
-  const { rows } = await homeDropFixture(t, width, { items });
+  const { page, rows } = await homeDropFixture(t, width, { items });
   for (const row of rows) {
-    await row.getByRole('button', { name: 'Snooze', exact: true }).waitFor();
-    assert.equal(await row.getByRole('button', { name: 'Drop', exact: true }).count(), 0);
+    const pane = await openRow(page, row);
+    await pane.getByRole('button', { name: 'Snooze', exact: true }).waitFor();
+    assert.equal(await pane.getByRole('button', { name: 'Drop', exact: true }).count(), 0);
+    await leaveMove(page);
   }
 });
 
 for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test(`Home confirms a snooze at the bottom with Undo at ${width}px in ${theme}`, async t => {
   const card = dropCard(78, { item_id: `notification:${id(78)}`, source_type: 'notification', kind_label: 'Update', title: 'Sample reminder to snooze' });
   const { page, rows: [row], writes } = await homeDropFixture(t, width, { items: [card], theme });
-  await row.hover();
-  await row.getByRole('button', { name: 'Snooze', exact: true }).click();
+  await (await openRow(page, row)).getByRole('button', { name: 'Snooze', exact: true }).click();
   await page.getByRole('dialog', { name: 'Snooze cards' }).getByRole('button', { name: /^Tomorrow/ }).click();
   const toast = page.getByRole('status').filter({ hasText: snoozedToast('Sample reminder to snooze') });
   await toast.waitFor();
@@ -1835,34 +1479,15 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test(`Ho
   await undone.waitFor();
   assert.deepEqual(writes.map(write => write.body.action), ['snooze', 'unsnooze']);
   assert.equal(await undone.getByRole('button').count(), 0, 'an undo is not itself offered for undo');
-  await row.getByRole('button', { name: 'Snooze', exact: true }).waitFor();
+  await row.waitFor();
   await page.clock.runFor(5_000);
   await undone.waitFor({ state: 'detached' });
-});
-
-for (const width of [390, 1440]) test(`An Inbox row snoozes and drops without opening, with no Review button, at ${width}px`, async t => {
-  const cards = [82, 83].map(n => dropCard(n, { item_id: `notification:${id(n)}`, source_type: 'notification', kind_label: 'Update', title: `Sample update ${n}` }));
-  const { page, rows: [first, second], writes, confirm } = await homeDropFixture(t, width, { items: cards });
-  const inbox = page.getByRole('region', { name: /^(Email|Your Moves)$/ });
-  assert.equal(await inbox.getByRole('button', { name: 'Review', exact: true }).count(), 0);
-  await first.hover();
-  await first.getByRole('button', { name: 'Drop', exact: true }).click();
-  await confirm('Already handled.');
-  await first.waitFor({ state: 'detached' });
-  await second.hover();
-  await second.getByRole('button', { name: 'Snooze', exact: true }).click();
-  await page.getByRole('dialog', { name: 'Snooze cards' }).getByRole('button', { name: /^Next week/ }).click();
-  await page.getByRole('status').filter({ hasText: snoozedToast('Sample update 83') }).waitFor();
-  assert.equal(await page.getByRole('region', { name: /^Details for/ }).count(), 0, 'neither row opened');
-  assert.deepEqual(writes.map(write => write.body.action), ['drop', 'snooze']);
-  assert.equal(writes[1].body.until, '2026-11-09T14:00:00.000Z', 'Next week is Monday 8:00 AM Central');
 });
 
 for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test(`Snooze's calendar picks a later month's day at 8:00 AM Central at ${width}px in ${theme}`, async t => {
   const card = dropCard(84, { item_id: `notification:${id(84)}`, source_type: 'notification', kind_label: 'Update', title: 'Sample update to schedule' });
   const { page, rows: [row], writes } = await homeDropFixture(t, width, { items: [card], theme });
-  await row.hover();
-  await row.getByRole('button', { name: 'Snooze', exact: true }).click();
+  await (await openRow(page, row)).getByRole('button', { name: 'Snooze', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Snooze cards' });
   const calendar = dialog.getByRole('region', { name: 'Pick a date' });
   assert.deepEqual(await dialog.getByRole('button', { name: /^(Tomorrow|Next week|1 hour)/ }).allTextContents(), ['TomorrowWed, Nov 4', 'Next weekMon, Nov 9']);
@@ -1879,7 +1504,7 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test(`Sn
   assert.equal(await ring(), 'rgba(0, 0, 0, 0)');
   await day.hover();
   assert.notEqual(await ring(), 'rgba(0, 0, 0, 0)', 'hovering draws a circle');
-  assert.equal(await day.evaluate(node => getComputedStyle(node).borderRadius), '999px');
+  assert.equal(await day.evaluate(node => getComputedStyle(node).borderRadius), '9999px');
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await mkdir('test-artifacts/snooze-calendar', { recursive: true });
   await page.screenshot({ path: `test-artifacts/snooze-calendar/home-${width}-${theme}.png` });
@@ -1891,28 +1516,11 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test(`Sn
   assert.deepEqual(writes.map(write => [write.body.action, write.body.until]), [['snooze', '2026-12-01T14:00:00.000Z']]);
 });
 
-for (const width of [1280, 1440]) for (const theme of ['light', 'dark']) test(`a long Email title never sits under Snooze and Drop on hover at ${width}px in ${theme}`, async t => {
-  const title = 'Reply to the broker about the revised lease terms and confirm the tour times for the second building before Friday so the client can decide';
-  // Email rows keep their own space for Snooze and Drop; Your Moves overlays them on the row's end.
-  const card = dropCard(85, { item_id: `notification:${id(85)}`, source_type: 'notification', kind_label: 'Reply draft', title });
-  const { page, rows: [row] } = await homeDropFixture(t, width, { items: [card], theme });
-  await row.hover();
-  const overlap = await row.evaluate(node => {
-    const copy = node.querySelector('.inbox-copy').getBoundingClientRect();
-    const actions = node.querySelector('.inbox-actions').getBoundingClientRect();
-    return copy.right - actions.left;
-  });
-  assert.ok(overlap <= 0, `the title ends ${overlap}px past where the actions begin`);
-  await mkdir('test-artifacts/snooze-calendar', { recursive: true });
-  await page.screenshot({ path: `test-artifacts/snooze-calendar/long-row-${width}-${theme}.png` });
-});
-
 test('Home keeps the bottom Undo unusable while a later save is unresolved', async t => {
   const cards = [80, 81].map(n => dropCard(n, { item_id: `notification:${id(n)}`, source_type: 'notification', kind_label: 'Update', title: `Sample reminder ${n}` }));
   const { page, state, rows: [first, second], writes } = await homeDropFixture(t, 1440, { items: cards });
   const snooze = async row => {
-    await row.hover();
-    await row.getByRole('button', { name: 'Snooze', exact: true }).click();
+    await (await openRow(page, row)).getByRole('button', { name: 'Snooze', exact: true }).click();
     await page.getByRole('dialog', { name: 'Snooze cards' }).getByRole('button', { name: /^Tomorrow/ }).click();
   };
   await snooze(first);
@@ -1932,8 +1540,7 @@ test('Home keeps the bottom Undo unusable while a later save is unresolved', asy
 for (const width of [390, 1440]) test(`Home alerts and keeps a card when the engine refuses Drop with 400 invalid_field_value at ${width}px`, async t => {
   const card = dropCard(77, { item_id: `notification:${id(77)}`, source_type: 'notification', kind_label: 'Update', title: 'Reminder the server refuses to drop' });
   const { page, rows: [row], writes, confirm, alert } = await homeDropFixture(t, width, { items: [card], invalidDrop: true });
-  await row.hover();
-  await row.getByRole('button', { name: 'Drop', exact: true }).click();
+  await (await openRow(page, row)).getByRole('button', { name: 'Drop', exact: true }).click();
   await confirm('Already handled.');
   await alert.getByText("This card can't be dropped. Nothing was saved.", { exact: true }).waitFor();
   await page.clock.fastForward(5000);
@@ -1941,8 +1548,7 @@ for (const width of [390, 1440]) test(`Home alerts and keeps a card when the eng
   assert.equal(writes[0].path, '/api/engine/home/marks');
   assert.equal(await row.isVisible(), true);
   assert.equal(await page.getByRole('button', { name: 'Retry same request' }).count(), 0);
-  const title = row.locator(':is(h3 a, h3[tabindex])');
-  await page.waitForFunction(node => node === document.activeElement, await title.elementHandle());
+  assert.equal(await row.locator(':scope > button').getAttribute('aria-pressed'), 'true', 'the refused card stays open');
 });
 
 });

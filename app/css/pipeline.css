@@ -123,6 +123,8 @@ body.has-app-layout .pipeline-layout { display: flex; flex: 1; align-items: stre
   #paneToggle { display: none; }
   body.dealroom-page:not(.workspace-open) .app-layout-topbar { padding-inline-end: 92px; }
   #addDealOpen { min-block-size: 44px; }
+  /* The phone header keeps Refresh and Recent changes; the sample-data badge shows on wider screens. */
+  #deploymentBadge { display: none; }
   /* Phase names start on the 16px gutter like the lanes below, and the next chip is cut at the trailing edge so the strip reads as scrollable.
      The phase last jumped to, or the first, is marked; its rule separates the strip from the first lane heading. */
   .deals-phase-jump { position: sticky; inset-block-start: var(--topbar-height); z-index: 2; display: flex; align-items: center; gap: 0; min-block-size: 48px; padding-inline: var(--space-2) 0; overflow-x: auto; scrollbar-width: none; border-block-end: 1px solid var(--line-1); background-color: var(--bg-sheet); }
@@ -499,10 +501,11 @@ body.workspace-open #appLayout > #appSheet:has(> .app-layout-tabbar .board-toolb
   #workspaceFacts { flex-basis: 100%; }
   .workspace-facts { flex-wrap: wrap; }
 }
-/* One wide row: the facts keep their width and the signing forecast shortens into what is left rather than covering a fact. */
+/* One wide row: the facts keep their width and the signing forecast shortens into what is left rather than covering a fact.
+   When less than a readable start is left beside the sidebar, the forecast takes its own line. */
 @media (min-width: 1200px) {
-  .deal-detail > .workspace-header:not(:has(#workspacePlanStatus:not(:empty))) { flex-wrap: nowrap; }
   #workspaceFacts { flex: 0 0 auto; }
+  #workspaceStatus:not(:has(#workspacePlanStatus:not(:empty))) { flex: 1 1 12rem; }
   #workspaceStatus .deal-plan-signing-link { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 }
 /* Below 1440px the tabs and facts sit tighter so the forecast keeps a readable start beside all six tabs. */

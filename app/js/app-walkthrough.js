@@ -76,9 +76,12 @@ export function openWalkthrough(root) {
     next.textContent = index === steps.length - 1 ? 'Done' : 'Next';
     place();
   };
+  // Crossing phone width adds or drops destinations; the guide stays on the step it showed when that step remains.
   const availability = new win.MutationObserver(() => {
+    const shown = steps[index];
     steps = availableSteps();
-    index = Math.min(index, steps.length - 1);
+    const kept = steps.indexOf(shown);
+    index = kept >= 0 ? kept : Math.min(index, steps.length - 1);
     paint();
   });
   for (const control of [callButton, root.getElementById('askDocLink')]) {

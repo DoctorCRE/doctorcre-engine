@@ -276,12 +276,14 @@ for (const [width, theme] of [
       await route.fulfill({ json: { status: "saved", id: row.id, revision: row.revision, undoable: true } });
     });
     await page.goto("http://localhost/leads?mode=live");
+    // A computer folds a long lane; a phone shows one grouped list with every row.
     const expand = page.getByRole("button", { name: /^Show all 20 .* leads$/ });
-    await expand.waitFor();
+    if (width === 1440) await expand.waitFor();
+    else await page.locator(`[data-lead-id="${id(20)}"]`).waitFor();
     const board = page.locator("#leadBoard");
     const boardTop = () => board.evaluate((element) => element.getBoundingClientRect().top);
     const initialTop = await boardTop();
-    await expand.click();
+    if (width === 1440) await expand.click();
     for (let n = 1; n <= 20; n++) await selectRecord(page, `Dr. Example ${n}`, width);
     await page.getByRole("button", { name: "Claim selected leads" }).click();
     const review = page.getByRole("dialog", { name: "Review Claim" });
@@ -293,11 +295,11 @@ for (const [width, theme] of [
     await undo.nth(19).waitFor();
     await page
       .locator(`[data-lead-id="${id(20)}"]`)
-      .getByText("Joe", { exact: true })
+      .filter({ hasText: /Joe/ })
       .waitFor();
     assert.equal(await undo.count(), 20);
     if (width === 1440) {
-      assert.equal(initialTop, 104);
+      assert.equal(initialTop, 96);
       assert.equal(await boardTop(), initialTop);
       const main = await page.locator(".app-layout-main").evaluate((element) => ({
         overflow: element.scrollHeight - element.clientHeight,
@@ -358,7 +360,7 @@ for (const [width, theme] of [
 
     await returnToTab(page);
     const claimed = page.locator(`[data-lead-id="${id(1)}"]`);
-    await claimed.getByText("Joe", { exact: true }).waitFor();
+    await claimed.filter({ hasText: /Joe/ }).waitFor();
     assert.equal(await claimed.getByRole("checkbox").count(), 0);
     await check.waitFor({ timeout: 3_000 });
     assert.equal(await page.getByText("1 selected", { exact: true }).isVisible(), true, "the save is unconfirmed");
@@ -502,7 +504,7 @@ for (const [width, theme] of [
     await pending.getByText("New from email").waitFor();
     assert.equal(await page.getByRole("checkbox", { name: "Select Dr. Example 2", exact: true }).isChecked(), true);
     await pending.getByRole("button", { name: "Claim", exact: true }).click();
-    await pending.getByText("Joe", { exact: true }).waitFor();
+    await pending.filter({ hasText: /Joe/ }).waitFor();
     assert.deepEqual(ordinary, [id(2)]);
     assert.equal(await pending.getByText("New from email").count(), 0);
     assert.equal(await pending.getByRole("checkbox").count(), 0);
@@ -714,7 +716,7 @@ for (const [width, theme] of [
 }
 
 for (const theme of ["light", "dark"] as const) {
-  test(`Banking keeps 11 whole vendor rows with Territories and the filters on one row and 20 results in ${theme}`, async (t) => {
+  test(`Banking keeps 11 whole vendor rows with Territories and Filter on one row and 20 results in ${theme}`, async (t) => {
     const browser = await chromium.launch();
     t.after(() => browser.close());
     const page = await browser.newPage({ viewport: { width: 1280, height: 640 } });
@@ -740,7 +742,7 @@ for (const theme of ["light", "dark"] as const) {
     const obscuredFacts = () =>
       table.evaluate((element) =>
         [...element.querySelectorAll(".record-row")].slice(0, 11).flatMap((row, index) =>
-          ["Territory", "Location"].flatMap((fact) => {
+          ["Type", "Relationship"].flatMap((fact) => {
             const value = row.querySelector(`[data-fact="${fact}"] .fact-value`);
             if (!value) return [`row ${index + 1} ${fact} is missing`];
             const text = document.createRange();
@@ -754,11 +756,11 @@ for (const theme of ["light", "dark"] as const) {
     await page.getByText("Demo Partner 01", { exact: true }).waitFor();
     const initialRows = await wholeRows();
     assert.ok(initialRows >= 11, `initial table shows ${initialRows} whole vendor rows`);
-    const filters = territories.or(page.getByRole("group", { name: "Show only" }).getByRole("button"));
+    const filters = territories.or(page.locator("#filterButton"));
     assert.equal(
       await filters.evaluateAll((buttons) => new Set(buttons.map((button) => button.getBoundingClientRect().top)).size),
       1,
-      "Territories and the filters share one row",
+      "Territories and Filter share one row",
     );
     const obscuredFilters = () =>
       filters.evaluateAll((buttons) =>
@@ -770,7 +772,7 @@ for (const theme of ["light", "dark"] as const) {
           })
           .map((button) => button.textContent?.trim()),
       );
-    await expect(filters).toHaveCount(9);
+    await expect(filters).toHaveCount(2);
     await selectRecord(page, "Demo Partner 01", 1280);
     assert.deepEqual(await obscuredFilters(), [], "selecting a vendor keeps every filter clickable");
     assert.deepEqual(await obscuredFacts(), [], "selecting a vendor keeps all 11 rows readable");
@@ -828,7 +830,7 @@ for (const theme of ["light", "dark"] as const) {
     await expect(tray).toBeHidden();
     await expect(toggle).toBeFocused();
     assert.deepEqual(await obscuredFilters(), [], "Escape restores access to every filter");
-    assert.deepEqual(await obscuredFacts(), [], "Escape reveals all 11 Territory and Location values");
+    assert.deepEqual(await obscuredFacts(), [], "Escape reveals all 11 rows' facts");
     assert.equal(await wholeRows(), initialRows, "collapsing the results takes no height from the table");
     await toggle.press("Enter");
     const undo = results.getByRole("button", { name: "Undo", exact: true });
@@ -839,7 +841,7 @@ for (const theme of ["light", "dark"] as const) {
     await tray.getByRole("button", { name: "Close", exact: true }).click();
     await expect(toggle).toBeFocused();
     assert.deepEqual(await obscuredFilters(), [], "Close restores access to every filter");
-    assert.deepEqual(await obscuredFacts(), [], "Close reveals all 11 Territory and Location values");
+    assert.deepEqual(await obscuredFacts(), [], "Close reveals all 11 rows' facts");
     await selectRecord(page, "Demo Partner 21", 1280);
     await expect(tray).toBeHidden();
     await toggle.click();
@@ -881,14 +883,16 @@ test("Duplicate-email Open from Clients reaches the live Vendors table with grou
 
   await page.goto(`${server.url}/clients?record=${client}&mode=live`);
   const panel = page.locator("#recordPanel");
-  await panel.getByRole("button", { name: "Edit", exact: true }).click({ timeout: 5_000 });
+  await panel.getByRole("button", { name: "Record actions" }).click({ timeout: 5_000 });
+  await page.locator("#recordActions").getByRole("button", { name: "Edit", exact: true }).click();
   const editor = page.getByRole("dialog", { name: "Edit Demo Practice 02" });
   await editor.getByLabel("Email").fill("partner@example.test");
   await editor.getByRole("button", { name: "Save changes" }).click();
   await editor.getByRole("button", { name: "Open Demo Partner 01" }).click();
   await panel.getByRole("heading", { name: "Demo Partner 01" }).waitFor({ timeout: 5_000 });
+  // Closing the vendor leaves the Vendors table on All.
   await page.locator("#recordClose").click();
-  await page.getByRole("link", { name: /^All vendors/ }).click();
+  await page.waitForURL((url) => url.pathname === "/vendors" && !url.searchParams.has("record"));
 
   const rows = page.locator(".record-row");
   const expectSelectionOnEveryRow = async () => {

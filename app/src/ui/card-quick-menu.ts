@@ -129,6 +129,8 @@ export function bindCardQuickMenu(root: HTMLElement, options: QuickMenuOptions):
     closeMenu();
     const menu = doc.createElement("div");
     menu.className = "card-quick-menu v2-popover";
+    // A manual popover sits fixed in the top layer, above sheets and the pane; the menu closes itself.
+    menu.popover = "manual";
     menu.setAttribute("role", "menu");
     const name = (options.name?.(card) ?? card.getAttribute("aria-label") ?? card.textContent ?? "").trim();
     menu.setAttribute("aria-label", `Actions for ${name}`);
@@ -174,6 +176,7 @@ export function bindCardQuickMenu(root: HTMLElement, options: QuickMenuOptions):
       return target?.isConnected ? target : card;
     };
     doc.body.append(menu);
+    menu.showPopover();
     const anchor = card.getBoundingClientRect();
     current = { root, card, menu, focusTarget, anchor };
     root.dataset.quickMenuOpen = "true";

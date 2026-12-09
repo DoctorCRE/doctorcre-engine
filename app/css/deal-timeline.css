@@ -43,7 +43,8 @@
 .critical-dates-empty .btn { border-color:transparent; background:transparent; color:var(--fg-1); padding-inline:var(--space-1); }
 /* A date opens in a panel under its tile; the top layer escapes the row's sideways scroll. */
 .date-panel { width:min(24rem, calc(100vw - 2 * var(--space-4))); padding:var(--space-4); border:1px solid var(--line-2); border-radius:var(--radius-3); background:var(--bg-overlay); color:var(--fg-1); box-shadow:var(--shadow); }
-@supports (position-area:block-end) { .date-panel { inset:auto; margin:var(--space-1) 0; position-area:block-end span-inline-end; position-try-fallbacks:flip-inline, flip-block; } }
+/* A tall form takes the side of its button with more room and scrolls inside it, so Save stays reachable on a phone. */
+@supports (position-area:block-end) { .date-panel { inset:auto; max-block-size:calc(100% - 2 * var(--space-1)); overflow-y:auto; margin:var(--space-1) 0; position-area:block-end span-inline-end; position-try-fallbacks:flip-inline, flip-block; position-try-order:most-block-size; } }
 .date-panel h3 { margin:0 0 var(--space-1); font-size:var(--font-size-title); line-height:var(--line-height-title); font-weight:var(--font-weight-strong); }
 .date-panel p { margin:0 0 var(--space-2); font-size:var(--font-size-small); color:var(--fg-2); overflow-wrap:anywhere; }
 .date-panel .note-original { max-block-size:12rem; overflow-y:auto; color:var(--fg-1); }
