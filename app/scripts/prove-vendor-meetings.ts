@@ -134,8 +134,15 @@ export async function prove({
       for (const theme of ["light", "dark"]) {
         remaining();
         await activePage.setViewportSize({ width: 1440, height: 900 });
-        if ((await activePage.locator("html").getAttribute("data-theme")) !== theme)
-          await activePage.getByRole("button", { name: "Dark mode", exact: true }).click({ timeout: remaining() });
+        // The theme switch lives in the account menu.
+        if ((await activePage.locator("html").getAttribute("data-theme")) !== theme) {
+          await activePage.getByRole("button", { name: /account and settings/i }).click({ timeout: remaining() });
+          await activePage
+            .locator("#accountMenu")
+            .getByRole("button", { name: "Dark mode", exact: true })
+            .click({ timeout: remaining() });
+          await activePage.keyboard.press("Escape");
+        }
         assert.equal(await activePage.locator("html").getAttribute("data-theme"), theme);
         await activePage.setViewportSize({ width, height: 900 });
         await section.locator('#vendor-meetings-results[aria-busy="false"]').waitFor({ timeout: remaining() });

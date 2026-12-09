@@ -2147,7 +2147,7 @@ function wireControls() {
   // A phone sheet's Escape, or a tap on its scrim, closes the record the way Close does.
   dom.sheet.addEventListener("cancel", (event) => { event.preventDefault(); closeRecord(); });
   dom.sheet.addEventListener("click", (event) => {
-    if (event.target === dom.sheet && event.clientY < dom.sheet.getBoundingClientRect().top) closeRecord();
+    if (event.target.matches("#recordSheet") && event.clientY < dom.sheet.getBoundingClientRect().top) closeRecord();
   });
   const sentinel = document.querySelector('#scrollSentinel');
   if (typeof IntersectionObserver === 'function') {
@@ -2387,7 +2387,7 @@ function start() {
         loadList("background");
       },
     });
-    partyEditor.setDataset(view.dataset);
+    renderControls();
     if (view.recordId) { renderRecordPanel(); void loadRole(view.recordId); }
   });
   // A phone has no room for the tabs beside the title, so they take their own row above the list.
