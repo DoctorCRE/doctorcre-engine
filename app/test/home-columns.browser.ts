@@ -328,7 +328,7 @@ test("The critical-date and schedule reads remain available when the move read f
 test("An empty queue shows one line and the next meeting", async (t) => {
   const page = await openHome(t, 1440, 900, [], [], { ...home, reminders: group([]), inbox: group([]) });
   const focus = page.getByRole("region", { name: "Selected move" });
-  await expect(focus.getByText("Nothing needs you right now", { exact: true })).toHaveCount(1);
+  await expect(focus.getByText("No open moves", { exact: true })).toHaveCount(1);
   await expect(focus.getByRole("link", { name: /Next Sample site visit/ })).toBeVisible();
   await expect(focus.getByRole("button", { name: "Mark done" })).toHaveCount(0);
 });

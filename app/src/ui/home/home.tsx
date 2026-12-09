@@ -2284,7 +2284,7 @@ function Inbox({
                 </p>
               )}
               {!visibleMoves.length && phone && !query.isPending && !query.isError && (
-                <p className="home-read-message">Nothing needs you right now</p>
+                <p className="home-read-message">No open moves</p>
               )}
             </div>
           </section>
@@ -2296,7 +2296,7 @@ function Inbox({
                 <div className="home-band" />
                 {!query.isPending && !query.isError && (
                   <>
-                    <p>Nothing needs you right now</p>
+                    <p>No open moves</p>
                     <NextMeeting rows={scheduleModalRows} today={meetingDay} />
                   </>
                 )}
