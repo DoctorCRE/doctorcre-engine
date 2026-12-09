@@ -117,17 +117,16 @@ export function sampleLines(lines: MutableLine[], max: number): MutableLine[] {
 }
 
 export function parseMutationOutput(stdout: string): MutationOutcome[] {
-	return stdout.split("\n").flatMap((text) => {
-		try {
+	return stdout
+		.split("\n")
+		.filter((text) => text.startsWith("{"))
+		.flatMap((text) => {
 			const { line, result } = JSON.parse(text);
 			return typeof line === "string" &&
 				(result === "killed" || result === "survived")
 				? [{ location: line, result }]
 				: [];
-		} catch {
-			return [];
-		}
-	});
+		});
 }
 
 function renderSection<T>(
