@@ -852,6 +852,7 @@ function propose(payload: unknown, state: DocClaimState, context: unknown) {
 		if (
 			kind === "reply_draft" &&
 			basis &&
+			target.href !== "" &&
 			(!state.reply_email || target.ref.id === state.reply_email) &&
 			state.exact_mail &&
 			Object.hasOwn(state.exact_mail, target.ref.id) &&
@@ -2403,6 +2404,7 @@ export function registerDocTools(
 						.innerJoin("activity as a", "a.id", "link.activity_id")
 						.select(["a.id", "a.kind", "a.happened_at", "a.summary"])
 						.where("link.party_id", "=", vendorId)
+						.where("a.kind", "!=", "email")
 						.where("a.summary", "is not", null)
 						.orderBy("a.happened_at", "desc")
 						.orderBy("a.id", "desc")
@@ -2419,10 +2421,7 @@ export function registerDocTools(
 							? [{ kind: "party" as const, id: hold_party_id }]
 							: []),
 						...activity.map(
-							({ id, kind }): DocObservation => ({
-								kind: kind === "email" ? "email" : "activity_link",
-								id,
-							}),
+							({ id }): DocObservation => ({ kind: "activity_link", id }),
 						),
 						...readiness.eligible_contacts.map(
 							({ contact_id }): DocObservation => ({

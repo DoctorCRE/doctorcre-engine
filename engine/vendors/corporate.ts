@@ -73,7 +73,7 @@ const categoriesOf = (
 	join role r on r.slug = c.${sql.ref(table === "party_role" ? "role" : "category")}
 	where c.${sql.ref(key)} = ${id} and r.category_of = 'vendor')`;
 
-// A firm's own address or number comes before one of its current people's.
+// A firm's own address or number comes before one of its current people's; a do-not-contact hold on the firm hides both.
 const contactOf = (
 	table: "party_email" | "party_phone",
 	value: RawBuilder<string>,
@@ -81,10 +81,14 @@ const contactOf = (
 	sql<string | null>`(select ${value}
 		from (select p.id as party_id, 0 as rank
 			union all
-			select pc.person_id, 1 from party_company pc where pc.company_id = p.id
+			select pc.person_id, 1 from party_company pc
+				join party person on person.id = pc.person_id and btrim(person.name) <> ''
+				where pc.company_id = p.id
 				and (pc.started_on is null or pc.started_on <= current_date)
-				and (pc.ended_on is null or pc.ended_on > current_date)) member
+				and (pc.ended_on is null or pc.ended_on > current_date)
+				and not exists (select from active_do_not_contact h where h.party_id = pc.person_id)) member
 		join ${sql.table(table)} c on c.party_id = member.party_id
+		where not exists (select from active_do_not_contact h where h.party_id = p.id)
 		order by member.rank, c.is_primary desc, c.created_at, c.id
 		limit 1)`;
 

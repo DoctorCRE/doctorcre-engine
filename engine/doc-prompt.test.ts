@@ -170,7 +170,7 @@ test("Doc retries unavailable ontology reads and explains when the records canno
 	});
 	assert.match(
 		prompt,
-		/read with paths or read_metric misses or returns unavailable[^\n]*look again with a corrected path, record, or scope while read slots remain[^\n]*unsuccessful reads toward the four-call record limit/,
+		/read with paths or read_metric misses or returns unavailable[^\n]*look again with a corrected path, record, or scope while read slots remain[^\n]*unsuccessful reads toward the sixteen-call record limit/,
 	);
 	assert.match(
 		prompt,
