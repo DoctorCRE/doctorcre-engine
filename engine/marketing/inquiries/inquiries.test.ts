@@ -1,19 +1,27 @@
 import assert from "node:assert/strict";
+import { createECDH } from "node:crypto";
 import { after, before, mock, test } from "node:test";
 import { Hono } from "hono";
 import type { WriterEnv } from "../../save.ts";
-import { copyTest } from "../../test-copy.ts";
+import { readSchema } from "../../test-copy.ts";
+import { doorTest } from "../../test-door.ts";
 import app, { partnerApi } from "../../worker.ts";
 import { contactMissing, inquiryInput } from "./input.ts";
 import { type InquiryBindings, pageText } from "./page.ts";
 import { routeInquiry } from "./router.ts";
+import type { Waiter } from "./submit.ts";
 
-const { db, setup, cleanup, connectionString } = copyTest();
+// The writer signs in as the Engine's role, so every save runs under its real grants.
+const { db, setup, cleanup, connectionString, writerUrl } = doorTest();
 const id = (n: number) =>
 	`23260000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const origin = "https://go.example.test";
+const partnerA = id(1);
+const partnerB = id(2);
+const company = id(3);
 const organicPost = id(201);
 const adPost = id(202);
+const companyPost = id(203);
 const ad = id(301);
 const pine = id(801);
 const builder = id(802);
@@ -97,8 +105,52 @@ const shown = (text: string) => text.replaceAll("'", "&#39;");
 let ipCount = 0;
 const nextIp = () => `192.0.2.${++ipCount}`;
 
-const send = (path: string, init?: RequestInit) =>
-	routeInquiry(new Request(`${origin}${path}`, init), env, siteverify);
+const ctx: Waiter = { waitUntil() {} };
+const send = (path: string, init?: RequestInit, target = env, waiter = ctx) =>
+	routeInquiry(
+		new Request(`${origin}${path}`, init),
+		target,
+		waiter,
+		siteverify,
+	);
+
+const appOrigin = "https://app.example.test";
+const vapid = createECDH("prime256v1");
+const vapidPrivate = Buffer.alloc(32);
+const vapidPublic = vapid.generateKeys().toString("base64url");
+vapid.getPrivateKey().copy(vapidPrivate, 32 - vapid.getPrivateKey().length);
+const wakes: unknown[] = [];
+const pushBindings = {
+	PARTNER_APP_ORIGIN: appOrigin,
+	PHONE_PUSH_VAPID_PUBLIC_KEY: vapidPublic,
+	PHONE_PUSH_VAPID_PRIVATE_KEY: vapidPrivate.toString("base64url"),
+	PHONE_PUSH_VAPID_SUBJECT: "mailto:alerts@example.test",
+	LIVE_CHANNEL: {
+		getByName: () => ({
+			async fetch(request: Request) {
+				wakes.push(await request.json());
+				return new Response(null);
+			},
+		}),
+	},
+};
+// The page bindings stay live getters underneath the push bindings.
+const withPush = (extra: object): InquiryBindings =>
+	Object.create(env, {
+		...Object.getOwnPropertyDescriptors(pushBindings),
+		...Object.getOwnPropertyDescriptors(extra),
+	});
+const pushEnv = withPush({});
+
+function waiter() {
+	const work: Promise<unknown>[] = [];
+	return {
+		work,
+		waitUntil(promise: Promise<unknown>) {
+			work.push(promise);
+		},
+	};
+}
 
 type Form = { cookie: string; nonce: string; code: string };
 
@@ -126,6 +178,8 @@ function post(
 		ip?: string;
 		origin?: string;
 		nonce?: string;
+		env?: InquiryBindings;
+		ctx?: Waiter;
 	} = {},
 ) {
 	const ip = options.ip ?? nextIp();
@@ -133,21 +187,26 @@ function post(
 	secrets.add(ip);
 	secrets.add(token);
 	for (const value of Object.values(fields)) if (value) secrets.add(value);
-	return send(`/inquire/${form.code}`, {
-		method: "POST",
-		headers: {
-			origin: options.origin ?? origin,
-			"content-type": "application/x-www-form-urlencoded",
-			cookie: form.cookie,
-			"cf-connecting-ip": ip,
+	return send(
+		`/inquire/${form.code}`,
+		{
+			method: "POST",
+			headers: {
+				origin: options.origin ?? origin,
+				"content-type": "application/x-www-form-urlencoded",
+				cookie: form.cookie,
+				"cf-connecting-ip": ip,
+			},
+			body: new URLSearchParams({
+				nonce: options.nonce ?? form.nonce,
+				"cf-turnstile-response": token,
+				website: "",
+				...fields,
+			}),
 		},
-		body: new URLSearchParams({
-			nonce: options.nonce ?? form.nonce,
-			"cf-turnstile-response": token,
-			website: "",
-			...fields,
-		}),
-	});
+		options.env,
+		options.ctx,
+	);
 }
 
 const counts = async () =>
@@ -210,10 +269,39 @@ before(async () => {
 			('aud0003', '${adPost}', '${origin}/inquire/aud0003', 'lease_timeline_audit', '${ad}');
 		insert into tracked_link (code, post_id, destination)
 		values ('plain01', '${organicPost}', 'https://www.example.test/guide');
+		insert into party (id, kind, name) values
+			('${partnerB}', 'person', 'Example Partner Two'), ('${company}', 'company', 'Example Brokerage');
+		insert into app_user (id, slug, is_account_partner) values ('${partnerB}', 'partner_b', true);
+		insert into user_preference (user_id, time_zone, push_to_device)
+		values ('${partnerA}', 'America/Chicago', true), ('${partnerB}', 'America/Chicago', true);
+		insert into social_account (id, platform, owner_party_id, handle)
+		values ('${company}', 'linkedin', '${company}', 'example-brokerage');
+		insert into post (id, social_account_id, platform, format, scheduled_at, status, published_at, platform_post_id)
+		values ('${companyPost}', '${company}', 'linkedin', 'text', '2025-01-03', 'published', '2025-01-03', '203');
+		insert into tracked_link (code, post_id, destination, offer)
+		values ('co00001', '${companyPost}', '${origin}/inquire/co00001', 'lease_timeline_audit');
 		commit;
 	`);
+	await db.query(await readSchema("partner-auth.sql"));
+	await db.query(await readSchema("add-partner-push-devices.sql"));
+	await db.query(`
+		insert into doctorcre_auth."user" (id, partner_user_id, name, email, "emailVerified", "createdAt", "updatedAt")
+		select slug, id, 'Example Partner', slug || '@example.test', true, now(), now()
+		from app_user where id in ('${partnerA}', '${partnerB}');
+		insert into doctorcre_auth.account (id, "userId", "providerId", "accountId", "createdAt", "updatedAt")
+		select id, id, 'google', id, now(), now() from doctorcre_auth."user";
+		insert into doctorcre_auth.session
+			(id, "userId", token, origin, "csrfToken", "googleAuthenticatedAt", "createdAt", "expiresAt", "updatedAt")
+		select 'session-' || id, id, id, '${appOrigin}', 'csrf', now(), now(), now() + interval '1 day', now()
+		from doctorcre_auth."user";
+		insert into partner_push_device (user_id, session_id, auth_user_id, origin, installation_id,
+			generation, state, endpoint, p256dh, auth, key_version)
+		select partner_user_id, 'session-' || id, id, '${appOrigin}', gen_random_uuid(),
+			1, 'active', 'https://web.push.apple.com/' || id, 'device-key', 'device-auth', 'v1'
+		from doctorcre_auth."user";
+	`);
 	databases.reader = { connectionString };
-	databases.writer = { connectionString };
+	databases.writer = { connectionString: writerUrl };
 	for (const method of ["log", "info", "warn", "error"] as const)
 		mock.method(console, method, (...args: unknown[]) => {
 			logged.push(args.map(String).join(" "));
@@ -356,6 +444,7 @@ test("the inquiry pages stay brokerage-neutral without a disclosure", async () =
 	const page = await routeInquiry(
 		new Request(`${origin}/inquire/aud0001`),
 		blank,
+		ctx,
 	);
 	assert.ok(!(await page.text()).includes('class="disclosure"'));
 });
@@ -368,6 +457,7 @@ test("the configured disclosure is prominent beside Send and remains on the than
 		const response = await routeInquiry(
 			new Request(`${origin}${path}`),
 			disclosed,
+			ctx,
 		);
 		assert.equal(response.status, 200, path);
 		const body = await response.text();
@@ -425,6 +515,7 @@ test("R-3 R-4 unknown, offer-less, inactive or off-host pages are not available"
 	const offHost = await routeInquiry(
 		new Request("https://engine.example.test/inquire/aud0001"),
 		env,
+		ctx,
 	);
 	assert.equal(offHost.status, 404);
 	databases.reader = undefined;
@@ -730,7 +821,7 @@ test("R-14 the sixth submit from one address in a minute is refused before readi
 			...prospect,
 		}),
 	});
-	const result = await refused(() => routeInquiry(sixth, env, siteverify));
+	const result = await refused(() => routeInquiry(sixth, env, ctx, siteverify));
 	assert.equal(result.response.status, 429);
 	assert.equal(sixth.bodyUsed, false);
 	assert.ok(result.body.includes(shown(pageText.tooMany)));
@@ -901,7 +992,124 @@ test("a save that cannot reach the database keeps the form and logs no prospect 
 	}
 	const missing = await refused(() => post(form, prospect));
 	assert.equal(missing.response.status, 503);
-	databases.writer = { connectionString };
+	databases.writer = { connectionString: writerUrl };
 	assertThanks(await post(form, prospect), "aud0001");
+	leakFree();
+});
+
+const alerts = async (email: string) =>
+	(
+		await db.query(
+			`select e.user_id, e.target_ref, e.update_id, count(q.device_id)::int as devices,
+				min(q.state) as state
+			from marketing_inquiry i
+			join partner_push_event e on e.id = i.id
+			left join partner_push_delivery q on (q.event_id, q.user_id) = (e.id, e.user_id)
+			where i.email = $1
+			group by e.user_id, e.target_ref, e.update_id order by e.user_id`,
+			[email],
+		)
+	).rows;
+
+const alertFor = (user_id: string) => ({
+	user_id,
+	target_ref: null,
+	update_id: null,
+	devices: 1,
+	state: "pending",
+});
+
+test("a new inquiry alerts the posting partner's phone once, after the save commits", async () => {
+	const email = "alert@example.test";
+	const form = await openForm();
+	const first = waiter();
+	wakes.length = 0;
+	assertThanks(
+		await post(
+			form,
+			{ name: "Dr. Example Alert", email },
+			{ env: pushEnv, ctx: first },
+		),
+		"aud0001",
+	);
+	assert.equal(first.work.length, 1);
+	await Promise.all(first.work);
+	assert.deepEqual(await alerts(email), [alertFor(partnerA)]);
+	assert.equal(wakes.length, 1);
+	assert.equal(
+		typeof (wakes[0] as { phonePushDueAt?: unknown }).phonePushDueAt,
+		"number",
+	);
+	const replay = waiter();
+	assertThanks(
+		await post(
+			form,
+			{ name: "Dr. Example Alert", email },
+			{ env: pushEnv, ctx: replay },
+		),
+		"aud0001",
+	);
+	assert.deepEqual(replay.work, []);
+	assert.deepEqual(await alerts(email), [alertFor(partnerA)]);
+	assert.equal(wakes.length, 1);
+});
+
+test("an inquiry from a company account alerts every partner", async () => {
+	const email = "company-alert@example.test";
+	const ctx = waiter();
+	assertThanks(
+		await post(
+			await openForm("co00001"),
+			{ name: "Dr. Example Company", email },
+			{ env: pushEnv, ctx },
+		),
+		"co00001",
+	);
+	await Promise.all(ctx.work);
+	assert.deepEqual(
+		await alerts(email),
+		[alertFor(partnerA), alertFor(partnerB)].sort((a, b) =>
+			a.user_id.localeCompare(b.user_id),
+		),
+	);
+});
+
+test("missing or broken push setup and a failing wake never cost the inquiry", async () => {
+	const { PARTNER_APP_ORIGIN: _, ...partial } = pushBindings;
+	const cases = [
+		["unset", Object.assign(Object.create(env), partial), 0],
+		["invalid", withPush({ PHONE_PUSH_VAPID_PRIVATE_KEY: "A".repeat(43) }), 0],
+		[
+			"wake",
+			withPush({
+				get LIVE_CHANNEL() {
+					throw new Error("live channel down");
+				},
+			}),
+			1,
+		],
+	] as const;
+	for (const [label, target, admitted] of cases) {
+		const email = `${label}@example.test`;
+		const ctx = waiter();
+		assertThanks(
+			await post(
+				await openForm(),
+				{ name: "Dr. Example Setup", email },
+				{ env: target, ctx },
+			),
+			"aud0001",
+		);
+		await Promise.all(ctx.work);
+		assert.equal((await inquiryFor(email, null))?.outcome, "new_lead", label);
+		assert.equal((await alerts(email)).length, admitted, label);
+		assert.equal(ctx.work.length, admitted, label);
+	}
+	assert.ok(
+		logged.some((line) => line.startsWith("Inquiry phone push skipped: ")),
+	);
+	assert.ok(
+		logged.some((line) => line.startsWith("Inquiry phone push wake failed: ")),
+	);
 	leakFree();
 });

@@ -1,6 +1,9 @@
 import type { z } from "zod";
 import { keyedDigest, readForm } from "../../client-portal/session.ts";
 import { verifyTurnstile } from "../../client-portal/turnstile.ts";
+import { wakePhonePush } from "../../doc-skill-push.ts";
+import { failureKind } from "../../failure.ts";
+import { phonePushConfig } from "../../phone-push/web-push.ts";
 import { type InquiryForm, openForm } from "./form-cookie.ts";
 import { type InquiryField, inquiryInput } from "./input.ts";
 import {
@@ -12,7 +15,9 @@ import {
 	refillForm,
 	thanksRedirect,
 } from "./page.ts";
-import { recordInquiry } from "./record.ts";
+import { type InquiryPush, recordInquiry } from "./record.ts";
+
+export type Waiter = { waitUntil(work: Promise<unknown>): void };
 
 const fields = [
 	"name",
@@ -95,7 +100,31 @@ function formFields(form: FormData) {
 	);
 }
 
-async function save(env: InquiryBindings, posted: Posted, sealed: InquiryForm) {
+// A partner alert never costs the prospect their inquiry, so a bad push setup only skips it.
+async function partnerPush(env: InquiryBindings): Promise<InquiryPush | null> {
+	const config = await phonePushConfig(env).catch((error) => {
+		console.warn("Inquiry phone push skipped:", failureKind(error));
+		return null;
+	});
+	return config && { ...config, now: new Date() };
+}
+
+function wakeAfterCommit(env: InquiryBindings, ctx: Waiter, at: Date) {
+	ctx.waitUntil(
+		Promise.resolve()
+			.then(() => wakePhonePush(env, at.getTime()))
+			.catch((error) => {
+				console.warn("Inquiry phone push wake failed:", failureKind(error));
+			}),
+	);
+}
+
+async function save(
+	env: InquiryBindings,
+	ctx: Waiter,
+	posted: Posted,
+	sealed: InquiryForm,
+) {
 	const view = { code: posted.code, values: posted.values };
 	const parsed = inquiryInput.safeParse(
 		formFields(posted.form ?? new FormData()),
@@ -112,13 +141,19 @@ async function save(env: InquiryBindings, posted: Posted, sealed: InquiryForm) {
 			400,
 		);
 	const writer = env.DATABASE_WRITER;
+	const push = writer ? await partnerPush(env) : null;
 	const outcome = writer
-		? await recordInquiry(writer.connectionString, {
-				...parsed.data,
-				submission_id: sealed.submission_id,
-				code: posted.code,
-			})
+		? await recordInquiry(
+				writer.connectionString,
+				{
+					...parsed.data,
+					submission_id: sealed.submission_id,
+					code: posted.code,
+				},
+				push,
+			)
 		: "failed";
+	if (outcome === "recorded" && push) wakeAfterCommit(env, ctx, push.now);
 	if (outcome === "gone") return plainPage(404, pageText.notAvailable);
 	if (outcome === "failed")
 		return refillForm(
@@ -134,6 +169,7 @@ async function save(env: InquiryBindings, posted: Posted, sealed: InquiryForm) {
 export async function submitInquiry(
 	request: Request,
 	env: InquiryBindings,
+	ctx: Waiter,
 	code: string,
 	siteverify?: typeof fetch,
 ) {
@@ -150,5 +186,5 @@ export async function submitInquiry(
 	if (!(await isPerson(env, posted, sealed, siteverify)))
 		return freshForm(env, { ...view, notice: pageText.notPerson }, 422);
 	if (form?.get("website")) return thanksRedirect(code);
-	return save(env, posted, sealed);
+	return save(env, ctx, posted, sealed);
 }

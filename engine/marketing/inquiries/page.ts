@@ -1,7 +1,9 @@
 import { html, raw } from "hono/html";
 import type { HtmlEscapedString } from "hono/utils/html";
 import { randomToken } from "../../client-portal/session.ts";
+import type { LivePublishEnv } from "../../live/publish.ts";
 import { nextTransaction } from "../../next-connection.ts";
+import type { PushConfigBindings } from "../../phone-push/web-push.ts";
 import { clearedForm, issueForm } from "./form-cookie.ts";
 import {
 	heardAboutMaxLength,
@@ -10,16 +12,17 @@ import {
 	smsConsentVersion,
 } from "./input.ts";
 
-export type InquiryBindings = {
-	MARKETING_INQUIRY_ORIGIN: string;
-	INQUIRY_TURNSTILE_SITE_KEY: string;
-	INQUIRY_TURNSTILE_SECRET: string;
-	INQUIRY_FORM_SECRET: string;
-	INQUIRY_SUBMIT_LIMIT: Pick<RateLimit, "limit">;
-	MARKETING_INQUIRY_DISCLOSURE?: string | undefined;
-	DATABASE?: { connectionString: string } | undefined;
-	DATABASE_WRITER?: { connectionString: string } | undefined;
-};
+export type InquiryBindings = PushConfigBindings &
+	LivePublishEnv & {
+		MARKETING_INQUIRY_ORIGIN: string;
+		INQUIRY_TURNSTILE_SITE_KEY: string;
+		INQUIRY_TURNSTILE_SECRET: string;
+		INQUIRY_FORM_SECRET: string;
+		INQUIRY_SUBMIT_LIMIT: Pick<RateLimit, "limit">;
+		MARKETING_INQUIRY_DISCLOSURE?: string | undefined;
+		DATABASE?: { connectionString: string } | undefined;
+		DATABASE_WRITER?: { connectionString: string } | undefined;
+	};
 
 type Offer = { label: string; ask: string };
 type Markup = HtmlEscapedString | Promise<HtmlEscapedString>;
