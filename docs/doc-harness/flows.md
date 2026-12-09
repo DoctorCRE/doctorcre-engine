@@ -15,7 +15,7 @@ flowchart TD
   Answer -. fails .-> Exit
 ```
 
-Accept a signed-in question up to 4,000 characters with its request key and optional exact context. The first ask creates the chat and turn together. A draft review binds the exact pending draft, version, and mailbox email. Claim the oldest available turn before mail with one slot per partner. A fresh claim has its own lease and evidence. The runner has up to 45 seconds in a 60-second lease and gets up to 12 prior answered turns. All reads share four slots. The app reloads the saved state for the current partner.
+Accept a signed-in question up to 4,000 characters with its request key and optional exact context. The first ask creates the chat and turn together. A draft review binds the exact pending draft, version, and mailbox email. Claim the oldest available turn before mail with one slot per partner. A fresh claim has its own lease and evidence. The runner has up to 45 seconds in a 60-second lease and gets up to 12 prior answered turns. All reads share sixteen slots. The app reloads the saved state for the current partner.
 
 ## F2 Clarify
 
