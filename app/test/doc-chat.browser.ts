@@ -922,7 +922,12 @@ for (const [failure, wake] of [
         })
         .toBe(2);
     } else if (wake === "focus") {
-      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await expect
+        .poll(async () => {
+          await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+          return finalReads;
+        })
+        .toBe(2);
     } else {
       const visibility = (hidden: boolean) => {
         Object.defineProperty(document, "hidden", { configurable: true, value: hidden });
