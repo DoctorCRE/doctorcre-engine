@@ -30,7 +30,7 @@ The partner ends on the sign-in notice with `Session: Retired` and `Read: Hidden
 - **Effects** Email, Your Moves, Today's Schedule, Deal Board and Lead Board stay visible, unblocked and unmoved. Exactly one snapshot request was made by the card.
 - **Next** S02
 - **Stand-in** Mount the card with the parsed Fixture snapshot already in hand, with the same 3 highlights and `Open Territory Radar` link. Saved state none. Effects as above.
-- **Check** pending
+- **Check** agree
 
 ## Row S02 · Home card collapses and re-expands
 
@@ -41,7 +41,7 @@ The partner ends on the sign-in notice with `Session: Retired` and `Read: Hidden
 - **Effects** The Home layout stays three-column and non-scrolling, with Email and Your Moves not pushed below the fold. A reload while collapsed renders the strip with the same key.
 - **Next** S03
 - **Stand-in** Preset `sessionStorage` to the collapsed key and render the strip. Then remove the key and render the full card.
-- **Check** pending
+- **Check** agree
 
 ## Row S03 · Home card follows the Central-time window
 
@@ -52,7 +52,7 @@ The partner ends on the sign-in notice with `Session: Retired` and `Read: Hidden
 - **Effects** When hidden, no card DOM is rendered and the card issues no snapshot request. Other Home tiles are unaffected.
 - **Next** S04
 - **Stand-in** Replace the clock with a boolean `insideWindow` computed by hand for each of the four instants and render accordingly.
-- **Check** pending
+- **Check** agree
 
 ## Row S04 · Home card handles 404 and 503 without blocking Home
 
@@ -63,7 +63,7 @@ The partner ends on the sign-in notice with `Session: Retired` and `Read: Hidden
 - **Effects** In every run, Email, Your Moves, Today's Schedule, Deal Board and Lead Board render on time and are interactive. The card never throws to an error boundary.
 - **Next** S05
 - **Stand-in** Render each of the four card states directly from a state value (`omitted`, `unavailable`, `stale`, `fresh`) and assert sibling tiles render.
-- **Check** pending
+- **Check** agree
 
 ## Row S05 · Home card shows stale-collector and quiet-week states
 
@@ -74,7 +74,7 @@ The partner ends on the sign-in notice with `Session: Retired` and `Read: Hidden
 - **Effects** In Run 1 the highlights still render below the warning. In Run 3 there are no highlights and no `Open Territory Radar` action is required by the drawing.
 - **Next** S06
 - **Stand-in** Render the card from each hand-built snapshot value and assert the three strings and the link target.
-- **Check** pending
+- **Check** agree
 
 ## Row S06 · Highlight click opens the gated screen on Signal A
 
@@ -85,7 +85,7 @@ The partner ends on the sign-in notice with `Session: Retired` and `Read: Hidden
 - **Effects** The page renders in Light, Dark and Color Assist with `0` console errors and `0px` horizontal overflow. The sidebar entry sits in the Practice group.
 - **Next** S07
 - **Gap** The route, island and shell cannot be stood in for by a smaller piece. It prevents S07-S19, which all need the mounted screen.
-- **Check** pending
+- **Check** agree
 
 ## Row S07 · Header, freshness pill and view switch
 
@@ -96,7 +96,7 @@ The partner ends on the sign-in notice with `Session: Retired` and `Read: Hidden
 - **Effects** Every healthy signal stays visible and undimmed.
 - **Next** S08
 - **Stand-in** Render the header from the `sources` and `collector` values and assert the pill text, warning label and tabs.
-- **Check** pending
+- **Check** agree
 
 ## Row S08 · Weekly Snapshot sections
 
@@ -107,51 +107,51 @@ The partner ends on the sign-in notice with `Session: Retired` and `Read: Hidden
 - **Effects** Clicking a card opens that signal in the reading pane and sets `?item=<item_id>`.
 - **Next** S09
 - **Stand-in** Render each section from its slice of the snapshot and assert order, badges and the pill.
-- **Check** pending
+- **Check** agree
 
 ## Row S09 · Corridor "more" link opens All Signals for that corridor
 
 - **Drawing** TRU-5, TRU-6 (flows.md:49, 57)
 - **Inputs** Partner activates `View 2 more in All Signals` under `pensacola`.
-- **Result** The view switches to All Signals, filtered to `corridor=pensacola`. One `GET /api/engine/territory-radar` is made with `corridor=pensacola` and `state=active`.
+- **Result** The view switches to All Signals, filtered to `corridor=pensacola`. One `GET /api/engine/territory-radar` is made with `corridor=pensacola` and effective state `active` (`state=active` or omitted as default).
 - **Saved fields** URL query params `view=all` and `corridor=pensacola`.
 - **Effects** The filter band shows `Pensacola · Escambia` in the Corridor dropdown. Rows are the Engine's items for that corridor.
 - **Next** S10
 - **Stand-in** Set the URL to `view=all&corridor=pensacola` and mount the feed with the corridor-filtered fixture page.
-- **Check** pending
+- **Check** corrected: `TRU-6` (`flows.md:57`) marks `state` optional with `active` default (`engine/territory-radar/routes.ts:36`), so `state=active` may be sent or omitted on the wire.
 
 ## Row S10 · Filter band and keyword search
 
 - **Drawing** TRU-6 (flows.md:57-64, 67)
 - **Inputs** Partner sets Corridor to `All corridors`, presses `/`, types `hwy 59`, waits past the 250ms debounce.
-- **Result** The Corridor dropdown has groups `Core Gulf Coast` (8) and `Extended` (2). Category lists 11 labels plus `All categories`. Confidence chips are `All`, `Official`, `Reported`, `Rumor`. My State tabs are `Active`, `Watching`, `Pinned`, `Dismissed`. `/` focuses the search input. One request carries `q=hwy 59`, and the list shows D with stage `land_sold` newest first. A `Clear filters` button is shown because a non-default filter is set.
+- **Result** The Corridor dropdown has groups `Core Gulf Coast` (8) and `Extended` (2). Category lists 11 labels plus `All categories`. Confidence chips are `All`, `Official`, `Reported`, `Rumor`. My State tabs are `Active`, `Watching`, `Pinned`, `Dismissed`. The search input placeholder mentions street, corridor, and project search, and `/` focuses it. One request carries `q=hwy 59`, and the list shows D with stage `"Land sold"` (`land_sold`) newest first. A `Clear filters` button is shown because a non-default filter is set.
 - **Saved fields** URL params `q` (decodes to `hwy 59`), with `corridor` absent.
-- **Effects** A polite status announces the result count. Rows show title, corridor, category, stage and any change badge, confidence, location and jurisdiction, source name, detected date, and personal state pill.
+- **Effects** A polite status announces the result count. Rows show title, corridor, category, stage and any change badge, confidence, location and jurisdiction, source name, detected date, and personal state pill when set.
 - **Next** S11
 - **Stand-in** Mount the feed with `q=hwy 59` in the URL and the D-only fixture response.
-- **Check** pending
+- **Check** corrected: `TRU-6` (`flows.md:63-64`) and `shared/territory-radar.ts:66` display `RADAR_STAGE_LABELS.land_sold` (`"Land sold"`), specify a street/corridor/project search placeholder, and render the personal state pill only when `my_state` is non-null.
 
 ## Row S11 · Cursor pagination and feed refusals
 
 - **Drawing** TRU-6 (flows.md:65-66)
 - **Inputs** Partner activates `Clear filters`. Page 1 returns 50 items and non-null `next_before`. Partner activates `Load more signals`. Then: `?confidence=bogus` gives `400 invalid_query`; a `503`; a filter with no results.
-- **Result** After clear, the request has no filter params and shows 50 rows. Load more sends `before=<next_before>` and `limit=50`, appends the 10 page-2 items starting with D and skips any `id` already shown, ending at 60 unique rows with the button gone when `next_before` is null. `400` resets the URL filters to safe defaults and tells the partner. `503` shows an inline retry. An empty result shows a filter-aware empty state with `Clear filters`.
+- **Result** After clear, the request has no non-default filter params (`corridor`, `category`, `confidence`, `q` absent; `state=active` or omitted) and shows 50 rows. Load more sends `before=<next_before>` (with effective `limit=50`, sent or omitted default), appends the 10 page-2 items starting with D and skips any `id` already shown, ending at 60 unique rows with the button gone when `next_before` is null. `400` resets the URL filters to safe defaults and tells the partner. `503` shows an inline retry. An empty result shows a filter-aware empty state with `Clear filters`.
 - **Saved fields** Filter URL params removed after clear; `before` is a request value only.
 - **Effects** Scroll position stays stable on append.
 - **Next** S12
 - **Stand-in** Mount the feed with page 1 loaded and call the load-more handler with the page-2 fixture.
-- **Check** pending
+- **Check** corrected: `TRU-6` (`flows.md:57, 65`) and `verification.md:21` make `state=active` and `limit=50` optional defaults on Engine (`routes.ts:36, 44`).
 
 ## Row S12 · Reading pane with safe source link
 
 - **Drawing** TRU-7 (flows.md:72-81)
-- **Inputs** Partner selects A in the list, then H, then presses `Escape`. Viewport 1280px, then 375px.
+- **Inputs** Partner selects A in the list and presses `Escape`, then opens H (carrying `source_url "javascript:alert(1)"` at the rendering layer) and presses `Escape`. Viewport 1280px, then 375px.
 - **Result** For A the pane opens at 400px docked on the right and shows the full title and summary, `Escambia County`, corridor and category labels, `Hearing set`, `Moved from Filed` with `stage_changed_at` in Central, `Official`, tier label `Regulatory and health filings`, 2 corroborations, published and detected dates in Central, and `<a href="https://example.org/radar/a" target="_blank" rel="noopener noreferrer">`. For H no `<a>` with `javascript:` exists; the source name appears as plain text. At 375px the pane is an accessible modal bottom sheet. Watch, Pin, Dismiss, Clear and `Ask Doc about this signal` are present.
-- **Saved fields** URL param `item` is A's UUID, removed on close.
-- **Effects** `Escape` removes `item` from the URL and returns focus to A's row. Whether the parser refuses a bad `source_url` before this layer is not drawn.
+- **Saved fields** URL param `item` is A's UUID while A is open (then H's UUID while H is open), removed on close.
+- **Effects** `Escape` on A removes `item` from the URL and returns focus to A's row (and likewise returns focus to H's row on close). Strict `https?://` validation before rendering `<a>` is required by `D-4` (`decisions.md:18`) and `TRU-7` (`flows.md:78`), while `shared/territory-radar.ts:120, 221` also enforces `httpUrl` at parse time.
 - **Next** S13
 - **Stand-in** Render the pane from the A and H values and assert the anchor and its absence.
-- **Check** pending
+- **Check** corrected: fixed `A -> H -> Escape` focus/URL mismatch (close A before opening H so `Escape` returns focus to A's row) and cited `D-4` (`decisions.md:18`) and `flows.md:78` instead of claiming link validation is undrawn (`TRU-7`).
 
 ## Row S13 · Watch then Pin with confirmation
 
@@ -162,18 +162,18 @@ The partner ends on the sign-in notice with `Session: Retired` and `Read: Hidden
 - **Effects** The `Pinned` pill appears on A across cached views, and snapshot ordering follows the Engine's refill.
 - **Next** S14
 - **Stand-in** Call the session store's apply and confirm path with the two `200` responses and assert `my_state` and the revalidation call.
-- **Check** pending
+- **Check** agree
 
 ## Row S14 · Dismiss with Undo, then toggle to clear
 
 - **Drawing** TRU-8 (flows.md:91, 86)
 - **Inputs** A is `pinned`. Partner clicks Dismiss (`200`), then Undo, then clicks the active Pin again.
-- **Result** On Dismiss, A leaves the Active feed and Weekly Snapshot and an inline `Undo` appears. Undo posts `{ "state": "pinned" }` and A returns as `pinned`. Clicking the already-active Pin posts `{ "state": null }` and confirms `my_state null`. The snapshot is revalidated after the dismiss and after the pin changes.
+- **Result** On Dismiss, A leaves the Active feed and Weekly Snapshot and an inline `Undo` appears. Undo posts `{ "state": "pinned" }` and A returns as `pinned`. Clicking the already-active Pin posts `{ "state": null }` and confirms `my_state null`. The snapshot is revalidated after Dismiss and after Undo restores `pinned` (and optionally when Pin clears to `null`).
 - **Saved fields** Engine row for A: `dismissed`, then `pinned`, then deleted (no row). `updated_at` null in the final response.
-- **Effects** The `Dismissed` list shows A only while dismissed. A has no pill at the end.
+- **Effects** Switching to the `Dismissed` tab shows A only while dismissed. A has no pill at the end.
 - **Next** S15
 - **Stand-in** Drive the store with the three responses and assert the list membership and the three request bodies.
-- **Check** pending
+- **Check** corrected: `TRU-8` (`flows.md:91`) requires background snapshot revalidation when a snapshot item is `dismissed` or `pinned` (so Dismiss and Undo revalidate; clearing `pinned` to `null` revalidation is optional).
 
 ## Row S15 · Save fails with 503 and rolls back
 
@@ -184,7 +184,7 @@ The partner ends on the sign-in notice with `Session: Retired` and `Read: Hidden
 - **Effects** The alert is announced through a polite live region. Retry sends a new POST only when the partner activates it.
 - **Next** S16
 - **Stand-in** Call the store's apply path with a rejected promise and assert `my_state` equals the recorded `previousState`.
-- **Check** pending
+- **Check** agree
 
 ## Row S16 · Ask Doc hand-off keeps the prompt in the fragment
 
@@ -195,7 +195,7 @@ The partner ends on the sign-in notice with `Session: Retired` and `Read: Hidden
 - **Effects** Doc's composer shows the prefilled text. Nothing is submitted: no chat request is made until the partner sends it. Back returns the partner to `/territory-radar?item=<A>`.
 - **Next** S17
 - **Stand-in** Call the hash builder with A's values and assert the decoded `question` and the absence of a query string.
-- **Check** pending
+- **Check** agree
 
 ## Row S17 · Sign-out event retires the session mid-read
 
@@ -206,7 +206,7 @@ The partner ends on the sign-in notice with `Session: Retired` and `Read: Hidden
 - **Effects** `RetiredConfirmed` holds: no pill shows a confirmed state. `RetiredReading` holds: no new read starts, including on Refresh or tab switch. The late save is never confirmed.
 - **Next** S18
 - **Stand-in** Drive the store with `retire()` then resolve the two promises and assert the empty state and zero further `fetch` calls.
-- **Check** pending
+- **Check** agree
 
 ## Row S18 · 422 unauthenticated retires the session on screen and card
 
@@ -217,7 +217,7 @@ The partner ends on the sign-in notice with `Session: Retired` and `Read: Hidden
 - **Effects** Other Home tiles are unaffected by the card's retirement.
 - **Next** S19
 - **Stand-in** Feed `422` to the store and to the card's reader and assert `Session` is `Retired` and no later `fetch` runs.
-- **Check** pending
+- **Check** agree
 
 ## Row S19 · Resilience and accessibility floor
 
@@ -228,7 +228,7 @@ The partner ends on the sign-in notice with `Session: Retired` and `Read: Hidden
 - **Effects** On phone every interactive target is at least 44px and horizontal overflow is `0px`. Landmarks are semantic. Filter results and state changes are announced in `aria-live="polite"`. Focus returns on pane close. Official, Reported and Rumor, and healthy and failed, each have an icon plus a text label. `0` axe violations and `0` console errors.
 - **Next** S20
 - **Stand-in** Render each case with hand-built props and assert the strings, targets and live region.
-- **Check** pending
+- **Check** agree
 
 ## Row S20 · Hermetic suites prove every drawn behavior
 
@@ -239,7 +239,7 @@ The partner ends on the sign-in notice with `Session: Retired` and `Read: Hidden
 - **Effects** `npm --prefix app run check` runs them; no network, live data, sleeps or order dependence; no new `.mjs` or `.js` file; `git diff --name-only origin/main...HEAD -- engine/ shared/` is empty.
 - **Next** end
 - **Stand-in** Run each suite alone by its `node --test <file>` command and combine the four exit codes.
-- **Check** pending
+- **Check** agree
 
 ## Run log
 
