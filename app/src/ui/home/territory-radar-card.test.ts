@@ -1,5 +1,6 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
 import { build } from "esbuild";
@@ -444,4 +445,30 @@ test("sign-out hides the card at once, aborts the read and drops its late answer
   assert.equal(shown.host.innerHTML, "");
   assert.equal(shown.queries.getQueryData(["home-territory-radar"]), undefined);
   await shown.unmount();
+});
+
+test("Home's active radar query refetch triggers stale-snapshot state when active and skips hidden cards", async () => {
+  const active = await mount();
+  await active.answer({ status: 200, body: snapshotOf() });
+  await flush(() => {
+    void active.queries.refetchQueries({ queryKey: ["home-territory-radar"], exact: true, type: "active" });
+  });
+  assert.equal(active.requests.length, 2, "active card refetches on Home refresh");
+  await active.answer({ status: 503, body: { error: "database_unavailable" } });
+  assert.match(active.text(), /Radar snapshot may be out of date\./);
+  await active.unmount();
+
+  // Thursday noon CST: outside Mon 06:30–Wed 23:59 Central window.
+  const hidden = await mount({ now: () => new Date("2026-12-10T18:00:00Z") });
+  await flush(() => {
+    void hidden.queries.refetchQueries({ queryKey: ["home-territory-radar"], exact: true, type: "active" });
+  });
+  assert.equal(hidden.requests.length, 0, "hidden card starts no read on Home refresh");
+  await hidden.unmount();
+
+  const homeSource = readFileSync(new URL("./home.tsx", import.meta.url), "utf8");
+  const radarRefetches = homeSource.match(
+    /cache\.refetchQueries\(\s*\{\s*queryKey:\s*\["home-territory-radar"\],\s*exact:\s*true,\s*type:\s*"active"\s*\}/g,
+  );
+  assert.equal(radarRefetches?.length, 2, "both Home refresh paths refetch active home-territory-radar");
 });

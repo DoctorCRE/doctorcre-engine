@@ -14,6 +14,7 @@
 .radar-freshness { position: relative; flex: 0 1 auto; min-inline-size: 0; margin-inline-start: auto; }
 .radar-freshness-pill { display: inline-flex; align-items: center; gap: var(--space-2); max-inline-size: 100%; border: 0; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .radar-freshness-note {
+  box-sizing: border-box;
   position: absolute;
   inset-block-start: calc(100% + var(--space-2));
   inset-inline-end: 0;
@@ -125,9 +126,16 @@
   .radar-band, .radar-notice { padding-inline: var(--space-4); }
   .radar-field { flex: 1 1 140px; }
   .radar-search { flex-basis: 100%; }
-  .radar-freshness { margin-inline-start: 0; }
+  .app-layout-tabs:has(> #territoryRadarTabs), #territoryRadarTabs { flex: 1; }
+  .app-layout-tabbar:has(#territoryRadarTabs) > #appToolsSlot:empty { display: none; }
+  .radar-refresh { margin-inline-start: auto; }
+  .radar-subbar { display: flex; align-items: center; padding: var(--space-2) var(--space-4); border-block-end: 1px solid var(--line-1); }
+  .radar-freshness { max-inline-size: 100%; margin-inline-start: 0; }
+  .radar-freshness-pill { min-inline-size: 44px; }
+  .radar-freshness-note { inset-inline-start: 0; inset-inline-end: auto; inline-size: min(320px, calc(100vw - var(--space-4) * 2)); }
   :is(.radar-tabs .v2-tab, .radar-band .v2-field, .radar-band .v2-segment, .radar-band .v2-btn, .radar-notice .v2-btn,
     .radar-refresh, .radar-freshness-pill, .radar-more, .radar-more-row .v2-btn, .radar-sheet .v2-segment, .radar-sheet .v2-btn,
     .radar-card, .radar-row) { min-block-size: 44px; }
+  .radar-sheet a:not(.v2-btn) { display: inline-flex; align-items: center; min-block-size: 44px; max-inline-size: 100%; }
   .radar-ask { flex-basis: 100%; margin-inline-start: 0; justify-content: center; }
 }

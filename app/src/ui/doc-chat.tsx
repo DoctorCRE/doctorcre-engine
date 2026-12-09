@@ -26,7 +26,13 @@ import { documentRefusalMessages, fileExtensions, fileRefusal, sendDocument } fr
 import { dealSkill, dealSkillNames, dealSkillSession, tourAskContext, tourStopLabels } from "./deal-overview-side";
 import { docQuestionDraft } from "./device-text";
 import { QuestionPicture } from "./doc-chat-attachments";
-import { askedQuestions, type QuestionRecall, recallQuestion, withQuote } from "./doc-chat-composer";
+import {
+  askedQuestions,
+  prefillQuestionFromHash,
+  type QuestionRecall,
+  recallQuestion,
+  withQuote,
+} from "./doc-chat-composer";
 import { answerClip, answerTableClip, CopyButton } from "./doc-chat-copy";
 import { FindBar } from "./doc-chat-find";
 import { JumpToLatest, useFollowLatest } from "./doc-chat-follow";
@@ -5526,10 +5532,11 @@ function DocChat() {
         setTitle(detail?.conversation.title ?? "");
         const draft = storage("doc-question", chatId ?? composerId);
         const savedQuestion = draft.read();
-        const prefill =
-          !chatId && (initialInvoice || initialEmail)
-            ? new URLSearchParams(location.hash.slice(1)).get("question")
-            : null;
+        const prefill = prefillQuestionFromHash(location.hash, {
+          chatId,
+          hasInvoiceOrEmail: Boolean(initialInvoice || initialEmail),
+          hasInitialContext: Boolean(initialContext),
+        });
         const homeEntry = !chatId && !initialContext ? new URLSearchParams(location.hash.slice(1)).get("home") : null;
         const homeQuestion =
           homeEntry === "catch-up" ? "Catch me up." : homeEntry === "next-step" ? "Help me add a next step." : "";

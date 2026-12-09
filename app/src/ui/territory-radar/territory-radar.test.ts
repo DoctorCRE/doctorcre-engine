@@ -139,15 +139,16 @@ const dom = new JSDOM("<!doctype html><html><body></body></html>", {
   url: "https://app.example.test/territory-radar",
 });
 test.after(() => dom.window.close());
-const sheetMedia = { matches: false };
+const phoneMedia = { matches: false };
 for (const [name, value] of Object.entries({
   window: dom.window,
   document: dom.window.document,
   location: dom.window.location,
   history: dom.window.history,
   HTMLElement: dom.window.HTMLElement,
+  HTMLInputElement: dom.window.HTMLInputElement,
   matchMedia: (query: string) => ({
-    matches: query === "(max-width:1023px)" && sheetMedia.matches,
+    matches: phoneMedia.matches && (query === "(max-width:1023px)" || query.includes("max-width:760px")),
     addEventListener() {},
     removeEventListener() {},
   }),
@@ -182,6 +183,7 @@ async function loadScreen(): Promise<typeof Mount> {
 }
 const mountTerritoryRadar = await loadScreen();
 const { createRadarClient } = await import("./client.ts");
+const { mountKeyboardShortcuts } = await import("../keyboard-shortcuts.ts");
 
 const settle = async (rounds = 6): Promise<void> => {
   await new Promise<void>((resolve) => setImmediate(resolve));
@@ -189,7 +191,7 @@ const settle = async (rounds = 6): Promise<void> => {
 };
 
 function open(t: TestContext, address: string, handler: Handler, phone = false) {
-  sheetMedia.matches = phone;
+  phoneMedia.matches = phone;
   dom.window.history.replaceState(null, "", address);
   const body = dom.window.document.body;
   body.innerHTML = '<div id="header"></div><div id="tabs"></div><div id="host"></div>';
@@ -545,6 +547,61 @@ test("sign-out mid-read hides private state, closes the pane and ignores the lat
   await settle();
   assert.equal($$(".radar-row").length, 0, "no late answer repaints");
   assert.equal(calls.length, reads, "a retired screen starts no read");
+});
+
+test("pressing '/' in All Signals focuses the search field instead of opening the app-shell quick switcher", async (t) => {
+  let quickSwitcherOpened = 0;
+  const shortcuts = mountKeyboardShortcuts({
+    root: dom.window.document,
+    openSearch: () => {
+      quickSwitcherOpened += 1;
+    },
+  });
+  t.after(() => shortcuts.dispose());
+
+  open(t, "/territory-radar?view=all", routes({}));
+  await settle();
+  const search = dom.window.document.querySelector<HTMLInputElement>("input.radar-search[type=search]");
+  assert.ok(search);
+  assert.equal(search.hasAttribute("data-slash-search"), true);
+  // jsdom has no layout engine, so stub a non-empty rect matching a visible input on screen.
+  search.getClientRects = () => ({ length: 1 }) as unknown as DOMRectList;
+
+  dom.window.document.body.focus();
+  dom.window.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "/", cancelable: true }));
+  assert.equal(dom.window.document.activeElement, search);
+  assert.equal(quickSwitcherOpened, 0);
+});
+
+test("phone layout keeps freshness pill outside the clipped tabbar and enforces 44px touch targets for pill and sheet links", async (t) => {
+  open(t, `/territory-radar?item=${SIGNAL_A}`, routes({}), true);
+  await settle();
+
+  const tabs = $("#tabs");
+  const subbar = $("#host .radar-panel > .radar-subbar");
+  assert.ok(tabs?.querySelector("#radar-tab-snapshot"));
+  assert.ok(tabs?.querySelector("#radar-tab-all"));
+  assert.ok(tabs?.querySelector(".radar-refresh"));
+  assert.equal(tabs?.querySelector(".radar-freshness-pill"), null, "freshness pill is not squeezed inside #tabs");
+
+  const pill = subbar?.querySelector<HTMLButtonElement>(".radar-freshness-pill");
+  assert.ok(pill, "freshness pill renders in its dedicated non-clipped subbar on phone");
+  pill.click();
+  await settle(2);
+  assert.ok(subbar?.querySelector("#radar-freshness-note"), "freshness popover opens inside the unclipped subbar");
+  assert.equal(tabs?.querySelector("#radar-freshness-note"), null);
+
+  const sheetLink = $("dialog.v2-sheet.radar-sheet .radar-facts a[target='_blank']");
+  assert.equal(sheetLink?.getAttribute("href"), "https://example.test/agenda/101");
+
+  const css = readFileSync(new URL("../../../css/territory-radar.css", import.meta.url), "utf8");
+  const touchBlock = css.slice(css.indexOf("@media (max-width: 760px)"));
+  assert.match(touchBlock, /\.radar-freshness-pill\s*\{[^}]*min-inline-size:\s*44px/);
+  assert.match(touchBlock, /\.radar-freshness-note\s*\{[^}]*inset-inline-start:\s*0;\s*inset-inline-end:\s*auto/);
+  assert.match(
+    touchBlock,
+    /\.radar-sheet a:not\(\.v2-btn\)\s*\{[^}]*display:\s*inline-flex;[^}]*align-items:\s*center;[^}]*min-block-size:\s*44px/,
+  );
 });
 
 test("the route, navigation, bundle and page register Territory Radar in the v2 shell", async () => {

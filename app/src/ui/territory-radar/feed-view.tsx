@@ -77,6 +77,7 @@ function SearchField({
       placeholder="Search a street, corridor or project"
       aria-label="Search signals"
       aria-keyshortcuts="/"
+      data-slash-search
       value={draft}
       onChange={(event) => change(event.target.value)}
     />
