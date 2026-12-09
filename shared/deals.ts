@@ -90,12 +90,28 @@ export type NextDealBoard = DealBoard & {
 	open_session: null;
 };
 
+export type DealNoteOrigin = "partner" | "ai_import" | "system";
+
 export type DealNote = {
 	id: NullableText;
 	kind: NullableText;
 	actor: NullableText;
 	text: NullableText;
 	created_at: NullableText;
+	origin?: DealNoteOrigin;
+};
+
+export type DealSummaryBrief = {
+	/** One scannable line, at most 140 characters. */
+	headline: string;
+	/** One or two plain partner sentences on where the deal stands. */
+	narrative: string;
+	waiting_on: { role: string; name: string; reason: string | null } | null;
+	/** At most three open blockers or risks. */
+	open_issues: string[];
+	/** The newest signal the summary read, never the read time. */
+	updated_at: string;
+	source: "synthesized" | "partner" | "fallback";
 };
 
 export type DealActivity = {
@@ -232,6 +248,7 @@ export type NextDealTimeline = DealTimeline &
 			estimated_fee: number | null;
 		};
 		stand_summary: NullableText;
+		deal_summary?: DealSummaryBrief | null;
 		correspondence: DealCorrespondence[];
 		events: NextDealChangeEvent[];
 		imported_deal_history: unknown;
