@@ -646,7 +646,7 @@ for (const scenario of ["note", "next step", "reply", "unavailable"] as const) {
       probe.remove();
       return color;
     });
-    await expect(card.getByRole("button")).toHaveCSS("background-color", accent);
+    await expect(card.getByRole("button", { name: "Confirm" })).toHaveCSS("background-color", accent);
     assert.equal(attempts.length, 0);
     const save = (name: string) => page.getByRole("button", { name, exact: true }).click();
 
@@ -654,7 +654,7 @@ for (const scenario of ["note", "next step", "reply", "unavailable"] as const) {
       await expect(card.getByText("Yours", { exact: true })).toBeVisible();
       await page.getByLabel("Next step", { exact: true }).fill("An edited step");
       await page.getByLabel("Due date").fill("");
-      await save("Save next step");
+      await save("Confirm");
       await expect(page.getByRole("link", { name: "Open existing next step" })).toHaveAttribute("href", deal.href);
       await expect(page.getByLabel("Next step", { exact: true })).toHaveValue("An edited step");
       assert.deepEqual(
@@ -669,7 +669,7 @@ for (const scenario of ["note", "next step", "reply", "unavailable"] as const) {
       await page.getByLabel("Subject").fill("An edited subject");
       await page.getByLabel("Reply", { exact: true }).fill("An edited reply");
       await page.route(`${origin}${draftHref}`, (route) => route.fulfill({ body: "Example reply review" }));
-      await save("Save draft and open review");
+      await save("Confirm");
       await expect(page).toHaveURL(`${origin}${draftHref}`);
       assert.deepEqual(
         attempts.map(({ edits }) => edits),
@@ -683,7 +683,7 @@ for (const scenario of ["note", "next step", "reply", "unavailable"] as const) {
     await page.reload();
     await expect(field).toHaveValue("An edited note");
     if (scenario === "unavailable") {
-      await save("Save note");
+      await save("Confirm");
       await expect(page.getByRole("alert")).toHaveText("This record is no longer available.");
       await expect(field).toHaveValue("An edited note");
       assert.equal(saves, 0);
@@ -699,11 +699,20 @@ for (const scenario of ["note", "next step", "reply", "unavailable"] as const) {
       },
       { times: 1 },
     );
-    await save("Save note");
+    await save("Confirm");
     await expect(page.getByRole("alert")).toHaveText("Doc couldn’t tell if this saved. Try again.");
     await expect(field).toHaveValue("An edited note");
     await expect(field).toBeDisabled();
-    await expect(field).toHaveCSS("opacity", "0.55");
+    await expect(field).toHaveCSS(
+      "color",
+      await page.evaluate(() => {
+        const probe = document.body.appendChild(document.createElement("i"));
+        probe.style.color = "var(--fg-4)";
+        const color = getComputedStyle(probe).color;
+        probe.remove();
+        return color;
+      }),
+    );
     assert.equal(saves, 1);
     await save("Retry save");
     const savedLine = page.locator(".doc-chat__saved");
@@ -755,7 +764,7 @@ for (const existing of [true, false]) {
     const chatUrl = `${origin}/doc-chats?mode=live&chat=${id}`;
     await page.route(`${origin}${draftHref}`, (route) => route.fulfill({ body: "Example reply review" }));
     await page.goto(chatUrl);
-    await page.getByRole("button", { name: "Save draft and open review", exact: true }).click();
+    await page.getByRole("button", { name: "Confirm", exact: true }).click();
     if (!existing) {
       await expect(page).toHaveURL(`${origin}${draftHref}`);
       return;
@@ -973,7 +982,7 @@ for (const [width, height] of [
       await lines.nth(2).getByLabel("Date", { exact: true }).fill("2026-12-07");
       await lines.nth(4).getByLabel("Date", { exact: true }).fill("2027-01-15");
       await lines.nth(3).getByRole("checkbox", { name: "Critical date" }).uncheck();
-      await editor.getByRole("button", { name: "Approve selected changes" }).click();
+      await editor.getByRole("button", { name: "Confirm" }).click();
 
       const results = page.getByRole("list", { name: "Save results" });
       const receipts = results.getByRole("listitem");
@@ -1072,7 +1081,7 @@ test("Doc save plan identifies otherwise identical saved dates by their change n
   await lines.nth(2).getByLabel("Date type").selectOption({ label: "Option notice" });
   await lines.nth(2).getByLabel("Date", { exact: true }).fill("2027-01-14");
   await lines.nth(3).getByRole("checkbox").uncheck();
-  await editor.getByRole("button", { name: "Approve selected changes" }).click();
+  await editor.getByRole("button", { name: "Confirm" }).click();
 
   const results = page.getByRole("list", { name: "Save results" });
   for (const change of [3, 5]) {
@@ -1086,7 +1095,7 @@ test("Doc save plan retries the same approval and shows exactly what ran and wha
   const { page, writes, undos } = await savePlanFixture(t, { width: 390, height: 844, theme: "dark", partial: true });
   await expect(page.getByRole("form", { name: "Proposed changes" })).toBeVisible();
   await page.getByLabel("Deal name").fill("Example Dental West");
-  await page.getByRole("button", { name: "Approve selected changes" }).click();
+  await page.getByRole("button", { name: "Confirm" }).click();
   await expect(page.getByLabel("Deal name")).toBeDisabled();
   await page.getByRole("button", { name: "Retry", exact: true }).click();
 
@@ -1136,7 +1145,7 @@ test("Doc shows a reply revision as a revision and confirms it with one saved li
   await page.goto(`${origin}/doc-chats?mode=live&chat=${id}`);
   const card = page.locator(".doc-chat__proposal");
   await expect(card.locator(".doc-chat__proposal-for")).toHaveText("Revision of Reply draft");
-  const save = card.getByRole("button", { name: "Save revision", exact: true });
+  const save = card.getByRole("button", { name: "Confirm", exact: true });
   const accent = await page.evaluate(() => {
     const probe = document.body.appendChild(document.createElement("i"));
     probe.style.background = "var(--accent)";
@@ -1193,7 +1202,7 @@ test("Doc identifies refused reply fields and keeps edits", async (t) => {
   await subject.fill("Edited subject");
   const reply = page.getByLabel("Reply", { exact: true });
   await reply.fill("Edited reply");
-  await page.getByRole("button", { name: "Save draft and open review" }).click();
+  await page.getByRole("button", { name: "Confirm" }).click();
   await expect(page.getByRole("alert")).toHaveText("Enter a reply.");
   await expect(page.getByText("Check the named fields against the tool’s documented input.")).toHaveCount(0);
   await expect(reply).toHaveValue("Edited reply");
@@ -1242,7 +1251,7 @@ test("Doc replaces an open reply editor with the server projection after access 
   await page.goto(`${origin}/doc-chats?mode=live&chat=${id}`);
   await expect(page.getByText("Example private answer.")).toBeVisible();
   await page.getByLabel("Reply", { exact: true }).fill("Example edited reply.");
-  const save = page.getByRole("button", { name: "Save draft and open review" });
+  const save = page.getByRole("button", { name: "Confirm" });
   await save.click();
   await expect(save).toHaveCount(0);
   await expect(page.getByLabel("Reply", { exact: true })).toHaveCount(0);
@@ -1428,7 +1437,7 @@ for (const [width, theme, conflict, unavailable] of [
     await expect(page.getByRole("button", { name: "Send reply", exact: true })).toHaveCount(0);
     await fits();
     await revision.fill(edited);
-    const save = page.getByRole("button", { name: "Save revision", exact: true });
+    const save = page.getByRole("button", { name: "Confirm", exact: true });
     await save.click();
     if (conflict) {
       const alert = page.getByRole("alert");
@@ -1484,7 +1493,7 @@ for (const current of ["changed", "gone", "pending_same"] as const) {
     const chat = secondTab.getByRole("region", { name: "Conversation" });
     await expect(chat.getByText(question, { exact: true })).toBeVisible();
     const retry = chat.getByRole("button", { name: "Retry", exact: true });
-    const freshReview = chat.getByRole("link", { name: "Open fresh review" });
+    const freshReview = secondTab.getByRole("link", { name: "Open fresh review" });
     if (current === "pending_same") {
       await expect(retry).toBeVisible();
       await expect(freshReview).toHaveCount(0);
@@ -1544,7 +1553,7 @@ for (const [position, conflict, current, message] of [
     await composer.fill("One more thing to ask");
     const retry = page.getByRole("button", { name: "Retry", exact: true });
     await retry.click();
-    await expect(page.getByRole("status")).toHaveText(message);
+    await expect(page.locator("#main").getByRole("status")).toHaveText(message);
     await expect(page.getByRole("link", { name: "Open fresh review" })).toHaveAttribute("href", draftHref);
     await expect(composer).toHaveValue("One more thing to ask");
     await expect(retry).toHaveCount(0);
@@ -1944,7 +1953,7 @@ test("Ask Doc shows the exact preference and scope before confirmation", async (
   await page.goto(`${origin}/doc-chats?mode=live&chat=${id}`);
   await expect(page.getByText("Draft length · Short · Personal")).toBeVisible();
   assert.equal(writes.length, 0);
-  await page.getByRole("button", { name: "Save preference" }).click();
+  await page.getByRole("button", { name: "Confirm" }).click();
   await page.getByRole("button", { name: "Retry save" }).click();
   await expect(page.getByText("Saved preference · Draft length · Short · Personal")).toBeVisible();
   assert.equal(writes.length, 2);
@@ -1952,7 +1961,7 @@ test("Ask Doc shows the exact preference and scope before confirmation", async (
   assert.deepEqual(writes[0]?.edits, {});
   await page.reload();
   await expect(page.getByText("Saved preference · Draft length · Short · Personal")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Save preference" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Confirm" })).toHaveCount(0);
 });
 
 test("Settings saves the shared format and resets it to the named default", async (t) => {
@@ -3408,7 +3417,7 @@ for (const [width, height] of [
       const row = plan
         .getByRole("listitem")
         .filter({ has: page.getByRole("checkbox", { name: "Requirement email draft" }) });
-      const approvePlan = plan.getByRole("button", { name: "Approve selected changes" });
+      const approvePlan = plan.getByRole("button", { name: "Confirm" });
       const recipients = approvedRecipients.join(", ");
       const subject = "Plan subject";
       const body = "Plan body\n\nSecond paragraph.";
@@ -3511,7 +3520,7 @@ test("Doc requirement email in a save plan keeps the receipt when opening the dr
   const { page, requests } = await planEmailFixture(t, { outcome: "existing" });
   const plan = page.getByRole("form", { name: "Proposed changes" });
   await expect(plan.getByRole("link", { name: "Example existing deal" })).toHaveAttribute("href", planDealHref);
-  await plan.getByRole("button", { name: "Approve selected changes" }).click();
+  await plan.getByRole("button", { name: "Confirm" }).click();
 
   const receipt = page.getByRole("list", { name: "Save results" });
   await expect(receipt).toContainText("Requirement email draft saved");
@@ -3533,7 +3542,7 @@ for (const outcome of ["skipped", "blocked"] as const) {
       await plan.getByRole("checkbox", { name: "New deal" }).uncheck();
       await expect(plan.getByRole("checkbox", { name: "Requirement email draft" })).not.toBeChecked();
     }
-    await plan.getByRole("button", { name: "Approve selected changes" }).click();
+    await plan.getByRole("button", { name: "Confirm" }).click();
     const receipt = page.getByRole("list", { name: "Save results" }).getByRole("listitem").nth(1);
     await expect(receipt).toHaveText(`Requirement email draft · ${outcome === "blocked" ? "Didn’t run" : "Skipped"}`);
     await expect(page.getByRole("region", { name: "Email draft" })).toHaveCount(0);

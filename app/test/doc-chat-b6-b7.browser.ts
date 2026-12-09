@@ -261,7 +261,7 @@ for (const phone of [false, true]) {
       await expect(badge).toHaveText(dealName);
       await expect(badge).toHaveAttribute("href", `/deals?deal=${dealId}`);
       await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
-      await expect(badge).toHaveCSS("min-block-size", phone ? "44px" : "32px");
+      await expect(badge).toHaveCSS("min-block-size", phone ? "44px" : "28px");
     });
   }
 }

@@ -185,7 +185,12 @@ export function SecondOpinionPicker({
     >
       <header>
         <strong id="docOpinionPickerTitle">Get a second opinion</strong>
-        <button type="button" className="btn" disabled={asking} onClick={() => dialog.current?.close()}>
+        <button
+          type="button"
+          className="v2-btn v2-btn--quiet"
+          disabled={asking}
+          onClick={() => dialog.current?.close()}
+        >
           Close
         </button>
       </header>
@@ -207,7 +212,7 @@ export function SecondOpinionPicker({
           }}
         />
         {failure && <p role="alert">{failure}</p>}
-        <button type="submit" className="btn" disabled={!valid || asking}>
+        <button type="submit" className="v2-btn v2-btn--primary" disabled={!valid || asking}>
           Ask for a second opinion
         </button>
       </form>
@@ -266,7 +271,12 @@ export function DocModelPicker({
     >
       <header>
         <strong id="docModelPickerTitle">Choose Doc model</strong>
-        <button type="button" className="btn" disabled={saving} onClick={() => dialog.current?.close()}>
+        <button
+          type="button"
+          className="v2-btn v2-btn--quiet"
+          disabled={saving}
+          onClick={() => dialog.current?.close()}
+        >
           Close
         </button>
       </header>
@@ -281,7 +291,7 @@ export function DocModelPicker({
           <ChoiceFields name="First" choice={first} other={second} providers={providers} onChange={setFirst} />
           <ChoiceFields name="Second" choice={second} other={first} providers={providers} onChange={setSecond} />
           {failed && <p role="alert">The model choices couldn’t be saved. Try again.</p>}
-          <button type="submit" className="btn" disabled={!first || saving}>
+          <button type="submit" className="v2-btn v2-btn--primary" disabled={!first || saving}>
             Save model choices
           </button>
         </form>

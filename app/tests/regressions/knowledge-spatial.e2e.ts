@@ -111,7 +111,7 @@ async function openPlaybook(browser: Browser) {
 }
 
 // The owner's rule for Knowledge (2026-12-05): on a computer the page never scrolls on either tab, whatever is open.
-// The tab row with each tab's choices never moves; the list and an opened revision scroll themselves side by side.
+// The view tabs sit in the header and never move; the list and the 400px reading pane scroll themselves side by side.
 test(
   "B5 Knowledge fills a computer screen without scrolling on Revisions and the playbook",
   spatial,
@@ -136,17 +136,15 @@ test(
         expect(fit.region, report).toBeLessThanOrEqual(0);
         expect(fit.sideways, report).toBeLessThanOrEqual(0);
         expect(fit.spill, report).toBeLessThanOrEqual(1);
-        expect(fit.framed, report).toBe(true);
-        // The tab row holds both tabs' choices in the top bar on every computer, so switching never moves it.
+        // The view tabs live in the header on every computer, so switching never moves them.
         expect(fit.tabs, report).toEqual(list.tabs);
-        expect(fit.tabsParent, report).toBe("appTopbar");
+        expect(fit.tabsParent, report).toBe("appActionsSlot");
       }
       expect(list.listScrolls, report).toBe(true);
       expect(list.contained, report).toBe(true);
-      // An opened revision keeps the list where it was and takes the larger, balanced share beside it.
+      // An opened revision keeps the list where it was and docks in the 400px pane beside it.
       expect(open.list?.[1], report).toBe(list.list?.[1]);
-      expect(open.paneShare, report).toBeGreaterThanOrEqual(0.5);
-      expect(open.paneShare, report).toBeLessThanOrEqual(0.65);
+      expect(open.pane, report).toBe(400);
       expect(open.selected, report).toBe(1);
       expect(open.bodyScrolls, report).toBe(true);
       expect(open.headBottom, report).toBeLessThanOrEqual(viewport.height / 2);
@@ -227,7 +225,7 @@ test(
     const answered = browser.waitForResponse(/\/decision$/);
     release();
     await answered;
-    await expect(browser.locator(".knowledge-decide button").filter({ hasText: "Approve" })).toBeEnabled();
+    await expect(browser.locator(".knowledge-decide button").filter({ hasText: "Publish" })).toBeEnabled();
     await settled(browser);
     const workflowTitle = String(exact(knowledgeWorkflowId)?.title);
     await expect(browser.locator(".knowledge-detail h2")).toHaveText(workflowTitle);
@@ -238,37 +236,33 @@ test(
   },
 );
 
-test(
-  "B5 the deal-linked playbook sits the same inset from every edge as Revisions",
-  spatial,
-  async ({ app, browser }) => {
-    if (await isPhone(browser)) return;
-    await prepare(app, browser);
-    const insets = () =>
-      browser.evaluate(() => {
-        const slot = document.getElementById("appMainSlot")?.getBoundingClientRect();
-        const frame = document
-          .querySelector("#knowledgeReview:not([hidden]) .knowledge-review, #dealPlaybook:not([hidden]) > .playbook")
-          ?.getBoundingClientRect();
-        if (!slot || !frame) return null;
-        return [frame.top - slot.top, slot.right - frame.right, slot.bottom - frame.bottom, frame.left - slot.left].map(
-          Math.round,
-        );
-      });
-    for (const viewport of [computerSizes[0], computerSizes[3]]) {
-      if (!viewport) continue;
-      await browser.setViewport(viewport);
-      await openKnowledge(app, browser);
-      const revisions = await insets();
-      await openPlaybook(browser);
-      const template = await insets();
-      await openDealPlaybook(app, browser);
-      const deal = await insets();
-      const report = `${viewport.width}x${viewport.height}: ${JSON.stringify({ revisions, template, deal })}`;
-      for (const inset of [revisions, template, deal]) expect(inset, report).toEqual([12, 12, 12, 12]);
-    }
-  },
-);
+test("B5 the deal-linked playbook sits flush in the sheet as Revisions does", spatial, async ({ app, browser }) => {
+  if (await isPhone(browser)) return;
+  await prepare(app, browser);
+  const insets = () =>
+    browser.evaluate(() => {
+      const slot = document.getElementById("appMainSlot")?.getBoundingClientRect();
+      const frame = document
+        .querySelector("#knowledgeReview:not([hidden]) .knowledge-review, #dealPlaybook:not([hidden]) > .playbook")
+        ?.getBoundingClientRect();
+      if (!slot || !frame) return null;
+      return [frame.top - slot.top, slot.right - frame.right, slot.bottom - frame.bottom, frame.left - slot.left].map(
+        Math.round,
+      );
+    });
+  for (const viewport of [computerSizes[0], computerSizes[3]]) {
+    if (!viewport) continue;
+    await browser.setViewport(viewport);
+    await openKnowledge(app, browser);
+    const revisions = await insets();
+    await openPlaybook(browser);
+    const template = await insets();
+    await openDealPlaybook(app, browser);
+    const deal = await insets();
+    const report = `${viewport.width}x${viewport.height}: ${JSON.stringify({ revisions, template, deal })}`;
+    for (const inset of [revisions, template, deal]) expect(inset, report).toEqual([0, 0, 0, 0]);
+  }
+});
 
 test(
   "B5 reverse Tab reveals phone revisions below the sticky toolbar on the first frame",
@@ -290,15 +284,27 @@ test(
           let opacity = 1;
           for (let node: Element | null = title; node; node = node.parentElement)
             opacity *= Number(getComputedStyle(node).opacity);
-          const canvas = document.createElement("canvas").getContext("2d");
+          const canvas = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
           if (!canvas) return;
           const channels = (value: string) => {
+            canvas.fillStyle = "#000";
             canvas.fillStyle = value;
+            canvas.clearRect(0, 0, 1, 1);
             canvas.fillRect(0, 0, 1, 1);
-            return [...canvas.getImageData(0, 0, 1, 1).data].slice(0, 3);
+            return [...canvas.getImageData(0, 0, 1, 1).data].map((part, index) => (index === 3 ? part / 255 : part));
           };
-          const background = channels(getComputedStyle(document.body).backgroundColor);
-          const foreground = channels(color).map(
+          const over = (front: number[], back: number[]) =>
+            [0, 1, 2].map(
+              (index) => (front[index] ?? 0) * (front[3] ?? 1) + (back[index] ?? 0) * (1 - (front[3] ?? 1)),
+            );
+          // The row's ground is the nearest painted layer behind it, composited down to the page.
+          const ground = (node: Element | null): number[] => {
+            if (!node) return [255, 255, 255];
+            const own = channels(getComputedStyle(node).backgroundColor);
+            return (own[3] ?? 0) >= 1 ? own : over(own, ground(node.parentElement));
+          };
+          const background = ground(title);
+          const foreground = over(channels(color), background).map(
             (value, index) => value * opacity + (background[index] ?? 0) * (1 - opacity),
           );
           const luminance = (rgb: number[]) =>
@@ -329,7 +335,8 @@ test(
       ["light", "on"],
     ] as const) {
       await applyTheme(browser, theme, assist);
-      await keyboardFocus(browser, ".knowledge-list li:last-child button");
+      await settled(browser);
+      await keyboardFocus(browser, ".knowledge-rows > section:last-of-type li:last-child button");
       const ids = await browser.evaluate(() =>
         [...document.querySelectorAll<HTMLElement>(".knowledge-list button")].map(
           (button) => button.dataset.revision ?? "",
@@ -365,19 +372,19 @@ test("B5 Knowledge reads top to bottom on a phone and a small touch screen", spa
     expect(list.small, report).toEqual([]);
     // The last revision scrolls clear of the bottom menu, even on a turned phone.
     expect(list.lastCovered, report).toBe(false);
-    // The workflow sits far down the list, so opening it moves the page.
+    // An opened revision is a full-width sheet over the list; a wide touch screen docks it beside the list.
     const target = browser.locator(row(knowledgeWorkflowId));
     await target.click();
     await expect(browser.locator(".knowledge-detail h2")).toBeVisible();
     await settled(browser);
     const opened = await knowledgePhone(browser);
-    expect(opened.listShown, `${report} opened`).toBe(false);
+    expect(opened.sheet || opened.docked, `${report} opened`).toBe(true);
     expect(opened.sideways, `${report} opened`).toBeLessThanOrEqual(0);
     expect(opened.clipped, `${report} opened`).toEqual([]);
     expect(opened.small, `${report} opened`).toEqual([]);
     expect(opened.paneBelowHeader, `${report} opened`).toBe(true);
     await browser.locator(".knowledge-close").click();
-    await expect(browser.locator(".knowledge-list")).toBeVisible();
+    await expect(browser.locator(".knowledge-rows")).toBeVisible();
     await expect(target).toBeFocused();
     expect((await knowledgePhone(browser)).focusedInView, `${report} back`).toBe(true);
     await openPlaybook(browser);
@@ -405,41 +412,24 @@ test("B5 Knowledge reads top to bottom on a phone and a small touch screen", spa
   expect(size[1], `template link ${size}`).toBeGreaterThanOrEqual(44);
 });
 
-test("B5 Knowledge marks rows, text and choices past each frame's edge", spatial, async ({ app, browser }) => {
+test("B5 Knowledge scrolls each frame on its own", spatial, async ({ app, browser }) => {
   const phone = await isPhone(browser);
   await prepare(app, browser);
   await browser.setViewport(phone ? { width: 320, height: 568 } : { width: 1024, height: 768 });
   await openKnowledge(app, browser);
-  // The tab row slides on a narrow phone; on a computer the list and an opened revision scroll inside the frame.
+  // A narrow phone wraps the filter row rather than sliding the page sideways.
   if (phone) {
-    expect(await fold(browser, "#appTabsSlot"), "tab row fold").toBe(true);
     await browser.locator(".knowledge-bar button").filter({ hasText: "Filter" }).click();
     await expect(browser.locator(".knowledge-filters")).toBeVisible();
     await settled(browser);
-    expect(await fold(browser, ".knowledge-filters"), "filter row fold").toBe(true);
+    expect(await browser.evaluate(() => document.documentElement.scrollWidth - innerWidth), "sideways").toBe(0);
     return;
   }
-  expect(await fold(browser, ".knowledge-rows"), "list fold").toBe(true);
-  await browser.evaluate(() => {
-    const list = document.querySelector(".knowledge-rows");
-    if (list) list.scrollTop = list.scrollHeight;
-    return null;
-  });
-  await expect.poll(() => fold(browser, ".knowledge-rows"), { message: "list fold at its end" }).toBe(false);
+  expect(await scrolls(browser, ".knowledge-rows", "block"), "list scrolls").toBe(true);
   await openRevision(browser, knowledgeWorkflowId);
-  expect(await fold(browser, ".knowledge-detail-body"), "revision fold").toBe(true);
+  expect(await scrolls(browser, ".knowledge-detail-body", "block"), "revision scrolls").toBe(true);
   await openPlaybook(browser);
-  expect(await fold(browser, ".playbook-scroll"), "board fold").toBe(true);
-  // A lane shows its fold exactly when steps sit below its frame.
-  const lanes = await browser.evaluate(() =>
-    [...document.querySelectorAll(".playbook-lane-steps")].map(
-      (lane) =>
-        (getComputedStyle(lane, "::after").display !== "none") ===
-        lane.scrollHeight - lane.scrollTop > lane.clientHeight + 1,
-    ),
-  );
-  expect(lanes.length, "lanes measured").toBe(8);
-  expect(lanes, "lane folds match hidden steps").not.toContain(false);
+  expect(await scrolls(browser, ".playbook-scroll", "inline"), "board slides").toBe(true);
 });
 
 for (const [theme, assist] of [
@@ -459,17 +449,18 @@ for (const [theme, assist] of [
       await applyTheme(browser, theme, assist);
       await settled(browser);
       for (const selector of [
-        ".knowledge-bar button:nth-of-type(1)",
-        ".knowledge-bar button:nth-of-type(2)",
-        ".knowledge-bar button:nth-of-type(3)",
+        ".knowledge-bar .v2-segment:nth-of-type(1)",
+        ".knowledge-bar .v2-segment:nth-of-type(2)",
+        ".knowledge-bar > .v2-btn",
         "#knowledgeTabRevisions",
       ]) {
         await keyboardFocus(browser, selector);
-        const ring = await browser.evaluate((selector) => {
-          const style = getComputedStyle(document.querySelector(selector) ?? document.body);
-          return { width: Number.parseFloat(style.outlineWidth), offset: Number.parseFloat(style.outlineOffset) };
-        }, selector);
-        expect(ring, `${selector} focus ring is fully inside its control`).toEqual({ width: 2, offset: -2 });
+        const ring = await browser.evaluate(
+          (selector) =>
+            Number.parseFloat(getComputedStyle(document.querySelector(selector) ?? document.body).outlineWidth),
+          selector,
+        );
+        expect(ring, `${selector} shows a 2px focus ring`).toBe(2);
         const contrast = await knowledgeContrast(browser);
         expect(contrast.marks, `${selector} focus contrast`).toEqual([]);
         expect(contrast.measured).toContain(
@@ -512,40 +503,40 @@ for (const [theme, assist] of [
       const states = { list, term, stale, review, playbook, deal, skip };
       for (const [state, { text, marks }] of Object.entries(states)) {
         expect(text, `text and placeholders under 4.5:1 in the ${state}`).toEqual([]);
-        expect(marks, `fields, buttons, chosen views, rows, pills, folds and focus under 3:1 in the ${state}`).toEqual(
-          [],
-        );
+        expect(marks, `fields, buttons, chosen views, rows and focus under 3:1 in the ${state}`).toEqual([]);
       }
       const measured = Object.values(states).flatMap(({ measured }) => measured);
       expect(measured, "the open controls were measured").toEqual(
         expect.arrayContaining([
           "field edge",
-          "Decline edge",
-          "Retire edge",
-          "Approve edge",
           "chosen tab",
           "chosen view",
-          "due pill",
           "row focus ring",
-          "Approve focus ring",
+          "Publish focus ring",
           "Mark complete focus ring",
           "Save skip focus ring",
           "chosen step",
           "Search steps placeholder",
           "playbook field edge",
-          // A phone's opened revision replaces the list, so only a computer shows the chosen row and pane folds.
-          ...(phone ? [] : ["chosen row", "knowledge-rows fold cue"]),
+          // A phone's opened revision covers the list, so only a computer shows the chosen row.
+          ...(phone ? [] : ["chosen row"]),
         ]),
       );
     },
   );
 
-/** Whether any matching scroller shows its hairline fold. */
-function fold(browser: Browser, selector: string) {
+/** Whether the matching frame holds more than it shows and scrolls it itself. */
+function scrolls(browser: Browser, selector: string, axis: "block" | "inline") {
   return browser.evaluate(
-    (selector) =>
-      [...document.querySelectorAll(selector)].some((node) => getComputedStyle(node, "::after").display !== "none"),
-    selector,
+    ([selector, axis]) => {
+      const node = document.querySelector(selector);
+      if (!node) return false;
+      const style = getComputedStyle(node);
+      return axis === "block"
+        ? node.scrollHeight > node.clientHeight + 1 && ["auto", "scroll"].includes(style.overflowY)
+        : node.scrollWidth > node.clientWidth + 1 && ["auto", "scroll"].includes(style.overflowX);
+    },
+    [selector, axis] as const,
   );
 }
 
@@ -555,7 +546,7 @@ function knowledgeFit(browser: Browser) {
     const frame =
       document.querySelector("#knowledgeReview:not([hidden]) .knowledge-review") ??
       document.querySelector("#dealPlaybook:not([hidden]) > .playbook");
-    const tabs = document.getElementById("appTabsSlot");
+    const tabs = document.querySelector(".knowledge-tabs");
     const rect = (node: Element | null | undefined) => {
       const box = node?.getBoundingClientRect();
       return box ? [box.x, box.y, box.width, box.height].map(Math.round) : null;
@@ -570,11 +561,6 @@ function knowledgeFit(browser: Browser) {
       page: document.documentElement.scrollHeight - innerHeight,
       sideways: document.documentElement.scrollWidth - innerWidth,
       region: slot ? slot.scrollHeight - slot.clientHeight : Number.POSITIVE_INFINITY,
-      framed: Boolean(
-        frame &&
-          Number.parseFloat(getComputedStyle(frame).borderTopLeftRadius) > 0 &&
-          Number.parseFloat(getComputedStyle(frame).borderTopWidth) > 0,
-      ),
       spill: Math.max(
         box ? box.bottom - innerHeight : 0,
         ...inner.map((node) => (box ? node.getBoundingClientRect().bottom - box.bottom : 0)),
@@ -582,11 +568,11 @@ function knowledgeFit(browser: Browser) {
       tabs: rect(tabs)?.slice(1, 2) ?? null,
       tabsParent: tabs?.parentElement?.id ?? "",
       list: rect(list),
-      paneShare: pane && box ? pane.getBoundingClientRect().width / box.width : 0,
+      pane: pane ? Math.round(pane.getBoundingClientRect().width) : 0,
       listScrolls: scrolls(list),
       bodyScrolls: scrolls(pane?.querySelector(".knowledge-detail-body")),
       contained: getComputedStyle(list ?? document.body).overscrollBehaviorY === "contain",
-      headBottom: Math.round(pane?.querySelector(".knowledge-detail-head")?.getBoundingClientRect().bottom ?? 0),
+      headBottom: Math.round(pane?.querySelector(".v2-pane-title")?.getBoundingClientRect().bottom ?? 0),
       selected: frame?.querySelectorAll('.knowledge-list [aria-current="true"]').length ?? 0,
     };
   });
@@ -597,9 +583,13 @@ function knowledgePhone(browser: Browser) {
     const main = document.getElementById("main");
     const tabs = document.getElementById("appTabsSlot");
     const visible = (node: Element) => node.checkVisibility();
+    const sheet = Boolean(document.querySelector("dialog.knowledge-detail")?.matches(":modal"));
     const floor = Math.max(
       0,
-      ...[document.getElementById("appTopbar"), document.querySelector(".app-layout-tabbar")]
+      ...[
+        sheet ? null : document.getElementById("appTopbar"),
+        sheet ? null : document.querySelector(".app-layout-tabbar"),
+      ]
         .filter((bar) => bar && ["sticky", "fixed"].includes(getComputedStyle(bar).position))
         .map((bar) => bar?.getBoundingClientRect().bottom ?? 0),
     );
@@ -623,7 +613,10 @@ function knowledgePhone(browser: Browser) {
           .filter(visible)
           .map((node) => Math.round(node.getBoundingClientRect().top)),
       ).size,
-      listShown: Boolean(main?.querySelector(".knowledge-rows")?.checkVisibility()),
+      sheet,
+      docked: Boolean(main?.querySelector("aside.knowledge-detail")?.checkVisibility()),
+      headingTop: Math.round(heading?.top ?? -1),
+      floor: Math.round(floor),
       paneBelowHeader: Boolean(heading && heading.top >= floor - 1 && heading.top < innerHeight),
       focusedInView: Boolean(focused && focused.top >= floor - 1 && focused.bottom <= innerHeight + 1),
       lastCovered: Boolean(lastBox && covers.some((top) => lastBox.bottom > top + 1)),
@@ -639,7 +632,7 @@ function knowledgePhone(browser: Browser) {
   });
 }
 
-/** Text against what is behind it; fields, buttons, chosen views and rows, pills and fold cues against their ground. */
+/** Text against what is behind it; fields, buttons, chosen views and rows, and focus rings against their ground. */
 function knowledgeContrast(browser: Browser) {
   return browser.evaluate(() => {
     const channels = (color: string) => {
@@ -673,7 +666,7 @@ function knowledgeContrast(browser: Browser) {
       const [high, low] = [luminance(over(front, back)), luminance(back)].sort((a, b) => b - a);
       return ((high ?? 0) + 0.05) / ((low ?? 0) + 0.05);
     };
-    const roots = [document.getElementById("main"), document.getElementById("appTabsSlot")];
+    const roots = ["main", "appTabsSlot", "appActionsSlot"].map((id) => document.getElementById(id));
     const pick = (selector: string) =>
       roots.flatMap((root) => [...(root?.querySelectorAll(selector) ?? [])]).filter((node) => node.checkVisibility());
     // An edge counts only where it is painted: a zero width or no style draws nothing, whatever its color.
@@ -705,14 +698,10 @@ function knowledgeContrast(browser: Browser) {
       getComputedStyle(node).boxShadow.match(/^(rgb|oklab|oklch|color)[^)]*\)/)?.[0] ?? "transparent";
     const named = (name: string, nodes: Element[], measure: (node: Element) => number) =>
       nodes.map((node) => [name, measure(node)] as const);
-    const bordered = pick(".btn:not(:disabled)").filter((button) => {
+    const bordered = pick(".v2-btn:not(:disabled)").filter((button) => {
       const style = getComputedStyle(button);
       return (channels(painted(style, "Top"))[3] ?? 0) > 0 && style.borderTopColor !== style.backgroundColor;
     });
-    const folds = pick(
-      ".knowledge-rows, .knowledge-detail-body, .knowledge-filters, .playbook-lane-steps, .playbook-scroll",
-    ).filter((node) => getComputedStyle(node, "::after").display !== "none");
-    const tabRow = document.getElementById("appTabsSlot");
     const marks: (readonly [string, number, number?])[] = [
       ...named("field edge", pick(".knowledge-review :is(input, select)"), (field) =>
         edge(field, painted(getComputedStyle(field), "Top")),
@@ -734,7 +723,7 @@ function knowledgeContrast(browser: Browser) {
               4.5,
             ] as const,
         ),
-      ...named("chosen step", pick('.playbook-step[aria-pressed="true"]'), outline),
+      ...named("chosen step", pick('.playbook-step[aria-pressed="true"]'), (step) => edge(step, shadow(step))),
       ...(focused
         ? [
             [
@@ -743,31 +732,11 @@ function knowledgeContrast(browser: Browser) {
             ] as const,
           ]
         : []),
-      ...named("chosen tab", pick('#appTabsSlot [role="tab"][aria-selected="true"]'), (tab) =>
-        edge(tab, getComputedStyle(tab).outlineColor),
-      ),
-      ...named("chosen view", pick('#appTabsSlot [aria-pressed="true"]'), (chip) =>
-        edge(chip, getComputedStyle(chip).outlineColor),
-      ),
+      ...named("chosen tab", pick('[role="tab"][aria-selected="true"]'), (tab) => edge(tab, shadow(tab))),
+      ...named("chosen view", pick('[aria-pressed="true"]:not(.playbook-step)'), (chip) => edge(chip, shadow(chip))),
       ...named("chosen row", pick('.knowledge-list [aria-current="true"]'), (row) =>
         ratio(channels(shadow(row)), backdrop(row)),
       ),
-      ...named("due pill", pick(".knowledge-due"), (pill) => edge(pill, painted(getComputedStyle(pill), "Top"))),
-      ...folds.map(
-        (pane) =>
-          [
-            `${pane.className.split(" ")[0]} fold cue`,
-            edge(
-              pane.firstElementChild ?? pane,
-              getComputedStyle(pane, "::after")[
-                getComputedStyle(pane, "::after").borderTopWidth === "0px" ? "borderRightColor" : "borderTopColor"
-              ],
-            ),
-          ] as const,
-      ),
-      ...(tabRow && getComputedStyle(tabRow, "::after").display !== "none"
-        ? [["tab row fold cue", edge(tabRow, getComputedStyle(tabRow, "::after").borderRightColor)] as const]
-        : []),
     ];
     return {
       text: [...new Set(text)],

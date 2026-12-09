@@ -48,13 +48,13 @@ for (const theme of ["light", "dark"] as const) {
     assert.equal(await sources.getByRole("link").count(), 1);
     assert.ok(
       await page
-        .getByRole("button", { name: "Approve", exact: true })
+        .getByRole("button", { name: "Publish", exact: true })
         .evaluate((node) => node.getBoundingClientRect().height >= 44),
     );
     await page.getByLabel("Effective on").fill("2026-11-20");
     await page.getByLabel("Last checked on").fill("2026-11-20");
-    await page.getByRole("button", { name: "Approve", exact: true }).click();
-    await page.getByText("Approved.", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "Publish", exact: true }).click();
+    await page.getByText("Published.", { exact: true }).waitFor();
     assert.ok(await page.locator("body").evaluate((node) => node.scrollWidth <= innerWidth));
     await page.getByRole("link", { name: "Open vendor" }).click();
     const panel = page.locator("#recordPanel");
@@ -417,7 +417,7 @@ for (const theme of ["light", "dark"] as const) {
       assert.equal(await editor.isVisible(), true);
 
       await page.goto(`${origin}/knowledge?item=${observationId}&version=2&mode=live`);
-      await page.getByRole("button", { name: "Approve", exact: true }).click();
+      await page.getByRole("button", { name: "Publish", exact: true }).click();
       await page.getByText("Version 2 · Current").waitFor();
       const cleared = page.waitForResponse((response) => response.url().includes("contract=home-inbox.v6"));
       await page.goto(`${origin}/?mode=live`);
@@ -646,8 +646,8 @@ test("client deals share approved additions and client values, with one deal exc
       .getByText("Example readiness", { exact: true })
       .waitFor();
     await page.getByRole("button", { name: "Submit for approval" }).click();
-    await page.getByRole("button", { name: "Approve", exact: true }).click();
-    await page.getByText("Approved.", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "Publish", exact: true }).click();
+    await page.getByText("Published.", { exact: true }).waitFor();
   }
   async function openDeal(sequence: number, name: string) {
     await page.goto(clientCard(origin, sequence));
@@ -815,7 +815,7 @@ test("a lender edit omits empty steps and preserves version and hidden-row confl
   await page.getByText(/Changed by Dell/).waitFor();
   await page.getByLabel("Effective on").fill("2026-11-20");
   await page.getByLabel("Last checked on").fill("2026-11-19");
-  await page.getByRole("button", { name: "Approve", exact: true }).click();
+  await page.getByRole("button", { name: "Publish", exact: true }).click();
   await page.getByText("This revision changed. Reopen it before trying again.", { exact: true }).waitFor();
   const first = saves[0];
   assert.ok(first?.body && typeof first.body === "object" && "idempotency_key" in first.body);
@@ -932,7 +932,7 @@ test("an exact workflow proposal shows the playbook changes before approval", as
   const gates = page.getByRole("region", { name: "Workflow advisories" });
   await gates.getByText(/Example review before selection.*Before Site Selection/).waitFor();
   await gates.getByText("Findings recorded · Example site walk", { exact: true }).waitFor();
-  await page.getByRole("button", { name: "Approve", exact: true }).waitFor();
+  await page.getByRole("button", { name: "Publish", exact: true }).waitFor();
 });
 
 test("lesson drafts and workflow proposals offer only their valid decisions", async (t) => {
@@ -942,7 +942,7 @@ test("lesson drafts and workflow proposals offer only their valid decisions", as
   );
   for (const [kind, status, valid, invalid] of [
     ["lesson", "draft", ["Keep as reference"], "Submit for approval"],
-    ["workflow", "proposed", ["Approve", "Decline"], "Retire"],
+    ["workflow", "proposed", ["Publish", "Decline"], "Retire"],
   ] as const) {
     const id = kind === "lesson" ? clientId(921) : clientId(922);
     await page.route(`**/api/engine/knowledge/${id}/1`, (route) =>

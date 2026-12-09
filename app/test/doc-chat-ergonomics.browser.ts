@@ -694,7 +694,7 @@ for (const theme of ["light", "dark"] as const) {
   for (const mobile of [false, true]) {
     test(`Ask Doc ergonomics fit the ${mobile ? "phone" : "computer"} screen in ${theme} theme`, async (t) => {
       const { page, errors } = await docPage(t, { mobile, theme, turns: () => [...baseTurns, ...longTurns] });
-      const target = mobile ? 44 : 32;
+      const target = mobile ? 44 : 28;
       const overflow = () =>
         page.evaluate(() => ({
           wide: document.documentElement.scrollWidth - innerWidth,
@@ -711,7 +711,7 @@ for (const theme of ["light", "dark"] as const) {
       assert.equal(Math.round((await find.boundingBox())?.height ?? 0), target);
       if (!mobile) {
         const toolbar = await page.locator(".doc-chat__toolbar").boundingBox();
-        assert.equal(Math.round(toolbar?.height ?? 0), 48);
+        assert.ok(toolbar && toolbar.height <= 40, `the toolbar fits the 40px band at ${toolbar?.height}px`);
       }
       await find.fill("example");
       await page.locator(".doc-chat__scroll").evaluate((element) => element.scrollTo({ top: -2000 }));

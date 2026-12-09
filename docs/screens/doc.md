@@ -1,14 +1,14 @@
 # Doc
 
-Ask Doc is a private place to work with brokerage records, the partner's own mailbox and attached evidence. The partner chooses when to send, share or confirm a business effect. Show enough provenance to let them assess the answer. [Doc conversations and turns](../new-database.md#doc-conversations-and-turns)
+Ask Doc is a private place to work with deal, lead and client records, the partner's own mailbox and attached evidence. The partner chooses when to send, share or confirm a business effect. Show enough provenance to let them assess the answer. [Doc conversations and turns](../new-database.md#doc-conversations-and-turns)
 
-The page stays fixed while the conversation and chat list scroll independently; a chat opens at its latest turn. Turns label the speakers You and Doc. One toolbar holds the source context, model choice and applicable lead-job and sharing actions.
+The page stays fixed while the conversation and chat list scroll independently; a chat opens at its latest turn. Turns label the speakers You and Doc. Doc writes plain text on the sheet; the partner's questions sit on a soft fill, with no bubbles or avatars. The band above the conversation holds the source context, model choice and applicable lead-job and sharing actions.
 
 ## On a computer
 
 Keep the question, answer and composer available as the partner reads the conversation. Conversation selection stays in the surrounding workspace. Long answers and artifacts scroll in their own context. Keep record context visible without filling the answer with system steps.
 
-Ask Doc is one flush surface, like Home and a deal's tabs: the chats, the conversation and any lead jobs sit side by side on hairline seams under one heading line, and the page never scrolls. Each pane scrolls itself and a solid line marks what is hidden past its edge. A wide table, written in an answer or drawn as a visual, slides sideways rather than breaking words.
+Three regions sit under the band and the page never scrolls: the 280px chats rail, the conversation on a 720px reading measure, and a context rail with the linked record and any lead jobs. Each region scrolls itself, and the context rail closes from the band. A wide table, written in an answer or drawn as a visual, slides sideways rather than breaking words.
 
 The chats pane searches every chat's name, questions and answers, and switches to Archived chats. Each chat's actions button renames, pins, archives or restores it and marks it read or unread; the chat's title in the heading also renames it. Clearing a name returns the first question. Pinned chats stay on top with a quiet pin, Archive offers Undo, and a still dot marks an answer the partner has not opened.
 
@@ -16,13 +16,13 @@ Typing or pasting outside a field goes into the composer, and `/` focuses it. In
 
 ## On a phone
 
-Keep chat and record context reachable without losing a drafted question. Preserve the draft when the partner leaves the composer to inspect a record or resumes the current chat.
+One column: the chats open as a drawer from the top bar, and the composer sits above the bottom menu. Keep chat and record context reachable without losing a drafted question. Preserve the draft when the partner leaves the composer to inspect a record or resumes the current chat.
 
 Lead jobs fold to one line above the composer, with how many need an answer, so the conversation keeps the screen; the partner opens them when needed, and opened they never cover the toolbar or the last strip of the conversation. On a touch screen a dense chart slides sideways so each bar stays a full tap target. On a turned phone the composer's tools share the text's line. ⌘/Ctrl+Shift+S opens and closes the chats drawer.
 
 ## A new chat
 
-Start with the partner's question and the exact active record when one was intentionally selected. Show the linked record’s name above the composer. A clean chat is a separate work surface. Draft text should not become a submitted question without the partner's action.
+Start with the partner's question and the exact active record when one was intentionally selected. Show the linked record as a tag in the composer. Send turns orange only once the composer holds text. A clean chat is a separate work surface. Draft text should not become a submitted question without the partner's action.
 
 An empty chat shows “What do you need?” at the top and the composer at the bottom, with a suggested prompt; after the first question its hint reads “Ask Doc”. On a phone the composer sits above the bottom menu. Chat uses three text sizes.
 
@@ -36,7 +36,7 @@ Copy answer sits beside the Doc label and Copy table above each table; a table p
 
 When the partner reads back while an answer arrives, or a new answer lands out of view, Jump to latest returns to it. An answer that finishes in a hidden tab adds a count to the tab title and, once the partner allows it after their first question, a notice that says only “Answer ready”; the notice never shows the chat title, question or answer. ⌘/Ctrl+F opens Find in chat in the toolbar row, with a match count and Enter and Shift+Enter to step.
 
-## Use brokerage knowledge and company templates
+## Use company knowledge and templates
 
 Use applicable current approved guidance for the task. A historical lesson remains evidence with its date and source. Show an exact preview of company-template output when the partner needs to assess it. Fill slots from exact known inputs and ask for missing values. Never publish private source documents with the preview. [Knowledge](knowledge.md)
 
@@ -58,7 +58,7 @@ Show the exact proposed action and its reviewed evidence. Separate approval of a
 
 ## Confirm a save
 
-Show the reviewed target, data and effect before the partner confirms. Distinguish work prepared in the chat from changes already made. If an ordered save leaves a partial result, show precisely what landed before proposing another action. A saved mail draft is available for the separate mailbox review. It is not a sent email. [Confirmed saves and receipts](../new-database.md#confirmed-saves-and-receipts)
+Each proposal is one decision card: the finding, the change and its source, then Confirm and Not now. Only the latest open card's Confirm is orange. Not now folds the card to one line that reopens it, and a confirmed card becomes its saved line. Show the reviewed target, data and effect before the partner confirms. Distinguish work prepared in the chat from changes already made. If an ordered save leaves a partial result, show precisely what landed before proposing another action. A saved mail draft is available for the separate mailbox review. It is not a sent email. [Confirmed saves and receipts](../new-database.md#confirmed-saves-and-receipts)
 
 ## Run several lead jobs in one chat
 

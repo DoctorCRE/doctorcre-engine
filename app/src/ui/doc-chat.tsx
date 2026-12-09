@@ -1,6 +1,8 @@
 import {
   type ChangeEvent,
+  createContext,
   useCallback,
+  useContext,
   useEffect,
   useEffectEvent,
   useId,
@@ -1017,6 +1019,7 @@ const sourceIcon = {
 const topbar = document.getElementById("docTopbar");
 const topbarStart = document.getElementById("docTopbarStart");
 const topbarTitle = document.getElementById("docTitle");
+const band = document.getElementById("docBand");
 
 function draftReviewHref(id: string) {
   return `/inbox/card/${encodeURIComponent(`reply_draft:${id}`)}`;
@@ -1224,7 +1227,7 @@ function FiledDocumentText({ record, file, onClose }: { record: DocumentSkill; f
   return (
     <dialog ref={dialog} className="dialog doc-chat__document-text" aria-labelledby={headingId} onClose={onClose}>
       <h2 id={headingId}>{file.name}</h2>
-      <button type="button" className="btn" onClick={() => dialog.current?.close()}>
+      <button type="button" className="v2-btn v2-btn--secondary" onClick={() => dialog.current?.close()}>
         Close document text
       </button>
       {!extraction_id ? (
@@ -1249,11 +1252,17 @@ const pickerKind = { deal: "Deal", lead: "Lead", client: "Client" };
 const linkedRecordName = { ...pickerKind, vendor: "Vendor", email: "Email" };
 type LinkedRecord = z.infer<typeof linkedRecordRef>;
 
+// Only the latest open decision in a thread is orange; older ones keep a neutral button.
+const DecisionLead = createContext(true);
+function usePrimaryClass() {
+  return useContext(DecisionLead) ? "v2-btn v2-btn--primary" : "v2-btn v2-btn--secondary";
+}
+
 function WorkflowRecordBadge({ record, label }: { record: LinkedRecord; label?: string | undefined }) {
   return (
     <div className="doc-chat__record-chips">
       <a
-        className="doc-chat__record-chip doc-chat__linked-record"
+        className="v2-tag doc-chat__linked-record"
         href={emailDestination[record.kind] + record.id}
         aria-label={`Linked ${record.kind}: ${label ?? linkedRecordName[record.kind]}`}
       >
@@ -1433,11 +1442,11 @@ function DocRecordPicker({
 }
 
 const proposalCopy = {
-  preference: { save: "Save preference", saved: "Saved preference" },
-  note: { what: "Note on", save: "Save note", saved: "Saved note on" },
-  next_step: { what: "Next step on", save: "Save next step", saved: "Saved next step on" },
-  reply_draft: { what: "Reply to", save: "Save draft and open review", saved: "Saved reply to" },
-  reply_revision: { what: "Revision of", save: "Save revision", saved: "Saved revision of" },
+  preference: { saved: "Saved preference" },
+  note: { what: "Note on", saved: "Saved note on" },
+  next_step: { what: "Next step on", saved: "Saved next step on" },
+  reply_draft: { what: "Reply to", saved: "Saved reply to" },
+  reply_revision: { what: "Revision of", saved: "Saved revision of" },
 };
 
 function keptSavedDraft(result: Confirmation) {
@@ -1544,7 +1553,7 @@ function ReplyExplanation({ explanation }: { explanation: z.infer<typeof whyDocA
         : `Draft saved · Version ${outcome.version}`;
   const href = outcome.kind !== "proposed" && outcome.href ? recordHref(outcome.href) : undefined;
   return (
-    <details className="doc-chat__proposal">
+    <details className="doc-chat__why">
       <summary>Why Doc acted</summary>
       <dl>
         <dt>Action</dt>
@@ -1694,10 +1703,15 @@ function WaitingQuestion({
             />
           </label>
           <div className="doc-chat__waiting-actions">
-            <button type="button" className="btn" disabled={busy} onClick={() => setQuestion(null)}>
+            <button
+              type="button"
+              className="v2-btn v2-btn--secondary"
+              disabled={busy}
+              onClick={() => setQuestion(null)}
+            >
               Cancel
             </button>
-            <button type="submit" className="btn" disabled={busy || !validQuestion(question)}>
+            <button type="submit" className="v2-btn v2-btn--secondary" disabled={busy || !validQuestion(question)}>
               Save
             </button>
           </div>
@@ -1710,7 +1724,7 @@ function WaitingQuestion({
             {editable && (
               <button
                 type="button"
-                className="btn"
+                className="v2-btn v2-btn--secondary"
                 ref={editButton}
                 disabled={busy}
                 onClick={() => {
@@ -1721,7 +1735,7 @@ function WaitingQuestion({
                 Edit
               </button>
             )}
-            <button type="button" className="btn" disabled={busy} onClick={onRemove}>
+            <button type="button" className="v2-btn v2-btn--secondary" disabled={busy} onClick={onRemove}>
               Remove
             </button>
           </>
@@ -1774,7 +1788,7 @@ function TurnStatus({
           ? "Doc couldn’t finish this question. Attach the files again and send a new question."
           : turn.failure_reason?.trim() || "Doc couldn’t answer."}
         {onResend && (
-          <button className="btn" type="button" disabled={busy} onClick={onResend}>
+          <button className="v2-btn v2-btn--secondary" type="button" disabled={busy} onClick={onResend}>
             Retry
           </button>
         )}
@@ -2012,7 +2026,12 @@ function ShareChatDialog({ chatId, onClose }: { chatId: string; onClose(): void 
     >
       <header>
         <h2 id={heading}>Share read-only copy</h2>
-        <button type="button" className="btn" disabled={busy && !!list} onClick={() => dialog.current?.close()}>
+        <button
+          type="button"
+          className="v2-btn v2-btn--secondary"
+          disabled={busy && !!list}
+          onClick={() => dialog.current?.close()}
+        >
           Close
         </button>
       </header>
@@ -2023,7 +2042,7 @@ function ShareChatDialog({ chatId, onClose }: { chatId: string; onClose(): void 
             {list.recipients.length === 0 && <p>No partner is available for sharing.</p>}
             {list.recipients.map((recipient) => (
               <button
-                className="btn"
+                className="v2-btn v2-btn--secondary"
                 disabled={busy}
                 type="button"
                 key={recipient.id}
@@ -2041,7 +2060,12 @@ function ShareChatDialog({ chatId, onClose }: { chatId: string; onClose(): void 
                 </h3>
                 <p>Check the questions and answers below, including any text you typed or pasted.</p>
                 <SharedTurns copy={preview.copy} preview />
-                <button className="btn" type="button" disabled={busy || !preview.copy.turns.length} onClick={confirm}>
+                <button
+                  className="v2-btn v2-btn--secondary"
+                  type="button"
+                  disabled={busy || !preview.copy.turns.length}
+                  onClick={confirm}
+                >
                   Confirm share
                 </button>
               </div>
@@ -2058,7 +2082,12 @@ function ShareChatDialog({ chatId, onClose }: { chatId: string; onClose(): void 
                           <time dateTime={created_at}>{shareTime.format(new Date(created_at))}</time>
                         </div>
                       </div>
-                      <button className="btn" type="button" disabled={busy} onClick={() => revoke(share_id)}>
+                      <button
+                        className="v2-btn v2-btn--secondary"
+                        type="button"
+                        disabled={busy}
+                        onClick={() => revoke(share_id)}
+                      >
                         Revoke
                       </button>
                     </li>
@@ -2069,7 +2098,11 @@ function ShareChatDialog({ chatId, onClose }: { chatId: string; onClose(): void 
           </>
         ) : (
           !busy && (
-            <button className="btn" type="button" onClick={() => void run("Shares couldn’t be loaded.", loadShares)}>
+            <button
+              className="v2-btn v2-btn--secondary"
+              type="button"
+              onClick={() => void run("Shares couldn’t be loaded.", loadShares)}
+            >
               Retry loading shares
             </button>
           )
@@ -2158,7 +2191,7 @@ function SharedChat({ id, onUnavailable }: { id: string; onUnavailable(): void }
           </div>
           <div className="doc-chat__actions">
             <button
-              className="btn"
+              className="v2-btn v2-btn--secondary"
               type="button"
               disabled={busy || !view.copy.turns.length}
               onClick={() => void continueChat(view.copy)}
@@ -2169,7 +2202,11 @@ function SharedChat({ id, onUnavailable }: { id: string; onUnavailable(): void }
         </>
       )}
       {view.kind === "failed" && (
-        <button className="btn" type="button" onClick={() => lifetime.current && void read(lifetime.current.signal)}>
+        <button
+          className="v2-btn v2-btn--secondary"
+          type="button"
+          onClick={() => lifetime.current && void read(lifetime.current.signal)}
+        >
           Retry loading
         </button>
       )}
@@ -2178,6 +2215,7 @@ function SharedChat({ id, onUnavailable }: { id: string; onUnavailable(): void }
 }
 
 function DocApprovalCard({ scope, onDecided }: { scope: ApprovalScope; onDecided: () => void }) {
+  const primary = usePrimaryClass();
   const request = useRef<AbortController | null>(null);
   const [pending, setPending] = useState<{ decision: ApprovalDecision; idempotency_key: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -2215,27 +2253,25 @@ function DocApprovalCard({ scope, onDecided }: { scope: ApprovalScope; onDecided
   if (refusal) return <p role="status">{refusal}</p>;
   const previewUnavailable = scope.capability === "file_write" && !scope.file_write && !scope.file;
   return (
-    <section className="doc-chat__proposal doc-chat__approval" aria-labelledby={`approval-${scope.id}`}>
+    <section
+      className="v2-decision-card doc-chat__proposal doc-chat__approval"
+      aria-labelledby={`approval-${scope.id}`}
+    >
       <h2 id={`approval-${scope.id}`}>Approve Doc action</h2>
       <ApprovalDetails scope={scope} />
       {previewUnavailable && <p role="status">The exact file preview is unavailable.</p>}
       <div className="doc-chat__approval-actions">
         {pending ? (
-          <button
-            className="btn btn-primary"
-            type="button"
-            disabled={busy}
-            onClick={() => void submit(pending.decision)}
-          >
+          <button className={primary} type="button" disabled={busy} onClick={() => void submit(pending.decision)}>
             {busy ? "Saving decision…" : "Retry approval"}
           </button>
         ) : (
           <>
-            <button className="btn" type="button" onClick={() => void submit("deny")}>
+            <button className="v2-btn v2-btn--secondary" type="button" onClick={() => void submit("deny")}>
               Deny
             </button>
             <button
-              className="btn btn-primary"
+              className={primary}
               type="button"
               disabled={previewUnavailable}
               onClick={() => void submit("approve")}
@@ -2457,6 +2493,7 @@ function EmailDraftCard({
   onRevise: ((draft: EmailDraft) => void) | undefined;
   onOutreachRefused: () => void;
 }) {
+  const primary = usePrimaryClass();
   const actionStorage = useCallback((id: string) => storage("doc-email-action", id), [storage]);
   const [updated, setUpdated] = useState<EmailDraft>();
   const [notice, setNotice] = useState<EmailNotice | undefined>(() => {
@@ -2653,7 +2690,7 @@ function EmailDraftCard({
       ? notice.holdReason || vendorOutreach?.hold_reason || recipientBlocked
       : notice?.text;
   return (
-    <section className="doc-chat__proposal doc-chat__email" aria-label="Email draft">
+    <section className="v2-decision-card doc-chat__proposal doc-chat__email" aria-label="Email draft">
       <h3>Email draft</h3>
       <p className="doc-chat__proposal-for">
         Email from your CARR mailbox · saved to{" "}
@@ -2714,7 +2751,7 @@ function EmailDraftCard({
       {noticeText && <p role="alert">{noticeText}</p>}
       {notice?.kind === "stale" && (
         <div className="doc-chat__waiting-actions">
-          <button type="button" className="btn" disabled={busy || disabled} onClick={loadLatest}>
+          <button type="button" className="v2-btn v2-btn--secondary" disabled={busy || disabled} onClick={loadLatest}>
             Load latest draft
           </button>
         </div>
@@ -2724,7 +2761,7 @@ function EmailDraftCard({
           {onRevise && (
             <button
               type="button"
-              className="btn"
+              className="v2-btn v2-btn--secondary"
               onClick={() => save("edit")}
               disabled={locked || (chooseVendorRecipients && !recipientsEligible)}
             >
@@ -2732,13 +2769,18 @@ function EmailDraftCard({
             </button>
           )}
           {check && check.kind !== "retry" ? (
-            <button type="button" className="btn" onClick={() => submit(check)} disabled={busy || disabled}>
+            <button
+              type="button"
+              className="v2-btn v2-btn--secondary"
+              onClick={() => submit(check)}
+              disabled={busy || disabled}
+            >
               {emailCheckLabel[check.kind]}
             </button>
           ) : (
             <button
               type="button"
-              className="btn btn-primary"
+              className={primary}
               onClick={() => save("approval")}
               disabled={locked || (chooseVendorRecipients && !recipientsEligible)}
             >
@@ -2776,13 +2818,18 @@ function EmailDraftCard({
                 )}
                 {copy.outcome === "failed" && reason && <small>{reason}</small>}
                 {replay ? (
-                  <button type="button" className="btn" disabled={busy || disabled} onClick={() => submit(replay)}>
+                  <button
+                    type="button"
+                    className="v2-btn v2-btn--secondary"
+                    disabled={busy || disabled}
+                    onClick={() => submit(replay)}
+                  >
                     Check retry
                   </button>
                 ) : copy.outcome === "failed" && copy.retry_eligible && previous ? (
                   <button
                     type="button"
-                    className="btn"
+                    className="v2-btn v2-btn--secondary"
                     disabled={locked}
                     onClick={() =>
                       submit({
@@ -3191,7 +3238,7 @@ function AppliedPlanLine({
           !undone &&
           state !== "changed" && (
             <button
-              className="btn"
+              className="v2-btn v2-btn--secondary"
               type="button"
               aria-label={`${undoLabel} ${identity}`}
               onClick={() => void revert()}
@@ -3352,7 +3399,7 @@ function TurnEmailCard({
       readback === "failed" && (
         <p role="alert">
           Doc couldn’t open the saved email draft.{" "}
-          <button className="btn" type="button" onClick={() => setReadback(undefined)}>
+          <button className="v2-btn v2-btn--secondary" type="button" onClick={() => setReadback(undefined)}>
             Retry loading email draft
           </button>
         </p>
@@ -3462,6 +3509,7 @@ function LocalFilingCard({
   pendingApproval?: string | undefined;
   retryApproval?: string | undefined;
 }) {
+  const primary = usePrimaryClass();
   const [filing, setFiling] = useState<z.infer<typeof localFiling>>();
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
@@ -3533,7 +3581,7 @@ function LocalFilingCard({
   }
   if (state === "review" && pendingApproval === approval_id) return null;
   return (
-    <section className="doc-chat__proposal" aria-label="Local folder save">
+    <section className="v2-decision-card doc-chat__proposal" aria-label="Local folder save">
       {deal && (
         <p>
           Saved to Deal · <a href={deal.href}>Open filed document</a>
@@ -3557,7 +3605,7 @@ function LocalFilingCard({
               </details>
               <button
                 type="button"
-                className="btn btn-primary"
+                className={primary}
                 disabled={(!reviewed && retryApproval !== approval_id) || busy}
                 onClick={() => void decide("approve")}
               >
@@ -3567,7 +3615,12 @@ function LocalFilingCard({
                     ? "Confirm Deal and local folder"
                     : "Confirm local folder"}
               </button>
-              <button type="button" className="btn" disabled={busy} onClick={() => void decide("deny")}>
+              <button
+                type="button"
+                className="v2-btn v2-btn--secondary"
+                disabled={busy}
+                onClick={() => void decide("deny")}
+              >
                 Decline local save
               </button>
             </>
@@ -3585,7 +3638,11 @@ function LocalFilingCard({
           )}
           {local.state === "denied" && <p>Local save declined.</p>}
           {(freshPath || expired) && awaitingBoth && onChoosePath && (
-            <button className="btn" type="button" onClick={() => onChoosePath(target?.relative_path)}>
+            <button
+              className="v2-btn v2-btn--secondary"
+              type="button"
+              onClick={() => onChoosePath(target?.relative_path)}
+            >
               {expired ? "Review local folder again" : "Choose a new filename"}
             </button>
           )}
@@ -3595,7 +3652,12 @@ function LocalFilingCard({
             </label>
           )}
           {!awaitingBoth && (local.state === "failed" || reason === "mac_offline" || reason === "receipt_pending") && (
-            <button type="button" className="btn" disabled={busy || (freshPath && !path.trim())} onClick={retry}>
+            <button
+              type="button"
+              className="v2-btn v2-btn--secondary"
+              disabled={busy || (freshPath && !path.trim())}
+              onClick={retry}
+            >
               Retry local save only
             </button>
           )}
@@ -3625,6 +3687,7 @@ function SkillResultCard({
   macFolder: DocLink["localFolder"];
   localFilingId: string | undefined;
 }) {
+  const primary = usePrimaryClass();
   const [preview, setPreview] = useState<WebsitePreview>({ kind: "closed" });
   const [reviewed, setReviewed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -3822,7 +3885,7 @@ function SkillResultCard({
     (filed?.kind === "document_template" ? filed.operation_id : undefined) ??
     (localOperation === undefined ? localFilingId : localOperation);
   return (
-    <section className="doc-chat__proposal">
+    <section className="v2-decision-card doc-chat__proposal">
       {template && (
         <>
           <p>
@@ -3856,7 +3919,12 @@ function SkillResultCard({
             <p className="doc-chat__saved" data-tone="ok">
               Client website published
             </p>
-            <a className="btn" href={filed.client_portal_url} target="_blank" rel="noopener noreferrer">
+            <a
+              className="v2-btn v2-btn--secondary"
+              href={filed.client_portal_url}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
               Open published website
             </a>
           </>
@@ -3879,12 +3947,12 @@ function SkillResultCard({
           {publication && <p>Website name · {artifact.slug}</p>}
           {workbook && <p>{artifact.name}</p>}
           {workbook || template ? (
-            <button className="btn" type="button" disabled={busy} onClick={() => void openFile()}>
+            <button className="v2-btn v2-btn--secondary" type="button" disabled={busy} onClick={() => void openFile()}>
               {workbook ? "Open comparison workbook" : "Download preview"}
             </button>
           ) : (
             <button
-              className="btn"
+              className="v2-btn v2-btn--secondary"
               type="button"
               aria-expanded={preview.kind === "ready"}
               disabled={busy || preview.kind === "loading"}
@@ -3919,7 +3987,7 @@ function SkillResultCard({
             >
               {template && !pendingKey && (
                 <button
-                  className="btn"
+                  className="v2-btn v2-btn--secondary"
                   type="button"
                   disabled={busy}
                   onClick={() => {
@@ -3930,7 +3998,7 @@ function SkillResultCard({
                   Decline
                 </button>
               )}
-              <button className="btn btn-primary" type="submit" disabled={!canConfirm || busy}>
+              <button className={primary} type="submit" disabled={!canConfirm || busy}>
                 {template && macFolder?.status === "ready" && !pendingKey ? "Save to Deal" : confirmLabel}
               </button>
             </form>
@@ -3950,16 +4018,26 @@ function SkillResultCard({
                 Local filename{" "}
                 <input value={localPath} onChange={(event) => setLocalPath(event.currentTarget.value)} required />
               </label>
-              <button className="btn" type="submit" disabled={busy || !reviewed}>
+              <button className="v2-btn v2-btn--secondary" type="submit" disabled={busy || !reviewed}>
                 Review local target
               </button>
             </form>
           ) : (
             <>
-              <button className="btn" type="button" disabled={busy} onClick={() => setLocalChoice("local_only")}>
+              <button
+                className="v2-btn v2-btn--secondary"
+                type="button"
+                disabled={busy}
+                onClick={() => setLocalChoice("local_only")}
+              >
                 Save to Local Folder
               </button>
-              <button className="btn" type="button" disabled={busy || !dealName} onClick={() => setLocalChoice("both")}>
+              <button
+                className="v2-btn v2-btn--secondary"
+                type="button"
+                disabled={busy || !dealName}
+                onClick={() => setLocalChoice("both")}
+              >
                 Save to Deal + Local Synced Folder
               </button>
             </>
@@ -4000,6 +4078,7 @@ function ProposalEditor({
   onSaved: (result: Confirmation) => void;
   onAccessRefused: () => void;
 }) {
+  const primary = usePrimaryClass();
   const [draft, setDraft] = useState(() => readProposalDraft(storage, suggestion));
   const [notice, setNotice] = useState<ReturnType<typeof proposalRefusal> | null>(() =>
     draft.idempotency_key ? { text: saveUncertain } : null,
@@ -4011,12 +4090,7 @@ function ProposalEditor({
   const target = kind === "preference" || kind === "save_plan" ? null : suggestion.target;
   const selected = kind === "save_plan" && "lines" in edits ? planSelection(suggestion, edits) : null;
   const targetHref = target && recordHref(target.href);
-  const saveLabel =
-    kind === "save_plan"
-      ? "Approve selected changes"
-      : kind === "preference" && suggestion.value === null
-        ? "Reset preference"
-        : proposalCopy[kind].save;
+  const [deferred, setDeferred] = useState(false);
 
   useEffect(() => () => request.current?.abort(), []);
 
@@ -4077,9 +4151,26 @@ function ProposalEditor({
     return notice?.fields?.includes(field) ? <p role="alert">{notice.text}</p> : null;
   }
 
+  if (deferred)
+    return (
+      <p className="doc-chat__saved">
+        <span>
+          Not now ·{" "}
+          {kind === "save_plan"
+            ? "Proposed changes"
+            : kind === "preference"
+              ? preferenceSummary(suggestion)
+              : `${proposalCopy[kind].what} ${suggestion.target.label}`}
+        </span>
+        <button className="v2-btn v2-btn--quiet" type="button" onClick={() => setDeferred(false)}>
+          Review
+        </button>
+      </p>
+    );
+
   return (
     <form
-      className="doc-chat__proposal"
+      className="v2-decision-card doc-chat__proposal"
       aria-labelledby={kind === "save_plan" ? `plan-${turnId}` : undefined}
       onSubmit={(event) => {
         event.preventDefault();
@@ -4182,13 +4273,14 @@ function ProposalEditor({
             <span>Yours</span>
           </>
         )}
-        <button
-          className="btn btn-primary"
-          type="submit"
-          disabled={saving || notice?.requiresReview || selected?.length === 0}
-        >
-          {saving ? "Saving…" : idempotency_key ? (kind === "save_plan" ? "Retry" : "Retry save") : saveLabel}
+        <button className={primary} type="submit" disabled={saving || notice?.requiresReview || selected?.length === 0}>
+          {saving ? "Saving…" : idempotency_key ? (kind === "save_plan" ? "Retry" : "Retry save") : "Confirm"}
         </button>
+        {!idempotency_key && !saving && (
+          <button className="v2-btn v2-btn--quiet" type="button" onClick={() => setDeferred(true)}>
+            Not now
+          </button>
+        )}
       </div>
     </form>
   );
@@ -4278,7 +4370,7 @@ function KnowledgeRows({
             </label>
           ))}
           <button
-            className="btn"
+            className="v2-btn v2-btn--secondary"
             type="button"
             onClick={() => {
               setKeys(keys.filter((_, position) => position !== index));
@@ -4290,7 +4382,7 @@ function KnowledgeRows({
         </fieldset>
       ))}
       <button
-        className="btn"
+        className="v2-btn v2-btn--secondary"
         type="button"
         onClick={() => {
           setKeys([...keys, crypto.randomUUID()]);
@@ -4314,6 +4406,8 @@ function KnowledgeDraftCard({
   storage: TextDraft;
   onSaved: (result: KnowledgeReceipt) => void;
 }) {
+  const primary = usePrimaryClass();
+  const [deferred, setDeferred] = useState(false);
   const [draft, setDraft] = useState<KnowledgeDraftState>(() => {
     return knowledgeDraftState.safeParse(readDraftJson(storage.read())).data ?? { state: "editing", edits: {} };
   });
@@ -4498,8 +4592,21 @@ function KnowledgeDraftCard({
   }
 
   const titleId = `knowledge-draft-${turnId}`;
+  if (deferred)
+    return (
+      <p className="doc-chat__saved">
+        <span>Not now · Knowledge draft · {words(proposal.knowledge_kind)}</span>
+        <button className="v2-btn v2-btn--quiet" type="button" onClick={() => setDeferred(false)}>
+          Review
+        </button>
+      </p>
+    );
   return (
-    <section className="doc-chat__proposal doc-chat__knowledge" aria-labelledby={titleId} aria-busy={saving}>
+    <section
+      className="v2-decision-card doc-chat__proposal doc-chat__knowledge"
+      aria-labelledby={titleId}
+      aria-busy={saving}
+    >
       <h3 id={titleId}>Knowledge draft</h3>
       <p>{words(proposal.knowledge_kind)}</p>
       <p className="doc-chat__proposal-for">Review the content and sources before saving to shared Knowledge.</p>
@@ -4559,7 +4666,7 @@ function KnowledgeDraftCard({
                 ),
               )}
             </ul>
-            <button className="btn" type="button" onClick={() => changeArray("concept_links", [])}>
+            <button className="v2-btn v2-btn--secondary" type="button" onClick={() => changeArray("concept_links", [])}>
               Remove concept links
             </button>
           </div>
@@ -4574,23 +4681,26 @@ function KnowledgeDraftCard({
       <div className="doc-chat__knowledge-actions">
         {draft.state === "editing" ? (
           <>
-            <button className="btn btn-primary" type="button" onClick={() => confirm("save_draft")}>
+            <button className={primary} type="button" onClick={() => confirm("save_draft")}>
               Save draft for review
             </button>
-            <button className="btn" type="button" onClick={() => confirm("approve_live")}>
+            <button className="v2-btn v2-btn--secondary" type="button" onClick={() => confirm("approve_live")}>
               Approve live now
+            </button>
+            <button className="v2-btn v2-btn--quiet" type="button" onClick={() => setDeferred(true)}>
+              Not now
             </button>
           </>
         ) : (
           !saving && (
             <>
               {draft.state === "submitted" && (
-                <button className="btn btn-primary" type="button" onClick={() => void submit(draft.command)}>
+                <button className={primary} type="button" onClick={() => void submit(draft.command)}>
                   Retry
                 </button>
               )}
               <button
-                className="btn"
+                className="v2-btn v2-btn--secondary"
                 type="button"
                 onClick={() => {
                   if (draft.state === "reconcile") write({ state: "editing", edits });
@@ -4694,7 +4804,12 @@ function EditQuestion({ chatId, turn, onClose }: { chatId: string; turn: Turn; o
     >
       <header>
         <strong id="docEditTitle">Edit from here</strong>
-        <button type="button" className="btn" disabled={busy} onClick={() => dialog.current?.close()}>
+        <button
+          type="button"
+          className="v2-btn v2-btn--secondary"
+          disabled={busy}
+          onClick={() => dialog.current?.close()}
+        >
           Cancel
         </button>
       </header>
@@ -4740,14 +4855,14 @@ function EditQuestion({ chatId, turn, onClose }: { chatId: string; turn: Turn; o
         {review ? (
           <button
             type="button"
-            className="btn btn-primary"
+            className="v2-btn v2-btn--primary"
             disabled={busy}
             onClick={() => void submit(review.review_token)}
           >
             {review.pending_turns.length ? "Stop pending questions and send" : "Send revised question"}
           </button>
         ) : (
-          <button type="submit" className="btn btn-primary" disabled={busy || !validQuestion(question)}>
+          <button type="submit" className="v2-btn v2-btn--primary" disabled={busy || !validQuestion(question)}>
             Send revised question
           </button>
         )}
@@ -4799,7 +4914,7 @@ function LeadJobAnswer({
         Answer for Doc
         <textarea ref={input} value={answer} rows={2} onChange={(event) => setAnswer(event.currentTarget.value)} />
       </label>
-      <button className="btn btn-primary" type="submit" disabled={busy || !validQuestion(answer)}>
+      <button className="v2-btn v2-btn--secondary" type="submit" disabled={busy || !validQuestion(answer)}>
         Send answer
       </button>
     </form>
@@ -4918,7 +5033,7 @@ function LeadJobs({
   const waiting = jobs.filter((job) => job.state === "needs_answer").length;
 
   return (
-    <aside id="docLeadJobs" className="doc-chat__lead-jobs" aria-label="Lead jobs" data-shown={expanded || undefined}>
+    <section id="docLeadJobs" className="doc-chat__lead-jobs" aria-label="Lead jobs" data-shown={expanded || undefined}>
       <div className="doc-chat__jobs-head">
         <h2>Lead jobs</h2>
         {jobs.length > 0 && (
@@ -4929,7 +5044,7 @@ function LeadJobs({
         )}
         {!parent && (
           <button
-            className="btn btn-quiet doc-chat__jobs-toggle"
+            className="v2-btn v2-btn--quiet doc-chat__jobs-toggle"
             type="button"
             aria-expanded={expanded}
             aria-controls="docLeadJobs"
@@ -4967,7 +5082,7 @@ function LeadJobs({
                   <span>{[label, city].filter(Boolean).join(" · ")}</span>
                   <button
                     type="button"
-                    className="btn"
+                    className="v2-btn v2-btn--secondary"
                     aria-label={`Remove ${label}`}
                     disabled={busy}
                     onClick={() => setLeads((rows) => rows.filter((row) => row.ref.id !== ref.id))}
@@ -4979,12 +5094,17 @@ function LeadJobs({
             </ul>
           )}
           <div className="doc-chat__job-actions">
-            <button type="button" className="btn" disabled={busy || leads.length >= 5} onClick={() => setPicking(true)}>
+            <button
+              type="button"
+              className="v2-btn v2-btn--secondary"
+              disabled={busy || leads.length >= 5}
+              onClick={() => setPicking(true)}
+            >
               Pick a lead
             </button>
             <button
               type="submit"
-              className="btn btn-primary"
+              className="v2-btn v2-btn--secondary"
               disabled={busy || !leads.length || !validQuestion(prompt)}
             >
               Queue lead jobs
@@ -5004,7 +5124,7 @@ function LeadJobs({
         <section className="doc-chat__job-detail" aria-label={`Job #${opened.queue_position}`}>
           <div className="doc-chat__job-heading">
             <h3>Job #{opened.queue_position}</h3>
-            <button className="btn" type="button" onClick={() => setSelected(undefined)}>
+            <button className="v2-btn v2-btn--secondary" type="button" onClick={() => setSelected(undefined)}>
               Close job
             </button>
           </div>
@@ -5039,7 +5159,7 @@ function LeadJobs({
                 </a>
                 {(job.question || job.result) && (
                   <button
-                    className="btn"
+                    className="v2-btn v2-btn--secondary"
                     type="button"
                     aria-expanded={opened === job}
                     onClick={() => setSelected(opened === job ? undefined : job.id)}
@@ -5048,13 +5168,18 @@ function LeadJobs({
                   </button>
                 )}
                 {job.state === "failed" && !retried.has(job.id) && (
-                  <button className="btn" type="button" disabled={busy} onClick={() => change(job, { kind: "retry" })}>
+                  <button
+                    className="v2-btn v2-btn--secondary"
+                    type="button"
+                    disabled={busy}
+                    onClick={() => change(job, { kind: "retry" })}
+                  >
                     Retry
                   </button>
                 )}
                 {activeChild(job) && (
                   <button
-                    className="btn btn-quiet"
+                    className="v2-btn v2-btn--quiet"
                     type="button"
                     disabled={busy}
                     onClick={() => change(job, { kind: "cancel" })}
@@ -5067,7 +5192,7 @@ function LeadJobs({
           ))}
         </ol>
       )}
-    </aside>
+    </section>
   );
 }
 
@@ -5080,6 +5205,7 @@ function DocChat() {
   const [shareUnavailable, setShareUnavailable] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [chatsOpen, setChatsOpen] = useState(false);
+  const [contextOpen, setContextOpen] = useState(true);
   const [title, setTitle] = useState("");
   const [outreachRead, setOutreachRead] = useState<{ generation: number; session: RecordSkillSession }>();
   const [outreachGeneration, setOutreachGeneration] = useState(0);
@@ -5220,6 +5346,18 @@ function DocChat() {
         ? "One record is no longer available. Remove a pick and add a replacement."
         : null;
   const activeTurn = currentTurn(turns);
+  const contextShown = ready && (!!linked || (!!id && (jobs.length > 0 || !!addingJobsFor)));
+  const leadDecisionTurn = turns
+    .filter(
+      (turn) =>
+        !turn.second_opinion_of &&
+        !turn.confirmation &&
+        (turn.approval ||
+          turn.email_draft ||
+          turn.local_filing_id ||
+          (turn.answer?.kind === "answer" && (turn.answer.proposal || turn.answer.artifact))),
+    )
+    .at(-1)?.id;
   const waiting = latest?.state === "waiting";
   const pendingTurnId = waiting ? latest.id : activeTurn?.id;
   const stopTurn = question === "" ? activeTurn : undefined;
@@ -6216,14 +6354,17 @@ function DocChat() {
   const sharedBy = partner === "joe" ? "Dell" : partner === "dell" ? "Joe" : "your partner";
   const newChat = (placement: "topbar" | "list") => (
     <a
-      className={placement === "topbar" ? "doc-chat__icon doc-chat__topbar-new" : "doc-chat__icon doc-chat__list-new"}
+      className={
+        placement === "topbar" ? "doc-chat__icon doc-chat__topbar-new" : "v2-btn v2-btn--secondary doc-chat__list-new"
+      }
       href={chatHref(null)}
-      aria-label="New chat"
+      aria-label={placement === "topbar" ? "New chat" : undefined}
       title={`New chat (${shortcutLabel("O", true)})`}
       aria-keyshortcuts={shortcutKeys("O", true)}
       onClick={forgetNewChatDraft}
     >
       <Icon path={icons.newChat} />
+      {placement === "list" && <span>New chat</span>}
     </a>
   );
 
@@ -6264,91 +6405,119 @@ function DocChat() {
     return (
       <>
         <section aria-label="Conversation">
-          {/* Source, model and visibility share one toolbar row above the conversation (flows B4); it holds its place while a chat loads. */}
-          {!ready && <div className="doc-chat__actions doc-chat__toolbar" />}
-          {ready && (
-            <div className="doc-chat__actions doc-chat__toolbar" data-finding={findRequest > 0 || undefined}>
-              {findRequest > 0 && (
-                <FindBar pane={conversationPane} revision={turns} focusRequest={findRequest} onClose={closeFind} />
-              )}
-              {draftId && (
-                <a className="doc-chat__action" href={draftReviewHref(draftId)}>
-                  {reviewReason ? "Open fresh review" : "Open reply review"}
-                </a>
-              )}
-              {initialInvoice && (
-                <a className="doc-chat__action" href={`/invoices?invoice=${encodeURIComponent(initialInvoice.key)}`}>
-                  Open invoice
-                </a>
-              )}
-              {forkedFrom && (
-                <a className="doc-chat__action doc-chat__previous" href={chatHref(forkedFrom.conversation_id)}>
-                  Open previous version
-                </a>
-              )}
-              {outreachKind && outreachId && (
-                <span className="doc-chat__origin">
-                  <a className="doc-chat__action" href={emailDestination[outreachKind] + outreachId}>
-                    Started from {outreachOrigin?.record.label ?? `this ${outreachKind}`}
-                  </a>
-                  {origin && origin.kind === "deal" && ` · ${dealSkillNames[origin.skill]}`}
-                </span>
-              )}
-              {id && (
-                <button
-                  className="doc-chat__icon"
-                  type="button"
-                  aria-label="Find in chat"
-                  title={`Find in chat (${shortcutLabel("F")})`}
-                  aria-keyshortcuts={shortcutKeys("F")}
-                  onClick={openFind}
-                >
-                  <Icon path={icons.find} />
-                </button>
-              )}
-              {modelPicker &&
-                (() => {
-                  const modelLabel =
-                    chosenModel?.label ??
-                    (firstChoice && firstReport ? providerNames[firstChoice.provider] : "Choose model");
-                  return (
-                    <button
-                      className="btn btn-quiet doc-chat__model-trigger"
-                      ref={modelPickerButton}
-                      type="button"
-                      aria-label={`Choose Doc model: ${modelLabel}`}
-                      title="Choose Doc model"
-                      aria-haspopup="dialog"
-                      onClick={() => setModelPickerOpen(true)}
-                    >
-                      {modelLabel}
-                    </button>
-                  );
-                })()}
-              {id && (
-                <>
-                  {childParent && (
-                    <button
-                      className="btn btn-quiet"
-                      type="button"
-                      aria-expanded={!!addingJobsFor}
-                      onClick={() => setAddingJobsFor(addingJobsFor ? undefined : childParent)}
-                    >
-                      {addingJobsFor ? "Close lead job form" : "Add lead jobs"}
-                    </button>
-                  )}
-                  <button
-                    className="btn btn-quiet"
-                    type="button"
-                    aria-haspopup="dialog"
-                    onClick={() => setSharing(true)}
-                  >
-                    Share read-only copy
-                  </button>
-                </>
-              )}
-            </div>
-          )}
+          {/* Source, model and sharing sit in the band above the conversation; it holds its place while a chat loads. */}
+          {(() => {
+            const toolbar = (
+              <>
+                {!ready && <div className="doc-chat__actions doc-chat__toolbar" />}
+                {ready && (
+                  <div className="doc-chat__actions doc-chat__toolbar" data-finding={findRequest > 0 || undefined}>
+                    {findRequest > 0 && (
+                      <FindBar
+                        pane={conversationPane}
+                        revision={turns}
+                        focusRequest={findRequest}
+                        onClose={closeFind}
+                      />
+                    )}
+                    {draftId && (
+                      <a className="doc-chat__action" href={draftReviewHref(draftId)}>
+                        {reviewReason ? "Open fresh review" : "Open reply review"}
+                      </a>
+                    )}
+                    {initialInvoice && (
+                      <a
+                        className="doc-chat__action"
+                        href={`/invoices?invoice=${encodeURIComponent(initialInvoice.key)}`}
+                      >
+                        Open invoice
+                      </a>
+                    )}
+                    {forkedFrom && (
+                      <a className="doc-chat__action doc-chat__previous" href={chatHref(forkedFrom.conversation_id)}>
+                        Open previous version
+                      </a>
+                    )}
+                    {outreachKind && outreachId && (
+                      <span className="doc-chat__origin">
+                        <a className="doc-chat__action" href={emailDestination[outreachKind] + outreachId}>
+                          Started from {outreachOrigin?.record.label ?? `this ${outreachKind}`}
+                        </a>
+                        {origin && origin.kind === "deal" && ` · ${dealSkillNames[origin.skill]}`}
+                      </span>
+                    )}
+                    {id && (
+                      <button
+                        className="doc-chat__icon"
+                        type="button"
+                        aria-label="Find in chat"
+                        title={`Find in chat (${shortcutLabel("F")})`}
+                        aria-keyshortcuts={shortcutKeys("F")}
+                        onClick={openFind}
+                      >
+                        <Icon path={icons.find} />
+                      </button>
+                    )}
+                    {contextShown && (
+                      <button
+                        className="v2-btn v2-btn--quiet v2-btn--icon doc-chat__context-toggle"
+                        type="button"
+                        aria-label="Context"
+                        title="Context"
+                        aria-controls="docContext"
+                        aria-expanded={contextOpen}
+                        onClick={() => setContextOpen(!contextOpen)}
+                      >
+                        <Icon path={icons.pane} />
+                      </button>
+                    )}
+                    {modelPicker &&
+                      (() => {
+                        const modelLabel =
+                          chosenModel?.label ??
+                          (firstChoice && firstReport ? providerNames[firstChoice.provider] : "Choose model");
+                        return (
+                          <button
+                            className="v2-btn v2-btn--quiet doc-chat__model-trigger"
+                            ref={modelPickerButton}
+                            type="button"
+                            aria-label={`Choose Doc model: ${modelLabel}`}
+                            title="Choose Doc model"
+                            aria-haspopup="dialog"
+                            onClick={() => setModelPickerOpen(true)}
+                          >
+                            {modelLabel}
+                          </button>
+                        );
+                      })()}
+                    {id && (
+                      <>
+                        {childParent && (
+                          <button
+                            className="v2-btn v2-btn--quiet"
+                            type="button"
+                            aria-expanded={!!addingJobsFor}
+                            onClick={() => setAddingJobsFor(addingJobsFor ? undefined : childParent)}
+                          >
+                            {addingJobsFor ? "Close lead job form" : "Add lead jobs"}
+                          </button>
+                        )}
+                        <button
+                          className="v2-btn v2-btn--quiet"
+                          type="button"
+                          aria-haspopup="dialog"
+                          onClick={() => setSharing(true)}
+                        >
+                          Share read-only copy
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )}
+              </>
+            );
+            return band ? createPortal(toolbar, band) : toolbar;
+          })()}
           {ready && id && sharing && <ShareChatDialog key={id} chatId={id} onClose={() => setSharing(false)} />}
           {ready && draftId && (
             <DocReplySchedulePreview draftId={draftId} revisionKey={draftRevisionKey} request={docReplyRequest} />
@@ -6427,213 +6596,217 @@ function DocChat() {
                 const revisingDraft = emailRevision?.context.email_revision.draft_id;
                 return (
                   <li key={turn.id} {...linkTarget}>
-                    {opinionOf ? (
-                      <div>
-                        <a className="doc-chat__action" href={`#doc-question-${opinionOf}`}>
-                          Second opinion
-                        </a>
-                      </div>
-                    ) : (
-                      <>
-                        {turn.context && "unavailable" in turn.context && turn.context.unavailable && (
-                          <p className="doc-chat__note">Quoted email unavailable.</p>
-                        )}
-                        {turn.context && "quote" in turn.context && (
-                          <div className="doc-chat__proposal">
-                            {"source" in turn.context && (
-                              <div className="doc-chat__record-chips">
-                                {recordHref(turn.context.source.href) ? (
-                                  <a className="doc-chat__record-chip" href={recordHref(turn.context.source.href)}>
-                                    <Icon path={icons.mail} />
-                                    <span>
-                                      {turn.context.source.label}
-                                      {turn.context.source.sender ? ` · ${turn.context.source.sender}` : ""}
+                    <DecisionLead.Provider value={turn.id === leadDecisionTurn}>
+                      {opinionOf ? (
+                        <div>
+                          <a className="doc-chat__action" href={`#doc-question-${opinionOf}`}>
+                            Second opinion
+                          </a>
+                        </div>
+                      ) : (
+                        <>
+                          {turn.context && "unavailable" in turn.context && turn.context.unavailable && (
+                            <p className="doc-chat__note">Quoted email unavailable.</p>
+                          )}
+                          {turn.context && "quote" in turn.context && (
+                            <div className="doc-chat__quote">
+                              {"source" in turn.context && (
+                                <div className="doc-chat__record-chips">
+                                  {recordHref(turn.context.source.href) ? (
+                                    <a className="doc-chat__record-chip" href={recordHref(turn.context.source.href)}>
+                                      <Icon path={icons.mail} />
+                                      <span>
+                                        {turn.context.source.label}
+                                        {turn.context.source.sender ? ` · ${turn.context.source.sender}` : ""}
+                                      </span>
+                                    </a>
+                                  ) : (
+                                    <span className="doc-chat__record-chip">
+                                      <Icon path={icons.mail} />
+                                      <span>
+                                        {turn.context.source.label}
+                                        {turn.context.source.sender ? ` · ${turn.context.source.sender}` : ""}
+                                      </span>
                                     </span>
-                                  </a>
-                                ) : (
-                                  <span className="doc-chat__record-chip">
-                                    <Icon path={icons.mail} />
-                                    <span>
-                                      {turn.context.source.label}
-                                      {turn.context.source.sender ? ` · ${turn.context.source.sender}` : ""}
-                                    </span>
-                                  </span>
-                                )}
-                              </div>
-                            )}
-                            <blockquote>{sourceExcerptText(turn.context.quote)}</blockquote>
-                          </div>
-                        )}
-                        <p className="doc-chat__speaker" data-speaker="partner">
-                          You
-                        </p>
-                        <p className="doc-chat__question" id={questionId}>
-                          {turn.question}
-                        </p>
-                      </>
-                    )}
-                    {id && !opinionOf && !isPendingTurn(turn) && (
-                      <button
-                        type="button"
-                        className="btn doc-chat__edit-turn"
-                        aria-haspopup="dialog"
-                        aria-describedby={questionId}
-                        disabled={!ready || busy || !!pendingAsk}
-                        onClick={() => setEdit(turn)}
-                      >
-                        Edit from here
-                      </button>
-                    )}
-                    {turn.answer ? (
-                      <>
-                        <DocReply text={turn.answer.text} owned />
-                        {ready && answer?.follow_ups?.length ? (
-                          <fieldset className="doc-chat__follow-ups" aria-label="Suggested follow-ups">
-                            {[...new Set(answer.follow_ups)].map((suggestion) => (
-                              <button
-                                key={suggestion}
-                                className="doc-chat__record-chip"
-                                type="button"
-                                disabled={!!pendingAsk}
-                                onClick={() => {
-                                  recall.current = null;
-                                  writeQuestion(suggestion);
-                                  questionBox.current?.focus();
-                                }}
-                              >
-                                {suggestion}
-                              </button>
-                            ))}
-                          </fieldset>
-                        ) : null}
-                        {turn.evidence_unavailable && (
-                          <p role="status">
-                            {turn.evidence_unavailable === "email_evidence"
-                              ? "Email evidence unavailable"
-                              : "Source unavailable"}
+                                  )}
+                                </div>
+                              )}
+                              <blockquote>{sourceExcerptText(turn.context.quote)}</blockquote>
+                            </div>
+                          )}
+                          <p className="doc-chat__speaker" data-speaker="partner">
+                            You
                           </p>
-                        )}
-                        {turn.evidence_unavailable === "email_evidence" && turn.why_doc_acted?.target && (
-                          <a href={sourceHref(turn.why_doc_acted.target)}>Open the source for a fresh read</a>
-                        )}
-                        {turn.state === "answered" && turn.answer.kind === "answer" && (
-                          <DocVisuals blocks={turn.answer.visuals} />
-                        )}
-                        <Sources
-                          sources={turn.answer.sources}
-                          matches={turn.answer.kind === "clarification"}
-                          comparisonPicks={turn.context?.kind === "comparison" ? turn.context.records : undefined}
-                        />
-                        {turn.state === "answered" && credited && (
-                          <small className="doc-chat__note">Answered by {credited}</small>
-                        )}
-                      </>
-                    ) : (
-                      turn.state !== "answered" && (
-                        <TurnStatus
-                          turn={turn}
-                          now={now}
-                          withQuestionFiles={hasQuestionFiles(turn)}
-                          onResend={turn === latest ? inlineResend : undefined}
-                          busy={busy}
-                        />
-                      )
-                    )}
-                    {offersOpinion && (
-                      <div>
+                          <p className="doc-chat__question" id={questionId}>
+                            {turn.question}
+                          </p>
+                        </>
+                      )}
+                      {id && !opinionOf && !isPendingTurn(turn) && (
                         <button
                           type="button"
-                          className="btn"
+                          className="v2-btn v2-btn--quiet doc-chat__edit-turn"
                           aria-haspopup="dialog"
-                          aria-describedby={opinionReason ? `${questionId} ${opinionReason}` : questionId}
-                          disabled={!ready || busy || uploading || !!pendingAsk || !!pendingTurnId || noAlternative}
-                          onClick={() => setOpinionSource(turn)}
+                          aria-describedby={questionId}
+                          disabled={!ready || busy || !!pendingAsk}
+                          onClick={() => setEdit(turn)}
                         >
-                          Get a second opinion
+                          Edit from here
                         </button>
-                        {opinionReason && (
-                          <p className="doc-chat__note" id={opinionReason}>
-                            No other model is ready for a second opinion.
-                          </p>
-                        )}
-                      </div>
-                    )}
-                    {!opinionOf && turn.state === "working" && turn.approval && (
-                      <DocApprovalCard
-                        key={turn.approval.id}
-                        scope={turn.approval}
-                        onDecided={() => {
-                          saveGeneration.current += 1;
-                          setTurns((rows) =>
-                            rows.map((row) => (row.id === turn.id ? { ...row, approval: null } : row)),
-                          );
-                        }}
-                      />
-                    )}
-                    {artifact && storage && (
-                      <SkillResultCard
-                        key={artifact.sha256}
-                        turnId={turn.id}
-                        artifact={artifact}
-                        receipt={turn.confirmation}
-                        dealLabel={
-                          answer?.sources.find(({ ref }) => ref.kind === "deal" && ref.id === artifact.deal_id)?.label
-                        }
-                        storage={storage}
-                        onSaved={saveConfirmation}
-                        macFolder={
-                          macStatus?.status === "mac_off" || macStatus?.status === "not_set_up"
-                            ? undefined
-                            : macStatus?.localFolder
-                        }
-                        localFilingId={turn.local_filing_id}
-                      />
-                    )}
-                    {!artifact && turn.local_filing_id && (
-                      <LocalFilingCard
-                        key={turn.local_filing_id}
-                        id={turn.local_filing_id}
-                        reviewed={false}
-                        pendingApproval={turn.approval?.id}
-                      />
-                    )}
-                    {turn.confirmation?.kind === "knowledge_draft" ? (
-                      <SavedKnowledgeDraft receipt={turn.confirmation} storage={storage} />
-                    ) : candidate?.kind === "knowledge_draft" ? (
-                      storage && (
-                        <KnowledgeDraftCard
+                      )}
+                      {turn.answer ? (
+                        <>
+                          <DocReply text={turn.answer.text} owned />
+                          {ready && answer?.follow_ups?.length ? (
+                            <fieldset className="doc-chat__follow-ups" aria-label="Suggested follow-ups">
+                              {[...new Set(answer.follow_ups)].map((suggestion) => (
+                                <button
+                                  key={suggestion}
+                                  className="doc-chat__record-chip"
+                                  type="button"
+                                  disabled={!!pendingAsk}
+                                  onClick={() => {
+                                    recall.current = null;
+                                    writeQuestion(suggestion);
+                                    questionBox.current?.focus();
+                                  }}
+                                >
+                                  {suggestion}
+                                </button>
+                              ))}
+                            </fieldset>
+                          ) : null}
+                          {turn.evidence_unavailable && (
+                            <p role="status">
+                              {turn.evidence_unavailable === "email_evidence"
+                                ? "Email evidence unavailable"
+                                : "Source unavailable"}
+                            </p>
+                          )}
+                          {turn.evidence_unavailable === "email_evidence" && turn.why_doc_acted?.target && (
+                            <a href={sourceHref(turn.why_doc_acted.target)}>Open the source for a fresh read</a>
+                          )}
+                          {turn.state === "answered" && turn.answer.kind === "answer" && (
+                            <DocVisuals blocks={turn.answer.visuals} />
+                          )}
+                          <Sources
+                            sources={turn.answer.sources}
+                            matches={turn.answer.kind === "clarification"}
+                            comparisonPicks={turn.context?.kind === "comparison" ? turn.context.records : undefined}
+                          />
+                          {turn.state === "answered" && credited && (
+                            <small className="doc-chat__note">Answered by {credited}</small>
+                          )}
+                        </>
+                      ) : (
+                        turn.state !== "answered" && (
+                          <TurnStatus
+                            turn={turn}
+                            now={now}
+                            withQuestionFiles={hasQuestionFiles(turn)}
+                            onResend={turn === latest ? inlineResend : undefined}
+                            busy={busy}
+                          />
+                        )
+                      )}
+                      {offersOpinion && (
+                        <div>
+                          <button
+                            type="button"
+                            className="v2-btn v2-btn--secondary"
+                            aria-haspopup="dialog"
+                            aria-describedby={opinionReason ? `${questionId} ${opinionReason}` : questionId}
+                            disabled={!ready || busy || uploading || !!pendingAsk || !!pendingTurnId || noAlternative}
+                            onClick={() => setOpinionSource(turn)}
+                          >
+                            Get a second opinion
+                          </button>
+                          {opinionReason && (
+                            <p className="doc-chat__note" id={opinionReason}>
+                              No other model is ready for a second opinion.
+                            </p>
+                          )}
+                        </div>
+                      )}
+                      {!opinionOf && turn.state === "working" && turn.approval && (
+                        <DocApprovalCard
+                          key={turn.approval.id}
+                          scope={turn.approval}
+                          onDecided={() => {
+                            saveGeneration.current += 1;
+                            setTurns((rows) =>
+                              rows.map((row) => (row.id === turn.id ? { ...row, approval: null } : row)),
+                            );
+                          }}
+                        />
+                      )}
+                      {artifact && storage && (
+                        <SkillResultCard
+                          key={artifact.sha256}
                           turnId={turn.id}
-                          proposal={candidate}
+                          artifact={artifact}
+                          receipt={turn.confirmation}
+                          dealLabel={
+                            answer?.sources.find(({ ref }) => ref.kind === "deal" && ref.id === artifact.deal_id)?.label
+                          }
                           storage={storage}
                           onSaved={saveConfirmation}
+                          macFolder={
+                            macStatus?.status === "mac_off" || macStatus?.status === "not_set_up"
+                              ? undefined
+                              : macStatus?.localFolder
+                          }
+                          localFilingId={turn.local_filing_id}
                         />
-                      )
-                    ) : suggestion && turn.confirmation ? (
-                      <SavedProposal result={turn.confirmation} suggestion={suggestion} turnId={turn.id} />
-                    ) : (
-                      suggestion &&
-                      storage && (
-                        <ProposalEditor
-                          turnId={turn.id}
-                          suggestion={suggestion}
-                          storage={storage}
-                          onSaved={saveConfirmation}
-                          onAccessRefused={() => void refreshRefusedReply()}
+                      )}
+                      {!artifact && turn.local_filing_id && (
+                        <LocalFilingCard
+                          key={turn.local_filing_id}
+                          id={turn.local_filing_id}
+                          reviewed={false}
+                          pendingApproval={turn.approval?.id}
                         />
-                      )
-                    )}
-                    {!opinionOf && turn.why_doc_acted && <ReplyExplanation explanation={turn.why_doc_acted} />}
-                    {id && emailDraft && draftStorage && (
-                      <TurnEmailCard
-                        turn={turn}
-                        conversationId={id}
-                        storage={draftStorage}
-                        vendorOutreach={currentVendorOutreach}
-                        disabled={busy || !!pendingAsk || !!pendingTurnId || (!!revisingDraft && !emailRevision?.stale)}
-                        onRevise={reviseEmail}
-                        onOutreachRefused={() => setOutreachGeneration((generation) => generation + 1)}
-                      />
-                    )}
+                      )}
+                      {turn.confirmation?.kind === "knowledge_draft" ? (
+                        <SavedKnowledgeDraft receipt={turn.confirmation} storage={storage} />
+                      ) : candidate?.kind === "knowledge_draft" ? (
+                        storage && (
+                          <KnowledgeDraftCard
+                            turnId={turn.id}
+                            proposal={candidate}
+                            storage={storage}
+                            onSaved={saveConfirmation}
+                          />
+                        )
+                      ) : suggestion && turn.confirmation ? (
+                        <SavedProposal result={turn.confirmation} suggestion={suggestion} turnId={turn.id} />
+                      ) : (
+                        suggestion &&
+                        storage && (
+                          <ProposalEditor
+                            turnId={turn.id}
+                            suggestion={suggestion}
+                            storage={storage}
+                            onSaved={saveConfirmation}
+                            onAccessRefused={() => void refreshRefusedReply()}
+                          />
+                        )
+                      )}
+                      {!opinionOf && turn.why_doc_acted && <ReplyExplanation explanation={turn.why_doc_acted} />}
+                      {id && emailDraft && draftStorage && (
+                        <TurnEmailCard
+                          turn={turn}
+                          conversationId={id}
+                          storage={draftStorage}
+                          vendorOutreach={currentVendorOutreach}
+                          disabled={
+                            busy || !!pendingAsk || !!pendingTurnId || (!!revisingDraft && !emailRevision?.stale)
+                          }
+                          onRevise={reviseEmail}
+                          onOutreachRefused={() => setOutreachGeneration((generation) => generation + 1)}
+                        />
+                      )}
+                    </DecisionLead.Provider>
                   </li>
                 );
               })}
@@ -6644,7 +6817,7 @@ function DocChat() {
           <div className="doc-chat__actions">
             {!pendingAsk && status === "loadFailed" && (
               <button
-                className="btn"
+                className="v2-btn v2-btn--secondary"
                 type="button"
                 disabled={busy}
                 onClick={() => (olderFailed ? loadOlder() : void load(id))}
@@ -6653,34 +6826,59 @@ function DocChat() {
               </button>
             )}
             {canRetry && pendingAsk && (
-              <button className="btn" type="button" disabled={busy} onClick={() => send(retry)}>
+              <button className="v2-btn v2-btn--secondary" type="button" disabled={busy} onClick={() => send(retry)}>
                 Retry
               </button>
             )}
           </div>
         </section>
-        {ready && id && (
-          <LeadJobs
-            key={id}
-            chatId={id}
-            parent={addingJobsFor}
-            jobs={jobs}
-            onCloseAdd={() => setAddingJobsFor(undefined)}
-            childKeyStorage={(jobId) => privateDraft.current?.("doc-child-retry", jobId)}
-            onJobs={(updated) => {
-              if (retired.current) return;
-              childGeneration.current += 1;
-              setJobs((rows) =>
-                [...new Map([...rows, ...updated].map((job) => [job.id, job])).values()].sort(
-                  (left, right) => left.queue_position - right.queue_position,
-                ),
-              );
-            }}
-          />
+        {contextShown && (
+          <aside id="docContext" className="v2-pane doc-chat__context" aria-label="Context" hidden={!contextOpen}>
+            <header className="v2-pane-band">
+              <h2 className="doc-chat__context-title">{linked ? linkedRecordName[linked.kind] : "Lead jobs"}</h2>
+              <button
+                className="v2-btn v2-btn--quiet v2-btn--icon doc-chat__context-close"
+                type="button"
+                aria-label="Close context"
+                onClick={() => setContextOpen(false)}
+              >
+                <Icon path={icons.remove} />
+              </button>
+            </header>
+            <div className="v2-pane-body">
+              {linked && (
+                <section className="doc-chat__context-record" aria-label="Linked record">
+                  <p className="v2-pane-title">{linkedLabel ?? linkedRecordName[linked.kind]}</p>
+                  <a className="v2-btn v2-btn--secondary" href={emailDestination[linked.kind] + linked.id}>
+                    Open {linkedRecordName[linked.kind].toLowerCase()}
+                  </a>
+                </section>
+              )}
+              {ready && id && (
+                <LeadJobs
+                  key={id}
+                  chatId={id}
+                  parent={addingJobsFor}
+                  jobs={jobs}
+                  onCloseAdd={() => setAddingJobsFor(undefined)}
+                  childKeyStorage={(jobId) => privateDraft.current?.("doc-child-retry", jobId)}
+                  onJobs={(updated) => {
+                    if (retired.current) return;
+                    childGeneration.current += 1;
+                    setJobs((rows) =>
+                      [...new Map([...rows, ...updated].map((job) => [job.id, job])).values()].sort(
+                        (left, right) => left.queue_position - right.queue_position,
+                      ),
+                    );
+                  }}
+                />
+              )}
+            </div>
+          </aside>
         )}
         <div className="doc-chat__dock">
           <form
-            className="doc-chat__composer"
+            className="v2-field doc-chat__composer"
             data-dragging-file={draggingFile || undefined}
             onDragOver={(event) => {
               if (!event.dataTransfer.types.includes("Files")) return;
@@ -6708,7 +6906,7 @@ function DocChat() {
               (() => {
                 const emailQuoteHref = safeEmailQuoteHref(emailQuote.href);
                 return (
-                  <section className="doc-chat__proposal" aria-label="Quoted email">
+                  <section className="doc-chat__quote" aria-label="Quoted email">
                     <div className="doc-chat__record-chips">
                       {emailQuoteHref ? (
                         <a className="doc-chat__record-chip" href={emailQuoteHref}>
@@ -6880,7 +7078,7 @@ function DocChat() {
                     </label>
                   ))
                 )}
-                <button type="button" className="btn" onClick={() => setEmailRevision(undefined)}>
+                <button type="button" className="v2-btn v2-btn--secondary" onClick={() => setEmailRevision(undefined)}>
                   Cancel revision
                 </button>
               </fieldset>
@@ -6969,7 +7167,7 @@ function DocChat() {
                 {filing.kind === "retry" && (
                   <button
                     type="button"
-                    className="btn"
+                    className="v2-btn v2-btn--secondary"
                     disabled={!canAttach}
                     onClick={() => void fileDocument(filing.attempt)}
                   >
@@ -7008,7 +7206,7 @@ function DocChat() {
               )}
               {stopTurn ? (
                 <button
-                  className="doc-chat__send"
+                  className="v2-btn v2-btn--secondary v2-btn--icon doc-chat__send"
                   type="button"
                   disabled={busy || !!pendingAsk}
                   aria-label="Stop"
@@ -7018,8 +7216,12 @@ function DocChat() {
                   <Icon path={icons.stop} />
                 </button>
               ) : (
-                <button className="doc-chat__send" type="submit" disabled={!canSend} aria-label="Send" title="Send">
-                  <Icon path={icons.send} />
+                <button
+                  className={`v2-btn ${canSend && question.trim() ? "v2-btn--primary" : "v2-btn--secondary"} doc-chat__send`}
+                  type="submit"
+                  disabled={!canSend}
+                >
+                  Send
                 </button>
               )}
             </div>

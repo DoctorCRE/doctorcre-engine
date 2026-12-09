@@ -30,7 +30,7 @@ function PicturePreview({ name, address, onClose }: { name: string; address: str
     <dialog ref={dialog} className="dialog doc-chat__picture" aria-labelledby={heading} onClose={onClose}>
       <header>
         <h2 id={heading}>{name}</h2>
-        <button type="button" className="btn" onClick={() => dialog.current?.close()}>
+        <button type="button" className="v2-btn v2-btn--secondary" onClick={() => dialog.current?.close()}>
           Close preview
         </button>
       </header>

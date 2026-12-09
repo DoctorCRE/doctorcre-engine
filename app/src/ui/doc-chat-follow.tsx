@@ -43,7 +43,7 @@ export function useFollowLatest(
 export function JumpToLatest({ onJump }: { onJump(): void }) {
   return (
     <div className="doc-chat__jump">
-      <button type="button" className="btn" onClick={onJump}>
+      <button type="button" className="v2-btn v2-btn--secondary" onClick={onJump}>
         <Icon path={icons.latest} />
         Jump to latest
       </button>
