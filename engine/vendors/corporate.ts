@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { sql, type Transaction } from "kysely";
+import { type RawBuilder, sql, type Transaction } from "kysely";
 import { answerNextRead, checkFields, Refusal, refuse } from "../answer.ts";
 import type { JsonObject } from "../database.d.ts";
 import {
@@ -55,6 +55,8 @@ type LocalVendor = {
 	categories: Category[];
 	verticals: string[];
 	territory: string | null;
+	email: string | null;
+	phone: string | null;
 };
 
 const containing = (q: string | null) =>
@@ -70,6 +72,21 @@ const categoriesOf = (
 	order by r.label, r.slug), '[]') from ${sql.table(table)} c
 	join role r on r.slug = c.${sql.ref(table === "party_role" ? "role" : "category")}
 	where c.${sql.ref(key)} = ${id} and r.category_of = 'vendor')`;
+
+// A firm's own address or number comes before one of its current people's.
+const contactOf = (
+	table: "party_email" | "party_phone",
+	value: RawBuilder<string>,
+) =>
+	sql<string | null>`(select ${value}
+		from (select p.id as party_id, 0 as rank
+			union all
+			select pc.person_id, 1 from party_company pc where pc.company_id = p.id
+				and (pc.started_on is null or pc.started_on <= current_date)
+				and (pc.ended_on is null or pc.ended_on > current_date)) member
+		join ${sql.table(table)} c on c.party_id = member.party_id
+		order by member.rank, c.is_primary desc, c.created_at, c.id
+		limit 1)`;
 
 // A nationwide firm serves every place.
 function searchCorporateVendors(
@@ -111,7 +128,9 @@ function searchLocalVendors(
 		select p.id, p.name, ${relationship} as relationship,
 			${categoriesOf("party_role", "party_id", sql.ref("p.id"))} as categories,
 			array(select vv.vertical from vendor_vertical vv where vv.party_id = p.id order by vv.vertical) as verticals,
-			${nextTerritory} as territory
+			${nextTerritory} as territory,
+			${contactOf("party_email", sql`c.address`)} as email,
+			${contactOf("party_phone", sql`c.number || coalesce(' x' || c.extension, '')`)} as phone
 		from party_role pr join party p on p.id = pr.party_id
 		where pr.role = 'vendor'
 			and (${term}::text is null or p.name ilike ${term})

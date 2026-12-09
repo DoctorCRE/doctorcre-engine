@@ -186,7 +186,7 @@ test("Doc spends independent read pools across HTTP calls on older claims", asyn
 	const id = await claim(owner);
 	assert.equal((await claimState(id)).knowledge_reads, undefined);
 	const request = send(credential, id);
-	for (let read = 0; read < 4; read++) {
+	for (let read = 0; read < 16; read++) {
 		assert.ok(
 			Array.isArray(await tool(request, "find", { query: deal, kind: "deal" })),
 		);
@@ -210,19 +210,19 @@ test("Doc spends independent read pools across HTTP calls on older claims", asyn
 		/Doc knowledge read limit exceeded/,
 	);
 	assert.partialDeepStrictEqual(await claimState(id), {
-		reads: 4,
+		reads: 16,
 		knowledge_reads: 4,
 	});
 	const reverse = send(credential, newClaim);
 	for (let read = 0; read < 4; read++)
 		await tool(reverse, "search_knowledge", { topic });
-	for (let read = 0; read < 4; read++) {
+	for (let read = 0; read < 16; read++) {
 		assert.ok(
 			Array.isArray(await tool(reverse, "find", { query: deal, kind: "deal" })),
 		);
 	}
 	assert.partialDeepStrictEqual(await claimState(newClaim), {
-		reads: 4,
+		reads: 16,
 		knowledge_reads: 4,
 	});
 });

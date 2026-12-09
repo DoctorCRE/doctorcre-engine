@@ -404,7 +404,7 @@ test("the read limit still permits a plain refusal with a verified ontology cita
 		}),
 	);
 	const missing = { key: "asking_rent", scope: { surface: "home" } };
-	for (let attempt = 0; attempt < 3; attempt++) {
+	for (let attempt = 0; attempt < 15; attempt++) {
 		assert.deepEqual(await call(credential, claim_id, "read_metric", missing), {
 			status: "unavailable",
 		});

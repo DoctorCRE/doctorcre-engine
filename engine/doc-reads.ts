@@ -1,7 +1,9 @@
 import { type NotNull, sql, type Transaction } from "kysely";
 import { z } from "zod";
+import { isoMillis } from "./answer.ts";
 import { BusinessRefusal, readNextClient } from "./clients/read.ts";
 import type { JsonObject } from "./database.d.ts";
+import { documentClauseHref } from "./deals/document-comments.ts";
 import {
 	nextDealDetailQuery,
 	readNextDealDetail,
@@ -10,6 +12,7 @@ import { criticalDatesOf } from "./deals/plan-read.ts";
 import { readBrokerageContext } from "./doc-knowledge-gates.ts";
 import { docChoice } from "./doc-models.ts";
 import type { RecordSkill } from "./doc-skill-results.ts";
+import { containing, docText } from "./doc-text.ts";
 import { checkInWording } from "./home-steps.ts";
 import { readNextLeadDetail } from "./leads/detail.ts";
 import type { DB } from "./next-database.d.ts";
@@ -22,7 +25,7 @@ import {
 	readSearchRecords,
 	searchableLead,
 } from "./search/records.ts";
-import { isUuid } from "./uuid.ts";
+import { isUuid, UUID } from "./uuid.ts";
 
 const recordKind = z.enum(["deal", "lead", "client"]);
 type RecordKind = z.infer<typeof recordKind>;
@@ -735,4 +738,88 @@ export async function readDocRecord(
 			what: checkInWording(step.what, names),
 		})),
 	};
+}
+
+export const documentSearchInput = z.strictObject({
+	query: docText.optional(),
+	deal_id: z
+		.string()
+		.regex(UUID)
+		.transform((id) => id.toLowerCase())
+		.optional(),
+	kind: z.string().trim().min(1).max(64).optional(),
+	limit: z.int().min(1).max(20).default(10),
+});
+
+// Both partners share deal files; an unfiled attachment can be private mail, so it stays out.
+export async function findDocDocuments(
+	db: Transaction<DB>,
+	{ query, deal_id, kind, limit }: z.infer<typeof documentSearchInput>,
+) {
+	const term = query && containing(query);
+	const rows = await db
+		.selectFrom("document as doc")
+		.innerJoin("deal as d", "d.id", "doc.deal_id")
+		.leftJoin("document_kind as k", "k.slug", "doc.kind")
+		.where((eb) =>
+			eb.and([
+				eb.not(
+					eb.exists(
+						eb
+							.selectFrom("document as newer")
+							.whereRef("newer.supersedes_id", "=", "doc.id"),
+					),
+				),
+				...(term
+					? [
+							eb.or([
+								eb("doc.name", "ilike", term),
+								eb("k.label", "ilike", term),
+							]),
+						]
+					: []),
+				...(deal_id ? [eb("doc.deal_id", "=", deal_id)] : []),
+				...(kind
+					? [
+							eb.or([
+								eb("doc.kind", "=", kind),
+								eb(eb.fn("lower", ["k.label"]), "=", kind.toLowerCase()),
+							]),
+						]
+					: []),
+			]),
+		)
+		.select((eb) => [
+			"doc.id",
+			"doc.name",
+			"doc.kind",
+			"doc.content_type",
+			sql<number | null>`doc.bytes::float8`.as("bytes"),
+			eb.ref("doc.deal_id").$notNull().as("deal_id"),
+			"d.name as deal_name",
+			isoMillis(eb.ref("doc.created_at")).as("created_at"),
+			eb
+				.selectFrom("document_extraction as text")
+				.select("text.id")
+				.whereRef("text.document_id", "=", "doc.id")
+				.where("text.status", "=", "produced")
+				.orderBy("text.extracted_at", "desc")
+				.orderBy("text.id", "desc")
+				.limit(1)
+				.as("extraction_id"),
+		])
+		.orderBy("doc.created_at", "desc")
+		.orderBy("doc.id", "desc")
+		.limit(limit)
+		.execute();
+	return rows.map((row) => ({
+		record: {
+			ref: { kind: "document" as const, id: row.id },
+			label: row.name,
+			href: row.extraction_id
+				? documentClauseHref(row.deal_id, row.id, row.extraction_id, 1)
+				: `/deals?deal=${row.deal_id}`,
+		},
+		...row,
+	}));
 }

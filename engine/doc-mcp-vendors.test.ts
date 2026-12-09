@@ -16,6 +16,8 @@ const avoided = randomUUID();
 const core = randomUUID();
 const directoryFirm = randomUUID();
 const otherFirm = randomUUID();
+const coreContact = randomUUID();
+const formerContact = randomUUID();
 
 before(async () => {
 	await setup();
@@ -26,6 +28,15 @@ before(async () => {
 		insert into party_role (party_id, role, relationship_level, disposition, disposition_reason) values
 			('${avoided}', 'vendor', null, 'avoid', 'Example ruling'), ('${core}', 'vendor', 3, null, null);
 		insert into party_role (party_id, role) values ('${avoided}', 'lender'), ('${core}', 'lender');
+		insert into party (id, kind, name) values
+			('${coreContact}', 'person', 'Example Wren Banker'), ('${formerContact}', 'person', 'Example Finch Banker');
+		insert into party_company (person_id, company_id, started_on, ended_on) values
+			('${coreContact}', '${core}', '2025-01-01', null), ('${formerContact}', '${core}', '2020-01-01', '2024-01-01');
+		insert into party_email (party_id, address, label, is_primary) values
+			('${coreContact}', 'wren@example.test', 'work', true), ('${formerContact}', 'finch@example.test', 'work', true);
+		insert into party_phone (party_id, number, extension, label, is_primary) values
+			('${core}', '+14055550100', '12', 'work', true), ('${coreContact}', '+14055550111', null, 'mobile', true),
+			('${formerContact}', '+14055550199', null, 'work', true);
 		set local engine.job = 'corporate_directory';
 		insert into corporate_vendor (id, slug, name, mvp, verticals, geography, profile) values
 			('${directoryFirm}', 'aardvark-capital', 'Example Aardvark Capital', true, '{dental}', '{Nationwide}', 'Example practice loans'),
@@ -123,5 +134,59 @@ test("Doc lists every local vendor before any corporate directory firm and label
 			text: "Example note",
 		},
 		true,
+	);
+});
+
+test("Doc gets a local vendor's email and phone and reads its outreach facts from a general chat", async () => {
+	const { credential } = await issue(owner);
+	const request = send(credential, await claim(owner));
+	const source = `vendor:${core}`;
+	assert.equal(await tool(request, "read", { source }), null);
+	const found = await tool(request, "find_vendors", { query: "Zinnia" });
+	assert.partialDeepStrictEqual(found, [
+		{
+			network: "local",
+			source,
+			email: "wren@example.test",
+			phone: "+14055550100 x12",
+		},
+	]);
+	assert.partialDeepStrictEqual(await tool(request, "read", { source }), {
+		source,
+		label: "Example Zinnia Lending",
+		readiness: "ready",
+		eligible_contacts: [
+			{
+				contact_id: coreContact,
+				name: "Example Wren Banker",
+				email: "wren@example.test",
+			},
+		],
+	});
+	assert.equal(
+		await tool(request, "read", { source: `vendor:${avoided}` }),
+		null,
+	);
+	assert.equal(
+		await tool(request, "read", {
+			source: `corporate_vendor:${directoryFirm}`,
+		}),
+		null,
+	);
+	assert.deepEqual(
+		(
+			await tool(request, "validate_answer", {
+				kind: "answer",
+				text: "Example Wren Banker is the contact at Example Zinnia Lending.",
+				sources: [source],
+			})
+		).sources,
+		[
+			{
+				ref: { kind: "vendor", id: core },
+				label: "Example Zinnia Lending",
+				href: `/vendors?record=${core}`,
+			},
+		],
 	);
 });
