@@ -80,6 +80,7 @@ jobs:
       - run: node --test scripts/check-pr-body.test.ts
       - run: node --test scripts/database-check.test.ts
       - run: node --test scripts/formal-check.test.ts
+      - run: node --test scripts/test-strength.test.ts
       - name: Check plain-English PR explanation
         if: github.event_name == 'pull_request'
         env:
@@ -114,6 +115,60 @@ jobs:
           key: tla2tools-v1.7.4-936a262061c91469
       - name: Run formal TLA+ models
         run: node scripts/formal-check.ts --download
+
+  test-strength:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    continue-on-error: true
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --tmpfs /var/lib/postgresql:rw,size=2g
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgres://postgres@127.0.0.1:5432/postgres
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - *setup-engine
+      - run: npm ci
+      - name: Install App dependencies when App files changed
+        run: |
+          if git diff --name-only "$BASE_SHA" "$HEAD_SHA" -- app/ | grep -q .; then
+            npm --prefix app ci
+          fi
+      - name: Build the synthetic engine_verify snapshot
+        run: |
+          node --input-type=module -e '
+            import { readFile } from "node:fs/promises";
+            import pg from "pg";
+            import { asAdmin, loadNextSection } from "./scripts/test-database.ts";
+            await asAdmin("create database engine_verify");
+            const url = new URL(process.env.TEST_DATABASE_URL);
+            url.pathname = "/engine_verify";
+            const db = new pg.Client({ connectionString: url.href });
+            await db.connect();
+            await db.query(await readFile("schema/business.sql", "utf8"));
+            await db.end();
+            await loadNextSection(url.href);
+          '
+      - name: Summarize test strength
+        env:
+          TEST_COPY_SNAPSHOT: engine_verify
+        run: node scripts/test-strength.ts --base "$BASE_SHA" --head "$HEAD_SHA" --max-mutations 5
 
   engine:
     name: engine (shard ${{ matrix.shard }})
