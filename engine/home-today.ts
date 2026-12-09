@@ -93,9 +93,10 @@ export async function readMeetingMatches(
 	addresses: string[],
 ) {
 	if (!addresses.length) return [];
+	// Filtering the view's deal_id limits deal_state to linked deals; filtering d.id let the planner rescan deal per open deal.
 	const openDeals = selectOpenDeals(db)
 		.where(
-			sql<boolean>`d.id = any(array(select dp.deal_id from scope s join deal_party dp on dp.party_id = s.party_id))`,
+			sql<boolean>`state.deal_id = any(array(select linked.deal_id from links linked))`,
 		)
 		.leftJoin("deal_party as c", (join) =>
 			join.onRef("c.deal_id", "=", "d.id").on("c.role", "=", "client"),
@@ -113,10 +114,13 @@ export async function readMeetingMatches(
 				union select m.email, c.id, c.name, false from matched m
 				join party_company pc on pc.person_id = m.party_id and pc.ended_on is null
 				join party c on c.id = pc.company_id
+			), links as (
+				select s.email, s.party_name, s.direct, dp.deal_id
+				from scope s left join deal_party dp on dp.party_id = s.party_id
 			), open_deals as (${openDeals})
-			select distinct s.email, s.party_name, d.id as deal_id, d.name as deal_name, d.client_name, s.direct
-			from scope s left join deal_party dp on dp.party_id = s.party_id left join open_deals d on d.id = dp.deal_id
-			order by d.name nulls last, d.id nulls last, s.direct desc, s.party_name
+			select distinct l.email, l.party_name, o.id as deal_id, o.name as deal_name, o.client_name, l.direct
+			from links l left join open_deals o on o.id = l.deal_id
+			order by o.name nulls last, o.id nulls last, l.direct desc, l.party_name
 		`.execute(db)
 	).rows;
 }
