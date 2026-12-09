@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 import { words } from "./knowledge-values.tsx";
 import {
   type Api,
@@ -6,38 +6,64 @@ import {
   centralTime,
   type MarketingQueue,
   platformLabels,
-  type QueuePost,
   type Read,
+  useMedia,
 } from "./marketing.tsx";
 import { Calendar } from "./marketing-calendar.tsx";
 import {
   byScheduledTime,
+  firstWaiting,
   postFocus,
   type QueueFocus,
   type QueueView,
   queueShortcut,
 } from "./marketing-calendar-model.ts";
-import { BadgeView, type Draft, Review, statusBadge, Thumbnail } from "./marketing-review.tsx";
+import {
+  announce,
+  BadgeView,
+  type Draft,
+  type Outcome,
+  Review,
+  statusBadge,
+  statusReason,
+  Thumbnail,
+} from "./marketing-review.tsx";
 
-const filters = [
-  { id: "all", label: "All" },
+export const platforms = [
+  { id: "all", label: "All channels" },
   { id: "linkedin", label: "LinkedIn" },
   { id: "instagram", label: "Instagram" },
   { id: "facebook", label: "Facebook" },
   { id: "x", label: "X" },
 ] as const;
-const focusFilters: { id: QueueFocus; label: string }[] = [
-  { id: "all", label: "All" },
+export const focuses: { id: QueueFocus; label: string }[] = [
+  { id: "all", label: "Every status" },
   { id: "review", label: "Needs review" },
-  { id: "held", label: "Revisions & Paused" },
+  { id: "held", label: "Revisions & paused" },
   { id: "approved", label: "Approved" },
 ];
-export type Platform = (typeof filters)[number]["id"];
-type Mode = QueueView["mode"];
-const modes: { id: Mode; label: string }[] = [
-  { id: "calendar", label: "Calendar" },
-  { id: "list", label: "List" },
-];
+export type Platform = (typeof platforms)[number]["id"];
+
+function Sheet({ children }: { children: ReactNode }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const node = dialog.current;
+    if (node && !node.open) node.showModal();
+  }, []);
+  return (
+    <dialog
+      ref={dialog}
+      className="v2-sheet marketing-sheet"
+      aria-label="Review workspace"
+      onCancel={(event) => {
+        // The pane's own Escape handling closes it, so a busy save is never cut off.
+        event.preventDefault();
+      }}
+    >
+      {children}
+    </dialog>
+  );
+}
 
 export function Queue({
   read,
@@ -47,13 +73,11 @@ export function Queue({
   reload,
   week,
   mode,
-  setMode,
   platform,
-  setPlatform,
   focus,
-  setFocus,
   postId,
   setPostId,
+  summary,
 }: {
   read: Read<MarketingQueue>;
   api: Api;
@@ -61,18 +85,20 @@ export function Queue({
   mine: boolean;
   reload: () => void;
   week: string;
-  mode: Mode;
-  setMode: (mode: Mode) => void;
+  mode: QueueView["mode"];
   platform: Platform;
-  setPlatform: (platform: Platform) => void;
   focus: QueueFocus;
-  setFocus: (focus: QueueFocus) => void;
   postId: string | null;
   setPostId: (id: string | null) => void;
+  summary: ReactNode;
 }) {
+  // A computer docks the pane beside the week; anything narrower reviews in a bottom sheet.
+  const docked = useMedia("(min-width: 1024px)");
   const [drafts, setDrafts] = useState(new Map<string, Draft>());
   const [notice, setNotice] = useState("");
+  const [focusOnOpen, setFocusOnOpen] = useState(true);
   const returnTo = useRef<string | null>(null);
+  const arrived = useRef(new Set<string>());
   const selected = useRef(postId);
   selected.current = postId;
   const queuePosts = read.state === "ready" ? read.data.posts : [];
@@ -81,9 +107,23 @@ export function Queue({
     .sort(byScheduledTime);
   const posts = platformPosts.filter((post) => focus === "all" || postFocus(post) === focus);
   const open = (id: string) => {
+    setFocusOnOpen(true);
     setPostId(id);
     setNotice("");
   };
+
+  // Review comes first: on a computer, Mine opens each week on the first post waiting for its owner.
+  const arrival = `${week}:${mine}`;
+  useEffect(() => {
+    if (read.state !== "ready" || arrived.current.has(arrival)) return;
+    arrived.current.add(arrival);
+    if (postId || !mine || !docked) return;
+    const waiting = firstWaiting(platformPosts);
+    if (!waiting) return;
+    setFocusOnOpen(false);
+    setPostId(waiting.id);
+  });
+
   const navigate = useEffectEvent((event: KeyboardEvent) => {
     const key = queueShortcut(event);
     if (key !== "j" && key !== "k") return;
@@ -98,8 +138,7 @@ export function Queue({
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, []);
-  // An open post narrows the calendar, so its card slides back into view beside the workspace, including when a
-  // linked post opens before the queue has drawn its card.
+  // The selected tile stays in view beside the pane, including when a linked post opens before its tile is drawn.
   const drawn = read.state === "ready";
   useEffect(() => {
     if (postId && drawn)
@@ -113,134 +152,74 @@ export function Queue({
     returnTo.current = null;
   }, [postId]);
 
-  const toolbar = (
-    <div className="marketing-toolbar marketing-queue-tools">
-      <div className="marketing-filters" role="toolbar" aria-label="Queue view">
-        {modes.map(({ id, label }) => (
-          <button
-            key={id}
-            type="button"
-            className="marketing-filter"
-            aria-pressed={mode === id}
-            onClick={() => setMode(id)}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-      <div className="marketing-filters" role="toolbar" aria-label="Queue filters">
-        {filters.map(({ id, label }) => (
-          <button
-            key={id}
-            type="button"
-            className="marketing-filter"
-            aria-pressed={platform === id}
-            onClick={() => setPlatform(id)}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-      <div className="marketing-filters marketing-focus-filters" role="toolbar" aria-label="Queue focus">
-        {focusFilters.map(({ id, label }) => (
-          <button
-            key={id}
-            type="button"
-            className="marketing-filter"
-            aria-pressed={focus === id}
-            onClick={() => setFocus(id)}
-          >
-            {label}
-            {id !== "all" && ` (${platformPosts.filter((post) => postFocus(post) === id).length})`}
-          </button>
-        ))}
-      </div>
-    </div>
-  );
   if (read.state === "loading")
     return (
-      <>
-        {toolbar}
-        <p className="marketing-state" role="status">
-          Reading the queue…
-        </p>
-      </>
+      <p className="marketing-state" role="status">
+        Reading the queue…
+      </p>
     );
   if (read.state === "failed")
     return (
-      <>
-        {toolbar}
-        <p className="marketing-state" role="status">
-          The marketing queue is unavailable.{" "}
-          <button className="btn" type="button" onClick={reload}>
-            Try again
-          </button>
-        </p>
-      </>
+      <p className="marketing-state" role="status">
+        The marketing queue is unavailable.{" "}
+        <button className="v2-btn v2-btn--secondary" type="button" onClick={reload}>
+          Try again
+        </button>
+      </p>
     );
 
   // The address picks the post from the whole view, so a filter never swaps in a different post.
   const current = read.data.posts.find((post) => post.id === postId);
-  const workspace = current && (
-    <aside className="marketing-workspace marketing-pane" aria-label="Review workspace">
-      <Review
-        key={current.id}
-        post={current}
-        allPartners={allPartners}
-        mine={mine}
-        api={api}
-        draft={drafts.get(current.id) ?? null}
-        setDraft={(draft) =>
-          setDrafts((prior) => {
-            const next = new Map(prior);
-            if (draft) next.set(current.id, draft);
-            else next.delete(current.id);
-            return next;
-          })
-        }
-        notice={notice}
-        setNotice={(message) => {
-          if (selected.current === current.id) setNotice(message);
-        }}
-        posts={queuePosts}
-        onAdvance={(latest, message) => {
-          if (selected.current !== current.id) return;
-          const eligible = new Set(platformPosts.map(({ id }) => id));
-          const pending = latest.posts
-            .filter(
-              (post) =>
-                eligible.has(post.id) && post.id !== current.id && post.can_review && postFocus(post) === "review",
-            )
-            .sort(byScheduledTime);
-          const next = pending.find((post) => byScheduledTime(post, current) > 0) ?? pending[0];
-          if (next) {
-            setPostId(next.id);
-            setNotice(`${message} Next post needs review.`);
-          } else {
-            setNotice(message);
-          }
-        }}
-        onClose={() => {
-          returnTo.current = current.id;
-          setNotice("");
-          setPostId(null);
-        }}
-      />
-    </aside>
+  const close = (id: string) => {
+    returnTo.current = id;
+    setNotice("");
+    setPostId(null);
+  };
+  const advance = (from: string, latest: MarketingQueue, outcome: Outcome) => {
+    if (selected.current !== from) return;
+    const eligible = new Set(platformPosts.map(({ id }) => id));
+    const after = latest.posts.find(({ id }) => id === from);
+    const pending = latest.posts.filter((post) => eligible.has(post.id) && post.id !== from);
+    const next =
+      (after && firstWaiting(pending.filter((post) => byScheduledTime(post, after) > 0))) ?? firstWaiting(pending);
+    setNotice("");
+    setFocusOnOpen(true);
+    setPostId(next?.id ?? null);
+    announce(outcome, () => setPostId(from));
+  };
+  const review = current && (
+    <Review
+      key={current.id}
+      post={current}
+      allPartners={allPartners}
+      mine={mine}
+      api={api}
+      draft={drafts.get(current.id) ?? null}
+      setDraft={(draft) =>
+        setDrafts((prior) => {
+          const next = new Map(prior);
+          if (draft) next.set(current.id, draft);
+          else next.delete(current.id);
+          return next;
+        })
+      }
+      notice={notice}
+      setNotice={(message) => {
+        if (selected.current === current.id) setNotice(message);
+      }}
+      posts={queuePosts}
+      focusOnOpen={focusOnOpen}
+      onAdvance={(latest, outcome) => advance(current.id, latest, outcome)}
+      onClose={() => close(current.id)}
+    />
   );
-  const days = new Map<string, QueuePost[]>();
+  const days = new Map<string, typeof posts>();
   for (const post of posts)
     days.set(centralDay(post.scheduled_at), [...(days.get(centralDay(post.scheduled_at)) ?? []), post]);
 
   return (
-    <>
-      {toolbar}
-      {notice && !current && (
-        <p className="marketing-feedback" role="status">
-          {notice}
-        </p>
-      )}
-      <div className={current ? "marketing-board is-open" : "marketing-board"}>
+    <div className="marketing-queue">
+      <div className="marketing-week-scroll">
         {mode === "calendar" ? (
           <Calendar
             week={week}
@@ -253,36 +232,60 @@ export function Queue({
         ) : posts.length === 0 ? (
           <p className="marketing-state">No posts this week.</p>
         ) : (
-          <nav className="marketing-list marketing-pane" aria-label="Posts">
+          <nav className="marketing-list" aria-label="Posts">
             {[...days].map(([day, rows]) => (
               <section key={day} aria-label={day}>
                 <h2 className="marketing-day">{day}</h2>
                 <ul>
-                  {rows.map((post) => (
-                    <li key={post.id}>
-                      <button
-                        type="button"
-                        data-post-card={post.id}
-                        aria-current={post.id === postId}
-                        onClick={() => open(post.id)}
-                      >
-                        <Thumbnail post={post} />
-                        <span className="marketing-row-title">
-                          {platformLabels[post.platform] ?? words(post.platform)} · {centralTime(post.scheduled_at)}
-                        </span>
-                        {allPartners && <span className="marketing-muted">{post.owner.name}</span>}
-                        <span className="marketing-row-text">{post.text?.body ?? "No text yet."}</span>
-                        <BadgeView badge={statusBadge(post)} />
-                      </button>
-                    </li>
-                  ))}
+                  {rows.map((post) => {
+                    const reason = statusReason(post);
+                    return (
+                      <li key={post.id}>
+                        <button
+                          type="button"
+                          className={post.id === postId ? "v2-row marketing-row is-selected" : "v2-row marketing-row"}
+                          data-post-card={post.id}
+                          aria-current={post.id === postId}
+                          onClick={() => open(post.id)}
+                        >
+                          <Thumbnail post={post} />
+                          <span className="v2-row-title">
+                            {platformLabels[post.platform] ?? words(post.platform)} · {centralTime(post.scheduled_at)}
+                            {allPartners && <span className="marketing-owner">{post.owner.name}</span>}
+                          </span>
+                          <span className="marketing-row-text">{post.text?.body ?? "No text yet."}</span>
+                          <span className="v2-row-meta">
+                            <BadgeView badge={statusBadge(post)} />
+                            {reason && <span>{reason}</span>}
+                          </span>
+                        </button>
+                      </li>
+                    );
+                  })}
                 </ul>
               </section>
             ))}
           </nav>
         )}
-        {workspace}
       </div>
-    </>
+      {docked ? (
+        review ? (
+          <aside className="marketing-dock" aria-label="Review workspace">
+            {review}
+          </aside>
+        ) : (
+          <aside className="marketing-dock" aria-label="Week summary">
+            {summary}
+          </aside>
+        )
+      ) : (
+        <>
+          {review && <Sheet>{review}</Sheet>}
+          <section className="marketing-phone-summary" aria-label="Week summary">
+            {summary}
+          </section>
+        </>
+      )}
+    </div>
   );
 }

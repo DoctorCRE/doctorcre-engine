@@ -325,7 +325,7 @@ function AdForm({
                 </label>
               )}
               <button
-                className="btn btn-quiet"
+                className="v2-btn v2-btn--quiet"
                 type="button"
                 onClick={() => setPlaces(places.filter((place) => place.row !== row))}
               >
@@ -334,7 +334,7 @@ function AdForm({
             </fieldset>
           ))}
           <button
-            className="btn"
+            className="v2-btn v2-btn--secondary"
             type="button"
             disabled={places.length >= 25}
             onClick={() => setPlaces([...places, placeRow()])}
@@ -355,7 +355,7 @@ function AdForm({
                 <input name={`${row}-id`} required inputMode="numeric" pattern="[0-9]{6,20}" defaultValue={id} />
               </label>
               <button
-                className="btn btn-quiet"
+                className="v2-btn v2-btn--quiet"
                 type="button"
                 onClick={() => setInterests(interests.filter((interest) => interest.row !== row))}
               >
@@ -364,7 +364,7 @@ function AdForm({
             </fieldset>
           ))}
           <button
-            className="btn"
+            className="v2-btn v2-btn--secondary"
             type="button"
             disabled={housing || interests.length >= 10}
             onClick={() => setInterests([...interests, interestRow()])}
@@ -378,10 +378,10 @@ function AdForm({
           </p>
         )}
         <div className="marketing-actions">
-          <button className="btn btn-primary" type="submit">
+          <button className="v2-btn v2-btn--primary" type="submit">
             {ad ? "Save new version" : "Save draft"}
           </button>
-          <button className="btn btn-quiet" type="button" onClick={cancel}>
+          <button className="v2-btn v2-btn--quiet" type="button" onClick={cancel}>
             Cancel
           </button>
         </div>
@@ -416,14 +416,14 @@ function Confirm({
       {children}
       <div className="marketing-actions">
         <button
-          className={`btn ${destructive ? "btn-danger" : "btn-primary"}`}
+          className={`v2-btn ${destructive ? "v2-btn--secondary" : "v2-btn--primary"}`}
           type="button"
           disabled={busy}
           onClick={confirm}
         >
           {action}
         </button>
-        <button className="btn btn-quiet" type="button" disabled={busy} onClick={cancel}>
+        <button className="v2-btn v2-btn--quiet" type="button" disabled={busy} onClick={cancel}>
           Cancel
         </button>
       </div>
@@ -490,7 +490,7 @@ export function PaidAdsTab({
     return (
       <p className="marketing-state" role="status">
         Paid ads are unavailable.{" "}
-        <button className="btn" type="button" onClick={() => void reload()}>
+        <button className="v2-btn v2-btn--secondary" type="button" onClick={() => void reload()}>
           Try again
         </button>
       </p>
@@ -524,7 +524,7 @@ export function PaidAdsTab({
   const now = new Date();
 
   return (
-    <div className="marketing-ads marketing-pane">
+    <div className="marketing-ads marketing-scroll">
       <section className="marketing-ad-box" aria-label="Monthly ad spending">
         <h2>{monthLabel} ad spending</h2>
         {month.ceiling_cents === null ? (
@@ -546,7 +546,7 @@ export function PaidAdsTab({
         <div className="marketing-actions">
           {interaction?.kind !== "new" && (
             <button
-              className="btn btn-primary"
+              className="v2-btn v2-btn--secondary"
               type="button"
               disabled={busy || !posts.length}
               onClick={() => setInteraction({ kind: "new" })}
@@ -556,7 +556,7 @@ export function PaidAdsTab({
           )}
           {interaction?.kind !== "stop-all" && (
             <button
-              className="btn btn-danger"
+              className="v2-btn v2-btn--secondary"
               type="button"
               disabled={busy}
               onClick={() => setInteraction({ kind: "stop-all" })}
@@ -618,7 +618,7 @@ export function PaidAdsTab({
                     {ad.status === "draft" && (
                       <>
                         <button
-                          className="btn"
+                          className="v2-btn v2-btn--secondary"
                           type="button"
                           disabled={busy}
                           onClick={() => setInteraction({ kind: "edit", adId: ad.id })}
@@ -627,7 +627,7 @@ export function PaidAdsTab({
                         </button>
                         {can_approve && (
                           <button
-                            className="btn btn-primary"
+                            className="v2-btn v2-btn--secondary"
                             type="button"
                             disabled={busy}
                             onClick={() =>
@@ -638,7 +638,7 @@ export function PaidAdsTab({
                           </button>
                         )}
                         <button
-                          className="btn btn-quiet"
+                          className="v2-btn v2-btn--quiet"
                           type="button"
                           disabled={busy}
                           onClick={() => void submit(`${path}/discard`, {}, "Ad draft discarded.")}
@@ -649,7 +649,7 @@ export function PaidAdsTab({
                     )}
                     {ad.status === "live" && (
                       <button
-                        className="btn"
+                        className="v2-btn v2-btn--secondary"
                         type="button"
                         disabled={busy}
                         onClick={() => control("pause", "Pause requested.")}
@@ -659,7 +659,7 @@ export function PaidAdsTab({
                     )}
                     {ad.status === "paused" && can_approve && !ad.pending_control && (
                       <button
-                        className="btn"
+                        className="v2-btn v2-btn--secondary"
                         type="button"
                         disabled={busy}
                         onClick={() => control("resume", "Ad resumed.")}
@@ -669,7 +669,7 @@ export function PaidAdsTab({
                     )}
                     {stopStatuses.has(ad.status) && (
                       <button
-                        className="btn btn-danger"
+                        className="v2-btn v2-btn--secondary"
                         type="button"
                         disabled={busy}
                         onClick={() => setInteraction({ kind: "stop", adId: ad.id })}

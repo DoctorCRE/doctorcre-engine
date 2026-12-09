@@ -31,7 +31,7 @@ function Actions({
         <p>Direct posts from this account stop until it is connected again.</p>
         <div className="marketing-actions">
           <button
-            className="btn btn-danger"
+            className="v2-btn v2-btn--secondary"
             type="button"
             disabled={busy}
             onClick={async () => {
@@ -42,7 +42,7 @@ function Actions({
           >
             Yes, disconnect
           </button>
-          <button className="btn btn-quiet" type="button" disabled={busy} onClick={() => setConfirming(false)}>
+          <button className="v2-btn v2-btn--quiet" type="button" disabled={busy} onClick={() => setConfirming(false)}>
             Keep connected
           </button>
         </div>
@@ -51,12 +51,12 @@ function Actions({
   return (
     <div className="marketing-actions">
       {state !== "connected" && (
-        <a className={`btn${hasConnection ? "" : " btn-primary"}`} href={accountPath(account, "connect")}>
+        <a className="v2-btn v2-btn--secondary" href={accountPath(account, "connect")}>
           {hasConnection ? "Sign in again" : "Connect"}
         </a>
       )}
       {hasConnection && (
-        <button className="btn btn-quiet" type="button" onClick={() => setConfirming(true)}>
+        <button className="v2-btn v2-btn--quiet" type="button" onClick={() => setConfirming(true)}>
           Disconnect
         </button>
       )}
@@ -101,7 +101,7 @@ export function Accounts({
         {status}
         <p className="marketing-state" role="status">
           The social accounts are unavailable.{" "}
-          <button className="btn" type="button" onClick={() => void reload()}>
+          <button className="v2-btn v2-btn--secondary" type="button" onClick={() => void reload()}>
             Try again
           </button>
         </p>
@@ -120,7 +120,7 @@ export function Accounts({
       {read.data.length === 0 ? (
         <p className="marketing-state">No social accounts.</p>
       ) : (
-        <ul className="marketing-accounts marketing-pane" aria-label="Social accounts">
+        <ul className="marketing-accounts marketing-scroll" aria-label="Social accounts">
           {read.data.map((account) => {
             const name = `${platformLabels[account.platform] ?? words(account.platform)} · ${account.handle}`;
             const signIn = signedIn(account.connection);

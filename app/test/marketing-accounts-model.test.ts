@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   accountsFor,
+  brokenConnections,
   centralDate,
   connectionBadge,
   publisherLine,
@@ -90,4 +91,20 @@ test("each sign_in value has its own words and anything else none", () => {
   );
   for (const value of ["", "denied", "toString", "__proto__", "CONNECTED", null])
     assert.equal(signInNotice(value), null);
+});
+
+test("the band warns for an expired account and for a missing sign-in once direct posting has started", () => {
+  const account = (sequence: number, state: "connected" | "expired" | "not_connected", direct_from: string | null) => ({
+    id: id(sequence),
+    connection: { state },
+    publisher: { direct_from },
+  });
+  const rows = [
+    account(1, "connected", "2027-01-01T06:00:00Z"),
+    account(2, "expired", null),
+    account(3, "not_connected", "2027-01-07T14:00:00Z"),
+    account(4, "not_connected", "2027-01-08T06:00:00Z"),
+    account(5, "not_connected", null),
+  ];
+  assert.deepEqual(ids(brokenConnections({ accounts: rows, now })), [id(2), id(3)]);
 });

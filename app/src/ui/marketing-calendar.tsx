@@ -3,6 +3,8 @@ import { centralDay, centralTime, platformLabels, type QueuePost } from "./marke
 import { calendarDays } from "./marketing-calendar-model.ts";
 import { BadgeView, statusBadge, Thumbnail } from "./marketing-review.tsx";
 
+const weekday = new Intl.DateTimeFormat("en-US", { weekday: "short", timeZone: "UTC" });
+
 export function Calendar({
   week,
   posts,
@@ -20,43 +22,46 @@ export function Calendar({
 }) {
   const byId = new Map(posts.map((post) => [post.id, post]));
   return (
-    <section className="marketing-calendar" aria-label="Week calendar">
+    <section className="marketing-week" aria-label="Week calendar">
       {calendarDays({ week, posts }).map(({ day, post_ids }) => {
-        const label = centralDay(`${day}T12:00:00Z`);
+        const noon = new Date(`${day}T12:00:00Z`);
         return (
           <section
             key={day}
-            className="marketing-calendar-day marketing-pane"
-            aria-label={label}
+            className="marketing-day-column"
+            aria-label={centralDay(noon.toISOString())}
             aria-current={day === today ? "date" : undefined}
           >
-            <h2>{day === today ? `${label} · Today` : label}</h2>
+            <h2 className="marketing-day-heading">
+              <span>{weekday.format(noon)}</span>
+              <span className="marketing-date">{noon.getUTCDate()}</span>
+            </h2>
             {post_ids.length === 0 ? (
-              <p className="marketing-muted">No posts</p>
+              <p className="marketing-empty">No posts</p>
             ) : (
               <ul>
                 {post_ids.map((id) => {
                   const post = byId.get(id);
                   if (!post) return null;
-                  const badge = statusBadge(post);
-                  const scheduledTime = centralTime(post.scheduled_at);
-                  const platformLabel = platformLabels[post.platform] ?? words(post.platform);
                   return (
                     <li key={id}>
                       <button
                         type="button"
-                        className="marketing-card"
+                        className={id === selected ? "v2-card marketing-tile is-selected" : "v2-card marketing-tile"}
                         data-post-card={id}
                         aria-current={id === selected}
                         onClick={() => open(id)}
+                        // Focus alone leaves a half-hidden tile clipped by the week's frame.
+                        onFocus={(event) => event.currentTarget.scrollIntoView({ block: "nearest", inline: "nearest" })}
                       >
                         <Thumbnail post={post} />
-                        <span className="marketing-row-title">
-                          {badge.label.includes(scheduledTime) ? platformLabel : `${platformLabel} · ${scheduledTime}`}
+                        <span className="v2-card-title">
+                          {platformLabels[post.platform] ?? words(post.platform)} · {centralTime(post.scheduled_at)}
                         </span>
-                        {allPartners && <span className="marketing-muted">{post.owner.name}</span>}
-                        <span className="marketing-row-text">{post.text?.body ?? "No text yet."}</span>
-                        <BadgeView badge={badge} />
+                        {allPartners && <span className="marketing-owner">{post.owner.name}</span>}
+                        <span className="v2-card-meta">
+                          <BadgeView badge={statusBadge(post)} />
+                        </span>
                       </button>
                     </li>
                   );

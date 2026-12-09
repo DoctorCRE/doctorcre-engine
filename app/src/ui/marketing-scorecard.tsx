@@ -48,11 +48,11 @@ function PaidSection({ read, reload }: { read: Read<PaidScorecard>; reload: () =
   if (read.state === "loading") return null;
   if (read.state === "failed")
     return (
-      <section className="marketing-pane marketing-score-paid" aria-label="Paid ads this month">
+      <section className="marketing-scroll marketing-score-paid" aria-label="Paid ads this month">
         <h2>Paid ads this month</h2>
         <p role="status">
           Paid ad results are unavailable.{" "}
-          <button className="btn" type="button" onClick={() => void reload()}>
+          <button className="v2-btn v2-btn--secondary" type="button" onClick={() => void reload()}>
             Try again
           </button>
         </p>
@@ -68,7 +68,7 @@ function PaidSection({ read, reload }: { read: Read<PaidScorecard>; reload: () =
       ? `${dollars(paid.spend_cents)} · No ceiling set`
       : capMeter({ spent_cents: paid.spend_cents, cap_cents: ceiling_cents }).label;
   return (
-    <section className="marketing-pane marketing-score-paid" aria-label="Paid ads this month">
+    <section className="marketing-scroll marketing-score-paid" aria-label="Paid ads this month">
       <h2>Paid ads this month</h2>
       <div className="marketing-ad-fields">
         <div>
@@ -138,7 +138,7 @@ export function Scorecard({
     return (
       <p className="marketing-state" role="status">
         The scorecard is unavailable.{" "}
-        <button className="btn" type="button" onClick={reload}>
+        <button className="v2-btn v2-btn--secondary" type="button" onClick={reload}>
           Try again
         </button>
       </p>
@@ -168,7 +168,7 @@ export function Scorecard({
 
   return (
     <div className="marketing-scorecard">
-      <section className="marketing-pane marketing-score-week" aria-label="Last week">
+      <section className="marketing-scroll marketing-score-week" aria-label="Last week">
         <h2>Last week</h2>
         <dl className="marketing-facts">
           <dt>Day-7 coverage</dt>
@@ -180,7 +180,7 @@ export function Scorecard({
         </dl>
       </section>
       <PaidSection read={paid} reload={reloadPaid} />
-      <section className="marketing-pane marketing-score-posts" aria-label="Top and bottom posts">
+      <section className="marketing-scroll marketing-score-posts" aria-label="Top and bottom posts">
         <h2>Top and bottom posts</h2>
         {accounts.length === 0 ? (
           <p className="marketing-muted">No posts with complete day-7 numbers.</p>
@@ -208,7 +208,7 @@ export function Scorecard({
           </ul>
         )}
       </section>
-      <section className="marketing-pane marketing-score-totals" aria-label="Team totals">
+      <section className="marketing-scroll marketing-score-totals" aria-label="Team totals">
         <h2>Team totals</h2>
         <dl className="marketing-facts">
           <dt>Attributed leads</dt>
@@ -222,7 +222,7 @@ export function Scorecard({
           </dd>
         </dl>
       </section>
-      <section className="marketing-pane marketing-score-averages" aria-label="Averages">
+      <section className="marketing-scroll marketing-score-averages" aria-label="Averages">
         <h2>Team averages for ideas and templates</h2>
         <ul className="marketing-rows">
           {ideas.map((idea) => (
@@ -244,7 +244,7 @@ export function Scorecard({
         </ul>
         {ideas.length + templates.length === 0 && <p className="marketing-muted">No averages yet.</p>}
       </section>
-      <section className="marketing-pane marketing-score-cold" aria-label="Cold audiences">
+      <section className="marketing-scroll marketing-score-cold" aria-label="Cold audiences">
         <h2>Cold audiences</h2>
         <p>{cold.length ? cold.join(", ") : "Every audience had a post in the last four weeks."}</p>
       </section>

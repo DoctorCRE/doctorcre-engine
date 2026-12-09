@@ -15,8 +15,25 @@ export function postFocus(post: QueueState): Exclude<QueueFocus, "all"> | undefi
   if (post.status === "scheduled" && post.approved_latest) return "approved";
 }
 
-export const byScheduledTime = (a: QueuePost, b: QueuePost) =>
+type Timed = Pick<QueuePost, "id" | "scheduled_at">;
+
+export const byScheduledTime = (a: Timed, b: Timed) =>
   Date.parse(a.scheduled_at) - Date.parse(b.scheduled_at) || a.id.localeCompare(b.id);
+
+/** The earliest post its reader may approve that still waits for review. */
+export function firstWaiting<T extends QueueState & Timed & Pick<QueuePost, "can_review">>(posts: T[]): T | undefined {
+  return posts.filter((post) => post.can_review && postFocus(post) === "review").sort(byScheduledTime)[0];
+}
+
+const monthDay = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+
+/** "Dec 7–13", or "Nov 30–Dec 6" when the week crosses a month. */
+export function weekRange(week: string) {
+  const start = new Date(`${week}T12:00:00Z`);
+  const end = new Date(`${addDays(week, 6)}T12:00:00Z`);
+  const [first, last] = [monthDay.format(start), monthDay.format(end)];
+  return start.getUTCMonth() === end.getUTCMonth() ? `${first}–${end.getUTCDate()}` : `${first}–${last}`;
+}
 
 export function queueShortcut(event: KeyboardEvent): string | undefined {
   if (

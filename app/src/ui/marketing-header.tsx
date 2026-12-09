@@ -11,6 +11,7 @@ import {
   type Sync,
   type Week,
 } from "./marketing.tsx";
+import { postFocus } from "./marketing-calendar-model.ts";
 import { type Badge, BadgeView } from "./marketing-review.tsx";
 import {
   mineStatus,
@@ -64,92 +65,72 @@ export function SyncNotice({
   );
 }
 
-function Cell({
-  label,
-  value,
-  detail,
-  tone,
-  onClick,
-}: {
-  label: string;
-  value: string;
-  detail: string;
-  tone?: Badge["tone"] | undefined;
-  onClick: () => void;
-}) {
-  return (
-    <button type="button" className="marketing-cell" onClick={onClick}>
-      <span className="marketing-cell-label">{label}</span>
-      <span className="marketing-cell-value" data-tone={tone}>
-        {value}
-      </span>
-      <span className="marketing-cell-detail">{detail}</span>
-    </button>
-  );
-}
-
-export function StatusStrip({
+/** The pane when no post waits for review: the week's counts, the next automatic post and the LinkedIn sync. */
+export function WeekSummary({
   queue,
   partners,
+  view,
   syncs,
   today,
-  onApprovals,
   onPost,
-  onSync,
-  onCoverage,
 }: {
   queue: MarketingQueue;
   partners: MarketingPartner[];
+  view: PartnerView;
   syncs: Read<Sync[]>;
   today: string;
-  onApprovals: () => void;
   onPost: (id: string) => void;
-  onSync: () => void;
-  onCoverage: () => void;
 }) {
   const status = mineStatus({ posts: queue.posts, accounts: queue.accounts, now: new Date().toISOString() });
+  const count = (state: string) => queue.posts.filter((post) => post.status === state).length;
+  const approved = queue.posts.filter((post) => postFocus(post) === "approved").length;
   const next = status.next_auto_publish;
-  const self = partners.find((partner) => partner.is_self);
+  const ownerId = view.kind === "owner" ? view.id : (partners.find((partner) => partner.is_self)?.id ?? null);
   const sync =
-    syncs.state === "ready" && self
-      ? syncFor({ syncs: syncs.data, source: "linkedin_chrome", ownerId: self.id })
-      : null;
-  const syncValue =
-    syncs.state === "loading"
-      ? "Checking"
-      : syncs.state === "failed"
-        ? "Unavailable"
-        : (syncBadges[sync?.outcome ?? "no_run"]?.label ?? words(sync?.outcome));
-  const syncTone = syncs.state === "ready" ? syncBadges[sync?.outcome ?? "no_run"]?.tone : undefined;
+    syncs.state === "ready" && ownerId ? syncFor({ syncs: syncs.data, source: "linkedin_chrome", ownerId }) : null;
+  const syncBadge = syncs.state === "ready" ? (syncBadges[sync?.outcome ?? "no_run"] ?? syncBadges.no_run) : undefined;
   return (
-    <section className="marketing-strip" aria-label="Your status">
-      <Cell
-        label="Awaiting your approval"
-        value={String(status.awaiting_approval)}
-        detail="drafted this week"
-        onClick={onApprovals}
-      />
-      <Cell
-        label="Next auto-publish"
-        value={next ? when(next.scheduled_at) : "Nothing scheduled"}
-        detail={
-          next ? `${platformLabels[next.platform] ?? words(next.platform)} · ${next.account_handle}` : "this week"
-        }
-        onClick={() => (next ? onPost(next.id) : onCoverage())}
-      />
-      <Cell
-        label="Your LinkedIn sync"
-        value={syncValue}
-        detail={sync ? ranOn(sync.run_on, today) : "LinkedIn day 7"}
-        tone={syncTone}
-        onClick={onSync}
-      />
-      <Cell
-        label="Posting coverage"
-        value={`${status.accounts_with_posts} of ${status.accounts_total}`}
-        detail="accounts have a post this week"
-        onClick={onCoverage}
-      />
+    <section className="v2-pane marketing-summary" aria-label="This week">
+      <div className="v2-pane-body">
+        <p className="v2-pane-eyebrow">This week</p>
+        <h2 className="v2-pane-title">
+          {status.awaiting_approval === 0
+            ? "Nothing waits for review"
+            : `${status.awaiting_approval} ${status.awaiting_approval === 1 ? "post waits" : "posts wait"} for review`}
+        </h2>
+        <dl className="v2-pane-facts marketing-facts">
+          <dt>Approved</dt>
+          <dd>{approved}</dd>
+          <dt>Scheduled</dt>
+          <dd>{count("scheduled")}</dd>
+          <dt>Published</dt>
+          <dd>{count("published")}</dd>
+          <dt>Accounts posting</dt>
+          <dd>
+            {status.accounts_with_posts} of {status.accounts_total}
+          </dd>
+          <dt>Next automatic post</dt>
+          <dd>
+            {next ? (
+              <button className="v2-btn v2-btn--ghost" type="button" onClick={() => onPost(next.id)}>
+                {when(next.scheduled_at)} · {platformLabels[next.platform] ?? words(next.platform)} ·{" "}
+                {next.account_handle}
+              </button>
+            ) : (
+              "Nothing scheduled"
+            )}
+          </dd>
+          {ownerId && (
+            <>
+              <dt>LinkedIn sync</dt>
+              <dd className="marketing-badges">
+                {syncBadge ? <BadgeView badge={syncBadge} /> : "Checking"}
+                {sync && <span className="marketing-muted">{ranOn(sync.run_on, today)}</span>}
+              </dd>
+            </>
+          )}
+        </dl>
+      </div>
     </section>
   );
 }
@@ -191,7 +172,7 @@ export function TeamSnapshot({
         </p>
         {office && <p className="marketing-muted">{syncLine("Office Mac sync (no partner)", office, today)}</p>}
       </div>
-      <div className="marketing-pane">
+      <div className="marketing-snapshot-body">
         <table className="marketing-table">
           <thead>
             <tr>
