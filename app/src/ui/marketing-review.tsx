@@ -17,6 +17,7 @@ import {
   scheduleInput,
   schedulePresets,
 } from "./marketing-calendar-model.ts";
+import { feedFold, hasFeedFold } from "./marketing-view.ts";
 import { toast } from "./primitives/index.ts";
 
 const reasonLabels: Record<string, string> = {
@@ -115,8 +116,9 @@ export const BadgeView = ({ badge }: { badge: Badge }) =>
 
 const mediaUrl = (documentId: string) => `/api/engine/marketing/media/${encodeURIComponent(documentId)}`;
 const isImage = (media: { media_type: string }) => media.media_type.startsWith("image/");
+const isVideo = (media: { media_type: string }) => media.media_type.startsWith("video/");
 const mediaTag = (media: { media_type: string }) =>
-  media.media_type === "application/pdf" ? "PDF" : media.media_type.startsWith("video/") ? "Video" : "File";
+  media.media_type === "application/pdf" ? "PDF" : isVideo(media) ? "Video" : "File";
 
 /** A 5:4 tile face: the first image, or the opening words on a quiet fill. */
 export function Thumbnail({ post }: { post: QueuePost }) {
@@ -188,19 +190,68 @@ function checks(post: QueuePost): Check[] {
 }
 
 type Media = QueuePost["media"][number];
+/** Whether a loaded video is 9:16 or taller, the shape Meta covers with its Reel controls. */
+type OnShape = (vertical: boolean) => void;
+
+const SafeZones = () => (
+  <div className="marketing-safe-zones" aria-hidden="true">
+    <span data-zone="top">Top bar</span>
+    <span data-zone="bottom">Caption and buttons</span>
+    <span data-zone="side">Like · Comment · Share</span>
+  </div>
+);
+
+function Reel({
+  url,
+  label,
+  safeZones,
+  onShape,
+}: {
+  url: string;
+  label: string;
+  safeZones: boolean;
+  onShape: OnShape;
+}) {
+  return (
+    <div className="marketing-video">
+      <video
+        src={url}
+        controls
+        playsInline
+        preload="metadata"
+        aria-label={label}
+        onLoadedMetadata={(event) => onShape(event.currentTarget.videoHeight / event.currentTarget.videoWidth >= 1.7)}
+      >
+        {/* The Engine stores no caption file for post media, so the track is empty. */}
+        <track kind="captions" />
+      </video>
+      {safeZones && <SafeZones />}
+    </div>
+  );
+}
 
 function Slide({
   post,
   media,
   label,
+  safeZones,
+  onShape,
   onAnnotate,
 }: {
   post: QueuePost;
   media: Media;
   label: string;
+  safeZones: boolean;
+  onShape: OnShape;
   onAnnotate: (() => void) | undefined;
 }) {
   const url = mediaUrl(media.document_id);
+  if (isVideo(media))
+    return (
+      <div className="marketing-slide" aria-live="polite">
+        <Reel url={url} label={label} safeZones={safeZones} onShape={onShape} />
+      </div>
+    );
   const revision = post.visual_revisions
     .filter(
       ({ status, position, replaced_document_id }) =>
@@ -241,11 +292,15 @@ function Slides({
   post,
   index,
   setIndex,
+  safeZones,
+  onShape,
   onAnnotate,
 }: {
   post: QueuePost;
   index: number;
   setIndex: (index: number) => void;
+  safeZones: boolean;
+  onShape: OnShape;
   onAnnotate: (() => void) | undefined;
 }) {
   const total = post.media.length;
@@ -253,7 +308,17 @@ function Slides({
   if (!current) return null;
   const step = (by: number) => setIndex((index + by + total) % total);
   const label = total === 1 ? "Slide 1" : `Slide ${index + 1} of ${total}`;
-  const slide = <Slide key={current.position} post={post} media={current} label={label} onAnnotate={onAnnotate} />;
+  const slide = (
+    <Slide
+      key={current.position}
+      post={post}
+      media={current}
+      label={label}
+      safeZones={safeZones}
+      onShape={onShape}
+      onAnnotate={onAnnotate}
+    />
+  );
   if (total === 1) return slide;
   return (
     <section
@@ -459,6 +524,9 @@ export function Review({
   const [reason, setReason] = useState("");
   const [time, setTime] = useState(() => scheduleInput(post.scheduled_at));
   const [index, setIndex] = useState(0);
+  const [preview, setPreview] = useState<"full" | "feed">("full");
+  const [safeZones, setSafeZones] = useState(false);
+  const [vertical, setVertical] = useState(false);
   const [annotationPosition, setAnnotationPosition] = useState<number | null>(null);
   const root = useRef<HTMLElement>(null);
   const open = mine && post.can_review && (post.status === "drafted" || post.status === "scheduled");
@@ -468,6 +536,12 @@ export function Review({
   const slideIndex = Math.max(0, Math.min(index, post.media.length - 1));
   const slide = post.media[slideIndex];
   const image = slide && isImage(slide) ? slide : undefined;
+  const reel = Boolean(slide && isVideo(slide) && vertical);
+  // Each video reports its own shape once it loads, so another slide never inherits the last one's.
+  const showSlide = (next: number) => {
+    if (next !== slideIndex) setVertical(false);
+    setIndex(next);
+  };
   const annotatedImage = post.media.find(({ position }) => position === annotationPosition);
   const annotatedRevision = revisions.find(({ position }) => position === annotationPosition);
   const reasonLine = statusReason(post);
@@ -574,6 +648,10 @@ export function Review({
   }, [focusOnOpen]);
 
   const idea = post.idea;
+  const platform = platformLabels[post.platform] ?? words(post.platform);
+  const feed = preview === "feed" && !editing;
+  const fold = feed ? feedFold(post.platform, post.text?.body ?? "") : null;
+  const reshow = feed && post.platform === "instagram" && post.format === "photo_set" && post.media.length >= 2;
   const length = editing ? Array.from(editing.body).length : 0;
   const overLimit = post.platform === "x" && length > 280;
   const feedback = notice && annotationPosition === null && (
@@ -588,7 +666,7 @@ export function Review({
         {centralDay(post.scheduled_at)} · {centralTime(post.scheduled_at)}
       </p>
       <h2 className="v2-pane-title">
-        {platformLabels[post.platform] ?? words(post.platform)} · {post.account_handle}
+        {platform} · {post.account_handle}
         {allPartners && <span className="marketing-owner">{post.owner.name}</span>}
       </h2>
       <div className="marketing-pane-status">
@@ -611,7 +689,7 @@ export function Review({
                     type="button"
                     disabled={busy}
                     onClick={() => {
-                      setIndex(slot);
+                      showSlide(slot);
                       annotate(revision.position);
                     }}
                   >
@@ -624,10 +702,51 @@ export function Review({
         </section>
       )}
       <section className="marketing-preview" aria-label="Preview">
+        {(hasFeedFold(post.platform) || reel) && (
+          <div className="marketing-actions">
+            {hasFeedFold(post.platform) && (
+              <fieldset className="v2-segmented" aria-label="Preview">
+                {(["full", "feed"] as const).map((value) => (
+                  <button
+                    key={value}
+                    type="button"
+                    className="v2-segment"
+                    aria-pressed={preview === value}
+                    onClick={() => setPreview(value)}
+                  >
+                    {value === "full" ? "Full" : "Feed"}
+                  </button>
+                ))}
+              </fieldset>
+            )}
+            {reel && (
+              <button
+                className="v2-btn"
+                type="button"
+                aria-pressed={safeZones}
+                onClick={() => setSafeZones(!safeZones)}
+              >
+                Safe zones
+              </button>
+            )}
+          </div>
+        )}
+        {reshow && (
+          <div className="marketing-actions">
+            <span className="v2-tag" data-status="info">
+              Reshow opens on slide 2
+            </span>
+            <button className="v2-btn" type="button" onClick={() => showSlide(1)}>
+              Show slide 2
+            </button>
+          </div>
+        )}
         <Slides
           post={post}
           index={slideIndex}
-          setIndex={setIndex}
+          setIndex={showSlide}
+          safeZones={safeZones}
+          onShape={setVertical}
           onAnnotate={open && image && !busy ? () => annotate(image.position) : undefined}
         />
         {editing ? (
@@ -657,6 +776,16 @@ export function Review({
             />
             <Changes before={post.text?.body ?? ""} after={editing.body} />
           </form>
+        ) : fold ? (
+          <>
+            <p className="marketing-caption">
+              {fold.shown}
+              <span className="marketing-fold-more">… more</span>
+            </p>
+            <p className="marketing-muted">
+              {platform} folds at {fold.limit} characters · {fold.hidden} hidden
+            </p>
+          </>
         ) : (
           <p className="marketing-caption">{post.text?.body ?? "No text yet."}</p>
         )}

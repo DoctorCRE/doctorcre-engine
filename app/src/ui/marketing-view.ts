@@ -163,3 +163,40 @@ export function teamSnapshot({
 }
 
 export type SnapshotRow = ReturnType<typeof teamSnapshot>[number];
+
+/** Where each feed cuts a caption behind "… more"; X shows the whole post. */
+export const feedFolds = {
+  facebook: { chars: 125 },
+  instagram: { chars: 125 },
+  linkedin: { chars: 210, lines: 3 },
+} as const;
+
+const foldsIn = (platform: string): platform is keyof typeof feedFolds => Object.hasOwn(feedFolds, platform);
+const foldRule = (platform: string) => (foldsIn(platform) ? feedFolds[platform] : null);
+const space = /\s/;
+export const hasFeedFold = (platform: string) => foldRule(platform) !== null;
+
+/** The caption a feed shows before "… more", or null when the platform never folds or the caption fits. */
+export function feedFold(platform: string, body: string): { shown: string; hidden: number; limit: number } | null {
+  const rule = foldRule(platform);
+  if (!rule) return null;
+  const chars = Array.from(body);
+  const breaks = chars.flatMap((char, at) => (char === "\n" ? [at] : []));
+  const lineEnd = "lines" in rule ? (breaks[rule.lines - 1] ?? Infinity) : Infinity;
+  const byLine = lineEnd < rule.chars;
+  let cut = byLine ? lineEnd : Math.min(chars.length, rule.chars);
+  if (cut >= chars.length) return null;
+  // A cut inside a word backs up to the space before it, unless that word runs past 20 characters.
+  if (!byLine && !space.test(chars[cut] ?? "")) {
+    const from = Math.max(1, cut - 20);
+    const back = chars
+      .slice(from, cut)
+      .map((char) => space.test(char))
+      .lastIndexOf(true);
+    if (back !== -1) cut = from + back;
+  }
+  return { shown: chars.slice(0, cut).join("").trimEnd(), hidden: chars.length - cut, limit: rule.chars };
+}
+
+/** Meta's covered bands on a 9:16 Reel, as shares of its height (top, bottom) and width (side); marketing.css draws the same. */
+export const reelSafeZones = { top: 0.14, bottom: 0.2, side: 0.15 } as const;
