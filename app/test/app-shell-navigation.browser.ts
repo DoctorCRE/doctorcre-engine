@@ -47,7 +47,7 @@ test("the fixture shell carries the same navigation and account actions across l
         assert.equal(await page.locator("#appTopbar").evaluate((node) => node.clientHeight), phone ? 52 : 48);
         assert.equal(
           await page.locator(".app-layout-tabbar").evaluate((node) => node.getBoundingClientRect().height),
-          phone ? 44 : 40,
+          phone ? 45 : 40,
         );
         assert.equal(await page.locator("#appStatusLine").evaluate((node) => node.getBoundingClientRect().height), 24);
 

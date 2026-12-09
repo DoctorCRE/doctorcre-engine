@@ -19,6 +19,8 @@
 .marketing a:not(.v2-btn) { color: var(--accent-ink); }
 .marketing textarea.v2-field { min-block-size: 0; padding-block: var(--space-2); resize: vertical; }
 .marketing .v2-field { box-sizing: border-box; max-inline-size: 100%; padding-inline: var(--space-2); }
+/* A bare form control takes the field's fill and edge, never the browser's grey, which falls under 4.5:1 in dark. */
+.marketing :is(select, textarea, input:not([type="checkbox"], [type="radio"], [type="file"])):not(.v2-field) { padding-inline: var(--space-2); border: 1px solid var(--field-border); border-radius: var(--radius-2); background-color: var(--surface-2); color: var(--fg-1); }
 .marketing fieldset { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
 .marketing-facts { grid-template-columns: 128px minmax(0, 1fr); }
 .marketing-diff { margin: 0; padding: var(--space-2) var(--space-3); border-radius: var(--radius-2); background-color: var(--fill); white-space: pre-wrap; }

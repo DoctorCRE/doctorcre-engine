@@ -120,7 +120,8 @@ label.setting-row { cursor: pointer; }
 .quiet-range { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--fg-2); font-size: var(--font-size-small); }
 .quiet-range input { inline-size: 7.5em; }
 
-.pref-form { display: grid; }
+/* One column the pane's width: a sized field such as the sweep times never widens the form. */
+.pref-form { display: grid; grid-template-columns: minmax(0, 1fr); }
 .pref-form[data-disabled="true"] { cursor: progress; }
 .pref-act { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); padding-block-start: var(--space-3); }
 .settings .pref-act .doc-link-copy { min-inline-size: calc(8ch + 2 * var(--space-4)); }

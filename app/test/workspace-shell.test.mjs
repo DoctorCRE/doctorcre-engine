@@ -164,7 +164,7 @@ for (const width of [390, 1280]) test(`stage layout keeps live panels through se
   });
   await page.route('**/test/workspace-shell.js', route => route.fulfill({ contentType: 'text/javascript', body: workspaceBundle }));
   const response = await page.goto(`${server.origin}/invoices`);
-  assert.match(response.headers()['content-security-policy'], /style-src 'self' https:\/\/fonts.googleapis.com/);
+  assert.match(response.headers()['content-security-policy'], /style-src 'self'(;|$)/);
   await page.evaluate(async () => {
     const { mountWorkspace } = await import('/test/workspace-shell.js');
     const container = document.getElementById('workspace');
