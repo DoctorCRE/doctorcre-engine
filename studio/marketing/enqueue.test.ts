@@ -341,8 +341,45 @@ test("a live enqueue uploads each file with a stable key and drafts the post", a
 			],
 		);
 		assert.equal(post.idea.scope[0].practice_type, "dental");
+		assert.equal(post.idea.is_exploration, true);
 		assert.notEqual(post.idea.id, post.id);
 	}
+});
+
+test("an idea outside the lineage rule is refused before any media upload", async () => {
+	using files = bank();
+	const { sent, intake } = engine();
+	const idea = {
+		angle: "Renewal notice",
+		hook: "Deadline first",
+		pillar: "leases",
+	};
+	const ideaSpec = (updates: object) =>
+		spec({
+			format: "photo",
+			media_paths: [files.file("chart.png", 4)],
+			idea: { ...idea, ...updates },
+		});
+	for (const updates of [
+		{ is_exploration: false },
+		{ builds_on_idea_id: id(9) },
+		{ builds_on_idea_id: id(9), what_changed: " " },
+		{ id: id(9), builds_on_idea_id: id(9), what_changed: "New hook" },
+	])
+		assert.deepEqual(await enqueuePost(intake, ideaSpec(updates)), {
+			status: "refused",
+			findings: [
+				"idea: An idea is an exploration or names another parent idea and what changed",
+			],
+		});
+	assert.deepEqual(sent, []);
+	await enqueuePost(
+		intake,
+		ideaSpec({ builds_on_idea_id: id(9), what_changed: "New hook" }),
+	);
+	const post = JSON.parse(String(sent.at(-1)?.body));
+	assert.equal(post.idea.is_exploration, false);
+	for (const request of sent) await engineAccepts(request);
 });
 
 test("the spec file resolves media beside it and refuses the batch before any upload", async () => {

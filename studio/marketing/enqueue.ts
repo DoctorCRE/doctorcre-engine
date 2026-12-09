@@ -52,6 +52,18 @@ const enqueueRequest = z.strictObject({
 			scope: z.array(ideaScope).optional(),
 			sources: z.array(ideaSource).optional(),
 		})
+		.transform((idea) => ({
+			...idea,
+			is_exploration: idea.is_exploration ?? idea.builds_on_idea_id == null,
+		}))
+		.refine(
+			(idea) =>
+				idea.is_exploration ||
+				(idea.builds_on_idea_id != null &&
+					idea.builds_on_idea_id !== idea.id &&
+					/\S/.test(idea.what_changed ?? "")),
+			"An idea is an exploration or names another parent idea and what changed",
+		)
 		.optional(),
 	links: postLinks,
 	brand_terms: z.array(nonblank).default([]),
