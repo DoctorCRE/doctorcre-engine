@@ -183,13 +183,6 @@ jobs:
             app/out/worker.tsbuildinfo
           key: app-compilers-${{ runner.os }}-${{ hashFiles('app/package-lock.json') }}-${{ github.sha }}
           restore-keys: app-compilers-${{ runner.os }}-${{ hashFiles('app/package-lock.json') }}-
-      - name: Scan App files for private data
-        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-        run: |
-          test -n "$DOCTORCRE_PRIVACY_CORPUS_JSON"
-          npm run privacy:check
-        env:
-          DOCTORCRE_PRIVACY_CORPUS_JSON: ${{ secrets.DOCTORCRE_PRIVACY_CORPUS_JSON }}
       - run: npm run check:static
       - if: github.event_name == 'push'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -199,6 +192,26 @@ jobs:
             app/out/app.tsbuildinfo
             app/out/worker.tsbuildinfo
           key: app-compilers-${{ runner.os }}-${{ hashFiles('app/package-lock.json') }}-${{ github.sha }}
+
+  app-privacy:
+    needs: changes
+    if: needs.changes.outputs.app == 'true' && (github.event_name == 'merge_group' || github.event_name == 'push')
+    environment: privacy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - *checkout
+      - *setup-app
+      - run: npm ci
+      - name: Scan App files for private data
+        run: |
+          test -n "$DOCTORCRE_PRIVACY_CORPUS_JSON"
+          npm run privacy:check
+        env:
+          DOCTORCRE_PRIVACY_CORPUS_JSON: ${{ secrets.DOCTORCRE_PRIVACY_CORPUS_JSON }}
 
   app-unit:
     needs: changes
@@ -388,6 +401,7 @@ jobs:
         engine-static,
         engine,
         app-static,
+        app-privacy,
         app-unit,
         app-build,
         app-browser,
@@ -402,6 +416,8 @@ jobs:
           RUN_ENGINE: ${{ needs.changes.outputs.run_engine }}
           RUN_APP: ${{ needs.changes.outputs.app }}
           APP_STATIC: ${{ needs.app-static.result }}
+          APP_PRIVACY: ${{ needs.app-privacy.result }}
+          EVENT_NAME: ${{ github.event_name }}
           APP_UNIT: ${{ needs.app-unit.result }}
           APP_BUILD: ${{ needs.app-build.result }}
           APP_BROWSER: ${{ needs.app-browser.result }}
@@ -422,3 +438,8 @@ jobs:
           test "$APP_UNIT" = "$expected"
           test "$APP_BUILD" = "$expected"
           test "$APP_BROWSER" = "$expected"
+          if [[ "$RUN_APP" == true && ( "$EVENT_NAME" == merge_group || "$EVENT_NAME" == push ) ]]; then
+            test "$APP_PRIVACY" = success
+          else
+            test "$APP_PRIVACY" = skipped
+          fi

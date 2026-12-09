@@ -165,8 +165,11 @@ rehearsing the deployment. [PostgreSQL pg_restore](https://www.postgresql.org/do
 ### Verify the cloud backup before cutover
 
 The [Nightly cloud backup](../../.github/workflows/backup-nightly.yml) runs at
-02:35 UTC. It uploads an age-encrypted PostgreSQL archive and requests 90 days
-of Actions retention. Set the repository retention limit to 90 days.
+02:35 UTC in the protected `backup` environment. Keep its secrets and variables
+there. Until R2 archiving is configured, it uploads the age-encrypted PostgreSQL
+archive as an Actions artifact kept for 3 days. Once `DOCTORCRE_BACKUP_R2_BUCKET`
+is set, it skips that upload so the archive is not stored on the public
+repository's Actions storage.
 
 Set the `DOCTORCRE_BACKUP_DATABASE_URL` secret to the direct TLS connection URL
 for the replacement read-only login. It needs schema usage, reads on the
@@ -180,7 +183,8 @@ To select a subset, list those schemas separated by spaces in the
 For the second off-host copy, set `DOCTORCRE_BACKUP_R2_ACCOUNT_ID` and
 `DOCTORCRE_BACKUP_R2_BUCKET` and provide the bucket-scoped read/write secrets
 `DOCTORCRE_BACKUP_R2_ACCESS_KEY_ID` and `DOCTORCRE_BACKUP_R2_SECRET_ACCESS_KEY`.
-The workflow reads the uploaded object back and compares the ciphertext.
+The workflow reads the uploaded object back and compares the ciphertext. Set
+the R2 bucket variable only after a rehearsal confirms the readback passes.
 
 Dispatch an authorized rehearsal before setting `DOCTORCRE_CLOUD_BACKUP_ENABLED`
 to `true` for scheduled runs. Restore the artifact in a disposable database
