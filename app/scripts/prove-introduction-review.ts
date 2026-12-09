@@ -147,6 +147,8 @@ export async function prove({
             await page.evaluate(() => document.querySelector<HTMLButtonElement>('button[data-pref="theme"]')?.click());
           assert.equal(await page.locator("html").getAttribute("data-theme"), theme);
           await page.setViewportSize({ width, height: 1000 });
+          // The layout change closes the open record when its media event fires on the next frame, so let that frame pass first.
+          await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
           observations.push({ width, theme, ...(await observeIntroduction(page)) });
         }
       assert.equal(writes, 0);

@@ -818,7 +818,7 @@ const dealCorrespondenceActivityIds = (deal: Expression<string>) => sql<{
 	activity_id: string;
 }>`(
 	select ab.activity_id from activity_about ab where ab.deal_id = ${deal}
-	union
+	union all
 	select ab.activity_id
 	from deal_party client
 	join activity_about ab on ab.party_id = client.party_id
@@ -849,10 +849,10 @@ const correspondenceOf = (
 	with entries as materialized (
 		select a.id, a.kind, a.happened_at, a.summary,
 			e.activity_id, e.sender, e.sender_name, e.subject
-		from ${dealCorrespondenceActivityIds(deal)} eligible
-		join activity a on a.id = eligible.activity_id
+		from activity a
 		left join email e on e.activity_id = a.id
-		where a.kind = 'meeting' or e.activity_id is not null
+		where a.id in (select activity_id from ${dealCorrespondenceActivityIds(deal)} eligible)
+			and (a.kind = 'meeting' or e.activity_id is not null)
 		order by a.happened_at desc, a.id desc
 		limit ${HISTORY_CAP}
 	)
@@ -1058,6 +1058,8 @@ const emailFollowUpsOf = (db: Transaction<DB>, deal: Expression<string>) =>
 			}).as("email"),
 		])
 		.$narrowType<{ kind: (typeof dealEmailFollowUpKinds)[number] }>()
+		// Repeating the deal filter lets the proposal index drive the join.
+		.where("p.deal_id", "=", deal)
 		.where("shown.position", "=", 1)
 		.orderBy("p.created_at", "desc")
 		.orderBy("p.id");

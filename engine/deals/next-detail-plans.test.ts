@@ -657,3 +657,35 @@ test("one settled workflow drives Plan, the board, Doc and suggestions without s
 		.find(({ id }) => id === "tour_notes");
 	assert.deepEqual(reopened?.settlement, proved);
 });
+
+test("readNextDealDetail filters correspondence by the deal's links without deduplicating them first", async () => {
+	const { result, plans } = await readWithPlans(
+		readerUrl,
+		joe,
+		(tx) => readNextDealDetail(tx, batchedDeal, joe),
+		() => true,
+	);
+	assert.ok(!("error" in result));
+	assert.deepEqual(
+		result.correspondence.map(({ activity_id }) => activity_id),
+		[outgoingEmail],
+	);
+	const [plan] = plans;
+	assert.ok(plan);
+	const dedupedLinks = [...planNodes(plan)].filter(
+		(node) =>
+			["Aggregate", "Unique", "SetOp"].includes(node["Node Type"]) &&
+			node.Plans?.some(
+				(child) =>
+					["Append", "Merge Append"].includes(child["Node Type"]) &&
+					[...planNodes(child)].some(
+						(scan) => scan["Relation Name"] === "activity_about",
+					),
+			),
+	);
+	assert.deepEqual(
+		dedupedLinks.map((node) => node["Node Type"]),
+		[],
+		"a union of activity links sorts or hashes every link before activity is read",
+	);
+});

@@ -66,7 +66,12 @@ export const vendorQuietDays = (role: string, recorded: string, days: number) =>
 	sql<number | null>`case when ${vendorIsQuiet(role, recorded, days)}
 		then ${chicagoDay(sql`now()`)} - ${lastVendorContactDay(role, recorded)} end`;
 
+const copiedLeadColumns = sql`min(value) filter (where source = 'old_system_lead') as value,
+	min(value) filter (where source = 'old_system_ref' and value like 'L-%') as registry_ref
+	from outside_id where source in ('old_system_lead', 'old_system_ref')`;
+
 export const copiedLeadIdentity = (partyId: RawBuilder<unknown>) =>
-	sql`select min(value) filter (where source = 'old_system_lead') as value,
-		min(value) filter (where source = 'old_system_ref' and value like 'L-%') as registry_ref
-		from outside_id where party_id = ${partyId} and source in ('old_system_lead', 'old_system_ref')`;
+	sql`select ${copiedLeadColumns} and party_id = ${partyId}`;
+
+export const copiedLeadIdentities = sql`select party_id, ${copiedLeadColumns}
+	and party_id is not null group by party_id`;

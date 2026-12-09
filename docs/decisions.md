@@ -122,7 +122,7 @@
 
 **Share filed email within App authority.** Partners may read a shared filed body when their App access permits it. Access to the shared record does not grant access to unrelated mailbox content or authority to edit or send a draft.
 
-**Company email templates keep unresolved slots visible.** Use approved template wording and exact evidence for each fill. Ask for a value when the evidence does not identify one. Template text comes from private company files and stays out of the public repo. [Doc templates](screens/doc.md#use-brokerage-knowledge-and-company-templates)
+**Company email templates keep unresolved slots visible.** Use approved template wording and exact evidence for each fill. Ask for a value when the evidence does not identify one. Template text comes from private company files and stays out of the public repo. [Doc templates](screens/doc.md#use-company-knowledge-and-templates)
 
 **Open-diagram is an optional local tool.** Doc can use it on the partner's Mac. A missing tool does not block ordinary chat. The partner chooses whether to approve any lasting artifact effect.
 

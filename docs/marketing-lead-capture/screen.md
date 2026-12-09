@@ -2,6 +2,14 @@
 
 What partners and prospects see. The build adds **Leads from marketing** to the [Leads brief](../screens/leads.md) and an inquiry line to the [Marketing Scorecard brief](../screens/marketing.md#scorecard). The [blueprint](blueprint.html) has previews of each. The screen holds no matching or attribution rule; it shows what the Engine returns.
 
+## Brokerage header (public)
+
+When `MARKETING_INQUIRY_BROKERAGE` is set, the brokerage name heads the hub, every inquiry form and every thanks page, as large as the page heading (1.5rem, bold) so no text on the page is larger. When `MARKETING_INQUIRY_ADVISOR` is also set, the advisor line sits under it in smaller muted text. Without a brokerage name, neither appears.
+
+## Resource hub (public)
+
+`GET /` on the `go` host is the bio link page. Under the brokerage header and the heading "How we can help", it shows one tappable card per offer listed in `MARKETING_HUB_LINKS`, in that order: the offer label above its ask, linking to the offer's inquiry page. The brokerage disclosure sits in the footer when configured. The six live offers are Lease timeline audit, Lease math review, Own-versus-lease model, Site benchmark, Florida rent tax check, and Healthcare lease and site checklist. With no active configured offer the hub answers "This page isn't available."
+
 ## Inquiry page (public)
 
 Served on the dedicated `go` host (`MARKETING_INQUIRY_ORIGIN`). The form uses one column with the offer label as its heading and the offer's ask below it. The fields appear in this order.
