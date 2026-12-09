@@ -322,13 +322,20 @@ test("Updates reads top to bottom on a phone, a small tablet and a turned phone 
     const report = `${viewport.width}x${viewport.height}`;
     // A small window with a mouse keeps the views on one line and nothing past the edge.
     const mouse = await touchFit(browser);
-    expect([mouse.sideways, mouse.viewRows, mouse.scopeRows, mouse.spills], `${report} mouse`).toEqual([0, 1, 1, []]);
+    expect([mouse.sideways, mouse.viewRows, mouse.scopeRows, mouse.spills, mouse.squeezed], `${report} mouse`).toEqual([
+      0,
+      1,
+      1,
+      [],
+      [],
+    ]);
     // The suite's browser has a mouse, so the page's touch rules are switched on as a touch screen would.
     expect(await coarsePointer(browser), "touch rules found in the Updates stylesheet").toBeGreaterThan(0);
     await settled(browser);
     const page = await touchFit(browser);
     expect(page.sideways, `${report} ${JSON.stringify(page)}`).toBeLessThanOrEqual(0);
     expect(page.spills, report).toEqual([]);
+    expect(page.squeezed, report).toEqual([]);
     expect(page.viewRows, report).toBe(1);
     expect(page.scopeRows, report).toBe(1);
     expect(page.small, report).toEqual([]);
@@ -810,6 +817,10 @@ function touchFit(browser: Browser) {
           .map((segment) => Math.round(segment.getBoundingClientRect().top)),
       ).size,
       spills,
+      // A squeezed scope or view would paint its words over its neighbour's.
+      squeezed: all("#updatesTabs .v2-segment, #updatesViews .v2-tab")
+        .filter((node) => node.scrollWidth > node.clientWidth + 1)
+        .map((node) => node.textContent?.trim()),
       small,
       measured: [...new Set(controls.map(kind))],
       unreachable,

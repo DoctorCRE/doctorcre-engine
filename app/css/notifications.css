@@ -20,6 +20,7 @@
 .updates-tabs { flex: 0 1 auto; min-inline-size: 0; overflow-x: auto; scrollbar-width: none; }
 /* The shell wraps its tool groups; the scope strip stays one line and scrolls sideways instead. */
 #appToolsSlot > .updates-band > .updates-tabs { flex-wrap: nowrap; }
+.updates-tabs > .v2-segment { flex: none; }
 /* Outranks the shell's outside ring, which the strip's sideways scroll would clip. */
 .app-layout #updatesTabs .v2-segment:focus-visible { outline-offset: -2px; }
 .updates-tabs[hidden] { display: none; }

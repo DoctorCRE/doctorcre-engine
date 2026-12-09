@@ -103,14 +103,20 @@
 .leads-body:has(#leadBoard[data-unavailable]) :is(#appToolsSlot > .leads-band > :not(#leadCount), .territory) { display: none; }
 .territory h2 { margin: 0; font-size: var(--font-size-body); font-weight: var(--font-weight-medium); }
 #marketCounts { display: flex; flex: 1; flex-wrap: wrap; gap: var(--space-1); min-inline-size: 0; max-block-size: calc(var(--touch) + 8px); padding: 4px; overflow: hidden; }
-/* Every market and the map together keep under half a short computer screen, so the lanes keep the rest. */
-.territory:has(#moreMarkets[aria-expanded="true"]) #marketCounts { max-block-size: min(12dvh, 12rem); overflow: hidden auto; }
+.territory:has(#moreMarkets[aria-expanded="true"]) #marketCounts { max-block-size: min(25dvh, 12rem); overflow: hidden auto; }
 #marketCounts .v2-btn { flex: none; max-inline-size: 100%; }
 #marketCounts .v2-btn > span:first-child { min-inline-size: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #marketCounts .empty { color: var(--fg-3); font-size: var(--font-size-small); }
 #territoryMapFrame { position: relative; display: grid; flex: 1 0 100%; grid-template-areas: "map" "legend"; grid-template-columns: minmax(0, 1fr); }
 #territoryMapFrame:not(:has(#territoryMap:not([hidden]))) { display: none; }
-#territoryMap { --map-border: var(--fg-3); position: relative; grid-area: map; block-size: clamp(8rem, 18dvh, 16rem); overflow: hidden; border-radius: var(--radius-2); background-color: var(--bg-app); }
+#territoryMap { --map-border: var(--fg-3); position: relative; grid-area: map; block-size: clamp(9rem, 24dvh, 16rem); overflow: hidden; border-radius: var(--radius-2); background-color: var(--bg-app); }
+/* On a short computer screen every market and an open map still keep under half of it, so the lanes keep the rest. */
+@media (min-width: 761px) and (max-height: 900px) {
+  #territoryMap { block-size: clamp(8rem, 18dvh, 16rem); }
+}
+@media (min-width: 761px) and (max-height: 780px) {
+  .territory:has(#moreMarkets[aria-expanded="true"]) #marketCounts { max-block-size: 12dvh; }
+}
 #territoryMap[aria-busy="true"]::after { content: ""; position: absolute; inset: var(--space-3); border-radius: var(--radius-2); background-color: var(--fill); }
 .map-credit { flex-basis: 100%; color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); text-align: end; }
 .territory:has(#territoryMap[hidden]) .map-credit { display: none; }
