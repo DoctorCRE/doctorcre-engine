@@ -1,5 +1,5 @@
 {
-	"base": "f72684fecc8af1168ba81398bbe2ac4f460b65d1",
+	"base": "2e4b0439f17ff82270e47af9197d25062c11d630",
 	"slices": [
 		{
 			"title": "Territory Radar typed client, Zod parsers, and watch-state session machine",
