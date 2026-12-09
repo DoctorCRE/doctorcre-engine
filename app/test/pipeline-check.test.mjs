@@ -111,7 +111,7 @@ test("every parked deal goes to the parked lane whatever its phase, and never in
   assert.deepEqual(columns.flatMap((c) => c.deals).map((d) => d.id), ["open-prospect"]);
 });
 
-test("the board headline counts exactly the cards in the columns and the parked lane", () => {
+test("the board headline counts exactly the open cards in the columns, parked ones left out", () => {
   const grouped = groupByColumn([
     { id: "a", phase: "On Deck", operating_state: "active" },
     { id: "b", phase: "Legal", operating_state: "active" },
@@ -120,8 +120,10 @@ test("the board headline counts exactly the cards in the columns and the parked 
     { id: "e", phase: "Not a phase", operating_state: "active" },
   ]);
   const cards = grouped.columns.reduce((sum, c) => sum + c.deals.length, 0);
-  assert.equal(boardHeadline(grouped), `${cards} open deals · ${grouped.parked.length} parked`);
-  assert.equal(boardHeadline(grouped), "2 open deals · 2 parked");
+  assert.equal(boardHeadline(grouped), `${cards} open`);
+  assert.equal(boardHeadline(grouped), "2 open");
+  assert.equal(boardHeadline(grouped, 16), "16 open");
+  assert.equal(boardHeadline(grouped, null), "Open count unavailable");
 });
 
 test("a move intent names both ends, and a drop on the card's own column is not a move", () => {

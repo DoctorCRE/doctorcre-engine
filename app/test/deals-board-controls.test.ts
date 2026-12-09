@@ -148,252 +148,167 @@ const baseState = (): DealsBoardControlsState => ({
   owner: "all",
   view: "board",
   timelineEnabled: true,
-  parkedVisible: true,
-  parkedOpen: false,
+  attention: false,
+  attentionCount: 5,
+  filters: [],
+  lanes: { parked: { count: 2, shown: false }, closed: { count: 0, shown: false } },
   listOptionsVisible: false,
   groupBy: "phase",
   columns: [],
 });
 
-test("Deals board controls render ui-sdk primitives and dispatch owner, view, and parked changes", async (t) => {
-  const { dom, host, cleanup } = installDom();
-  assert.ok(host);
-
+async function mountRecording(host: HTMLElement, initial: DealsBoardControlsState) {
   const events: string[] = [];
-  let state = baseState();
+  let state = initial;
   let handle: ReturnType<typeof mountDealsBoardControls> | undefined;
+  const set = (next: Partial<DealsBoardControlsState>, event: string) => {
+    events.push(event);
+    state = { ...state, ...next };
+    handle?.update(state);
+  };
   await flush(() => {
     handle = mountDealsBoardControls(host, state, {
-      onOwnerChange(owner) {
-        events.push(`owner:${owner}`);
-        state = { ...state, owner };
-        handle?.update(state);
-      },
-      onViewChange(view) {
-        events.push(`view:${view}`);
-        state = { ...state, view, listOptionsVisible: view === "list" };
-        handle?.update(state);
-      },
-      onParkedToggle(open) {
-        events.push(`parked:${open}`);
-        state = { ...state, parkedOpen: open };
-        handle?.update(state);
-      },
-      onGroupByChange(groupBy) {
-        events.push(`group:${groupBy}`);
-        state = { ...state, groupBy };
-        handle?.update(state);
-      },
-      onColumnChange(column, checked) {
-        events.push(`col:${column}:${checked}`);
-        const next = checked
-          ? [...new Set([...state.columns, column])]
-          : state.columns.filter((entry) => entry !== column);
-        state = { ...state, columns: next };
-        handle?.update(state);
-      },
+      onOwnerChange: (owner) => set({ owner }, `owner:${owner}`),
+      onViewChange: (view) => set({ view, listOptionsVisible: view === "list" }, `view:${view}`),
+      onAttentionToggle: (attention) => set({ attention }, `attention:${attention}`),
+      onFilterChange: (filter, on) =>
+        set(
+          {
+            filters: on ? [...new Set([...state.filters, filter])] : state.filters.filter((entry) => entry !== filter),
+          },
+          `filter:${filter}:${on}`,
+        ),
+      onClearFilters: () => set({ filters: [] }, "clear"),
+      onLaneToggle: (lane, shown) =>
+        set(
+          { lanes: state.lanes && { ...state.lanes, [lane]: { ...state.lanes[lane], shown } } },
+          `lane:${lane}:${shown}`,
+        ),
+      onGroupByChange: (groupBy) => set({ groupBy }, `group:${groupBy}`),
+      onColumnChange: (column, checked) =>
+        set(
+          { columns: checked ? [...new Set([...state.columns, column])] : state.columns.filter((c) => c !== column) },
+          `col:${column}:${checked}`,
+        ),
     });
   });
   assert.ok(handle);
-  const mounted = handle;
+  return { events, handle, current: () => state };
+}
+
+const checkbox = (root: ParentNode, label: string) =>
+  [...root.querySelectorAll<HTMLElement>('[data-slot="checkbox"]')].find((node) =>
+    node.closest('[data-slot="field"]')?.textContent?.includes(label),
+  );
+
+test("the Deals band changes view, owner, attention, filters and lanes in one click each", async (t) => {
+  const { dom, host, cleanup } = installDom();
+  assert.ok(host);
+  const { events, handle } = await mountRecording(host, baseState());
   t.after(async () => {
-    await flush(() => {
-      mounted.unmount();
-    });
+    await flush(() => handle.unmount());
     cleanup();
   });
+  const doc = dom.window.document;
 
-  const ownerGroup = host.querySelector('#boardChips[data-slot="toggle-group"]');
-  assert.ok(ownerGroup, "renders owner ToggleGroup");
-  const ownerButtons = [...ownerGroup.querySelectorAll<HTMLButtonElement>('button[data-slot="toggle"]')];
+  const view = [...host.querySelectorAll<HTMLButtonElement>('#dealView button[data-slot="toggle"]')];
   assert.deepEqual(
-    ownerButtons.map((button) => button.textContent),
+    view.map((button) => button.textContent),
+    ["Board", "List", "Timeline"],
+  );
+  assert.equal(view[0]?.getAttribute("aria-pressed"), "true");
+
+  const owners = [...host.querySelectorAll<HTMLButtonElement>('#boardChips button[data-slot="toggle"]')];
+  assert.deepEqual(
+    owners.map((button) => button.textContent),
     ["All", "Joe", "Dell"],
   );
-  assert.equal(ownerButtons[0]?.getAttribute("aria-pressed"), "true");
-
-  await flush(() => {
-    ownerButtons[1]?.click();
-  });
-  assert.deepEqual(events, ["owner:joe"]);
-  assert.equal(ownerButtons[1]?.getAttribute("aria-pressed"), "true");
-
-  const parked = host.querySelector<HTMLButtonElement>('#parkedToggle[data-slot="toggle"]');
-  assert.ok(parked);
-  await flush(() => {
-    parked.click();
-  });
-  assert.equal(parked.getAttribute("aria-pressed"), "true");
+  await flush(() => owners[1]?.click());
+  assert.equal(owners[1]?.getAttribute("aria-pressed"), "true");
 
   const attention = host.querySelector<HTMLButtonElement>("#attentionToggle");
   assert.ok(attention);
+  assert.match(attention.textContent ?? "", /^Needs attention 5$/);
   await flush(() => attention.click());
   assert.equal(attention.getAttribute("aria-pressed"), "true");
-  assert.equal(events.at(-1), "view:attention");
-  await flush(() => attention.click());
-  assert.equal(attention.getAttribute("aria-pressed"), "false");
-  assert.equal(events.at(-1), "view:board");
 
-  const viewMenu = host.querySelector<HTMLSelectElement>("#dealView");
-  assert.ok(viewMenu);
-  await flush(() => {
-    viewMenu.value = "list";
-    viewMenu.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
-  });
-  assert.equal(viewMenu.value, "list");
-
-  const optionsTrigger = host.querySelector<HTMLButtonElement>('#dealListOptionsOpen[data-slot="popover-trigger"]');
-  assert.ok(optionsTrigger && !optionsTrigger.hidden, "List options trigger appears on List view");
-  await flush(() => {
-    optionsTrigger.click();
-  });
-
-  const popover = dom.window.document.querySelector('#dealListOptions[data-slot="popover-content"]');
-  assert.ok(popover && !popover.hasAttribute("hidden"), "List options PopoverContent opens");
-
-  const groupSelect = popover.querySelector<HTMLSelectElement>("#dealListGroup");
-  assert.ok(groupSelect);
-  await flush(() => {
-    groupSelect.value = "market";
-    groupSelect.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
-  });
-
-  const marketCheckbox = [...popover.querySelectorAll<HTMLElement>('[data-slot="checkbox"]')].find((node) =>
-    node.closest('[data-slot="field"]')?.textContent?.includes("Market"),
+  const filter = host.querySelector<HTMLButtonElement>(
+    '#dealFilterOpen[data-shortcut-filter][data-slot="popover-trigger"]',
   );
-  assert.ok(marketCheckbox);
-  await flush(() => {
-    marketCheckbox.click();
-  });
-  assert.equal(marketCheckbox.getAttribute("aria-checked"), "true");
-  assert.ok(events.includes("group:market"));
-  assert.ok(events.includes("col:market:true"));
-
-  state = { ...state, view: "board", listOptionsVisible: false };
-  await flush(() => {
-    mounted.update(state);
-  });
-  assert.equal(
-    Boolean(dom.window.document.querySelector('#dealListOptions[data-slot="popover-content"]')),
-    false,
-    "hiding list options programmatically closes the open popover via its controller",
+  assert.ok(filter);
+  await flush(() => filter.click());
+  const noStep = checkbox(doc, "No next step");
+  assert.ok(noStep, "Filter lists No next step");
+  await flush(() => noStep.click());
+  assert.equal(noStep.getAttribute("aria-checked"), "true");
+  assert.equal(host.querySelector(".deals-chips .v2-chip")?.textContent, "No next step");
+  assert.ok(
+    host.querySelector(".deals-chips")?.textContent?.includes("Clear"),
+    "Clear shows while a filter is applied",
   );
+  await flush(() =>
+    host.querySelector<HTMLButtonElement>('.v2-chip button[aria-label="Remove No next step"]')?.click(),
+  );
+  assert.equal(host.querySelector(".deals-chips"), null, "chips and Clear leave with the last filter");
+
+  await flush(() => view[1]?.click());
+  const display = host.querySelector<HTMLButtonElement>('#dealDisplayOpen[aria-label="Display options"]');
+  assert.ok(display);
+  await flush(() => display.click());
+  const parked = checkbox(doc, "Parked · 2");
+  assert.ok(parked, "Display names the Parked lane with its count");
+  assert.equal(checkbox(doc, "Closed · 0")?.getAttribute("aria-checked"), "false");
+  assert.ok(checkbox(doc, "Market"), "List view adds its columns to Display");
+  await flush(() => parked.click());
+
+  assert.deepEqual(events, [
+    "owner:joe",
+    "attention:true",
+    "filter:no-next-step:true",
+    "filter:no-next-step:false",
+    "view:list",
+    "lane:parked:true",
+  ]);
 });
 
-test("Deals board controls expose named agent-ready controls through ui-sdk agent bridge", async (t) => {
+test("Deals band controls expose named agent-ready controls through ui-sdk agent bridge", async (t) => {
   const { host, cleanup } = installDom();
   assert.ok(host);
-
   const agent = createAgent();
-  let state: DealsBoardControlsState = { ...baseState(), view: "list", listOptionsVisible: true };
-  let handle: ReturnType<typeof mountDealsBoardControls> | undefined;
-  await flush(() => {
-    handle = mountDealsBoardControls(host, state, {
-      onOwnerChange(owner) {
-        state = { ...state, owner };
-        handle?.update(state);
-      },
-      onViewChange(view) {
-        state = { ...state, view, listOptionsVisible: view === "list" };
-        handle?.update(state);
-      },
-      onParkedToggle(open) {
-        state = { ...state, parkedOpen: open };
-        handle?.update(state);
-      },
-      onGroupByChange(groupBy) {
-        state = { ...state, groupBy };
-        handle?.update(state);
-      },
-      onColumnChange(column, checked) {
-        const next = checked
-          ? [...new Set([...state.columns, column])]
-          : state.columns.filter((entry) => entry !== column);
-        state = { ...state, columns: next };
-        handle?.update(state);
-      },
-    });
-  });
-  assert.ok(handle);
-  const mounted = handle;
+  const { handle, current } = await mountRecording(host, baseState());
   t.after(async () => {
-    await flush(() => {
-      mounted.unmount();
-    });
+    await flush(() => handle.unmount());
     cleanup();
   });
 
   const components = agent.snapshot().filter((entry) => !entry.offPage && entry.component !== "more");
-  assert.ok(components.length > 0, "ui-sdk agent sees mounted controls");
-  for (const entry of components) {
-    assert.ok(entry.label, `${entry.component} ${entry.ref} has an accessible label`);
-  }
+  for (const entry of components) assert.ok(entry.label, `${entry.component} ${entry.ref} has an accessible label`);
   const labels = components.map((entry) => entry.label);
-  for (const expected of ["Deal owner", "Parked", "List options"]) {
+  for (const expected of ["Deal view", "Deal owner", "Needs attention, 5", "Display options"]) {
     assert.ok(labels.includes(expected), `${expected} is visible in agent snapshot (${labels.join(", ")})`);
   }
-
-  const ownerEntry = components.find((entry) => entry.label === "Deal owner");
-  assert.ok(ownerEntry, "Deal owner entry exists in snapshot");
-  const dellItem = ownerEntry.items?.find((item) => item.label === "Dell" || item.value === "dell");
-  const dellTarget = dellItem?.value ?? "dell";
-
   const result = await agent.act({
     steps: [
-      { ref: "Deal owner", action: "setValue", args: [[dellTarget]] },
-      { ref: "Parked", action: "toggle" },
+      { ref: "Deal owner", action: "setValue", args: [["dell"]] },
+      { ref: "Needs attention, 5", action: "toggle" },
     ],
   });
   await flush();
   assert.equal(result.ok, true, result.error?.message ?? "agent act succeeded");
-  assert.equal(state.owner, "dell");
-  assert.equal(state.parkedOpen, true);
+  assert.equal(current().owner, "dell");
+  assert.equal(current().attention, true);
 });
 
-test("View menu omits Timeline until the board reads from the Engine", async (t) => {
-  const { dom, host, cleanup } = installDom();
+test("the view control omits Timeline until the board reads from the Engine", async (t) => {
+  const { host, cleanup } = installDom();
   assert.ok(host);
-
-  let state: DealsBoardControlsState = { ...baseState(), timelineEnabled: false };
-  const views: string[] = [];
-  let handle: ReturnType<typeof mountDealsBoardControls> | undefined;
-  await flush(() => {
-    handle = mountDealsBoardControls(host, state, {
-      onOwnerChange() {},
-      onViewChange(view) {
-        views.push(view);
-        state = { ...state, view };
-        handle?.update(state);
-      },
-      onParkedToggle() {},
-      onGroupByChange() {},
-      onColumnChange() {},
-    });
-  });
-  assert.ok(handle);
-  const mounted = handle;
+  const { handle, current } = await mountRecording(host, { ...baseState(), timelineEnabled: false });
   t.after(async () => {
-    await flush(() => {
-      mounted.unmount();
-    });
+    await flush(() => handle.unmount());
     cleanup();
   });
-
-  const menu = host.querySelector<HTMLSelectElement>("#dealView");
-  assert.ok(menu);
-  const options = () => [...menu.options].map((option) => option.textContent);
-  assert.deepEqual(options(), ["Board", "List", "Closed deals", "Lost deals"]);
-
-  await flush(() => {
-    menu.value = "closed";
-    menu.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
-  });
-  assert.deepEqual(views, ["closed"]);
-  assert.equal(menu.value, "closed");
-
-  state = { ...state, timelineEnabled: true };
-  await flush(() => {
-    mounted.update(state);
-  });
-  assert.deepEqual(options(), ["Board", "List", "Timeline", "Closed deals", "Lost deals"]);
+  const views = () => [...host.querySelectorAll("#dealView button")].map((button) => button.textContent);
+  assert.deepEqual(views(), ["Board", "List"]);
+  await flush(() => handle.update({ ...current(), timelineEnabled: true }));
+  assert.deepEqual(views(), ["Board", "List", "Timeline"]);
 });

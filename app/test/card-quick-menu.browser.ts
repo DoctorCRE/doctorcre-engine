@@ -15,7 +15,7 @@ const nextPaint = (page: Page) =>
 
 // Synthetic fixture data only: the seed's demo deals, with one parked so a list
 // row carries a second control (Revive) for the menu to offer.
-const TILE = { id: "d14", name: "Demo Surgical Practice", labels: ["Open"] };
+const TILE = { id: "d14", name: "Demo Surgical Practice", labels: ["Open", "Move phase"] };
 const PARKED = { id: "d06", name: "Demo Orthodontics South", labels: ["Open", "Revive"] };
 
 async function openDeals(page: Page, origin: string, theme: string, view: "board" | "list") {

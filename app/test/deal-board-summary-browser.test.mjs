@@ -124,9 +124,10 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) {
     await page.goto(`${server.origin}/deals?mode=fixture`);
     const card = page.locator('#kanban article[data-id="d14"]');
     const badge = card.locator('.deal-board-badge[title="Critical date due 2026-10-29."]');
-    const parked = page.getByRole('button', { name: 'Parked', exact: true });
     await card.waitFor();
-    await press(parked);
+    await press(page.getByRole('button', { name: 'Display options' }));
+    await press(page.getByRole('checkbox', { name: /^Parked/ }));
+    await page.keyboard.press('Escape');
     const otherCard = page.locator('#kanban article[data-id="d06"]');
     await otherCard.waitFor();
     const screenshots = 'test-artifacts/board-attention/after';

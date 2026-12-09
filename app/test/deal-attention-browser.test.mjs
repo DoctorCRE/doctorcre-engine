@@ -7,7 +7,7 @@ import { ownedFixtureServer } from './fixture-probe.ts';
 const root = new URL('../', import.meta.url);
 const now = new Date('2026-10-01T15:00:00Z');
 
-test('Deals cards show urgent pills and the attention list keeps every reason', async t => {
+test('Deals cards show urgent pills and Needs attention keeps every reason', async t => {
   const server = await ownedFixtureServer(); t.after(() => server.close());
   const browser = await chromium.launch(); t.after(() => browser.close());
   const page = await browser.newPage({ timezoneId: 'America/Chicago', reducedMotion: 'reduce' });
@@ -28,7 +28,7 @@ test('Deals cards show urgent pills and the attention list keeps every reason', 
   await page.route('**/api/**', route => route.fulfill({ json: {} }));
   await page.route('**/data/board-seed.json', async route => {
     const seed = await (await route.fetch()).json();
-    seed.deals = seed.deals.slice(0, 5).concat(cases.map(({ id, reason, pill }) => ({
+    seed.deals = seed.deals.slice(0, 5).map(deal => ({ ...deal, attention: null, card_attention: null })).concat(cases.map(({ id, reason, pill }) => ({
       id, name: `Example ${id}`, phase: 'Research', owner: 'joe',
       operating_state: 'active', workspace_kind: 'team',
       attention: { reason, since: '2026-10-01' }, card_attention: pill ?? null,
@@ -48,13 +48,18 @@ test('Deals cards show urgent pills and the attention list keeps every reason', 
     assert.deepEqual(await badges.allTextContents(), pill ? [pill.label] : [], id);
     if (pill) assert.equal(await badges.getAttribute('title'), pill.reason);
   }
-  await page.getByRole('button', { name: 'Parked', exact: true }).click();
+  assert.equal(await card('parked').count(), 0, 'the Parked lane starts hidden');
+  await page.getByRole('button', { name: 'Display options' }).click();
+  await page.getByRole('checkbox', { name: /^Parked/ }).click();
+  await page.keyboard.press('Escape');
   assert.equal(await card('parked').locator('.deal-board-badge').textContent(), 'Client paused');
 
-  const attention = page.getByRole('button', { name: 'Needs attention', exact: true });
+  const attention = page.getByRole('button', { name: `Needs attention, ${cases.length}` });
   await attention.click();
   assert.equal(await attention.getAttribute('aria-pressed'), 'true');
-  assert.equal(await page.locator('#kanban .deal-row').count(), cases.length);
+  assert.equal(await page.locator('#kanban .kanban-column[data-column] article.kanban-card').count(), cases.length,
+    'the board keeps only deals that need attention');
+  await page.locator('#dealView [data-view="list"]').click();
   for (const { id, reason } of cases) {
     assert.equal(await card(id).locator('.deal-attention-reason').textContent(), reason);
   }
@@ -111,7 +116,7 @@ test('Deals with no next step hide the Prospects lane and its count', async t =>
   });
   await page.goto('http://localhost/deals?mode=live');
   await page.locator('#prospectsLane').waitFor({ state: 'attached' });
-  await page.waitForFunction(() => /0 prospects/.test(document.querySelector('#boardLive')?.textContent || ''));
+  await page.waitForFunction(() => /\bopen\b/.test(document.querySelector('#boardLive')?.textContent || ''));
   assert.equal(await page.locator('#prospectsLane').isVisible(), true);
   await page.goto('http://localhost/deals?view=list&filter=no-next-step&mode=live');
   await page.locator('#prospectsLane').waitFor({ state: 'attached' });
