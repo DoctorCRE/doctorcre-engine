@@ -249,7 +249,7 @@ export function FilingControls({
   choices: FilingChoice[];
   askDocHref: string | undefined;
   file: FileEmail;
-  dismiss(opener: HTMLButtonElement): void;
+  dismiss: ((opener: HTMLButtonElement) => void) | undefined;
   refusal: FilingReasonRefusal | null;
 }) {
   const [kind, setKind] = useState<FilingChoice["kind"] | null>(null);
@@ -274,9 +274,11 @@ export function FilingControls({
             Ask Doc
           </a>
         )}
-        <button type="button" onClick={(event) => dismiss(event.currentTarget)}>
-          Drop
-        </button>
+        {dismiss && (
+          <button type="button" onClick={(event) => dismiss(event.currentTarget)}>
+            Drop
+          </button>
+        )}
       </div>
       {active?.kind === "deal" && (
         <DealFilingPicker

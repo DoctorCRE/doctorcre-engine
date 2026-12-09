@@ -393,6 +393,8 @@ type Props<Item extends ReviewItem> = {
   client: ReviewClient<Item> | undefined;
   drafts: DraftEdits;
   children?: ReactNode;
+  embedded?: boolean;
+  externalDropFor?: string | undefined;
   openItem?: (opener: HTMLButtonElement) => void;
   /** The close button's name when the pane covers the list, as on a phone. */
   closeLabel?: string | undefined;
@@ -421,6 +423,8 @@ export function reviewDispositionLabel(
 
 export function ReviewCard<Item extends ReviewItem>({
   item,
+  embedded = false,
+  externalDropFor,
   readOnly = false,
   allowScheduleActions = true,
   docLinkRequest,
@@ -482,7 +486,7 @@ export function ReviewCard<Item extends ReviewItem>({
   const focusDraftBody = useRef(false);
   const anchor = useRef(item);
   useEffect(() => {
-    host.current?.focus();
+    if (!embedded) host.current?.focus();
     if (!client) return;
     const controller = new AbortController();
     alive.current = true;
@@ -515,12 +519,12 @@ export function ReviewCard<Item extends ReviewItem>({
       alive.current = false;
       controller.abort();
     };
-  }, [client]);
+  }, [client, embedded]);
   const waiting = state.phase === "submitting" || lock.current;
   // Opening another review would replace this one while its save is unresolved.
   const holding = waiting || state.phase === "uncertain";
   useEffect(() => {
-    if (drop || holding) return;
+    if (embedded || drop || holding) return;
     // Anywhere on the page, so Escape still closes the item when focus has left the pane.
     const onEscape = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || document.querySelector("dialog[open]")) return;
@@ -529,7 +533,7 @@ export function ReviewCard<Item extends ReviewItem>({
     };
     document.addEventListener("keydown", onEscape);
     return () => document.removeEventListener("keydown", onEscape);
-  }, [drop, holding, close]);
+  }, [close, drop, embedded, holding]);
   useLayoutEffect(() => {
     if (!holding) return;
     blockSwitching?.(true);
@@ -1104,15 +1108,18 @@ export function ReviewCard<Item extends ReviewItem>({
                 }
                 refusal={state.phase === "proposal-refused" && state.id === proposal.id ? state.filing : null}
                 file={(destination, reason) => decideSuggestion(proposal, "accept", reason, destination)}
-                dismiss={(opener) =>
-                  setDrop({
-                    id: proposal.id,
-                    title: proposal.label.toLowerCase(),
-                    heading: "Drop this filing suggestion?",
-                    category: dropCategoryForKey(proposal.kind),
-                    opener,
-                    confirm: (reason) => decideSuggestion(proposal, "dismiss", reason),
-                  })
+                dismiss={
+                  externalDropFor === proposal.id
+                    ? undefined
+                    : (opener) =>
+                        setDrop({
+                          id: proposal.id,
+                          title: proposal.label.toLowerCase(),
+                          heading: "Drop this filing suggestion?",
+                          category: dropCategoryForKey(proposal.kind),
+                          opener,
+                          confirm: (reason) => decideSuggestion(proposal, "dismiss", reason),
+                        })
                 }
               />
             )}
@@ -1120,34 +1127,36 @@ export function ReviewCard<Item extends ReviewItem>({
               {editable && docLinkRequest && review?.kind === "suggestions" && (
                 <DraftReplyWithDoc item={item} proposal={proposal.id} />
               )}
-              {suggestionDecisions(proposal).map((decision) => (
-                <button
-                  key={decision}
-                  type="button"
-                  disabled={decision === "accept" && !canAcceptSuggestion(proposal)}
-                  onClick={(event) => {
-                    if (item.engine_marks && decision === "dismiss" && !proposal.completion) {
-                      setDrop({
-                        id: proposal.id,
-                        title: proposal.label.toLowerCase(),
-                        category: dropCategoryForKey(proposal.kind),
-                        opener: event.currentTarget,
-                        confirm: (reason) => decideSuggestion(proposal, decision, reason),
-                      });
-                    } else decideSuggestion(proposal, decision);
-                  }}
-                >
-                  {proposal.completion
-                    ? decision === "accept"
-                      ? "Yes, it’s done"
-                      : "Not yet"
-                    : decision === "accept"
-                      ? "Accept"
-                      : item.engine_marks
-                        ? "Drop"
-                        : "Dismiss"}
-                </button>
-              ))}
+              {suggestionDecisions(proposal)
+                .filter((decision) => decision !== "dismiss" || proposal.completion || proposal.id !== externalDropFor)
+                .map((decision) => (
+                  <button
+                    key={decision}
+                    type="button"
+                    disabled={decision === "accept" && !canAcceptSuggestion(proposal)}
+                    onClick={(event) => {
+                      if (item.engine_marks && decision === "dismiss" && !proposal.completion) {
+                        setDrop({
+                          id: proposal.id,
+                          title: proposal.label.toLowerCase(),
+                          category: dropCategoryForKey(proposal.kind),
+                          opener: event.currentTarget,
+                          confirm: (reason) => decideSuggestion(proposal, decision, reason),
+                        });
+                      } else decideSuggestion(proposal, decision);
+                    }}
+                  >
+                    {proposal.completion
+                      ? decision === "accept"
+                        ? "Yes, it’s done"
+                        : "Not yet"
+                      : decision === "accept"
+                        ? "Accept"
+                        : item.engine_marks
+                          ? "Drop"
+                          : "Dismiss"}
+                  </button>
+                ))}
             </div>
           </section>
         ))}
@@ -1155,29 +1164,31 @@ export function ReviewCard<Item extends ReviewItem>({
   );
   return (
     <section
-      className="home-inline-review"
+      className={embedded ? "home-inline-review home-embedded-review" : "home-inline-review"}
       ref={host}
       tabIndex={-1}
       aria-label={`Details for ${item.title}`}
       onTouchStart={(event) => event.stopPropagation()}
       onTouchEnd={(event) => event.stopPropagation()}
     >
-      <header>
-        <h4>{client ? "Review this card" : item.title}</h4>
-        {position && (
-          <span className="home-review-position">
-            {position.at} of {position.of}
-          </span>
-        )}
-        {position && position.of > 1 && (
-          <button type="button" disabled={holding || !position.next} onClick={position.next}>
-            Next
+      {!embedded && (
+        <header>
+          <h4>{client ? "Review this card" : item.title}</h4>
+          {position && (
+            <span className="home-review-position">
+              {position.at} of {position.of}
+            </span>
+          )}
+          {position && position.of > 1 && (
+            <button type="button" disabled={holding || !position.next} onClick={position.next}>
+              Next
+            </button>
+          )}
+          <button type="button" disabled={holding} onClick={close}>
+            {closeLabel ?? (client && item.review_reference?.kind !== "action" ? "Close review" : "Close")}
           </button>
-        )}
-        <button type="button" disabled={holding} onClick={close}>
-          {closeLabel ?? (client && item.review_reference?.kind !== "action" ? "Close review" : "Close")}
-        </button>
-      </header>
+        </header>
+      )}
       {openItem && review && (
         <div className="inbox-actions">
           <button
@@ -1476,7 +1487,7 @@ export function ReviewCard<Item extends ReviewItem>({
                 <button
                   type="button"
                   key={op.verb}
-                  className={op.verb === "submit-email-draft" ? "inbox-primary" : undefined}
+                  className={op.verb === "submit-email-draft" ? "inbox-primary v2-btn v2-btn--primary" : undefined}
                   disabled={
                     !editable ||
                     Boolean(staleEdit && writesDraftText(op.verb)) ||

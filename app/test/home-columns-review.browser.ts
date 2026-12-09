@@ -65,7 +65,7 @@ for (const { label, rowId, detailSource, hasJump } of [
     const page = await openHome(t, 1440, 900, [], comingUpDates, { ...dashboard, inbox }, undefined, {
       reviewReads,
     });
-    await page.getByRole("link", { name: busyReplyTitle, exact: true }).click();
+    await page.getByRole("button", { name: busyReplyTitle, exact: true }).click();
     const review = page.getByRole("region", { name: `Details for ${busyReplyTitle}` });
     await review.getByRole("button", { name: "Send reply", exact: true }).waitFor();
     const jump = review.getByRole("link", { name: "Jump to the source email", exact: true });
@@ -139,11 +139,9 @@ for (const [width, height] of [
           reviewReads: busyReviewReads,
         });
         assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), theme);
-        const reminders = page.getByRole("region", { name: "Your Moves", exact: true });
-        assert.equal(await reminders.getByRole("heading", { level: 2 }).textContent(), "Your Moves 23 · 17 late");
-        const inbox = page.getByRole("region", { name: "Email", exact: true });
-        // Stacked on a phone the queue previews four rows; on a computer its tile scrolls every row.
-        assert.equal(await inbox.getByRole("article").count(), width === 390 ? 4 : 30);
+        const inbox = page.getByRole("region", { name: "Your Moves", exact: true });
+        await inbox.getByRole("button", { name: /^Email / }).click();
+        assert.equal(await inbox.locator("[data-inbox-row]").count(), 30);
         const assertHomeFits = async () => {
           assert.ok(
             await page.evaluate(() => {
@@ -155,13 +153,16 @@ for (const [width, height] of [
         };
         await assertHomeFits();
 
-        const opener = inbox.getByRole("link", { name: busyReplyTitle, exact: true });
+        const opener = inbox.getByRole("button", { name: busyReplyTitle, exact: true });
         await (touch ? opener.tap() : opener.press("Enter"));
-        const dialog = page.getByRole("dialog", { name: "Action Queue" });
+        const dialog = page.locator(".home-focus-host :is(.v2-pane, .v2-sheet[open])");
         const review = dialog.getByRole("region", { name: `Details for ${busyReplyTitle}` });
-        const detailScroller = dialog.locator(".home-focus-detail");
+        const detailScroller = dialog.locator(".v2-pane-body");
         const send = review.getByRole("button", { name: "Send reply", exact: true });
         await send.waitFor();
+        await dialog.evaluate(async (node) => {
+          await Promise.all(node.getAnimations().map((animation) => animation.finished));
+        });
         assert.equal(await page.locator("button.inbox-primary:visible").and(send).count(), 1);
         assert.equal(await page.locator("button.inbox-primary:visible").count(), 1);
         const email = review.getByRole("region", { name: "Email thread" });
@@ -224,75 +225,29 @@ for (const [width, height] of [
         );
         assert.ok(await reviewTargetInView(sourceHeading), "the source heading is in view after the jump");
 
-        if (touch) {
-          const close = review.getByRole("button", { name: /^(Close review|Back)$/ });
-          await swipeReviewTo(detailScroller, close, "Close review");
-          await close.tap();
-        } else await page.keyboard.press("Escape");
-        await review.waitFor({ state: "detached" });
-        assert.equal(
-          await opener.and(page.locator(":focus")).count(),
-          1,
-          "closing returns focus to the exact Inbox row",
-        );
+        if (width === 390) {
+          await dialog.getByRole("button", { name: "Close", exact: true }).click();
+          await review.waitFor({ state: "detached" });
+          assert.equal(await opener.and(page.locator(":focus")).count(), 1);
+        } else {
+          await inbox.getByRole("button", { name: /^Steps / }).click();
+          await review.waitFor({ state: "detached" });
+        }
       });
     }
   }
 }
 
-test("On a phone the Email column previews its first rows and opens all items in the Focus Modal", async (t) => {
+test("On a phone the Email filter reaches every queued reply", async (t) => {
   const inboxRows = [1, 2, 3, 4, 5, 6].map((n) => reply(30 + n, `Send your reply to sample practice ${n}`));
   const page = await openHome(t, 390, 844, [], comingUpDates, { ...dashboard, inbox: group(inboxRows) });
-  const inbox = page.getByRole("region", { name: "Email", exact: true });
-  assert.equal(await inbox.getByRole("article").count(), 4);
-  await inbox.locator(".home-tile-title-btn").click();
-  const dialog = page.getByRole("dialog", { name: "Action Queue" });
-  assert.equal(await dialog.getByRole("article").count(), 6);
+  const queue = page.getByRole("region", { name: "Your Moves", exact: true });
+  await queue.getByRole("button", { name: "Email 6", exact: true }).click();
+  assert.equal(await queue.locator("[data-inbox-row]").count(), 6);
+  const last = queue.getByRole("button", { name: "Send your reply to sample practice 6" });
+  await last.click();
+  await page.getByRole("dialog", { name: "Send your reply to sample practice 6" }).waitFor();
 });
-
-for (const [width, height] of [
-  [1024, 768],
-  [1236, 772],
-] as const)
-  test(`At ${width}x${height} Home stacks while the walkthrough takes room beside the rail, then restores the Bento grid`, async (t) => {
-    const inboxRows = [1, 2, 3, 4, 5, 6].map((n) => reply(30 + n, `Send your reply to sample practice ${n}`));
-    const page = await openHome(t, width, height, [], comingUpDates, { ...dashboard, inbox: group(inboxRows) });
-    await page.getByRole("region", { name: "Home actions", exact: true }).waitFor();
-    const layout = () =>
-      page.evaluate(() => {
-        const tiles = [...document.querySelectorAll(".home-bento-grid .home-slice")];
-        return {
-          lefts: new Set(tiles.map((tile) => Math.round(tile.getBoundingClientRect().left))).size,
-          overflowing: tiles.filter((tile) => tile.scrollWidth > tile.clientWidth + 1).map((tile) => tile.ariaLabel),
-        };
-      });
-    const before = await layout();
-    assert.ok(
-      before.lefts >= 2 && before.overflowing.length === 0,
-      `multi-column Bento before walkthrough: ${JSON.stringify(before)}`,
-    );
-    await page.locator("#selfAvatar").click();
-    await page.getByRole("button", { name: "How DoctorCRE works", exact: true }).click();
-    await page.waitForFunction(() => {
-      const tiles = [...document.querySelectorAll(".home-bento-grid .home-slice")];
-      return new Set(tiles.map((tile) => Math.round(tile.getBoundingClientRect().left))).size === 1;
-    });
-    assert.deepEqual(
-      await layout(),
-      { lefts: 1, overflowing: [] },
-      "one column with no tile cut off beside the walkthrough",
-    );
-    await page.keyboard.press("Escape");
-    await page.waitForFunction(() => {
-      const tiles = [...document.querySelectorAll(".home-bento-grid .home-slice")];
-      return new Set(tiles.map((tile) => Math.round(tile.getBoundingClientRect().left))).size >= 2;
-    });
-    const after = await layout();
-    assert.ok(
-      after.lefts >= 2 && after.overflowing.length === 0,
-      `multi-column Bento restored: ${JSON.stringify(after)}`,
-    );
-  });
 
 const ownDashboardUrl = "**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6";
 const coveredGroupTitle = "Follow up on the sample tour";
@@ -479,9 +434,12 @@ for (const [width, theme, actor] of [
     assert.equal(requests.length, 4);
     await returnHome.click();
     await waitForHome(page);
-    await page.getByText("Follow up on the sample tour for Example Therapy", { exact: true }).waitFor();
+    await page
+      .locator(".home-move-row")
+      .getByText("Follow up on the sample tour for Example Therapy", { exact: true })
+      .waitFor();
     assert.ok(ownReads > 0, "returning reads your Home without cover");
-    assert.ok(await page.getByRole("region", { name: "Email", exact: true }).isVisible());
+    assert.ok(await page.getByRole("region", { name: "Your Moves", exact: true }).isVisible());
     assert.equal(await coveredHome.count(), 0);
   });
 
@@ -553,14 +511,15 @@ for (const view of ["row", "detail"] as const)
       },
     });
     const waiting = page.getByRole("region", { name: "Your Moves" });
-    const row = waiting.getByRole("article").filter({ hasText: title });
+    await waiting.locator("summary").click();
+    const row = waiting.locator("[data-inbox-row]").filter({ hasText: title });
     if (view === "row") {
       // Home rows carry no checkboxes; the checklist opens with the step.
       await row.waitFor();
       assert.equal(await row.getByRole("checkbox").count(), 0);
       return;
     }
-    await row.getByRole("link", { name: title, exact: true }).click();
+    await row.getByRole("button", { name: title, exact: true }).click();
     const scope = page.getByRole("region", { name: `Details for ${title}` });
     await scope.getByText("0 of 3 done", { exact: true }).waitFor();
     const item = scope.getByRole("checkbox", { name: "Send the sample plan", exact: true }).first();
@@ -633,11 +592,17 @@ for (const [width, height] of [
         },
       });
       // The step's checklist lives in the opened step, never as checkboxes on the Home row.
-      const row = page.getByRole("region", { name: "Your Moves" }).getByRole("article").filter({ hasText: title });
+      const row = page
+        .getByRole("region", { name: "Your Moves" })
+        .locator("[data-inbox-row]")
+        .filter({ hasText: title });
       assert.equal(await row.getByRole("checkbox").count(), 0);
-      const open = () => row.getByRole("link", { name: title, exact: true }).click({ position: { x: 8, y: 8 } });
+      const open = () => row.getByRole("button", { name: title, exact: true }).click({ position: { x: 8, y: 8 } });
       await open();
       const detail = page.getByRole("region", { name: `Details for ${title}` });
+      await page.locator(".home-focus-host :is(.v2-pane, .v2-sheet[open])").evaluate(async (node) => {
+        await Promise.all(node.getAnimations().map((animation) => animation.finished));
+      });
       await verifyStepItemLayout(page, detail, width, theme);
       if (width === 1440 && theme === "light")
         await verifyStepItemSaves(
@@ -646,7 +611,10 @@ for (const [width, height] of [
           progress,
           async () => {
             assert.equal(done, false);
-            await detail.getByRole("button", { name: "Mark done", exact: true }).click();
+            await page
+              .locator(".home-focus-host .v2-pane-actions")
+              .getByRole("button", { name: "Mark done", exact: true })
+              .click();
             await row.waitFor({ state: "hidden" });
             assert.equal(done, true);
           },
@@ -698,9 +666,10 @@ for (const theme of ["dark", "light"] as const)
           },
         },
       );
-      const ratios = await page.locator(".home-columns .home-tag").evaluateAll((tags) => {
+      await page.getByRole("region", { name: "Your Moves" }).locator("summary").click();
+      const ratios = await page.locator(".home-move-row .v2-tag").evaluateAll((tags) => {
         const rgba = (color: string) => {
-          const parts = (color.match(/[\d.]+/g) ?? []).map(Number);
+          const parts = (color.replace("srgb", "").match(/[\d.]+/g) ?? []).map(Number);
           const scale = color.startsWith("color(") ? 1 : 255;
           const [r = 0, g = 0, b = 0] = parts.slice(0, 3).map((value) => value / scale);
           return { r, g, b, a: parts.length > 3 ? (parts[3] ?? 1) : 1 };
@@ -710,7 +679,7 @@ for (const theme of ["dark", "light"] as const)
             .map((unit) => (unit <= 0.04045 ? unit / 12.92 : ((unit + 0.055) / 1.055) ** 2.4))
             .reduce((sum, value, index) => sum + value * ([0.2126, 0.7152, 0.0722][index] ?? 0), 0);
         return tags.map((tag) => {
-          const tile = rgba(getComputedStyle(tag.closest(".home-bento-tile") ?? tag).backgroundColor);
+          const tile = rgba(getComputedStyle(tag.closest("#appSheet") ?? tag).backgroundColor);
           const fill = rgba(getComputedStyle(tag).backgroundColor);
           const ground = {
             r: fill.r * fill.a + tile.r * (1 - fill.a),
@@ -720,14 +689,14 @@ for (const theme of ["dark", "light"] as const)
           const [light = 0, dark = 0] = [luminance(rgba(getComputedStyle(tag).color)), luminance(ground)].sort(
             (a, b) => b - a,
           );
-          return { tag: tag.className, ratio: (light + 0.05) / (dark + 0.05) };
+          return { tag: tag.textContent, ratio: (light + 0.05) / (dark + 0.05) };
         });
       });
-      const tones = new Set(ratios.map(({ tag }) => tag));
-      for (const tone of ["home-tag-date", "home-tag-danger", "home-tag-step", "home-tag-call", "home-tag-waiting"])
+      assert.ok(ratios.length > 0);
+      for (const category of ["Date", "Step"])
         assert.ok(
-          [...tones].some((tag) => tag.includes(tone)),
-          `${tone} is drawn`,
+          ratios.some(({ tag }) => tag === category),
+          `${category} is drawn`,
         );
       for (const { tag, ratio } of ratios) assert.ok(ratio >= 4.5, `${tag} reads at ${ratio.toFixed(2)}:1`);
     });

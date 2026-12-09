@@ -176,3 +176,23 @@ export async function readDocLinkStatus(request: DocLinkRequest, signal?: AbortS
     return null;
   }
 }
+
+export type DocRecordScope = { kind: "deal" | "lead" | "client" | "email"; id: string };
+
+const conversationReceipt = z.object({ conversation_id: z.guid() });
+
+export async function submitScopedDocQuestion(
+  request: DocLinkRequest,
+  context: DocRecordScope,
+  question: string,
+  idempotencyKey: string,
+) {
+  const answer = await request("/api/engine/doc/turns", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    signal: AbortSignal.timeout(12_000),
+    body: JSON.stringify({ question, context, idempotency_key: idempotencyKey }),
+  });
+  if (!answer.ok) throw Error("Doc request unavailable.");
+  return conversationReceipt.parse(await answer.json()).conversation_id;
+}

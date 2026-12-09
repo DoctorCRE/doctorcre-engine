@@ -66,8 +66,8 @@ export function DealBoardSnapshot({
     const fallback = heading.current;
     if (!host || !dialog || !reopenButton || !fallback) return;
     if (!loaded && new URLSearchParams(location.search).get("beside")?.startsWith("deal:")) return;
-    const modalList = () => document.querySelector<HTMLElement>(".home-focus-list");
-    const modalDetail = () => document.querySelector<HTMLElement>(".home-focus-detail");
+    const modalList = () => document.querySelector<HTMLElement>(".home-move-list");
+    const modalDetail = () => document.querySelector<HTMLElement>(".home-focus-host .v2-pane-body");
     const recordPanel = mountRecordPanel({
       host,
       panel: dialog,
@@ -157,10 +157,10 @@ export function DealBoardSnapshot({
   // The board's active, non-parked Local Deals from Research onward; Active is the other three's sum.
   const counts: SnapshotCount[] = data
     ? [
-        ["Active", data.stages.active],
-        ["Negotiating", data.stages.negotiating],
-        ["Site Selection", data.stages.siteSelection],
-        ["Closing Soon", data.stages.closingSoon],
+        ["Active", data.stages.active, "/deals?group=active"],
+        ["Negotiating", data.stages.negotiating, "/deals?group=negotiating&column=negotiation"],
+        ["Site Selection", data.stages.siteSelection, "/deals?group=site-selection&column=research"],
+        ["Closing Soon", data.stages.closingSoon, "/deals?group=closing-soon&column=legal"],
       ]
     : [];
 
@@ -168,7 +168,6 @@ export function DealBoardSnapshot({
     <>
       <BoardSnapshot
         title="Deal Board"
-        icon="deals"
         href="/deals"
         status={data ? null : unavailable ? "Deals unavailable." : isPending ? "Loading deals…" : null}
         note={data && unavailable ? "Counts may be out of date." : null}

@@ -356,9 +356,6 @@ async function selectSubstringInLocator(page: Page, selector: string, substring:
 for (const theme of ["light", "dark"] as const) {
   test(`#1856 Home sidebar shows live Updates unread badge once with zero duplicate fetches (${theme})`, async (t) => {
     const { page, getUpdatesCountCalls } = await openHomePage(t, { theme, unreadCount: 7 });
-    const more = page.getByRole("navigation", { name: "Primary navigation" }).getByRole("button", { name: "More" });
-    await more.waitFor();
-    if ((await more.getAttribute("aria-expanded")) !== "true") await more.click();
     const badge = page.locator("#navUnreadBadge");
     await badge.waitFor({ state: "visible" });
     assert.equal((await badge.textContent())?.trim(), "7");
@@ -368,8 +365,8 @@ for (const theme of ["light", "dark"] as const) {
 
 test("#1730 selecting text in the second same-subject email quotes into reply and hands off exact span to Doc", async (t) => {
   const { page } = await openHomePage(t);
-  await page.getByRole("link", { name: "Reply to Sam about LOI Terms Update" }).click();
-  const dialog = page.getByRole("dialog");
+  await page.getByRole("button", { name: "Reply to Sam about LOI Terms Update" }).click();
+  const dialog = page.locator(".home-focus-host");
   await dialog.getByText("Second email body: Landlord offers $45/SF TI allowance 🏢.").waitFor();
 
   const quote = "Landlord offers $45/SF TI allowance 🏢.";
@@ -606,8 +603,8 @@ for (const viewport of [
     });
     const { page } = ctx;
 
-    await page.getByRole("link", { name: "Reply to Sam about LOI Terms Update" }).click();
-    const dialog = page.getByRole("dialog");
+    await page.getByRole("button", { name: "Reply to Sam about LOI Terms Update" }).click();
+    const dialog = page.locator(".home-focus-host");
     await dialog.getByRole("button", { name: "Send later", exact: true }).click();
 
     // Tomorrow 8 AM preset
@@ -705,8 +702,9 @@ test("#1739 stale 409 conflict on Cancel surfaces Review updated card and Doc re
     },
   });
   const { page } = ctx;
-  await page.getByRole("link", { name: "Reply scheduled to Sam" }).click();
-  const dialog = page.getByRole("dialog");
+  await page.getByText(/^Waiting [1-9]/).click();
+  await page.getByRole("button", { name: "Reply scheduled to Sam" }).click();
+  const dialog = page.locator(".home-focus-host");
   await dialog.getByText(/Scheduled for Mon, Jul 6.*8:00 AM/).waitFor();
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
   await dialog.getByRole("button", { name: "Review updated card", exact: true }).waitFor();
@@ -796,8 +794,8 @@ test("#1730 quoting email with HTML entities preserves exact raw source text and
       },
     ],
   });
-  await page.getByRole("link", { name: "Reply to Sam about LOI Terms Update" }).click();
-  const dialog = page.getByRole("dialog");
+  await page.getByRole("button", { name: "Reply to Sam about LOI Terms Update" }).click();
+  const dialog = page.locator(".home-focus-host");
   const source = dialog.locator(`[data-email-quote-source="${secondEmailId}"]`);
   assert.ok(
     (await source.textContent())?.includes('AT&T\'s "Suite A"\u00A0rent is $42/SF. © <script>synthetic</script>'),
@@ -886,8 +884,9 @@ test("#1739 HM12 newer_partner_reply on Send now exits waiting read-only state o
     },
   });
   const { page } = ctx;
-  await page.getByRole("link", { name: "Reply scheduled to Sam" }).click();
-  const dialog = page.getByRole("dialog");
+  await page.getByText(/^Waiting [1-9]/).click();
+  await page.getByRole("button", { name: "Reply scheduled to Sam" }).click();
+  const dialog = page.locator(".home-focus-host");
   await dialog.getByRole("button", { name: "Send now", exact: true }).click();
 
   // Home card exits waiting read-only state, surfaces newer reply evidence, removes dead Send now/Cancel, and re-enables Edit/Send reply.
@@ -980,8 +979,8 @@ test("#1739/#1730 Home single primary button in Send later, replyQuote clears on
     },
   });
   const { page } = ctx;
-  await page.getByRole("link", { name: "Reply to Sam about LOI Terms Update" }).click();
-  const dialog = page.getByRole("dialog");
+  await page.getByRole("button", { name: "Reply to Sam about LOI Terms Update" }).click();
+  const dialog = page.locator(".home-focus-host");
   await dialog.getByText("Second email body: Landlord offers $45/SF TI allowance 🏢.").waitFor();
 
   // Note #6: opening Send later keeps only Send reply as the single primary button.

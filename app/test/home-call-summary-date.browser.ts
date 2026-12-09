@@ -98,7 +98,7 @@ test("an opened call reminder keeps Call summary and the call date from running 
     }),
   );
   await page.goto(`${server.origin}/?mode=live`);
-  await page.getByRole("link", { name: title, exact: true }).click();
+  await page.getByRole("button", { name: title, exact: true }).click();
   const pane = page.getByRole("region", { name: `Details for ${title}`, exact: true });
   await pane.waitFor();
   const link = pane.getByRole("link", { name: "Call summary", exact: true });
