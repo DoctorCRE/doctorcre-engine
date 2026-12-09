@@ -768,6 +768,7 @@ for (const view of ["map", "list"]) for (const [refresh, removed, expected] of [
   const { page, setMode } = await open(t);
   const scope = view === "map" ? "#networkCanvas" : "#networkNodes";
   await page.goto(`http://localhost/relationships?mode=live&view=${view}`);
+  if (view === "map") await page.waitForSelector('#networkCanvas svg[data-layout="layered"] [data-node="party:demo-build"]');
   const opener = page.locator(`${scope} [data-node="party:demo-build"]`);
   await opener.focus();
   const before = await nodeIds(page, scope);
