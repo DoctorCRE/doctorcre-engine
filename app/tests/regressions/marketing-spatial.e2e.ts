@@ -6,6 +6,7 @@ import {
   marketingPaths,
   marketingPreviewHtml,
   marketingQueue,
+  marketingReel,
   marketingScorecard,
   marketingSlideSvg,
   marketingSyncs,
@@ -72,6 +73,7 @@ async function openMarketing(app: App, browser: Browser, query: string) {
 const computerStates = [
   ["Mine calendar", "", "selected"],
   ["Mine list", "view=list", "selected"],
+  ["Video review", `post=${marketingReel}`, "selected"],
   ["All partners calendar", "partner=all", "summary"],
   ["LinkedIn day 7", "tab=linkedin", null],
   ["Campaign Book", "tab=templates", null],
@@ -111,6 +113,63 @@ for (const [state, query, opens] of computerStates)
       await expect(browser.locator('[aria-label="Week summary"]')).toBeVisible();
     }
   });
+
+/** Gives the stubbed Reel its 9:16 shape, then turns on Safe zones and the Feed preview. */
+async function reviewReel(browser: Browser) {
+  await browser.evaluate((pane) => {
+    const video = document.querySelector(`${pane} video`);
+    if (!video) throw new Error("No video in the review pane");
+    Object.defineProperty(video, "videoWidth", { configurable: true, value: 1080 });
+    Object.defineProperty(video, "videoHeight", { configurable: true, value: 1920 });
+    video.dispatchEvent(new Event("loadedmetadata"));
+    return null;
+  }, pane);
+  await browser.locator(`${pane} .marketing-preview > .marketing-actions > .v2-btn[aria-pressed]`).click();
+  await expect(browser.locator(`${pane} .marketing-safe-zones`)).toBeVisible();
+  await browser.locator(`${pane} fieldset[aria-label="Preview"] .v2-segment`).nth(1).click();
+  await expect(browser.locator(`${pane} .marketing-fold-more`)).toBeVisible();
+  await settled(browser);
+}
+
+test(
+  "Marketing Video review keeps Safe zones and Feed inside the dock and the phone sheet",
+  spatial,
+  async ({ app, browser }) => {
+    await stubMarketing(app, browser);
+    if (!(await isPhone(browser))) {
+      for (const viewport of computerSizes) {
+        await browser.setViewport(viewport);
+        await openMarketing(app, browser, `post=${marketingReel}`);
+        await expect(browser.locator(`${pane} video`)).toHaveCount(1);
+        await reviewReel(browser);
+        const fit = await marketingFit(browser);
+        const detail = `Video review ${viewport.width}x${viewport.height}: ${JSON.stringify(fit)}`;
+        expect(fit.page, detail).toBeLessThanOrEqual(0);
+        expect(fit.sideways, detail).toBeLessThanOrEqual(0);
+        expect(fit.clipped, detail).toEqual([]);
+        expect(fit.dock, detail).toBe(432);
+      }
+      return;
+    }
+    for (const viewport of phoneSizes.slice(0, 2)) {
+      await browser.setViewport(viewport);
+      await openMarketing(app, browser, "");
+      await browser.locator(`[data-post-card="${marketingReel}"]`).click();
+      await expect(browser.locator(`dialog${pane} video`)).toHaveCount(1);
+      await reviewReel(browser);
+      const sheet = await marketingPhone(browser);
+      const report = `Video review sheet ${viewport.width}x${viewport.height}: ${JSON.stringify(sheet)}`;
+      expect(sheet.sideways, report).toBeLessThanOrEqual(0);
+      expect(sheet.small, report).toEqual([]);
+      expect(sheet.clipped, report).toEqual([]);
+      expect(sheet.sheet, report).toEqual({
+        inView: true,
+        fullWidth: true,
+        actions: ["Approve", "Edit", "Skip this week"],
+      });
+    }
+  },
+);
 
 function marketingFit(browser: Browser) {
   return browser.evaluate(() => {

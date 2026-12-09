@@ -184,8 +184,38 @@ export const selectDealState = (db: Transaction<DB>, batched = false) =>
 					automaticPhaseReceipts(db, true).select("move.deal_id").as("receipt"),
 					"receipt.deal_id",
 					"d.id",
+				)
+				.leftJoin(
+					sql<{ deal_id: string }>`board_deal_facts`.as("facts"),
+					"facts.deal_id",
+					"d.id",
 				),
 		);
+
+const dealFact = <T, Name extends string>(
+	batched: boolean,
+	name: Name,
+	oneDeal: RawBuilder<T>,
+) => (batched ? sql<T>`facts.${sql.ref(name)}` : oneDeal).as(name);
+
+const isDealNextStep = sql<boolean>`status = 'open' and item_title is null and call_activity_id is null`;
+const isShownItem = sql<boolean>`s.item_title is not null and s.status not in ('cancelled', 'expired')`;
+const itemList = sql`coalesce(jsonb_agg(jsonb_build_object('id', s.id, 'title', s.item_title,
+	'status', s.status, 'due_on', s.due_on, 'bullets', s.item_bullets, 'source_ref', s.source_ref)
+	order by s.created_at, s.id), '[]')`;
+const vendorRows = sql`
+	select dp.deal_id, dp.role, dp.party_id, p.name,
+		case when p.kind = 'company' then jsonb_build_object('name', p.name)
+			else (select jsonb_build_object('name', company.name) from party_company pc
+				join party company on company.id = pc.company_id where pc.person_id = p.id
+				and pc.ended_on is null order by pc.started_on desc nulls last, pc.id limit 1) end as company,
+		case when p.kind = 'person' then jsonb_build_object('name', p.name,
+			'email', (select address from party_email where party_id = p.id and is_primary),
+			'phone', (select concat(number, ' x' || extension) from party_phone where party_id = p.id and is_primary)) end as contact
+	from deal_party dp join role r on r.slug = dp.role join party p on p.id = dp.party_id
+	where r.category_of = 'vendor'`;
+const vendorList = sql`coalesce(jsonb_agg(to_jsonb(vendor) - 'name' - 'deal_id'
+	order by vendor.role, vendor.name, vendor.party_id), '[]')`;
 
 // What the board and the deal page both show of a deal. A deal can have no client yet.
 export const selectNextDeals = (
@@ -333,16 +363,18 @@ export const selectNextDeals = (
 			];
 		})
 		.select([
-			sql<
-				string | null
-			>`(select due_on::text from deal_next_date where deal_id = d.id)`.as(
+			dealFact(
+				batched,
 				"next_date",
+				sql<
+					string | null
+				>`(select due_on::text from deal_next_date where deal_id = d.id)`,
 			),
 			(batched
 				? sql<
 						string | null
 					>`case when imported.deal_id is not null and audit.market_edited is not true
-				then imported.city else (select name from market where id = d.market_id) end`
+				then imported.city else facts.market end`
 				: sql<
 						string | null
 					>`case when imported.deal_id is not null and not exists (
@@ -364,39 +396,40 @@ export const selectNextDeals = (
 				from activity_about ab join activity a on a.id = ab.activity_id
 				where ab.deal_id = d.id and (a.kind in ('email', 'meeting') or a.kind = 'call' and a.reached))`
 			).as("last_touch"),
-			sql<string | null>`(select what from next_step
-				where deal_id = d.id and status = 'open' and item_title is null and call_activity_id is null
-				order by created_at desc, id desc limit 1)`.as("next_step"),
-			sql`(select coalesce(jsonb_agg(jsonb_build_object('id', s.id, 'title', s.item_title,
-				'status', s.status, 'due_on', s.due_on, 'bullets', s.item_bullets, 'source_ref', s.source_ref)
-				order by s.created_at, s.id), '[]') from next_step s
-				where s.deal_id = d.id and s.item_title is not null and s.status not in ('cancelled', 'expired'))`.as(
-				"items",
+			dealFact(
+				batched,
+				"next_step",
+				sql<string | null>`(select what from next_step
+				where deal_id = d.id and ${isDealNextStep}
+				order by created_at desc, id desc limit 1)`,
 			),
-			(batched
-				? sql`coalesce((select phase_started_on from board_phase_dates where deal_id = d.id), '{}'::jsonb)`
-				: sql`(select coalesce(jsonb_object_agg(phase, started_on), '{}') from (
+			dealFact(
+				batched,
+				"items",
+				sql`(select ${itemList} from next_step s where s.deal_id = d.id and ${isShownItem})`,
+			),
+			dealFact(
+				batched,
+				"phase_started_on",
+				sql`(select coalesce(jsonb_object_agg(phase, started_on), '{}') from (
 				select phase, min((happened_at at time zone 'America/Chicago')::date) as started_on
 				from deal_phase_change where deal_id = d.id group by phase
-			) dates)`
-			).as("phase_started_on"),
-			sql<
-				string | null
-			>`(select p.name from deal_party dp join party p on p.id = dp.party_id
+			) dates)`,
+			),
+			dealFact(
+				batched,
+				"market_agent",
+				sql<
+					string | null
+				>`(select p.name from deal_party dp join party p on p.id = dp.party_id
 				where dp.deal_id = d.id and dp.role = 'market_agent'
-				order by dp.created_at desc, dp.party_id limit 1)`.as("market_agent"),
-			sql`(select coalesce(jsonb_agg(to_jsonb(vendor) - 'name' order by vendor.role, vendor.name, vendor.party_id), '[]') from (
-				select dp.role, dp.party_id, p.name,
-					case when p.kind = 'company' then jsonb_build_object('name', p.name)
-						else (select jsonb_build_object('name', company.name) from party_company pc
-							join party company on company.id = pc.company_id where pc.person_id = p.id
-							and pc.ended_on is null order by pc.started_on desc nulls last, pc.id limit 1) end as company,
-					case when p.kind = 'person' then jsonb_build_object('name', p.name,
-						'email', (select address from party_email where party_id = p.id and is_primary),
-						'phone', (select concat(number, ' x' || extension) from party_phone where party_id = p.id and is_primary)) end as contact
-				from deal_party dp join role r on r.slug = dp.role join party p on p.id = dp.party_id
-				where dp.deal_id = d.id and r.category_of = 'vendor'
-			) vendor)`.as("vendors"),
+				order by dp.created_at desc, dp.party_id limit 1)`,
+			),
+			dealFact(
+				batched,
+				"vendors",
+				sql`(select ${vendorList} from (${vendorRows}) vendor where vendor.deal_id = d.id)`,
+			),
 		]);
 
 export const selectNextDealsWithFacts = (
@@ -404,21 +437,55 @@ export const selectNextDealsWithFacts = (
 	batched = false,
 ) =>
 	selectNextDeals(db, undefined, batched).select((eb) => [
-		jsonObjectFrom(
-			eb
-				.selectFrom("critical_date as cd")
-				.select((eb) => [
-					"cd.id",
-					"cd.kind",
-					asText(eb.ref("cd.due_on")).as("due_on"),
-				])
-				.whereRef("cd.deal_id", "=", "d.id")
-				.where("cd.status", "=", "open")
-				.orderBy("cd.due_on")
-				.orderBy("cd.id")
-				.limit(1),
-		).as("next_critical_date"),
+		dealFact(
+			batched,
+			"next_critical_date",
+			jsonObjectFrom(
+				eb
+					.selectFrom("critical_date as cd")
+					.select((eb) => [
+						"cd.id",
+						"cd.kind",
+						asText(eb.ref("cd.due_on")).as("due_on"),
+					])
+					.whereRef("cd.deal_id", "=", "d.id")
+					.where("cd.status", "=", "open")
+					.orderBy("cd.due_on")
+					.orderBy("cd.id")
+					.limit(1),
+			),
+		),
 	]);
+
+// One pass over every deal, so the board runs no per-deal fact lookups.
+const boardDealFacts = sql<{ deal_id: string }>`(
+	select d.id as deal_id, market.name as market, next_date.due_on::text as next_date,
+		next_step.what as next_step, coalesce(items.items, '[]') as items,
+		coalesce(dates.phase_started_on, '{}') as phase_started_on, agent.name as market_agent,
+		coalesce(vendors.vendors, '[]') as vendors, critical.next_critical_date
+	from deal d
+	left join market on market.id = d.market_id
+	left join deal_next_date next_date on next_date.deal_id = d.id
+	left join (
+		select distinct on (deal_id) deal_id, what from next_step
+		where ${isDealNextStep} order by deal_id, created_at desc, id desc
+	) next_step on next_step.deal_id = d.id
+	left join (
+		select s.deal_id, ${itemList} as items from next_step s where ${isShownItem} group by s.deal_id
+	) items on items.deal_id = d.id
+	left join board_phase_dates dates on dates.deal_id = d.id
+	left join (
+		select distinct on (dp.deal_id) dp.deal_id, p.name from deal_party dp join party p on p.id = dp.party_id
+		where dp.role = 'market_agent' order by dp.deal_id, dp.created_at desc, dp.party_id
+	) agent on agent.deal_id = d.id
+	left join (
+		select vendor.deal_id, ${vendorList} as vendors from (${vendorRows}) vendor group by vendor.deal_id
+	) vendors on vendors.deal_id = d.id
+	left join (
+		select distinct on (cd.deal_id) cd.deal_id,
+			json_build_object('id', cd.id, 'kind', cd.kind, 'due_on', ${asText(sql`cd.due_on`)}) as next_critical_date
+		from critical_date cd where cd.status = 'open' order by cd.deal_id, cd.due_on, cd.id
+	) critical on critical.deal_id = d.id)`;
 
 export function nextBoardQuery(
 	db: Transaction<DB>,
@@ -722,6 +789,7 @@ export function boardReadQuery(db: Transaction<DB>, scope: Scope) {
 			) dates
 			group by deal_id)`,
 		)
+		.with("board_deal_facts", () => boardDealFacts)
 		.with(
 			(cte) => cte("board_phase").materialized(),
 			() => sql`(

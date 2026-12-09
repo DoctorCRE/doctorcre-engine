@@ -153,7 +153,13 @@ const posts = [
   post(18, 4, 36, 16),
   post(19, 6, 36, 18),
   post(20, 0, 37, 16, { text: null, media: [] }),
+  post(21, 1, 35, 18, {
+    format: "video",
+    media: [{ position: 1, document_id: id(6003), media_type: "video/mp4", filename: "demo-reel-9x16.mp4" }],
+  }),
 ];
+/** A 9:16 Instagram Reel the reader can review; the media stub answers with an image, so a test gives it its shape. */
+export const marketingReel = id(21);
 
 const metrics = ["views", "reactions", "comments", "shares", "clicks", "follows"];
 const readings = (value: number | null, source: string | null) =>

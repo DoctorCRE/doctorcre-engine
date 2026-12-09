@@ -438,7 +438,14 @@ test("the inquiry pages stay brokerage-neutral without a disclosure", async () =
 	for (const path of ["/inquire/aud0001", "/inquire/aud0001/thanks"]) {
 		const body = await (await send(path)).text();
 		assert.ok(!body.includes('class="disclosure"'), path);
-		assert.doesNotMatch(body, /DoctorCRE|brokerage|partner/i, path);
+		const start = body.indexOf("<style");
+		const end = body.indexOf("</style>");
+		assert.ok(start >= 0 && end > start, path);
+		assert.doesNotMatch(
+			`${body.slice(0, start)}${body.slice(end + "</style>".length)}`,
+			/DoctorCRE|brokerage|partner/i,
+			path,
+		);
 	}
 	const blank = { ...env, MARKETING_INQUIRY_DISCLOSURE: "  " };
 	const page = await routeInquiry(
@@ -490,6 +497,167 @@ test("the configured disclosure is prominent beside Send and remains on the than
 			path,
 		);
 	}
+});
+
+const brokered = (extra: Partial<InquiryBindings> = {}): InquiryBindings => ({
+	...env,
+	MARKETING_INQUIRY_BROKERAGE: " Example Commercial Brokerage <b>& Co</b> ",
+	MARKETING_INQUIRY_ADVISOR: " Avery Morgan, Advisor <i> ",
+	...extra,
+});
+const brokerageHeader =
+	'<header><p class="brokerage">Example Commercial Brokerage &lt;b&gt;&amp; Co&lt;/b&gt;</p><p class="advisor">Avery Morgan, Advisor &lt;i&gt;</p></header>';
+
+// State advertising rules: the brokerage name is at least as large as any other text.
+function assertBrokerageLargest(body: string) {
+	const style = /<style[^>]*>([^<]*)<\/style>/.exec(body)?.[1] ?? "";
+	assert.match(style, /\.brokerage\{[^}]*font-size:1\.5rem/);
+	for (const [rule, size, unit] of style.matchAll(
+		/[^}]*font-size:([\d.]+)(rem|px)/g,
+	))
+		assert.ok(Number(size) * (unit === "rem" ? 16 : 1) <= 24, rule);
+}
+
+test("the brokerage and advisor head every inquiry page when configured", async () => {
+	const form = await openForm();
+	for (const [label, response] of [
+		["form", await send("/inquire/aud0001", {}, brokered())],
+		["thanks", await send("/inquire/aud0001/thanks", {}, brokered())],
+		[
+			"refill",
+			await post({ ...form, cookie: "" }, prospect, { env: brokered() }),
+		],
+	] as const) {
+		const body = await response.text();
+		assert.ok(body.includes(`<main>${brokerageHeader}<h1>`), label);
+		assert.ok(!body.includes("<b>&"), label);
+		assertBrokerageLargest(body);
+	}
+	for (const extra of [
+		{ MARKETING_INQUIRY_BROKERAGE: undefined },
+		{ MARKETING_INQUIRY_BROKERAGE: "  " },
+	])
+		for (const path of ["/inquire/aud0001", "/inquire/aud0001/thanks"]) {
+			const body = await (await send(path, {}, brokered(extra))).text();
+			assert.ok(body.includes("<main><h1>"), path);
+			assert.doesNotMatch(body, /class="(brokerage|advisor)"|Avery/, path);
+		}
+	const unnamed = await send(
+		"/inquire/aud0001",
+		{},
+		brokered({ MARKETING_INQUIRY_ADVISOR: " " }),
+	);
+	assert.ok(
+		(await unnamed.text()).includes(
+			'<main><header><p class="brokerage">Example Commercial Brokerage &lt;b&gt;&amp; Co&lt;/b&gt;</p></header><h1>',
+		),
+	);
+});
+
+test("the hub lists the configured active offers in order with the brokerage and disclosure", async () => {
+	await db.query(`insert into inquiry_offer (slug, label, ask, active)
+		values ('paused_hub_offer', 'Paused hub offer', 'Example paused ask.', false)`);
+	await db.query(`begin; set local engine.job = 'intake';
+		insert into tracked_link (code, post_id, destination, offer) values
+			('hub0001', '${organicPost}', '${origin}/inquire/hub0001', 'site_benchmark'),
+			('hub0002', '${organicPost}', '${origin}/inquire/hub0002', 'fl_rent_tax'),
+			('hub0009', '${organicPost}', '${origin}/inquire/hub0009', 'paused_hub_offer'); commit;`);
+	const hub = brokered({
+		MARKETING_HUB_LINKS:
+			" hub0002, aud0001 ,AUD0001,zzzzzzz,, hub0002,toolong12, hub0009,plain01,hub0001 ",
+		MARKETING_INQUIRY_DISCLOSURE: " Licensed <real estate> broker & Co ",
+	});
+	const before = await counts();
+	const response = await send("/", {}, hub);
+	assert.equal(response.status, 200);
+	assert.equal(response.headers.get("cache-control"), "no-store");
+	assert.equal(formCookie(response), undefined);
+	const body = await response.text();
+	const styleNonce = /<style nonce="([^"]+)">/.exec(body)?.[1];
+	assert.equal(
+		response.headers.get("content-security-policy"),
+		`default-src 'none'; script-src https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; style-src 'nonce-${styleNonce}'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`,
+	);
+	assert.ok(body.includes(`<main>${brokerageHeader}<h1>${pageText.hub}</h1>`));
+	assert.ok(
+		body.includes(
+			'<footer class="disclosure">Licensed &lt;real estate&gt; broker &amp; Co</footer></main>',
+		),
+	);
+	assert.deepEqual(
+		[
+			...body.matchAll(
+				/<a class="hub-card" href="\/inquire\/([a-z0-9]{7})"><h2>([^<]+)<\/h2><p>/g,
+			),
+		].map(([, code, label]) => [code, label]),
+		[
+			["hub0002", "Florida rent tax check"],
+			["aud0001", "Lease timeline audit"],
+			["hub0001", "Site benchmark"],
+		],
+	);
+	assert.ok(body.includes("we&#39;ll compare your site and rent"));
+	assert.doesNotMatch(body, /<script|<form/);
+	assert.match(body, /\.hub-card\{[^}]*min-height:44px/);
+	assertBrokerageLargest(body);
+	const head = await send("/", { method: "HEAD" }, hub);
+	assert.equal(head.status, 200);
+	assert.equal(await head.text(), "");
+	assert.equal((await send("/", { method: "POST" }, hub)).status, 404);
+	assert.deepEqual(await counts(), before);
+	const paused = await send(
+		"/",
+		{},
+		brokered({ MARKETING_HUB_LINKS: "hub0009" }),
+	);
+	assert.equal(paused.status, 404);
+
+	const plain = await (
+		await send("/", {}, { ...env, MARKETING_HUB_LINKS: "aud0001" })
+	).text();
+	assert.doesNotMatch(plain, /class="(brokerage|advisor|disclosure)"/);
+	assert.ok(
+		plain.includes(`<main><h1>${pageText.hub}</h1><a class="hub-card"`),
+	);
+});
+
+test("the hub is not available without configured active offers or a database", async () => {
+	const twelveUnknown = Array.from(
+		{ length: 12 },
+		(_, n) => `zz${String(n).padStart(5, "0")}`,
+	);
+	for (const links of [
+		undefined,
+		"",
+		" , ",
+		"AUD0001,aud0001x,aud-001",
+		"zzzzzzz,plain01",
+		[...twelveUnknown, "aud0001"].join(","),
+	]) {
+		const response = await send(
+			"/",
+			{},
+			brokered({ MARKETING_HUB_LINKS: links }),
+		);
+		assert.equal(response.status, 404, links);
+		assert.ok(
+			(await response.text()).includes(shown(pageText.notAvailable)),
+			links,
+		);
+	}
+	const down = await send(
+		"/",
+		{},
+		brokered({ MARKETING_HUB_LINKS: "aud0001", DATABASE: undefined }),
+	);
+	assert.equal(down.status, 503);
+	assert.ok((await down.text()).includes(shown(pageText.unavailableNow)));
+	const offHost = await routeInquiry(
+		new Request("https://engine.example.test/"),
+		brokered({ MARKETING_HUB_LINKS: "aud0001" }),
+		ctx,
+	);
+	assert.equal(offHost.status, 404);
 });
 
 test("R-3 R-4 unknown, offer-less, inactive or off-host pages are not available", async () => {

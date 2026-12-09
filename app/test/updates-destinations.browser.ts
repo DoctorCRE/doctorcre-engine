@@ -359,7 +359,16 @@ for (const [width, height] of [
 
 for (const theme of themes)
   test(`Updates is one list with a sheet on a phone in ${theme} mode`, async (t) => {
-    const { page } = await open(t, 390, theme, fullFeed);
+    const readGate = Promise.withResolvers<void>();
+    const { page } = await open(t, 390, theme, {
+      ...fullFeed,
+      // Keep the sheet's Acknowledge button mounted while measuring its touch target.
+      "POST /api/engine/updates/read": async () => {
+        await readGate.promise;
+        return { status: 503, json: { error: "unavailable" } };
+      },
+    });
+    t.after(() => readGate.resolve());
     await page.goto(updatesPath);
     await page
       .locator("#feedList")

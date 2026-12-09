@@ -108,7 +108,7 @@ Queue summary, filing, split and introduction jobs under the existing intake rul
 
 When enabled, backup uses the same lease and result checks for eligible chat, summary or filing. It considers the readiness of that kind or the two-minute wait. A requeued chat starts a fresh wait. Mail uses creation time. Split and introduction stay on the Mac. Backup checks chat first, runs at most one item per partner per tick, and labels chat answers **Answered by backup**. A credit refusal on the first chat request requeues the turn for an eligible runner and records a fresh queue-wait timestamp. That timestamp and the test runner record of the refusal are the evidence for this run. Do not persist a separate attempt history until retrieval of earlier attempts is needed. A credit refusal after a tool call leaves a failed turn for the partner to retry. Keep purchases and automatic reload off. [Q12](questions.md#q12-prepaid-backup-credit-refusals) · [Shipped backup behavior before Q12](../new-database.md#doc-backup)
 
-When `DEAL_DOCUMENTS` is available, backup chat uses the same Word and Excel template tool as the Mac. The tool protects Excel formulas and stages a private preview. Filing waits for partner confirmation. Without the binding, Doc explains that it cannot fill the template. [Template previews](../screens/doc.md#use-brokerage-knowledge-and-company-templates)
+When `DEAL_DOCUMENTS` is available, backup chat uses the same Word and Excel template tool as the Mac. The tool protects Excel formulas and stages a private preview. Filing waits for partner confirmation. Without the binding, Doc explains that it cannot fill the template. [Template previews](../screens/doc.md#use-company-knowledge-and-templates)
 
 ## F10 File or dismiss an exact email
 
