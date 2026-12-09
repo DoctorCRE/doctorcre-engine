@@ -16,7 +16,7 @@ import {
 import type { DB as NextDB } from "../next-database.d.ts";
 import type { Reader } from "../reader.ts";
 import {
-	copiedLeadIdentity,
+	copiedLeadIdentities,
 	openPartySteps,
 	recordedContactDates,
 } from "./follow-up-reads.ts";
@@ -192,18 +192,6 @@ export async function readLeadBoard(db: Reader) {
 	return leadBoard(rows);
 }
 
-const leadMarket = sql`select case when count(*) = 1
-	then jsonb_build_object('id', min(match.id::text), 'name', min(match.name)) end
-	from (
-		select m.id, m.name, 1 as priority from market m
-		where lower(btrim(m.name)) = lower(btrim(p.city))
-			or exists (select from market_city c where c.market_id = m.id and lower(c.city) = lower(btrim(p.city)))
-		union all
-		select m.id, m.name, 2 from market_county c join market m on m.id = c.market_id
-		where c.county_fips = p.county_fips
-		order by priority fetch first row with ties
-	) match`;
-
 type InquirySummary = {
 	id: string;
 	received_at: string;
@@ -219,41 +207,30 @@ export type NextLeadBoardRow = Row<
 	}
 >;
 
-const latestInquiry = sql`
-	select jsonb_build_object('id', i.id, 'received_at', i.received_at,
-		'offer_label', o.label, 'paid', l.ad_id is not null, 'seen', seen.seen_at is not null)
-	from marketing_inquiry i join inquiry_offer o on o.slug = i.offer
-	join tracked_link l on l.code = i.link_code
-	left join marketing_inquiry_seen seen on seen.inquiry_id = i.id
-	where i.party_id = p.id
-	order by i.received_at desc, i.id desc limit 1`;
+// Several matching markets place a lead nowhere.
+const singleMarket = sql`case when count(*) = 1
+	then jsonb_build_object('id', min(id::text), 'name', min(name)) end`;
 
-const hasUnseenInquiry = sql`exists (
-	select from marketing_inquiry i where i.party_id = p.id
-		and not exists (select from marketing_inquiry_seen seen where seen.inquiry_id = i.id)
-)`;
-
+// Every lead fact is joined from one grouped read of its table, never a
+// subquery per lead.
 export function nextLeadBoardRows(partyId?: RawBuilder<unknown>) {
 	return sql<NextLeadBoardRow>`
 		with board as (
 			select coalesce(legacy.value, p.id::text) as id,
 				p.id as party_id, p.name, p.name as entity_name,
 				case when p.kind = 'person' then p.name end as doctor_name,
-				(select company.name from party_company pc join party company on company.id = pc.company_id
-					where pc.person_id = p.id and pc.ended_on is null
-					order by pc.started_on desc nulls last, company.id limit 1) as practice_name,
-				p.city, (${leadMarket}) as market,
-				(select s.label from party_specialty ps join specialty s on s.slug = ps.specialty
-					where ps.person_id = p.id order by s.slug limit 1) as specialty,
+				practice.name as practice_name, p.city,
+				-- A city match outranks a county match, even when the city match is a tie.
+				case when by_city.city_key is null then by_county.market else by_city.market end as market,
+				specialty.label as specialty,
 				r.created_at, r.changed_at as updated_at,
 				case when r.stage = 'nurture' then 'nurture_drip' else r.stage end as stage,
 				s.label as stage_label, array_position(${STAGE_ORDER}::text[], r.stage) as stage_sort,
 				r.lane, r.segment, r.estimated_lease_on as est_lease_event,
 				r.lease_estimate_confidence as event_confidence,
 				u.slug as owner, owner.name as owner_label,
-				exists (select from lead_email_attention a where a.party_id = p.id
-					and a.acknowledged_at is null) as new_from_email,
-				(${latestInquiry}) as inquiry, ${hasUnseenInquiry} as new_inquiry,
+				attention.party_id is not null as new_from_email,
+				latest.inquiry, unseen.party_id is not null as new_inquiry,
 				versions.base_version,
 				versions.base_version::text as revision,
 				dnc.party_id is not null as do_not_contact,
@@ -292,33 +269,83 @@ export function nextLeadBoardRows(partyId?: RawBuilder<unknown>) {
 				from client match join party cp on cp.id = match.party_id group by 1
 			) matches on matches.name_key = lower(btrim(p.name))
 				and client.party_id is null and r.lead_client_id is null and dnc.party_id is null
-			left join lateral (${copiedLeadIdentity(sql.ref("p.id"))}) legacy on true
+			left join (${copiedLeadIdentities}) legacy on legacy.party_id = p.id
+			left join (
+				select distinct on (pc.person_id) pc.person_id, company.name
+				from party_company pc join party company on company.id = pc.company_id
+				where pc.ended_on is null
+				order by pc.person_id, pc.started_on desc nulls last, company.id
+			) practice on practice.person_id = p.id
+			left join (
+				select city_key, ${singleMarket} as market from (
+					select lower(btrim(name)) as city_key, id, name from market
+					union
+					select lower(c.city), m.id, m.name from market_city c join market m on m.id = c.market_id
+				) places group by city_key
+			) by_city on by_city.city_key = lower(btrim(p.city))
+			left join (
+				select county_fips, ${singleMarket} as market from (
+					select c.county_fips, m.id, m.name from market_county c join market m on m.id = c.market_id
+				) places group by county_fips
+			) by_county on by_county.county_fips = p.county_fips
+			left join (
+				select distinct on (ps.person_id) ps.person_id, sp.label
+				from party_specialty ps join specialty sp on sp.slug = ps.specialty
+				order by ps.person_id, sp.slug
+			) specialty on specialty.person_id = p.id
+			left join lead_email_attention attention on attention.party_id = p.id
+				and attention.acknowledged_at is null
+			left join (
+				select distinct on (i.party_id) i.party_id,
+					jsonb_build_object('id', i.id, 'received_at', i.received_at, 'offer_label', o.label,
+						'paid', l.ad_id is not null, 'seen', seen.seen_at is not null) as inquiry
+				from marketing_inquiry i join inquiry_offer o on o.slug = i.offer
+				join tracked_link l on l.code = i.link_code
+				left join marketing_inquiry_seen seen on seen.inquiry_id = i.id
+				order by i.party_id, i.received_at desc, i.id desc
+			) latest on latest.party_id = p.id
+			left join (
+				select distinct i.party_id from marketing_inquiry i
+				where not exists (select from marketing_inquiry_seen seen where seen.inquiry_id = i.id)
+			) unseen on unseen.party_id = p.id
 			where r.role = 'lead'
 				${partyId ? sql`and r.party_id = ${partyId}` : sql``}
+		),
+		-- Each lead keeps one contact past the limit so an overflow can refuse the board.
+		contacts as (
+			select lead_id, jsonb_agg(to_jsonb(contact) - 'n'
+				order by contact.occurred_at desc, contact.id) as items
+			from (
+				select a.id, b.id as lead_id, a.kind, a.reached as connected,
+					a.happened_at as occurred_at, coalesce(a.changed_by_job, u.slug) as source, null as detail,
+					row_number() over (partition by b.id order by a.happened_at desc, a.id) as n
+				from board b join activity_about link on link.party_id = b.party_id
+				join activity a on a.id = link.activity_id
+				left join app_user u on u.id = a.changed_by_user_id
+				where a.kind in ('email', 'call', 'meeting')
+					and a.happened_at >= greatest(b.created_at, now() - make_interval(days => ${CONTACT_FRESHNESS_DAYS}))
+					and a.happened_at <= now()
+			) contact
+			where n <= ${EVIDENCE_LIMIT + 1} group by lead_id
 		)
-		${nextBoardProjection}`;
-}
-
-const nextBoardProjection = sql`
 		select to_jsonb(b) as lead, '[]'::jsonb as findings,
 			jsonb_build_object('party_id', b.party_id, 'created_at', b.created_at,
-				'email', (select address from party_email where party_id = b.party_id and is_primary),
-				'phone', (select concat(number, ' x' || extension) from party_phone
-					where party_id = b.party_id and is_primary),
-				'cell', (select concat(number, ' x' || extension) from party_phone
-					where party_id = b.party_id and label = 'mobile'
-					order by is_primary desc, created_at desc, id limit 1),
-				'activities', coalesce((select jsonb_agg(to_jsonb(a) order by a.occurred_at desc, a.id)
-					from (select a.id, b.id as lead_id, a.kind, a.reached as connected,
-						a.happened_at as occurred_at, coalesce(a.changed_by_job, u.slug) as source,
-						null as detail
-					from activity_about link join activity a on a.id = link.activity_id
-					left join app_user u on u.id = a.changed_by_user_id
-					where link.party_id = b.party_id and a.kind in ('email', 'call', 'meeting')
-						and a.happened_at >= greatest(b.created_at, now() - make_interval(days => ${CONTACT_FRESHNESS_DAYS}))
-						and a.happened_at <= now()
-					order by a.happened_at desc, a.id limit ${EVIDENCE_LIMIT + 1}) a), '[]')) as contact
-		from board b order by b.stage_sort, b.name, b.id`;
+				'email', email.address, 'phone', phone.number, 'cell', cell.number,
+				'activities', coalesce(contacts.items, '[]')) as contact
+		from board b
+		left join party_email email on email.party_id = b.party_id and email.is_primary
+		left join (
+			select party_id, concat(number, ' x' || extension) as number
+			from party_phone where is_primary
+		) phone on phone.party_id = b.party_id
+		left join (
+			select distinct on (party_id) party_id, concat(number, ' x' || extension) as number
+			from party_phone where label = 'mobile'
+			order by party_id, is_primary desc, created_at desc, id
+		) cell on cell.party_id = b.party_id
+		left join contacts on contacts.lead_id = b.id
+		order by b.stage_sort, b.name, b.id`;
+}
 
 export async function readNextLeadBoard(db: Transaction<NextDB>) {
 	const { rows } = await nextLeadBoardRows().execute(db);
