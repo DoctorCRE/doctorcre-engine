@@ -73,21 +73,19 @@ for (const width of [1440, 390]) for (const theme of ['dark', 'light']) {
     });
 
     test('Relationships phone opens with full distinguishable connection names', async ({ page }) => {
-      await page.goto('http://localhost/relationships?mode=live');
+      await page.goto('http://localhost/relationships?mode=live&view=list');
       await expect(page.locator('#networkNodes button').first()).toBeVisible();
       await capture(page, 'relationships');
       if (width === 390) {
-        await expect(page.locator('.relationship-graph-panel')).toBeHidden();
-        const directory = await page.locator('.relationship-directory').boundingBox();
-        const intros = await page.locator('.relationship-intros').boundingBox();
-        expect(directory.y).toBeLessThan(intros.y);
-        expect(await page.locator('.relationship-directory').evaluate(node => Boolean(node.compareDocumentPosition(document.querySelector('.relationship-intros')) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
-        const names = await page.locator('#networkNodes strong').evaluateAll(nodes => nodes.map(node => ({ text: node.textContent, fits: node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight })));
+        // A phone opens on the List; the map and referrals wait behind their tabs.
+        await expect(page.locator('#mapView')).toBeHidden();
+        await expect(page.locator('#referralsView')).toBeHidden();
+        const names = await page.locator('#networkNodes .rel-row-name').evaluateAll(nodes => nodes.map(node => ({ text: node.textContent, fits: node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight })));
         expect(names.every(name => name.fits)).toBe(true);
         expect(names.some(name => name.text.endsWith('North Partners'))).toBe(true);
         expect(names.some(name => name.text.endsWith('South Partners'))).toBe(true);
         await page.locator('#networkNodes button').first().click();
-        await expect(page.locator('.relationship-dialog')).toBeVisible();
+        await expect(page.locator('#networkDetail')).toBeVisible();
         await page.keyboard.press('Escape');
         await expect(page.locator('#networkNodes button').first()).toBeFocused();
       }

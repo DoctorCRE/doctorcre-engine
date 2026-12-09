@@ -44,7 +44,7 @@ export async function prove({ origin, expectedCommit, cdpUrl, timeoutMs = 30000,
       const url = new URL(request.url());
       if (url.origin === base.origin && (url.pathname === '/mcp' || url.pathname === '/api/v1/business/relationships')) calls++;
     });
-    await page.goto(new URL('/relationships?mode=live', base).href, { timeout: remaining(), waitUntil: 'domcontentloaded' }).catch(() => { throw unavailable('Natural relationship page unavailable'); });
+    await page.goto(new URL('/relationships?mode=live&view=list', base).href, { timeout: remaining(), waitUntil: 'domcontentloaded' }).catch(() => { throw unavailable('Natural relationship page unavailable'); });
     const snapshot = await page.evaluate(async () => {
       const { createLiveClient } = await import('/js/live-client.js');
       const { validNetwork, readableNetwork, indexConnections, directoryNodes } = await import('/js/relationship-network-model.js');
@@ -59,24 +59,35 @@ export async function prove({ origin, expectedCommit, cdpUrl, timeoutMs = 30000,
     const directoryIds = () => directory.evaluateAll(rows => rows.map(row => row.dataset.node));
     await directory.first().waitFor({ timeout: remaining() }).catch(() => { throw unavailable('Natural relationships unavailable'); });
     const initialDirectory = await directoryIds();
-    const firstPageIds = nodes => nodes.slice(0, initialDirectory.length).map(node => node.id);
-    assert.deepEqual(initialDirectory, firstPageIds(snapshot.nodes), 'initial connected-first directory');
+    // The List groups records by kind, each group in connected-first order.
+    const groupOrder = await page.locator('#networkNodes .rel-group-heading').evaluateAll(heads => heads.map(head => head.id.replace(/^group-/, '')));
+    const listed = nodes => groupOrder.flatMap(kind => nodes.filter(node => node.kind === kind).map(node => node.id));
+    assert.deepEqual(initialDirectory, listed(snapshot.nodes), 'initial connected-first List');
     const kind = snapshot.nodes[0].kind;
     const nodes = snapshot.nodes.filter(n => n.kind === kind);
     const matches = new Set(nodes.map(n => n.id));
     const expected = {nodes, edges:snapshot.edges.filter(e => matches.has(e.from) && matches.has(e.to) && (!e.via || matches.has(e.via)))};
     const ids = new Set(expected.nodes.map(n => n.id));
     const beforeCalls = calls;
+    const filters = async () => { if (!(await page.locator('#networkSearch').isVisible())) await page.locator('#networkFilter').click(); };
+    await filters();
     await page.getByLabel('Relationship kind', {exact:true}).selectOption(kind);
-    assert.deepEqual(await directoryIds(), firstPageIds(expected.nodes), 'exact kind subset in directory order');
-    assert.equal(await page.locator('#networkCount').innerText(), String(expected.nodes.length), 'exact count');
+    assert.deepEqual(await directoryIds(), listed(expected.nodes), 'exact kind subset in List order');
+    const count = expected.nodes.length;
+    assert.equal(await page.locator('#networkSummary').innerText(), `${count} ${count === 1 ? 'record' : 'records'}`, 'exact count');
+    await page.locator('#networkFilter').focus();
+    await page.keyboard.press('Escape');
+    await page.locator('#mapTab').click();
+    await page.locator('#networkCanvas [data-node]').first().waitFor({ timeout: remaining() });
     const edges = await page.locator('[data-edge-from]').evaluateAll(nodes => nodes.map(n => ({from:n.dataset.edgeFrom,to:n.dataset.edgeTo,via:n.dataset.edgeVia})));
     for (const edge of edges) {
       assert.ok(ids.has(edge.from) && ids.has(edge.to) && (!edge.via || ids.has(edge.via)), 'complete path endpoints');
       assert.ok(expected.edges.some(e => e.from === edge.from && e.to === edge.to && (e.via || '') === edge.via), 'recorded edge');
     }
+    await page.locator('#listTab').click();
+    await filters();
     await page.locator('#networkReset').click();
-    assert.deepEqual(await directoryIds(), initialDirectory, 'reset restores the exact initial connected-first directory');
+    assert.deepEqual(await directoryIds(), initialDirectory, 'reset restores the exact initial connected-first List');
     assert.equal(calls, beforeCalls, 'local filters perform no business reads');
     guard.assertSafe();
     const after = await release(); assert.equal(after.source_commit, before.source_commit, 'stable release'); guard.assertSafe();

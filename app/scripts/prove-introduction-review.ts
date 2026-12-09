@@ -70,7 +70,7 @@ export async function observeIntroduction(page: ProofPage) {
   assert.equal(observed.overflow, false);
   await page.evaluate(() => document.querySelector<HTMLButtonElement>(".introduction-review [data-close]")?.click());
   assert.equal(await page.locator(".introduction-review[open]").count(), 0);
-  await page.evaluate(() => document.querySelector<HTMLButtonElement>("[data-close-card]")?.click());
+  await page.evaluate(() => document.querySelector<HTMLButtonElement>("#networkDetailClose")?.click());
   return { status: "passed", people: observed.people, evidence: "read-only review and cancel; persistence unverified" };
 }
 
@@ -142,8 +142,9 @@ export async function prove({
           if (!("setViewportSize" in page) || typeof page.setViewportSize !== "function")
             throw insufficient("Viewport control unavailable");
           await page.setViewportSize({ width: 1440, height: 1000 });
+          // The theme switch sits in the closed account menu, so it is pressed in place.
           if ((await page.locator("html").getAttribute("data-theme")) !== theme)
-            await page.getByRole("button", { name: "Dark mode", exact: true }).click();
+            await page.evaluate(() => document.querySelector<HTMLButtonElement>('button[data-pref="theme"]')?.click());
           assert.equal(await page.locator("html").getAttribute("data-theme"), theme);
           await page.setViewportSize({ width, height: 1000 });
           observations.push({ width, theme, ...(await observeIntroduction(page)) });

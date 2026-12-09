@@ -47,7 +47,7 @@ function crowdedNetwork(now: string, more: number) {
   return network;
 }
 
-async function openRelationships(t: TestContext, width: number, height: number, more = 240) {
+async function openRelationships(t: TestContext, width: number, height: number, more = 240, view = "") {
   const server = await ownedServer();
   t.after(() => server.stop());
   const browser = await chromium.launch();
@@ -69,55 +69,74 @@ async function openRelationships(t: TestContext, width: number, height: number, 
       json: { jsonrpc: "2.0", id: request.id, result: { content: [{ type: "text", text: "{}" }] } },
     });
   });
-  await page.goto(`${server.url}/relationships?mode=live`);
-  await page.locator("#networkNodes [data-node]").first().waitFor();
+  await page.goto(`${server.url}/relationships?mode=live${view ? `&view=${view}` : ""}`);
+  await page.locator("#networkNodes [data-node]").first().waitFor({ state: "attached" });
   return page;
 }
 
-const firstScreen = (page: Page) =>
-  page.evaluate(() => {
-    const box = (selector: string) => document.querySelector(selector)?.getBoundingClientRect() ?? new DOMRect();
-    const list = document.getElementById("networkNodes");
-    return {
-      pageScrolls: document.documentElement.scrollHeight > innerHeight,
-      sideways: document.documentElement.scrollWidth > innerWidth,
-      graphTop: Math.round(box(".relationship-graph-panel").top),
-      graphBottom: Math.round(box(".relationship-graph-panel").bottom),
-      listBottom: Math.round(box("#networkNodes").bottom),
-      listScrolls: Boolean(list && list.scrollHeight > list.clientHeight),
-    };
-  });
-
-const clippedSelects = (page: Page) =>
-  page.evaluate(() => {
-    const ruler = document.createElement("canvas").getContext("2d");
-    if (!ruler) throw Error("no canvas");
-    return [...document.querySelectorAll<HTMLSelectElement>("#networkFilters select")].flatMap((select) => {
-      const style = getComputedStyle(select);
-      ruler.font = style.font;
-      const text = select.selectedOptions[0]?.text ?? "";
-      const room = select.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - 16;
-      return ruler.measureText(text).width > room ? [text] : [];
-    });
-  });
+const bottom = (page: Page, selector: string) =>
+  page.evaluate(
+    (selector) => Math.round(document.querySelector(selector)?.getBoundingClientRect().bottom ?? 0),
+    selector,
+  );
+const pageScrolls = (page: Page) =>
+  page.evaluate(() => ({
+    down: document.documentElement.scrollHeight > innerHeight,
+    sideways: document.documentElement.scrollWidth > innerWidth,
+  }));
+/** Each group's rows in order, as [record id, name, connections]. */
+const groups = (page: Page) =>
+  page.locator("#networkNodes .rel-group").evaluateAll((sections) =>
+    sections.map((section) => ({
+      heading: section.querySelector("h3")?.textContent?.trim() ?? "",
+      rows: [...section.querySelectorAll<HTMLElement>("[data-node]")].map((row) => ({
+        id: row.dataset.node ?? "",
+        name: row.querySelector(".rel-row-name")?.textContent ?? "",
+        connections: Number(row.textContent?.match(/(\d+) connections?$/)?.[1]),
+      })),
+    })),
+  );
+const placeholder = /^(?:An old record|Unnamed )/;
 
 for (const [width, height] of [
   [1280, 640],
   [1440, 900],
 ] as const)
-  test(`Relationships fits one screen at ${width}x${height} and the directory scrolls inside itself`, async (t) => {
+  test(`Relationships fits one screen at ${width}x${height} and each view scrolls inside itself`, async (t) => {
     const page = await openRelationships(t, width, height);
+    await page.locator("#networkCanvas .rel-node").first().waitFor();
     await page.screenshot({ path: `${shots}/relationships-${width}.png` });
-    const fit = await firstScreen(page);
-    assert.equal(fit.pageScrolls, false, "the page itself does not scroll");
-    assert.equal(fit.sideways, false, "nothing scrolls sideways");
-    assert.ok(fit.graphTop <= 112, `the network starts near the top, not at ${fit.graphTop}px`);
-    assert.ok(fit.graphBottom <= height, `the network ends on screen, not at ${fit.graphBottom}px`);
-    assert.ok(fit.listBottom <= height, `the directory ends on screen, not at ${fit.listBottom}px`);
-    assert.ok(fit.listScrolls, "the directory scrolls inside itself");
-    assert.deepEqual(await clippedSelects(page), [], "every filter shows its whole choice");
+    assert.deepEqual(await pageScrolls(page), { down: false, sideways: false }, "the page itself never scrolls");
+    const well = await page.locator(".rel-map").boundingBox();
+    assert.ok(well && well.y <= 112, `the map starts near the top, not at ${well?.y}px`);
+    assert.ok(well && well.y + well.height <= height, "the map ends on screen");
+    assert.ok((await bottom(page, "#networkLegend")) <= height, "the legend sits on screen");
+    await page.locator("#networkFilter").click();
+    const clipped = await page.evaluate(() => {
+      const ruler = document.createElement("canvas").getContext("2d");
+      if (!ruler) throw Error("no canvas");
+      return [...document.querySelectorAll<HTMLSelectElement>(".rel-filter-menu select")].flatMap((select) => {
+        const style = getComputedStyle(select);
+        ruler.font = style.font;
+        const text = select.selectedOptions[0]?.text ?? "";
+        const room = select.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - 16;
+        return ruler.measureText(text).width > room ? [text] : [];
+      });
+    });
+    assert.deepEqual(clipped, [], "every filter shows its whole choice");
+    await page.locator("#networkFilter").focus();
+    await page.keyboard.press("Escape");
+    await page.locator("#listTab").click();
+    assert.deepEqual(await pageScrolls(page), { down: false, sideways: false });
+    assert.ok((await bottom(page, "#listView")) <= height, "the list ends on screen");
+    assert.equal(
+      await page.locator("#listView").evaluate((list) => list.scrollHeight > list.clientHeight),
+      true,
+      "the list scrolls inside itself",
+    );
     const first = page.locator("#networkNodes [data-node]").first();
     const before = await first.boundingBox();
+    assert.equal(before?.height, 36, "a list row is one 36px line");
     await first.hover();
     await page.mouse.wheel(0, 400);
     await page.waitForFunction(
@@ -127,17 +146,34 @@ for (const [width, height] of [
     assert.equal(
       await page.evaluate(() => document.getElementById("appMainSlot")?.scrollTop),
       0,
-      "only the directory moved",
+      "only the list moved",
+    );
+    assert.equal(
+      await page
+        .locator("#networkNodes .rel-group-heading")
+        .first()
+        .evaluate((heading) => getComputedStyle(heading).position),
+      "sticky",
+      "group headings stay in view while their rows scroll",
     );
   });
 
 test("placeholder names do not lead and never read as people or companies", async (t) => {
-  const page = await openRelationships(t, 1440, 900, 0);
-  const names = await page.locator("#networkNodes [data-node] strong").allTextContents();
+  const page = await openRelationships(t, 1440, 900, 0, "list");
+  const listed = await groups(page);
+  const names = listed.flatMap((group) => group.rows.map((row) => row.name));
   assert.equal(names.length, 15, "every record still shows");
-  assert.equal(names[0], "Demo Coastal Dental", "the most connected record leads the directory");
+  assert.equal(listed.find((group) => group.heading.startsWith("Clients"))?.rows[0]?.name, "Demo Coastal Dental");
+  for (const group of listed) {
+    const first = group.rows.findIndex((row) => placeholder.test(row.name));
+    if (first >= 0)
+      assert.ok(
+        group.rows.slice(first).every((row) => placeholder.test(row.name)),
+        `placeholders follow the named ${group.heading}`,
+      );
+  }
   assert.deepEqual(
-    names.slice(-5),
+    names.filter((name) => placeholder.test(name)).sort(),
     [
       "An old record",
       "Unnamed client (4410)",
@@ -145,7 +181,7 @@ test("placeholder names do not lead and never read as people or companies", asyn
       "Unnamed contact (new practice, moving north)",
       "Unnamed lead (via referral)",
     ],
-    "placeholders follow the named records and say what they are",
+    "placeholders say what they are",
   );
   const intros = await page.locator("#networkIntroductions").textContent();
   assert.match(intros ?? "", /Met Demo Coded Dental and an old record at the demo meetup\./);
@@ -155,7 +191,7 @@ test("placeholder names do not lead and never read as people or companies", asyn
   assert.equal(
     await page.locator("#relationshipTitle").textContent(),
     "Demo Tagged Dental",
-    "the card names the record as the directory does",
+    "the pane names the record as the list does",
   );
 });
 
@@ -163,46 +199,53 @@ test("Relationships starts with connected records and still opens isolated recor
   const page = await openRelationships(t, 1440, 900, 1_000);
   const canvas = page.locator("#networkCanvas");
   const nodes = canvas.locator("[data-node]");
-  const directory = page.locator("#networkNodes [data-node]");
   const more = page.locator("#networkMore");
   const summary = page.locator("#networkSummary");
   const isolated = "party:demo-coded";
-  assert.equal(await directory.first().getAttribute("data-node"), "party:demo-client");
-  const counts = (await directory.locator("span").allTextContents()).map((text) =>
-    Number(text.match(/(\d+) connections?$/)?.[1]),
-  );
-  assert.equal(counts[0], 4);
-  assert.equal(counts.at(-1), 0);
-  assert.deepEqual(
-    counts,
-    [...counts].sort((a, b) => b - a),
-  );
+  await nodes.first().waitFor();
+  const listed = await groups(page);
+  for (const group of listed) {
+    const counts = group.rows.map((row) => row.connections);
+    assert.deepEqual(
+      counts,
+      [...counts].sort((a, b) => b - a),
+      `${group.heading} lead with the most connected`,
+    );
+  }
+  const all = listed.flatMap((group) => group.rows);
+  assert.equal(Math.max(...all.map((row) => row.connections)), 4);
+  assert.equal(all.find((row) => row.connections === 4)?.id, "party:demo-client");
+  assert.equal(all.find((row) => row.id === isolated)?.connections, 0);
   assert.equal(await nodes.count(), 8);
   assert.equal(await nodes.first().getAttribute("data-node"), "party:demo-lender");
-  assert.equal(await canvas.locator("path[data-edge-from]").count(), 9);
+  assert.equal(await canvas.locator('path.rel-edge:not([data-edge="introducer"])').count(), 9);
   assert.deepEqual((await nodes.evaluateAll((rows) => rows.map((row) => row.getAttribute("data-node")))).slice(-2), [
     "party:demo-therapy",
     "deal:demo-lost",
   ]);
-  const edge = canvas.locator('[data-edge-from="party:demo-therapy"][data-edge-to="deal:demo-lost"]');
+  const edge = canvas.locator('path.rel-edge[data-edge-from="party:demo-therapy"][data-edge-to="deal:demo-lost"]');
   assert.ok(
-    await edge.evaluate((path) => path instanceof SVGPathElement && path.getTotalLength() <= 50),
-    "the second cluster's records sit next to each other with a short edge",
+    await edge.evaluate((path) => path instanceof SVGPathElement && path.getTotalLength() <= 80),
+    "the second cluster's records sit next to each other with a short link",
   );
   assert.equal(await summary.textContent(), "Showing 8 connected records · 9 relationships");
   assert.equal(await more.isHidden(), true);
-  const opener = directory.and(page.locator(`[data-node="${isolated}"]`));
+  await page.locator("#listTab").click();
+  const opener = page.locator(`#networkNodes [data-node="${isolated}"]`);
   await opener.focus();
   await page.keyboard.press("Enter");
-  const dialog = page.getByRole("dialog");
-  assert.match((await dialog.textContent()) ?? "", /No connections recorded/);
+  assert.match((await page.locator("#networkDetail").textContent()) ?? "", /No connections recorded/);
   await page.keyboard.press("Escape");
-  assert.equal(await nodes.first().getAttribute("data-node"), isolated);
-  assert.equal(await nodes.first().evaluate((node) => node.classList.contains("selected")), true);
+  await page.locator("#networkDetail").waitFor({ state: "detached" });
   assert.equal(await opener.evaluate((row) => row === document.activeElement), true);
+  await page.locator("#mapTab").click();
+  assert.equal(await nodes.first().getAttribute("data-node"), isolated, "the chosen record leads the map");
+  assert.equal(await nodes.first().evaluate((node) => node.classList.contains("is-selected")), true);
+  assert.equal(await page.locator("#networkCentreName").textContent(), "Demo Coded Dental");
+  await page.locator("#networkFilter").click();
   await page.locator("#networkSearch").fill("Demo Practice 00");
   assert.equal(await nodes.count(), 10);
-  assert.equal(await canvas.locator("path[data-edge-from]").count(), 0);
+  assert.equal(await canvas.locator("path.rel-edge").count(), 0);
   assert.equal(await summary.textContent(), "No relationships among these records");
   assert.equal(await more.isHidden(), true);
 });
@@ -210,27 +253,57 @@ test("Relationships starts with connected records and still opens isolated recor
 test("Relationships stays usable on a phone", async (t) => {
   const page = await openRelationships(t, 390, 844);
   await page.screenshot({ path: `${shots}/relationships-390.png` });
-  assert.equal((await firstScreen(page)).sideways, false, "nothing scrolls sideways");
+  assert.equal((await pageScrolls(page)).sideways, false, "nothing scrolls sideways");
+  assert.equal(
+    await page.getByRole("tab", { name: "List" }).getAttribute("aria-selected"),
+    "true",
+    "a phone opens on List",
+  );
   const first = await page.locator("#networkNodes [data-node]").first().boundingBox();
-  assert.ok(first && first.y <= 300, `the directory starts on the first screen, at ${first?.y}px`);
-  const rows = page.locator("#networkNodes [data-node]");
-  assert.equal(await rows.count(), 50, "the phone shows the directory a page at a time");
-  await page.getByRole("button", { name: "Show more" }).click();
-  assert.equal(await rows.count(), 100, "Show more adds the next page");
-  assert.equal(await page.locator("#networkCount").textContent(), "255", "the count still covers every record");
+  assert.ok(first && first.y <= 300, `the list starts on the first screen, at ${first?.y}px`);
+  assert.ok(first && first.height >= 44, "rows are full touch targets");
+  const listed = await groups(page);
+  assert.equal(listed.flatMap((group) => group.rows).length, 255, "the list holds every record");
+  for (const group of listed)
+    assert.equal(group.heading.match(/\d+$/)?.[0], String(group.rows.length), `${group.heading} counts its rows`);
+  const small = await page.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>("#appTopbar button, #appToolsSlot button, .rel-phone-views button")]
+      .filter((node) => node.getClientRects().length)
+      .map((node) => [node.id || node.textContent?.trim(), node.getBoundingClientRect().height] as const)
+      .filter(([, h]) => h < 44),
+  );
+  assert.deepEqual(small, [], "every header, band and view control is a 44px touch target");
+  await page.locator('#networkNodes [data-node="party:demo-lender"]').click();
+  const sheet = page.locator("dialog#networkDetail[open]");
+  await sheet.waitFor();
+  const box = await sheet.boundingBox();
+  assert.equal(box?.width, 390, "the record opens in a full-width bottom sheet");
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await page.locator("#networkDetailClose").click();
+  await sheet.waitFor({ state: "detached" });
+  await page.getByRole("tab", { name: "Map" }).click();
+  await page.locator("#networkCanvas .rel-node").first().waitFor();
+  assert.equal(
+    await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+    true,
+    "the phone map never scrolls sideways",
+  );
 });
 
-test("the keyboard carries on from the first row Show more adds", async (t) => {
-  const page = await openRelationships(t, 1440, 900, 60);
-  const more = page.locator("#networkMoreNodes");
-  await more.focus();
-  await page.keyboard.press("Enter");
-  assert.equal(await more.isHidden(), true, "the last page hides Show more");
-  const focused = () =>
-    page.evaluate(() =>
-      [...document.querySelectorAll("#networkNodes > [data-node]")].findIndex((row) => row === document.activeElement),
-    );
-  assert.equal(await focused(), 50, "focus lands on the first new row");
+test("the keyboard moves through the views and rows without the map", async (t) => {
+  const page = await openRelationships(t, 1440, 900, 0);
+  const map = page.getByRole("tab", { name: "Map" });
+  await map.focus();
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await page.getByRole("tab", { name: "List" }).evaluate((tab) => tab === document.activeElement), true);
+  assert.equal(new URL(page.url()).searchParams.get("view"), "list");
+  const rows = page.locator("#networkNodes [data-node]");
+  await rows.first().focus();
   await page.keyboard.press("Tab");
-  assert.equal(await focused(), 51, "Tab moves on to the next row");
+  assert.equal(await rows.nth(1).evaluate((row) => row === document.activeElement), true, "Tab moves to the next row");
+  await page.keyboard.press("Enter");
+  assert.equal(
+    await page.locator("#relationshipTitle").textContent(),
+    await rows.nth(1).locator(".rel-row-name").textContent(),
+  );
 });

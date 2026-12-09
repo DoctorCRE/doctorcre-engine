@@ -52,7 +52,7 @@ export const screens = [
   { id: 'deals', route: '/deals', ready: '.kanban-card[data-id="d23"] .card-open', tap: '.kanban-card[data-id="d23"] .card-open', complete: () => document.querySelector('#detailUpdateForm')?.getClientRects().length > 0 },
   { id: 'vendors', route: '/vendors?all=true', ready: '.record-row', tap: '.record-row', complete: () => document.querySelector('#recordPanel')?.getClientRects().length > 0 },
   { id: 'tours', route: toursRoute, ready: tourSummary, tap: tourSummary, complete: () => Boolean(document.querySelector('.tour-plan[open] [aria-label="Tour stops"] li')) },
-  { id: 'relationships', route: '/relationships', ready: '#networkNodes [data-node="party:demo-lender"]', tap: '#networkNodes [data-node="party:demo-lender"]', complete: () => document.querySelector('.relationship-dialog')?.getClientRects().length > 0 },
+  { id: 'relationships', route: '/relationships', ready: '#networkNodes [data-node="party:demo-lender"]', tap: '#networkNodes [data-node="party:demo-lender"]', complete: () => document.querySelector('#networkDetail')?.getClientRects().length > 0 },
   { id: 'invoices', route: '/invoices', ready: '[data-invoice]', tap: '#invoiceAging [data-age="2"]', complete: () => document.querySelectorAll('[data-invoice]').length === 1 },
 ];
 
