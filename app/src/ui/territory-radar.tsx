@@ -265,11 +265,13 @@ function StatusLine({ state, session, text }: { state: RadarSessionState; sessio
 function Controls({
   state,
   view,
+  phone,
   onView,
   onRefresh,
 }: {
   state: RadarSessionState;
   view: View;
+  phone: boolean;
   onView: (view: View) => void;
   onRefresh: () => void;
 }) {
@@ -277,7 +279,9 @@ function Controls({
   return (
     <>
       <ViewTabs view={view} onView={onView} />
-      <FreshnessPill sources={state.feed.data?.sources ?? null} collector={state.snapshot.data?.collector ?? null} />
+      {!phone && (
+        <FreshnessPill sources={state.feed.data?.sources ?? null} collector={state.snapshot.data?.collector ?? null} />
+      )}
       <button type="button" className="v2-btn v2-btn--ghost radar-refresh" onClick={onRefresh}>
         Refresh
       </button>
@@ -377,14 +381,21 @@ function TerritoryRadar({ session, hosts }: { session: RadarSession; hosts: Rada
       />
     );
   const docked = paneOpen && !sheet;
+  const sources = state.feed.data?.sources ?? null;
+  const collector = state.snapshot.data?.collector ?? null;
   return (
     <>
       {portal(
         phone ? hosts.tabs : hosts.header,
-        <Controls state={state} view={view} onView={(next) => showView(next)} onRefresh={refresh} />,
+        <Controls state={state} view={view} phone={phone} onView={(next) => showView(next)} onRefresh={refresh} />,
       )}
       <div className={docked ? "radar-body has-pane" : "radar-body"}>
         <div className="radar-panel" id="radar-panel" role="tabpanel" aria-labelledby={`radar-tab-${view}`}>
+          {phone && !retired && (sources || collector) && (
+            <div className="radar-subbar">
+              <FreshnessPill sources={sources} collector={collector} />
+            </div>
+          )}
           <StatusLine state={state} session={session} text={message || results} />
           {!retired && content}
         </div>

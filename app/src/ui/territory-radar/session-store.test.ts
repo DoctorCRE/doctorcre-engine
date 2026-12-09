@@ -401,6 +401,52 @@ test("Watch shows at once everywhere, confirms, and Pin or Dismiss revalidates t
   session.dispose();
 });
 
+test("Undo still posts and reloads the snapshot after refill removes a dismissed snapshot-only card", async () => {
+  const fake = fakeClient();
+  const session = createRadarSession(fake.client, new EventTarget());
+  await loaded(session, fake, {
+    snapshot: snapshot([card(SIGNAL_A, { my_state: "watching" }), card(SIGNAL_B)]),
+    feed: feed([item(SIGNAL_B)]),
+  });
+
+  const dismissing = session.saveState(SIGNAL_A, "dismissed");
+  at(fake.saves, 0).reply(saved(SIGNAL_A, "dismissed"));
+  await dismissing;
+  assert.deepEqual(session.getState().notice, {
+    kind: "saved",
+    itemId: SIGNAL_A,
+    state: "dismissed",
+    undo: "watching",
+  });
+  // Engine personalSnapshot omits dismissed cards; SIGNAL_A is also absent from feed.data.
+  at(fake.snapshots, 1).reply({ kind: "ok", data: snapshot([card(SIGNAL_B)]) });
+  await settle();
+  assert.equal(
+    session.getState().snapshot.data?.top.some((entry) => entry.item_id === SIGNAL_A),
+    false,
+  );
+
+  // First Undo attempt fails; Try again must still post and reload the snapshot on 200 OK.
+  const failedUndo = session.saveState(SIGNAL_A, "watching");
+  assert.deepEqual(at(fake.saves, 1).args, { itemId: SIGNAL_A, state: "watching" });
+  at(fake.saves, 1).reply({ kind: "unavailable" });
+  await failedUndo;
+  assert.deepEqual(session.getState().notice, { kind: "save_failed", itemId: SIGNAL_A, state: "watching" });
+
+  const retryUndo = session.saveState(SIGNAL_A, "watching");
+  assert.deepEqual(at(fake.saves, 2).args, { itemId: SIGNAL_A, state: "watching" });
+  at(fake.saves, 2).reply(saved(SIGNAL_A, "watching"));
+  await retryUndo;
+  assert.equal(fake.snapshots.length, 3, "Undo reloads the snapshot so Engine restores the card");
+  at(fake.snapshots, 2).reply({
+    kind: "ok",
+    data: snapshot([card(SIGNAL_A, { my_state: "watching" }), card(SIGNAL_B)]),
+  });
+  await settle();
+  assert.equal(shownStates(session, SIGNAL_A).top, "watching");
+  session.dispose();
+});
+
 ([{ kind: "unavailable" }, { kind: "not_found" }, { kind: "refused" }] as const).forEach((failure) => {
   test(`a ${failure.kind} save restores the prior state and offers it again`, async () => {
     const fake = fakeClient();

@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { askedQuestions, type QuestionRecall, recallQuestion, withQuote } from "../src/ui/doc-chat-composer.ts";
+import {
+  askedQuestions,
+  prefillQuestionFromHash,
+  type QuestionRecall,
+  recallQuestion,
+  withQuote,
+} from "../src/ui/doc-chat-composer.ts";
+import { askDocHref, signalFromItem } from "../src/ui/territory-radar/model.ts";
 
 const questions = askedQuestions([
   "Which example deals are open?",
@@ -58,5 +65,73 @@ test("A quoted selection leads the question and keeps what was typed", () => {
   assert.equal(
     withQuote("What does this mean?", "Rent rises 3% a year."),
     "> Rent rises 3% a year.\n\nWhat does this mean?",
+  );
+});
+
+test("prefillQuestionFromHash reads Territory Radar #question handoffs without invoice/email query context", () => {
+  const signal = signalFromItem({
+    id: "00000000-0000-4000-8000-00000000a001",
+    story_key: "a".repeat(64),
+    source_id: "escambia-drc",
+    corridor: "pensacola",
+    market_id: null,
+    jurisdiction: "Escambia County",
+    category: "medical",
+    stage: "hearing_scheduled",
+    previous_stage: "filed",
+    stage_changed_at: "2026-12-05T15:00:00Z",
+    signal_tier: 1,
+    confidence: "official",
+    relevance: 90,
+    title: "Westside Outpatient Surgery Center site plan review",
+    summary: "Synthetic development review agenda entry.",
+    location_text: "Synthetic Parkway corridor",
+    source_url: "https://example.test/agenda/101",
+    source_name: "Escambia Development Review Committee",
+    published_at: "2026-12-04T18:00:00Z",
+    detected_at: "2026-12-06T02:00:00Z",
+    my_state: null,
+  });
+  const href = askDocHref(signal);
+  const url = new URL(href, "https://app.example.invalid");
+  assert.equal(url.pathname, "/doc-chats");
+  assert.equal(url.search, "");
+
+  const prefilled = prefillQuestionFromHash(url.hash, {
+    chatId: null,
+    hasInvoiceOrEmail: false,
+    hasInitialContext: false,
+  });
+  assert.ok(prefilled);
+  assert.match(prefilled, /Westside Outpatient Surgery Center site plan review/);
+  assert.match(prefilled, /Pensacola · Escambia/);
+
+  assert.equal(
+    prefillQuestionFromHash("#question=Follow+up+on+this+invoice", {
+      chatId: null,
+      hasInvoiceOrEmail: true,
+      hasInitialContext: true,
+    }),
+    "Follow up on this invoice",
+  );
+  assert.equal(
+    prefillQuestionFromHash("#question=", { chatId: null, hasInvoiceOrEmail: false, hasInitialContext: false }),
+    null,
+  );
+  assert.equal(
+    prefillQuestionFromHash("#question=%20%20", { chatId: null, hasInvoiceOrEmail: false, hasInitialContext: false }),
+    null,
+  );
+  assert.equal(
+    prefillQuestionFromHash("#home=catch-up", { chatId: null, hasInvoiceOrEmail: false, hasInitialContext: false }),
+    null,
+  );
+  assert.equal(
+    prefillQuestionFromHash(url.hash, { chatId: "chat-1", hasInvoiceOrEmail: false, hasInitialContext: false }),
+    null,
+  );
+  assert.equal(
+    prefillQuestionFromHash(url.hash, { chatId: null, hasInvoiceOrEmail: false, hasInitialContext: true }),
+    null,
   );
 });

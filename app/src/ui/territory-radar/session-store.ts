@@ -144,6 +144,10 @@ export function createRadarSession(client: RadarClient, events: EventTarget): Ra
     const card = state.snapshot.data && snapshotCards(state.snapshot.data).find((entry) => entry.item_id === itemId);
     return card ? card.my_state : undefined;
   };
+  const noticeState = (itemId: string): RadarPartnerState | null | undefined => {
+    if (state.notice?.itemId !== itemId) return undefined;
+    return state.notice.kind === "saved" ? state.notice.state : null;
+  };
   const show = (itemId: string, value: RadarPartnerState | null) => ({
     snapshot: { ...state.snapshot, data: state.snapshot.data && patchSnapshot(state.snapshot.data, itemId, value) },
     feed: { ...state.feed, data: state.feed.data && patchFeed(state.feed.data, itemId, value) },
@@ -245,7 +249,8 @@ export function createRadarSession(client: RadarClient, events: EventTarget): Ra
 
   async function saveState(itemId: string, next: RadarPartnerState | null) {
     if (disposed || state.session === "retired") return;
-    const previous = shownState(itemId);
+    const fromLists = shownState(itemId);
+    const previous = fromLists !== undefined ? fromLists : noticeState(itemId);
     if (previous === undefined) return;
     const controller = new AbortController();
     controllers.add(controller);
@@ -275,7 +280,9 @@ export function createRadarSession(client: RadarClient, events: EventTarget): Ra
         saving: saving(itemId, false),
         notice: { kind: "saved", itemId, state: saved, undo: previous },
       });
-      if (state.snapshot.data && (reorders(saved) || reorders(entry.base))) void loadSnapshot();
+      if (state.snapshot.data && (reorders(saved) || reorders(entry.base) || fromLists === undefined)) {
+        void loadSnapshot();
+      }
       return;
     }
     update({
