@@ -85,7 +85,7 @@ html[data-deals-from-engine] :is([data-layout-slot="moves"], #receiptsOpen, #rec
 .has-app-layout[data-prototype] .kanban { grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); overflow: visible; min-width: 0; grid-auto-flow: row; grid-auto-columns: auto; }
 .has-app-layout .kanban-column, .has-app-layout .stage-column { min-width: 0; width: auto; }
 .has-app-layout .pipeline-layout { display: block; }
-.has-app-layout dialog { max-width: none; width: min(1100px, calc(100vw - 32px)); box-sizing: border-box; }
+.has-app-layout dialog:not(.v2-sheet) { max-width: none; width: min(1100px, calc(100vw - 32px)); box-sizing: border-box; }
 .has-app-layout #recordPanel:not(main) { position: fixed; inset: 50% auto auto 50%; transform: translate(-50%, -50%); width: min(1100px, calc(100vw - 32px)); max-height: 85dvh; z-index: 1300; overflow: auto; background: var(--surface-1); color: var(--fg); box-shadow: 0 0 0 100vmax var(--scrim), var(--shadow-overlay); }
 .has-app-layout #recordPanel h2, .has-app-layout #recordPanel h3 { color: var(--fg); }
 .has-app-layout #recordPanel summary { color: var(--fg); }
@@ -105,7 +105,7 @@ html[data-deals-from-engine] :is([data-layout-slot="moves"], #receiptsOpen, #rec
 .has-app-layout[data-prototype] .kanban { grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); overflow: visible; min-width: 0; grid-auto-flow: row; grid-auto-columns: auto; }
 .has-app-layout .kanban-column, .has-app-layout .stage-column { min-width: 0; width: auto; }
 .has-app-layout .pipeline-layout { display: block; }
-.has-app-layout dialog { max-width: none; width: min(1100px, calc(100vw - 32px)); box-sizing: border-box; }
+.has-app-layout dialog:not(.v2-sheet) { max-width: none; width: min(1100px, calc(100vw - 32px)); box-sizing: border-box; }
 .has-app-layout #recordPanel:not(main) { position: fixed; inset: 50% auto auto 50%; transform: translate(-50%, -50%); width: min(1100px, calc(100vw - 32px)); max-height: 85dvh; z-index: 1300; overflow: auto; background: var(--surface-1); color: var(--fg); box-shadow: 0 0 0 100vmax var(--scrim), var(--shadow-overlay); }
 .has-app-layout #recordPanel h2, .has-app-layout #recordPanel h3 { color: var(--fg); }
 .has-app-layout #recordPanel summary { color: var(--fg); }

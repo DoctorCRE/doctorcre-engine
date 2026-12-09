@@ -226,7 +226,7 @@ summary.home-group-heading { cursor: pointer; }
   summary.home-group-heading { align-content: center; min-block-size: 44px; }
   .home-focus-empty, .home-schedule { display: none; }
   .home-workspace .home-day-rail { display: block; }
-  .home-focus-host > dialog.v2-sheet { max-block-size: calc(100dvh - 48px); }
+  .home-focus-host > dialog.v2-sheet { inline-size: 100%; max-inline-size: none; max-block-size: calc(100dvh - 48px); }
   .home-focus-host .v2-pane-band { min-block-size: 44px; block-size: auto; gap: var(--space-1); padding-inline: var(--space-3); }
   .home-focus-host .v2-pane-band :is(button, a) { min-block-size: 44px; }
   .home-focus-host .v2-pane-body { padding-inline: var(--space-4); }
