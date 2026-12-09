@@ -202,7 +202,13 @@ test('Global Search shows openable records with one count in both themes', async
       for (const [name, href, title] of links) {
         await t.test(`opens ${name} from Search`, async () => {
           await page.goto(searchUrl);
-          await page.getByRole('heading', { name, exact: true }).getByRole('link').click();
+          const result = page.getByRole('heading', { name, exact: true }).getByRole('link');
+          await result.click();
+          const pane = page.getByRole(width === 390 ? 'dialog' : 'complementary', { name: 'Selected result' });
+          await pane.getByRole('heading', { name, exact: true }).waitFor();
+          assert.equal(new URL(page.url()).pathname, '/search', 'a click selects the result and stays on Search');
+          if (width === 390) await pane.getByRole('link', { name: 'Open', exact: true }).click();
+          else await result.press('Enter');
           await page.waitForURL(`${server.origin}${href}`);
           await page.locator(title).and(page.getByRole('heading', { name, exact: true })).waitFor();
         });
@@ -226,7 +232,8 @@ test('Global Search shows openable records with one count in both themes', async
         await results.getByRole('link', { name: parties[2].name, exact: true }).waitFor();
         await dealRow.getByRole('link', { name: deal.name, exact: true }).waitFor();
         assert.equal(await dealRow.locator('.search-meta').textContent(), 'Deal · D-010 · Site Selection · Joe');
-        await dealRow.getByRole('link', { name: deal.name, exact: true }).click();
+        await dealRow.getByRole('link', { name: deal.name, exact: true }).focus();
+        await page.keyboard.press('Enter');
         await page.waitForURL(`${server.origin}/deals?deal=${deal.id}`);
         await page.locator('#panelTitle').and(page.getByRole('heading', { name: deal.name, exact: true })).waitFor();
       });
@@ -302,7 +309,7 @@ test('Back restores a typed search and scope, and clearing removes it', async t 
   const result = page.locator('#searchResults a').first();
   const destination = await result.getAttribute('href');
   await page.route(`**${destination}`, route => route.fulfill({ contentType: 'text/html', body: '<title>Record</title>' }));
-  await result.click();
+  await result.press('Enter');
   await page.goBack();
   await page.waitForFunction(() => document.querySelector('#searchQuery')?.value === 'Demo', null, { timeout: 3000 });
   await page.locator(`#searchChips [data-chip="${selected}"][aria-pressed="false"]`).waitFor();
@@ -466,7 +473,7 @@ for (const nativeMove of [true, false]) {
     if (!nativeMove) {
       await page.locator('#searchForm button').focus();
       assert.equal(await input.evaluate(node => Boolean(node.closest('#appMainSlot'))), false);
-      await page.locator('#appTodayToggle').focus();
+      await page.locator('a[data-app-nav-item]').first().focus();
       await page.locator('#appMainSlot #searchQuery').waitFor({ state: 'attached' });
     }
   });
@@ -491,7 +498,7 @@ test('Fallback waits for composition to end after focus leaves', async t => {
   await input.dispatchEvent('compositionstart', { data: '' });
   releaseLayout();
   await navigation;
-  await page.locator('#appTodayToggle').focus();
+  await page.locator('a[data-app-nav-item]').first().focus();
   assert.equal(await input.evaluate(node => Boolean(node.closest('#appMainSlot'))), false);
   await input.dispatchEvent('compositionend', { data: '日本' });
   await page.locator('#appMainSlot #searchQuery').waitFor({ state: 'attached' });
@@ -545,7 +552,7 @@ test('Search holds still on a computer: one title, one-line rows, results scroll
   assert.deepEqual(titles, [true], 'the title shows once, in the top bar');
   const row = page.locator('.search-row').first();
   const [name, meta] = await Promise.all([row.locator('h3').boundingBox(), row.locator('p').boundingBox()]);
-  assert.ok(Math.abs(name.y + name.height / 2 - (meta.y + meta.height / 2)) < 4, 'name and roles share one line');
+  assert.ok(meta.y >= name.y + name.height - 1, 'a result is two lines: its name, then what it is');
   const box = await page.locator('#searchQuery').boundingBox();
   await page.locator('.search-row').last().scrollIntoViewIfNeeded();
   assert.equal(await page.evaluate(() => document.scrollingElement.scrollTop), 0);
@@ -685,10 +692,10 @@ test('Five long recent searches at 1280x640 never show a cut-off chip and leave 
     assert.ok(chip.rect.left >= fit.bar.left - 0.5 && chip.rect.right <= fit.bar.right + 0.5 && chip.rect.bottom <= fit.bar.bottom + 0.5, `${chip.text} is whole inside the row`);
   }
   assert.equal(fit.count.overflow, 0, 'the results count is not cut');
-  assert.ok(fit.count.left >= fit.bar.right - 0.5 && fit.count.right <= 1280, 'the results count sits whole beside the chips');
+  assert.ok(fit.count.right <= 1280, 'the results count sits whole at the end of the band');
 });
 
-test('Tab from the search box never lands on a recent chip outside the visible row', async t => {
+test('Tab from the search box reaches every recent search and slides each into view', async t => {
   const server = await fixtureServer();
   t.after(() => server.close());
   const browser = await chromium.launch();
@@ -717,17 +724,6 @@ test('Tab from the search box never lands on a recent chip outside the visible r
   await page.locator('#searchCount').filter({ hasText: /^\d+ results$/ }).waitFor();
   await page.locator('#recentSearches .chip').first().waitFor();
   assert.equal(await page.locator('#recentSearches .chip').count(), 5);
-
-  const measure = () => page.evaluate(() => {
-    const rowBox = node => node.getBoundingClientRect();
-    const row = rowBox(document.querySelector('#recentSearches'));
-    const fits = box => box.left >= row.left - 0.5 && box.right <= row.right + 0.5 && box.top >= row.top - 0.5 && box.bottom <= row.bottom + 0.5;
-    const chips = [...document.querySelectorAll('#recentSearches [data-recent]')].map(chip => {
-      const box = rowBox(chip);
-      return { text: chip.dataset.recent, inside: fits(box) };
-    });
-    return { chips, hidden: chips.filter(chip => !chip.inside).map(chip => chip.text) };
-  });
 
   const tabFromSearch = async () => {
     await page.locator('#searchQuery').focus();
@@ -760,31 +756,8 @@ test('Tab from the search box never lands on a recent chip outside the visible r
 
   const inside = (chip, row) => chip.left >= row.left - 0.5 && chip.right <= row.right + 0.5 && chip.top >= row.top - 0.5 && chip.bottom <= row.bottom + 0.5;
 
-  const narrow = await measure();
-  assert.ok(narrow.hidden.length > 0, 'at least one chip sits outside the row at 1280');
-
-  const visible = narrow.chips.filter(chip => chip.inside).map(chip => chip.text);
-  const firstPass = await tabFromSearch();
-  assert.ok(firstPass.length > 0, 'Tab from the search box reaches a visible recent chip');
-  for (const focus of firstPass) {
-    assert.ok(!narrow.hidden.includes(focus.text), `Tab did not land on ${focus.text}, which sits outside the row`);
-    assert.ok(inside(focus.chip, focus.row), `${focus.text} is inside the row when focused`);
-  }
-  assert.deepEqual(firstPass.map(focus => focus.text), visible, 'every visible chip is still reachable');
-
-  const hidden = narrow.hidden[0];
-  await page.setViewportSize({ width: 1920, height: 640 });
-  await page.waitForFunction(text => {
-    const chip = [...document.querySelectorAll('#recentSearches [data-recent]')].find(node => node.dataset.recent === text);
-    const bar = document.querySelector('#recentSearches');
-    if (!chip || !bar) return false;
-    const box = chip.getBoundingClientRect();
-    const row = bar.getBoundingClientRect();
-    return !chip.hasAttribute('inert') && box.left >= row.left - 0.5 && box.right <= row.right + 0.5 && box.top >= row.top - 0.5 && box.bottom <= row.bottom + 0.5;
-  }, hidden);
-
-  const secondPass = await tabFromSearch();
-  const revealed = secondPass.find(focus => focus.text === hidden);
-  assert.ok(revealed, `${hidden} is reachable with Tab after the window widens`);
-  assert.ok(inside(revealed.chip, revealed.row), `${hidden} is inside the row when focused after the window widens`);
+  // Recent searches have their own row under the band; it slides sideways, so every chip is reachable and none is held back.
+  const pass = await tabFromSearch();
+  assert.deepEqual(pass.map(focus => focus.text), recents, 'Tab reaches every recent search, newest first');
+  for (const focus of pass) assert.ok(inside(focus.chip, focus.row), `${focus.text} is inside the row when focused`);
 });

@@ -91,8 +91,8 @@ for (const [name, state] of Object.entries(states))
       expect(fit.page, report).toBeLessThanOrEqual(0);
       expect(fit.main, report).toBeLessThanOrEqual(0);
       expect(fit.sideways, report).toBeLessThanOrEqual(0);
-      // One bordered frame fills the main region; the bar, the results and saved views are inside it.
-      expect(fit.frame, report).toEqual({ bordered: true, insideMain: true });
+      // The page sits flat on the sheet and fills the main region; the band, the results and saved views are inside it.
+      expect(fit.frame, report).toEqual({ bordered: false, insideMain: true });
       expect(fit.inside, report).toEqual([]);
       // The box, Search and the count share one line, and every chip row keeps one line.
       expect(fit.barLine, report).toBe(true);
@@ -102,15 +102,8 @@ for (const [name, state] of Object.entries(states))
         views: state.views ? 1 : 0,
       });
       if (name === "heavy") {
-        // The heavy answer outgrows the frame, so the results scroll inside it under a solid fold.
+        // The heavy answer outgrows the page, so the results scroll inside it under their sticky headings.
         expect(fit.resultsScroll, report).toBeGreaterThan(0);
-        expect(fit.fold, report).toBe(true);
-        await browser.evaluate(() => {
-          const results = document.getElementById("searchResults");
-          if (results) results.scrollTop = results.scrollHeight;
-          return null;
-        });
-        await expect.poll(async () => (await searchFit(browser)).fold).toBe(false);
       }
     }
   });
@@ -220,7 +213,7 @@ test("Search reads top to bottom on a phone and a small touch screen", {
     expect(phone.small, report).toEqual([]);
     // The one-letter recent search and saved view are the narrowest targets on the screen.
     expect(measured, report).toEqual(expect.arrayContaining(["Q", "A"]));
-    expect(phone.scopeFold, report).toBe(true);
+    expect(phone.scopeSlides, report).toBe(true);
     // The last row and Save clear the bottom menu once the page scrolls to them.
     expect(phone.covered, report).toEqual([]);
   }
@@ -273,21 +266,16 @@ for (const [theme, assist] of [
     const { text, marks, measured, unpainted } = await searchContrast(browser);
     expect(text, "text and placeholders under 4.5:1").toEqual([]);
     expect(unpainted, "edges and focus rings that draw nothing").toEqual([]);
-    expect(marks, "fields, buttons, chosen chips, dividers, fold cues and focus under 3:1").toEqual([]);
+    // v2 buttons are fills and row dividers are decorative hairlines, so neither carries a 3:1 edge (spec 2.1).
+    expect(marks, "fields, chosen chips and focus under 3:1").toEqual([]);
     expect(measured).toEqual(
       expect.arrayContaining([
         "search field",
         "view name field",
-        "Search edge",
-        "Save this view edge",
-        "Reset edge",
         "chosen scope",
-        "result divider",
         "focus ring",
         "search field placeholder",
         "view name field placeholder",
-        // A phone slides the scope chips; a computer folds the results and the saved views.
-        ...(phone ? ["scope fold"] : ["results fold", "views fold"]),
       ]),
     );
     // Tab from a name to its first linked deal: the ring is painted, holds 3:1 and nothing around the link clips it.
@@ -301,7 +289,7 @@ for (const [theme, assist] of [
     expect(deal.clippedBy, JSON.stringify(deal)).toEqual([]);
   });
 
-/** Frame, page and main-region fit on a computer, plus each chip row's line count and the results fold. */
+/** Page and main-region fit on a computer, plus each chip row's line count and how far the results scroll. */
 function searchFit(browser: Browser) {
   return browser.evaluate(() => {
     const main = document.getElementById("appMainSlot");
@@ -323,7 +311,6 @@ function searchFit(browser: Browser) {
         const { top, bottom } = node.getBoundingClientRect();
         return (top + bottom) / 2;
       });
-    const fold = results ? getComputedStyle(results, "::after").display !== "none" : false;
     return {
       page: document.documentElement.scrollHeight - innerHeight,
       main: main ? main.scrollHeight - main.clientHeight : 1,
@@ -354,7 +341,6 @@ function searchFit(browser: Browser) {
         views: lines("#savedViewList .saved-view"),
       },
       resultsScroll: results ? results.scrollHeight - results.clientHeight : 0,
-      fold,
     };
   });
 }
@@ -432,16 +418,14 @@ function searchPhone(browser: Browser) {
         })
         .map((node) => node.textContent?.trim() || node.id),
       measured: targets.map((node) => node.textContent?.trim() || node.id),
-      // Scope chips that run past the row's edge show a fold there.
-      scopeFold: Boolean(
-        scope && (scope.scrollWidth <= scope.clientWidth || getComputedStyle(scope, "::after").display !== "none"),
-      ),
+      // Scope chips that run past the row's edge slide sideways rather than wrap or cut.
+      scopeSlides: Boolean(scope && ["auto", "scroll"].includes(getComputedStyle(scope).overflowX)),
       covered,
     };
   });
 }
 
-/** Text against what is behind it; fields, buttons, chosen chips, row dividers, fold cues and focus against their surface. */
+/** Text against what is behind it; fields, chosen chips and focus against their surface. */
 function searchContrast(browser: Browser) {
   return browser.evaluate(() => {
     const channels = (color: string) => {
@@ -503,36 +487,14 @@ function searchContrast(browser: Browser) {
         unpainted.push(`${node.id || node.textContent?.trim()} edge`);
       return style.borderTopColor;
     };
-    const cue = (node: Element) => {
-      const after = getComputedStyle(node, "::after");
-      return after.display === "none"
-        ? null
-        : ratio(
-            channels(
-              after.borderInlineEndColor !== "rgba(0, 0, 0, 0)" && Number.parseFloat(after.borderInlineEndWidth) > 0
-                ? after.borderInlineEndColor
-                : after.borderTopColor,
-            ),
-            backdrop(node),
-          );
-    };
     const mark = (name: string, value: number | null): [string, number | null] => [name, value];
     const marks = [
       ...shown("#searchQuery").map((node) => mark("search field", edge(node, border(node)))),
       ...shown("#saveViewName").map((node) => mark("view name field", edge(node, border(node)))),
-      ...shown(".btn").map((node) =>
-        mark(`${node.textContent?.trim()} edge`, ratio(channels(border(node)), backdrop(node.parentElement))),
+      // A chosen pill is fill plus a full ring drawn in the ring token.
+      ...shown('#searchChips .chip[aria-pressed="true"]').map((node) =>
+        mark("chosen scope", edge(node, getComputedStyle(node).getPropertyValue("--ring").trim())),
       ),
-      ...shown('#searchChips .chip[aria-pressed="true"]').map((node) => mark("chosen scope", edge(node, border(node)))),
-      ...shown(".search-row").map((node) => {
-        const style = getComputedStyle(node);
-        if (Number.parseFloat(style.borderBottomWidth) <= 0 || style.borderBottomStyle === "none")
-          unpainted.push("result divider");
-        return mark("result divider", ratio(channels(style.borderBottomColor), backdrop(node.parentElement)));
-      }),
-      ...shown("#searchChips").map((node) => mark("scope fold", cue(node))),
-      ...shown("#savedViewList").map((node) => mark("views fold", cue(node))),
-      ...shown("#searchResults").map((node) => mark("results fold", cue(node))),
       ...shown("#searchQuery:focus-visible, #searchQuery:focus").map((node) => {
         const style = getComputedStyle(node);
         if (Number.parseFloat(style.outlineWidth) <= 0 || style.outlineStyle === "none") unpainted.push("focus ring");

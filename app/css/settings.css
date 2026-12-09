@@ -1,248 +1,156 @@
-/* Settings: a section index beside the groups; each group is a heading over rows that put the setting's name and
- * one-line hint on the left and its control on the right. From 1024px it is one flush surface that never scrolls
- * the page: the index and the panes sit on hairline seams and each scrolls itself. Below 1024px the page scrolls as
- * one column. The Doc link and phone islands render as cards; here they read as groups like the rest. */
+/* Settings: the v2 skeleton. The band holds jump links to each section; the sheet holds one calm 720px column of
+ * sections on hairline seams. Each row puts the setting's name and hint on the left and its control on the right. */
 
-.settings {
-  /* An edge at 3:1 or more against the surface in every theme, for fields, buttons and the switch. */
-  --settings-edge: color-mix(in srgb, var(--fg-3) 75%, var(--bg-sheet));
-  display: grid;
-  align-content: start;
-}
-.settings-nav { display: none; }
-.settings-panes, .settings-pane { display: grid; align-content: start; min-width: 0; }
+body:has(#main.settings) #appMainSlot { overflow: auto; scroll-padding-block: var(--space-4); }
+.settings-panes { display: grid; align-content: start; max-inline-size: 720px; margin-inline: auto; }
+.settings-pane { display: grid; align-content: start; min-inline-size: 0; }
 .settings-pane > :empty, .settings-pane:empty { display: none; }
-/* An island that could not load leaves a bare sentence; it keeps the groups' inset. */
-:is(.settings-pane, #dateReminderSettings):not(:empty, :has(> *)) { padding: var(--space-4); color: var(--fg-2); }
+/* An island that could not load leaves a bare sentence; it keeps the sections' inset. */
+:is(.settings-pane, #dateReminderSettings):not(:empty, :has(> *)) { padding-block: var(--space-4); color: var(--fg-2); }
 #dateReminderSettings:not(:empty) { display: grid; }
 
-.settings :is(.settings-group, .card) { box-sizing: border-box; min-width: 0; margin: 0; padding: var(--space-4) var(--space-4) var(--space-5); border: 0; border-block-end: 1px solid var(--line-1); border-radius: 0; background: none; }
-.settings h2 { margin: 0 0 var(--space-1); color: var(--fg-1); font: var(--font-weight-strong) var(--font-size-body)/1.3 var(--font-text); }
+/* The band: one row of jump links that slides sideways, listing only the sections this sign-in shows. */
+.settings-nav { display: flex; gap: var(--space-1); min-inline-size: 0; }
+.settings-nav .v2-tab { flex: none; white-space: nowrap; }
+body:has(#dateReminderSettings:empty) .settings-nav a[href="#dateReminderSettings"],
+body:has(#signIns:empty) .settings-nav a[href="#signIns"],
+body:has(#claudeConnections:empty) .settings-nav a[href="#claudeConnections"],
+body:has(#phonePush:empty) .settings-nav a[href="#phonePush"],
+body:not(:has(#docLink)) .settings-nav a[href="#docLink"],
+body:not(:has(#standingJobs)) .settings-nav a[href="#standingJobs"],
+body:not(:has(#docAssistant)) .settings-nav a[href="#docAssistant"],
+body:not(:has(#docPreferences)) .settings-nav a[href="#docPreferences"],
+body:not(:has(#docApprovals)) .settings-nav a[href="#docApprovals"] { display: none; }
+
+.settings :is(.settings-group, .card) {
+  box-sizing: border-box;
+  min-inline-size: 0;
+  margin: 0;
+  padding: var(--space-5) 0;
+  border: 0;
+  border-block-end: 1px solid var(--line-1);
+  border-radius: 0;
+  background: none;
+  scroll-margin-block-start: var(--space-4);
+}
+.settings h2 { margin: 0 0 var(--space-2); color: var(--fg-1); font-size: var(--font-size-title); line-height: var(--line-height-title); font-weight: var(--font-weight-strong); }
+.settings h3 { margin: 0; font-size: var(--font-size-body); font-weight: var(--font-weight-medium); }
 .settings .card { display: grid; gap: var(--space-3); }
 .settings .card-heading { display: block; margin: 0; }
-.settings .card > p { margin: 0; color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-body); }
-.settings .card > .btn { justify-self: start; }
-.settings .state-block { margin-top: var(--space-3); }
+.settings .card > p { margin: 0; color: var(--fg-2); }
+.settings .card > .v2-btn { justify-self: start; }
+.settings .state-block { margin-block-start: var(--space-3); }
 
-.setting-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-5); padding: var(--space-3) 0; border-bottom: 1px solid var(--line-1); cursor: default; }
-label.setting-row { cursor: pointer; transition: background-color var(--duration-hover) var(--ease-out), box-shadow var(--duration-hover) var(--ease-out); }
-/* The fill reaches past the column's side padding with a shadow, so the row's text and hairline stay on the column's edge. */
-@media (hover: hover) { label.setting-row:hover { background: var(--bg-raised); box-shadow: calc(-1 * var(--space-3)) 0 0 var(--bg-raised), var(--space-3) 0 0 var(--bg-raised); } }
-/* A group's seam closes its last row, so the row drops its own hairline. */
-.settings :is(.settings-group, .card) > .setting-row:last-child, #openOn > .setting-row, .settings :is(#signIns, #claudeConnections) li:last-child { border-bottom: 0; padding-bottom: 0; }
-.setting-text { display: grid; gap: var(--space-1); flex: 1 1 12rem; min-width: 0; }
-.setting-name { color: var(--fg-1); font-size: var(--font-size-body); font-weight: var(--font-weight-strong); }
-.setting-hint { color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-body); }
+.setting-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-5); min-block-size: 44px; padding: var(--space-2) 0; }
+.setting-row + .setting-row { border-block-start: 1px solid var(--line-1); }
+label.setting-row { cursor: pointer; }
+.setting-text { display: grid; gap: 2px; flex: 1 1 12rem; min-inline-size: 0; }
+.setting-name { color: var(--fg-1); font-weight: var(--font-weight-medium); }
+.setting-hint { color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); }
 
-/* Fields, selects and bordered buttons carry the 3:1 edge; a primary button's edge is the accent ink. */
-.settings :is(input:not([type="checkbox"], [type="radio"]), select, textarea, .btn:not(.btn-primary, .btn-danger)) { border-color: var(--settings-edge); }
-.settings .btn-primary { border-color: var(--accent-ink); }
-.settings :is(input, textarea)::placeholder { color: var(--fg-2); opacity: 1; }
+/* Every text field and menu is the v2 field: raised fill, ring edge, focus ring in place of the edge. */
+.settings :is(input:not([type="checkbox"], [type="radio"], [type="file"]), select, textarea) {
+  box-sizing: border-box;
+  max-inline-size: 100%;
+  min-block-size: var(--touch);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--ring);
+  border-radius: var(--radius-2);
+  background-color: var(--bg-raised);
+  color: var(--fg-1);
+  font: inherit;
+  transition: border-color var(--duration-hover) var(--ease-out);
+}
+.settings textarea { padding-block: var(--space-1); }
+.settings :is(input, textarea)::placeholder { color: var(--fg-3); opacity: 1; }
+.settings :is(input:not([type="checkbox"], [type="radio"]), select, textarea):enabled:hover { border-color: var(--fg-3); }
+.settings :is(input:not([type="checkbox"], [type="radio"]), select, textarea):focus-visible { border-color: var(--focus); outline: 2px solid var(--focus); outline-offset: -1px; }
+.settings :is(input, select, textarea):disabled { border-color: var(--line-2); background-color: transparent; color: var(--fg-4); }
+.settings [aria-invalid="true"] { border-color: var(--danger); }
 
-/* A switch, not a checkbox: the thumb slides right and the track takes the accent. A touch screen gets a 44px switch. */
+/* A switch: neutral when off, primary text colour when on. The orange stays with the decision button. */
 .setting-switch {
-  --switch-width: 40px;
-  --switch-height: 24px;
-  --thumb: 16px;
-  --thumb-inset: calc((var(--switch-height) - 2 * 1px - var(--thumb)) / 2);
+  --switch-width: 36px;
+  --switch-height: 20px;
+  --thumb: 14px;
   appearance: none;
   position: relative;
   flex: none;
   box-sizing: border-box;
-  width: var(--switch-width);
-  min-width: var(--switch-width);
-  height: var(--switch-height);
-  min-height: var(--switch-height);
+  inline-size: var(--switch-width);
+  min-inline-size: var(--switch-width);
+  block-size: var(--switch-height);
+  min-block-size: var(--switch-height);
   margin: 0;
-  border: 1px solid var(--settings-edge);
+  border: 1px solid var(--ring);
   border-radius: var(--radius-round);
-  background: var(--bg-raised);
+  background-color: var(--fill);
   cursor: pointer;
   transition: background-color var(--duration-hover) var(--ease-out), border-color var(--duration-hover) var(--ease-out);
 }
-@media (pointer: coarse) { .setting-switch { --switch-width: 60px; --switch-height: 44px; --thumb: 28px; } }
-.setting-switch::after { content: ""; position: absolute; top: var(--thumb-inset); left: var(--thumb-inset); width: var(--thumb); height: var(--thumb); border-radius: var(--radius-round); background: var(--fg-2); transition: transform var(--duration-hover) var(--ease-out); }
-.setting-switch:checked { border-color: var(--accent-ink); background: var(--accent); }
-.setting-switch:checked::after { background: var(--on-accent); transform: translateX(calc(var(--switch-width) - 2 * 1px - 2 * var(--thumb-inset) - var(--thumb))); }
-.setting-switch:disabled { opacity: 0.5; cursor: default; }
-/* A time field's picker button takes focus inside the field; the field keeps its ring while it does. */
-.settings input[type="time"]:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
+/* A touch screen gets the full 44px target around a drawn 28px switch. */
+@media (pointer: coarse) {
+  .setting-switch { --switch-width: 52px; --switch-height: 32px; --thumb: 24px; margin-block: 6px; }
+  .setting-switch::before { content: ""; position: absolute; inset: -7px -4px; }
+}
+.setting-switch::after {
+  content: "";
+  position: absolute;
+  inset-block-start: calc((var(--switch-height) - 2px - var(--thumb)) / 2);
+  inset-inline-start: calc((var(--switch-height) - 2px - var(--thumb)) / 2);
+  inline-size: var(--thumb);
+  block-size: var(--thumb);
+  border-radius: var(--radius-round);
+  background-color: var(--fg-2);
+  transition: transform var(--duration-hover) var(--ease-out);
+}
+.setting-switch:checked { border-color: var(--fg-1); background-color: var(--fg-1); }
+.setting-switch:checked::after { background-color: var(--bg-sheet); transform: translateX(calc(var(--switch-width) - var(--switch-height))); }
+.setting-switch:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.setting-switch:disabled { border-color: var(--line-2); cursor: default; }
+.setting-switch:disabled::after { background-color: var(--fg-4); }
 
 .quiet-range { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--fg-2); font-size: var(--font-size-small); }
-.quiet-range input { width: 7.5em; }
-:is(.quiet-range input, .sweep-times) { box-sizing: border-box; max-width: 100%; min-height: var(--touch); padding: var(--space-1) var(--space-3); border: 1px solid var(--settings-edge); border-radius: var(--radius-2); background: var(--bg-sheet); color: var(--fg-1); font: var(--font-weight-regular) var(--font-size-body)/1.2 var(--font-text); font-variant-numeric: tabular-nums; transition: border-color var(--duration-hover) var(--ease-out); }
-@media (hover: hover) { :is(.quiet-range input, .sweep-times):not(:disabled):hover { border-color: var(--fg-3); } }
-/* A field in error keeps its focus ring free: the error is its edge, not an outline. */
-.settings [aria-invalid="true"] { border-color: var(--danger); box-shadow: inset 0 0 0 1px var(--danger); }
-:is(.quiet-range input, .sweep-times):disabled { color: var(--fg-2); border-style: dashed; }
+.quiet-range input { inline-size: 7.5em; }
 
 .pref-form { display: grid; }
-.pref-form[data-disabled="true"] { opacity: 0.6; }
-.pref-act { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); padding-top: var(--space-3); }
-.settings .pref-act .doc-link-copy { min-width: calc(8ch + 2 * var(--space-4)); }
-.doc-link-health { display: grid; gap: var(--space-2); color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-body); overflow-wrap: anywhere; }
+.pref-form[data-disabled="true"] { cursor: progress; }
+.pref-act { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); padding-block-start: var(--space-3); }
+.settings .pref-act .doc-link-copy { min-inline-size: calc(8ch + 2 * var(--space-4)); }
+.doc-link-health { display: grid; gap: var(--space-2); color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); overflow-wrap: anywhere; }
 .doc-link-health :is(p, ul) { margin: 0; }
 .doc-link-health ul { padding-inline-start: var(--space-4); }
-.doc-link-health h3 { margin: var(--space-2) 0 0; color: var(--fg-1); font: var(--font-weight-strong) var(--font-size-body)/1.3 var(--font-text); }
-.pref-summary { margin-left: 0; color: var(--fg-2); }
-.pref-message { margin-top: var(--space-2); color: var(--warn-ink); overflow-wrap: anywhere; }
+.doc-link-health h3 { margin: var(--space-2) 0 0; color: var(--fg-1); }
+.pref-summary { margin: 0; color: var(--fg-2); }
+.pref-message { margin-block-start: var(--space-2); color: var(--warn-ink); overflow-wrap: anywhere; }
 .pref-message:empty { display: none; }
 
-.settings .setting-row select { min-height: var(--touch); max-width: 100%; padding-inline: var(--space-2); border: 1px solid var(--settings-edge); border-radius: var(--radius-2); background: var(--bg-sheet); color: var(--fg-1); font: inherit; }
-@media (hover: hover) { .settings .setting-row select:enabled:hover { border-color: var(--fg-3); } }
-.doc-preference-settings .pref-act { flex-basis: 100%; padding-top: 0; }
+.doc-preference-settings .pref-act { flex-basis: 100%; padding-block-start: 0; }
 .doc-preference-settings [role="status"]:empty { display: none; }
+.doc-preference-settings .action-policy-row { min-inline-size: 0; margin: 0; border: 0; }
 
 .standing-job-settings .setting-text { overflow-wrap: anywhere; }
-.standing-job-settings .pref-act { padding-top: 0; }
+.standing-job-settings .pref-act { padding-block-start: 0; }
 .standing-job-settings [role="status"]:empty { display: none; }
-.standing-job-fields { min-width: 0; margin: 0; padding: 0; border: 0; }
-.standing-job-fields > .pref-act { margin-top: var(--space-3); }
-.standing-job-fields .setting-row :is(input, textarea) {
-  box-sizing: border-box;
-  max-width: 100%;
-  min-height: var(--touch);
-  padding: var(--space-1) var(--space-2);
-  border: 1px solid var(--settings-edge);
-  border-radius: var(--radius-2);
-  background: var(--bg-sheet);
-  color: var(--fg-1);
-  font: inherit;
-}
-.standing-job-fields textarea { width: 100%; resize: vertical; }
+.standing-job-fields { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
+.standing-job-fields > .pref-act { margin-block-start: var(--space-3); }
+.standing-job-fields textarea { inline-size: 100%; resize: vertical; }
 .standing-job-days { display: flex; flex-wrap: wrap; gap: 0 var(--space-3); padding-block: var(--space-2); }
-.standing-job-days label { display: inline-flex; align-items: center; gap: var(--space-1); min-width: var(--touch); min-height: var(--touch); }
-
-.doc-preference-settings .action-policy-row { min-width: 0; margin: 0; border-inline: 0; border-top: 0; }
+.standing-job-days label { display: inline-flex; align-items: center; gap: var(--space-1); min-inline-size: var(--touch); min-block-size: var(--touch); }
 
 #signIns ul, #claudeConnections ul { margin: 0; padding: 0; list-style: none; }
-#signIns > .btn, #claudeConnections > .btn { margin-top: var(--space-3); }
+#signIns > .btn, #claudeConnections > .btn { margin-block-start: var(--space-3); }
 #signIns > [role="status"], #claudeConnections > [role="status"] { margin: var(--space-2) 0 0; color: var(--fg-2); }
 #signIns > [role="status"]:empty, #claudeConnections > [role="status"]:empty { display: none; }
-.sign-ins-current { display: inline-block; margin-inline-start: var(--space-2); padding: 0 var(--space-2); border: 1px solid var(--settings-edge); border-radius: var(--radius-round); color: var(--fg-2); font-size: var(--font-size-small); }
-.sign-ins-confirm { box-sizing: border-box; max-width: 420px; padding: var(--space-5); }
+.sign-ins-current { display: inline-flex; align-items: center; min-block-size: 20px; margin-inline-start: var(--space-2); padding-inline: 6px; border-radius: var(--radius-1); background-color: var(--fill); color: var(--fg-2); font-size: var(--font-size-small); font-weight: var(--font-weight-medium); }
+.sign-ins-confirm { box-sizing: border-box; max-inline-size: 420px; padding: var(--space-5); }
 .sign-ins-confirm h3 { margin: 0 0 var(--space-4); overflow-wrap: anywhere; }
 .sign-ins-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); }
-.sign-ins-confirm .btn:not(.btn-danger) { border-color: color-mix(in srgb, var(--fg-3) 75%, var(--bg-sheet)); }
 
 /* A link inside a sentence stays a sentence; a touch screen still gets a 44px target for it. */
 @media (pointer: coarse) {
-  .settings :is(.doc-link-health, .card > p) a { display: inline-flex; align-items: center; min-width: var(--touch); min-height: var(--touch); }
-}
-
-/* Phone and small touch screen: the page scrolls as one column, groups divided by hairline seams. */
-@media (width < 1024px) {
-  .settings :is(.settings-group, .card) { padding-inline: 0; }
+  .settings :is(.doc-link-health, .card > p) a { display: inline-flex; align-items: center; min-inline-size: var(--touch); min-block-size: var(--touch); }
 }
 @media (max-width: 559px) {
-  .pref-summary { flex-basis: 100%; margin-left: 0; }
-}
-
-/*
- * Computer: Settings is one flush surface like Home, the Deals board and the deal tabs (owner, 2026-12-05), and the
- * page never scrolls. The index lists every group; a screen 1280px or wider shows the Doc groups in a second pane.
- */
-@media (min-width: 1024px) {
-  .app-layout-main > .settings {
-    height: 100%;
-    grid-template: minmax(0, 1fr) / 12.5rem minmax(0, 1fr);
-    border: 1px solid var(--line-1);
-    border-radius: var(--radius-3);
-    background: var(--bg-sheet);
-    overflow: clip;
-  }
-  .settings > :is(.settings-nav, .settings-panes) { grid-row: 1; }
-  .settings-nav { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-2); border-inline-end: 1px solid var(--line-1); }
-  .settings-nav ul { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
-  .settings-nav ul + ul { padding-block-start: var(--space-2); border-block-start: 1px solid var(--line-1); }
-  .settings-nav a { display: flex; align-items: center; min-height: var(--touch); padding-inline: var(--space-3); border-radius: var(--radius-2); color: var(--fg-2); font-size: var(--font-size-small); font-weight: var(--font-weight-strong); text-decoration: none; transition: background-color var(--duration-hover) var(--ease-out), color var(--duration-hover) var(--ease-out); }
-  @media (hover: hover) { .settings-nav a:hover { background: var(--bg-raised); color: var(--fg-1); } }
-  /* The group last jumped to is marked by an edge and a fill, never an outline, so focus stays distinct. */
-  .settings:has(#app-status:target) a[href="#app-status"],
-  .settings:has(#openOn:target) a[href="#openOn"],
-  .settings:has(#quietHoursBlock:target) a[href="#quietHoursBlock"],
-  .settings:has(#dateReminderSettings:target) a[href="#dateReminderSettings"],
-  .settings:has(#signIns:target) a[href="#signIns"],
-  .settings:has(#claudeConnections:target) a[href="#claudeConnections"],
-  .settings:has(#phonePush:target) a[href="#phonePush"],
-  .settings:has(#docLink:target) a[href="#docLink"],
-  .settings:has(#standingJobs:target) a[href="#standingJobs"],
-  .settings:has(#docAssistant:target) a[href="#docAssistant"],
-  .settings:has(#docPreferences:target) a[href="#docPreferences"],
-  .settings:has(#docApprovals:target) a[href="#docApprovals"] {
-    background: var(--bg-overlay);
-    box-shadow: inset 0 0 0 1px var(--fg-3);
-    color: var(--fg-1);
-  }
-  /* The index lists only the groups this sign-in shows. */
-  .settings:has(#dateReminderSettings:empty) li:has(> a[href="#dateReminderSettings"]),
-  .settings:has(#signIns:empty) li:has(> a[href="#signIns"]),
-  .settings:has(#claudeConnections:empty) li:has(> a[href="#claudeConnections"]),
-  .settings:has(#phonePush:empty) li:has(> a[href="#phonePush"]),
-  .settings:not(:has(#docLink)) li:has(> a[href="#docLink"]),
-  .settings:not(:has(#standingJobs)) li:has(> a[href="#standingJobs"]),
-  .settings:not(:has(#docAssistant)) li:has(> a[href="#docAssistant"]),
-  .settings:not(:has(#docPreferences)) li:has(> a[href="#docPreferences"]),
-  .settings:not(:has(#docApprovals)) li:has(> a[href="#docApprovals"]) { display: none; }
-  .settings:not(:has(#docLink, #standingJobs, #docAssistant, #docPreferences, #docApprovals)) .settings-nav ul + ul { display: none; }
-
-  /* Below 1280px the panes read as one column that scrolls; from 1280px each pane scrolls on its own. */
-  :is(.settings-nav, .settings-panes) {
-    container-type: scroll-state;
-    position: relative;
-    min-height: 0;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    scroll-padding-block: var(--space-4);
-    scrollbar-width: none;
-  }
-  .settings-panes { display: flex; flex-direction: column; }
-  .settings-panes > .settings-pane { flex: none; }
-  .settings-pane > * { max-width: 48rem; }
-  :is(.settings-nav, .settings-panes, .settings-pane)::-webkit-scrollbar { display: none; }
-  /* Solid hairline folds mark groups hidden above or below a pane's frame. */
-  :is(.settings-nav, .settings-panes)::before,
-  :is(.settings-nav, .settings-panes)::after {
-    content: "";
-    position: sticky;
-    z-index: 2;
-    display: none;
-    flex: none;
-    height: 0;
-  }
-  :is(.settings-nav, .settings-panes)::before { top: 0; order: -1; margin-block-end: calc(-1 * 1px); border-block-end: 1px solid var(--fg-3); }
-  :is(.settings-nav, .settings-panes)::after { bottom: 0; margin-block-start: auto; border-block-start: 1px solid var(--fg-3); }
-  .settings-nav::before { top: calc(-1 * var(--space-2)); margin-inline: calc(-1 * var(--space-2)); }
-  .settings-nav::after { bottom: calc(-1 * var(--space-2)); margin-inline: calc(-1 * var(--space-2)); }
-  @container scroll-state(scrollable: top) {
-    :is(.settings-nav, .settings-panes)::before { display: block; }
-  }
-  @container scroll-state(scrollable: bottom) {
-    :is(.settings-nav, .settings-panes)::after { display: block; }
-  }
-}
-@media (min-width: 1280px) {
-  .settings-panes { display: grid; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; overflow: clip; }
-  .settings-pane {
-    container-type: scroll-state;
-    display: flex;
-    flex-direction: column;
-    min-height: 0;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    scroll-padding-block: var(--space-4);
-    scrollbar-width: none;
-  }
-  .settings-pane > * { flex: none; }
-  .settings-pane + .settings-pane { border-inline-start: 1px solid var(--line-1); }
-  .settings-panes::before, .settings-panes::after { content: none; }
-  .settings-pane::before, .settings-pane::after { content: ""; position: sticky; z-index: 2; display: none; flex: none; height: 0; }
-  .settings-pane::before { top: 0; order: -1; margin-block-end: calc(-1 * 1px); border-block-end: 1px solid var(--fg-3); }
-  .settings-pane::after { bottom: 0; margin-block-start: auto; border-block-start: 1px solid var(--fg-3); }
-  @container scroll-state(scrollable: top) {
-    .settings-pane::before { display: block; }
-  }
-  @container scroll-state(scrollable: bottom) {
-    .settings-pane::after { display: block; }
-  }
+  .pref-summary { flex-basis: 100%; }
 }
