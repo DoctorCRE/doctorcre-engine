@@ -462,7 +462,7 @@ body:has(#callModeButton.recording) #selfAvatar::after {
   clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
 }
 .app-shell-phone-title, .app-phone-navigation { display: none; }
-.app-shell-header :focus-visible, .app-phone-navigation :focus-visible, .app-layout :is(button, a):focus-visible {
+.app-shell-header :focus-visible, .app-phone-navigation :focus-visible, .app-layout :is(button, a):not(.v2-row, .v2-day, .v2-menu-item, .v2-card):focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }

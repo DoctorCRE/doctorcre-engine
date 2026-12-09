@@ -16,7 +16,6 @@ body:has(.doc-chat-page) #appMainSlot { padding: 0; overflow: hidden; }
 .doc-chat__dock { grid-area: 2 / 2; }
 .doc-chat__context { grid-area: 1 / 3 / 3; }
 :is(.doc-chat-page, .doc-chat__picker, dialog) :is(input, textarea)::placeholder { color: var(--fg-3); opacity: 1; }
-#askDocLink { display: none; }
 
 /* Header and band: the page title with the chat's name; the band carries the conversation's tools. */
 .doc-chat-topbar { display: flex; align-items: center; gap: var(--space-1); min-inline-size: 0; }

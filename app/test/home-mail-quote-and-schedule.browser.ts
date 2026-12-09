@@ -1152,7 +1152,7 @@ test("#1739 DocReplySchedulePreview reloads after Save revision to submit v2, an
   const preview = page.getByRole("region", { name: "Reply draft preview", exact: true });
   await preview.getByText("Re: Original v1 Subject").waitFor();
 
-  await page.getByRole("button", { name: "Save revision", exact: true }).click();
+  await page.getByRole("button", { name: "Confirm", exact: true }).click();
   await preview.getByText("Re: Updated v2 Subject").waitFor();
 
   await preview.getByRole("button", { name: "Send later", exact: true }).click();
