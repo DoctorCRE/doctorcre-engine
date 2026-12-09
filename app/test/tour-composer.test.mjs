@@ -1102,11 +1102,15 @@ test("phone and iPad composers fit the viewport and reduced motion leaves every 
       const layout = await touchLayout(page);
       assert.ok(layout.document <= width, `${width}px creation overflow`);
       assert.ok(layout.targets.every(target => target.height >= 44 && target.width >= 44), `${width}px creation touch targets: ${JSON.stringify(layout.targets)}`);
-      await page.getByLabel("More", { exact: true }).click();
+      // v2's phone More tab opens a modal sheet of every destination, closed by its own Close button.
+      await page.getByRole("button", { name: "More", exact: true }).click();
+      const sheet = page.getByRole("dialog", { name: "More destinations" });
+      await sheet.waitFor();
       const navigation = await touchLayout(page);
       assert.ok(navigation.document <= width, `${width}px navigation overflow`);
-      assert.ok(navigation.targets.every(target => target.height >= 44 && target.width >= 44), `${width}px open navigation touch targets`);
-      await page.getByLabel("More", { exact: true }).click();
+      assert.ok(navigation.targets.every(target => target.height >= 44 && target.width >= 44), `${width}px open navigation touch targets: ${JSON.stringify(navigation.targets.filter(target => target.height < 44 || target.width < 44))}`);
+      await sheet.getByRole("button", { name: "Close", exact: true }).click();
+      await sheet.waitFor({ state: "hidden" });
     }
     for (const [selector, value] of [["#create-tour-name", "Synthetic Tour"], ["#create-dataset", "synthetic-v1"]]) await page.locator(selector).fill(value);
     for (const role of ["start", "end"]) {

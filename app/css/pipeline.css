@@ -61,7 +61,7 @@ body.has-app-layout .pipeline-layout { display: flex; flex: 1; align-items: stre
 /* Two keyboard stops: the card ring lifts and reorders; the title ring opens the deal. */
 .deal-card-heading .card-open:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius-1); }
 .deal-card-heading .card-open:hover { text-decoration: none; }
-.kanban-card .v2-card-title { -webkit-line-clamp: 3; }
+.kanban-card .v2-card-title { -webkit-line-clamp: 3; overflow-wrap: break-word; }
 .kanban-card.v2-card:is(:focus-visible, [data-preview-state="focus"]) { outline: none; box-shadow: inset 0 0 0 2px var(--focus); }
 .kanban-card .v2-card-meta { block-size: 20px; }
 .kanban-card.v2-card:is([data-lifted="true"], [data-dragging="true"]) { opacity: 1; box-shadow: inset 0 0 0 1px var(--ring), var(--shadow); }
@@ -137,7 +137,7 @@ body.has-app-layout .pipeline-layout { display: flex; flex: 1; align-items: stre
   .kanban > .kanban-column[data-drop="true"]::after { margin: var(--space-2) var(--space-4); }
   #dealPane { display: none; }
   #prospectsLane .work-card--tile { margin-inline: var(--space-4); }
-  #prospectRecords > .column-add { padding-inline: var(--space-4); }
+  #prospectRecords > .column-add { min-block-size: 44px; padding-inline: var(--space-4); }
 }
 
 /* ------------------------------------------------------ dialogs, pending writes and the List view */

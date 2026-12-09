@@ -8,7 +8,8 @@
 .deal-items a:hover, .deal-items button:hover { text-decoration-color: currentColor; }
 .deal-item-due { display: inline-block; margin-left: var(--space-2); color: var(--fg-2); font-size: var(--font-size-small); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .deal-items [data-overdue="true"] .deal-item-due { color: var(--warn-ink); }
-.has-app-layout dialog.deal-item-sheet { max-width: min(560px, calc(100vw - 24px)); width: 100%; max-height: calc(100dvh - 24px); overflow-y: auto; }
+/* body outranks the shell's later wide-dialog rule, which would stretch the sheet to 1100px. */
+body.has-app-layout dialog.deal-item-sheet { max-width: min(560px, calc(100vw - 24px)); width: 100%; max-height: calc(100dvh - 24px); overflow-y: auto; }
 .deal-item-sheet > header { display: flex; align-items: start; justify-content: space-between; gap: var(--space-3); }
 .deal-item-sheet h2 { overflow-wrap: anywhere; }
 .deal-item-sheet h3 { margin: var(--space-4) 0 var(--space-2); font-size: var(--font-size-body); }

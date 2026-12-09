@@ -220,7 +220,9 @@ for (const viewport of viewports) {
       await dialog.getByLabel("Base rent ($/SF/yr)", { exact: true }).fill("27.50");
       const save = dialog.getByRole("button", { name: "Save signed lease" });
       const bounds = await save.boundingBox();
-      assert.equal(bounds?.height, desktop ? 32 : 44);
+      // v2 draws a compact 28px-minimum control on a fine pointer and a 44px target on touch.
+      const height = bounds?.height ?? 0;
+      assert.ok(desktop ? height >= 28 && height <= 32 : height === 44, `Save is ${height}px tall`);
       await save.click();
       await expect(dialog).toHaveCount(0);
       const summary = page.getByRole("status", { name: "Lease saved" });
