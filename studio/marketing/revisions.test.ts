@@ -1,10 +1,16 @@
 import assert from "node:assert/strict";
-import { mkdtempDisposableSync, readFileSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdtempDisposableSync,
+	readFileSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { intakeClient } from "./intake.ts";
+import { intakeClient, intakeMediaReader } from "./intake.ts";
 import {
+	annotatedSlideHtml,
 	collectOpenRevisions,
 	runVisualRevisions,
 	visualProposal,
@@ -247,7 +253,12 @@ test("passes measured prepared JPEGs through the critic and attaches just the re
 			},
 		},
 	);
-	assert.deepEqual(result, { processed: 1, replaced: 1, failed: [] });
+	assert.deepEqual(result, {
+		processed: 1,
+		replaced: 1,
+		failed: [],
+		paused: [],
+	});
 	assert.deepEqual(uploads, [{ name: jpeg.name, body: jpeg.bytes }]);
 	assert.deepEqual(attachments, [
 		{ post_id: id(2), position: 2, document_id: id(401) },
@@ -301,7 +312,12 @@ test("combines layout and critic findings for the next attempt and uploads only 
 		},
 	);
 	assert.equal(attempt, 2);
-	assert.deepEqual(result, { processed: 1, replaced: 1, failed: [] });
+	assert.deepEqual(result, {
+		processed: 1,
+		replaced: 1,
+		failed: [],
+		paused: [],
+	});
 	assert.equal(uploads.length, 1);
 	assert.deepEqual(attachments, [
 		{ post_id: id(1), position: 1, document_id: id(401) },
@@ -338,6 +354,7 @@ test("a clean critic cannot clear a prepared JPEG without measured geometry", as
 				findings: ["The replacement needs one slide geometry measurement"],
 			},
 		],
+		paused: [],
 	});
 	assert.deepEqual(uploads, []);
 	assert.deepEqual(attachments, []);
@@ -423,6 +440,7 @@ test("isolates QA failures, adapter errors, and Engine refusals while completing
 				findings: ["Doc Link unavailable"],
 			},
 		],
+		paused: [],
 	});
 });
 
@@ -509,7 +527,12 @@ if (mode === "doc") {
 		new Date("2026-11-02T05:30:00Z"),
 	);
 	assert.deepEqual(queried, weeks);
-	assert.deepEqual(result, { processed: 4, replaced: 4, failed: [] });
+	assert.deepEqual(result, {
+		processed: 4,
+		replaced: 4,
+		failed: [],
+		paused: [],
+	});
 	assert.deepEqual(
 		attachments.map(({ position, document_id }) => [position, document_id]),
 		[
@@ -595,5 +618,335 @@ test("personal X redraws retry brand terms and em dashes before rendering", asyn
 	]);
 	assert.deepEqual(rendered, ["Notice before renewal"]);
 	assert.equal(attachments.length, 1);
-	assert.deepEqual(result, { processed: 1, replaced: 1, failed: [] });
+	assert.deepEqual(result, {
+		processed: 1,
+		replaced: 1,
+		failed: [],
+		paused: [],
+	});
+});
+
+const original = {
+	bytes: new Uint8Array([255, 216, 255, 224, 1]),
+	contentType: "image/jpeg",
+};
+const overlay = { ...jpeg, name: "overlay.jpg", bytes: new Uint8Array([7]) };
+const passing = {
+	revise: async () => visual,
+	renderVisual: async () => ({ file: jpeg, slides: [clean] as [typeof clean] }),
+	critic: async () => ({ provider: "fixture", findings: [] }),
+};
+
+test("Doc gets the current slide and the partner's numbered marks, and the files are removed after the redraw", async () => {
+	const { intake, attachments } = engine({ "2026-10-26": [post(1)] });
+	const downloads: string[] = [];
+	const overlays: string[] = [];
+	const seen: { path: string; bytes: number[] }[][] = [];
+	const result = await runVisualRevisions(
+		intake,
+		{ weeks },
+		{
+			...passing,
+			async downloadMedia(documentId) {
+				downloads.push(documentId);
+				return original;
+			},
+			async renderOverlay(html) {
+				overlays.push(html);
+				return overlay;
+			},
+			async revise({ reference }) {
+				assert.ok(reference && !reference.reference_unavailable);
+				assert.match(reference.original_image_path ?? "", /original\.jpg$/);
+				assert.match(reference.annotated_image_path ?? "", /annotated\.jpg$/);
+				seen.push(
+					Object.values(reference).map((path) => ({
+						path,
+						bytes: [...readFileSync(path)],
+					})),
+				);
+				return visual;
+			},
+		},
+	);
+	assert.deepEqual(result, {
+		processed: 1,
+		replaced: 1,
+		failed: [],
+		paused: [],
+	});
+	assert.deepEqual(downloads, [revision(1).document_id]);
+	assert.equal(attachments.length, 1);
+	assert.equal(seen.length, 1);
+	const files = seen[0] ?? [];
+	assert.deepEqual(
+		files.map(({ bytes }) => bytes),
+		[[...original.bytes], [...overlay.bytes]],
+	);
+	for (const { path } of files) assert.equal(existsSync(path), false, path);
+	assert.deepEqual(overlays, [annotatedSlideHtml(original, revision(1))]);
+});
+
+test("the overlay numbers each mark in annotation order and escapes the partner's words", () => {
+	const html = annotatedSlideHtml(original, {
+		...revision(1),
+		annotations: [
+			...annotations,
+			{
+				kind: "pin",
+				id: "quote",
+				x: 0.5,
+				y: 0.5,
+				comment: 'Say "<b>less</b>" & stop',
+			},
+		],
+	});
+	assert.equal(html.match(/<div data-marketing-slide>/g)?.length, 1);
+	assert.ok(
+		html.includes(
+			`src="data:image/jpeg;base64,${Buffer.from(original.bytes).toString("base64")}"`,
+		),
+	);
+	assert.deepEqual(
+		[
+			...html.matchAll(/<b style="left:([\d.]+)%;top:([\d.]+)%">(\d)<\/b>/g),
+		].map(([, left, top, label]) => [Number(left), Number(top), label]),
+		[
+			[0, 75, "1"],
+			[12.5, 25, "2"],
+			[12.5, 37.5, "3"],
+			[50, 50, "4"],
+		],
+	);
+	assert.match(html, /<rect x="0.125" y="0.25" width="0.25" height="0.125"\/>/);
+	assert.match(html, /<polyline points="0.125,0.375 0.75,1"\/>/);
+	assert.match(html, /<li>Move this label up.<\/li>/);
+	assert.ok(
+		html.includes(
+			"<li>Say &#34;&#60;b&#62;less&#60;/b&#62;&#34; &#38; stop</li>",
+		),
+	);
+});
+
+test("a slide the Engine cannot return, or a non-image slide, still gets redrawn with the reason", async () => {
+	const video = post(2, {
+		format: "video",
+		media: [
+			{
+				position: 1,
+				document_id: revision(2).document_id,
+				content_type: "video/mp4",
+			},
+		],
+		visual_revisions: [revision(2)],
+	});
+	const { intake } = engine({ "2026-10-26": [post(1), video, post(3)] });
+	const requested: string[] = [];
+	const read = intakeMediaReader(
+		{
+			ENGINE_ORIGIN: "https://example.invalid",
+			ENGINE_ACCESS_CLIENT_ID: "fixture-id",
+			ENGINE_ACCESS_CLIENT_SECRET: "fixture-secret",
+		},
+		async (input, request) => {
+			const headers = new Headers(request?.headers);
+			assert.equal(headers.get("CF-Access-Client-Id"), "fixture-id");
+			assert.equal(headers.get("CF-Access-Client-Secret"), "fixture-secret");
+			assert.equal(request?.redirect, "error");
+			const path = new URL(String(input)).pathname;
+			requested.push(path);
+			return path.endsWith(revision(1).document_id)
+				? Response.json({ error: "not_found" }, { status: 404 })
+				: new Response(original.bytes, {
+						headers: { "Content-Type": "image/jpeg" },
+					});
+		},
+	);
+	const references: unknown[] = [];
+	const result = await runVisualRevisions(
+		intake,
+		{ weeks },
+		{
+			...passing,
+			downloadMedia: read,
+			async renderOverlay() {
+				throw new Error("Chromium unavailable");
+			},
+			async revise({ reference }) {
+				references.push(reference);
+				return visual;
+			},
+		},
+	);
+	assert.deepEqual(result, {
+		processed: 3,
+		replaced: 3,
+		failed: [],
+		paused: [],
+	});
+	assert.deepEqual(requested, [
+		`/intake/media/${revision(1).document_id}`,
+		`/intake/media/${revision(3).document_id}`,
+	]);
+	assert.deepEqual(references.slice(0, 2), [
+		{
+			reference_unavailable: `The current slide could not be read: /intake/media/${revision(1).document_id} returned 404 not_found`,
+		},
+		{ reference_unavailable: "The current slide is not a still image" },
+	]);
+	const [, , drawn] = references as { original_image_path?: string }[];
+	assert.match(drawn?.original_image_path ?? "", /original\.jpg$/);
+	assert.deepEqual(
+		{ ...drawn, original_image_path: "original" },
+		{
+			original_image_path: "original",
+			reference_unavailable:
+				"The marked-up slide could not be drawn: Chromium unavailable",
+		},
+	);
+});
+
+test("a request that fails three runs in a row pauses until it changes, and a success clears its count", async () => {
+	let counts: Record<string, number> = {};
+	const failures = {
+		read: async () => counts,
+		write: async (next: Record<string, number>) => {
+			counts = next;
+		},
+	};
+	let calls = 0;
+	const run = (requests: ReturnType<typeof revision>[], fail: boolean) =>
+		runVisualRevisions(
+			engine({ "2026-10-26": [post(1, { visual_revisions: requests })] })
+				.intake,
+			{ weeks, failures },
+			{
+				...passing,
+				async revise() {
+					calls += 1;
+					if (fail) throw new Error("Doc Link unavailable");
+					return visual;
+				},
+			},
+		);
+	for (let attempt = 1; attempt <= 3; attempt += 1) {
+		const summary = await run([revision(1)], true);
+		assert.equal(summary.failed.length, 1);
+		assert.deepEqual(Object.values(counts), [attempt]);
+	}
+	assert.equal(calls, 3);
+	const paused = await run([revision(1)], false);
+	assert.equal(calls, 3);
+	assert.deepEqual(paused, {
+		processed: 1,
+		replaced: 0,
+		failed: [],
+		paused: [
+			{
+				post_id: id(1),
+				revision_id: revision(1).id,
+				position: 1,
+				status: "paused_after_failures",
+				failures: 3,
+			},
+		],
+	});
+	assert.deepEqual(Object.values(counts), [3]);
+
+	const edited = { ...revision(1), note: "Lead with the notice date." };
+	assert.deepEqual(
+		await run([edited], true).then(({ failed }) => failed.length),
+		1,
+	);
+	assert.equal(calls, 4);
+	assert.deepEqual(Object.values(counts), [1]);
+	assert.deepEqual(await run([edited], false), {
+		processed: 1,
+		replaced: 1,
+		failed: [],
+		paused: [],
+	});
+	assert.deepEqual(counts, {});
+
+	const fresh = { ...revision(1), id: id(150) };
+	counts = { [`${revision(1).id}:stale`]: 3 };
+	assert.equal((await run([fresh], false)).replaced, 1);
+	assert.deepEqual(counts, {});
+});
+
+test("the runtime renders the marked-up slide and hands Doc both image paths", async () => {
+	using temp = mkdtempDisposableSync(
+		join(tmpdir(), "marketing-revisions-test-"),
+	);
+	const runner = join(temp.path, "fixture-command");
+	const capture = join(temp.path, "capture.jsonl");
+	const failures = join(temp.path, "failures.json");
+	writeFileSync(failures, JSON.stringify({ [`${id(999)}:old`]: 3 }));
+	writeFileSync(
+		runner,
+		`#!/usr/bin/env node
+const fs = require("node:fs");
+const path = require("node:path");
+const data = JSON.parse(fs.readFileSync(0, "utf8"));
+const mode = process.argv.slice(2).includes("--system-prompt") ? "doc" : path.basename(process.argv[2]);
+const record = (details) => fs.appendFileSync(${JSON.stringify(capture)}, JSON.stringify({ mode, ...details }) + "\\n");
+const answer = (value) => process.stdout.write(JSON.stringify(value) + "\\n");
+if (mode === "doc") {
+	const read = (file) => file && [...fs.readFileSync(file)];
+	record({ data, original: read(data.original_image_path), annotated: read(data.annotated_image_path), prompt: process.argv[process.argv.indexOf("--system-prompt") + 1] });
+	answer({ type: "result", subtype: "success", is_error: false, result: JSON.stringify(${JSON.stringify(visual)}) });
+} else if (mode === "render.py") {
+	const overlay = data.html.includes("<ol>");
+	record({ overlay });
+	fs.writeFileSync(path.join(data.output, "slide-001.jpg"), Buffer.from(overlay ? [9, 9] : ${JSON.stringify([...jpeg.bytes])}));
+	answer([${JSON.stringify(clean)}]);
+} else if (mode === "critic") {
+	answer({ provider: "fixture", findings: [] });
+} else {
+	process.exit(1);
+}
+`,
+		{ mode: 0o700 },
+	);
+	const { intake, attachments } = engine({ "2026-10-26": [post(1)] });
+	const result = await runRevisionsPlan(
+		intake,
+		{
+			python: runner,
+			chromium: "fixture-browser",
+			doc: { provider: "claude", binary: runner },
+			visual_critic: [runner, "critic"],
+			revision_failures: failures,
+		},
+		["2026-10-26"],
+		undefined,
+		async (documentId) => {
+			assert.equal(documentId, revision(1).document_id);
+			return original;
+		},
+	);
+	assert.deepEqual(result, {
+		processed: 1,
+		replaced: 1,
+		failed: [],
+		paused: [],
+	});
+	assert.equal(attachments.length, 1);
+	const [overlayRender, doc, redraw] = readFileSync(capture, "utf8")
+		.trim()
+		.split("\n")
+		.map((line) => JSON.parse(line));
+	assert.deepEqual(
+		[overlayRender.mode, overlayRender.overlay, doc.mode, redraw.overlay],
+		["render.py", true, "doc", false],
+	);
+	assert.deepEqual(doc.original, [...original.bytes]);
+	assert.deepEqual(doc.annotated, [9, 9]);
+	assert.match(doc.prompt, /annotated_image_path is the same slide/);
+	for (const file of [
+		doc.data.original_image_path,
+		doc.data.annotated_image_path,
+	])
+		assert.equal(existsSync(file), false, file);
+	assert.equal(readFileSync(failures, "utf8"), "{}\n");
 });
