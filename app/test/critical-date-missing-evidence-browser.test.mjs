@@ -60,6 +60,8 @@ for (const width of [1280, 390]) for (const theme of ['light', 'dark']) test(`cr
  assert.equal(await page.locator('[data-date-id="unknown"] .date-open').textContent(),'Custom notice');
  assert.equal(await page.locator('.critical-date').getByText('Not recorded',{exact:true}).count(),0);
  await card.evaluate(n=>n.scrollIntoView({block:'center'}));
+ // v2 marks a missing date with a dashed outline; the focus ring replaces it once the summary is focused.
+ assert.equal(await card.evaluate(n=>getComputedStyle(n).outlineStyle),'dashed');
  await page.screenshot({path:join(evidence,`${width}-${theme}-overview.png`),animations:'disabled'});
  const summary=card.locator('.date-open');await summary.focus();await page.keyboard.press('Enter');
  const panel=card.getByRole('dialog');
@@ -68,9 +70,8 @@ for (const width of [1280, 390]) for (const theme of ['light', 'dark']) test(`cr
  assert.equal(await panel.locator('.date-source').textContent(),'Source: Synthetic clause 4');
  const geometry=await card.evaluate(n=>{
   const original=n.querySelector('.note-original');
-  return {border:getComputedStyle(n).borderLeftStyle,originalHeight:original.clientHeight,originalScrollHeight:original.scrollHeight};
+  return {originalHeight:original.clientHeight,originalScrollHeight:original.scrollHeight};
  });
- assert.equal(geometry.border,'dashed');
  assert.ok(geometry.originalScrollHeight>geometry.originalHeight,'long evidence scrolls inside its panel');
  await page.screenshot({path:join(evidence,`${width}-${theme}-before-refresh.png`),animations:'disabled'});
  await page.getByLabel('Update',{exact:true}).fill('Synthetic unsaved update');

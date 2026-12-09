@@ -221,7 +221,9 @@ for (const width of [390, 1440])
         "j or ↓Next card (Home, Deals)",
         "k or ↑Previous card (Home, Deals)",
         "EnterOpen the selected card",
-        "EDone (Home)",
+        "SpaceOpen the reading pane",
+        "ETake the selected action",
+        "FOpen filters",
         "SSnooze (Home)",
       ]);
       assert.equal(await dialog.locator("tr td:first-child kbd").first().textContent(), "g");
@@ -252,7 +254,9 @@ for (const width of [390, 1440])
 
 test("closing the shortcut list returns focus to the element that had it", async (t) => {
   const page = await open(t, "/");
-  const home = page.getByRole("navigation", { name: "Primary navigation" }).locator(":scope > a").first();
+  const home = page
+    .getByRole("navigation", { name: "Primary navigation" })
+    .getByRole("link", { name: "Home", exact: true });
   await home.focus();
   await page.keyboard.press("?");
   await helpDialog(page).getByRole("button", { name: "Close keyboard shortcuts" }).click();
@@ -437,14 +441,26 @@ test("no shortcut fires after the session ends", async (t) => {
   assert.equal(await page.locator("dialog[open]").count(), 0);
 });
 
-const focused = (page: Page) => page.evaluate(() => document.activeElement?.textContent?.trim() ?? "");
+// A Home move row is a button named by its title; other controls are named by their text.
+const focused = (page: Page) =>
+  page.evaluate(
+    () =>
+      document.activeElement?.querySelector(".v2-row-title")?.textContent ??
+      document.activeElement?.getAttribute("aria-label") ??
+      document.activeElement?.textContent?.trim() ??
+      "",
+  );
+const homeRows = (page: Page) => page.locator("[data-inbox-row] .home-move-row:visible");
+const rowNames = (page: Page) =>
+  homeRows(page).evaluateAll((rows) => rows.map((row) => row.querySelector(".v2-row-title")?.textContent ?? ""));
+const homeRow = (page: Page, name: string) =>
+  homeRows(page).filter({ has: page.locator(".v2-row-title").getByText(name, { exact: true }) });
 const isFocused = (locator: Locator) => locator.evaluate((node) => node === document.activeElement);
 
 test("j and k move between Home cards without wrapping, and Enter opens the selected card", async (t) => {
   const page = await open(t, "/");
-  const titles = page.locator("[data-inbox-row] h3 a:visible");
-  await titles.first().waitFor();
-  const names = await titles.allTextContents();
+  await homeRows(page).first().waitFor();
+  const names = await rowNames(page);
   assert.ok(names.length >= 2, "Home shows at least two cards");
   await page.keyboard.press("j");
   assert.equal(await focused(page), names[0]);
@@ -456,26 +472,25 @@ test("j and k move between Home cards without wrapping, and Enter opens the sele
   assert.equal(await focused(page), names[0], "k on the first card stays");
   await stays(page, "/");
 
-  const first = titles.first();
-  assert.equal(await isFocused(first), true);
-  const expanded = await first.getAttribute("aria-expanded");
-  const href = await first.getAttribute("href");
+  // Enter opens the focused move in the reading pane.
+  await page.keyboard.press("j");
+  const second = homeRow(page, names[1] ?? "");
+  assert.equal(await isFocused(second), true);
   await page.keyboard.press("Enter");
-  if (expanded === null) await page.waitForURL((url) => `${url.pathname}${url.search}` === href);
-  else
-    await page.waitForFunction((name) => {
-      const link = Array.from(document.querySelectorAll("[data-inbox-row] h3 a")).find(
-        (node) => node.textContent?.trim() === name,
-      );
-      return link?.getAttribute("aria-expanded") === "true";
-    }, names[0]);
+  await page.waitForFunction(
+    (name) =>
+      [...document.querySelectorAll(".home-move-row")]
+        .find((row) => row.querySelector(".v2-row-title")?.textContent === name)
+        ?.getAttribute("aria-pressed") === "true",
+    names[1] ?? "",
+  );
+  await page.getByRole("complementary", { name: names[1] ?? "", exact: true }).waitFor();
 });
 
 test("ArrowDown and ArrowUp move between Home cards without wrapping", async (t) => {
   const page = await open(t, "/");
-  const titles = page.locator("[data-inbox-row] h3 a:visible");
-  await titles.first().waitFor();
-  const names = await titles.allTextContents();
+  await homeRows(page).first().waitFor();
+  const names = await rowNames(page);
   assert.ok(names.length >= 2, "Home shows at least two cards");
   await page.keyboard.press("ArrowDown");
   assert.equal(await focused(page), names[0]);
@@ -490,7 +505,7 @@ test("ArrowDown and ArrowUp move between Home cards without wrapping", async (t)
 
 test("ArrowDown and ArrowUp are ignored inside a focused text input", async (t) => {
   const page = await open(t, "/");
-  await page.locator("[data-inbox-row] h3 a:visible").first().waitFor();
+  await homeRows(page).first().waitFor();
   await page.evaluate(() => {
     const field = document.createElement("input");
     field.id = "shortcutArrowField";
@@ -610,7 +625,7 @@ test("j and k walk the Prospects lane then each phase column, and Enter opens th
 
 test("j and k move between rows in the Deals list", async (t) => {
   const page = await openBoard(t);
-  await page.locator("#dealView").selectOption("list");
+  await page.locator("#dealView").getByRole("button", { name: "List", exact: true }).click();
   const rows = page.locator("#kanban .deal-row");
   await rows.nth(1).waitFor();
   const ids = await rows.evaluateAll((nodes) =>
@@ -687,17 +702,16 @@ async function keepsArrows(control: Locator, name: string) {
   assert.equal(await isFocused(control), true, `${name} keeps focus`);
 }
 
-test("ArrowDown and ArrowUp stay with the More list, the account menu and an open Home item", async (t) => {
+test("ArrowDown and ArrowUp stay with the sidebar, the account menu and an open Home item", async (t) => {
   const page = await open(t, "/");
-  await page.locator("[data-inbox-row] h3 a:visible").first().waitFor();
+  await homeRows(page).first().waitFor();
   await page.evaluate(() => {
     const review = document.createElement("div");
     review.className = "home-inline-review";
     review.innerHTML = '<button id="shortcutReviewButton" type="button">Send</button>';
     document.querySelector("[data-inbox-row]")?.append(review);
   });
-  await page.locator(".app-shell-more-toggle").click();
-  await keepsArrows(page.locator(".app-shell-more-list a").locator("visible=true").first(), "the More list");
+  await keepsArrows(page.locator("#appShellNavigation a").first(), "the sidebar");
   await page.locator("#selfAvatar").click();
   await keepsArrows(
     page.locator("#accountMenu button, #accountMenu a").locator("visible=true").first(),
@@ -706,19 +720,18 @@ test("ArrowDown and ArrowUp stay with the More list, the account menu and an ope
   await keepsArrows(page.locator("#shortcutReviewButton"), "an open Home item");
 });
 
-test("ArrowDown and ArrowUp stay with the Today drawer on Relationships", async (t) => {
-  const page = await open(t, "/relationships?mode=live", {
-    before: async (page) => {
-      await page.addInitScript(() => localStorage.setItem("doctorcre:today:/relationships", "open"));
-    },
-  });
-  await page.locator("#appToday").waitFor({ state: "visible" });
-  await keepsArrows(page.locator("#appToday button, #appToday a").locator("visible=true").first(), "the Today drawer");
+test("ArrowDown and ArrowUp stay with the refresh control on Relationships", async (t) => {
+  const page = await open(t, "/relationships?mode=live");
+  const refresh = page.locator("#appStatusLine [data-layout-refresh]");
+  assert.equal(await page.locator("#appToday").count(), 0);
+  if (await refresh.isVisible()) await keepsArrows(refresh, "the status line");
 });
 
 test("j and k do nothing on a page without cards", async (t) => {
-  const page = await open(t, "/leads");
-  const home = page.getByRole("navigation", { name: "Primary navigation" }).locator(":scope > a").first();
+  const page = await open(t, "/settings");
+  const home = page
+    .getByRole("navigation", { name: "Primary navigation" })
+    .getByRole("link", { name: "Home", exact: true });
   await home.focus();
   const prevented = await page.evaluate(() =>
     ["j", "k"].map((key) => {
@@ -731,12 +744,12 @@ test("j and k do nothing on a page without cards", async (t) => {
   await page.keyboard.press("j");
   await page.keyboard.press("k");
   assert.equal(await isFocused(home), true);
-  await stays(page, "/leads");
+  await stays(page, "/settings");
 });
 
 test("j and k do nothing while the shortcut list is open", async (t) => {
   const page = await open(t, "/");
-  await page.locator("[data-inbox-row] h3 a:visible").first().waitFor();
+  await homeRows(page).first().waitFor();
   await page.keyboard.press("?");
   const dialog = helpDialog(page);
   await dialog.waitFor();
@@ -748,11 +761,10 @@ test("j and k do nothing while the shortcut list is open", async (t) => {
   assert.equal(await dialog.isVisible(), true);
 });
 
-test("E on a focused Home row sends the Done save", async (t) => {
+test("E on the selected Home row sends the Done save", async (t) => {
   const page = await open(t, "/?mode=live");
-  const titles = page.locator("[data-inbox-row] h3 a:visible");
-  await titles.first().waitFor();
-  const name = (await titles.first().textContent())?.trim() ?? "";
+  await homeRows(page).first().waitFor();
+  const name = (await rowNames(page))[0] ?? "";
   assert.ok(name, "Home shows a card");
   await page.keyboard.press("j");
   assert.equal(await focused(page), name);
@@ -761,11 +773,10 @@ test("E on a focused Home row sends the Done save", async (t) => {
   await toast.getByRole("button", { name: "Undo", exact: true }).waitFor();
 });
 
-test("S on a focused Home row opens the Snooze menu", async (t) => {
+test("S on the selected Home row opens the Snooze menu", async (t) => {
   const page = await open(t, "/");
-  const titles = page.locator("[data-inbox-row] h3 a:visible");
-  await titles.first().waitFor();
-  const name = (await titles.first().textContent())?.trim() ?? "";
+  await homeRows(page).first().waitFor();
+  const name = (await rowNames(page))[0] ?? "";
   await page.keyboard.press("j");
   assert.equal(await focused(page), name);
   await page.keyboard.press("s");
@@ -779,11 +790,10 @@ test("S on a focused Home row opens the Snooze menu", async (t) => {
   );
 });
 
-test("E and S do nothing in a text box or an open item", async (t) => {
+test("E and S do nothing in a text box", async (t) => {
   const page = await open(t, "/");
-  const titles = page.locator("[data-inbox-row] h3 a:visible");
-  await titles.first().waitFor();
-  const name = (await titles.first().textContent())?.trim() ?? "";
+  await homeRows(page).first().waitFor();
+  const name = (await rowNames(page))[0] ?? "";
   const doneToast = () => page.locator(".toast").filter({ hasText: `Marked done: ${name}.` });
   const snooze = () => page.getByRole("dialog", { name: "Snooze cards" });
 
@@ -800,46 +810,32 @@ test("E and S do nothing in a text box or an open item", async (t) => {
   assert.equal(await field.evaluate((node) => node === document.activeElement), true);
   assert.equal(await doneToast().count(), 0);
   assert.equal(await snooze().count(), 0);
-
-  await field.evaluate((node) => node.blur());
-  await page.keyboard.press("j");
-  assert.equal(await focused(page), name);
-  await page.keyboard.press("Enter");
-  await page.waitForFunction((title) => {
-    const link = Array.from(document.querySelectorAll("[data-inbox-row] h3 a")).find(
-      (node) => node.textContent?.trim() === title,
-    );
-    return link?.getAttribute("aria-expanded") === "true";
-  }, name);
-  await page.keyboard.press("e");
-  await page.keyboard.press("s");
-  await nextPaint(page);
-  assert.equal(await doneToast().count(), 0);
-  assert.equal(await snooze().count(), 0);
-  assert.equal(await page.locator("[data-inbox-row] h3 a:visible").first().getAttribute("aria-expanded"), "true");
 });
 
-test("? lists E Done (Home) and S Snooze (Home)", async (t) => {
+test("? lists the selected action and Snooze shortcuts", async (t) => {
   const page = await open(t, "/");
   await page.keyboard.press("?");
   const dialog = helpDialog(page);
   await dialog.waitFor();
   const rows = await dialog.getByRole("row").evaluateAll((nodes) => nodes.map((node) => node.textContent ?? ""));
-  assert.equal(rows.includes("EDone (Home)"), true);
+  assert.equal(rows.includes("ETake the selected action"), true);
   assert.equal(rows.includes("SSnooze (Home)"), true);
 });
 
 test("E and S do nothing on another row while an item is open", async (t) => {
   const page = await open(t, "/");
-  const titles = page.locator("[data-inbox-row] h3 a:visible");
-  await titles.first().waitFor();
-  const names = await titles.allTextContents();
+  await homeRows(page).first().waitFor();
+  const names = await rowNames(page);
   assert.ok(names.length >= 2, "Home shows at least two cards");
   await page.keyboard.press("j");
   await page.keyboard.press("Enter");
-  await page.locator(".home-inline-review").waitFor();
+  await page.getByRole("complementary", { name: names[0] ?? "", exact: true }).waitFor();
+  // Opening moves focus to the pane title, so j first returns to the open row and then moves on.
   await page.keyboard.press("j");
-  assert.equal(await page.evaluate(() => document.activeElement?.closest(".home-inline-review") !== null), true);
+  assert.equal(await focused(page), names[0]);
+  await page.keyboard.press("j");
+  assert.equal(await focused(page), names[1]);
+  assert.equal(await homeRow(page, names[1] ?? "").getAttribute("aria-pressed"), "false");
   await page.keyboard.press("e");
   await page.keyboard.press("s");
   await nextPaint(page);
@@ -849,11 +845,13 @@ test("E and S do nothing on another row while an item is open", async (t) => {
 
 test("E and S do nothing on a focused row whose buttons are hidden", async (t) => {
   const page = await open(t, "/", { width: 390 });
-  const titles = page.locator("[data-inbox-row] h3 a:visible");
-  await titles.first().waitFor();
+  await homeRows(page).first().waitFor();
   await page.keyboard.press("j");
   await page.evaluate(() => {
-    for (const button of document.querySelectorAll<HTMLElement>("[data-inbox-row] button")) button.hidden = true;
+    for (const button of document.querySelectorAll<HTMLElement>(
+      ".home-focus-host :is([data-pane-primary], [data-home-snooze])",
+    ))
+      button.hidden = true;
   });
   await page.keyboard.press("e");
   await page.keyboard.press("s");
@@ -864,7 +862,7 @@ test("E and S do nothing on a focused row whose buttons are hidden", async (t) =
 
 test("g then e or s is swallowed and acts on no row", async (t) => {
   const page = await open(t, "/");
-  await page.locator("[data-inbox-row] h3 a:visible").first().waitFor();
+  await homeRows(page).first().waitFor();
   await page.keyboard.press("j");
   for (const key of ["e", "s"]) {
     await page.keyboard.press("g");
@@ -876,20 +874,23 @@ test("g then e or s is swallowed and acts on no row", async (t) => {
   await stays(page, "/");
 });
 
-test("Escape after S returns focus to the row so j, E and S keep working", async (t) => {
+test("Escape after S returns focus to Snooze so j, E and S keep working", async (t) => {
   const page = await open(t, "/");
-  const titles = page.locator("[data-inbox-row] h3 a:visible");
-  await titles.first().waitFor();
-  const names = await titles.allTextContents();
+  await homeRows(page).first().waitFor();
+  const names = await rowNames(page);
   await page.keyboard.press("j");
   await page.keyboard.press("s");
   const menu = page.getByRole("dialog", { name: "Snooze cards" });
   await menu.waitFor();
   await page.keyboard.press("Escape");
   await menu.waitFor({ state: "detached" });
+  assert.equal(await isFocused(page.locator(".home-focus-host [data-home-snooze]")), true);
+  await page.keyboard.press("j");
   assert.equal(await focused(page), names[0]?.trim());
   await page.keyboard.press("j");
   assert.equal(await focused(page), names[1]?.trim());
+  await page.keyboard.press("Enter");
+  await page.getByRole("complementary", { name: names[1] ?? "", exact: true }).waitFor();
   await page.keyboard.press("s");
   await menu.waitFor();
 });
@@ -989,7 +990,7 @@ test("Calendar at 390×844 opens Add deal from Cmd+K and closes the day", async 
   await page.getByRole("dialog", { name: "Add deal" }).getByRole("textbox", { name: "Deal name" }).waitFor();
 
   await page.goBack();
-  await page.waitForURL("**/calendar?view=month&d=2026-10-01");
+  await page.waitForURL((url) => url.pathname === "/calendar" && url.searchParams.get("d") === "2026-10-01");
   await panel.waitFor({ state: "hidden" });
 });
 
@@ -1129,7 +1130,7 @@ for (const width of [1440, 390]) {
     let renamed: string | null = null;
     let denyStatus: number | null = null;
     let detailReads = 0;
-    const page = await open(t, "/vendors?all=true", {
+    const page = await open(t, "/vendors", {
       width,
       before: async (page) => {
         await useMacShortcuts(page);
@@ -1189,11 +1190,11 @@ for (const width of [1440, 390]) {
     await page.keyboard.press("Escape");
     await page.locator("dialog.keyboard-shortcuts").waitFor({ state: "detached" });
 
-    // The Categories slot belongs to its host view.
+    // The category tabs' slot belongs to their host view.
     await page.getByRole("button", { name: "People worth meeting", exact: true }).click();
     assert.equal(await reopenBtn.count(), 0, "hidden on another host view");
     assert.equal(await dispatchReopenShortcut(page), false, "suppressed on another host view");
-    await page.getByRole("button", { name: "Categories", exact: true }).click();
+    await page.getByRole("group", { name: "Views" }).getByRole("button", { name: "All", exact: true }).click();
 
     // Fresh read on keyboard reopen: shows updated live data and moves focus to title.
     renamed = "Renamed Synthetic Vendor B";
@@ -1218,7 +1219,7 @@ for (const width of [1440, 390]) {
 
     // Slot does NOT survive reload (Q09).
     await page.reload();
-    await page.locator("#directoryTiles, .record-row").first().waitFor();
+    await page.locator(".record-row").first().waitFor();
     assert.equal(await reopenBtn.count(), 0, "slot clears on reload");
     assert.equal(await dispatchReopenShortcut(page), false, "shortcut inactive after reload");
   });
@@ -1248,7 +1249,7 @@ for (const width of [1440, 390]) {
         });
       },
     });
-    const cards = page.locator("#leadBoard .lead-card");
+    const cards = page.locator("#leadBoard [data-lead-id][data-shortcut-card]");
     await cards.nth(1).waitFor();
     const secondId = await cards.nth(1).getAttribute("data-lead-id");
     assert.ok(secondId);
@@ -1308,7 +1309,8 @@ for (const width of [1440, 390]) {
     await page.locator("#closeDetail").click();
     await page.locator("#leadDetail").waitFor({ state: "hidden" });
 
-    // Slot clears on reload (Q09).
+    // Slot clears on reload (Q09). A wide screen opens its first lead on arrival, so that read must succeed.
+    missingLead = false;
     await page.reload();
     await cards.first().waitFor();
     assert.equal(await reopenBtn.count(), 0);

@@ -8,11 +8,11 @@ The owner's rulings win. Where a reference app does something the owner ruled ag
 
 ## 1. Density: show more rows, not taller rows
 
-Sizes follow the pointer, not the window width. With a mouse or trackpad (a fine pointer) a one-line row is 34 to 40px tall, a two-line row is at most 64px, and a control is 28 to 32px, at any width. With touch (a coarse pointer) a control and a touch target are 44px. Layout breakpoints stay width-based.
+Sizes follow the pointer, not the window width. With a mouse or trackpad (a fine pointer) a one-line row is 36px tall, a two-line row is 52 to 56px, and a control is 28px, at any width. With touch (a coarse pointer) a control and a touch target are 44px. Layout breakpoints stay width-based.
 
-## 2. Header height: one bar and one toolbar row
+## 2. Page frame
 
-On a list or board page, above the main view sit one 48px top bar with the page title and its actions, and at most one 48px toolbar row. A second title, a title card, a count line or a legend row never sits there.
+A single sheet holds a 48px header, a fixed 40px command band, the scrolling content and a 24px status line. The pane tabs share the command band’s divider. The phone uses a 52px header and a five-tab bar with safe-area clearance.
 
 A detail page may add back/title, the facts line its screen file requires and a tab strip, and the tab strip ends within about 200px of the top at 1280x640. Calendar keeps the header count `docs/screens/calendar.md` requires.
 
@@ -26,11 +26,11 @@ Every gap and padding is a step on the app's spacing tokens (4, 8, 12, 16, 24, 3
 
 ## 4. Type: few sizes, with weight and tone doing the work
 
-A screen uses at most four text sizes, all from the app's type tokens. Body text comes from one token. It is 14px with a fine pointer at any width and 16px with a coarse pointer. Rows, cards and controls use the body size for the name and the caption size for everything else. Weight and the muted tone make the rest of the hierarchy.
+Self-hosted Inter uses four sizes. Small, body, title and figure are 12, 14, 16 and 24px with a fine pointer and 13, 16, 18 and 24px with touch. Regular text uses 400, names and controls use 500, and titles and figures use 600. Numbers are tabular.
 
 ## 5. Color and borders: neutrals carry the screen and lines stay faint
 
-The accent fills at most one primary action per view, and any other color marks a status or the selection. Spacing and surface tone separate things first, then a hairline. No outline surrounds the sidebar, a board column or a group of toggles.
+Orange fills the decision on the selected item. Create actions use a neutral control. Selection uses a subtle fill and a full perimeter ring. Status labels pair with shapes. Spacing and surface tone separate regions, followed by neutral hairlines.
 
 **Ruling.** Gr8r Studio draws a line beside its sidebar and around each board column. The owner ruled against a border around phase columns, a visible sidebar border and bordered toggles (2026-11-20).
 
@@ -42,7 +42,7 @@ Records that a partner scans or compares in a list are rows. Cards belong in eve
 
 **Ruling.** The owner ruled on 2026-11-20 that a deal card shows only the deal's name, its owner and one attention badge. That ruling wins over a screen file, and [Deals](screens/deals.md#card) follows it.
 
-**Ruling.** Clicking anywhere on a card or row, including a status or attention badge, opens the record. Overview and move lists have no completion checkboxes or inline expansion. Rich inspection uses a full-screen focus overlay or modal, not a side drawer (2026-12-07).
+**Ruling.** Quick inspection uses the same docked reading pane, with Details and Doc tabs, an Open link when the record has a page, and an action bar at the foot. On phones it opens as a bottom sheet. Clicking a deal card still opens its full record in one step. Full deal and document work keeps the full screen (2026-12-08).
 
 ## 7. Empty states: one plain line, or nothing
 
@@ -52,7 +52,7 @@ An empty main view says so in one plain line and offers the one action that fill
 
 ## 8. Motion and hover: answer the pointer, then stay still
 
-Every clickable item changes fill or text tone on hover and shows a focus ring on keyboard focus, using the app's duration tokens (120 to 300ms). A dragged card shows where it will land. A scroll may answer the scroll: a sticky header separates from rows under it, a long reader draws a thin progress line, and a row that starts below the fold settles in as it arrives. None of these shows at rest, and reduced motion stops them. Nothing else moves, pulses or flashes unless work is in progress.
+Every clickable item changes fill or text tone on hover and shows a focus ring on keyboard focus, using 90ms for hover, press and exit. Popovers and toasts enter in 140ms, with the popover opaque after 60ms. Panes and dialogs enter in 220ms, and phone sheets in 280ms. A dragged card shows where it will land. A scroll may answer the scroll: a sticky header separates from rows under it, a long reader draws a thin progress line, and a row that starts below the fold settles in as it arrives. None of these shows at rest, and reduced motion removes transforms and retains a short fade. Nothing else moves, pulses or flashes unless work is in progress.
 
 **Ruling.** The owner removed a flashing status chip from Calendar on 2026-11-20. Background work shows as an Updated time in the quiet bottom footer (2026-12-07).
 

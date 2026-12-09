@@ -45,9 +45,9 @@ class FakeSocket {
 function tab(t: TestContext, random = 0, initiallyHidden = false) {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
   t.mock.method(Math, "random", () => random);
-  const { window } = new JSDOM('<div id="topbar"></div>', { url: "https://app.example.test/deals" });
+  const { window } = new JSDOM('<footer id="appStatusLine"></footer>', { url: "https://app.example.test/deals" });
   const { document } = window;
-  const bar = document.getElementById("topbar");
+  const bar = document.getElementById("appStatusLine");
   assert.ok(bar);
   const sockets: FakeSocket[] = [];
   let hidden = initiallyHidden;

@@ -112,8 +112,10 @@ async function* artifactInputs(bytes, path, budget, depth = 0) {
     const png = bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
     const jpeg = depth > 0 && bytes.subarray(0, 3).equals(Buffer.from([255, 216, 255]))
       && bytes.subarray(-2).equals(Buffer.from([255, 217]));
+    const woff2 = bytes.subarray(0, 4).equals(Buffer.from([119, 79, 70, 50]));
     if (extname(path).toLowerCase() === '.png' && !png) throw new Error('invalid PNG');
-    if (png || jpeg) { yield { path }; return; }
+    if (extname(path).toLowerCase() === '.woff2' && !woff2) throw new Error('invalid WOFF2');
+    if (png || jpeg || woff2) { yield { path }; return; }
     if (bytes.includes(0)) throw new Error('unsupported text encoding');
     // Fatal decoding keeps unknown binaries and encodings from being skipped.
     const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);

@@ -8,12 +8,11 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="apple-touch-icon" href="/icons/dealroom-192.png">
   <link rel="icon" href="/icons/dealroom.svg" type="image/svg+xml">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <script src="/js/theme-boot.js"></script>
+  <link rel="preload" href="/css/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/css/tokens.css">
+  <link rel="stylesheet" href="/css/primitives.css">
   <link rel="stylesheet" href="/css/system.css">
-  <link rel="preload" as="style" data-font-stylesheet href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;600&display=swap">
   <link rel="stylesheet" href="/css/workspace.css">
   <link rel="stylesheet" href="/css/workspace-business.css">
   <link rel="stylesheet" href="/css/vendors-category.css">
@@ -24,63 +23,55 @@
   <link rel="stylesheet" href="/css/app-shell.css">
   <link rel="stylesheet" href="/css/knowledge.css">
 </head>
-<body>
+<body class="directory-page">
   <div id="appShell"></div><script type="module" src="/js/app-shell.js"></script>
   <p class="app-first-loading" role="status">Loading…</p>
-  <!-- A client opens as a dialog and a vendor as a card beside the table. A
-       dialog's covered background is inert so focus remains inside it. -->
   <a class="skip" href="#main">Skip to records</a>
   <main id="main" class="shell business-shell">
-    <div class="result-heading" data-layout-slot="tabs">
-      <h1 class="result-title visually-hidden" id="resultsTitle">Records</h1>
-      <a class="place-back" id="placeBack" href="/clients" hidden>Clients</a>
-      <a class="place-back" id="accountsBack" href="/clients?accounts=true" hidden>National Accounts</a>
-      <p class="result-summary" id="resultSummary" tabindex="-1">Checking…</p>
+    <h1 data-layout-slot="title" id="resultsTitle">Records</h1>
+    <div data-layout-slot="actions" class="directory-header">
+      <div id="directoryTabs" class="directory-tabs" role="group" aria-label="Views"></div>
+      <button id="recordPaneToggle" class="v2-btn v2-btn--quiet v2-btn--icon" type="button" data-pane-toggle aria-label="Details" aria-expanded="false" disabled><svg class="v2-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M2.5 3.5h11v9h-11zM9.5 3.5v9" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></button>
+      <button id="addRecord" class="v2-btn v2-btn--secondary" type="button" hidden>Add</button>
+      <div class="result-heading" hidden></div>
     </div>
-
-    <div class="directory-views" id="directoryViews" data-layout-slot="tabs" role="group" aria-label="Vendor views">
-      <button type="button" data-directory-view="list" aria-pressed="true">Categories</button>
-      <button type="button" data-directory-view="meetings" aria-pressed="false">People worth meeting</button>
-    </div>
-
-    <div class="search-dock glass">
-      <div class="field field-search">
+    <div data-layout-slot="sidebar" class="directory-band" role="group" aria-label="Filters">
+      <div id="scopeSwitch" class="v2-segmented" role="group" aria-label="Owner">
+        <button class="v2-segment" type="button" data-owner="all" aria-pressed="true">All</button>
+        <button class="v2-segment" type="button" data-owner="joe" aria-pressed="false">Joe</button>
+        <button class="v2-segment" type="button" data-owner="dell" aria-pressed="false">Dell</button>
+      </div>
+      <form id="filterForm" class="directory-search" role="search" novalidate>
         <label class="visually-hidden" for="searchInput">Search</label>
-        <input id="searchInput" name="q" form="filterForm" type="search" autocomplete="off" spellcheck="false" maxlength="80" placeholder="Search by name">
-      </div>
-      <details id="secondaryFilters" open>
-        <summary>Filters and sort</summary>
-      <form id="filterForm" class="filter-form" novalidate aria-label="Search and filter">
-        <div class="filter-row filter-row-actions">
-          <div class="scope-switch" id="scopeSwitch" role="group" aria-label="Record scope" data-layout-slot="tabs">
-            <button type="button" class="scope-option on" data-owner="all" aria-pressed="true">All</button>
-            <button type="button" class="scope-option" data-owner="joe" aria-pressed="false">Joe</button>
-            <button type="button" class="scope-option" data-owner="dell" aria-pressed="false">Dell</button>
-          </div>
-          <div class="filter-actions">
-            <button type="submit" class="action primary-action" id="applyFilters">Apply</button>
-            <button type="button" class="action secondary-action" id="resetFilters">Reset</button>
-          </div>
-        </div>
+        <input id="searchInput" class="v2-field" name="q" type="search" autocomplete="off" spellcheck="false" maxlength="80" placeholder="Search">
       </form>
-      </details>
-      <div id="tableFilters" class="table-filters" role="group" aria-label="Show only" hidden></div>
-      <div class="hero-meta" aria-label="Status">
-        <span id="observedAt" class="observed visually-hidden">Updating…</span><button type="button" class="refresh-icon" id="refreshList" aria-label="Refresh" title="Refresh"><svg class="app-shell-icon app-refresh-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg></button>
+      <div id="vendorTerritories" class="vendor-territories" hidden>
+        <button type="button" id="vendorTerritoryPicker" class="v2-btn v2-btn--quiet territory-picker" popovertarget="vendorTerritoryList"><span>Territories</span></button>
+        <div id="vendorTerritoryList" class="v2-popover territory-picker-list" role="group" aria-label="Territories" popover></div>
       </div>
+      <button id="filterButton" class="v2-btn v2-btn--quiet" type="button" popovertarget="filterMenu" aria-expanded="false">Filter</button>
+      <div id="filterMenu" class="v2-popover directory-filter-menu" popover>
+        <div id="tableFilters" class="table-filters" role="group" aria-label="Show only"></div>
+      </div>
+      <div id="chipBar" class="directory-chips" role="group" aria-label="Active filters"></div>
+      <div class="directory-group">
+        <span id="groupByLabel">Group by</span>
+        <div id="groupBy" class="v2-segmented" role="group" aria-labelledby="groupByLabel">
+          <button class="v2-segment" type="button" data-group="type" aria-pressed="true">Type</button>
+          <button class="v2-segment" type="button" data-group="owner" aria-pressed="false">Owner</button>
+          <button class="v2-segment" type="button" data-group="stage" aria-pressed="false">Stage</button>
+        </div>
+      </div>
+      <p id="resultSummary" class="directory-count" tabindex="-1" aria-live="polite">Checking…</p>
     </div>
-    <div id="chipBar" class="chip-bar" role="group" aria-label="Active filters"></div>
+    <span id="observedAt" class="observed" data-layout-slot="freshness">Updating…</span>
+    <button type="button" class="v2-btn v2-btn--ghost" id="refreshList" aria-label="Refresh" data-layout-refresh><svg class="app-shell-icon app-refresh-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg></button>
 
-    <div id="vendorTerritories" class="vendor-territories" hidden>
-      <button type="button" id="vendorTerritoryPicker" class="territory-picker" popovertarget="vendorTerritoryList"><span>Territories</span></button>
-      <div id="vendorTerritoryList" class="territory-picker-list" role="group" aria-label="Territories" popover></div>
-    </div>
-
+    <div id="directoryPhoneTabs"></div>
     <div id="noticeRegion" class="notice-region" role="status" aria-live="polite"></div>
 
     <section class="business-body" aria-labelledby="resultsTitle">
       <div class="result-column">
-        <div id="directoryTiles" class="directory-tiles" aria-describedby="resultSummary" hidden></div>
         <div id="listRegion" class="list-region" aria-busy="true" aria-describedby="resultSummary">
           <ol class="record-list" id="recordList">
             <li class="record-skeleton"><span class="skeleton-line"></span><span class="skeleton-line short"></span></li>
@@ -89,34 +80,41 @@
           </ol>
           <div id="scrollSentinel" aria-hidden="true"></div>
         </div>
-
+        <div id="clientAnniversaries" class="directory-anniversaries" hidden></div>
       </div>
 
-      <div class="record-backdrop" id="recordBackdrop" hidden></div>
-      <aside class="record-panel record-card glass" id="recordPanel" role="dialog" aria-modal="true" aria-labelledby="recordTitle" hidden>
-        <div class="record-panel-head">
-          <a class="panel-back" id="recordBack" href="/vendors">Vendors</a>
-          <div class="record-panel-title">
-            <h2 id="recordTitle" tabindex="-1">Opening…</h2>
-            <p class="record-tone"><span id="recordMeta"></span></p>
+      <!-- One record pane: docked beside the table, and moved into the bottom sheet below on a phone. -->
+      <aside class="v2-pane directory-pane" id="recordPanel" aria-labelledby="recordTitle" data-record-tab="details" hidden>
+        <header class="v2-pane-band">
+          <div id="recordTabs" class="v2-segmented" role="group" aria-label="Record view">
+            <button class="v2-segment" type="button" data-record-tab="details" aria-pressed="true">Details</button>
+            <button class="v2-segment" type="button" data-record-tab="doc" aria-pressed="false">Doc</button>
           </div>
-          <button type="button" class="panel-more" id="recordMore" popovertarget="recordActions" aria-controls="recordActions" aria-expanded="false" aria-label="Record actions">⋯</button>
-          <div class="record-panel-actions" id="recordActions" popover></div>
-          <button type="button" class="panel-close" id="recordClose" aria-label="Close record">×</button>
+          <a class="v2-btn v2-btn--quiet" id="recordOpen" href="/clients">Open</a>
+          <button type="button" class="v2-btn v2-btn--quiet v2-btn--icon panel-more" id="recordMore" popovertarget="recordActions" aria-controls="recordActions" aria-expanded="false" aria-label="Record actions"><svg class="v2-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="3.5" cy="8" r="1.25" fill="currentColor"/><circle cx="8" cy="8" r="1.25" fill="currentColor"/><circle cx="12.5" cy="8" r="1.25" fill="currentColor"/></svg></button>
+          <div class="v2-popover record-panel-actions" id="recordActions" popover></div>
+          <button type="button" class="v2-btn v2-btn--quiet v2-btn--icon" id="recordClose" aria-label="Close record"><svg class="v2-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
+        </header>
+        <div class="v2-pane-body" id="recordScroll">
+          <p class="v2-pane-eyebrow record-tone" id="recordMeta"></p>
+          <h2 class="v2-pane-title" id="recordTitle" tabindex="-1">Opening…</h2>
           <div class="record-relationship" id="recordRelationship" tabindex="-1" hidden></div>
           <p class="record-panel-status" id="recordStatus" role="status" aria-live="polite"></p>
+          <div id="recordSinceLastVisit" hidden></div>
+          <div class="record-panel-body" id="recordBody">
+            <p class="attention-copy">Opening this record.</p>
+          </div>
+          <div class="record-doc" id="recordDoc"></div>
         </div>
-        <div id="recordSinceLastVisit" hidden></div>
-        <div class="record-panel-body" id="recordBody">
-          <p class="attention-copy">Opening this record.</p>
-        </div>
+        <footer class="v2-pane-actions" id="recordFooter">
+          <button type="button" class="v2-btn v2-btn--secondary" data-pane-action="email">Email</button>
+          <button type="button" class="v2-btn v2-btn--secondary" data-pane-action="call">Log a call</button>
+          <button type="button" class="v2-btn v2-btn--secondary" data-pane-action="note">Add note</button>
+        </footer>
       </aside>
+      <dialog class="v2-sheet" id="recordSheet" aria-labelledby="recordTitle"></dialog>
     </section>
-
-
   </main>
-
-  <footer class="footer"><span id="pageFooter">DoctorCRE · Records</span></footer>
 
   <script type="module" src="/js/workspace-business.js" data-page-entry></script>
 </body>

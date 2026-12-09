@@ -20,29 +20,25 @@ after(async () => {
   if (outDir) await rm(outDir, { recursive: true, force: true });
 });
 
+// The owner scope on the Invoices band replaced the retired Today sidebar's reminder owner buttons.
 for (const width of [1280, 390]) for (const theme of ['light', 'dark']) {
   test(`built Invoices owner buttons read All, Joe and Dell and fit at ${width}px in ${theme}`, async t => {
     const browser = await chromium.launch();
     t.after(() => browser.close());
     const page = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: 'reduce' });
-    await page.route('**/api/engine/home/today', route => route.fulfill({ json: {
-      ok: true, schema_version: 'home-today.v1', today: '2026-10-01', viewer: 'joe',
-      partners: [{ slug: 'joe', name: 'Joe Example' }, { slug: 'dell', name: 'Dell Samplewright' }],
-      meetings: { state: 'empty', items: [] },
-      reminders: { state: 'empty', late: [], upcoming: [] },
-    } }));
     await page.goto(server.origin + '/invoices');
     await page.evaluate(theme => document.documentElement.dataset.theme = theme, theme);
-    await page.getByRole('button', { name: 'Today sidebar', exact: true }).click();
+    await page.locator('[data-invoice]').first().waitFor();
     await animationsSettled(page);
-    const buttons = page.getByRole('group', { name: 'Reminders for' }).getByRole('button');
-    await buttons.first().waitFor();
+    const buttons = page.getByRole('group', { name: 'Owner', exact: true }).getByRole('button');
     const targets = await buttons.evaluateAll(nodes => nodes.map(node => {
       const { width, height } = node.getBoundingClientRect();
       return { label: node.textContent, width, height, fits: node.scrollWidth <= node.clientWidth };
     }));
     assert.deepEqual(targets.map(target => target.label), ['All', 'Joe', 'Dell']);
-    for (const target of targets) assert.ok(target.fits && target.width >= 44 && target.height >= controlFloor(width),
+    // A pointer needs the WCAG 2.2 24px target; touch screens keep the 44px floor.
+    const floor = width > 760 ? 24 : controlFloor(width);
+    for (const target of targets) assert.ok(target.fits && target.width >= floor && target.height >= floor,
       `${target.label}: ${target.width}x${target.height}`);
   });
 }

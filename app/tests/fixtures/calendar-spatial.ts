@@ -1,5 +1,4 @@
-// A made-up December for both partners, busy enough that a month cell overflows, a week column and the List scroll,
-// and the Day sheet holds more than one screen.
+// A made-up December for both partners, busy enough that a month cell overflows and a day's pane or sheet scrolls.
 import type { JsonValue } from "e2e";
 
 type Json = { [key: string]: JsonValue };
@@ -114,41 +113,4 @@ export const calendarMeetings: Json = {
     items,
   })),
   tours: { state: "empty", reason: null, items: [] },
-};
-
-const group = (due: string): [string, string] =>
-  due === "2026-12-03"
-    ? ["today", "Today"]
-    : due <= "2026-12-05"
-      ? ["this_week", "This week"]
-      : due <= "2026-12-12"
-        ? ["next_week", "Next week"]
-        : ["later", "Later"];
-export const calendarList: Json = {
-  schema_version: "calendar-list.v1",
-  as_of: "2026-12-03",
-  next_cursor: null,
-  items: deadlines
-    .filter((date) => date.due_on >= "2026-12-03")
-    .slice(0, 50)
-    .map((date) => {
-      const [group_key, group_label] = group(date.due_on);
-      return {
-        source_kind: "critical_date",
-        id: date.id,
-        owner: date.owner,
-        title: date.kind,
-        instruction: null,
-        due_on: date.due_on,
-        hold_until: null,
-        record_kind: "deal",
-        record_id: date.deal_id,
-        record_label: date.deal_name,
-        beside: `deal:${date.deal_id}`,
-        beside_source: `critical_date:${date.id}`,
-        open_url: `/deals?deal=${date.deal_id}`,
-        group_key,
-        group_label,
-      };
-    }),
 };

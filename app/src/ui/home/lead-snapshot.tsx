@@ -34,16 +34,15 @@ export function LeadBoardSnapshot({ enabled }: { enabled: boolean }) {
   return (
     <BoardSnapshot
       title="Lead Board"
-      icon="leads"
       href="/leads"
       status={counts ? null : leads.isError ? "Lead counts unavailable." : "Loading leads…"}
       note={counts && leads.isError ? "Counts may be out of date." : null}
       counts={
         counts
           ? [
-              ["Hot Leads", counts.hot_leads],
-              ["Engaged", counts.engaged],
-              ["ETL Sent", counts.etl_sent],
+              ["Hot Leads", counts.hot_leads, "/leads?group=hot-leads"],
+              ["Engaged", counts.engaged, "/leads?group=engaged"],
+              ["ETL Sent", counts.etl_sent, "/leads?group=etl-sent"],
             ]
           : []
       }

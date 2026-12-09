@@ -3,10 +3,15 @@ import { expect } from '@playwright/test';
 export async function parkedDeals(page, deal = page.locator('.card-open').first()) {
   await page.goto('/deals');
   await expect(deal).toBeVisible();
-  await page.getByRole('button', { name: 'Parked', exact: true }).click();
-  await expect(page.locator('#parkedToggle')).toHaveAttribute('aria-pressed', 'true');
-  await page.getByRole('button', { name: 'Parked', exact: true }).click();
-  await expect(page.locator('#parkedToggle')).toHaveAttribute('aria-pressed', 'false');
+  const lane = page.locator('.kanban-column[data-column="parked"]');
+  const parked = page.getByRole('checkbox', { name: /^Parked · \d+$/ });
+  await page.getByRole('button', { name: 'Display options', exact: true }).click();
+  await parked.click();
+  await expect(parked).toBeChecked();
+  await expect(lane.locator('.card-open').first()).toBeVisible();
+  await parked.click();
+  await expect(parked).not.toBeChecked();
+  await expect(lane).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Today sidebar', exact: true })).toHaveCount(0);
-  await expect(page.locator('#appToday')).toBeHidden();
+  await expect(page.locator('#appToday')).toHaveCount(0);
 }

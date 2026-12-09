@@ -18,7 +18,6 @@ import {
   activePlanId,
   activePlanRoom,
   anniversaries,
-  calendarList,
   calendarMeetings,
   chat,
   chatTurns,
@@ -90,15 +89,21 @@ type Budget = {
   prepare?: (app: App, browser: Browser) => Promise<void>;
 };
 
+// v2 chrome (master spec 1.3): the sheet's 8px inset, the 48px header and the 40px band put content at 96px.
+const contentTop = 96;
+// One heading row at the pointer's 44px reach: a list's group heading, a lane label or a weekday row.
+const headingRow = 44;
+// Flows B3's 200px for a deal tab's first record, below the sheet's 8px top margin (master spec 3.1).
+const dealTop = 200 + 8;
+
 const budgets: Budget[] = [
   {
     id: "B1 Home",
     path: "/",
-    first: ".home-bento-tile [data-inbox-row]",
-    // Critical-date rows and the board snapshots' counts are data too.
-    records:
-      ".home-bento-tile :is([data-inbox-row], .home-date-row, .home-snapshot-count, .kanban-card, li, .home-today-row)",
-    firstRecord: 112,
+    first: ".home-move-row",
+    // Today's Schedule rows are data too, and so is the selected move's record in the focus column (master spec 3.2).
+    records: ".home-workspace :is([data-inbox-row], .home-today-row, .home-tour, .home-focus .v2-pane-body)",
+    firstRecord: contentTop + headingRow,
     data: 35,
     phoneChrome: 25,
     prepare: stubHome,
@@ -108,7 +113,8 @@ const budgets: Budget[] = [
     path: "/deals",
     first: ".kanban-card",
     records: ".kanban-card",
-    firstRecord: 112,
+    // The board well's 12px padding, then each lane's label and count (master spec 3.3).
+    firstRecord: contentTop + 12 + headingRow,
     data: 25,
     phoneChrome: 26,
     prepare: busyBoard,
@@ -118,7 +124,7 @@ const budgets: Budget[] = [
     path: "/deals?deal=d14",
     first: "#workspace-overview :is(.critical-date, .deal-path-tile)",
     records: "#workspace-overview :is(.critical-date, .deal-path-tile, .deal-next-steps li)",
-    firstRecord: 200,
+    firstRecord: dealTop,
     phoneChrome: 30,
   },
   {
@@ -126,7 +132,7 @@ const budgets: Budget[] = [
     path: "/deals?deal=d14&tab=activity",
     first: "#workspace-activity :is(.workspace-events > li, .activity-row:not([hidden]))",
     records: "#workspace-activity :is(.workspace-events > li, .activity-row:not([hidden]))",
-    firstRecord: 200,
+    firstRecord: dealTop,
     data: 30,
     phoneChrome: 30,
   },
@@ -161,7 +167,7 @@ const budgets: Budget[] = [
     path: "/knowledge",
     first: ".knowledge-list li",
     records: ".knowledge-list li",
-    firstRecord: 112,
+    firstRecord: contentTop + headingRow,
     data: 35,
     phoneChrome: 25,
     prepare: seedKnowledge,
@@ -171,8 +177,9 @@ const budgets: Budget[] = [
     path: "/knowledge?tab=playbook&mode=live",
     first: ".playbook-step",
     records: ".playbook-step",
-    firstRecord: 112,
-    data: 35,
+    firstRecord: contentTop + headingRow,
+    // A step is one 52px line in a lane, so the same playbook covers less of the screen, as B2's cards do.
+    data: 30,
     phoneChrome: 25,
     prepare: stubPlaybook,
   },
@@ -181,7 +188,7 @@ const budgets: Budget[] = [
     path: "/leases",
     first: "[aria-label='Closing anniversaries'] tbody tr",
     records: "[aria-label='Closing anniversaries'] tbody tr",
-    firstRecord: 112,
+    firstRecord: contentTop + headingRow,
     data: 30,
     phoneChrome: 25,
     prepare: stubAnniversaries,
@@ -191,9 +198,9 @@ const budgets: Budget[] = [
     path: "/deals?view=national&mode=live",
     first: "#accountGrid [data-account]",
     records: "#accountGrid [data-account]",
-    firstRecord: 112,
-    // The horizontal portfolio exposes the remaining tiles by scrolling the row.
-    data: 20,
+    firstRecord: contentTop + headingRow,
+    // Four whole 280px tiles fill the row beside v2's 232px sidebar (master spec 3.1); the row scrolls to the rest.
+    data: 18,
     phoneChrome: 25,
     prepare: stubAccounts,
   },
@@ -201,20 +208,24 @@ const budgets: Budget[] = [
     id: "B8 Calendar",
     path: "/calendar?mode=live",
     // A week with days, never the weekday label row; the phone opens on the agenda.
-    first: '#calGrid:not([hidden])[aria-busy="false"] .cal-week:has(.cal-day), #calListLayout:not([hidden]) li',
-    records: "#calGrid:not([hidden]) .cal-week:has(.cal-day), #calListLayout:not([hidden]) li",
-    firstRecord: 112,
+    first: '#calGrid:not([hidden])[aria-busy="false"] .cal-week:has(.cal-day), #calAgenda:not([hidden]) li',
+    records: "#calGrid:not([hidden]) .cal-week:has(.cal-day), #calAgenda:not([hidden]) li",
+    firstRecord: contentTop + headingRow,
     phoneChrome: 25,
-    prepare: stubCalendarList,
+    prepare: stubCalendar,
   },
   {
     id: "B9 Invoices",
     path: "/invoices",
     first: ".invoice-row",
-    records: ".invoice-row",
-    firstRecord: 112,
+    // The selected invoice's record in the pane beside the table is data too (master spec 3.5).
+    records: ".invoice-row, #invoicePaneHost .v2-pane-body",
+    // The 96px aging strip and the 32px table heading sit above the rows (master spec 1.3).
+    firstRecord: contentTop + 96 + 32,
     data: 30,
-    phoneChrome: 30,
+    // On a phone the 52px header, the band's two 44px lines, the figure over the 2 × 2 grid of 44px aging buttons and
+    // the status tabs all sit above the rows (master spec 3.5): 363px, 43% of an 844px screen.
+    phoneChrome: 44,
   },
 ];
 
@@ -225,7 +236,7 @@ function dealTab(name: string, tab: string, records: string, data?: number, shar
     path: `/deals?deal=${populatedDealId}&tab=${tab}&mode=live`,
     first: records,
     records: share,
-    firstRecord: 200,
+    firstRecord: dealTop,
     ...(data === undefined ? {} : { data }),
     phoneChrome: 30,
     prepare: stubDealRoom,
@@ -313,9 +324,8 @@ async function seedKnowledge(_app: App, browser: Browser) {
     knowledgeRevisions,
   );
 }
-async function stubCalendarList(app: App, browser: Browser) {
+async function stubCalendar(app: App, browser: Browser) {
   await seed(app, browser, "large");
-  await stubJson(app, browser, /\/api\/engine\/calendar\/list\?/, calendarList);
   await stubJson(app, browser, /\/api\/engine\/calendar\/meetings\?/, calendarMeetings);
 }
 async function stubPlaybook(app: App, browser: Browser) {
@@ -356,7 +366,7 @@ for (const budget of budgets) {
 }
 
 // The owner's rule for Home (2026-12-04): on a computer it never scrolls, however much it holds;
-// its tiles meet flush, keep their frames and scroll their own rows.
+// its columns meet flush, keep their frames and scroll their own rows.
 for (const [state, prepare] of [
   ["sparse", undefined],
   ["populated", stubHome],
@@ -376,27 +386,40 @@ for (const [state, prepare] of [
     ]) {
       await browser.setViewport(viewport);
       await app.open("/");
-      await expect(browser.locator('#homeRoot[data-home-ready="true"] .home-deals-snapshot')).toBeVisible();
+      await expect(browser.locator(".home-move-row").first()).toBeVisible();
       await settled(browser);
       const fit = await homeFit(browser);
       const report = `${state} ${viewport.width}x${viewport.height}: ${JSON.stringify(fit)}`;
       expectHomeFits(fit, report);
-      // The tiles reach the main region's padded edges: a wide screen leaves no empty gutter beside them.
+      // The columns reach the main region's padded edges: a wide screen leaves no empty gutter beside them.
       expect(fit.gutter, report).toBeLessThanOrEqual(1);
     }
   });
+
+/** A sheet narrower than the day rail's room tucks Today's Schedule behind a header button. */
+async function showSchedule(browser: Browser) {
+  await expect(browser.locator(".home-move-row").first()).toBeVisible();
+  const toggle = browser.locator('.home-schedule-toggle[aria-expanded="false"]');
+  const tucked = await browser.evaluate(() => {
+    const button = document.querySelector<HTMLElement>('.home-schedule-toggle[aria-expanded="false"]');
+    return Boolean(button?.getClientRects().length);
+  });
+  if (tucked) await toggle.click();
+}
 
 type HomeFit = Awaited<ReturnType<typeof homeFit>>;
 function homeFit(browser: Browser) {
   return browser.evaluate(() => {
     const slot = document.getElementById("appMainSlot");
-    const gridElement = document.querySelector(".home-bento-grid");
+    const gridElement = document.querySelector(".home-workspace");
     const grid = gridElement?.getBoundingClientRect();
     const gaps = gridElement && getComputedStyle(gridElement);
     const halfRow = gaps ? (Number.parseFloat(gaps.rowGap) || 0) / 2 : 0;
     const halfColumn = gaps ? (Number.parseFloat(gaps.columnGap) || 0) / 2 : 0;
-    const tiles = [...document.querySelectorAll(".home-bento-grid > *")].map((tile) => tile.getBoundingClientRect());
-    // Each tile owns half of the gap around it, so separated cards still tile the grid without holes.
+    const tiles = [...document.querySelectorAll(".home-workspace > *")]
+      .filter((column) => getComputedStyle(column).position !== "absolute")
+      .map((column) => column.getBoundingClientRect());
+    // Each column owns half of the gap around it, so separated columns still tile the workspace without holes.
     const footprint = (tile: DOMRect) =>
       grid
         ? Math.max(0, Math.min(tile.right + halfColumn, grid.right) - Math.max(tile.left - halfColumn, grid.left)) *
@@ -413,7 +436,7 @@ function homeFit(browser: Browser) {
       gridHeight: grid?.height ?? 0,
       gutter: grid ? Math.max(grid.left - left, right - grid.right) : Number.POSITIVE_INFINITY,
       spill: Math.max(0, ...tiles.map((tile) => tile.bottom - (grid?.bottom ?? 0))),
-      // Tiles and their shared gaps cover the grid: an omitted tile leaves a hole.
+      // Columns and their shared gaps cover the workspace: an omitted column leaves a hole.
       cover: grid ? tiles.reduce((sum, tile) => sum + footprint(tile), 0) / (grid.width * grid.height) : 0,
     };
   });
@@ -778,9 +801,9 @@ test("B8 Calendar shows the whole month on a computer and opens on the agenda on
   retries: 0,
 }, async ({ app, browser }) => {
   await app.open("/calendar");
-  await expect(browser.locator("#calGrid, #calListLayout").first()).toBeAttached();
+  await expect(browser.locator("#calGrid, #calAgenda").first()).toBeAttached();
   if (await isPhone(browser)) {
-    await expect(browser.locator("#calListLayout")).toBeVisible();
+    await expect(browser.locator("#calAgenda")).toBeVisible();
     return;
   }
   await expect(browser.locator(".cal-day-open").first()).toBeVisible();
@@ -842,7 +865,7 @@ for (const [state, board] of [
     ]) {
       await browser.setViewport(viewport);
       await app.open("/deals");
-      await expect(browser.locator(".board-actions #addDealOpen")).toBeVisible();
+      await expect(browser.locator("#addDealOpen")).toBeVisible();
       await settled(browser);
       // The sparse board must hold two local deals, or it measures an empty board.
       if (state === "sparse") expect(await browser.locator("#kanban .kanban-column .kanban-card").count()).toBe(2);
@@ -865,16 +888,19 @@ test("B2 Deals board keeps an open Closed and Parked inside a computer screen", 
   await browser.setViewport(viewport);
   await app.open("/deals");
   await expect(browser.locator(".kanban-column .kanban-card").first()).toBeVisible();
-  await browser.locator('[data-collapse-stage="closed"]').click();
-  await browser.locator("#parkedToggle").click();
-  await expect(browser.locator('[data-column="closed"][data-collapsed="false"] .kanban-card').first()).toBeVisible();
-  await expect(browser.locator(".parked-lane[open] .kanban-card").first()).toBeVisible();
+  // Display options shows the Parked and Closed lanes beside the phases.
+  await browser.locator("#dealDisplayOpen").click();
+  // The Lanes choices are Parked, then Closed.
+  const lanes = browser.locator('#dealDisplay .deals-checkbox-field [role="checkbox"]');
+  await lanes.nth(0).click();
+  await lanes.nth(1).click();
+  await browser.keyboard.press("Escape");
+  await expect(browser.locator('[data-column="closed"] .kanban-card').first()).toBeVisible();
+  await expect(browser.locator('[data-column="parked"] .kanban-card').first()).toBeVisible();
   await settled(browser);
   const fit = await boardFit(browser);
   const report = `open Closed and Parked ${viewport.width}x${viewport.height}: ${JSON.stringify(fit)}`;
   expectBoardFits(fit, report);
-  // Parked keeps at most a third of the screen and scrolls inside; the phase columns keep the rest.
-  expect(fit.parkedHeight, report).toBeLessThanOrEqual(viewport.height * 0.35);
   expect(fit.columnHeight, report).toBeGreaterThanOrEqual(viewport.height * 0.4);
 });
 
@@ -888,7 +914,10 @@ type BoardFit = Awaited<ReturnType<typeof boardFit>>;
 function boardFit(browser: Browser) {
   return browser.evaluate(() => {
     const slot = document.getElementById("appMainSlot");
-    const board = document.getElementById("kanban")?.getBoundingClientRect();
+    const well = document.getElementById("kanban");
+    const board = well?.getBoundingClientRect();
+    const pad = well && getComputedStyle(well);
+    const inner = (side: "Left" | "Right") => (pad ? Number.parseFloat(pad[`padding${side}`]) : 0);
     const columns = [...document.querySelectorAll("#kanban > :is(.kanban-column, .closed-column)")].map((column) =>
       column.getBoundingClientRect(),
     );
@@ -904,14 +933,16 @@ function boardFit(browser: Browser) {
       page: document.documentElement.scrollHeight - innerHeight,
       region: slot ? slot.scrollHeight - slot.clientHeight : 0,
       boardBottom: board ? board.bottom - innerHeight : Number.POSITIVE_INFINITY,
-      gutter: board ? Math.max(board.left - left, right - board.right) : Number.POSITIVE_INFINITY,
+      // The board is a well set 12px in from the sheet's edge (master spec 3.3).
+      gutter: board ? Math.max(board.left - left, right - board.right) - 12 : Number.POSITIVE_INFINITY,
       // Every column runs the full height, down to the seam above the Parked dock.
       ragged: Math.max(...heights) - Math.min(...heights),
       dockGap: bottom - Math.max(...columns.map((column) => column.bottom)),
-      // Columns and their 1px seams cover the board above the dock, with no empty space beside them.
+      // Columns and their 8px gaps cover the well inside its padding, with no empty space beside them.
       cover: board
         ? columns.reduce((sum, column) => sum + column.width * column.height, 0) /
-          ((board.width - 2) * Math.max(1, bottom - top - 1))
+          ((board.width - inner("Left") - inner("Right") - 8 * Math.max(0, columns.length - 1)) *
+            Math.max(1, bottom - top))
         : 0,
       columnHeight: Math.min(...heights),
       parkedHeight: dock?.height ?? 0,
@@ -962,7 +993,7 @@ for (const [state, path, prepare] of planStates)
       const opening = await planFit(browser);
       // The chart starts right under the tabs, however many phases came before; at 1024px the deal header wraps.
       if (viewport.width >= 1280)
-        expect(opening.firstRow, `${state} ${viewport.width}x${viewport.height}`).toBeLessThanOrEqual(200);
+        expect(opening.firstRow, `${state} ${viewport.width}x${viewport.height}`).toBeLessThanOrEqual(dealTop);
       await expandPlan(browser);
       const fit = await planFit(browser);
       const report = `${state} ${viewport.width}x${viewport.height}: ${JSON.stringify({ opening, fit })}`;
@@ -1307,9 +1338,7 @@ function planContrast(browser: Browser) {
           style.outlineStyle === "none" ? firstColor(style.boxShadow) : style.outlineColor,
         );
       }),
-      ...all(".timeline-phase-bar").map((bar) =>
-        mark("expected phase", firstColor(getComputedStyle(bar).backgroundImage)),
-      ),
+      ...all(".timeline-phase-bar").map((bar) => mark("expected phase", getComputedStyle(bar).borderTopColor)),
       ...all(".timeline-phase-spent").map((bar) => mark("recorded phase", getComputedStyle(bar).backgroundColor)),
       ...all('.timeline-diamond[data-state="confirmed"]').map((date) =>
         mark("date", getComputedStyle(date).backgroundColor),
@@ -1894,7 +1923,8 @@ test("B4 a new Ask Doc chat shows one line under the top bar and the composer at
   await expect(browser.locator(".doc-chat__empty")).toBeVisible();
   const place = await browser.evaluate(() => ({
     line: Math.round(document.querySelector(".doc-chat__empty")?.getBoundingClientRect().top ?? 9999),
-    composer: Math.round(document.querySelector("#docQuestion")?.getBoundingClientRect().bottom ?? 0),
+    // The composer is the field with its tools row (Send, attach) beneath it.
+    composer: Math.round(document.querySelector(".doc-chat__composer")?.getBoundingClientRect().bottom ?? 0),
     fold: innerHeight,
   }));
   expect(place.line, JSON.stringify(place)).toBeLessThanOrEqual(160);
@@ -2200,10 +2230,12 @@ test("ended Home appointments remain readable in every theme", {
     },
     reminders: { state: "empty", late: [], upcoming: [] },
   });
+  // A phone shows only the next meeting, in its Next strip (master spec 3.2), so ended appointments are a computer's.
+  if (await isPhone(browser)) return;
   await app.open("/");
-  const row = ".home-today-row[data-ended]";
-  await expect(browser.locator(`${row} .home-today-title`).first()).toBeVisible();
-  await expect(browser.locator(".home-bento-tile:has(.home-today-row) .home-tile-status").first()).toBeVisible();
+  const row = ".home-day-rail .home-today-row[data-ended]";
+  await showSchedule(browser);
+  await expect(browser.locator(`${row} .v2-row-title`).first()).toBeVisible();
   await settled(browser);
   const point = await browser.evaluate((selector) => {
     const summary = document.querySelector(`${selector} summary`);
@@ -2241,7 +2273,7 @@ test("ended Home appointments remain readable in every theme", {
           return getComputedStyle(element).opacity;
         }, row);
         expect(opacity, label).toBe("1");
-        for (const part of [".home-today-time", ".home-today-title", ".home-today-context", ".home-today-mark"]) {
+        for (const part of [".home-today-time", ".v2-row-title", ".home-event-record", ".v2-tag"]) {
           const contrast = await textContrast(browser, `${row} ${part}`);
           expect(contrast.ratio, `${label} ${part} ${JSON.stringify(contrast)}`).toBeGreaterThanOrEqual(4.5);
         }
@@ -2275,7 +2307,8 @@ test("Home appointment summaries draw a 3:1 focus ring in every theme", {
   ]) {
     await browser.setViewport(viewport);
     await app.open("/");
-    const summaries = browser.locator(".home-today-row > summary");
+    await showSchedule(browser);
+    const summaries = browser.locator(".home-day-rail .home-today-row > summary");
     await expect(summaries.first()).toBeVisible();
     await settled(browser);
     for (const [theme, assist] of [
@@ -2294,7 +2327,7 @@ test("Home appointment summaries draw a 3:1 focus ring in every theme", {
       );
       for (let index = 0; index < (await summaries.count()); index++) {
         await browser.evaluate((index) => {
-          document.querySelectorAll<HTMLElement>(".home-today-row > summary")[index]?.focus();
+          document.querySelectorAll<HTMLElement>(".home-day-rail .home-today-row > summary")[index]?.focus();
           return null;
         }, index);
         await browser.keyboard.press("Shift+Tab");

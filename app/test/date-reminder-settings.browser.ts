@@ -158,6 +158,7 @@ async function mountHostPage(
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Settings · Contract-date warnings</title>
   <link rel="stylesheet" href="/css/tokens.css">
+  <link rel="stylesheet" href="/css/primitives.css">
   <link rel="stylesheet" href="/css/system.css">
   <link rel="stylesheet" href="/css/settings.css">
   <link rel="stylesheet" href="/css/date-reminder-settings.css">
@@ -213,6 +214,8 @@ window.reminderSettingsHandle = mountDateReminderSettings(root, partnerName ? { 
 
 async function axeViolations(page: Page) {
   await page.addScriptTag({ path: "node_modules/axe-core/axe.min.js" });
+  // A Save that just turned primary is mid-fade; axe must read the settled colours.
+  await page.evaluate(() => Promise.all(document.getAnimations().map((animation) => animation.finished)));
   return page.evaluate(async () => {
     const axe: unknown = Reflect.get(window, "axe");
     if (typeof axe !== "object" || axe === null || !("run" in axe) || typeof axe.run !== "function") {

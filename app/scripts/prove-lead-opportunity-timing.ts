@@ -209,7 +209,12 @@ export async function prove({
             await active.screenshot({ path: `${screenshotDir}/${width}-${theme}-${timing.status}.png` });
           await active.keyboard.press("Escape");
           await active.locator("#leadDetail").waitFor({ state: "hidden", timeout: remaining() });
-          assert.equal(await button.evaluate((node) => node === document.activeElement), true);
+          // Lead detail returns focus in its queued close event, after the board has redrawn the row.
+          await active.waitForFunction(
+            (id) => document.activeElement === document.querySelector(`[data-open="${CSS.escape(id)}"]`),
+            lead.id,
+            { timeout: remaining() },
+          );
         }
       }
     assert.equal((await readAppRelease(origin, { timeoutMs: remaining() })).source_commit, release.source_commit);

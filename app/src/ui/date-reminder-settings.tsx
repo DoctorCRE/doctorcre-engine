@@ -310,6 +310,12 @@ function formatEffectiveFrom(value: string | null): string | null {
   return centralTimestamp.format(parsed);
 }
 
+function settingsStatus(kind: ViewState["kind"], saving: boolean, notice: string): string {
+  if (kind === "loading") return "Loading contract-date warning settings…";
+  if (kind === "error") return "Couldn’t load contract-date warning settings.";
+  return saving ? "Saving…" : notice;
+}
+
 function DateReminderSettings({ request, partnerName }: DateReminderSettingsOptions) {
   const [view, setView] = useState<ViewState>({ kind: "loading" });
   const [saving, setSaving] = useState(false);
@@ -490,15 +496,9 @@ function DateReminderSettings({ request, partnerName }: DateReminderSettingsOpti
   }
 
   const effectiveLabel = view.kind === "ready" ? formatEffectiveFrom(view.saved.effective_from) : null;
+  const changed = view.kind === "ready" && JSON.stringify(view.draft) !== JSON.stringify(draftFromSaved(view.saved));
   const headingId = "dateReminderSettingsTitle";
-  const statusText =
-    view.kind === "loading"
-      ? "Loading contract-date warning settings…"
-      : view.kind === "error"
-        ? "Couldn’t load contract-date warning settings."
-        : saving
-          ? "Saving…"
-          : notice;
+  const statusText = settingsStatus(view.kind, saving, notice);
 
   return (
     <section
@@ -639,11 +639,20 @@ function DateReminderSettings({ request, partnerName }: DateReminderSettingsOpti
             )}
 
             <div className="pref-act">
-              <button className="btn btn-primary" type="submit" disabled={saving}>
+              <button
+                className={`v2-btn ${changed ? "v2-btn--primary" : "v2-btn--secondary"}`}
+                type="submit"
+                disabled={saving}
+              >
                 Save warning settings
               </button>
               {saveFailed && (
-                <button className="btn" type="button" disabled={saving} onClick={() => void submitSave()}>
+                <button
+                  className="v2-btn v2-btn--secondary"
+                  type="button"
+                  disabled={saving}
+                  onClick={() => void submitSave()}
+                >
                   Try again
                 </button>
               )}
@@ -654,7 +663,7 @@ function DateReminderSettings({ request, partnerName }: DateReminderSettingsOpti
 
       {view.kind === "error" && (
         <div className="pref-act">
-          <button className="btn" type="button" onClick={reloadPreferences}>
+          <button className="v2-btn v2-btn--secondary" type="button" onClick={reloadPreferences}>
             Retry
           </button>
         </div>
@@ -1054,16 +1063,34 @@ function MorningSummarySettings({ request, partnerName }: DateReminderSettingsOp
             )}
 
             <div className="pref-act">
-              <button className="btn btn-primary" type="submit" disabled={busy}>
+              <button
+                className={`v2-btn ${
+                  JSON.stringify(view.draft) !== JSON.stringify(morningDraftFromSaved(view.saved))
+                    ? "v2-btn--primary"
+                    : "v2-btn--secondary"
+                }`}
+                type="submit"
+                disabled={busy}
+              >
                 Save morning summary
               </button>
               {feedback.kind === "conflict" && (
-                <button className="btn" type="button" disabled={busy} onClick={reloadLatestSchedule}>
+                <button
+                  className="v2-btn v2-btn--secondary"
+                  type="button"
+                  disabled={busy}
+                  onClick={reloadLatestSchedule}
+                >
                   Reload
                 </button>
               )}
               {feedback.kind === "failed" && (
-                <button className="btn" type="button" disabled={busy} onClick={() => void submitSave()}>
+                <button
+                  className="v2-btn v2-btn--secondary"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void submitSave()}
+                >
                   Try again
                 </button>
               )}
@@ -1074,7 +1101,7 @@ function MorningSummarySettings({ request, partnerName }: DateReminderSettingsOp
 
       {view.kind === "error" && (
         <div className="pref-act">
-          <button className="btn" type="button" onClick={reloadFromError}>
+          <button className="v2-btn v2-btn--secondary" type="button" onClick={reloadFromError}>
             Retry
           </button>
         </div>

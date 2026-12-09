@@ -1,268 +1,128 @@
-/* Updates (notifications): page layer over css/system.css, on css/tokens.css.
- *
- *  1. From 1024px Updates is one flush surface, like Home, the Deals board and a
- *     deal's tabs: the feed and Who did what sit side by side on a hairline seam,
- *     each under one compact toolbar, and each list scrolls inside itself, so the
- *     page never does. Below 1024px they stack and the page scrolls.
- *  2. Every notification and change is one compact row: a title line that
- *     opens the row, one line of detail, and the row's own actions. Delivery,
- *     quiet hours and Details stay folded until the row is opened.
- *  3. Severity rides on a word plus a border style (action required: solid;
- *     failure: double), so it never rests on hue alone.
- *  4. Quiet hours are a state, not an error: a moon glyph and the warn role
- *     mark the quiet-now banner and each held row. A held row is marked,
- *     never hidden.
- */
+/* Updates: the header views, the band, one day-grouped list and the docked pane.
+ * Tabs, segments, tags, rows, the pane and the sheet come from css/primitives.css; this sheet adds layout.
+ * Settings loads this sheet for its captions and load states only. */
 
-.caption { margin: 0; color: var(--fg-muted); font-size: var(--font-size-1); line-height: var(--line-height-body); }
-.mono { font-family: var(--font-mono); overflow-wrap: anywhere; }
-.btn { min-height: var(--touch); }
-.as-of { color: var(--fg-muted); font-size: var(--font-size-1); white-space: nowrap; }
-.panel-head .as-of::after { content: none; }
-.as-of:empty { display: none; }
-.title-count { display: inline-flex; align-items: center; margin-inline-start: var(--space-1); padding: 1px 7px; border-radius: var(--radius-round); background: var(--surface-3); color: var(--fg-muted); font-size: 0.75rem; font-weight: var(--font-weight-strong); line-height: 1.4; font-variant-numeric: tabular-nums; }
-.title-count:empty { display: none; }
-
-/* A field, button or chip edge that holds 3:1 against the surface or the ground in every theme; the hairline would not. */
-.updates-shell, #updatesTabs { --updates-edge: color-mix(in srgb, var(--fg-quiet) 75%, var(--surface-1)); }
-.updates-shell .btn:not(.btn-primary), #updatesTabs .btn, .updates-shell :is(input, textarea, select) { border: var(--hairline-width) solid var(--updates-edge); }
-.updates-shell ::placeholder { color: var(--fg-muted); opacity: 1; }
-/* A date field keeps focus in its inner parts and its calendar button, where :focus-visible never matches the field, so a field rings while anything in it has focus. */
-.updates-shell :is(input, textarea, select):focus-within { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }
-/* A chosen view or toggle carries a strong edge and a fill, never an outline, so the focus ring always reads apart from it. */
-.updates-shell .btn[aria-pressed="true"], #updatesTabs .btn[aria-pressed="true"] { border-color: var(--fg); background: var(--surface-3); color: var(--fg); }
-/* The shell paints a uniform inset ring on borderless tabs; Updates tabs keep their own 1px full-perimeter border. */
-#updatesTabs .btn[aria-pressed="true"] { border-color: var(--fg) !important; box-shadow: none !important; }
-/* The reply or step form's save is the panel's primary action. */
-.updates-shell #updateRecord form button[type="submit"] { border-color: var(--accent-ink); background: var(--accent); color: var(--on-accent); }
-
-/* ------------------------------------------------------------- the panels */
-.updates-shell { display: grid; gap: var(--space-4); align-content: start; }
-.updates-panel { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
-.panel-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); min-height: 32px; }
-.panel-head h2 { margin: 0 auto 0 0; color: var(--fg-muted); font: var(--font-weight-strong) var(--font-size-1)/1.2 var(--font-text); }
-.panel-head .btn { min-height: 32px; padding: var(--space-1) var(--space-3); }
-.panel-head .icon-btn { width: 32px; min-width: 32px; padding: 0; color: var(--fg-muted); }
-.row-act .btn { min-height: 28px; padding: 2px var(--space-3); }
-.row-act .icon-act { width: 28px; min-width: 28px; padding: 0; color: var(--fg-muted); }
-.icon-act svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-@media (hover: hover) { :is(.panel-head .icon-btn, .row-act .icon-act):hover { background: var(--surface-2); color: var(--fg); } }
-.panel-more { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
-.panel-more:not(:has(.btn:not([hidden]), .caption:not(:empty))) { display: none; }
-.feed-as-of { margin: 0; text-align: end; }
-
-/* ---------------------------------------------------------------- the rows */
-.update-list { margin: 0; padding: 0; list-style: none; border: var(--hairline-width) solid var(--hairline); border-radius: var(--radius-3); background: var(--surface-1); }
-.update-list:empty { display: none; }
-.update-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; grid-template-areas: "title title act meta" "chip detail act ." "more more more more"; align-items: center; gap: 2px var(--space-2); padding: 6px var(--space-3); cursor: pointer; transition: background-color var(--duration-hover) var(--ease-out); }
-.update-row + .update-row { border-top: var(--hairline-width) solid var(--hairline); }
-/* Each day's rows sit under one quiet heading that stays in view while its rows scroll. */
-.day-head { position: sticky; top: 0; z-index: 1; padding: var(--space-2) var(--space-3) var(--space-1); background: var(--surface-1); color: var(--fg-muted); font-size: var(--font-size-1); font-weight: var(--font-weight-strong); }
-.day-head:not(:first-child) { border-top: var(--hairline-width) solid var(--hairline); }
-/* Unread is a dot beside the time, the way a mail list marks it, not a colored edge on every row. */
-.unread-dot { position: relative; flex: none; width: 7px; height: 7px; border-radius: var(--radius-round); background: var(--accent-ink); }
-.update-row:not([data-row]) { cursor: default; }
-/* Keep feed rows neutral at rest so severity pills and unread dots carry status cleanly without heavy row bands. */
-#feedList .update-row[data-priority="overdue"],
-#feedList .update-row[data-priority="deadline"] { background: transparent; }
-@media (hover: hover) { #feedList .update-row[data-row]:hover, .update-row[data-row]:hover { background: var(--surface-2); } }
-
-.row-title { grid-area: title; min-width: 0; margin: 0; font: var(--font-weight-regular) var(--font-size-2)/1.3 var(--font-text); }
-[data-unread] .row-title { font-weight: var(--font-weight-strong); }
-.row-toggle { display: block; width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-/* Collapsible notification rows show a quiet disclosure chevron at rest so partners can tell they expand. */
-#feedList .row-toggle[aria-expanded]::before { content: ""; display: inline-block; width: 5px; height: 5px; margin-inline-end: var(--space-2); border-right: 1.5px solid var(--fg-quiet); border-bottom: 1.5px solid var(--fg-quiet); vertical-align: 0.14em; transform: rotate(-45deg); transition: transform var(--duration-hover) var(--ease-out), border-color var(--duration-hover) var(--ease-out); }
-#feedList .row-toggle[aria-expanded="true"]::before { transform: rotate(45deg); vertical-align: 0.24em; }
-@media (hover: hover) { .update-row[data-row]:hover .row-toggle[aria-expanded]::before { border-color: var(--fg); } }
-.row-toggle:focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; border-radius: var(--radius-1); }
-/* The time is the last column, so it ends at the same edge on every row whatever the actions hold. */
-.row-meta { grid-area: meta; display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2); color: var(--fg-quiet); font-size: var(--font-size-1); font-variant-numeric: tabular-nums; white-space: nowrap; }
-#feedList .row-meta .row-clock { min-width: 7.5ch; text-align: end; }
-.update-row > .severity-chip { grid-area: chip; }
-.note-subject { grid-area: detail; min-width: 0; margin: 0; color: var(--fg-muted); font-size: var(--font-size-1); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.row-act { grid-area: act; display: flex; align-items: center; justify-content: flex-end; gap: var(--space-3); }
-.update-row:not(:has(> .severity-chip)) .note-subject { grid-column: 1 / 3; }
-.note-link { color: var(--fg-muted); font-size: var(--font-size-1); overflow-wrap: anywhere; }
-:is(.note-link a, .fold-list a, a.row-lead) { color: inherit; text-decoration: none; text-underline-offset: 3px; }
-@media (hover: hover) { :is(.note-link a, a.row-lead, .fold-list a):hover { color: var(--fg); text-decoration: underline; } }
-a.row-lead { font-weight: var(--font-weight-strong); }
-.row-more { grid-area: more; display: grid; gap: var(--space-1); padding-top: var(--space-1); cursor: auto; }
-.row-more > * { margin: 0; }
-.update-row[data-open] > .row-title .row-toggle, .update-row[data-open] > .note-subject { white-space: normal; overflow-wrap: anywhere; }
-/* A change reads "record · action" on one line; opening the row shows all of it. */
-#activityList .row-title { display: flex; align-items: baseline; }
-.row-lead { flex: 0 1 auto; max-width: 50%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.row-sep { flex: none; white-space: pre; }
-#activityList .row-toggle { flex: 1 1 0; min-width: 0; }
-.run-list { margin: 0; padding: 0; list-style: none; }
-.run-list > .update-row { padding-inline: 0; }
-.fold-list { display: grid; gap: var(--space-1); margin: 0; padding: 0; list-style: none; font-size: var(--font-size-1); }
-.fold-list > li { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 var(--space-2); }
-.fold-list .row-clock { color: var(--fg-quiet); font-variant-numeric: tabular-nums; }
-
-/* An empty list is one quiet line, never a card. */
-.update-list:has(> .empty-row) { border: 0; background: none; }
-.empty-row { padding: 0; }
-#feedState[data-state="empty"] { padding: 0; border: 0; background: none; }
-:is(#feedState[data-state="empty"], .empty-row) h3 { color: var(--fg-muted); font: var(--font-weight-regular) var(--font-size-2)/1.4 var(--font-text); }
-.note-delivery { display: grid; gap: var(--space-1); margin: 0; padding: 0; list-style: none; color: var(--fg-quiet); font-size: var(--font-size-1); font-variant-numeric: tabular-nums; }
-
-.severity-chip { display: inline-flex; align-items: center; padding: 1px var(--space-2); border: var(--hairline-width) solid var(--updates-edge); border-radius: var(--radius-round); background: var(--surface-2); color: var(--fg-muted); font-size: var(--font-size-1); font-weight: var(--font-weight-strong); line-height: 1.4; white-space: nowrap; }
-.severity-chip[data-severity="action_required"] { border-color: color-mix(in srgb, var(--status-warn) 55%, var(--surface-1)); background: color-mix(in srgb, var(--status-warn) 10%, var(--surface-1)); color: var(--status-warn-ink); }
-.severity-chip[data-severity="failure"] { border-color: color-mix(in srgb, var(--status-danger) 55%, var(--surface-1)); background: color-mix(in srgb, var(--status-danger) 10%, var(--surface-1)); color: var(--status-danger-ink); }
-.read-mark { color: var(--fg-quiet); font-size: var(--font-size-1); font-variant-numeric: tabular-nums; }
-
-/* ------------------------------------------------------------------ states
-   The shared .state-block draws the frame; this page adds the second line
-   that says what will fill the space, and hides the block once ready. */
+.caption { margin: 0; color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); }
+.btn { min-block-size: var(--touch); }
 .state-block[data-state="ready"] { display: none; }
-.state-hint { margin: 0; color: var(--fg-muted); font-size: var(--font-size-1); }
+.state-hint { margin: 0; color: var(--fg-2); font-size: var(--font-size-small); }
 .state-hint:empty { display: none; }
-.updates-shell .state-block > .btn { justify-self: start; }
+.mono { font-family: var(--font-mono); overflow-wrap: anywhere; }
+.as-of { margin: 0; white-space: nowrap; }
+.as-of:empty { display: none; }
 
-/* ------------------------------------------------------------- quiet hours */
-.quiet-banner, .quiet-mark { display: flex; align-items: center; gap: var(--space-2); color: var(--status-warn-ink); font-size: var(--font-size-1); line-height: 1.45; overflow-wrap: anywhere; }
-.quiet-banner::before, .quiet-mark::before { content: "\263E"; flex: none; font-size: var(--font-size-2); line-height: 1; }
-.quiet-banner { margin: 0; padding: var(--space-2) var(--space-3); border: var(--hairline-width) solid color-mix(in srgb, var(--status-warn) 45%, transparent); border-radius: var(--radius-2); background: color-mix(in srgb, var(--status-warn) 8%, var(--surface-1)); }
+/* ------------------------------------------------------ header and band */
+.updates-header-actions, .updates-views { display: flex; align-items: center; gap: var(--space-1); }
+.updates-page #appActionsSlot:has(.updates-header-actions) { flex: 1; margin-inline-start: var(--space-3); }
+#unreadLine:empty { display: none; }
+.updates-page #appToolsSlot { flex: 1; overflow: visible; }
+.updates-page #appToolsSlot > .updates-band { flex: 1; flex-wrap: nowrap; min-inline-size: 0; }
+.updates-tabs { flex: 0 1 auto; min-inline-size: 0; overflow-x: auto; scrollbar-width: none; }
+/* The shell wraps its tool groups; the scope strip stays one line and scrolls sideways instead. */
+#appToolsSlot > .updates-band > .updates-tabs { flex-wrap: nowrap; }
+.updates-tabs > .v2-segment { flex: none; }
+/* Outranks the shell's outside ring, which the strip's sideways scroll would clip. */
+.app-layout #updatesTabs .v2-segment:focus-visible { outline-offset: -2px; }
+.updates-tabs[hidden] { display: none; }
+[data-scope-count]:not(:empty)::before { content: " · "; }
+#markAllRead { margin-inline-start: auto; white-space: nowrap; }
+.updates-filter-panel { inline-size: 16rem; padding: var(--space-2); }
+.updates-filter-panel:popover-open { display: grid; gap: var(--space-2); }
+.updates-filter-panel label { display: grid; gap: var(--space-1); color: var(--fg-3); font-size: var(--font-size-small); }
+.updates-filter-panel .v2-field { inline-size: 100%; }
+.updates-status { display: flex; align-items: center; gap: var(--space-3); min-inline-size: 0; }
 
-/* Details: collapsed by default, a 44px summary that
- * brightens on hover and focus. Opening is a state change, so the contents
- * ease in once (opacity and transform); with motion reduced they just appear. */
-.record-details { margin-top: var(--space-2); color: var(--fg-muted); font-size: var(--font-size-1); }
-.record-details summary { display: list-item; align-content: center; min-height: var(--touch); border-radius: var(--radius-2); cursor: pointer; transition: color var(--duration-hover) var(--ease-out); }
-@media (hover: hover) { .record-details summary:hover { color: var(--fg); } }
-.record-details summary:focus-visible { color: var(--fg); outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }
-.record-details[open] > :not(summary) { animation: details-reveal var(--duration-menu) var(--ease-out) both; }
+/* ------------------------------------------------------ the list and the pane share the sheet */
+.updates-page #appMainSlot { display: flex; flex-direction: column; padding: 0; }
+.updates-shell { display: grid; flex: 1; grid-template: minmax(0, 1fr) / minmax(0, 1fr) auto; min-block-size: 0; color: var(--fg-1); }
+.updates-panel { display: flex; flex-direction: column; grid-area: 1 / 1; min-inline-size: 0; min-block-size: 0; }
+.updates-panel[hidden] { display: none; }
+.update-list { display: grid; grid-template-columns: minmax(0, 1fr); flex: 1 1 0; align-content: start; gap: 2px; min-block-size: 0; margin: 0; padding: var(--space-2) var(--space-3) var(--space-4); list-style: none; overflow: auto; scroll-padding-block-start: calc(var(--space-2) + 36px); }
+.update-list:empty { display: none; }
+/* Each day's rows sit under one quiet heading that stays in view while its rows scroll. */
+.day-head { position: sticky; inset-block-start: 0; z-index: 1; display: flex; align-items: center; min-block-size: 36px; padding-inline: var(--space-3); background-color: var(--bg-sheet); color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); font-weight: var(--font-weight-medium); }
+.update-row { min-inline-size: 0; }
+.update-row > .v2-row { position: relative; min-block-size: 52px; cursor: pointer; }
+.update-row .v2-row-title { display: flex; align-items: center; gap: var(--space-2); min-inline-size: 0; }
+.row-heading { min-inline-size: 0; margin: 0; overflow: hidden; font: inherit; white-space: nowrap; text-overflow: ellipsis; }
+.note-subject { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.update-row .v2-row-meta { min-inline-size: 0; margin: 0; }
+.row-toggle { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+/* A block toggle carries the heading's ellipsis, and focus scrolls its whole ringed row clear of the pinned day. */
+.row-heading > .row-toggle { display: block; max-inline-size: 100%; overflow: hidden; text-overflow: ellipsis; scroll-margin-block-start: var(--space-2); }
+.row-toggle::after { content: ""; position: absolute; inset: 0; border-radius: var(--radius-2); }
+.row-toggle:focus-visible { outline: none; }
+.update-row > .v2-row:has(.row-toggle:focus-visible) { box-shadow: inset 0 0 0 2px var(--focus); }
+.note-subject { flex: 0 1 auto; min-inline-size: 0; }
+.row-clock { flex: none; margin-inline-start: auto; color: var(--fg-3); font-variant-numeric: tabular-nums; }
+/* Unread is an 8px orange dot before the title. */
+.unread-dot { flex: none; inline-size: 8px; block-size: 8px; border-radius: var(--radius-round); background-color: var(--accent-mark); }
+.empty-row { padding: var(--space-2) var(--space-3); color: var(--fg-2); }
+.panel-more { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-5); }
+.panel-more:not(:has(.v2-btn:not([hidden]), .caption:not(:empty))) { display: none; }
+#feedState, #activityState { padding: var(--space-4) var(--space-5) 0; border: 0; border-radius: 0; background: none; }
+#feedState h3, #activityState h3 { margin: 0; color: var(--fg-2); font-size: var(--font-size-body); font-weight: var(--font-weight-regular); }
+#feedState[hidden], #activityState[hidden] { display: none; }
+
+/* Quiet hours are a state, not an error: a moon glyph marks the banner and each held row. */
+.quiet-banner, .quiet-mark { display: flex; align-items: center; gap: var(--space-2); color: var(--warn-ink); font-size: var(--font-size-small); line-height: var(--line-height-small); overflow-wrap: anywhere; }
+.quiet-banner::before, .quiet-mark::before { content: "\263E"; flex: none; }
+.quiet-banner { margin: var(--space-2) var(--space-5) 0; padding: var(--space-2) var(--space-3); border-radius: var(--radius-2); background-color: color-mix(in srgb, var(--warn) 14%, transparent); }
+.quiet-banner[hidden] { display: none; }
+[data-color-assist="on"] .quiet-banner { outline: 1px dashed var(--ring); outline-offset: -1px; }
+
+#updatePane:not([open]) { display: none; }
+#updatePane.v2-pane { position: static; grid-area: 1 / 2; box-sizing: border-box; inline-size: 400px; max-inline-size: none; block-size: auto; max-block-size: none; min-block-size: 0; margin: 0; padding: 0; border: 0; border-inline-start: 1px solid var(--line-1); color: var(--fg-1); }
+#updatePane.v2-sheet { box-sizing: border-box; }
+#updatePane .v2-pane-title { overflow-wrap: anywhere; }
+#updatePane .v2-pane-title:focus { outline: none; }
+#updatePane .v2-pane-title:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+#updatePaneMore { display: grid; gap: var(--space-3); margin-block-start: var(--space-4); }
+#updatePaneMore:empty { display: none; }
+#updatePaneMore > * { margin: 0; }
+.note-delivery, .fold-list { display: grid; gap: var(--space-1); margin: 0; padding: 0; list-style: none; color: var(--fg-2); font-size: var(--font-size-small); }
+.fold-list .row-clock { margin-inline-start: var(--space-1); }
+.note-link { color: var(--fg-2); overflow-wrap: anywhere; }
+.record-details { color: var(--fg-2); font-size: var(--font-size-small); }
+.record-details summary { display: list-item; align-content: center; min-block-size: var(--touch); cursor: pointer; }
+.record-details summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .record-details dl { margin: 0; }
-.record-details dt { color: var(--fg-muted); }
+.record-details dt { color: var(--fg-3); }
 .record-details dd { margin: 0 0 var(--space-2); overflow-wrap: anywhere; }
 
-/* ------------------------------------------------------------ Color Assist */
-:root[data-color-assist="on"] .severity-chip[data-severity="action_required"] { border-style: dashed; }
-:root[data-color-assist="on"] .severity-chip[data-severity="failure"] { border: 3px double var(--status-danger); }
-:root[data-color-assist="on"] #feedList .update-row[data-priority="overdue"] { background-image: repeating-linear-gradient(135deg, color-mix(in srgb, var(--status-danger) 14%, transparent) 0 2px, transparent 2px 7px); }
-:root[data-color-assist="on"] #feedList .update-row[data-priority="deadline"] { border-left-style: dashed; }
-:root[data-color-assist="on"] .quiet-banner { border-style: dashed; }
-
-@keyframes details-reveal { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
-
-/* The views ride in the top bar on one line, which the shell slides sideways when they outgrow it. */
-.updates-tabs { display: flex; flex-wrap: nowrap; gap: var(--space-1); }
-#updatesTabs .btn { flex: none; }
-/* The bar scrolls sideways and clips whatever passes its edge, so a view's ring sits just inside its border. */
-#updatesTabs .btn:focus-visible { outline-offset: calc(-2 * var(--focus-width)); }
-#updatesTabs[hidden], #filingControls[hidden] { display: none; }
-[data-scope-count]:not(:empty)::before { content: " · "; }
-#filingControls:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); }
-#filingControls label { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--fg-muted); font-size: var(--font-size-1); }
-#filingDay { min-height: var(--touch); padding-inline: var(--space-2); border-radius: var(--radius-2); background: var(--surface-2); color: var(--fg); }
-#updateRecord { min-width: 0; background: var(--surface-1); color: var(--fg); border: var(--hairline-width) solid var(--hairline); }
-#updateRecord > header { border-bottom: var(--hairline-width) solid var(--hairline); }
-/* The shared panel's own controls, Close, Open as page and Retry, are plain buttons; here they read as the page's bordered buttons. */
-#updateRecord button:not(.btn) { display: inline-flex; align-items: center; min-height: var(--touch); padding: var(--space-1) var(--space-3); border: var(--hairline-width) solid var(--updates-edge); border-radius: var(--radius-2); background: var(--surface-1); color: var(--fg); font: var(--font-weight-strong) var(--font-size-1) var(--font-text); cursor: pointer; }
-@media (hover: hover) { #updateRecord button:not(.btn):hover { background: var(--surface-2); } }
-#updateRecord h1 { flex: 1 0 100%; margin: 0; font: var(--font-weight-strong) var(--font-size-3)/var(--line-height-heading) var(--font-text); overflow-wrap: anywhere; }
+/* The shared record panel takes the pane's exact place when Open record shows a record beside the list. */
+#updateRecord { grid-area: 1 / 2; }
+/* Its shared width is a share of its column, which here sizes to it; it keeps the pane's width so the list keeps its own. */
+#updateRecord:not(:modal) { inline-size: var(--pane-width, 400px); }
+.updates-shell:has(> #updateRecord[open]:not(:modal)) > #updatePane { display: none; }
 #updateRecord .shared-record-panel-body { display: grid; align-content: start; gap: var(--space-3); }
 #updateRecord .shared-record-panel-body > * { margin: 0; overflow-wrap: anywhere; }
 #updateRecord form, #updateRecord form label { display: grid; gap: var(--space-2); }
-/* Fields take the full width; Save and Cancel sit side by side under them. */
 #updateRecord form { grid-template-columns: auto auto minmax(0, 1fr); }
 #updateRecord form > label { grid-column: 1 / -1; }
-#updateRecord form textarea { width: 100%; box-sizing: border-box; border-radius: var(--radius-2); background: var(--surface-2); color: var(--fg); }
-#updateRecord form input { min-height: var(--touch); border-radius: var(--radius-2); background: var(--surface-2); color: var(--fg); }
+#updateRecord :is(form textarea, form input) { box-sizing: border-box; inline-size: 100%; min-block-size: var(--touch); padding: var(--space-1) var(--space-2); border: 1px solid var(--ring); border-radius: var(--radius-2); background-color: var(--bg-raised); color: var(--fg-1); font: inherit; }
 #updateRecord .update-panel-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+/* The record's bordered buttons need an edge that holds 3:1, which the shared hairline does not. */
+#updateRecord .btn:not(.btn-quiet, .btn-primary) { border-color: color-mix(in srgb, var(--fg-3) 85%, var(--bg-sheet)); }
+/* The date's calendar button takes focus inside the field, where :focus-visible no longer matches it. */
+#updateRecord form input[type="date"]:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
 
-/*
- * Computer: one flush surface inside the shell's inset, and the page never scrolls (owner, 2026-12-04).
- * Each panel is a toolbar over its list; the list scrolls itself and its footer stays at the panel's foot.
- */
-@media (min-width: 1024px) {
-  .has-app-layout .updates-shell {
-    grid-template: minmax(0, 1fr) / minmax(0, 1fr) minmax(300px, 36%);
-    gap: 0;
-    height: 100%;
-    min-height: 0;
-    border: var(--hairline-width) solid var(--hairline);
-    border-radius: var(--panel-radius);
-    background: var(--surface-1);
-    overflow: clip;
-  }
-  .has-app-layout .updates-shell:has(> #activityBlock[hidden]) { grid-template-columns: minmax(0, 1fr); }
-  /* An opened record takes Who did what's exact place, so the feed and its toolbar never move. */
-  .has-app-layout .updates-shell:has(> #updateRecord[open]) { grid-template-columns: minmax(0, 1fr) minmax(300px, 36%); }
-  .has-app-layout .updates-shell:has(> #updateRecord[open]) > #activityBlock { display: none; }
-  .has-app-layout .updates-panel { grid-row: 1; gap: 0; min-height: 0; }
-  .has-app-layout #activityBlock, .has-app-layout #updateRecord { border-inline-start: var(--hairline-width) solid var(--hairline); }
-  .has-app-layout .updates-shell .panel-head { flex: none; flex-wrap: nowrap; min-height: 48px; padding: var(--space-1) var(--space-2) var(--space-1) var(--space-3); border-block-end: var(--hairline-width) solid var(--hairline); }
-  .has-app-layout .updates-shell :is(#filingControls, .quiet-banner, .state-block) { flex: none; margin: 0; padding: var(--space-2) var(--space-3); border: 0; border-block-end: var(--hairline-width) solid var(--hairline); border-radius: 0; background: none; }
-  .has-app-layout .updates-shell .state-block h3 { font-size: var(--font-size-2); }
-  .has-app-layout .updates-shell .update-list {
-    container-type: scroll-state;
-    display: flex;
-    flex: 1 1 0;
-    flex-direction: column;
-    min-height: 0;
-    border: 0;
-    border-radius: 0;
-    background: none;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    scrollbar-width: none;
-    /* A control reached from the keyboard keeps its ring clear of the pinned day heading, its hairline and the lower edge. */
-    scroll-padding-block: calc(var(--space-2) + var(--space-1) + var(--font-size-1) * var(--line-height-body) + 2 * var(--hairline-width) + var(--space-2)) var(--space-2);
-  }
-  .has-app-layout .updates-shell .update-list::-webkit-scrollbar { display: none; }
-  .has-app-layout .updates-shell .update-list > * { flex: none; }
-  .has-app-layout .updates-shell .update-list:has(> .empty-row) { padding: var(--space-2) var(--space-3); }
-  .has-app-layout .updates-shell .update-row:last-child { border-block-end: var(--hairline-width) solid var(--hairline); }
-  .has-app-layout .updates-shell .row-meta { min-width: 5.5rem; }
-  .has-app-layout .updates-shell #feedList .row-meta { min-width: 7.25rem; }
-  @container scroll-state(scrollable: top) {
-    .has-app-layout .updates-shell .day-head { box-shadow: 0 var(--hairline-width) 0 var(--hairline); }
-  }
-  /* A solid fold marks rows hidden below the list's frame. */
-  .has-app-layout .updates-shell .update-list::after {
-    content: "";
-    position: sticky;
-    bottom: 0;
-    z-index: 2;
-    display: none;
-    visibility: hidden;
-    flex: none;
-    block-size: var(--hairline-width);
-    /* The negative end margin cancels the line's own height, so showing it never changes how far the list scrolls. */
-    margin-block: auto calc(-1 * var(--hairline-width));
-    background: var(--fg-quiet);
-  }
-  @container scroll-state(scrollable: top) {
-    .has-app-layout .updates-shell .update-list::after { display: block; }
-  }
-  @container scroll-state(scrollable: bottom) {
-    .has-app-layout .updates-shell .update-list::after { display: block; visibility: visible; }
-  }
-  .has-app-layout .updates-shell .panel-more { flex: none; min-height: 48px; padding: var(--space-1) var(--space-3); border-block-start: var(--hairline-width) solid var(--hairline); }
-  .has-app-layout .updates-shell .feed-as-of { flex: none; box-sizing: border-box; height: 28px; line-height: 19px; padding: var(--space-1) var(--space-3); border-block-start: var(--hairline-width) solid var(--hairline); }
-  .has-app-layout #updateRecord { grid-row: 1; inline-size: auto; height: 100%; max-height: 100%; border-block: 0; border-inline-end: 0; border-radius: 0; }
-  .has-app-layout #updateRecord > header { min-height: 48px; padding: var(--space-1) var(--space-2) var(--space-1) var(--space-3); }
-  .has-app-layout #updateRecord .shared-record-panel-body { flex: 1; min-height: 0; padding: var(--space-3); overscroll-behavior: contain; }
-}
-
-/* Phone and small screen: the page scrolls and the panels stack; an open record leads the page. */
-@media (width < 1024px) {
-  .update-row { align-items: start; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "title title title" "chip detail meta" "act act act" "more more more"; }
-  .row-act:empty { display: none; }
-  .row-act { flex-wrap: wrap; justify-content: flex-start; gap: 0 var(--space-3); }
-  #feedList .row-toggle { white-space: normal; overflow-wrap: anywhere; }
-  .updates-shell:has(> #updateRecord[open]:not(:modal)) > #activityBlock { display: none; }
-  .updates-shell > #updateRecord[open]:not(:modal) { order: -1; inline-size: auto; border-radius: var(--radius-3); }
-}
-
-/* Touch: every control and standalone link is a 44px square at least. */
-@media (pointer: coarse) {
-  .updates-shell :is(.btn, .row-act .btn, .panel-head .btn, .icon-btn, .icon-act, #updateRecord button), #updatesTabs .btn { min-width: 44px; min-height: 44px; }
-  .updates-shell :is(.panel-head .icon-btn, .row-act .icon-act) { width: 44px; }
-  .updates-shell :is(.note-link a, .fold-list a, a.row-lead, #updateRecord .shared-record-panel-body > a) { display: inline-flex; align-items: center; min-width: 44px; min-height: 44px; }
-  .updates-shell .row-toggle { display: block; align-content: center; min-height: 44px; padding-block: var(--space-1); white-space: normal; overflow-wrap: anywhere; }
-  .updates-shell :is(#filingDay, #updateRecord form input, #updateRecord form textarea) { min-height: 44px; }
-  .updates-shell .record-details summary { min-height: 44px; }
+/* ------------------------------------------------------ phone: the list scrolls the page and the pane is a sheet */
+@media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
+  .updates-page #appLayout > #appSheet:has(.updates-band) { grid-template-rows: auto auto minmax(0, 1fr) 32px; min-block-size: calc(100dvh - var(--layout-bottom)); }
+  .updates-page #appTopbar:has(.updates-header-actions) { flex-wrap: wrap; row-gap: 0; min-block-size: 52px; padding-block: var(--space-1); }
+  .updates-page #appActionsSlot:has(.updates-header-actions) { flex-basis: 100%; margin: 0; }
+  .updates-page .app-layout-tabbar { min-block-size: 44px; }
+  .updates-page #appToolsSlot { max-block-size: none; }
+  .updates-page #appToolsSlot > .updates-band { flex-wrap: wrap; }
+  .updates-page #appToolsSlot > .updates-band > .updates-tabs { flex-basis: 100%; }
+  .updates-views .v2-tab, .updates-tabs .v2-segment, #markAllRead, #updatesFilter { min-block-size: 44px; padding-inline: var(--space-2); }
+  .updates-shell { display: block; }
+  .update-list { flex: none; overflow: visible; padding-inline: var(--space-1); }
+  .update-row > .v2-row { min-block-size: 56px; }
+  /* A phone has no reading pane beside the list, so each title wraps whole instead of ending in an ellipsis. */
+  .row-heading, .row-heading > .row-toggle { white-space: normal; overflow-wrap: anywhere; }
+  .panel-more, .quiet-banner { margin-inline: var(--space-4); padding-inline: 0; }
+  #updatePane .v2-btn, #updatePane summary, #updatePane a[href] { min-block-size: 44px; }
+  #updateRecord .shared-record-panel-body a[href] { display: inline-flex; align-items: center; min-block-size: 44px; }
 }

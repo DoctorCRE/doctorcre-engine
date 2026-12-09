@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DoctorCRE primitive states</title>
+  <link rel="preload" href="/css/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/css/tokens.css">
+  <link rel="stylesheet" href="/css/primitives.css">
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: var(--space-5); color: var(--fg-1); background-color: var(--bg-app); font: var(--font-size-body)/var(--leading-body) var(--font-text); }
+    header { display: flex; align-items: center; gap: var(--space-3); }
+    h1 { margin-inline-end: auto; font-size: var(--font-size-figure); }
+    main { overflow: auto; }
+    table { border-collapse: separate; border-spacing: 0; background: var(--bg-sheet); border-radius: var(--radius-3); }
+    td, th { padding: var(--space-2); text-align: start; border-block-end: 1px solid var(--line-1); vertical-align: middle; }
+    tbody th { font-weight: var(--font-weight-medium); white-space: nowrap; }
+    td .v2-field { inline-size: 100%; }
+    td[colspan] .v2-field { inline-size: 240px; }
+    /* A still gallery: the Busy column shows its spinner without turning. */
+    .v2-spinner { animation-play-state: paused; }
+    td > .tag-set { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+    .v2-pane, .v2-sheet { inline-size: 320px; }
+    /* A computer shows every state column inside the window; a phone scrolls the matrix sideways. */
+    @media (min-width: 1024px) {
+      table { table-layout: fixed; inline-size: 100%; }
+      thead th:first-child { inline-size: 136px; }
+    }
+    .v2-pane-band, .v2-pane-actions, .v2-pane-body { padding-inline: var(--space-2); }
+    .v2-popover { min-inline-size: 140px; }
+  </style>
+  <script type="module" src="/states-gallery.js"></script>
+</head>
+<body>
+  <header>
+    <h1>Primitive states</h1>
+    <nav aria-label="Theme"><a class="v2-tab" href="/states?theme=dark">Dark</a> <a class="v2-tab" href="/states?theme=light">Light</a></nav>
+  </header>
+  <main tabindex="0" aria-label="Primitive states by state"><table><thead><tr id="stateHead"><th scope="col">Primitive</th></tr></thead><tbody id="stateRows"></tbody></table></main>
+</body>
+</html>

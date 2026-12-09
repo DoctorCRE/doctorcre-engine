@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { readFile, mkdir } from 'node:fs/promises';
 import { relationshipNetworkFixture } from '../../js/relationship-network-fixture.js';
-import { controlFloor } from '../../test/control-floor.ts';
+import { targetFloor } from './target-floor.ts';
 
 const root = new URL('../../', import.meta.url);
 const at = '2026-10-04T17:00:00Z';
@@ -55,12 +55,14 @@ for (const width of [1440, 390]) for (const theme of ['dark', 'light']) {
     test('Deals lists keep touch targets and metadata readable', async ({ page }) => {
       await page.goto('http://localhost/deals');
       await expect(page.locator('.kanban-card').first()).toBeVisible();
-      await page.locator('#dealView').selectOption('list');
-      await capture(page, 'deals-list');
-      const row = page.locator('.deal-row').filter({ hasNot: page.locator('.auto-move') }).first();
+      // A phone shows only the grouped board; the List view is a computer's.
+      const phone = width <= 760;
+      if (!phone) await page.locator('#dealView [data-view="list"]').click();
+      await capture(page, phone ? 'deals-board' : 'deals-list');
+      const row = page.locator(phone ? '.kanban-column .kanban-card' : '.deal-row').filter({ hasNot: page.locator('.auto-move') }).first();
       const target = row.getByRole('button').first();
-      expect((await target.boundingBox()).height).toBeGreaterThanOrEqual(controlFloor(width));
-      await expect(row.locator('.next-line')).toBeVisible();
+      expect((await target.boundingBox()).height).toBeGreaterThanOrEqual(targetFloor(width));
+      if (!phone) await expect(row.locator('.next-line')).toBeVisible();
       const bounds = await row.boundingBox();
       for (const slot of await row.locator('.work-card-title, .work-card-meta, .deal-stage, .deal-row-next').all()) {
         const box = await slot.boundingBox();
@@ -73,21 +75,19 @@ for (const width of [1440, 390]) for (const theme of ['dark', 'light']) {
     });
 
     test('Relationships phone opens with full distinguishable connection names', async ({ page }) => {
-      await page.goto('http://localhost/relationships?mode=live');
+      await page.goto('http://localhost/relationships?mode=live&view=list');
       await expect(page.locator('#networkNodes button').first()).toBeVisible();
       await capture(page, 'relationships');
       if (width === 390) {
-        await expect(page.locator('.relationship-graph-panel')).toBeHidden();
-        const directory = await page.locator('.relationship-directory').boundingBox();
-        const intros = await page.locator('.relationship-intros').boundingBox();
-        expect(directory.y).toBeLessThan(intros.y);
-        expect(await page.locator('.relationship-directory').evaluate(node => Boolean(node.compareDocumentPosition(document.querySelector('.relationship-intros')) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
-        const names = await page.locator('#networkNodes strong').evaluateAll(nodes => nodes.map(node => ({ text: node.textContent, fits: node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight })));
+        // A phone opens on the List; the map and referrals wait behind their tabs.
+        await expect(page.locator('#mapView')).toBeHidden();
+        await expect(page.locator('#referralsView')).toBeHidden();
+        const names = await page.locator('#networkNodes .rel-row-name').evaluateAll(nodes => nodes.map(node => ({ text: node.textContent, fits: node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight })));
         expect(names.every(name => name.fits)).toBe(true);
         expect(names.some(name => name.text.endsWith('North Partners'))).toBe(true);
         expect(names.some(name => name.text.endsWith('South Partners'))).toBe(true);
         await page.locator('#networkNodes button').first().click();
-        await expect(page.locator('.relationship-dialog')).toBeVisible();
+        await expect(page.locator('#networkDetail')).toBeVisible();
         await page.keyboard.press('Escape');
         await expect(page.locator('#networkNodes button').first()).toBeFocused();
       }

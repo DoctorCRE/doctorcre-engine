@@ -114,7 +114,7 @@ for (const width of [390, 1440]) {
     assert.ok(box);
     if (width === 390) {
       assert.equal(box.width, 390);
-      assert.equal(box.height, 800);
+      assert.equal(box.y + box.height, 800, "the phone sheet rises from the bottom edge");
       await page.locator("#draft").evaluate((field) => field.focus());
       await expect(title(page)).toBeFocused();
     } else {
@@ -740,8 +740,8 @@ for (const width of [390, 1440]) {
     const page = await open(t, width);
     await page.addStyleTag({ path: "css/workspace-business.css" });
     await page.evaluate(() => {
-      const sheet = document.createElement("section");
-      sheet.className = "record-panel";
+      const sheet = document.createElement("aside");
+      sheet.className = "v2-pane directory-pane";
       sheet.hidden = true;
       const body = document.createElement("div");
       body.className = "record-panel-body";
@@ -751,7 +751,6 @@ for (const width of [390, 1440]) {
     await click(page, "deal");
     await expect(page.locator("#record")).toHaveCSS("position", width === 390 ? "fixed" : "relative");
     await expect(page.getByRole("textbox", { name: "Record draft" }).locator("..")).toHaveCSS("display", "block");
-    await expect(page.locator("section.record-panel")).toHaveCSS("position", "fixed");
-    await expect(page.locator("section .record-panel-body")).toHaveCSS("display", "grid");
+    await expect(page.locator(".directory-pane .record-panel-body")).toHaveCSS("display", "grid");
   });
 }

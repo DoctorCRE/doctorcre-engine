@@ -5,6 +5,8 @@ import { chromium, settles, waitForAsync } from './browser-harness.mjs';
 import { ownedFixtureServer as fixtureServer } from './fixture-probe.ts';
 import { directoryFixture } from './fixtures/vendor-directory.synthetic.mjs';
 let server, origin;
+// One vendor's read, never the category summary the tabs read beside it.
+const VENDOR_RECORD=/\/api\/v1\/business\/vendors\/[0-9a-f-]{36}(?:\?|$)/;
 before(async()=>{
   server=await fixtureServer();origin=server.origin;
   await mkdir(new URL('../out/test-artifacts/w5',import.meta.url),{recursive:true});
@@ -32,43 +34,44 @@ test('V01 shared directory has neutral loading identity before its module starts
   await page.goto(`${origin}/vendors`);
   assert.equal(await page.title(), 'Records · DoctorCRE');
   assert.equal(await page.locator('#resultsTitle').textContent(), 'Records');
-  assert.equal(await page.locator('.footer').innerText(), 'DoctorCRE · Records');
 });
 for (const width of [1440, 390]) test(`V01 vendor search destination keeps Vendors identity at ${width}px`, async t => {
   const { page, errors } = await open(t, width);
   await page.goto(`${origin}/search?q=Demo&mode=fixture`);
-  await page.getByRole('link', { name: 'Demo Pensacola Buildout Contractors', exact: true }).click();
+  // A click previews a result; Enter opens its record.
+  await page.getByRole('link', { name: 'Demo Pensacola Buildout Contractors', exact: true }).press('Enter');
   await page.waitForURL(/\/vendors\?/);
   await page.waitForFunction(() => document.querySelector('#resultsTitle').textContent === 'Vendors');
   assert.equal(await page.title(), 'Vendors · DoctorCRE');
   assert.equal(await page.locator('#resultsTitle').innerText(), 'Vendors');
-  assert.equal(await page.locator('.footer').innerText(), 'DoctorCRE · Vendors');
   const context = await page.evaluate(async () => (await import('/js/doc-context.js')).pageDocContext.snapshot());
   assert.equal(context.page, 'vendors');
   assert.equal(context.label, 'Vendors');
   await page.screenshot({ animations: 'disabled', path: `out/test-artifacts/w5/vendor-search-identity-${width}.png` });
 
-  await page.goto(`${origin}/clients?all=true`);
-  await page.waitForFunction(() => document.querySelector('#resultsTitle').textContent === 'Clients / All clients');
+  await page.goto(`${origin}/clients`);
+  await page.waitForFunction(() => document.querySelector('#resultsTitle').textContent === 'Clients');
   assert.equal(await page.title(), 'Clients · DoctorCRE');
-  assert.equal(await page.locator('#resultsTitle').innerText(), 'Clients / All clients');
-  assert.equal(await page.locator('.footer').innerText(), 'DoctorCRE · Clients');
+  assert.equal(await page.locator('#resultsTitle').innerText(), 'Clients');
   const clientContext = await page.evaluate(async () => (await import('/js/doc-context.js')).pageDocContext.snapshot());
   assert.equal(clientContext.page, 'clients');
   assert.equal(clientContext.label, 'Clients');
   assert.deepEqual(errors, []);
 });
-for(const width of [1440,390])test(`W5 rendered directories, and a vendor card covering the screen as a dialog, at ${width}px`,async t=>{
+for(const width of [1440,390])test(`W5 rendered directories, and a vendor docked beside the table or in a phone sheet, at ${width}px`,async t=>{
   const h=await open(t,width),{page}=h;await page.goto(origin+'/vendors?all=true&mode=live', {waitUntil:'domcontentloaded'});await page.waitForSelector('.record-row').catch(async e=>{assert.fail(JSON.stringify({errors:h.errors,body:await page.locator('main').innerText()}));});
   assert.doesNotMatch(await page.locator('.record-row').first().innerText(), /Yours|Proven|Not recorded/);
   assert.equal(await page.locator('#pager').count(),0);assert.doesNotMatch(await page.locator('main').innerText(),/Checked a while ago|About this list|source|No filters|read again/i);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   await page.screenshot({animations:'disabled',path:`out/test-artifacts/w5/vendors-${width}.png`});
   await page.locator('.record-row').first().click();await page.waitForSelector('.relationship-section');
-  // A vendor opens as a full-screen focus view; the table behind it is out of reach until Escape.
-  assert.equal(await page.locator('#recordPanel').getAttribute('role'),'dialog');assert.equal(await page.locator('#appShell').evaluate(el=>el.inert),true);
-  const box=await page.locator('#recordPanel').boundingBox();
-  assert.ok(box.width>=width*.95,'the card takes the screen');
+  // A computer docks the vendor beside the table; a phone opens it as a bottom sheet over the list.
+  const phone=width<768,frame=page.locator(phone?'dialog#recordSheet[open]':'#recordPanel');
+  assert.equal(await page.locator('#recordPanel').evaluate(el=>el.closest('dialog:modal')!==null),phone);
+  // A re-render can cancel an entrance animation; a cancelled one has settled.
+  await frame.evaluate(node=>Promise.all(node.getAnimations({subtree:true}).map(animation=>animation.finished.catch(()=>null))));
+  const box=await frame.boundingBox();
+  assert.ok(phone?box.width>=width*.95:Math.round(box.width)===400,'the pane is 400px; a phone sheet spans the screen');
   await page.screenshot({animations:'disabled',path:`out/test-artifacts/w5/vendor-overview-${width}.png`});
   const head=await page.locator('#recordTitle').boundingBox();assert.ok(head.y>=box.y && head.y+head.height<box.y+box.height);
   assert.match(await page.locator('#recordBody').innerText(),/Loan programs|Introductions made|Suggested introductions/);
@@ -76,7 +79,7 @@ for(const width of [1440,390])test(`W5 rendered directories, and a vendor card c
   await page.locator('[data-details-key="intro-demo-intro"] summary').click();assert.match(await page.locator('[data-details-key="intro-demo-intro"]').innerText(),/Original synthetic introduction entry/);
   await page.locator('[data-details-key="entry-demo-entry"] summary').click();assert.match(await page.locator('[data-details-key="entry-demo-entry"]').innerText(),/Original synthetic email/);
   await page.screenshot({animations:'disabled',path:`out/test-artifacts/w5/vendor-detail-${width}.png`});
-  await page.keyboard.press('Escape');assert.equal(await page.locator('#recordPanel').isVisible(),false);assert.equal(await page.locator('#appShell').evaluate(el=>el.inert),false);
+  await page.keyboard.press('Escape');await page.locator('#recordPanel').waitFor({state:'hidden'});assert.equal(await page.locator('#appShell').evaluate(el=>el.inert),false);
   await page.goto(origin+'/clients?all=true', {waitUntil:'domcontentloaded'});await page.waitForSelector('.record-row');await page.screenshot({animations:'disabled',path:`out/test-artifacts/w5/clients-${width}.png`});assert.deepEqual(h.errors,[]);
 });
 for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test(`vendor drawer shows deal-history metrics with no rating at ${width}px in ${theme}`, async t => {
@@ -96,28 +99,27 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test(`ve
   assert.deepEqual(h.writes, []);
   assert.deepEqual(h.errors, []);
 });
-test('an old market bookmark opens the vendor tiles, and a vendor from there opens its card', async t => {
+test('an old market bookmark opens the vendor table, and a vendor from there opens in the pane', async t => {
   const { page } = await open(t);
   await page.goto(`${origin}/vendors?vendorView=market&vendorMarket=example`);
   await page.waitForFunction(() => document.querySelector('#resultsTitle').textContent === 'Vendors');
   assert.equal(new URL(page.url()).search, '');
-  await page.locator('a.directory-tile', { hasText: 'All vendors' }).click();
   await page.locator('.record-row').first().click();
-  await page.getByRole('dialog').waitFor();
+  await page.getByRole('complementary').locator('#recordTitle').waitFor();
   await page.keyboard.press('Escape');
-  assert.equal(await page.locator('#recordPanel').isVisible(), false);
+  await page.locator('#recordPanel').waitFor({ state: 'hidden' });
 });
 
 test('W5 filters, traversal and autonomous refresh recover without losing search',async t=>{
   const h=await open(t),{page}=h;await page.goto(origin+'/vendors?all=true&mode=live', {waitUntil:'domcontentloaded'});await page.waitForSelector('.record-row');
   await page.locator('[data-owner="dell"]').click();await page.waitForFunction(()=>document.querySelector('#resultSummary').textContent.startsWith('31 '));assert.match(h.calls.at(-1),/owner=dell/);
-  await page.locator('[data-column-sort="territory"]').click();await page.waitForFunction(()=>location.search.includes('sort=territory'));
+  await page.locator('[data-column-sort="name"]').click();await page.waitForFunction(()=>location.search.includes('sort=name'));
   const resetRead=page.waitForResponse(response=>{const url=new URL(response.url());return url.pathname==='/api/v1/business/vendors' && (url.searchParams.get('owner')||'all')==='all' && !url.searchParams.get('territory') && (url.searchParams.get('sort')||'name')==='name' && (url.searchParams.get('page')||'1')==='1';});
   await page.locator('[data-owner="all"]').click();await page.waitForFunction(()=>!location.search.includes('owner='));
-  await page.locator('[data-column-sort="territory"]').click();await resetRead;
+  await page.locator('[data-column-sort="name"]').click();await resetRead;
   await page.waitForFunction(()=>document.querySelectorAll('.record-row').length>=25 && document.querySelector('#resultSummary').textContent.startsWith('62 '));
   assert.equal(await page.locator('[data-column-sort="relationship"]').getAttribute('aria-pressed'),'true');
-  await page.evaluate(()=>{document.getElementById('listRegion').scrollTo(0,1e6);scrollTo(0,1e6);});await page.waitForFunction(()=>document.querySelectorAll('.record-row').length>25);const search=await page.locator('.search-dock').boundingBox(),mainTop=await page.locator('#appMainSlot').evaluate(n=>n.getBoundingClientRect().top);assert.ok(search.y>=mainTop&&search.y<mainTop+16);assert.ok(search.height<60);assert.doesNotMatch(page.url(),/page=/);
+  await page.evaluate(()=>{document.getElementById('listRegion').scrollTo(0,1e6);scrollTo(0,1e6);});await page.waitForFunction(()=>document.querySelectorAll('.record-row').length>25);const search=await page.locator('#searchInput').boundingBox(),listTop=await page.locator('#listRegion').evaluate(n=>n.getBoundingClientRect().top);assert.ok(search.y+search.height<=listTop,'the band stays above the scrolled table');assert.doesNotMatch(page.url(),/page=/);
   // Scrolling loads the next page only once the search's first page is the list on screen.
   const searchRead=page.waitForResponse(response=>{const url=new URL(response.url());return url.pathname==='/api/v1/business/vendors' && url.searchParams.get('q')==='Demo' && (url.searchParams.get('page')||'1')==='1';});
   await page.locator('#searchInput').fill('Demo');await page.clock.fastForward(400);await searchRead;
@@ -155,8 +157,8 @@ test('W5 reduced motion stops hover travel and pulse while keeping content visib
 
 test('W5 Clients sorts by its column names and owner without territory controls',async t=>{
  const {page,calls}=await open(t);await page.goto(origin+'/clients?all=true');await page.waitForSelector('.record-row');assert.equal(await page.locator('#territoryField').count(),0);
- for(const sort of ['status','vertical','territory','owner','recent']){await page.locator(`[data-column-sort="${sort}"]`).click();await page.waitForSelector(`[data-column-sort="${sort}"][aria-pressed="true"]`);await settles(()=>assert.ok(calls.some(url=>new URL(url).searchParams.get('sort')===sort)));}
- await page.locator('[data-owner="joe"]').click();await page.waitForFunction(()=>document.querySelector('#resultSummary').textContent==='All clients · 31 clients');
+ for(const sort of ['vertical','owner','recent']){await page.locator(`[data-column-sort="${sort}"]`).click();await page.waitForSelector(`[data-column-sort="${sort}"][aria-pressed="true"]`);await settles(()=>assert.ok(calls.some(url=>new URL(url).searchParams.get('sort')===sort)));}
+ await page.locator('[data-owner="joe"]').click();await page.waitForFunction(()=>document.querySelector('#resultSummary').textContent==='31 clients');
 });
 
 test('W5 keyboard reaches disclosures and keeps focus across a refresh',async t=>{
@@ -186,16 +188,16 @@ test('W5 failed continuous page is visible and polling retries without scroll',a
  fail=false;await page.clock.runFor(60000);await page.waitForFunction(()=>document.querySelectorAll('.record-row').length>=50);
 });
 test('W5 missing original details never displays summary as original',async t=>{
- const {page}=await open(t);await page.route('**/api/v1/business/vendors/*',r=>{const p=directoryFixture(r.request().url());p.record.relationship.recent_entries[0].detail=null;return r.fulfill({json:p});});
+ const {page}=await open(t);await page.route(VENDOR_RECORD,r=>{const p=directoryFixture(r.request().url());p.record.relationship.recent_entries[0].detail=null;return r.fulfill({json:p});});
  await page.goto(origin+'/vendors?all=true&mode=live', {waitUntil:'domcontentloaded'});await page.locator('.record-row').first().click();await page.waitForSelector('.relationship-section');assert.equal(await page.locator('[data-details-key="entry-demo-entry"]').count(),0);
 });
 test('W5 vendor business facts remain visible on the card, with no Stage or Disposition beside the relationship',async t=>{
- const {page}=await open(t);await page.route('**/api/v1/business/vendors/*',r=>{const p=directoryFixture(r.request().url());p.record.verticals=['Synthetic specialist vertical'];return r.fulfill({json:p});});
- await page.goto(origin+'/vendors?all=true&mode=live', {waitUntil:'domcontentloaded'});await page.locator('.record-row').first().click();await page.waitForSelector('.relationship-section');const body=await page.locator('#recordBody').innerText();for(const value of ['Synthetic specialist vertical','Banking'])assert.ok(body.includes(value),value);assert.doesNotMatch(body,/Stage|Disposition|Warm/);
+ const {page}=await open(t);await page.route(VENDOR_RECORD,r=>{const p=directoryFixture(r.request().url());p.record.verticals=['Synthetic specialist vertical'];return r.fulfill({json:p});});
+ await page.goto(origin+'/vendors?all=true&mode=live', {waitUntil:'domcontentloaded'});await page.locator('.record-row',{hasText:'Demo Partner 01'}).click();await page.waitForSelector('.relationship-section');const body=await page.locator('#recordBody').innerText();for(const value of ['Synthetic specialist vertical','Banking'])assert.ok(body.includes(value),value);assert.doesNotMatch(body,/Stage|Disposition|Warm/);
 });
 for(const width of [1440,390]) test(`vendor Conversations show newest notes first at ${width}px`,async t=>{
  const h=await open(t,width),{page}=h;
- await page.route('**/api/v1/business/vendors/*',r=>{
+ await page.route(VENDOR_RECORD,r=>{
   const payload=directoryFixture(r.request().url());
   payload.record.relationship.recent_entries=[
    {id:'undated',kind:'note',when:null,summary:'Synthetic undated conversation',detail:'Synthetic undated original'},
@@ -219,7 +221,7 @@ for(const width of [1440,390]) test(`vendor Conversations show newest notes firs
 
 for(const kind of ['introduced','can_introduce']) test(`vendor ${kind} notes show dated introductions newest first`,async t=>{
  const h=await open(t),{page}=h;
- await page.route('**/api/v1/business/vendors/*',r=>{
+ await page.route(VENDOR_RECORD,r=>{
   const payload=directoryFixture(r.request().url());
   payload.record.relationship.introductions=[
    {id:'undated',occurred_at:null,note:'Synthetic undated introduction'},
@@ -246,7 +248,7 @@ for(const dataset of ['clients','vendors']) test(`${dataset} record panel shows 
 });
 
 for(const dataset of ['clients','vendors']) test(`${dataset} record panel labels the owner`,async t=>{
- const {page,errors}=await open(t);await page.goto(`${origin}/${dataset}?all=true`);await page.locator('.record-row .row-name').first().click();
+ const {page,errors}=await open(t);await page.goto(`${origin}/${dataset}?all=true`);await page.locator('.record-row',{has:page.locator('.row-owner',{hasText:'Joe'})}).first().click();
  const tone=page.locator('#recordPanel .record-tone').filter({hasText:'Owner'});await tone.waitFor();
  assert.match(await tone.innerText(),/Owner\s+Joe/);
  const [owner,fact]=await page.evaluate(()=>['#recordPanel .record-tone .fact-label','#recordBody .record-field dt'].map(selector=>getComputedStyle(document.querySelector(selector)).color));
@@ -305,17 +307,19 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) {
     await page.goto(origin + '/clients?all=true&mode=live');
     await page.waitForSelector('.record-row');
     assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
-    assert.equal(await page.getByRole('link', { name: deal.name, exact: true }).getAttribute('href'), url);
-    assert.match(await page.locator('.record-row').first().innerText(), /Territory/);
+    const first = page.locator('.record-row', { hasText: 'Demo Practice 01' });
+    // A phone's two-line row leaves the open deals to the record.
+    if (width >= 768) assert.equal(await page.getByRole('link', { name: deal.name, exact: true }).getAttribute('href'), url);
+    assert.match(await first.innerText(), /Primary care/);
     assert.doesNotMatch(await page.locator('#listRegion').innerText(), /Not in the active pipeline|Not recorded:/);
     await page.screenshot({ animations: 'disabled', path: `out/test-artifacts/w5/clients-list-${width}-${theme}.png` });
-    await page.locator('.record-row').first().click();
+    await first.click();
     const panel = page.getByRole(width < 768 ? 'dialog' : 'complementary', { name: /Demo Practice 01/ });
     assert.equal(await panel.getByRole('link', { name: deal.name, exact: true }).getAttribute('href'), url);
     assert.match(await panel.innerText(), /How found\s+Cold outreach/);
     assert.match(await panel.innerText(), /\(202\) 555-0101 x45/);
     assert.match(await panel.innerText(), /\+442079460123/);
-    assert.equal(await panel.getByText('Details', { exact: true }).count(), 1);
+    assert.equal(await panel.locator('#recordBody').getByText('Details', { exact: true }).count(), 1);
     assert.doesNotMatch(await panel.innerText(), /Notes\/Demo\.md/);
     await page.screenshot({ animations: 'disabled', path: `out/test-artifacts/w5/clients-drawer-${width}-${theme}.png` });
     await panel.getByText('More', { exact: true }).click();
@@ -349,14 +353,16 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) {
     assert.equal(await unchanged.getByRole('link', { name: deal.name, exact: true }).count(), 0);
     assert.ok(contracts.length >= 3 && contracts.every(value => value === 'vendor-directory.v2'));
     await unchanged.getByRole('button', { name: 'Close record', exact: true }).click();
-    await Promise.all([page.waitForURL('**' + url), page.getByRole('link', { name: deal.name, exact: true }).click()]);
+    if (width < 768) await first.click();
+    const dealLink = width < 768 ? panel.getByRole('link', { name: deal.name, exact: true }) : page.getByRole('link', { name: deal.name, exact: true });
+    await Promise.all([page.waitForURL('**' + url), dealLink.click()]);
     assert.deepEqual(errors, []);
   });
 }
 
 for (const width of [390, 1440]) test(`vendor conversation provenance is hidden at ${width}px`, async t => {
  const {page, errors} = await open(t, width);
- await page.route('**/api/v1/business/vendors/*', r => {
+ await page.route(VENDOR_RECORD, r => {
   const payload = directoryFixture(r.request().url());
   payload.record.relationship.recent_entries = [{id:'plain', kind:'note', when:'2026-03-02T12:00:00Z', summary:"Met Alex — recovered from Alex's CARR calendar history", detail:"Met Alex — recovered from Alex's CARR calendar history\n\nMarch 2, 2026 from the historical CARR calendar read"}];
   return r.fulfill({json:payload});
@@ -372,7 +378,7 @@ for (const width of [390, 1440]) test(`vendor conversation provenance is hidden 
  assert.deepEqual(errors, []);
 });
 
-for (const width of [390, 1440]) for (const tall of [false, true]) test(`vendor keyboard traversal stays visible at ${width}px, tall dock ${tall}`, async t => {
+for (const width of [390, 1440]) test(`vendor keyboard traversal stays visible under the sticky headings at ${width}px`, async t => {
   const { page } = await open(t, width);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   const recording = JSON.parse(await readFile(new URL('./fixtures/vendor-meetings/recordings.json', import.meta.url), 'utf8'));
@@ -383,12 +389,7 @@ for (const width of [390, 1440]) for (const tall of [false, true]) test(`vendor 
   await page.waitForFunction(() => document.querySelectorAll('.record-row').length >= 50);
   await page.evaluate(() => { document.getElementById('listRegion').scrollTo(0, 1e6); scrollTo(0, 1e6); });
   await page.waitForFunction(() => document.querySelectorAll('.record-row').length === 62);
-  if (tall) await page.locator('.search-dock').evaluate(el => { el.style.paddingBottom = '160px'; });
   await page.clock.fastForward(50);
-  await page.waitForFunction(() => {
-    const dock = document.querySelector('.search-dock');
-    return parseFloat(document.documentElement.style.getPropertyValue('--search-dock-height')) === dock.getBoundingClientRect().height;
-  });
   const targets = '.record-row, .record-item > [data-quick-menu]';
   const expected = await page.locator(targets).evaluateAll(els => els.map(el => el.id));
   assert.equal(expected.length, 124, 'each of the 62 vendors has a link and Quick actions');
@@ -396,17 +397,18 @@ for (const width of [390, 1440]) for (const tall of [false, true]) test(`vendor 
   for (const key of ['Tab', 'Shift+Tab']) {
     const forward = key === 'Tab';
     const seen = [];
-    for (let i = 0; i < expected.length + 30; i++) {
+    for (let i = 0; i < expected.length + 60; i++) {
       const state = await page.evaluate(selector => {
         const el = document.activeElement;
         if (!el.matches(selector)) return { id: el.id };
-        const rect = el.getBoundingClientRect(), dock = document.querySelector('.search-dock').getBoundingClientRect();
-        const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
-        return { id: el.id, top: rect.top, bottom: rect.bottom, dockBottom: dock.bottom, height: innerHeight, hit: el.contains(hit) };
+        // A phone row's link is display: contents, so its row stands in for its box.
+        const box = (el.getBoundingClientRect().height ? el : el.closest('.record-item')).getBoundingClientRect();
+        const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+        return { id: el.id, top: box.top, bottom: box.bottom, height: innerHeight, hit: el.closest('.record-item').contains(hit) };
       }, targets);
       if ('hit' in state) {
         seen.push(state.id);
-        assert.ok(state.top >= state.dockBottom && state.bottom <= state.height && state.hit, JSON.stringify(state));
+        assert.ok(state.top >= 0 && state.bottom <= state.height && state.hit, JSON.stringify(state));
       }
       if (state.id === (forward ? expected.at(-1) : 'searchInput') && seen.length > 0) break;
       await page.keyboard.press(key);
@@ -417,28 +419,7 @@ for (const width of [390, 1440]) for (const tall of [false, true]) test(`vendor 
   await page.clock.fastForward(400);
   await page.waitForFunction(() => document.querySelectorAll('.record-row').length === 1);
   await page.locator('.record-row').click();
-  await page.getByRole('dialog', { name: 'Demo Partner 02' }).waitFor();
-});
-
-test('session invalidation disconnects the search dock observer', async t => {
-  const { page } = await open(t);
-  await page.addInitScript(() => {
-    const NativeObserver = window.ResizeObserver;
-    window.ResizeObserver = class extends NativeObserver {
-      observe(target, options) {
-        if (target.matches('.search-dock')) window.searchDockObserver = this;
-        return super.observe(target, options);
-      }
-      disconnect() {
-        if (this === window.searchDockObserver) window.searchDockDisconnected = true;
-        return super.disconnect();
-      }
-    };
-  });
-  await page.goto(origin + '/vendors?all=true&mode=live');
-  await page.waitForFunction(() => window.searchDockObserver);
-  await page.evaluate(() => window.dispatchEvent(new Event('doctorcre-session-invalidated')));
-  assert.equal(await page.evaluate(() => window.searchDockDisconnected), true);
+  await page.getByRole(width < 768 ? 'dialog' : 'complementary', { name: 'Demo Partner 02' }).waitFor();
 });
 
 test('Clients can retry unavailable activity and retain keyboard focus', async t => {
@@ -456,7 +437,7 @@ test('Clients can retry unavailable activity and retain keyboard focus', async t
     }) }] } } });
   });
   await page.goto(origin + '/clients?all=true&mode=live');
-  await page.locator('.record-row').first().click();
+  await page.locator('.record-row', { hasText: 'Demo Practice 01' }).click();
   const panel = page.getByRole('dialog', { name: /Demo Practice 01/ });
   const activity = panel.getByRole('region', { name: 'Recent activity' });
   await activity.locator('[data-state="unavailable"]').waitFor();
@@ -500,7 +481,7 @@ test('A late activity retry cannot paint another client', async t => {
     }) }] } } });
   });
   await page.goto(origin + '/clients?all=true&mode=live');
-  await page.locator('.record-row .row-name').first().click();
+  await page.locator('.record-row .row-name', { hasText: 'Demo Practice 01' }).click();
   const activity = page.getByRole('complementary', { name: /Demo Practice 01/ }).getByRole('region', { name: 'Recent activity' });
   await activity.locator('[data-state="unavailable"]').waitFor();
   assert.equal(await activity.locator('[data-state="unavailable"]').isVisible(), true, 'Activity is unavailable');
@@ -509,7 +490,7 @@ test('A late activity retry cannot paint another client', async t => {
   await retry.click();
   await started.promise;
   await page.keyboard.press('Escape');
-  await page.locator('.record-row .row-name').nth(1).click();
+  await page.locator('.record-row .row-name', { hasText: 'Demo Practice 02' }).click();
   const second = page.getByRole('complementary', { name: /Demo Practice 02/ });
   await second.getByText('Current client history').waitFor();
   pending.resolve();

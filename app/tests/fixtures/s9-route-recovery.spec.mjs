@@ -43,7 +43,7 @@ async function tourPage(page, { accepted = false, failedLibrary = false } = {}) 
   return { recover() { fail = false; } };
 }
 
-for (const theme of ['light', 'dark']) test(`Leads mobile keeps stage context and switches past 43 New cards in ${theme}`, async ({ page }) => {
+for (const theme of ['light', 'dark']) test(`Leads mobile keeps stage context and switches past 43 New leads in ${theme}`, async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.addInitScript(theme => localStorage.setItem('doctorcre.visual-preferences', JSON.stringify({theme})), theme);
   await routeLeads(page, { getBoard() {
@@ -52,37 +52,37 @@ for (const theme of ['light', 'dark']) test(`Leads mobile keeps stage context an
     return board;
   } });
   await page.goto('http://localhost/leads?mode=live');
-  const stage = page.getByRole('combobox', { name: 'Board stage' });
-  await expect(stage).toBeVisible();
-  await expect(stage).toHaveValue('');
-  await expect(page.locator('.lead-card:visible')).toHaveCount(10);
+  // A phone lists every lead grouped by stage; the stage choice lives in Filter.
+  const rows = page.locator('#leadBoard [data-open]:visible');
+  const filter = page.getByRole('button', { name: 'Filter', exact: true });
+  const stage = page.getByRole('combobox', { name: 'Stage', exact: true });
+  const chooseStage = async value => {
+    await filter.click();
+    await stage.selectOption(value);
+    await page.keyboard.press('Escape');
+    await expect(stage).toBeHidden();
+  };
+  await expect(rows).toHaveCount(48);
   await expect(page.locator('#filterSummary')).toHaveText('48 matching leads');
   await expect(page.locator('#leadCount')).toHaveText('48 leads');
-  await stage.selectOption('new');
-  await page.getByRole('button', { name: 'Show all 43 New leads', exact: true }).click();
-  await expect(page.locator('.lead-card:visible')).toHaveCount(43);
+  await chooseStage('new');
+  await expect(rows).toHaveCount(43);
   await expect(page.locator('#leadCount')).toHaveText('43 leads');
-  await expect(page.locator('.stage-column:visible')).toHaveCount(1);
-  await expect(page.locator('.stage-column:visible')).toHaveAttribute('data-stage', 'new');
+  await expect(page.locator('#leadBoard').getByRole('heading', { level: 2 })).toHaveText([/^New\s*43$/]);
   await expect(page.locator('body')).toHaveClass(/has-app-layout/);
-  const distantCard = page.locator('#leadBoard .stage-column:visible .lead-card').nth(30);
-  // Resolve the card during the scroll: map readiness can replace the board's cards.
-  await page.locator('#leadBoard').evaluate(board => board.querySelectorAll('.lead-card')[30].scrollIntoView());
-  await expect(distantCard).toBeInViewport();
-  await expect(stage).toBeInViewport();
-  expect(await stage.evaluate(node => {
-    const rect = node.getBoundingClientRect();
-    return document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) === node;
-  })).toBe(true);
-  await stage.selectOption('qualified');
-  await expect(page.locator('.stage-column:visible')).toHaveAttribute('data-stage', 'qualified');
-  await expect(stage).toBeInViewport();
+  const distantRow = rows.nth(30);
+  await distantRow.evaluate(row => row.scrollIntoView());
+  await expect(distantRow).toBeInViewport();
+  await expect(page.locator('#leadCount')).toHaveText('43 leads');
+  await chooseStage('qualified');
+  await expect(page.locator('#leadBoard').getByRole('heading', { level: 2 })).toHaveText([/^Qualified\s*1$/]);
   await expect(page.locator('#leadCount')).toHaveText('1 lead');
   await page.locator('#marketCounts button').filter({ hasText: 'Gulf Breeze' }).click();
+  await filter.click();
   await expect(stage).toHaveValue('qualified');
-  await expect(page.locator('.stage-column:visible')).toHaveAttribute('data-stage', 'qualified');
-  await expect(page.locator('.lead-card:visible')).toHaveCount(1);
-  await expect(page.locator('#leadBoard .lead-card')).toHaveAttribute('data-lead-id', id(8));
+  await page.keyboard.press('Escape');
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toHaveAttribute('data-open', id(8));
 });
 
 for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test(`Itinerary draft prioritizes editing and folds excluded stops at ${width} ${theme}`, async ({ page }) => {

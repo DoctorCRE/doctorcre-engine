@@ -5,7 +5,9 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <title>Knowledge · DoctorCRE</title>
   <script src="/js/theme-boot.js"></script>
+  <link rel="preload" href="/css/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/css/tokens.css">
+  <link rel="stylesheet" href="/css/primitives.css">
   <link rel="stylesheet" href="/css/system.css">
   <link rel="stylesheet" href="/css/app-shell.css">
   <link rel="stylesheet" href="/css/knowledge.css">
@@ -16,9 +18,9 @@
   <a class="skip" href="#main">Skip to knowledge</a>
   <main id="main" class="knowledge">
     <h1 data-layout-slot="title">Knowledge</h1>
-    <div class="page-views" role="tablist" aria-label="Knowledge views" data-layout-slot="tabs">
-      <button type="button" role="tab" id="knowledgeTabRevisions" aria-controls="knowledgeReview" aria-selected="true">Revisions</button>
-      <button type="button" role="tab" id="knowledgeTabPlaybook" aria-controls="dealPlaybook" aria-selected="false" tabindex="-1">Workflow playbook</button>
+    <div class="knowledge-tabs" role="tablist" aria-label="Knowledge views" data-layout-slot="actions">
+      <button class="v2-tab" type="button" role="tab" id="knowledgeTabRevisions" aria-controls="knowledgeReview" aria-selected="true">Revisions</button>
+      <button class="v2-tab" type="button" role="tab" id="knowledgeTabPlaybook" aria-controls="dealPlaybook" aria-selected="false" tabindex="-1">Workflow playbook</button>
     </div>
     <div id="knowledgeReview" role="tabpanel" aria-labelledby="knowledgeTabRevisions"></div>
     <div id="dealPlaybook" role="tabpanel" aria-labelledby="knowledgeTabPlaybook" hidden></div>

@@ -70,7 +70,7 @@ test('Quiet vendors is a filter on the same vendor list that a second press remo
   const quiet=parseViewState('/vendors','?quiet=true&owner=dell').query;
   assert.equal(quiet.quiet,'true');
   assert.equal(new URL(listRequestUrl(quiet),'http://demo.example').searchParams.get('quiet'),'true');
-  assert.equal(filterChips(quiet).some(chip=>chip.key==='quiet'),false,'Quiet is its own filter, not a chip');
+  assert.equal(filterChips(quiet).find(chip=>chip.key==='quiet')?.reset,'','Quiet is chosen under Filter and removed from its chip');
   const all={...quiet,quiet:''};
   assert.equal(new URL(viewHref(all),'http://demo.example').searchParams.has('quiet'),false);
   assert.equal(sameQuery(quiet,all),false);
@@ -93,6 +93,8 @@ import { updatedLabel } from '../js/auto-refresh.mjs';
 import { renderEvidence } from '../js/correspondence.js';
 import { privateSession } from '../js/private-session.js';
 import { linkedRecordNodes } from '../src/ui/record-links.ts';
+import { icon } from '../src/ui/primitives/icons.ts';
+import { TOUCH_LAYOUT } from '../js/touch-layout.js';
 
 import { dom as createDom, sameChildren } from "../src/ui/dom.ts";
 
@@ -119,7 +121,9 @@ const page = readFileSync(new URL('../business.html', import.meta.url), 'utf8');
 function setup(dataset, locale = 'en-US') {
   const dom = openDom(page, { url: `https://example.test/${dataset}`, runScripts: 'outside-only' });
   const { window } = dom;
-  Object.assign(window, model, { activityCopy, updatedLabel, renderEvidence, BUSINESS_TIME_ZONE, relationshipMark, createDom, sameChildren, phoneLabel, withoutRecordCodes, linkedRecordNodes, privateSession, resolveDealroomBoot: () => ({ mode: 'fixture' }) });
+  Object.assign(window, model, { activityCopy, updatedLabel, renderEvidence, BUSINESS_TIME_ZONE, relationshipMark, createDom, sameChildren, phoneLabel, withoutRecordCodes, linkedRecordNodes, privateSession, TOUCH_LAYOUT, resolveDealroomBoot: () => ({ mode: 'fixture' }) });
+  // The icon helper draws into the global document, which here is the page's.
+  window.icon = (name) => { globalThis.document = window.document; try { return icon(name); } finally { delete globalThis.document; } };
   window.matchMedia = () => Object.assign(new window.EventTarget(), { matches: false });
   // Emulate a browser whose default clock is 24-hour without changing the
   // renderer. Explicit locales and clock options still reach native Intl.
@@ -199,9 +203,11 @@ for (const dataset of ['clients', 'vendors']) {
         assert.ok(app.formatMoment(value).includes(expected), app.formatMoment(value));
       }
       document.querySelector('#recordList').replaceChildren(app.rowHtml(dataset, row, null));
-      assert.match(document.querySelector('.row-updated').textContent, /\b(?:AM|PM)\b/);
+      // A client row says when it was updated; a vendor row says when it was last contacted.
       if (dataset === 'vendors') {
         assert.equal(document.querySelector('.contact-note time').textContent, 'Sep 30, 2026');
+      } else {
+        assert.match(document.querySelector('.row-updated').textContent, /\b(?:AM|PM)\b/);
       }
       app.view.recordId = payload.record.id;
       app.view.record = { status: 'ready', payload };

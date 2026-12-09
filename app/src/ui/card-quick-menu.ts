@@ -71,6 +71,7 @@ function place(menu: HTMLElement, x: number, y: number) {
   const top = Math.max(EDGE_PX, Math.min(below ? y : y - box.height, height - box.height - EDGE_PX));
   menu.style.left = `${Math.round(left)}px`;
   menu.style.top = `${Math.round(top)}px`;
+  menu.style.setProperty("--popover-origin", `${top < y ? "bottom" : "top"} ${left < x ? "right" : "left"}`);
 }
 
 export function bindCardQuickMenu(root: HTMLElement, options: QuickMenuOptions): () => void {
@@ -127,13 +128,16 @@ export function bindCardQuickMenu(root: HTMLElement, options: QuickMenuOptions):
   const open = (card: HTMLElement, actions: QuickAction[], at: { x: number; y: number } | null) => {
     closeMenu();
     const menu = doc.createElement("div");
-    menu.className = "card-quick-menu";
+    menu.className = "card-quick-menu v2-popover";
+    // A manual popover sits fixed in the top layer, above sheets and the pane; the menu closes itself.
+    menu.popover = "manual";
     menu.setAttribute("role", "menu");
     const name = (options.name?.(card) ?? card.getAttribute("aria-label") ?? card.textContent ?? "").trim();
     menu.setAttribute("aria-label", `Actions for ${name}`);
     for (const action of actions) {
       const item = doc.createElement("button");
       item.type = "button";
+      item.classList.add("v2-menu-item");
       item.setAttribute("role", "menuitem");
       item.tabIndex = -1;
       item.textContent = action.label;
@@ -172,6 +176,7 @@ export function bindCardQuickMenu(root: HTMLElement, options: QuickMenuOptions):
       return target?.isConnected ? target : card;
     };
     doc.body.append(menu);
+    menu.showPopover();
     const anchor = card.getBoundingClientRect();
     current = { root, card, menu, focusTarget, anchor };
     root.dataset.quickMenuOpen = "true";

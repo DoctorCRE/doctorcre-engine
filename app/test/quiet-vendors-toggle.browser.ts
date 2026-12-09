@@ -37,9 +37,14 @@ test("Quiet narrows the same list in place and a second press shows every vendor
   await rows.first().waitFor();
   const all = await rows.count();
 
-  const toggle = page.getByRole("button", { name: /^Quiet/ });
+  // Quiet is a choice in the Filter menu.
+  const toggle = page.locator("#filterMenu").getByRole("button", { name: /^Quiet/, includeHidden: true });
+  const pressQuiet = async () => {
+    if (!(await toggle.isVisible())) await page.getByRole("button", { name: "Filter", exact: true }).click();
+    await toggle.click();
+  };
   assert.equal(await toggle.getAttribute("aria-pressed"), "false");
-  await toggle.click();
+  await pressQuiet();
   await page.waitForURL(/quiet=true/);
   const quiet = Math.ceil(all / 3);
   await page.waitForFunction((count) => document.querySelectorAll(".record-row").length === count, quiet);
@@ -47,7 +52,7 @@ test("Quiet narrows the same list in place and a second press shows every vendor
   assert.equal(await page.getByRole("region", { name: "Quiet vendor follow-ups" }).count(), 0, "no separate section");
   await page.screenshot({ path: `${shots}/quiet-on-1440.png` });
 
-  await toggle.click();
+  await pressQuiet();
   await page.waitForURL((url) => !url.searchParams.has("quiet"));
   await page.waitForFunction((count) => document.querySelectorAll(".record-row").length === count, all);
   assert.equal(await toggle.getAttribute("aria-pressed"), "false");

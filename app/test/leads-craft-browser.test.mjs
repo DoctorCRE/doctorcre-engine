@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { chromium, settles } from './browser-harness.mjs';
-import { routeLeads } from './leads-browser-fixture.mjs';
+import { chooseFilter, routeLeads } from './leads-browser-fixture.mjs';
 import { detail, id, workspace } from './leads-workspace-fixture.mjs';
 
 const require = createRequire(import.meta.url);
@@ -194,7 +194,7 @@ for (const width of [768, 1280, 1440]) for (const theme of ['light', 'dark']) {
         stages: [...document.querySelectorAll('.stage-column')].map(box).filter(r => r.width),
         names: [...document.querySelectorAll('.lead-card h3')].map(box),
         territory: box(document.querySelector('.territory')),
-        todayHidden: document.querySelector('#appToday').inert,
+        todayHidden: document.querySelector('#appToday')?.inert ?? true,
         overflow: document.documentElement.scrollWidth > innerWidth,
       };
     });
@@ -224,15 +224,16 @@ test('Filtered-empty Leads explains the result and resets every filter without a
   await routeLeads(page, { onWrite: value => writes.push(value) });
   await page.goto('http://localhost/leads');
   await page.locator('.lead-card').first().waitFor();
-  await page.locator('#stageFilter').selectOption('archived');
-  await page.locator('#ownerFilter').selectOption('example-partner');
-  await page.locator('#marketFilter').selectOption('Pensacola, FL');
+  await chooseFilter(page, 'stage', 'archived');
+  await chooseFilter(page, 'owner', 'example-partner');
+  await chooseFilter(page, 'market', 'Pensacola, FL');
   await page.locator('#leadSearch').fill('no-synthetic-match');
   await capture(page, '768-empty');
   assert.match(await page.locator('#leadBoard').innerText(), /No leads match these filters\./);
   await page.getByRole('button', { name: 'Reset filters', exact: true }).click();
-  for (const selector of ['#leadSearch', '#stageFilter', '#ownerFilter', '#marketFilter']) assert.equal(await page.locator(selector).inputValue(), '');
-  assert.equal(await page.locator('.lead-card:visible').count(), 10);
+  for (const selector of ['#leadSearch', '#stageFilter', '#marketFilter']) assert.equal(await page.locator(selector).inputValue(), '');
+  assert.equal(await page.locator('#ownerScope [data-owner=""]').getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.locator('.lead-card:visible').count(), 9, 'five lanes; Nurture waits in the list');
   assert.deepEqual(writes, []);
 });
 

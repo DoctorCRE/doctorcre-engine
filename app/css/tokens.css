@@ -1,49 +1,87 @@
-/* DoctorCRE V2 tokens: the one place a colour, size, face or duration is set.
- *
- * Calm neutral surfaces, real dark and light themes, one restrained accent
- * (CARR orange, only on the primary action and the focus ring), one text face
- * on five sizes, and quiet hairlines used sparingly. Every other stylesheet
- * reads these roles and never writes a raw value.
- *
- * Theme travels on <html>: data-theme="dark|light", data-color-assist="on",
- * data-motion="reduced". js/theme-boot.js sets them before first paint and
- * js/shell.js keeps them current.
- */
+@font-face {
+  font-family: "Inter";
+  src: url("/css/fonts/InterVariable.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
 
 :root {
   color-scheme: dark;
+  /* surfaces */
+  --bg-app: #0e1013;      /* ground: sidebar, board wells */
+  --bg-sheet: #14171b;    /* the one content sheet */
+  --bg-raised: #1a1e23;   /* cards in wells, fields */
+  --bg-overlay: #1f242a;  /* popovers, menus, sheets, toasts */
+  --bg-thumb: rgba(255,255,255,.10); /* selected segment */
 
-  /* Dark: a low-chroma deep navy-tinted neutral, never pure black. */
-  --ground: #111419;
-  --surface-1: #1a1e27;
-  --surface-2: #222833;
-  --surface-3: #283040;
-  --hairline: #2b3240;
-  --hairline-strong: #414b5c;
-  --fg: #e3e7ed;
-  --fg-muted: #b9c1cc;
-  --fg-quiet: #a3acb8;
-  --placeholder: var(--fg-quiet);
-  --field-border: #76808f;
-  --scrim: rgba(6, 9, 14, 0.72);
+  /* text */
+  --fg-1: #e6e8eb;  /* primary */
+  --fg-2: #aab1bb;  /* secondary */
+  --fg-3: #868e99;  /* tertiary: labels, counts, meta */
+  --fg-4: #666d77;  /* disabled only */
 
+  /* lines */
+  --line-1: rgba(255,255,255,.065); /* dividers, card rest edge */
+  --line-2: rgba(255,255,255,.11);  /* overlay edge */
+  --card-edge: var(--line-1);       /* card rest edge; light wells need the stronger line */
+  --ring: #747c88;                  /* selected, field edge */
+
+  --ring-on-state: #7d8591;
+
+  /* state layers */
+  --fill: rgba(255,255,255,.06);     /* secondary button, tag, segmented track */
+  --hover: rgba(255,255,255,.05);
+  --selected: rgba(255,255,255,.08);
+  --pressed: rgba(255,255,255,.10);
+
+  /* accent */
   --accent: #f57f29;
   --accent-hover: #f79348;
+  --accent-pressed: #d9661a;
   --on-accent: #1b1006;
-  --accent-ink: #f8a267;
-  --focus-ring: #f57f29;
+  --accent-ink: #f8a267;   /* accent-coloured text */
+  --accent-mark: #f57f29;  /* dots, today circle */
+  --focus: #f57f29;
 
-  /* Status roles: always carried by a word or glyph as well as colour. */
-  --status-ok: #6cc497;
-  --status-ok-ink: #8fd6b0;
-  --status-warn: #dcae55;
-  --status-warn-ink: #e8c47e;
-  --status-danger: #ec8479;
-  --status-danger-ink: #f3a59c;
-  --status-info: #7ab4dc;
-  --status-info-ink: #9cc8e6;
-  --status-hold: #a99bd6;
-  --status-hold-ink: #c3b9e6;
+  /* status: mark, then ink for text on a 14% tint of the mark */
+  --ok: #6cc497;     --ok-ink: #8fd6b0;
+  --warn: #dcae55;   --warn-ink: #e8c47e;
+  --danger: #ec8479; --danger-ink: #f3a59c;
+  --info: #7ab4dc;   --info-ink: #9cc8e6;
+  --hold: #a99bd6;   --hold-ink: #c3b9e6;
+
+  /* invoice aging: current, 1–30, 31–60, over 60 */
+  --age-0: #747c88; --age-1: #a85d55; --age-2: #c66f65; --age-3: #ec8479;
+
+  --shadow: 0 12px 32px rgba(0,0,0,.5), 0 2px 6px rgba(0,0,0,.35);
+  --scrim: rgba(4,6,8,.56);
+
+  /* Compatibility for screens still on the previous layout. */
+  --ground: var(--bg-app);
+  --surface-1: var(--bg-sheet);
+  --surface-2: var(--bg-raised);
+  --surface-3: var(--bg-overlay);
+  --hairline: var(--line-1);
+  --hairline-strong: var(--line-2);
+  --fg: var(--fg-1);
+  --fg-muted: var(--fg-2);
+  --fg-quiet: var(--fg-3);
+  --placeholder: var(--fg-3);
+  --field-border: var(--ring);
+  --focus-ring: var(--focus);
+  --shadow-overlay: var(--shadow);
+  --status-ok: var(--ok);
+  --status-ok-ink: var(--ok-ink);
+  --status-warn: var(--warn);
+  --status-warn-ink: var(--warn-ink);
+  --status-danger: var(--danger);
+  --status-danger-ink: var(--danger-ink);
+  --status-info: var(--info);
+  --status-info-ink: var(--info-ink);
+  --status-hold: var(--hold);
+  --status-hold-ink: var(--hold-ink);
+  --shadow-raised: 0 1px 2px rgba(0, 0, 0, .3);
 
   /* Data series for charts and diagrams: data, never chrome. */
   --data-1: #7ab4dc;
@@ -66,9 +104,6 @@
   --map-land: #353e4e;
   --map-context: #232831;
 
-  --shadow-overlay: 0 12px 32px rgba(0, 0, 0, 0.38);
-  --shadow-raised: 0 1px 2px rgba(0, 0, 0, 0.3);
-
   /* CIE LAB bivariate cells. Rows encode action share and columns encode volume. */
   --biv-a1: #222833; --biv-fg-a1: #f3f6fa;
   --biv-a2: #3d5e80; --biv-fg-a2: #f3f6fa;
@@ -79,40 +114,101 @@
   --biv-c1: #d4669a; --biv-fg-c1: #111419;
   --biv-c2: #da9bba; --biv-fg-c2: #111419;
   --biv-c3: #dbccdb; --biv-fg-c3: #111419;
+
+  --font-text: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --font-size-small: 13px;
+  --font-size-body: 16px;
+  --font-size-title: 18px;
+  --font-size-figure: 24px;
+  --line-height-small: 18px;
+  --leading-body: 24px;
+  --line-height-body: 1.5;
+  --line-height-title: 24px;
+  --line-height-figure: 32px;
+  --tracking-body: -.011em;
+  --tracking-title: -.011em;
+  --tracking-figure: -.02em;
+  --font-size-1: .8125rem;
+  --font-size-2: var(--font-size-body);
+  --font-size-3: var(--font-size-title);
+  --font-size-4: var(--font-size-figure);
+  --font-size-5: var(--font-size-figure);
+  --line-height-heading: 1.15;
+  --font-weight-regular: 400;
+  --font-weight-medium: 500;
+  --font-weight-strong: 600;
+
+  /* Space, shape, elevation. */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+  --radius-1: 4px;
+  --radius-2: 6px;
+  --radius-3: 10px;
+  --radius-4: 16px;
+  --radius-round: 9999px;
+  --hairline-width: 1px;
+  --focus-width: 2px;
+  --touch: 44px;
+  --z-sticky: 3;
+  --z-popover: 200;
+  --z-scrim: 290;
+  --z-sheet: 300;
+  --z-toast: 500;
+
+  /* Motion: state changes only, transform and opacity only. */
+  --duration-press: 90ms;
+  --duration-hover: 90ms;
+  --duration-menu: 140ms;
+  --duration-panel: 220ms;
+  --duration-sheet: 280ms;
+  --duration-fade: 60ms;
+  --duration-confirm: 160ms;
+  --ease-out: cubic-bezier(.2,.8,.2,1);
+  --press-scale: 0.98;
+
+  /* Workspace panels (Trellis ruling 7); docking itself is V3. */
+  --panel-radius: var(--radius-3);
+  --panel-gap: var(--space-3);
+  --tabbar-height: 56px;
+
+  /* Long-running state motion: the Atlas core and observed edges (a real
+     "switched on" state, paused by the motion control) and toast life. */
+  --motion-calm: 5.25s;
+  --motion-flow: 12s;
+  --motion-toast: 4s;
+
+  /* Status tints for health fills; the word or glyph still carries the state. */
+  --health-degraded: color-mix(in srgb, var(--status-warn) 26%, transparent);
+  --health-failed: color-mix(in srgb, var(--status-danger) 30%, transparent);
+  --health-unknown: color-mix(in srgb, var(--fg-quiet) 26%, transparent);
+
+  --gap: var(--space-4);
+  --pad: var(--space-4);
+  --pad-card: var(--space-5);
+  font-variant-numeric: tabular-nums;
 }
 
 :root[data-theme="light"] {
   color-scheme: light;
-
-  /* Light: a desaturated warm grey; panels step cleanly lighter for tactile separation without glaring pure white. */
-  --ground: #e4e2dc;
-  --surface-1: #f5f4f0;
-  --surface-2: #fbfaf7;
-  --surface-3: #e3e0d9;
-  --hairline: #d2cec5;
-  --hairline-strong: #aaa59c;
-  --fg: #1e2126;
-  --fg-muted: #434850;
-  --fg-quiet: #4f545c;
-  --field-border: #7d776d;
-  --scrim: rgba(30, 33, 38, 0.42);
-
-  --accent: #f57f29;
-  --accent-hover: #f79348;
-  --on-accent: #1b1006;
-  --accent-ink: #9a440a;
-  --focus-ring: #b4520c;
-
-  --status-ok: #2f7a4f;
-  --status-ok-ink: #24613e;
-  --status-warn: #946100;
-  --status-warn-ink: #7a5000;
-  --status-danger: #b23a30;
-  --status-danger-ink: #962f26;
-  --status-info: #2a6a99;
-  --status-info-ink: #22587f;
-  --status-hold: #6151a3;
-  --status-hold-ink: #4f4189;
+  --bg-app: #eff1f3; --bg-sheet: #fcfcfd; --bg-raised: #fff; --bg-overlay: #fff; --bg-thumb: #fff;
+  --fg-1: #1b1e23; --fg-2: #4a5059; --fg-3: #636a73; --fg-4: #8a9099;
+  --line-1: rgba(16,20,28,.07); --line-2: rgba(16,20,28,.12); --ring: #747b85; --ring-on-state: #747b85;
+  --card-edge: var(--line-2);
+  --fill: rgba(16,20,28,.05); --hover: rgba(16,20,28,.035);
+  --selected: rgba(16,20,28,.05); --pressed: rgba(16,20,28,.08);
+  --accent-ink: #9a440a; --accent-mark: #cc5c0d; --focus: #b4520c;
+  --ok: #2f7a4f; --ok-ink: #24613e; --warn: #946100; --warn-ink: #734b00;
+  --danger: #b23a30; --danger-ink: #962f26; --info: #2a6a99; --info-ink: #22587f;
+  --hold: #6151a3; --hold-ink: #4f4189;
+  --age-0: #747b85; --age-1: #cc655c; --age-2: #bf4f45; --age-3: #b23a30;
+  --shadow: 0 12px 32px rgba(16,20,28,.14), 0 2px 6px rgba(16,20,28,.08);
+  --scrim: rgba(16,20,28,.32);
 
   --data-1: #2a6a99;
   --data-2: #a95a1c;
@@ -132,9 +228,6 @@
   --map-land: #f8f6f2;
   --map-context: #e2dfd9;
 
-  --shadow-overlay: 0 12px 32px rgba(40, 36, 30, 0.18);
-  --shadow-raised: 0 1px 2px rgba(40, 36, 30, 0.12);
-
   --biv-a1: #e6e4df; --biv-fg-a1: #1e2126;
   --biv-a2: #90a5bc; --biv-fg-a2: #1e2126;
   --biv-a3: #2a6a99; --biv-fg-a3: #ffffff;
@@ -147,18 +240,18 @@
 }
 
 /* Color Assist: status roles move to a colour-blind-safe set (Okabe-Ito);
-   pattern encoding in css/app-shell.css carries the same states by shape. */
+   status glyphs and full rings supplement colour. */
 :root[data-color-assist="on"] {
-  --status-ok: #56b4e9;
-  --status-ok-ink: #8ccdf0;
-  --status-warn: #e69f00;
-  --status-warn-ink: #f0bb4a;
-  --status-danger: #e8743a;
-  --status-danger-ink: #f19a6c;
-  --status-info: #a8c8e0;
-  --status-info-ink: #c2d8e9;
-  --hairline: #4a5466;
-  --hairline-strong: #6a7588;
+  --ok: #56b4e9;
+  --ok-ink: #8ccdf0;
+  --warn: #e69f00;
+  --warn-ink: #f0bb4a;
+  --danger: #e8743a;
+  --danger-ink: #f19a6c;
+  --info: #a8c8e0;
+  --info-ink: #c2d8e9;
+  --line-1: #4a5466;
+  --line-2: #6a7588;
 
   --biv-a1: #222833; --biv-fg-a1: #f3f6fa;
   --biv-a2: #3a6382; --biv-fg-a2: #f3f6fa;
@@ -171,16 +264,16 @@
   --biv-c3: #c7c7ad; --biv-fg-c3: #111419;
 }
 :root[data-theme="light"][data-color-assist="on"] {
-  --status-ok: #0b6aa6;
-  --status-ok-ink: #095a8d;
-  --status-warn: #8f5f00;
-  --status-warn-ink: #774f00;
-  --status-danger: #a64600;
-  --status-danger-ink: #8c3b00;
-  --status-info: #3c5a73;
-  --status-info-ink: #324b60;
-  --hairline: #a9a399;
-  --hairline-strong: #7d776d;
+  --ok: #0b6aa6;
+  --ok-ink: #095a8d;
+  --warn: #8f5f00;
+  --warn-ink: #774f00;
+  --danger: #a64600;
+  --danger-ink: #8c3b00;
+  --info: #3c5a73;
+  --info-ink: #324b60;
+  --line-1: #a9a399;
+  --line-2: #7d776d;
 
   --biv-a1: #e6e4df; --biv-fg-a1: #1e2126;
   --biv-a2: #8da5c3; --biv-fg-a2: #1e2126;
@@ -203,69 +296,14 @@
 [data-biv="c2"] { --biv-fill: var(--biv-c2); --biv-ink: var(--biv-fg-c2); }
 [data-biv="c3"] { --biv-fill: var(--biv-c3); --biv-ink: var(--biv-fg-c3); }
 
-:root {
-  /* Type: one text face plus mono for code; five sizes. Body is 16px on a touch screen, 14px with a mouse or trackpad. */
-  --font-text: "DM Sans", "Helvetica Neue", Arial, sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  --font-size-1: 0.8125rem;  /* 13px  meta, captions */
-  --font-size-2: 1rem;       /* 16px  body, controls */
-  --font-size-3: 1.3125rem;  /* 21px  heading */
-  --font-size-4: 1.6875rem;  /* 27px  title */
-  --font-size-5: 2.125rem;   /* 34px  page title, key figure */
-  --font-weight-regular: 400;
-  --font-weight-strong: 600;
-  --line-height-body: 1.5;
-  --line-height-heading: 1.15;
-
-  /* Space, shape, elevation. */
-  --space-1: 4px;
-  --space-2: 8px;
-  --space-3: 12px;
-  --space-4: 16px;
-  --space-5: 24px;
-  --space-6: 32px;
-  --space-7: 48px;
-  --radius-1: 4px;
-  --radius-2: 6px;
-  --radius-3: 10px;
-  --radius-round: 999px;
-  --hairline-width: 1px;
-  --focus-width: 2px;
-  --touch: 44px; /* control height: a 44px tap target on a touch screen, 32px with a mouse or trackpad */
-
-  /* Motion: state changes only, transform and opacity only. */
-  --duration-press: 120ms;
-  --duration-hover: 160ms;
-  --duration-menu: 200ms;
-  --duration-panel: 300ms;
-  --ease-out: cubic-bezier(0.2, 0, 0, 1);
-  --press-scale: 0.96;
-
-  /* Workspace panels (Trellis ruling 7); docking itself is V3. */
-  --panel-radius: var(--radius-3);
-  --panel-gap: var(--space-3);
-  --tabbar-height: 56px;
-
-  /* Long-running state motion: the Atlas core and observed edges (a real
-     "switched on" state, paused by the motion control) and toast life. */
-  --motion-calm: 5.25s;
-  --motion-flow: 12s;
-  --motion-toast: 4s;
-
-  /* Status tints for health fills; the word or glyph still carries the state. */
-  --health-degraded: color-mix(in srgb, var(--status-warn) 26%, transparent);
-  --health-failed: color-mix(in srgb, var(--status-danger) 30%, transparent);
-  --health-unknown: color-mix(in srgb, var(--fg-quiet) 26%, transparent);
-
-  /* Density: compact on desktop from 1024px, comfortable below, compact on request (data-density on <html>). */
-  --density: 1;
-  --gap: calc(var(--space-4) * var(--density));
-  --pad: calc(var(--space-4) * var(--density));
-  --pad-card: calc(var(--space-5) * var(--density));
+@media (pointer: fine) {
+  :root {
+    --font-size-small: 12px;
+    --font-size-body: 14px;
+    --font-size-title: 16px;
+    --line-height-small: 16px;
+    --leading-body: 20px;
+    --tracking-body: -.005em;
+    --touch: 28px;
+  }
 }
-
-:root[data-density="compact"] { --density: 0.75; }
-@media (min-width: 1024px) { :root { --density: 0.75; } }
-
-/* Text and control sizes follow the pointer, not the window width: a mouse or trackpad gets them at any width (design rules 1 and 4). */
-@media (pointer: fine) { :root { --font-size-2: 0.875rem; --touch: 32px; } }

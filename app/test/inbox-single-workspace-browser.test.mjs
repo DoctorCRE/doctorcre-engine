@@ -1,7 +1,7 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdir, rm } from 'node:fs/promises';
+import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { buildArtifact } from '../scripts/artifact.mjs';
 import { temporaryDirectory } from '../scripts/temp-directory.mjs';
@@ -50,8 +50,7 @@ async function open(t, { path = '/inbox', width = 1280, theme = 'light', saved =
     return route.fulfill({ json: { result: { content: [{ type: 'text', text: JSON.stringify(payload) }] } } });
   });
   await page.goto(`${server.origin}${path}?mode=live`);
-  const reminders = path === '/' ? '#homeRoot[data-home-ready]' : ['/deals', '/calendar', '/vendors'].includes(path) ? '#appLayout' : '#appTodayNeeds a';
-  await page.locator(reminders).first().waitFor({ state: 'attached' });
+  await page.locator('#appLayout').waitFor({ state: 'attached' });
   return { page, calls, releaseInbox };
 }
 
@@ -60,31 +59,16 @@ for (const width of [1280, 390]) for (const theme of ['light', 'dark']) {
     test(`one Inbox attention list at ${path}, ${width}, ${theme}`, async t => {
       const { page } = await open(t, { path, width, theme });
       await page.locator('[data-inbox-row="synthetic-action"]').waitFor();
-      if (width === 390) await page.getByRole('button', { name: 'Today sidebar', exact: true }).click();
-      assert.equal(await page.locator('#appTodayNeeds a').isVisible(), true, 'Inbox lists the late reminder under Overdue');
-      assert.equal(await page.locator('#appTodayNext a').count(), 0, 'a late reminder is not a dated reminder');
-      assert.equal(await page.locator('#appScheduleSlot .app-layout-empty').isVisible(), true);
-      if (width === 390) {
-        await page.keyboard.press('Escape');
-        assert.equal(await page.locator('#appTodayToggle').evaluate(node => node === document.activeElement), true);
-      }
+      assert.equal(await page.locator('#appToday').count(), 0);
       assert.equal(await page.getByRole('heading', { name: title, exact: true }).count(), 1);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-      if (path === '/inbox') {
-        await mkdir('test-artifacts/inbox-single-workspace', { recursive: true });
-        await page.screenshot({ path: `test-artifacts/inbox-single-workspace/${width}-${theme}.png`, fullPage: true });
-      }
     });
   }
 }
 
-test('Inbox respects closed sidebar preferences, opens Today by keyboard, and clears on sign-out', async t => {
+test('Inbox clears the workspace on sign-out', async t => {
   const { page } = await open(t, { saved: 'closed' });
-  assert.equal(await page.locator('#appLayout').getAttribute('data-sidebar'), 'closed');
-  assert.equal(await page.locator('#appLayout').getAttribute('data-today'), 'closed');
-  await page.locator('#appTodayToggle').focus(); await page.keyboard.press('Enter');
-  await page.locator('#appScheduleSlot .app-layout-empty').waitFor();
-  await page.locator('#appTodayNeeds a').waitFor();
+  await page.locator('[data-inbox-row="synthetic-action"]').waitFor();
   await page.locator('#selfAvatar').click();
   await page.locator('#accountSignOut').click();
   await page.locator('#appLayout').waitFor({ state: 'detached' });
@@ -94,31 +78,21 @@ test('Inbox respects closed sidebar preferences, opens Today by keyboard, and cl
 test('Inbox loading preserves one workspace until its read resolves', async t => {
   const { page, releaseInbox } = await open(t, { width: 390, pending: true });
   assert.equal(await page.locator('[data-inbox-row]').count(), 0);
-  await page.locator('#appTodayToggle').click();
-  assert.equal(await page.locator('#appScheduleSlot .app-layout-empty').isVisible(), true);
-  assert.equal(await page.locator('#appTodayNeeds').isVisible(), true);
-  await page.keyboard.press('Escape');
+  await page.getByRole('status').filter({ hasText: 'Loading your inbox' }).waitFor();
+  assert.equal(await page.locator('#appToday').count(), 0);
   releaseInbox();
   await page.locator('[data-inbox-row="synthetic-action"]').waitFor();
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 });
 
-test('Inbox read error keeps the same Calendar day treatment', async t => {
+test('Inbox read error stays in the same workspace', async t => {
   const { page } = await open(t, { inboxError: true });
   await page.getByRole('alert').filter({ hasText: 'Inbox unavailable' }).waitFor();
-  assert.equal(await page.locator('.app-layout-working').isVisible(), false);
-  assert.equal(await page.locator('#appTodayNeeds').isVisible(), true);
-  assert.equal(await page.locator('#appScheduleSlot .app-layout-empty').isVisible(), true);
+  assert.equal(await page.locator('#appToday').count(), 0);
 });
 
-for (const path of ['/', '/deals', '/calendar', '/vendors', '/relationships']) test(`${path} retains its sidebar treatment`, async t => {
+for (const path of ['/', '/deals', '/calendar', '/vendors', '/relationships']) test(`${path} uses the shared shell without the retired Today drawer`, async t => {
   const { page } = await open(t, { path });
-  if (path !== '/relationships') {
-    assert.equal(await page.locator('.app-layout-working').count(), 0);
-    assert.equal(await page.locator('#appToday').isVisible(), false);
-    assert.equal(await page.locator('#appTodayToggle').count(), 0);
-    return;
-  }
-  assert.equal(await page.locator('#appTodayNeeds a').count(), 1);
-  assert.equal(await page.locator('#appTodayNext a').count(), 0);
+  assert.equal(await page.locator('#appToday').count(), 0);
+  assert.equal(await page.locator('#appTodayToggle').count(), 0);
 });

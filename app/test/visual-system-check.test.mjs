@@ -131,16 +131,6 @@ test("contrast arithmetic matches the WCAG reference values", () => {
   assert.throws(() => contrastRatio("navy", "#fff"), TypeError);
 });
 
-const tokensCss = await readFile(new URL('../css/tokens.css', import.meta.url), 'utf8');
-test('both token themes meet the contrast floor', () => {
-  for (const selector of [':root {', ':root[data-theme="light"]']) {
-    const tokens = readTokens(tokensCss, selector);
-    for (const [foreground, background] of [["--fg", "--ground"], ["--fg", "--surface-2"], ["--fg-muted", "--ground"], ["--fg-muted", "--surface-2"], ["--fg-quiet", "--ground"], ["--fg-quiet", "--surface-1"], ["--accent-ink", "--ground"], ["--accent-ink", "--surface-2"], ["--status-info-ink", "--ground"], ["--status-ok-ink", "--ground"], ["--status-warn-ink", "--ground"], ["--status-danger-ink", "--ground"], ["--status-hold-ink", "--ground"], ["--on-accent", "--accent"]]) {
-      assert.ok(contrastRatio(tokens[foreground], tokens[background]) >= 4.5, `${selector}: ${foreground} on ${background}`);
-    }
-  }
-});
-
 test('only css/tokens.css declares palette or type tokens', async () => {
   const { readdir } = await import('node:fs/promises');
   for (const name of await readdir(new URL('../css/', import.meta.url))) {
@@ -155,4 +145,16 @@ test("a partner is named by first name only, from a slug or a full name", () => 
   assert.equal(partnerName("Avery Example"), "Avery");
   assert.equal(partnerName("  quinn  Sample "), "Quinn");
   assert.equal(partnerName(null), "");
+});
+
+test('legacy palette aliases resolve to v2 roles in each theme', async () => {
+  const css = await readFile(new URL('../css/tokens.css', import.meta.url), 'utf8');
+  const dark = readTokens(css, ':root {');
+  const light = { ...dark, ...readTokens(css, ':root[data-theme="light"]') };
+  for (const tokens of [dark, light]) {
+    assert.equal(tokens['--ground'], 'var(--bg-app)');
+    assert.equal(tokens['--fg-quiet'], 'var(--fg-3)');
+    assert.equal(tokens['--field-border'], 'var(--ring)');
+    assert.equal(tokens['--status-warn-ink'], 'var(--warn-ink)');
+  }
 });

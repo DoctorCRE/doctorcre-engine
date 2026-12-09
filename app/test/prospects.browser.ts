@@ -12,7 +12,8 @@ const note = { activity_id: party, by: "dell", at: "2026-11-18T15:40:00Z", summa
 
 function wordsSplitAcrossLines(elements: Element[]) {
   return elements.flatMap((element) => {
-    const text = element.firstChild;
+    // v2 wraps a card's name in a title span, so measure the first text inside the element.
+    const text = document.createTreeWalker(element, NodeFilter.SHOW_TEXT).nextNode();
     if (!text?.textContent) return [];
     return [...text.textContent.matchAll(/\S+/g)].flatMap((word) => {
       const range = document.createRange();
@@ -332,12 +333,19 @@ test("partners see and manage prospects from Deals", async (t) => {
       await open.waitFor();
       assert.equal(await open.count(), 1);
       assert.equal(await loadError.count(), 0);
-      assert.equal(
-        await page
-          .locator("#kanban")
-          .evaluate((element) => getComputedStyle(element).gridTemplateColumns.split(" ").length),
-        width === 390 ? 1 : 8,
+      const lanes = await page.locator("#kanban > .kanban-column").evaluateAll((columns) =>
+        columns
+          .filter((column) => column.getClientRects().length > 0)
+          .map((column) => ({
+            top: Math.round(column.getBoundingClientRect().top),
+            left: Math.round(column.getBoundingClientRect().left),
+          })),
       );
+      if (width === 390) assert.equal(new Set(lanes.map((lane) => lane.left)).size, 1, "a phone stacks its lanes");
+      else {
+        assert.equal(lanes.length, 7, "the board shows seven lanes, Prospects first");
+        assert.equal(new Set(lanes.map((lane) => lane.top)).size, 1, "a computer sets the lanes side by side");
+      }
       if (width === 1440) {
         await page.setViewportSize({ width: 1280, height: 900 });
         const kanban = page.locator("#kanban");
@@ -425,21 +433,22 @@ test("partners see and manage prospects from Deals", async (t) => {
         true,
       );
       if (width === 1440) {
-        const headline = page.locator("#boardLive");
+        // The headline counts open deals only; the Prospects lane lists the prospects the filters keep.
+        const shownProspects = () => lane.locator("#prospectRecords").getByRole("article").count();
         const chips = page.locator("#boardChips");
         const birch = lane.getByRole("button", { name: "Example Birch Practice" });
         await birch.waitFor();
-        await settles(async () => assert.match((await headline.textContent()) ?? "", / · 2 prospects$/));
+        await settles(async () => assert.equal(await shownProspects(), 2));
         assert.match((await lane.textContent()) ?? "", /Dell · Due Thu, Nov 12 \(6 days late\)/);
         assert.match((await lane.textContent()) ?? "", /Written by the assistant · Wed, Nov 18(?:,| at) 9:40 AM/);
         await chips.getByRole("button", { name: "Joe", exact: true }).click();
         await birch.waitFor({ state: "detached" });
         await open.waitFor();
-        await settles(async () => assert.match((await headline.textContent()) ?? "", / · 1 prospect$/));
+        await settles(async () => assert.equal(await shownProspects(), 1));
         await chips.getByRole("button", { name: "Dell", exact: true }).click();
         await birch.waitFor();
         await open.waitFor();
-        await settles(async () => assert.match((await headline.textContent()) ?? "", / · 2 prospects$/));
+        await settles(async () => assert.equal(await shownProspects(), 2));
         await birch.click();
         const claimedDetail = page.getByRole("dialog", { name: "Example Birch Practice" });
         await claimedDetail.getByText("Claimed by Dell", { exact: true }).waitFor();
@@ -448,7 +457,7 @@ test("partners see and manage prospects from Deals", async (t) => {
         await page.goto(`${server.origin}/deals?mode=live&filter=flagged`);
         await open.waitFor();
         assert.equal(await birch.count(), 0);
-        await settles(async () => assert.match((await headline.textContent()) ?? "", / · 1 prospect$/));
+        await settles(async () => assert.equal(await shownProspects(), 1));
         await page.goto(`${server.origin}/deals?mode=live`);
         await open.waitFor();
       }
@@ -464,19 +473,19 @@ test("partners see and manage prospects from Deals", async (t) => {
       const tileText = await entries.allTextContents();
       await page.screenshot({ path: `out/test-artifacts/prospect-list-rows/board-${width}.png` });
 
-      await page.locator("#dealView").selectOption("List");
-      await settles(async () =>
-        assert.equal(await entries.first().evaluate((entry) => getComputedStyle(entry).borderRadius), "0px"),
-      );
-      assert.deepEqual(await titles(), prospectNames);
-      assert.deepEqual(await entries.allTextContents(), tileText);
-      const dealBox = await deal.boundingBox();
-      const prospectBox = await entries.first().boundingBox();
-      assert.ok(dealBox && prospectBox && dealBox.y + dealBox.height <= prospectBox.y);
-      const titleBox = await open.boundingBox();
-      const noteBox = await entries.first().getByText("First line", { exact: true }).boundingBox();
-      assert.ok(titleBox && noteBox);
-      if (width === 1440) {
+      // A phone shows only the grouped board; the List view and its columns are a computer's.
+      const showView = (view: string) => page.locator(`#dealView [data-view="${view}"]`).click();
+      if (width > 760) {
+        await showView("list");
+        await settles(async () =>
+          assert.equal(await entries.first().evaluate((entry) => getComputedStyle(entry).borderRadius), "0px"),
+        );
+        assert.deepEqual(await titles(), prospectNames);
+        assert.deepEqual(await entries.allTextContents(), tileText);
+        const dealBox = await deal.boundingBox();
+        const prospectBox = await entries.first().boundingBox();
+        assert.ok(dealBox && prospectBox && dealBox.y + dealBox.height <= prospectBox.y);
+        const noteBox = await entries.first().getByText("First line", { exact: true }).boundingBox();
         const row = entries.first();
         const columns = page.locator(".deal-list-head");
         const followUp = await row.getByText("Joe · Due Thu, Nov 19", { exact: true }).boundingBox();
@@ -484,16 +493,13 @@ test("partners see and manage prospects from Deals", async (t) => {
         const claimant = await row.locator(".work-card-meta").boundingBox();
         const nextStep = await columns.getByText("Next step", { exact: true }).boundingBox();
         const owner = await columns.getByText("Owner", { exact: true }).boundingBox();
-        assert.ok(followUp && author && claimant && nextStep && owner);
+        assert.ok(noteBox && followUp && author && claimant && nextStep && owner);
         assert.equal(followUp.x, noteBox.x, "the follow-up aligns with the note");
         assert.equal(author.x, noteBox.x, "the author aligns with the note");
         assert.equal(noteBox.x, nextStep.x, "prospect details align with Next step");
         assert.equal(claimant.x, owner.x, "the claimant aligns with Owner");
-      } else {
-        assert.ok(noteBox.y >= titleBox.y + titleBox.height);
+        await page.screenshot({ path: `out/test-artifacts/prospect-list-rows/list-${width}.png` });
       }
-      if (width === 390) await entries.first().evaluate((entry) => entry.scrollIntoView({ block: "center" }));
-      await page.screenshot({ path: `out/test-artifacts/prospect-list-rows/list-${width}.png` });
       await birchName.click();
       await birchDetail.getByText("Claimed by Dell", { exact: true }).waitFor();
       await birchDetail.getByRole("button", { name: "Back to Deals" }).click();
@@ -502,12 +508,14 @@ test("partners see and manage prospects from Deals", async (t) => {
       await dialog.waitFor();
       assert.match((await dialog.textContent()) ?? "", /Referral[\s\S]*Call again[\s\S]*First line/);
       await dialog.getByRole("button", { name: "Back to Deals" }).click();
-      await page.locator("#dealView").selectOption("Board");
-      await settles(async () =>
-        assert.equal(await entries.first().evaluate((entry) => getComputedStyle(entry).borderRadius), tileRadius),
-      );
-      assert.deepEqual(await titles(), prospectNames);
-      await page.locator("#dealView").selectOption("List");
+      if (width > 760) {
+        await showView("board");
+        await settles(async () =>
+          assert.equal(await entries.first().evaluate((entry) => getComputedStyle(entry).borderRadius), tileRadius),
+        );
+        assert.deepEqual(await titles(), prospectNames);
+        await showView("list");
+      }
       await open.click();
       await dialog.getByRole("button", { name: "Turn into deal" }).click();
       const unclaimedForm = page.getByRole("dialog", { name: "Add deal" });
@@ -847,10 +855,7 @@ test("partners see and manage prospects from Deals", async (t) => {
       assert.equal(conversionAttempts, 3);
       assert.equal(convertedNotes.length, 1);
       await page.getByRole("button", { name: "Back to deals" }).click();
-      await page
-        .locator("#boardLive")
-        .getByText(/ · 1 prospect$/)
-        .waitFor();
+      await settles(async () => assert.equal(await lane.locator("#prospectRecords").getByRole("article").count(), 1));
       assert.equal(await birchName.count(), 0);
       assert.equal(await lane.getByRole("heading", { name: "Prospects · 2" }).count(), 1);
       if (width === 1440) {
@@ -1125,8 +1130,12 @@ test("an automatic check-in on a prospect says who to check in with", async (t) 
       await routeWorker(page, env);
       await page.goto(`${server.origin}/deals?mode=live`);
       const card = page.locator("#prospectsLane").getByRole("article");
-      await card.getByText(checkIn, { exact: true }).waitFor();
-      await card.getByText("Joe · Due Fri, Nov 20", { exact: true }).waitFor();
+      // A board tile shows only the name and owner; a computer's List row carries the follow-up.
+      if (width > 760) {
+        await page.locator('#dealView [data-view="list"]').click();
+        await card.getByText(checkIn, { exact: true }).waitFor();
+        await card.getByText("Joe · Due Fri, Nov 20", { exact: true }).waitFor();
+      }
       await page.screenshot({ path: `out/test-artifacts/prospect-check-in/lane-${width}.png` });
       await card.getByRole("button", { name: prospect.name }).click();
       const dialog = page.getByRole("dialog", { name: prospect.name });
@@ -1142,7 +1151,7 @@ test("an automatic check-in on a prospect says who to check in with", async (t) 
   }
 });
 
-test("a follow-up with a blank display title shows its stored wording on the lane card", async (t) => {
+test("a follow-up with a blank display title shows its stored wording on the List row", async (t) => {
   const session = { actor: { slug: "joe" }, csrf_token: "synthetic-csrf" };
   const PARTNER_APP = { fetch: async () => Response.json(session) };
   const server = await startWorkerFixture({ assets: await appAssetSnapshot(), env: { PARTNER_APP } });
@@ -1182,6 +1191,7 @@ test("a follow-up with a blank display title shows its stored wording on the lan
   t.after(() => browser.close());
   await routeWorker(page, env);
   await page.goto(`${server.origin}/deals?mode=live`);
+  await page.locator('#dealView [data-view="list"]').click();
   const card = page.locator("#prospectsLane").getByRole("article");
   await card.getByText(step.what, { exact: true }).waitFor();
 });

@@ -3,9 +3,8 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { chromium, settles } from './browser-harness.mjs';
-import { routeLeads } from './leads-browser-fixture.mjs';
+import { chooseFilter, routeLeads } from './leads-browser-fixture.mjs';
 import { lead, workspace, detail, emptyQuietFollowUps, id } from './leads-workspace-fixture.mjs';
-import { controlFloor } from "./control-floor.ts";
 
 async function capture(page, name, measurements) {
   if (!process.env.LEADS_FINAL_DIR) return;
@@ -39,44 +38,41 @@ test('Claim is offered on unclaimed leads across active stages', async t => {
     },
   });
   await page.goto('http://localhost/leads');
-  await page.locator('.lead-card').first().waitFor();
+  await page.locator('#leadBoard [data-lead-id]').first().waitFor();
   const claim = page.locator('#leadBoard').getByRole('button', { name: 'Claim', exact: true }).first();
   assert.ok(await claim.count(), 'the board exposes a labelled Claim action');
   const bounds = await claim.boundingBox();
   assert.ok(bounds.y >= 0 && bounds.y + bounds.height <= 900, `Claim is on the first screen: ${JSON.stringify(bounds)}`);
   assert.equal(await page.locator('.lead-card').nth(1).getByRole('button', { name: 'Claim', exact: true }).count(), 0, 'owned leads cannot be claimed');
-  assert.equal(await page.locator('[data-stage="qualified"] [data-claim]').count(), 2);
+  assert.equal(await page.locator('[data-stage="qualified"] [data-claim]').count(), 0, 'Claim waits only in the first lane');
+  assert.equal(await page.locator('[data-stage="qualified"] .v2-tag').filter({ hasText: 'Unclaimed' }).count(), 2);
   const owned = page.locator('.lead-card').nth(1);
   await owned.getByText('Follow-up late').waitFor();
-  assert.deepEqual(await owned.locator('.work-card-title, .work-card-meta, .work-card-status').allTextContents(), [
+  assert.deepEqual(await owned.locator('[data-lead-name], .lead-owner .sr-only, .v2-tag').allTextContents(), [
     'Dr. Example 2', 'Example-partner', 'Follow-up late',
   ]);
-  assert.equal(await page.locator('.lead-card .work-card-status').count(), 1);
+  assert.equal(await page.locator('.lead-card .v2-tag[data-status="danger"]').count(), 1);
   const unclaimed = page.locator('.lead-card').first();
-  assert.deepEqual(await unclaimed.locator('.work-card-title, .work-card-meta').allTextContents(), [
-    'Dr. Example 1', 'Unclaimed',
-  ]);
+  assert.equal(await unclaimed.locator('[data-lead-name]').textContent(), 'Dr. Example 1');
   assert.equal(await unclaimed.getByRole('button', { name: 'Claim', exact: true }).count(), 1);
   for (const card of [owned, unclaimed])
-    assert.equal(await card.getByRole('button', { name: 'Quick actions', exact: true }).count(), 1);
-  await page.locator('#ownerFilter').selectOption('unclaimed');
+    assert.equal(await card.locator('button:not(.lead-open, [data-claim])').count(), 0, 'Claim is the only card action');
+  await chooseFilter(page, 'owner', 'unclaimed');
   assert.equal(await page.locator('#leadCount').innerText(), '44 leads');
-  assert.equal(await page.locator('.lead-card').nth(1).locator('.work-card-meta').innerText(), 'Unclaimed');
-  await page.locator('#stageFilter').selectOption('qualified');
+  assert.equal(await page.locator('.lead-card').nth(1).getByRole('button', { name: 'Claim', exact: true }).count(), 1);
+  await chooseFilter(page, 'stage', 'qualified');
   assert.equal(await page.locator('#leadCount').innerText(), '2 leads');
-  await page.locator('#stageFilter').selectOption('archived');
+  await chooseFilter(page, 'stage', 'archived');
   assert.equal(await page.locator('#leadCount').innerText(), '1 lead');
   assert.equal(await page.locator('#leadBoard [data-claim]').count(), 0);
-  await page.locator('#stageFilter').selectOption('');
+  await chooseFilter(page, 'stage', '');
   const drawer = page.locator('#leadDetail');
-  assert.equal(await drawer.evaluate(node => node.open), false, 'the lead card starts closed');
   await claim.press('Space');
   await settles(async () => assert.equal(await page.locator('#moveAnnouncement').innerText(), 'Lead claimed'));
   assert.equal(writes.length, 1);
   assert.equal(writes[0].name, 'claim-lead');
   assert.equal(writes[0].arguments.lead, 'L-1');
   assert.equal(writes[0].arguments.lead_id, id(1));
-  await drawer.waitFor({ state: 'hidden', timeout: 5000 });
 });
 
 test('A mixed board keeps unversioned leads readable and only the versioned lead can save', async t => {
@@ -136,17 +132,17 @@ test('An invalid first Leads response hides results and Retry can load the board
   const banner = page.locator('#leadBoardError');
   const retry = banner.getByRole('button', { name: 'Retry', exact: true });
   await retry.waitFor();
-  assert.equal(await banner.innerText(), "Leads couldn't be loaded. Retry");
+  assert.equal((await banner.innerText()).replace(/\s+/g, ' '), "Leads couldn't be loaded. Retry");
   assert.equal(await page.locator('#leadTerritory').isVisible(), false);
-  assert.equal(await page.locator('#stageFilter').isVisible(), false);
+  assert.equal(await page.locator('#leadFilter').isVisible(), false);
   assert.equal(await page.locator('#marketCounts').innerText(), '');
   assert.equal(await page.locator('#leadBoard [data-stage]').count(), 0);
   assert.equal(await page.locator('#leadCount').innerText(), '');
   board.leads = [lead(1)];
   await retry.click();
-  await page.locator('.lead-card').waitFor();
+  await page.locator('#leadBoard [data-lead-id]').waitFor();
   assert.equal(await banner.isVisible(), false);
-  assert.equal(await page.locator('#stageFilter').isVisible(), true);
+  assert.equal(await page.locator('#leadFilter').isVisible(), true);
 });
 
 test('An invalid Leads refresh identifies a load failure and keeps the last update visible', async t => {
@@ -157,12 +153,12 @@ test('An invalid Leads refresh identifies a load failure and keeps the last upda
   let invalid = false;
   await routeLeads(page, { getBoard: () => invalid ? [] : board });
   await page.goto('http://localhost/leads');
-  await page.locator('.lead-card').waitFor();
+  await page.locator('#leadBoard [data-lead-id]').waitFor();
   invalid = true;
   await page.getByRole('button', { name: 'Refresh leads', exact: true }).click();
   const banner = page.locator('#leadBoardError');
   await banner.getByRole('button', { name: 'Retry', exact: true }).waitFor();
-  assert.equal(await banner.innerText(), "Leads couldn't be loaded. Showing the last update. Retry");
+  assert.equal((await banner.innerText()).replace(/\s+/g, ' '), "Leads couldn't be loaded. Showing the last update. Retry");
   assert.deepEqual(await page.locator('#leadBoard .lead-open').allTextContents(), ['Dr. Example 1']);
 });
 
@@ -178,26 +174,27 @@ for (const width of [390, 768, 1280, 1440]) for (const theme of ['dark', 'light'
     page.on('pageerror', error => errors.push(error.message));
     await routeLeads(page, { getBoard: () => board });
     await page.goto('http://localhost/leads');
-    await page.locator('.lead-card').first().waitFor();
+    await page.locator('#leadBoard [data-lead-id]').first().waitFor();
     const claim = await page.locator('#leadBoard [data-claim]').first().boundingBox();
     await capture(page, `${width}-${theme}-board`, {
       claim,
-      card: await page.locator('.lead-card').first().boundingBox(),
+      card: await page.locator('#leadBoard [data-lead-id]').first().boundingBox(),
     });
     assert.ok(claim.y >= 0 && claim.y + claim.height < 900, `Claim is visible without scrolling ${JSON.stringify(claim)}`);
     assert.equal(await page.locator('#leadBoard [data-claim]').first().evaluate(button => {
       const box = button.getBoundingClientRect();
       return button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
     }), true, 'Claim is not covered by the fixed phone chrome');
-    await page.locator('#stageFilter').selectOption('qualified');
+    await chooseFilter(page, 'stage', 'qualified');
     const layout = await page.evaluate(() => {
       const board = document.querySelector('#leadBoard').getBoundingClientRect();
-      const stages = [...document.querySelectorAll('.stage-column')].map(node => node.getBoundingClientRect()).filter(box => box.width);
-      return { boardWidth: board.width, stageWidths: stages.map(box => box.width), overflow: document.documentElement.scrollWidth > innerWidth };
+      const groups = [...document.querySelectorAll('.lead-group')].map(node => node.getBoundingClientRect()).filter(box => box.width);
+      return { boardWidth: board.width, groupWidths: groups.map(box => box.width), overflow: document.documentElement.scrollWidth > innerWidth };
     });
     await capture(page, `${width}-${theme}-qualified`, layout);
-    assert.deepEqual(layout.stageWidths.map(value => Math.round(value)), [Math.round(layout.boardWidth)], JSON.stringify(layout));
-    assert.equal(await page.locator('.stage-column:visible .lead-card').count(), 2);
+    assert.equal(layout.groupWidths.length, 1, JSON.stringify(layout));
+    assert.ok(layout.groupWidths[0] >= layout.boardWidth - 48, `one stage reads as a list across the board: ${JSON.stringify(layout)}`);
+    assert.equal(await page.locator('.lead-group:visible .lead-row').count(), 2);
     assert.equal(layout.overflow, false);
     assert.deepEqual(errors, []);
   });
@@ -224,14 +221,14 @@ for (const width of [390, 768, 1280, 1440]) for (const theme of ['dark', 'light'
     const before = reads;
     board.leads = [lead(1)];
     await page.locator('#leadBoard').getByRole('button', { name: 'Refresh leads', exact: true }).click();
-    await page.locator('.lead-card').waitFor();
+    await page.locator('#leadBoard [data-lead-id]').waitFor();
     assert.ok(reads > before, 'the empty-state action fetches a fresh board');
     await page.locator('#leadSearch').fill('no-synthetic-match');
     assert.equal(await page.locator('.territory').isVisible(), true, 'territory remains available for filtered emptiness');
     await capture(page, `${width}-${theme}-filtered-empty`, { content: await page.locator('#leadBoard').innerText() });
     await page.getByRole('button', { name: 'Reset filters', exact: true }).click();
     assert.equal(await page.locator('#leadSearch').evaluate(node => node === document.activeElement), true, 'reset returns focus to search');
-    assert.equal(await page.locator('.lead-card').count(), 1);
+    assert.equal(await page.locator('#leadBoard [data-lead-id]').count(), 1);
     assert.deepEqual(writes, []);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
   });
@@ -252,10 +249,10 @@ for (const failure of ['network', 401, 403]) test(`Slice A initial Leads identit
  if (failure === 'network') {
   assert.match(await error.textContent(), /Connection/);
   assert.equal(await error.getByRole('link', { name: 'Sign in', exact: true }).count(), 0);
-  assert.equal(await page.locator('#leadBoard .lead-card').count(), 0);
+  assert.equal(await page.locator('#leadBoard [data-lead-id]').count(), 0);
   failing = false;
   await error.getByRole('button', { name: 'Retry', exact: true }).click();
-  await page.locator('#leadBoard .lead-card').first().waitFor();
+  await page.locator('#leadBoard [data-lead-id]').first().waitFor();
   assert.equal(await error.isVisible(), false);
  } else {
   assert.equal(await error.getByRole('link', { name: 'Sign in', exact: true }).isVisible(), true);
@@ -313,14 +310,14 @@ test('Quiet leads, Owner and Market narrow the same board and count', async t =>
     ] }),
   });
   await page.goto('http://localhost/leads');
-  await page.locator('.lead-card').first().waitFor();
+  await page.locator('#leadBoard [data-lead-id]').first().waitFor();
   assert.equal(await page.getByLabel('Contact evidence').isVisible(), false);
   assert.equal(await page.locator('#leadCount').innerText(), '3 leads');
-  const filter = page.getByRole('button', { name: 'Quiet leads', exact: true });
+  const filter = page.getByRole('button', { name: 'Needs attention', exact: true });
   assert.equal(await filter.count(), 1);
   await filter.click();
   assert.equal(await page.locator('#leadCount').innerText(), '2 leads');
-  assert.equal(await page.locator('.lead-card .work-card-status').count(), 1);
+  assert.equal(await page.locator('#leadBoard [data-lead-id] .v2-tag[data-status="danger"]').count(), 1);
   await page.getByRole('button', { name: 'Dr. Example 2', exact: true }).click();
   await page.locator('#detailStage').waitFor();
   assert.equal(await page.getByText('Last contact Aug 1. Follow-up due Sep 15.', { exact: true }).count(), 1);
@@ -330,9 +327,9 @@ test('Quiet leads, Owner and Market narrow the same board and count', async t =>
   await page.locator('#detailStage').waitFor();
   assert.equal(await page.getByText('No contact recorded. Added Aug 1. Follow-up due Sep 15.', { exact: true }).count(), 1);
   await page.locator('#closeDetail').click();
-  await page.locator('#ownerFilter').selectOption('unclaimed');
+  await chooseFilter(page, 'owner', 'unclaimed');
   assert.equal(await page.locator('#leadCount').innerText(), '1 lead');
-  await page.locator('#marketFilter').selectOption('Mobile, AL');
+  await chooseFilter(page, 'market', 'Mobile, AL');
   assert.equal(await page.locator('#leadCount').innerText(), '0 leads');
   await page.getByRole('button', { name: 'Reset filters', exact: true }).click();
   assert.equal(await filter.getAttribute('aria-pressed'), 'false');
@@ -388,9 +385,11 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) {
     });
     await page.goto('http://localhost/leads');
     assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
-    await page.getByRole('button', { name: 'Show all 223 New leads', exact: true }).click();
-    assert.equal(await page.locator('.lead-card').count(), 223);
-    const filter = page.getByRole('button', { name: 'Quiet leads', exact: true });
+    // A computer folds a long lane; a phone's list shows every lead.
+    if (width > 760) await page.getByRole('button', { name: 'Show all 223 New leads', exact: true }).click();
+    else await page.locator('#leadBoard .lead-row').first().waitFor();
+    assert.equal(await page.locator('#leadBoard [data-lead-id]').count(), 223);
+    const filter = page.getByRole('button', { name: 'Needs attention', exact: true });
     const before = reads.length;
     const elapsed = await filter.evaluate(button => {
       const started = performance.now();
@@ -400,7 +399,7 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) {
     t.diagnostic(`Quiet filter with 223 expanded cards in local Chromium took ${elapsed.toFixed(1)} ms in the click handler`);
     assert.equal(reads.length, before);
     assert.doesNotMatch(await page.locator('#leadCount').innerText(), /Loading leads/);
-    assert.equal(await page.locator('.lead-card').count(), 2);
+    assert.equal(await page.locator('#leadBoard [data-lead-id]').count(), 2);
     await mkdir(evidence, { recursive: true });
     await page.screenshot({ path: `${evidence}/quiet-${width}-${theme}.png` });
     const quietStatus = await page.locator('#quietStatus').innerText();
@@ -412,7 +411,8 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) {
     const link = drawer.locator('[data-link]');
     const details = drawer.getByText('More about these plans', { exact: true });
     await details.click();
-    assert.ok((await details.boundingBox()).height >= controlFloor(width));
+    // v2 controls are 28px with a pointer and 44px on a touch screen.
+    assert.ok((await details.boundingBox()).height >= (width > 760 ? 28 : 44));
     const detailsText = await drawer.innerText();
     const phone = drawer.getByRole('link', { name: /555/ });
     assert.deepEqual({
@@ -447,7 +447,7 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) {
 
     await filter.click();
     assert.equal(await page.locator('#quietStatus').isVisible(), false);
-    await page.locator('#stageFilter').selectOption('archived');
+    await chooseFilter(page, 'stage', 'archived');
     await page.getByRole('button', { name: 'Dr. Example 3', exact: true }).click();
     await drawer.getByRole('heading', { name: 'Sourced research' }).waitFor();
     assert.equal(await drawer.getByText('Became a deal.', { exact: true }).count(), 1);
@@ -510,7 +510,7 @@ test('Opening a lead shows its exact source and clears the badge for both partne
   await badge(dell).waitFor({ state: 'hidden' });
   await joe.locator('#closeDetail').click();
   for (const page of [joe, dell]) {
-    await page.locator('#ownerFilter').selectOption('unclaimed');
+    await chooseFilter(page, 'owner', 'unclaimed');
     assert.equal(await page.locator('#leadCount').innerText(), '2 leads');
   }
   await joe.getByRole('button', { name: 'Dr. Example 2', exact: true }).click();
@@ -558,7 +558,8 @@ test('Malformed source email leaves the drawer and Claim available', async t => 
 test('A failed drawer read does not acknowledge and a 503 retries only on reopening', async t => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const page = await browser.newPage();
+  // Below 1280px nothing opens on arrival, so the first read is the partner's own click.
+  const page = await browser.newPage({ viewport: { width: 1024, height: 768 } });
   const emailLead = lead(1, { new_from_email: true });
   let detailReads = 0;
   let acknowledgements = 0;
@@ -625,7 +626,7 @@ test('Claim removes the email badge before the refreshed board arrives', async t
   const board = page.locator('#leadBoard');
   const badge = board.getByText('New from email', { exact: true });
   await badge.waitFor({ timeout: 4000 });
-  await page.locator('#ownerFilter').selectOption('unclaimed');
+  await chooseFilter(page, 'owner', 'unclaimed');
   await board.getByRole('button', { name: 'Claim', exact: true }).click();
   await badge.waitFor({ state: 'hidden', timeout: 4000 });
   assert.equal(claimed, true);

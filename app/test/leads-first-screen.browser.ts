@@ -45,7 +45,7 @@ async function openBoard(width: number, height: number, getBoard: typeof workspa
   await page.addInitScript(() => localStorage.setItem("doctorcre:today:/leads", "open"));
   await routeLeads(page, { getBoard });
   await page.goto("http://localhost/leads");
-  await page.locator("#leadBoard .lead-card").first().waitFor();
+  await page.locator("#leadBoard :is(.lead-card, .lead-row)").first().waitFor();
   return { browser, page };
 }
 
@@ -66,22 +66,22 @@ const screen = (page: Page) =>
       pageScroll: document.documentElement.scrollHeight - innerHeight,
       mainScroll: main.scrollHeight - main.clientHeight,
       board: { top: board.top, bottom: board.bottom, height: board.height },
-      toolbarTops: [
-        "#leadSearch",
-        "#ownerFilter",
-        "#marketFilter",
-        "#specialtyFilter",
-        "#reachabilityFilter",
-        "#stageFilter",
-      ].map((selector) => Math.round(box(selector).top)),
-      countInTopBar: document.querySelector(".app-layout-topbar #leadCount") !== null,
+      bandTops: ["#leadView", "#ownerScope", "#quietFilter", "#leadSearch", "#leadFilter"].map((selector) =>
+        Math.round(box(selector).top),
+      ),
       columns: { left: columns.left, right: columns.right },
       lanes: [...document.querySelectorAll<HTMLElement>("#leadBoard .stage-column")]
-        .map((node) => ({ stage: node.dataset.stage, rect: node.getBoundingClientRect() }))
+        .map((node) => ({
+          stage: node.dataset.stage,
+          rect: node.getBoundingClientRect(),
+          edge: getComputedStyle(node).borderTopWidth,
+        }))
         .filter(({ rect }) => rect.width > 0)
-        .map(({ stage, rect }) => ({ stage, left: rect.left, right: rect.right, width: rect.width })),
+        .map(({ stage, rect, edge }) => ({ stage, left: rect.left, right: rect.right, width: rect.width, edge })),
     };
   });
+
+const laneStages = stages.filter((stage) => stage !== "nurture_drip");
 
 for (const [width, height] of [
   [1280, 800],
@@ -95,82 +95,90 @@ for (const [width, height] of [
     const detail = JSON.stringify(layout);
     assert.equal(layout.pageScroll, 0, detail);
     assert.ok(layout.mainScroll <= 0, `the main region does not scroll: ${detail}`);
-    assert.equal(layout.countInTopBar, true, "the count sits beside the title");
-    assert.equal(
-      new Set(layout.toolbarTops).size,
-      1,
-      `search, filters, Contact evidence and Stage share one row: ${detail}`,
-    );
+    assert.equal(new Set(layout.bandTops).size, 1, `the band holds one row: ${detail}`);
     assert.ok(layout.board.top <= 140, `the board starts near the top: ${detail}`);
     assert.ok(
       layout.board.bottom <= height && layout.board.height >= height / 2,
       `the board fills the height: ${detail}`,
     );
-    assert.equal(layout.lanes.length, stages.length, detail);
-    for (const end of [false, true]) {
-      await page
-        .locator("#leadBoard .stage-columns")
-        .evaluate((node, end) => node.scrollTo({ left: end ? node.scrollWidth : 0, behavior: "instant" }), end);
-      const { lanes, columns } = await screen(page);
-      const shown = lanes.filter((lane) => lane.right > columns.left + 1 && lane.left < columns.right - 1);
-      const minWidth = shown.length === stages.length ? 204 : 280;
-      assert.ok(
-        shown.length >= 3 &&
-          shown.every(
-            (lane) => lane.left >= columns.left - 0.5 && lane.right <= columns.right + 0.5 && lane.width >= minWidth,
-          ),
-        `every lane on screen is whole and readable: ${JSON.stringify({ end, columns, lanes })}`,
-      );
-    }
+    assert.deepEqual(
+      layout.lanes.map((lane) => lane.stage),
+      laneStages,
+      "five lanes; Nurture waits in the list",
+    );
+    assert.ok(
+      layout.lanes.every((lane) => lane.width >= 184 && lane.edge === "0px"),
+      `every lane is borderless and readable: ${detail}`,
+    );
     const lane = page.locator('.stage-column[data-stage="new"]');
     await lane.getByRole("button", { name: "Show all 14 New leads", exact: true }).click();
-    const stack = await lane.locator(".lead-stack").evaluate((node) => ({
+    const stack = await lane.evaluate((node) => ({
       overflow: node.scrollHeight - node.clientHeight,
       bottom: node.getBoundingClientRect().bottom,
     }));
-    assert.ok(
-      stack.overflow > 0 && stack.bottom <= height,
-      `the column scrolls inside itself: ${JSON.stringify(stack)}`,
-    );
-    assert.ok((await screen(page)).mainScroll <= 0, "expanding a column does not scroll the page");
+    assert.ok(stack.overflow > 0 && stack.bottom <= height, `the lane scrolls inside itself: ${JSON.stringify(stack)}`);
+    assert.ok((await screen(page)).mainScroll <= 0, "expanding a lane does not scroll the page");
   });
 
-// Production's board at the walk: five stages hold leads and Nurture is empty.
-const fiveStageBoard = () => fullBoard(stages.filter((stage) => stage !== "nurture_drip"));
-
-for (const [width, today] of [
-  [1440, "open"],
-  [1280, "closed"],
-] as const)
-  test(`Leads fits five stages side by side at ${width} with Today ${today}`, async (t) => {
-    const browser = await chromium.launch();
+for (const width of [1280, 1440])
+  test(`Leads opens the first lead beside the board at ${width} without taking focus`, async (t) => {
+    const { browser, page } = await openBoard(width, 800);
     t.after(() => browser.close());
-    const page = await browser.newPage({ viewport: { width, height: 800 }, reducedMotion: "reduce" });
-    await page.addInitScript((state) => localStorage.setItem("doctorcre:today", state), today);
-    await routeLeads(page, { getBoard: fiveStageBoard });
-    await page.goto("http://localhost/leads");
-    await page.locator("#leadBoard .lead-card").first().waitFor();
-    await capture(page, `leads-${width}x800-today-${today}`);
-    const { lanes, columns } = await screen(page);
-    const fit = await page.locator("#leadBoard .stage-columns").evaluate((board) => ({
-      sideways: board.scrollWidth - board.clientWidth,
-      cues: [...document.querySelectorAll<HTMLElement>(".lane-cue")].filter((cue) => cue.offsetWidth).length,
-      crowdedHeads: [...document.querySelectorAll<HTMLElement>("#leadBoard .stage-head")]
-        .filter((head) => head.offsetWidth && head.scrollWidth > head.clientWidth)
-        .map((head) => head.textContent),
-    }));
-    const detail = JSON.stringify({ fit, columns, lanes });
-    assert.equal(lanes.length, 5, detail);
-    assert.equal(fit.sideways, 0, `the board does not scroll sideways: ${detail}`);
-    assert.equal(fit.cues, 0, `no stage is off to the side: ${detail}`);
-    assert.ok(
-      lanes.every((lane) => lane.left >= columns.left - 0.5 && lane.right <= columns.right + 0.5 && lane.width >= 204),
-      `every lane is whole: ${detail}`,
-    );
-    assert.deepEqual(fit.crowdedHeads, [], "every stage heading fits its lane");
+    await page.locator("#detailTitle").filter({ hasText: "Synthetic practice 1" }).waitFor();
+    const pane = await page.evaluate(() => {
+      const dialog = document.getElementById("leadDetail");
+      if (!(dialog instanceof HTMLDialogElement)) throw new Error("the lead pane is missing");
+      const box = dialog.getBoundingClientRect();
+      const board = document.getElementById("leadBoard")?.getBoundingClientRect() ?? new DOMRect();
+      return {
+        open: dialog.open,
+        modal: dialog.matches(":modal"),
+        width: Math.round(box.width),
+        beside: box.left >= board.right - 1,
+        selected: document.querySelector(".lead-card.is-selected [data-lead-name]")?.textContent,
+        toggle: document.getElementById("leadPaneToggle")?.getAttribute("aria-pressed"),
+        focusInPane: dialog.contains(document.activeElement),
+      };
+    });
+    assert.deepEqual(pane, {
+      open: true,
+      modal: false,
+      width: 400,
+      beside: true,
+      selected: "Synthetic practice 1",
+      toggle: "true",
+      focusInPane: false,
+    });
+    const sideways = await page
+      .locator("#leadBoard .stage-columns")
+      .evaluate((node) => node.scrollWidth > node.clientWidth);
+    if (sideways) {
+      assert.equal(
+        await page.evaluate(() => document.documentElement.scrollWidth - innerWidth),
+        0,
+        "only the well scrolls sideways, never the page",
+      );
+    }
   });
 
-test("Leads connection warning is a 32px banner that keeps the board on screen", async (t) => {
+test("Leads board well sits on the ground tone", async (t) => {
+  const { browser, page } = await openBoard(1440, 900);
+  t.after(() => browser.close());
+  const tones = await page.evaluate(() => {
+    const probe = document.createElement("div");
+    probe.style.backgroundColor = "var(--bg-app)";
+    document.body.append(probe);
+    const ground = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    return {
+      ground,
+      well: getComputedStyle(document.querySelector("#leadBoard .stage-columns") ?? document.body).backgroundColor,
+    };
+  });
+  assert.equal(tones.well, tones.ground);
+});
+
+test("Leads connection warning is one line that keeps the board on screen", async (t) => {
   let fail = false;
   const { browser, page } = await openBoard(1440, 900, () => {
     if (fail) throw new Error("synthetic outage");
@@ -182,7 +190,8 @@ test("Leads connection warning is a 32px banner that keeps the board on screen",
   const banner = page.locator("#leadBoardError");
   await banner.getByRole("button", { name: "Retry", exact: true }).waitFor();
   await capture(page, "leads-1440x900-connection-warning");
-  assert.equal(Math.round((await banner.boundingBox())?.height ?? 0), 32);
+  const height = (await banner.boundingBox())?.height ?? 0;
+  assert.ok(height <= 48, `the warning holds one line: ${height}`);
   const layout = await screen(page);
   assert.ok(layout.mainScroll <= 0 && layout.board.bottom <= 900, JSON.stringify(layout));
 });
@@ -273,27 +282,36 @@ test("Leads shows a focused market chip's whole focus ring", async (t) => {
   assert.equal(await page.locator("#moreMarkets").getAttribute("aria-label"), null, "a hidden +N chip has no label");
 });
 
-test("Leads keeps a usable stacked layout at 390x844", async (t) => {
+test("Leads becomes a grouped list with large targets at 390x844", async (t) => {
   const { browser, page } = await openBoard(390, 844);
   t.after(() => browser.close());
   await capture(page, "leads-390x844");
   const layout = await page.evaluate(() => ({
     overflow: document.documentElement.scrollWidth > innerWidth,
-    firstCard: document.querySelector("#leadBoard .lead-card")?.getBoundingClientRect().top ?? Number.POSITIVE_INFINITY,
-    controls: ["#leadSearch", "#ownerFilter", "#marketFilter", "#specialtyFilter", "#stageFilter", "#refreshBoard"].map(
-      (selector) => {
-        const box = document.querySelector(selector)?.getBoundingClientRect() ?? new DOMRect();
-        return { selector, left: box.left, right: box.right, height: box.height };
-      },
-    ),
+    view: document.getElementById("leadBoard")?.dataset.view,
+    lanes: document.querySelectorAll("#leadBoard .stage-column").length,
+    groups: [...document.querySelectorAll("#leadBoard .lead-group-heading")].map((node) => node.textContent?.trim()),
+    firstRow: document.querySelector("#leadBoard .lead-row")?.getBoundingClientRect().top ?? Number.POSITIVE_INFINITY,
+    small: [...document.querySelectorAll<HTMLElement>("#appToolsSlot :is(button, input), #leadBoard :is(button, a)")]
+      .filter((node) => node.checkVisibility())
+      .map((node) => ({ text: node.textContent?.trim() || node.id, box: node.getBoundingClientRect() }))
+      .filter(({ box }) => box.height < 44 || box.left < 0 || box.right > 390)
+      .map(({ text }) => text),
   }));
   const detail = JSON.stringify(layout);
   assert.equal(layout.overflow, false, detail);
-  assert.ok(layout.firstCard < 844, `a lead shows on the first screen: ${detail}`);
-  assert.ok(
-    layout.controls.every((control) => control.left >= 0 && control.right <= 390 && control.height >= 44),
-    detail,
-  );
+  assert.equal(layout.view, "list", detail);
+  assert.equal(layout.lanes, 0, detail);
+  assert.ok(layout.groups.length >= 5, `leads are grouped by stage: ${detail}`);
+  assert.ok(layout.firstRow < 844, `a lead shows on the first screen: ${detail}`);
+  assert.deepEqual(layout.small, [], `every control is a whole 44px target: ${detail}`);
+  await page.locator("#leadBoard .lead-row .lead-open").first().click();
+  const sheet = await page.locator("#leadDetail").evaluate((dialog) => ({
+    modal: dialog.matches(":modal"),
+    sheet: dialog.classList.contains("v2-sheet"),
+  }));
+  assert.deepEqual(sheet, { modal: true, sheet: true }, "a phone reads a lead in a sheet");
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
 });
 
 test("Leads asks for leads without waiting for the identity check", async (t) => {
@@ -332,73 +350,16 @@ test("Leads asks for leads without waiting for the identity check", async (t) =>
   await page.locator("#leadBoard .lead-card").first().waitFor();
 });
 
-test("Leads names the stages off to the right and scrolls one lane per click", async (t) => {
-  const { browser, page } = await openBoard(1024, 800);
-  t.after(() => browser.close());
-  const ahead = page.locator('[data-lane-step="1"]');
-  const back = page.locator('[data-lane-step="-1"]');
-  assert.equal(await ahead.getAttribute("aria-label"), "3 more stages");
-  assert.equal((await ahead.textContent())?.trim(), "3 more ›");
-  assert.equal(await back.isVisible(), false, "nothing to scroll back to at the start");
-  await capture(page, "leads-1440x900-more-stages");
-  await ahead.click();
-  await page.getByRole("button", { name: "2 more stages", exact: true }).waitFor();
-  assert.equal(
-    await page.evaluate(() => {
-      const edge = document.querySelector("#leadBoard .stage-columns")?.getBoundingClientRect() ?? new DOMRect();
-      const lane =
-        document.querySelector('.stage-column[data-stage="engaged"]')?.getBoundingClientRect() ?? new DOMRect();
-      return lane.left >= edge.left - 1 && lane.right <= edge.right + 1;
-    }),
-    true,
-    "one click brings Engaged into view",
-  );
-  assert.equal(await back.getAttribute("aria-label"), "1 earlier stage");
-  await back.focus();
-  await page.keyboard.press("Enter");
-  await back.waitFor({ state: "hidden" });
-  assert.equal(await ahead.evaluate((node) => node === document.activeElement), true, "focus stays on the cue");
-});
-
-for (const width of [1024, 1280, 1440])
-  test(`Leads stage cues never cover a card or a stage heading at ${width}`, async (t) => {
-    const { browser, page } = await openBoard(width, 800);
-    t.after(() => browser.close());
-    const overlaps = () =>
-      page.evaluate(() => {
-        const cues = [...document.querySelectorAll<HTMLElement>(".lane-cue")].filter((cue) => cue.offsetWidth);
-        const covered = [...document.querySelectorAll<HTMLElement>("#leadBoard :is(.lead-card, .stage-head > *)")]
-          .map((node) => ({ text: node.textContent?.trim(), box: node.getBoundingClientRect() }))
-          .filter(({ box }) => box.width);
-        const hit = (a: DOMRect, b: DOMRect) =>
-          a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
-        return {
-          cues: cues.length,
-          hits: cues.flatMap((cue) =>
-            covered.filter(({ box }) => hit(cue.getBoundingClientRect(), box)).map(({ text }) => text),
-          ),
-        };
-      });
-    const start = await overlaps();
-    if (width >= 1440) {
-      assert.deepEqual(start, { cues: 0, hits: [] }, "all six stages fit without cues at 1440");
-      return;
-    }
-    assert.deepEqual(start, { cues: 1, hits: [] }, "the more-stages cue sits clear of the board");
-    await page.locator('[data-lane-step="1"]').click();
-    await page.locator('[data-lane-step="-1"]').waitFor();
-    await capture(page, `leads-${width}x800-stage-cues`);
-    assert.deepEqual(await overlaps(), { cues: 2, hits: [] }, "both cues sit clear of the board");
-  });
-
-for (const width of [1024, 1280, 1440])
+for (const width of [1280, 1440])
   test(`Leads filters show their whole selected text at ${width}`, async (t) => {
     const { browser, page } = await openBoard(width, 800);
     t.after(() => browser.close());
+    await page.locator("#leadFilter").click();
+    await page.locator("#leadFilterPanel").waitFor();
     await capture(page, `leads-${width}x800-filters`);
     const filters = await page.evaluate(() => {
       const context = document.createElement("canvas").getContext("2d");
-      return [...document.querySelectorAll<HTMLSelectElement>(".leads-toolbar select")]
+      return [...document.querySelectorAll<HTMLSelectElement>("#leadFilterPanel select")]
         .filter((select) => select.offsetWidth)
         .map((select) => {
           const style = getComputedStyle(select);
@@ -412,7 +373,7 @@ for (const width of [1024, 1280, 1440])
           };
         });
     });
-    assert.ok(filters.length >= 4, JSON.stringify(filters));
+    assert.ok(filters.length >= 3, JSON.stringify(filters));
     for (const filter of filters)
       assert.ok(filter.width >= filter.needed, `${filter.id} fits "${filter.text}": ${JSON.stringify(filter)}`);
     assert.equal(
@@ -431,71 +392,95 @@ const style = (page: Page, selector: string) =>
       return { backgroundColor, borderTopColor, borderTopWidth, opacity };
     });
 
-test("Leads cards keep Claim on the owner line and show the drag handle on hover", async (t) => {
+test("Leads cards carry one action: Claim, only on unclaimed leads in the first lane", async (t) => {
   const { browser, page } = await openBoard(1440, 900);
   t.after(() => browser.close());
-  const unclaimed = page.locator(".lead-card:has([data-claim])").first();
-  const row = await unclaimed.evaluate((card) => {
-    const owner = card.querySelector(".work-card-meta")?.getBoundingClientRect() ?? new DOMRect();
-    const claim = card.querySelector("[data-claim]")?.getBoundingClientRect() ?? new DOMRect();
-    return { owner: (owner.top + owner.bottom) / 2, claim: (claim.top + claim.bottom) / 2 };
-  });
-  assert.ok(Math.abs(row.owner - row.claim) <= 1, `Claim sits on the owner line: ${JSON.stringify(row)}`);
-  assert.equal((await style(page, ".lead-card .drag-handle")).opacity, "0", "the handle waits for the pointer");
-  await page.locator(".lead-card").first().hover();
-  assert.equal((await style(page, ".lead-card .drag-handle")).opacity, "1", "a hovered card shows its handle");
+  const cards = await page.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>("#leadBoard .lead-card")].map((card) => ({
+      stage: card.closest<HTMLElement>("[data-stage]")?.dataset.stage,
+      claim: card.querySelector("[data-claim]") !== null,
+      unclaimed: card.querySelector(".v2-tag")?.textContent === "Unclaimed",
+      owner: card.querySelector(".lead-owner .v2-avatar") !== null,
+      buttons: [...card.querySelectorAll("button")].filter((button) => !button.matches(".lead-open")).length,
+      handles: card.querySelectorAll(".drag-handle").length,
+      sourceLines: card.querySelectorAll(".lead-source").length,
+    })),
+  );
+  assert.ok(
+    cards.some((card) => card.claim),
+    "an unclaimed new lead offers Claim",
+  );
+  for (const card of cards) {
+    assert.equal(card.handles, 0, "no drag handle");
+    assert.ok(card.buttons <= 1, `one card action at most: ${JSON.stringify(card)}`);
+    assert.equal(card.sourceLines, 1, `one line of source: ${JSON.stringify(card)}`);
+    if (card.claim) assert.equal(card.stage, "new", "Claim waits only in the first lane");
+    else assert.ok(card.owner !== card.unclaimed, `an owner or an Unclaimed tag: ${JSON.stringify(card)}`);
+  }
+  const claim = page.locator(".lead-card [data-claim]").first();
+  const before = await claim.evaluate((node) => getComputedStyle(node).opacity);
+  assert.equal(before, "1", "Claim shows at rest, not on hover");
 });
 
-test("Leads stage actions are quiet and markets answer the pointer", async (t) => {
+test("Leads Show all is quiet and markets are counted buttons", async (t) => {
   const { browser, page } = await openBoard(1440, 900);
   t.after(() => browser.close());
-  const expand = await style(page, ".stage-head button");
-  assert.equal(expand.borderTopColor, "rgba(0, 0, 0, 0)", `Show all draws no box: ${JSON.stringify(expand)}`);
+  const expand = await style(page, "[data-expand-stage]");
+  assert.equal(expand.borderTopWidth, "0px", `Show all draws no box: ${JSON.stringify(expand)}`);
   assert.equal(expand.backgroundColor, "rgba(0, 0, 0, 0)", `Show all has no fill at rest: ${JSON.stringify(expand)}`);
-  const chip = page.locator("#marketCounts [data-market]").first();
-  const rest = await style(page, "#marketCounts [data-market]");
-  // A market chip is a control, so its edge is painted; spatial-leads.e2e.ts proves it holds 3:1 in every theme.
-  assert.notEqual(rest.borderTopColor, "rgba(0, 0, 0, 0)", `a market chip draws its edge: ${JSON.stringify(rest)}`);
-  await chip.hover();
-  const hover = await style(page, "#marketCounts [data-market]");
-  assert.notEqual(hover.backgroundColor, rest.backgroundColor, "a hovered market changes fill");
-  const stageLine = await page
-    .locator(".stage-head")
-    .first()
-    .evaluate((node) => getComputedStyle(node).borderBottomColor);
-  assert.equal((await style(page, "#leadTerritory")).borderTopColor, stageLine, "territory uses the faint divider");
-});
-
-test("Leads filters sit in no box on a phone", async (t) => {
-  const { browser, page } = await openBoard(390, 844);
-  t.after(() => browser.close());
-  assert.equal((await style(page, ".controls")).borderTopWidth, "0px");
+  assert.equal(
+    await page
+      .locator("#marketCounts [data-market]")
+      .first()
+      .evaluate((node) => node.matches(".v2-btn") && node.querySelector(".v2-count") !== null),
+    true,
+    "a market is a button with its count",
+  );
 });
 
 for (const width of [1440, 390])
-  test(`Lead detail uses at most three text sizes at ${width}`, async (t) => {
+  test(`Lead detail uses only the type scale at ${width}`, async (t) => {
     const { browser, page } = await openBoard(width, 900);
     t.after(() => browser.close());
-    await page.locator("#leadBoard .lead-open").first().click();
+    await page.locator("#leadBoard .lead-open").nth(1).click();
     await page.locator("#detailBody .detail-score").waitFor();
     const sizes = await page.locator("#leadDetail").evaluate((dialog) => {
       const found = new Set<string>();
       const walker = document.createTreeWalker(dialog, NodeFilter.SHOW_TEXT);
       for (let node = walker.nextNode(); node; node = walker.nextNode()) {
         const parent = node.parentElement;
-        if (!node.textContent?.trim() || !parent?.checkVisibility()) continue;
+        // Since your last visit is the shared card from since-last-visit.css, outside this screen.
+        if (!node.textContent?.trim() || !parent?.checkVisibility() || parent.closest("#leadSinceLastVisit")) continue;
         found.add(getComputedStyle(parent).fontSize);
       }
       return [...found];
     });
-    assert.ok(sizes.length <= 3, `heading, body and caption only: ${JSON.stringify(sizes)}`);
+    const tokens = await page.evaluate(() =>
+      ["small", "body", "title", "figure"].map((name) => {
+        const probe = document.createElement("span");
+        probe.style.fontSize = `var(--font-size-${name})`;
+        document.body.append(probe);
+        const size = getComputedStyle(probe).fontSize;
+        probe.remove();
+        return size;
+      }),
+    );
+    assert.deepEqual(
+      sizes.filter((size) => !tokens.includes(size)),
+      [],
+      `only the type scale: ${JSON.stringify({ sizes, tokens })}`,
+    );
   });
 
 for (const width of [390, 1440])
-  test(`Lead board filters work without a Views button at ${width}px`, async (t) => {
+  test(`Lead board filters work from the Filter panel at ${width}px`, async (t) => {
     const { browser, page } = await openBoard(width, 900);
     t.after(() => browser.close());
+    await page.locator("#leadFilter").click();
     await page.locator("#stageFilter").selectOption("qualified");
     assert.equal(await page.getByRole("button", { name: "Views", exact: true }).count(), 0);
     assert.equal(await page.locator("#stageFilter").inputValue(), "qualified");
+    await page.keyboard.press("Escape");
+    await page.locator("#leadChips [data-chip]").first().waitFor();
+    assert.equal(await page.locator("#leadFilter").getAttribute("aria-pressed"), "true", "Filter shows a filter is on");
   });

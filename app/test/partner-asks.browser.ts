@@ -124,6 +124,10 @@ async function signIn(page: Page, theme: "light" | "dark", actor: keyof typeof p
   );
 }
 
+// A Home move row is named by its whole content, so it is found by its title line.
+const moveRow = (page: Page, title: string) =>
+  page.locator("button.home-move-row").filter({ has: page.locator(".v2-row-title").getByText(title, { exact: true }) });
+
 async function pageFlags(page: Page, path: string, flags: string) {
   await page.route(
     (url) => url.pathname === path,
@@ -211,7 +215,8 @@ for (const width of [390, 1440]) {
           await page.goto(`${server.origin}/vendors?mode=live&all=true&record=${vendorId}`);
         }
         const note = page.getByRole("textbox", { name: "Note", exact: true });
-        const saveNote = page.getByRole("button", {
+        // The pane footer's Add note only moves focus to this form.
+        const saveNote = page.locator("form", { has: note }).getByRole("button", {
           name: kind === "deal" ? "Add internal note" : "Add note",
           exact: true,
         });
@@ -358,10 +363,12 @@ for (const width of [390, 1440]) {
           });
 
           await page.goto(`${server.origin}/?mode=live`);
-          await page.getByRole("link", { name: card.title, exact: true }).click();
+          await moveRow(page, card.title).click();
           await page.getByRole("link", { name: isStep ? "Open assigned step" : "Open source note" }).click();
 
-          const dialog = page.getByRole("dialog", { name: kind === "lead" ? "Dr. Example 20" : "Example Vendor" });
+          const name = kind === "lead" ? "Dr. Example 20" : "Example Vendor";
+          // A wide Relationships page docks the record beside the map instead of opening a dialog.
+          const dialog = page.getByRole("dialog", { name }).or(page.getByRole("complementary", { name }));
           const focusedEntry = dialog.locator(":focus");
           await expect(focusedEntry).toContainText(summary, { timeout: 3500 });
           await expect(focusedEntry).toBeInViewport();
@@ -440,15 +447,23 @@ for (const width of [390, 1440]) {
         });
       });
       await page.goto(`${server.origin}/?mode=live`);
+      // An answered ask leaves Your Moves and Home selects the next one, so it may already be showing.
       const exact = async (card: typeof note) => {
+        const row = moveRow(page, card.title);
+        const shown = page.getByRole("heading", { name: card.title, exact: true, level: 2 });
+        if ((await row.getAttribute("aria-pressed")) === "true" && (await shown.isVisible())) return;
         const response = page.waitForResponse(
           (answer) => decodeURIComponent(new URL(answer.url()).pathname) === `/api/engine/home/cards/${card.item_id}`,
         );
-        await page.getByRole("link", { name: card.title, exact: true }).click();
+        await row.click();
         await response;
       };
       const button = (name: string) => page.getByRole("button", { name, exact: true });
-      const close = async () => button(width === 390 ? "Back" : "Close").click();
+      const gone = (card: typeof note) => expect(page.locator(`[data-inbox-row="${card.item_id}"]`)).toHaveCount(0);
+      // A phone shows the ask in a sheet; a wide Home keeps it in the Selected move pane.
+      const close = async () => {
+        if (width === 390) await button("Close").click();
+      };
       await exact(note);
       assert.equal(posted.length, 0);
       await expect(page.getByText("Note from Dell", { exact: true })).toBeVisible();
@@ -465,13 +480,7 @@ for (const width of [390, 1440]) {
       await button("Reply").click();
       await page.getByRole("textbox", { name: "Reply" }).fill("The floor plan is ready.");
       await button("Save reply").click();
-      await expect(
-        page.locator(".home-partner-ask").getByRole("status").filter({ hasText: "Reply saved." }),
-      ).toBeVisible();
-      await expect(page.getByRole("link", { name: "Open reply" })).toHaveAttribute(
-        "href",
-        `/deals?deal=${dealId}&activity=${id(78)}`,
-      );
+      await gone(note);
       await close();
 
       await exact(assignment);
@@ -493,13 +502,7 @@ for (const width of [390, 1440]) {
         `/relationships?node=party:${vendorId}&step=${id(77)}`,
       );
       await button("Save step").click();
-      await expect(
-        page.locator(".home-partner-ask").getByRole("status").filter({ hasText: "Step saved." }),
-      ).toBeVisible();
-      await expect(page.getByRole("link", { name: "Open step" })).toHaveAttribute(
-        "href",
-        `/relationships?node=party:${vendorId}&step=${id(79)}`,
-      );
+      await gone(step);
       await close();
 
       await exact(race);
@@ -507,13 +510,7 @@ for (const width of [390, 1440]) {
       await page.getByRole("textbox", { name: "Step" }).fill("Send the schedule");
       await page.getByLabel("Due date").fill("2026-12-05");
       await button("Save step").click();
-      await expect(
-        page.locator(".home-partner-ask").getByRole("status").filter({ hasText: "A reply was already saved." }),
-      ).toBeVisible();
-      await expect(page.getByRole("link", { name: "Open reply" })).toHaveAttribute(
-        "href",
-        `/leads?lead=${leadPartyId}&activity=${id(78)}`,
-      );
+      await gone(race);
       const keys = new Set();
       assert.deepEqual(
         posted.map(({ path, body }) => {

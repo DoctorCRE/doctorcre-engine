@@ -89,34 +89,43 @@ async function open(t, width=1440, theme='light') {
   });
   return {page,errors,reads:()=>reads,mode:v=>mode=v};
 }
-for(const width of [390,1440])for(const theme of ['light','dark'])test(`kind restore select reset tabs refresh keyboard ${width} ${theme}`,async t=>{
+const rows='#networkNodes [data-node]';
+/** Filter opens a menu; the kind control exists only while it is open. */
+const filters=async page=>{if(!await page.locator('#networkKind').count())await page.locator('#networkFilter').click();await page.locator('#networkKind').waitFor();};
+/** Escape in the search field clears it first, so the menu closes from its trigger. */
+const closeMenu=async page=>{await page.locator('#networkFilter').focus();await page.keyboard.press('Escape');await page.waitForFunction(()=>!document.querySelector('.v2-popover:popover-open'));};
+for(const width of [390,1440])for(const theme of ['light','dark'])test(`kind restore select reset views refresh keyboard ${width} ${theme}`,async t=>{
   const h=await open(t,width,theme),{page}=h;
   await page.goto('http://localhost/relationships?mode=live&kind=vendor');
-  await page.locator('#networkNodes button').first().waitFor();
-  const openFilters=()=>width<760&&page.getByText('Filter',{exact:true}).click();
-  await openFilters();
+  await page.locator(rows).first().waitFor({state:'attached'});
+  await filters(page);
   const select=page.getByLabel('Relationship kind',{exact:true});
   assert.equal(await select.inputValue(),'vendor');
-  assert.equal(await page.locator('#networkNodes button').count(),2);
+  assert.equal(await page.locator(rows).count(),2);
+  assert.equal(await page.locator('#networkFilterCount').textContent(),'1');
   const before=h.reads();
   await select.focus();await page.keyboard.press('c');await page.keyboard.press('Tab');
   assert.equal(await select.inputValue(),'client', 'native keyboard selection changes kind');
   await select.selectOption('client');
-  assert.deepEqual(await page.locator('#networkNodes [data-node]').evaluateAll(ns=>ns.map(n=>n.dataset.node)),recording.nodes.filter(n=>n.kind==='client').map(n=>n.id));
+  assert.deepEqual(await page.locator(rows).evaluateAll(ns=>ns.map(n=>n.dataset.node)),recording.nodes.filter(n=>n.kind==='client').map(n=>n.id));
   await page.locator('#networkSearch').fill('no matching subject');
-  assert.equal(await page.locator('#networkNodes button').count(),0);
+  assert.equal(await page.locator(rows).count(),0);
   await page.locator('#networkSearch').fill('');
+  await closeMenu(page);
   await page.locator('#referralsTab').click();assert.equal(new URL(page.url()).searchParams.get('kind'),'client');
   assert.equal(h.reads(),before);
   await page.locator('#networkRefresh').click();await page.waitForFunction(()=>document.querySelector('#networkRefresh').getAttribute('aria-busy')==='false');
+  await filters(page);
   assert.equal(await select.inputValue(),'client');
-  await page.reload();await page.locator('#networkNodes button').first().waitFor({state:'attached'});
+  await page.reload();await page.locator(rows).first().waitFor({state:'attached'});
+  await filters(page);
   assert.equal(await select.inputValue(),'client');
-  await page.locator('#graphTab').click();
-  await openFilters();
   await page.locator('#networkReset').click();
   assert.equal(await select.inputValue(),'');assert.equal(new URL(page.url()).searchParams.has('kind'),false);
-  assert.equal(await page.locator('#networkNodes button').count(),recording.nodes.length);
+  assert.equal(await page.locator(rows).count(),recording.nodes.length);
+  await closeMenu(page);
+  await page.locator('#mapTab').click();
+  assert.equal(await page.getByRole('tab',{name:'Map'}).getAttribute('aria-selected'),'true');
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   await mkdir(new URL('out/test-artifacts/network-kind-focus/',root),{recursive:true});
   await page.screenshot({path:`out/test-artifacts/network-kind-focus/${width}-${theme}.png`,fullPage:true});
@@ -124,36 +133,45 @@ for(const width of [390,1440])for(const theme of ['light','dark'])test(`kind res
 });
 test('invalid kind normalizes to All; malformed and empty recover; expiry and auth clear data',async t=>{
  const h=await open(t),{page}=h;h.mode('malformed');
+ const refresh=async()=>{await page.locator('#networkRefresh').click();await page.waitForFunction(()=>document.querySelector('#networkRefresh').getAttribute('aria-busy')==='false');};
  await page.goto('http://localhost/relationships?mode=live&kind=invented');
  await page.waitForFunction(()=>!document.querySelector('#networkNotice').hidden);
+ await filters(page);
  assert.equal(await page.locator('#networkKind').inputValue(),'');assert.equal(new URL(page.url()).searchParams.has('kind'),false);
- assert.equal(await page.locator('#networkNodes button').count(),0);
- h.mode('empty');await page.locator('#networkRefresh').click();await page.waitForFunction(()=>document.querySelector('#networkRefresh').getAttribute('aria-busy')==='false');
- assert.equal(await page.locator('#networkNodes button').count(),0);
- h.mode('ok');await page.locator('#networkRefresh').click();await page.locator('#networkNodes button').first().waitFor();
+ assert.equal(await page.locator(rows).count(),0);
+ h.mode('empty');await refresh();
+ assert.equal(await page.locator(rows).count(),0);
+ h.mode('ok');await page.locator('#networkRefresh').click();await page.locator(rows).first().waitFor({state:'attached'});
+ await filters(page);
  await page.locator('#networkKind').selectOption('vendor');h.mode('fail');await page.locator('#networkRefresh').click();
- await page.waitForFunction(()=>!document.querySelector('#networkNotice').hidden);assert.equal(await page.locator('#networkNodes button').count(),2);
- await page.clock.fastForward(121000);await page.waitForFunction(()=>document.querySelectorAll('#networkNodes button').length===0);
- h.mode('ok');await page.locator('#networkRefresh').click();await page.locator('#networkNodes button').first().waitFor();
+ await page.waitForFunction(()=>!document.querySelector('#networkNotice').hidden);assert.equal(await page.locator(rows).count(),2);
+ await page.clock.fastForward(121000);await page.waitForFunction(rows=>document.querySelectorAll(rows).length===0,rows);
+ h.mode('ok');await page.locator('#networkRefresh').click();await page.locator(rows).first().waitFor({state:'attached'});
+ await filters(page);
  assert.equal(await page.locator('#networkKind').inputValue(),'vendor');
  h.mode('auth');await page.locator('#networkRefresh').click();await page.waitForURL('**/public-shell/session-ended.html');
- assert.equal(await page.locator('#networkNodes button').count(),0);assert.deepEqual(h.errors,[]);
+ assert.equal(await page.locator(rows).count(),0);assert.deepEqual(h.errors,[]);
 });
 
 test('kind removes selected node safely and resets expanded graph limit',async t=>{
  const h=await open(t),{page}=h;h.mode('many');
  await page.goto('http://localhost/relationships?mode=live');await page.locator('#networkMore').waitFor();
- await page.locator('#networkMore').click();assert.equal(await page.locator('.relationship-node').count(),24);
- await page.locator('#networkNodes [data-node="party:demo-client"]').click();await page.keyboard.press('Escape');
+ await page.locator('#networkMore').click();assert.equal(await page.locator('.rel-node').count(),24);
+ await page.locator('#listTab').click();
+ await page.locator('#networkNodes [data-node="party:demo-client"]').click();
+ await page.locator('#networkDetail').waitFor();
+ await filters(page);
  await page.locator('#networkKind').selectOption('vendor');
- assert.equal(await page.locator('.relationship-dialog[open]').count(),0);
+ assert.equal(await page.locator('#networkDetail').count(),0,'the pane closes with the record it showed');
  assert.equal(new URL(page.url()).searchParams.has('node'),false);
- assert.equal(await page.locator('.relationship-node').count(),12);
  assert.equal(await page.locator('#networkKind').evaluate(n=>n===document.activeElement),true);
+ await closeMenu(page);
+ await page.locator('#mapTab').click();
+ assert.equal(await page.locator('.rel-node').count(),12);
 });
 for (const phase of ['initial load','ready','refresh']) test(`disposal during ${phase} ignores late completion and retires local control`,async t=>{
  const h=await open(t),{page}=h;
- if(phase!=='initial load'){await page.goto('http://localhost/relationships?mode=live');await page.locator('#networkNodes button').first().waitFor();}
+ if(phase!=='initial load'){await page.goto('http://localhost/relationships?mode=live');await page.locator('#networkNodes [data-node]').first().waitFor({state:'attached'});}
  let release;const gate=new Promise(resolve=>release=resolve);t.after(()=>release());
  let requested;const pending=new Promise(resolve=>requested=resolve);
  await page.route('**/api/v1/business/relationships*',async route=>{requested();await gate;await route.fallback().catch(()=>{});});

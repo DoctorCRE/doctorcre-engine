@@ -8,98 +8,70 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="apple-touch-icon" href="/icons/dealroom-192.png">
   <link rel="icon" href="/icons/dealroom.svg" type="image/svg+xml">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <script src="/js/theme-boot.js"></script>
+  <link rel="preload" href="/css/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/css/tokens.css">
-  <link rel="preload" as="style" data-font-stylesheet href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;600&display=swap">
+  <link rel="stylesheet" href="/css/primitives.css">
   <link rel="stylesheet" href="/css/system.css">
   <link rel="stylesheet" href="/css/calendar.css">
   <link rel="stylesheet" href="/css/record-panel.css">
   <link rel="stylesheet" href="/css/since-last-visit.css">
   <link rel="stylesheet" href="/css/app-shell.css">
 </head>
-<body>
+<body class="calendar-page">
   <div id="appShell"></div><script type="module" src="/js/app-shell.js"></script>
   <a class="skip" href="#main">Skip to the calendar</a>
 
-  <main id="main" class="shell">
+  <main id="main" class="cal-page">
+    <h1 id="pageTitle" data-layout-slot="title">Calendar</h1>
+    <div data-layout-slot="actions" class="cal-header">
+      <span class="cal-period" id="calPeriod" tabindex="-1" aria-live="polite">Calendar</span>
+      <output class="cal-count" id="calCount" aria-live="polite"></output>
+      <button class="v2-btn v2-btn--quiet v2-btn--icon" type="button" id="calPaneToggle" aria-label="Day details" aria-expanded="false" aria-controls="calPaneHost"></button>
+      <a class="v2-btn v2-btn--secondary" id="calNewMeeting" target="_blank" rel="noopener">New meeting</a>
+    </div>
+    <div data-layout-slot="sidebar" class="cal-band" role="group" aria-label="Calendar controls">
+      <div class="cal-stepper" role="group" aria-label="Move through the calendar">
+        <button class="v2-btn v2-btn--quiet v2-btn--icon" type="button" id="calPrev" aria-label="Previous month"></button>
+        <button class="v2-btn v2-btn--quiet" type="button" id="calToday" aria-label="Today"><span class="cal-today-label">Today</span></button>
+        <button class="v2-btn v2-btn--quiet v2-btn--icon" type="button" id="calNext" aria-label="Next month"></button>
+      </div>
+      <div class="v2-segmented" id="calViewSwitch" role="group" aria-label="Calendar view">
+        <button class="v2-segment" type="button" data-view="month" aria-pressed="true">Month</button>
+        <button class="v2-segment" type="button" data-view="week" aria-pressed="false">Week</button>
+        <button class="v2-segment" type="button" data-view="list" aria-pressed="false">List</button>
+      </div>
+      <div class="v2-segmented" id="calOwner" role="group" aria-label="Owner">
+        <button class="v2-segment" type="button" data-owner="both" aria-pressed="true">Both</button>
+        <button class="v2-segment" type="button" data-owner="joe" aria-pressed="false">Joe</button>
+        <button class="v2-segment" type="button" data-owner="dell" aria-pressed="false">Dell</button>
+      </div>
+      <button class="v2-btn v2-btn--quiet" type="button" id="calFilter" aria-label="Filter" aria-haspopup="menu" aria-expanded="false" data-shortcut-filter><span class="cal-filter-label">Filter</span></button>
+      <div class="cal-filters" id="calFilters"></div>
+      <button class="v2-btn v2-btn--quiet" type="button" id="calUndated" hidden></button>
+    </div>
     <div data-layout-slot="status">
       <div class="global-controls pref-icons" role="group" aria-label="Presentation">
         <p id="prefsLive" class="sr-only" aria-live="polite"></p>
       </div>
     </div>
+    <span data-layout-slot="freshness" id="calAsOf"></span>
+    <button class="v2-btn v2-btn--ghost" type="button" id="calRefresh" data-layout-refresh aria-label="Refresh Calendar"></button>
     <p class="sr-only" id="calLive" aria-live="polite" role="status">Updating…</p>
 
-    <section class="cal-board" aria-labelledby="calPeriod">
-      <header class="cal-toolbar">
-        <h1 id="pageTitle" class="sr-only">Calendar</h1>
-        <div class="cal-steps" role="group" aria-label="Move through the calendar">
-          <button class="cal-icon" type="button" id="calPrev" aria-label="Previous month"><span aria-hidden="true">‹</span></button>
-          <h2 class="cal-period" id="calPeriod" tabindex="-1" aria-live="polite">Calendar</h2>
-          <button class="cal-icon" type="button" id="calNext" aria-label="Next month"><span aria-hidden="true">›</span></button>
-        </div>
-        <p class="cal-count" id="calCount" aria-live="polite"></p>
-        <button class="cal-undated-chip" type="button" id="calUndated" hidden></button>
-        <div class="cal-actions">
-          <div class="cal-status">
-            <button class="cal-icon" type="button" id="calRefresh" aria-label="Refresh Calendar" title="Refresh Calendar"><svg class="app-shell-icon app-refresh-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg></button>
-          </div>
-          <div class="cal-view-switch" id="calViewSwitch" role="group" aria-label="Calendar view">
-            <button class="cal-today" type="button" id="calToday">Today</button>
-            <div class="cal-segments">
-              <button type="button" data-view="day" aria-label="Day" aria-pressed="false"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="12" rx="2"/><path d="M1.5 6h13M6 9h4v3H6z"/></svg><span>Day</span></button>
-              <button type="button" data-view="week" aria-label="Week" aria-pressed="false"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="12" rx="2"/><path d="M1.5 6h13M5.5 6v8.5M10.5 6v8.5"/></svg><span>Week</span></button>
-              <button type="button" data-view="month" aria-label="Month" aria-pressed="true"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="12" rx="2"/><path d="M1.5 6h13M1.5 10h13M5.5 6v8.5M10.5 6v8.5"/></svg><span>Month</span></button>
-              <button type="button" data-view="list" aria-label="List" aria-pressed="false"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 4h9M5 8h9M5 12h9M2 4h1M2 8h1M2 12h1"/></svg><span>List</span></button>
-            </div>
-          </div>
-        </div>
-      </header>
-      <div class="cal-notices" id="calNotices"></div>
-      <div id="calState"><p>Reading Calendar…</p></div>
-      <div class="cal-grid" id="calGrid" role="grid" aria-labelledby="calPeriod" data-view="month"></div>
-      <div class="cal-list-layout" id="calListLayout" hidden>
-        <div id="calListPane">
-          <div class="cal-list-filters" id="calListFilters" inert>
-            <div class="cal-segments" role="group" aria-label="Group by">
-              <button type="button" data-group="time" aria-pressed="true">By time</button>
-              <button type="button" data-group="deal" aria-pressed="false">By deal</button>
-            </div>
-            <div class="cal-segments" role="group" aria-label="Owner">
-              <button type="button" data-owner="both" aria-pressed="true">Both</button>
-              <button type="button" data-owner="joe" aria-pressed="false">Joe</button>
-              <button type="button" data-owner="dell" aria-pressed="false">Dell</button>
-            </div>
-          </div>
-          <div class="cal-list" id="calList" role="region" aria-label="Upcoming critical dates" tabindex="0"></div>
-          <div class="cal-list-footer">
-            <p id="calListStatus" role="status">Reading Calendar List…</p>
-            <button class="btn" type="button" id="calListMore" hidden>Show more</button>
-            <button class="btn" type="button" id="calReopenRecord" hidden>Reopen record</button>
-          </div>
-        </div>
-        <dialog id="calListRecord"></dialog>
-      </div>
-      <div class="cal-extras">
-        <section class="cal-coming" id="calComing" aria-labelledby="agendaTitle" hidden>
-          <h3 id="agendaTitle">Coming up</h3>
-          <ol class="cal-agenda" id="calAgenda"></ol>
-        </section>
-      </div>
-      <footer class="cal-updated" id="calAsOf"></footer>
-      <dialog class="dialog cal-day-sheet" id="dayPanel" aria-labelledby="dayPanelTitle">
-        <header>
-          <h2 id="dayPanelTitle">Choose a day</h2>
-          <button class="cal-icon" type="button" id="dayPanelClose" aria-label="Close day"><span aria-hidden="true">×</span></button>
-        </header>
-        <div class="cal-day-sheet-body" id="dayPanelBody"></div>
-      </dialog>
-    </section>
+    <div class="cal-layout">
+      <section class="cal-board" aria-labelledby="calPeriod">
+        <div class="cal-notices" id="calNotices"></div>
+        <div class="cal-state" id="calState"><p>Reading Calendar…</p></div>
+        <div class="cal-strip" id="calStrip" role="group" aria-label="Days of the week" hidden></div>
+        <div class="cal-grid" id="calGrid" role="grid" aria-labelledby="calPeriod" data-view="month"></div>
+        <div class="cal-agenda" id="calAgenda" role="region" aria-label="Agenda" tabindex="0" hidden></div>
+      </section>
+      <div class="cal-pane-host" id="calPaneHost" hidden></div>
+    </div>
   </main>
 
   <div id="receiptDock" class="receipt-dock" role="region" aria-label="Command feedback"></div>
-  <footer class="shell"><p class="small">DoctorCRE · Calendar · </p></footer>
   <script type="module" src="/js/calendar.js"></script>
 </body>
 </html>

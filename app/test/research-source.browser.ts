@@ -222,17 +222,23 @@ test("absent research and empty evidence have no source selector", async (t) => 
   await page.evaluate(async () => {
     const { mountLeadResearch } = await import(String("/js/ui-lead-research.generated.js"));
     const host = document.createElement("div");
+    host.id = "researchProbe";
+    document.querySelector("#researchProbe")?.remove();
     document.body.append(host);
     Reflect.set(window, "sourceMount", mountLeadResearch(host, undefined));
   });
-  assert.equal(await page.getByText("Sourced research was not included in this read.", { exact: true }).count(), 1);
-  assert.equal(await page.getByLabel("Finding source", { exact: true }).count(), 0);
+  // The Leads page opens its own lead pane; only the probe's mount is under test.
+  const probe = page.locator("#researchProbe");
+  assert.equal(await probe.getByText("Sourced research was not included in this read.", { exact: true }).count(), 1);
+  assert.equal(await probe.getByLabel("Finding source", { exact: true }).count(), 0);
   await page.evaluate(async () => {
     const mounted: unknown = Reflect.get(window, "sourceMount");
     if (mounted && typeof mounted === "object" && "dispose" in mounted && typeof mounted.dispose === "function")
       mounted.dispose();
     const { mountLeadResearch } = await import(String("/js/ui-lead-research.generated.js"));
     const host = document.createElement("div");
+    host.id = "researchProbe";
+    document.querySelector("#researchProbe")?.remove();
     document.body.append(host);
     Reflect.set(
       window,
@@ -240,6 +246,6 @@ test("absent research and empty evidence have no source selector", async (t) => 
       mountLeadResearch(host, { state: "verified", next_step: "No next step", evidence: [] }),
     );
   });
-  assert.equal(await page.getByText("No sourced findings.", { exact: true }).count(), 1);
-  assert.equal(await page.getByLabel("Finding source", { exact: true }).count(), 0);
+  assert.equal(await probe.getByText("No sourced findings.", { exact: true }).count(), 1);
+  assert.equal(await probe.getByLabel("Finding source", { exact: true }).count(), 0);
 });

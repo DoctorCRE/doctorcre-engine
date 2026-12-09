@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { chromium } from './browser-harness.mjs';
-import { routeLeads } from './leads-browser-fixture.mjs';
+import { chooseFilter, routeLeads } from './leads-browser-fixture.mjs';
 
 for (const width of [390, 800, 1280]) for (const theme of ['dark', 'light']) {
   test(`Lead filters and records precede supporting panels at ${width}px ${theme}`, async t => {
@@ -20,27 +20,27 @@ for (const width of [390, 800, 1280]) for (const theme of ['dark', 'light']) {
       await page.screenshot({ path: `${process.env.UI_SCREENSHOT_DIR}/leads-${width}-${theme}-viewport.png` });
     }
     assert.equal(await page.locator('#leadSearch').isVisible(), true, 'search is available in the main page');
-    const controlsFit = await page.locator('.controls').evaluate(node => {
+    const controlsFit = await page.locator('.leads-band').evaluate(node => {
       const box = node.getBoundingClientRect();
       return [...node.querySelectorAll('input, select, button')].every(child => {
         const bounds = child.getBoundingClientRect();
         return bounds.width === 0 || (bounds.left >= box.left && bounds.right <= box.right);
       });
     });
-    assert.equal(controlsFit, true, 'filters fit the available main-column width');
+    assert.equal(controlsFit, true, 'the band fits the available width');
     {
-      const positions = await page.evaluate(() => Object.fromEntries(['#leadSearch', '.lead-card', '.territory'].map(selector => [selector, document.querySelector(selector).getBoundingClientRect().top])));
-      assert.ok(positions['#leadSearch'] < positions['.lead-card'], JSON.stringify(positions));
-      assert.ok(positions['.lead-card'] < 700, 'matching records start on the first screen');
-      assert.ok(positions['.lead-card'] < positions['.territory'], 'matching records precede territory');
+      const positions = await page.evaluate(() => Object.fromEntries(['#leadSearch', '#leadBoard [data-lead-id]', '.territory'].map(selector => [selector, document.querySelector(selector).getBoundingClientRect().top])));
+      assert.ok(positions['#leadSearch'] < positions['#leadBoard [data-lead-id]'], JSON.stringify(positions));
+      assert.ok(positions['#leadBoard [data-lead-id]'] < 700, 'matching records start on the first screen');
+      assert.ok(positions['#leadBoard [data-lead-id]'] < positions['.territory'], 'matching records precede territory');
     }
 
-    await page.locator('#stageFilter').selectOption('qualified');
+    await chooseFilter(page, 'stage', 'qualified');
     assert.equal(await page.locator('#leadCount').innerText(), '1 lead');
     assert.equal(await page.locator('#filterSummary').innerText(), '1 matching lead');
     assert.equal(await page.locator('#hotLeads').count(), 0);
     if (process.env.UI_SCREENSHOT_DIR) await page.screenshot({ path: `${process.env.UI_SCREENSHOT_DIR}/qualified-${width}-${theme}.png`, fullPage: true });
-    await page.locator('.lead-card:visible').first().click();
+    await page.locator('#leadBoard .lead-open').first().click();
     await page.locator('#detailStage').waitFor();
     if (process.env.UI_SCREENSHOT_DIR) await page.screenshot({ path: `${process.env.UI_SCREENSHOT_DIR}/detail-${width}-${theme}.png`, fullPage: true });
     const detailLayout = await page.locator('#detailBody').evaluate(node => {
@@ -58,10 +58,11 @@ for (const width of [390, 800, 1280]) for (const theme of ['dark', 'light']) {
     const detailText = await page.locator('#detailBody').innerText();
     assert.doesNotMatch(detailText, /[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}/i, 'human details do not expose raw record UUIDs');
     const sizes = await page.locator('.history small').evaluateAll(nodes => nodes.map(node => parseFloat(getComputedStyle(node).fontSize)));
-    assert.ok(sizes.every(size => size >= 13), JSON.stringify(sizes));
+    // The small step of the type scale is 12px with a pointer and 13px on a touch screen.
+    assert.ok(sizes.every(size => size >= 12), JSON.stringify(sizes));
     await page.locator('#closeDetail').click();
     await page.locator('#leadSearch').fill('no-synthetic-result');
-    assert.equal(await page.locator('.lead-card').count(), 0);
+    assert.equal(await page.locator('#leadBoard [data-lead-id]').count(), 0);
     assert.equal(await page.locator('#filterSummary').innerText(), '0 matching leads');
     if (process.env.UI_SCREENSHOT_DIR) await page.screenshot({ path: `${process.env.UI_SCREENSHOT_DIR}/empty-${width}-${theme}.png`, fullPage: true });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);

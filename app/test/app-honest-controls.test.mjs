@@ -224,7 +224,7 @@ test('honest controls fit 320px, 390px and iPad in both motion settings with 44p
       assert.match(await page.locator('#callModeAvailability').textContent(), /^Call recorder not connected$/);
       const notice = await page.locator('#callModeAvailability').boundingBox();
       assert.ok(notice.x >= 0 && notice.x + notice.width <= width, `${width}: notice fits`);
-      const retryBox = await page.locator('#callModeRetry').boundingBox();
+      const retryBox = await touchTargetBox(page.locator('#callModeRetry'));
       assert.ok(retryBox.width >= 44 && retryBox.height >= 44, `${width}: retry touch target`);
       assert.ok(retryBox.x >= 0 && retryBox.x + retryBox.width <= width, `${width}: retry fits`);
       companionAvailable = true;

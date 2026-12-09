@@ -1,8 +1,9 @@
 import { dom } from "./ui-dom.generated.js";
 import { BUSINESS_TIME_ZONE } from "./business-date.js";
 import { partnerName } from "./visual-system.js";
-import { layoutRelationshipGraph, mountIntroductionRequest, mountRelationshipKindFilter, relationshipKind, roundedOrthogonalPath } from "./ui-relationship-kind-filter.generated.js";
+import { layoutRelationshipGraph, mountIntroductionRequest, mountRelationshipKindFilter, mountRelationshipPane, relationshipKind, roundedOrthogonalPath } from "./ui-relationship-kind-filter.generated.js";
 import { mountLiveRefresh as subscribeLive } from "./ui-live-channel.generated.js";
+import { icon, popover } from "./ui-primitives.generated.js";
 import { mountLocalTicker } from './visibility-poll.mjs';
 import { TOUCH_LAYOUT } from "./touch-layout.js";
 import { resolveDealroomBoot } from "./boot-mode.js";
@@ -23,35 +24,131 @@ import {
   directoryNodes,
   focusedNetwork,
   readableNetwork,
+  shortSummary,
+  closestFocus,
 } from "./relationship-network-model.js";
-import { mountRelationshipDialog, preserveRelationshipFocus } from "./relationship-dialog.js";
+import { stepOriginLabel } from "./email-source-line.js";
 
-const DIRECTORY_PAGE = 50;
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-const NODE_WIDTH = 168;
-const NODE_HEIGHT = 92;
-const COL_STEP = 204;
-const ROW_STEP = 140;
+const VIEWS = ["map", "list", "referrals"];
+const KIND_ORDER = ["vendor", "client", "lead", "deal", "contact"];
+const GROUP_LABELS = { vendor: "Vendors", client: "Clients", lead: "Leads", deal: "Deals", contact: "Contacts" };
+const CENTRE_CHOICES = 50;
+const NODE_WIDTH = 176;
+const NODE_HEIGHT = 56;
+const COL_STEP = 212;
+const ROW_STEP = 104;
 const HALF_X = NODE_WIDTH / 2 + 5;
 const HALF_Y = NODE_HEIGHT / 2 + 5;
+const NAME_X = 30;
+const NAME_WIDTH = NODE_WIDTH - NAME_X - 10;
+const relationshipDate = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric", year: "numeric" });
+const RECORD_PAGES = { deal: ["deals", "deal", "Open deal"], client: ["clients", "record", "Open client"], vendor: ["vendors", "record", "Open vendor"] };
 
-function estimateNodeHeight(node) {
-  const charWidth = (ch) => (/[ilIjt1.,' ]/.test(ch) ? 4.5 : /[mwMWGDOQ@]/.test(ch) ? 9.8 : 7.8);
+const focusKey = node => node.dataset.node ?? node.dataset.cardKey;
+
+/** Returns a function that puts focus back on the same item, or its nearest neighbour, after a repaint. */
+function preserveRelationshipFocus(element, surface = element?.closest("[data-relationship-surface]")) {
+  const items = () => [...surface?.querySelectorAll("[data-node],[data-card-key]") ?? []];
+  const anchor = { key: element && focusKey(element), index: items().indexOf(element) };
+  return () => {
+    if (!surface || element?.isConnected) return;
+    const remaining = items(), target = remaining[closestFocus(anchor, remaining.map(focusKey))];
+    (target ?? surface.querySelector("h2"))?.focus({ preventScroll: true });
+  };
+}
+
+function dated(iso, time) {
+  return Number.isFinite(time) ? { iso: iso ?? "", text: relationshipDate.format(time) } : undefined;
+}
+
+function connectionView({ other, links }) {
+  const introducersByLabel = new Map();
+  for (const { label, introducer } of links) {
+    if (!introducersByLabel.has(label)) introducersByLabel.set(label, new Set());
+    if (introducer) introducersByLabel.get(label).add(introducer.name);
+  }
+  const labels = [...introducersByLabel]
+    .map(([label, names]) => (names.size ? `${label} · via ${[...names].join(", ")}` : label))
+    .join(" · ");
+  const latest = links[0];
+  const date = dated(latest.when, latest.time);
+  return {
+    id: other.id,
+    name: other.name,
+    meta: `${NODE_LABELS[other.kind] ?? ""} · ${labels}`,
+    date: date && { ...date, text: `${latest.label} · ${date.text}` },
+    evidence: links.map(({ id, summary, detail }) => {
+      const excerpt = shortSummary(summary);
+      const full = detail && detail.trim().replace(/\s+/g, " ") !== excerpt ? detail : undefined;
+      return { id: id ?? "", excerpt, ...(full ? { detail: full } : {}) };
+    }),
+  };
+}
+
+/** The focused next step or note, when the record is the party it belongs to. */
+function linkedView(snapshot, node) {
+  const step = snapshot.focused_step;
+  const activity = snapshot.focused_activity;
+  if (step && node.id === `party:${step.party_id}` && typeof step.what === "string") {
+    return { kind: "step", lead: step.status === "done" ? "Done" : "Next step", text: step.what, ...(stepOriginLabel(step) ? { origin: stepOriginLabel(step) } : {}) };
+  }
+  if (activity?.kind === "note" && node.id === `party:${activity.party_id}`) {
+    return { kind: "note", text: String(activity.summary ?? ""), ...(activity.author_name ? { author: activity.author_name } : {}), date: dated(activity.occurred_at, Date.parse(activity.occurred_at)) };
+  }
+  return undefined;
+}
+
+/** What the pane shows for one record, read from the snapshot. */
+function recordView(snapshot, node) {
+  const refs = snapshot.referrals.find((r) => r.node_id === node.id);
+  const page = Object.hasOwn(RECORD_PAGES, node.kind) && typeof node.record_id === "string" && node.record_id ? RECORD_PAGES[node.kind] : null;
+  const names = (id) => snapshot.nodes.find((n) => n.id === id)?.name;
+  const linked = linkedView(snapshot, node);
+  const short = node.summary ? shortSummary(node.summary) : "";
+  return {
+    kind: NODE_LABELS[node.kind] ?? "",
+    name: node.name,
+    ...(page ? { open: { href: `/${page[0]}?${page[1]}=${encodeURIComponent(node.record_id)}`, label: page[2] } } : {}),
+    facts: [
+      ["Territory", node.territory],
+      ["Owner", node.owner && partnerName(node.owner)],
+      ["Deals sent", refs && String(refs.deals)],
+      ["Win rate", refs && refs.win_rate !== null && `${Math.round(refs.win_rate * 100)}% · ${refs.won} won of ${refs.won + refs.lost}`],
+    ].filter(([, value]) => value).map(([label, value]) => ({ label, value })),
+    ...(linked ? { linked } : {}),
+    hold: Boolean(node.contact_state && node.contact_state !== "active"),
+    ...(short ? { summary: { short, ...(node.summary.trim().replace(/\s+/g, " ") !== short ? { full: node.summary } : {}) } } : {}),
+    offers: snapshot.can_request_introductions === false
+      ? []
+      : snapshot.suggestions.filter((s) => [s.from, s.to, s.via].includes(node.id))
+          .map((s) => ({ id: s.id, route: [s.from, s.via, s.to].filter(Boolean).map(names).join(" → ") })),
+    connections: (snapshot.connectionsByNode.get(node.id) ?? []).map(connectionView),
+  };
+}
+
+/** The card's height: 8px padding, the name in one or two body lines, then one small meta line. */
+function nodeHeight(node, type) {
+  const scale = type.body / 14;
+  const charWidth = (ch) => scale * (/[ilIjt1.,' ]/.test(ch) ? 4.2 : /[mwMWGDOQ@]/.test(ch) ? 11 : 8.2);
   const wordWidth = (word) => [...word].reduce((sum, ch) => sum + charWidth(ch), 0);
-  const words = String(node?.name || "").trim().split(/\s+/).filter(Boolean);
-  let lines = 1;
-  let lineWidth = 0;
-  for (const word of words) {
+  let lines = 1, lineWidth = 0;
+  for (const word of String(node?.name || "").trim().split(/\s+/).filter(Boolean)) {
     const w = wordWidth(word);
-    const next = lineWidth ? lineWidth + 4.5 + w : w;
-    if (lineWidth && next > 138) {
+    const next = lineWidth ? lineWidth + 4 * scale + w : w;
+    if (lineWidth && next > NAME_WIDTH) {
       lines = 2;
       break;
     }
     lineWidth = next;
   }
-  const hasTerritory = Boolean(node?.territory);
-  return 28 + lines * 18 + (hasTerritory ? 18 : 0) + 10;
+  return 16 + lines * type.bodyLine + type.smallLine;
+}
+
+function typeScale(document) {
+  const style = document.defaultView.getComputedStyle(document.documentElement);
+  const body = parseFloat(style.getPropertyValue("--font-size-body")) || 14;
+  return { body, bodyLine: body >= 16 ? 24 : 20, smallLine: body >= 16 ? 18 : 16 };
 }
 
 function canvasSummary({ connected, edges, nodes }) {
@@ -59,18 +156,24 @@ function canvasSummary({ connected, edges, nodes }) {
   return `Showing ${connected} connected records · ${edges.length} ${edges.length === 1 ? "relationship" : "relationships"}`;
 }
 
-function hasMoreCanvasRecords(view, graph) {
-  return view.edges.length > 0 && graph.nodes.length < graph.total;
-}
-
-function layoutTopologyKey(paneWidth, graph) {
+function layoutTopologyKey(paneWidth, graph, type) {
   const nodeIds = graph.nodes.map((n) => n.id).join(",");
   const edgeIds = graph.edges.map((e) => `${e.from}>${e.to}:${e.kind}`).join(",");
-  return `${Math.round(paneWidth / 40)}|${nodeIds}|${edgeIds}`;
+  return `${Math.round(paneWidth / 40)}|${type.body}|${nodeIds}|${edgeIds}`;
+}
+
+function gridPositions({ nodes, cols, width, positions }) {
+  const left = (width - cols * COL_STEP + (COL_STEP - NODE_WIDTH)) / 2;
+  return new Map(nodes.map((node, index) => {
+    const row = Math.floor(index / cols);
+    // Turn at the end of each row so neighbors on either side of the turn still sit together.
+    const column = row % 2 === 0 ? index % cols : cols - 1 - index % cols;
+    return [node.id, positions.get(`${cols}:${node.id}`) || { x: left + column * COL_STEP, y: 16 + row * ROW_STEP }];
+  }));
 }
 
 function mergeVisiblePositions({ nodes, cols, width, positions, elk }) {
-  const fallback = canvasPositions({ nodes, cols, width, positions });
+  const fallback = gridPositions({ nodes, cols, width, positions });
   const draggedIds = new Set();
   const visiblePositions = new Map(nodes.map((node) => {
     const dragged = positions.get(`${cols}:${node.id}`);
@@ -83,195 +186,96 @@ function mergeVisiblePositions({ nodes, cols, width, positions, elk }) {
   return { visiblePositions, draggedIds };
 }
 
-function canvasPositions({ nodes, cols, width, positions }) {
-  const left = (width - cols * COL_STEP + (COL_STEP - NODE_WIDTH)) / 2;
-  return new Map(nodes.map((node, index) => {
-    const row = Math.floor(index / cols);
-    // Turn at the end of each row so neighbors on either side of the turn still sit together.
-    const column = row % 2 === 0 ? index % cols : cols - 1 - index % cols;
-    const x = left + column * COL_STEP, y = 34 + row * ROW_STEP;
-    return [node.id, positions.get(`${cols}:${node.id}`) || { x, y }];
-  }));
+/** A dragged card loses its computed route, so its links fall back to one orthogonal elbow between the two cards. */
+function elbowPath(a, b) {
+  const start = { x: a.x + NODE_WIDTH / 2, y: a.y + NODE_HEIGHT / 2 };
+  const end = { x: b.x + NODE_WIDTH / 2, y: b.y + NODE_HEIGHT / 2 };
+  const horizontal = Math.abs(end.x - start.x) >= Math.abs(end.y - start.y);
+  const from = horizontal
+    ? { x: start.x + Math.sign(end.x - start.x) * HALF_X, y: start.y }
+    : { x: start.x, y: start.y + Math.sign(end.y - start.y) * HALF_Y };
+  const to = horizontal
+    ? { x: end.x - Math.sign(end.x - start.x) * (HALF_X + 2), y: end.y }
+    : { x: end.x, y: end.y - Math.sign(end.y - start.y) * (HALF_Y + 2) };
+  const points = horizontal
+    ? [from, { x: (from.x + to.x) / 2, y: from.y }, { x: (from.x + to.x) / 2, y: to.y }, to]
+    : [from, { x: from.x, y: (from.y + to.y) / 2 }, { x: to.x, y: (from.y + to.y) / 2 }, to];
+  return { d: roundedOrthogonalPath(points, 12), mid: { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 } };
 }
 
-function cubicMidpoint(p0, p1, p2, p3) {
-  return {
-    x: (p0.x + 3 * p1.x + 3 * p2.x + p3.x) / 8,
-    y: (p0.y + 3 * p1.y + 3 * p2.y + p3.y) / 8,
-  };
+function edgeKind(kind) {
+  if (kind === "referred" || kind === "referral") return "referred";
+  return kind === "can_introduce" ? "can_introduce" : "connection";
 }
 
-function computeEdgePath(a, b, width) {
-  const cx = NODE_WIDTH / 2;
-  const cy = NODE_HEIGHT / 2;
-  const dx = b.x - a.x;
-  const dy = b.y - a.y;
-  const isSameRowSkip = Math.abs(dx) > COL_STEP * 1.1 && Math.abs(dy) <= ROW_STEP * 0.5;
-  if (isSameRowSkip) {
-    const sxDir = Math.sign(dx);
-    const start = { x: a.x + cx + sxDir * (HALF_X - 24), y: a.y };
-    const end = { x: b.x + cx - sxDir * (HALF_X - 24), y: b.y - 2 };
-    const archY = Math.max(6, Math.min(a.y, b.y) - 28);
-    const c1 = { x: start.x + sxDir * 32, y: archY };
-    const c2 = { x: end.x - sxDir * 32, y: archY };
-    return { d: `M${start.x},${start.y} C${c1.x},${c1.y} ${c2.x},${c2.y} ${end.x},${end.y}`, curved: true, mid: cubicMidpoint(start, c1, c2, end) };
-  }
-  const isSameColSkip = Math.abs(dy) > ROW_STEP * 1.1 && Math.abs(dx) <= COL_STEP * 0.5;
-  if (isSameColSkip) {
-    const syDir = Math.sign(dy);
-    const side = a.x + cx > width / 2 ? 1 : -1;
-    const start = { x: a.x + cx + side * HALF_X, y: a.y + cy + syDir * (HALF_Y - 14) };
-    const end = { x: b.x + cx + side * (HALF_X + 2), y: b.y + cy - syDir * (HALF_Y - 14) };
-    const archX = Math.max(8, Math.min(width - 8, start.x + side * 26));
-    const c1 = { x: archX, y: start.y + syDir * 24 };
-    const c2 = { x: archX, y: end.y - syDir * 24 };
-    return { d: `M${start.x},${start.y} C${c1.x},${c1.y} ${c2.x},${c2.y} ${end.x},${end.y}`, curved: true, mid: cubicMidpoint(start, c1, c2, end) };
-  }
-  const isLongDiag = Math.abs(dx) > COL_STEP * 1.1 && Math.abs(dy) > ROW_STEP * 0.5;
-  if (isLongDiag) {
-    const sxDir = Math.sign(dx);
-    const syDir = Math.sign(dy);
-    const start = { x: a.x + cx + sxDir * HALF_X, y: a.y + cy + syDir * (HALF_Y - 10) };
-    const end = { x: b.x + cx - sxDir * (HALF_X + 2), y: b.y + cy - syDir * (HALF_Y - 10) };
-    const corrY = (a.y + b.y) / 2 + cy + (syDir > 0 ? -7 : 7);
-    const c1 = { x: start.x + sxDir * 26, y: corrY };
-    const c2 = { x: end.x - sxDir * 26, y: corrY };
-    return { d: `M${start.x},${start.y} C${c1.x},${c1.y} ${c2.x},${c2.y} ${end.x},${end.y}`, curved: true, mid: cubicMidpoint(start, c1, c2, end) };
-  }
-  const tStart = 1 / Math.max(Math.abs(dx) / HALF_X, Math.abs(dy) / HALF_Y, 1);
-  const tEnd = 1 / Math.max(Math.abs(dx) / (HALF_X + 2), Math.abs(dy) / (HALF_Y + 2), 1);
-  const start = { x: a.x + cx + dx * tStart, y: a.y + cy + dy * tStart };
-  const end = { x: b.x + cx - dx * tEnd, y: b.y + cy - dy * tEnd };
-  return { d: `M${start.x},${start.y} L${end.x},${end.y}`, curved: false, mid: { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 } };
-}
-
-function edgeMarkerEnd(kind) {
-  if (kind === "referred" || kind === "referral") return "url(#relationshipArrowReferred)";
-  if (kind === "can_introduce") return "url(#relationshipArrowIntro)";
-  return "url(#relationshipArrow)";
-}
-
-function buildGraphLines({ edges, visiblePositions, elkRoutes, draggedIds, viewNodes, width, svg }) {
-  const cx = NODE_WIDTH / 2;
-  const cy = NODE_HEIGHT / 2;
-  const buckets = {
-    neutral: [],
-    semantic: [],
-  };
-  edges.forEach((e, index) => {
+function buildGraphLines({ edges, visiblePositions, elkRoutes, draggedIds, viewNodes, svg }) {
+  return edges.flatMap((e, index) => {
     const a = visiblePositions.get(e.from);
     const b = visiblePositions.get(e.to);
-    const elkRoute = !draggedIds.has(e.from) && !draggedIds.has(e.to) ? elkRoutes?.get(`e${index}`) : null;
-    const { d, curved, mid } = elkRoute
-      ? { d: roundedOrthogonalPath(elkRoute.points, 12), curved: elkRoute.points.length > 2, mid: elkRoute.mid }
-      : computeEdgePath(a, b, width);
+    const route = !draggedIds.has(e.from) && !draggedIds.has(e.to) ? elkRoutes?.get(`e${index}`) : null;
+    const { d, mid } = route ? { d: roundedOrthogonalPath(route.points, 12), mid: route.mid } : elbowPath(a, b);
     const label = EDGE_LABELS[e.kind];
     const introducer = e.via && viewNodes.find((node) => node.id === e.via)?.name;
-    const isSemantic = e.kind === "referred" || e.kind === "referral" || e.kind === "can_introduce";
-    const edge = svg("path", {
-      class: "relationship-edge",
-      "data-kind": e.kind,
-      "data-edge-from": e.from,
-      "data-edge-to": e.to,
-      "data-edge-via": e.via || "",
-      d,
-      "marker-end": edgeMarkerEnd(e.kind),
-    }, svg("title", null, e.via ? `${label} · via ${introducer || ""}` : label));
-    const bucket = isSemantic ? buckets.semantic : buckets.neutral;
-    if (curved || isSemantic) bucket.push(svg("path", { class: "relationship-edge-halo", "aria-hidden": "true", d }));
-    bucket.push(edge);
-    if (e.via) {
-      const v = visiblePositions.get(e.via);
-      if (v) {
-        buckets.neutral.push(svg("path", {
-          class: "relationship-edge",
-          d: `M${v.x + cx},${v.y + cy}L${mid.x},${mid.y}`,
-          "stroke-dasharray": "3 5",
-        }, svg("title", null, "Introducer")));
-      }
+    const ends = { "data-edge-from": e.from, "data-edge-to": e.to, "data-edge-via": e.via || "" };
+    const lines = [
+      svg("path", { class: "rel-edge-halo", "aria-hidden": "true", d }),
+      svg("path", { class: "rel-edge", "data-kind": e.kind, "data-edge": edgeKind(e.kind), ...ends, d, "marker-end": "url(#relationshipArrow)" },
+        svg("title", null, e.via ? `${label} · via ${introducer || ""}` : label)),
+    ];
+    const v = e.via && visiblePositions.get(e.via);
+    if (v) {
+      lines.push(svg("path", { class: "rel-edge", "data-edge": "introducer", ...ends, d: `M${v.x + NODE_WIDTH / 2},${v.y + NODE_HEIGHT / 2}L${mid.x},${mid.y}` },
+        svg("title", null, "Introducer")));
     }
+    return lines;
   });
-  return [...buckets.neutral, ...buckets.semantic];
 }
 
-function buildGraphDefs(svg) {
-  const arrowMarker = (id, path) =>
-    svg("marker", { id, markerUnits: "userSpaceOnUse", viewBox: "0 0 10 10", refX: 9.5, refY: 5, markerWidth: 10.5, markerHeight: 10.5, orient: "auto-start-reverse" }, path);
-  return svg("defs", null,
-    arrowMarker("relationshipArrow", svg("path", { class: "relationship-arrow", d: "M1 1.2L9.5 5L1 8.8L3.4 5Z" })),
-    arrowMarker("relationshipArrowReferred", svg("path", { class: "relationship-arrow relationship-arrow-referred", d: "M1 1.2L9.5 5L1 8.8L3.4 5Z" })),
-    arrowMarker("relationshipArrowIntro", svg("path", { class: "relationship-arrow relationship-arrow-intro", d: "M1 1.2L9.5 5L1 8.8L3.4 5Z" })),
-    arrowMarker("relationshipArrowActive", svg("path", { class: "relationship-arrow relationship-arrow-active", d: "M1 1.2L9.5 5L1 8.8L3.4 5Z" })),
-  );
+function nodeGlyph(kind, svg) {
+  const group = (...children) => svg("g", { class: "rel-glyph", "aria-hidden": "true", transform: "translate(10 12)" }, ...children);
+  if (kind === "vendor") return group(svg("polygon", { points: "6,1.2 10.8,6 6,10.8 1.2,6" }));
+  if (kind === "client") return group(svg("circle", { cx: 6, cy: 6, r: 4.3 }));
+  if (kind === "deal") return group(svg("rect", { x: 1.8, y: 1.8, width: 8.4, height: 8.4, rx: 1.8 }));
+  if (kind === "contact") return group(svg("path", { d: "M6 1.4 10.6 10.2H1.4Z" }));
+  return group(svg("circle", { cx: 6, cy: 6, r: 4.3 }), svg("circle", { class: "rel-glyph-dot", cx: 6, cy: 6, r: 1.7 }));
 }
 
-function buildNodeKindIcon(kind, svg) {
-  const iconGroup = (children) =>
-    svg("g", { class: "node-icon-shape", "aria-hidden": "true", transform: "translate(12 12)" }, ...children);
-  if (kind === "vendor") return iconGroup([svg("polygon", { points: "6,1.2 10.8,6 6,10.8 1.2,6" })]);
-  if (kind === "client") return iconGroup([svg("circle", { cx: 6, cy: 6, r: 4.3 })]);
-  if (kind === "deal") return iconGroup([svg("rect", { x: 1.8, y: 1.8, width: 8.4, height: 8.4, rx: 1.8 }), svg("rect", { class: "node-icon-dot", x: 4.4, y: 4.4, width: 3.2, height: 3.2, rx: 0.6 })]);
-  return iconGroup([svg("circle", { cx: 6, cy: 6, r: 4.3 }), svg("circle", { class: "node-icon-dot", cx: 6, cy: 6, r: 1.7 })]);
-}
-
-function buildGraphNodes({ nodes, visiblePositions, svg, el }) {
+function buildGraphNodes({ nodes, visiblePositions, heights, svg, el }) {
   return nodes.map((n) => {
     const p = visiblePositions.get(n.id);
-    const territory = n.territory || "";
-    const height = estimateNodeHeight(n);
+    const height = heights.get(n.id);
+    const meta = [NODE_LABELS[n.kind], n.territory].filter(Boolean).join(" · ");
     return svg("g", {
-      class: "relationship-node",
+      class: "rel-node",
       "data-node": n.id,
       "data-kind": n.kind,
       role: "button",
       tabindex: 0,
-      "aria-label": `Open ${[NODE_LABELS[n.kind], n.name, territory].filter(Boolean).join(", ")}`,
+      "aria-label": `${n.name}, ${meta}`,
       transform: `translate(${p.x} ${p.y})`,
     },
-      svg("rect", { width: NODE_WIDTH, height, rx: 12 }),
-      buildNodeKindIcon(n.kind, svg),
-      svg("text", { class: "node-kind", x: 30, y: 22 }, `${NODE_LABELS[n.kind]} `),
-      svg("foreignObject", { x: 12, y: 28, width: NODE_WIDTH - 24, height: height - 32 },
-        el("div", { xmlns: "http://www.w3.org/1999/xhtml" },
-          el("div", { class: "node-name", title: n.name }, `${n.name} `),
-          el("div", { class: "node-territory", title: territory }, territory),
+      svg("rect", { class: "rel-node-card", x: 0.5, y: 0.5, width: NODE_WIDTH - 1, height: height - 1, rx: 6 }),
+      nodeGlyph(n.kind, svg),
+      svg("foreignObject", { x: NAME_X, y: 8, width: NAME_WIDTH, height: height - 16 },
+        el("div", { xmlns: "http://www.w3.org/1999/xhtml", class: "rel-node-text" },
+          el("div", { class: "rel-node-name", title: n.name }, `${n.name} `),
+          el("div", { class: "rel-node-meta", title: meta }, meta),
         ),
       ),
     );
   });
 }
 
-function buildReferralCards({ referrals, viewNodes, el, svg }) {
-  const max = Math.max(1, ...referrals.map((r) => r.deals));
-  return [...referrals]
-    .sort((a, b) => b.deals - a.deals || a.node_id.localeCompare(b.node_id))
-    .map((r) => {
-      const n = viewNodes.find((node) => node.id === r.node_id);
-      const unresolved = r.deals - r.won - r.lost;
-      return el("button", { type: "button", class: "relationship-card relationship-referral", "data-node": n.id },
-        el("strong", null, n.name),
-        el("b", null, r.deals),
-        el("span", null, NODE_LABELS[n.kind]),
-        r.win_rate === null ? null : el("span", { class: "referral-rate" }, `${Math.round(r.win_rate * 100)}% win rate`),
-        svg("svg", { viewBox: "0 0 300 16", role: "img", "aria-label": `${r.deals} recorded deals sent; ${r.won} won, ${r.lost} lost, ${unresolved} unresolved` },
-          svg("rect", { class: "referral-track", width: 300, height: 10, rx: 5 }),
-          svg("rect", { width: (r.deals / max) * 300, height: 10, rx: 5, class: "referral-fill" }),
-        ),
-        el("small", null, `${r.won} won · ${r.lost} lost · ${unresolved} open`),
-      );
-    });
-}
-
-function bindCanvasNodeHandlers({ canvas, visiblePositions, width, height, zoom, cols, positions, open, highlight, getFocus, render }) {
+function bindCanvasNodeHandlers({ canvas, visiblePositions, width, height, zoom, cols, positions, select, render }) {
   for (const g of canvas.querySelectorAll("[data-node]")) {
     g.onclick = () => {
-      if (!g.dataset.dragged) open(g.dataset.node, g);
+      if (!g.dataset.dragged) select(g.dataset.node, g);
       delete g.dataset.dragged;
     };
     g.onkeydown = (e) => {
       if (["Enter", " "].includes(e.key)) {
         e.preventDefault();
-        open(g.dataset.node, g);
+        select(g.dataset.node, g);
       }
     };
     g.onpointerdown = (e) => {
@@ -296,10 +300,15 @@ function bindCanvasNodeHandlers({ canvas, visiblePositions, width, height, zoom,
         if (g.dataset.dragged) render();
       };
     };
-    g.onmouseenter = () => highlight(g.dataset.node);
-    g.onmouseleave = () => highlight(getFocus());
-    g.onfocus = () => highlight(g.dataset.node);
   }
+}
+
+/** The step or note the address asks to open with a party; anything else in it is ignored. */
+function linkedEntryFromAddress(focus, step, activity) {
+  if (!focus?.startsWith("party:")) return null;
+  if (step && UUID.test(step)) return { step: step.toLowerCase() };
+  if (activity && UUID.test(activity)) return { activity: activity.toLowerCase() };
+  return null;
 }
 
 export function mountRelationshipNetwork({
@@ -309,27 +318,39 @@ export function mountRelationshipNetwork({
   intervalMs,
 }) {
   const { el, svg, fragment } = dom(document);
-  const empty = message => el("p", { class: "relationship-empty" }, message);
-  const $ = (id) => document.getElementById(id),
-    intro = mountIntroductionRequest({ document, client, validNetwork, onConfirmed: () => auto.refresh(), recoveryHost: $('networkIntroductions').parentElement }),
-    dialog = mountRelationshipDialog({
-      document,
-      onReviewIntroduction: id => intro.open(snapshot, id),
-      onRefresh: () => auto.refresh(),
-      onSelect: id => select(id),
-    });
+  const $ = (id) => document.getElementById(id);
+  const phone = window.matchMedia(TOUCH_LAYOUT);
+  const wide = window.matchMedia("(min-width: 1280px)");
+  const filterMenu = $("networkFilterMenu").content.firstElementChild.cloneNode(true);
+  const field = (id) => filterMenu.querySelector(`#${id}`);
+  const paneHost = $("networkPaneHost");
+  const empty = message => el("p", { class: "rel-empty" }, message);
+  const intro = mountIntroductionRequest({ document, client, validNetwork, onConfirmed: () => auto.refresh(), recoveryHost: $("networkNotice").parentElement });
+  const detail = mountRelationshipPane({
+    host: paneHost,
+    onSelect: (id) => select(id),
+    onClose: () => {
+      paneOpen = false;
+      paintChrome();
+      highlight();
+      // Focus left with the pane goes back to what opened it; focus a partner moved elsewhere stays put.
+      if (document.activeElement === document.body || !document.activeElement) openerElement()?.focus({ preventScroll: true });
+    },
+    onReviewIntroduction: (id) => intro.open(snapshot, id),
+    onReadAgain: () => auto.refresh(),
+  });
   let snapshot = null,
     epoch = 0,
     disposed = false,
     focus = null,
+    opener = null,
     limit = 12,
-    listed = DIRECTORY_PAGE,
     zoom = 1,
     drawnWidth = 0,
     positions = new Map(),
     elkCache = new Map(),
-    elkInFlight = "";
-  const networkColumns = () => Math.max(2, Math.floor(($("networkCanvas").clientWidth - 20) / COL_STEP));
+    elkInFlight = "",
+    openPopover = null;
   const params = new URLSearchParams(window.location.search);
   const currentFilters = {
     q: params.get("q") || "",
@@ -338,22 +359,21 @@ export function mountRelationshipNetwork({
     kind: relationshipKind(params.get("kind")),
     owner: params.get("owner") || "",
   };
-  $("networkSearch").value = currentFilters.q;
+  let view = VIEWS.includes(params.get("view")) ? params.get("view") : phone.matches ? "list" : "map";
+  let paneOpen = wide.matches && !phone.matches;
+  field("networkSearch").value = currentFilters.q;
   focus = params.get("node");
-  const step = params.get("step"), activity = params.get("activity");
-  let linkedEntry = focus?.startsWith("party:")
-    ? step && UUID.test(step) ? { step: step.toLowerCase() }
-      : activity && UUID.test(activity) ? { activity: activity.toLowerCase() } : null
-    : null;
+  let linkedEntry = linkedEntryFromAddress(focus, params.get("step"), params.get("activity"));
   let openLinkedRecord = Boolean(focus);
+  $("networkPaneToggle").append(icon("pane"));
+  $("networkFilter").prepend(icon("filter"));
+  $("networkRefresh").append(icon("refresh"));
+
   const address = () => {
     const url = new URL(window.location.href);
     for (const [key, value] of Object.entries({
       ...currentFilters,
-      view:
-        $("referralsTab").getAttribute("aria-selected") === "true"
-          ? "referrals"
-          : "",
+      view: view === (phone.matches ? "list" : "map") ? "" : view,
       node: focus || "",
       step: linkedEntry?.step,
       activity: linkedEntry?.activity,
@@ -363,111 +383,116 @@ export function mountRelationshipNetwork({
     }
     window.history.replaceState(null, "", url);
   };
-  const select = (id) => {
+  /** A redraw replaces the map card or row that opened the pane, so the opener is found again by its record. */
+  const openerElement = () => {
+    if (!opener || opener.element.isConnected) return opener?.element;
+    return [...(document.getElementById(opener.surface)?.querySelectorAll("[data-node]") ?? [])].find((node) => node.dataset.node === opener.node);
+  };
+  const focusedRecord = () => {
+    const node = snapshot?.nodes.find((n) => n.id === focus);
+    return node ? recordView(snapshot, node) : null;
+  };
+  const showDetail = () => {
+    const record = focusedRecord();
+    if (record) detail.show(record, focus, { touch: phone.matches });
+  };
+  /** Selects a record: it takes the ring on the map and the row's selection, and shows in the pane or sheet. */
+  const select = (id, trigger) => {
     if (focus !== id) linkedEntry = null;
     focus = id;
+    if (trigger) opener = { element: trigger, surface: trigger.closest("[data-relationship-surface]")?.id, node: trigger.dataset.node };
     address();
+    if (phone.matches || trigger) paneOpen = true;
     const drawn = [...$("networkCanvas").querySelectorAll("[data-node]")].some((node) => node.dataset.node === id);
-    if (!drawn && filterNetwork(snapshot, currentFilters).nodes.some((node) => node.id === id)) {
+    if (!drawn && view === "map" && filterNetwork(snapshot, currentFilters).nodes.some((node) => node.id === id)) {
       positions.clear();
       render();
     } else {
-      highlight(id);
+      highlight();
+      paintChrome();
     }
+    if (paneOpen) showDetail();
   };
-  const open = (id, trigger) => {
-    const active = document.activeElement;
-    const heading = $("referralsView").hidden ? $("networkHeading") : $("referralsView").querySelector("h2");
-    dialog.open(snapshot, id, trigger ?? (active === document.body ? heading : active));
-    select(id);
+  const neighbours = (id) => {
+    const near = new Set([id]);
+    for (const edge of $("networkCanvas").querySelectorAll("[data-edge-from]")) {
+      const ends = [edge.dataset.edgeFrom, edge.dataset.edgeTo, edge.dataset.edgeVia].filter(Boolean);
+      if (ends.includes(id)) for (const end of ends) near.add(end);
+    }
+    return near;
   };
-  const highlight = (id) => {
-    $("networkCanvas")
-      .querySelectorAll("[data-node]")
-      .forEach((n) => n.classList.toggle("selected", n.dataset.node === id));
-    // The directory marks the opened record, not a node the pointer passes over.
-    for (const row of $("networkNodes").querySelectorAll("[data-node]")) {
-      if (row.dataset.node === focus) row.setAttribute("aria-current", "true");
+  const highlight = () => {
+    const canvas = $("networkCanvas");
+    const drawn = [...canvas.querySelectorAll("[data-node]")].some((n) => n.dataset.node === focus);
+    const near = drawn ? neighbours(focus) : new Set();
+    canvas.querySelector("svg")?.toggleAttribute("data-focused", drawn);
+    for (const node of canvas.querySelectorAll("[data-node]")) {
+      node.classList.toggle("is-selected", node.dataset.node === focus);
+      node.classList.toggle("is-near", near.has(node.dataset.node));
+      if (node.dataset.node === focus) node.setAttribute("aria-current", "true");
+      else node.removeAttribute("aria-current");
+    }
+    for (const edge of canvas.querySelectorAll("[data-edge-from]"))
+      edge.classList.toggle("is-active", drawn && [edge.dataset.edgeFrom, edge.dataset.edgeTo, edge.dataset.edgeVia].includes(focus));
+    for (const row of document.querySelectorAll(".rel-table [data-node]")) {
+      const current = row.dataset.node === focus;
+      row.classList.toggle("is-selected", current);
+      if (current) row.setAttribute("aria-current", "true");
       else row.removeAttribute("aria-current");
     }
-    $("networkCanvas")
-      .querySelectorAll("[data-edge-from]")
-      .forEach((n) =>
-        n.classList.toggle(
-          "active",
-          [n.dataset.edgeFrom, n.dataset.edgeTo, n.dataset.edgeVia].includes(
-            id,
-          ),
-        ),
-      );
   };
-  const wireCards = (target) =>
-    target
-      .querySelectorAll("[data-node]")
-      .forEach((b) => (b.onclick = () => open(b.dataset.node, b)));
-  const applyElkLayoutInPlace = (key, computed) => {
-    if (disposed || !snapshot) return;
-    const phone = window.matchMedia(TOUCH_LAYOUT).matches;
-    if (phone) return;
+  const networkColumns = () => Math.max(2, Math.floor(($("networkCanvas").clientWidth - 20) / COL_STEP));
+  const drawGraph = (key, computed) => {
     const canvas = $("networkCanvas");
-    if (!canvas || !canvas.isConnected) return;
-    const view = filterNetwork(snapshot, currentFilters);
-    const graph = focusedNetwork(view, focus, limit);
+    if (disposed || !snapshot || !canvas?.isConnected) return;
+    const filtered = filterNetwork(snapshot, currentFilters);
+    const graph = focusedNetwork(filtered, focus, phone.matches ? Math.max(6, limit - 6) : limit);
+    const type = typeScale(document);
     const cols = networkColumns();
     const paneWidth = Math.max(cols * COL_STEP + 20, canvas.clientWidth);
-    if (layoutTopologyKey(paneWidth, graph) !== key) return;
-    const svgEl = canvas.querySelector("svg");
-    const sceneEl = canvas.querySelector("#networkScene");
-    const edgesEl = canvas.querySelector("#networkEdges");
-    if (!svgEl || !sceneEl || !edgesEl) return;
-    const width = Math.max(paneWidth, computed.width);
-    const height = Math.max(NODE_HEIGHT + 72, computed.height);
-    const { visiblePositions, draggedIds } = mergeVisiblePositions({
-      nodes: graph.nodes,
-      cols,
-      width,
-      positions,
-      elk: computed,
-    });
-    svgEl.setAttribute("viewBox", `0 0 ${width} ${height}`);
-    sceneEl.setAttribute("transform", `translate(${width * (1 - zoom) / 2} ${height * (1 - zoom) / 2}) scale(${zoom})`);
-    for (const g of canvas.querySelectorAll("[data-node]")) {
-      const p = visiblePositions.get(g.dataset.node);
-      if (p) g.setAttribute("transform", `translate(${p.x} ${p.y})`);
-    }
-    const lines = buildGraphLines({
-      edges: graph.edges,
-      visiblePositions,
-      elkRoutes: computed.routes,
-      draggedIds,
-      viewNodes: view.nodes,
-      width,
-      svg,
-    });
-    edgesEl.replaceChildren(...lines);
-    bindCanvasNodeHandlers({
-      canvas,
-      visiblePositions,
-      width,
-      height,
-      zoom,
-      cols,
-      positions,
-      open,
-      highlight,
-      getFocus: () => focus,
-      render,
-    });
-    highlight(focus);
+    if (key && layoutTopologyKey(paneWidth, graph, type) !== key) return;
+    drawnWidth = canvas.clientWidth;
+    const elk = computed ?? requestElkLayout(paneWidth, graph, type);
+    const heights = new Map(graph.nodes.map((n) => [n.id, nodeHeight(n, type)]));
+    const height = elk
+      ? Math.max(NODE_HEIGHT + 48, elk.height)
+      : Math.max(NODE_HEIGHT + 48, Math.ceil(graph.nodes.length / cols) * ROW_STEP + 24);
+    const width = elk ? Math.max(paneWidth, elk.width) : paneWidth;
+    const { visiblePositions, draggedIds } = mergeVisiblePositions({ nodes: graph.nodes, cols, width, positions, elk });
+    const lines = buildGraphLines({ edges: graph.edges, visiblePositions, elkRoutes: elk?.routes, draggedIds, viewNodes: filtered.nodes, svg });
+    const nodes = buildGraphNodes({ nodes: graph.nodes, visiblePositions, heights, svg, el });
+    canvas.replaceChildren(nodes.length
+      ? svg("svg", {
+          viewBox: `0 0 ${width} ${height}`,
+          preserveAspectRatio: "xMidYMid meet",
+          ...(zoom === 1 ? { "data-fitted": "true" } : {}),
+          role: "group",
+          "aria-labelledby": "networkHeading",
+          "aria-describedby": "networkSummary",
+        },
+          svg("defs", null,
+            svg("marker", { id: "relationshipArrow", markerUnits: "userSpaceOnUse", viewBox: "0 0 10 10", refX: 9.5, refY: 5, markerWidth: 9, markerHeight: 9, orient: "auto-start-reverse" },
+              svg("path", { class: "rel-arrow", d: "M1 1.2L9.5 5L1 8.8L3.4 5Z" })),
+            svg("marker", { id: "relationshipArrowActive", markerUnits: "userSpaceOnUse", viewBox: "0 0 10 10", refX: 9.5, refY: 5, markerWidth: 9, markerHeight: 9, orient: "auto-start-reverse" },
+              svg("path", { class: "rel-arrow rel-arrow-active", d: "M1 1.2L9.5 5L1 8.8L3.4 5Z" })),
+          ),
+          svg("g", { id: "networkScene", transform: `translate(${width * (1 - zoom) / 2} ${height * (1 - zoom) / 2}) scale(${zoom})` },
+            svg("g", { id: "networkEdges" }, lines), nodes),
+        )
+      : empty("No matching relationships"));
+    $("networkSummary").textContent = canvasSummary(graph);
+    $("networkMore").hidden = !(graph.edges.length > 0 && graph.nodes.length < graph.total);
+    bindCanvasNodeHandlers({ canvas, visiblePositions, width, height, zoom, cols, positions, select, render });
+    highlight();
   };
-  const requestElkLayout = (paneWidth, graph, phone) => {
-    if (phone || !graph.nodes.length) return null;
-    const key = layoutTopologyKey(paneWidth, graph);
+  const requestElkLayout = (paneWidth, graph, type) => {
+    if (!graph.nodes.length) return null;
+    const key = layoutTopologyKey(paneWidth, graph, type);
     const cached = elkCache.get(key);
     if (cached || elkInFlight === key) return cached || null;
     elkInFlight = key;
     void layoutRelationshipGraph({
-      nodes: graph.nodes.map((n) => ({ id: n.id, height: estimateNodeHeight(n) })),
+      nodes: graph.nodes.map((n) => ({ id: n.id, height: nodeHeight(n, type) })),
       edges: graph.edges,
       nodeWidth: NODE_WIDTH,
       nodeHeight: NODE_HEIGHT,
@@ -477,129 +502,114 @@ export function mountRelationshipNetwork({
       elkCache.set(key, computed);
       if (elkInFlight === key) {
         elkInFlight = "";
-        applyElkLayoutInPlace(key, computed);
+        if (view === "map") {
+          const restore = preserveRelationshipFocus(document.activeElement);
+          drawGraph(key, computed);
+          restore();
+        }
       }
     }, () => {
       if (elkInFlight === key) elkInFlight = "";
     });
     return null;
   };
+  const row = (node, ...cells) => el("button", { type: "button", class: "v2-row rel-row", "data-node": node.id },
+    el("span", { class: "v2-row-title" }, nodeGlyphHtml(node.kind), el("span", { class: "rel-row-name" }, node.name)),
+    cells.map((cell) => el("span", { class: "rel-row-cell" }, cell)),
+  );
+  const nodeGlyphHtml = (kind) => {
+    const glyph = svg("svg", { class: "rel-glyph", viewBox: "0 0 12 12", "aria-hidden": "true" }, nodeGlyph(kind, svg));
+    glyph.firstChild.removeAttribute("transform");
+    return glyph;
+  };
+  const paintList = (filtered) => {
+    const groups = KIND_ORDER.map((kind) => [kind, filtered.nodes.filter((n) => n.kind === kind)]).filter(([, nodes]) => nodes.length);
+    $("networkNodes").replaceChildren(...(groups.length
+      ? groups.map(([kind, nodes]) => el("section", { class: "rel-group", "aria-labelledby": `group-${kind}` },
+          el("h3", { class: "rel-group-heading", id: `group-${kind}` }, `${GROUP_LABELS[kind]} `, el("span", { class: "v2-count" }, String(nodes.length))),
+          el("ul", { role: "list" }, nodes.map((n) => {
+            const count = snapshot.connectionsByNode.get(n.id)?.length ?? 0;
+            return el("li", null, row(n, n.territory || "", n.owner ? partnerName(n.owner) : "", `${count} ${count === 1 ? "connection" : "connections"}`));
+          })),
+        ))
+      : [empty("No matching relationships")]));
+  };
+  const paintReferrals = (filtered) => {
+    const referrals = [...filtered.referrals].sort((a, b) => b.deals - a.deals || a.node_id.localeCompare(b.node_id));
+    $("networkReferralCount").textContent = String(referrals.length);
+    $("networkReferrals").replaceChildren(referrals.length
+      ? el("ul", { role: "list" }, referrals.map((r) => {
+          const n = filtered.nodes.find((node) => node.id === r.node_id);
+          const open = r.deals - r.won - r.lost;
+          return el("li", null, row(n,
+            `${r.deals} ${r.deals === 1 ? "deal" : "deals"} sent`,
+            `${r.won} won · ${r.lost} lost · ${open} open`,
+            r.win_rate === null ? "" : `${Math.round(r.win_rate * 100)}% win rate`,
+          ));
+        }))
+      : empty("No deal referrals recorded"));
+    const intros = introductionSuggestions(filtered, { limit: 6 });
+    $("networkIntroductionCount").textContent = String(intros.length);
+    $("networkIntroductions").replaceChildren(intros.length
+      ? el("ul", { role: "list" }, intros.map((s) => el("li", null,
+          el("button", { type: "button", class: "v2-row rel-row rel-intro", "data-node": s.to },
+            el("span", { class: "v2-row-title" }, introductionRouteLabel(s.path)),
+            el("span", { class: "rel-row-cell" }, s.reason),
+            el("span", { class: "rel-row-cell" }, "Introducer willingness unconfirmed"),
+          ))))
+      : empty("No offered introductions"));
+  };
+  const paintChrome = () => {
+    for (const tab of $("networkViews").querySelectorAll("[data-view]")) {
+      const active = tab.dataset.view === view;
+      tab.setAttribute("aria-selected", String(active));
+      tab.tabIndex = active ? 0 : -1;
+      $(tab.getAttribute("aria-controls")).hidden = !active;
+    }
+    const centre = snapshot?.nodes.find((n) => n.id === focus);
+    $("networkCentreName").textContent = centre?.name ?? "Most connected";
+    $("networkCentre").disabled = !snapshot;
+    for (const id of ["networkZoomIn", "networkZoomOut", "networkFit"]) $(id).disabled = !snapshot || view !== "map";
+    $("networkZoom").hidden = view !== "map";
+    const chips = [
+      ["q", currentFilters.q && `“${currentFilters.q}”`],
+      ["kind", currentFilters.kind && GROUP_LABELS[currentFilters.kind]],
+      ["territory", currentFilters.territory],
+      ["vertical", currentFilters.vertical],
+    ].filter(([, label]) => label);
+    $("networkFilterCount").textContent = chips.length ? String(chips.length) : "";
+    $("networkChips").replaceChildren(...chips.map(([key, label]) => el("span", { class: "v2-chip" }, label,
+      el("button", { type: "button", "data-clear": key, "aria-label": `Remove ${label}` }, icon("close")))));
+    const toggle = $("networkPaneToggle");
+    toggle.setAttribute("aria-expanded", String(detail.open));
+    toggle.disabled = !snapshot || !focus;
+  };
   const paintNetwork = () => {
-    for (const id of ["networkZoomIn", "networkZoomOut", "networkFit"])
-      $(id).disabled = !snapshot;
+    paintChrome();
     if (!snapshot) {
-      $("networkCount").textContent = "";
       $("networkSummary").textContent = "";
       $("networkMore").hidden = true;
-      $("networkMoreNodes").hidden = true;
-      for (const id of [
-        "networkCanvas",
-        "networkNodes",
-        "networkIntroductions",
-        "networkReferrals",
-      ])
-        $(id).replaceChildren();
+      for (const id of ["networkCanvas", "networkNodes", "networkIntroductions", "networkReferrals"]) $(id).replaceChildren();
+      $("networkReferralCount").textContent = $("networkIntroductionCount").textContent = "";
       return;
     }
-    const view = filterNetwork(snapshot, currentFilters),
-      phone = window.matchMedia(TOUCH_LAYOUT).matches;
-    const directory = $("networkNodes").parentElement, graphView = $("graphView");
-    if (phone && graphView.firstElementChild !== directory) graphView.prepend(directory);
-    else if (!phone && graphView.lastElementChild !== directory) graphView.append(directory);
-    // A record hidden by the filters stays selected; only a filter change or its removal drops it.
-    if (focus && !snapshot.nodes.some(n => n.id === focus)) {
+    // A record hidden by the filters stays selected; only its removal from the network drops it.
+    if (focus && !snapshot.nodes.some((n) => n.id === focus)) {
       focus = null;
       linkedEntry = null;
       address();
+      detail.close();
+      paintChrome();
     }
-    const graph = focusedNetwork(
-      view,
-      focus,
-      phone ? Math.max(6, limit - 6) : limit,
-    );
-    // As many columns as the pane fits at full size, so the network never slides sideways.
-    // The drawing is as wide as the pane, so a node keeps its size; the columns sit in its middle.
-    const cols = networkColumns(),
-      paneWidth = Math.max(cols * COL_STEP + 20, $("networkCanvas").clientWidth);
-    drawnWidth = $("networkCanvas").clientWidth;
-    const elk = requestElkLayout(paneWidth, graph, phone);
-    const height = elk
-      ? Math.max(NODE_HEIGHT + 72, elk.height)
-      : Math.max(NODE_HEIGHT + 72, Math.ceil(graph.nodes.length / cols) * ROW_STEP + 52);
-    const width = elk ? Math.max(paneWidth, elk.width) : paneWidth;
-    const { visiblePositions, draggedIds } = mergeVisiblePositions({
-      nodes: graph.nodes,
-      cols,
-      width,
-      positions,
-      elk,
-    });
-    const lines = buildGraphLines({
-      edges: graph.edges,
-      visiblePositions,
-      elkRoutes: elk?.routes,
-      draggedIds,
-      viewNodes: view.nodes,
-      width,
-      svg,
-    });
-    const nodes = buildGraphNodes({ nodes: graph.nodes, visiblePositions, svg, el });
-    $("networkCanvas").replaceChildren(nodes.length
-      ? svg("svg", {
-          viewBox: `0 0 ${width} ${height}`,
-          preserveAspectRatio: "xMidYMid meet",
-          ...(zoom === 1 ? { "data-fitted": "true" } : {}),
-          role: "group",
-          "aria-labelledby": "networkHeading",
-          "aria-describedby": "networkSummary",
-        },
-          buildGraphDefs(svg),
-          svg("g", { id: "networkScene", transform: `translate(${width * (1 - zoom) / 2} ${height * (1 - zoom) / 2}) scale(${zoom})` }, svg("g", { id: "networkEdges" }, lines), nodes),
-        )
-      : empty("No matching relationships"));
-    $("networkSummary").textContent = canvasSummary(graph);
-    $("networkCount").textContent = `${view.nodes.length}`;
-    $("networkMore").hidden = !hasMoreCanvasRecords(view, graph);
-    $("networkMoreNodes").hidden = view.nodes.length <= listed;
-    const cards = view.nodes.slice(0, listed).map((n) => {
-      const count = snapshot.connectionsByNode.get(n.id)?.length ?? 0;
-      const territory = n.territory ? ` · ${n.territory}` : "";
-      return el("button", { type: "button", class: "relationship-card", "data-node": n.id },
-        el("strong", null, n.name),
-        el("span", null, `${NODE_LABELS[n.kind]}${territory} · ${count} ${count === 1 ? "connection" : "connections"}`),
-      );
-    });
-    $("networkNodes").replaceChildren(...(cards.length ? cards : [empty("No matching relationships")]));
-    const intros = introductionSuggestions(view, { limit: 6 });
-    $("networkIntroductions").replaceChildren(...(intros.length
-      ? intros.map((s) => el("button", { type: "button", class: "relationship-card", "data-node": s.to },
-          el("span", { class: "intro-route" }, introductionRouteLabel(s.path)),
-          el("strong", null, s.reason),
-          el("small", null, "Introducer willingness unconfirmed"),
-        ))
-      : [empty("No offered introductions")]));
-    const referrals = buildReferralCards({ referrals: view.referrals, viewNodes: view.nodes, el, svg });
-    $("networkReferrals").replaceChildren(...(referrals.length ? referrals : [empty("No deal referrals recorded")]));
-    for (const id of [
-      "networkNodes",
-      "networkIntroductions",
-      "networkReferrals",
-    ])
-      wireCards($(id));
-    bindCanvasNodeHandlers({
-      canvas: $("networkCanvas"),
-      visiblePositions,
-      width,
-      height,
-      zoom,
-      cols,
-      positions,
-      open,
-      highlight,
-      getFocus: () => focus,
-      render,
-    });
-    highlight(focus);
+    const filtered = filterNetwork(snapshot, currentFilters);
+    if (view === "map") drawGraph();
+    else {
+      $("networkCanvas").replaceChildren();
+      $("networkSummary").textContent = `${filtered.nodes.length} ${filtered.nodes.length === 1 ? "record" : "records"}`;
+    }
+    paintList(filtered);
+    paintReferrals(filtered);
+    highlight();
   };
   const render = () => {
     const restoreFocus = preserveRelationshipFocus(document.activeElement);
@@ -612,35 +622,29 @@ export function mountRelationshipNetwork({
     const owners = [...new Set((snapshot?.nodes || []).map((n) => n.owner).filter(Boolean))]
       .sort((a, b) => (partnerRank[a] ?? 9) - (partnerRank[b] ?? 9) || a.localeCompare(b));
     if (currentFilters.owner && !owners.includes(currentFilters.owner)) owners.push(currentFilters.owner);
-    // Rebuilding only when the owners change keeps focus on a chosen chip across refreshes.
+    // Rebuilding only when the owners change keeps focus on a chosen owner across refreshes.
     if (host.dataset.owners !== owners.join(",")) {
       host.dataset.owners = owners.join(",");
       host.replaceChildren(fragment(owners.length ? ["", ...owners]
-            .map((v) => el("button", { "type": "button", "class": "chip", "data-owner": v }, v ? partnerName(v) : "All")) : ""));
+        .map((v) => el("button", { type: "button", class: "v2-segment", "data-owner": v }, v ? partnerName(v) : "All")) : ""));
     }
     host.hidden = !owners.length;
-    for (const chip of host.querySelectorAll("[data-owner]"))
-      chip.setAttribute("aria-pressed", String(chip.dataset.owner === currentFilters.owner));
+    for (const option of host.querySelectorAll("[data-owner]"))
+      option.setAttribute("aria-pressed", String(option.dataset.owner === currentFilters.owner));
   };
   const facets = () => {
     paintOwners();
-    for (const [id, field, label] of [
+    for (const [id, key, label] of [
       ["networkTerritory", "territory", "All territories"],
-      ["networkVertical", "verticals", "All verticals"],
+      ["networkVertical", "vertical", "All verticals"],
     ]) {
-      const select = $(id),
-        value = currentFilters[field === "verticals" ? "vertical" : field];
-      const values = [
-        ...new Set(
-          (snapshot?.nodes || [])
-            .flatMap((n) => (field === "verticals" ? n.verticals : [n[field]]))
-            .filter(Boolean),
-        ),
-      ].sort();
-      select.replaceChildren(fragment([el("option", { "value": "" }, label), values.map((v) => el("option", { "value": v }, v))]));
-      if (snapshot && value && !values.includes(value))
-        select.add(new window.Option(value, value));
-      select.value = value;
+      const control = field(id), value = currentFilters[key];
+      const values = [...new Set((snapshot?.nodes || [])
+        .flatMap((n) => (key === "vertical" ? n.verticals : [n.territory]))
+        .filter(Boolean))].sort();
+      control.replaceChildren(fragment([el("option", { value: "" }, label), values.map((v) => el("option", { value: v }, v))]));
+      if (snapshot && value && !values.includes(value)) control.add(new window.Option(value, value));
+      control.value = value;
     }
   };
   const invalidate = () => {
@@ -650,9 +654,24 @@ export function mountRelationshipNetwork({
       linkedEntry = null;
     }
     positions.clear();
+    openPopover?.close();
+    detail.close();
     facets();
     render();
-    dialog.clear({ restoreFocus: true });
+    $("networkUpdated").textContent = "Updating…";
+  };
+  const showReadFailure = (error) => {
+    const expired = [401, 403].includes(error.status);
+    if (expired) intro.retire();
+    if (expired || !snapshot || Date.parse(snapshot.valid_until) <= Date.now()) invalidate();
+    $("networkNotice").hidden = false;
+    $("networkNotice").replaceChildren(fragment(expired
+      ? el("a", { href: "/auth/login?return_to=%2Frelationships" }, "Sign in")
+      : ["Connections temporarily unavailable. ", el("button", { type: "button", class: "v2-btn v2-btn--secondary" }, "Retry")]));
+    if (!expired) {
+      $("networkNotice").querySelector("button").onclick = auto.refresh;
+      detail.showReadError();
+    }
     $("networkUpdated").textContent = "Updating…";
   };
   const refresh = async ({ signal } = {}) => {
@@ -673,121 +692,178 @@ export function mountRelationshipNetwork({
       $("networkNotice").hidden = true;
       $("networkUpdated").textContent = updatedLabel(next.observed_at, BUSINESS_TIME_ZONE);
       render();
-      dialog.update(snapshot);
-      if (openLinkedRecord && snapshot.nodes.some(node => node.id === focus)) open(focus);
+      detail.update(focusedRecord());
+      const linked = openLinkedRecord && snapshot.nodes.some((node) => node.id === focus);
       openLinkedRecord = false;
+      if (linked) {
+        paneOpen = true;
+        showDetail();
+        paintChrome();
+        highlight();
+        detail.focusEntry();
+      } else if (paneOpen && !detail.open) showDetail();
+      paintChrome();
     } catch (error) {
       if (disposed || seq !== epoch) return;
-      const expired = [401, 403].includes(error.status);
-      if (expired) intro.retire();
-      if (
-        expired ||
-        !snapshot ||
-        Date.parse(snapshot.valid_until) <= Date.now()
-      ) {
-        invalidate();
-      }
-      $("networkNotice").hidden = false;
-      $("networkNotice").replaceChildren(fragment(expired ? el("a", { "href": "/auth/login?return_to=%2Frelationships" }, "Sign in") : ["Connections temporarily unavailable. ", el("button", { "type": "button" }, "Retry")]));
-      if (!expired) {
-        $("networkNotice").querySelector("button").onclick = auto.refresh;
-        dialog.showReadError();
-      }
-      $("networkUpdated").textContent = "Updating…";
+      showReadFailure(error);
     } finally {
       if (seq === epoch) $("networkRefresh").setAttribute("aria-busy", "false");
     }
   };
   const liveRefresh = mountLiveRefresh({ document, subscribe: subscribeLive, keys: ["relationships"], refresh });
   const auto = mountAutoRefresh({ document, window, refresh: liveRefresh.refresh, intervalMs, periodic: false });
-  const selectTab = (value) => {
-    const refs = value === "referrals";
-    for (const id of ["graphTab", "referralsTab"]) {
-      const active = (id === "referralsTab") === refs;
-      $(id).setAttribute("aria-selected", String(active));
-      $(id).tabIndex = active ? 0 : -1;
-    }
-    $("graphView").hidden = refs;
-    $("referralsView").hidden = !refs;
+  const selectView = (next) => {
+    view = next;
     address();
+    render();
   };
-  ["graphTab", "referralsTab"].forEach((id) => {
-    $(id).onclick = () => selectTab(id === "referralsTab" ? "referrals" : "");
-    $(id).onkeydown = (e) => {
-      if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) {
-        e.preventDefault();
-        const next =
-          e.key === "Home"
-            ? "graphTab"
-            : e.key === "End"
-              ? "referralsTab"
-              : id === "graphTab"
-                ? "referralsTab"
-                : "graphTab";
-        $(next).click();
-        $(next).focus();
-      }
-    };
-  });
+  $("networkViews").onclick = (event) => {
+    const tab = event.target.closest("[data-view]");
+    if (tab && tab.dataset.view !== view) selectView(tab.dataset.view);
+  };
+  $("networkViews").onkeydown = (event) => {
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    const index = VIEWS.indexOf(view);
+    const next = event.key === "Home" ? 0 : event.key === "End" ? VIEWS.length - 1
+      : (index + (event.key === "ArrowRight" ? 1 : -1) + VIEWS.length) % VIEWS.length;
+    selectView(VIEWS[next]);
+    $("networkViews").querySelector(`[data-view="${VIEWS[next]}"]`).focus();
+  };
   const localEvents = new window.AbortController();
-  const phoneFilters = window.matchMedia(TOUCH_LAYOUT);
-  const foldFilters = () => { $("networkFilters").open = !phoneFilters.matches; };
-  foldFilters();
-  phoneFilters.addEventListener("change", foldFilters, { signal: localEvents.signal });
   window.addEventListener('doctorcre-session-invalidated', () => intro.retire(), { signal: localEvents.signal });
+  // Escape closes the docked pane from anywhere except a field or an open menu, which close themselves first.
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || event.defaultPrevented || phone.matches || !detail.open || document.querySelector(".v2-popover:popover-open")) return;
+    if (event.target.closest?.(".v2-popover, dialog[open], input, select, textarea")) return;
+    event.preventDefault();
+    detail.close();
+  }, { signal: localEvents.signal });
+  /** A phone header has no room beside the shell's search and account, so the views lead the content there. */
+  const placeViews = () => (phone.matches ? $("networkPhoneViews") : $("networkPaneToggle").parentElement).prepend($("networkViews"));
+  phone.addEventListener("change", () => {
+    detail.close();
+    placeViews();
+    render();
+  }, { signal: localEvents.signal });
+  placeViews();
   const applyFilters = () => {
     if (disposed) return;
-    const filteredOut = Boolean(snapshot && focus)
-      && !filterNetwork(snapshot, currentFilters).nodes.some(n => n.id === focus);
-    if (filteredOut) {
+    if (snapshot && focus && !filterNetwork(snapshot, currentFilters).nodes.some((n) => n.id === focus)) {
       focus = null;
       linkedEntry = null;
+      detail.close();
     }
     limit = 12;
-    listed = DIRECTORY_PAGE;
     positions.clear();
     render();
     address();
-    if (filteredOut) dialog.clear({ restoreFocus: true });
   };
-  const kindControl = mountRelationshipKindFilter($("networkKindFilter"), {
+  const kindControl = mountRelationshipKindFilter(field("networkKindFilter"), {
     value: currentFilters.kind,
     onChange(kind) {
-      $("networkKind").focus();
+      filterMenu.querySelector("#networkKind")?.focus();
       currentFilters.kind = kind;
       applyFilters();
     },
   });
   for (const id of ["networkSearch", "networkTerritory", "networkVertical"])
     // eslint-disable-next-line no-restricted-syntax -- Registers input/change callbacks for only 3 network filters; 0 lifecycle reads.
-    $(id).addEventListener(id === "networkSearch" ? "input" : "change", () => {
-      currentFilters.q = $("networkSearch").value;
-      currentFilters.territory = $("networkTerritory").value;
-      currentFilters.vertical = $("networkVertical").value;
+    field(id).addEventListener(id === "networkSearch" ? "input" : "change", () => {
+      currentFilters.q = field("networkSearch").value;
+      currentFilters.territory = field("networkTerritory").value;
+      currentFilters.vertical = field("networkVertical").value;
       applyFilters();
     }, { signal: localEvents.signal });
-  $("networkReset").onclick = () => {
-    for (const id of ["networkSearch", "networkTerritory", "networkVertical"])
-      $(id).value = "";
-    Object.assign(currentFilters, { q: "", territory: "", vertical: "", kind: "", owner: "" });
-    kindControl.setValue("");
+  const clearFilters = (keys) => {
+    for (const key of keys) currentFilters[key] = "";
+    field("networkSearch").value = currentFilters.q;
+    field("networkTerritory").value = currentFilters.territory;
+    field("networkVertical").value = currentFilters.vertical;
+    kindControl.setValue(currentFilters.kind);
     paintOwners();
     applyFilters();
+  };
+  field("networkReset").onclick = () => clearFilters(["q", "territory", "vertical", "kind", "owner"]);
+  $("networkChips").onclick = (event) => {
+    const chip = event.target.closest("[data-clear]");
+    if (!chip) return;
+    clearFilters([chip.dataset.clear]);
+    ($("networkChips").querySelector("[data-clear]") ?? $("networkFilter")).focus();
+  };
+  $("networkFilter").onclick = () => {
+    openPopover?.close();
+    openPopover = popover($("networkFilter"), filterMenu, { align: "start" });
+    field("networkSearch").focus();
+  };
+  const centreMenu = el("div", { class: "rel-centre-menu", role: "group", "aria-label": "Centre the map on" },
+    el("label", { for: "networkCentreSearch", class: "sr-only" }, "Find a record"),
+    el("input", { id: "networkCentreSearch", class: "v2-field", type: "search", placeholder: "Find a record", autocomplete: "off", maxlength: "160" }),
+    el("div", { id: "networkCentreChoices", class: "rel-centre-choices" }),
+  );
+  const centreSearch = centreMenu.querySelector("input");
+  const paintCentreChoices = () => {
+    const q = centreSearch.value.trim().toLocaleLowerCase();
+    const matches = (snapshot?.nodes ?? []).filter((n) => !q || n.name.toLocaleLowerCase().includes(q)).slice(0, CENTRE_CHOICES);
+    centreMenu.querySelector("#networkCentreChoices").replaceChildren(
+      ...(q ? [] : [el("button", { type: "button", class: "v2-menu-item", "data-centre": "" }, "Most connected")]),
+      ...matches.map((n) => el("button", { type: "button", class: "v2-menu-item", "data-centre": n.id },
+        nodeGlyphHtml(n.kind), el("span", null, n.name), el("span", { class: "sr-only" }, `, ${NODE_LABELS[n.kind]}`))),
+      ...(matches.length || !q ? [] : [empty("No matching records")]),
+    );
+  };
+  centreSearch.oninput = paintCentreChoices;
+  centreSearch.onkeydown = (event) => {
+    if (event.key !== "Enter") return;
+    event.preventDefault();
+    centreMenu.querySelector("[data-centre]")?.click();
+  };
+  centreMenu.onclick = (event) => {
+    const choice = event.target.closest("[data-centre]");
+    if (!choice) return;
+    openPopover?.close();
+    positions.clear();
+    limit = 12;
+    if (choice.dataset.centre) select(choice.dataset.centre, $("networkCentre"));
+    else {
+      focus = null;
+      linkedEntry = null;
+      detail.close();
+      address();
+      render();
+    }
+    $("networkCentre").focus();
+  };
+  $("networkCentre").onclick = () => {
+    openPopover?.close();
+    centreSearch.value = "";
+    paintCentreChoices();
+    openPopover = popover($("networkCentre"), centreMenu, { align: "start" });
+    centreSearch.focus();
   };
   $("networkOwner").onclick = (event) => {
-    const chip = event.target.closest("[data-owner]");
-    if (!chip || chip.dataset.owner === currentFilters.owner) return;
-    currentFilters.owner = chip.dataset.owner;
+    const option = event.target.closest("[data-owner]");
+    if (!option || option.dataset.owner === currentFilters.owner) return;
+    currentFilters.owner = option.dataset.owner;
     paintOwners();
     applyFilters();
   };
-  $("networkRefresh").onclick = auto.refresh;
-  $("networkMoreNodes").onclick = () => {
-    const firstNew = listed;
-    listed += DIRECTORY_PAGE;
-    render();
-    $("networkNodes").children[firstNew]?.focus();
+  $("networkPaneToggle").onclick = () => {
+    if (detail.open) detail.close();
+    else {
+      paneOpen = true;
+      opener = { element: $("networkPaneToggle") };
+      showDetail();
+      paintChrome();
+      highlight();
+    }
   };
+  for (const id of ["networkNodes", "networkReferrals", "networkIntroductions"])
+    $(id).onclick = (event) => {
+      const target = event.target.closest("[data-node]");
+      if (target) select(target.dataset.node, target);
+    };
+  $("networkRefresh").onclick = auto.refresh;
   $("networkMore").onclick = () => {
     const canvas = $("networkCanvas");
     const visible = new Set([...canvas.querySelectorAll("[data-node]")].map((node) => node.dataset.node));
@@ -808,16 +884,14 @@ export function mountRelationshipNetwork({
     positions.clear();
     render();
   };
-  const resize = () => render();
-  window.addEventListener("resize", resize);
-  // The network pane also narrows when a side panel opens, with no window resize.
-  const paneWidth = window.ResizeObserver
+  // The map narrows when the pane opens, with no window resize.
+  const canvasWidth = window.ResizeObserver
     ? new window.ResizeObserver(([entry]) => {
         // A signed-out page removes the canvas, which reports one last size.
-        if (snapshot && entry?.target.isConnected && entry.target.clientWidth !== drawnWidth) render();
+        if (snapshot && view === "map" && entry?.target.isConnected && entry.target.clientWidth !== drawnWidth) render();
       })
     : null;
-  paneWidth?.observe($("networkCanvas"));
+  canvasWidth?.observe($("networkCanvas"));
   let expiryReadPending = false;
   const expiry = mountLocalTicker({ document, window, intervalMs: 1000, tick: () => {
     const expired = snapshot;
@@ -829,7 +903,7 @@ export function mountRelationshipNetwork({
       if (!disposed && snapshot === expired) invalidate();
     });
   } });
-  selectTab(params.get("view"));
+  address();
   render();
   auto.refresh();
   return {
@@ -842,11 +916,11 @@ export function mountRelationshipNetwork({
       epoch++;
       liveRefresh.dispose();
       auto.dispose();
-      dialog.dispose();
+      openPopover?.close();
+      detail.close();
       intro.dispose();
       expiry.dispose();
-      window.removeEventListener("resize", resize);
-      paneWidth?.disconnect();
+      canvasWidth?.disconnect();
     },
   };
 }

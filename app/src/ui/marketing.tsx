@@ -1,23 +1,25 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { z } from "zod";
 import { markPageEntryLoaded, resolveDealroomBoot } from "../../js/boot-mode.js";
 import { businessDay } from "../../js/business-date.js";
 import { createCurrentRead, fetchRead } from "../../js/live-client.js";
+import { TOUCH_LAYOUT } from "../../js/touch-layout.js";
 import { Accounts } from "./marketing-accounts.tsx";
-import { accountsFor, signInNotice } from "./marketing-accounts-model.ts";
+import { accountsFor, brokenConnections, signInNotice } from "./marketing-accounts-model.ts";
 import { adsPath, PaidAdsTab } from "./marketing-ads.tsx";
 import { adsSchema, paidScorecardSchema } from "./marketing-ads-model.ts";
 import { Brain } from "./marketing-brain.tsx";
-import { type QueueFocus, resolveQueueView } from "./marketing-calendar-model.ts";
-import { StatusStrip, SyncNotice, TeamSnapshot } from "./marketing-header.tsx";
+import { postFocus, type QueueFocus, type QueueView, resolveQueueView, weekRange } from "./marketing-calendar-model.ts";
+import { SyncNotice, TeamSnapshot, WeekSummary } from "./marketing-header.tsx";
 import { LinkedInDay7 } from "./marketing-linkedin.tsx";
-import { type Platform, Queue } from "./marketing-queue.tsx";
+import { focuses, type Platform, platforms, Queue } from "./marketing-queue.tsx";
 import { Scorecard } from "./marketing-scorecard.tsx";
 import { Templates } from "./marketing-templates.tsx";
 import { templateApproval, templateFormat } from "./marketing-templates-model.ts";
-import { type PartnerView, resolvePartnerView } from "./marketing-view.ts";
+import { type PartnerView, resolvePartnerView, syncNoticeFor } from "./marketing-view.ts";
+import { popover } from "./primitives/index.ts";
 
 const text = z.string();
 const nullableText = text.nullable();
@@ -373,7 +375,7 @@ async function write(method: "POST" | "DELETE", path: string, body: object): Pro
 const tabs = [
   { id: "queue", label: "Queue" },
   { id: "linkedin", label: "LinkedIn day 7" },
-  { id: "templates", label: "Templates" },
+  { id: "templates", label: "Campaign Book" },
   { id: "scorecard", label: "Scorecard" },
   { id: "brain", label: "Brain & voice" },
   { id: "accounts", label: "Accounts" },
@@ -426,29 +428,211 @@ function PartnerSwitcher({
       })),
   ];
   return (
-    <fieldset className="marketing-partners" aria-label="Partner view">
-      {/* A fieldset scrolls an inner box its own scroll-state cannot see, so the strip that slides is a plain box. */}
-      <div className="marketing-filters">
-        {options.map(({ id, value, label, pressed }) => (
-          <button
-            key={id}
-            type="button"
-            className="marketing-filter"
-            aria-pressed={pressed}
-            onClick={() => choose(value)}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
+    <fieldset className="v2-segmented marketing-scope" aria-label="Partner view">
+      {options.map(({ id, value, label, pressed }) => (
+        <button key={id} type="button" className="v2-segment" aria-pressed={pressed} onClick={() => choose(value)}>
+          {label}
+        </button>
+      ))}
     </fieldset>
   );
 }
 
 const optional = (value: string, fallback: string) => (value === fallback ? null : value);
+const glyph = (d: string) => (
+  <svg className="v2-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+    <path d={d} fill="none" stroke="currentColor" strokeWidth="2.25" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);
+const views: { id: QueueView["mode"]; label: string }[] = [
+  { id: "calendar", label: "Calendar" },
+  { id: "list", label: "List" },
+];
 
-function Marketing({ tabsHost }: { tabsHost: HTMLElement | null }) {
+/** The Filter menu: one channel and one status, each a checkable item; choosing closes it. */
+function openFilter(
+  anchor: HTMLElement,
+  current: { platform: Platform; focus: QueueFocus },
+  choose: (change: { platform?: Platform; focus?: QueueFocus }) => void,
+) {
+  const menu = document.createElement("div");
+  menu.setAttribute("role", "menu");
+  menu.setAttribute("aria-label", "Filter posts");
+  const group = <T extends string>(
+    label: string,
+    options: readonly { id: T; label: string }[],
+    selected: T,
+    pick: (id: T) => void,
+  ) => {
+    const heading = document.createElement("p");
+    heading.className = "marketing-menu-label";
+    heading.textContent = label;
+    menu.append(heading);
+    for (const option of options) {
+      const item = document.createElement("button");
+      item.type = "button";
+      item.className = "v2-menu-item";
+      item.setAttribute("role", "menuitemradio");
+      item.setAttribute("aria-checked", String(option.id === selected));
+      item.textContent = option.label;
+      item.addEventListener("click", () => {
+        pick(option.id);
+        handle.close();
+      });
+      menu.append(item);
+    }
+  };
+  group("Channel", platforms, current.platform, (platform) => choose({ platform }));
+  group("Status", focuses, current.focus, (focus) => choose({ focus }));
+  const handle = popover(anchor, menu);
+  menu.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
+}
+
+export function useMedia(query: string) {
+  const [matches, setMatches] = useState(() => matchMedia(query).matches);
+  useEffect(() => {
+    const media = matchMedia(query);
+    const change = () => setMatches(media.matches);
+    media.addEventListener("change", change);
+    return () => media.removeEventListener("change", change);
+  }, [query]);
+  return matches;
+}
+
+const portal = (host: HTMLElement | null, node: ReactNode) => host && createPortal(node, host);
+
+/** An explicit non-Mine partner in the address waits for the partner list before its accounts show. */
+function visibleAccounts(
+  read: Read<z.infer<typeof accountsSchema>>,
+  view: PartnerView,
+  mine: boolean,
+): Read<SocialAccount[]> {
+  if (read.state !== "ready") return read;
+  if (view.kind === "mine" && !mine) return { state: "loading" };
+  return { state: "ready", data: accountsFor({ accounts: read.data.accounts, view }) };
+}
+
+/** The band's sign-in warning: accounts that cannot post come first, then a stopped LinkedIn sync. */
+function connectionWarning({
+  accounts,
+  now,
+  syncs,
+  partners,
+  view,
+}: {
+  accounts: Read<SocialAccount[]>;
+  now: string;
+  syncs: Read<Sync[]>;
+  partners: MarketingPartner[] | null;
+  view: PartnerView;
+}): string | null {
+  const broken = accounts.state === "ready" ? brokenConnections({ accounts: accounts.data, now }).length : 0;
+  const syncNotice =
+    syncs.state === "ready" && partners ? syncNoticeFor({ syncs: syncs.data, partners, view }) : "none";
+  if (broken) return `${broken} ${broken === 1 ? "account needs" : "accounts need"} sign-in`;
+  if (syncNotice === "needs_sign_in") return "LinkedIn sync needs sign-in";
+  if (syncNotice === "page_changed") return "LinkedIn sync stopped";
+  return null;
+}
+
+function queueSummary({
+  queue,
+  partners,
+  allPartners,
+  view,
+  syncs,
+  brief,
+  today,
+  onPost,
+}: {
+  queue: Read<MarketingQueue>;
+  partners: MarketingPartner[] | null;
+  allPartners: boolean;
+  view: PartnerView;
+  syncs: Read<Sync[]>;
+  brief: Read<Week>;
+  today: string;
+  onPost: (id: string) => void;
+}) {
+  if (queue.state !== "ready" || !partners) return null;
+  if (allPartners) {
+    return (
+      <TeamSnapshot
+        queue={queue.data}
+        syncs={syncs.state === "ready" ? syncs.data : []}
+        day7Accounts={brief.state === "ready" ? brief.data.day_7.accounts : []}
+        today={today}
+      />
+    );
+  }
+  return <WeekSummary queue={queue.data} partners={partners} view={view} syncs={syncs} today={today} onPost={onPost} />;
+}
+
+/** The queue's review shortcut, Filter menu and the chips that undo each filter. */
+function QueueTools({
+  waiting,
+  platform,
+  setPlatform,
+  queueFocus,
+  setQueueFocus,
+}: {
+  waiting: number;
+  platform: Platform;
+  setPlatform: (platform: Platform) => void;
+  queueFocus: QueueFocus;
+  setQueueFocus: (focus: QueueFocus) => void;
+}) {
+  const platformLabel = platforms.find(({ id }) => id === platform)?.label;
+  const focusLabel = focuses.find(({ id }) => id === queueFocus)?.label;
+  return (
+    <>
+      <button
+        className="v2-btn v2-btn--quiet marketing-quick"
+        type="button"
+        aria-pressed={queueFocus === "review"}
+        onClick={() => setQueueFocus(queueFocus === "review" ? "all" : "review")}
+      >
+        {waiting} {waiting === 1 ? "needs" : "need"} review
+      </button>
+      <button
+        className="v2-btn v2-btn--quiet"
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded="false"
+        onClick={(event) =>
+          openFilter(event.currentTarget, { platform, focus: queueFocus }, (change) => {
+            if (change.platform) setPlatform(change.platform);
+            if (change.focus) setQueueFocus(change.focus);
+          })
+        }
+      >
+        {glyph("M3 6h18M7 12h10M10 18h4")}
+        Filter
+      </button>
+      {platform !== "all" && (
+        <span className="v2-chip">
+          {platformLabel}
+          <button type="button" aria-label={`Remove ${platformLabel} filter`} onClick={() => setPlatform("all")}>
+            {glyph("M18 6 6 18M6 6l12 12")}
+          </button>
+        </span>
+      )}
+      {queueFocus !== "all" && queueFocus !== "review" && (
+        <span className="v2-chip">
+          {focusLabel}
+          <button type="button" aria-label={`Remove ${focusLabel} filter`} onClick={() => setQueueFocus("all")}>
+            {glyph("M18 6 6 18M6 6l12 12")}
+          </button>
+        </span>
+      )}
+    </>
+  );
+}
+
+function Marketing({ hosts }: { hosts: Record<"header" | "tabs" | "band" | "status", HTMLElement | null> }) {
   const today = businessDay();
+  // A phone's header holds only the title and New post, so the tabs move to the row below it.
+  const phone = useMedia(TOUCH_LAYOUT);
   const [search, setSearch] = useState(() => location.search);
   const params = new URLSearchParams(search);
   const setParams = useCallback((changes: Params) => {
@@ -477,10 +661,8 @@ function Marketing({ tabsHost }: { tabsHost: HTMLElement | null }) {
     opened.has("templates") ? "/api/engine/marketing/templates" : null,
     templatesSchema,
   );
-  const [accountsRead, reloadAccounts] = useRead(
-    opened.has("accounts") ? "/api/engine/marketing/accounts" : null,
-    accountsSchema,
-  );
+  // Accounts read on arrival: a broken connection shows in the band on every tab.
+  const [accountsRead, reloadAccounts] = useRead("/api/engine/marketing/accounts", accountsSchema);
   const [ads, reloadAds] = useRead(opened.has("ads") ? adsPath : null, adsSchema);
   const [paid, reloadPaid] = useRead(
     opened.has("scorecard") ? `${adsPath}/scorecard?month=${today.slice(0, 7)}` : null,
@@ -524,12 +706,8 @@ function Marketing({ tabsHost }: { tabsHost: HTMLElement | null }) {
   const mine = (!partnerParam || partnerParam === "mine" || partners !== null) && view.kind === "mine";
   const queueView = resolveQueueView({ selection: params.get("view") });
   const selectedQueue = selectPartnerQueue(queue, view);
-  const accounts: Read<SocialAccount[]> =
-    accountsRead.state !== "ready"
-      ? accountsRead
-      : view.kind === "mine" && !mine
-        ? { state: "loading" }
-        : { state: "ready", data: accountsFor({ accounts: accountsRead.data.accounts, view }) };
+  const now = new Date().toISOString();
+  const accounts = visibleAccounts(accountsRead, view, mine);
   const postId = params.get("post");
 
   // Each value the screen cannot use is rewritten once to its canonical form; nothing adds a history entry.
@@ -549,21 +727,17 @@ function Marketing({ tabsHost }: { tabsHost: HTMLElement | null }) {
   });
 
   const choose = (next: Tab) => setParams({ tab: optional(next, "queue") });
-  const openQueue = (changes: Params) => setParams({ tab: null, ...changes });
   const allPartners = view.kind === "all";
   const api: Api = { save, remove, reloadQueue, reloadWeek, reloadBrain, today };
-  const weekLabel = week === mondayOf(today) ? "This week" : `Week of ${centralDay(`${week}T12:00:00Z`)}`;
-  const weekControl = (
-    <div className="marketing-week">
-      <button className="btn btn-quiet marketing-week-step" type="button" onClick={() => setWeek(shiftWeek(week, -1))}>
-        Previous week
-      </button>
-      <span className="marketing-week-current">{weekLabel}</span>
-      <button className="btn btn-quiet marketing-week-step" type="button" onClick={() => setWeek(shiftWeek(week, 1))}>
-        Next week
-      </button>
-    </div>
-  );
+  const queuePosts = selectedQueue.state === "ready" ? selectedQueue.data.posts : [];
+  const channelPosts = queuePosts.filter((post) => platform === "all" || post.platform === platform);
+  const waiting = channelPosts.filter((post) => postFocus(post) === "review").length;
+  const warning = connectionWarning({ accounts, now, syncs, partners, view });
+  const reach =
+    brief.state === "ready"
+      ? brief.data.posts.reduce((total, post) => total + (post.day_7?.views?.value ?? 0), 0)
+      : null;
+  const scheduled = queuePosts.filter((post) => post.status === "scheduled" && postFocus(post) !== "held").length;
 
   const tabList = (
     <div className="marketing-tabs" role="tablist" aria-label="Marketing views">
@@ -575,7 +749,7 @@ function Marketing({ tabsHost }: { tabsHost: HTMLElement | null }) {
           role="tab"
           aria-selected={tab === id}
           aria-controls="marketing-panel"
-          className="tab"
+          className="v2-tab"
           onClick={() => choose(id)}
         >
           {label}
@@ -583,57 +757,110 @@ function Marketing({ tabsHost }: { tabsHost: HTMLElement | null }) {
       ))}
     </div>
   );
+  const newPost = (
+    <a className="v2-btn v2-btn--secondary marketing-new" href="/doc-chats">
+      {glyph("M5 12h14M12 5v14")}
+      New post
+    </a>
+  );
+
+  const band = (
+    <>
+      {tab !== "accounts" && tab !== "ads" && (
+        <fieldset className="marketing-stepper" aria-label="Week">
+          <button
+            className="v2-btn v2-btn--quiet v2-btn--icon"
+            type="button"
+            aria-label="Previous week"
+            onClick={() => setWeek(shiftWeek(week, -1))}
+          >
+            {glyph("m15 18-6-6 6-6")}
+          </button>
+          <span className="marketing-week-label">{weekRange(week)}</span>
+          <button
+            className="v2-btn v2-btn--quiet v2-btn--icon"
+            type="button"
+            aria-label="Next week"
+            onClick={() => setWeek(shiftWeek(week, 1))}
+          >
+            {glyph("m9 18 6-6-6-6")}
+          </button>
+        </fieldset>
+      )}
+      {tab === "queue" && (
+        <fieldset className="v2-segmented" aria-label="Queue view">
+          {views.map(({ id, label }) => (
+            <button
+              key={id}
+              type="button"
+              className="v2-segment"
+              aria-pressed={queueView.mode === id}
+              onClick={() => setParams({ view: optional(id, "calendar") })}
+            >
+              {label}
+            </button>
+          ))}
+        </fieldset>
+      )}
+      <PartnerSwitcher
+        partners={partners ?? []}
+        view={view}
+        choose={(selection) => setParams({ partner: selection })}
+      />
+      {tab === "queue" && (
+        <QueueTools
+          waiting={waiting}
+          platform={platform}
+          setPlatform={setPlatform}
+          queueFocus={queueFocus}
+          setQueueFocus={setQueueFocus}
+        />
+      )}
+      {warning && (
+        <span className="v2-tag marketing-warning" data-status="warn" role="status">
+          <span className="v2-status-glyph" aria-hidden="true" />
+          {warning}
+        </span>
+      )}
+    </>
+  );
+
+  const status = (
+    <>
+      {selectedQueue.state === "ready" && <span>{scheduled} scheduled</span>}
+      {reach !== null && <span>Reach {reach.toLocaleString("en-US")} last week</span>}
+    </>
+  );
+
+  const summary = queueSummary({
+    queue: selectedQueue,
+    partners,
+    allPartners,
+    view,
+    syncs,
+    brief,
+    today,
+    onPost: (id) => setParams({ post: id }),
+  });
 
   function renderTab() {
     switch (tab) {
       case "queue":
         return (
-          <>
-            {view.kind === "mine" && selectedQueue.state === "ready" && partners && (
-              <StatusStrip
-                queue={selectedQueue.data}
-                partners={partners}
-                syncs={syncs}
-                today={today}
-                onApprovals={() => {
-                  setQueueFocus("review");
-                  setPlatform("all");
-                  openQueue({ post: null });
-                }}
-                onPost={(id) => openQueue({ post: id })}
-                onSync={() => choose("linkedin")}
-                onCoverage={() => {
-                  setQueueFocus("all");
-                  setPlatform("all");
-                  openQueue({ view: null, post: null });
-                }}
-              />
-            )}
-            {allPartners && queue.state === "ready" && (
-              <TeamSnapshot
-                queue={queue.data}
-                syncs={syncs.state === "ready" ? syncs.data : []}
-                day7Accounts={brief.state === "ready" ? brief.data.day_7.accounts : []}
-                today={today}
-              />
-            )}
-            <Queue
-              read={selectedQueue}
-              api={api}
-              allPartners={allPartners}
-              mine={view.kind === "mine"}
-              reload={() => void reloadQueue()}
-              week={week}
-              mode={queueView.mode}
-              setMode={(mode) => setParams({ view: optional(mode, "calendar") })}
-              platform={platform}
-              setPlatform={setPlatform}
-              focus={queueFocus}
-              setFocus={setQueueFocus}
-              postId={postId}
-              setPostId={(id) => setParams({ post: id })}
-            />
-          </>
+          <Queue
+            read={selectedQueue}
+            api={api}
+            allPartners={allPartners}
+            mine={view.kind === "mine"}
+            reload={() => void reloadQueue()}
+            week={week}
+            mode={queueView.mode}
+            platform={platform}
+            focus={queueFocus}
+            postId={postId}
+            setPostId={(id) => setParams({ post: id })}
+            summary={summary}
+          />
         );
       case "linkedin":
         return (
@@ -641,6 +868,11 @@ function Marketing({ tabsHost }: { tabsHost: HTMLElement | null }) {
             queue={selectedQueue}
             view={view}
             syncs={syncs}
+            notice={
+              syncs.state === "ready" && partners ? (
+                <SyncNotice syncs={syncs.data} partners={partners} view={view} />
+              ) : null
+            }
             api={api}
             reload={() => {
               void reloadQueue();
@@ -685,7 +917,7 @@ function Marketing({ tabsHost }: { tabsHost: HTMLElement | null }) {
           <Accounts
             read={accounts}
             mine={mine}
-            now={new Date().toISOString()}
+            now={now}
             notice={accountsNotice}
             setNotice={setAccountsNotice}
             api={api}
@@ -708,7 +940,16 @@ function Marketing({ tabsHost }: { tabsHost: HTMLElement | null }) {
 
   return (
     <>
-      {tabsHost ? createPortal(tabList, tabsHost) : tabList}
+      {portal(
+        hosts.header,
+        <>
+          {!phone && tabList}
+          {newPost}
+        </>,
+      )}
+      {phone && portal(hosts.tabs, tabList)}
+      {portal(hosts.band, band)}
+      {portal(hosts.status, status)}
       <div
         id="marketing-panel"
         role="tabpanel"
@@ -716,15 +957,6 @@ function Marketing({ tabsHost }: { tabsHost: HTMLElement | null }) {
         className="marketing-panel"
         data-tab={tab}
       >
-        <div className="marketing-bar">
-          <PartnerSwitcher
-            partners={partners ?? []}
-            view={view}
-            choose={(selection) => setParams({ partner: selection })}
-          />
-          {tab !== "accounts" && tab !== "ads" && weekControl}
-        </div>
-        {syncs.state === "ready" && partners && <SyncNotice syncs={syncs.data} partners={partners} view={view} />}
         {renderTab()}
       </div>
     </>
@@ -737,7 +969,13 @@ if (host) {
   if (resolveDealroomBoot(location).mode !== "live") {
     host.textContent = "Sign in to the live DoctorCRE app to use Marketing.";
   } else {
-    createRoot(host).render(<Marketing tabsHost={document.getElementById("marketingTabs")} />);
+    const hosts = {
+      header: document.getElementById("marketingHeader"),
+      tabs: document.getElementById("marketingTabs"),
+      band: document.getElementById("marketingBand"),
+      status: document.getElementById("marketingStatus"),
+    };
+    createRoot(host).render(<Marketing hosts={hosts} />);
   }
   document.documentElement.removeAttribute("data-first-paint");
 }

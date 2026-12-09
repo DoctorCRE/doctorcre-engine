@@ -31,7 +31,6 @@ for(const failure of [401,403,503,'network','malformed','timeout']) test(`F04 To
   await page.locator('#tour-panel').waitFor({state:'visible'});
   failing=true;
   if(failure==='timeout') await page.clock.install();
-  await page.locator('#appSidebarToggle').click();
   await page.locator('#tour-list button').click();
   if(failure==='timeout') await page.clock.fastForward(16000);
   await page.waitForFunction(()=>/unavailable|Sign in/i.test(document.querySelector('#status').textContent),{},{timeout:2500});

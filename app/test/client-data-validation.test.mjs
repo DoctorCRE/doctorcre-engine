@@ -55,6 +55,12 @@ test('CLI scans compressed verification evidence and nested trace text', async t
   assert.equal(result.stderr, '');
 });
 
+test('CLI accepts valid WOFF2 font binaries and rejects spoofed .woff2 files', t => {
+  const font = readFileSync(new URL('../css/fonts/InterVariable.woff2', import.meta.url));
+  assert.equal(cliFixture(t, { 'css/fonts/InterVariable.woff2': font }).status, 0);
+  assert.equal(cliFixture(t, { 'css/fonts/fake.woff2': Buffer.from('not a font\0') }).status, 2);
+});
+
 test('CLI redacts identifying archive member paths', async t => {
   const archive = await evidenceArchive({ 'Planted/Fictional/Dental.txt': 'clean' });
   const result = cliFixture(t, { 'proof.tar.gz': archive });

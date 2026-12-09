@@ -81,7 +81,9 @@ for(const width of [390,1280])test(`lead clock UI rejects malformed detail and r
  let mode='malformed';const writes=[];
  await routeLeads(page,{onWrite:p=>writes.push(p),getDetail:row=>({...detail(row),correspondence:mode==='malformed'?[{id:'synthetic',kind:'email_in',occurred_at:'2026-02-31T12:00:00Z'}]:mode==='usable'?detail(row).correspondence:[]})});
  await page.goto('http://localhost/leads');
+ await page.locator('#leadFilter').click();
  await page.locator('#stageFilter').selectOption('outreach_active');
+ await page.keyboard.press('Escape');
  const open=page.locator('.lead-open').first();await open.focus();await page.keyboard.press('Alt+ArrowRight');
  await page.locator('#stageError:visible').waitFor();
  assert.equal(await page.locator('#saveStage').isDisabled(),true);

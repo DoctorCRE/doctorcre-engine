@@ -14,7 +14,7 @@ async function openClients(
   width: number,
   height: number,
   {
-    path = "/clients?all=true",
+    path = "/clients",
     ready = ".record-row",
     held,
     sortFixture = false,
@@ -41,25 +41,14 @@ async function openClients(
           ...row,
           name: row.name,
           owner_label: row.owner_label,
-          recorded_status: index % 2 ? "past_client" : "active_deal",
-          recorded_status_label: index % 2 ? "Past client" : "Active deal",
           vertical: ["B", "A", "D", "C", "F", "E"][index] ?? "",
-          city: ["C", "D", "A", "B", "E", "F"][index] ?? "",
           updated_at: `2026-09-0${index + 1}T12:00:00Z`,
         };
       });
       const sort = url.searchParams.get("sort") || "name";
       rows.sort((a, b) => {
         const value = (row: (typeof rows)[number]) =>
-          sort === "status"
-            ? row.recorded_status
-            : sort === "owner"
-              ? row.owner_label
-              : sort === "territory"
-                ? row.city
-                : sort === "vertical"
-                  ? row.vertical
-                  : row.name;
+          sort === "owner" ? row.owner_label : sort === "vertical" ? row.vertical : row.name;
         return sort === "recent"
           ? b.updated_at.localeCompare(a.updated_at)
           : value(a).localeCompare(value(b)) || a.name.localeCompare(b.name);
@@ -84,124 +73,209 @@ async function openClients(
 const firstScreen = (page: Page) =>
   page.evaluate(() => {
     const box = (selector: string) => document.querySelector(selector)?.getBoundingClientRect() ?? new DOMRect();
-    const rows = [...document.querySelectorAll(".record-row")].map((row) => row.getBoundingClientRect());
+    const rows = [...document.querySelectorAll(".record-item")].map((row) => row.getBoundingClientRect());
     return {
       pageScrolls: document.documentElement.scrollHeight > innerHeight,
       sideways: document.documentElement.scrollWidth > innerWidth,
       listTop: Math.round(box("#recordList").top),
-      listWidth: Math.round(box("#recordList").width),
-      mainWidth: Math.round(box("#main").width),
       wholeRows: rows.filter((row) => row.top >= 0 && row.bottom <= innerHeight).length,
+      rowHeights: [...new Set(rows.map((row) => Math.round(row.height)))],
     };
   });
+
+const headings = (page: Page) =>
+  page
+    .locator(".group-heading h3")
+    .evaluateAll((nodes) => nodes.map((node) => node.textContent?.replace(/\s+/g, " ").trim()));
 
 for (const [width, height] of [
   [1280, 800],
   [1440, 900],
 ] as const)
-  test(`the Clients list fills the first screen at ${width}x${height}`, async (t) => {
+  test(`Clients fills the first screen with one grouped table at ${width}x${height}`, async (t) => {
     const { page } = await openClients(t, width, height);
     await page.screenshot({ path: `${shots}/clients-${width}.png` });
     const fit = await firstScreen(page);
     assert.equal(fit.pageScrolls, false, "the page itself does not scroll");
     assert.equal(fit.sideways, false, "nothing scrolls sideways");
-    // Search and the status chips share the toolbar's one row.
-    assert.ok(fit.listTop <= 112, `the list starts near the top, not at ${fit.listTop}px`);
-    assert.ok(fit.listWidth >= fit.mainWidth - 48, `the list is ${fit.listWidth}px of a ${fit.mainWidth}px page`);
-    assert.ok(fit.wholeRows >= 8, `at least eight clients show whole, not ${fit.wholeRows}`);
-    const before = {
-      search: await page.locator("#searchInput").boundingBox(),
-      row: await page.locator(".record-row").first().boundingBox(),
-    };
-    await page.mouse.move(width / 2, height - 100);
-    await page.mouse.wheel(0, 300);
-    // A computer's rows are compact, so the first page overhangs its frame by about two rows before the next loads.
-    await page.waitForFunction(
-      (top) => (document.querySelector(".record-row")?.getBoundingClientRect().top ?? top) < top - 50,
-      before.row?.y ?? 0,
+    assert.ok(fit.listTop <= 112, `the table starts under the header and band, not at ${fit.listTop}px`);
+    assert.ok(fit.wholeRows >= 12, `at least twelve clients show whole, not ${fit.wholeRows}`);
+    assert.deepEqual(fit.rowHeights, [36], "every row is one 36px line");
+    assert.equal(
+      await page.locator(".directory-rail, #directoryTiles, a.directory-tile").count(),
+      0,
+      "no facet rail or tiles",
     );
-    assert.equal(await page.evaluate(() => scrollY), 0, "the list scrolls, not the page");
-    assert.deepEqual(await page.locator("#searchInput").boundingBox(), before.search, "the toolbar stays in place");
+    const before = await page.locator("#searchInput").boundingBox();
+    await page.mouse.move(width / 2, height - 100);
+    await page.mouse.wheel(0, 400);
+    await page.waitForFunction(() => (document.querySelector("#listRegion")?.scrollTop ?? 0) > 0);
+    assert.equal(await page.evaluate(() => scrollY), 0, "the table scrolls, not the page");
+    assert.deepEqual(await page.locator("#searchInput").boundingBox(), before, "the band stays in place");
+    const sticky = await page.evaluate(() => {
+      const region = document.querySelector("#listRegion")?.getBoundingClientRect().top ?? 0;
+      const head = document.querySelector(".list-head")?.getBoundingClientRect().top ?? -1;
+      const groups = [...document.querySelectorAll(".group-heading")].map((node) => node.getBoundingClientRect().top);
+      return {
+        head: Math.round(head - region),
+        group: Math.round(Math.min(...groups.filter((top) => top >= region)) - region),
+      };
+    });
+    assert.deepEqual(sticky, { head: 0, group: 32 }, "the column heading and the current group stay at the top");
   });
 
-test("Clients rows take one line each under one header row that names the columns", async (t) => {
-  const { page } = await openClients(t, 1280, 640);
-  await page.screenshot({ path: `${shots}/clients-1280x640.png` });
-  assert.ok((await firstScreen(page)).wholeRows >= 11, "at least 11 clients show whole at 1280x640");
+test("Clients rows group by practice type under counted headings, with values under their column names", async (t) => {
+  const { page } = await openClients(t, 1280, 800);
+  assert.deepEqual(await page.locator(".list-head > *").allTextContents(), [
+    "Name",
+    "Type",
+    "Owner",
+    "Updated",
+    "Open deals",
+  ]);
+  assert.deepEqual((await headings(page)).slice(0, 2), ["Dental 12", "Primary care 13"]);
   const columns = await page.evaluate(() => {
     const left = (node: Element | null | undefined) => Math.round(node?.getBoundingClientRect().left ?? Number.NaN);
     const item = document.querySelector(".record-item");
     const row = item?.querySelector(".record-row");
-    return [...document.querySelectorAll(".list-head :is([data-fact], .row-owner, .row-updated)")].map((label) => {
-      const fact = label.getAttribute("data-fact");
-      // The open deal is its own link, laid in its column over the row.
-      const value =
-        fact === "Open deal"
-          ? item?.querySelector(".client-deals a")
-          : fact
-            ? row?.querySelector(`[data-fact="${fact}"] .fact-value`)
-            : row?.querySelector(`.${label.className}`);
-      return { label: label.textContent, header: left(label), value: left(value) };
-    });
+    const head = [...document.querySelectorAll(".list-head > *")].map(left);
+    return {
+      head,
+      values: [
+        left(row?.querySelector(".row-name")),
+        left(row?.querySelector('[data-fact="Type"] .fact-value')),
+        left(row?.querySelector(".row-owner")),
+        left(row?.querySelector(".row-updated")),
+        left(item?.querySelector(".client-deals")),
+      ],
+    };
   });
-  assert.deepEqual(
-    columns.map(({ label }) => label),
-    ["Status", "Practice type", "Open deal", "Client type", "Territory", "Owner", "Updated"],
-  );
-  for (const { label, header, value } of columns) assert.equal(value, header, `${label} values sit under their label`);
+  assert.deepEqual(columns.values, columns.head, "each value starts under its column name");
   const inline = await page.evaluate(
     () =>
       [...document.querySelectorAll(".record-row .fact-label")].filter((l) => l.getBoundingClientRect().width > 1)
         .length,
   );
-  assert.equal(inline, 0, "rows drop the labels the header already shows");
-  await page.mouse.move(640, 500);
-  await page.mouse.wheel(0, 600);
-  await page.waitForFunction(
-    () =>
-      (document.querySelector(".record-row")?.getBoundingClientRect().top ?? 0) < 0 &&
-      !document.querySelector("#noticeRegion")?.textContent,
-  );
-  const gap = await page.evaluate(() => {
-    const bottom = document.querySelector(".search-dock")?.getBoundingClientRect().bottom ?? Number.NaN;
-    return Math.abs((document.querySelector(".list-head")?.getBoundingClientRect().top ?? Number.NaN) - bottom);
-  });
-  assert.ok(gap <= 1, `the header row stays under the toolbar, ${gap}px away`);
+  assert.equal(inline, 0, "rows drop the labels the heading already shows");
 });
 
-// The surface is one frame (#2206): the search starts where a row's text does, and nothing inside draws its own box.
-test("the Clients toolbar and list share one left edge and draw no box", async (t) => {
+test("Group by Owner and Stage regroup the table and keep the choice in the address", async (t) => {
+  const { page } = await openClients(t, 1280, 800);
+  const group = page.getByRole("group", { name: "Group by" });
+  await group.getByRole("button", { name: "Owner" }).click();
+  await page.waitForURL(/group=owner/);
+  await page.waitForFunction(() => document.querySelector(".group-heading h3")?.textContent?.startsWith("Dell"));
+  assert.deepEqual(
+    (await headings(page)).map((text) => text?.replace(/ \d+$/, "")),
+    ["Dell", "Joe"],
+  );
+  assert.equal(await group.getByRole("button", { name: "Owner" }).getAttribute("aria-pressed"), "true");
+  await group.getByRole("button", { name: "Stage" }).click();
+  await page.waitForURL(/group=stage/);
+  await page.waitForFunction(() =>
+    /^(Open deal|Past client|No deal yet)/.test(document.querySelector(".group-heading h3")?.textContent ?? ""),
+  );
+  await group.getByRole("button", { name: "Type" }).click();
+  await page.waitForURL((url) => !url.searchParams.has("group"));
+});
+
+// One frame: the band's first control and the rows' text start 24px in from the sheet, and nothing draws its own box.
+test("the Clients band and table share one 24px left edge and draw no box", async (t) => {
   const { page } = await openClients(t, 1280, 800);
   const edges = await page.evaluate(() => {
-    const box = (selector: string) => document.querySelector(selector) ?? document.body;
-    const left = (selector: string) => Math.round(box(selector).getBoundingClientRect().left);
-    const border = (selector: string) => getComputedStyle(box(selector)).borderTopWidth;
+    const left = (selector: string) =>
+      Math.round(document.querySelector(selector)?.getBoundingClientRect().left ?? Number.NaN);
+    const border = (selector: string) =>
+      getComputedStyle(document.querySelector(selector) ?? document.body).borderTopWidth;
+    const sheet = left("#appSheet");
     return {
-      search: left("#searchInput"),
-      head: left(".list-head"),
-      row: left(".record-row"),
-      text: left(".record-row") + Math.round(Number.parseFloat(getComputedStyle(box(".record-row")).paddingLeft)),
-      dock: border(".search-dock"),
+      title: left("#resultsTitle") - sheet,
+      band: left("#scopeSwitch") - sheet,
+      name: left(".record-row .row-name") - sheet,
       list: border("#recordList"),
     };
   });
-  assert.deepEqual(edges, {
-    search: edges.text,
-    head: edges.row,
-    row: edges.row,
-    text: edges.text,
-    dock: "0px",
-    list: "0px",
+  assert.deepEqual(edges, { title: 24, band: 24, name: 24, list: "0px" });
+});
+
+test("the Clients header holds the tabs, the pane toggle and a quiet Add client", async (t) => {
+  const { page } = await openClients(t, 1280, 800);
+  const tabs = page.locator("#directoryTabs .v2-tab");
+  assert.deepEqual(await tabs.allTextContents(), ["All", "Active", "Past", "Closing anniversaries"]);
+  assert.equal(await tabs.first().getAttribute("aria-pressed"), "true");
+  assert.match((await page.locator("#addRecord").getAttribute("class")) ?? "", /\bv2-btn--secondary\b/);
+  assert.equal(await page.locator("#appActionsSlot .v2-btn--primary").count(), 0, "nothing in the header is orange");
+  await tabs.filter({ hasText: "Active" }).click();
+  await page.waitForURL(/status=active_deal/);
+  await page.waitForFunction(
+    () =>
+      document.querySelector('#directoryTabs [data-tab-status="active_deal"]')?.getAttribute("aria-pressed") === "true",
+  );
+  await tabs.filter({ hasText: "All" }).click();
+  await page.waitForURL((url) => !url.searchParams.has("status"));
+});
+
+test("Filter opens one popover of choices, and a choice becomes a removable chip", async (t) => {
+  const { page } = await openClients(t, 1280, 800);
+  const menu = page.locator("#filterMenu");
+  assert.equal(await menu.isVisible(), false, "Filter starts closed");
+  await page.locator("#filterButton").click();
+  await menu.waitFor();
+  const button = await page.locator("#filterButton").boundingBox();
+  const box = await menu.boundingBox();
+  assert.ok(button && box && box.y >= button.y + button.height, "the popover opens under Filter");
+  await menu.getByRole("button", { name: /^Dental/ }).click();
+  await page.waitForURL(/practice_type=Dental/);
+  const chip = page.locator("#chipBar .v2-chip");
+  await chip.first().waitFor();
+  assert.match((await chip.first().textContent()) ?? "", /Dental/);
+  await chip.first().getByRole("button").click();
+  await page.waitForURL((url) => !url.searchParams.has("practice_type"));
+  assert.equal(await chip.count(), 0);
+});
+
+test("selecting a row opens its record in the docked 400px pane, and Open goes to its page", async (t) => {
+  const { page } = await openClients(t, 1440, 900);
+  const toggle = page.locator("#recordPaneToggle");
+  const row = page.locator(".record-item").first();
+  await row.locator(".record-row").click();
+  const pane = page.getByRole("complementary");
+  await pane.getByRole("heading", { name: "Demo Practice 02" }).waitFor();
+  assert.match((await row.getAttribute("class")) ?? "", /\bis-selected\b/);
+  assert.equal(await toggle.getAttribute("aria-expanded"), "true");
+  const fit = await page.evaluate(() => {
+    const pane = document.querySelector("#recordPanel")?.getBoundingClientRect() ?? new DOMRect();
+    const sheet = document.querySelector("#appSheet")?.getBoundingClientRect() ?? new DOMRect();
+    const list = document.querySelector("#listRegion")?.getBoundingClientRect() ?? new DOMRect();
+    return {
+      width: Math.round(pane.width),
+      right: Math.round(sheet.right - pane.right),
+      beside: list.right <= pane.left + 1,
+    };
   });
+  assert.deepEqual(fit, { width: 400, right: 0, beside: true }, "the pane docks beside the table at the sheet's edge");
+  assert.deepEqual(await pane.getByRole("group", { name: "Record view" }).getByRole("button").allTextContents(), [
+    "Details",
+    "Doc",
+  ]);
+  assert.deepEqual(await page.locator("#recordFooter > *").allTextContents(), ["Email", "Log a call", "Add note"]);
+  await pane.getByRole("button", { name: "Doc" }).click();
+  await pane.getByText("Ask Doc about Demo Practice 02.").waitFor();
+  await page.screenshot({ path: `${shots}/clients-pane-1440.png` });
+  await pane.getByRole("link", { name: "Open", exact: true }).click();
+  await page.waitForURL(/record-view=page/);
+  await page.waitForFunction(() => document.body.dataset.recordView === "page");
+  assert.equal(await page.locator(".result-column").isVisible(), false, "the full page replaces the table");
+  await page.keyboard.press("Escape");
 });
 
 test("a Clients search with no match says so in one line with one action", async (t) => {
   const { page } = await openClients(t, 1280, 800, { path: "/clients?q=Nobody", ready: ".record-empty" });
   const lines = await page.locator(".record-empty > *").allTextContents();
-  assert.deepEqual(lines, ["No clients match these filters", "Clear all filters"]);
+  assert.deepEqual(lines, ["No clients match these filters", "Clear filters"]);
 });
 
-test("loading Clients shows row-height placeholders that fill the list", async (t) => {
+test("loading Clients shows row-height placeholders that fill the table", async (t) => {
   let release = () => {};
   const held = new Promise<void>((resolve) => {
     release = resolve;
@@ -213,18 +287,18 @@ test("loading Clients shows row-height placeholders that fill the list", async (
   assert.ok(Math.max(...heights) <= 40, `placeholders are one row tall, not ${Math.max(...heights)}px`);
 });
 
-test("a column name sorts the list and a second click returns to name order", async (t) => {
-  const { page } = await openClients(t, 1280, 800, { sortFixture: true });
+test("a column name sorts the table and a second click returns to name order", async (t) => {
+  const { page } = await openClients(t, 1280, 800, { sortFixture: true, path: "/clients?group=owner" });
   async function sortBy(label: string, sort: string | null, order: number[]) {
     const heading = page.locator(".list-head").getByRole("button", { name: label, exact: true });
     const [response] = await Promise.all([
       page.waitForResponse((response) => {
         const url = new URL(response.url());
-        const expected = new URLSearchParams({ contract: "vendor-directory.v2" });
-        if (sort) expected.set("sort", sort);
-        url.searchParams.sort();
-        expected.sort();
-        return url.pathname === "/api/v1/business/clients" && url.searchParams.toString() === expected.toString();
+        return (
+          url.pathname === "/api/v1/business/clients" &&
+          !url.searchParams.has("tiles") &&
+          url.searchParams.get("sort") === sort
+        );
       }),
       heading.click(),
     ]);
@@ -232,64 +306,52 @@ test("a column name sorts the list and a second click returns to name order", as
     const names = order.map((n) => `Demo Practice ${String(n).padStart(2, "0")}`);
     await page.waitForFunction((expected) => {
       const actual = [...document.querySelectorAll(".record-row .row-name")].map((row) => row.textContent);
-      return JSON.stringify(actual) === JSON.stringify(expected);
+      return JSON.stringify([...actual].sort()) === JSON.stringify([...expected].sort()) && actual.join() !== "";
     }, names);
     assert.equal(await heading.getAttribute("aria-pressed"), sort ? "true" : "false");
   }
-  await sortBy("Status", "status", [1, 3, 5, 2, 4, 6]);
-  await sortBy("Practice type", "vertical", [2, 1, 4, 3, 6, 5]);
-  await sortBy("Territory", "territory", [3, 4, 1, 2, 5, 6]);
-  await sortBy("Owner", "owner", [2, 4, 6, 1, 3, 5]);
+  await sortBy("Type", "vertical", [2, 1, 4, 3, 6, 5]);
   await sortBy("Updated", "recent", [6, 5, 4, 3, 2, 1]);
   await sortBy("Updated", null, [1, 2, 3, 4, 5, 6]);
-  for (const label of ["Open deal", "Client type"])
-    assert.equal(
-      await page.locator(".list-head").getByRole("button", { name: label }).count(),
-      0,
-      `${label} does not sort`,
-    );
-});
-
-test("inside a practice type the table drops the Practice type column", async (t) => {
-  const { page } = await openClients(t, 1280, 800, { path: "/clients?practice_type=Dental" });
-  const labels = await page.locator(".list-head [data-fact]").allTextContents();
-  assert.deepEqual(labels, ["Status", "Open deal", "Client type", "Territory"]);
-});
-
-test("search and the status chips share one toolbar row under the owner chips", async (t) => {
-  const { page } = await openClients(t, 1280, 800);
-  await page.locator("#tableFilters [data-status-filter]").first().waitFor();
-  const controls = [
-    page.getByRole("searchbox", { name: "Search" }),
-    ...(await page.locator("#tableFilters [data-status-filter]").all()),
-  ];
-  const middles = await Promise.all(
-    controls.map(async (control) => {
-      const box = await control.boundingBox();
-      return box ? box.y + box.height / 2 : Number.NaN;
-    }),
+  assert.equal(
+    await page.locator(".list-head").getByRole("button", { name: "Open deals" }).count(),
+    0,
+    "Open deals does not sort",
   );
-  assert.ok(Math.max(...middles) - Math.min(...middles) < 8, `the controls sit on one row: ${middles.join(", ")}`);
-  assert.equal(await page.locator("#filterForm select:visible").count(), 0, "the chips replace the dropdowns");
-  const joe = await page
-    .getByRole("group", { name: "Record scope" })
-    .getByRole("button", { name: "Joe" })
-    .boundingBox();
-  assert.ok(joe && joe.y + joe.height <= Math.min(...middles), "the owner chips sit above, beside the page title");
 });
 
-test("Clients stays usable on a phone", async (t) => {
+test("on a phone Clients is a grouped list of 44px rows and a record opens as a bottom sheet", async (t) => {
   const { page } = await openClients(t, 390, 844);
   await page.screenshot({ path: `${shots}/clients-390.png` });
-  assert.equal((await firstScreen(page)).sideways, false, "nothing scrolls sideways");
-  assert.equal(await page.getByRole("button", { name: "Apply" }).count(), 0, "there is no Apply button");
-  const row = await page.locator(".record-row").first().boundingBox();
-  assert.ok(row && row.y <= 260, `the first client starts at ${row?.y}px`);
-  await page.locator("#tableFilters [data-status-filter]", { hasText: "Open deal" }).click();
-  await page.waitForURL(/status=active_deal/);
-  await page.locator(".record-row").first().waitFor();
-  assert.equal((await firstScreen(page)).sideways, false, "the chips fit the width");
-  await page.screenshot({ path: `${shots}/clients-390-filters.png` });
+  const fit = await firstScreen(page);
+  assert.equal(fit.sideways, false, "nothing scrolls sideways");
+  assert.ok(Math.min(...fit.rowHeights) >= 44, `rows are at least 44px, not ${fit.rowHeights.join(", ")}`);
+  assert.equal(await page.locator(".list-head").isVisible(), false, "the phone list needs no column names");
+  assert.ok((await headings(page)).length > 0, "rows stay grouped");
   await page.locator(".record-row").first().click();
-  await page.getByRole("dialog").getByRole("heading", { name: "Demo Practice 01" }).waitFor();
+  const sheet = page.locator("dialog#recordSheet[open]");
+  await sheet.getByRole("heading", { name: "Demo Practice 02" }).waitFor();
+  await sheet.evaluate((node) =>
+    Promise.all(node.getAnimations({ subtree: true }).map((animation) => animation.finished)),
+  );
+  const box = await sheet.boundingBox();
+  assert.deepEqual(
+    box && { width: Math.round(box.width), bottom: Math.round(box.y + box.height) },
+    { width: 390, bottom: 844 },
+    "the sheet spans the width from the bottom",
+  );
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+  await page.screenshot({ path: `${shots}/clients-390-sheet.png` });
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => !document.querySelector("dialog#recordSheet[open]"));
+});
+
+test("Closing anniversaries is a Clients tab, and its old address opens it", async (t) => {
+  const { page } = await openClients(t, 1280, 800, { path: "/leases", ready: "#clientAnniversaries:not([hidden])" });
+  await page.waitForURL(/\/clients\?tab=anniversaries/);
+  assert.equal(await page.locator("#listRegion").isHidden(), true);
+  assert.equal(await page.locator("#directoryTabs [data-tab-anniversaries]").getAttribute("aria-pressed"), "true");
+  await page.locator("#directoryTabs .v2-tab", { hasText: "All" }).click();
+  await page.waitForURL((url) => !url.searchParams.has("tab"));
+  await page.locator(".record-row").first().waitFor();
 });

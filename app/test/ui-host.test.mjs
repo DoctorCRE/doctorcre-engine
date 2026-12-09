@@ -46,74 +46,19 @@ test('the host moves the original node: same object, listener, draft and id', as
   assert.equal(clicks, 2);
 });
 
-async function openInvoices(t, search, width = 1280) {
+// v2 retired the ?ui=react stage workspace: the shared shell never loads the zoom bundle, whatever the URL says.
+test('the Invoices page ignores the retired ?ui=react stage flag', async t => {
   const server = await fixtureServer(); t.after(() => server.close());
   const browser = await chromium.launch(); t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width, height: 900 } });
-  const bundleRequests = [];
-  page.on('request', request => { if (new URL(request.url()).pathname === UI_BUNDLE) bundleRequests.push(request.url()); });
-  await page.addInitScript(() => localStorage.setItem('doctorcre:today:/invoices', 'open'));
-  await page.goto(`${server.origin}/invoices${search}`);
-  await page.locator('[data-invoice]').first().waitFor();
-  return { page, bundleRequests };
-}
-
-test('with ?ui=react a partner can use the stage workspace without losing the page or phone layout', async t => {
-  const { page, bundleRequests } = await openInvoices(t, '?ui=react');
-  await page.locator('#appLayout .workspace-shell').waitFor();
-  await page.locator('#invoiceSearch').waitFor({ state: 'visible' });
-  assert.equal(bundleRequests.length, 1);
-  assert.equal(await page.locator('#appLayout .workspace-group').count(), 2);
-  assert.equal(await page.getByRole('button', { name: 'Workspace sidebar', exact: true }).count(), 0);
-  assert.equal(await page.locator('#appLayout .invoice-workspace').count(), 1);
-  await page.evaluate(() => {
-    window.workspacePageNodes = ['.app-layout-center', '#appToday', '.invoice-workspace']
-      .map(selector => [selector, document.querySelector(selector)]);
-  });
-  const divider = page.getByRole('separator', { name: 'Resize panels', exact: true });
-  const todayWidth = () => page.locator('#appToday').evaluate(node => node.getBoundingClientRect().width);
-  const beforeResize = await todayWidth();
-  await page.locator('#invoiceSearch').fill('synthetic workspace draft');
-  await divider.focus();
-  await page.keyboard.press('ArrowLeft');
-  assert.ok(await todayWidth() > beforeResize + 20);
-  assert.equal(await page.locator('#invoiceSearch').inputValue(), 'synthetic workspace draft');
-  await page.getByRole('button', { name: 'Today sidebar', exact: true }).click();
-  await page.waitForFunction(() => document.querySelector('#appToday').hidden);
-  assert.equal(await page.locator('#appLayout .workspace-group').count(), 1);
-  await page.getByRole('button', { name: 'Today sidebar', exact: true }).click();
-  await page.waitForFunction(() => !document.querySelector('#appToday').hidden);
-  assert.equal(await page.locator('#appLayout .workspace-group').count(), 2);
-  assert.equal(await page.evaluate(() => window.workspacePageNodes
-    .every(([selector, node]) => node === document.querySelector(selector))), true);
-  assert.ok(await page.locator('#invoiceSearch').isVisible());
-
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.locator('#appLayout .workspace-shell').waitFor({ state: 'detached' });
-  assert.equal(await page.locator('#appLayout').evaluate(node => [...node.children].some(child => child.id === 'appSidebar')), true);
-  assert.equal(await page.locator('#appLayout .app-layout-center .invoice-workspace').count(), 1);
-
-  await page.setViewportSize({ width: 1280, height: 900 });
-  await page.locator('#appLayout .workspace-shell').waitFor();
-  assert.equal(await page.locator('#appLayout .workspace-group').count(), 2);
-});
-
-test('the React workspace flag does not load for an unrecognized fixture actor', async t => {
-  const { page, bundleRequests } = await openInvoices(t, '?actor=guest&ui=react');
-  assert.equal(await page.locator('.workspace-shell, [data-node-host]').count(), 0);
-  assert.deepEqual(bundleRequests, []);
-});
-
-test('the React workspace keeps the touch layout on a phone', async t => {
-  const { page } = await openInvoices(t, '?ui=react', 390);
-  assert.equal(await page.locator('#appLayout .workspace-shell').count(), 0);
-  assert.equal(await page.locator('#appLayout .app-layout-center .invoice-workspace').count(), 1);
-  assert.ok(await page.locator('#appShell').isVisible());
-});
-
-test('without the flag the Invoices page keeps the classic workspace', async t => {
-  const { page, bundleRequests } = await openInvoices(t, '');
-  assert.equal(await page.locator('[data-node-host]').count(), 0);
-  assert.equal(await page.locator('#appMainSlot .invoice-workspace').count(), 1);
-  assert.deepEqual(bundleRequests, []);
+  for (const width of [1280, 390]) {
+    const page = await browser.newPage({ viewport: { width, height: 900 } });
+    t.after(() => page.close());
+    const bundleRequests = [];
+    page.on('request', request => { if (new URL(request.url()).pathname === UI_BUNDLE) bundleRequests.push(request.url()); });
+    await page.goto(`${server.origin}/invoices?ui=react`);
+    await page.locator('[data-invoice]').first().waitFor();
+    assert.equal(await page.locator('.workspace-shell, [data-node-host]').count(), 0, `${width}px has no stage host`);
+    assert.equal(await page.locator('.invoice-workspace').count(), 1, `${width}px keeps one Invoices page`);
+    assert.deepEqual(bundleRequests, [], `${width}px never requests the stage bundle`);
+  }
 });

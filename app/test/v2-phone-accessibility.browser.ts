@@ -8,7 +8,6 @@ import { createQaServer } from "../scripts/qa-fixture-server.mjs";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
 import { walkV2Accessibility } from "../scripts/v2-accessibility-walk.ts";
 import { chromium } from "./browser-harness.mjs";
-import { controlFloor } from "./control-floor.ts";
 import { homeReminderDashboard } from "./fixtures/home-reminder.ts";
 
 const properties = [
@@ -81,10 +80,16 @@ test("V2 phone targets have zero undersized or covered controls in both themes",
         if (name === "Home") {
           assert.equal(await page.getByRole("checkbox").count(), 0, "Home rows carry tags, not checkboxes");
           const calendar =
-            (await page.locator(".home-date-icon").boundingBox()) ?? assert.fail("the date icon is drawn");
+            // A computer shows the schedule's Open Calendar; a phone shows the Next meeting link instead.
+            (await page.locator('main a[href^="/calendar"]').filter({ visible: true }).first().boundingBox()) ??
+            assert.fail("a Calendar link is drawn");
+          // Design rule 1: a control is the touch token, 28px with a mouse and 44px on a touch screen.
+          const floor = await page.evaluate(() =>
+            Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--touch")),
+          );
           assert.ok(
-            calendar.width >= controlFloor(width) && calendar.height >= controlFloor(width),
-            "The date icon is a full Calendar target",
+            floor >= 28 && calendar.width >= floor && calendar.height >= floor,
+            "The Calendar link is a full target",
           );
         }
         if (name === "Vendors Research") {

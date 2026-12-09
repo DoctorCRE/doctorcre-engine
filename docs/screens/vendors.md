@@ -8,19 +8,17 @@ A relationship stage, strength, disposition and target answer different question
 
 ## Categories
 
-Use service categories for entry and cross-category search for a known name. Category membership says which service the vendor provides. The partner's context and the People worth meeting view support distinct decisions.
+Vendors uses the Clients layout. The header's tabs are **All**, each service category with vendors in it, and **People worth meeting**, then the pane toggle and a quiet **Add vendor**. The band holds the owner scope, search, **Territories**, **Filter**, chips, **Group by** (Type, Owner or Stage) and the count. Filter offers each relationship with its count and Quiet. Category membership says which service the vendor provides; cross-category search finds a known name. The partner's context and the People worth meeting view support distinct decisions.
 
-## Territory tiles
+The table groups one-line rows under headings that stay put, each with its count; a row gives the name with its relationship shape, category, owner, last contact and relationship. Selecting a row opens the vendor in the pane beside the table; **Open** goes to the vendor's full page, which keeps its focus view. On a phone a vendor opens as a sheet from the bottom.
 
-Territory is where a vendor serves, even when their own location is elsewhere. Keep Elsewhere for relevant vendors outside named markets. Distinguish no recorded coverage from a confirmed exclusion.
+## Territory
 
-## Inside a category
+Territory is where a vendor serves, even when their own location is elsewhere. Keep Elsewhere for relevant vendors outside named markets. Distinguish no recorded coverage from a confirmed exclusion. **Territories** opens its choices in a popover and names the chosen territory on the button. [Spatial regressions](../../app/tests/regressions/vendors-category-spatial.e2e.ts)
 
-On a computer the category fills the screen without page scroll: one framed surface with the search bar, a single row of filters led by a **Territories** button, and the list scrolling on its own. Territories opens its choices in a popover and names the chosen territory on the button. The bar stays still as filters, Quiet and search change. From a small window up, an opened vendor takes the whole screen as a focus view with Close and Escape; opening its large relationships view docks the card beside that view until Back. On a phone the card is a dialog and each vendor reads in two lines. The filter row scrolls sideways rather than wrap. [Spatial regressions](../../app/tests/regressions/vendors-category-spatial.e2e.ts)
+## A vendor's record
 
-## A vendor's card
-
-The card gives the next step, Contacts & offices, Conversations, Relationships, Partnership and Where in the context of the exact vendor. Preserve separate Phone and Mobile where recorded and put territory under Where. Use one place for each fact. Filed Conversations opens the exact activity and displays mail in the signed-in partner's scope.
+The record gives the next step, Contacts & offices, Conversations, Relationships, Partnership and Where in the context of the exact vendor. Preserve separate Phone and Mobile where recorded and put territory under Where. Use one place for each fact. Filed Conversations opens the exact activity and displays mail in the signed-in partner's scope.
 
 In Relationships, **Sent us** describes a referral the vendor made. **We sent them** describes a partner's introduction. **Client brought in** names the client who made it. **On deals, source not recorded** leaves the maker unknown. **Chosen** says who was selected for that deal. **Knows** and **Can introduce us to** distinguish a recorded connection from a possible introduction. Only confirmed introductions count as introductions. [Introduction boundary](../new-database.md#who-knows-whom)
 
@@ -28,7 +26,7 @@ A lender program shows approved sourced terms and actual deal history. Lack of s
 
 ## Coming later
 
-The same authority applies when the vendor card opens an email workflow. Choose an eligible contact and respect a recorded hold. Draft in the owning partner's exact conversation. Approval to send stays with the mailbox owner and leaves the vendor's relationship assessment as its own decision. [Own Claude reply authority](../own-claude.md#shared-records-and-mailbox-authority)
+The same authority applies when a vendor's record opens an email workflow. Choose an eligible contact and respect a recorded hold. Draft in the owning partner's exact conversation. Approval to send stays with the mailbox owner and leaves the vendor's relationship assessment as its own decision. [Own Claude reply authority](../own-claude.md#shared-records-and-mailbox-authority)
 
 ## Meeting planner
 

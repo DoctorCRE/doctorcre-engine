@@ -156,6 +156,7 @@ export function ChatSearch({ view, onView }: { view: ChatView; onView: (view: Ch
       <Icon path={icons.find} />
       <input
         ref={input}
+        className="v2-field"
         type="search"
         aria-label="Search chats"
         placeholder="Search"
@@ -181,7 +182,7 @@ export function ChatSearch({ view, onView }: { view: ChatView; onView: (view: Ch
 export function ArchivedToggle({ view, onView }: { view: ChatView; onView: (view: ChatView) => void }) {
   return (
     <button
-      className="doc-chat__view"
+      className="v2-btn v2-btn--quiet doc-chat__view"
       type="button"
       aria-pressed={view.archived}
       onClick={() => onView({ ...view, archived: !view.archived })}
@@ -338,7 +339,11 @@ export function ChatRow({
           onClose={() => setRenaming(false)}
         />
       ) : (
-        <a href={href} aria-current={current ? "page" : undefined}>
+        <a
+          className={current ? "v2-row is-selected" : "v2-row"}
+          href={href}
+          aria-current={current ? "page" : undefined}
+        >
           {chat.pinned_at && (
             <span className="doc-chat__pin">
               <Icon path={icons.pin} />

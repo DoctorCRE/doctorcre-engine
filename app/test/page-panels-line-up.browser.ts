@@ -115,7 +115,6 @@ async function open(
   return { page, origin: server.origin };
 }
 
-const todayState = (page: Page) => page.locator("#appLayout").getAttribute("data-today");
 // Every top bar and tab row control shows whole inside its own row, and no title or tab strip hides part of itself.
 const clipped = (page: Page) =>
   page.evaluate(() => {
@@ -142,6 +141,7 @@ const clipped = (page: Page) =>
     return [...controls, ...strips];
   });
 const noSidewaysScroll = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+// The v2 shell has no generic Today panel on any page.
 const drawnPagesWithoutToday = [
   "/deals",
   "/deals?view=national",
@@ -152,13 +152,14 @@ const drawnPagesWithoutToday = [
   "/updates",
   "/settings",
   "/doc-chats",
+  "/relationships",
+  "/status",
 ];
-const pagesWithToday = ["/relationships", "/status"];
 
 for (const width of [360, 390])
   test(`each Deals page's name shows whole in the phone top bar at ${width}px`, async (t) => {
     for (const [path, name] of [
-      ["/deals", "Local Deals"],
+      ["/deals", "Local"],
       ["/deals?view=national", "National Accounts"],
     ] as const) {
       const { page } = await open(t, path, width);
@@ -225,7 +226,6 @@ for (const [width, height] of [
         assert.equal(await page.locator("#appToday").isVisible(), false, `${path} hides #appToday`);
         await page.evaluate(() => document.dispatchEvent(new Event("doctorcre:open-today")));
         assert.equal(await page.locator("#appToday").isVisible(), false, `${path} ignores doctorcre:open-today`);
-        assert.equal(await todayState(page), "closed", `${path} keeps data-today closed`);
         assert.equal(await noSidewaysScroll(page), true, `${path} does not scroll sideways`);
       }
       await context.close();
@@ -234,53 +234,25 @@ for (const [width, height] of [
 }
 
 test("desktop Deals mounts without generic Today or the retired Recent changes control", async (t) => {
-  const { page } = await open(t, "/deals?ui=react", 1440, { "doctorcre:today:/deals": "open" }, { height: 900 });
-  await page.locator("#appLayout.is-react-workspace").waitFor({ timeout: 5000 });
+  const { page } = await open(t, "/deals", 1440, { "doctorcre:today:/deals": "open" }, { height: 900 });
+  await page.locator('.kanban-card[data-id="00000000-0000-4000-8000-000000000001"]').waitFor({ timeout: 5000 });
   assert.equal(await page.locator("#appTodayToggle").count(), 0);
   assert.equal(await page.locator("#appToday").isVisible(), false);
   assert.equal(await page.getByRole("button", { name: "Recent changes" }).count(), 0);
 });
 
 for (const width of [1280, 1440]) {
-  test(`Relationships and non-drawn pages keep Today closed by default and remember each page's choice at ${width}px`, async (t) => {
-    for (const path of pagesWithToday) {
-      const { page } = await open(t, path, width);
-      assert.equal(await todayState(page), "closed", `Today starts closed on ${path}`);
-      assert.equal(await noSidewaysScroll(page), true, `${path} does not scroll sideways`);
-    }
-    const relationships = await open(t, "/relationships", width, { "doctorcre:today:/relationships": "open" });
-    assert.equal(await todayState(relationships.page), "open", "Relationships remembers its own open Today");
-    await relationships.page.getByRole("button", { name: "Today sidebar", exact: true }).click();
-    assert.equal(
-      await relationships.page.evaluate(() => localStorage.getItem("doctorcre:today:/relationships")),
-      "closed",
-    );
-    const status = await open(t, "/status", width, { "doctorcre:today:/relationships": "open" });
-    assert.equal(await todayState(status.page), "closed", "another page keeps its own choice");
-  });
-
   test(`the Deals top bar shows every control whole without generic Today at ${width}px`, async (t) => {
     for (const path of ["/deals", "/deals?view=national"]) {
       const { page } = await open(t, path, width, { [`doctorcre:today:${path}`]: "open" });
-      await page.getByRole("link", { name: "National Accounts" }).waitFor();
-      if (path === "/deals") await page.getByRole("button", { name: "Parked", exact: true }).waitFor();
-      assert.equal(await todayState(page), "closed");
+      await page.getByRole("link", { name: /^National accounts$/i }).waitFor();
+      await page.locator("html:not([data-first-paint])").waitFor({ state: "attached" });
       assert.equal(await page.locator("#appTodayToggle").count(), 0);
       assert.deepEqual(await clipped(page), [], `${path} shows every control whole`);
       await mkdir(shots, { recursive: true });
       await page.screenshot({
         path: `${shots}/deals-top-bar-${path.slice(7) || "local"}-${width}.png`,
       });
-      if (path !== "/deals") continue;
-      const space = await page.getByRole("link", { name: "National Accounts" }).evaluate((link) => {
-        const words = link.querySelector(".wide-only")?.firstChild;
-        if (!words?.textContent?.startsWith(" ")) throw Error("no space before Accounts");
-        const range = document.createRange();
-        range.setStart(words, 0);
-        range.setEnd(words, 1);
-        return range.getBoundingClientRect().width;
-      });
-      assert.ok(space > 0, "the link reads National Accounts with its space");
     }
   });
 
@@ -296,34 +268,17 @@ for (const width of [1280, 1440]) {
     assert.equal(await page.getByRole("heading", { level: 1, name: "National Accounts" }).count(), 1);
   });
 
-  test(`Today's partner filters sit on one row on Relationships at ${width}px`, async (t) => {
-    const { page } = await open(t, "/relationships", width, { "doctorcre:today:/relationships": "open" });
-    const owners = page.getByRole("group", { name: "Reminders for" });
-    await owners.getByRole("button", { name: "Dell" }).waitFor();
-    // A computer with a mouse shows a classic scrollbar, which takes about 15px of a long Today panel.
-    await page.locator("#appToday").evaluate((rail) => {
-      rail.style.paddingRight = "15px";
-    });
-    const tops = await owners
-      .getByRole("button")
-      .evaluateAll((buttons) => buttons.map((button) => Math.round(button.getBoundingClientRect().top)));
-    assert.equal(tops.length, 3);
-    assert.equal(new Set(tops).size, 1, "Both, Joe and Dell share one row");
-    await mkdir(shots, { recursive: true });
-    await page.locator("#appToday").screenshot({ path: `${shots}/today-${width}.png` });
-  });
-
   test(`Deals names itself once and lists prospects under one Add prospect control at ${width}px`, async (t) => {
     const { page } = await open(t, "/deals", width);
     const lane = page.locator("#prospectsLane");
     await lane.getByRole("button", { name: "Example Prospect Clinic" }).waitFor();
-    const titles = await page
-      .getByText("Local Deals", { exact: true })
-      .filter({ visible: true })
-      .evaluateAll((nodes) => nodes.filter((node) => node.getBoundingClientRect().height > 1).length);
-    assert.equal(titles, 1, "Local Deals shows once");
+    assert.equal(
+      await page.getByRole("heading", { level: 1, name: "Deals", exact: true }).filter({ visible: true }).count(),
+      1,
+      "Deals shows once",
+    );
     const topBar = page.getByRole("region", { name: "App controls" });
-    assert.equal(await topBar.getByRole("link", { name: "National Accounts" }).isVisible(), true);
+    assert.equal(await topBar.getByRole("link", { name: "National accounts", exact: true }).isVisible(), true);
     assert.equal(await lane.getByRole("textbox", { name: "Prospect name" }).count(), 0, "no open add form");
     const add = lane.getByRole("button", { name: "Add prospect", exact: true });
     assert.equal(await add.count(), 1);

@@ -17,7 +17,7 @@ export const UI_SOURCE_EXTRAS = new Set([
   'js/boot-mode.js', 'js/business-date.js', 'js/routes.js', 'js/read-budget.mjs',
   'js/email-action-receipt.mjs', 'js/visibility-poll.mjs', 'js/read-on-resume.mjs',
   PORTAL_DEAL, "src/portal/documents.ts", "src/portal/home.ts", "src/portal/messages.ts",
-  'js/toast.js', 'js/touch-layout.js', 'contracts/client-needs.v1.json',
+  'js/toast.js', 'js/visual-system.js', 'js/touch-layout.js', 'contracts/client-needs.v1.json',
 ]);
 const UI_ENTRY = `${UI_SOURCE}/index.tsx`;
 const INSTALL = fileURLToPath(new URL("../", import.meta.url));
@@ -25,6 +25,7 @@ const INSTALL = fileURLToPath(new URL("../", import.meta.url));
 export const FORM_ENTRY = `${UI_SOURCE}/deal-room-forms.tsx`;
 export const UI_ENTRIES = {
   'ui-dom': 'dom',
+  'ui-primitives': 'primitives/index',
   'ui-record-contracts': 'record-contracts',
   'ui-lead-reachability': 'lead-reachability',
   'ui-bivariate-palette': 'bivariate-palette',

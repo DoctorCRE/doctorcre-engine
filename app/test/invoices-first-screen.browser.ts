@@ -47,7 +47,6 @@ async function openInvoices(width: number, height: number, { partial = false } =
   const browser = await chromium.launch({ args: [...CHROMIUM_SAFETY_ARGS] });
   const page = await browser.newPage({ viewport: { width, height }, timezoneId: "UTC", reducedMotion: "reduce" });
   await page.clock.install({ time: new Date(`${today}T17:00:00Z`) });
-  await page.addInitScript(() => localStorage.setItem("doctorcre:today:/invoices", "open"));
   const tracker = longTracker(partial);
   const env = {
     APP_ENV: "fixture",
@@ -59,6 +58,9 @@ async function openInvoices(width: number, height: number, { partial = false } =
         if (path === "/auth/session") return Response.json({ actor: { slug: "joe" }, csrf_token: "synthetic-session" });
         if (path === "/api/engine/invoices") return Response.json(tracker);
         if (path === "/api/engine/deals") return Response.json({ actor: "joe", deals: [] });
+        if (path.startsWith("/api/engine/deals/")) {
+          return Response.json({ deal_id: path.split("/").at(-1), client_name: "Synthetic Client" });
+        }
         return new Response(null, { status: 404 });
       },
     },
@@ -100,127 +102,148 @@ async function capture(page: Page, name: string) {
 const measure = (page: Page) =>
   page.evaluate(() => {
     const box = (selector: string) => document.querySelector(selector)?.getBoundingClientRect() ?? new DOMRect();
-    const main = document.getElementById("appMainSlot") ?? document.documentElement;
+    const main = document.getElementById("appMainSlot");
     const table = document.querySelector(".invoice-table");
     return {
       pageScroll: document.documentElement.scrollHeight - innerHeight,
       pageOverflow: document.documentElement.scrollWidth - innerWidth,
-      mainScroll: main.scrollHeight - main.clientHeight,
+      mainScroll: main ? main.scrollHeight - main.clientHeight : 0,
+      topbar: box("#appTopbar"),
+      command: box(".app-layout-tabbar"),
+      stamp: box("#appStatusLine"),
       strip: box("#invoiceSummary"),
-      ledger: box(".invoice-ledger"),
+      table: box(".invoice-table"),
       head: box(".invoice-column-head"),
       firstRow: box("[data-invoice]"),
+      pane: box("#invoiceDetail"),
       tableOverflow: table ? table.scrollHeight - table.clientHeight : 0,
-      updated: document.getElementById("invoiceUpdated")?.textContent ?? "",
-      today: document.querySelector(".app-layout")?.getAttribute("data-today"),
-      parts: [...document.querySelectorAll("#invoiceSummary .invoice-chip")].map((node) => {
-        const { top, bottom } = node.getBoundingClientRect();
-        return { top, bottom };
-      }),
+      segments: [...document.querySelectorAll("#invoiceAging button")].map((button) => ({
+        box: button.getBoundingClientRect(),
+        bar: button.querySelector(".invoice-age-bar")?.getBoundingClientRect(),
+      })),
     };
   });
-
-const oneRow = (parts: { top: number; bottom: number }[]) =>
-  Math.max(...parts.map((part) => part.top)) < Math.min(...parts.map((part) => part.bottom));
 
 for (const [width, height, partial] of [
   [1280, 800, false],
   [1280, 800, true],
   [1440, 900, false],
   [1440, 900, true],
-] as const)
-  test(`Invoices table fills the first screen without a page scroll at ${width}x${height}${partial ? " with unrecorded amounts" : ""}`, async (t) => {
+] as const) {
+  test(`Invoices fits ${width}x${height}${partial ? " with unrecorded amounts" : ""}`, async (t) => {
     const { browser, page } = await openInvoices(width, height, { partial });
     t.after(() => browser.close());
-    await capture(page, `invoices-${width}x${height}${partial ? "-partial" : ""}`);
     const layout = await measure(page);
-    const detail = JSON.stringify(layout);
-    assert.equal(layout.today, "open", "Today is open beside the table");
-    // Unrecorded amounts add a note to each chip, so beside Today they may take a second line.
-    if (!partial) assert.ok(oneRow(layout.parts), `All ages and every age chip share one toolbar line: ${detail}`);
-    assert.equal(layout.pageOverflow, 0, `nothing runs off the side: ${detail}`);
-    assert.equal(layout.pageScroll, 0, detail);
-    assert.ok(layout.mainScroll <= 0, `the main region does not scroll: ${detail}`);
-    assert.ok(
-      layout.strip.height > 0 && layout.strip.height <= (partial ? 80 : 48),
-      `the age chips are one short line: ${detail}`,
+    const report = JSON.stringify(layout);
+    assert.equal(layout.topbar.height, 48, report);
+    assert.equal(layout.command.height, 40, report);
+    assert.equal(layout.stamp.height, 24, report);
+    assert.equal(layout.pageOverflow, 0, report);
+    assert.equal(layout.pageScroll, 0, report);
+    assert.equal(layout.mainScroll, 0, report);
+    assert.equal(layout.head.height, 32, report);
+    assert.equal(layout.firstRow.height, 52, report);
+    assert.ok(layout.strip.bottom <= layout.table.top && layout.tableOverflow > 0, report);
+    assert.deepEqual(
+      layout.segments.map(({ box }) => box.y),
+      Array(4).fill(layout.segments[0]?.box.y),
     );
-    assert.ok(layout.strip.bottom <= layout.ledger.top, `the chips sit above the table: ${detail}`);
-    assert.ok(layout.ledger.top <= 200, `the table starts near the top: ${detail}`);
     assert.ok(
-      layout.ledger.bottom <= height && layout.ledger.height >= height / 2,
-      `the table fills the height: ${detail}`,
+      layout.segments.every(({ box, bar }) => box.width >= 84 && box.height >= 56 && bar?.height === 8),
+      report,
     );
-    assert.ok(layout.tableOverflow > 0, `the rows scroll inside the table: ${detail}`);
-    assert.match(layout.updated, /^Updated \d{1,2}:\d{2}\s?[AP]M$/, "the time has no time-zone label");
-
-    await page
-      .locator(".invoice-table")
-      .evaluate((node) => node.scrollTo({ top: node.scrollHeight, behavior: "instant" }));
+    assert.match((await page.locator("#appStatusLine button").textContent()) ?? "", /^Updated \d{1,2}:\d{2}\s?[AP]M$/);
+    assert.equal(await page.getByRole("button", { name: /Refresh/ }).count(), 1);
+    await page.locator(".invoice-table").evaluate((node) => node.scrollTo(0, node.scrollHeight));
     const scrolled = await measure(page);
-    assert.equal(scrolled.head.top, layout.head.top, "the column header stays in place while rows scroll");
-    assert.ok(scrolled.firstRow.top < layout.head.top, "the rows moved under the header");
-    assert.equal(scrolled.pageScroll, 0, "scrolling the rows does not scroll the page");
+    assert.equal(scrolled.head.top, layout.head.top);
+    assert.ok(scrolled.firstRow.top < scrolled.head.top);
+
+    await page.locator("[data-invoice]").last().click();
+    const docked = await measure(page);
+    assert.equal(docked.pane.width, 400);
+    assert.equal(docked.table.right, docked.pane.left);
+    assert.equal(docked.mainScroll, 0);
+    assert.equal(await page.locator("#invoiceDetail:modal").count(), 0);
+    await capture(page, `invoices-${width}x${height}${partial ? "-partial" : ""}`);
+    await page.locator("#invoicePaneToggle").click();
+    assert.equal(await page.locator("#invoiceDetail").count(), 0);
+    await page.locator("#invoicePaneToggle").click();
+    assert.equal(await page.locator('[data-invoice][aria-current="true"]').count(), 1);
   });
+}
 
-test("Invoices age chips wrap onto a second line at 1024x768 with Today open", async (t) => {
-  const { browser, page } = await openInvoices(1024, 768, { partial: true });
-  t.after(() => browser.close());
-  await capture(page, "invoices-1024x768-partial");
-  const layout = await measure(page);
-  const detail = JSON.stringify(layout);
-  assert.equal(layout.today, "open", "Today is open beside the table");
-  assert.equal(oneRow(layout.parts), false, `the age chips wrap: ${detail}`);
-  assert.equal(layout.pageOverflow, 0, `nothing runs off the side: ${detail}`);
-});
-
-test("Invoices age chips in the toolbar filter the table and mark the active chip", async (t) => {
+test("Invoices filters with one owner click, a proportional aging strip, and the Filter shortcut", async (t) => {
   const { browser, page } = await openInvoices(1440, 900);
   t.after(() => browser.close());
-  const strip = page.locator("#invoiceSummary");
-  const chip = strip.locator('#invoiceAging [data-age="1"]');
-  const allAges = strip.locator("#allAges");
-  const look = (locator: typeof chip) =>
-    locator.evaluate((node) => {
-      const style = getComputedStyle(node);
-      return `${style.backgroundColor}|${style.borderTopColor}|${style.boxShadow}`;
-    });
-  const inactive = await look(chip);
+  const rows = page.locator("[data-invoice]");
+  const original = await rows.count();
+  const clear = page.getByRole("button", { name: "Clear", exact: true });
+  assert.equal(await clear.isVisible(), false);
+  const segment = page.locator('#invoiceAging [data-age="1"]');
+  await segment.click();
+  assert.equal(await segment.getAttribute("aria-pressed"), "true");
+  const ages = await rows.evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-age")));
+  assert.ok(ages.length > 0 && ages.every((age) => age === "1"));
+  assert.equal(await page.locator("#invoiceCount").textContent(), `${ages.length} invoices`);
+  assert.equal(await clear.isVisible(), true);
+  const chip = page.getByRole("button", { name: "Remove filter: 31–60 days" });
   await chip.click();
-  await capture(page, "invoices-1440x900-age-31-60");
-  assert.equal(await chip.getAttribute("aria-pressed"), "true");
-  assert.equal(await allAges.getAttribute("aria-pressed"), "false");
-  assert.notEqual(await look(chip), inactive, "the active chip looks different from an inactive one");
-  const ages = await page.locator("[data-invoice]").evaluateAll((nodes) => nodes.map((node) => node.dataset.age));
-  assert.ok(ages.length > 0 && ages.every((age) => age === "1"), `only 31 to 60 day invoices show: ${ages}`);
-  assert.equal(await page.locator("#invoiceFiltered").textContent(), "31–60 days");
-  assert.match((await page.locator("#invoiceCount").textContent()) ?? "", new RegExp(`Invoices · ${ages.length}$`));
-  await allAges.click();
-  assert.equal(await allAges.getAttribute("aria-pressed"), "true");
-  assert.ok((await page.locator("[data-invoice]").count()) > ages.length, "All ages restores every unpaid invoice");
+  assert.equal(await rows.count(), original);
+  assert.equal(await clear.isVisible(), false);
+  await segment.click();
+  await segment.click();
+  assert.equal(await rows.count(), original);
+  await page.locator('#invoiceOwner [data-owner="dell"]').click();
+  assert.ok((await rows.count()) < original);
+  assert.match((await rows.first().textContent()) ?? "", /Dell/);
+  await clear.click();
+  await page.keyboard.press("f");
+  await page.getByRole("button", { name: "Over $10,000", exact: true }).click();
+  assert.ok((await rows.count()) < original);
+  assert.equal(await page.getByRole("button", { name: "Remove filter: Over $10,000" }).isVisible(), true);
+  await clear.click();
+  assert.equal(await rows.count(), original);
+  assert.equal(await clear.isVisible(), false);
+  const { segments } = await measure(page);
+  assert.ok(
+    new Set(segments.map(({ bar }) => bar?.width)).size > 1,
+    `bar widths follow the bucket totals: ${JSON.stringify(segments)}`,
+  );
 });
 
-test("Invoices age chips scroll sideways in one line at 390x844", async (t) => {
+test("Invoices at 390x844 puts a two-by-two aging grid above the tabs and opens a bottom sheet", async (t) => {
   const { browser, page } = await openInvoices(390, 844);
   t.after(() => browser.close());
   await capture(page, "invoices-390x844");
-  const layout = await page.evaluate(() => {
-    const strip = document.getElementById("invoiceSummary");
-    const chips = [...document.querySelectorAll<HTMLElement>("#invoiceSummary .invoice-chip")].map((node) => {
-      const { top, bottom } = node.getBoundingClientRect();
-      return { top, bottom };
-    });
-    return {
-      overflow: document.documentElement.scrollWidth > innerWidth,
-      chips,
-      scrolls: strip ? strip.scrollWidth > strip.clientWidth : false,
-      firstRow: document.querySelector("[data-invoice]")?.getBoundingClientRect().top ?? Number.POSITIVE_INFINITY,
-    };
-  });
-  const detail = JSON.stringify(layout);
-  assert.equal(layout.overflow, false, detail);
-  assert.equal(layout.chips.length, 5, `All ages and four age chips: ${detail}`);
-  assert.ok(oneRow(layout.chips), `the chips share one line: ${detail}`);
-  assert.equal(layout.scrolls, true, `the line scrolls inside itself: ${detail}`);
-  assert.ok(layout.firstRow < 844 * 0.3, `an invoice starts in the top third: ${detail}`);
+  const layout = await measure(page);
+  assert.equal(layout.pageOverflow, 0);
+  assert.equal(new Set(layout.segments.map(({ box }) => box.y)).size, 2);
+  assert.ok(layout.segments.every(({ box }) => box.height >= 44));
+  const tabs = await page.locator("#invoiceTabs").boundingBox();
+  assert.ok(tabs && layout.strip.bottom <= tabs.y && tabs.y + tabs.height <= layout.firstRow.top);
+  await page.locator("[data-invoice]").first().click();
+  const sheet = page.locator("#invoiceDetail:modal");
+  assert.equal(await sheet.isVisible(), true);
+  const primary = sheet.getByRole("button", { name: "Mark paid", exact: true });
+  const action = await primary.boundingBox();
+  assert.ok(action && action.height >= 44 && action.y > 750);
+  await primary.click();
+  assert.equal(await sheet.locator("#invoicePaidDate").getAttribute("max"), today);
+  assert.equal(await sheet.locator("#invoicePaidDate").inputValue(), today);
+  assert.equal(
+    await sheet.locator("#invoicePaymentAmount").textContent(),
+    await sheet.locator("#invoiceDetailTitle").textContent(),
+  );
+  await sheet.getByRole("button", { name: "Cancel", exact: true }).click();
+  await sheet.getByRole("button", { name: "Doc", exact: true }).click();
+  assert.match((await sheet.getByRole("link", { name: "Open Doc" }).getAttribute("href")) ?? "", /#question=/);
+  await sheet.getByRole("button", { name: "Close invoice" }).click();
+  assert.equal(
+    await page
+      .locator("[data-invoice]")
+      .first()
+      .evaluate((node) => node === document.activeElement),
+    true,
+  );
 });

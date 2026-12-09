@@ -5,7 +5,9 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <title>Marketing · DoctorCRE</title>
   <script src="/js/theme-boot.js"></script>
+  <link rel="preload" href="/css/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/css/tokens.css">
+  <link rel="stylesheet" href="/css/primitives.css">
   <link rel="stylesheet" href="/css/system.css">
   <link rel="stylesheet" href="/css/app-shell.css">
   <link rel="stylesheet" href="/css/marketing.css">
@@ -14,7 +16,10 @@
   <div id="appShell"></div><script type="module" src="/js/app-shell.js"></script>
   <a class="skip" href="#main">Skip to marketing</a>
   <h1 data-layout-slot="title">Marketing</h1>
+  <div id="marketingHeader" class="marketing-header" data-layout-slot="actions"></div>
   <div id="marketingTabs" data-layout-slot="tabs"></div>
+  <div id="marketingBand" class="marketing-band" data-layout-slot="sidebar" role="group" aria-label="Marketing controls"></div>
+  <div id="marketingStatus" data-layout-slot="status"></div>
   <main id="main" class="marketing"><div id="marketing"></div></main>
   <script type="module" src="/js/ui-marketing.generated.js" data-page-entry></script>
 </body>

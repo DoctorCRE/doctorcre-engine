@@ -6,22 +6,22 @@
  */
 #workspace-tours {
   /* A field, button or mark edge that holds 3:1 against either surface in every theme; the shell's hairline would not. */
-  --tours-edge: color-mix(in srgb, var(--fg-quiet) 75%, var(--surface-1));
-  --tours-ground: var(--ground);
+  --tours-edge: color-mix(in srgb, var(--fg-3) 85%, var(--bg-sheet));
+  --tours-ground: var(--bg-app);
 }
 :root #recordPanel #workspace-tours :is(input:not([type="checkbox"], [type="radio"]), select, textarea) {
   min-height: var(--touch);
   padding: 0 var(--space-2);
-  border: var(--hairline-width) solid var(--tours-edge);
+  border: 1px solid var(--tours-edge);
   border-radius: var(--radius-2);
 }
 :root #recordPanel #workspace-tours textarea { padding-block: var(--space-1); field-sizing: content; max-block-size: 8lh; resize: none; }
-#workspace-tours :is(input, textarea)::placeholder { color: var(--fg-muted); opacity: 1; }
+#workspace-tours :is(input, textarea)::placeholder { color: var(--fg-2); opacity: 1; }
 #workspace-tours .btn:not(.btn-quiet, .btn-primary) { border-color: var(--tours-edge); }
 #workspace-tours .btn-primary { border-color: var(--accent-ink); }
 /* A date or time field's segments take the keyboard without :focus or :focus-visible, so the field draws the ring itself. */
-#workspace-tours input:is([type="date"], [type="time"]):focus-within { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }
-#workspace-tours label { display: grid; gap: var(--space-1); color: var(--fg-muted); font-size: var(--font-size-1); }
+#workspace-tours input:is([type="date"], [type="time"]):focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
+#workspace-tours label { display: grid; gap: var(--space-1); color: var(--fg-2); font-size: var(--font-size-small); }
 
 .deal-tours-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 /* The deal's update time rides the bar's right end, as on every tab without a heading of its own; the bar keeps it room. */
@@ -29,10 +29,10 @@
 #workspace-tours .deal-tour-plans > .deal-tours-bar { padding-inline-end: calc(8rem + var(--space-2)); }
 .deal-tours-bar > h2 { flex: 1 1 auto; margin: 0; }
 .deal-tour-plans p { margin: 0; }
-.deal-tour-plans .tour-empty { color: var(--fg-muted); }
+.deal-tour-plans .tour-empty { color: var(--fg-2); }
 
 /* A planned tour is one row; an opened one is marked at its start and shows its stops, notes and actions under it. */
-.tour-plan-list .tour-plan { border-block-end: var(--hairline-width) solid var(--hairline); }
+.tour-plan-list .tour-plan { border-block-end: 1px solid var(--line-1); }
 .tour-plan > summary {
   display: flex;
   align-items: center;
@@ -47,27 +47,27 @@
   flex: none;
   width: 6px;
   height: 6px;
-  border: solid var(--fg-muted);
+  border: solid var(--fg-2);
   border-width: 0 2px 2px 0;
   transform: rotate(-45deg);
   transition: transform var(--duration-hover);
 }
 .tour-plan[open] > summary::before { transform: rotate(45deg); }
-.tour-plan[open] > summary { box-shadow: inset 0 0 0 var(--hairline-width) var(--fg-quiet); }
-@media (hover: hover) { .tour-plan > summary:hover { background: var(--surface-2); } }
+.tour-plan[open] > summary { box-shadow: inset 0 0 0 1px var(--fg-3); }
+@media (hover: hover) { .tour-plan > summary:hover { background: var(--bg-raised); } }
 /* Rows meet the pane's edges, so their focus ring sits inside them and no pane clips it. */
-.tour-plan > summary:focus-visible { outline-offset: calc(var(--focus-width) * -1); }
+.tour-plan > summary:focus-visible { outline-offset: calc(2px * -1); }
 .tour-plan > div { display: grid; gap: var(--space-2); padding: 0 var(--space-3) var(--space-3) calc(var(--space-3) + 6px + var(--space-2)); overflow-wrap: anywhere; }
 .tour-plan > div > ol { margin: 0; padding-inline-start: var(--space-4); }
 .tour-plan > div > .deal-tour-actions, .tour-plan .tour-fields { gap: var(--space-2); margin: 0; }
 .tour-plan [role="alert"]:empty, .tour-plan [role="status"]:empty { display: none; }
-.deal-past-tours > h3 { margin: 0; padding: var(--space-2) var(--space-3) var(--space-1); color: var(--fg-muted); font-size: var(--font-size-1); }
+.deal-past-tours > h3 { margin: 0; padding: var(--space-2) var(--space-3) var(--space-1); color: var(--fg-2); font-size: var(--font-size-small); }
 .deal-past-tours > :is(ul, p) { margin: 0; padding: 0 var(--space-3) var(--space-3); }
 .deal-past-tours > ul { list-style: none; }
-.deal-past-tours > ul > li { padding-block: var(--space-2); border-block-end: var(--hairline-width) solid var(--hairline); }
+.deal-past-tours > ul > li { padding-block: var(--space-2); border-block-end: 1px solid var(--line-1); }
 .deal-past-tours > ul > li:last-child { border-block-end: 0; }
-.deal-past-tours h4 { margin: 0 0 var(--space-1); font-size: var(--font-size-2); }
-.deal-past-tours ol { margin: 0; padding-inline-start: var(--space-4); color: var(--fg-muted); }
+.deal-past-tours h4 { margin: 0 0 var(--space-1); font-size: var(--font-size-body); }
+.deal-past-tours ol { margin: 0; padding-inline-start: var(--space-4); color: var(--fg-2); }
 
 /* The tour being planned: numbered stops, each with its move and remove buttons on the same line. */
 #workspace-tours .tour-editor .tour-fields { max-inline-size: none; }
@@ -80,10 +80,10 @@
   gap: var(--space-1) var(--space-2);
   margin: 0;
   padding-block: var(--space-2);
-  border-block-end: var(--hairline-width) solid var(--hairline);
+  border-block-end: 1px solid var(--line-1);
   overflow-wrap: anywhere;
 }
-#workspace-tours .tour-stops li::before { content: counter(stop); min-inline-size: 2ch; color: var(--fg-muted); font-variant-numeric: tabular-nums; }
+#workspace-tours .tour-stops li::before { content: counter(stop); min-inline-size: 2ch; color: var(--fg-2); font-variant-numeric: tabular-nums; }
 #workspace-tours .tour-stops li > .deal-tour-actions { grid-column: 2; gap: var(--space-1); }
 #workspace-tours [data-tour-destination] { container-name: tour-stops; container-type: inline-size; }
 @container tour-stops (min-width: 34rem) {
@@ -91,17 +91,17 @@
   #workspace-tours .tour-stops li > .deal-tour-actions { grid-column: 3; flex-wrap: nowrap; }
 }
 #workspace-tours :is([data-results], [data-search-status]):empty { display: none; }
-#workspace-tours .tour-editor-add h3 { margin-block: var(--space-3) var(--space-1); color: var(--fg-muted); font-size: var(--font-size-1); }
+#workspace-tours .tour-editor-add h3 { margin-block: var(--space-3) var(--space-1); color: var(--fg-2); font-size: var(--font-size-small); }
 #workspace-tours .tour-editor-add > [data-linked-properties] > p { margin-block: var(--space-2); }
 /* Cards and results flow with their pane or the page, so no small box scrolls inside it or clips a focus ring. */
 #workspace-tours :is(.tour-linked-properties, .tour-editor [data-results]) { max-block-size: none; overflow: visible; }
 #workspace-tours .tour-editor-add > [data-search-status] { margin-block: var(--space-2); }
-#workspace-tours .tour-linked-properties li { border-block-end: var(--hairline-width) solid var(--hairline); }
-#workspace-tours .tour-linked-properties .btn { justify-content: flex-start; inline-size: 100%; padding-inline: var(--space-1); color: var(--fg); font-weight: var(--font-weight-regular); }
+#workspace-tours .tour-linked-properties li { border-block-end: 1px solid var(--line-1); }
+#workspace-tours .tour-linked-properties .btn { justify-content: flex-start; inline-size: 100%; padding-inline: var(--space-1); color: var(--fg-1); font-weight: var(--font-weight-regular); }
 #workspace-tours .tour-linked-properties img { flex: none; border-radius: var(--radius-1); object-fit: cover; }
 #workspace-tours [data-results] { display: grid; gap: var(--space-1); }
 #workspace-tours [data-results] .btn { justify-content: flex-start; text-align: start; }
-#workspace-tours .tour-editor-dock [role="alert"] { color: var(--status-danger-ink); }
+#workspace-tours .tour-editor-dock [role="alert"] { color: var(--danger-ink); }
 #workspace-tours .tour-editor-dock .deal-tour-actions { gap: var(--space-2); }
 #workspace-tours .tour-editor-dock > .tour-fields { flex: 1 1 22rem; min-width: 0; margin: 0; }
 
@@ -110,22 +110,22 @@
  * and the page never scrolls. Each pane scrolls itself under a hairline fold cue.
  */
 @media (min-width: 1024px) {
-  #workspace-tours { --tours-ground: var(--surface-1); }
+  #workspace-tours { --tours-ground: var(--bg-sheet); }
   .app-layout-main:has(#workspace-tours:not([hidden]) > #dealToursContent) > #recordPanel { display: flex; flex-direction: column; height: 100%; }
   #recordPanel:has(#workspace-tours:not([hidden]) > #dealToursContent) > #panelBody { display: flex; flex-direction: column; flex: 1; min-height: 0; padding-block-end: 0; }
-  #panelBody:has(> #workspace-tours:not([hidden])) > .deal-freshness:first-child { inset-block-start: calc(var(--space-2) + var(--hairline-width)); inset-inline-end: var(--space-2); block-size: 48px; }
+  #panelBody:has(> #workspace-tours:not([hidden])) > .deal-freshness:first-child { inset-block-start: calc(var(--space-2) + 1px); inset-inline-end: var(--space-2); block-size: 48px; }
   #panelBody > #workspace-tours:not([hidden]):has(> #dealToursContent) {
     display: flex;
     flex: 1;
     flex-direction: column;
     min-height: 0;
     margin: 0;
-    border: var(--hairline-width) solid var(--hairline);
-    border-radius: var(--panel-radius);
-    background: var(--surface-1);
+    border: 1px solid var(--line-1);
+    border-radius: var(--radius-3);
+    background: var(--bg-sheet);
     overflow: clip;
   }
-  #workspace-tours > #dealToursWebsiteSkill:not([hidden]) { flex: none; padding: var(--space-2) var(--space-3); border-block-end: var(--hairline-width) solid var(--hairline); }
+  #workspace-tours > #dealToursWebsiteSkill:not([hidden]) { flex: none; padding: var(--space-2) var(--space-3); border-block-end: 1px solid var(--line-1); }
   /* Loading, a failed load and a property opened from tour feedback scroll inside the surface too. */
   #workspace-tours > #dealToursContent {
     flex: 1;
@@ -136,14 +136,14 @@
   }
   #workspace-tours > #dealToursContent:has(> .deal-tour-plans) { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
   .deal-tour-plans { display: flex; flex: 1; flex-direction: column; min-height: 0; }
-  #workspace-tours .deal-tour-plans > .deal-tours-bar { flex: none; flex-wrap: nowrap; min-height: 48px; padding-block: var(--space-1); padding-inline-start: var(--space-3); border-block-end: var(--hairline-width) solid var(--hairline); }
+  #workspace-tours .deal-tour-plans > .deal-tours-bar { flex: none; flex-wrap: nowrap; min-height: 48px; padding-block: var(--space-1); padding-inline-start: var(--space-3); border-block-end: 1px solid var(--line-1); }
   .deal-tour-plans > .deal-tours-body { display: flex; flex: 1; flex-direction: column; min-height: 0; }
   .deal-tour-plans:is([data-view="loading"], [data-view="unavailable"]) > .deal-tours-body { flex-direction: row; flex-wrap: wrap; align-content: start; align-items: center; gap: var(--space-2); padding: var(--space-3); }
   .deal-tour-plans[data-view="list"] > .deal-tours-body {
     display: grid;
     grid-template: minmax(0, 1fr) / minmax(0, 1.4fr) minmax(0, 1fr);
-    gap: var(--hairline-width);
-    background: var(--hairline);
+    gap: 1px;
+    background: var(--line-1);
   }
   .deal-tour-plans[data-view="list"] > .deal-tours-body > .tour-plan-list > .tour-empty { padding: var(--space-3); }
   .deal-tour-plans[data-view="editor"] > .deal-tours-body > form { display: flex; flex: 1; flex-direction: column; min-height: 0; }
@@ -152,9 +152,9 @@
     display: grid;
     flex: 1;
     grid-template: minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1fr);
-    gap: var(--hairline-width);
+    gap: 1px;
     min-height: 0;
-    background: var(--hairline);
+    background: var(--line-1);
   }
   /* The tour stays on the left wherever the deal's properties sit in the page. */
   .deal-tour-plans .tour-editor-panes > [data-tour-destination] { grid-area: 1 / 1; }
@@ -172,8 +172,8 @@
     align-items: end;
     gap: var(--space-2) var(--space-3);
     padding: var(--space-2) var(--space-3);
-    border-block-start: var(--hairline-width) solid var(--hairline);
-    background: var(--surface-1);
+    border-block-start: 1px solid var(--line-1);
+    background: var(--bg-sheet);
   }
   .deal-tour-plans .tour-editor-dock > [role="alert"]:not(:empty) { flex: 1 1 100%; order: 1; }
   .deal-tour-plans .tour-editor-dock > [role="alert"]:empty { position: static; }
@@ -187,20 +187,22 @@
     min-width: 0;
     min-height: 0;
     margin: 0;
-    background: var(--surface-1);
+    background: var(--bg-sheet);
     overflow-y: auto;
     overscroll-behavior: contain;
     scrollbar-width: none;
   }
+  /* Keyboard focus scrolls a row's buttons and their rings clear of the pane's edges. */
+  .deal-tour-plans :is(.tour-plan-list, .deal-past-tours) { scroll-padding-block: var(--space-2); }
   .deal-tour-plans :is(.tour-plan-list, .deal-past-tours, .tour-editor-pane)::-webkit-scrollbar { display: none; }
   .deal-tour-plans :is(.tour-plan-list, .deal-past-tours, .tour-editor-pane) > * { flex: none; }
   #workspace-tours .deal-past-tours:focus-visible {
-    outline: var(--focus-width) solid var(--focus-ring);
-    outline-offset: calc(-1 * var(--focus-width));
+    outline: 2px solid var(--focus);
+    outline-offset: calc(-1 * 2px);
   }
-  .deal-tour-plans .deal-past-tours > h3 { position: sticky; top: 0; z-index: 1; background: var(--surface-1); }
+  .deal-tour-plans .deal-past-tours > h3 { position: sticky; top: 0; z-index: 1; background: var(--bg-sheet); }
   @container scroll-state(scrollable: top) {
-    .deal-tour-plans .deal-past-tours > h3 { box-shadow: 0 var(--hairline-width) 0 var(--hairline); }
+    .deal-tour-plans .deal-past-tours > h3 { box-shadow: 0 1px 0 var(--line-1); }
   }
   /* A hairline fold marks rows or fields hidden below the pane's frame. */
   .deal-tour-plans :is(.tour-plan-list, .deal-past-tours, .tour-editor-pane)::after {
@@ -212,7 +214,7 @@
     flex: none;
     height: 0;
     margin-block-start: auto;
-    border-block-start: var(--hairline-width) solid var(--fg-quiet);
+    border-block-start: 1px solid var(--fg-3);
   }
   .deal-tour-plans .tour-editor-pane::after { margin-inline: calc(-1 * var(--space-3)); bottom: calc(-1 * var(--space-3)); }
   @container scroll-state(scrollable: bottom) {
@@ -225,7 +227,7 @@
   .deal-tour-plans > .deal-tours-bar { min-height: var(--touch); margin-block-end: var(--space-2); }
   .deal-tour-plans .tour-plan > summary { padding-inline: var(--space-1); }
   .deal-tour-plans .tour-plan > div { padding-inline: var(--space-1); }
-  .deal-tour-plans .tour-plan-list { border-block-start: var(--hairline-width) solid var(--hairline); }
+  .deal-tour-plans .tour-plan-list { border-block-start: 1px solid var(--line-1); }
   .deal-tour-plans .tour-plan-list > .tour-empty { padding-block: var(--space-2); }
   .deal-tour-plans .deal-past-tours { margin-block-start: var(--space-4); }
   .deal-tour-plans .deal-past-tours:has(> .tour-empty) { display: none; }

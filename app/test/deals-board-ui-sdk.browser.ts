@@ -39,20 +39,20 @@ const deals = [
 ];
 
 const expectedTokenPairs: readonly (readonly [string, string])[] = [
-  ["--ui-background", "--surface-1"],
-  ["--ui-foreground", "--fg"],
-  ["--ui-muted", "--surface-3"],
-  ["--ui-muted-foreground", "--fg-muted"],
-  ["--ui-border", "--hairline"],
-  ["--ui-input", "--hairline-strong"],
-  ["--ui-primary", "--accent"],
-  ["--ui-primary-foreground", "--on-accent"],
-  ["--ui-destructive", "--status-danger-ink"],
-  ["--ui-ring", "--focus-ring"],
-  ["--ui-ring-border", "--focus-ring"],
+  ["--ui-background", "--bg-overlay"],
+  ["--ui-foreground", "--fg-1"],
+  ["--ui-muted", "--fill"],
+  ["--ui-muted-foreground", "--fg-2"],
+  ["--ui-border", "--line-1"],
+  ["--ui-input", "--ring"],
+  ["--ui-primary", "--fg-1"],
+  ["--ui-primary-foreground", "--bg-overlay"],
+  ["--ui-destructive", "--danger-ink"],
+  ["--ui-ring", "--focus"],
+  ["--ui-ring-border", "--focus"],
   ["--ui-overlay", "--scrim"],
   ["--ui-spacing", "--space-1"],
-  ["--ui-font-size", "--font-size-2"],
+  ["--ui-font-size", "--font-size-body"],
   ["--ui-font-sans", "--font-text"],
   ["--ui-font-mono", "--font-mono"],
 ];
@@ -152,7 +152,7 @@ async function runAxe(page: Page, selector: string) {
   }, selector);
 }
 
-test("Deals board ui-sdk controls match app tokens, navigate by keyboard, avoid overlap, and pass axe-core", async (t) => {
+test("the Deals band matches v2 tokens, navigates by keyboard, avoids overlap, and passes axe-core", async (t) => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
 
@@ -203,7 +203,9 @@ test("Deals board ui-sdk controls match app tokens, navigate by keyboard, avoid 
         await ownerGroup.waitFor();
 
         const toolbarOverlap = await page.evaluate(() => {
-          const controls = [...document.querySelectorAll('.board-toolbar :is([data-slot="toggle"], #dealView)')]
+          const controls = [
+            ...document.querySelectorAll('.board-toolbar :is([data-slot="toggle"], [data-slot="popover-trigger"])'),
+          ]
             .filter((el) => el.checkVisibility())
             .map((el) => ({ label: el.textContent?.trim() ?? "", rect: el.getBoundingClientRect() }));
           const clipped = controls.filter(
@@ -228,8 +230,13 @@ test("Deals board ui-sdk controls match app tokens, navigate by keyboard, avoid 
           }
           return { count: controls.length, clipped, overlaps };
         });
-        assert.ok(toolbarOverlap.count >= 5, "toolbar renders the owner toggles, the view menu and Parked");
-        assert.deepEqual(toolbarOverlap.clipped, [], "no toolbar control clips past the viewport");
+        // A phone shows one grouped list, so it drops the view switcher and moves Needs attention into Filter.
+        assert.ok(
+          toolbarOverlap.count >= (width > 760 ? 9 : 5),
+          "the band renders view, owner, Needs attention, Filter and Display",
+        );
+        assert.deepEqual(toolbarOverlap.clipped, [], "no band control clips past the viewport");
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
         assert.deepEqual(toolbarOverlap.overlaps, [], "no toolbar controls overlap");
 
         const allToggle = page.locator('#boardChips [data-slot="toggle"]', { hasText: "All" });
@@ -246,15 +253,16 @@ test("Deals board ui-sdk controls match app tokens, navigate by keyboard, avoid 
         await page.keyboard.press("Space");
         assert.equal(await allToggle.getAttribute("aria-pressed"), "true");
 
-        await page.locator("#dealView").selectOption("list");
+        if (width > 760) await page.locator('#dealView [data-view="list"]').click();
+        else await page.goto(page.url().replace("view=board", "view=list"));
         await page.locator(".deal-list .deal-row").first().waitFor();
 
-        const optionsTrigger = page.locator('#dealListOptionsOpen[data-slot="popover-trigger"]');
+        const optionsTrigger = page.locator('#dealDisplayOpen[data-slot="popover-trigger"]');
         await optionsTrigger.waitFor();
         await optionsTrigger.focus();
         await page.keyboard.press("Enter");
 
-        const popover = page.locator('#dealListOptions[data-slot="popover-content"]');
+        const popover = page.locator('#dealDisplay[data-slot="popover-content"]');
         await popover.waitFor();
 
         const popoverBounds = await popover.evaluate((node) => {
@@ -291,15 +299,11 @@ test("Deals board ui-sdk controls match app tokens, navigate by keyboard, avoid 
 
         // axe-core measures painted contrast, so wait until the entrance fade finishes.
         await page.waitForFunction(() => {
-          const el = document.getElementById("dealListOptions");
+          const el = document.getElementById("dealDisplay");
           return el !== null && !el.hasAttribute("data-starting-style") && getComputedStyle(el).opacity === "1";
         });
-        assert.deepEqual(await runAxe(page, ".board-toolbar"), [], "Deals board toolbar has zero axe-core violations");
-        assert.deepEqual(
-          await runAxe(page, "#dealListOptions"),
-          [],
-          "Open List options popover has zero axe-core violations",
-        );
+        assert.deepEqual(await runAxe(page, ".board-toolbar"), [], "the Deals band has zero axe-core violations");
+        assert.deepEqual(await runAxe(page, "#dealDisplay"), [], "open Display options have zero axe-core violations");
 
         await page.keyboard.press("Escape");
         await popover.waitFor({ state: "hidden" });
@@ -309,7 +313,7 @@ test("Deals board ui-sdk controls match app tokens, navigate by keyboard, avoid 
   }
 });
 
-test("List options Escape exit transition does not collide with non-exact List options button query", async (t) => {
+test("Display options Escape exit transition does not collide with a non-exact Display options query", async (t) => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -318,23 +322,56 @@ test("List options Escape exit transition does not collide with non-exact List o
   const { server, errors } = await openBoard(page, "light");
   t.after(() => server.close());
 
-  await page.locator("#dealView").selectOption("list");
+  await page.locator('#dealView [data-view="list"]').click();
   await page.locator(".deal-list .deal-row").first().waitFor();
 
-  const listOptionsButton = page.getByRole("button", { name: "List options" });
-  const popover = page.locator('#dealListOptions[data-slot="popover-content"]');
+  const displayButton = page.getByRole("button", { name: "Display options" });
+  const popover = page.locator('#dealDisplay[data-slot="popover-content"]');
 
-  await listOptionsButton.click();
+  await displayButton.click();
   await popover.waitFor();
   await page.waitForFunction(() => {
-    const el = document.getElementById("dealListOptions");
+    const el = document.getElementById("dealDisplay");
     return el !== null && !el.hasAttribute("data-starting-style") && getComputedStyle(el).opacity === "1";
   });
 
   await page.keyboard.press("Escape");
-  assert.equal(await listOptionsButton.count(), 1, "only the trigger matches non-exact 'List options' during exit");
-  await listOptionsButton.click();
+  assert.equal(await displayButton.count(), 1, "only the trigger matches non-exact 'Display options' during exit");
+  await displayButton.click();
   await popover.waitFor();
   assert.equal(await popover.isVisible(), true);
   assert.deepEqual(errors, []);
+});
+
+test("Filter chips show what is active, fold to a count when the band is narrow, and Clear resets them", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const [width, folded] of [
+    [1440, false],
+    [800, true],
+  ] as const)
+    await t.test(`${width}px`, async (t) => {
+      const context = await browser.newContext({ viewport: { width, height: 900 } });
+      t.after(() => context.close());
+      const page = await context.newPage();
+      const { server, errors } = await openBoard(page, "light");
+      t.after(() => server.close());
+
+      await page.keyboard.press("f");
+      const filters = page.locator('#dealFilters[data-slot="popover-content"]');
+      await filters.waitFor();
+      await filters.getByRole("checkbox", { name: "No next step" }).click();
+      await filters.getByRole("checkbox", { name: "Reply due" }).click();
+      await page.keyboard.press("Escape");
+      await filters.waitFor({ state: "hidden" });
+
+      const chips = page.locator(".deals-chips .v2-chip");
+      assert.equal(await chips.filter({ visible: true }).count(), folded ? 0 : 2);
+      assert.equal(await page.locator(".deals-chip-count").isVisible(), folded);
+      assert.equal(new URL(page.url()).searchParams.get("filter"), "no-next-step,reply");
+      await page.getByRole("button", { name: "Clear", exact: true }).click();
+      assert.equal(await chips.count(), 0);
+      assert.equal(new URL(page.url()).searchParams.get("filter"), null);
+      assert.deepEqual(errors, []);
+    });
 });

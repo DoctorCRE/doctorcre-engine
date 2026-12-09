@@ -33,8 +33,8 @@ test('the phone Relationships performance scenario opens the visible connection 
   await page.locator(screen.ready).first().waitFor({ state: 'visible', timeout: 10000 });
   await page.locator(screen.tap).first().tap();
   await page.waitForFunction(screen.complete);
-  assert.match(await page.locator('.relationship-dialog').innerText(), /Demo Healthcare Lending/);
-  assert.match(await page.locator('.relationship-dialog').innerText(), /Can introduce/);
+  assert.match(await page.locator('#networkDetail').innerText(), /Demo Healthcare Lending/);
+  assert.match(await page.locator('#networkDetail').innerText(), /Can introduce/);
   await Promise.all(reads);
   const budget = JSON.parse(await readFile(new URL('../contracts/performance-budget.v1.json', import.meta.url)));
   const bytes = [...scripts.values()].reduce((total, size) => total + size, 0);
@@ -120,8 +120,8 @@ test('Home performance card opening survives calendar, month and Chicago DST bou
         await page.goto(server.url + home.route, { waitUntil: 'domcontentloaded' });
         assert.equal(await page.evaluate(() => Date.now()), Date.parse(now));
         await page.locator(home.ready).first().waitFor();
-        await page.locator(home.tap).and(page.getByRole('link', { name: homeReminder.title, exact: true })).tap();
-        await page.getByRole('region', { name: `Details for ${homeReminder.title}` }).waitFor();
+        await page.locator(home.tap).filter({ has: page.locator('.v2-row-title').getByText(homeReminder.title, { exact: true }) }).tap();
+        await page.getByRole('dialog', { name: homeReminder.title }).waitFor();
         assert.equal(await page.evaluate(home.complete), true);
         assert.equal(await page.locator('.home-inline-review').count(), 1, 'timed opening shows the selected card review');
         const pending = await page.evaluateHandle(() => {

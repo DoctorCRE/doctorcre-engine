@@ -1,18 +1,22 @@
 # Clients
 
-The directory helps partners see the state of their client relationships and open the exact party. The practice type describes the client's work. A missing practice type and a recorded non-healthcare practice are distinct. Search and scopes narrow a result. A failed read needs its own message, not a zero count.
+The directory helps partners see the state of their client relationships and open the exact party. The practice type describes the client's work. A missing practice type and a recorded non-healthcare practice are distinct. Search, the owner scope and Filter narrow a result. A failed read needs its own message, not a zero count.
 
-On a computer the tiles, a tile's list and a client's card are one flush surface under the top bar, and the page never scrolls (#2206). Search and the status counts are its bar; the tiles or the table fill the rest; an open card docks as the right pane. Each pane scrolls itself and marks a hairline fold while more waits below. Table rows stay one line. Below a computer the page scrolls, and the card opens over the list with Back to the same list and row.
+Clients and Vendors share one layout. The header holds the tabs **All**, **Active**, **Past** and **Closing anniversaries**, the pane toggle and a quiet **Add client**. The band below holds the owner scope, search, **Filter**, the chips for each filter in use, **Group by** (Type, Owner or Stage) and the count. The table groups its one-line rows under headings that stay put while the rows scroll, each with its count; a row gives the name, practice type, owner, last update and open deals. Filter offers No deal yet, a practice type, Not set and the national account locations.
+
+On a computer the page never scrolls: the table and the open record each scroll on their own. Selecting a row opens the record in the pane beside the table, with **Details** and **Doc**, **Open** for the full record page, and **Email**, **Log a call** and **Add note** at its foot. On a phone the rows are a grouped list and a record opens as a sheet from the bottom with the same details and actions.
 
 ## National Accounts
 
 Owners of the account manage the brand relationship. A franchisee keeps the location work and its own deals, including when a different partner owns the account. Use dated membership for historical evidence. [Clients, brands and national accounts](../new-database.md#clients-brands-and-national-accounts)
 
-## A client's card
+## A client's record
 
 Keep the shared relationship, affiliated contacts and the client's work visible in the context of one party. Show the current roles and source of work. Contact details identify the relevant person or office. On return, keep the directory scope and selected record.
 
-Closing anniversaries, available from More on Engine sign-in, lists closed-won deals with an anniversary in the next 30 Chicago days as hairline rows with client, deal, date, years and time remaining. Names open their records; missing names are labeled. On a computer the rows fill one hairline panel that never scrolls the page: the column headings stay put and a quiet fold line shows when more rows sit below. A phone stacks each anniversary. An empty result gives the next anniversary if known, and a failed read offers retry.
+## Closing anniversaries
+
+Closing anniversaries is a tab on Clients. Its old address opens this tab. It lists closed-won deals with an anniversary in the next 30 Chicago days as one-line rows with client, deal, date, years and time remaining. Names open their records; missing names are labeled. A phone stacks each anniversary. An empty result gives the next anniversary if known, and a failed read offers retry.
 
 ## The deal diagram
 

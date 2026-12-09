@@ -150,7 +150,7 @@ test("Calendar shows both partners' meetings and tours on their Central day with
           });
           await page.goto(`${app}/calendar?view=month&d=2026-10-01&day=2026-10-20`);
           await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
-          await expect(page.locator("#calCount")).toHaveText("1 critical date · 3 meetings · 1 tour");
+          await expect(page.locator("#calCount")).toHaveText("5 events");
           const october = "?from=2026-09-27&to=2026-10-31";
           assert.deepEqual(ranges, [october]);
           await Promise.all([
@@ -163,51 +163,46 @@ test("Calendar shows both partners' meetings and tours on their Central day with
           // A partner's Outlook sync state is for whoever runs the system, never a partner screen.
           await expect(page.locator("#calNotices")).toBeEmpty();
 
+          // A computer reads the address's day in the pane; a phone opens a tapped day as a sheet, which is modal.
+          const phone = width < 1024;
+          const closeOnPhone = async () => {
+            if (phone) await page.getByRole("button", { name: "Close day" }).click();
+          };
+          const openDay = async (day: string) => {
+            await page.locator(`#calGrid [data-select-day="${day}"]`).click();
+          };
+          if (phone) await openDay("2026-10-20");
           const panel = page.locator("#dayPanelBody");
           await expect(panel.locator(".cal-day-entry h3")).toHaveText(["Lease review", "Site walk", "LOI expiry"]);
           const review = panel.locator(".cal-day-entry").filter({ hasText: "Lease review" });
-          await expect(review.locator("small")).toHaveText("Meeting · Joe");
-          await expect(review.locator(".cal-entry-when")).toHaveText("9:00 AM");
+          await expect(review.locator(".v2-row-meta")).toHaveText("MeetingJoe");
+          await expect(review.locator(".cal-agenda-time")).toHaveText("9:00 AM");
           await expect(review.locator(".cal-entry-for")).toHaveText("Example lease");
           await expect(review.getByRole("link", { name: "Example lease" })).toHaveAttribute(
             "href",
             "/deals?deal=qa-deal-1",
           );
           const walk = panel.locator(".cal-day-entry").filter({ hasText: "Site walk" });
-          await expect(walk).toHaveText("Meeting · Dell Site walk 2:30 PM");
-          if (width === 390) {
-            const height = await review.getByRole("link").evaluate((node) => node.getBoundingClientRect().height);
-            assert.ok(height >= 44, `the deal link is a 44 px target (${height})`);
-          }
-          // A wide month shows every day, so only the phone keeps Coming up.
-          if (width === 390) {
-            const comingUp = page.getByRole("region", { name: "Coming up" });
-            await expect(
-              comingUp.getByRole("button", { name: "Oct 21 11:30 PM Late dinner Joe", exact: true }),
-            ).toBeVisible();
-          }
+          await expect(walk.locator(".cal-agenda-time")).toHaveText("2:30 PM");
+          await expect(walk.locator(".v2-row-meta")).toHaveText("MeetingDell");
+          await expect(panel.locator(".cal-day-entry").filter({ hasText: "LOI expiry" }).locator(".v2-tag")).toHaveText(
+            "Critical date",
+          );
           assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
           await page.screenshot({ path: join(evidence, `month-${width}-${theme}.png`), fullPage: true });
 
-          // A phone's day sheet is modal, so a partner closes it before tapping another day.
-          const closeOnPhone = async () => {
-            if (width === 390) await page.getByRole("button", { name: "Close day" }).click();
-          };
-          const openDay = async (day: string) => {
-            await closeOnPhone();
-            await page.locator(`[data-select-day="${day}"]`).click();
-          };
-          await openDay("2026-10-21");
-          await expect(panel).toHaveText("Meeting · Joe Late dinner 11:30 PM");
           await closeOnPhone();
-          const empty = page.locator('#calGrid .cal-day[data-day="2026-10-22"]');
-          const box = await empty.boundingBox();
-          assert.ok(box, "the empty day is available to select");
-          await empty.click({ position: { x: box.width / 2, y: box.height - 8 } });
-          await expect(panel).toHaveText("No events scheduled.");
-          await expect(page.locator("#dayPanelTitle")).toHaveText(/Oct 22/);
+          await openDay("2026-10-21");
+          await expect(panel.locator(".cal-day-entry h3")).toHaveText(["Late dinner"]);
+          await expect(panel.locator(".cal-agenda-time")).toHaveText(["11:30 PM"]);
+          await closeOnPhone();
+          await openDay("2026-10-22");
+          await expect(panel).toContainText("No events scheduled.");
+          await expect(page.locator("#dayPanel .v2-pane-title")).toHaveText(/Oct 22/);
+          await closeOnPhone();
           await openDay("2026-10-23");
-          await expect(panel.locator(".cal-day-entry")).toHaveText("Tour · Dell 3 stops Deal Example expansion");
+          await expect(panel.locator(".cal-day-entry h3")).toHaveText(["3 stops"]);
+          await expect(panel.locator(".cal-day-entry .v2-row-meta")).toHaveText("TourDell");
           await expect(panel.getByRole("link", { name: "Example expansion" })).toHaveAttribute(
             "href",
             "/deals?deal=qa-deal-2",
@@ -215,14 +210,12 @@ test("Calendar shows both partners' meetings and tours on their Central day with
 
           await closeOnPhone();
           await page.getByRole("button", { name: "Week", exact: true }).click();
-          await expect(page.locator("#calCount")).toHaveText("1 critical date · 3 meetings · 1 tour");
+          await expect(page.locator("#calCount")).toHaveText("5 events");
           assert.deepEqual(ranges.at(-1), "?from=2026-10-18&to=2026-10-24");
-          const chip = page.getByRole("button", { name: /^Meeting · 9:00 AM Lease review · Example lease/ });
-          await expect(chip).toBeVisible();
-          await expect(chip.locator(".cal-chip-label")).toHaveText("9:00 AM Lease review");
-          await expect(
-            page.getByRole("button", { name: /^Tour · 3 stops · Deal Example expansion · Dell/ }),
-          ).toBeVisible();
+          const chip = page.locator('#calGrid .cal-chip[data-kind="meeting"]', { hasText: "Lease review" });
+          await expect(chip.locator(".cal-chip-label")).toHaveText("Lease review");
+          if (!phone) await expect(chip.locator(".cal-chip-time")).toHaveText("9a");
+          await expect(page.locator('#calGrid .cal-chip[data-kind="tour"]', { hasText: "3 stops" })).toBeVisible();
           assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
           await page.screenshot({ path: join(evidence, `week-${width}-${theme}.png`), fullPage: true });
 
@@ -230,8 +223,8 @@ test("Calendar shows both partners' meetings and tours on their Central day with
           await page.getByRole("button", { name: "Month", exact: true }).click();
           await page.getByRole("button", { name: "Next month" }).click();
           await expect(page.locator("#calNotices")).toHaveText("Meetings could not be loaded. Refresh to try again.");
-          await expect(page.locator("#calCount")).toHaveText("1 critical date");
-          await page.locator('[data-select-day="2026-11-12"]').click();
+          await expect(page.locator("#calCount")).toHaveText("1 event");
+          await openDay("2026-11-12");
           await expect(panel.locator(".cal-day-entry h3")).toHaveText(["LOI expiry"]);
           await closeOnPhone();
 
@@ -248,7 +241,7 @@ test("Calendar shows both partners' meetings and tours on their Central day with
             ],
           });
           await page.locator("#calRefresh").click();
-          await expect(page.locator("#calCount")).toHaveText("1 critical date");
+          await expect(page.locator("#calCount")).toHaveText("1 event");
           await expect(page.locator("#calNotices")).toBeEmpty();
           await expect(page.locator("main")).not.toContainText("snapshot");
 
@@ -267,7 +260,7 @@ test("Calendar shows both partners' meetings and tours on their Central day with
     [360, 800],
     [390, 844],
   ] as const) {
-    await t.test(`the Calendar toolbar fits all three item types at ${width}px`, async () => {
+    await t.test(`the Calendar header and band fit at ${width}px`, async () => {
       const phone = width <= 640;
       const page = await browser.newPage({ viewport: { width, height }, hasTouch: phone, reducedMotion: "reduce" });
       try {
@@ -299,37 +292,32 @@ test("Calendar shows both partners' meetings and tours on their Central day with
           data: { namespace: `calendar-toolbar-fit-${width}`, reset: true },
         });
         await page.goto(`${app}/calendar?view=month&d=2026-10-01`);
-        for (const sheet of phone ? [false] : [false, true]) {
-          if (sheet) await page.locator('[data-select-day="2026-10-20"]').click();
-          await expect(page.locator("#dayPanel")).toBeVisible({ visible: sheet });
+        for (const pane of phone ? [false] : [false, true]) {
+          if (pane) await page.locator('[data-select-day="2026-10-20"]').click();
+          else if (!phone) await page.locator("#calPaneToggle").click();
+          await expect(page.locator("#calPaneHost")).toBeVisible({ visible: pane });
           const count = page.locator("#calCount");
-          await expect(count).toHaveText("2 critical dates · 3 meetings · 1 tour");
-          await expect(count).toBeVisible();
-          const timestamp = page.locator("#calAsOf");
-          await expect(timestamp).toContainText("Updated");
-          await expect(timestamp).toBeVisible();
-          await expect(page.locator(".cal-board > footer")).toHaveText(/Updated/);
-
-          const countFit = await count.evaluate((node) => ({
-            overflow: node.scrollWidth - node.clientWidth,
-            lines: node.clientHeight / Number.parseFloat(getComputedStyle(node).lineHeight),
-          }));
-          assert.ok(countFit.overflow <= 0, `the full count fits inside its box (${countFit.overflow}px overflow)`);
-          if (!phone) assert.ok(countFit.lines < 1.1, "the full count stays on one line on desktop");
-          const controls = page.locator("#calPeriod, #calCount, #calRefresh, #calViewSwitch");
-          const boxes = await controls.evaluateAll((nodes) =>
-            nodes.map((node) => {
-              const { left, right, top, bottom } = node.getBoundingClientRect();
-              return { id: node.id, left, right, top, bottom, midY: (top + bottom) / 2 };
-            }),
-          );
-          const toolbar = await page.locator(".cal-toolbar").boundingBox();
-          assert.ok(
-            toolbar && boxes.every(({ left, right }) => left >= toolbar.x && right <= toolbar.x + toolbar.width),
-            "the controls fit inside the toolbar",
-          );
-          for (const [i, box] of boxes.entries()) {
-            for (const other of boxes.slice(i + 1)) {
+          // A phone's header has room for the title and period only; the count is a computer's.
+          if (!phone) {
+            await expect(count).toHaveText("6 events");
+            const lines = await count.evaluate(
+              (node) => node.clientHeight / Number.parseFloat(getComputedStyle(node).lineHeight),
+            );
+            assert.ok(lines < 1.1, "the count stays on one line");
+          }
+          await expect(page.locator("#appStatusLine #calAsOf")).toContainText("Updated");
+          const header = await page
+            .locator("#pageTitle, #calPeriod, #calCount, #calPaneToggle, #calNewMeeting")
+            .evaluateAll((nodes) =>
+              nodes
+                .filter((node) => node.checkVisibility())
+                .map((node) => {
+                  const { left, right, top, bottom } = node.getBoundingClientRect();
+                  return { id: node.id, left, right, top, bottom };
+                }),
+            );
+          for (const [i, box] of header.entries())
+            for (const other of header.slice(i + 1))
               assert.ok(
                 box.right <= other.left ||
                   other.right <= box.left ||
@@ -337,24 +325,13 @@ test("Calendar shows both partners' meetings and tours on their Central day with
                   other.bottom <= box.top,
                 `${box.id} and ${other.id} do not overlap`,
               );
-            }
-          }
-          const refresh = boxes.find(({ id }) => id === "calRefresh");
-          const view = boxes.find(({ id }) => id === "calViewSwitch");
-          const period = boxes.find(({ id }) => id === "calPeriod");
-          assert.ok(refresh && view && period, "the toolbar shows its controls");
-          if (phone) {
-            const countBox = boxes.find(({ id }) => id === "calCount");
-            assert.ok(countBox && period.bottom <= countBox.top, "the phone gives the count its own row");
-            assert.ok(view.top <= refresh.top, "the phone keeps the view controls ahead of Refresh");
-          } else {
-            assert.ok(Math.abs(refresh.midY - view.midY) < 1, "the view switch shares the row with Refresh");
-            if (!sheet) assert.ok(Math.abs(view.midY - period.midY) < 1, "the full-width toolbar fits on one row");
-            const lastWeek = await page.evaluate(() => {
-              const box = document.querySelector("#calGrid .cal-week:last-child")?.getBoundingClientRect();
-              return box?.height ? box.bottom : null;
-            });
-            assert.ok(lastWeek !== null && lastWeek <= height, "the last week fits on screen");
+          const band = await page.locator("#appToolsSlot").evaluate((node) => node.scrollWidth - node.clientWidth);
+          assert.ok(band <= 0, `the band's controls fit its width (${band}px over)`);
+          if (!phone) {
+            const lastWeek = await page.evaluate(
+              () => document.querySelector("#calGrid .cal-week:last-child")?.getBoundingClientRect().bottom ?? Infinity,
+            );
+            assert.ok(lastWeek <= height, "the last week fits on screen");
           }
           assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
         }
@@ -445,20 +422,19 @@ test("A meeting both partners attend shows once, sync notes stay quiet, and Refr
   answer = () => sharedMeetings;
   datesAnswer = () => dates;
   await page.locator("#calRefresh").click();
-  await expect(page.locator("#calCount")).toHaveText("1 critical date · 1 meeting");
+  await expect(page.locator("#calCount")).toHaveText("2 events");
   assert.equal(ranges.length, opened + 1, "Refresh reads the meetings again");
   await expect(page.locator("#calNotices")).toBeEmpty();
 
   const panel = page.locator("#dayPanelBody");
   const joint = panel.locator(".cal-day-entry").filter({ hasText: "Joint call" });
   await expect(joint).toHaveCount(1);
-  await expect(joint).toHaveText("Meeting · Dell and Joe Joint call Deals Example lease, Example expansion 11:00 AM");
+  await expect(joint.locator(".cal-agenda-time")).toHaveText("11:00 AM");
+  await expect(joint.locator(".v2-row-meta")).toHaveText("MeetingDell and Joe");
+  await expect(joint.locator(".cal-entry-for")).toHaveText("Deals Example lease, Example expansion");
   await expect(joint.getByRole("link", { name: "Example lease" })).toHaveAttribute("href", "/deals?deal=qa-deal-1");
   await expect(joint.getByRole("link", { name: "Example expansion" })).toHaveAttribute("href", "/deals?deal=qa-deal-2");
-  await expect(page.locator('.cal-chip[data-entry="meeting:0123456789abcdef"]')).toHaveAttribute(
-    "data-band",
-    "settled",
-  );
+  await expect(page.locator('.cal-chip[data-entry="meeting:0123456789abcdef"]')).toHaveAttribute("data-past", "true");
 });
 
 test("November meetings show Central standard time, all-day meetings say so, and a failed refresh keeps them", async (t) => {
@@ -500,18 +476,20 @@ test("November meetings show Central standard time, all-day meetings say so, and
   });
 
   await page.goto(`${app}/calendar?view=week&d=2026-11-08&day=2026-11-10`);
-  await expect(page.locator("#calCount")).toHaveText("1 critical date · 2 meetings");
-  const panel = page.locator("#dayPanelBody");
-  await expect(panel).toHaveText("Meeting · Joe Budget call 9:00 AM");
+  await expect(page.locator("#calCount")).toHaveText("3 events");
+  const panel = page.locator("#dayPanelBody .cal-day-entry");
+  await expect(panel.locator("h3")).toHaveText(["Budget call"]);
+  await expect(panel.locator(".cal-agenda-time")).toHaveText(["9:00 AM"]);
   await page.locator('[data-select-day="2026-11-11"]').click();
-  await expect(panel).toHaveText("Meeting · Joe Office closed All day");
+  await expect(panel.locator("h3")).toHaveText(["Office closed"]);
+  await expect(panel.locator(".cal-agenda-time")).toHaveText(["All day"]);
 
   answer = () => new Response("{}", { status: 503 });
   await page.locator("#calRefresh").click();
   await expect(page.locator("#calNotices")).toHaveText("Calendar could not refresh. Try again.Retry");
-  await expect(page.locator("#calCount")).toHaveText("1 critical date · 2 meetings");
-  await expect(panel).toHaveText("Meeting · Joe Office closed All day");
-  await expect(page.getByRole("button", { name: /^Meeting · 9:00 AM Budget call/ })).toBeVisible();
+  await expect(page.locator("#calCount")).toHaveText("3 events");
+  await expect(panel.locator("h3")).toHaveText(["Office closed"]);
+  await expect(page.locator(".cal-chip", { hasText: "Budget call" }).locator(".cal-chip-time")).toHaveText("9a");
 
   answer = () => november;
   await page.getByRole("button", { name: "Retry" }).click();

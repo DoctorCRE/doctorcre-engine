@@ -1,7 +1,8 @@
 import { domElements, domChildren as childNodes } from "./navigation.js";
 import { withoutRecordCodes } from "./visual-system.js";
 import { privateSession, sessionFetch } from './private-session.js';
-import { setDocFilters } from './doc-context.js';
+import { selectDocRecord, setDocFilters } from './doc-context.js';
+import { TOUCH_LAYOUT } from './touch-layout.js';
 import { createCurrentRead, readWithDeadline } from "./current-read.mjs";
 import { mountAutoRefresh, mountLiveRefresh } from "./auto-refresh.mjs";
 import { mountLiveRefresh as subscribeLive } from "./ui-live-channel.generated.js";
@@ -22,7 +23,7 @@ const $ = (id) => document.getElementById(id);
 
 /** One place holds what the Search tab believes; nothing else keeps a copy. */
 const view = {
-  status: "idle", query: "", kinds: [], payload: null, views: [], recents: [],
+  status: "idle", query: "", kinds: [], payload: null, views: [], recents: [], selected: null, paneTab: "details",
 };
 
 let client = null;
@@ -33,37 +34,46 @@ const searchReads = createCurrentRead();
 
 /* -------------------------------------------------------------------- painting */
 
+const DEAL_GROUPS = ["deals", "deals_via_link"];
+const KIND_LABELS = { clients: "Client", leads: "Lead", vendors: "Vendor", organizations: "Company", people: "Person" };
+
+function resultKey(row, group) {
+  const rowKey = row.id ? [DEAL_GROUPS.includes(group.id) ? "deal" : "party", row.id] : [group.id, row.refs?.[0] ?? row.link];
+  return { rowKey, key: JSON.stringify(rowKey) ?? "" };
+}
+
+function resultName(row, group) {
+  return DEAL_GROUPS.includes(group.id) ? dealName(row.name) : withoutRecordCodes(row.name);
+}
+
+/** What the row says it is: the kind first, then the facts the answer carried. */
+function resultMeta(row, group) {
+  if (!DEAL_GROUPS.includes(group.id)) return (row.meta || [KIND_LABELS[group.id], ...(row.facts || []).map((fact) => fact.value)]).filter(Boolean);
+  const phase = row.phase ?? row.facts?.find((fact) => fact.label === "Phase")?.value;
+  const owner = row.owner ?? row.facts?.find((fact) => fact.label === "Owner")?.value;
+  return [
+    "Deal",
+    row.ref,
+    phase === "dead" ? "Lost" : (columnBySlug(phase) || columnByValue(phase))?.label,
+    ["joe", "dell"].includes(String(owner).toLowerCase()) && partnerName(owner),
+  ].filter(Boolean);
+}
+
 function resultRow(row, group) {
-  const isDeal = ["deals", "deals_via_link"].includes(group.id);
   const characters = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#39;": "'" };
-  const title = highlightParts(isDeal ? dealName(row.name) : withoutRecordCodes(row.name), view.query).map(
+  const title = highlightParts(resultName(row, group), view.query).map(
     ({ match, text }) => {
       // highlightParts also serves the HTML renderer and returns escaped text.
       const literal = text.replace(/&(?:amp|lt|gt|quot|#39);/g, (entity) => characters[entity]);
       return match ? el("mark", null, literal) : literal;
     },
   );
-  const phase = row.phase ?? row.facts?.find((fact) => fact.label === "Phase")?.value;
-  const owner = row.owner ?? row.facts?.find((fact) => fact.label === "Owner")?.value;
-  const meta = isDeal
-    ? [
-        "Deal",
-        row.ref,
-        phase === "dead" ? "Lost" : (columnBySlug(phase) || columnByValue(phase))?.label,
-        ["joe", "dell"].includes(String(owner).toLowerCase()) && partnerName(owner),
-      ]
-    : row.meta || [
-        { clients: "Client", leads: "Lead", vendors: "Vendor", organizations: "Company", people: "Person" }[
-          group.id
-        ],
-        ...(row.facts || []).map((fact) => fact.value),
-      ];
-  const rowKey = row.id ? [isDeal ? "deal" : "party", row.id] : [group.id, row.refs?.[0] ?? row.link];
+  const { rowKey, key } = resultKey(row, group);
   const link = (href, text, key = rowKey) =>
     el("a", { href: href ?? "", "data-result-key": JSON.stringify(key) ?? "" }, text);
-  return el("li", { class: "search-row" },
+  return el("li", { class: "search-row", "data-row-key": key, "data-selected": view.selected === key ? "true" : null },
     "\n    ", el("h3", null, row.link ? link(row.link, title) : title),
-    "\n    ", el("p", { class: "search-meta" }, meta.filter(Boolean).join(" · ")),
+    "\n    ", el("p", { class: "search-meta" }, resultMeta(row, group).join(" · ")),
     "\n    ",
     row.deals?.length
       ? el("ul", { class: "search-deal-links" },
@@ -79,6 +89,90 @@ function resultRow(row, group) {
       : "",
     "\n  ",
   );
+}
+
+/* ------------------------------------------------------------- the reading pane */
+
+const phoneLayout = () => globalThis.matchMedia?.(TOUCH_LAYOUT).matches ?? false;
+
+function selectedResult(groups) {
+  for (const group of groups) {
+    for (const row of group.rows) if (resultKey(row, group).key === view.selected) return { row, group };
+  }
+  return null;
+}
+
+function paneParts(found) {
+  const { row, group } = found;
+  const name = resultName(row, group);
+  const meta = resultMeta(row, group);
+  const facts = (row.facts || []).filter((fact) => fact?.label && fact.value != null);
+  const segment = (tab, label) =>
+    el("button", { class: "v2-segment", type: "button", "data-pane-tab": tab, "aria-pressed": view.paneTab === tab }, label);
+  const body = view.paneTab === "doc"
+    ? [el("p", { class: "search-pane-note" }, "Doc reads this record with you. ", el("a", { href: "/doc-chats" }, `Ask Doc about ${name}`))]
+    : [
+        el("p", { class: "v2-pane-eyebrow" }, meta[0] ?? ""),
+        el("h2", { class: "v2-pane-title", id: "searchPaneTitle", tabindex: "-1" }, name),
+        el("dl", { class: "v2-pane-facts" },
+          (facts.length ? facts.map((fact) => [fact.label, fact.value]) : meta.slice(1).map((value, index) => [["Reference", "Phase", "Owner"][index] ?? "Detail", value]))
+            .map(([label, value]) => [el("dt", null, String(label)), el("dd", null, String(value))]),
+        ),
+        row.deals?.length
+          ? [el("h3", { class: "search-pane-heading" }, "Linked deals"),
+              el("ul", { class: "search-pane-deals" },
+                row.deals.map((deal) => el("li", null, el("a", { href: deal.link ?? "" }, [dealName(deal.name), deal.ref].filter(Boolean).join(" · "))))),
+            ]
+          : "",
+      ];
+  return [
+    el("header", { class: "v2-pane-band" },
+      el("fieldset", { class: "v2-segmented", "aria-label": "Result view" }, segment("details", "Details"), segment("doc", "Doc")),
+      row.link ? el("a", { class: "v2-btn v2-btn--quiet", href: row.link, "aria-keyshortcuts": "Enter" }, "Open") : "",
+      el("button", { class: "v2-btn v2-btn--quiet", type: "button", "data-pane-close": "" }, "Close"),
+    ),
+    el("div", { class: "v2-pane-body" }, body),
+  ];
+}
+
+function renderPane(groups) {
+  const pane = $("searchPane");
+  const sheet = $("searchSheet");
+  if (!pane || !sheet) return;
+  const found = view.selected ? selectedResult(groups) : null;
+  if (!found) view.selected = null;
+  const phone = phoneLayout();
+  const host = phone ? sheet : pane;
+  (phone ? pane : sheet).replaceChildren();
+  pane.hidden = !found || phone;
+  $("searchBody")?.toggleAttribute("data-pane", Boolean(found) && !phone);
+  if (!found) {
+    pane.replaceChildren();
+    sheet.replaceChildren();
+    if (sheet.open) sheet.close();
+    return;
+  }
+  const focusTab = host.contains(document.activeElement) ? document.activeElement?.dataset?.paneTab : null;
+  host.replaceChildren(...childNodes(paneParts(found)));
+  if (focusTab) host.querySelector(`[data-pane-tab="${focusTab}"]`)?.focus();
+  if (phone && !sheet.open) sheet.showModal();
+}
+
+function selectResult(key) {
+  view.selected = key;
+  view.paneTab = "details";
+  const [kind, id] = JSON.parse(key);
+  selectDocRecord(kind === "deal" || kind === "party" ? kind : null, kind === "deal" || kind === "party" ? id : null);
+  render();
+}
+
+function closePane() {
+  const key = view.selected;
+  view.selected = null;
+  selectDocRecord(null, null);
+  render();
+  [...($("searchResults")?.querySelectorAll("[data-row-key]") ?? [])]
+    .find((row) => row.dataset.rowKey === key)?.querySelector("h3 a")?.focus();
 }
 
 function renderChips(groups) {
@@ -231,6 +325,7 @@ function render() {
   const total = $("searchCount");
   const count = visibleCount(shown);
   total.textContent = view.payload ? `${count} ${count === 1 ? "result" : "results"}` : "";
+  renderPane(shown);
   renderChips(groups);
   renderRecentSearches();
   renderState(phase);
@@ -340,6 +435,28 @@ function wire() {
     // eslint-disable-next-line no-restricted-syntax -- Search keeps one 300ms debounce and cancels its predecessor.
     idleTimer = setTimeout(() => read({ push: false }), IDLE_REREAD_MS);
   });
+
+  // A click on a result selects it into the pane; Enter, a double-click or a modified click opens the record.
+  $("searchResults")?.addEventListener("click", (event) => {
+    const title = event.target.closest(".search-row h3 a");
+    if (!title || event.detail === 0 || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    if (event.detail > 1) { globalThis.location.assign(title.href); return; }
+    const key = title.closest("[data-row-key]")?.dataset.rowKey;
+    if (key && key !== view.selected) selectResult(key);
+  });
+  for (const id of ["searchPane", "searchSheet"]) {
+    $(id)?.addEventListener("click", (event) => {
+      const tab = event.target.closest("[data-pane-tab]");
+      if (tab) { view.paneTab = tab.dataset.paneTab; render(); return; }
+      if (event.target.closest("[data-pane-close]")) closePane();
+    });
+  }
+  $("searchPane")?.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") { event.preventDefault(); closePane(); }
+  });
+  $("searchSheet")?.addEventListener("cancel", (event) => { event.preventDefault(); closePane(); });
+  globalThis.matchMedia?.(TOUCH_LAYOUT).addEventListener?.("change", () => render());
 
   $("recentSearches")?.addEventListener("click", (event) => {
     const chip = event.target.closest("[data-recent]");

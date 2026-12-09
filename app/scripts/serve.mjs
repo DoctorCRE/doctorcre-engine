@@ -4,6 +4,7 @@ import { homeReminder, homeReminderDashboard } from '../test/fixtures/home-remin
 import { businessDay } from '../js/business-date.js';
 import { appAssetSnapshot } from './fixture-app-assets.mjs';
 import { startWorkerFixture } from './fixture-http.mjs';
+import { v2StatesFixtureRoutes } from './v2-states-fixture.ts';
 
 const repository = await realpath(fileURLToPath(new URL('../',import.meta.url)));
 const selected = process.env.DOCTORCRE_FIXTURE_ROOT && await realpath(process.env.DOCTORCRE_FIXTURE_ROOT);
@@ -34,6 +35,7 @@ const partner = {
     return new Response(null);
   },
 };
+for (const [path, asset] of await v2StatesFixtureRoutes()) assets.set(path, asset);
 const server = await startWorkerFixture({routes:assets,demo:true,port:Number(process.env.PORT || 8787),
   env:{APP_ENV:'fixture',GIT_SHA:'0'.repeat(40),PARTNER_APP:partner,WORKSPACE_COMMAND_CENTER_READ_ENABLED:'true'}});
 console.log(`DoctorCRE fixture server: ${server.origin}`);

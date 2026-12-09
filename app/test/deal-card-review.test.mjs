@@ -33,6 +33,15 @@ async function open(t,width=1280,{theme='dark',sparse=false,showDetail=true,heig
  if(showDetail) await page.waitForSelector('.deal-path');
  return {page,errors};
 }
+// A phone shows only the grouped board, so it reaches the list by its address.
+async function showView(page,view){
+ if(await page.locator('#dealView').isVisible()) return page.locator(`#dealView [data-view="${view}"]`).click();
+ const url=new URL(page.url());url.searchParams.set('view',view);await page.goto(url.href);
+}
+async function showArchive(page,name){
+ await page.getByRole('button',{name:'Display options'}).click();
+ await page.getByRole('button',{name,exact:true}).click();
+}
 
 test('every deal snapshot opens with an empty Update above a concise overview and expandable attributed history',async t=>{
  await mkdir(new URL('out/test-artifacts/deal-card-review/',root),{recursive:true});
@@ -88,7 +97,7 @@ test('lost deals have a searchable view and open the shared snapshot',async t=>{
  const {page}=await open(t);
  await page.evaluate(async()=>{const {state}=await import('/js/pipeline.js');const read=state.client.getDeal;state.client.getDeal=async id=>{const detail=await read(id);return {...detail,deal:{...detail.deal,outcome:'lost'}};};state.lostDeals=[{id:'d14',name:'Demo Lost Practice',client_name:'Demo Lost Client',type:'Relocation',outcome:'lost',phase:'Closed'}];});
  await page.getByRole('button',{name:'Back to deals',exact:true}).click();
- await page.locator('#dealView').selectOption('Lost deals');
+ await showArchive(page,'Lost deals');
  assert.equal(await page.locator('#closedCount').textContent(),'1 lost deal');
  await page.getByLabel('Search lost deals').fill('Demo Lost Client');
  await page.locator('#closedDealsList [data-open-deal="d14"]').click();
@@ -108,7 +117,7 @@ test('archive-only snapshots hide board mutation controls',async t=>{
   state.client.getDeal=async()=>({deal:{...deal,name:++retiredReads===1?deal.name:'Demo refreshed historical practice'},thread:[],history:[],participants:[],critical_dates:[]});
  });
  await page.getByRole('button',{name:'Back to deals',exact:true}).click();
- await page.locator('#dealView').selectOption('Closed deals');
+ await showArchive(page,'Closed deals');
  await page.locator('[data-open-deal="demo-archived"]').click();
  await page.locator('#detailUpdateForm').waitFor();
  assert.equal(await page.locator('button[data-path-phase]').count(),0,'archived phase cannot use the board-only move path');
@@ -127,7 +136,8 @@ test('deal review prioritizes cards, page tabs and Add deal in both themes and w
   const {page,errors}=await open(t,width,{theme,sparse:true,showDetail:false});
   const evidence=async name=>page.screenshot({path:new URL(`${width}-${theme}-${name}.png`,dir).pathname,animations:'disabled'});
   assert.equal(await page.locator('html').getAttribute('data-theme'),theme);
-  const columns=await page.locator('.kanban-column:visible').evaluateAll(nodes=>nodes.map(n=>({top:n.getBoundingClientRect().top,cards:n.querySelectorAll('.kanban-card').length})).sort((a,b)=>a.top-b.top));
+  // Prospects lead the phone list; the first phase after them holds active deals.
+  const columns=await page.locator('.kanban-column:not([data-column="pending"]):visible').evaluateAll(nodes=>nodes.map(n=>({top:n.getBoundingClientRect().top,cards:n.querySelectorAll('.kanban-card').length})).sort((a,b)=>a.top-b.top));
   assert.ok(columns[0].cards>0 || width>760,'the first phone stage contains active deals');
   if(width===1440){
    assert.equal(new Set(columns.map(n=>Math.round(n.top))).size,1,'desktop stages share one row');
@@ -135,19 +145,19 @@ test('deal review prioritizes cards, page tabs and Add deal in both themes and w
    assert.ok((await page.locator('#kanban').boundingBox()).width>790,'board retains full desktop width');
   }
   assert.equal(await page.getByRole('heading',{level:1}).count(),1);
-  assert.equal(await page.getByRole('heading',{level:1,name:'Local Deals'}).isVisible(),true);
+  assert.equal(await page.getByRole('heading',{level:1,name:'Deals'}).isVisible(),true);
   assert.equal(await page.locator('.app-layout-working').count(),0);
   assert.equal(await page.getByText('Page tools', {exact:true}).isVisible(),false);
   assert.equal(await page.getByRole('button',{name:/Recent changes/}).isVisible(),true);
-  assert.equal(await page.locator('.board-actions #addDealOpen').count(),1);
-  assert.equal(await page.locator('.app-section-tabs').isVisible(),true);
-  assert.equal(await page.locator('.app-section-tabs [aria-current="page"]').textContent(),'Local Deals');
-  const add=await page.locator('#addDealOpen').boundingBox();assert.ok(add.x>=0&&add.x+add.width<=width,'Add deal stays in view');
-  assert.equal(await page.locator('#addDealOpen').evaluate(n=>getComputedStyle(n).backgroundColor!==getComputedStyle(n.parentElement).backgroundColor),true,'Add deal has a primary fill');
+  assert.equal(await page.locator('.deals-tabs').isVisible(),true);
+  assert.equal(await page.locator('.deals-tabs [aria-current="page"]').textContent(),'Local');
   await evidence('board');
-  await page.getByRole('button',{name:'Add deal',exact:true}).click();
-  assert.equal(await page.getByRole('dialog',{name:'Add deal'}).isVisible(),true);
-  await page.keyboard.press('Escape');
+  if(width>760){
+   const add=await page.locator('#addDealOpen').boundingBox();assert.ok(add.x>=0&&add.x+add.width<=width,'Add deal stays in view');
+   await page.getByRole('button',{name:'Add deal',exact:true}).click();
+   assert.equal(await page.getByRole('dialog',{name:'Add deal'}).isVisible(),true);
+   await page.keyboard.press('Escape');
+  }
   await page.locator('[data-id="d14"] .card-open').click();await page.locator('#detailUpdateForm').waitFor();
 
   await page.getByRole('tab',{name:'Activity',exact:true}).click();
@@ -167,7 +177,7 @@ test('all seven phases fit in one row at 1440px and 1280px without generic Today
  assert.equal(await page.locator('#appTodayToggle').count(),0);
  assert.equal(await page.locator('#appToday').isVisible(),false);
  const headings=page.locator('#kanban .kanban-column > h3');
- assert.deepEqual(await headings.locator('button > span').allTextContents(),[
+ assert.deepEqual(await headings.locator('button > span:first-child').allTextContents(),[
   'Prospects','Research','Site Selection','Negotiating','Legal','Due Diligence','Closing'
  ]);
  const board=page.locator('#kanban');
@@ -263,9 +273,9 @@ test('empty legacy next steps preserve existing structured items',async t=>{
 test('a recorded close date keeps an imported deal in history without open-board controls',async t=>{
  const {page,errors}=await open(t,1280,{showDetail:false,closedOn:'2026-10-01'});
  assert.equal(await page.locator('.kanban-column [data-id="d14"]').count(),0);
- await page.locator('#dealView').selectOption('List');
+ await showView(page,'list');
  assert.equal(await page.locator('#kanban [data-id="d14"]').count(),0);
- await page.locator('#dealView').selectOption('Closed deals');
+ await showArchive(page,'Closed deals');
  await page.locator('#closedDealsList [data-open-deal="d14"]').click();
  await page.locator('#detailUpdateForm').waitFor();
  assert.equal(await page.locator('button[data-path-phase],#detailOwner,#detailParkForm').count(),0);
@@ -386,16 +396,15 @@ test('readable phone phase labels stay inside their rail columns',async t=>{
  assert.deepEqual(overflow,[]);
 });
 
-for (const width of [390,1280]) test(`board cards show the full practice name without clipping at ${width}px`,async t=>{
+// A computer's card gives the name three lines; a phone's row gives it two.
+for (const [width,most] of [[390,2],[1280,3]]) test(`a long practice name clamps to ${most} lines and keeps its full name at ${width}px`,async t=>{
  const {page}=await open(t,width,{showDetail:false,denseBoard:true});
- const title=page.locator('[data-id="demo-dense-0"] .card-open');
- assert.equal(await title.textContent(),'Demo multidisciplinary healthcare practice with a deliberately long full name number 0');
- const visible=await title.evaluate(button=>{
-  const range=document.createRange();range.selectNodeContents(button);
-  const bounds=button.closest('h4').getBoundingClientRect();
-  return [...range.getClientRects()].every(rect=>rect.bottom<=bounds.bottom+1&&rect.right<=bounds.right+1);
- });
- assert.equal(visible,true,'every line of the full name is visible');
+ const name='Demo multidisciplinary healthcare practice with a deliberately long full name number 0';
+ const card=page.locator('[data-id="demo-dense-0"]');
+ assert.equal(await card.locator('.card-open').textContent(),name);
+ assert.match(await card.getAttribute('aria-label'),new RegExp(`^${name}`));
+ const lines=await card.locator('.v2-card-title').evaluate(title=>Math.round(title.getBoundingClientRect().height/parseFloat(getComputedStyle(title).lineHeight)));
+ assert.ok(lines<=most,`the name takes at most ${most} lines (${lines})`);
 });
 
 for (const width of [390,1280]) for (const theme of ['light','dark']) test(`100-card stage keeps its heading when folded at ${width}px in ${theme}`,async t=>{
@@ -404,7 +413,7 @@ for (const width of [390,1280]) for (const theme of ['light','dark']) test(`100-
  const capture=state=>page.screenshot({path:new URL(`out/test-artifacts/d02-stages/${width}-${theme}-${state}.png`,root).pathname,animations:'disabled'});
  const lane=page.locator('[data-column="research"]');
  const heading=lane.locator('h3');
- assert.equal(await heading.locator('small').textContent(),'100');
+ assert.equal(await heading.locator('.v2-count').textContent(),'100');
  await lane.scrollIntoViewIfNeeded();
  // Phones scroll the page; wider screens scroll the stage's own column.
  const scroller=width===390?page.locator('html'):lane;
@@ -428,7 +437,7 @@ for (const width of [390,1280]) for (const theme of ['light','dark']) test(`100-
   return r.top>=board.top-1&&r.bottom<=innerHeight&&h.contains(hit);
  }),true,'collapse keeps its focused heading in view');
  await capture('collapsed');
- await page.locator('#dealView').selectOption('list');await page.locator('#dealView').selectOption('board');
+ await showView(page,'list');await showView(page,'board');
  await lane.getByRole('button',{name:'Expand Research',exact:true}).click();
  assert.equal(await lane.locator('.kanban-card').count(),100);
  await mkdir(new URL('out/test-artifacts/d02-stages/',root),{recursive:true});
@@ -436,35 +445,21 @@ for (const width of [390,1280]) for (const theme of ['light','dark']) test(`100-
  assert.deepEqual(errors,[]);
 });
 
-test('phone hides empty collapsed stages and keeps populated collapsed stages', async t => {
- const {page}=await open(t,390,{showDetail:false,sparse:true});
- const empty=page.locator('.kanban-column:not(#prospectsLane)').filter({has:page.locator('h3 small:text-is("0")')}).first();
- assert.ok(await empty.count());
- await page.setViewportSize({width:1280,height:960});
- await empty.locator('[data-collapse-stage]').click();
- await page.setViewportSize({width:390,height:960});
- assert.equal(await empty.isVisible(),false);
- const slug=await page.locator('.kanban-column:has(.kanban-card)').first().getAttribute('data-column');
- const populated=page.locator(`[data-column="${slug}"]`);
- await populated.locator('[data-collapse-stage]').click();
- assert.equal(await populated.isVisible(),true);
-});
-
 for (const width of [390, 1440]) for (const theme of ['light','dark']) test(`deal board targets and evidence ${width} ${theme}`, async t => {
  const {page}=await open(t,width,{theme,showDetail:false,height:900});
- const controls=page.locator('.kanban-card .card-open:visible');
+ // The whole card opens the deal, so the card is the target.
+ const controls=page.locator('.kanban-column .kanban-card:visible');
  assert.ok(await controls.count());
  for(const control of await controls.all()) { const box=await control.boundingBox(); assert.ok(box.width>=controlFloor(width) && box.height>=controlFloor(width)); }
  await mkdir('out/test-artifacts/WR572.S6.J1',{recursive:true});
  await page.screenshot({path:`out/test-artifacts/WR572.S6.J1/deals-${width}-${theme}.png`});
- if(width===390) { const note=page.locator('.stages-hidden'); await note.scrollIntoViewIfNeeded(); await page.screenshot({path:`out/test-artifacts/WR572.S6.J1/stages-hidden-deals-390-${theme}.png`}); }
- await page.locator('#dealView').selectOption('List');
+ await showView(page,'list');
  await page.screenshot({path:`out/test-artifacts/WR572.S6.J1/deals-list-${width}-${theme}.png`});
 });
 
 test('deal list shows overdue age in its rows', async t => {
  const {page}=await open(t,390,{showDetail:false});
- await page.locator('#dealView').selectOption('List');
+ await showView(page,'list');
  const row=page.locator('.deal-row[data-id="d14"]');
  assert.match(await row.textContent(), /\d+ days overdue/);
 });
@@ -472,22 +467,9 @@ test('deal list shows overdue age in its rows', async t => {
 test('only the list shows overdue age as a tappable flag', async t => {
  const {page}=await open(t,390,{showDetail:false});
  assert.equal(await page.locator('.kanban-card .attention-flag').count(), 0);
- await page.locator('#dealView').selectOption('List');
+ await showView(page,'list');
  const rowFlag=page.locator('.deal-row .attention-flag').first();
  assert.match(await rowFlag.innerText(), /^\d+ days? overdue$/);
  assert.equal(await rowFlag.evaluate(n=>n.tagName), 'BUTTON');
  const box=await rowFlag.boundingBox(); assert.ok(box.width>=44 && box.height>=44);
-});
-
-test('phone says how many empty stages are hidden and can show them', async t => {
- const {page}=await open(t,390,{showDetail:false,sparse:true});
- const note=page.locator('.stages-hidden');
- assert.match(await note.innerText(), /\d+ stages? hidden/);
- const hidden=Number((await note.innerText()).match(/(\d+) stage/)[1]);
- assert.equal(await page.locator('.kanban-column[data-hide-empty="true"]:visible').count(),0);
- await note.getByRole('button').click();
- assert.equal(await page.locator('.kanban-column[data-hide-empty="true"]').count(),0);
- assert.ok(await page.locator('.kanban-column:has(h3 small:text-is("0")):visible').count()>=hidden);
- await page.setViewportSize({width:1440,height:900});
- assert.equal(await page.locator('.stages-hidden').isVisible(),false);
 });

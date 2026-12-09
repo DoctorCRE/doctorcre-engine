@@ -136,14 +136,21 @@ for (const width of [390, 1440]) {
     await page.goto(`${server.origin}/updates?mode=fixture`);
     const row = page.locator(`[data-notification="${seed.notifications[0].id}"]`);
     await row.locator('.row-toggle').click();
-    await row.locator('[data-channel="device"]').waitFor();
-    assert.equal(await row.locator('[data-channel="device"]').textContent(), 'Delivery status unavailable');
-    assert.equal(await row.locator('[data-channel="in_app"]').textContent(), 'delivered');
-    assert.equal(await row.locator('[data-ack]').count(), 1);
+    // The row opens its update in the pane, which carries the delivery lines and Acknowledge.
+    const pane = page.locator('#updatePane');
+    await pane.locator('[data-channel="device"]').waitFor();
+    assert.equal(await pane.locator('[data-channel="device"]').textContent(), 'Delivery status unavailable');
+    assert.equal(await pane.locator('[data-channel="in_app"]').textContent(), 'delivered');
+    assert.equal(await pane.locator('[data-ack]').count(), 1);
+    // The phone sheet is modal, so it closes before the band's Refresh is reachable.
+    const sheet = width === 390;
+    if (sheet) await page.locator('#closeUpdatePane').click();
     await page.getByRole('button', { name: 'Refresh', exact: true }).focus();
     await page.keyboard.press('Enter');
-    await row.locator('[data-channel="device"]').waitFor();
+    await row.locator('.row-toggle').waitFor();
     assert.equal(await page.evaluate(() => document.activeElement.id), 'retryRead');
-    assert.equal(await row.locator('[data-channel="device"]').textContent(), 'Delivery status unavailable');
+    if (sheet) await row.locator('.row-toggle').click();
+    await pane.locator('[data-channel="device"]').waitFor();
+    assert.equal(await pane.locator('[data-channel="device"]').textContent(), 'Delivery status unavailable');
   });
 }

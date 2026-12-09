@@ -21,5 +21,5 @@ test('routes are unique and navigation reaches existing pages', async () => {
   for (const [, asset] of routeEntries) {
     await access(new URL('../' + asset, import.meta.url));
   }
-  for (const item of navigationItems) assert.ok(routeContract.routes[item.href.split('?')[0]], item.href);
+  for (const item of navigationItems) assert.ok(routeContract.routes[item.href] || routeContract.redirects[item.href], item.href);
 });

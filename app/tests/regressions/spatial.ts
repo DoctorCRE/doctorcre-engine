@@ -155,7 +155,7 @@ export function surfaceFindings(browser: Browser) {
       }
     }
 
-    const radiusToken = /^(?:0|0px|inherit|initial|unset|revert|var\(--(?:radius-(?:1|2|3|round)|panel-radius)\))$/;
+    const radiusToken = /^(?:0|0px|inherit|initial|unset|revert|var\(--(?:radius-(?:1|2|3|4|round)|panel-radius)\))$/;
     const radii = [
       "border-radius",
       "border-top-left-radius",

@@ -4,12 +4,13 @@ import { createLiveClient } from "./live-client.js";
 import { resolveDealroomBoot } from "./boot-mode.js";
 import { mountNotificationBadge, mountPrefs } from "./shell.js";
 import { formatCalendarDate } from "./visual-system.js";
-import { fetchRead, mountAutoRefresh, mountLiveRefresh, updatedLabel } from "./auto-refresh.mjs";
+import { mountAutoRefresh, mountLiveRefresh, updatedLabel } from "./auto-refresh.mjs";
 import { mountLiveRefresh as subscribeLive } from "./ui-live-channel.generated.js";
-import { privateSession } from "./private-session.js";
+import { icon, pane, popover, sheet, tag } from "./ui-primitives.generated.js";
+import { TOUCH_LAYOUT } from "./touch-layout.js";
 import {
-  addDays, approach, calendarHref, calendarLayout, calendarPhase, centralMinutes, entriesByDay, entryWhen, localToday, motionDirection,
-  ownerNames, parseCalendarState, readCalendar, readMeetings, recordsFor, settleOpenDay, shortDay, stepAnchor, timelineBlocks, UNDATED, visibleRange,
+  addDays, calendarHref, calendarLayout, calendarPhase, entriesByDay, entryWhen, isPast, localToday, ownerNames,
+  parseCalendarState, readCalendar, readMeetings, recordsFor, settleOpenDay, shortDay, shownEntries, stepAnchor, UNDATED, visibleRange,
 } from "./calendar-model.js";
 
 const calendarUi = () => import("./ui-calendar-side-panel.generated.js");
@@ -18,44 +19,39 @@ const $ = (id) => document.getElementById(id);
 const { el, fragment } = dom(document);
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const PHONE_SHEET = window.matchMedia("(width <= 640px)");
-/** css/calendar.css spells these exactly: narrower than 1024px a day opens as a bottom sheet, and a phone or a turned touch screen reads month and week as an agenda. */
-const MODAL_SHEET = window.matchMedia("(width < 1024px)");
-const AGENDA = window.matchMedia("(max-width: 640px), (hover: none) and (pointer: coarse) and (max-width: 1023px) and (max-height: 500px)");
-// A phone opens on the agenda list; the month stays one tap away in the view switcher.
-const openingView = () => (PHONE_SHEET.matches ? "list" : "month");
+/** A phone reads Month and Week as rows by day and opens on List. */
+const PHONE = window.matchMedia(TOUCH_LAYOUT);
+/** Too narrow to dock the 400px pane beside the grid: a chosen day opens as a bottom sheet instead. */
+const SHEET = window.matchMedia(`${TOUCH_LAYOUT},(max-width:1023px)`);
+/** Wide enough that the pane opens on today when the page opens. */
+const WIDE = window.matchMedia("(min-width:1280px)");
+/** Too narrow for the view switch beside the stepper and Filter: Month, Week and List move into the Filter menu. */
+const NARROW = window.matchMedia("(max-width:359px)");
+const openingView = () => (PHONE.matches ? "list" : "month");
+/** A month day shows at most this many chips; more fold into "N more". */
+const MONTH_CHIPS = 3;
 
 /** One place holds what this page believes. */
 const view = {
   today: localToday(),
-  /** `state.day` is the open day and the only thing that opens the sheet. */
+  /** `state.day` is the chosen day; the pane always shows the chosen day, else today. */
   state: null,
-  listSearch: "",
-  painted: null,
+  paneOpen: false,
+  /** The open phone sheet and the control that opened it. */
+  sheet: null,
   focusEntry: null,
-  /** The day holding the grid's tab stop while no day is open. */
-  cursor: null,
-  /** Where focus goes back to when the open day closes. */
-  opener: null,
   result: { status: "loading" },
   meetings: { range: null, status: "off", entries: [], notes: [] },
   meetingSequence: 0,
-  /** Chip lines a month day holds under its number, measured from the grid; "+N more" sits beside the number. */
-  monthLines: 3,
+  /** How many chips a day holds under its date, measured from the grid; "N more" sits beside the date. */
+  fit: MONTH_CHIPS,
   byDay: new Map(),
   sequence: 0,
   refreshFailed: false,
+  filterMenu: null,
 };
 
 let client = null;
-let calendarList = null;
-let mountingList = null;
-
-/** The OS setting or the in-app toggle; either one stops programmatic motion. */
-function motionReduced() {
-  const media = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  return media || document.documentElement.getAttribute("data-motion") === "reduced";
-}
 
 function announce(text) {
   const live = $("calLive");
@@ -63,33 +59,22 @@ function announce(text) {
 }
 
 const KINDS = [
-  { type: "date", label: "Critical date", one: "critical date", many: "critical dates" },
-  { type: "meeting", label: "Meeting", one: "meeting", many: "meetings" },
-  { type: "tour", label: "Tour", one: "tour", many: "tours" },
+  { type: "date", label: "Critical date", many: "Critical dates" },
+  { type: "meeting", label: "Meeting", many: "Meetings" },
+  { type: "tour", label: "Tour", many: "Tours" },
 ];
 const typeLabel = entry => KINDS.find(kind => kind.type === entry.type).label;
-const entryTime = entry => entry.type === "meeting" ? entryWhen(entry, view.today) : "";
-const proposalLabel = entry => entry.status === "proposed" ? "Proposed" : "";
-const entryLabel = entry => [proposalLabel(entry), entry.label].filter(Boolean).join(" · ");
-const entryText = entry => [entryTime(entry), entryLabel(entry)].filter(Boolean).join(" ");
+const eventCount = count => `${count} ${count === 1 ? "event" : "events"}`;
+const dayRows = day => view.byDay.get(day) || [];
+const weekdayOf = day => WEEKDAYS[new Date(day).getUTCDay()];
+const dayHeading = day => `${weekdayOf(day)}, ${shortDay(day, view.today)}`;
+/** "9:30 AM" for a timed meeting, "All day" for everything else. */
+const clock = entry => entry.type === "meeting" && !entry.all_day ? entryWhen(entry, view.today) : "All day";
+/** The month chip's short time: "9:30a". */
+const chipTime = entry => entry.type === "meeting" && !entry.all_day ? entryWhen(entry, view.today).replace(/:00|\s/g, "").replace(/M$/, "").toLowerCase() : "";
 
-const proposalBadge = label => el("span", { "class": "cal-proposal" }, label);
-
-function entryLabelNodes(entry) {
-  const proposal = proposalLabel(entry);
-  return [proposal ? [proposalBadge(proposal), " · "] : "", entry.label];
-}
-
-function entryTextNodes(entry) {
-  const time = entryTime(entry);
-  return [time ? `${time} ` : "", entryLabelNodes(entry)];
-}
-
-/** "Deal Example lease", the template's for-line as plain text. */
-function forText(entry) {
-  const { word, records } = recordsFor(entry);
-  return [word, records.map(record => record.name).join(", ")].filter(Boolean).join(" ");
-}
+/** Outlook's compose form on a day; the partner's Outlook places it in their own time zone. */
+const newMeetingHref = day => `https://outlook.office.com/calendar/deeplink/compose?${new URLSearchParams({ startdt: `${day}T09:00:00`, enddt: `${day}T09:30:00` })}`;
 
 function recordLinks(entry) {
   const { word, records } = recordsFor(entry);
@@ -103,281 +88,252 @@ function recordLinks(entry) {
   ];
 }
 
-function entryChip(entry, { withDeal, overflow, place }) {
-  const near = approach(entry, view.today);
-  const byline = [forText(entry), ownerNames(entry)].filter(Boolean).join(" · ");
-  const text = [typeLabel(entry), entryText(entry), byline, near.label].filter(Boolean).join(" · ");
-  const proposal = proposalLabel(entry);
-  const label = proposal
-    ? [proposalBadge(proposal), el("span", { "class": "cal-chip-title" }, entry.label)]
-    : entryText(entry);
-  return el("li", { "data-overflow": overflow ? "true" : null, "data-place": place || null },
-    el("button", { "class": "cal-chip", "type": "button", "data-entry": entry.key, "data-day": entry.day, "data-kind": entry.type, "data-band": near.band, "aria-label": text, "title": entryText(entry) },
-      el("span", { "class": "cal-mark", "data-kind": entry.type, "aria-hidden": "true" }),
-      el("span", { "class": "cal-chip-label" }, label),
-      withDeal && byline ? el("span", { "class": "cal-chip-deal" }, byline) : "",
-    ),
+const recordNames = entry => recordsFor(entry).records.map(record => record.name).join(", ");
+
+function entryTags(entry) {
+  return [
+    entry.type === "date" ? tag("Critical date", "warn", true) : null,
+    entry.status === "proposed" ? tag("Proposed") : null,
+  ].filter(Boolean);
+}
+
+/** A month or week chip: title first, a type glyph before it and a meeting's time after it. */
+function entryChip(entry) {
+  const time = chipTime(entry);
+  return el("span", {
+    "class": "cal-chip", "data-entry": entry.key, "data-kind": entry.type,
+    "data-proposed": entry.status === "proposed" ? "true" : null, "data-past": isPast(entry, view.today) ? "true" : null,
+  },
+  el("span", { "class": "cal-glyph", "data-kind": entry.type, "aria-hidden": "true" }),
+  el("span", { "class": "cal-chip-label" }, entry.label),
+  time ? el("span", { "class": "cal-chip-time" }, time) : "",
   );
 }
 
-const moreButton = (day, more, readable) => more > 0
-  ? el("button", { "class": "cal-more", "type": "button", "data-more": day, "aria-label": `${more} more on ${readable}` },
-    "+",
-    more,
-    el("span", { "class": "cal-more-word" }, " more"),
-  ) : "";
-
-const dayRows = day => view.byDay.get(day) || [];
-
-function timelineHours() {
-  return Array.from({ length: 24 }, (_, hour) =>
-    el("li", { "data-hour": hour }, el("span", null, `${hour % 12 || 12} ${hour < 12 ? "AM" : "PM"}`)));
+function chipsFor(rows) {
+  const shown = PHONE.matches ? rows : rows.slice(0, view.fit);
+  return { shown, more: rows.length - shown.length };
 }
 
-/** Day view: untimed items in a band over an hour-by-hour timeline, meetings placed by start and length. */
-function dayTimeline(day, rows) {
-  const timed = timelineBlocks(rows);
-  const slot = Math.min(30, ...timed.map(({ start, end }) => end - start));
-  const blocks = timed.map(({ entry, start, end, column, columns }) =>
-    entryChip(entry, { withDeal: true, place: [start, end, column, columns].join(" ") }));
-  const now = day === view.today ? el("div", { "class": "cal-now", "aria-hidden": "true" }) : "";
-  return el("div", { "class": "cal-timeline", "data-slot": slot },
-    el("ol", { "class": "cal-hours", "aria-hidden": "true" }, timelineHours()),
-    el("ul", { "class": "cal-blocks" }, blocks),
-    now,
-  );
+const selectedDay = () => view.state.day ?? defaultDay();
+
+/** Today when it is shown, else the period's first day. */
+function defaultDay() {
+  const days = calendarLayout(view.state).days.filter(cell => cell.inMonth).map(cell => cell.day);
+  return days.includes(view.today) ? view.today : days[0];
 }
 
-/** A month cell shows the chips that fit and "+N more"; the rest stay for the phone agenda. A week shows every chip; a day puts timed ones on its timeline. */
 function dayCell(cell) {
-  const state = view.state;
-  const rows = cell.inMonth ? dayRows(cell.day) : [];
-  const shape = state.view;
-  const dated = rows.filter(entry => shape !== "day" || !entry.at || entry.all_day);
-  const selected = (state.day || view.today) === cell.day && cell.inMonth;
   const isToday = cell.day === view.today;
+  const number = el("span", { "class": "cal-day-num", "data-today": isToday ? "true" : null }, Number(cell.day.slice(8)));
+  if (!cell.inMonth) return el("div", { "class": "cal-day", "role": "gridcell", "data-day": cell.day, "data-out-month": "true" }, el("span", { "class": "cal-day-head" }, number));
+  const rows = dayRows(cell.day);
+  const { shown, more } = chipsFor(rows);
+  const selected = cell.day === selectedDay();
   const readable = formatCalendarDate(cell.day);
-  const count = rows.length ? ` · ${itemCount(rows)}` : "";
-  const chips = dated.map((entry, at) => entryChip(entry, { withDeal: shape !== "month", overflow: shape === "month" && at >= view.monthLines }));
-  const band = dated.length ? el("ul", { "class": "cal-chips" }, chips) : "";
-  return el("div", { "class": "cal-day", "role": "gridcell", "data-day": cell.day, "data-today": isToday, "data-out-month": !cell.inMonth, "aria-selected": selected },
-    el("button", { "class": "cal-day-open", "type": "button", "data-select-day": cell.day, "tabindex": selected ? 0 : -1, "aria-label": `${readable}${isToday ? " · today" : ""}${count}` },
-      el("span", { "class": "cal-day-weekday" }, WEEKDAYS[new Date(cell.day).getUTCDay()]),
-      el("span", { "class": "cal-day-num" }, Number(cell.day.slice(8))),
+  const label = [readable, isToday ? "today" : "", rows.length ? eventCount(rows.length) : "no events"].filter(Boolean).join(", ");
+  return el("div", { "class": "cal-day", "role": "gridcell", "data-day": cell.day, "data-out-month": "false", "aria-selected": String(selected) },
+    el("button", {
+      "class": `cal-day-open v2-day${selected ? " is-selected" : ""}`, "type": "button", "data-select-day": cell.day,
+      "tabindex": selected ? 0 : -1, "aria-label": label, "aria-controls": "calPaneHost",
+    },
+    el("span", { "class": "cal-day-head", "aria-hidden": "true" },
+      el("span", { "class": "cal-day-weekday" }, weekdayOf(cell.day)), number,
+      more > 0 ? el("span", { "class": "cal-more" }, String(more), el("span", { "class": "cal-more-word" }, " more")) : "",
     ),
-    shape === "month" ? moreButton(cell.day, dated.length - view.monthLines, readable) : "",
-    band,
-    shape === "day" ? dayTimeline(cell.day, rows) : "",
+    shown.length ? el("span", { "class": "cal-chips", "aria-hidden": "true" }, shown.map(entryChip)) : "",
+    ),
   );
-}
-
-const placeNow = () => $("calGrid").querySelector(".cal-now")?.style.setProperty("--at", String(centralMinutes(Date.now())));
-
-/** Fit whole title lines first, then show the byline if another line fits. */
-function fitBlockText(timeline) {
-  const fits = [...timeline.querySelectorAll(".cal-blocks .cal-chip-label")].map(label => {
-    const chip = label.parentElement;
-    const style = getComputedStyle(chip);
-    const room = Number.parseFloat(style.height)
-      - Number.parseFloat(style.borderTopWidth) - Number.parseFloat(style.borderBottomWidth)
-      - Number.parseFloat(style.paddingTop) - Number.parseFloat(style.paddingBottom);
-    const lines = Math.max(1, Math.floor(room / Number.parseFloat(getComputedStyle(label).lineHeight)));
-    return { label, room, lines };
-  });
-  fits.forEach(({ label, lines }) => label.style.setProperty("--lines", String(lines)));
-  const bylines = fits.flatMap(({ label, room }) => {
-    const byline = label.parentElement.querySelector(".cal-chip-deal");
-    if (!byline) return [];
-    const needed = Number.parseFloat(getComputedStyle(label).height) + Number.parseFloat(getComputedStyle(byline).lineHeight);
-    return [{ byline, hidden: needed > room }];
-  });
-  bylines.forEach(({ byline, hidden }) => { byline.hidden = hidden; });
-}
-
-/**
- * Places each meeting and the now-line, ends each meeting's name on its last
- * whole line, then scrolls: a day opens near 7 AM, or up to 135 minutes before
- * Now. A repaint of the same day keeps its scroll unless the timeline changed
- * height or scale. Positions go through CSSOM because the Worker's CSP refuses
- * a `style` attribute in markup.
- */
-function placeTimeline(grid, kept) {
-  const timeline = grid.querySelector(".cal-timeline");
-  if (!timeline) return;
-  timeline.closest(".cal-day").style.setProperty("--cal-slot", timeline.dataset.slot);
-  for (const block of timeline.querySelectorAll("[data-place]")) {
-    const [start, end, column, columns] = block.dataset.place.split(" ");
-    Object.entries({ start, end, col: column, cols: columns }).forEach(([name, value]) => block.style.setProperty(`--${name}`, value));
-  }
-  fitBlockText(timeline);
-  placeNow();
-  if (kept?.height === timeline.clientHeight && kept.slot === timeline.dataset.slot) { timeline.scrollTop = kept.top; return; }
-  const perMinute = timeline.querySelector(".cal-hours").offsetHeight / (24 * 60);
-  const now = view.state.anchor === view.today ? centralMinutes(Date.now()) : null;
-  const shown = timeline.clientHeight / perMinute;
-  // Leave room below Now for a meeting that starts there.
-  const lookBack = Math.min(135, Math.max(0, shown - 15));
-  const start = now !== null && (now < 7 * 60 || now > 7 * 60 + shown - 60) ? now - lookBack : 7 * 60 - 15;
-  timeline.scrollTop = Math.max(0, start) * perMinute;
 }
 
 function paintGrid(layout) {
   const grid = $("calGrid");
-  if (!grid) return;
-  const state = view.state;
-  const header = state.view !== "month" ? "" : el("div", { "class": "cal-week", "role": "row" },
-    WEEKDAYS.map((name) => el("div", { "class": "cal-weekday", "role": "columnheader" }, name)),
-  );
+  const header = el("div", { "class": "cal-week cal-weekdays", "role": "row" },
+    WEEKDAYS.map(name => el("div", { "class": "cal-weekday", "role": "columnheader" }, name)));
   const weeks = [];
   // eslint-disable-next-line no-restricted-syntax -- Calendar rendering advances seven days per iteration and will stop at layout.days.length; 0 reads.
   for (let start = 0; start < layout.days.length; start += 7) {
-    const cells = layout.days.slice(start, start + 7).map(dayCell);
-    weeks.push(el("div", { "class": "cal-week", "role": "row" }, cells));
+    weeks.push(el("div", { "class": "cal-week", "role": "row" }, layout.days.slice(start, start + 7).map(dayCell)));
   }
-  const direction = motionDirection(view.painted, state);
-  const shownDay = grid.dataset.view === "day" && grid.querySelector(".cal-day")?.dataset.day;
-  const timeline = shownDay === state.anchor && state.view === "day" && grid.querySelector(".cal-timeline");
-  const kept = timeline ? { top: timeline.scrollTop, height: timeline.clientHeight, slot: timeline.dataset.slot } : null;
-  grid.dataset.view = state.view;
+  grid.dataset.view = view.state.view;
+  grid.dataset.weeks = String(weeks.length);
   grid.replaceChildren(fragment(header, weeks));
-  const period = $("calPeriod");
-  if (period) period.textContent = layout.title;
-  placeTimeline(grid, kept);
-  // Restart the transition on every paint: removing the attribute and reading
-  // layout lets the same direction play twice in a row.
-  grid.removeAttribute("data-enter");
-  if (!motionReduced() && direction !== "none") {
-    void grid.offsetWidth;
-    grid.setAttribute("data-enter", direction === "enter" ? "zoom-in" : direction);
-  }
-  view.painted = { ...state };
-
-  $("calPrev")?.setAttribute("aria-label", `Previous ${state.view}`);
-  $("calNext")?.setAttribute("aria-label", `Next ${state.view}`);
 }
 
-function paintSelection() {
-  const chosen = view.state.day || view.cursor || view.today;
-  const cells = [...$("calGrid").querySelectorAll(".cal-day[data-out-month='false']")];
-  const selected = cells.find(cell => cell.dataset.day === chosen);
-  cells.forEach(cell => {
-    cell.setAttribute("aria-selected", String(cell === selected));
-    cell.querySelector(".cal-day-open").tabIndex = cell === (selected || cells[0]) ? 0 : -1;
-  });
-  paintSheet();
-}
-
-function measureMonthLines() {
-  const cell = $("calGrid").querySelector(".cal-day");
-  if (!cell || view.state.view !== "month" || AGENDA.matches) return view.monthLines;
-  const style = getComputedStyle(cell);
-  const room = cell.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom) - cell.querySelector(".cal-day-open").offsetHeight;
-  const line = parseFloat(style.getPropertyValue("--cal-chip")) + parseFloat(style.rowGap);
-  return Math.max(1, Math.floor(room / line));
-}
-
-const sheetMode = () => !view.state.day ? "closed" : MODAL_SHEET.matches ? "modal" : "beside";
-
-/** The sheet follows the open day and the phone query; nothing else opens, closes or swaps it. */
-function paintSheet() {
-  paintDayPanel(view.state.day);
-  const sheet = $("dayPanel");
-  const want = sheetMode();
-  const shown = !sheet.open ? "closed" : sheet.matches(":modal") ? "modal" : "beside";
-  if (want === shown) return;
-  const focused = document.activeElement;
-  if (sheet.open) sheet.close();
-  if (want === "modal") sheet.showModal();
-  else if (want === "beside") {
-    // show() moves focus into the sheet; beside the grid, focus stays where it was so the arrows keep moving days.
-    sheet.show();
-    if (focused && focused !== document.body) focused.focus({ preventScroll: true });
-    else document.activeElement?.blur();
-  }
-}
-
-function itemCount(rows) {
-  return KINDS.map(kind => {
-    const count = rows.filter(entry => entry.type === kind.type).length;
-    return count && `${count} ${count === 1 ? kind.one : kind.many}`;
-  }).filter(Boolean).join(" · ") || "0 items";
-}
-
-/** The one entry template: what it is and whose, what to do, what it is for, and when. */
-function dayList(rows) {
-  return el("ol", { "class": "cal-day-entries" },
-    rows.map(entry => {
-    const near = approach(entry, view.today);
-    const owner = ownerNames(entry);
-    const record = recordLinks(entry);
-    const when = entryWhen(entry, view.today);
-    const time = entry.type === "meeting" ? el("time", { datetime: entry.at }, when) : when;
-    return el("li", { "class": "cal-day-entry", "data-focus": entry.key === view.focusEntry, "data-band": near.band },
-        el("small", null,
-          el("span", { "class": "cal-pulse", "data-pulse": near.pulse, "aria-hidden": "true" }),
-          " ",
-          [typeLabel(entry), owner].filter(Boolean).join(" · "),
+/** List: the week as seven date buttons over its agenda, grouped by day. */
+function paintList(layout) {
+  const chosen = selectedDay();
+  $("calStrip").replaceChildren(fragment(layout.days.map(({ day }) => el("button", {
+    "class": `cal-strip-day v2-day${day === chosen ? " is-selected" : ""}`, "type": "button", "data-select-day": day,
+    "aria-pressed": String(day === chosen), "aria-label": `${formatCalendarDate(day)}${day === view.today ? ", today" : ""}, ${eventCount(dayRows(day).length)}`,
+  },
+  el("span", { "class": "cal-day-weekday" }, weekdayOf(day)),
+  el("span", { "class": "cal-day-num", "data-today": day === view.today ? "true" : null }, Number(day.slice(8))),
+  ))));
+  const days = layout.days.filter(({ day }) => dayRows(day).length || day === chosen);
+  $("calAgenda").replaceChildren(fragment(days.map(({ day }) => el("section", { "class": "cal-agenda-group", "data-day": day },
+    el("h2", { "class": "cal-agenda-day" }, dayHeading(day), day === view.today ? el("span", { "class": "v2-count" }, " Today") : ""),
+    dayRows(day).length ? el("ul", { "class": "cal-agenda-rows" }, dayRows(day).map(entry => el("li", null,
+      el("button", { "class": "cal-agenda-row v2-row", "type": "button", "data-entry": entry.key, "data-day": day, "data-past": isPast(entry, view.today) ? "true" : null },
+        el("span", { "class": "cal-agenda-time" }, clock(entry)),
+        el("span", { "class": "cal-agenda-main" },
+          el("span", { "class": "v2-row-title cal-chip-label" }, entry.label),
+          el("span", { "class": "v2-row-meta" }, entryTags(entry), el("span", { "class": "cal-agenda-record" }, [recordNames(entry), ownerNames(entry)].filter(Boolean).join(" · "))),
         ),
-        "\n      ",
-        el("h3", null, entryLabelNodes(entry)),
-        "\n      ",
-        record ? el("p", { "class": "cal-entry-for" }, record) : "",
-        "\n      ",
-        when ? el("p", { "class": "cal-entry-when" }, time) : "",
-      );
-  }),
-  );
+      ),
+    ))) : el("p", { "class": "cal-agenda-empty" }, "No events."),
+  ))));
 }
 
-const undatedText = count => `${count} without a date`;
+/** The pane and the sheet read one shape: the day's events in full, each linking its record. */
+function dayEntries(rows) {
+  return el("ol", { "class": "cal-day-entries" }, rows.map(entry => el("li", {
+    "class": "cal-day-entry", "data-entry": entry.key, "data-focus": entry.key === view.focusEntry ? "true" : null, "data-past": isPast(entry, view.today) ? "true" : null,
+  },
+  el("span", { "class": "cal-agenda-time" }, entry.type === "meeting" && !entry.all_day ? el("time", { datetime: entry.at }, clock(entry)) : clock(entry)),
+  el("div", null,
+    el("h3", null, entry.label),
+    el("p", { "class": "v2-row-meta" }, typeLabel(entry) === "Critical date" ? "" : typeLabel(entry), entryTags(entry), ownerNames(entry) ? el("span", null, ownerNames(entry)) : ""),
+    recordLinks(entry) ? el("p", { "class": "cal-entry-for" }, recordLinks(entry)) : "",
+    entry.type === "date" ? el("p", { "class": "cal-entry-when" }, entryWhen(entry, view.today)) : "",
+  ),
+  )));
+}
 
-function paintDayPanel(day) {
-  $("dayPanelTitle").textContent = day === UNDATED ? "Without a date" : day ? formatCalendarDate(day) : "Choose a day";
-  const body = $("dayPanelBody");
+function dayRecord(day) {
   const phase = calendarPhase(view.result);
   if (day === UNDATED) {
-    body.replaceChildren(fragment(el("ul", { "class": "cal-undated", "id": "calUndatedList" },
-      (view.result.undated || []).map(entry =>
-      el("li", null, el("b", null, entryLabelNodes(entry)), " · ", recordLinks(entry), " · Date unavailable")),
-    )));
-    return;
+    const undated = view.result.undated || [];
+    return {
+      eyebrow: `${undated.length} without a date`, title: "Without a date", facts: [],
+      renderDetails: body => body.append(el("ul", { "class": "cal-day-entries", "id": "calUndatedList" },
+        undated.map(entry => el("li", { "class": "cal-day-entry" }, el("div", null, el("h3", null, entry.label), el("p", { "class": "v2-row-meta" }, entryTags(entry)), el("p", { "class": "cal-entry-for" }, recordLinks(entry)), el("p", { "class": "cal-entry-when" }, "Date unavailable")))))),
+    };
   }
   const rows = dayRows(day);
-  if (phase === "unauthorized" || phase === "unavailable") {
-    body.textContent = "Calendar temporarily unavailable.";
-  } else if (rows.length) {
-    body.replaceChildren(fragment(
-      phase === "partial" ? el("p", null, "This day may be incomplete. Refresh to try again.") : "",
-      dayList(rows),
-    ));
-  } else {
-    body.textContent = phase === "loading" || phase === "reading" ? "Reading Calendar…"
-      : !day ? "Select a day to see its items."
-      : phase === "partial" ? "This day may be incomplete. Refresh to try again." : "No events scheduled.";
-  }
+  const status = phase === "unauthorized" || phase === "unavailable" ? "Calendar temporarily unavailable."
+    : phase === "loading" || phase === "reading" ? "Reading Calendar…"
+    : phase === "partial" ? "This day may be incomplete. Refresh to try again." : "";
+  return {
+    eyebrow: [rows.length ? eventCount(rows.length) : "Nothing scheduled", day === view.today ? "Today" : ""].filter(Boolean).join(" · "),
+    title: formatCalendarDate(day),
+    facts: [],
+    renderDetails: body => body.append(fragment(
+      status ? el("p", { "class": "cal-pane-status" }, status) : "",
+      rows.length ? dayEntries(rows) : status ? "" : el("p", { "class": "cal-pane-status" }, "No events scheduled."),
+    )),
+  };
 }
 
-const COMING_UP_DAYS = 14;
+function entryRecord(entry) {
+  const { records } = recordsFor(entry);
+  return {
+    eyebrow: [typeLabel(entry), ownerNames(entry)].filter(Boolean).join(" · "),
+    title: entry.label,
+    facts: [
+      { label: "Day", value: formatCalendarDate(entry.day) },
+      { label: "When", value: entry.type === "date" ? entryWhen(entry, view.today) : clock(entry) },
+      ...records.length ? [{ label: "For", value: recordNames(entry) }] : [],
+      ...entry.status === "proposed" ? [{ label: "Status", value: "Proposed" }] : [],
+    ],
+    openHref: records.find(record => record.url)?.url,
+  };
+}
 
-function paintComingUp() {
-  const last = addDays(view.today, COMING_UP_DAYS);
-  const dates = [...view.byDay.keys()].filter(date => date > view.today && date <= last).sort().slice(0, 5);
-  $("calComing").hidden = dates.length === 0;
-  $("calAgenda").replaceChildren(fragment(dates.map(date => {
-    const items = view.byDay.get(date).map(entry => el("span", { class: "cal-agenda-detail" },
-      entryTextNodes(entry),
-      el("small", null, [forText(entry), ownerNames(entry)].filter(Boolean).join(" · ")),
-    ));
-    return el("li", null,
-      el("button", { "class": "cal-agenda-item", "type": "button", "data-day": date },
-        el("time", { "datetime": date }, shortDay(date, view.today)),
-        el("span", { "class": "cal-agenda-details" }, items),
-      ),
-    );
+/** The pane's actions: a meeting on that day in Outlook, and a critical date through Quick Add. */
+function withActions(container, day) {
+  const actions = container.querySelector(".v2-pane-actions");
+  const meeting = el("a", { "class": "v2-btn v2-btn--secondary", "href": newMeetingHref(day === UNDATED ? view.today : day), "target": "_blank", "rel": "noopener" }, "New meeting");
+  const quickAdd = document.querySelector("[data-quick-add-trigger]");
+  const critical = el("button", { "class": "v2-btn v2-btn--quiet", "type": "button", "id": "calAddDate", "disabled": quickAdd && !quickAdd.disabled ? null : "" }, "Add critical date");
+  critical.addEventListener("click", () => document.querySelector("[data-quick-add-trigger]")?.click());
+  actions.append(meeting, critical);
+  container.querySelector(".v2-pane-band > button:last-child")?.setAttribute("aria-label", "Close day");
+  const body = container.querySelector(".v2-pane-body");
+  if (body) body.id = "dayPanelBody";
+  return container;
+}
+
+/** The docked pane follows the chosen day; a narrow screen uses the sheet instead. */
+function paintPane() {
+  const host = $("calPaneHost");
+  const docked = view.paneOpen && !SHEET.matches;
+  const toggle = $("calPaneToggle");
+  toggle.hidden = SHEET.matches;
+  toggle.setAttribute("aria-expanded", String(docked));
+  host.hidden = !docked;
+  if (!docked) { host.replaceChildren(); return; }
+  const day = selectedDay();
+  const focused = host.contains(document.activeElement) ? focusAddress(document.activeElement) : null;
+  const tab = host.querySelector('.v2-pane-band .v2-segment[aria-pressed="true"]')?.textContent === "Doc" ? "doc" : "details";
+  const panel = withActions(pane({ record: dayRecord(day), tab, onClose: closePane }), day);
+  panel.id = "dayPanel";
+  host.replaceChildren(panel);
+  if (focused) document.querySelector(focused)?.focus({ preventScroll: true });
+}
+
+const allEntries = () => [...(view.result?.entries || []), ...view.meetings.entries];
+
+/**
+ * The phone sheet shows a day, or one event of it, and repaints when a read lands. Closing hands focus back to its
+ * opener, found again by address because a repaint replaces it.
+ */
+function showSheet(target) {
+  const previous = view.sheet?.dialog;
+  const at = previous ? [...previous.querySelectorAll("a, button")].indexOf(document.activeElement) : -1;
+  const entry = target.entry && allEntries().find(row => row.key === target.entry);
+  const dialog = withActions(sheet({ record: entry ? entryRecord(entry) : dayRecord(target.day), onClose: () => {
+    dialog.remove();
+    if (view.sheet?.dialog !== dialog) return;
+    view.sheet = null;
+    if (target.opener) document.querySelector(target.opener)?.focus({ preventScroll: true });
+  } }), target.day);
+  dialog.id = "dayPanel";
+  view.sheet = { ...target, dialog };
+  previous?.remove();
+  document.body.append(dialog);
+  dialog.showModal();
+  if (at >= 0) [...dialog.querySelectorAll("a, button")][at]?.focus();
+}
+
+function closePane() {
+  view.paneOpen = false;
+  paintPane();
+  $("calGrid").querySelector(".cal-day-open.is-selected")?.focus();
+}
+
+function paintBand() {
+  const state = view.state;
+  for (const button of document.querySelectorAll("#calViewSwitch [data-view]")) button.setAttribute("aria-pressed", String(button.dataset.view === state.view));
+  for (const button of document.querySelectorAll("#calOwner [data-owner]")) button.setAttribute("aria-pressed", String(button.dataset.owner === state.owner));
+  const unit = state.view === "month" ? "month" : "week";
+  $("calPrev").setAttribute("aria-label", `Previous ${unit}`);
+  $("calNext").setAttribute("aria-label", `Next ${unit}`);
+  $("calFilter").setAttribute("aria-pressed", String(state.kinds.length > 0 || PHONE.matches && state.owner !== "both"));
+  $("calFilters").replaceChildren(fragment(state.kinds.map(type => {
+    const remove = el("button", { "type": "button", "data-remove-kind": type, "aria-label": `Remove filter: ${KINDS.find(kind => kind.type === type).many}` });
+    remove.append(icon("close"));
+    return el("span", { "class": "v2-chip" }, KINDS.find(kind => kind.type === type).many, remove);
   })));
   const missing = view.result.undated?.length ?? 0;
   $("calUndated").hidden = missing === 0;
-  $("calUndated").textContent = undatedText(missing);
+  $("calUndated").textContent = `${missing} without a date`;
+  $("calNewMeeting").href = newMeetingHref(selectedDay());
+}
+
+function paintNotices(phase) {
+  const notes = view.meetings.notes;
+  const notices = [view.refreshFailed ? el("div", { "class": "notice", "role": "status" },
+    el("p", null, "Calendar could not refresh. Try again."),
+    el("button", { "class": "v2-btn v2-btn--secondary", "type": "button", "id": "calRetry" }, "Retry"),
+  ) : "", notes.length ? el("div", { "class": "notice", "role": "status" }, notes.map(note => el("p", null, note))) : ""];
+  const failed = phase === "partial" || (phase === "reading" && view.result.failed.length) ? view.result.failed : [];
+  const names = failed.slice(0, 6).map(row => row.deal_name).join(", ");
+  const rest = failed.length > 6 ? ` and ${failed.length - 6} more` : "";
+  $("calNotices").replaceChildren(fragment(notices, failed.length ? el("div", { "class": "notice", "role": "status" },
+    el("p", null, failed.length, " of ", view.result.dealCount, " deals temporarily unavailable. "),
+    el("p", null, "Their dates are not on this calendar: ", names, rest, "."),
+  ) : ""));
 }
 
 const STATE_COPY = {
@@ -387,159 +343,83 @@ const STATE_COPY = {
   unavailable: "Calendar temporarily unavailable. Refresh to try again.",
 };
 
-function paintState(phase, periodRows) {
+function paintState(phase) {
+  const message = STATE_COPY[phase];
   const block = $("calState");
-  const unit = view.state.view;
-  const empty = ["ready", "empty"].includes(phase) && periodRows.length === 0;
-  const message = empty ? `Nothing this ${unit}.` : STATE_COPY[phase];
   block.hidden = !message;
   const signIn = phase === "unauthorized"
     ? [" ", el("a", { "href": `/auth/login?return_to=${encodeURIComponent(location.pathname + location.search)}` }, "Sign in")] : "";
   block.replaceChildren(fragment(message ? el("p", null, message, signIn) : ""));
 }
 
-function paintNotices(phase) {
-  const region = $("calNotices");
-  if (!region) return;
-  const notes = view.meetings.notes;
-  const notices = [view.refreshFailed ? el("div", { "class": "notice", "role": "status" },
-    el("p", null, "Calendar could not refresh. Try again."),
-    el("button", { "type": "button", "id": "calRetry" }, "Retry"),
-  ) : "", notes.length ? el("div", { "class": "notice notice-partial", "role": "status" }, notes.map(note => el("p", { "class": "notice-copy" }, note))) : ""];
-  if (phase !== "partial" && !(phase === "reading" && view.result.failed.length)) { region.replaceChildren(fragment(notices)); return; }
-  const failed = view.result.failed;
-  const names = failed.slice(0, 6).map((row) => row.deal_name).join(", ");
-  const rest = failed.length > 6 ? ` and ${failed.length - 6} more` : "";
-  region.replaceChildren(fragment([notices, el("div", { "class": "notice notice-partial", "role": "status" },
-    el("p", { "class": "notice-title" }, failed.length, " of ", view.result.dealCount, " deals temporarily unavailable"),
-    el("p", { "class": "notice-copy" }, "Their dates are not on this calendar: ", names, rest, "."),
-  )]));
-}
-
-const FOCUS_KEYS = { selectDay: "data-select-day", entry: "data-entry", more: "data-more", day: "data-day" };
+const FOCUS_KEYS = { selectDay: "data-select-day", entry: "data-entry", removeKind: "data-remove-kind" };
 
 /** A selector that finds the same control again after a repaint replaces it. */
 function focusAddress(node) {
-  if (node?.id === "calUndated") return "#calUndated";
-  const scope = node?.closest?.("#calGrid, #dayPanelBody, #calAgenda");
+  if (node?.id && ["calUndated", "calRetry"].includes(node.id)) return `#${node.id}`;
+  const scope = node?.closest?.("#calGrid, #calStrip, #calAgenda, #calPaneHost, #calFilters");
   const keys = Object.entries(FOCUS_KEYS).filter(([key]) => node?.dataset?.[key])
     .map(([key, attribute]) => `[${attribute}="${CSS.escape(node.dataset[key])}"]`);
   return scope && keys.length ? `#${scope.id} ${node.localName}${keys.join("")}` : null;
 }
 
-function showList() {
-  if (calendarList || mountingList) return mountingList;
-  const status = $("calListStatus");
-  status.textContent = "Reading Calendar List…";
-  mountingList = (async () => {
-    const session = privateSession();
-    const [identity, { mountCalendarList }] = await Promise.all([
-      session?.verify(), calendarUi(),
-    ]);
-    if (view.state.view !== "list") return;
-    if (!identity || session.revoked) throw new Error("Calendar List unavailable");
-    calendarList = mountCalendarList({
-      partner: identity.actor.slug,
-      formatDay: formatCalendarDate,
-      request: fetchRead,
-      onHistoryWrite: rememberListSearch,
-      updated: asOf => {
-        view.today = asOf;
-        $("calAsOf").textContent = updatedLabel(new Date().toISOString());
-      },
-    });
-  })().catch(() => {
-    if (view.state.view === "list") status.textContent = "Calendar List could not load. Refresh to try again.";
-  }).finally(() => { mountingList = null; });
-  return mountingList;
-}
-
 function render() {
-  const list = view.state.view === "list";
-  $("calListLayout").hidden = !list;
-  for (const id of ["calPrev", "calNext", "calGrid", "calState", "calNotices"]) $(id).hidden = list;
-  document.querySelectorAll("#calViewSwitch [data-view]").forEach(button => {
-    button.setAttribute("aria-pressed", String(button.dataset.view === view.state.view));
-  });
-  if (list) {
-    $("calGrid").dataset.view = "list";
-    $("calPeriod").textContent = "Calendar List";
-    $("calCount").textContent = "";
-    $("calUndated").hidden = $("calComing").hidden = true;
-    paintSheet();
-    if (!calendarList) $("calAsOf").textContent = "";
-    void showList();
-    return;
-  }
-  if (calendarList) {
-    calendarList.dispose();
-    calendarList = null;
-  }
+  const state = view.state;
   const focused = focusAddress(document.activeElement);
   const phase = calendarPhase(view.result);
-  const layout = calendarLayout(view.state);
+  const layout = calendarLayout(state);
+  const list = state.view === "list";
   const shown = ["ready", "partial", "reading", "empty"].includes(phase);
-  view.byDay = shown ? entriesByDay([...(view.result.entries || []), ...view.meetings.entries]) : new Map();
-  paintNotices(phase);
+  view.byDay = shown ? entriesByDay(shownEntries([...(view.result.entries || []), ...view.meetings.entries], state)) : new Map();
   const periodRows = layout.days.flatMap(cell => cell.inMonth ? dayRows(cell.day) : []);
-  const count = $("calCount");
-  const total = ["ready", "partial", "empty"].includes(phase) ? itemCount(periodRows) : "";
-  if (count.textContent !== total) count.textContent = total;
-  paintState(phase, periodRows);
-  paintComingUp();
+  $("calPeriod").textContent = layout.title;
+  const total = ["ready", "partial", "empty"].includes(phase) ? eventCount(periodRows.length) : "";
+  if ($("calCount").textContent !== total) $("calCount").textContent = total;
+  paintBand();
+  paintNotices(phase);
+  paintState(phase);
   $("calAsOf").textContent = ["ready", "partial"].includes(view.result.status) ? updatedLabel(view.updatedAt) : "";
-  const gridNode = $("calGrid");
-  gridNode.setAttribute("aria-busy", String(phase === "loading" || phase === "reading"));
-  if (phase === "unauthorized" || phase === "unavailable") {
-    if (gridNode) gridNode.replaceChildren();
-    view.painted = null;
-  } else {
+  const grid = $("calGrid");
+  grid.setAttribute("aria-busy", String(phase === "loading" || phase === "reading"));
+  const failed = phase === "unauthorized" || phase === "unavailable";
+  grid.hidden = list || failed;
+  $("calStrip").hidden = !list;
+  $("calAgenda").hidden = !list || failed;
+  if (list) paintList(layout);
+  else if (failed) grid.replaceChildren();
+  else {
     paintGrid(layout);
+    // The fit depends on the rows just painted: a week holds more than a month, a six-week month less than five.
+    const fit = measureFit();
+    if (fit !== view.fit) { view.fit = fit; paintGrid(layout); }
   }
-  paintSelection();
-  if (focused) document.querySelector(focused)?.focus({ preventScroll: true });
-}
-
-function rememberListSearch() {
-  if (view.state?.view === "list") view.listSearch = location.search;
+  paintPane();
+  // A closed sheet's close event lands a task later; repainting it before then would reopen it.
+  if (view.sheet?.dialog.open) showSheet(view.sheet);
+  else if (focused) document.querySelector(focused)?.focus({ preventScroll: true });
 }
 
 function go(target, { push = true } = {}) {
   const before = view.state;
   const next = settleOpenDay(target);
-  rememberListSearch();
   view.state = next;
-  const href = calendarHref(next, view.listSearch);
+  const href = calendarHref(next);
   if (`${location.pathname}${location.search}` !== href) {
     if (push) history.pushState({ calendar: true }, "", href);
     else history.replaceState({ calendar: true }, "", href);
-    rememberListSearch();
   }
   const moved = !before || before.view !== next.view || before.anchor !== next.anchor;
-  if (moved) {
-    showView();
-  }
-  else paintSelection();
-  const periodText = $("calPeriod")?.textContent || "";
-  if (moved) announce(`${periodText}. ${next.view[0].toUpperCase()}${next.view.slice(1)} view.`);
-}
-
-function showView() {
-  if (view.state.view === "list") render();
-  else if (client && view.result.status === "loading") void load();
-  else {
-    void loadMeetings();
-    render();
-  }
+  if (moved) void loadMeetings();
+  render();
+  if (moved) announce(`${$("calPeriod").textContent}. ${next.view[0].toUpperCase()}${next.view.slice(1)} view.`);
 }
 
 const inPeriod = day => settleOpenDay({ ...view.state, day }).day === day;
 
 function announceDay(day) {
-  if (day === UNDATED) { announce(`${undatedText(view.result.undated?.length ?? 0)}.`); return; }
-  const rows = dayRows(day);
+  if (day === UNDATED) { announce(`${view.result.undated?.length ?? 0} without a date.`); return; }
   const incomplete = calendarPhase(view.result) === "partial" ? " This day may be incomplete." : "";
-  announce(`${formatCalendarDate(day)}: ${itemCount(rows)}.${incomplete}`);
+  announce(`${formatCalendarDate(day)}: ${eventCount(dayRows(day).length)}.${incomplete}`);
 }
 
 function refreshSelectedDeal(dealId) {
@@ -549,131 +429,161 @@ function refreshSelectedDeal(dealId) {
   });
 }
 
-/** Every control that opens a day comes here. Opening replaces history unless the period moves. */
-function openDay(day, { entry = null } = {}) {
-  view.opener = focusAddress(document.activeElement);
+/** Every control that chooses a day comes here. Choosing replaces history unless the period moves. */
+function chooseDay(day, { entry = null, open = true } = {}) {
+  const opener = focusAddress(document.activeElement);
   view.focusEntry = entry;
-  if (day !== UNDATED) view.cursor = day;
-  const currentEntry = view.result?.entries?.find(row => row.key === entry);
+  const currentEntry = allEntries().find(row => row.key === entry);
   selectDocRecord(currentEntry?.deal_id ? "deal" : null, currentEntry?.deal_id);
   if (currentEntry?.deal_id) refreshSelectedDeal(currentEntry.deal_id);
-  const shown = inPeriod(day);
+  const shown = day === UNDATED || inPeriod(day);
+  if (open && !SHEET.matches) view.paneOpen = true;
   go({ ...view.state, day, anchor: shown ? view.state.anchor : day }, { push: !shown });
-  if (entry) $("dayPanel").querySelector('[data-focus="true"] a[data-entry]')?.focus();
+  if (open && SHEET.matches) showSheet({ day, entry: currentEntry && view.state.view === "list" ? entry : null, opener });
+  else if (entry) $("calPaneHost").querySelector(`[data-entry="${CSS.escape(entry)}"] a`)?.focus();
   announceDay(day);
 }
 
-/** Arrow keys move the grid's tab stop, turning the period when they leave it. */
-function moveCursor(day) {
-  view.cursor = day;
-  if (inPeriod(day)) paintSelection();
-  else go({ ...view.state, anchor: day });
-  $("calGrid").querySelector(`.cal-day-open[data-select-day="${day}"]`)?.focus();
-  announceDay(day);
-}
-
-/** Today opens the Day view of today and puts the tab stop on it without opening its sheet. */
+/** Today moves the shown period to today and chooses it. */
 function showToday() {
-  view.opener = null;
   view.focusEntry = null;
-  view.cursor = view.today;
-  go({ view: "day", day: null, anchor: view.today });
-  $("calGrid").querySelector(`.cal-day-open[data-select-day="${view.today}"]`)?.focus();
+  go({ ...view.state, day: null, anchor: view.today });
+  const target = view.state.view === "list" ? $("calStrip") : $("calGrid");
+  target.querySelector(`[data-select-day="${view.today}"]`)?.focus();
   announceDay(view.today);
 }
 
-/** Closing hands focus back to the control that opened the day, else to a day still shown. */
-function closeDay() {
-  const day = view.state.day;
-  if (!day) return;
-  const opener = view.opener;
-  view.opener = null;
-  view.focusEntry = null;
-  view.cursor = null;
-  go({ ...view.state, day: null }, { push: false });
-  const days = [...$("calGrid").querySelectorAll(".cal-day[data-out-month='false'] .cal-day-open")].filter(button => button.checkVisibility());
-  const fromOpener = opener && document.querySelector(opener);
-  const target = (fromOpener?.checkVisibility() && fromOpener)
-    || days.find(button => button.dataset.selectDay === day) || days.find(button => button.dataset.selectDay === view.today) || days[0];
-  if (target?.matches(".cal-day-open")) {
-    view.cursor = target.dataset.selectDay;
-    paintSelection();
-  }
-  target?.focus();
+/** Days an arrow key moves the choice; Up and Down move a week in the grid. */
+const arrowStep = (key, list) => ({ ArrowLeft: -1, ArrowRight: 1, ArrowUp: list ? 0 : -7, ArrowDown: list ? 0 : 7 }[key]);
+
+/** The kinds to show, and on a phone, where the band has no room for it, the owner scope too. */
+function toggleFilter() {
+  const filter = $("calFilter");
+  if (view.filterMenu) { view.filterMenu.close(); view.filterMenu = null; return; }
+  // A band segment hidden at this width is offered here as a radio that presses it.
+  const mirrored = [NARROW.matches && "calViewSwitch", PHONE.matches && "calOwner"].filter(Boolean);
+  const radios = mirrored.flatMap(group => [...document.querySelectorAll(`#${group} .v2-segment`)].map(segment => el("button", {
+    "class": "v2-menu-item", "type": "button", "role": "menuitemradio", "data-group": group,
+    "aria-checked": segment.getAttribute("aria-pressed"),
+  }, segment.textContent)));
+  const menu = el("div", { "class": "cal-filter-menu", "role": "menu", "aria-label": "Filter" }, radios, KINDS.map(kind => el("button", {
+    "class": "v2-menu-item", "type": "button", "role": "menuitemcheckbox", "data-kind": kind.type,
+    "aria-checked": String(view.state.kinds.includes(kind.type)),
+  }, kind.many)));
+  menu.addEventListener("click", event => {
+    const radio = event.target.closest("[data-group]");
+    if (radio) {
+      const peers = [...menu.querySelectorAll(`[data-group="${radio.dataset.group}"]`)];
+      for (const item of peers) item.setAttribute("aria-checked", String(item === radio));
+      $(radio.dataset.group).querySelectorAll(".v2-segment")[peers.indexOf(radio)].click();
+      return;
+    }
+    const item = event.target.closest("[data-kind]");
+    if (!item) return;
+    const kinds = view.state.kinds.includes(item.dataset.kind) ? view.state.kinds.filter(kind => kind !== item.dataset.kind) : [...view.state.kinds, item.dataset.kind];
+    item.setAttribute("aria-checked", String(kinds.includes(item.dataset.kind)));
+    go({ ...view.state, kinds: KINDS.map(kind => kind.type).filter(type => kinds.includes(type)) }, { push: false });
+  });
+  menu.addEventListener("keydown", event => {
+    const items = [...menu.querySelectorAll("button")];
+    const at = items.indexOf(document.activeElement);
+    const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+    if (step) { event.preventDefault(); items[(at + step + items.length) % items.length].focus(); }
+  });
+  const opened = popover(filter, menu);
+  view.filterMenu = { close: () => { opened.close(); view.filterMenu = null; } };
+  menu.parentElement.addEventListener("toggle", () => { if (!menu.parentElement?.matches(":popover-open")) view.filterMenu = null; });
+  menu.querySelector("button").focus();
 }
 
-/** Days an arrow key moves the cursor; Up and Down move a row, and a Day view row is one day. */
-const arrowStep = (key, shown) => {
-  const row = shown === "day" ? 1 : 7;
-  return { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -row, ArrowDown: row }[key];
-};
-
 function wire() {
-  $("calViewSwitch")?.addEventListener("click", (event) => {
+  $("calPrev").append(icon("left"));
+  $("calNext").append(icon("right"));
+  $("calPaneToggle").append(icon("pane"));
+  $("calToday").prepend(icon("calendar"));
+  $("calFilter").prepend(icon("filter"));
+  $("calRefresh").append(icon("refresh"));
+  $("calViewSwitch").addEventListener("click", event => {
     const button = event.target.closest("button[data-view]");
     if (!button || button.dataset.view === view.state.view) return;
-    const selected = $("calGrid")?.querySelector('[aria-selected="true"][data-out-month="false"]');
-    go({ ...view.state, view: button.dataset.view, anchor: selected?.dataset.day || view.state.anchor });
+    go({ ...view.state, view: button.dataset.view, anchor: view.state.day && view.state.day !== UNDATED ? view.state.day : view.state.anchor });
   });
-  $("calPrev")?.addEventListener("click", () => go(stepAnchor(view.state, -1)));
-  $("calNext")?.addEventListener("click", () => go(stepAnchor(view.state, 1)));
-  $("calToday")?.addEventListener("click", showToday);
-  $("calUndated")?.addEventListener("click", () => openDay(UNDATED));
-  // eslint-disable-next-line no-restricted-syntax -- Moves the now-line once a minute; it reads nothing.
-  setInterval(placeNow, 60_000);
-  $("calRefresh")?.addEventListener("click", () => refreshCalendar());
-  const sheet = $("dayPanel");
-  $("dayPanelClose")?.addEventListener("click", closeDay);
-  // A phone's back gesture asks the modal sheet to close; the open day decides, so the dialog never closes itself.
-  sheet.addEventListener("cancel", (event) => { event.preventDefault(); closeDay(); });
-  sheet.addEventListener("click", (event) => { if (event.target === sheet) closeDay(); });
-  // Escape inside the page, or with nothing focused, closes the open day and goes no further, so a menu outside it keeps its own Escape.
-  document.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape" || event.defaultPrevented || !view.state.day) return;
+  $("calOwner").addEventListener("click", event => {
+    const button = event.target.closest("button[data-owner]");
+    if (button && button.dataset.owner !== view.state.owner) go({ ...view.state, owner: button.dataset.owner }, { push: false });
+  });
+  $("calFilter").addEventListener("click", toggleFilter);
+  $("calFilters").addEventListener("click", event => {
+    const remove = event.target.closest("[data-remove-kind]");
+    if (!remove) return;
+    go({ ...view.state, kinds: view.state.kinds.filter(kind => kind !== remove.dataset.removeKind) }, { push: false });
+    ($("calFilters").querySelector("[data-remove-kind]") || $("calFilter")).focus();
+  });
+  $("calPrev").addEventListener("click", () => go(stepAnchor({ ...view.state, day: null }, -1)));
+  $("calNext").addEventListener("click", () => go(stepAnchor({ ...view.state, day: null }, 1)));
+  $("calToday").addEventListener("click", showToday);
+  $("calUndated").addEventListener("click", () => chooseDay(UNDATED));
+  $("calRefresh").addEventListener("click", () => refreshCalendar());
+  $("calPaneToggle").addEventListener("click", () => {
+    view.paneOpen = !view.paneOpen;
+    paintPane();
+    if (view.paneOpen) $("calPaneHost").querySelector(".v2-pane-band button")?.focus();
+  });
+  // Escape inside the page closes the docked pane and goes no further, so a menu outside it keeps its own Escape.
+  document.addEventListener("keydown", event => {
+    if (event.key !== "Escape" || event.defaultPrevented || !view.paneOpen || SHEET.matches) return;
     if (event.target !== document.body && !$("main").contains(event.target)) return;
     event.preventDefault();
-    event.stopPropagation();
-    closeDay();
+    closePane();
   });
-  MODAL_SHEET.addEventListener("change", paintSheet);
+  SHEET.addEventListener("change", () => { view.sheet?.dialog.close(); paintPane(); });
+  PHONE.addEventListener("change", render);
   new ResizeObserver(() => {
     if (view.state.view === "list") return;
-    const timeline = $("calGrid").querySelector(".cal-timeline");
-    if (timeline) { fitBlockText(timeline); return; }
-    const lines = measureMonthLines();
-    if (lines !== view.monthLines) { view.monthLines = lines; render(); }
+    const fit = measureFit();
+    if (fit !== view.fit) { view.fit = fit; render(); }
   }).observe($("calGrid"));
-  $("calNotices")?.addEventListener("click", (event) => {
+  $("calNotices").addEventListener("click", event => {
     if (event.target.closest("#calRetry")) refreshCalendar();
   });
-
-  $("calGrid")?.addEventListener("click", (event) => {
-    const chip = event.target.closest(".cal-chip");
-    if (chip) { openDay(chip.dataset.day, { entry: chip.dataset.entry }); return; }
-    const more = event.target.closest(".cal-more");
-    if (more) { openDay(more.dataset.more); return; }
-    // Anywhere on a day opens it, empty or not; its number button stays the keyboard's way in.
-    const cell = event.target.closest(".cal-day");
-    if (cell) openDay(cell.dataset.day);
+  for (const id of ["calGrid", "calStrip"]) {
+    $(id).addEventListener("click", event => {
+      const day = event.target.closest("[data-select-day]");
+      if (!day) return;
+      if (id === "calStrip") {
+        chooseDay(day.dataset.selectDay, { open: !SHEET.matches });
+        $("calAgenda").querySelector(`[data-day="${day.dataset.selectDay}"]`)?.scrollIntoView({ block: "start" });
+      } else chooseDay(day.dataset.selectDay);
+    });
+    $(id).addEventListener("keydown", event => {
+      const day = event.target.closest("[data-select-day]");
+      const step = arrowStep(event.key, id === "calStrip");
+      if (!day || !step) return;
+      event.preventDefault();
+      chooseDay(addDays(day.dataset.selectDay, step), { open: false });
+      $(id).querySelector(`[data-select-day="${view.state.day}"]`)?.focus();
+    });
+  }
+  $("calAgenda").addEventListener("click", event => {
+    const row = event.target.closest(".cal-agenda-row");
+    if (row) chooseDay(row.dataset.day, { entry: row.dataset.entry });
   });
-  $("calGrid")?.addEventListener("keydown", (event) => {
-    const open = event.target.closest(".cal-day-open");
-    const step = arrowStep(event.key, view.state.view);
-    if (!open || !step) return;
-    event.preventDefault();
-    moveCursor(addDays(open.dataset.selectDay, step));
-  });
-  $("calAgenda")?.addEventListener("click", (event) => {
-    const item = event.target.closest(".cal-agenda-item");
-    if (item) openDay(item.dataset.day);
-  });
-
   window.addEventListener("popstate", () => {
     view.state = parseCalendarState(location.search, view.today, openingView());
-    rememberListSearch();
-    view.opener = null;
-    showView();
+    void loadMeetings();
+    render();
   });
+}
+
+/** Whole chips a day holds under its date: at most three in a month, as many as fit in a week. */
+function measureFit() {
+  const cell = $("calGrid").querySelector(".cal-day-open");
+  if (!cell || PHONE.matches) return view.fit;
+  const style = getComputedStyle(cell);
+  const gap = parseFloat(style.rowGap);
+  const room = cell.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom) - cell.querySelector(".cal-day-head").offsetHeight;
+  const fit = Math.max(0, Math.floor(room / (parseFloat(style.getPropertyValue("--cal-chip")) + gap)));
+  return view.state.view === "month" ? Math.min(MONTH_CHIPS, fit) : fit;
 }
 
 const sameRange = (a, b) => a?.from === b.from && a?.to === b.to;
@@ -691,11 +601,6 @@ async function loadMeetings() {
 }
 
 async function load() {
-  if (view.state.view === "list") {
-    if (calendarList) return calendarList.refresh();
-    await showList();
-    return Boolean(calendarList);
-  }
   const sequence = ++view.sequence;
   const showingResults = ["ready", "partial"].includes(view.result.status);
   // Every load reads the shown period's meetings alongside the dates, so the page paints once.
@@ -731,7 +636,6 @@ async function load() {
   const selected = pageDocContext?.snapshot().selected;
   if (selected?.kind === "deal" && result.status === "ready") refreshSelectedDeal(selected.id);
   if (["ready", "partial"].includes(result.status) && !meetingsFailed) view.updatedAt = new Date().toISOString();
-  view.painted = null;
   render();
   announce(meetingsFailed ? "Calendar could not refresh. Try again." : STATE_COPY[calendarPhase(result)] || "");
   return result.status === "ready" && !meetingsFailed;
@@ -755,20 +659,15 @@ function liveCalendarClient() {
 async function boot() {
   const resolved = resolveDealroomBoot(globalThis.location || { hostname: "", search: "" });
   mountPrefs();
-
   view.state = parseCalendarState(location.search, view.today, openingView());
-  rememberListSearch();
-  if (view.state.view !== "list") history.replaceState({ calendar: true }, "", calendarHref(view.state));
+  view.paneOpen = !SHEET.matches && (WIDE.matches || Boolean(view.state.day));
+  history.replaceState({ calendar: true }, "", calendarHref(view.state));
   wire();
   render();
   client = resolved.mode === "live" ? liveCalendarClient() : await (await import("./fixture-client.js")).createFixtureClient(resolved.options);
   mountNotificationBadge(client);
   await refreshCalendar();
-  mountAutoRefresh({
-    document, window: globalThis.window, refresh: refreshCalendar,
-    periodic: false,
-    shouldRefresh: () => view.state.view !== "list" || view.today !== localToday(),
-  });
+  mountAutoRefresh({ document, window: globalThis.window, refresh: refreshCalendar, periodic: false });
 }
 
 const { refresh: refreshCalendar } = mountLiveRefresh({

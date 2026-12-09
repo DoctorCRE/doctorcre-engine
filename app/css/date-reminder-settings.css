@@ -1,5 +1,4 @@
-/* Contract-date warning and morning phone summary settings: token-only styles
- * for light and dark themes at phone (390px) and desktop (1440px) widths. */
+/* Contract-date warning and morning phone summary settings, inside the Settings column. */
 
 #dateReminderSettings:not(:empty) {
   display: grid;
@@ -13,15 +12,15 @@
 
 .date-reminder-settings__note {
   margin: 0;
-  color: var(--fg-muted);
-  font-size: var(--font-size-1);
-  line-height: var(--line-height-body);
+  color: var(--fg-2);
+  font-size: var(--font-size-small);
+  line-height: var(--line-height-small);
 }
 
 .date-reminder-settings__meta {
   margin: 0;
-  color: var(--fg-muted);
-  font-size: var(--font-size-1);
+  color: var(--fg-2);
+  font-size: var(--font-size-small);
   line-height: var(--line-height-body);
 }
 
@@ -41,21 +40,7 @@ label.date-reminder-settings__row {
   min-height: var(--touch);
 }
 
-.date-reminder-settings__input,
-.date-reminder-settings__time {
-  box-sizing: border-box;
-  max-width: 100%;
-  min-height: var(--touch);
-  padding: var(--space-1) var(--space-3);
-  border: var(--hairline-width) solid color-mix(in srgb, var(--fg-quiet) 75%, var(--surface-1));
-  border-radius: var(--radius-2);
-  background: var(--surface-1);
-  color: var(--fg);
-  font: var(--font-weight-regular) var(--font-size-2) / 1.2 var(--font-text);
-  font-variant-numeric: tabular-nums;
-  transition: border-color var(--duration-hover) var(--ease-out);
-}
-
+/* The fields take the Settings v2 field; only their widths are set here. */
 .date-reminder-settings__input {
   width: 13.5rem;
 }
@@ -64,35 +49,10 @@ label.date-reminder-settings__row {
   width: 9.5rem;
 }
 
-.date-reminder-settings__input::placeholder {
-  color: var(--fg-muted);
-  opacity: 1;
-}
-
-@media (hover: hover) {
-  .date-reminder-settings__input:not(:disabled):hover,
-  .date-reminder-settings__time:not(:disabled):hover {
-    border-color: var(--fg-quiet);
-  }
-}
-
-/* An invalid field shows its error as an edge, so the focus ring stays the only outline. */
-.date-reminder-settings__input[aria-invalid="true"],
-.date-reminder-settings__time[aria-invalid="true"] {
-  border-color: var(--status-danger);
-  box-shadow: inset 0 0 0 var(--hairline-width) var(--status-danger);
-}
-
-.date-reminder-settings__input:disabled,
-.date-reminder-settings__time:disabled {
-  color: var(--fg-muted);
-  border-style: dashed;
-}
-
 .date-reminder-settings__field-error,
 .date-reminder-settings__alert {
-  color: var(--status-danger-ink);
-  font-size: var(--font-size-1);
+  color: var(--danger-ink);
+  font-size: var(--font-size-small);
   line-height: var(--line-height-body);
   overflow-wrap: anywhere;
 }

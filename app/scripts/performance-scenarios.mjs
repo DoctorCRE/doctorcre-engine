@@ -48,11 +48,11 @@ export async function applyPhoneProfile(context, page) {
 }
 
 export const screens = [
-  { id: 'home', route: '/', ready: '.home-slice [data-inbox-row] h3 a:visible', tap: '.home-slice [data-inbox-row] h3 a:visible', complete: () => Boolean(document.querySelector('.home-inline-review')) },
+  { id: 'home', route: '/', ready: '[data-inbox-row] > .home-move-row:visible', tap: '[data-inbox-row] > .home-move-row:visible', complete: () => document.querySelector('.home-focus dialog.v2-sheet[open] .home-inline-review') !== null },
   { id: 'deals', route: '/deals', ready: '.kanban-card[data-id="d23"] .card-open', tap: '.kanban-card[data-id="d23"] .card-open', complete: () => document.querySelector('#detailUpdateForm')?.getClientRects().length > 0 },
   { id: 'vendors', route: '/vendors?all=true', ready: '.record-row', tap: '.record-row', complete: () => document.querySelector('#recordPanel')?.getClientRects().length > 0 },
   { id: 'tours', route: toursRoute, ready: tourSummary, tap: tourSummary, complete: () => Boolean(document.querySelector('.tour-plan[open] [aria-label="Tour stops"] li')) },
-  { id: 'relationships', route: '/relationships', ready: '#networkNodes [data-node="party:demo-lender"]', tap: '#networkNodes [data-node="party:demo-lender"]', complete: () => document.querySelector('.relationship-dialog')?.getClientRects().length > 0 },
+  { id: 'relationships', route: '/relationships', ready: '#networkNodes [data-node="party:demo-lender"]', tap: '#networkNodes [data-node="party:demo-lender"]', complete: () => document.querySelector('#networkDetail')?.getClientRects().length > 0 },
   { id: 'invoices', route: '/invoices', ready: '[data-invoice]', tap: '#invoiceAging [data-age="2"]', complete: () => document.querySelectorAll('[data-invoice]').length === 1 },
 ];
 

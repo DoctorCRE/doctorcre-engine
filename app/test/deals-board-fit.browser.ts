@@ -107,39 +107,27 @@ async function openBoard(page: Page, view: "board" | "list" | "national" = "boar
   return server;
 }
 
-// Words in deal names and phase names that the browser split across two lines.
+// Words in deal names and lane names that the browser split across two lines.
 const splitWords = (page: Page) =>
   page.evaluate(() =>
-    [...document.querySelectorAll(".kanban-card .card-open, .kanban-column > h3 button > span")].flatMap((element) =>
-      [...(element.textContent ?? "").matchAll(/\S+/g)].flatMap((word) => {
-        const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
-        const range = document.createRange();
-        for (let offset = 0, node = walker.nextNode(); node; node = walker.nextNode()) {
-          const length = node.textContent?.length ?? 0;
-          if (word.index >= offset && word.index < offset + length) {
-            range.setStart(node, word.index - offset);
-            range.setEnd(node, Math.min(length, word.index - offset + word[0].length));
+    [...document.querySelectorAll(".kanban-card .v2-card-title, .v2-lane-heading span:not(.v2-count)")].flatMap(
+      (element) =>
+        [...(element.textContent ?? "").matchAll(/\S+/g)].flatMap((word) => {
+          const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+          const range = document.createRange();
+          for (let offset = 0, node = walker.nextNode(); node; node = walker.nextNode()) {
+            const length = node.textContent?.length ?? 0;
+            if (word.index >= offset && word.index < offset + length) {
+              range.setStart(node, word.index - offset);
+              range.setEnd(node, Math.min(length, word.index - offset + word[0].length));
+            }
+            offset += length;
           }
-          offset += length;
-        }
-        return new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size > 1 ? [word[0]] : [];
-      }),
+          return new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size > 1 ? [word[0]] : [];
+        }),
     ),
   );
 
-const phaseLines = (page: Page) =>
-  page
-    .locator(".kanban-column > h3 button")
-    .evaluateAll((buttons) =>
-      buttons.map((button) => [
-        button.getAttribute("aria-label"),
-        [...button.children].every(
-          (part) => part.getBoundingClientRect().height < 1.8 * Number.parseFloat(getComputedStyle(part).fontSize),
-        ),
-      ]),
-    );
-
-const todayState = (page: Page) => page.locator(".app-layout").getAttribute("data-today");
 const sidewaysFit = (page: Page) =>
   page.evaluate(() => ({
     board:
@@ -147,7 +135,7 @@ const sidewaysFit = (page: Page) =>
     page: document.documentElement.scrollWidth <= innerWidth,
   }));
 
-test("a saved Today preference stays ignored on Deals and the board fits without sideways scroll", async (t) => {
+test("Deals has no Today drawer and never scrolls the page sideways", async (t) => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
@@ -156,20 +144,17 @@ test("a saved Today preference stays ignored on Deals and the board fits without
   const page = await context.newPage();
   const server = await openBoard(page);
   t.after(() => server.close());
-  assert.equal(await todayState(page), "closed", "saved generic Today preference is ignored on Deals");
   assert.equal(await page.locator("#appTodayToggle").count(), 0, "Deals omits the generic Today toggle");
   assert.equal((await sidewaysFit(page)).page, true, "the page itself never scrolls sideways");
 });
 
-test("the Deals board keeps deals in reach on a phone and fits one screen on laptops", async (t) => {
+test("on a computer the board fills one screen and each lane scrolls its own cards", async (t) => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const shots = "out/test-artifacts/deals-board-fit";
   await mkdir(shots, { recursive: true });
 
   for (const [width, height] of [
-    [390, 844],
-    [1200, 800],
     [1280, 800],
     [1440, 900],
     [1920, 1080],
@@ -184,199 +169,227 @@ test("the Deals board keeps deals in reach on a phone and fits one screen on lap
         t.after(() => server.close());
         await page.screenshot({ path: `${shots}/board-${width}-${theme}.png` });
 
-        assert.deepEqual(await splitWords(page), [], "no deal or phase name breaks inside a word");
+        assert.deepEqual(await splitWords(page), [], "no deal or lane name breaks inside a word");
+        assert.deepEqual(await sidewaysFit(page), { board: true, page: true }, "nothing scrolls sideways");
         assert.equal(
-          await page.locator(".kanban-column[data-column] .kanban-card time").count(),
-          0,
-          "a deal card shows no due date or late count",
+          await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight),
+          true,
+          "the board fits the screen without page scrolling",
         );
-        if (width > 760) {
-          const headers = await page
-            .locator("#prospectsLane > h3, .kanban-column[data-column] > h3")
-            .evaluateAll((headers) =>
-              headers.map((header) => {
-                const count = header.querySelector("small");
-                const name = header.querySelector("button > span");
-                const gap = count && name ? count.getBoundingClientRect().left - name.getBoundingClientRect().right : 0;
-                return {
-                  bottom: Math.round(header.getBoundingClientRect().bottom),
-                  countFollowsName: gap >= 0 && gap <= 28,
-                };
-              }),
-            );
-          assert.equal(
-            new Set(headers.map((h) => h.bottom)).size,
-            1,
-            "the Prospects header shares the phase headers' line",
-          );
-          if (width >= 1280)
-            assert.deepEqual(
-              await page.locator(".kanban-column[data-column] .kanban-card").evaluateAll((cards) =>
-                cards.flatMap((card) => {
-                  const badge = card.querySelector(".deal-board-badge")?.getBoundingClientRect();
-                  const owner = card.querySelector(".owner")?.getBoundingClientRect();
-                  return badge && owner && owner.top > badge.bottom ? [card.getAttribute("aria-label")] : [];
-                }),
+        const layout = await page.evaluate(() => {
+          const lanes = [...document.querySelectorAll<HTMLElement>(".kanban > .kanban-column:not([hidden])")];
+          const boxes = lanes.map((lane) => lane.getBoundingClientRect());
+          return {
+            narrowest: Math.min(...boxes.map((box) => box.width)),
+            gaps: [...new Set(boxes.slice(1).map((box, n) => Math.round(box.left - (boxes[n]?.right ?? 0))))],
+            headingLines: new Set(
+              lanes.map((lane) =>
+                Math.round(lane.querySelector(".v2-lane-heading")?.getBoundingClientRect().bottom ?? 0),
               ),
-              [],
-              "the badge and the owner share one row",
-            );
-          assert.ok(
-            headers.every((h) => h.countFollowsName),
-            "each count sits right after its name, Prospects as the phases",
-          );
-        }
-        assert.ok(
-          (await phaseLines(page)).every(([, oneLine]) => oneLine),
-          "each phase name and count sit on one line",
-        );
-        if (width > 760) {
-          assert.equal(await todayState(page), "closed", "Today starts collapsed on the Deals board");
-          assert.deepEqual(await sidewaysFit(page), { board: true, page: true }, "nothing scrolls sideways");
-          assert.equal(
-            await page
-              .locator('.kanban-column[data-column="pending"] > h3 button > span')
-              .evaluate((name) => name.scrollWidth <= name.clientWidth),
-            true,
-            "Prospects shows in full",
-          );
-          assert.equal(
-            await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight),
-            true,
-            "the board fits the screen without page scrolling",
-          );
-          const column = page.locator("#prospectsCards");
-          const bottom = await column.evaluate((column) => {
-            column.scrollTop = column.scrollHeight;
-            return Math.round(column.getBoundingClientRect().bottom);
-          });
-          assert.ok(bottom <= height, "a full column ends on screen");
-          assert.ok(
-            await column.evaluate((column) => column.scrollHeight <= column.clientHeight || column.scrollTop > 0),
-            "a full column scrolls inside itself",
-          );
-          assert.equal(await page.locator("#prospectsLane > h3").isVisible(), true, "its phase name stays in view");
-          return;
-        }
+            ).size,
+            laneEdges: lanes.flatMap((lane) => {
+              const style = getComputedStyle(lane);
+              return ["Top", "Right", "Bottom", "Left"].some(
+                (side) => style.getPropertyValue(`border-${side.toLowerCase()}-width`) !== "0px",
+              )
+                ? [lane.dataset.column]
+                : [];
+            }),
+          };
+        });
+        assert.ok(layout.narrowest >= 148, `every lane is at least 148px (${layout.narrowest})`);
+        assert.deepEqual(layout.gaps, [8], "lanes sit 8px apart");
+        assert.equal(layout.headingLines, 1, "every lane heading shares one line");
+        assert.deepEqual(layout.laneEdges, [], "lanes draw no borders or dividers");
 
-        const lanes = await page
-          .locator(".kanban > .kanban-column")
-          .evaluateAll((lanes) =>
-            lanes.map((lane) => [lane.id || lane.dataset.column, lane.getBoundingClientRect().top]),
-          );
-        const sorted = [...lanes].sort((a, b) => Number(a[1]) - Number(b[1])).map(([name]) => name);
-        assert.equal(sorted.at(-1), "prospectsLane", "the Prospects lane comes after the deal phases");
-        const board = await page
-          .locator("#kanban")
-          .evaluate((board) => ({ scrolls: board.scrollHeight > board.clientHeight + 1 }));
-        assert.equal(board.scrolls, false, "the board scrolls with the page, not in its own box");
-        const card = await page.locator(".kanban-column:not(#prospectsLane) > .kanban-card").first().boundingBox();
-        const nav = await page.locator("#appShell").boundingBox();
-        assert.ok(card && nav && card.y + card.height <= nav.y, "the first deal is whole on the first screen");
-      });
-});
-
-test("the Prospects status ring, label and count have room in both board states", async (t) => {
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
-  for (const [width, height] of [
-    [390, 844],
-    [1024, 768],
-    [1440, 900],
-    [1920, 1080],
-  ] as const) {
-    for (const theme of ["light", "dark"]) {
-      await t.test(`${width}x${height} ${theme}`, async (t) => {
-        const page = await browser.newPage({ viewport: { width, height }, reducedMotion: "reduce" });
-        t.after(() => page.context().close());
-        await page.addInitScript((theme) => localStorage.setItem("dealroom-theme", theme), theme);
-        const server = await openBoard(page);
-        t.after(() => server.close());
-        assert.equal(await page.locator("html").getAttribute("data-theme"), theme);
-
-        const heading = "#prospectsLane > h3 button";
-        const button = page.locator(heading);
-        const cdp = await page.context().newCDPSession(page);
-        for (const expanded of [true, false]) {
-          if (!expanded) await button.click();
-          assert.equal(await button.getAttribute("aria-expanded"), String(expanded));
-          await t.test(expanded ? "expanded" : "collapsed", async () => {
-            const { root } = await cdp.send("DOM.getDocument");
-            const { nodeId } = await cdp.send("DOM.querySelector", { nodeId: root.nodeId, selector: heading });
-            const { node } = await cdp.send("DOM.describeNode", { nodeId, depth: 1 });
-            const ring = node.pseudoElements?.find((element) => element.pseudoType === "before");
-            const label = node.children?.find((element) => element.localName === "span");
-            const count = node.children?.find((element) => element.localName === "small");
-            assert.ok(ring && label && count, "the status ring, label and count are present");
-
-            const vertical = width > 760 && !expanded;
-            const bounds = async (backendNodeId: number) => {
-              const { model } = await cdp.send("DOM.getBoxModel", { backendNodeId });
-              const edges = model.border.filter((_, index) => index % 2 === Number(vertical));
-              return { start: Math.min(...edges), end: Math.max(...edges) };
+        const cards = await page.locator(".kanban-column[data-column] .kanban-card.v2-card").evaluateAll((cards) =>
+          cards.slice(0, 40).map((card) => {
+            const box = card.getBoundingClientRect();
+            const title = card.querySelector(".v2-card-title");
+            const titleStyle = title ? getComputedStyle(title) : null;
+            const meta = card.querySelector(".v2-card-meta")?.getBoundingClientRect();
+            const avatar = card.querySelector(".v2-avatar")?.getBoundingClientRect();
+            const pills = [...card.querySelectorAll(".deal-board-badge")].map((pill) => pill.getBoundingClientRect());
+            const style = getComputedStyle(card);
+            return {
+              name: card.getAttribute("aria-label"),
+              titleSize: titleStyle?.fontSize,
+              titleWeight: titleStyle?.fontWeight,
+              titleLines: title
+                ? Math.round(title.getBoundingClientRect().height / Number.parseFloat(titleStyle?.lineHeight ?? "20"))
+                : 0,
+              metaHeight: meta?.height,
+              avatarFirst: Boolean(avatar && meta && Math.round(avatar.left - meta.left) === 0),
+              avatarSize: avatar && [avatar.width, avatar.height],
+              pills: pills.length,
+              pillInside: pills.every((pill) => pill.right <= box.right - 7.5 && pill.left >= box.left),
+              radius: style.borderTopLeftRadius,
+              padding: style.paddingTop,
+              edges: [style.borderLeftWidth, style.borderTopWidth, style.borderRightWidth, style.borderBottomWidth],
+              time: card.querySelectorAll("time").length,
             };
-            const [ringBounds, labelBounds, countBounds] = await Promise.all([
-              bounds(ring.backendNodeId),
-              bounds(label.backendNodeId),
-              bounds(count.backendNodeId),
-            ]);
-            assert.ok(ringBounds.end < labelBounds.start, "the status ring has a gap before the Prospects label");
-            assert.ok(labelBounds.end < countBounds.start, "the count has a gap after the Prospects label");
-          });
+          }),
+        );
+        assert.ok(cards.length > 0);
+        for (const card of cards) {
+          assert.equal(card.titleSize, "14px", `${card.name} names the deal at 14px`);
+          assert.equal(card.titleWeight, "500", `${card.name} names the deal at weight 500`);
+          assert.ok(card.titleLines <= 3, `${card.name} clamps its name to three lines`);
+          assert.equal(card.metaHeight, 20, `${card.name} has a 20px meta row`);
+          assert.ok(card.avatarFirst, `${card.name} starts its meta row with the owner`);
+          assert.deepEqual(card.avatarSize, [20, 20], `${card.name} shows a 20px owner avatar`);
+          assert.ok(card.pills <= 1, `${card.name} shows at most one pill`);
+          assert.ok(card.pillInside, `${card.name} keeps its pill inside the card padding`);
+          assert.equal(card.radius, "6px");
+          assert.equal(card.padding, "8px");
+          assert.deepEqual(card.edges, ["0px", "0px", "0px", "0px"], `${card.name} draws no accent edge`);
+          assert.equal(card.time, 0, `${card.name} shows no due date or late count`);
         }
+
+        const lane = page.locator('.kanban-column[data-column="research"]');
+        const scrolled = await lane.evaluate((lane) => {
+          lane.scrollTop = lane.scrollHeight;
+          const heading = lane.querySelector(".v2-lane-heading")?.getBoundingClientRect();
+          return {
+            scrolls: lane.scrollHeight <= lane.clientHeight || lane.scrollTop > 0,
+            bottom: Math.round(lane.getBoundingClientRect().bottom),
+            headingInLane: Boolean(heading && heading.top >= lane.getBoundingClientRect().top - 0.5),
+          };
+        });
+        assert.ok(scrolled.scrolls, "a lane too full for the screen scrolls inside itself");
+        assert.ok(scrolled.bottom <= height, "a full lane ends on screen");
+        assert.ok(scrolled.headingInLane, "its heading stays in view while its cards scroll");
+        assert.equal(await page.evaluate(() => scrollY), 0, "the page itself never scrolls");
       });
-    }
-  }
 });
 
-test("narrow computer screens slide the board sideways before a phase heading or badge clips", async (t) => {
+test("narrow computer screens slide the board sideways before a lane heading or pill clips", async (t) => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
   for (const [width, height] of [
     [1024, 768],
     [1280, 720],
-    [1440, 900],
   ] as const)
-    for (const closed of ["collapsed", "expanded"] as const)
-      await t.test(`${width}x${height} Closed ${closed}`, async (t) => {
-        const page = await browser.newPage({ viewport: { width, height } });
-        t.after(() => page.close());
-        const server = await openBoard(page);
-        t.after(() => server.close());
-        const closedHeading = '[data-collapse-stage="closed"]';
-        if (closed === "expanded") {
-          await page.locator(closedHeading).click();
-          await page.locator('[data-column="closed"][data-collapsed="false"] .closed-cards').waitFor();
-          await page.evaluate(() => Promise.all(document.getAnimations().map((animation) => animation.finished)));
-        }
-        await page.locator(closedHeading).waitFor();
-        // Resolve and measure in one browser call because a live refresh can replace the heading.
-        const countFollowsLabel = await page.evaluate(
-          ({ selector, expanded }) => {
-            const button = document.querySelector(selector);
-            const label = button?.querySelector("span")?.getBoundingClientRect();
-            const count = button?.querySelector("small")?.getBoundingClientRect();
-            return label?.width && count?.width && (expanded ? label.right < count.left : label.bottom < count.top);
-          },
-          { selector: closedHeading, expanded: closed === "expanded" },
-        );
-        assert.ok(countFollowsLabel, "the count follows the Closed label");
-        const fit = await page.evaluate(() => {
-          const slot = document.getElementById("appMainSlot");
-          return {
-            clippedHeadings: [...document.querySelectorAll(".kanban-column > h3 button > span")]
-              .filter((name) => name.scrollWidth > name.clientWidth)
-              .map((name) => name.textContent),
-            overflowingBadges: [...document.querySelectorAll(".kanban-column .deal-board-badge")].filter((badge) => {
-              const column = badge.closest(".kanban-column")?.getBoundingClientRect();
-              return column && badge.getBoundingClientRect().right > column.right + 0.5;
-            }).length,
-            page: document.documentElement.scrollHeight - innerHeight,
-            main: slot ? slot.scrollHeight - slot.clientHeight : 0,
-          };
-        });
-        assert.deepEqual(fit, { clippedHeadings: [], overflowingBadges: 0, page: 0, main: 0 }, JSON.stringify(fit));
+    await t.test(`${width}x${height}`, async (t) => {
+      const page = await browser.newPage({ viewport: { width, height } });
+      t.after(() => page.close());
+      const server = await openBoard(page);
+      t.after(() => server.close());
+      const fit = await page.evaluate(() => {
+        const slot = document.getElementById("appMainSlot");
+        return {
+          clippedHeadings: [...document.querySelectorAll(".v2-lane-heading span:not(.v2-count)")]
+            .filter((name) => name.scrollWidth > name.clientWidth)
+            .map((name) => name.textContent),
+          overflowingPills: [...document.querySelectorAll(".kanban-column .deal-board-badge")].filter((pill) => {
+            const card = pill.closest(".kanban-card")?.getBoundingClientRect();
+            return card && pill.getBoundingClientRect().right > card.right + 0.5;
+          }).length,
+          page: document.documentElement.scrollHeight - innerHeight,
+          pageSideways: document.documentElement.scrollWidth - innerWidth,
+          main: slot ? slot.scrollHeight - slot.clientHeight : 0,
+        };
       });
+      assert.deepEqual(
+        fit,
+        { clippedHeadings: [], overflowingPills: 0, page: 0, pageSideways: 0, main: 0 },
+        JSON.stringify(fit),
+      );
+    });
+});
+
+test("on a phone the board jumps by phase and lists deals as full-size rows", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const theme of ["light", "dark"] as const)
+    await t.test(theme, async (t) => {
+      const context = await browser.newContext({
+        viewport: { width: 390, height: 844 },
+        isMobile: true,
+        hasTouch: true,
+      });
+      t.after(() => context.close());
+      await context.addInitScript((theme) => localStorage.setItem("dealroom-theme", theme), theme);
+      const page = await context.newPage();
+      const server = await openBoard(page);
+      t.after(() => server.close());
+      await mkdir("out/test-artifacts/deals-board-fit", { recursive: true });
+      await page.screenshot({ path: `out/test-artifacts/deals-board-fit/board-390-${theme}.png` });
+
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+      assert.equal(await page.locator(".deals-tabs").isVisible(), true, "Local and National accounts stay in reach");
+      const strip = page.locator(".deals-phase-jump");
+      assert.equal(await strip.isVisible(), true, "a phase strip jumps to each group");
+      const counts = await strip
+        .locator("[data-jump-phase]")
+        .evaluateAll((tabs) =>
+          Object.fromEntries(
+            tabs.map((tab) => [tab.getAttribute("data-jump-phase"), tab.querySelector(".v2-count")?.textContent]),
+          ),
+        );
+      assert.equal(counts.research, String(deals.filter((deal) => deal.phase === "research").length));
+
+      const short = await page.evaluate(() =>
+        [...document.querySelectorAll(".kanban .kanban-card, .deals-phase-jump button, .v2-lane-heading button")]
+          .filter((node) => node.checkVisibility() && node.getBoundingClientRect().height < 44)
+          .map((node) => node.textContent?.trim().slice(0, 40)),
+      );
+      assert.deepEqual(short, [], "every row and control is a full touch target");
+
+      await strip.locator('[data-jump-phase="legal"]').tap();
+      await page.waitForFunction(() => {
+        const heading = document.querySelector('.kanban-column[data-column="legal"] .v2-lane-heading');
+        const box = heading?.getBoundingClientRect();
+        return box && box.top >= 0 && box.bottom <= innerHeight;
+      });
+
+      const row = page.locator('.kanban-column[data-column="legal"] .kanban-card').first();
+      const id = await row.getAttribute("data-id");
+      await row.locator(".v2-card-title").tap();
+      await page.locator("#recordPanel:not([hidden])").waitFor();
+      assert.equal(new URL(page.url()).searchParams.get("deal"), id, "a tap opens the deal");
+    });
+});
+
+test("the reading pane starts off, then selects a card on click and opens it on Enter", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  t.after(() => context.close());
+  const page = await context.newPage();
+  const server = await openBoard(page);
+  t.after(() => server.close());
+  const toggle = page.locator("#paneToggle");
+  assert.equal(await toggle.getAttribute("aria-pressed"), "false", "the pane starts off");
+  assert.equal(await page.locator("#dealPane").isVisible(), false);
+
+  await page.keyboard.press("Space");
+  await page.locator("#dealPane").waitFor();
+  assert.equal(await toggle.getAttribute("aria-pressed"), "true", "Space turns the pane on");
+  assert.equal(Math.round((await page.locator("#dealPane").boundingBox())?.width ?? 0), 400);
+
+  const card = page.locator('.kanban-column[data-column="research"] .kanban-card').first();
+  const id = await card.getAttribute("data-id");
+  const name = deals.find((deal) => deal.id === id)?.name ?? "";
+  await card.locator(".v2-card-title").click();
+  await page.locator('.kanban-card.is-selected[aria-current="true"]').waitFor();
+  assert.equal(new URL(page.url()).searchParams.get("deal"), null, "a click selects without opening");
+  const pane = page.locator("#dealPane");
+  await pane.getByText(name).first().waitFor();
+  for (const fact of ["Owner", "Market", "Next step", "Critical date", "Last contact"])
+    assert.equal((await pane.getByText(fact, { exact: true }).count()) > 0, true, `the pane shows ${fact}`);
+  for (const action of ["Open deal", "Move phase", "Add note"])
+    assert.equal(await pane.getByRole("button", { name: action }).isVisible(), true, `the pane offers ${action}`);
+
+  await page.reload();
+  await page.locator("#dealPane").waitFor();
+  assert.equal(await toggle.getAttribute("aria-pressed"), "true", "the pane setting is kept");
+
+  const again = page.locator(`.kanban-card[data-id="${id}"] .card-open`);
+  await again.focus();
+  await page.keyboard.press("Enter");
+  await page.locator("#recordPanel:not([hidden])").waitFor();
+  assert.equal(new URL(page.url()).searchParams.get("deal"), id, "Enter opens the deal page");
 });
 
 test("the board scrolls with no visible bar and a faint thumb shows only while a column scrolls", async (t) => {
@@ -385,10 +398,10 @@ test("the board scrolls with no visible bar and a faint thumb shows only while a
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const server = await openBoard(page);
   t.after(() => server.close());
-  const column = page.locator("#prospectsCards");
+  const column = page.locator("#prospectsLane");
   assert.deepEqual(
     await page.evaluate(() => {
-      const scrollers = document.querySelectorAll("#kanban, .kanban-column[data-column], #prospectsCards");
+      const scrollers = document.querySelectorAll("#kanban, .kanban-column[data-column]");
       return [...new Set(Array.from(scrollers, (scroller) => getComputedStyle(scroller).scrollbarWidth))];
     }),
     ["none"],
@@ -602,17 +615,15 @@ test("a phone or touch screen offers one add control on the Deals board", async 
       const page = await context.newPage();
       const server = await openBoard(page);
       t.after(() => server.close());
-      const quickAdd = page.locator(".quick-add-trigger").first();
       const adds = () =>
         page
           .locator("#addDealOpen, .quick-add-trigger")
           .evaluateAll((nodes) => nodes.filter((node) => node.checkVisibility()).map((node) => node.id || "Quick add"));
-      await quickAdd.waitFor({ state: "hidden" });
-      assert.deepEqual(await adds(), ["addDealOpen"], "the board's Add is the only add control");
+      // The board's Add deal opens its form in one tap, so the shell's Quick add steps aside until a deal opens.
+      assert.deepEqual(await adds(), ["addDealOpen"], "Add deal is the board's only add control");
       await page.locator(".kanban-column[data-column] .kanban-card .card-open").first().click();
       await page.locator("#recordPanel:not([hidden])").waitFor();
-      await quickAdd.waitFor();
-      assert.deepEqual(await adds(), ["Quick add"], "an open deal offers Quick add instead");
+      assert.deepEqual(await adds(), ["Quick add"], "an open deal offers the shell's Quick add alone");
     });
 });
 
@@ -673,30 +684,20 @@ test("the Deals board's marks keep WCAG AA contrast in every theme", async (t) =
         const token = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name);
         return {
           // Non-text: 3:1 for the marks that carry meaning.
-          ownerRing: worst(".kanban-card .owner", (node) =>
-            contrast(getComputedStyle(node).borderTopColor, fill(node)),
-          ),
-          cardFocus: worst(".kanban-column .kanban-card", (node) =>
-            contrast(token("--focus-ring"), fill(node.parentElement)),
-          ),
-          // The hairline fold under a column's last visible card marks more cards below.
-          foldCue: worst(".kanban-column[data-column]", (node) =>
-            contrast(getComputedStyle(node, "::after").borderTopColor, fill(node)),
-          ),
-          // A column under a dragged card fills with surface-2 inside its dashed outline.
-          dropOutline: contrast(token("--fg-muted"), token("--surface-2")),
+          cardFocus: worst(".kanban-column .kanban-card", (node) => contrast(token("--focus-ring"), fill(node))),
+          // A lifted card's landing slot is a dashed outline in the lane's well.
+          dropOutline: contrast(token("--ring"), token("--bg-app")),
           // Text: 4.5:1.
-          ownerLetter: worst(".kanban-card .owner", text),
+          ownerLetter: worst(".kanban-card .v2-avatar", text),
           attention: worst(".kanban-card .deal-board-badge", text),
-          counts: worst(":is(.kanban-column, .closed-column) > h3 small", text),
-          phaseNames: worst(".kanban-column > h3 button > span", text),
+          counts: worst(".v2-lane-heading .v2-count", text),
+          laneNames: worst(".v2-lane-heading span:not(.v2-count)", text),
           addProspect: worst("#prospectsLane .column-add", text),
-          parkedDock: worst(".parked-lane > summary", text),
           freshness: worst("#boardAsOf", text),
         };
       });
       const short = Object.entries(ratios).filter(
-        ([mark, ratio]) => ratio < (["ownerRing", "cardFocus", "dropOutline", "foldCue"].includes(mark) ? 3 : 4.5),
+        ([mark, ratio]) => ratio < (["cardFocus", "dropOutline"].includes(mark) ? 3 : 4.5),
       );
       assert.deepEqual(short, [], JSON.stringify(ratios));
     });

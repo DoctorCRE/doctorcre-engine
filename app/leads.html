@@ -3,36 +3,52 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Leads · DoctorCRE</title>
-<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+
 <script src="/js/theme-boot.js"></script>
+<link rel="preload" href="/css/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/css/tokens.css">
+<link rel="stylesheet" href="/css/primitives.css">
 <link rel="stylesheet" href="/css/system.css">
-<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;600&display=swap" rel="preload" as="style" data-font-stylesheet>
 <link rel="stylesheet" href="/css/app-shell.css"><link rel="stylesheet" href="/css/leads.css"><link rel="stylesheet" href="/css/since-last-visit.css">
 </head>
 <body class="leads-body"><div id="appShell"></div><script type="module" src="/js/app-shell.js"></script>
 <a class="skip" href="#leadBoard">Skip to lead board</a>
 <main class="leads-workspace">
-<h1 data-layout-slot="title">Leads <span id="leadCount">Loading leads…</span></h1>
-<div class="leads-toolbar">
-<label class="search"><span class="sr-only">Search leads</span><input id="leadSearch" type="search" placeholder="Search" autocomplete="off"></label>
-<section class="controls" aria-label="Lead filters">
-<label><span>Owner</span><select id="ownerFilter"><option value="">All owners</option></select></label>
-<label><span>Market</span><select id="marketFilter"><option value="">All markets</option></select></label>
-<label><span>Specialty</span><select id="specialtyFilter"><option value="">All specialties</option></select></label>
-<button id="quietFilter" type="button" aria-pressed="false" aria-describedby="quietStatus" disabled>Quiet leads</button>
-<label class="reachability-view" hidden><span>Contact evidence</span><select id="reachabilityFilter"><option value="">All evidence</option><option value="reachable">Reachable</option><option value="research">Research</option></select></label>
-<output id="filterSummary" class="sr-only" aria-live="polite"></output><p id="quietStatus" role="status" hidden></p>
-</section>
-<label class="stage-nav"><span>Stage</span><select id="stageFilter" aria-label="Board stage"></select></label>
-<div class="board-status"><button id="showInquiries" type="button" aria-haspopup="dialog" aria-controls="inquiryPane" aria-expanded="false" disabled>Inquiries</button><a class="territory-entry" href="#leadTerritory">Territory <span aria-hidden="true">↓</span></a><div data-layout-slot="status" class="freshness"><button data-layout-refresh id="refreshBoard" aria-label="Refresh leads" title="Refresh leads"><svg class="app-shell-icon app-refresh-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg></button></div></div>
+<h1 data-layout-slot="title">Leads</h1>
+<div data-layout-slot="actions" class="leads-header-actions">
+<button id="leadPaneToggle" class="v2-btn v2-btn--quiet v2-btn--icon" type="button" aria-label="Lead details" aria-pressed="false" aria-controls="leadDetail" data-pane-toggle disabled></button>
+<button id="addLead" class="v2-btn v2-btn--secondary" type="button">Add lead</button>
 </div>
-<p id="leadBoardError" role="alert" hidden></p><div class="lead-surface"><div id="leadBoard" aria-busy="true"><span class="sr-only" role="status">Loading leads…</span></div>
-<section id="leadTerritory" class="territory" aria-labelledby="territoryTitle"><div class="section-heading"><h2 id="territoryTitle">Territory</h2><time id="searchUpdated" title="Last new-lead search">New-lead search —</time><button id="clearMarket" hidden>All markets</button></div><button id="showTerritory" type="button" aria-controls="territoryMap" aria-expanded="false">Show territory</button><div id="territoryMapFrame"><div id="territoryMap" aria-label="Lead count by market" role="region" hidden></div></div><div id="marketCounts" aria-label="Markets"></div><button id="moreMarkets" type="button" aria-controls="marketCounts" aria-expanded="false" hidden></button><small class="map-credit">Market areas only · U.S. Census · 2025</small></section></div>
+<div data-layout-slot="sidebar" class="leads-band" role="group" aria-label="Lead filters">
+<div id="leadView" class="v2-segmented" role="group" aria-label="Layout"><button class="v2-segment" type="button" data-lead-view="board" aria-pressed="true">Board</button><button class="v2-segment" type="button" data-lead-view="list" aria-pressed="false">List</button></div>
+<div id="ownerScope" class="v2-segmented" role="group" aria-label="Owner"><button class="v2-segment" type="button" data-owner="" aria-pressed="true">All</button></div>
+<button id="quietFilter" class="v2-btn v2-btn--quiet" type="button" aria-pressed="false" aria-describedby="quietStatus" disabled>Needs attention</button>
+<span class="leads-search"><input id="leadSearch" class="v2-field" type="search" aria-label="Search leads" placeholder="Search" autocomplete="off" data-slash-search></span>
+<button id="leadFilter" class="v2-btn v2-btn--quiet" type="button" popovertarget="leadFilterPanel" aria-keyshortcuts="F" data-shortcut-filter>Filter</button>
+<div id="leadChips"></div>
+<output id="leadCount">Loading leads…</output>
+<button id="showInquiries" class="v2-btn v2-btn--quiet" type="button" aria-haspopup="dialog" aria-controls="inquiryPane" aria-expanded="false" disabled>Inquiries</button>
+</div>
+<div id="leadFilterPanel" class="v2-popover leads-filter-panel" popover role="group" aria-label="More lead filters">
+<label><span>Market</span><select id="marketFilter" class="v2-field"><option value="">All markets</option></select></label>
+<label><span>Specialty</span><select id="specialtyFilter" class="v2-field"><option value="">All specialties</option></select></label>
+<label><span>Stage</span><select id="stageFilter" class="v2-field"></select></label>
+<label class="reachability-view" hidden><span>Contact evidence</span><select id="reachabilityFilter" class="v2-field"><option value="">All evidence</option><option value="reachable">Reachable</option><option value="research">Research</option></select></label>
+</div>
+<output id="filterSummary" class="sr-only" aria-live="polite"></output><p id="quietStatus" class="sr-only" role="status" hidden></p>
+<p id="leadBoardError" class="notice" role="alert" hidden></p>
+<div class="lead-surface">
+<div class="lead-main">
+<div id="leadBoard" aria-busy="true"><span class="sr-only" role="status">Loading leads…</span></div>
+<section id="leadTerritory" class="territory" aria-labelledby="territoryTitle"><h2 id="territoryTitle">Territory</h2><button id="clearMarket" class="v2-btn v2-btn--quiet" type="button" hidden>All markets</button><div id="marketCounts" aria-label="Markets"></div><button id="moreMarkets" class="v2-btn v2-btn--quiet" type="button" aria-controls="marketCounts" aria-expanded="false" hidden></button><button id="showTerritory" class="v2-btn v2-btn--quiet" type="button" aria-controls="territoryMap" aria-expanded="false">Show territory</button><div id="territoryMapFrame"><div id="territoryMap" aria-label="Lead count by market" role="region" hidden></div></div><small class="map-credit">Market areas only · U.S. Census · 2025</small></section>
+</div>
+<dialog id="leadDetail" class="lead-pane" aria-labelledby="detailTitle"><header class="v2-pane-band"><div id="leadPaneTabs" class="v2-segmented" role="group" aria-label="Record view"><button class="v2-segment" type="button" data-pane-tab="details" aria-pressed="true">Details</button><button class="v2-segment" type="button" data-pane-tab="doc" aria-pressed="false">Doc</button></div><a id="openLeadPage" class="v2-btn v2-btn--quiet" href="/leads">Open</a><button id="closeDetail" class="v2-btn v2-btn--quiet v2-btn--icon" type="button" aria-label="Close lead details"></button></header><div class="v2-pane-body"><div id="leadPaneDetails"><p id="detailEyebrow" class="v2-pane-eyebrow"></p><h2 id="detailTitle" class="v2-pane-title"></h2><p id="leadDetailRecovery" class="notice" role="status" hidden>Confirmation pending <button id="checkDetailPending" class="v2-btn v2-btn--secondary" type="button">Check outcome</button></p><p id="detailFollowUp" hidden></p><div id="leadSinceLastVisit" hidden></div><div id="detailBody"></div></div><div id="leadPaneDoc" hidden></div></div><footer id="leadPaneActions" class="v2-pane-actions"></footer></dialog>
+</div>
+<div data-layout-slot="status" class="leads-status"><button id="showNurture" class="v2-btn v2-btn--ghost" type="button" hidden></button><span id="searchUpdated"></span></div>
 <time id="boardUpdated" data-layout-slot="freshness">Updating…</time>
+<button id="refreshBoard" class="v2-btn v2-btn--ghost" type="button" data-layout-refresh aria-label="Refresh leads" title="Refresh leads"></button>
 </main>
-<dialog id="leadDetail" class="detail-dialog" aria-labelledby="detailTitle"><div class="dialog-heading"><h2 id="detailTitle"></h2><button id="closeDetail" aria-label="Close lead details">×</button></div><p id="leadDetailRecovery" role="status" hidden>Confirmation pending <button id="checkDetailPending" type="button">Check outcome</button></p><p id="detailFollowUp" hidden></p><div id="leadSinceLastVisit" hidden></div><div id="detailBody"></div></dialog>
-<dialog id="stageDialog" class="stage-dialog" aria-labelledby="stageTitle"><div class="dialog-heading"><h2 id="stageTitle">Doc</h2><button id="closeStage" aria-label="Cancel stage change">×</button></div><div id="stageContext"></div><form id="stageForm"><div id="stageQuestions"></div><p id="stageError" role="alert" hidden></p><button id="saveStage" type="submit">Confirm</button></form></dialog>
+<dialog id="stageDialog" class="stage-dialog" aria-labelledby="stageTitle"><div class="dialog-heading"><h2 id="stageTitle">Doc</h2><button id="closeStage" class="v2-btn v2-btn--quiet v2-btn--icon" type="button" aria-label="Cancel stage change"></button></div><div id="stageContext"></div><form id="stageForm"><div id="stageQuestions"></div><p id="stageError" class="notice" role="alert" hidden></p><button id="saveStage" class="v2-btn v2-btn--primary" type="submit">Confirm</button></form></dialog>
 <div id="moveAnnouncement" class="sr-only" role="status" aria-live="polite"></div>
 <script type="module" src="/js/leads-workspace-app.js"></script>
 </body></html>

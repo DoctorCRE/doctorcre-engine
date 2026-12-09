@@ -71,105 +71,77 @@ for (const [state, failing] of [
   ["filled", []],
   ["failing", ["/api/engine/preferences", "/api/engine/doc/standing-jobs"]],
 ] as const)
-  test(`Settings fills a computer screen without scrolling when ${state}`, options, async ({ app, browser }) => {
+  test(`Settings reads as one 720px column under its band when ${state}`, options, async ({ app, browser }) => {
     if (await isPhone(browser)) return;
     await stubSettings(app, browser, [...failing]);
     for (const viewport of computerSizes) {
       await browser.setViewport(viewport);
       await app.open(settingsPath);
-      await expect(browser.locator("#docLink .btn").first()).toBeVisible();
+      await expect(browser.locator("#docLink .v2-btn").first()).toBeVisible();
       await expect(browser.locator(state === "failing" ? "#retryPreference" : "#quietStart")).toBeVisible();
       await settled(browser);
       const fit = await settingsFit(browser);
       const report = `${state} ${viewport.width}x${viewport.height}: ${JSON.stringify(fit)}`;
+      // The page itself never scrolls; the sheet's content region scrolls the column.
       expect(fit.page, report).toBeLessThanOrEqual(0);
       expect(fit.sideways, report).toBeLessThanOrEqual(0);
-      expect(fit.region, report).toBeLessThanOrEqual(0);
-      expect(fit.inset, report).toEqual([12, 12, 12, 12]);
-      expect(fit.gutter, report).toBeLessThanOrEqual(1);
-      expect(fit.surfaceBottom, report).toBeLessThanOrEqual(0);
-      expect(fit.seams, report).toEqual(expect.arrayContaining(["1px solid"]));
+      expect(fit.column.width, report).toBeLessThanOrEqual(720);
+      expect(fit.column.width, report).toBeGreaterThanOrEqual(Math.min(720, fit.region.width - 48));
+      expect(Math.abs(fit.column.centre - fit.region.centre), report).toBeLessThanOrEqual(1);
+      expect(fit.bandLinks, report).toBeGreaterThanOrEqual(state === "failing" ? 8 : 12);
+      expect(fit.hairlines, report).toEqual([]);
       expect(fit.clipped, report).toEqual([]);
       expect(fit.overflowing, report).toEqual([]);
-      // The index and every pane scroll on their own, inside the surface, and never chain to the page.
-      expect(fit.panes.length, report).toBe(viewport.width >= 1280 ? 3 : 2);
-      for (const pane of fit.panes) {
-        expect(pane.contained, report).toBe(true);
-        expect(pane.bottom, report).toBeLessThanOrEqual(fit.surface.bottom + 0.5);
-      }
-      if (viewport.width >= 1280) {
-        const [, account, doc] = fit.panes;
-        expect(account?.top, report).toBe(doc?.top);
-        expect(Math.min(account?.width ?? 0, doc?.width ?? 0), report).toBeGreaterThanOrEqual(360);
-      }
-      // A pane with more below shows a solid fold, never a gradient; scrolled to its end, the fold moves to its top.
-      const scrolling = fit.panes.filter((pane) => pane.scrolls);
-      expect(scrolling.length, report).toBeGreaterThanOrEqual(1);
-      for (const pane of scrolling) expect(pane.folds, report).toEqual({ top: "none", bottom: "solid" });
-      const ended = await browser.evaluate(() => {
-        for (const node of document.querySelectorAll(".settings-nav, .settings-panes, .settings-pane"))
-          node.scrollTop = node.scrollHeight;
-        return null;
-      });
-      expect(ended).toBe(null);
-      await settled(browser);
-      const end = await settingsFit(browser);
-      for (const pane of end.panes.filter((pane) => pane.scrolls))
-        expect(pane.folds, `${report} at the end`).toEqual({ top: "solid", bottom: "none" });
-      expect(end.page, report).toBeLessThanOrEqual(0);
-      expect(end.region, report).toBeLessThanOrEqual(0);
     }
   });
 
+test("Settings band links jump to every section in the column", options, async ({ app, browser }) => {
+  if (await isPhone(browser)) return;
+  await stubSettings(app, browser);
+  await browser.setViewport({ width: 1280, height: 720 });
+  await openSettings(app, browser);
+  const links = await browser.evaluate(() =>
+    [...document.querySelectorAll<HTMLAnchorElement>(".settings-nav a")]
+      .filter((link) => link.checkVisibility())
+      .map((link) => link.getAttribute("href") ?? ""),
+  );
+  expect(links.length, links.join(" ")).toBe(12);
+  for (const href of [...links].reverse()) {
+    await browser.locator(`.settings-nav a[href="${href}"]`).click();
+    await settled(browser);
+    const jump = await browser.evaluate((target) => {
+      const box = document.querySelector(target)?.getBoundingClientRect();
+      const slot = document.getElementById("appMainSlot")?.getBoundingClientRect();
+      return {
+        inView: Boolean(box && slot && box.top >= slot.top - 1 && box.top < slot.bottom - 40),
+        page: document.documentElement.scrollTop,
+      };
+    }, href);
+    expect(jump, href).toEqual({ inView: true, page: 0 });
+  }
+});
+
 test(
-  "Settings index jumps to every group inside its pane and a deep link opens at App status",
+  "Settings turns a section's Save orange only while that section has changes",
   options,
   async ({ app, browser }) => {
-    if (await isPhone(browser)) return;
     await stubSettings(app, browser);
-    for (const viewport of [computerSizes[0], computerSizes[1]]) {
-      if (!viewport) continue;
-      await browser.setViewport(viewport);
-      await openSettings(app, browser);
-      const links = await browser.evaluate(() =>
-        [...document.querySelectorAll<HTMLAnchorElement>(".settings-nav a")]
-          .filter((link) => link.checkVisibility())
-          .map((link) => link.getAttribute("href") ?? ""),
-      );
-      expect(links.length, links.join(" ")).toBe(12);
-      for (const href of [...links].reverse()) {
-        await browser.locator(`.settings-nav a[href="${href}"]`).click();
-        await settled(browser);
-        const jump = await browser.evaluate((target) => {
-          const node = document.querySelector(target);
-          const pane = node?.closest(".settings-pane");
-          const scroller = [pane, document.querySelector(".settings-panes")].find(
-            (candidate) => candidate && candidate.scrollHeight > candidate.clientHeight,
-          );
-          const box = node?.getBoundingClientRect();
-          const frame = (scroller ?? pane)?.getBoundingClientRect();
-          const link = document.querySelector(`.settings-nav a[href="${target}"]`);
-          const slot = document.getElementById("appMainSlot");
-          return {
-            inView: Boolean(box && frame && box.top >= frame.top - 1 && box.top < frame.bottom - 40),
-            page: document.documentElement.scrollTop + (slot?.scrollTop ?? 0),
-            chosen: link ? getComputedStyle(link).boxShadow.includes("inset") : false,
-          };
-        }, href);
-        expect(jump, `${viewport.width}x${viewport.height} ${href}`).toEqual({ inView: true, page: 0, chosen: true });
-      }
-    }
-    await browser.setViewport({ width: 1280, height: 720 });
-    await openSettings(app, browser, "#app-status");
-    const landed = await browser.evaluate(() => {
-      const link = document.querySelector('.settings-nav a[href="#app-status"]');
-      const heading = document.querySelector("#app-status h2")?.getBoundingClientRect();
-      return {
-        shown: Boolean(heading && heading.top >= 0 && heading.bottom <= innerHeight),
-        chosen: link ? getComputedStyle(link).boxShadow.includes("inset") : false,
-      };
-    });
-    expect(landed).toEqual({ shown: true, chosen: true });
+    await openSettings(app, browser);
+    const save = browser.locator("#prefSave");
+    const warnings = browser.locator("#dateReminderSettings button").filter({ hasText: /^Save warning settings$/ });
+    await expect.poll(() => save.getAttribute("class")).toMatch(/v2-btn--secondary/);
+    await expect.poll(() => warnings.getAttribute("class")).toMatch(/v2-btn--secondary/);
+    const start = await browser.locator("#quietStart").inputValue();
+    await browser.locator("#quietStart").fill("10:00 PM");
+    await expect.poll(() => save.getAttribute("class")).toMatch(/v2-btn--primary/);
+    await expect.poll(() => warnings.getAttribute("class")).toMatch(/v2-btn--secondary/);
+    await browser.locator("#quietStart").fill(start);
+    await expect.poll(() => save.getAttribute("class")).toMatch(/v2-btn--secondary/);
+    await browser.locator("#dateReminderSettings .date-reminder-settings__input").first().fill("12");
+    await expect.poll(() => warnings.getAttribute("class")).toMatch(/v2-btn--primary/);
+    await expect.poll(() => save.getAttribute("class")).toMatch(/v2-btn--secondary/);
+    // At most one orange button per changed section, never on a section at rest.
+    expect(await browser.locator(".settings .v2-btn--primary").count()).toBe(1);
   },
 );
 
@@ -210,11 +182,8 @@ for (const [theme, assist] of themes)
         "textarea edge",
         "switch edge",
         "checked switch edge",
-        "primary button edge",
-        "button edge",
         "error field edge",
         "focus ring",
-        ...(phone ? [] : ["fold cue", "chosen index link"]),
       ]),
     );
 
@@ -238,7 +207,6 @@ for (const [theme, assist] of themes)
     const failed = await settingsContrast(browser);
     expect(failed.text, report("failure text", failed.text)).toEqual([]);
     expect(failed.edges, report("failure edges", failed.edges)).toEqual([]);
-    expect(failed.measured).toEqual(expect.arrayContaining(["retry button edge"]));
   });
 
 test(
@@ -258,6 +226,7 @@ test(
         .focus();
       await browser.keyboard.press("Tab");
       await browser.keyboard.press("Shift+Tab");
+      await scrollSettled(browser);
       const seen: string[] = [];
       const faults: string[] = [];
       for (let step = 0; step < 220; step++) {
@@ -267,6 +236,7 @@ test(
         if (!ring.visible || ring.width < 2 || ring.ratio < 3 || ring.clipped || !ring.inView)
           faults.push(JSON.stringify(ring));
         await browser.keyboard.press("Tab");
+        await scrollSettled(browser);
       }
       const report = `${viewport.width}x${viewport.height}: ${seen.length} controls`;
       expect(faults, report).toEqual([]);
@@ -342,69 +312,40 @@ async function setTheme(browser: Browser, theme: string, assist: string) {
 }
 
 function settingsFit(browser: Browser) {
-  return browser.evaluate(async () => {
-    // Scroll state, which draws the folds, is read once per frame.
-    for (let frame = 0; frame < 3; frame++) await new Promise(requestAnimationFrame);
+  return browser.evaluate(() => {
     const slot = document.getElementById("appMainSlot");
     const surface = document.querySelector(".settings");
-    const frame = surface?.getBoundingClientRect() ?? new DOMRect();
-    const style = slot ? getComputedStyle(slot) : null;
-    const box = slot?.getBoundingClientRect() ?? new DOMRect();
-    const left = box.left + Number.parseFloat(style?.paddingLeft ?? "0");
-    const right = box.left + (slot?.clientWidth ?? 0) - Number.parseFloat(style?.paddingRight ?? "0");
-    const fold = (node: Element, side: "::before" | "::after") => {
-      const pseudo = getComputedStyle(node, side);
-      if (pseudo.display === "none" || pseudo.content === "none") return "none";
-      const edge = side === "::before" ? pseudo.borderBottomStyle : pseudo.borderTopStyle;
-      return pseudo.backgroundImage === "none" ? edge : `gradient ${pseudo.backgroundImage}`;
-    };
-    const scrollers = [...document.querySelectorAll(".settings-nav, .settings-panes, .settings-pane")].filter(
-      (node) => node.checkVisibility() && ["auto", "scroll"].includes(getComputedStyle(node).overflowY),
-    );
+    const column = document.querySelector(".settings-panes")?.getBoundingClientRect() ?? new DOMRect();
+    const region = slot?.getBoundingClientRect() ?? new DOMRect();
+    const shown = (selector: string) =>
+      [...(surface?.querySelectorAll(selector) ?? [])].filter((node) => node.checkVisibility());
     return {
       page: document.documentElement.scrollHeight - innerHeight,
       sideways: document.documentElement.scrollWidth - innerWidth,
-      region: slot ? slot.scrollHeight - slot.clientHeight : Number.POSITIVE_INFINITY,
-      inset: ["Top", "Right", "Bottom", "Left"].map((side) =>
-        Number.parseFloat(style?.getPropertyValue(`padding-${side.toLowerCase()}`) ?? "0"),
-      ),
-      gutter: Math.max(frame.left - left, right - frame.right),
-      surface: { top: frame.top, bottom: frame.bottom },
-      surfaceBottom: frame.bottom - innerHeight,
-      seams: [...document.querySelectorAll(".settings-nav, .settings-pane + .settings-pane")].map((node) => {
-        const own = getComputedStyle(node);
-        const side = node.matches(".settings-nav") ? "Right" : "Left";
-        return `${own.getPropertyValue(`border-${side.toLowerCase()}-width`)} ${own.getPropertyValue(`border-${side.toLowerCase()}-style`)}`;
-      }),
-      panes: scrollers.map((node) => {
-        const rect = node.getBoundingClientRect();
-        return {
-          name: node.className,
-          top: Math.round(rect.top),
-          bottom: rect.bottom,
-          width: rect.width,
-          contained: getComputedStyle(node).overscrollBehaviorY === "contain",
-          scrolls: node.scrollHeight > node.clientHeight + 1,
-          folds: { top: fold(node, "::before"), bottom: fold(node, "::after") },
-        };
-      }),
-      clipped: [...(surface?.querySelectorAll("button, h2, h3, a, .setting-name") ?? [])]
-        .filter((node) => node.checkVisibility() && node.clientWidth > 1 && node.scrollWidth > node.clientWidth + 1)
+      region: { width: slot?.clientWidth ?? 0, centre: region.left + (slot?.clientWidth ?? 0) / 2 },
+      column: { width: column.width, centre: column.left + column.width / 2 },
+      bandLinks: [...document.querySelectorAll("#appTabsSlot .settings-nav a")].filter((node) => node.checkVisibility())
+        .length,
+      // Sections are divided by full-width 1px hairlines, never a heavier or coloured edge.
+      hairlines: shown(".settings-group, .card")
+        .map((node) => getComputedStyle(node))
+        .filter((style) => style.borderBottomWidth !== "1px" || style.borderLeftWidth !== "0px")
+        .map((style) => `${style.borderBottomWidth} ${style.borderLeftWidth}`),
+      clipped: shown("button, h2, h3, a, .setting-name")
+        .filter((node) => node.clientWidth > 1 && node.scrollWidth > node.clientWidth + 1)
         .map((node) => node.textContent?.trim()),
-      // Controls stay inside their pane's width.
-      overflowing: [...(surface?.querySelectorAll("button, input, select, textarea") ?? [])]
+      // Controls stay inside the column.
+      overflowing: shown("button, input, select, textarea")
         .filter((node) => {
-          if (!node.checkVisibility()) return false;
-          const pane = node.closest(".settings-pane")?.getBoundingClientRect();
           const own = node.getBoundingClientRect();
-          return pane ? own.left < pane.left - 0.5 || own.right > pane.right + 0.5 : false;
+          return own.left < column.left - 0.5 || own.right > column.right + 0.5;
         })
         .map((node) => node.id || node.textContent?.trim()),
     };
   });
 }
 
-/** Contrast of text, placeholders, painted edges, the chosen index link, fold cues and the focus ring, in the open dialog when there is one. */
+/** Contrast of text, placeholders, painted field and switch edges and the focus ring, in the open dialog when there is one. */
 function settingsContrast(browser: Browser) {
   return browser.evaluate(() => {
     const probe = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
@@ -492,27 +433,6 @@ function settingsContrast(browser: Browser) {
             "focus ring",
             ratio(getComputedStyle(document.documentElement).getPropertyValue("--focus-ring"), backdrop(surface)),
           ],
-          ...pick(".settings-nav a")
-            .filter((link) => getComputedStyle(link).boxShadow.includes("inset"))
-            .map((link): [string, number] => [
-              "chosen index link",
-              ratio(
-                getComputedStyle(link).boxShadow.match(/^(rgb|oklab|color)[^)]*\)/)?.[0] ?? "transparent",
-                backdrop(link),
-              ),
-            ]),
-          ...[...document.querySelectorAll(".settings-nav, .settings-panes, .settings-pane")].flatMap((node) =>
-            (["::before", "::after"] as const)
-              .map((side) => getComputedStyle(node, side))
-              .filter((pseudo) => pseudo.display !== "none" && pseudo.content !== "none")
-              .map((pseudo): [string, number] => [
-                "fold cue",
-                ratio(
-                  pseudo.borderTopStyle === "none" ? pseudo.borderBottomColor : pseudo.borderTopColor,
-                  backdrop(node),
-                ),
-              ]),
-          ),
         ];
     const measured = [...placeholders, ...edges, ...marks].map(([name]) => name);
     return {
@@ -528,10 +448,28 @@ function settingsContrast(browser: Browser) {
 }
 
 /** The focused Settings control's ring: drawn, 3:1 against what is behind it, and inside every clipping frame. */
+/** The page scrolls smoothly to a newly focused control; wait until no scroll position moves for a few frames. */
+function scrollSettled(browser: Browser) {
+  return browser.evaluate(async () => {
+    const positions = () =>
+      [document.scrollingElement, ...document.querySelectorAll("#appMainSlot, .app-layout-tabs")]
+        .map((node) => `${node?.scrollTop}:${node?.scrollLeft}`)
+        .join();
+    let last = "";
+    for (let still = 0, frame = 0; still < 3 && frame < 90; frame++) {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      const now = positions();
+      still = now === last ? still + 1 : 0;
+      last = now;
+    }
+    return null;
+  });
+}
+
 function focusRing(browser: Browser) {
   return browser.evaluate(() => {
     const node = document.activeElement;
-    if (!node?.closest(".settings")) return null;
+    if (!node?.closest(".settings, .settings-nav")) return null;
     const style = getComputedStyle(node);
     const probe = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
     const channels = (color: string) => {
@@ -643,9 +581,11 @@ function touchFit(browser: Browser) {
     ].filter((node) => node.checkVisibility() && !node.closest(".sr-only"));
     const name = (node: Element) =>
       node.id || node.textContent?.trim().slice(0, 30) || node.getAttribute("aria-label") || node.tagName;
-    const bar = document.querySelector(".app-shell-header")?.getBoundingClientRect().top ?? innerHeight;
+    // The phone tab bar along the bottom is the floor; the shell header is display: contents there.
+    const tabs = document.querySelector(".app-phone-navigation");
+    const bar = tabs?.checkVisibility() ? tabs.getBoundingClientRect().top : innerHeight;
     const unreachable = controls.filter((node) => {
-      node.scrollIntoView({ block: "center", inline: "nearest" });
+      node.scrollIntoView({ behavior: "instant", block: "center", inline: "nearest" });
       const box = node.getBoundingClientRect();
       const x = Math.min(Math.max(box.left + box.width / 2, 1), innerWidth - 1);
       const y = box.top + Math.min(box.height / 2, 20);

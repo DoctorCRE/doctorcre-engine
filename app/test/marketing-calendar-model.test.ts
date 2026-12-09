@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { calendarDays, captionDiff, resolveQueueView } from "../src/ui/marketing-calendar-model.ts";
+import type { QueuePost } from "../src/ui/marketing.tsx";
+import {
+  calendarDays,
+  captionDiff,
+  firstWaiting,
+  resolveQueueView,
+  weekRange,
+} from "../src/ui/marketing-calendar-model.ts";
 
 const state = JSON.parse(
   readFileSync(new URL("../../docs/marketing-ui-v2/replay-starting-state.json", import.meta.url), "utf8"),
@@ -85,4 +92,43 @@ for (const [before, after] of pairs) {
 
 test("an unchanged caption is one same run", () => {
   assert.deepEqual(captionDiff({ before: "Same text.", after: "Same text." }), [{ kind: "same", text: "Same text." }]);
+});
+
+test("the week stepper names the week's first and last day, with both months when it crosses one", () => {
+  assert.equal(weekRange("2026-12-07"), "Dec 7–13");
+  assert.equal(weekRange("2026-11-30"), "Nov 30–Dec 6");
+  assert.equal(weekRange("2026-12-28"), "Dec 28–Jan 3");
+});
+
+test("arrival selects the earliest drafted post the reader may approve, never a held or read-only one", () => {
+  const at = (hour: number) => `2026-12-08T${String(hour).padStart(2, "0")}:00:00Z`;
+  type Extra = Partial<Pick<QueuePost, "status" | "can_review" | "paused_at" | "approved_latest" | "visual_revisions">>;
+  const revision = {
+    id: id(60),
+    position: 1,
+    document_id: id(61),
+    status: "open" as const,
+    note: null,
+    annotations: [],
+    replaced_document_id: null,
+    requested_at: at(7),
+    resolved_at: null,
+  };
+  const post = (sequence: number, hour: number, extra: Extra = {}) => ({
+    id: id(sequence),
+    scheduled_at: at(hour),
+    status: "drafted",
+    can_review: true,
+    ...extra,
+  });
+  const posts = [
+    post(1, 9, { can_review: false }),
+    post(2, 10, { paused_at: at(8) }),
+    post(3, 11, { status: "scheduled", approved_latest: true }),
+    post(5, 14),
+    post(4, 14),
+    post(6, 12, { visual_revisions: [revision] }),
+  ];
+  assert.equal(firstWaiting(posts)?.id, id(4));
+  assert.equal(firstWaiting(posts.slice(0, 3)), undefined);
 });

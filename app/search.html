@@ -5,8 +5,9 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <title>Search · DoctorCRE</title>
   <script src="/js/theme-boot.js"></script>
+  <link rel="preload" href="/css/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/css/tokens.css">
-  <link rel="preload" as="style" data-font-stylesheet href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;600&display=swap">
+  <link rel="stylesheet" href="/css/primitives.css">
   <link rel="stylesheet" href="/css/system.css">
   <link rel="stylesheet" href="/css/app-shell.css">
   <link rel="stylesheet" href="/css/search-page.css">
@@ -17,15 +18,19 @@
   <main id="main" class="shell search-page">
     <h1 data-layout-slot="title">Search</h1>
     <section class="search-toolbar" data-search="ask">
-      <form id="searchForm" role="search"><label class="sr-only" for="searchQuery">Name, email or domain</label><input id="searchQuery" type="search" maxlength="200" autocomplete="off" placeholder="Search people, companies and deals"><button class="btn btn-primary" type="submit">Search</button></form>
+      <form id="searchForm" role="search"><label class="sr-only" for="searchQuery">Name, email or domain</label><input class="v2-field" id="searchQuery" type="search" maxlength="200" autocomplete="off" placeholder="Search people, companies and deals"><button class="v2-btn v2-btn--secondary" type="submit">Search</button></form>
       <div id="searchChips" role="group" aria-label="Scope" data-search="scope" hidden></div>
-      <div id="recentSearches" role="group" aria-label="Recent searches" hidden></div>
       <span class="small" id="searchCount"></span>
     </section>
+    <div id="recentSearches" role="group" aria-label="Recent searches" hidden></div>
     <p class="sr-only" id="searchLive" aria-live="polite" role="status"></p>
     <div class="search-state" id="searchState" data-state="empty" hidden></div>
-    <div id="searchResults" class="search-results" aria-busy="false"></div>
-    <section class="search-views" data-search="views" hidden aria-label="Saved views"><span class="small" id="savedViewNote">Saved on this device</span><span id="savedViewList"></span><label class="sr-only" for="saveViewName">Name for this view</label><input id="saveViewName" type="text" maxlength="60" autocomplete="off" placeholder="Name this view"><button class="btn" type="button" id="saveViewButton">Save this view</button><button class="btn btn-quiet" type="button" id="resetViewsButton">Reset</button></section>
+    <div class="search-body" id="searchBody">
+      <div id="searchResults" class="search-results" aria-busy="false"></div>
+      <aside class="v2-pane search-pane" id="searchPane" aria-label="Selected result" hidden></aside>
+    </div>
+    <section class="search-views" data-search="views" hidden aria-label="Saved views"><span class="small" id="savedViewNote">Saved on this device</span><span id="savedViewList"></span><label class="sr-only" for="saveViewName">Name for this view</label><input class="v2-field" id="saveViewName" type="text" maxlength="60" autocomplete="off" placeholder="Name this view"><button class="v2-btn v2-btn--secondary" type="button" id="saveViewButton">Save this view</button><button class="v2-btn v2-btn--quiet" type="button" id="resetViewsButton">Reset</button></section>
+    <dialog class="v2-sheet search-pane" id="searchSheet" aria-label="Selected result"></dialog>
   </main>
   <script type="module" src="/js/search-page.js"></script>
 </body>

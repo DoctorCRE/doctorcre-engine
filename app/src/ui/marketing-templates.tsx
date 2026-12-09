@@ -77,12 +77,12 @@ function Filter<T extends string>({
   choose: (value: T) => void;
 }) {
   return (
-    <div className="marketing-filters" role="toolbar" aria-label={label}>
+    <div className="v2-segmented marketing-filters" role="toolbar" aria-label={label}>
       {options.map((option) => (
         <button
           key={option}
           type="button"
-          className="marketing-filter"
+          className="v2-segment"
           aria-pressed={value === option}
           onClick={() => choose(option)}
         >
@@ -146,7 +146,7 @@ export function Templates({
         {toolbar()}
         <p className="marketing-state" role="status">
           The Campaign Book is unavailable.{" "}
-          <button className="btn" type="button" onClick={reload}>
+          <button className="v2-btn v2-btn--secondary" type="button" onClick={reload}>
             Try again
           </button>
         </p>
@@ -162,7 +162,7 @@ export function Templates({
       {templates.length === 0 ? (
         <p className="marketing-state">No designs match these filters.</p>
       ) : (
-        <ul className="marketing-gallery marketing-pane" aria-label="Campaign Book designs">
+        <ul className="marketing-gallery marketing-scroll" aria-label="Campaign Book designs">
           {templates.map((template) => {
             const resting = template.cooldowns.filter(({ social_account_id }) => accountIds.has(social_account_id));
             return (

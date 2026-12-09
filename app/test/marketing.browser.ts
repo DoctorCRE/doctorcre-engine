@@ -885,13 +885,24 @@ const noOverflow = (page: Page) =>
 const queueRow = (page: Page, text: RegExp) =>
   page.getByRole("navigation", { name: "Posts" }).getByRole("button", { name: text });
 const detail = (page: Page) => page.getByRole("article", { name: "Post detail" });
+const paneButtons = (page: Page) =>
+  detail(page)
+    .getByRole("button")
+    .evaluateAll((buttons) => buttons.map((button) => button.textContent?.trim() || button.getAttribute("aria-label")));
+const band = (page: Page) => page.getByRole("group", { name: "Marketing controls" });
+const reviewFilter = (page: Page) => band(page).getByRole("button", { name: /^\d+ needs? review$/ });
+const toast = (page: Page) => page.locator("#toast");
+async function filterBy(page: Page, name: string) {
+  await band(page).getByRole("button", { name: "Filter", exact: true }).click();
+  await page.getByRole("menuitemradio", { name, exact: true }).click();
+}
 
 for (const layout of viewports) {
   test(`approving a drafted post marks it approved on ${layout.name}`, async (t) => {
     const engine = freshEngine();
     const page = await openMarketing(t, layout, engine);
     await queueRow(page, /Example post 1 for/).click();
-    await detail(page).getByText("Needs approval", { exact: true }).waitFor();
+    await detail(page).getByText("Needs review", { exact: true }).waitFor();
     const preview = detail(page).getByRole("img", { name: "Slide 1", exact: true });
     await preview.waitFor();
     assert.equal(await preview.getAttribute("src"), previewPath);
@@ -905,12 +916,28 @@ for (const layout of viewports) {
     await detail(page).getByText("Visual check: passed", { exact: true }).waitFor();
     await detail(page).getByText("An earlier idea: Shorter hook", { exact: true }).waitFor();
     await detail(page).getByRole("button", { name: "Approve", exact: true }).click();
-    await detail(page).getByText("Approved · 9:00 AM", { exact: true }).waitFor();
+    await toast(page).getByText("Approved.", { exact: true }).waitFor();
+    await queueRow(page, /Example post 1 for/)
+      .getByText("Approved", { exact: true })
+      .waitFor();
+    // Nothing else waits, so the pane gives way to the week.
+    await detail(page).waitFor({ state: "detached" });
+    assert.equal(param(page, "post"), null);
     assert.equal(engine.writes.length, 1);
     assert.equal(engine.writes[0]?.path, `/api/engine/marketing/posts/${id(1)}/approval`);
     assert.equal(engine.writes[0]?.body.text_version, 1);
     assert.match(String(engine.writes[0]?.body.idempotency_key), uuid);
     assert.ok(await noOverflow(page), "no horizontal overflow");
+
+    // Undo saves the same words as a new, unapproved version and brings the post back.
+    await toast(page).getByRole("button", { name: "Undo", exact: true }).click();
+    await detail(page).getByText("Needs review", { exact: true }).waitFor();
+    assert.equal(param(page, "post"), id(1));
+    assert.equal(engine.writes[1]?.path, `/api/engine/marketing/posts/${id(1)}/text`);
+    assert.deepEqual(
+      { ...engine.writes[1]?.body, idempotency_key: "key" },
+      { idempotency_key: "key", base_version: 1, body: "Example post 1 for Example Metro practices." },
+    );
   });
 
   test(`a document post embeds the PDF and links to it on ${layout.name}`, async (t) => {
@@ -958,11 +985,11 @@ for (const layout of viewports) {
     const engine = freshEngine();
     const page = await openMarketing(t, layout, engine);
     await queueRow(page, /Instagram/).click();
-    await detail(page).getByText("Scheduled · 12:00 PM", { exact: true }).waitFor();
-    await detail(page).getByRole("button", { name: "Edit text", exact: true }).click();
+    await detail(page).getByText("Scheduled", { exact: true }).waitFor();
+    await detail(page).getByRole("button", { name: "Edit", exact: true }).click();
     await detail(page).getByLabel("Caption").fill("Example approved video caption, shorter.");
     await detail(page).getByRole("button", { name: "Save draft", exact: true }).click();
-    await detail(page).getByText("Needs approval", { exact: true }).waitFor();
+    await detail(page).getByText("Needs review", { exact: true }).waitFor();
     assert.deepEqual(
       { ...engine.writes[0]?.body, idempotency_key: "key" },
       { idempotency_key: "key", base_version: 2, body: "Example approved video caption, shorter." },
@@ -974,7 +1001,7 @@ for (const layout of viewports) {
     const engine = freshEngine();
     const page = await openMarketing(t, layout, engine, "view=list", [`409 /api/engine/marketing/posts/${id(2)}/text`]);
     await queueRow(page, /Instagram/).click();
-    await detail(page).getByRole("button", { name: "Edit text", exact: true }).click();
+    await detail(page).getByRole("button", { name: "Edit", exact: true }).click();
     const typed = "Example caption typed while the other partner edited.";
     await detail(page).getByLabel("Caption").fill(typed);
     const changed = engine.posts[1];
@@ -1067,7 +1094,7 @@ for (const layout of viewports) {
     await queueRow(page, /Example post 3 for/).click();
     await detail(page).getByText(ownerB.name, { exact: true }).waitFor();
     await detail(page).getByText(`Read only. Owned by ${ownerB.name}.`, { exact: true }).waitFor();
-    assert.deepEqual(await detail(page).getByRole("button").allTextContents(), ["Close"]);
+    assert.deepEqual(await paneButtons(page), ["Details", "Doc", "Close"]);
     await page.keyboard.press("Escape");
     await tab("LinkedIn day 7");
     const missingNumbers = page.getByRole("list", { name: "Missing day-7 numbers" });
@@ -1163,7 +1190,10 @@ for (const layout of viewports) {
   test(`a changed LinkedIn page shows its notice on ${layout.name}`, async (t) => {
     const engine = freshEngine();
     engine.syncs = [sync("linkedin_chrome", "failed"), sync("meta_insights", "ok")];
+    engine.socialAccounts = engine.socialAccounts.filter(({ connection }) => connection.state !== "expired");
     const page = await openMarketing(t, layout, engine);
+    await band(page).getByText("LinkedIn sync stopped", { exact: true }).waitFor();
+    await page.getByRole("tab", { name: "LinkedIn day 7", exact: true }).click();
     await page
       .getByText("LinkedIn's page changed, so the Chrome sync stopped (page changed).", { exact: true })
       .waitFor();
@@ -1191,11 +1221,10 @@ for (const layout of viewports) {
   });
 }
 
-const strip = (page: Page) => page.getByRole("region", { name: "Your status" });
-const cell = (page: Page, label: string) => strip(page).getByRole("button", { name: new RegExp(`^${label}`) });
+const summary = (page: Page) => page.getByRole("complementary", { name: "Week summary" });
 const calendar = (page: Page) => page.getByRole("region", { name: "Week calendar" });
 const card = (page: Page, text: RegExp) => calendar(page).getByRole("button", { name: text });
-const workspace = (page: Page) => page.getByRole("complementary", { name: "Review workspace" });
+const workspace = (page: Page) => page.locator('[aria-label="Review workspace"]');
 const partnerButton = (page: Page, name: string) =>
   page.getByRole("group", { name: "Partner view" }).getByRole("button", { name, exact: true });
 const param = (page: Page, key: string) => new URL(page.url()).searchParams.get(key);
@@ -1234,7 +1263,7 @@ const lowContrast = (page: Page) =>
     const luminance = ([r, g, b]: Rgba) => 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
     const failures: string[] = [];
     const measure = (element: Element, text: string) => {
-      if (element.closest(":disabled") && !element.closest(".marketing-ads")) return;
+      if (element.closest(":disabled")) return;
       const box = element.getBoundingClientRect();
       if (!box.width || !box.height || !element.checkVisibility()) return;
       const color = parse(getComputedStyle(element).color);
@@ -1244,7 +1273,9 @@ const lowContrast = (page: Page) =>
       const ratio = (Math.max(ink, below) + 0.05) / (Math.min(ink, below) + 0.05);
       if (ratio < 4.5) failures.push(`${text.slice(0, 48)} ${ratio.toFixed(2)}`);
     };
-    for (const root of [document.getElementById("marketing"), document.getElementById("marketingTabs")]) {
+    for (const root of ["marketing", "marketingHeader", "marketingTabs", "marketingBand"].map((id) =>
+      document.getElementById(id),
+    )) {
       if (!root) continue;
       const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
       for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -1315,39 +1346,52 @@ function controlRoomEngine() {
 }
 
 for (const layout of viewports) {
-  test(`Mine opens on a status strip that counts shared company accounts on ${layout.name}`, async (t) => {
+  test(`Mine opens on the first post waiting for review, with the week in the pane once closed, on ${layout.name}`, async (t) => {
     const engine = controlRoomEngine();
     const page = await openMarketing(t, layout, engine, "");
-    await cell(page, "Awaiting your approval 2").waitFor();
-    await cell(page, "Next auto-publish Thu 9:00 AM LinkedIn · example-company").waitFor();
-    await cell(page, "Your LinkedIn sync Current Ran today").waitFor();
-    await cell(page, "Posting coverage 3 of 3 accounts have a post this week").waitFor();
-    assert.equal(await page.getByText(/Sign in to LinkedIn|needs a sign-in|page changed/).count(), 0);
-    assert.equal(await page.getByRole("region", { name: "Team snapshot" }).count(), 0);
-
-    await cell(page, "Awaiting your approval").click();
-    await page.getByRole("button", { name: "Needs review (2)", exact: true, pressed: true }).waitFor();
-    await card(page, /Example post 6 for/).waitFor();
-    assert.equal(await card(page, /Example post [257] for/).count(), 0);
-
-    await cell(page, "Next auto-publish").click();
+    const docked = layout.viewport.width >= 1024;
+    await reviewFilter(page).getByText("2 need review", { exact: true }).waitFor();
+    await band(page).getByText("1 account needs sign-in", { exact: true }).waitFor();
+    assert.equal(await page.getByRole("region", { name: "Your status" }).count(), 0, "no KPI band");
+    if (docked) {
+      await workspace(page).getByText("LinkedIn · example-dental-co", { exact: true }).waitFor();
+      assert.equal(param(page, "post"), id(6));
+      const selected = card(page, /Example post 6 for/);
+      assert.match(String(await selected.getAttribute("class")), /\bis-selected\b/);
+      assert.equal(
+        await workspace(page).evaluate((pane) => Math.round(pane.getBoundingClientRect().width)),
+        432,
+        "the Marketing pane is 432px",
+      );
+      await page.keyboard.press("Escape");
+      await workspace(page).waitFor({ state: "detached" });
+    } else assert.equal(param(page, "post"), null, "a phone opens on the agenda");
+    const week = docked ? summary(page) : page.getByRole("region", { name: "Week summary" });
+    await week.getByText("2 posts wait for review", { exact: true }).waitFor();
+    await week.getByText("3 of 3", { exact: true }).waitFor();
+    await week.getByText("Current", { exact: true }).waitFor();
+    await week.getByRole("button", { name: "Thu 9:00 AM · LinkedIn · example-company", exact: true }).click();
     await workspace(page).getByText("LinkedIn · example-company").waitFor();
     assert.equal(param(page, "post"), id(5));
     await page.keyboard.press("Escape");
     await workspace(page).waitFor({ state: "detached" });
-    assert.equal(param(page, "post"), null);
 
-    await cell(page, "Your LinkedIn sync").click();
-    await page.getByRole("tab", { name: "LinkedIn day 7", selected: true }).waitFor();
-    await page.getByText("LinkedIn Chrome sync: Today", { exact: true }).waitFor();
-    assert.equal(param(page, "tab"), "linkedin");
+    await reviewFilter(page).click();
+    await band(page).getByRole("button", { name: "2 need review", exact: true, pressed: true }).waitFor();
+    await card(page, /Example post 6 for/).waitFor();
+    assert.equal(await card(page, /Example post [257] for/).count(), 0);
+    await reviewFilter(page).click();
+    await card(page, /Example post 5 for/).waitFor();
 
     await partnerButton(page, ownerB.name).click();
+    await band(page).getByText("LinkedIn sync needs sign-in", { exact: true }).waitFor();
+    await page.getByRole("tab", { name: "LinkedIn day 7", exact: true }).click();
     await page
       .getByText(`${ownerB.name}'s LinkedIn sync needs a sign-in on the office Mac.`, { exact: true })
       .waitFor();
     await page.getByText(`${ownerB.name}'s LinkedIn Chrome sync: needs sign in today`, { exact: true }).waitFor();
     await partnerButton(page, ownerC.name).click();
+    await band(page).getByText("LinkedIn sync stopped", { exact: true }).waitFor();
     await page
       .getByText(`LinkedIn's page changed, so ${ownerC.name}'s Chrome sync stopped (page changed).`, { exact: true })
       .waitFor();
@@ -1356,7 +1400,7 @@ for (const layout of viewports) {
     assert.equal(
       await page
         .getByRole("status")
-        .filter({ hasText: /sign-in|page changed/ })
+        .filter({ hasText: /sign-in on the office Mac|page changed/ })
         .count(),
       0,
     );
@@ -1412,8 +1456,8 @@ for (const layout of viewports) {
     const panel = workspace(page);
     await panel.getByText("Slide 1 of 3", { exact: true }).waitFor();
     assert.equal(
-      await panel.evaluate((element) => getComputedStyle(element).position),
-      layout.viewport.width >= 1024 ? "relative" : "fixed",
+      await panel.evaluate((element) => element.tagName),
+      layout.viewport.width >= 1024 ? "ASIDE" : "DIALOG",
     );
     await panel.getByRole("button", { name: "Next", exact: true }).click();
     await panel.getByRole("img", { name: "Slide 2 of 3", exact: true }).waitFor();
@@ -1445,7 +1489,7 @@ for (const layout of viewports) {
     await sources.getByText(/Recent activity pattern/).waitFor();
     assert.equal(await sources.getByRole("link").count(), 1);
 
-    await panel.getByRole("button", { name: "Edit text", exact: true }).click();
+    await panel.getByRole("button", { name: "Edit", exact: true }).click();
     await panel.getByLabel("Caption").fill("Example post six for Example Metro practices.");
     const changes = panel.getByRole("region", { name: "Changes" });
     assert.deepEqual(await changes.locator("del").allTextContents(), ["6"]);
@@ -1462,7 +1506,8 @@ for (const layout of viewports) {
     await workspace(page).waitFor({ state: "detached" });
     assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("data-post-card")), id(6));
 
-    await page.getByRole("button", { name: "Instagram", exact: true }).click();
+    await filterBy(page, "Instagram");
+    await band(page).getByRole("button", { name: "Remove Instagram filter", exact: true }).waitFor();
     await card(page, /Example post 7 for/).waitFor();
     assert.equal(await calendar(page).getByRole("button").count(), 2);
     await page.getByRole("button", { name: "List", exact: true }).click();
@@ -1488,7 +1533,7 @@ for (const layout of viewports) {
       return route.abort();
     });
     const preview = page.waitForResponse((response) => response.url().endsWith(`/templates/${id(501)}/preview`));
-    await page.getByRole("tab", { name: "Templates", exact: true }).click();
+    await page.getByRole("tab", { name: "Campaign Book", exact: true }).click();
     const gallery = page.getByRole("list", { name: "Campaign Book designs" });
     const design = (name: string) => gallery.getByRole("listitem", { name });
     await design("Harbor City quarterly carousel").waitFor();
@@ -1625,7 +1670,7 @@ for (const width of [1440, 1280, 390])
         assert.deepEqual(await lowContrast(page), [], `${label}: text contrast at least 4.5:1`);
       };
       await card(page, /Example post 6 for/).waitFor();
-      await strip(page).waitFor();
+      await reviewFilter(page).waitFor();
       await checkpoint("Mine calendar");
       await card(page, /Example post 6 for/).click();
       await workspace(page)
@@ -1637,7 +1682,7 @@ for (const width of [1440, 1280, 390])
       await partnerButton(page, "All partners").click();
       await page.getByRole("region", { name: "Team snapshot" }).waitFor();
       await checkpoint("team snapshot");
-      await page.getByRole("tab", { name: "Templates", exact: true }).click();
+      await page.getByRole("tab", { name: "Campaign Book", exact: true }).click();
       await page.getByRole("list", { name: "Campaign Book designs" }).waitFor();
       await checkpoint("templates");
       await page.getByRole("tab", { name: "Brain & voice", exact: true }).click();
@@ -1696,9 +1741,9 @@ test("a late answer for another week never replaces the week on screen", async (
   next.release();
   await settled;
   await nextFrames(page);
-  await page.getByText("This week", { exact: true }).waitFor();
+  await band(page).getByText("Nov 30–Dec 6", { exact: true }).waitFor();
   await card(page, /Example post 6 for/).waitFor();
-  await cell(page, "Awaiting your approval 2").waitFor();
+  await reviewFilter(page).getByText("2 need review", { exact: true }).waitFor();
 });
 
 for (const layout of viewports)
@@ -1706,25 +1751,30 @@ for (const layout of viewports)
     const engine = controlRoomEngine();
     const page = await openMarketing(t, layout, engine, "view=list");
     await queueRow(page, /Example post 1 for/).waitFor();
-    assert.equal(await workspace(page).count(), 0, "List opens nothing until a row is chosen");
+    if (layout.viewport.width >= 1024) {
+      await workspace(page).getByText("Needs review", { exact: true }).waitFor();
+      assert.equal(param(page, "post"), id(6), "the first post waiting for review is selected on arrival");
+      await page.keyboard.press("Escape");
+      await workspace(page).waitFor({ state: "detached" });
+    } else assert.equal(await workspace(page).count(), 0, "a phone opens nothing until a row is chosen");
 
-    await cell(page, "Awaiting your approval").click();
-    await page.getByRole("button", { name: "Needs review (2)", exact: true, pressed: true }).waitFor();
+    await reviewFilter(page).click();
+    await band(page).getByRole("button", { name: "2 need review", exact: true, pressed: true }).waitFor();
     assert.equal(await queueRow(page, /Example post 5 for/).count(), 0);
-    await cell(page, "Next auto-publish").click();
+    await reviewFilter(page).click();
+    await queueRow(page, /Example post 5 for/).click();
     assert.equal(param(page, "post"), id(5));
     await workspace(page).getByText("LinkedIn · example-company").waitFor();
     await page.keyboard.press("Escape");
     await workspace(page).waitFor({ state: "detached" });
-    await page.getByRole("toolbar", { name: "Queue focus" }).getByRole("button", { name: "All", exact: true }).click();
 
     await queueRow(page, /Example post 1 for/).click();
     assert.equal(param(page, "post"), id(1));
     const panel = workspace(page);
-    await panel.getByText("Needs approval", { exact: true }).waitFor();
+    await panel.getByText("Needs review", { exact: true }).waitFor();
     assert.equal(
-      await panel.evaluate((element) => getComputedStyle(element).position),
-      layout.viewport.width >= 1024 ? "relative" : "fixed",
+      await panel.evaluate((element) => element.tagName),
+      layout.viewport.width >= 1024 ? "ASIDE" : "DIALOG",
     );
     await page.keyboard.press("Escape");
     await panel.waitFor({ state: "detached" });
@@ -1737,6 +1787,29 @@ for (const layout of viewports)
     assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("data-post-card")), id(1));
     assert.ok(await noOverflow(page), "no horizontal overflow");
   });
+
+test("at 1280x640 the docked pane keeps the page still while the week scrolls inside its frame", async (t) => {
+  const layout: Layout = { name: "short desktop", viewport: { width: 1280, height: 640 }, hasTouch: false };
+  const page = await openMarketing(t, layout, controlRoomEngine(), "");
+  await workspace(page).getByRole("button", { name: "Approve", exact: true }).waitFor();
+  const fit = await page.evaluate(() => {
+    const frame = document.querySelector(".marketing-week-scroll");
+    const root = document.documentElement;
+    return {
+      still: root.scrollWidth <= innerWidth && root.scrollHeight <= innerHeight,
+      sideways: frame ? frame.scrollWidth > frame.clientWidth : false,
+      columns: [...document.querySelectorAll(".marketing-day-column")].map((day) => day.getBoundingClientRect().width),
+    };
+  });
+  assert.ok(fit.still, "the page never scrolls");
+  assert.ok(fit.sideways, "the week scrolls sideways inside its own frame");
+  assert.equal(fit.columns.length, 7);
+  assert.ok(
+    fit.columns.every((width) => width >= 148),
+    "each day keeps 148px",
+  );
+  assert.equal(await page.locator(".v2-btn--primary:visible").count(), 1, "one orange decision");
+});
 
 test("a company post is read only in its owner view and reviewable in Mine", async (t) => {
   const engine = controlRoomEngine();
@@ -1752,16 +1825,16 @@ test("a company post is read only in its owner view and reviewable in Mine", asy
   );
   const page = await openMarketing(t, viewports[0], engine, `partner=${company.id}&post=${id(8)}`);
   const panel = workspace(page);
-  await panel.getByText("Needs approval", { exact: true }).waitFor();
-  assert.deepEqual(await panel.getByRole("button").allTextContents(), ["Close"]);
+  await panel.getByText("Needs review", { exact: true }).waitFor();
+  assert.deepEqual(await paneButtons(page), ["Details", "Doc", "Close"]);
   await queueRow(page, /Example post 5 for/)
     .or(card(page, /Example post 5 for/))
     .click();
-  await panel.getByText(/Scheduled · /).waitFor();
-  assert.deepEqual(await panel.getByRole("button").allTextContents(), ["Close"]);
+  await panel.getByText("Scheduled", { exact: true }).waitFor();
+  assert.deepEqual(await paneButtons(page), ["Details", "Doc", "Close"]);
 
   await partnerButton(page, "Mine").click();
-  await panel.getByRole("button", { name: "Edit text", exact: true }).waitFor();
+  await panel.getByRole("button", { name: "Edit", exact: true }).waitFor();
   await panel.getByRole("button", { name: "Cancel post", exact: true }).waitFor();
   assert.equal(engine.writes.length, 0);
 });
@@ -2108,7 +2181,8 @@ test("failed posts say why in plain words", async (t) => {
 /** Visible Marketing controls and links narrower or shorter than a 44px tap target. */
 const smallTargets = (page: Page) =>
   page.evaluate(() =>
-    [document.getElementById("marketing"), document.getElementById("marketingTabs")]
+    ["marketing", "marketingHeader", "marketingTabs", "marketingBand"]
+      .map((id) => document.getElementById(id))
       .flatMap((root) => [...(root?.querySelectorAll("button, a, input, select, textarea, summary") ?? [])])
       .filter((node) => {
         const { width, height } = node.getBoundingClientRect();
@@ -2140,7 +2214,7 @@ for (const viewport of [
       .click();
     await workspace(page).getByText("AI writing: flagged 62").click();
     await expectTargets("open carousel post");
-    await workspace(page).getByRole("button", { name: "Edit text", exact: true }).click();
+    await workspace(page).getByRole("button", { name: "Edit", exact: true }).click();
     await expectTargets("edit form");
     await workspace(page).getByRole("button", { name: "Close", exact: true }).click();
     await page.getByRole("tab", { name: "LinkedIn day 7", exact: true }).click();
@@ -2150,7 +2224,7 @@ for (const viewport of [
       .waitFor();
     await page.getByText(/Measured posts/).click();
     await expectTargets("LinkedIn day 7");
-    await page.getByRole("tab", { name: "Templates", exact: true }).click();
+    await page.getByRole("tab", { name: "Campaign Book", exact: true }).click();
     await page.getByRole("list", { name: "Campaign Book designs" }).waitFor();
     await expectTargets("Templates");
     await page.getByRole("tab", { name: "Brain & voice", exact: true }).click();
@@ -2531,9 +2605,6 @@ for (const theme of ["light", "dark"] as const)
     await checkLayout();
   });
 
-const queueFocus = (page: Page, name: string) =>
-  page.getByRole("toolbar", { name: "Queue focus" }).getByRole("button", { name, exact: true });
-
 function imageRevision(parts: Partial<VisualRevision> = {}): VisualRevision {
   return {
     id: id(499),
@@ -2556,9 +2627,9 @@ test("Save & Approve writes the edited X caption once and opens the next pending
     post(2, { status: "drafted", scheduled_at: "2026-12-03T16:00:00Z" }),
   ];
   const page = await openMarketing(t, viewports[0], engine);
-  await queueFocus(page, "Needs review (2)").click();
+  await reviewFilter(page).click();
   await queueRow(page, /Example post 1 for/).click();
-  await detail(page).getByRole("button", { name: "Edit text", exact: true }).click();
+  await detail(page).getByRole("button", { name: "Edit", exact: true }).click();
   const caption = detail(page).getByLabel("Caption", { exact: true });
   const save = detail(page).getByRole("button", { name: "Save & Approve", exact: true });
   await caption.fill("x".repeat(281));
@@ -2571,7 +2642,7 @@ test("Save & Approve writes the edited X caption once and opens the next pending
   assert.equal(param(page, "post"), id(1));
   assert.equal(engine.writes.length, 0);
   await save.click();
-  await detail(page).getByText("Draft saved and approved. Next post needs review.", { exact: true }).waitFor();
+  await toast(page).getByText("Saved and approved.", { exact: true }).waitFor();
   assert.equal(param(page, "post"), id(2));
   assert.equal(engine.writes.length, 1);
   assert.equal(engine.writes[0]?.path, `/api/engine/marketing/posts/${id(1)}/text`);
@@ -2579,10 +2650,10 @@ test("Save & Approve writes the edited X caption once and opens the next pending
     { ...engine.writes[0]?.body, idempotency_key: "key" },
     { idempotency_key: "key", base_version: 1, body: "Updated synthetic caption for X. japk", approve: true },
   );
-  await queueFocus(page, "Approved (1)").click();
-  const approved = queueRow(page, /Updated synthetic caption/).getByText("Approved · 9:00 AM", { exact: true });
+  await filterBy(page, "Approved");
+  const approved = queueRow(page, /Updated synthetic caption/).getByText("Approved", { exact: true });
   await approved.waitFor();
-  assert.equal(await approved.locator("svg").count(), 1);
+  assert.equal(await approved.getAttribute("data-status"), "ok");
 });
 
 test("pause and resume use the selected post, and schedule presets save in Central time", async (t) => {
@@ -2593,7 +2664,12 @@ test("pause and resume use the selected post, and schedule presets save in Centr
     post(3, { scheduled_at: "2026-12-03T14:30:00Z" }),
   ];
   const page = await openMarketing(t, viewports[0], engine);
-  await queueFocus(page, "Needs review (1)").waitFor();
+  await reviewFilter(page).getByText("1 needs review", { exact: true }).waitFor();
+  await detail(page)
+    .getByText(/Example post 2 for/)
+    .waitFor();
+  await page.keyboard.press("Escape");
+  await detail(page).waitFor({ state: "detached" });
   await page.keyboard.press("j");
   await detail(page)
     .getByText(/Example post 1 for/)
@@ -2607,20 +2683,20 @@ test("pause and resume use the selected post, and schedule presets save in Centr
     .getByText(/Example post 1 for/)
     .waitFor();
   await page.keyboard.press("p");
-  await detail(page).getByText("Post paused. Next post needs review.").waitFor();
+  await toast(page).getByText("Skipped this week.", { exact: true }).waitFor();
   assert.equal(param(page, "post"), id(2));
   assert.equal(engine.writes[0]?.body.paused, true);
   assert.equal(engine.posts[0]?.status, "drafted");
-  await queueFocus(page, "Revisions & Paused (1)").click();
+  await filterBy(page, "Revisions & paused");
   await queueRow(page, /Example post 1 for/).click();
   assert.ok(await detail(page).getByRole("button", { name: "Approve", exact: true }).isDisabled());
-  await detail(page).getByRole("button", { name: "Edit text", exact: true }).click();
+  await detail(page).getByRole("button", { name: "Edit", exact: true }).click();
   assert.ok(await detail(page).getByRole("button", { name: "Save & Approve", exact: true }).isDisabled());
   await detail(page).getByText("Resume this post before approving.").waitFor();
+  await detail(page).getByRole("button", { name: "Discard edits", exact: true }).click();
   await detail(page).getByRole("button", { name: "Resume", exact: true }).click();
   await detail(page).getByText("Post resumed.").waitFor();
   assert.equal(engine.writes[1]?.body.paused, false);
-  await detail(page).getByRole("button", { name: "Discard edits", exact: true }).click();
   await detail(page).getByRole("button", { name: "Change time", exact: true }).click();
   await detail(page).getByRole("button", { name: "Next open slot", exact: true }).click();
   await detail(page).getByText("Time changed to Fri, Dec 4 at 8:30 AM Central.").waitFor();
@@ -2645,9 +2721,9 @@ test("pause and resume use the selected post, and schedule presets save in Centr
   await detail(page).getByText("Time changed to Sat, Dec 5 at 1:05 PM Central.").waitFor();
   assert.equal(engine.writes[5]?.body.scheduled_at, "2026-12-05T19:05:00.000Z");
   await page.keyboard.press("a");
-  await detail(page).getByText("Approved. Next post needs review.").waitFor();
+  await toast(page).getByText("Approved.", { exact: true }).waitFor();
   assert.equal(param(page, "post"), id(2));
-  await queueFocus(page, "Approved (1)").click();
+  await filterBy(page, "Approved");
   await queueRow(page, /Example post 1 for/).click();
   await detail(page).getByRole("button", { name: "Change time", exact: true }).click();
   await detail(page).getByRole("button", { name: "Next run (+15 min)", exact: true }).click();
@@ -2715,7 +2791,7 @@ test("the image annotator saves normalized pins, boxes and paths, then dismisses
   await annotator.getByLabel("3. Draw comment").fill("Follow this margin.");
   await annotator.getByLabel("Revision note").fill("Match the slide spacing.");
   await annotator.getByRole("button", { name: "Submit visual revision" }).click();
-  await detail(page).getByText("Image revision requested. Next post needs review.").waitFor();
+  await toast(page).getByText("Image revision requested.", { exact: true }).waitFor();
   assert.equal(param(page, "post"), id(2));
   assert.equal(engine.writes[0]?.body.position, 2);
   assert.equal(engine.writes[0]?.body.note, "Match the slide spacing.");
@@ -2731,12 +2807,12 @@ test("the image annotator saves normalized pins, boxes and paths, then dismisses
   near(box.height, 0.35);
   assert.ok(path.points.length >= 3);
   assert.equal(path.comment, "Follow this margin.");
-  await queueFocus(page, "Revisions & Paused (1)").click();
+  await filterBy(page, "Revisions & paused");
   const row = queueRow(page, /Example post 1 for/);
-  await row.getByText("Visual revision (1)", { exact: true }).waitFor();
+  await row.getByText("Image revision", { exact: true }).waitFor();
   await row.click();
   assert.ok(await detail(page).getByRole("button", { name: "Approve", exact: true }).isDisabled());
-  await detail(page).getByRole("button", { name: "Edit text", exact: true }).click();
+  await detail(page).getByRole("button", { name: "Edit", exact: true }).click();
   assert.ok(await detail(page).getByRole("button", { name: "Save & Approve", exact: true }).isDisabled());
   await detail(page).getByText("Finish or dismiss the open image revision before approving.").waitFor();
   await detail(page).getByRole("button", { name: "View revision", exact: true }).click();
@@ -2826,49 +2902,48 @@ for (const theme of ["light", "dark"] as const)
         post(6, { status: "scheduled" }),
       ];
       const page = await openMarketing(t, layout, engine, "view=list", [], theme);
-      await queueFocus(page, "All").waitFor();
+      await reviewFilter(page).waitFor();
       const list = page.getByRole("navigation", { name: "Posts" });
-      await list.getByText("Needs approval", { exact: true }).waitFor();
+      await list.getByText("Needs review", { exact: true }).waitFor();
       await list.getByText("Paused", { exact: true }).waitFor();
-      await list.getByText("Visual revision (1)", { exact: true }).waitFor();
-      const approved = list.getByText("Approved · 9:00 AM", { exact: true });
+      await list.getByText("Image revision", { exact: true }).waitFor();
+      const approved = list.getByText("Approved", { exact: true });
       await approved.waitFor();
-      assert.equal(await approved.locator("svg").count(), 1);
-      assert.match((await approved.getAttribute("class")) ?? "", /is-ok/);
-      const scheduled = list.getByText("Scheduled · 9:00 AM", { exact: true });
+      assert.equal(await approved.getAttribute("data-status"), "ok");
+      const scheduled = list.getByText("Scheduled", { exact: true });
       await scheduled.waitFor();
-      assert.equal(await scheduled.locator("svg").count(), 0);
+      assert.equal(await scheduled.getAttribute("data-status"), "info");
       const thumb = await queueRow(page, /Example post 1 for/)
         .locator(".marketing-thumb")
         .boundingBox();
-      assert.equal(thumb?.width, 56);
-      assert.equal(thumb?.height, 70);
+      assert.equal(thumb?.width, 48);
+      assert.equal(Math.round((thumb?.height ?? 0) * 10) / 10, 38.4);
       assert.ok(await noOverflow(page));
       assert.deepEqual(await lowContrast(page), []);
 
-      const filter = page.getByRole("toolbar", { name: "Queue filters" });
-      await filter.getByRole("button", { name: "Instagram", exact: true }).click();
-      await queueFocus(page, "Revisions & Paused (1)").click();
+      await filterBy(page, "Instagram");
+      await filterBy(page, "Revisions & paused");
       await queueRow(page, /Example post 4 for/).waitFor();
       assert.equal(await list.getByRole("button").count(), 1);
-      await filter.getByRole("button", { name: "All", exact: true }).click();
-      await queueFocus(page, "Revisions & Paused (2)").waitFor();
-      await queueFocus(page, "Approved (1)").click();
+      await band(page).getByRole("button", { name: "Remove Instagram filter", exact: true }).click();
+      await list.getByRole("button").nth(1).waitFor();
+      assert.equal(await list.getByRole("button").count(), 2);
+      await filterBy(page, "Approved");
       assert.equal(await list.getByRole("button").count(), 1);
-      await queueFocus(page, "Needs review (1)").click();
+      await reviewFilter(page).click();
       assert.equal(await list.getByRole("button").count(), 1);
 
       await page.getByRole("button", { name: "Calendar", exact: true }).click();
-      await queueFocus(page, "All").click();
-      await calendar(page).getByText("Approved · 9:00 AM", { exact: true }).waitFor();
+      await reviewFilter(page).click();
+      await calendar(page).getByText("Approved", { exact: true }).waitFor();
       await calendar(page).getByText("Paused", { exact: true }).waitFor();
-      await calendar(page).getByText("Visual revision (1)", { exact: true }).waitFor();
+      await calendar(page).getByText("Image revision", { exact: true }).waitFor();
       await card(page, /Example post 5 for/).click();
-      await detail(page).getByText("Visual revision (1)", { exact: true }).waitFor();
+      await detail(page).getByText("Image revision", { exact: true }).waitFor();
       assert.ok(
         await workspace(page).evaluate((element) => {
           const pane = element.getBoundingClientRect();
-          const bar = element.querySelector(".marketing-review-actions")?.getBoundingClientRect();
+          const bar = element.querySelector(".v2-pane-actions")?.getBoundingClientRect();
           return bar && bar.bottom <= pane.bottom + 1 && bar.top >= pane.top;
         }),
         "review actions are in view before scrolling",

@@ -76,27 +76,34 @@ for (const parameter of ["lead", "id"]) {
 }
 
 for (const width of [390, 1440]) {
-  test(`the lead heading holds only its name and Close at ${width}px, even for a long name`, async (t) => {
+  test(`the lead pane band holds only its views, Open and Close at ${width}px, even for a long name`, async (t) => {
     const { page, dialog } = await openLeadDrawer(t);
     await page.setViewportSize({ width, height: 900 });
     await dialog.locator("#detailTitle").evaluate((node) => {
       node.textContent = "Dr. Alexandria Montgomery-Featherstonehaugh of the Very Long Named Dental Group";
     });
-    const heading = dialog.locator(".dialog-heading");
-    assert.deepEqual(await heading.getByRole("button").evaluateAll((nodes) => nodes.map((node) => node.id)), [
-      "closeDetail",
-    ]);
-    const title = await dialog.locator("#detailTitle").boundingBox();
+    const band = dialog.locator(".v2-pane-band");
+    assert.deepEqual(
+      await band
+        .locator("button, a")
+        .evaluateAll((nodes) =>
+          nodes
+            .filter((node) => node.checkVisibility())
+            .map((node) => node.getAttribute("aria-label") ?? node.textContent),
+        ),
+      ["Details", "Doc", "Open", "Close lead details"],
+    );
+    const fits = await dialog.locator("#detailTitle").evaluate((node) => node.scrollWidth <= node.clientWidth);
+    assert.equal(fits, true, "a long name wraps inside the pane");
     const close = await dialog.locator("#closeDetail").boundingBox();
-    assert.ok(title && close, "the name and Close are visible");
-    assert.ok(title.x + title.width <= close.x + 1, "the name stays left of Close");
-    assert.ok(close.x + close.width <= width, "Close stays on screen");
+    assert.ok(close && close.x + close.width <= width, "Close stays on screen");
   });
 }
 
 test("the Where picture marks the lead's market once it is on screen, and a phone reads its map data only then", async (t) => {
   const { page, dialog } = await openLeadDrawer(t);
   const picture = dialog.getByRole("img", { name: "Pensacola, FL on the territory map" });
+  await dialog.locator("[data-lead-location] .lead-location-body").scrollIntoViewIfNeeded();
   await picture.waitFor();
   await dialog.getByText("Pensacola, FL · Market area only").waitFor();
 

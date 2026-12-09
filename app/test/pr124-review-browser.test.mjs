@@ -244,9 +244,11 @@ test('R7 detail outages recover automatically and late failure cannot replace an
  assert.doesNotMatch(await page.locator('#panelBody').textContent(),/Updates temporarily unavailable/);
 });
 for(const width of [1440,390]) test('R8 list history has no persistent Undo at '+width,async t=>{
- const {page}=await open(t,{width});await page.locator('#dealView').selectOption('list');
+ const {page}=await open(t,{width});
+ // A phone shows only the grouped board, whose cards carry no history; the List view is a computer's.
+ if(width>760) await page.locator('#dealView [data-view="list"]').click();
  assert.equal(await page.locator('[data-id="d14"] [data-undo]').count(),0);
- assert.equal(await page.locator('[data-id="d14"] .auto-move').count(),1,'automatic history remains visible');
+ if(width>760) assert.equal(await page.locator('[data-id="d14"] .auto-move').count(),1,'automatic history remains visible');
 });
 test('R9 original prior step and actors survive without synthetic activity echo',async t=>{
  const {page}=await open(t);
@@ -255,8 +257,8 @@ test('R9 original prior step and actors survive without synthetic activity echo'
 });
 test('R10 Home flagged personal URL reaches only flagged records for current actor',async t=>{
  const {page}=await open(t,{query:'?workspace=team&filter=flagged&owner=me'});
- const observed=await page.evaluate(async()=>{const {state}=await import('/js/pipeline.js');return {filter:state.filter,scope:state.scopeFilter,expected:['d14'],shown:[...document.querySelectorAll('.kanban-column [data-id]')].map(e=>e.dataset.id).sort()};});
- assert.equal(observed.filter,'joe');assert.equal(observed.scope,'flagged');assert.deepEqual(observed.shown,observed.expected);
+ const observed=await page.evaluate(async()=>{const {state}=await import('/js/pipeline.js');return {filter:state.filter,attention:state.attention,expected:['d14'],shown:[...document.querySelectorAll('.kanban-column [data-id]')].map(e=>e.dataset.id).sort()};});
+ assert.equal(observed.filter,'joe');assert.equal(observed.attention,true);assert.deepEqual(observed.shown,observed.expected);
 });
 
 test('R6 command dock reconciliation settles the retained conflict and closes its chooser',async t=>{

@@ -23,10 +23,10 @@ test("Home audit rejects a new unreachable target at 390px", async (t) => {
   );
   await page.request.post(`${server.origin}/api/test/seed`, { data: { namespace: "review-obstructed", reset: true } });
   await page.goto(server.origin);
-  await page.locator(".inbox-row").first().waitFor();
+  await page.locator("[data-inbox-row]").first().waitFor();
   const observe = () => inspectPhoneAccessibility(page);
   assert.deepEqual((await observe()).covered, []);
-  await page.locator(".home-inbox").evaluate((home) => {
+  await page.locator(".home-workspace").evaluate((home) => {
     const fixture = document.createElement("div");
     fixture.id = "review-obstruction-fixture";
     fixture.style.cssText = "position:relative;width:60px;height:60px";
@@ -243,4 +243,27 @@ test("Directory refresh across a minute preserves phone target identity", async 
   const audit = await inspectPhoneAccessibility(page);
   assert.deepEqual(audit.covered, []);
   assert.equal(await page.locator("#row").textContent(), `Updated ${after.record.updated_at}`);
+});
+
+test("A React portal container is not a target, while a plain listener still is", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 900 } });
+  await page.setContent(`<main>
+    <div id="portal" style="width:180px;height:24px">Wednesday, Dec 9<button style="display:none">Today's Schedule</button></div>
+    <div id="plain" style="width:180px;height:24px">Tap</div>
+  </main>`);
+  await page.evaluate(() => {
+    const portal = document.getElementById("portal");
+    const plain = document.getElementById("plain");
+    if (!portal || !plain) throw Error("Missing fixture");
+    // React marks every root and portal container it dispatches from.
+    Reflect.set(portal, "_reactListening1", true);
+    for (const node of [portal, plain]) node.addEventListener("click", (event) => void event);
+  });
+  const audit = await inspectPhoneAccessibility(page);
+  assert.deepEqual(
+    audit.small.map(({ id }) => id),
+    ["plain"],
+  );
 });

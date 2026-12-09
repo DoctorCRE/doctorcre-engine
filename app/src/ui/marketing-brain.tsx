@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { knowledgeDate } from "./knowledge-values.tsx";
 import type { Api, MarketingBrain, Read, Week } from "./marketing.tsx";
+import { BadgeView } from "./marketing-review.tsx";
 
 type Item = MarketingBrain["knowledge"][number];
 type Pending = MarketingBrain["pending"][number];
@@ -108,10 +109,14 @@ function RuleForm({
         </p>
       )}
       <div className="marketing-actions">
-        <button className="btn" type="submit" disabled={busy || !editor.title.trim() || !editor.notes.trim()}>
+        <button
+          className="v2-btn v2-btn--secondary"
+          type="submit"
+          disabled={busy || !editor.title.trim() || !editor.notes.trim()}
+        >
           {editor.mode === "add" ? "Save rule" : "Save"}
         </button>
-        <button className="btn btn-quiet" type="button" disabled={busy} onClick={cancel}>
+        <button className="v2-btn v2-btn--quiet" type="button" disabled={busy} onClick={cancel}>
           Cancel
         </button>
       </div>
@@ -213,9 +218,11 @@ function BrainPanel({ brain, brief, mine, api }: { brain: MarketingBrain; brief:
               {pending ? (
                 <div className="marketing-badges">
                   <span className="marketing-muted">{tags[item.topic]}</span>
-                  <span className={`marketing-badge ${item.status === "draft" ? "is-info" : "is-warn"}`}>
-                    {item.status === "draft" ? "Draft" : "Proposed"}
-                  </span>
+                  <BadgeView
+                    badge={
+                      item.status === "draft" ? { tone: "info", label: "Draft" } : { tone: "warn", label: "Proposed" }
+                    }
+                  />
                 </div>
               ) : (
                 <span className="marketing-muted">Since {knowledgeDate(item.effective_on)}</span>
@@ -228,7 +235,7 @@ function BrainPanel({ brain, brief, mine, api }: { brain: MarketingBrain; brief:
                     <div className="marketing-actions">
                       {pending && (
                         <button
-                          className="btn"
+                          className="v2-btn v2-btn--secondary"
                           type="button"
                           disabled={busy}
                           onClick={() => void decide([item], "approve")}
@@ -238,7 +245,7 @@ function BrainPanel({ brain, brief, mine, api }: { brain: MarketingBrain; brief:
                       )}
                       {editable && (
                         <button
-                          className="btn btn-quiet"
+                          className="v2-btn v2-btn--quiet"
                           type="button"
                           disabled={busy}
                           onClick={() => openEditor({ mode: "edit", item, title: item.title, notes: item.notes ?? "" })}
@@ -247,7 +254,7 @@ function BrainPanel({ brain, brief, mine, api }: { brain: MarketingBrain; brief:
                         </button>
                       )}
                       <button
-                        className="btn btn-quiet"
+                        className="v2-btn v2-btn--quiet"
                         type="button"
                         disabled={busy}
                         onClick={() => void decide([item], pending ? "decline" : "retire")}
@@ -270,7 +277,7 @@ function BrainPanel({ brain, brief, mine, api }: { brain: MarketingBrain; brief:
       {mine && (
         <div className="marketing-toolbar marketing-brain-tools">
           <button
-            className="btn"
+            className="v2-btn v2-btn--secondary"
             type="button"
             disabled={busy}
             aria-expanded={editor?.mode === "add"}
@@ -294,7 +301,7 @@ function BrainPanel({ brain, brief, mine, api }: { brain: MarketingBrain; brief:
           )}
         </div>
       )}
-      <div className="marketing-brain-review marketing-pane">
+      <div className="marketing-brain-review marketing-scroll">
         {editor?.mode === "add" && form}
         {editing && ![...pending, ...shared, ...voice].some(isEditing) && form}
         <section aria-label="Needs your review">
@@ -302,7 +309,7 @@ function BrainPanel({ brain, brief, mine, api }: { brain: MarketingBrain; brief:
             <h2>Needs your review</h2>
             {mine && pending.length > 1 && (
               <button
-                className="btn"
+                className="v2-btn v2-btn--secondary"
                 type="button"
                 disabled={busy || editor !== null}
                 onClick={() => void decide(pending, "approve")}
@@ -314,7 +321,7 @@ function BrainPanel({ brain, brief, mine, api }: { brain: MarketingBrain; brief:
           {list(pending, "Nothing waiting for review.")}
         </section>
       </div>
-      <div className="marketing-brain-rules marketing-pane">
+      <div className="marketing-brain-rules marketing-scroll">
         {sectionTopics.map((topic) => (
           <section key={topic} aria-label={sections[topic]}>
             <h2>{sections[topic]}</h2>
@@ -358,7 +365,11 @@ export function Brain({
     return (
       <p className="marketing-state" role="status">
         The brain is unavailable.{" "}
-        <button className="btn" type="button" onClick={() => void Promise.all([api.reloadBrain(), api.reloadWeek()])}>
+        <button
+          className="v2-btn v2-btn--secondary"
+          type="button"
+          onClick={() => void Promise.all([api.reloadBrain(), api.reloadWeek()])}
+        >
           Try again
         </button>
       </p>

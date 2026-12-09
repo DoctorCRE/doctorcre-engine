@@ -1,160 +1,150 @@
 /*
- * Search (docs/screens/search.md). One bar holds the search box, recent searches, the count and the scope chips;
- * results scroll under it; saved views dock below. From 1024px the three sit in one flush frame and the page never
- * scrolls; below it the page scrolls and every chip row slides sideways on one line.
+ * Search (docs/screens/search.md): the v2 skeleton. The toolbar is the page's band (the query field, record-type
+ * pills and the count); results are two-line rows grouped by record type under quiet sticky headings; a selected
+ * result docks in the 400px Details | Doc pane, or opens a bottom sheet on a phone. Saved views sit along the foot.
  */
-.search-page {
-  /* A field, button, chosen chip and row divider that hold 3:1 against the surface in every theme; the shell's hairline would not. */
-  --search-edge: color-mix(in srgb, var(--fg-quiet) 75%, var(--surface-1));
-  --search-accent-edge: color-mix(in srgb, var(--accent) 55%, var(--fg));
-  --search-ground: var(--ground);
-  min-width: 0;
-}
+.search-page { min-inline-size: 0; }
+/* The toolbar takes the band's row, so the shell's empty band is not drawn above it. */
+#appSheet:has(.search-page) > .app-layout-tabbar { display: none; }
+#appLayout > #appSheet:has(.search-page) { grid-template-rows: var(--topbar-height) minmax(0, 1fr) 24px; }
+.app-layout-main:has(> .search-page) { padding: 0; }
 
-/* The bar: box and Search, recent searches, count; scope chips on the line under them once a search is typed. */
-.search-toolbar { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--space-2) var(--space-3); min-width: 0; }
-.search-toolbar > * { min-width: 0; }
-#searchForm { position: relative; display: flex; grid-column: 1 / -1; gap: var(--space-2); }
-#searchForm::before { content: ""; position: absolute; left: var(--space-3); top: 50%; width: 16px; height: 16px; translate: 0 -50%; background: var(--fg-quiet); pointer-events: none; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M16 10a6 6 0 1 1-12 0 6 6 0 0 1 12 0zm-1.5 4.5L21 21'/%3E%3C/svg%3E") center / contain no-repeat; }
-:is(#searchQuery, #saveViewName) { min-width: 0; min-height: var(--touch); box-sizing: border-box; border: var(--hairline-width) solid var(--search-edge); border-radius: var(--radius-2); background: var(--surface-1); color: var(--fg); font-family: var(--font-text); transition: border-color var(--duration-hover) var(--ease-out); }
-#searchQuery { flex: 1; padding: 0 var(--space-3) 0 calc(var(--space-3) + 16px + var(--space-2)); font-size: var(--font-size-2); }
-#saveViewName { padding: 0 var(--space-3); font-size: var(--font-size-1); }
-:is(#searchQuery, #saveViewName)::placeholder { color: var(--fg-quiet); }
-:is(#searchQuery, #saveViewName):focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 1px; }
-#searchForm .btn-primary { border-color: var(--search-accent-edge); }
-.search-views .btn { border-color: var(--search-edge); }
-#searchCount { grid-column: 2; justify-self: end; margin: 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* The band: field and Search, the record-type pills, the count at the trailing edge. */
+.search-toolbar { display: flex; align-items: center; gap: var(--space-2); min-block-size: 40px; min-inline-size: 0; padding: 2px var(--space-4) 2px var(--space-5); border-block-end: 1px solid var(--line-1); }
+.search-toolbar > * { min-inline-size: 0; }
+#searchForm { position: relative; display: flex; flex: 0 1 26rem; gap: var(--space-2); }
+#searchForm::before { content: ""; position: absolute; inset-inline-start: var(--space-2); inset-block-start: 50%; inline-size: 16px; block-size: 16px; translate: 0 -50%; background-color: var(--fg-3); pointer-events: none; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M16 10a6 6 0 1 1-12 0 6 6 0 0 1 12 0zm-1.5 4.5L21 21'/%3E%3C/svg%3E") center / contain no-repeat; }
+#searchQuery { flex: 1; min-inline-size: 0; padding-inline-start: calc(var(--space-2) + 16px + 6px); }
+#searchQuery::-webkit-search-cancel-button { cursor: pointer; }
+#searchCount { flex: none; margin-inline-start: auto; color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); white-space: nowrap; font-variant-numeric: tabular-nums; }
 #searchCount:empty { display: none; }
 
-/* Chip rows: quiet chips; a chosen scope chip carries an edge as well as a tint. */
-:is(#searchChips, #recentSearches, #savedViewList) { display: flex; gap: var(--space-1); min-width: 0; }
-:is(#searchChips, #recentSearches, #savedViewList) .chip { flex: none; min-width: 0; border-color: transparent; background: transparent; color: var(--fg-muted); font-weight: var(--font-weight-regular); text-decoration: none; }
-@media (hover: hover) { :is(#searchChips, #recentSearches, #savedViewList) .chip:hover { background: var(--surface-2); color: var(--fg); } }
-:is(#searchChips, #recentSearches, #savedViewList) .chip:focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: -2px; }
-#searchChips { grid-column: 1 / -1; }
-#searchChips .chip::after { content: attr(data-count) / ""; color: var(--fg-quiet); font-variant-numeric: tabular-nums; }
-#searchChips .chip[aria-pressed="true"] { border-color: var(--search-edge); background: var(--surface-2); color: var(--fg); }
-#searchChips .chip[aria-pressed="false"] { text-decoration: line-through; }
-#recentSearches { grid-column: 1; }
-#recentSearches .chip span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#savedViewList a.chip { color: var(--fg); }
+/* Pills: record-type filters, recent searches and saved views. A chosen pill is fill plus ring, never a stripe. */
+:is(#searchChips, #recentSearches, #savedViewList) { display: flex; flex-wrap: nowrap; gap: var(--space-1); min-inline-size: 0; overflow: auto hidden; overscroll-behavior-x: contain; scrollbar-width: none; padding: 2px; }
+:is(#searchChips, #recentSearches, #savedViewList)::-webkit-scrollbar { display: none; }
+/* The band keeps one height whether or not the pills show. */
+#searchChips { padding-block: 0; }
+/* system.css owns the chip's size and hairline; a pill here only drops its fill and ring until chosen. */
+:is(#searchChips, #recentSearches, #savedViewList) .chip {
+  flex: none;
+  gap: 6px;
+  padding-inline: var(--space-2);
+  border-color: transparent;
+  border-radius: var(--radius-2);
+  background-color: transparent;
+  color: var(--fg-2);
+  font: inherit;
+  font-weight: var(--font-weight-medium);
+  text-decoration: none;
+}
+:is(#searchChips, #recentSearches, #savedViewList) .chip:hover { background-color: var(--hover); color: var(--fg-1); }
+:is(#searchChips, #recentSearches, #savedViewList) .chip:active { background-color: var(--pressed); }
+:is(#searchChips, #recentSearches, #savedViewList) .chip:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+#searchChips .chip::after { content: attr(data-count) / ""; color: var(--fg-3); font-weight: var(--font-weight-regular); font-variant-numeric: tabular-nums; }
+#searchChips .chip[aria-pressed="true"] { background-color: var(--selected); box-shadow: inset 0 0 0 1px var(--ring); color: var(--fg-1); }
+#searchChips .chip[aria-pressed="false"] { color: var(--fg-3); }
+#recentSearches { padding-inline: var(--space-4) var(--space-4); }
+#recentSearches .chip { max-inline-size: 24ch; }
+#recentSearches .chip span { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#savedViewList a.chip { color: var(--fg-1); }
 .saved-view { display: inline-flex; flex: none; align-items: center; }
 
-/* Rows: the name and what it is on one line, its linked deals under it; the name opens the record from anywhere on the row. */
-.search-state { margin: 0; padding: var(--space-3); color: var(--fg-muted); }
+.search-state { margin: 0; padding: var(--space-3) var(--space-5); color: var(--fg-2); }
 .search-state p { margin: 0; }
-.search-results { min-width: 0; }
+
+/* Results beside the pane: the list scrolls; the pane keeps its band and scrolls its body. */
+.search-body { display: grid; grid-template-columns: minmax(0, 1fr); min-block-size: 0; }
+.search-body[data-pane] { grid-template-columns: minmax(0, 1fr) 400px; }
+.search-body > .search-pane { border-inline-start: 1px solid var(--line-1); }
+.search-results { min-inline-size: 0; min-block-size: 0; padding: 2px var(--space-3) var(--space-4); overflow: auto; overscroll-behavior: contain; scroll-padding-block: var(--space-6) var(--space-2); }
+.search-results:empty { display: none; }
 .search-results ul { margin: 0; padding: 0; list-style: none; }
-.search-results > section + section { margin-top: var(--space-2); }
-.search-group-title { margin: 0; padding: var(--space-2) var(--space-3) var(--space-1); color: var(--fg-muted); font: var(--font-weight-strong) var(--font-size-1) var(--font-text); }
-.search-group-title span { color: var(--fg-quiet); font-weight: var(--font-weight-regular); font-variant-numeric: tabular-nums; }
-.search-row { position: relative; display: grid; grid-template-columns: fit-content(70%) minmax(0, 1fr); align-items: baseline; gap: 0 var(--space-3); min-width: 0; padding: var(--space-2) var(--space-3); border-bottom: var(--hairline-width) solid var(--search-edge); transition: background-color var(--duration-hover) var(--ease-out); }
-@media (hover: hover) { .search-row:hover { background: var(--surface-2); } }
-.search-row h3 { min-width: 0; margin: 0; overflow: hidden; font: var(--font-weight-strong) var(--font-size-2)/1.5 var(--font-text); white-space: nowrap; text-overflow: ellipsis; }
-.search-row h3 a { color: var(--fg); text-decoration: none; }
-.search-row h3 a::after { content: ""; position: absolute; inset: 0; }
-.search-row h3 a:focus-visible { outline: 0; }
-.search-row:has(h3 a:focus-visible) { outline: var(--focus-width) solid var(--focus-ring); outline-offset: -2px; }
-.search-row mark { padding: 0; border-radius: var(--radius-1); background: color-mix(in srgb, var(--accent) 38%, transparent); color: var(--fg); font: inherit; }
-.search-meta { min-width: 0; margin: 0; overflow: hidden; color: var(--fg-muted); font-size: var(--font-size-1); white-space: nowrap; text-overflow: ellipsis; }
-.search-deal-links { display: flex; flex-wrap: wrap; grid-column: 1 / -1; gap: 0 var(--space-4); min-width: 0; }
-.search-deal-links li { display: flex; min-width: 0; max-width: 100%; font-size: var(--font-size-1); white-space: nowrap; }
-/* The link cuts its own long name, so its focus ring sits inside it and nothing around it clips the ring. */
-.search-deal-links a { position: relative; z-index: 1; min-width: 0; overflow: hidden; color: var(--fg-muted); text-overflow: ellipsis; text-underline-offset: 0.2em; }
-.search-deal-links a:focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: calc(-1 * var(--focus-width)); }
-@media (hover: hover) { .search-deal-links a:hover { color: var(--fg); } }
-
-/* Saved views: what is saved, then a name and Save; Reset clears them. */
-.search-views { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: var(--space-2); min-width: 0; }
-#savedViewNote, #savedViewList { grid-column: 1 / -1; }
-#savedViewNote { margin: 0; white-space: nowrap; }
-#savedViewList:empty { display: none; }
-#resetViewsButton { grid-column: -2; }
-
-/* A chip row that slides sideways shows a solid fold at the edge while chips sit past it. */
-.search-page :is(#searchChips, #recentSearches, #savedViewList) { flex-wrap: nowrap; overflow: auto hidden; overscroll-behavior-x: contain; scrollbar-width: none; container-type: scroll-state; }
-.search-page :is(#searchChips, #recentSearches, #savedViewList)::-webkit-scrollbar { display: none; }
-.search-page :is(#searchChips, #recentSearches, #savedViewList)::after {
-  content: "";
+.search-results > section + section { margin-block-start: var(--space-2); }
+.search-group-title {
   position: sticky;
-  right: 0;
-  z-index: 1;
-  display: none;
-  flex: none;
-  align-self: stretch;
-  width: var(--space-4);
-  margin-inline-start: calc(-1 * var(--space-4));
-  border-inline-end: var(--hairline-width) solid var(--fg-quiet);
-  background: var(--search-ground);
+  inset-block-start: 0;
+  z-index: var(--z-sticky);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-block-size: 32px;
+  margin: 0;
+  padding-inline: var(--space-3);
+  background-color: var(--bg-sheet);
+  color: var(--fg-2);
+  font-size: var(--font-size-small);
+  line-height: var(--line-height-small);
+  font-weight: var(--font-weight-medium);
 }
-@container scroll-state(scrollable: inline-end) {
-  .search-page :is(#searchChips, #recentSearches, #savedViewList)::after { display: block; }
+.search-group-title span { color: var(--fg-3); font-weight: var(--font-weight-regular); font-variant-numeric: tabular-nums; }
+
+/* A row is a v2 row: the name on line one, what it is on line two. The name covers the row, so a click anywhere selects. */
+.search-row { position: relative; display: grid; align-content: center; min-block-size: 52px; min-inline-size: 0; padding: var(--space-2) var(--space-3); border-radius: var(--radius-2); transition: background-color var(--duration-hover) var(--ease-out), box-shadow var(--duration-hover) var(--ease-out); }
+.search-row + .search-row { box-shadow: inset 0 1px 0 var(--line-1); }
+.search-row:hover { background-color: var(--hover); }
+.search-row:active { background-color: var(--pressed); }
+.search-row[data-selected="true"] { background-color: var(--selected); box-shadow: inset 0 0 0 1px var(--ring); }
+.search-row h3 { min-inline-size: 0; margin: 0; overflow: hidden; font-size: inherit; font-weight: var(--font-weight-medium); white-space: nowrap; text-overflow: ellipsis; }
+.search-row h3 a { color: var(--fg-1); text-decoration: none; }
+.search-row h3 a::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
+.search-row h3 a:focus-visible { outline: 0; }
+.search-row:has(h3 a:focus-visible) { outline: 2px solid var(--focus); outline-offset: -2px; }
+.search-row mark { padding: 0; border-radius: var(--radius-1); background-color: var(--selected); box-shadow: inset 0 -1px 0 var(--fg-3); color: var(--fg-1); font: inherit; }
+.search-meta { min-inline-size: 0; margin: 0; overflow: hidden; color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); white-space: nowrap; text-overflow: ellipsis; }
+.search-deal-links { display: flex; flex-wrap: wrap; gap: 0 var(--space-3); min-inline-size: 0; }
+.search-deal-links li { display: flex; min-inline-size: 0; max-inline-size: 100%; font-size: var(--font-size-small); line-height: var(--line-height-small); white-space: nowrap; }
+/* The link cuts its own long name, so its focus ring sits inside it and nothing around it clips the ring. */
+.search-deal-links a { position: relative; z-index: 1; min-inline-size: 0; overflow: hidden; color: var(--fg-2); text-overflow: ellipsis; text-underline-offset: 0.2em; }
+.search-deal-links a:hover { color: var(--fg-1); }
+.search-deal-links a:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+
+/* The pane: Details | Doc, Open and Close in its band; facts, then the record's linked deals. */
+.search-pane .v2-pane-band { gap: var(--space-1); padding-inline: var(--space-5) var(--space-3); }
+.search-pane .v2-segmented { margin: 0; border: 0; }
+.search-pane .v2-pane-body { overflow-wrap: anywhere; }
+.search-pane .v2-pane-title:focus { outline: none; }
+.search-pane-heading { margin: var(--space-4) 0 var(--space-2); font-size: var(--font-size-body); font-weight: var(--font-weight-medium); }
+.search-pane-deals { display: grid; gap: var(--space-1); margin: 0; padding: 0; list-style: none; }
+.search-pane-deals a { display: inline-flex; align-items: center; min-block-size: var(--touch); color: var(--fg-1); }
+.search-pane-note { margin: 0; color: var(--fg-2); }
+
+/* Saved views along the foot: what is saved, then a name and Save; Reset clears them. */
+.search-views { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-inline-size: 0; padding: var(--space-2) var(--space-4) var(--space-2) var(--space-5); border-block-start: 1px solid var(--line-1); }
+#savedViewNote { margin: 0; color: var(--fg-3); white-space: nowrap; }
+#savedViewList { flex: 1 1 8rem; }
+#savedViewList:empty { display: none; }
+#saveViewName { inline-size: 12rem; }
+
+/* Computer: the page fills the sheet and never scrolls; the results and the pane scroll inside it. */
+@media (min-width: 1024px) {
+  .app-layout-main:has(> .search-page) { display: flex; flex-direction: column; overflow: hidden; }
+  .search-page { display: flex; flex: 1; flex-direction: column; min-block-size: 0; }
+  .search-page > * { flex: none; }
+  .search-page > .search-body { flex: 1; }
+  .search-body > .search-pane { min-block-size: 0; }
 }
 
-/* Below a computer's width the page scrolls; every control clears a 44px touch target on a touch screen. */
+/* A row or button scrolled to the page end stops above the phone tab bar, never under it. */
+:root:has(#main.search-page) { scroll-padding-block-end: calc(var(--layout-bottom) + var(--space-2)); }
+
+/* Phone and small touch screens: the toolbar wraps the pills under the field, rows clear 44px, the pane is a sheet. */
 @media (max-width: 1023px) {
-  .search-toolbar { padding-bottom: var(--space-3); border-bottom: var(--hairline-width) solid var(--hairline); }
-  .search-results { padding-block: var(--space-2); }
-  .search-results:empty { display: none; }
-  .search-row { grid-template-columns: minmax(0, 1fr); min-height: var(--touch); align-content: center; }
+  .search-toolbar { flex-wrap: wrap; padding: var(--space-2) var(--space-4); }
+  #searchForm { flex: 1 1 100%; }
+  #searchChips { flex: 1 1 auto; }
+  .search-results { overflow: visible; padding-inline: var(--space-1); }
+  .search-body, .search-body[data-pane] { grid-template-columns: minmax(0, 1fr); }
+  .search-row { min-block-size: 56px; }
   /* A phone wraps a long name or deal rather than cutting it. */
   .search-row :is(h3, .search-meta, .search-deal-links li) { white-space: normal; overflow-wrap: anywhere; }
   .search-deal-links { flex-direction: column; }
-  .search-views { padding-top: var(--space-3); border-top: var(--hairline-width) solid var(--hairline); }
+  .search-views { padding-inline: var(--space-4); }
+  #saveViewName { flex: 1 1 10rem; }
 }
 @media (pointer: coarse) {
-  :is(.search-state, .search-deal-links) a { display: inline-flex; align-items: center; min-width: var(--touch); min-height: var(--touch); }
+  :is(.search-state, .search-deal-links) a { display: inline-flex; align-items: center; min-inline-size: var(--touch); min-block-size: var(--touch); }
   /* Inline text flow preserves spaces around <mark> highlights while still giving a 44px touch target. */
-  .search-row h3 a { display: block; box-sizing: border-box; min-height: var(--touch); padding-block: 10px; }
-  :is(#searchChips, #recentSearches, #savedViewList) .chip { justify-content: center; min-width: var(--touch); }
-}
-
-/*
- * Computer: one flush frame like Home, the Deals board and the deal tabs (owner, 2026-12-04). The bar keeps its
- * height while results load, the results scroll inside, and saved views dock along the bottom on one line.
- */
-@media (min-width: 1024px) {
-  .app-layout-main:has(> .search-page) { display: flex; flex-direction: column; overflow: hidden; }
-  .search-page {
-    --search-ground: var(--surface-1);
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-    min-height: 0;
-    border: var(--hairline-width) solid var(--hairline);
-    border-radius: var(--panel-radius);
-    background: var(--surface-1);
-    overflow: clip;
-  }
-  .search-page > * { flex: none; }
-  .search-toolbar { grid-template-columns: minmax(18rem, 32rem) minmax(10rem, 1fr) auto; gap: 0 var(--space-3); padding: var(--space-2) var(--space-3); border-bottom: var(--hairline-width) solid var(--hairline); }
-  .search-toolbar:has(#searchQuery:not(:placeholder-shown)) { grid-template-rows: auto calc(var(--touch) + var(--space-2)); }
-  #searchForm { grid-column: 1; }
-  #searchCount { grid-column: 3; grid-row: 1; }
-  #searchChips { grid-row: 2; align-self: end; }
-  /* One line of recent searches: a chip that does not fit wraps below and is clipped whole, so the newest (first) stay. */
-  .search-page #recentSearches { grid-column: 2; grid-row: 1; flex-wrap: wrap; align-content: flex-start; gap: var(--space-2) var(--space-1); height: calc(var(--touch) + 4px); padding-block: 2px; overflow: hidden; }
-  .search-page #recentSearches::after { content: none; }
-  #recentSearches .chip { max-width: 24ch; }
-  .search-state { flex: none; }
-  .search-results { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; container-type: scroll-state; scroll-padding-block-start: calc(var(--font-size-1) * 1.25 + var(--space-2) + var(--space-1) + var(--focus-width)); }
-  .search-group-title { position: sticky; top: 0; z-index: 2; background: var(--surface-1); line-height: 1.25; }
-  /* A solid fold marks rows hidden below the frame. */
-  .search-results::after {
-    content: "";
-    position: sticky;
-    bottom: 0;
-    z-index: 3;
-    display: none;
-    height: var(--space-2);
-    margin-bottom: calc(-1 * var(--space-2));
-    border-top: var(--hairline-width) solid var(--fg-quiet);
-    background: var(--surface-1);
-  }
-  @container scroll-state(scrollable: bottom) {
-    .search-results::after { display: block; }
-  }
-  .search-views { grid-template-columns: auto minmax(0, 1fr) 12rem auto auto; padding: var(--space-2) var(--space-3); border-top: var(--hairline-width) solid var(--hairline); }
-  #savedViewNote, #savedViewList { grid-column: auto; }
-  #savedViewList:empty { display: flex; }
+  .search-row h3 a { display: block; box-sizing: border-box; min-block-size: var(--touch); padding-block: 10px; }
+  :is(#searchChips, #recentSearches, #savedViewList) .chip { justify-content: center; }
+  .search-pane .v2-pane-band .v2-btn { min-block-size: 44px; }
 }

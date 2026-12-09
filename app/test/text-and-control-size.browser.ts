@@ -6,7 +6,7 @@ import { chromium } from "./browser-harness.mjs";
 import { routeLeads } from "./leads-browser-fixture.mjs";
 
 // Design rules 1 and 4: sizes follow the pointer, not the width. A mouse or trackpad gets 14px body text and
-// 28-32px controls at any width; a touch screen gets 16px and 44px touch targets.
+// 28px controls at any width; a touch screen gets 16px and 44px touch targets.
 const screens = {
   Home: "/?mode=fixture",
   Deals: "/deals?mode=fixture",
@@ -26,11 +26,12 @@ const pointers = [
 ];
 const interactive =
   "a[href], button, select, summary, input:not([type=checkbox], [type=radio], [type=hidden]), [role=button], [role=tab]";
-// Not controls: deal cards and Today reminder rows are rows, a heading's link is its title, a critical date's name
+// Not controls: deal and lead cards and Today reminder rows are rows, a heading's link is its title, a critical date's name
 // is its tile's title and the whole tile is the target, calendar days are a grid, map pins mark places.
+// The status line is 24px tall, so its quiet buttons are drawn to fit it.
 // The collapsed Closed rail is vertical, so its width is the control dimension; expanded headers remain checked.
 const notControls =
-  '.card-open, a.app-layout-item, :is(h1, h2, h3, h4) a, .date-open, [class^=cal-], .market-marker, .closed-column[data-collapsed="true"] [data-collapse-stage="closed"]';
+  '.card-open, .lead-card .lead-open, a.app-layout-item, :is(h1, h2, h3, h4) a, .date-open, [class^=cal-], .market-marker, .app-status-refresh, #appSyncRefresh, .v2-status-line .v2-btn--ghost, .app-shell-avatar, .closed-column[data-collapsed="true"] [data-collapse-stage="closed"]';
 
 test("body text and controls take their size from the pointer on every screen", async (t) => {
   const server = await startWorkerFixture({
@@ -53,7 +54,8 @@ test("body text and controls take their size from the pointer on every screen", 
         if (path === "leads") {
           await routeLeads(page);
           await page.goto("http://localhost/leads");
-          await page.locator("#leadBoard .lead-card").first().waitFor();
+          // A phone shows the lead list rather than the lanes.
+          await page.locator("#leadBoard :is(.lead-card, .lead-row)").first().waitFor();
         } else {
           await page.route("https://**", (route) => route.abort());
           await page.goto(server.origin + path);
@@ -67,7 +69,8 @@ test("body text and controls take their size from the pointer on every screen", 
             controls: [...document.querySelectorAll(interactive)]
               // A link inside a sentence is text, not a control.
               .filter((node) => !node.matches(notControls) && getComputedStyle(node).display !== "inline")
-              .map((node) => ({ node, box: node.getBoundingClientRect() }))
+              // A segment is drawn 24px inside its 2px-padded track; the 28px track is the control.
+              .map((node) => ({ node, box: (node.closest(".v2-segmented") ?? node).getBoundingClientRect() }))
               // A skip link waits above the page until it has focus.
               .filter(({ box }) => box.height > 0 && box.bottom > 0)
               .map(({ node, box }) => ({
@@ -167,13 +170,15 @@ test("every left-menu label fits inside its item", async (t) => {
       await page.route("https://**", (route) => route.abort());
       await page.goto(`${server.origin}/?mode=fixture`);
       await page.waitForLoadState("networkidle");
-      const items = await page.locator(".app-shell-navigation > a, .app-shell-more-toggle").evaluateAll((nodes) =>
-        nodes.map((node) => ({
-          label: node.textContent?.trim(),
-          scroll: node.scrollWidth,
-          client: node.clientWidth,
-        })),
-      );
+      const items = await page
+        .locator(":is(.app-shell-navigation [data-app-nav-item], .app-phone-navigation .app-phone-tab):visible")
+        .evaluateAll((nodes) =>
+          nodes.map((node) => ({
+            label: node.textContent?.trim(),
+            scroll: node.scrollWidth,
+            client: node.clientWidth,
+          })),
+        );
       assert.ok(items.length >= 5, "the menu shows its items");
       assert.deepEqual(
         items.filter((item) => item.scroll > item.client),

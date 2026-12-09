@@ -17,11 +17,11 @@ test("workspace surfaces share navigation and standalone pages use dedicated rea
       continue;
     }
     assert.match(html, /id="appShell"/, `${route}: shared shell mount`);
-    const nav = appShellMarkup(route);
+    const nav = appShellMarkup(route).match(/<nav[^>]+id="appShellNavigation"[^>]*>(.*?)<\/nav>/s)[1];
     assert.equal((nav.match(/data-app-nav-item/g) || []).length, navigationItems.length, `${route}: same destinations`);
   }
-  assert.deepEqual(navigationItems.filter(item => !item.secondary).map(({ label }) => label),
-    ["Home", "Deals", "Leads", "Marketing", "Vendors"]);
+  assert.deepEqual(navigationItems.map(({ label }) => label),
+    ["Home", "Updates", "Calendar", "Ask Doc", "Deals", "Leads", "Invoices", "Clients", "Vendors", "Relationships", "Marketing", "Knowledge", "Reports"]);
 });
 
 test("People offers both directories in the shared shell", () => {
@@ -29,9 +29,9 @@ test("People offers both directories in the shared shell", () => {
   assert.match(appShellMarkup("/vendors"), /href="\/vendors" aria-current="page">.*?Vendors<\/span><\/a>/);
 });
 
-test("More includes workspace pages and updates", () => {
+test("The shared shell exposes Reports and keeps Search available", () => {
   const nav = appShellMarkup("/");
-  for (const route of ["/updates", "/relationships", "/invoices", "/leases"]) {
+  for (const route of ["/updates", "/relationships", "/invoices", "/reports"]) {
     assert.match(nav, new RegExp(`href="${route}"`));
   }
   assert.match(nav, /href="\/search" aria-label="Search"/);

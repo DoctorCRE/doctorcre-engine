@@ -124,7 +124,7 @@ function noticeLook(browser: Browser, selector: string) {
   }, selector);
 }
 
-test("V3 notices show the drawn status treatment: Add deal refusal, invoice outage and toast", {
+test("V3 notices show the drawn status treatment: Add deal refusal and invoice outage", {
   tags: ["regression", "spatial"],
   requires: ["browser"],
   retries: 0,
@@ -145,16 +145,6 @@ test("V3 notices show the drawn status treatment: Add deal refusal, invoice outa
   await app.open("/invoices?mode=live");
   await expect(browser.locator("#invoiceNotice")).toHaveText("Invoices temporarily unavailable");
   expect(await noticeLook(browser, "#invoiceNotice")).toEqual(drawn("!"));
-
-  await browser.evaluate(async () => {
-    // The App's own toast module, loaded by URL in the page.
-    const toast = "/js/toast.js";
-    const { showToast } = await import(toast);
-    showToast("Example saved");
-    return null;
-  });
-  await expect(browser.locator(".toast")).toHaveText("Example saved");
-  expect(await noticeLook(browser, ".toast")).toEqual(drawn("✓"));
 });
 
 const spatial = { tags: ["regression", "spatial"], requires: ["browser"], retries: 0 } as const;
@@ -196,6 +186,8 @@ async function touchScreen(browser: Browser) {
     for (const sheet of document.styleSheets) visit(sheet.cssRules);
     // Chrome does not recompute a root token when its media rule changes, so the touch size is written directly.
     document.documentElement.style.setProperty("--touch", "44px");
+    // The shell shows its phone tabs from its own media query, which a rewritten rule cannot flip.
+    for (const tab of document.querySelectorAll<HTMLElement>(".app-phone-navigation > a")) tab.hidden = false;
     return getComputedStyle(document.documentElement).getPropertyValue("--touch").trim();
   });
   expect(touch, "touch-screen rules apply").toBe("44px");
@@ -281,23 +273,21 @@ test(
       await touchScreen(browser);
       await settled(browser);
       const controls = await browser.evaluate(
-        () => document.querySelectorAll(".app-shell-navigation > a, .app-shell-more-toggle").length,
+        () => document.querySelectorAll(".app-phone-navigation > a, #appPhoneMore").length,
       );
       expect(controls, "the bar has links and More").toBeGreaterThan(1);
       for (const theme of themes) {
         await applyTheme(browser, theme);
         for (let index = 0; index < controls; index++) {
           await browser.evaluate((index) => {
-            document.querySelectorAll<HTMLElement>(".app-shell-navigation > a, .app-shell-more-toggle")[index]?.focus();
+            document.querySelectorAll<HTMLElement>(".app-phone-navigation > a, #appPhoneMore")[index]?.focus();
             return null;
           }, index);
           await browser.keyboard.press("Shift+Tab");
           await browser.keyboard.press("Tab");
           const ring = await browser.evaluate((index) => {
-            const node = document.querySelectorAll<HTMLElement>(".app-shell-navigation > a, .app-shell-more-toggle")[
-              index
-            ];
-            const bar = document.querySelector(".app-shell-navigation");
+            const node = document.querySelectorAll<HTMLElement>(".app-phone-navigation > a, #appPhoneMore")[index];
+            const bar = document.querySelector(".app-phone-navigation");
             if (!node || !bar) return null;
             const style = getComputedStyle(node);
             const reach = Number.parseFloat(style.outlineWidth) + Number.parseFloat(style.outlineOffset);
@@ -310,7 +300,8 @@ test(
               height: box.height,
               width: box.width,
               ring: style.outlineColor,
-              under: getComputedStyle(document.querySelector(".app-shell-header") ?? document.body).backgroundColor,
+              // The ring draws inside the tab, whose background is clear, so it sits on the bar's own fill.
+              under: getComputedStyle(bar).backgroundColor,
             };
           }, index);
           const label = `${viewport.width}x${viewport.height} ${theme.theme} assist ${theme.assist}: ${JSON.stringify(ring)}`;
@@ -325,18 +316,19 @@ test(
   },
 );
 
-test("Keyboard focus on a phone scrolls clear of the shared tab bar", spatial, async ({ app, browser }) => {
+// On a phone the header is the pinned chrome; the band beneath it scrolls with the page.
+test("Keyboard focus on a phone scrolls clear of the pinned header", spatial, async ({ app, browser }) => {
   if (!(await isPhone(browser))) await browser.setViewport({ width: 390, height: 844 });
   const { feed, changes } = updatesStates.full;
   await stubJson(app, browser, /\/api\/engine\/updates(\?.*)?$/, feed);
   await stubJson(app, browser, /\/api\/engine\/updates\/changes(\?.*)?$/, changes);
   await stubJson(app, browser, /\/api\/engine\/preferences$/, updatesPreferences);
   await app.open("/updates?mode=live");
-  await expect(browser.locator(".app-layout-tabbar").first()).toBeVisible();
+  await expect(browser.locator(".app-layout-topbar").first()).toBeVisible();
   await expect(browser.locator("#feedList > li").first()).toBeVisible();
   await settled(browser);
-  // A control already inside the window does not scroll on focus unless the bar is cut out of the window, so the
-  // control above starts just under the bar, where reverse Tab used to leave it hidden.
+  // A control already inside the window does not scroll on focus unless the header is cut out of the window, so the
+  // control above starts just under the header, where reverse Tab would leave it hidden.
   const placed = await browser.evaluate(() => {
     const controls = [...document.querySelectorAll<HTMLElement>("a[href], button, input, select, textarea")].filter(
       (node) => node.checkVisibility({ visibilityProperty: true }),
@@ -350,10 +342,10 @@ test("Keyboard focus on a phone scrolls clear of the shared tab bar", spatial, a
     next.focus({ preventScroll: true });
     return target.getBoundingClientRect().top < 8 && scrollY > 0;
   });
-  expect(placed, "a feed control sits just under the tab bar once the page scrolls").toBe(true);
+  expect(placed, "a feed control sits just under the header once the page scrolls").toBe(true);
   await browser.keyboard.press("Shift+Tab");
   const result = await browser.evaluate(() => {
-    const bar = document.querySelector(".app-layout-tabbar");
+    const bar = document.querySelector(".app-layout-topbar");
     const target = document.querySelector("[data-reverse-tab-target]");
     if (!bar || !target || document.activeElement !== target) return null;
     const sticks = bar.getBoundingClientRect();
@@ -361,7 +353,7 @@ test("Keyboard focus on a phone scrolls clear of the shared tab bar", spatial, a
   });
   const label = JSON.stringify(result);
   expect(result, "Shift+Tab reaches the control above").not.toBeNull();
-  expect(Math.abs(result?.barTop ?? 1), `the tab bar sticks: ${label}`).toBeLessThan(1);
+  expect(Math.abs(result?.barTop ?? 1), `the header stays pinned: ${label}`).toBeLessThan(1);
   expect(result?.top ?? 0, label).toBeGreaterThanOrEqual((result?.barBottom ?? 0) - 1);
 });
 

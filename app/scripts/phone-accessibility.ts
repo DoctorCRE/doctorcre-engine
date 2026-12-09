@@ -405,7 +405,8 @@ export async function inspectPhoneAccessibility(page: Page, frame: Frame = page.
           if (result.value.native) await collect(objectId, "native");
           if (result.value.reactTarget) await collect(objectId, "delegated");
           const activationListeners = listeners.filter((listener) => events.has(listener.type));
-          if (activationListeners.length) await collect(objectId, "listener");
+          // A React root's listener dispatches only to the React targets inside it, which are collected as delegated.
+          if (activationListeners.length && !result.value.reactRoot) await collect(objectId, "listener");
           if (activationListeners.length && result.value.rendered) {
             const selectors = new Set<string>();
             for (const listener of activationListeners) {

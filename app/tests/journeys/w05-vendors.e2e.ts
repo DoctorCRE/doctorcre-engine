@@ -10,8 +10,6 @@ test("W5 Vendors filters by owner and opens a vendor with its original entries",
   await app.open("/vendors?all=true");
 
   await expect(browser.locator("#resultSummary")).toHaveText(/^62 /);
-  const filters = browser.locator("#secondaryFilters > summary");
-  if (await filters.isVisible()) await filters.tap();
   await browser.locator('[data-owner="dell"]').tap();
   await expect(browser.locator("#resultSummary")).toHaveText(/^31 /);
   await browser.waitForURL(/owner=dell/);
@@ -20,8 +18,9 @@ test("W5 Vendors filters by owner and opens a vendor with its original entries",
 
   await browser.locator(".record-row").first().tap();
   await expect(browser.locator("#recordPanel")).toBeVisible();
-  // A vendor opens as a dialog over the table: a phone's card, or the full-screen view from a small window up.
-  await expect(browser.locator("#recordPanel")).toHaveAttribute("role", "dialog");
+  // A computer docks the vendor in the reading pane beside the table; a phone opens it in a bottom sheet.
+  const phone = await browser.evaluate(() => innerWidth <= 760);
+  await expect(browser.locator("dialog.v2-sheet #recordPanel")).toHaveCount(phone ? 1 : 0);
   await expect(browser.locator("#recordBody")).toContainText("Suggested introductions");
   const intro = browser.locator('[data-details-key="intro-demo-intro"]');
   await browser.locator('[data-details-key="intro-demo-intro"] summary').tap();

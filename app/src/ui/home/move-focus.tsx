@@ -1,0 +1,197 @@
+import { useMutation } from "@tanstack/react-query";
+import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { type DocLinkRequest, type DocRecordScope, submitScopedDocQuestion } from "../doc-link.ts";
+import { pane, paneFacts, type RecordDetail, sheet } from "../primitives/pane.ts";
+import { tag } from "../primitives/tag.ts";
+import type { HomeMove } from "./move-queue.ts";
+
+function scopeFrom(href: string | undefined): DocRecordScope | undefined {
+  if (!href) return undefined;
+  const { pathname, searchParams: params } = new URL(href, location.origin);
+  if (pathname === "/clients") {
+    const client = params.get("record");
+    if (client) return { kind: "client", id: client };
+  }
+  for (const kind of ["deal", "lead", "client", "email"] as const) {
+    const id = params.get(kind);
+    if (id) return { kind, id };
+  }
+  return undefined;
+}
+
+function MoveDoc({
+  name,
+  scope,
+  request,
+}: {
+  name: string;
+  scope: DocRecordScope | undefined;
+  request: DocLinkRequest | undefined;
+}) {
+  const [question, setQuestion] = useState("");
+  const attempt = useRef<{ question: string; key: string } | null>(null);
+  const answer = useMutation({
+    mutationFn: ({
+      request,
+      scope,
+      question,
+      key,
+    }: {
+      request: DocLinkRequest;
+      scope: DocRecordScope;
+      question: string;
+      key: string;
+    }) => submitScopedDocQuestion(request, scope, question, key),
+  });
+  if (!scope) return <p>This move has no linked record.</p>;
+  if (!request) return <p>Sign in to ask Doc about this record.</p>;
+
+  function ask(request: DocLinkRequest, scope: DocRecordScope) {
+    const text = question.trim();
+    if (!text || answer.isPending || answer.data) return;
+    if (attempt.current?.question !== text) attempt.current = { question: text, key: crypto.randomUUID() };
+    answer.mutate({ request, scope, ...attempt.current });
+  }
+
+  return (
+    <form
+      className="home-doc"
+      onSubmit={(event) => {
+        event.preventDefault();
+        ask(request, scope);
+      }}
+    >
+      <span className="v2-tag">{name}</span>
+      {answer.data ? (
+        <a className="v2-btn v2-btn--secondary" href={`/doc-chats?chat=${encodeURIComponent(answer.data)}`}>
+          Open conversation
+        </a>
+      ) : (
+        <>
+          <input
+            className="v2-field"
+            aria-label="Ask Doc"
+            placeholder="Ask Doc about this record"
+            value={question}
+            disabled={answer.isPending}
+            maxLength={4000}
+            onChange={(event) => setQuestion(event.currentTarget.value)}
+          />
+          <button className="v2-btn v2-btn--secondary" type="submit" disabled={!question.trim() || answer.isPending}>
+            {answer.isPending ? "Sending…" : "Ask Doc"}
+          </button>
+          {answer.isError && <p role="alert">Could not confirm the question. Try again.</p>}
+        </>
+      )}
+    </form>
+  );
+}
+
+export function MoveFocus({
+  move,
+  phone,
+  close,
+  locked,
+  record,
+  actions,
+  request,
+  children,
+}: {
+  move: HomeMove;
+  phone: boolean;
+  close: () => void;
+  locked: boolean;
+  record: Pick<RecordDetail, "facts" | "openHref"> & { docScope?: DocRecordScope };
+  actions?: ReactNode;
+  request?: DocLinkRequest | undefined;
+  children: ReactNode;
+}) {
+  const anchor = useRef<HTMLDivElement>(null);
+  const handlers = useRef({ close, locked });
+  handlers.current = { close, locked };
+  const [details] = useState(() => document.createElement("div"));
+  const [doc] = useState(() => document.createElement("div"));
+  const [footer] = useState(() => document.createElement("div"));
+  const initial = useRef({ record, move });
+  const surfaceRef = useRef<HTMLElement | null>(null);
+
+  useLayoutEffect(() => {
+    const first = initial.current;
+    const config = {
+      record: {
+        facts: first.record.facts,
+        ...(first.record.openHref && { openHref: first.record.openHref }),
+        title: first.move.title,
+        eyebrow: first.move.record ?? "",
+        renderDetails: (body: HTMLElement) => body.append(details),
+        doc: { render: (body: HTMLElement) => body.append(doc) },
+      },
+      onClose: () => handlers.current.close(),
+    };
+    const surface = phone ? sheet(config) : pane(config);
+    const eyebrow = surface.querySelector(".v2-pane-eyebrow");
+    eyebrow?.prepend(tag(first.move.category, first.move.status));
+    const open = surface.querySelector<HTMLAnchorElement>(".v2-pane-band a");
+    if (open) open.textContent = scopeFrom(first.record.openHref)?.kind === "deal" ? "Open deal" : "Open record";
+    const closeButton = surface.querySelector('[aria-label="Close"]');
+    surface.querySelector(".v2-pane-actions")?.append(footer);
+    if (surface instanceof HTMLDialogElement) {
+      const mayClose = (event: Event) => {
+        if (handlers.current.locked) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+        }
+      };
+      surface.addEventListener("cancel", mayClose);
+      surface.addEventListener(
+        "click",
+        (event) => {
+          if (event.target === surface || (event.target instanceof Node && closeButton?.contains(event.target)))
+            mayClose(event);
+        },
+        { capture: true },
+      );
+    } else closeButton?.remove();
+
+    anchor.current?.append(surface);
+    surfaceRef.current = surface;
+    if (surface instanceof HTMLDialogElement) surface.showModal();
+    return () => surface.remove();
+  }, [details, doc, footer, phone]);
+
+  // A refresh can change the open move, such as a reply that didn't send; its title, status and facts follow.
+  const shown = useRef("");
+  useLayoutEffect(() => {
+    const surface = surfaceRef.current;
+    const title = surface?.querySelector(".v2-pane-title");
+    const key = JSON.stringify([move.title, move.category, move.status, record.facts]);
+    if (!surface || !title || key === shown.current) return;
+    shown.current = key;
+    surface.setAttribute("aria-label", move.title);
+    title.textContent = move.title;
+    surface.querySelector(".v2-pane-eyebrow > .v2-tag")?.replaceWith(tag(move.category, move.status));
+    const next = paneFacts(record.facts);
+    const current = surface.querySelector(".v2-pane-facts");
+    if (current && next.childElementCount) current.replaceWith(next);
+    else if (current) current.remove();
+    else if (next.childElementCount) title.after(next);
+  }, [move.title, move.category, move.status, record.facts]);
+
+  const scope = record.docScope ?? scopeFrom(record.openHref);
+  return (
+    <div className="home-focus-host" ref={anchor}>
+      {createPortal(children, details)}
+      {createPortal(
+        <MoveDoc
+          name={move.record ?? move.title}
+          scope={scope}
+          key={scope ? `${scope.kind}:${scope.id}` : undefined}
+          request={request}
+        />,
+        doc,
+      )}
+      {createPortal(actions, footer)}
+    </div>
+  );
+}

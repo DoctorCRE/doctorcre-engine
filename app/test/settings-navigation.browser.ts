@@ -42,7 +42,7 @@ test("A bare launch opens saved Deals before Home paints", async (t) => {
       await page.goto(home, { waitUntil: "commit" });
       await page.waitForURL(deals);
       assert.equal(await page.evaluate(() => sessionStorage.getItem("home-paints")), "0", "Home painted before Deals");
-      const primary = page.getByRole("navigation", { name: "Primary navigation" });
+      const primary = page.getByRole("navigation", { name: width === 390 ? "Phone navigation" : "Primary navigation" });
       await primary
         .getByRole("link", { name: "Deals", exact: true })
         .and(page.locator('[aria-current="page"]'))
@@ -72,7 +72,7 @@ test("Opening page settings work at desktop and phone widths", async (t) => {
       const openingPage = page.getByRole("combobox", { name: "Open on", exact: true });
       const selected = () => openingPage.locator("option:checked").textContent();
       const homeReady = page.locator("#homeRoot[data-home-ready]");
-      const primary = page.getByRole("navigation", { name: "Primary navigation" });
+      const primary = page.getByRole("navigation", { name: width === 390 ? "Phone navigation" : "Primary navigation" });
 
       await signIn(page, server.origin, `settings-navigation-${width}`);
       await page.goto(home);
@@ -108,13 +108,20 @@ test("Opening page settings work at desktop and phone widths", async (t) => {
       if (launchPage === "Calendar") {
         await primary
           .getByRole("button", { name: "More", exact: true })
-          .and(page.locator(".app-shell-more-current"))
+          .and(page.locator('[aria-current="page"]'))
           .click();
+        await page
+          .getByRole("dialog", { name: "More destinations" })
+          .getByRole("link", { name: "Calendar" })
+          .and(page.locator('[aria-current="page"]'))
+          .waitFor();
+        await page.keyboard.press("Escape");
+      } else {
+        await primary
+          .getByRole("link", { name: launchPage, exact: true })
+          .and(page.locator('[aria-current="page"]'))
+          .waitFor();
       }
-      await primary
-        .getByRole("link", { name: launchPage, exact: true })
-        .and(page.locator('[aria-current="page"]'))
-        .waitFor();
       await primary.getByRole("link", { name: "Home", exact: true }).click();
       await homeReady.waitFor({ state: "attached" });
       assert.equal(page.url(), home);
@@ -257,7 +264,7 @@ test("Engine Settings shows Sign-ins alongside the opening-page preference", asy
           assert.equal(
             await control.evaluate((element) => {
               const { left, right, height } = element.getBoundingClientRect();
-              const minHeight = matchMedia("(pointer: coarse)").matches ? 44 : 32;
+              const minHeight = matchMedia("(pointer: coarse)").matches ? 44 : 28;
               return left >= 0 && right <= innerWidth && height >= minHeight;
             }),
             true,
@@ -338,4 +345,50 @@ test("Settings signs out from the account menu", async (t) => {
   await page.waitForURL(`${server.origin}/public-shell/session-ended.html`);
   assert.equal((await page.request.get(`${server.origin}/auth/session`)).status(), 401);
   assert.deepEqual(deviceRequests, ["/auth/sessions"]);
+});
+
+test("Settings turns off single-key shortcuts and keeps command shortcuts active", async (t) => {
+  const server = await (await createQaServer()).start();
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  await signIn(page, server.origin, "single-key-setting");
+  await page.goto(`${server.origin}/settings`);
+  const setting = page.getByRole("switch", { name: "Single-key shortcuts" });
+  assert.equal(await setting.isChecked(), true);
+  const addControls = () =>
+    page.evaluate(() => {
+      const toolbar = document.getElementById("appToolsSlot");
+      for (const [name, hook] of [
+        ["filter", "data-shortcut-filter"],
+        ["pane", "data-pane-toggle"],
+        ["decision", "data-pane-primary"],
+      ] as const) {
+        const control = document.createElement("button");
+        control.setAttribute(hook, "");
+        control.textContent = name;
+        control.addEventListener("click", () => {
+          control.dataset.invoked = "true";
+        });
+        toolbar?.append(control);
+      }
+      document.body.tabIndex = -1;
+      document.body.focus();
+    });
+  await addControls();
+  for (const key of ["f", "Space", "e"]) await page.keyboard.press(key);
+  assert.equal(await page.locator('#appToolsSlot [data-invoked="true"]').count(), 3);
+
+  await setting.uncheck();
+  await page.reload();
+  assert.equal(await setting.isChecked(), false);
+  await addControls();
+  for (const key of ["f", "Space", "e", "?"]) await page.keyboard.press(key);
+  assert.equal(await page.locator('#appToolsSlot [data-invoked="true"]').count(), 0);
+  assert.equal(await page.getByRole("dialog", { name: "Keyboard shortcuts" }).isVisible(), false);
+  await page.keyboard.press("ControlOrMeta+K");
+  await page.getByRole("dialog", { name: "Quick switcher" }).waitFor();
+  assert.equal(await page.getByRole("combobox", { name: "Jump to" }).isVisible(), true);
 });

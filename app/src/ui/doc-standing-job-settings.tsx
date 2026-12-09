@@ -183,7 +183,7 @@ function ChatPicker({ initial, request }: { initial: string; request: DocLinkReq
       {state === "ready" && page.conversations.length === 0 && <p className="setting-hint">No saved chats.</p>}
       {(state === "error" || (state === "ready" && page.next_before)) && (
         <button
-          className="btn"
+          className="v2-btn v2-btn--secondary"
           type="button"
           onClick={() => {
             const signal = lifetime.current?.signal;
@@ -213,10 +213,13 @@ function JobEditor({
   const initialSchedule = original?.schedule;
   const initialChat = original?.destination.kind === "existing_chat" ? original.destination.conversation_id : "";
   const [schedule, setSchedule] = useState(initialSchedule?.kind ?? "once");
+  const [changed, setChanged] = useState(false);
   const [deliverTo, setDeliverTo] = useState(original?.destination.kind ?? "new_chat");
   const [error, setError] = useState("");
   return (
     <form
+      onInput={() => setChanged(true)}
+      onChange={() => setChanged(true)}
       onSubmit={(event) => {
         event.preventDefault();
         const fields = new FormData(event.currentTarget);
@@ -306,10 +309,10 @@ function JobEditor({
         {deliverTo === "existing_chat" && <ChatPicker initial={initialChat} request={request} />}
         {error && <p role="alert">{error}</p>}
         <div className="pref-act">
-          <button className="btn btn-primary" type="submit">
+          <button className={`v2-btn ${changed ? "v2-btn--primary" : "v2-btn--secondary"}`} type="submit">
             Save job
           </button>
-          <button className="btn" type="button" onClick={cancel}>
+          <button className="v2-btn v2-btn--secondary" type="button" onClick={cancel}>
             Cancel
           </button>
         </div>
@@ -493,7 +496,7 @@ export function DocStandingJobSettings({ request }: { request: DocLinkRequest })
               </div>
               <div className="pref-act">
                 <button
-                  className="btn"
+                  className="v2-btn v2-btn--secondary"
                   type="button"
                   disabled={busy || !!editor}
                   onClick={() => setEditor({ kind: "edit", job: row })}
@@ -501,7 +504,7 @@ export function DocStandingJobSettings({ request }: { request: DocLinkRequest })
                   Edit
                 </button>
                 <button
-                  className="btn"
+                  className="v2-btn v2-btn--secondary"
                   type="button"
                   disabled={busy || !!editor}
                   onClick={() =>
@@ -511,7 +514,7 @@ export function DocStandingJobSettings({ request }: { request: DocLinkRequest })
                   {row.paused ? "Resume" : "Pause"}
                 </button>
                 <button
-                  className="btn"
+                  className="v2-btn v2-btn--secondary"
                   type="button"
                   disabled={busy || !!editor || row.last_run?.state === "queued"}
                   onClick={() => void change({ kind: "run", job: row })}
@@ -519,7 +522,7 @@ export function DocStandingJobSettings({ request }: { request: DocLinkRequest })
                   Run now
                 </button>
                 <button
-                  className="btn"
+                  className="v2-btn v2-btn--secondary"
                   type="button"
                   disabled={busy || !!editor}
                   onClick={() => setEditor({ kind: "delete", job: row })}
@@ -533,11 +536,16 @@ export function DocStandingJobSettings({ request }: { request: DocLinkRequest })
             <div className="setting-row">
               <p>Delete the standing job “{editor.job.instruction}”?</p>
               <div className="pref-act">
-                <button className="btn" type="button" disabled={busy} onClick={() => setEditor(null)}>
+                <button
+                  className="v2-btn v2-btn--secondary"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setEditor(null)}
+                >
                   Cancel
                 </button>
                 <button
-                  className="btn"
+                  className="v2-btn v2-btn--secondary"
                   type="button"
                   disabled={busy}
                   onClick={() => void change({ kind: "delete", job: editor.job })}
@@ -558,11 +566,16 @@ export function DocStandingJobSettings({ request }: { request: DocLinkRequest })
             />
           ) : (
             <div className="pref-act">
-              <button className="btn" type="button" disabled={busy} onClick={() => setEditor({ kind: "new" })}>
+              <button
+                className="v2-btn v2-btn--secondary"
+                type="button"
+                disabled={busy}
+                onClick={() => setEditor({ kind: "new" })}
+              >
                 Add standing job
               </button>
               {view.jobs.length > 0 && (
-                <button className="btn" type="button" disabled={busy} onClick={refresh}>
+                <button className="v2-btn v2-btn--secondary" type="button" disabled={busy} onClick={refresh}>
                   Refresh jobs
                 </button>
               )}
@@ -571,7 +584,7 @@ export function DocStandingJobSettings({ request }: { request: DocLinkRequest })
         </>
       )}
       {view.kind === "error" && (
-        <button className="btn" type="button" onClick={refresh}>
+        <button className="v2-btn v2-btn--secondary" type="button" onClick={refresh}>
           Retry standing jobs
         </button>
       )}

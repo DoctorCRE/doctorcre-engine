@@ -116,19 +116,39 @@ export function VisualComparison({
         image
       )}
       <div className="marketing-actions marketing-compare">
-        <button className="btn" type="button" aria-pressed={comparing} onClick={() => setComparing(!comparing)}>
+        <button
+          className="v2-btn v2-btn--secondary"
+          type="button"
+          aria-pressed={comparing}
+          onClick={() => setComparing(!comparing)}
+        >
           Compare v1 / v2
         </button>
         {comparing && (
           <>
-            <button className="btn" type="button" aria-pressed={before} onClick={() => setBefore(true)}>
+            <button
+              className="v2-btn v2-btn--secondary"
+              type="button"
+              aria-pressed={before}
+              onClick={() => setBefore(true)}
+            >
               Before (v1)
             </button>
-            <button className="btn" type="button" aria-pressed={!before} onClick={() => setBefore(false)}>
+            <button
+              className="v2-btn v2-btn--secondary"
+              type="button"
+              aria-pressed={!before}
+              onClick={() => setBefore(false)}
+            >
               After (v2)
             </button>
             {before && (
-              <button className="btn" type="button" aria-pressed={showPins} onClick={() => setShowPins(!showPins)}>
+              <button
+                className="v2-btn v2-btn--secondary"
+                type="button"
+                aria-pressed={showPins}
+                onClick={() => setShowPins(!showPins)}
+              >
                 Show v1 pins
               </button>
             )}
@@ -335,7 +355,7 @@ export function Annotator({
     >
       <header className="marketing-annotator-head">
         <h2 id="marketing-annotator-title">Annotate image</h2>
-        <button className="btn btn-quiet" type="button" disabled={busy} onClick={onClose}>
+        <button className="v2-btn v2-btn--quiet" type="button" disabled={busy} onClick={onClose}>
           Close
         </button>
       </header>
@@ -355,7 +375,7 @@ export function Annotator({
             {tools.map(({ kind, label }) => (
               <button
                 key={kind}
-                className="btn"
+                className="v2-btn v2-btn--secondary"
                 type="button"
                 aria-pressed={tool === kind}
                 onClick={() => setTool(kind)}
@@ -387,7 +407,7 @@ export function Annotator({
                 <div className="marketing-actions">
                   {dictation.supported && (
                     <button
-                      className="btn"
+                      className="v2-btn v2-btn--secondary"
                       type="button"
                       disabled={busy}
                       aria-label={
@@ -398,7 +418,9 @@ export function Annotator({
                       onClick={() => dictation.dictate(mark.id)}
                     >
                       <svg
-                        className="marketing-icon"
+                        className="v2-icon"
+                        width="16"
+                        height="16"
                         viewBox="0 0 16 16"
                         fill="none"
                         stroke="currentColor"
@@ -411,7 +433,7 @@ export function Annotator({
                     </button>
                   )}
                   <button
-                    className="btn btn-quiet"
+                    className="v2-btn v2-btn--quiet"
                     type="button"
                     disabled={busy}
                     aria-label={`Delete mark ${index + 1}`}
@@ -433,7 +455,7 @@ export function Annotator({
           {missingComment && <p id="marketing-mark-comment-required">Add a comment for each mark.</p>}
           <div className="marketing-actions">
             <button
-              className="btn btn-primary"
+              className="v2-btn v2-btn--primary"
               type="submit"
               disabled={!canSubmit}
               aria-describedby={missingComment ? "marketing-mark-comment-required" : undefined}
@@ -441,7 +463,7 @@ export function Annotator({
               Submit visual revision
             </button>
             {revision && (
-              <button className="btn btn-quiet" type="button" disabled={busy} onClick={onDismiss}>
+              <button className="v2-btn v2-btn--quiet" type="button" disabled={busy} onClick={onDismiss}>
                 Dismiss revision
               </button>
             )}

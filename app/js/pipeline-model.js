@@ -102,9 +102,9 @@ export function groupByColumn(deals) {
 }
 
 /** @param {number | null} [openCount] Null means the engine reported the count unavailable. */
-export function boardHeadline({ columns, parked }, openCount) {
+export function boardHeadline({ columns }, openCount) {
   const open = openCount === undefined ? columns.reduce((sum, column) => sum + column.deals.length, 0) : openCount;
-  return `${open === null ? 'Open count unavailable' : `${open} open deals`} · ${parked.length} parked`;
+  return open === null ? 'Open count unavailable' : `${open} open`;
 }
 
 /**

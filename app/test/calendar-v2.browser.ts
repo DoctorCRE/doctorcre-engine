@@ -1,0 +1,278 @@
+import assert from "node:assert/strict";
+import { rm } from "node:fs/promises";
+import { join } from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { expect as baseExpect, type Page } from "@playwright/test";
+import { buildArtifact } from "../scripts/artifact.mjs";
+import { createQaServer } from "../scripts/qa-fixture-server.mjs";
+import { temporaryDirectory } from "../scripts/temp-directory.mjs";
+import { calendarDates, calendarMeetings } from "../tests/fixtures/calendar-spatial.ts";
+import { chromium, quietLiveSocket, WAIT_MS } from "./browser-harness.mjs";
+
+const expect = baseExpect.configure({ timeout: WAIT_MS });
+const root = fileURLToPath(new URL("../", import.meta.url));
+const app = "https://doctorcre-app-staging.joe-bookout-carr-us.workers.dev";
+// January 2027 has six week rows; Jan 14 holds more than any cell shows.
+const january = Array.from({ length: 5 }, (_, index) => ({
+  id: `00000000-0000-4000-8000-0000000700${index}0`,
+  kind: `Example January deadline ${index + 1}`,
+  owner: "joe",
+  deal_id: "00000000-0000-4000-8000-000000009000",
+  deal_name: "Demo Harbor Dental",
+  due_on: "2027-01-14",
+  done: false,
+}));
+const dates = {
+  ...calendarDates,
+  critical_dates: [...(Array.isArray(calendarDates.critical_dates) ? calendarDates.critical_dates : []), ...january],
+};
+
+let seeds = 0;
+async function openCalendar(page: Page, server: { origin: string }, path: string) {
+  await page.clock.install({ time: new Date("2026-12-03T18:00:00Z") });
+  await quietLiveSocket(page);
+  await page.route("**/*", async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.origin !== app) return route.abort();
+    if (url.pathname === "/api/engine/calendar/critical-dates") return route.fulfill({ json: dates });
+    if (url.pathname === "/api/engine/calendar/meetings") return route.fulfill({ json: calendarMeetings });
+    const response = await page.request.fetch(`${server.origin}${url.pathname}${url.search}`, {
+      method: request.method(),
+      data: request.postData() ?? undefined,
+      headers: { "content-type": "application/json" },
+    });
+    return route.fulfill({ response });
+  });
+  await page.request.post(`${server.origin}/api/test/seed`, {
+    data: { namespace: `calendar-v2-${++seeds}`, reset: true },
+  });
+  await page.goto(`${app}${path}`);
+  await expect(page.locator("#calAsOf")).toContainText("Updated");
+}
+
+const cellOf = (page: Page, day: string) => page.locator(`#calGrid .cal-day[data-day="${day}"]`);
+
+/** What a day cell shows: whole chips, the folded count, and anything cut off. */
+const cellReading = (page: Page, day: string) =>
+  cellOf(page, day).evaluate((cell) => {
+    const box = cell.getBoundingClientRect();
+    const chips = [...cell.querySelectorAll(".cal-chip")];
+    return {
+      chips: chips.length,
+      more: Number(cell.querySelector(".cal-more")?.textContent?.match(/^(\d+) more$/)?.[1] ?? 0),
+      clipped: chips.filter((chip) => chip.getBoundingClientRect().bottom > box.bottom).length,
+    };
+  });
+
+const pageFits = (page: Page) =>
+  page.evaluate(() => ({
+    width: document.documentElement.scrollWidth <= innerWidth,
+    height: document.documentElement.scrollHeight <= innerHeight,
+  }));
+
+test("Calendar v2: month, week, pane and phone list", async (t) => {
+  const outDir = await temporaryDirectory("calendar-v2-");
+  t.after(() => rm(outDir, { recursive: true, force: true }));
+  await buildArtifact({ root, outDir, commit: "0".repeat(40) });
+  const server = await (await createQaServer({ buildRoot: join(outDir, "site") })).start();
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+
+  for (const [width, height, anchor, busy, chips] of [
+    [1440, 900, "2026-12-03", "2026-12-03", 3],
+    [1280, 640, "2026-12-03", "2026-12-03", 3],
+    [1280, 640, "2027-01-14", "2027-01-14", 2],
+  ] as const)
+    await t.test(
+      `${width}x${height} ${anchor.slice(0, 7)} fills the sheet with whole chips and no page scroll`,
+      async () => {
+        const page = await browser.newPage({ viewport: { width, height }, reducedMotion: "reduce" });
+        try {
+          await openCalendar(page, server, `/calendar?view=month&d=${anchor}`);
+          await expect(page.locator("#calPaneHost .v2-pane")).toBeVisible();
+          const total = (await cellOf(page, busy).locator(".cal-day-open").getAttribute("aria-label"))?.match(
+            /(\d+) events/,
+          )?.[1];
+          await expect.poll(() => cellReading(page, busy)).toEqual({ chips, more: Number(total) - chips, clipped: 0 });
+          assert.deepEqual(await pageFits(page), { width: true, height: true });
+        } finally {
+          await page.close();
+        }
+      },
+    );
+
+  await t.test("a day is chosen with a ring, read in full in the pane, and today wears the orange circle", async () => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
+    try {
+      await openCalendar(page, server, "/calendar?view=month&d=2026-12-03");
+      await expect(page.locator("#calPeriod")).toHaveText("December 2026");
+      await expect(page.locator("#calCount")).toHaveText(/^\d+ events$/);
+      await expect(page.locator('.cal-day-num[data-today="true"]')).toHaveText("3");
+      await expect(page.locator("#calNewMeeting")).toHaveClass(/v2-btn--secondary/);
+
+      await cellOf(page, "2026-12-22").locator(".cal-day-open").click();
+      await expect(page).toHaveURL(/day=2026-12-22/);
+      await expect(cellOf(page, "2026-12-22").locator(".cal-day-open")).toHaveClass(/is-selected/);
+      const pane = page.locator("#calPaneHost #dayPanel");
+      await expect(pane.locator(".v2-pane-title")).toHaveText("Tue, Dec 22, 2026");
+      await expect(pane.getByRole("heading", { name: "Example vendor call" })).toBeVisible();
+      await expect(pane.getByRole("link", { name: "Example Vision Center" }).first()).toHaveAttribute(
+        "href",
+        /^\/deals\?deal=/,
+      );
+      await expect(pane.getByRole("link", { name: "New meeting" })).toHaveAttribute(
+        "href",
+        /startdt=2026-12-22T09%3A00%3A00/,
+      );
+      await expect(pane.getByRole("button", { name: "Add critical date" })).toBeVisible();
+      await expect(page.locator("#calNewMeeting")).toHaveAttribute("href", /startdt=2026-12-22/);
+
+      await page.keyboard.press("ArrowRight");
+      await expect(page).toHaveURL(/day=2026-12-23/);
+      await expect(page.locator("#calPaneHost .v2-pane-title")).toHaveText("Wed, Dec 23, 2026");
+
+      await page.getByRole("button", { name: "Close day" }).click();
+      await expect(page.locator("#calPaneHost")).toBeHidden();
+      await expect(page.locator("#calPaneToggle")).toHaveAttribute("aria-expanded", "false");
+      await page.locator("#calPaneToggle").click();
+      await expect(page.locator("#calPaneHost .v2-pane-title")).toHaveText("Wed, Dec 23, 2026");
+    } finally {
+      await page.close();
+    }
+  });
+
+  await t.test("owner scope and kind filters narrow every view and live in the address", async () => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
+    try {
+      await openCalendar(page, server, "/calendar?view=week&d=2026-12-03");
+      const day = cellOf(page, "2026-12-03");
+      await expect(day.locator(".cal-chip", { hasText: "Example architect review" })).toBeVisible();
+      await page.locator("#calOwner").getByRole("button", { name: "Joe" }).click();
+      await expect(page).toHaveURL(/owner=joe/);
+      await expect(day.locator(".cal-chip", { hasText: "Example architect review" })).toHaveCount(0);
+
+      await page.locator("#calFilter").click();
+      await page.getByRole("menuitemcheckbox", { name: "Meetings" }).click();
+      await expect(page).toHaveURL(/kind=meeting/);
+      await page.keyboard.press("Escape");
+      await expect(day.locator('.cal-chip[data-kind="date"]')).toHaveCount(0);
+      await expect(day.locator('.cal-chip[data-kind="meeting"]')).toHaveCount(3);
+      await page.getByRole("button", { name: "Remove filter: Meetings" }).click();
+      await expect(page).not.toHaveURL(/kind=/);
+      await expect(day.locator('.cal-chip[data-kind="date"]').first()).toBeVisible();
+    } finally {
+      await page.close();
+    }
+  });
+
+  await t.test("Week is a seven-column agenda that shows a busy day whole", async () => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
+    try {
+      await openCalendar(page, server, "/calendar?view=week&d=2026-12-03");
+      await expect(page.locator("#calPeriod")).toHaveText("Nov 29 – Dec 5, 2026");
+      await expect(page.locator("#calGrid .cal-day[data-out-month='false']")).toHaveCount(7);
+      const total = Number(
+        (await cellOf(page, "2026-12-03").locator(".cal-day-open").getAttribute("aria-label"))?.match(
+          /(\d+) events/,
+        )?.[1],
+      );
+      await expect.poll(() => cellReading(page, "2026-12-03")).toEqual({ chips: total, more: 0, clipped: 0 });
+      assert.deepEqual(await pageFits(page), { width: true, height: true });
+    } finally {
+      await page.close();
+    }
+  });
+
+  for (const theme of ["dark", "light"] as const)
+    await t.test(
+      `a phone opens on List: a week strip over the agenda, and a tap opens the sheet (${theme})`,
+      async () => {
+        const context = await browser.newContext({
+          viewport: { width: 390, height: 844 },
+          isMobile: true,
+          hasTouch: true,
+          colorScheme: theme,
+          reducedMotion: "reduce",
+        });
+        const page = await context.newPage();
+        try {
+          await openCalendar(page, server, "/calendar?d=2026-12-03");
+          await expect(page.locator("#calViewSwitch [data-view='list']")).toHaveAttribute("aria-pressed", "true");
+          const strip = page.locator("#calStrip .cal-strip-day");
+          await expect(strip).toHaveCount(7);
+          for (const box of await strip.evaluateAll((days) => days.map((day) => day.getBoundingClientRect())))
+            assert.ok(box.width >= 44 && box.height >= 44, `a strip day is a 44px target: ${JSON.stringify(box)}`);
+          await expect(page.locator('#calStrip .cal-day-num[data-today="true"]')).toHaveText("3");
+
+          const meeting = page.locator(".cal-agenda-row", { hasText: "Example architect review" });
+          await expect(meeting.locator(".cal-agenda-time")).toHaveText("11:00 AM");
+          const date = page
+            .locator('.cal-agenda-group[data-day="2026-12-03"] .cal-agenda-row')
+            .filter({ hasText: "Critical date" });
+          await expect(date.first()).toBeVisible();
+
+          const small = await page.evaluate(() =>
+            [...document.querySelectorAll("#main :is(button, a), #appLayout .app-layout-tabbar :is(button, a)")]
+              .filter((node) => node.checkVisibility())
+              .map((node) => ({
+                name: node.getAttribute("aria-label") || node.textContent?.trim(),
+                box: node.getBoundingClientRect(),
+              }))
+              .filter(({ box }) => box.width < 44 || box.height < 44)
+              .map(({ name }) => name),
+          );
+          assert.deepEqual(small, [], "every phone target is at least 44px");
+          assert.deepEqual(
+            await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+            true,
+            "no sideways scroll",
+          );
+
+          await meeting.click();
+          const sheet = page.locator("dialog.v2-sheet#dayPanel");
+          await expect(sheet).toBeVisible();
+          await expect(sheet.locator(".v2-pane-title")).toHaveText("Example architect review");
+          await expect(sheet.getByRole("link", { name: "New meeting" })).toBeVisible();
+          await sheet.getByRole("button", { name: "Close day" }).click();
+          await expect(sheet).toHaveCount(0);
+          await expect(meeting).toBeFocused();
+        } finally {
+          await context.close();
+        }
+      },
+    );
+
+  await t.test("below 360px the views move into the Filter menu and the band still fits", async () => {
+    const context = await browser.newContext({
+      viewport: { width: 320, height: 568 },
+      isMobile: true,
+      hasTouch: true,
+      reducedMotion: "reduce",
+    });
+    const page = await context.newPage();
+    try {
+      await openCalendar(page, server, "/calendar?d=2026-12-03");
+      await expect(page.locator("#calViewSwitch")).toBeHidden();
+      assert.equal(
+        await page.locator("#appToolsSlot").evaluate((slot) => slot.scrollWidth - slot.clientWidth),
+        0,
+        "the band fits",
+      );
+      await page.getByRole("button", { name: "Filter" }).click();
+      await expect(page.getByRole("menuitemradio", { name: "List" })).toHaveAttribute("aria-checked", "true");
+      await page.getByRole("menuitemradio", { name: "Week" }).click();
+      await expect(page).toHaveURL(/view=week/);
+      await expect(page.getByRole("menuitemradio", { name: "Week" })).toHaveAttribute("aria-checked", "true");
+      assert.equal(
+        await page.evaluate(() => document.documentElement.scrollWidth - innerWidth),
+        0,
+        "no sideways scroll",
+      );
+    } finally {
+      await context.close();
+    }
+  });
+});

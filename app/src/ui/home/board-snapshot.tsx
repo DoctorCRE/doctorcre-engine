@@ -1,13 +1,30 @@
 import type { ReactNode, Ref } from "react";
-import { TileIcon } from "./tile-icon.tsx";
 
-/** A count marked late turns red only while it is above zero. */
-export type SnapshotCount = readonly [label: string, count: number, tone?: "danger"];
+/** The 16px arrow-up-right from the shared icon set, for headings that open another screen. */
+export function OpenArrow() {
+  return (
+    <svg
+      className="v2-icon"
+      viewBox="0 0 24 24"
+      width="16"
+      height="16"
+      aria-hidden="true"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.25"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M7 7h10v10" />
+      <path d="M7 17 17 7" />
+    </svg>
+  );
+}
 
-/** A board's counts as one card; its title link covers the card, so the whole card opens the board. */
+export type SnapshotCount = readonly [label: string, count: number, href: string];
+
 export function BoardSnapshot({
   title,
-  icon,
   href,
   status,
   note,
@@ -17,49 +34,39 @@ export function BoardSnapshot({
   children,
 }: {
   title: string;
-  icon: "deals" | "leads";
   href: string;
   status: string | null;
-  /** Why the counts shown may be incomplete or out of date. */
   note?: string | null;
   counts: readonly SnapshotCount[];
   sectionRef?: Ref<HTMLElement>;
   headingRef?: Ref<HTMLHeadingElement>;
   children?: ReactNode;
 }) {
-  const snapshotClass = `home-slice home-bento-tile home-snapshot home-${icon}-snapshot`;
   return (
-    <section className={snapshotClass} ref={sectionRef} aria-label={title}>
-      <header className="home-tile-head">
-        <h2 tabIndex={-1} ref={headingRef}>
-          <a className="home-snapshot-link" href={href}>
-            <TileIcon name={icon} />
-            {title}
-          </a>
-        </h2>
-        {/* The title link already opens the board; this only shows that the card does. */}
-        <span className="home-tile-link" aria-hidden="true">
-          Open
-          <TileIcon name="open" />
-        </span>
-      </header>
+    <section className="home-snapshot" ref={sectionRef} aria-label={title}>
+      <h2 tabIndex={-1} ref={headingRef}>
+        <a className="v2-btn v2-btn--quiet" href={href}>
+          {title}
+          <OpenArrow />
+        </a>
+      </h2>
       {status ? (
-        <span className="home-tile-status" role="status">
+        <p className="home-read-message" role="status">
           {status}
-        </span>
+        </p>
       ) : (
-        <span className="home-snapshot-counts" data-size={counts.length}>
-          {counts.map(([label, count, tone]) => (
-            <span key={label} className="home-snapshot-count" data-tone={(count > 0 && tone) || undefined}>
-              <strong>{count}</strong> <span className="home-snapshot-label">{label}</span>
-            </span>
+        <div className="home-snapshot-counts" data-size={counts.length}>
+          {counts.map(([label, count, destination]) => (
+            <a key={label} href={destination} className="v2-row home-snapshot-count">
+              <strong>{count}</strong> <span>{label}</span>
+            </a>
           ))}
-        </span>
+        </div>
       )}
       {note && (
-        <span className="home-snapshot-note" role="status">
+        <p className="home-read-message" role="status">
           {note}
-        </span>
+        </p>
       )}
       {children}
     </section>

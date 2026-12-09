@@ -9,13 +9,12 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="apple-touch-icon" href="/icons/dealroom-192.png">
   <link rel="icon" href="/icons/dealroom.svg" type="image/svg+xml">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <script src="/js/theme-boot.js"></script>
+  <link rel="preload" href="/css/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/css/tokens.css">
+  <link rel="stylesheet" href="/css/primitives.css">
   <link rel="stylesheet" href="/css/ui-sdk-theme.css">
   <link rel="stylesheet" href="/css/deal-items.css">
-  <link rel="preload" as="style" data-font-stylesheet href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;600&display=swap">
 
   <link rel="stylesheet" href="/css/system.css">
   <link rel="stylesheet" href="/css/pipeline.css">
@@ -48,29 +47,23 @@
   </aside>
   <p id="prefsLive" class="sr-only" aria-live="polite"></p>
 
-  <div class="app-section-tabs" data-layout-slot="title"><nav aria-label="Deals pages"><a href="/deals" aria-current="page" aria-label="Local Deals"><span>Local<span class="wide-only"> Deals</span></span></a><a href="/deals?view=national" aria-label="National Accounts"><span>National<span class="wide-only"> Accounts</span></span></a></nav><h1 id="pageTitle" class="sr-only" tabindex="-1">Local Deals</h1><div class="deal-crumb"><button id="panelClose" type="button" aria-label="Back to deals">Deals</button><h1 id="panelTitle" tabindex="-1">Deal</h1></div></div>
+  <div class="app-section-tabs deals-header" data-layout-slot="title"><h1 id="pageTitle" tabindex="-1">Deals</h1><span id="boardTitleCount" class="deals-title-count" aria-hidden="true"></span><nav class="deals-tabs" aria-label="Deals pages" data-phone-slot="tabs"><a class="v2-tab" href="/deals" aria-current="page">Local</a><a class="v2-tab" href="/deals?view=national">National accounts</a></nav><div class="deal-crumb"><button id="panelClose" type="button" aria-label="Back to deals">Deals</button><h1 id="panelTitle" tabindex="-1">Deal</h1></div></div>
+  <div id="dealsHeaderActions" class="deals-header-actions" data-layout-slot="actions"><button id="paneToggle" class="v2-btn v2-btn--quiet v2-btn--icon" type="button" data-pane-toggle aria-pressed="false" aria-label="Reading pane" title="Reading pane" aria-keyshortcuts="Space"></button><button class="v2-btn v2-btn--secondary" type="button" id="addDealOpen" aria-haspopup="dialog">Add deal</button></div>
   <p class="app-first-loading" role="status">Loading…</p>
 
   <main id="main" class="shell">
     <div data-layout-slot="tabs" class="board-toolbar">
-        <div id="dealsBoardControls"></div>
-        <div id="boardTimelineTools" hidden></div>
+      <div id="dealsBoardControls"></div>
+      <div id="boardTimelineTools" hidden></div>
+      <div id="boardSummary"><p id="boardLive" aria-live="polite" role="status">Updating…</p></div>
     </div>
-
-    <div class="board-header">
-      <div id="boardHeading" class="dealroom-heading">
-        <div class="deal-heading-actions"><button class="btn" type="button" id="receiptsOpen" aria-haspopup="dialog" aria-controls="receiptsDialog">Recent changes <span id="receiptsCount">0</span></button><a class="btn" id="mondayReviewLink" href="/deals?view=review" hidden><svg class="monday-review-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v15H4zM8 3v5m8-5v5M4 10h16m-11 5 2 2 4-4"/></svg><span class="monday-review-word">Monday review</span></a></div>
-        <div data-layout-slot="status" class="hero-meta">
-          <span id="deploymentBadge" class="small"></span>
-          <span id="captureStatus" hidden></span>
-          <span class="status" data-state="unknown" id="boardStatus" hidden><span class="orb" data-state="unknown" aria-hidden="true"></span> <span id="boardStatusLabel">Updating…</span></span>
-          <button class="btn icon-btn" type="button" data-layout-refresh id="retryRead" aria-label="Refresh" title="Refresh"><svg class="app-shell-icon app-refresh-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg></button>
-        </div>
-      </div>
-
-      <div id="boardSummary">
-        <p id="boardLive" aria-live="polite" role="status">Updating…</p>
-      </div>
+    <div data-layout-slot="status" class="hero-meta">
+      <button class="v2-btn v2-btn--ghost" type="button" id="receiptsOpen" aria-haspopup="dialog" aria-controls="receiptsDialog">Recent changes <span id="receiptsCount" class="v2-count">0</span></button>
+      <a class="v2-btn v2-btn--ghost" id="mondayReviewLink" href="/deals?view=review" hidden>Monday review</a>
+      <span id="deploymentBadge" class="small"></span>
+      <span id="captureStatus" hidden></span>
+      <span class="status" data-state="unknown" id="boardStatus" hidden><span class="orb" data-state="unknown" aria-hidden="true"></span> <span id="boardStatusLabel">Updating…</span></span>
+      <button class="btn icon-btn" type="button" data-layout-refresh id="retryRead" aria-label="Refresh" title="Refresh"><svg class="app-shell-icon app-refresh-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg></button>
     </div>
     <p class="sr-only" id="dragLive" aria-live="assertive"></p>
 
@@ -82,6 +75,7 @@
     <div class="pipeline-layout">
       <h2 class="sr-only" id="boardPhasesHeading">Deal phases</h2>
       <div class="kanban" id="kanban" aria-label="Deals by phase" tabindex="-1"></div>
+      <div id="dealPane" class="deals-pane" hidden></div>
       <div id="boardTimeline" hidden></div>
       <section id="closedDealsView" hidden aria-labelledby="closedDealsTitle">
         <h2 id="closedDealsTitle">Closed deals</h2>
@@ -93,7 +87,6 @@
       </section>
 
     </div>
-    <div class="board-actions"><button class="btn btn-primary" type="button" id="addDealOpen" aria-haspopup="dialog">Add deal</button></div>
     <time id="boardAsOf" data-layout-slot="freshness" hidden></time>
   </main>
 

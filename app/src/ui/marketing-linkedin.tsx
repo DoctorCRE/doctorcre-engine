@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { words } from "./knowledge-values.tsx";
 import { type Api, centralDay, type LinkedInPost, type MarketingQueue, type Read, type Sync } from "./marketing.tsx";
 import { syncLine } from "./marketing-header.tsx";
@@ -136,7 +136,7 @@ function NumbersForm({ post, api, done }: { post: LinkedInPost; api: Api; done: 
         </p>
       )}
       <div className="marketing-actions">
-        <button className="btn" type="submit" disabled={busy}>
+        <button className="v2-btn v2-btn--secondary" type="submit" disabled={busy}>
           Save numbers
         </button>
       </div>
@@ -170,7 +170,7 @@ function PostRow({
       {missing && !post.can_review && <p className="marketing-muted">Waiting on {post.owner.name}'s numbers.</p>}
       {canEnter && !missing && (
         <button
-          className="btn btn-quiet"
+          className="v2-btn v2-btn--quiet"
           type="button"
           aria-expanded={correcting}
           onClick={() => setCorrecting(!correcting)}
@@ -203,12 +203,14 @@ export function LinkedInDay7({
   queue,
   view,
   syncs,
+  notice: syncNotice,
   api,
   reload,
 }: {
   queue: Read<MarketingQueue>;
   view: PartnerView;
   syncs: Read<Sync[]>;
+  notice: ReactNode;
   api: Api;
   reload: () => void;
 }) {
@@ -223,7 +225,7 @@ export function LinkedInDay7({
     return (
       <p className="marketing-state" role="status">
         LinkedIn numbers are unavailable.{" "}
-        <button className="btn" type="button" onClick={reload}>
+        <button className="v2-btn v2-btn--secondary" type="button" onClick={reload}>
           Try again
         </button>
       </p>
@@ -238,6 +240,7 @@ export function LinkedInDay7({
   };
   return (
     <section className="marketing-linkedin" aria-label="LinkedIn day 7">
+      {syncNotice}
       <div className="marketing-toolbar marketing-syncs">
         {linkedInSyncLines(queue.data, view, syncs.data, api.today).map((line) => (
           <p key={line} className="marketing-muted">
@@ -253,7 +256,7 @@ export function LinkedInDay7({
           </p>
         )}
       </div>
-      <div className="marketing-pane">
+      <div className="marketing-scroll">
         {missing.length > 0 && (
           <ul className="marketing-linkedin-list" aria-label="Missing day-7 numbers">
             {missing.map((post) => (

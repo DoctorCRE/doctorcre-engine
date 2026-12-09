@@ -197,7 +197,7 @@ test("a vendor card's subtitle joins firm and category on one line and puts Owne
   );
   assert.deepEqual(
     meta.map(({ text }) => text),
-    ["Demo Equities", "Banking", "OwnerJoe"],
+    ["Demo Equities", "Banking", "Owner Joe"],
   );
   const [firm, category, owner] = meta;
   assert.equal(category?.top, firm?.top, "firm and category share a line");
@@ -281,7 +281,20 @@ for (const [width, height] of [
       assert.equal(await panel.getByText("Earlier text", { exact: true }).count(), 2);
       assert.equal(await toggle.count(), 1, "the message with quoted text offers a disclosure");
       assert.equal(await quote.isVisible(), false);
-      if (width === 390) assert.ok(await toggle.evaluate((node) => node.getBoundingClientRect().height >= 44));
+      if (width === 390)
+        await toggle.evaluate(
+          (node) =>
+            new Promise<void>((resolve, reject) => {
+              const deadline = performance.now() + 2000;
+              const check = () =>
+                node.getBoundingClientRect().height >= 44
+                  ? resolve()
+                  : performance.now() > deadline
+                    ? reject(new Error(`Earlier text is ${node.getBoundingClientRect().height}px tall`))
+                    : requestAnimationFrame(check);
+              check();
+            }),
+        );
       await toggle.click();
       assert.equal(await quote.isVisible(), true);
       assert.equal(await quote.textContent(), quoted);

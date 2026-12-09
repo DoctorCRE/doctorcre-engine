@@ -11,3 +11,9 @@ export function routeLeads(
     getDetail?: (row: ReturnType<typeof lead> | undefined, args: { correspondence_cursor?: unknown }) => unknown;
   },
 ): Promise<void>;
+
+export function chooseFilter(
+  page: Page,
+  filter: "owner" | "market" | "specialty" | "stage" | "reachability",
+  value: string,
+): Promise<void>;

@@ -36,7 +36,9 @@ for (const viewport of [
         await browser.setViewport(viewport);
         assert.ok(app.baseUrl);
         const origin = new URL(app.baseUrl).origin;
-        const refresh = viewport.width < 760 ? "#appSyncRefresh" : surface.refresh;
+        // v2 moves the page's own refresh into the status line on every width.
+        const refresh = surface.refresh;
+        const phone = viewport.width < 760;
         const failure = surface.failure;
         let refusedReads = 0;
         let retryGate: Promise<void> | null = null;
@@ -64,7 +66,7 @@ for (const viewport of [
           await browser.unroute(`${origin}/api/**`);
           await browser.unroute(`${origin}/mcp`);
           await app.open(surface.path);
-          await expect(browser.locator("#selfAvatar")).toHaveText("J");
+          await expect(browser.locator("#selfAvatarInitial")).toHaveAttribute("data-initial", "J");
           await expect(browser.locator(surface.freshness)).toContainText(/Updated/i);
           return;
         }
@@ -88,10 +90,8 @@ for (const viewport of [
         const beforeRetry = refusedReads;
         const { promise, resolve: releaseRetry } = Promise.withResolvers<void>();
         retryGate = promise;
-        if (viewport.width < 760) await browser.locator("#selfAvatar").tap();
         await browser.locator(refresh).focus();
         await browser.locator(refresh).press("Enter");
-        if (viewport.width < 760) await browser.keyboard.press("Escape");
         await expect.poll(() => refusedReads).toBeGreaterThan(beforeRetry);
         // Hold the refused responses until the retry lifecycle has been observed.
         // Old failure text cannot satisfy these completion checks.
@@ -111,15 +111,13 @@ for (const viewport of [
         await expect(browser.locator(failure)).toContainText(surface.settled);
         await expect(browser.locator(surface.freshness)).toContainText(/unavailable/i);
         if (surface.name === "Leads") await expect(browser.locator("#leadSearch")).toBeHidden();
-        // Switching to the list repaints the settled failed deal read.
-        if (surface.name === "Deals") await browser.locator("#dealView").selectOption("List");
+        // Switching to the list repaints the settled failed deal read. A phone shows one grouped list, so it has no switch.
+        if (surface.name === "Deals" && !phone) await browser.locator('#dealView [data-view="list"]').click();
         await expect(browser.locator(surface.freshness)).toContainText(/unavailable/i);
         if (status === 503) await app.screenshot(`failed-freshness-${surface.name}-${viewport.width}`);
         await browser.unroute(`${origin}/api/**`);
         await browser.unroute(`${origin}/mcp`);
-        if (viewport.width < 760) await browser.locator("#selfAvatar").tap();
         await browser.locator(refresh).tap();
-        if (viewport.width < 760) await browser.keyboard.press("Escape");
         await expect(browser.locator(surface.freshness)).toContainText(/Updated/i);
         if (surface.name === "Leads") {
           const search = browser.locator("#leadSearch");
@@ -128,7 +126,7 @@ for (const viewport of [
           await expect(browser.locator(surface.freshness)).toContainText(/Updated/i);
           await search.fill("");
         }
-        if (surface.name === "Deals") await browser.locator("#dealView").selectOption("Board");
+        if (surface.name === "Deals" && !phone) await browser.locator('#dealView [data-view="board"]').click();
         await expect(browser.locator(surface.freshness)).toContainText(/Updated/i);
       });
     }

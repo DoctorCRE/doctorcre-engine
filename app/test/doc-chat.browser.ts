@@ -33,7 +33,7 @@ for (const path of ["list", "detail"] as const) {
       }
     });
     await page.goto(`${origin}/doc-chats?mode=live${path === "detail" ? `&chat=${id}` : ""}`);
-    await expect(page.getByRole("status")).toHaveText("Chats couldn’t be loaded.");
+    await expect(page.locator("#main").getByRole("status")).toHaveText("Chats couldn’t be loaded.");
     malformed = false;
     await page.getByRole("button", { name: "Retry loading" }).click();
     await expect(page.getByLabel("Question for Doc")).toBeEnabled();
@@ -75,7 +75,7 @@ for (const scenario of ["send", "retry", "send with an empty conversation ID"] a
     const chatUrl = `${origin}/doc-chats?mode=live${emptyId ? `&chat=${id}` : ""}`;
     await page.goto(chatUrl);
     const composer = page.getByLabel("Question for Doc");
-    const status = page.getByRole("status");
+    const status = page.locator("#main").getByRole("status");
     const retry = page.getByRole("button", { name: "Retry", exact: true });
     await composer.fill(question);
     await page.getByRole("button", { name: "Send", exact: true }).click();
@@ -1011,7 +1011,7 @@ test("An unavailable chat keeps the unsent question and other recent chats for t
 
   unavailable = true;
   await live.notice();
-  await expect(page.getByRole("status")).toHaveText("Conversation unavailable");
+  await expect(page.locator("#main").getByRole("status")).toHaveText("Conversation unavailable");
   await expect(composer).toHaveValue("An unsent follow-up");
   await expect(composer).toBeEnabled();
   await expect(otherChat).toBeVisible();
@@ -1126,7 +1126,7 @@ test("Session invalidation aborts an in-flight Doc refresh and clears the chat",
   const aborted = page.waitForEvent("requestfailed", (failed) => failed === request);
   await page.evaluate(() => window.dispatchEvent(new Event("doctorcre-session-invalidated")));
   await aborted;
-  await expect(page.getByRole("status")).toHaveText("Sign in again to open your chats.");
+  await expect(page.locator("#main").getByRole("status")).toHaveText("Sign in again to open your chats.");
   await expect(page.getByText(question, { exact: true })).toHaveCount(0);
   await expect(composer).toHaveValue("");
   await page.clock.runFor(15_000);
@@ -1197,7 +1197,7 @@ test("Recent chats pages on a phone and opens the chosen conversation", async (t
   await page.goto(`${origin}/doc-chats?mode=live`);
   await page.getByRole("button", { name: "Recent chats", exact: true }).click();
   await page.getByRole("button", { name: "Older chats" }).click();
-  await expect(page.getByRole("status")).toHaveText("Chats couldn’t be loaded.");
+  await expect(page.locator("#main").getByRole("status")).toHaveText("Chats couldn’t be loaded.");
   failOlder = false;
   await page.getByRole("button", { name: "Older chats" }).click();
   await expect(page.getByRole("link", { name: older.title })).toBeVisible();
@@ -1238,9 +1238,10 @@ test("Ask Doc opens inside the app shell with full-size targets on a phone", asy
     recentChats && heading && newChat && recentChats.x < heading.x && heading.x < newChat.x,
     "the top bar reads Recent chats, the chat's title, then New chat, matching Tab order",
   );
+  // The shell keeps the top bar's last 136px for its own search, create and account controls.
   assert.ok(
-    newChat && newChat.x + newChat.width >= 390 - 12,
-    `New chat sits at the right edge, ending at ${newChat?.x}`,
+    newChat && newChat.x + newChat.width <= 390 - 136 + 1,
+    `New chat ends before the shell's controls, at ${newChat && newChat.x + newChat.width}`,
   );
   // Recent chats, the title that renames the chat, and New chat.
   await expect(toolbar.locator("a:visible, button:visible")).toHaveCount(3);
@@ -1316,7 +1317,8 @@ for (const [width, height] of [
     assert.equal(await inView(page.getByRole("button", { name: "Send", exact: true })), true, "Send stays on screen");
     assert.equal(await inView(page.getByRole("link", { name: "New chat" })), true);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(`Ask Doc / ${question}`);
-    await expect(page.getByRole("link", { name: "Ask Doc", exact: true })).toHaveCount(0);
+    // The sidebar names Ask Doc; the page itself does not repeat it as a link.
+    await expect(page.locator("#appLayout").getByRole("link", { name: "Ask Doc", exact: true })).toHaveCount(0);
     await expect(page.getByRole("heading", { level: 1 })).toBeInViewport();
     await expect(page.getByRole("heading", { name: "Recent chats" })).toHaveCount(0);
     const chat = page.getByRole("link", { name: chatTitle(15) });
@@ -1456,7 +1458,7 @@ test("The conversation is one column: the question boxed on the right, Doc's ans
   const column = await box(turnList);
   const asking = await box(page.locator(".doc-chat__question").first());
   const answer = page.getByText(answeredTurn.answer.text, { exact: true });
-  assert.equal(column.width, 728, "the conversation is a 728px column");
+  assert.equal(column.width, 720, "the conversation is a 720px column");
   assert.ok(Math.abs(asking.x + asking.width - (column.x + column.width)) <= 1, "the question sits on the right");
   assert.ok(asking.width > column.width * 0.7, "the question is long enough to need the cap");
   assert.ok(asking.width <= column.width * 0.8, "the question box is at most 80% of the column");
@@ -1772,7 +1774,10 @@ test("Doc asks for a replacement record and keeps the question and other pick", 
   await pickPair();
   await box.fill(comparisonQuestion);
   await send.click();
-  const prompt = page.getByRole("status").filter({ hasText: /no longer available.*replacement/i });
+  const prompt = page
+    .locator("#main")
+    .getByRole("status")
+    .filter({ hasText: /no longer available.*replacement/i });
   await expect(prompt).toBeVisible();
   await expect(box).toHaveValue(comparisonQuestion);
   await expect(send).toBeDisabled();
@@ -1843,7 +1848,7 @@ test("A Doc live read started before a save keeps the new receipt visible", asyn
     await pausedClock(page, new Date(created_at));
     const live = await docSocket(page);
     await page.goto(`${origin}/doc-chats?mode=live&chat=${id}`);
-    const save = page.getByRole("button", { name: "Save note", exact: true });
+    const save = page.getByRole("button", { name: "Confirm", exact: true });
     await expect(save).toBeVisible();
     hold = true;
     await live.notice();
@@ -1979,8 +1984,17 @@ test("On a phone Older chats keeps focus when the page it loads holds the curren
   const older = list.getByRole("button", { name: "Older chats" });
   // Older chats waits while the current chat is still loading, and looks it.
   await expect(older).toBeDisabled();
-  await expect(older).toHaveCSS("opacity", "0.55");
-  await expect(older).toHaveCSS("cursor", "not-allowed");
+  await expect(older).toHaveCSS(
+    "color",
+    await page.evaluate(() => {
+      const probe = document.body.appendChild(document.createElement("i"));
+      probe.style.color = "var(--fg-4)";
+      const color = getComputedStyle(probe).color;
+      probe.remove();
+      return color;
+    }),
+  );
+  await expect(older).toHaveCSS("cursor", "default");
   chatArrives();
   await expect(older).toBeEnabled();
   await expect(older).toHaveCSS("opacity", "1");
@@ -2091,14 +2105,18 @@ test("A new chat shows its line at the top and the typing box at the bottom; the
   assert.ok(hello && empty, "the new chat shows its line and the typing box");
   assert.ok(hello.y <= 160, `What do you need? sits under the top bar at ${hello.y}`);
   assert.ok(empty.y + empty.height >= 772 - 120, `the box sits at the bottom at ${empty.y}`);
-  const sendBox = await send.boundingBox();
-  assert.ok(sendBox && sendBox.width === sendBox.height, "Send is a round icon button");
-  assert.ok(
-    await send.evaluate(
-      (button) => parseFloat(getComputedStyle(button).borderRadius) >= button.getBoundingClientRect().width / 2,
-    ),
-    "Send is a circle",
-  );
+  const accent = await page.evaluate(() => {
+    const probe = document.body.appendChild(document.createElement("i"));
+    probe.style.background = "var(--accent)";
+    const color = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    return color;
+  });
+  await expect(send).toHaveText("Send");
+  await expect(send).not.toHaveCSS("background-color", accent);
+  await box.fill("Which deals close this month?");
+  await expect(send).toHaveCSS("background-color", accent);
+  await box.fill("");
 
   const height = async () => (await box.boundingBox())?.height ?? 0;
   await box.fill("One line");
@@ -2140,7 +2158,8 @@ test("A new chat shows its line at the top and the typing box at the bottom; the
   await expect(box).toHaveAttribute("placeholder", "Ask Doc");
   const docked = await card.boundingBox();
   assert.ok(
-    docked && 772 - (docked.y + docked.height) < 40,
+    // The shell's 24px status line sits under the thread.
+    docked && 772 - (docked.y + docked.height) < 40 + 24,
     `after the first question the box sits at the bottom, at ${docked?.y}`,
   );
 });
@@ -2160,12 +2179,13 @@ test("On a phone the typing box stays just above the bottom menu in a long chat"
   );
   await page.goto(`${origin}/doc-chats?mode=live&chat=${id}`);
   await expect(page.getByText("Example answer 8.", { exact: false })).toBeAttached();
-  const menu = page.getByRole("navigation", { name: "Primary navigation" });
+  const menu = page.getByRole("navigation", { name: "Phone navigation" });
   for (const top of [0, 1e6]) {
     await page.evaluate((y) => scrollTo(0, y), top);
     const [card, bar] = await Promise.all([page.locator(".doc-chat__composer").boundingBox(), menu.boundingBox()]);
     assert.ok(
-      card && bar && card.y + card.height <= bar.y && bar.y - (card.y + card.height) <= 24,
+      // The shell's 24px status line sits between the box and the menu.
+      card && bar && card.y + card.height <= bar.y && bar.y - (card.y + card.height) <= 24 + 12,
       `the box ends at ${card && card.y + card.height}, the menu starts at ${bar?.y}`,
     );
   }
@@ -2394,7 +2414,7 @@ for (const path of [`/doc-chats?id=${id}`, `/doc/conversations/${id}/turns/${id}
         : Response.json({}, { status: 404 }),
     );
     await page.goto(`${origin}${path}${path.includes("?") ? "&" : "?"}mode=live`);
-    await expect(page.getByRole("status")).toHaveText("This older conversation wasn't kept");
+    await expect(page.locator("#main").getByRole("status")).toHaveText("This older conversation wasn't kept");
     await page.getByRole("link", { name: "New chat" }).click();
     await expect(page.getByLabel("Question for Doc")).toBeEnabled();
   });
@@ -3782,7 +3802,7 @@ test("Lead jobs share one Doc chat with independent answers, retry, and cancel",
   const live = await docSocket(page);
   await page.goto(`${origin}/doc-chats?mode=live&chat=${id}`);
   await page.getByRole("button", { name: "Add lead jobs" }).click();
-  const queue = page.getByRole("complementary", { name: "Lead jobs" });
+  const queue = page.getByRole("region", { name: "Lead jobs" });
   await queue.getByLabel("Instructions for each lead").fill("Review this lead");
   for (const [i, { label, city }] of leads.entries()) {
     await queue.getByRole("button", { name: "Pick a lead" }).click();
@@ -4072,7 +4092,7 @@ for (const viewport of [
       const verifyCharts = async (reopened: boolean) => {
         const answer = page.getByText(turn.answer.text, { exact: true });
         await expect(answer).toBeVisible();
-        const visuals = page.getByRole("heading", { level: 2 });
+        const visuals = page.locator("#main").getByRole("heading", { level: 2 });
         await expect(visuals).toHaveText([
           areaTable.title,
           areaChart.title,

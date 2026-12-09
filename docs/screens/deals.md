@@ -1,6 +1,6 @@
 # Deals
 
-The board helps partners decide what to work on. The deal page holds the details and evidence for one engagement. Use names and plain brokerage language. A failed read and an empty result describe different situations. [Brokerage vocabulary](../glossary.md#deals-and-space)
+The board helps partners decide what to work on. The deal page holds the details and evidence for one engagement. Use names and the partners' own words. A failed read and an empty result describe different situations. [Vocabulary](../glossary.md#deals-and-space)
 
 ## Everywhere on Deals
 
@@ -8,17 +8,23 @@ Keep the exact deal identity when opening a record, returning from a drawer or r
 
 ## Deal board
 
-The board puts the update time in a quiet footer and keeps refresh in the header. Add deal stays at the board's bottom right. Partners can switch to Needs attention to see a list of active deals with a recorded reason. On a phone the names shorten to Local and National, and Monday review becomes a calendar icon.
+The header holds Deals, the Local and National accounts tabs, the reading pane toggle and Add deal. The band below always shows Board, List and Timeline, the owner scope, Needs attention with its count, Filter and the open count. Filters show as chips that fold to a count when space runs out, with Clear beside them. Display options show Parked and Closed lanes, which stay hidden by default and whenever they are empty, and open the closed and lost deal lists. The update time and refresh sit in the quiet status line.
 
-On a computer the board fills the screen and the page never scrolls, however many deals it holds. Phase columns meet at hairline seams from edge to edge and run down to Parked, which docks along the bottom; each column scrolls its own cards. Phase columns reserve room for their headings and card pills. On a narrower computer the board slides sideways. An open Parked takes at most a third of the screen. An empty phase keeps its heading. A drop anywhere in a phase column opens the move confirmation. On a phone the phases stack and the page scrolls.
+On a computer the board fills the screen and the page never scrolls, however many deals it holds (owner, 2026-11-24 and 2026-12-04). Lanes sit in one well with gaps and no dividers, and each lane scrolls its own cards under its heading. On a narrower computer the board slides sideways. A lifted card shows a dashed slot the size of a card where it will land, and the drop opens the move confirmation.
+
+With the reading pane off, which is the default, a click opens the deal page. With it on, a click selects the card and the pane shows the phase and pill, name, owner, market, next step, critical date and last contact, with Open deal, Move phase and Add note. Enter, a double click or Open deal opens the page. Space toggles the pane and F opens Filter. The pane setting is kept per partner.
+
+On a phone the band takes two rows inside the side gutters: the Local and National accounts tabs, then the owner scope, Filter, the open count and Display (the view switcher stays hidden on phones; List opens directly via `?view=list`). Needs attention moves into Filter. A strip of phases with counts jumps to each group, and each deal is one row with its name, owner and pill. A tap opens the deal. Nothing scrolls sideways and every target is at least 44px.
+
+List is one table grouped by phase. Each phase heading stays in view while its rows scroll, shows its count and folds its rows. Each deal is one row with its name, next step, owner initial and at most one tag, on the same left edge as the page title. Timeline shows the months across the top, one row per deal, and each critical date as a diamond with its name beside it.
 
 Compare live deals by phase. Board and List preserve the meaning of Local Deals and National Accounts. Keep parked deals apart from active work, and ended deals accessible in their outcomes. The counts describe the selected scope. Timeline compares progress and commitment dates across deals. Distinguish forecast time from recorded time.
 
-Prospects combines pending deals and prospect records. Its heading collapses the column without closing an in-progress add form. Add prospect lives inside that column. Closed starts collapsed as the board's last column, with a vertical label and count, and opens as a full-height column. On a phone it appears as a full-width row after Closing. List puts it after Parked. Expand Closed to see local closed deals for the selected owner, newest first. Open any card or row to review the deal, including its Plan.
+Prospects combines pending deals and prospect records. Its heading collapses the lane without closing an in-progress add form. Add prospect lives inside that lane. Open any card or row to review the deal, including its Plan.
 
 ### Card
 
-The phase card shows the deal name, owner and a pill when a critical date is due within seven days or overdue. A client or broker email unanswered for two business days shows **Reply due** when there is no urgent critical date. Hover over the pill for the reason. Step text, its date and counts of late work belong on the deal page. Pointer and keyboard moves ask for the same decision.
+The phase card shows the deal name and a row with the owner's initial and at most one pill: **Date in 3d**, **Date today** or **Date overdue** for a critical date within seven days, or **Reply due** for a client or broker email unanswered for two business days. Hover over the pill for the reason. Step text, its date and counts of late work belong on the deal page. Pointer, keyboard and Move phase ask for the same decision.
 
 ### Moving a phase
 
@@ -42,13 +48,15 @@ National accounts appear in a horizontal row of tiles. The plus tile opens Add n
 
 The deal page is the working record. Its header identifies one deal and makes its place in the board or review clear. Use the record name once and preserve where the partner came from.
 
-Tabs are Overview, Plan, Activity, Tours, Documents and Client portal. Beside the tabs a summary card lists the client, phase, owner, deal kind, deal reason and market, each label over its value; on a narrower computer the card takes its own line under the tabs and shows the values only. Automatic phase moves stay off the deal page. Empty Tours and Documents fold into Overview actions; direct tab links still open them. Tours waits for its read before joining the strip. Leaving an empty tab, or cancelling the last planned tour with no past tour, folds it back. Tab headings, tools and updated time share one row. On a phone, upright or turned, the facts show their values without labels and wrap so every fact shows, the tabs keep one line and scroll horizontally with the open tab in view, and Quick add is in the deal top bar or the board bottom menu.
+The deal page uses the same header and band as every screen. The header shows Deals, then the deal name; Deals goes back. The band holds the tabs and the deal's facts on one line, on the same sheet as the content with one hairline under it. A chosen tab has a fill and a ring.
+
+Tabs are Overview, Plan, Activity, Tours, Documents and Client portal. Beside the tabs a summary lists the client, phase, owner, deal kind, deal reason and market, each label over its value; on a narrower computer the card takes its own line under the tabs and shows the values only. Automatic phase moves stay off the deal page. Empty Tours and Documents fold into Overview actions; direct tab links still open them. Tours waits for its read before joining the strip. Leaving an empty tab, or cancelling the last planned tour with no past tour, folds it back. Tab headings, tools and updated time share one row. On a phone, upright or turned, the facts show their values without labels and wrap so every fact shows, the tabs keep one line and scroll horizontally with the open tab in view, and Quick add is in the deal top bar or the board bottom menu.
 
 <a name="L201"></a>
 
 ### Overview
 
-Overview answers which dates matter, where the work stands, who should act and what Doc can help with. Distinguish proposed critical dates from commitments. A source-backed to-do shows why it applies, where it came from and when it was checked. Phase and date decisions require the partner's action. One partner's ability to see a proposal does not establish that they hold it.
+Overview answers which dates matter, where the work stands, who should act and what Doc can help with. Distinguish proposed critical dates from commitments. A critical date due soon or today shows a triangle beside its words, and an overdue one a diamond; with Colour Assist on, the date's whole outline is dashed or doubled. A source-backed to-do shows why it applies, where it came from and when it was checked. Phase and date decisions require the partner's action. One partner's ability to see a proposal does not establish that they hold it.
 
 On a computer Overview is one flush surface that never scrolls the page: the dates band ends with the update time, then the phase path, then panes for the work, the deal's details and Communication, each scrolling itself. On a phone it reads top to bottom: dates, path, the work, Communication, then the details. An empty critical-date row is a quiet Add date line, sharing the update time on a phone when it fits. The phase path is content-height up to four lines and starts at the phase before the current one; a phase with no to-dos says Nothing listed.
 

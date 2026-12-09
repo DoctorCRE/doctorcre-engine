@@ -8,78 +8,85 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="apple-touch-icon" href="/icons/dealroom-192.png">
   <link rel="icon" href="/icons/dealroom.svg" type="image/svg+xml">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <script src="/js/theme-boot.js"></script>
+  <link rel="preload" href="/css/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/css/tokens.css">
-  <link rel="preload" as="style" data-font-stylesheet href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;600&display=swap">
+  <link rel="stylesheet" href="/css/primitives.css">
   <link rel="stylesheet" href="/css/system.css">
   <link rel="stylesheet" href="/css/notifications.css">
   <link rel="stylesheet" href="/css/record-panel.css">
   <link rel="stylesheet" href="/css/since-last-visit.css">
   <link rel="stylesheet" href="/css/app-shell.css">
 </head>
-<body>
+<body class="updates-page">
   <div id="appShell"></div><script type="module" src="/js/app-shell.js"></script>
   <a class="skip" href="#main">Skip to the notifications</a>
 
   <main id="main" class="shell updates-shell">
-    <div data-layout-slot="status">
+    <div data-layout-slot="status" class="updates-status">
       <div class="global-controls pref-icons" role="group" aria-label="Presentation">
         <p id="prefsLive" class="sr-only" aria-live="polite"></p>
       </div>
+      <p class="as-of" id="feedAsOf"></p>
     </div>
-    <h1 id="pageTitle" tabindex="-1" data-layout-slot="title">Updates <span class="title-count" id="unreadLine"></span></h1>
-
-    <nav class="updates-tabs" id="updatesTabs" data-layout-slot="tabs" aria-label="Updates views" hidden>
-      <button class="btn" type="button" data-updates-tab="all" aria-pressed="true">All updates</button>
-      <button class="btn" type="button" data-updates-tab="decide" data-attention-tab aria-pressed="false" hidden>Decide now</button>
-      <button class="btn" type="button" data-updates-tab="sweep" data-attention-tab aria-pressed="false" hidden>Sweeps</button>
-      <button class="btn" type="button" data-updates-tab="quiet" data-attention-tab aria-pressed="false" hidden>Quiet activity</button>
-      <button class="btn" type="button" data-updates-tab="partner" aria-pressed="false">Your partner</button>
-      <button class="btn" type="button" data-updates-tab="filings" aria-pressed="false">Filed by the assistant</button>
-      <button class="btn" type="button" data-updates-tab="client_portal" aria-pressed="false">Client portal</button>
-      <button class="btn" type="button" data-updates-tab="tour_feedback" aria-pressed="false">Tour feedback<span data-scope-count></span></button>
-      <button class="btn" type="button" data-updates-tab="asks" aria-pressed="false">Asks<span data-scope-count></span></button>
-    </nav>
+    <h1 id="pageTitle" tabindex="-1" data-layout-slot="title">Updates <span class="v2-count" id="unreadLine"></span></h1>
+    <div data-layout-slot="actions" class="updates-header-actions">
+      <div class="updates-views" id="updatesViews" role="group" aria-label="Updates views">
+        <button class="v2-tab" type="button" data-updates-view="needs" aria-pressed="false">Unread</button>
+        <button class="v2-tab" type="button" data-updates-view="all" aria-pressed="true">All</button>
+        <button class="v2-tab" type="button" data-updates-view="activity" aria-pressed="false" hidden>Activity</button>
+      </div>
+    </div>
+    <div data-layout-slot="sidebar" class="updates-band" role="group" aria-label="Update filters">
+      <div class="v2-segmented updates-tabs" id="updatesTabs" role="group" aria-label="Scope" hidden>
+        <button class="v2-segment" type="button" data-updates-tab="all" aria-pressed="true">All</button>
+        <button class="v2-segment" type="button" data-updates-tab="decide" data-attention-tab aria-pressed="false" hidden>Decide now</button>
+        <button class="v2-segment" type="button" data-updates-tab="sweep" data-attention-tab aria-pressed="false" hidden>Sweeps</button>
+        <button class="v2-segment" type="button" data-updates-tab="quiet" data-attention-tab aria-pressed="false" hidden>Quiet activity</button>
+        <button class="v2-segment" type="button" data-updates-tab="partner" aria-pressed="false">Your partner</button>
+        <button class="v2-segment" type="button" data-updates-tab="filings" aria-pressed="false">Filed by the assistant</button>
+        <button class="v2-segment" type="button" data-updates-tab="client_portal" aria-pressed="false">Client portal</button>
+        <button class="v2-segment" type="button" data-updates-tab="tour_feedback" aria-pressed="false">Tour feedback<span data-scope-count></span></button>
+        <button class="v2-segment" type="button" data-updates-tab="asks" aria-pressed="false">Asks<span data-scope-count></span></button>
+      </div>
+      <button class="v2-btn v2-btn--quiet" type="button" id="updatesFilter" popovertarget="updatesFilterPanel" aria-keyshortcuts="F" data-shortcut-filter hidden>Filter</button>
+      <button class="v2-btn v2-btn--quiet" type="button" id="markAllRead" hidden>Acknowledge all</button>
+      <button class="v2-btn v2-btn--ghost" type="button" data-layout-refresh id="retryRead" aria-label="Refresh" title="Refresh"></button>
+    </div>
+    <div id="updatesFilterPanel" class="v2-popover updates-filter-panel" popover role="group" aria-label="Filed by the assistant">
+      <label>Filing day <input class="v2-field" type="date" id="filingDay"></label>
+      <p class="caption" id="filingCount" role="status"></p>
+      <p class="caption" id="filingStatus" role="status"></p>
+    </div>
     <p class="sr-only" id="feedLive" aria-live="polite" role="status">Loading notifications…</p>
 
     <section class="updates-panel" data-section="feed" id="feedBlock" aria-labelledby="feedTitle">
-      <div class="panel-head">
-        <h2 id="feedTitle">Notifications</h2>
-        <button class="btn icon-btn" type="button" data-layout-refresh id="retryRead" aria-label="Refresh" title="Refresh"><svg class="app-shell-icon app-refresh-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg></button>
-        <button class="btn" type="button" id="unreadOnly" aria-pressed="false">Unread only</button>
-        <button class="btn" type="button" id="markAllRead" hidden>Mark all read</button>
-      </div>
-      <div class="panel-more" id="filingControls" hidden>
-        <label>Filing day <input type="date" id="filingDay"></label>
-        <p class="caption" id="filingCount" role="status"></p>
-        <p class="caption" id="filingStatus" role="status"></p>
-      </div>
+      <h2 id="feedTitle" class="sr-only">Notifications</h2>
       <p class="quiet-banner" id="quietNowBanner" data-quiet="off" hidden></p>
       <div class="state-block" id="feedState" data-state="loading"><h3 id="feedStateTitle">Loading notifications…</h3><p class="state-hint" id="feedStateHint"></p></div>
       <ul class="update-list" id="feedList"></ul>
       <div class="panel-more">
-        <button class="btn" type="button" id="feedMore" hidden>Show more</button>
-        <button class="btn" type="button" id="reopenUpdate" hidden>Reopen last record</button>
+        <button class="v2-btn v2-btn--secondary" type="button" id="feedMore" hidden>Show more</button>
+        <button class="v2-btn v2-btn--quiet" type="button" id="reopenUpdate" hidden>Reopen last record</button>
         <p class="caption" id="feedMoreState" role="status"></p>
       </div>
-      <p class="as-of feed-as-of" id="feedAsOf"></p>
     </section>
 
     <section class="updates-panel" data-section="activity" id="activityBlock" aria-labelledby="activityTitle" hidden>
-      <div class="panel-head">
-        <h2 id="activityTitle">Who did what</h2>
-      </div>
-      <div class="state-block" id="activityState" data-state="unavailable" hidden><h3>Recent activity is unavailable</h3><button class="btn" type="button" id="retryActivity" hidden>Retry</button></div>
+      <h2 id="activityTitle" class="sr-only">Who did what</h2>
+      <div class="state-block" id="activityState" data-state="unavailable" hidden><h3>Recent activity is unavailable</h3><button class="v2-btn v2-btn--secondary" type="button" id="retryActivity" hidden>Retry</button></div>
       <ul class="update-list" id="activityList"></ul>
-      <div class="panel-more"><button class="btn" type="button" id="activityMore" hidden>Show more</button><p class="caption" id="activityMoreState" role="status" aria-live="polite"></p></div>
+      <div class="panel-more"><button class="v2-btn v2-btn--secondary" type="button" id="activityMore" hidden>Show more</button><p class="caption" id="activityMoreState" role="status" aria-live="polite"></p></div>
     </section>
+    <dialog id="updatePane" class="update-pane" aria-labelledby="updatePaneTitle">
+      <header class="v2-pane-band"><div id="updatePaneTabs" class="v2-segmented" role="group" aria-label="Record view"><button class="v2-segment" type="button" data-pane-tab="details" aria-pressed="true">Details</button><button class="v2-segment" type="button" data-pane-tab="doc" aria-pressed="false">Doc</button></div><button id="closeUpdatePane" class="v2-btn v2-btn--quiet v2-btn--icon" type="button" aria-label="Close update"></button></header>
+      <div class="v2-pane-body"><div id="updatePaneDetails"><p class="v2-pane-eyebrow" id="updatePaneEyebrow"></p><h2 class="v2-pane-title" id="updatePaneTitle" tabindex="-1"></h2><dl class="v2-pane-facts" id="updatePaneFacts"></dl><div id="updatePaneMore"></div></div><p id="updatePaneDoc" hidden>No conversation for this record.</p></div>
+      <footer class="v2-pane-actions" id="updatePaneActions"></footer>
+    </dialog>
     <dialog id="updateRecord"></dialog>
   </main>
 
   <div id="receiptDock" class="receipt-dock" role="region" aria-label="Command feedback"></div>
-  <footer class="shell"><p class="small">DoctorCRE · Updates</p></footer>
   <script type="module" src="/js/notifications.js"></script>
 </body>
 </html>

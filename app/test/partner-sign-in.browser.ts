@@ -97,6 +97,15 @@ const invoiceName = "Demo Harbor Renewal";
 const invoiceId = "00000000-0000-4000-8000-000000000001";
 const secondInvoiceId = "00000000-0000-4000-8000-000000000007";
 const firstInvoiceRow = (page: Page) => page.getByRole("button", { name: /Demo Harbor Renewal.*12,500/ });
+// The invoice opens in the pane, or in a bottom sheet on a phone.
+const invoicePane = (page: Page) =>
+  page.getByRole("complementary", { name: invoiceName }).or(page.getByRole("dialog", { name: invoiceName }));
+// Open Doc waits on the invoice pane's Doc tab.
+async function invoiceDocLink(page: Page) {
+  const pane = invoicePane(page);
+  await pane.getByRole("button", { name: "Doc", exact: true }).click({ timeout: 5000 });
+  return pane.getByRole("link", { name: "Open Doc", exact: true });
+}
 const invoicePath = "/api/engine/invoices";
 const paymentPath = invoicePath + "/mark-paid";
 const fitPath = "/api/engine/client-fit";
@@ -790,7 +799,7 @@ for (const lookup of ["stalled", "unknown", "on"]) {
       unavailable = false;
       await failure.getByRole("button", { name: "Retry", exact: true }).click({ timeout: 5000 });
     }
-    await page.getByText(filingTitle, { exact: true }).waitFor({ timeout: 5000 });
+    await page.getByText(filingTitle, { exact: true }).first().waitFor({ timeout: 5000 });
     assert.equal(await page.getByRole("button", { name: "Prepare meetings", exact: true }).count(), 0);
     assert.equal(await page.getByText("A LITTLE LOOK AHEAD", { exact: true }).count(), 0);
     if (lookup === "on") {
@@ -799,17 +808,14 @@ for (const lookup of ["stalled", "unknown", "on"]) {
       await returnToTab(page);
       const failure = page.getByRole("status").filter({ hasText: "Reminders and Inbox unavailable" });
       await failure.waitFor({ timeout: 5000 });
-      assert.ok(await page.getByText(filingTitle, { exact: true }).isVisible());
+      assert.ok(await page.getByText(filingTitle, { exact: true }).first().isVisible());
       unavailable = false;
       await failure.getByRole("button", { name: "Retry", exact: true }).click({ timeout: 5000 });
       await failure.waitFor({ state: "hidden", timeout: 5000 });
-      assert.ok(await page.getByText(filingTitle, { exact: true }).isVisible());
+      assert.ok(await page.getByText(filingTitle, { exact: true }).first().isVisible());
     } else {
-      const today = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/engine/home/today", {
-        timeout: 5000,
-      });
       assert.ok((await page.goto(server.origin + "/invoices?mode=live", { timeout: 5000 }))?.ok());
-      assert.ok((await today).ok());
+      await page.getByRole("region", { name: "App controls" }).waitFor({ timeout: 5000 });
       assert.deepEqual(routingReads, []);
     }
     assert.deepEqual(legacyReads, []);
@@ -850,12 +856,13 @@ test("Closing anniversaries shows all 21 engine matches and opens records with b
   assert.equal(await panel.locator("tbody tr").count(), 21);
   assert.equal(await panel.getByText(/covers deals closed before|showing the next 20|first slice/i).count(), 0);
   assert.equal(partnerReads.get(closingAnniversaries), `${cookieName}=first`);
-  await page.getByRole("button", { name: "More", exact: true }).click();
+  // Closing anniversaries is a Clients tab, not a destination of its own.
+  const navigation = page.getByRole("navigation", { name: "Primary navigation" });
+  assert.equal(await navigation.getByRole("link", { name: "Closing anniversaries" }).count(), 0);
   assert.equal(
-    await page.getByRole("link", { name: "Closing anniversaries", exact: true }).getAttribute("href"),
-    "/leases",
+    await navigation.getByRole("link", { name: "Clients", exact: true }).getAttribute("aria-current"),
+    "page",
   );
-  await page.keyboard.press("Escape");
   await panel.getByRole("link", { name: "Unnamed client", exact: true }).click();
   await page.getByRole("complementary", { name: anniversaryClientName }).waitFor({ timeout: 5000 });
   assert.equal(new URL(page.url()).searchParams.get("record"), anniversaryClientId);
@@ -991,10 +998,12 @@ async function recordInvoicePayment(page: Page, origin: string) {
   await page.goto(origin + "/invoices?mode=live");
   const row = firstInvoiceRow(page);
   await row.click({ timeout: 5000 });
-  const invoice = page.getByRole("dialog", { name: invoiceName });
-  await invoice.getByLabel("Paid on").fill(invoiceDay);
+  const invoice = invoicePane(page);
   await invoice.getByRole("button", { name: "Mark paid", exact: true }).click();
-  await invoice.getByText("Payment recorded Oct 2, 2026.", { exact: true }).waitFor({ timeout: 5000 });
+  await invoice.getByLabel("Paid on").fill(invoiceDay);
+  await invoice.getByRole("button", { name: "Confirm payment", exact: true }).click();
+  const received = invoice.getByRole("region", { name: "Payment history" }).locator("time", { hasText: "Oct 2, 2026" });
+  await received.waitFor({ timeout: 5000 });
   await page.reload();
   await row.getByText("Paid", { exact: true }).waitFor({ timeout: 5000 });
 }
@@ -1018,30 +1027,19 @@ test("engine sign-in opens invoices and records a payment with the invoice switc
 });
 
 for (const width of [390, 1440]) {
-  test(`Open Doc stays in the invoice header and starts a chat about the invoice at ${width}px`, async (t) => {
+  test(`Open Doc on the invoice pane's Doc tab starts a chat about the invoice at ${width}px`, async (t) => {
     const { context, server } = await app(t, { width });
     const page = await context.newPage();
     await page.setViewportSize({ width, height: 420 });
     await page.goto(server.origin + "/invoices?mode=live");
-    await page.getByRole("link", { name: "Ask Doc", exact: true }).waitFor({ timeout: 5000 });
     await firstInvoiceRow(page).click({ timeout: 5000 });
-    const drawer = page.getByRole("dialog", { name: invoiceName });
-    const openDoc = drawer.getByRole("link", { name: "Open Doc", exact: true });
-    const close = drawer.getByRole("button", { name: "Close invoice", exact: true });
+    const openDoc = await invoiceDocLink(page);
     await openDoc.waitFor({ timeout: 5000 });
-    await drawer.getByText("Details", { exact: true }).click();
-    const before = await openDoc.boundingBox();
-    const closeBefore = await close.boundingBox();
-    assert.ok(before && closeBefore);
-    assert.ok(before.x + before.width <= closeBefore.x);
-    assert.ok(before.y < closeBefore.y + closeBefore.height && closeBefore.y < before.y + before.height);
-    const scrolled = await drawer.locator(".invoice-detail-body").evaluate((body) => {
-      body.scrollTop = body.scrollHeight;
-      return body.scrollTop;
-    });
-    assert.ok(scrolled > 0);
-    assert.deepEqual(await openDoc.boundingBox(), before);
-    assert.deepEqual(await close.boundingBox(), closeBefore);
+    const [link, close] = await Promise.all([
+      openDoc.boundingBox(),
+      invoicePane(page).getByRole("button", { name: "Close invoice", exact: true }).boundingBox(),
+    ]);
+    assert.ok(link && close && link.x >= 0 && link.x + link.width <= width, "Open Doc shows whole beside Close");
 
     await openDoc.click();
     await page.getByRole("heading", { name: "Ask Doc", exact: true }).waitFor();
@@ -1053,7 +1051,7 @@ for (const width of [390, 1440]) {
 
     const second = await context.newPage();
     await second.goto(`${server.origin}/invoices?mode=live&invoice=${secondInvoiceId}`);
-    await second.getByRole("dialog", { name: invoiceName }).getByRole("link", { name: "Open Doc" }).click();
+    await (await invoiceDocLink(second)).click();
     await second.getByRole("link", { name: "Open invoice", exact: true }).waitFor();
     assert.equal(
       await second.getByLabel("Question for Doc").inputValue(),
@@ -1081,7 +1079,7 @@ for (const width of [390, 1440]) {
     const { context, server } = await app(t, { width });
     const page = await context.newPage();
     await page.goto(`${server.origin}/invoices?mode=live&invoice=${invoiceId}`);
-    await page.getByRole("dialog", { name: invoiceName }).getByRole("link", { name: "Open Doc" }).click();
+    await (await invoiceDocLink(page)).click();
     const question = page.getByLabel("Question for Doc");
     const send = page.getByRole("button", { name: "Send", exact: true });
     const maximum = "a".repeat(3999) + "😊";
@@ -1187,7 +1185,7 @@ test("Home filing searches vendors on the engine session", async (t) => {
   ]);
   const page = await context.newPage();
   await page.goto(server.origin + "/?mode=live");
-  await page.locator("[data-inbox-row] h3 a").first().click();
+  await page.getByRole("button", { name: filingTitle }).click();
   const filing = page.getByRole("region", { name: "File this email", exact: true });
   await filing.getByRole("button", { name: "Choose vendor", exact: true }).click();
   const name = "Demo Partner 62";
@@ -1611,10 +1609,10 @@ async function followTourFeedbackLink(page: Page, origin: string, engineTours = 
     });
   }
   await page.goto(`${origin}/?mode=live`);
-  await page.getByRole("link", { name: feedbackTitle, exact: true }).click();
-  const card = page.getByRole("region", { name: `Details for ${feedbackTitle}` });
+  await page.getByRole("button", { name: feedbackTitle }).click();
+  const card = page.getByRole("complementary", { name: feedbackTitle });
   await card.getByText(feedbackText, { exact: true }).waitFor();
-  await card.getByRole("link", { name: "Open property", exact: true }).click();
+  await card.getByRole("link", { name: "Open deal", exact: true }).click();
   return evidenceRequests;
 }
 
@@ -1634,10 +1632,10 @@ test("engine sign-in opens the linked property from Home and finishes the feedba
   assert.equal(await property.getByText(annex.address, { exact: true }).count(), 0);
 
   await page.goto(`${server.origin}/?mode=live`);
-  await page.getByRole("link", { name: feedbackTitle, exact: true }).click();
-  const card = page.getByRole("region", { name: `Details for ${feedbackTitle}` });
-  await card.getByRole("button", { name: "Done", exact: true }).click();
-  await page.getByRole("link", { name: feedbackTitle, exact: true }).waitFor({ state: "detached" });
+  await page.getByRole("button", { name: feedbackTitle }).click();
+  const card = page.getByRole("complementary", { name: feedbackTitle });
+  await card.getByRole("button", { name: "Mark done", exact: true }).click();
+  await page.getByRole("button", { name: feedbackTitle }).waitFor({ state: "detached" });
   assert.equal(partnerReads.has("/api/engine/home/marks"), true);
 });
 
@@ -2063,15 +2061,27 @@ test("tour planner keeps Search and the main actions in view on desktop and phon
 
 const tourActions = ["Search properties", "Save tour", "Back to tours"];
 
+// The page scrolls smoothly, so the action is checked once the scroll settles.
 async function assertTourActionInView(page: Page, name: string) {
-  const inView = await tourButton(page, name).evaluate((button) => {
-    const { left, top, right, bottom } = button.getBoundingClientRect();
-    return (
-      top >= 0 &&
-      bottom <= innerHeight &&
-      [top + 1, bottom - 1].every((y) => button.contains(document.elementFromPoint((left + right) / 2, y)))
+  const button = await tourButton(page, name).elementHandle();
+  const inView = await page
+    .waitForFunction(
+      (button) => {
+        if (!button) return false;
+        const { left, top, right, bottom } = button.getBoundingClientRect();
+        return (
+          top >= 0 &&
+          bottom <= innerHeight &&
+          [top + 1, bottom - 1].every((y) => button.contains(document.elementFromPoint((left + right) / 2, y)))
+        );
+      },
+      button,
+      { timeout: 2000 },
+    )
+    .then(
+      () => true,
+      () => false,
     );
-  });
   const viewport = page.viewportSize();
   assert.ok(inView, `${name} is in view at ${viewport?.width} × ${viewport?.height}`);
 }
@@ -2479,9 +2489,9 @@ for (const width of [390, 1440]) {
   test(`Clients has one level-one heading on partner sign-in at ${width}px`, async (t) => {
     const { context, server } = await app(t, { width, switchDay: true });
     const page = await context.newPage();
-    await page.goto(server.origin + "/clients?all=true");
+    await page.goto(server.origin + "/clients");
     await page.getByRole("link", { name: /^Demo Practice 01\b/ }).waitFor({ timeout: 5000 });
-    assert.deepEqual(await page.getByRole("heading", { level: 1 }).allTextContents(), ["Clients / All clients"]);
+    assert.deepEqual(await page.getByRole("heading", { level: 1 }).allTextContents(), ["Clients"]);
   });
 }
 
@@ -3191,9 +3201,11 @@ for (const signIn of partnerModes) {
     const page = await context.newPage();
     await page.goto(server.origin + "/deals?mode=live");
     await page.getByRole("heading", { name: dealName, exact: true }).waitFor();
-    await page.getByRole("button", { name: "More", exact: true }).click();
     assert.equal(
-      await page.getByRole("link", { name: "Phone capture", exact: true }).count(),
+      await page
+        .getByRole("navigation", { name: "Primary navigation" })
+        .getByRole("link", { name: "Phone capture", exact: true })
+        .count(),
       signIn === "carr" ? 1 : 0,
     );
     await page.getByRole("button", { name: "Search and quick switcher" }).click();
@@ -3400,12 +3412,15 @@ for (const [signIn, width] of [
       assert.equal(new URL(page.url()).pathname, "/");
     }
     const screens = [
-      ["/", page.getByText(filingTitle, { exact: true })],
+      ["/", page.getByText(filingTitle, { exact: true }).first()],
       ["/deals", page.getByRole("heading", { name: dealName, exact: true })],
       ["/leads", page.getByRole("button", { name: "Dr. Example 1", exact: true })],
-      ["/vendors?all=true", page.getByRole("link", { name: /^Demo Partner 01\b/ })],
-      ["/clients?all=true", page.getByRole("link", { name: /^Demo Practice 01\b/ })],
-      ["/calendar?day=2026-11-24", page.locator("#dayPanelBody").getByText(dealName, { exact: false }).first()],
+      ["/vendors", page.getByRole("link", { name: /^Demo Partner 01\b/ })],
+      ["/clients", page.getByRole("link", { name: /^Demo Practice 01\b/ })],
+      [
+        "/calendar?view=list&d=2026-11-24",
+        page.locator(".cal-agenda-record").getByText(dealName, { exact: false }).first(),
+      ],
       ["/invoices", page.getByText(invoiceName, { exact: true }).first()],
       ["/doc-chats", page.getByRole("complementary", { name: "Chats" }).getByText(chat.title, { exact: true })],
       ["/leases", page.getByText("Synthetic Clinic", { exact: true })],

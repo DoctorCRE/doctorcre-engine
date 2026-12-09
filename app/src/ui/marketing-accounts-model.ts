@@ -42,6 +42,19 @@ export function connectionBadge({
   }
 }
 
+/** Accounts that cannot post until someone signs in: an expired sign-in, or no connection once direct posting began. */
+export function brokenConnections<
+  T extends { connection: { state: ConnectionState }; publisher: { direct_from: string | null } },
+>({ accounts, now }: { accounts: T[]; now: string }): T[] {
+  return accounts.filter(
+    ({ connection, publisher }) =>
+      connection.state === "expired" ||
+      (connection.state === "not_connected" &&
+        publisher.direct_from !== null &&
+        Date.parse(publisher.direct_from) <= Date.parse(now)),
+  );
+}
+
 export function publisherLine({ direct_from, now }: { direct_from: string | null; now: string }) {
   if (direct_from === null) return "Posts through Blotato";
   return Date.parse(direct_from) > Date.parse(now)

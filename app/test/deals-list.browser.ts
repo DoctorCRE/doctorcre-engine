@@ -266,9 +266,11 @@ test("Deals List groups rows in board order and keeps move receipts and Parked a
           return { name: element.textContent, width, height };
         }),
       );
+      // The phone layout gives every control a 44px target whatever the pointer; a computer keeps 28-32px controls.
+      const fullTargets = hasTouch || width <= 760;
       assert.deepEqual(
         targets.filter((target) =>
-          hasTouch ? target.width < 44 || target.height < 44 : target.height < 28 || target.height > 32,
+          fullTargets ? target.width < 44 || target.height < 44 : target.height < 28 || target.height > 32,
         ),
         [],
       );
@@ -336,9 +338,12 @@ test("Deals List groups rows in board order and keeps move receipts and Parked a
           await empty.waitFor();
           assert.equal(await today.count(), 0);
           const direct = await addDealPosition();
-          await page.locator("#dealView").selectOption("List");
+          await page.locator('#dealView [data-view="list"]').click();
           await list.locator(".deal-row").first().waitFor();
-          await page.locator("#dealView").selectOption(`${view[0]?.toUpperCase()}${view.slice(1)} deals`);
+          await page.getByRole("button", { name: "Display options" }).click();
+          await page
+            .getByRole("button", { name: `${view[0]?.toUpperCase()}${view.slice(1)} deals`, exact: true })
+            .click();
           await empty.waitFor();
           positions.push({ view, direct, fromList: await addDealPosition() });
         }
@@ -407,7 +412,7 @@ test("Deals List shows copied moves and vendor links on the same row", async (t)
   await row.getByText("Contact details", { exact: true }).click();
   assert.equal(await row.getByRole("link", { name: vendor.contact.email }).isVisible(), true);
   assert.equal(await page.locator("#recordPanel").isVisible(), false);
-  await page.getByRole("button", { name: "Parked", exact: true }).click();
+  await list.getByRole("button", { name: /^Parked \d+$/ }).click();
   const parkedLinks = list.locator('[data-id="d06"]').getByRole("link", { name: vendor.company.name });
   assert.deepEqual(
     await parkedLinks.evaluateAll((links) =>
@@ -449,7 +454,7 @@ test("Deals List groups the same deals and remembers folds and columns", async (
       await page.route("**/mcp", (route) => route.continue());
       const list = await openList(page, server.origin, "light");
       assert.equal(await list.getByText("Client step: Confirm the example appointment", { exact: true }).count(), 1);
-      await page.getByRole("button", { name: "List options" }).click();
+      await page.getByRole("button", { name: "Display options" }).click();
       const group = page.getByLabel("Group by");
       async function chooseGroup(name: string) {
         await group.selectOption({ label: name });
@@ -474,7 +479,7 @@ test("Deals List groups the same deals and remembers folds and columns", async (
       assert.equal(await clinics.last().getAttribute("aria-expanded"), "true");
       assert.equal(await list.locator(".deal-row").count(), 2);
 
-      await page.getByRole("button", { name: "List options" }).click();
+      await page.getByRole("button", { name: "Display options" }).click();
       const market = page.getByRole("checkbox", { name: "Market", exact: true });
       await market.check();
       for (const name of ["Next critical date", "Next step date", "Last activity"]) {
@@ -491,19 +496,19 @@ test("Deals List groups the same deals and remembers folds and columns", async (
       assert.equal(await clinics.first().getAttribute("aria-expanded"), "false");
       assert.equal(await clinics.last().getAttribute("aria-expanded"), "true");
       assert.equal(await list.locator(".deal-row").getByText("Example Market", { exact: true }).isVisible(), true);
-      await page.getByRole("button", { name: "List options" }).click();
+      await page.getByRole("button", { name: "Display options" }).click();
       await market.uncheck();
       assert.equal(await list.locator(".deal-row").getByText("Example Market", { exact: true }).count(), 0);
     });
   }
 });
 
-test("Deals List keeps its list options in the toolbar", async (t) => {
+test("Deals List keeps its list options under Display options in the band", async (t) => {
   const { browser, server } = await listFixture(t, [plainDeal]);
   const page = await browser.newPage();
   await openList(page, server.origin, "light");
   const toolbar = page.locator(".board-toolbar");
   assert.equal(await toolbar.getByRole("button", { name: "Views", exact: true }).count(), 0);
-  await toolbar.getByRole("button", { name: "List options" }).click();
+  await toolbar.getByRole("button", { name: "Display options" }).click();
   assert.equal(await page.getByLabel("Group by").isVisible(), true);
 });

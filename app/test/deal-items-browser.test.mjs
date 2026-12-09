@@ -7,7 +7,8 @@ import { buildArtifact } from '../scripts/artifact.mjs';
 import { createQaServer } from '../scripts/qa-fixture-server.mjs';
 import { temporaryDirectory } from '../scripts/temp-directory.mjs';
 import { chromium } from './browser-harness.mjs';
-import { controlFloor } from "./control-floor.ts";
+// v2 controls are 28px on a fine pointer (tokens.css sets --touch to 28px there) and 44px on touch.
+const controlFloor = width => (width > 760 ? 28 : 44);
 const root = new URL('../', import.meta.url);
 
 for (const width of [390, 1280]) test(`a checklist item opens its own sheet and preserves an unsent instruction at ${width}px`, async t => {
@@ -54,7 +55,8 @@ for (const width of [390, 1280]) test(`a checklist item opens its own sheet and 
   else await itemButton.click();
   const sheet = page.getByRole('dialog', { name: 'Vendor Introductions', exact: true });
   await sheet.waitFor();
-  assert.ok((await sheet.boundingBox()).width <= 560, 'an item sheet stays narrow enough for short facts');
+  const sheetWidth = (await sheet.boundingBox()).width;
+  assert.ok(sheetWidth <= 560, `an item sheet stays narrow enough for short facts (${sheetWidth}px, ${await sheet.getAttribute('class')})`);
   assert.equal(await sheet.locator('section li').first().textContent(), '2026-09-11 · Lender introduction discussed.');
   assert.equal(await sheet.locator('section p').count(), 0);
   assert.equal(await sheet.evaluate(n => n.scrollWidth <= n.clientWidth), true);

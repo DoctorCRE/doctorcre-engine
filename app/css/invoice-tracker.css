@@ -1,313 +1,322 @@
-/* Invoices (flows B9). Loaded after app-shell.css; every value is a token from css/tokens.css. Element basics are
-   scoped at zero specificity to the page's own regions so the shell keeps its styles. Money and dates sit in tabular
-   figures; each age bucket and invoice state carries a shape, and Color Assist adds a line pattern, so none is told
-   by hue alone. */
-:root {
-  /* A field, chip, tab or button edge that holds 3:1 against the ground and either surface in every theme; the
-     shell's hairline would not. */
-  --invoice-edge: color-mix(in srgb, var(--fg-quiet) 75%, var(--surface-1));
-  --invoice-ground: var(--ground);
-}
-:where(.invoice-workspace, .invoice-controls, .invoice-tabs, .invoice-updated, .invoice-detail), :where(.invoice-workspace, .invoice-controls, .invoice-tabs, .invoice-updated, .invoice-detail) * { box-sizing: border-box; }
-:where(.invoice-workspace, .invoice-controls, .invoice-tabs, .invoice-updated, .invoice-detail) :is(button, input, select) { font: inherit; color: inherit; }
-:where(.invoice-workspace, .invoice-controls, .invoice-tabs, .invoice-updated, .invoice-detail) button { min-height: var(--touch); padding: var(--space-1) var(--space-3); border: var(--hairline-width) solid var(--invoice-edge); border-radius: var(--radius-2); background: var(--surface-2); cursor: pointer; transition: background-color var(--duration-hover) var(--ease-out), border-color var(--duration-hover) var(--ease-out); }
-:where(.invoice-workspace, .invoice-controls, .invoice-tabs, .invoice-updated, .invoice-detail) button:hover { background: var(--surface-3); }
-:where(.invoice-workspace, .invoice-controls, .invoice-tabs, .invoice-updated, .invoice-detail) :is(input, select) { width: 100%; min-width: 0; min-height: var(--touch); padding: var(--space-1) var(--space-3); border: var(--hairline-width) solid var(--invoice-edge); border-radius: var(--radius-2); background: var(--surface-2); }
-:where(.invoice-workspace, .invoice-controls, .invoice-detail) select { appearance: none; padding-inline-end: 28px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%238b949e' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 10px center; }
-#invoiceOwner { min-width: 118px; }
-:where(.invoice-workspace, .invoice-controls, .invoice-tabs, .invoice-updated, .invoice-detail) :is(input, select):hover { border-color: var(--fg-quiet); }
-:where(.invoice-workspace, .invoice-controls, .invoice-tabs, .invoice-updated, .invoice-detail) input::placeholder { color: var(--fg-muted); }
-:where(.invoice-workspace, .invoice-controls, .invoice-tabs, .invoice-updated, .invoice-detail) :is(button, a, input, select, summary):focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }
-:where(.invoice-workspace, .invoice-detail) :is(h2, h3) { margin: 0; font-weight: var(--font-weight-strong); line-height: var(--line-height-heading); }
-body { background: var(--ground); color: var(--fg); }
+.invoices-page #appMainSlot { padding: 0; scroll-padding: 0; }
+.invoices-page #appTabsSlot:empty, #invoicePhoneTabs:empty { display: none; }
+.invoices-page #appToolsSlot { flex: 1; overflow: visible; padding: 0; }
+.invoices-page #appToolsSlot > .invoice-controls { flex: 1; flex-wrap: nowrap; }
 
-.invoice-workspace { width: 100%; min-width: 0; max-width: none !important; padding: 0; background: var(--ground); color: var(--fg); font-family: var(--font-text); font-size: var(--font-size-1); line-height: var(--line-height-body); }
-.invoice-skip { position: fixed; top: -100px; left: var(--space-4); }
-.invoice-skip:focus { top: var(--space-2); z-index: 10000; padding: var(--space-2) var(--space-3); border-radius: var(--radius-2); background: var(--accent); color: var(--on-accent); }
-
-/* --- the bars: status tabs and the update time in the top bar, filters and age chips under it ------------------ */
-.invoice-controls { font-size: var(--font-size-1); }
-.invoice-controls label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.invoice-controls input { width: 9rem; }
-.invoice-controls select { width: auto; }
-.invoice-controls button { background: transparent; color: var(--fg-muted); white-space: nowrap; }
-#clearInvoiceFilters { background: var(--surface-1); color: var(--fg-muted); border-color: var(--invoice-edge); }
-#clearInvoiceFilters:hover { background: var(--surface-2); color: var(--fg); }
-.invoice-tabs { display: flex; align-items: center; gap: var(--space-1); min-width: 0; }
-.invoice-tabs button { font-size: var(--font-size-1); padding: var(--space-1) var(--space-3); border: var(--hairline-width) solid transparent; background: transparent; color: var(--fg-muted); white-space: nowrap; }
-.invoice-tabs button:focus-visible { outline-color: var(--fg); outline-offset: calc(-1 * var(--focus-width)); }
-.invoice-tabs button:hover { background: var(--surface-2); color: var(--fg); }
-/* The chosen tab carries a uniform 1px hairline border, not a double shadow. */
-.invoice-tabs button[aria-pressed="true"] { border: var(--hairline-width) solid var(--invoice-edge); background: var(--surface-3); color: var(--fg); box-shadow: none !important; }
-.invoice-updated, .invoice-updated > div { display: flex; align-items: center; gap: var(--space-2); margin-inline-start: auto; color: var(--fg-muted); font-size: var(--font-size-1); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.invoice-updated button { display: inline-grid; place-items: center; min-width: var(--touch); padding: 0; border: var(--hairline-width) solid var(--invoice-edge); background: var(--surface-1); color: var(--fg-muted); line-height: 1; }
-.invoice-updated button:hover { background: var(--surface-2); color: var(--fg); }
-.invoice-updated-stamp { color: var(--fg-muted); font-size: var(--font-size-1); font-variant-numeric: tabular-nums; white-space: nowrap; }
-#invoiceNotice { margin: 0 0 var(--space-2); }
-[data-color-assist="on"] #invoiceNotice { border-left-style: dashed; }
-#appToolsSlot .invoice-controls :is(.invoice-summary, .invoice-aging) { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); min-width: 0; }
-.invoice-totals:empty { display: none; }
-.invoice-total, .invoice-chip, .invoice-age .age-label { display: flex; align-items: center; gap: var(--space-1); min-width: 0; white-space: nowrap; }
-.invoice-total > span { color: var(--fg-muted); }
-:is(.invoice-total, .invoice-chip) strong { font-weight: var(--font-weight-strong); font-variant-numeric: tabular-nums; }
-:is(.invoice-total, .invoice-chip) small { color: var(--fg-muted); font-size: var(--font-size-1); font-variant-numeric: tabular-nums; }
-.invoice-aging-chips { display: contents; }
-.invoice-controls .invoice-chip { --age: var(--data-1); padding-block: 0; padding-inline: var(--space-2); background: transparent; color: var(--fg-muted); }
-.invoice-controls .invoice-chip:hover { background: var(--surface-2); color: var(--fg); }
-/* The chosen age carries a uniform 1px hairline ring and stronger weight so it reads unmistakably apart from Clear filters. */
-.invoice-controls .invoice-chip[aria-pressed="true"] { border-color: transparent; background: var(--surface-3); color: var(--fg); font-weight: var(--font-weight-strong); box-shadow: inset 0 0 0 var(--hairline-width) var(--fg); }
-.invoice-age .age-label { color: var(--fg-muted); }
-.age-count { min-width: 18px; padding: 0 var(--space-1); border-radius: var(--radius-round); background: var(--surface-2); color: var(--fg-muted); font-weight: var(--font-weight-regular); line-height: 16px; text-align: center; font-variant-numeric: tabular-nums; }
-.invoice-chip[aria-pressed="true"] .age-count { background: var(--surface-1); color: var(--fg); font-weight: var(--font-weight-strong); }
-[data-age="0"], .invoice-controls .invoice-chip[data-age="0"] { --age: var(--data-1); }
-[data-age="1"], .invoice-controls .invoice-chip[data-age="1"] { --age: var(--data-2); }
-[data-age="2"], .invoice-controls .invoice-chip[data-age="2"] { --age: var(--status-warn); }
-[data-age="3"], .invoice-controls .invoice-chip[data-age="3"] { --age: var(--status-danger); }
-/* Bucket shapes: circle, square, diamond, triangle, oldest to the right. */
-.invoice-age .age-label::before, .invoice-state::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: var(--radius-round); background: var(--age, var(--fg-muted)); }
-[data-age="1"] :is(.age-label, .invoice-state)::before { border-radius: 0; }
-[data-age="2"] :is(.age-label, .invoice-state)::before { border-radius: 0; transform: rotate(45deg) scale(.85); }
-[data-age="3"] :is(.age-label, .invoice-state)::before { border-radius: 0; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
-[data-color-assist="on"] .invoice-controls .invoice-age[data-age="1"] { border-style: dotted; }
-[data-color-assist="on"] .invoice-controls .invoice-age[data-age="2"] { border-style: dashed; }
-[data-color-assist="on"] .invoice-controls .invoice-age[data-age="3"] { border-style: double; border-width: 3px; }
-
-/* --- the ledger: column names under the count and Owed, then one row per payment ------------------------------- */
-/* Every payment takes two lines. The table reads its own width: wide, the deal sits over its owner in the first of
-   five columns; narrow, on a phone or beside an open drawer, a card puts the deal and amount over the rest. */
-.invoice-table { container: invoice-table / inline-size; }
-.invoice-column-head, .invoice-row {
-  display: grid;
-  grid-template-columns: minmax(0, 2.2fr) minmax(6.5rem, 0.85fr) minmax(7rem, 0.95fr) minmax(9.5rem, 1.15fr) minmax(9.5rem, 1.1fr);
+.invoice-header-actions, .invoice-tabs {
+  display: flex;
   align-items: center;
-  gap: 0 var(--space-5);
+  gap: var(--space-1);
 }
-.invoice-column-head > :nth-child(4), .invoice-row > :nth-child(4) { padding-inline-start: var(--space-4); }
-.invoice-column-head { position: sticky; top: 0; z-index: 1; min-height: 24px; padding: 2px var(--space-3); border-bottom: var(--hairline-width) solid var(--hairline); background: var(--invoice-ground); color: var(--fg-muted); font-size: var(--font-size-1); }
-.invoice-column-head > span:first-child { color: var(--fg); }
-.invoice-column-head > span:not(:first-child) { text-align: right; white-space: nowrap; }
-.invoice-column-head > span:nth-last-child(2) { text-align: left; }
-#invoiceCount { display: inline; font-size: var(--font-size-1); }
-.invoice-head-count { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-3); }
-.invoice-head-count .invoice-total { flex-wrap: wrap; column-gap: var(--space-1); padding-inline-start: var(--space-3); border-inline-start: var(--hairline-width) solid var(--hairline); font-weight: var(--font-weight-regular); }
-.invoice-head-count .invoice-total strong { font-size: var(--font-size-2); color: var(--fg); }
-.invoice-head-count .invoice-total > * { white-space: nowrap; }
-#invoiceFiltered { color: var(--fg-muted); }
+.invoice-header-actions { gap: var(--space-3); }
+.invoice-tabs { min-inline-size: 0; }
+.invoice-tabs button { white-space: nowrap; }
+.invoices-page #appTopbar:has(.invoice-header-actions) { gap: var(--space-5); }
+.invoices-page #appActionsSlot:has(.invoice-header-actions) { flex: 1; margin: 0; }
+.invoice-header-actions { flex: 1; }
+#invoicePaneToggle { margin-inline-start: auto; }
+.invoices-page #appStatusLine #appSyncRefresh:not([hidden]) {
+  display: inline-flex;
+  inline-size: auto;
+  padding-inline: 6px;
+  font-size: var(--font-size-small);
+  color: var(--fg-3);
+  gap: 6px;
+}
+
+.invoice-search { position: relative; display: flex; align-items: center; min-inline-size: 0; }
+.invoice-search > .v2-icon { position: absolute; inset-inline-start: var(--space-2); color: var(--fg-3); pointer-events: none; }
+#invoiceSearch {
+  inline-size: 11rem;
+  min-inline-size: 0;
+  block-size: 28px;
+  padding-inline-start: calc(var(--space-2) + 22px);
+}
+#invoiceFilter, #clearInvoiceFilters { white-space: nowrap; }
+#appToolsSlot #invoiceFiltered {
+  flex: 0 1 auto;
+  flex-wrap: nowrap;
+  min-inline-size: 0;
+  overflow: auto;
+  scrollbar-width: none;
+  padding: 2px;
+}
 #invoiceFiltered:empty { display: none; }
-
-.invoice-row { position: relative; width: 100%; min-height: 50px; max-height: 64px; padding: var(--space-1) var(--space-3); border: 0; border-bottom: var(--hairline-width) solid var(--hairline); border-radius: 0; background: transparent; color: var(--fg); text-align: left; transition: background-color var(--duration-hover) var(--ease-out); }
-.invoice-row:hover { background: var(--surface-2); }
-.invoice-row:focus-visible { outline-offset: calc(var(--focus-width) * -1); }
-/* The row whose payment is open beside the table carries a tint and uniform 1px hairline ring. */
-.invoice-row[aria-current="true"] { background: var(--surface-3); box-shadow: inset 0 0 0 var(--hairline-width) var(--fg-muted); }
-.invoice-row > span { min-width: 0; }
-.invoice-row > span:first-child { display: grid; gap: 2px; }
-.invoice-row strong { display: block; min-width: 0; font-size: var(--font-size-2); font-weight: var(--font-weight-strong); line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.invoice-row :is(.invoice-sub, .row-date) { display: block; min-width: 0; color: var(--fg-muted); font-size: var(--font-size-1); line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.invoice-row .invoice-split, .invoice-detail .invoice-split { color: var(--status-warn-ink); }
-.invoice-row .row-date { font-variant-numeric: tabular-nums; text-align: right; }
-.invoice-row .row-money { display: block; max-width: 100%; font-weight: var(--font-weight-strong); font-variant-numeric: tabular-nums; text-align: right; overflow-wrap: anywhere; }
-.invoice-row .row-age { color: var(--fg); font-weight: var(--font-weight-strong); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
-.invoice-row .row-age small { margin-inline-start: var(--space-1); color: var(--fg-muted); font-size: var(--font-size-1); font-weight: var(--font-weight-regular); }
-.invoice-state { display: inline-flex; align-items: center; gap: var(--space-2); min-width: 0; color: var(--fg); font-size: var(--font-size-1); white-space: nowrap; }
-.invoice-row.paid .invoice-state { color: var(--status-ok-ink); }
-.invoice-row.paid .invoice-state::before { content: "✓"; width: auto; height: auto; background: none; clip-path: none; transform: none; color: var(--status-ok-ink); }
-.invoice-row.awaiting { color: var(--fg-muted); }
-.invoice-row.awaiting .invoice-state { color: var(--fg-muted); }
-.invoice-row.awaiting .invoice-state::before { border: var(--hairline-width) solid currentColor; background: transparent; }
-.invoice-row.overdue .invoice-state { color: var(--status-danger-ink); }
-[data-color-assist="on"] .invoice-row.overdue .invoice-state { text-decoration: underline double; text-underline-offset: 3px; }
-[data-color-assist="on"] .invoice-row.awaiting .invoice-state { text-decoration: underline dotted; text-underline-offset: 3px; }
-.invoice-row .invoice-missing-amount { color: var(--fg-muted); font-size: var(--font-size-1); font-weight: var(--font-weight-regular); }
-#invoiceRows > p { margin: 0; padding: var(--space-4) var(--space-3); color: var(--fg-muted); font-size: var(--font-size-1); }
-
-/* Two lines at most: the deal and amount, then owner, date, status and age. */
-@container invoice-table (width < 880px) {
-  .invoice-column-head { display: block; }
-  .invoice-column-head > :not(:first-child) { display: none; }
-  .invoice-column-head > :nth-child(4), .invoice-row > :nth-child(4) { padding-inline-start: 0; }
-  .invoice-row { grid-template-columns: auto auto minmax(0, 1fr) auto; align-content: center; gap: 2px var(--space-2); }
-  .invoice-row > span:first-child { display: contents; }
-  .invoice-row strong { grid-column: 1 / 4; grid-row: 1; }
-  .invoice-row .row-money { grid-column: 4; grid-row: 1; }
-  .invoice-row :is(.invoice-sub, .row-date, .invoice-state, .row-age) { grid-row: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .invoice-row .row-date { text-align: left; }
-  .invoice-row .row-age { grid-column: 4; }
-  .invoice-row .row-age small { margin-inline-start: .25em; }
-}
-/* The narrowest cards keep the age's number and unit and drop the words after them. */
-@container invoice-table (width < 360px) {
-  .invoice-row .row-age-tail { display: none; }
+#invoiceFiltered .v2-chip { flex: none; white-space: nowrap; }
+#invoiceCount {
+  margin-inline-start: auto;
+  color: var(--fg-3);
+  white-space: nowrap;
+  font-size: var(--font-size-small);
+  font-variant-numeric: tabular-nums;
 }
 
-/* --- the payment drawer ------------------------------------------------------------------------------------------ */
-.invoice-detail { --invoice-detail-padding: var(--space-5); container: invoice-detail / inline-size; width: min(1000px, calc(100vw - 32px)); max-width: none; max-height: calc(100dvh - 32px); margin: auto; overflow: hidden; padding: 0; border: var(--hairline-width) solid var(--hairline-strong); border-radius: var(--panel-radius); background: var(--surface-1); color: var(--fg); font-family: var(--font-text); font-size: var(--font-size-1); line-height: var(--line-height-body); box-shadow: var(--shadow-overlay); }
-.invoice-detail[open], .invoice-detail > article { display: flex; flex-direction: column; }
-.invoice-detail > article { flex: 1; min-height: 0; }
-.invoice-detail::backdrop { background: var(--scrim); }
-.invoice-detail a { display: inline-flex; align-items: center; min-height: var(--touch); color: var(--fg); text-decoration: underline; text-underline-offset: 3px; }
-.invoice-detail-heading { display: flex; flex: none; align-items: flex-start; justify-content: space-between; gap: var(--space-4); padding: var(--space-4) var(--invoice-detail-padding); border-bottom: var(--hairline-width) solid var(--hairline); background: var(--surface-1); }
-.invoice-detail-heading > div:first-child { min-width: 0; }
-.invoice-detail-actions { display: flex; align-items: center; gap: var(--space-2); flex: none; }
-.invoice-detail-actions #invoiceDocAction { white-space: nowrap; }
-.invoice-detail-actions #invoiceDocAction[hidden] { display: none; }
-.invoice-detail-heading h2 { margin-top: var(--space-1); font-size: var(--font-size-4); overflow-wrap: anywhere; }
-.invoice-eyebrow { color: var(--fg-muted); font-size: var(--font-size-1); }
-.invoice-detail-heading #closeInvoiceDetail { min-width: var(--touch); padding: 0; background: transparent; color: var(--fg-muted); font-size: var(--font-size-3); line-height: 1; }
-.invoice-detail-heading #closeInvoiceDetail:hover { background: var(--surface-2); color: var(--fg); }
-.invoice-detail-body { display: flex; flex: 1; flex-direction: column; container-type: scroll-state; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: var(--space-4) var(--invoice-detail-padding) var(--invoice-detail-padding); scrollbar-width: thin; }
-.invoice-detail-body > * { flex: none; }
-/* A hairline fold marks chronology or activity hidden below the drawer's frame. */
-.invoice-detail-body::after { content: ""; position: sticky; bottom: calc(-1 * var(--invoice-detail-padding)); z-index: 1; display: none; flex: none; height: 0; margin: auto calc(-1 * var(--invoice-detail-padding)) 0; border-top: var(--hairline-width) solid var(--fg-quiet); }
-@container scroll-state(scrollable: bottom) {
-  .invoice-detail-body::after { display: block; }
+.invoice-workspace {
+  block-size: 100%;
+  display: flex;
+  flex-direction: column;
+  color: var(--fg-1);
 }
-.invoice-detail-facts { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: var(--space-4); padding-bottom: var(--space-4); }
-.invoice-detail-facts > div { min-width: 0; }
-.invoice-detail-facts span { display: block; color: var(--fg-muted); font-size: var(--font-size-1); }
-.invoice-detail-facts strong { display: block; max-width: 100%; margin-top: var(--space-1); font-size: var(--font-size-4); font-weight: var(--font-weight-strong); line-height: var(--line-height-heading); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.invoice-detail-facts .invoice-status-value, .invoice-detail-facts .invoice-missing-amount { font-size: var(--font-size-3); }
-.invoice-timeline { display: flex; margin: 0 0 var(--space-4); padding: var(--space-4) 0; border-top: var(--hairline-width) solid var(--hairline); border-bottom: var(--hairline-width) solid var(--hairline); }
-.invoice-milestone { position: relative; flex: 1; min-width: 0; }
-/* Done steps fill in the text's ink; steps still to come keep a ring that holds 3:1 against the drawer. */
-.invoice-milestone::before { content: ""; position: relative; z-index: 1; display: block; width: 12px; height: 12px; margin-bottom: var(--space-3); border: 2px solid var(--invoice-edge); border-radius: var(--radius-round); background: var(--surface-1); }
-.invoice-milestone.done::before { border-color: var(--fg); background: var(--fg); }
-.invoice-milestone:not(:last-child)::after { content: ""; position: absolute; top: 5px; left: 12px; right: 0; height: 2px; background: var(--hairline-strong); }
-.invoice-milestone.done:not(:last-child)::after { background: var(--fg-quiet); }
-[data-color-assist="on"] .invoice-milestone:not(.done)::before { border-style: dashed; }
-.invoice-milestone strong { display: block; font-size: var(--font-size-1); font-weight: var(--font-weight-strong); }
-.invoice-milestone time { display: block; margin-top: var(--space-1); color: var(--fg-muted); font-size: var(--font-size-1); font-variant-numeric: tabular-nums; }
-.invoice-detail-bottom { display: grid; grid-template-columns: 1fr 1.35fr; gap: var(--space-5); }
-.invoice-detail-bottom > form[hidden] + section { grid-column: 1 / -1; }
-.invoice-detail h3 { margin-bottom: var(--space-2); font-size: var(--font-size-2); }
-.invoice-detail p { margin: 0 0 var(--space-2); color: var(--fg-muted); font-size: var(--font-size-1); line-height: var(--line-height-body); }
-.invoice-detail summary { display: flex; align-items: center; width: fit-content; min-height: var(--touch); color: var(--fg-muted); cursor: pointer; }
-.invoice-detail summary:hover { color: var(--fg); }
-.invoice-detail dl { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2); margin: 0; line-height: var(--line-height-body); }
-.invoice-detail dt { color: var(--fg-muted); }
-.invoice-detail dd { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.invoice-detail form { display: flex; flex-direction: column; align-self: start; gap: var(--space-3); padding: var(--space-4); border: var(--hairline-width) solid var(--hairline); border-radius: var(--radius-3); background: var(--surface-2); }
-.invoice-detail form[hidden] { display: none; }
-.invoice-detail label { color: var(--fg-muted); font-size: var(--font-size-1); }
-.invoice-detail input[type="date"] { font-variant-numeric: tabular-nums; }
-/* Mark paid is the drawer's one accent; its darker ink edge holds 3:1 where the light theme's accent fill would not. */
-#invoicePayment button { border-color: var(--accent-ink); background: var(--accent); color: var(--on-accent); font-weight: var(--font-weight-strong); }
-#invoicePayment button:hover { border-color: var(--accent-ink); background: var(--accent-hover); }
-.invoice-detail form button:disabled { opacity: .5; cursor: wait; }
-/* A narrow drawer stacks its facts and puts the payment form above the activity. */
-@container invoice-detail (width < 560px) {
-  .invoice-detail-facts { grid-template-columns: 1.5fr 1fr; }
-  .invoice-detail-facts > div:last-child:nth-child(3) { grid-column: 1 / -1; }
-  .invoice-detail-bottom { grid-template-columns: 1fr; gap: var(--space-4); }
-  .invoice-timeline { gap: var(--space-2); }
+#invoiceNotice { margin: var(--space-2) var(--space-5); }
+.invoice-ledger {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  min-block-size: 0;
+  flex: 1;
+}
+.invoice-list {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+  min-inline-size: 0;
+}
+.invoice-summary {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-3) var(--space-6);
+  padding: var(--space-2) var(--space-5);
+  border-block-end: 1px solid var(--line-1);
+}
+#invoiceTotals {
+  display: grid;
+  align-content: center;
+  color: var(--fg-3);
+  font-size: var(--font-size-small);
+  line-height: var(--line-height-small);
+}
+#invoiceOwed {
+  color: var(--fg-1);
+  font-size: var(--font-size-figure);
+  line-height: var(--line-height-figure);
+  font-weight: var(--font-weight-strong);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+#invoiceUnpaid { font-size: inherit; }
+.invoice-summary[data-loading] { visibility: hidden; }
+
+/* Four equal buttons; each fill is its bucket's share of the largest bucket, on a full-width track. */
+.invoice-aging { display: flex; gap: var(--space-3); min-inline-size: 0; min-block-size: 56px; }
+.invoice-age.v2-btn {
+  display: grid;
+  grid-template-rows: 8px auto auto;
+  justify-content: stretch;
+  align-content: center;
+  gap: var(--space-1);
+  flex: 1 1 0;
+  min-inline-size: 84px;
+  min-block-size: 56px;
+  padding: var(--space-1);
+  text-align: start;
+  font-size: var(--font-size-small);
+  line-height: var(--line-height-small);
+}
+.invoice-age-bar {
+  grid-row: 1;
+  position: relative;
+  overflow: hidden;
+  block-size: 8px;
+  border-radius: var(--radius-1);
+  background-color: var(--fill);
+}
+.invoice-age-bar::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  inline-size: var(--bucket-share);
+  border-radius: inherit;
+  background-color: var(--bucket-color);
+}
+.invoice-age-label {
+  grid-row: 2;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--fg-2);
+  white-space: nowrap;
+}
+.invoice-age strong {
+  grid-row: 3;
+  color: var(--fg-1);
+  font-weight: var(--font-weight-medium);
+  overflow-wrap: anywhere;
+}
+/* A colour pill, never a shape the table's status tags use. */
+.invoice-age-glyph { flex: none; inline-size: 12px; block-size: 6px; border-radius: var(--radius-1); background-color: var(--bucket-color); }
+
+.invoice-table {
+  flex: 1;
+  overflow: auto;
+  min-block-size: 0;
+  padding-inline: var(--space-3);
+  scroll-padding-block-start: 32px;
+}
+.invoice-column-head, .invoice-row.v2-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(76px, 14%) 122px minmax(104px, 12%) minmax(90px, 15%);
+  align-items: center;
+  column-gap: var(--space-3);
+  padding-inline: var(--space-3);
+}
+.invoice-column-head {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  min-block-size: 32px;
+  background: var(--bg-sheet);
+  color: var(--fg-3);
+  font-size: var(--font-size-small);
+}
+.invoice-column-head > :nth-last-child(-n+2), .row-age, .row-money { text-align: end; }
+.invoice-row.v2-row {
+  position: relative;
+  grid-template-rows: auto auto;
+  min-block-size: 52px;
+  align-content: center;
+  padding-block: var(--space-1);
+  text-align: start;
+}
+.invoice-row + .invoice-row::before {
+  content: "";
+  position: absolute;
+  inset: 0 var(--space-3) auto;
+  block-size: 1px;
+  background: var(--line-1);
+}
+.invoice-row.is-selected::before, .invoice-row.is-selected + .invoice-row::before { content: none; }
+.invoice-row .v2-row-title, .invoice-row .invoice-sub {
+  grid-column: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.invoice-sub, .row-date, .row-age { font-size: var(--font-size-small); }
+/* The sub-line flows as text, so each " · " keeps one space either side and a long line ends in an ellipsis. */
+.invoice-row .invoice-sub { display: block; }
+.row-date, .row-age { color: var(--fg-2); }
+.row-date, .invoice-state, .row-age, .row-money { grid-row: 1 / span 2; }
+.row-date { grid-column: 2; }
+.invoice-state { grid-column: 3; }
+.row-age { grid-column: 4; }
+.row-money {
+  grid-column: 5;
+  font-weight: var(--font-weight-strong);
+  overflow-wrap: anywhere;
+}
+.row-money[data-empty="true"] {
+  color: var(--fg-3);
+  font-weight: var(--font-weight-regular);
+}
+.invoice-state .v2-tag { max-inline-size: 100%; }
+.invoice-sub-date, .invoice-sub-age { display: none; }
+#invoiceRows > p { margin: var(--space-4) var(--space-3); color: var(--fg-2); }
+
+#invoicePaneHost { min-block-size: 0; min-inline-size: 0; }
+/* A computer reserves the arrival pane's column in the first paint; the script hides it only when no invoice opens. */
+#invoicePaneHost:empty:not([hidden]) { inline-size: 400px; border-inline-start: 1px solid var(--line-1); }
+@media (max-width: 1279px) { #invoicePaneHost:empty { display: none; } }
+#invoiceDetail.v2-pane {
+  block-size: 100%;
+  inline-size: 400px;
+  border-inline-start: 1px solid var(--line-1);
+}
+#invoiceDetail.v2-sheet { inline-size: 100%; }
+#invoiceDetail .v2-pane-title {
+  font-size: var(--font-size-figure);
+  line-height: var(--line-height-figure);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+#invoiceDetail .v2-pane-eyebrow { overflow-wrap: anywhere; }
+#invoiceDetail h3 { font-size: var(--font-size-body); margin-block: var(--space-5) var(--space-2); }
+#invoiceDetail .v2-pane-actions { align-content: center; }
+#invoiceDetail .v2-pane-actions:not(:has(> :not([hidden]))) { display: none; }
+#invoiceDetail #invoiceOpenDeal { min-block-size: max(32px, var(--touch)); }
+#invoiceDetail #invoiceOpenDeal[hidden] { display: none; }
+/* Facts and payment history share one label column, so every value starts on the same rail. */
+#invoiceDetail .v2-pane-facts { grid-template-columns: 112px minmax(0, 1fr); align-items: baseline; }
+#invoicePayment, #invoiceInstallment .commission-installment-form {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-2);
+  margin-block-start: var(--space-4);
+  padding-block-start: var(--space-3);
+  border-block-start: 1px solid var(--line-1);
+}
+#invoicePayment h3, #invoicePayment p { margin: 0; }
+.invoice-payment-actions { display: flex; gap: var(--space-2); }
+#invoiceInstallment :is(details:not([open]), summary) { display: none; }
+#invoiceInstallment .commission-installment-form label { display: grid; gap: var(--space-1); }
+
+@container (max-width: 510px) {
+  .invoice-summary { grid-template-columns: minmax(0, 1fr); }
 }
 
-/* --- computer ------------------------------------------------------------------------------------------------------ */
-/*
- * From 1024px Invoices is one flush surface under the bars, like Home and the Deals board, and the page never scrolls
- * (owner, 2026-11-24 and 2026-12-04). The table scrolls under its column names; an opened payment takes the surface's
- * right side on a hairline seam and scrolls itself, while the table keeps its place beside it.
- */
-@media (min-width: 1200px) {
-  /* Keep the full filter toolbar and age chips on one 48px row from 1280px up; heavy totals scroll inside the chip strip with zero page overflow. */
-  #appToolsSlot .invoice-controls { flex-wrap: nowrap; width: 100%; max-width: 100%; gap: var(--space-1); }
-  #appToolsSlot .invoice-controls .invoice-summary { flex: 1 1 0; min-width: 0; flex-wrap: nowrap; overflow: auto hidden; overscroll-behavior-x: contain; scrollbar-width: none; }
-  #appToolsSlot .invoice-controls .invoice-summary::-webkit-scrollbar { display: none; }
-  #appToolsSlot .invoice-controls .invoice-aging { flex-wrap: nowrap; }
-  .invoice-controls input { flex: none; width: 6.5rem; padding-inline: var(--space-2); }
-  .invoice-controls :is(select, button) { flex: none; padding-inline: var(--space-2); }
-  .invoice-controls .invoice-chip { flex: none; gap: 4px; padding-inline: var(--space-2); }
-  #allAges { padding-inline: var(--space-3); }
-  .invoice-controls .invoice-chip:focus-visible { outline-offset: calc(-1 * var(--focus-width)); }
-}
-@media (min-width: 1024px) {
-  /* The frame's top edge is the seam under the filters. */
-  .app-layout-center:has(> .app-layout-main > .invoice-workspace) > .app-layout-tools { border-bottom-color: transparent; }
-  .app-layout-main:has(> .invoice-workspace) { display: flex; flex-direction: column; padding-block: var(--space-1) var(--space-3); }
-  .invoice-workspace { display: flex; flex: 1 1 0; flex-direction: column; min-height: 0; }
-  .invoice-workspace > * { flex: none; }
-  .invoice-workspace > .invoice-ledger {
-    --invoice-ground: var(--surface-1);
-    display: grid;
-    flex: 1 1 0;
-    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
-    min-height: 0;
-    border: var(--hairline-width) solid var(--hairline);
-    border-radius: var(--panel-radius);
-    background: var(--surface-1);
-    overflow: clip;
-  }
-  /* The drawer takes the larger share, at least 54rem where the table can keep 18rem, and at most 60rem. */
-  .invoice-workspace > .invoice-ledger:has(> .invoice-detail[open]) { grid-template-columns: minmax(0, 1fr) min(max(65%, 54rem), 60rem, 100% - 18rem); }
-  .invoice-ledger > .invoice-table { container-type: inline-size scroll-state; display: flex; flex-direction: column; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scroll-padding-block-start: calc(var(--invoice-head-size, 0px) + var(--focus-width)); scrollbar-width: none; }
-  .invoice-ledger > .invoice-table::-webkit-scrollbar { display: none; }
-  .invoice-ledger > .invoice-table > * { flex: none; }
-  .invoice-ledger #invoiceRows > .invoice-row:last-child { border-bottom: 0; }
-  /* A hairline fold marks rows hidden below the frame. */
-  .invoice-ledger > .invoice-table::after { content: ""; position: sticky; bottom: 0; z-index: 2; display: none; flex: none; height: 0; margin-block-start: auto; border-top: var(--hairline-width) solid var(--fg-quiet); }
-  @container invoice-table scroll-state(scrollable: bottom) {
-    .invoice-ledger > .invoice-table::after { display: block; }
-  }
-  .invoice-ledger > .invoice-detail:not(:modal) {
-    --invoice-detail-padding: var(--space-4);
-    position: static;
-    inset: auto;
-    width: auto;
-    height: auto;
-    max-height: none;
-    min-height: 0;
-    margin: 0;
-    border: 0;
-    border-inline-start: var(--hairline-width) solid var(--hairline);
-    border-radius: 0;
-    box-shadow: none;
-  }
-  .invoice-ledger > .invoice-detail:not(:modal) .invoice-detail-heading { align-items: center; min-height: 0; padding-block: var(--space-2); }
-  .invoice-ledger > .invoice-detail:not(:modal) .invoice-detail-heading h2 { font-size: var(--font-size-3); }
+/* Narrow: name and amount on the first line; owner, date and age then the status pill, right-aligned under the amount. */
+@container (max-width: 760px) {
+  .invoice-column-head { display: none; }
+  .invoice-table { scroll-padding-block-start: 0; }
+  .invoice-row.v2-row { grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--space-3); }
+  .invoice-row .v2-row-title { grid-row: 1; grid-column: 1; }
+  .invoice-row .invoice-sub { grid-row: 2; grid-column: 1; }
+  .row-money { grid-row: 1; grid-column: 2; }
+  .row-date, .row-age { display: none; }
+  .invoice-sub-date, .invoice-sub-age { display: inline; }
+  .invoice-state { grid-row: 2; grid-column: 2; justify-self: end; }
 }
 
-/* --- phone and small touch screen: the page scrolls; filters and age chips keep one sideways row ------------------ */
-@media (width < 1024px) {
-  .invoice-column-head { position: static; }
-  .invoice-workspace > .invoice-ledger { padding-bottom: calc(var(--tabbar-height, 0px) + var(--space-6)); }
-}
 @media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
-  .invoice-controls input { flex: 1 1 8rem; width: auto; }
-  #appToolsSlot .invoice-controls .invoice-summary { flex: 1 0 100%; container-type: scroll-state; overflow: auto hidden; overscroll-behavior-x: contain; scrollbar-width: none; }
-  #appToolsSlot .invoice-controls :is(.invoice-summary, .invoice-aging) { flex-wrap: nowrap; }
-  #appToolsSlot .invoice-controls .invoice-summary::-webkit-scrollbar { display: none; }
-  .invoice-summary > *, .invoice-aging > * { flex: none; }
-  .app-layout-tabs > .invoice-tabs { flex-wrap: nowrap; max-width: 100%; container-type: scroll-state; overflow: auto hidden; overscroll-behavior-x: contain; scrollbar-width: none; }
-  .app-layout-tabs > .invoice-tabs::-webkit-scrollbar { display: none; }
-  .app-layout-tabs > .invoice-tabs > button { flex: none; }
-  /* A hairline fold marks age chips or tabs past the row's edge. */
-  :is(#appToolsSlot .invoice-controls .invoice-summary, .app-layout-tabs > .invoice-tabs)::after { content: ""; position: sticky; right: 0; z-index: 1; display: none; flex: none; align-self: stretch; width: var(--space-4); margin-inline-start: calc(-1 * var(--space-4)); border-inline-end: var(--hairline-width) solid var(--fg-quiet); background: var(--ground); }
-  @container scroll-state(scrollable: inline-end) {
-    :is(#appToolsSlot .invoice-controls .invoice-summary, .app-layout-tabs > .invoice-tabs)::after { display: block; }
+  /* The sheet fills the screen above the tab bar; its status line keeps 8px of air above the bar. */
+  .invoices-page #appLayout > #appSheet:has(.invoice-controls) {
+    min-block-size: calc(100dvh - var(--layout-bottom));
+    grid-template-rows: 52px auto minmax(0, 1fr) 32px;
   }
-  #invoiceUpdated { display: none; }
-}
-/* A turned phone keeps the age chips beside the filters, so rows start higher on a short screen. */
-@media (600px <= width < 1024px) and (height <= 500px) {
-  #appToolsSlot .invoice-controls .invoice-summary { flex: 1 1 0; }
-}
-@media (max-width: 480px) {
-  .app-layout-tabs > .invoice-tabs { gap: 0; }
-  .app-layout-tabs .invoice-tabs button { padding-inline: var(--space-2); }
-  :where(.invoice-workspace, .invoice-controls, .invoice-detail) :is(input, select) { font-size: var(--font-size-2); }
-  .invoice-row { padding-block: var(--space-2); }
-  .invoice-detail { --invoice-detail-padding: var(--space-4); width: calc(100vw - 20px); max-height: calc(100dvh - 20px); border-radius: var(--radius-3); }
-  .invoice-detail-heading { flex-wrap: wrap; column-gap: var(--space-2); }
-  .invoice-detail-heading > div:first-child { flex: 1 1 6rem; }
-  .invoice-detail-actions { margin-inline-start: auto; }
-  .invoice-detail-heading h2 { font-size: var(--font-size-3); }
-}
-/* Every visible control and row is a 44px target on a touch screen. */
-@media (hover: none) and (pointer: coarse) {
-  .invoice-row { min-height: 44px; }
-  .invoice-detail :is(a, summary, button, input) { min-height: 44px; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  :where(.invoice-workspace, .invoice-controls, .invoice-tabs, .invoice-updated, .invoice-detail) button, .invoice-row { transition: none; }
+  .invoices-page #appStatusLine { padding-block-end: var(--space-2); }
+  .invoices-page #appShell .app-shell-tools { flex-direction: row; }
+  .invoice-tabs { gap: 2px; }
+  /* The status tabs belong under the summary on a phone; until the script moves them they would widen the header past the screen. */
+  .invoice-header-actions > .invoice-tabs { display: none; }
+  .invoices-page #appTopbar:has(.invoice-header-actions) { gap: var(--space-2); }
+  .invoices-page #appSheet .app-layout-tabbar { min-block-size: 44px; padding-inline: var(--space-4); }
+  #invoicePaneToggle { display: none; }
+  /* Its icon lines up with Home's 44px refresh box; the label then starts at the same x. */
+  .invoices-page #appStatusLine #appSyncRefresh:not([hidden]) { min-block-size: 44px; padding-inline-start: 10px; }
+  .invoices-page #appToolsSlot { max-block-size: none; }
+  /* Owner and count on the first line; search and Filter on the second. */
+  .invoices-page #appToolsSlot > .invoice-controls {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--space-2);
+    padding-block: var(--space-1);
+  }
+  #invoiceOwner { grid-row: 1; grid-column: 1; justify-self: start; flex-wrap: nowrap; }
+  #invoiceCount { grid-row: 1; grid-column: 2; }
+  .invoice-search { grid-row: 2; grid-column: 1; }
+  #invoiceFilter { grid-row: 2; grid-column: 2; }
+  #clearInvoiceFilters { grid-row: 3; grid-column: 2; }
+  #appToolsSlot #invoiceFiltered:empty { display: none; }
+  #appToolsSlot #invoiceFiltered:not(:empty) {
+    grid-row: 3;
+    grid-column: 1;
+  }
+  /* Outranks the tools slot's 10rem field cap, so search fills its track up to Filter. */
+  #appToolsSlot #invoiceSearch { inline-size: 100%; max-inline-size: none; block-size: 44px; }
+  #invoiceOwner .v2-segment, .invoice-tabs .v2-tab, #invoiceFilter, #clearInvoiceFilters { min-block-size: 44px; padding-inline: var(--space-2); }
+  /* The selected tab's ring stays clear of the hairlines above and below it. */
+  #invoicePhoneTabs { padding: var(--space-1) var(--space-4) var(--space-2); border-block-end: 1px solid var(--line-1); }
+  .invoice-workspace { block-size: auto; }
+  .invoice-ledger { display: block; }
+  .invoice-table { overflow: visible; padding-inline: var(--space-1); }
+  .invoice-row .v2-row-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
+  .invoice-summary { grid-template-columns: minmax(0, 1fr); row-gap: var(--space-1); padding-inline: var(--space-4); }
+  #invoiceTotals { grid-template-columns: auto minmax(0, max-content) minmax(64px, 1fr); align-items: baseline; gap: var(--space-2); }
+  /* Two by two, each bucket's label and amount share one line under its track. */
+  .invoice-aging { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-1) var(--space-3); min-block-size: calc(88px + var(--space-1)); }
+  .invoice-age.v2-btn { grid-template: 8px auto / minmax(0, 1fr) auto; gap: 6px var(--space-2); min-inline-size: 0; min-block-size: 44px; }
+  .invoice-age-bar { grid-column: 1 / -1; }
+  .invoice-age strong { grid-row: 2; grid-column: 2; white-space: nowrap; }
+  #invoiceDetail :is(.v2-pane-band, .v2-pane-actions) .v2-btn { min-block-size: 44px; }
 }

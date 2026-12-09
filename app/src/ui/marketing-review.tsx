@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { Fragment, useEffect, useEffectEvent, useRef, useState } from "react";
 import { centralInstant } from "./central-time.ts";
 import { words } from "./knowledge-values.tsx";
 import {
@@ -17,6 +17,7 @@ import {
   scheduleInput,
   schedulePresets,
 } from "./marketing-calendar-model.ts";
+import { toast } from "./primitives/index.ts";
 
 const reasonLabels: Record<string, string> = {
   new_template: "new template",
@@ -65,73 +66,76 @@ function failure(reason: string) {
   return failureLabels[reason] ?? words(reason).toLowerCase();
 }
 
-export type Badge = {
-  tone: "ok" | "warn" | "danger" | "info" | "quiet";
-  label: string;
-  icon?: "check" | "pause";
-};
+export type Badge = { tone: "ok" | "warn" | "danger" | "info" | "hold" | "quiet"; label: string };
+
+/** The one status tag a post carries on its tile, row and pane. */
 export function statusBadge(post: QueuePost): Badge {
-  const revisions = openRevisions(post);
-  if (revisions.length) return { tone: "danger", label: `Visual revision (${revisions.length})` };
-  if (post.paused_at) return { tone: "quiet", label: "Paused", icon: "pause" };
+  const revisions = openRevisions(post).length;
+  if (revisions)
+    return { tone: "danger", label: revisions === 1 ? "Image revision" : `Image revisions (${revisions})` };
+  if (post.paused_at) return { tone: "hold", label: "Paused" };
   switch (post.status) {
     case "drafted":
-      return { tone: "warn", label: "Needs approval" };
+      return { tone: "warn", label: "Needs review" };
     case "scheduled":
-      return post.approved_latest
-        ? { tone: "ok", label: `Approved · ${centralTime(post.scheduled_at)}`, icon: "check" }
-        : {
-            tone: post.approval_mode === "auto_window" ? "ok" : "quiet",
-            label: `Scheduled · ${centralTime(post.scheduled_at)}`,
-          };
+      return post.approved_latest ? { tone: "ok", label: "Approved" } : { tone: "info", label: "Scheduled" };
     case "publishing":
-      return { tone: "quiet", label: "Publishing" };
+      return { tone: "info", label: "Publishing" };
     case "published":
       return { tone: "quiet", label: "Published" };
     case "failed":
-      return { tone: "danger", label: post.reason ? `Failed: ${failure(post.reason)}` : "Failed" };
-    case "cancelled": {
-      const reason =
-        post.reason === "approval_missing"
-          ? "not approved in time"
-          : post.reason === "handoff_missing"
-            ? "not handed to the scheduler"
-            : post.reason;
-      return { tone: "quiet", label: reason ? `Cancelled: ${reason}` : "Cancelled" };
-    }
+      return { tone: "danger", label: "Failed" };
+    case "cancelled":
+      return { tone: "quiet", label: "Cancelled" };
   }
 }
 
-function Checkmark() {
-  return (
-    <svg className="marketing-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <path d="m3 8.5 3 3 7-7" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
+/** Why a failed or cancelled post stopped, in plain words. */
+export function statusReason(post: QueuePost): string | null {
+  if (post.status === "failed") return post.reason ? `Failed: ${failure(post.reason)}` : null;
+  if (post.status !== "cancelled" || !post.reason) return null;
+  const reason =
+    post.reason === "approval_missing"
+      ? "not approved in time"
+      : post.reason === "handoff_missing"
+        ? "not handed to the scheduler"
+        : post.reason;
+  return `Cancelled: ${reason}`;
 }
 
-export const BadgeView = ({ badge }: { badge: Badge }) => (
-  <span className={`marketing-badge is-${badge.tone}`}>
-    {badge.icon === "check" && <Checkmark />}
-    {badge.icon === "pause" && (
-      <svg className="marketing-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-        <path d="M4 3h3v10H4zm5 0h3v10H9z" />
-      </svg>
-    )}
-    {badge.label}
-  </span>
-);
+export const BadgeView = ({ badge }: { badge: Badge }) =>
+  badge.tone === "quiet" ? (
+    <span className="v2-tag">{badge.label}</span>
+  ) : (
+    <span className="v2-tag" data-status={badge.tone}>
+      <span className="v2-status-glyph" aria-hidden="true" />
+      {badge.label}
+    </span>
+  );
 
 const mediaUrl = (documentId: string) => `/api/engine/marketing/media/${encodeURIComponent(documentId)}`;
 const isImage = (media: { media_type: string }) => media.media_type.startsWith("image/");
 const mediaTag = (media: { media_type: string }) =>
   media.media_type === "application/pdf" ? "PDF" : media.media_type.startsWith("video/") ? "Video" : "File";
 
+/** A 5:4 tile face: the first image, or the opening words on a quiet fill. */
 export function Thumbnail({ post }: { post: QueuePost }) {
   const image = post.media.find(isImage);
-  if (image) return <img className="marketing-thumb" src={mediaUrl(image.document_id)} alt="" loading="lazy" />;
+  const caption = post.text?.body ?? "No text yet.";
+  if (image)
+    return (
+      <>
+        <img className="marketing-thumb" src={mediaUrl(image.document_id)} alt="" loading="lazy" />
+        <span className="sr-only">{caption}</span>
+      </>
+    );
   const [first] = post.media;
-  return first ? <span className="marketing-tag">{mediaTag(first)}</span> : null;
+  return (
+    <span className="marketing-thumb is-text">
+      <span className="marketing-thumb-words">{caption}</span>
+      {first && <span className="marketing-thumb-kind">{mediaTag(first)}</span>}
+    </span>
+  );
 }
 
 const share = (value: number) => `${Math.round(value * 100)}%`;
@@ -229,7 +233,6 @@ function Slide({
       ) : (
         image
       )}
-      <span className="marketing-muted">{media.filename}</span>
     </div>
   );
 }
@@ -266,11 +269,11 @@ function Slides({
     >
       {slide}
       <div className="marketing-slider">
-        <button className="btn" type="button" onClick={() => step(-1)}>
+        <button className="v2-btn v2-btn--quiet" type="button" onClick={() => step(-1)}>
           Previous
         </button>
         <span className="marketing-muted">{label}</span>
-        <button className="btn" type="button" onClick={() => step(1)}>
+        <button className="v2-btn v2-btn--quiet" type="button" onClick={() => step(1)}>
           Next
         </button>
       </div>
@@ -286,7 +289,7 @@ function Slides({
               {isImage(item) ? (
                 <img src={mediaUrl(item.document_id)} alt="" loading="lazy" />
               ) : (
-                <span className="marketing-tag">{mediaTag(item)}</span>
+                <span className="marketing-muted">{mediaTag(item)}</span>
               )}
             </button>
           </li>
@@ -340,7 +343,88 @@ function Sources({ sources }: { sources: NonNullable<QueuePost["idea"]>["sources
   ));
 }
 
+function Quality({ post }: { post: QueuePost }) {
+  const all = checks(post);
+  const flagged = all.filter(({ badge }) => badge.tone === "warn").length;
+  return (
+    <section className="marketing-section" aria-label="Quality">
+      <h3>Quality</h3>
+      <details className="marketing-quality">
+        <summary>
+          <BadgeView
+            badge={
+              flagged
+                ? { tone: "warn", label: `${flagged} ${flagged === 1 ? "check" : "checks"} flagged` }
+                : { tone: "ok", label: "All checks passed" }
+            }
+          />
+        </summary>
+        <ul className="marketing-checks">
+          {all.map(({ badge, facts, findings }) => (
+            <li key={badge.label}>
+              <details>
+                <summary>
+                  <BadgeView badge={badge} />
+                </summary>
+                <ul className="marketing-findings">
+                  {facts.length > 0 && <li>{facts.join(" · ")}</li>}
+                  {findings.map((finding) => (
+                    <li key={finding}>{finding}</li>
+                  ))}
+                  {facts.length + findings.length === 0 && <li>No findings</li>}
+                </ul>
+              </details>
+            </li>
+          ))}
+        </ul>
+      </details>
+    </section>
+  );
+}
+
+function Angle({ idea }: { idea: NonNullable<QueuePost["idea"]> }) {
+  return (
+    <section className="marketing-section" aria-label="Why this angle">
+      <h3>Angle</h3>
+      <dl className="v2-pane-facts marketing-facts">
+        <dt>Angle</dt>
+        <dd>{idea.angle}</dd>
+        {idea.hook && (
+          <>
+            <dt>Hook</dt>
+            <dd>{idea.hook}</dd>
+          </>
+        )}
+        {idea.pillar && (
+          <>
+            <dt>Pillar</dt>
+            <dd>{idea.pillar}</dd>
+          </>
+        )}
+        <dt>Builds on</dt>
+        <dd>
+          {idea.is_exploration
+            ? "Exploration, a new direction"
+            : idea.builds_on_idea_id
+              ? `An earlier idea${idea.what_changed ? `: ${idea.what_changed}` : ""}`
+              : "A first idea"}
+        </dd>
+        {idea.sources.length > 0 && (
+          <>
+            <dt>Sources</dt>
+            <dd>
+              <Sources sources={idea.sources} />
+            </dd>
+          </>
+        )}
+      </dl>
+    </section>
+  );
+}
+
 export type Draft = { baseVersion: number; body: string };
+/** What a pane action asks of the queue after it saves: the toast's words and, when the Engine can reverse it, how. */
+export type Outcome = { message: string; undo?: () => Promise<boolean> };
 
 export function Review({
   post,
@@ -352,6 +436,7 @@ export function Review({
   notice,
   setNotice,
   posts,
+  focusOnOpen,
   onAdvance,
   onClose,
 }: {
@@ -364,10 +449,12 @@ export function Review({
   notice: string;
   setNotice: (notice: string) => void;
   posts: QueuePost[];
-  onAdvance: (latest: MarketingQueue, message: string) => void;
+  focusOnOpen: boolean;
+  onAdvance: (latest: MarketingQueue, outcome: Outcome) => void;
   onClose: () => void;
 }) {
   const [busy, setBusy] = useState(false);
+  const [view, setView] = useState<"details" | "doc">("details");
   const [panel, setPanel] = useState<"cancel" | "schedule" | null>(null);
   const [reason, setReason] = useState("");
   const [time, setTime] = useState(() => scheduleInput(post.scheduled_at));
@@ -383,20 +470,26 @@ export function Review({
   const image = slide && isImage(slide) ? slide : undefined;
   const annotatedImage = post.media.find(({ position }) => position === annotationPosition);
   const annotatedRevision = revisions.find(({ position }) => position === annotationPosition);
-  const allChecks = checks(post);
-  const flagged = allChecks.filter(({ badge }) => badge.tone === "warn").length;
+  const reasonLine = statusReason(post);
+  const path = (action: string) => `/api/engine/marketing/posts/${encodeURIComponent(post.id)}/${action}`;
 
-  const run = async (action: string, body: object | undefined, done: string, advance = false) => {
+  // A saved approval is withdrawn by saving the same words as a new, unapproved version.
+  const withdraw = (version: number, body: string) => async () => {
+    const result = await api.save(path("text"), { base_version: version, body });
+    await api.reloadQueue();
+    return result.ok;
+  };
+
+  const run = async (action: string, body: object | undefined, done: string, advance?: (data: unknown) => Outcome) => {
     setBusy(true);
     setNotice("");
-    const path = `/api/engine/marketing/posts/${encodeURIComponent(post.id)}/${action}`;
-    const result = body ? await api.save(path, body) : await api.remove(path);
+    const result = body ? await api.save(path(action), body) : await api.remove(path(action));
     if (result.ok) {
       if (action === "text") setDraft(null);
       if (action === "cancellation" || action === "schedule") setPanel(null);
       if (action.startsWith("visual-revision")) setAnnotationPosition(null);
       const latest = await api.reloadQueue();
-      if (advance && latest) onAdvance(latest, done);
+      if (advance && latest) onAdvance(latest, advance(result.data));
       else setNotice(done);
     } else {
       if (result.error === "version_conflict") {
@@ -409,15 +502,39 @@ export function Review({
     }
     setBusy(false);
   };
+  const savedVersion = (data: unknown, fallback: number) =>
+    typeof data === "object" && data && "text_version" in data && typeof data.text_version === "number"
+      ? data.text_version
+      : fallback;
 
+  const canApprove = Boolean(open && post.text && (post.status === "drafted" || !post.approved_latest));
   const approve = () => {
-    if (!open || !post.text || blocked || editing || busy || post.approved_latest) return;
-    void run("approval", { text_version: post.text.version }, "Approved.", true);
+    const text = post.text;
+    if (!canApprove || !text || blocked || editing || busy) return;
+    void run("approval", { text_version: text.version }, "Approved.", (data) => ({
+      message: "Approved.",
+      undo: withdraw(savedVersion(data, text.version), text.body),
+    }));
   };
-  const pause = () => {
+  const saveAndApprove = (edit: Draft) =>
+    void run("text", { base_version: edit.baseVersion, body: edit.body, approve: true }, "Approved.", (data) => ({
+      message: "Saved and approved.",
+      undo: withdraw(savedVersion(data, edit.baseVersion + 1), edit.body),
+    }));
+  const skip = () => {
     if (!open || busy) return;
-    const paused = !post.paused_at;
-    void run("pause", { paused }, paused ? "Post paused." : "Post resumed.", paused);
+    if (post.paused_at) {
+      void run("pause", { paused: false }, "Post resumed.");
+      return;
+    }
+    void run("pause", { paused: true }, "Skipped this week.", () => ({
+      message: "Skipped this week.",
+      undo: async () => {
+        const result = await api.save(path("pause"), { paused: false });
+        await api.reloadQueue();
+        return result.ok;
+      },
+    }));
   };
   const annotate = (position: number) => {
     setNotice("");
@@ -445,42 +562,39 @@ export function Review({
         approve();
         break;
       case "p":
-        pause();
+        skip();
         break;
     }
   });
   useEffect(() => {
-    root.current?.focus();
+    if (focusOnOpen) root.current?.focus();
     const listener = (event: KeyboardEvent) => onKey(event);
     document.addEventListener("keydown", listener);
     return () => document.removeEventListener("keydown", listener);
-  }, []);
+  }, [focusOnOpen]);
 
   const idea = post.idea;
   const length = editing ? Array.from(editing.body).length : 0;
   const overLimit = post.platform === "x" && length > 280;
-  return (
-    <article className="marketing-detail" aria-label="Post detail" ref={root} tabIndex={-1}>
-      <header className="marketing-detail-head">
-        <div className="marketing-detail-title">
-          <h2>
-            {platformLabels[post.platform] ?? words(post.platform)} · {post.account_handle}
-            {allPartners && <span className="marketing-owner">{post.owner.name}</span>}
-          </h2>
-          <p className="marketing-muted">
-            {centralDay(post.scheduled_at)} · {centralTime(post.scheduled_at)}
-          </p>
-        </div>
+  const feedback = notice && annotationPosition === null && (
+    <p className="marketing-feedback" role="status">
+      {notice}
+    </p>
+  );
+
+  const details = (
+    <>
+      <p className="v2-pane-eyebrow">
+        {centralDay(post.scheduled_at)} · {centralTime(post.scheduled_at)}
+      </p>
+      <h2 className="v2-pane-title">
+        {platformLabels[post.platform] ?? words(post.platform)} · {post.account_handle}
+        {allPartners && <span className="marketing-owner">{post.owner.name}</span>}
+      </h2>
+      <div className="marketing-pane-status">
         <BadgeView badge={statusBadge(post)} />
-        <button className="btn btn-quiet" type="button" onClick={onClose}>
-          Close
-        </button>
-        {notice && annotationPosition === null && panel === null && (
-          <p className="marketing-feedback" role="status">
-            {notice}
-          </p>
-        )}
-      </header>
+        {reasonLine && <span>{reasonLine}</span>}
+      </div>
       {revisions.length > 0 && (
         <section className="marketing-revision-banner" aria-label="Open image revisions">
           {revisions.map((revision) => {
@@ -493,7 +607,7 @@ export function Review({
                 </div>
                 {open && slot !== -1 && (
                   <button
-                    className="btn"
+                    className="v2-btn v2-btn--secondary"
                     type="button"
                     disabled={busy}
                     onClick={() => {
@@ -518,6 +632,7 @@ export function Review({
         />
         {editing ? (
           <form
+            id="marketing-editor"
             className="marketing-editor"
             onSubmit={(event) => {
               event.preventDefault();
@@ -532,6 +647,7 @@ export function Review({
             </div>
             <textarea
               id="marketing-caption"
+              className="v2-field"
               aria-describedby="marketing-caption-count"
               aria-invalid={overLimit || undefined}
               rows={8}
@@ -540,48 +656,19 @@ export function Review({
               onChange={(event) => setDraft({ ...editing, body: event.target.value })}
             />
             <Changes before={post.text?.body ?? ""} after={editing.body} />
-            <div className="marketing-actions">
-              <button
-                className="btn btn-primary"
-                type="button"
-                disabled={busy || Boolean(blocked) || !editing.body.trim() || overLimit}
-                aria-describedby={blocked ? "marketing-approval-block" : undefined}
-                onClick={() =>
-                  void run(
-                    "text",
-                    { base_version: editing.baseVersion, body: editing.body, approve: true },
-                    "Draft saved and approved.",
-                    true,
-                  )
-                }
-              >
-                <Checkmark /> Save &amp; Approve
-              </button>
-              <button className="btn" type="submit" disabled={busy || !editing.body.trim()}>
-                Save draft
-              </button>
-              <button className="btn btn-quiet" type="button" disabled={busy} onClick={() => setDraft(null)}>
-                Discard edits
-              </button>
-            </div>
           </form>
         ) : (
-          <div className="marketing-caption">
-            <p>{post.text?.body ?? "No text yet."}</p>
-            {open && post.text && (
-              <button
-                className="btn"
-                type="button"
-                disabled={busy}
-                onClick={() => {
-                  setNotice("");
-                  if (post.text) setDraft({ baseVersion: post.text.version, body: post.text.body });
-                }}
-              >
-                Edit text
-              </button>
-            )}
-          </div>
+          <p className="marketing-caption">{post.text?.body ?? "No text yet."}</p>
+        )}
+        {open && image && !editing && (
+          <button
+            className="v2-btn v2-btn--quiet"
+            type="button"
+            disabled={busy}
+            onClick={() => annotate(image.position)}
+          >
+            Annotate image
+          </button>
         )}
       </section>
       {!post.can_review && <p className="marketing-muted">Read only. Owned by {post.owner.name}.</p>}
@@ -596,152 +683,25 @@ export function Review({
           {post.approval_reasons.map((reason) => reasonLabels[reason] ?? words(reason).toLowerCase()).join(", ")}.
         </p>
       )}
-      <details className="marketing-quality" aria-label="Checks">
-        <summary className={`marketing-badge is-${flagged ? "warn" : "ok"}`}>
-          {flagged ? `${flagged} ${flagged === 1 ? "check" : "checks"} flagged` : "All checks passed"}
-        </summary>
-        <ul className="marketing-checks">
-          {allChecks.map(({ badge, facts, findings }) => (
-            <li key={badge.label}>
-              <details>
-                <summary>
-                  <BadgeView badge={badge} />
-                </summary>
-                <ul className="marketing-findings">
-                  {facts.length > 0 && <li>{facts.join(" · ")}</li>}
-                  {findings.map((finding) => (
-                    <li key={finding}>{finding}</li>
-                  ))}
-                  {facts.length + findings.length === 0 && <li>No findings</li>}
-                </ul>
-              </details>
-            </li>
-          ))}
-        </ul>
-      </details>
-      <p className="marketing-muted">
-        {words(post.format)}
-        {post.template ? ` · ${post.template.name}` : ""}
-      </p>
-      {idea && (
-        <section aria-label="Why this angle">
-          <h3>Why this angle</h3>
-          <dl className="marketing-facts">
-            <dt>Angle</dt>
-            <dd>{idea.angle}</dd>
-            {idea.hook && (
-              <>
-                <dt>Hook</dt>
-                <dd>{idea.hook}</dd>
-              </>
-            )}
-            {idea.pillar && (
-              <>
-                <dt>Pillar</dt>
-                <dd>{idea.pillar}</dd>
-              </>
-            )}
-            <dt>Builds on</dt>
-            <dd>
-              {idea.is_exploration
-                ? "Exploration, a new direction"
-                : idea.builds_on_idea_id
-                  ? `An earlier idea${idea.what_changed ? `: ${idea.what_changed}` : ""}`
-                  : "A first idea"}
-            </dd>
-            {idea.sources.length > 0 && (
-              <>
-                <dt>Sources</dt>
-                <dd>
-                  <Sources sources={idea.sources} />
-                </dd>
-              </>
-            )}
-          </dl>
-        </section>
-      )}
-      {open && (
-        <footer className="marketing-review-actions">
-          {notice && panel && annotationPosition === null && (
-            <p className="marketing-feedback" role="status">
-              {notice}
-            </p>
-          )}
-          {panel === "schedule" && (
-            <form
-              className="marketing-editor marketing-schedule"
-              aria-label="Change publish time"
-              onSubmit={(event) => {
-                event.preventDefault();
-                try {
-                  schedule(centralInstant(time));
-                } catch {
-                  setNotice("Choose a valid Central time outside the daylight-saving clock change.");
-                }
-              }}
-            >
-              <fieldset className="marketing-actions" aria-label="Schedule presets" disabled={busy}>
-                {schedulePresets({ now: new Date(), post, posts }).map(({ label, at }) => (
-                  <button key={label} className="btn" type="button" disabled={busy} onClick={() => schedule(at)}>
-                    {label}
-                  </button>
-                ))}
-              </fieldset>
-              <label htmlFor="marketing-schedule-time">Publish time (Central)</label>
-              <div className="marketing-actions">
-                <input
-                  id="marketing-schedule-time"
-                  type="datetime-local"
-                  required
-                  value={time}
-                  disabled={busy}
-                  onChange={(event) => setTime(event.currentTarget.value)}
-                />
-                <button className="btn btn-primary" type="submit" disabled={busy}>
-                  Save time
-                </button>
-              </div>
-            </form>
-          )}
-          {panel === "cancel" && (
-            <form
-              className="marketing-editor"
-              onSubmit={(event) => {
-                event.preventDefault();
-                void run("cancellation", { reason: reason.trim() }, "Post cancelled.");
-              }}
-            >
-              <label htmlFor="marketing-cancel-reason">Reason</label>
-              <input id="marketing-cancel-reason" value={reason} onChange={(event) => setReason(event.target.value)} />
-              <div className="marketing-actions">
-                <button className="btn btn-danger" type="submit" disabled={busy || !reason.trim()}>
-                  Confirm cancel
-                </button>
-              </div>
-            </form>
-          )}
+      <Quality post={post} />
+      {idea && <Angle idea={idea} />}
+      <section className="marketing-section" aria-label="Schedule">
+        <h3>Schedule</h3>
+        <dl className="v2-pane-facts marketing-facts">
+          <dt>Posts</dt>
+          <dd>
+            {centralDay(post.scheduled_at)} at {centralTime(post.scheduled_at)} Central
+          </dd>
+          <dt>Format</dt>
+          <dd>
+            {words(post.format)}
+            {post.template ? ` · ${post.template.name}` : ""}
+          </dd>
+        </dl>
+        {open && (
           <div className="marketing-actions">
-            {post.text && (!post.approved_latest || blocked) && (
-              <button
-                className="btn btn-primary"
-                type="button"
-                disabled={busy || Boolean(blocked) || Boolean(editing)}
-                aria-describedby={blocked ? "marketing-approval-block" : undefined}
-                onClick={approve}
-              >
-                <Checkmark /> Approve
-              </button>
-            )}
-            {image && (
-              <button className="btn" type="button" disabled={busy} onClick={() => annotate(image.position)}>
-                Annotate image
-              </button>
-            )}
-            <button className="btn" type="button" disabled={busy} onClick={pause}>
-              {post.paused_at ? "Resume" : "Pause"}
-            </button>
             <button
-              className="btn"
+              className="v2-btn v2-btn--quiet"
               type="button"
               disabled={busy}
               aria-expanded={panel === "schedule"}
@@ -754,7 +714,7 @@ export function Review({
               Change time
             </button>
             <button
-              className="btn btn-quiet marketing-cancel-post"
+              className="v2-btn v2-btn--quiet"
               type="button"
               disabled={busy}
               aria-expanded={panel === "cancel"}
@@ -763,8 +723,175 @@ export function Review({
               Cancel post
             </button>
           </div>
+        )}
+        {open && panel === "schedule" && (
+          <form
+            className="marketing-editor"
+            aria-label="Change publish time"
+            onSubmit={(event) => {
+              event.preventDefault();
+              try {
+                schedule(centralInstant(time));
+              } catch {
+                setNotice("Choose a valid Central time outside the daylight-saving clock change.");
+              }
+            }}
+          >
+            <fieldset className="marketing-actions" aria-label="Schedule presets" disabled={busy}>
+              {schedulePresets({ now: new Date(), post, posts }).map(({ label, at }) => (
+                <button
+                  key={label}
+                  className="v2-btn v2-btn--secondary"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => schedule(at)}
+                >
+                  {label}
+                </button>
+              ))}
+            </fieldset>
+            <label htmlFor="marketing-schedule-time">Publish time (Central)</label>
+            <div className="marketing-actions">
+              <input
+                id="marketing-schedule-time"
+                className="v2-field"
+                type="datetime-local"
+                required
+                value={time}
+                disabled={busy}
+                onChange={(event) => setTime(event.currentTarget.value)}
+              />
+              <button className="v2-btn v2-btn--secondary" type="submit" disabled={busy}>
+                Save time
+              </button>
+            </div>
+          </form>
+        )}
+        {open && panel === "cancel" && (
+          <form
+            className="marketing-editor"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void run("cancellation", { reason: reason.trim() }, "Post cancelled.");
+            }}
+          >
+            <label htmlFor="marketing-cancel-reason">Reason</label>
+            <input
+              id="marketing-cancel-reason"
+              className="v2-field"
+              value={reason}
+              onChange={(event) => setReason(event.target.value)}
+            />
+            <div className="marketing-actions">
+              <button className="v2-btn v2-btn--secondary" type="submit" disabled={busy || !reason.trim()}>
+                Confirm cancel
+              </button>
+            </div>
+          </form>
+        )}
+      </section>
+    </>
+  );
+
+  return (
+    <article className="v2-pane marketing-detail" aria-label="Post detail" ref={root} tabIndex={-1}>
+      <header className="v2-pane-band">
+        <fieldset className="v2-segmented" aria-label="Post view">
+          {(["details", "doc"] as const).map((value) => (
+            <button
+              key={value}
+              type="button"
+              className="v2-segment"
+              aria-pressed={view === value}
+              onClick={() => setView(value)}
+            >
+              {value === "details" ? "Details" : "Doc"}
+            </button>
+          ))}
+        </fieldset>
+        <button className="v2-btn v2-btn--quiet v2-btn--icon" type="button" aria-label="Close" onClick={onClose}>
+          <svg className="v2-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+            <path d="M18 6 6 18M6 6l12 12" fill="none" stroke="currentColor" strokeWidth="2.25" strokeLinecap="round" />
+          </svg>
+        </button>
+      </header>
+      <div className="v2-pane-body">
+        {view === "details" ? (
+          details
+        ) : (
+          <p className="marketing-muted">
+            Doc has no notes on this post. <a href="/doc-chats">Ask Doc</a>
+          </p>
+        )}
+      </div>
+      {open && view === "details" && (
+        <footer className="v2-pane-actions">
+          {feedback}
+          {editing ? (
+            // Keyed apart so the Edit click never lands on the Save draft submit button that replaces it.
+            <Fragment key="editing">
+              <button
+                className="v2-btn v2-btn--primary"
+                type="button"
+                disabled={busy || Boolean(blocked) || !editing.body.trim() || overLimit}
+                aria-describedby={blocked ? "marketing-approval-block" : undefined}
+                onClick={() => saveAndApprove(editing)}
+              >
+                Save &amp; Approve
+              </button>
+              <button
+                className="v2-btn v2-btn--secondary"
+                type="submit"
+                form="marketing-editor"
+                disabled={busy || !editing.body.trim()}
+              >
+                Save draft
+              </button>
+              <button className="v2-btn v2-btn--quiet" type="button" disabled={busy} onClick={() => setDraft(null)}>
+                Discard edits
+              </button>
+            </Fragment>
+          ) : (
+            <Fragment key="reading">
+              {canApprove && (
+                <button
+                  className="v2-btn v2-btn--primary"
+                  type="button"
+                  disabled={busy || Boolean(blocked)}
+                  aria-describedby={blocked ? "marketing-approval-block" : undefined}
+                  aria-keyshortcuts="A"
+                  onClick={approve}
+                >
+                  Approve
+                </button>
+              )}
+              {post.text && (
+                <button
+                  className="v2-btn v2-btn--secondary"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    setNotice("");
+                    if (post.text) setDraft({ baseVersion: post.text.version, body: post.text.body });
+                  }}
+                >
+                  Edit
+                </button>
+              )}
+              <button
+                className="v2-btn v2-btn--secondary"
+                type="button"
+                disabled={busy}
+                aria-keyshortcuts="P"
+                onClick={skip}
+              >
+                {post.paused_at ? "Resume" : "Skip this week"}
+              </button>
+            </Fragment>
+          )}
         </footer>
       )}
+      {!open && notice && <footer className="v2-pane-actions">{feedback}</footer>}
       {open && annotatedImage && (
         <Annotator
           src={mediaUrl(annotatedRevision?.document_id ?? annotatedImage.document_id)}
@@ -780,7 +907,7 @@ export function Review({
               "visual-revision",
               { position: annotatedImage.position, note, annotations },
               "Image revision requested.",
-              true,
+              () => ({ message: "Image revision requested." }),
             )
           }
           onDismiss={() =>
@@ -790,4 +917,18 @@ export function Review({
       )}
     </article>
   );
+}
+
+/** Shows what an action did, with Undo when the Engine can reverse it. */
+export function announce({ message, undo }: Outcome, onUndone: () => void) {
+  if (!undo) {
+    toast(message);
+    return;
+  }
+  toast(message, () => {
+    void undo().then((ok) => {
+      if (ok) onUndone();
+      else toast("Too late to undo. The review window has closed.");
+    });
+  });
 }

@@ -17,6 +17,8 @@ async function open(t, { width = 390, theme = 'light', time = opening, uncertain
   await page.addInitScript(theme => localStorage.setItem('doctorcre.visual-preferences', JSON.stringify({ theme, walkthroughSeen: { joe: true } })), theme);
   const calls = await installFixture(page, { time, uncertain, invalid });
   await page.goto(`${server.origin}${path}?mode=live`);
+  // Home lists moves; a tap opens the move's sheet, whose action bar holds Snooze.
+  if (path === '/') await page.locator('.home-move-row').first().click();
   if (!invalid) await page.getByRole('button', { name: 'Snooze', exact: true }).first().waitFor();
   return { page, calls };
 }

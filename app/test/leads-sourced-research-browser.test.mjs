@@ -4,7 +4,6 @@ import { mkdir } from 'node:fs/promises';
 import { chromium } from './browser-harness.mjs';
 import { routeLeads } from './leads-browser-fixture.mjs';
 import { detail, id } from './leads-workspace-fixture.mjs';
-import { controlFloor } from "./control-floor.ts";
 
 const evidenceDir = 'test-artifacts/leads-board/research';
 const source = 'https://example.test/registry/1';
@@ -63,10 +62,10 @@ test('sourced research shows each fact source and only server-classified leads a
   await detailBody.getByRole('heading', { name: 'Sourced research', exact: true }).waitFor();
   const text = await detailBody.innerText();
   assert.match(text, /Verified/);
-  assert.ok(text.includes(source), "source locator is preserved verbatim");
+  assert.equal(await detailBody.getByRole('link', { name: source, exact: true }).getAttribute('href'), source, "source locator is preserved verbatim");
   assert.match(text, /identity/);
   assert.match(text, /practice/);
-  assert.ok(text.includes(expiredSource), "expired source locator is preserved verbatim");
+  assert.equal(await detailBody.getByRole('link', { name: expiredSource, exact: true }).getAttribute('href'), expiredSource, "expired source locator is preserved verbatim");
   assert.match(text, /Expired/);
   assert.match(text, /Nothing found/);
   assert.match(text, /Discrepancy · Proposed correction/);
@@ -106,7 +105,8 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) {
     const filter = page.locator('#quietFilter');
     await filter.click();
     const target = await filter.boundingBox();
-    assert.ok(target.width >= controlFloor(width) && target.height >= controlFloor(width));
+    const touch = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--touch')));
+    assert.ok(target.width >= touch && target.height >= touch, `the Quiet filter keeps the ${touch}px touch floor`);
     const opener = page.locator('#leadBoard').getByRole('button', { name: 'Dr. Example 1', exact: true });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'quiet board fits');
     await mkdir(evidenceDir, { recursive: true });

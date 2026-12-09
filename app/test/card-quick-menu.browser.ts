@@ -4,7 +4,6 @@ import type { Locator, Page } from "playwright";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
 import { chromium } from "./browser-harness.mjs";
-import { homeReminder, homeReminderDashboard } from "./fixtures/home-reminder.ts";
 import { directoryFixture } from "./fixtures/vendor-directory.synthetic.mjs";
 import { routeLeads } from "./leads-browser-fixture.mjs";
 
@@ -15,7 +14,7 @@ const nextPaint = (page: Page) =>
 
 // Synthetic fixture data only: the seed's demo deals, with one parked so a list
 // row carries a second control (Revive) for the menu to offer.
-const TILE = { id: "d14", name: "Demo Surgical Practice", labels: ["Open"] };
+const TILE = { id: "d14", name: "Demo Surgical Practice", labels: ["Open", "Move phase"] };
 const PARKED = { id: "d06", name: "Demo Orthodontics South", labels: ["Open", "Revive"] };
 
 async function openDeals(page: Page, origin: string, theme: string, view: "board" | "list") {
@@ -33,12 +32,14 @@ async function openDeals(page: Page, origin: string, theme: string, view: "board
     });
     await route.fulfill({ json: seed });
   });
-  await page.goto(`${origin}/deals?mode=fixture`);
+  await page.goto(`${origin}/deals?mode=fixture&view=${view}`);
   await page.locator(`#kanban .kanban-card[data-id="${TILE.id}"]`).first().waitFor();
   assert.equal(await page.locator("html").getAttribute("data-theme"), theme);
   if (view === "list") {
-    await page.locator("#dealView").selectOption("list");
-    await page.locator("#parkedToggle").click();
+    await page
+      .locator(".deal-list")
+      .getByRole("button", { name: /^Parked \d+$/ })
+      .click();
     await page.locator(`#kanban .deal-row[data-id="${PARKED.id}"]`).waitFor();
   }
 }
@@ -46,9 +47,10 @@ async function openDeals(page: Page, origin: string, theme: string, view: "board
 const menuFor = (page: Page, name: string) => page.getByRole("menu", { name: `Actions for ${name}` });
 const focusedText = (page: Page) => page.evaluate(() => document.activeElement?.textContent?.trim() ?? "");
 
-// A point on the card that is the card's own surface, not one of its controls.
-async function plainPoint(card: Locator) {
-  const point = await card.evaluate((element) => {
+// A point on the card that is the card's own surface, not one of its controls. For a touch, the
+// space around it is the card's too, since touch adjustment moves a tap onto a nearby control.
+async function plainPoint(card: Locator, { touch = false } = {}) {
+  const point = await card.evaluate((element, touch) => {
     const box = element.getBoundingClientRect();
     const steps = Array.from({ length: 23 }, (_, index) => index + 1);
     const points = steps.flatMap((row) =>
@@ -57,16 +59,18 @@ async function plainPoint(card: Locator) {
         y: Math.round(box.top + (box.height * row) / 24),
       })),
     );
-    const plain = points.find(({ x, y }) => {
+    const reach = touch ? [-8, 0, 8] : [0];
+    const own = (x: number, y: number) => {
       const hit = document.elementFromPoint(x, y);
       return (
         hit &&
         element.contains(hit) &&
         !hit.closest("button,a,input,select,textarea,label,details,.deal-vendor-details")
       );
-    });
+    };
+    const plain = points.find(({ x, y }) => reach.every((dx) => reach.every((dy) => own(x + dx, y + dy))));
     return plain ?? null;
-  });
+  }, touch);
   assert.ok(point, "the card has a plain surface to press");
   return point;
 }
@@ -142,7 +146,8 @@ test("right-click on a Deals card opens a menu of that card's own controls", asy
 
           if (view === "list") {
             await rightClick(page, kanban.locator(`.deal-row[data-id="${TILE.id}"]`));
-            assert.deepEqual(await menuFor(page, TILE.name).getByRole("menuitem").allInnerTexts(), TILE.labels);
+            // A list row is not dragged between phases, so it offers no Move phase.
+            assert.deepEqual(await menuFor(page, TILE.name).getByRole("menuitem").allInnerTexts(), ["Open"]);
             await page.keyboard.press("Escape");
           }
 
@@ -174,15 +179,17 @@ test("right-click on a Deals card opens a menu of that card's own controls", asy
           await card.evaluate((element) => {
             element.dataset.beforeRepaint = "true";
           });
-          await page.evaluate(() =>
-            document.querySelector<HTMLButtonElement>('#boardChips [data-filter="all"]')?.click(),
-          );
+          // Choosing the owner already shown changes nothing, so switch away and back to ask for a repaint.
+          await page.evaluate(() => {
+            for (const owner of ["joe", "all"])
+              document.querySelector<HTMLButtonElement>(`#boardChips [data-filter="${owner}"]`)?.click();
+          });
           await nextPaint(page);
           assert.equal(await menu.isVisible(), true, "the repaint does not remove the menu");
           assert.equal(await kanban.locator('[data-before-repaint="true"]').count(), 1, "the board waits for the menu");
 
-          // Escape closes the menu and returns focus to the card.
-          await page.keyboard.press("Escape");
+          // Escape closes the menu and returns focus to the card. The filter's click took focus, so press it in the menu.
+          await menu.getByRole("menuitem").first().press("Escape");
           assert.equal(await page.getByRole("menu").count(), 0);
           await kanban.locator('[data-before-repaint="true"]').waitFor({ state: "detached" });
           assert.equal(
@@ -242,7 +249,7 @@ test("a long-press on a phone opens the card menu without opening the deal or dr
           `#kanban ${view === "board" ? ".kanban-card:not(.deal-row)" : ".deal-row"}[data-id="${subject.id}"]`,
         );
         await card.scrollIntoViewIfNeeded();
-        const point = await plainPoint(card);
+        const point = await plainPoint(card, { touch: true });
 
         const cdp = await context.newCDPSession(page);
         await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
@@ -266,7 +273,7 @@ test("a long-press on a phone opens the card menu without opening the deal or dr
         assert.equal(await page.getByRole("menu").count(), 0);
         // Closing repaints the board, so find the card again before tapping it.
         await card.scrollIntoViewIfNeeded();
-        const again = await plainPoint(card);
+        const again = await plainPoint(card, { touch: true });
         await page.touchscreen.tap(again.x, again.y);
         await page.waitForURL((url) => url.searchParams.get("deal") === subject.id);
         assert.equal(await page.getByRole("menu").count(), 0);
@@ -509,13 +516,20 @@ test("a long-press never turns into a swipe, a slow one included, and lets later
   await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: 340, y: line }] });
   await menuFor(page, CALL.title).waitFor();
   const pan = await page.evaluateHandle(() => {
-    const state = { ended: false };
+    const state = { scrolled: false, ended: false };
+    document.addEventListener(
+      "scroll",
+      () => {
+        state.scrolled = true;
+      },
+      { capture: true, once: true },
+    );
     document.addEventListener(
       "scrollend",
       () => {
         state.ended = true;
       },
-      { once: true },
+      { capture: true, once: true },
     );
     return state;
   });
@@ -524,8 +538,8 @@ test("a long-press never turns into a swipe, a slow one included, and lets later
   await page.clock.fastForward(900);
   await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: 230, y: line - 30 }] });
   await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-  // The compositor can keep scrolling after touchend and dismiss the next menu.
-  await page.waitForFunction((state) => state.ended, pan);
+  // The compositor can keep scrolling after touchend and dismiss the next menu; a page that fits does not scroll.
+  await page.waitForFunction((state) => !state.scrolled || state.ended, pan);
   await pan.dispose();
   assert.equal(await page.getByRole("dialog", { name: "Snooze cards" }).count(), 0, "the slow slide does not snooze");
 
@@ -561,132 +575,6 @@ test("a long-press never turns into a swipe, a slow one included, and lets later
   await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   await nextPaint(page);
   assert.equal(await page.getByRole("menu").count(), 0, "a long-press in the review opens no card menu");
-});
-
-// Drop shows only on engine cards, and the fixture inbox is not an engine inbox,
-// so this card comes from a synthetic engine snapshot served in place of the server.
-const DROPPABLE = { id: "00000000-0000-0000-0000-000000000001", title: "Send the sample terms" };
-
-async function openEngineHome(page: Page, origin: string) {
-  const id = `next_action:${DROPPABLE.id}`;
-  const card = {
-    ...homeReminder,
-    card_id: id,
-    item_id: id,
-    action_id: DROPPABLE.id,
-    source_id: DROPPABLE.id,
-    title: DROPPABLE.title,
-    due_on: null,
-  };
-  await page.addInitScript(() =>
-    localStorage.setItem("doctorcre.visual-preferences", JSON.stringify({ walkthroughSeen: { joe: true } })),
-  );
-  await page.route("**/auth/session", (route) =>
-    route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic" } }),
-  );
-  await page.route("**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6", (route) =>
-    route.fulfill({ json: { ...homeReminderDashboard, home_mark_drop: true, reminders: { count: 1, items: [card] } } }),
-  );
-  await page.goto(`${origin}/?mode=live`);
-  const row = homeRow(page, card.item_id);
-  // Snooze and Drop show while the pointer is on the row.
-  await row.hover();
-  await row.getByRole("button", { name: "Drop", exact: true }).waitFor();
-  return row;
-}
-
-test("the Home menu's Drop opens the same drop dialog as the card's Drop button", async (t) => {
-  const server = await startWorkerFixture({
-    assets: await appAssetSnapshot(),
-    env: { APP_ENV: "fixture", PARTNER_APP: { fetch: async () => new Response("synthetic") } },
-  });
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
-
-  for (const width of [1440, 390]) {
-    const page = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: "reduce" });
-    try {
-      const row = await openEngineHome(page, server.origin);
-      const drop = row.getByRole("button", { name: "Drop", exact: true });
-      const dialog = page.getByRole("dialog", { name: "Drop with a reason" });
-      const dropIsFocused = () => drop.evaluate((button) => button === document.activeElement);
-
-      await drop.click();
-      const direct = await dialog.textContent();
-      await page.keyboard.press("Escape");
-      await dialog.waitFor({ state: "detached" });
-      assert.equal(await dropIsFocused(), true);
-
-      await rightClick(page, row);
-      const menu = menuFor(page, DROPPABLE.title);
-      await menu.waitFor();
-      const labels = await rowLabels(row);
-      assert.ok(labels.includes("Drop"), `the card offers Drop: ${labels}`);
-      assert.deepEqual(await menu.getByRole("menuitem").allInnerTexts(), labels);
-      await menu.getByRole("menuitem", { name: "Drop", exact: true }).click();
-      await dialog.waitFor();
-      assert.equal(await page.getByRole("menu").count(), 0);
-      assert.equal(await dialog.textContent(), direct);
-      assert.equal(await dialog.getByRole("button", { name: "Drop", exact: true }).isDisabled(), true);
-      await page.keyboard.press("Escape");
-      await dialog.waitFor({ state: "detached" });
-      assert.equal(await dropIsFocused(), true, "closing the dialog returns focus to the card's Drop button");
-    } finally {
-      await page.close();
-    }
-  }
-});
-
-test("a right-click on a Home row's title, which covers the row, opens the row's menu instead of the browser's", async (t) => {
-  const server = await startWorkerFixture({
-    assets: await appAssetSnapshot(),
-    env: { APP_ENV: "fixture", PARTNER_APP: { fetch: async () => new Response("synthetic") } },
-  });
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
-  const row = await openEngineHome(page, server.origin);
-  const title = (await row.locator("h3 a").boundingBox()) ?? assert.fail("the title is drawn");
-  await page.mouse.click(title.x + 8, title.y + title.height / 2, { button: "right" });
-  await menuFor(page, DROPPABLE.title).waitFor();
-  assert.ok((await rowLabels(row)).includes("Drop"));
-});
-
-test("a long-press on a phone Home row's context line, under its row-wide title link, opens the menu and not the row", async (t) => {
-  const server = await startWorkerFixture({
-    assets: await appAssetSnapshot(),
-    env: { APP_ENV: "fixture", PARTNER_APP: { fetch: async () => new Response("synthetic") } },
-  });
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
-  const context = await browser.newContext({
-    viewport: { width: 390, height: 844 },
-    hasTouch: true,
-    isMobile: true,
-    reducedMotion: "reduce",
-  });
-  t.after(() => context.close());
-  const page = await context.newPage();
-  const row = await openEngineHome(page, server.origin);
-  const line = (await row.locator(".inbox-why").boundingBox()) ?? assert.fail("the context line is drawn");
-  const point = { x: Math.round(line.x + line.width / 2), y: Math.round(line.y + line.height / 2) };
-  assert.equal(
-    await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest("a") !== null, point),
-    true,
-    "the title link covers the context line",
-  );
-  const cdp = await context.newCDPSession(page);
-  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
-  const menu = menuFor(page, DROPPABLE.title);
-  await menu.waitFor();
-  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-  await nextPaint(page);
-  assert.equal(await page.getByRole("menu").count(), 1, "the long-press opens one menu");
-  assert.deepEqual(await menu.getByRole("menuitem").allInnerTexts(), await rowLabels(row));
-  assert.equal(await page.getByRole("dialog").count(), 0, "lifting the finger does not open the row");
 });
 
 test("directory row menus copy the exact record link without opening the row", async (t) => {
@@ -823,6 +711,7 @@ test("directory row actions open beside and as page while preserving linked-name
       assert.equal(await trigger.evaluate((node) => node === document.activeElement), true);
 
       // Open as page uses the exact full-page route and returns cleanly on Back.
+      const list = page.url();
       await trigger.click();
       await menu.getByRole("menuitem", { name: "Open as page", exact: true }).click();
       await page.waitForURL(
@@ -835,7 +724,7 @@ test("directory row actions open beside and as page while preserving linked-name
       assert.equal(await page.locator("body").getAttribute("data-record-view"), "page");
       assert.equal(await title.evaluate((node) => node === document.activeElement), true);
       await page.goBack();
-      await page.waitForURL((url) => url.searchParams.get("all") === "true" && !url.searchParams.has("record"));
+      await page.waitForURL(list);
       await page.locator("#recordPanel").waitFor({ state: "hidden" });
     } finally {
       await context.close();
@@ -863,10 +752,11 @@ test("the lead quick menu offers Open beside and Open as page alongside existing
   const card = page.locator(".lead-card").first();
   const id = await card.getAttribute("data-lead-id");
   assert.ok(id);
-  const trigger = card.getByRole("button", { name: "Quick actions" });
+  // A lead card's one control opens it; the keyboard menu key on it opens the card's menu.
+  const trigger = card.locator("[data-open]");
   const menu = page.getByRole("menu");
 
-  // Keyboard shortcut on trigger opens menu with Open beside, Open as page, Copy link, Move phase.
+  // Keyboard shortcut on the card's open button opens menu with Open beside, Open as page, Copy link, Move phase.
   await trigger.press("Shift+F10", { timeout: 5000 });
   assert.deepEqual(await menu.getByRole("menuitem").allInnerTexts(), [
     "Open beside",
@@ -878,14 +768,15 @@ test("the lead quick menu offers Open beside and Open as page alongside existing
   assert.equal(await menu.count(), 0);
   assert.equal(await trigger.evaluate((node) => node === document.activeElement), true);
 
-  // Copy link copies exact URL without opening detail.
+  // Copy link copies exact URL without opening the lead.
+  const before = page.url();
   await trigger.press("Shift+F10");
   await menu.getByRole("menuitem", { name: "Copy link" }).click();
   assert.deepEqual(copied, [`http://localhost/leads?lead=${id}`]);
-  assert.equal(await page.locator("#leadDetail").isVisible(), false);
+  assert.equal(page.url(), before);
 
   // Open beside opens the lead beside the board with exact URL and title focus, Escape closes and restores trigger focus.
-  await trigger.tap();
+  await trigger.press("Shift+F10");
   await menu.getByRole("menuitem", { name: "Open beside", exact: true }).click();
   await page.waitForURL((url) => url.searchParams.get("beside") === `lead:${id}`);
   const detail = page.locator("#leadDetail");
@@ -897,10 +788,14 @@ test("the lead quick menu offers Open beside and Open as page alongside existing
   await page.keyboard.press("Escape");
   await detail.waitFor({ state: "hidden" });
   assert.equal(new URL(page.url()).searchParams.has("beside"), false);
-  assert.equal(await trigger.evaluate((node) => node === document.activeElement), true);
+  // Focus returns once the pane has finished closing.
+  await page.waitForFunction(
+    (lead) => document.activeElement === document.querySelector(`.lead-card[data-lead-id="${lead}"] [data-open]`),
+    id,
+  );
 
   // Open as page opens the lead in full-page mode with exact URL and returns to board on Back.
-  await trigger.click();
+  await trigger.press("Shift+F10");
   await menu.getByRole("menuitem", { name: "Open as page", exact: true }).click();
   await page.waitForURL((url) => url.searchParams.get("lead") === id && url.searchParams.get("record-view") === "page");
   await detail.waitFor({ state: "visible" });
@@ -912,7 +807,7 @@ test("the lead quick menu offers Open beside and Open as page alongside existing
   assert.equal(new URL(page.url()).searchParams.has("record-view"), false);
 
   // Move phase still focuses #detailStage and opens the existing stage review.
-  await trigger.click();
+  await trigger.press("Shift+F10");
   await menu.getByRole("menuitem", { name: "Move phase" }).click();
   const stage = page.locator("#detailStage");
   await stage.waitFor();
@@ -923,29 +818,14 @@ test("the lead quick menu offers Open beside and Open as page alongside existing
   await page.getByRole("button", { name: "Cancel stage change" }).click();
   await detail.waitFor({ state: "hidden" });
 
-  // Linked-name right-click and touch long-press stay out of Quick actions (Q14).
-  const name = card.locator(".lead-open span");
+  // The name is the card's open button and covers the card, so a right-click on it opens the card's menu.
+  // Click-away dismisses the menu without opening the lead, and a normal click still opens the lead.
+  const name = card.locator("[data-lead-name]");
   await name.click({ button: "right" });
-  assert.equal(await menu.count(), 0, "a press on the linked name stays out of Quick actions");
-  const nameBox = await name.boundingBox();
-  assert.ok(nameBox);
-  const cdp = await context.newCDPSession(page);
-  const namePoint = { x: Math.round(nameBox.x + nameBox.width / 2), y: Math.round(nameBox.y + nameBox.height / 2) };
-  await page.clock.install();
-  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [namePoint] });
-  await page.clock.fastForward(700);
-  assert.equal(await menu.count(), 0, "a touch long-press on the linked name stays out of Quick actions");
-  await cdp.send("Input.dispatchTouchEvent", { type: "touchCancel", touchPoints: [] });
-  await page.evaluate(() => window.getSelection()?.removeAllRanges());
-
-  // Click-away dismisses menu without opening the lead, and normal card click still opens the lead.
-  const meta = await card.locator(".work-card-meta").boundingBox();
-  assert.ok(meta);
-  await page.mouse.click(meta.x + meta.width / 2, meta.y + meta.height / 2, { button: "right" });
   await menu.waitFor();
   await page.locator("#leadSearch").click();
   await menu.waitFor({ state: "hidden" });
   assert.equal(await detail.isVisible(), false);
-  await page.mouse.click(meta.x + meta.width / 2, meta.y + meta.height / 2);
+  await name.click();
   await detail.waitFor({ state: "visible" });
 });

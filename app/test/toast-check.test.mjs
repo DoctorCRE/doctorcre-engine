@@ -25,11 +25,11 @@ test("success toast holds, then fades out and is gone five seconds after it appe
   assert.equal(toast.getAttribute("role"), "status");
   assert.equal(toast.dataset.transient, "", "the shared CSS can target lifecycle-managed toasts");
   assert.equal(toast.textContent, "Saved");
-  t.mock.timers.tick(4199);
+  t.mock.timers.tick(4909);
   assert.equal(toast.classList.contains("is-leaving"), false);
   t.mock.timers.tick(1);
   assert.equal(toast.classList.contains("is-leaving"), true);
-  t.mock.timers.tick(799);
+  t.mock.timers.tick(89);
   assert.equal(toast.isConnected, true);
   t.mock.timers.tick(1);
   assert.equal(toast.isConnected, false);
@@ -44,12 +44,12 @@ test("Undo toast uses the same hold and stays usable throughout its fade", (t) =
 
   assert.equal(undo.dataset.undo, "event-7");
   assert.equal(undo.disabled, false);
-  t.mock.timers.tick(4199);
+  t.mock.timers.tick(4909);
   assert.equal(undo.disabled, false);
   t.mock.timers.tick(1);
   assert.equal(undo.disabled, false);
   assert.equal(toast.classList.contains("is-leaving"), true);
-  t.mock.timers.tick(800);
+  t.mock.timers.tick(90);
   assert.equal(doc.querySelector(".toast"), null);
 });
 
@@ -79,8 +79,8 @@ test('quick successes replace each other and old timers never remove the newest 
   t.mock.timers.tick(900);
   assert.equal(doc.querySelectorAll('.toast').length, 1);
   assert.equal(latest.classList.contains('is-leaving'), false);
-  t.mock.timers.tick(3300);
-  t.mock.timers.tick(800);
+  t.mock.timers.tick(4010);
+  t.mock.timers.tick(90);
   assert.equal(doc.querySelectorAll('.toast').length, 0);
 });
 
@@ -94,13 +94,13 @@ test('follow-up success keeps the move action and original deadline; a new move 
   assert.equal(showToast('Next step saved', {preserveUndo:true}),move);
   assert.equal(move.querySelector('[data-undo]').dataset.undo,'event-8');
   assert.equal(move.textContent,'Moved to LegalUndo');
-  t.mock.timers.tick(3200);
+  t.mock.timers.tick(3910);
   assert.equal(move.classList.contains('is-leaving'),true);
   assert.equal(move.querySelector('[data-undo]').disabled,false);
   const next = showToast('Moved to Closing', {eventId:'event-9',preserveUndo:true});
   assert.equal(move.isConnected,false);
   assert.equal(next.querySelector('[data-undo]').dataset.undo,'event-9');
-  t.mock.timers.tick(800);
+  t.mock.timers.tick(90);
   assert.equal(doc.querySelector('.toast'),next,'the previous fade cannot remove the new move');
 });
 
@@ -116,12 +116,12 @@ test('Undo result and errors replace move Undo, while expired Undo does not swal
   assert.equal(error.getAttribute('role'),'alert');
   error.querySelector('[data-toast-close]').click();
   showToast('Moved', {eventId:'event-12'});
-  t.mock.timers.tick(4200);
-  t.mock.timers.tick(800);
+  t.mock.timers.tick(4910);
+  t.mock.timers.tick(90);
   const late = showToast('Evidence saved', {preserveUndo:true});
   assert.equal(late.textContent,'Evidence saved');
-  t.mock.timers.tick(4200);
-  t.mock.timers.tick(800);
+  t.mock.timers.tick(4910);
+  t.mock.timers.tick(90);
   assert.equal(doc.querySelector('.toast'),null);
 });
 

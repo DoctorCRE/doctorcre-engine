@@ -93,7 +93,7 @@ test('W9 board/list use the same addressable popup and Home href opens it direct
  assert.equal(new URL(page.url()).searchParams.get('deal'),'d14');
  await page.getByRole('button', { name: 'Back to deals', exact: true }).click();
  assert.equal(new URL(page.url()).searchParams.has('deal'),false);
- await page.locator('#dealView').selectOption('list');await page.locator('.deal-row[data-id="d14"] .card-open').click();
+ await page.locator('#dealView [data-view="list"]').click();await page.locator('.deal-row[data-id="d14"] .card-open').click();
  assert.equal(await page.locator('#recordPanel').evaluate(e => !e.hidden),true);
  await page.getByRole('button', { name: 'Back to deals', exact: true }).click();
  await page.locator('#homeDealFlag').click();
@@ -206,10 +206,18 @@ async function providePlan(page, plan, {canSave=false,dealFields={}}={}) {
  await page.getByRole('button',{name:'Back to deals',exact:true}).click();
  await page.locator('.kanban-card[data-id="d14"] .card-open').click();
 }
+// Date grips show at Day and Week; beside the sidebar the chart may open at Month.
 async function showPlan(page, options={}) {
  await providePlan(page,plan,options);
  await page.getByRole('button',{name:'Lease signing expected Oct 17'}).click({timeout:3000});
- return page.getByRole('tabpanel',{name:'Plan'});
+ const tab=page.getByRole('tabpanel',{name:'Plan'});
+ if(options.zoom) {
+  await tab.getByRole('button',{name:options.zoom,exact:true}).click();
+  // The new scale re-centers the chart a frame later; measure after it lands.
+  await tab.locator(`.timeline[data-day-width="${{Day:28,Week:12,Month:4}[options.zoom]}"]`).waitFor();
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+ }
+ return tab;
 }
 
 for (const dealFields of [{outcome:'lost'},{closed_on:'2026-10-03'},{invoiced_on:'2026-10-03'}]) {
@@ -354,7 +362,7 @@ test('moving another partner’s step from Plan uses its change version and can 
   if(crossed) return route.fulfill({status:409,json:{error:'version_conflict'}});
   await route.fulfill({json:{change_id:12+saves.length}});
  });
- const tab=await showPlan(page,{canSave:true});
+ const tab=await showPlan(page,{canSave:true,zoom:'Week'});
  const grip=tab.getByRole('button',{name:'Change date for Call about the lease'});
  await grip.focus(); await grip.press('ArrowRight');
  await tab.getByText('Thu, Oct 8',{exact:true}).waitFor();
@@ -413,7 +421,7 @@ test('a keyboard edit to the exact start day retains focus and saves',async t=>{
   saves.push(route.request().postDataJSON());
   await route.fulfill({json:{base_version:1,previous_on:null}});
  });
- const tab=await showPlan(page,{canSave:true});
+ const tab=await showPlan(page,{canSave:true,zoom:'Week'});
  const grip=tab.getByRole('button',{name:'Change date for Sign the lease'});
  await grip.focus();
  await grip.press('Shift+ArrowLeft');
@@ -481,6 +489,7 @@ for (const view of ['Next two weeks','At risk']) test('a filtered date edit keep
  await providePlan(page,{...plan,rows:[...planRows,...deadlines],arrows:atRisk?[...plan.arrows,{from:'sign',to:'deadline',at_risk:true}]:plan.arrows},{canSave:true});
  await page.getByRole('tab',{name:'Plan',exact:true}).click();
  const tab=page.getByRole('tabpanel',{name:'Plan'});
+ await tab.getByRole('button',{name:'Week',exact:true}).click();
  const filter=tab.getByRole('button',{name:new RegExp(view)});
  await filter.click();
  const grip=tab.getByRole('button',{name:'Change date for Sign the lease'});
@@ -567,7 +576,7 @@ for (const receipt of ['written','crossed-again','old-engine']) test('a rebased 
    return route.fulfill({status:409,json:{error:'version_conflict',current_version:16}});
   await route.fulfill({json:{change_id:17}});
  });
- const tab=await showPlan(page,{canSave:true});
+ const tab=await showPlan(page,{canSave:true,zoom:'Week'});
  const grip=tab.getByRole('button',{name:'Change date for Call about the lease'});
  await grip.focus();
  await grip.press('ArrowRight');
@@ -789,12 +798,10 @@ for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[390,844,tr
   };
  },{planPhase,planRows,longDealName});
  await page.getByRole('button',{name:'Back to deals',exact:true}).click();
+ // A phone has no view switcher; a ?view=timeline link opens the Timeline there.
+ if(touch) await page.evaluate(async()=>{(await import('/js/pipeline.js')).state.view='timeline';});
  await page.getByRole('button',{name:'Refresh',exact:true}).click();
- await page.locator('#dealView').selectOption('Timeline');
- const picker=page.getByRole('combobox',{name:'Deal view'});
- for(const name of ['Closed deals','Lost deals']) {
-  assert.equal(await picker.getByRole('option',{name,exact:true}).count(),1);
- }
+ if(!touch) await page.locator('#dealView [data-view="timeline"]').click();
  const chart=page.locator('#boardTimeline');
  assert.equal(await chart.getByRole('link',{name:longDealName,exact:true}).count(),1);
  const groups=chart.locator('[data-group]');
@@ -833,9 +840,9 @@ for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[390,844,tr
    };
   });
   assert.ok(bounds.borderBottom-bounds.visibleBottom>=11.5,JSON.stringify(bounds));
-  assert.equal(bounds.first,100,JSON.stringify(bounds));
+  assert.equal(bounds.first,148,JSON.stringify(bounds));
   // The chart shares the fixed-height workspace with Add deal and the freshness footer.
-  assert.equal(bounds.fullyVisible,width===1280?12:20,JSON.stringify(bounds));
+  assert.equal(bounds.fullyVisible,width===1280?12:19,JSON.stringify(bounds));
   assert.ok(bounds.borderBottom<=height,JSON.stringify(bounds));
  }
  assert.equal(await chart.locator('.timeline-scroll').evaluate(node=>node.scrollWidth>node.clientWidth),true);
@@ -853,10 +860,6 @@ for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[390,844,tr
   const bounds=await title.evaluate(node=>({height:node.clientHeight,contentHeight:node.scrollHeight,width:node.clientWidth,contentWidth:node.scrollWidth,lineHeight:getComputedStyle(node).lineHeight}));
   assert.ok(bounds.height===bounds.contentHeight && bounds.width===bounds.contentWidth,JSON.stringify(bounds));
 
- }
- if(width===1280) {
-  await picker.selectOption('closed');
-  assert.equal(await page.locator('#dealView').inputValue(),'closed');
  }
 });
 
@@ -933,8 +936,9 @@ test('a pointer drag previews and saves an expected to-do date, and Typical leng
   lengths.push(route.request().postDataJSON());
   await route.fulfill({json:{days:9,base_version:6}});
  });
- const tab=await showPlan(page,{canSave:true});
+ const tab=await showPlan(page,{canSave:true,zoom:'Week'});
  const grip=tab.getByRole('button',{name:'Change date for Sign the lease'});
+ await grip.scrollIntoViewIfNeeded();
  const {x,y,width,height}=await grip.boundingBox();
  await page.mouse.move(x+width/2,y+height/2); await page.mouse.down();
  await page.mouse.move(x+width/2+24,y+height/2);
@@ -966,7 +970,7 @@ test('a pointer drag previews and saves an expected to-do date, and Typical leng
 for (const [width, height] of [[1280, 640], [1440, 900]]) {
  test(`closing a Plan selection keeps Milestones and restores bar focus at ${width}x${height}`, async t => {
   const { page, errors } = await open(t, { width, height });
-  const tab = await showPlan(page, { canSave: true });
+  const tab = await showPlan(page, { canSave: true, zoom: 'Week' });
   const milestones = tab.locator('.deal-plan-list');
   await milestones.getByRole('heading', { name: 'Milestones', exact: true }).waitFor();
   assert.equal(await milestones.isVisible(), true);
@@ -1055,7 +1059,7 @@ test('Deals Timeline keeps every link between recorded items in an expanded deal
  },{planPhase,recordedPair,pairArrows});
  await page.getByRole('button',{name:'Back to deals',exact:true}).click();
  await page.getByRole('button',{name:'Refresh',exact:true}).click();
- await page.locator('#dealView').selectOption('Timeline');
+ await page.locator('#dealView [data-view="timeline"]').click();
  const chart=page.locator('#boardTimeline');
  await chart.getByRole('button',{name:/Show rows for/}).click();
  await chart.locator('.timeline-link').first().waitFor();

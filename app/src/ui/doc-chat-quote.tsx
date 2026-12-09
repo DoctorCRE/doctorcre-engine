@@ -85,7 +85,7 @@ export function SelectionQuote({
     <button
       ref={chip}
       type="button"
-      className="btn doc-chat__quote-chip"
+      className="v2-btn v2-btn--secondary doc-chat__quote-chip"
       onPointerDown={() => {
         holding.current = true;
       }}

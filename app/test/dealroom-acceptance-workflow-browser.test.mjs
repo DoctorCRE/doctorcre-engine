@@ -4,10 +4,16 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { returnToTab, settles } from './browser-harness.mjs';
 import { handleDoctorcreRequest } from '../src/worker.js';
-import { controlFloor } from "./control-floor.ts";
+// v2 controls are 28px on a fine pointer (tokens.css sets --touch to 28px there) and 44px on touch.
+const controlFloor = width => (width > 760 ? 28 : 44);
 import { evidence, outDir, origin, dealPages, startDealFixture, useDealroomAcceptanceArtifact } from './dealroom-acceptance-fixture.mjs';
 
 useDealroomAcceptanceArtifact();
+
+async function showArchive(page, name) {
+  await page.getByRole('button', { name: 'Display options' }).click();
+  await page.getByRole('button', { name, exact: true }).click();
+}
 
 for (const width of [1440, 390]) test(`National account cards open the deal and show the engine's attention at ${width}px`, async t => {
   const { origin, newPage } = await startDealFixture(t);
@@ -340,7 +346,7 @@ for (const width of [1440, 390]) test(`Add deal and Won or Lost save through the
 
   savesOn = true;
   await page.goto(`${origin}/deals?mode=live`);
-  await page.getByText('0 open deals · 0 parked · 0 prospects', { exact: true }).waitFor();
+  await page.waitForFunction(() => document.getElementById('boardLive')?.textContent === '0 open');
   await page.getByRole('button', { name: 'Add deal', exact: true }).click();
   await page.getByLabel('Deal name').fill('Example Unmatched Deal');
   const dialog = page.getByRole('dialog', { name: 'Add deal' });
@@ -457,7 +463,7 @@ for (const width of [1440, 390]) test(`Add deal and Won or Lost save through the
     await closeAsk.getByRole('button', { name: 'Close deal' }).click({ timeout: 5000 });
     await page.getByText(`Deal marked ${outcome.toLowerCase()}`, { exact: true }).first().waitFor();
     await page.getByRole('button', { name: 'Back to deals' }).click();
-    await page.locator('#dealView').selectOption(outcome === 'Won' ? 'Closed deals' : 'Lost deals');
+    await showArchive(page, outcome === 'Won' ? 'Closed deals' : 'Lost deals');
     const archived = page.getByRole('button', { name, exact: true });
     await archived.waitFor();
     assert.equal(await archived.count(), 1);
@@ -2079,7 +2085,7 @@ for (const width of [1440, 390]) test(`Closed deals offers only available automa
     return route.fulfill({ status: response.status, contentType: 'application/json', body: await response.text() });
   });
   await page.goto(`${origin}/deals?mode=live`);
-  await page.locator('#dealView').selectOption('Closed deals');
+  await showArchive(page, 'Closed deals');
   const card = deal => page.locator(`article[data-id="${deal.id}"]`);
   await card(blocked).getByText('Closed automatically', { exact: true }).waitFor();
   assert.equal(await card(blocked).getByRole('button', { name: /Undo/ }).count(), 0);

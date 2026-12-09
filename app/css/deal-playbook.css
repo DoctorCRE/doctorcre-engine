@@ -5,9 +5,9 @@
   display: grid;
   grid-template-rows: var(--space-7) var(--space-7) minmax(0, 1fr);
   height: 100%;
-  color: var(--fg);
-  background: var(--ground);
-  font: var(--font-size-2)/1.4 var(--font-text);
+  color: var(--fg-1);
+  background-color: var(--bg-app);
+  font: var(--font-size-body)/var(--line-height-body) var(--font-text);
 }
 .playbook[data-bar="tabs"] { grid-template-rows: minmax(0, 1fr); }
 #appMainSlot:has(> .knowledge > #dealPlaybook:not([hidden]) > .playbook[data-bar]) { padding-block-start: 0; }
@@ -16,11 +16,11 @@
 .playbook-bar { display: flex; flex: none; align-items: center; gap: var(--space-2); }
 body:has(#dealPlaybook[hidden]) .playbook-bar { display: none; }
 .playbook-bar .playbook-kinds { margin: 0; padding: 0; border: 0; }
-.playbook-bar :is(input, select) { min-height: 32px; padding-inline: var(--space-2); border: var(--hairline-width) solid var(--hairline); border-radius: var(--radius-2); background: var(--surface-1); color: var(--fg); font: inherit; font-size: var(--font-size-1); }
+.playbook-bar :is(input, select) { min-height: var(--touch); padding-inline: var(--space-2); border: 1px solid var(--ring); border-radius: var(--radius-2); background-color: var(--bg-raised); color: var(--fg-1); font: inherit; }
+.playbook-bar input::placeholder { color: var(--fg-3); }
 .playbook-bar input { width: 10rem; }
-.playbook-bar .playbook-advisory { color: var(--status-warn-ink); }
+.playbook-bar .playbook-advisory { color: var(--warn-ink); }
 .playbook-bar label { position: relative; }
-@media (pointer: coarse) { .playbook-bar :is(input, select) { min-height: var(--touch); } }
 .playbook button, .playbook select, .playbook input, .playbook textarea {
   font: inherit;
   color: inherit;
@@ -28,14 +28,15 @@ body:has(#dealPlaybook[hidden]) .playbook-bar { display: none; }
 .playbook button, .playbook-control {
   border: 0;
   cursor: pointer;
-  background: var(--surface-2);
+  background-color: var(--fill);
   border-radius: var(--radius-2);
+  transition: box-shadow var(--duration-hover) var(--ease-out);
 }
-.playbook button:hover, .playbook-control:hover { background: var(--surface-3); }
-.playbook button:disabled { cursor: default; opacity: .65; }
+.playbook :is(button, .playbook-control):hover { box-shadow: inset 0 0 0 99px var(--hover); }
+.playbook button:disabled { cursor: default; color: var(--fg-4); box-shadow: none; }
 .playbook button:focus-visible, .playbook a:focus-visible, .playbook select:focus-visible,
 .playbook input:focus-visible, .playbook textarea:focus-visible, .playbook-scroll:focus-visible {
-  outline: var(--focus-width) solid var(--focus-ring);
+  outline: 2px solid var(--focus);
   outline-offset: -2px;
 }
 .playbook-top, .playbook-tools {
@@ -44,12 +45,12 @@ body:has(#dealPlaybook[hidden]) .playbook-bar { display: none; }
   align-items: center;
   gap: var(--space-3);
   padding-inline: var(--space-4);
-  border-bottom: var(--hairline-width) solid var(--hairline);
+  border-bottom: 1px solid var(--line-1);
   overflow: auto hidden;
   scrollbar-width: none;
   white-space: nowrap;
 }
-.playbook-top { background: var(--surface-1); }
+.playbook-top { background-color: var(--bg-sheet); }
 .playbook-tools { gap: var(--space-2); }
 .playbook-control, .playbook-kinds button, .playbook-advisory, .playbook button.playbook-primary {
   display: inline-flex;
@@ -57,21 +58,23 @@ body:has(#dealPlaybook[hidden]) .playbook-bar { display: none; }
   min-height: var(--touch);
   padding: 0 var(--space-2);
 }
-.playbook-control { color: var(--fg); text-decoration: none; }
+.playbook-control { color: var(--fg-1); text-decoration: none; }
 .playbook-kinds { display: flex; gap: var(--space-1); }
-.playbook-kinds [aria-pressed=true] { background: var(--surface-3); box-shadow: inset 0 0 0 var(--hairline-width) var(--hairline-strong); }
+.playbook-kinds button, .playbook-advisory { border: 0; border-radius: var(--radius-2); background-color: transparent; color: var(--fg-2); font: inherit; cursor: pointer; }
+.playbook-kinds button:not([aria-pressed=true]):hover, .playbook-advisory:hover { background-color: var(--fill); color: var(--fg-1); }
+.playbook-kinds [aria-pressed=true] { background-color: var(--selected); box-shadow: inset 0 0 0 1px var(--ring); color: var(--fg-1); }
 .playbook-tools input, .playbook-tools select, .playbook-inspector input, .playbook-inspector select, .playbook-inspector textarea {
   min-height: var(--touch);
   padding-inline: var(--space-2);
-  border: var(--hairline-width) solid var(--hairline);
+  border: 1px solid var(--ring);
   border-radius: var(--radius-2);
-  background: var(--surface-1);
+  background-color: var(--bg-raised);
 }
 .playbook-tools label { position: relative; }
 .playbook-tools input { width: 11rem; }
 .playbook-deal { max-width: 22ch; overflow: hidden; text-overflow: ellipsis; font-weight: var(--font-weight-strong); }
-.playbook small { font-size: var(--font-size-1); color: var(--fg-quiet); }
-.playbook button.playbook-advisory, .playbook-warning { color: var(--status-warn-ink); }
+.playbook small { font-size: var(--font-size-small); line-height: var(--line-height-small); color: var(--fg-2); }
+.playbook button.playbook-advisory, .playbook-warning { color: var(--warn-ink); }
 .playbook-content { min-width: 0; min-height: 0; position: relative; }
 .playbook-content > p { padding-inline: var(--space-4); }
 .playbook-scroll { height: 100%; overflow: auto hidden; scrollbar-width: thin; }
@@ -89,8 +92,6 @@ body:has(#dealPlaybook[hidden]) .playbook-bar { display: none; }
   flex: 1 1 0;
   flex-direction: column;
   min-width: 0;
-  border-radius: var(--radius-2);
-  background: var(--surface-1);
 }
 .playbook-lane[data-phase=pending] { --lane-color: var(--phase-pending); }
 .playbook-lane[data-phase=research] { --lane-color: var(--phase-research); }
@@ -109,9 +110,9 @@ body:has(#dealPlaybook[hidden]) .playbook-bar { display: none; }
   padding: var(--space-2) var(--space-2) var(--space-1);
 }
 .playbook-lane :is(h2, h3)::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-inline-end: var(--space-2); border-radius: var(--radius-round); background: var(--lane-color); vertical-align: 1px; }
-.playbook-lane h2, .playbook-lane h3 { font-size: var(--font-size-1); font-weight: var(--font-weight-strong); }
-.playbook-lane[aria-current=step] > header { background: var(--surface-3); }
-.playbook-lane .playbook-current { width: 100%; color: var(--fg); }
+.playbook-lane h2, .playbook-lane h3 { font-size: var(--font-size-small); line-height: var(--line-height-small); font-weight: var(--font-weight-medium); }
+.playbook-lane[aria-current=step] > header { border-radius: var(--radius-2); background-color: var(--selected); box-shadow: inset 0 0 0 1px var(--ring); }
+.playbook-lane .playbook-current { width: 100%; color: var(--fg-1); }
 .playbook-lane-steps {
   flex: 1 1 auto;
   min-height: 0;
@@ -119,7 +120,7 @@ body:has(#dealPlaybook[hidden]) .playbook-bar { display: none; }
   scrollbar-width: thin;
   padding: var(--space-1);
 }
-.playbook-lane-steps h3 { margin: var(--space-3) var(--space-1) var(--space-1); color: var(--fg-quiet); }
+.playbook-lane-steps h3 { margin: var(--space-3) var(--space-1) var(--space-1); color: var(--fg-3); }
 .playbook button.playbook-step {
   display: flex;
   align-items: center;
@@ -135,8 +136,9 @@ body:has(#dealPlaybook[hidden]) .playbook-bar { display: none; }
   .playbook-lane-steps { padding-inline: 2px; }
   .playbook button.playbook-step { min-height: 52px; padding-block: var(--space-2); }
 }
-.playbook-step[aria-current=step] { background: var(--surface-2); }
-.playbook-step[aria-pressed=true] { background: var(--surface-3); }
+.playbook button.playbook-step { background-color: var(--bg-raised); box-shadow: inset 0 0 0 1px var(--card-edge); }
+.playbook button.playbook-step:hover { box-shadow: inset 0 0 0 1px var(--ring), inset 0 0 0 99px var(--hover); }
+.playbook button.playbook-step:is([aria-current=step], [aria-pressed=true]) { box-shadow: inset 0 0 0 1px var(--ring), inset 0 0 0 99px var(--selected); }
 .playbook-step-copy { display: grid; min-width: 0; overflow-wrap: anywhere; line-height: 1.2; }
 .playbook-step-copy > span {
   display: -webkit-box;
@@ -144,28 +146,28 @@ body:has(#dealPlaybook[hidden]) .playbook-bar { display: none; }
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
-.playbook-step-marker { color: var(--fg-quiet); }
-.playbook-step-marker[data-status=evidence], .playbook-step-marker[data-status=partner_checked] { color: var(--status-ok-ink); }
+.playbook-step-marker { color: var(--fg-3); }
+.playbook-step-marker[data-status=evidence], .playbook-step-marker[data-status=partner_checked] { color: var(--ok-ink); }
 .playbook button.playbook-gate, .playbook-divider {
   position: relative;
   flex: 0 0 var(--space-4);
   padding: var(--space-2) 0 0;
   text-align: center;
   align-self: stretch;
-  color: var(--fg-quiet);
+  color: var(--fg-3);
   background: transparent;
-  font: var(--font-size-1)/1.2 var(--font-text);
+  font: var(--font-size-small)/var(--line-height-small) var(--font-text);
 }
 .playbook button.playbook-gate {
   display: flex;
   justify-content: center;
-  color: var(--status-warn-ink);
+  color: var(--warn-ink);
 }
 .playbook-gate::after, .playbook-divider::after {
   content: "";
   position: absolute;
   inset: var(--space-6) 50% 0 auto;
-  border-left: var(--hairline-width) dashed var(--hairline-strong);
+  border-left: 1px dashed var(--line-2);
 }
 .playbook button.playbook-followups, .playbook button.playbook-lane-move {
   min-height: var(--touch);
@@ -173,7 +175,7 @@ body:has(#dealPlaybook[hidden]) .playbook-bar { display: none; }
   padding: var(--space-1) var(--space-2);
   text-align: left;
 }
-.playbook-followups span { display: block; font-size: var(--font-size-1); color: var(--fg-muted); }
+.playbook-followups span { display: block; font-size: var(--font-size-small); color: var(--fg-2); }
 .playbook-empty {
   position: absolute;
   inset: var(--space-7) var(--space-4) auto;
@@ -187,8 +189,8 @@ body:has(#dealPlaybook[hidden]) .playbook-bar { display: none; }
   display: flex;
   flex-direction: column;
   width: min(24rem, 100%);
-  background: var(--surface-1);
-  box-shadow: var(--shadow-overlay);
+  background-color: var(--bg-sheet);
+  box-shadow: var(--shadow);
 }
 .playbook-inspector header {
   display: flex;
@@ -196,10 +198,10 @@ body:has(#dealPlaybook[hidden]) .playbook-bar { display: none; }
   align-items: start;
   gap: var(--space-2);
   padding: var(--space-3) var(--space-4);
-  background: var(--surface-2);
+  border-block-end: 1px solid var(--line-1);
 }
-.playbook-inspector h2 { overflow-wrap: anywhere; font-size: var(--font-size-3); }
-.playbook-inspector h3, .playbook-inspector h4 { font-size: var(--font-size-2); }
+.playbook-inspector h2 { overflow-wrap: anywhere; font-size: var(--font-size-title); }
+.playbook-inspector h3, .playbook-inspector h4 { font-size: var(--font-size-body); }
 .playbook-inspector-body {
   overflow: auto;
   padding: var(--space-3) var(--space-4);
@@ -210,16 +212,17 @@ body:has(#dealPlaybook[hidden]) .playbook-bar { display: none; }
 .playbook-inspector ul { padding-inline-start: var(--space-4); }
 .playbook-inspector details p { white-space: pre-wrap; }
 .playbook-meta, .playbook-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
-.playbook-meta span { background: var(--surface-2); padding: var(--space-1) var(--space-2); border-radius: var(--radius-1); }
+.playbook-meta span { background-color: var(--fill); padding: var(--space-1) var(--space-2); border-radius: var(--radius-1); }
 .playbook-inspector form { display: grid; gap: var(--space-2); }
 .playbook-inspector form label { display: grid; gap: var(--space-1); }
 .playbook-inspector textarea { resize: vertical; }
 .playbook-inspector a { color: inherit; text-decoration: underline; }
 .playbook-inspector summary { cursor: pointer; }
-.playbook button.playbook-primary { background: var(--accent); color: var(--on-accent); justify-self: start; }
-.playbook button.playbook-primary:hover { background: var(--accent-hover); }
+.playbook button.playbook-primary { background-color: var(--accent); color: var(--on-accent); justify-self: start; }
+.playbook button.playbook-primary:hover { background-color: var(--accent-hover); box-shadow: none; }
+.playbook button.playbook-primary:focus-visible { outline-offset: 2px; }
 .playbook small.playbook-proof { margin-inline-start: var(--space-2); }
-.playbook small.playbook-proof[data-recorded=true] { color: var(--status-ok-ink); }
+.playbook small.playbook-proof[data-recorded=true] { color: var(--ok-ink); }
 @media (pointer: coarse) {
   .playbook button.playbook-gate, .playbook-divider { flex-basis: var(--touch); }
 }

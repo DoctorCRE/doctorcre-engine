@@ -1,4 +1,3 @@
-export type FocusModalKind = "queue" | "moves" | "schedule" | "waiting";
 export type MovesFilter = "all" | "late" | "today" | "no_date";
 type QueueTagTone = "reply" | "partner" | "file" | "doc" | "danger" | "step" | "call" | "waiting";
 export type QueueTag = Readonly<{ label: string; tone: QueueTagTone }>;
@@ -18,9 +17,6 @@ export interface BentoInboxItem {
   readonly send_outcome?: unknown;
   readonly filingEmail?: true;
 }
-
-export const QUEUE_PREVIEW_LIMIT = 4;
-export const MOVES_PREVIEW_LIMIT = 5;
 
 const fullCentralDate = new Intl.DateTimeFormat("en-US", {
   timeZone: "UTC",
@@ -109,7 +105,7 @@ export function workTagForItem(
 
 export type ReminderBucket = "late" | "today" | "no_date" | "folded";
 
-export function reminderBucket(item: BentoInboxItem): ReminderBucket {
+function reminderBucket(item: BentoInboxItem): ReminderBucket {
   const late = item.days_late ?? 0;
   if (late >= 15) return "folded";
   if (late > 0) return "late";

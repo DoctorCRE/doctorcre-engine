@@ -183,7 +183,7 @@ function parseFrame(data: string): LiveFrame | undefined {
   }
 }
 
-export function mountLiveChannel(root: Document, topbar: HTMLElement) {
+export function mountLiveChannel(root: Document, statusLine: HTMLElement) {
   if (!root.defaultView) return;
   const win = root.defaultView;
   const tab = tabFor(root);
@@ -195,7 +195,7 @@ export function mountLiveChannel(root: Document, topbar: HTMLElement) {
   status.setAttribute("role", "status");
   status.setAttribute("aria-description", NOT_LIVE_HINT);
   status.title = NOT_LIVE_HINT;
-  topbar.insertBefore(status, topbar.querySelector("#appTodayToggle"));
+  statusLine.append(status);
 
   const listeners = new win.AbortController();
   const options = { signal: listeners.signal };

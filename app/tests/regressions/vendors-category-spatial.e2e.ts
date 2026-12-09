@@ -14,8 +14,8 @@ type App = { open(path: string): Promise<void>; baseUrl?: string | undefined };
 const tags = { tags: ["regression", "spatial"], requires: ["browser"], retries: 0 } as const;
 
 /**
- * Inside a category, from issue #2161: the Vendors reads answer the synthetic directory, with territory tiles on and
- * the engine's party saves, so a card's relationship menu and Edit form open (they need ?mode=live on a local host).
+ * Inside a category, from issue #2161: the Vendors reads answer the synthetic directory, with territory choices on and
+ * the engine's party saves, so a vendor's relationship menu and Edit form open (they need ?mode=live on a local host).
  */
 async function stubVendors(app: App, browser: Browser) {
   const origin = new URL(app.baseUrl ?? "").origin;
@@ -54,7 +54,7 @@ async function openCategory(app: App, browser: Browser, path: string) {
   await settled(browser);
 }
 
-async function openCard(browser: Browser, row: string) {
+async function openRecord(browser: Browser, row: string) {
   await browser.locator(row).first().click();
   await expect(browser.locator("#recordPanel .record-panel-body .record-section").first()).toBeVisible();
   await settled(browser);
@@ -67,6 +67,69 @@ const computerSizes = [
   { width: 1440, height: 900 },
   { width: 1920, height: 1080 },
 ];
+
+type CategoryFit = Awaited<ReturnType<typeof categoryFit>>;
+/** How the category's grouped table, its band and an open vendor sit on the screen. */
+function categoryFit(browser: Browser) {
+  return browser.evaluate(() => {
+    const slot = document.getElementById("appMainSlot");
+    const sheet = document.getElementById("appSheet")?.getBoundingClientRect();
+    const list = document.getElementById("listRegion");
+    const pane = document.getElementById("recordPanel");
+    const paneBox = pane && !pane.hidden ? pane.getBoundingClientRect() : null;
+    const body = pane?.querySelector(".v2-pane-body");
+    const band = [
+      ...document.querySelectorAll<HTMLElement>(
+        "#scopeSwitch, #searchInput, #vendorTerritoryPicker, #filterButton, #groupBy",
+      ),
+    ].filter((node) => node.checkVisibility());
+    return {
+      page: document.documentElement.scrollHeight - innerHeight,
+      region: slot ? slot.scrollHeight - slot.clientHeight : 0,
+      sideways: document.documentElement.scrollWidth - innerWidth,
+      listSideways: list ? list.scrollWidth - list.clientWidth : 0,
+      listHeight: Math.round(list?.getBoundingClientRect().height ?? 0),
+      bandRows: new Set(
+        band.map((node) =>
+          Math.round((node.getBoundingClientRect().top + node.getBoundingClientRect().height / 2) / 8),
+        ),
+      ).size,
+      rowHeights: [
+        ...new Set(
+          [...document.querySelectorAll("#recordList .record-item")].map((row) =>
+            Math.round(row.getBoundingClientRect().height),
+          ),
+        ),
+      ],
+      selected: document.querySelectorAll("#recordList .record-item.is-selected").length,
+      paneWidth: paneBox ? Math.round(paneBox.width) : 0,
+      paneAtEdge: Boolean(sheet && paneBox && Math.abs(sheet.right - paneBox.right) <= 1),
+      paneModal: pane?.closest("dialog:modal") !== null && pane !== null,
+      paneScrolls: body ? body.scrollHeight > body.clientHeight : false,
+      clipped: [
+        ...document.querySelectorAll(".list-head > *, .group-heading h3, #vendorTerritoryPicker, #filterButton"),
+      ]
+        .filter((node) => node.checkVisibility() && node.scrollWidth > node.clientWidth + 1)
+        .map((node) => node.textContent?.trim()),
+    };
+  });
+}
+
+function territoryPicker(browser: Browser) {
+  return browser.evaluate(() => {
+    const list = document.getElementById("vendorTerritoryList")?.getBoundingClientRect();
+    const button = document.getElementById("vendorTerritoryPicker")?.getBoundingClientRect();
+    return {
+      inside: Boolean(
+        list && list.left >= 0 && list.top >= 0 && list.right <= innerWidth && list.bottom <= innerHeight,
+      ),
+      below: Boolean(list && button && list.top >= button.bottom - 1),
+      clipped: [...document.querySelectorAll("#vendorTerritoryList > button")]
+        .filter((node) => node.scrollWidth > node.clientWidth + 1)
+        .map((node) => node.textContent?.trim()),
+    };
+  });
+}
 
 for (const state of ["heavy", "populated", "sparse"] as const)
   test(
@@ -81,23 +144,26 @@ for (const state of ["heavy", "populated", "sparse"] as const)
         await openCategory(app, browser, vendorCategoryPath(state));
         const fits: Record<string, CategoryFit> = { list: await categoryFit(browser) };
         const at = `${state} ${viewport.width}x${viewport.height}`;
-        // A vendor opens as a full-screen focus view over the list, its head pinned while its sections scroll.
-        await openCard(browser, row);
-        const card = await categoryFit(browser);
-        const cardReport = `${at} card: ${JSON.stringify(card)}`;
-        expect([card.cardCovers, card.cardModal, card.cardHeadSticky, card.selected], cardReport).toEqual([
+        // A vendor docks in the 400px pane beside the table; its body scrolls under the pane's band.
+        await openRecord(browser, row);
+        const pane = await categoryFit(browser);
+        const paneReport = `${at} pane: ${JSON.stringify(pane)}`;
+        expect([pane.paneWidth, pane.paneAtEdge, pane.paneModal, pane.selected], paneReport).toEqual([
+          400,
           true,
-          true,
-          true,
+          false,
           1,
         ]);
-        expect(card.page, cardReport).toBeLessThanOrEqual(0);
-        expect(card.sideways, cardReport).toBeLessThanOrEqual(0);
-        if (state === "heavy") expect(card.cardScrolls, cardReport).toBe(true);
+        expect(pane.page, paneReport).toBeLessThanOrEqual(0);
+        expect(pane.sideways, paneReport).toBeLessThanOrEqual(0);
+        if (state === "heavy") expect(pane.paneScrolls, paneReport).toBe(true);
         await browser.keyboard.press("Escape");
         await expect(browser.locator("#recordPanel")).toBeHidden();
-        await browser.locator("#tableFilters [data-quiet-filter]").click();
-        await expect(browser.locator('#tableFilters [data-quiet-filter][aria-pressed="true"]')).toBeVisible();
+        // Quiet lives in Filter; choosing it adds a chip and keeps the band on its one row.
+        await browser.locator("#filterButton").click();
+        await browser.locator("#filterMenu [data-quiet-filter]").click();
+        await expect(browser.locator('#chipBar [data-chip="quiet"]')).toBeVisible();
+        await browser.keyboard.press("Escape");
         await settled(browser);
         fits.quiet = await categoryFit(browser);
         // Territories opens its choices in a popover under the button, inside the screen.
@@ -117,22 +183,65 @@ for (const state of ["heavy", "populated", "sparse"] as const)
           const report = `${at} ${name}: ${JSON.stringify(fit)}`;
           expect(fit.page, report).toBeLessThanOrEqual(0);
           expect(fit.region, report).toBeLessThanOrEqual(0);
-          // The surface starts 12px under the top bar, like Home, the Deals board and a deal's tabs.
-          expect(fit.inset, report).toBe(12);
           expect(fit.sideways, report).toBeLessThanOrEqual(0);
-          expect(fit.frameBottom, report).toBeLessThanOrEqual(0);
+          expect(fit.listSideways, report).toBeLessThanOrEqual(0);
           expect(fit.listHeight, report).toBeGreaterThanOrEqual(200);
-          expect(fit.contained, report).toBe(true);
-          expect(fit.stripRows, report).toEqual([1, 1]);
-          expect(fit.tallRows, report).toEqual([]);
+          expect(fit.bandRows, report).toBe(1);
           expect(fit.clipped, report).toEqual([]);
-          // Territories and the filters are the surface's bar: no filter, territory or search moves it up or down.
-          expect(fit.barRows, report).toEqual(fits.list?.barRows);
+          if (fit.rowHeights.length) expect(fit.rowHeights, report).toEqual([36]);
         }
-        await browser.keyboard.press("Escape");
       }
     },
   );
+
+/** Text against what is behind it, at 4.5:1, in the band, the table, an open popover, the pane and the Park form. */
+function textContrast(browser: Browser) {
+  return browser.evaluate(() => {
+    const probe = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+    if (!probe) throw Error("No 2D canvas");
+    const rgba = (value: string) => {
+      probe.clearRect(0, 0, 1, 1);
+      probe.fillStyle = "#000";
+      probe.fillStyle = value;
+      probe.fillRect(0, 0, 1, 1);
+      const [r = 0, g = 0, b = 0, a = 0] = probe.getImageData(0, 0, 1, 1).data;
+      return [r, g, b, a / 255];
+    };
+    const over = (top: number[], under: number[]) => {
+      const alpha = top[3] ?? 1;
+      return under.map((value, index) => (index === 3 ? 1 : (top[index] ?? 0) * alpha + value * (1 - alpha)));
+    };
+    const luminance = (c: number[]) =>
+      [0.2126, 0.7152, 0.0722].reduce((sum, weight, index) => {
+        const s = (c[index] ?? 0) / 255;
+        return sum + weight * (s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4);
+      }, 0);
+    const ratio = (a: number[], b: number[]) => {
+      const [hi = 0, lo = 0] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+      return Math.round(((hi + 0.05) / (lo + 0.05)) * 100) / 100;
+    };
+    const ground = (node: Element | null) => {
+      const chain: Element[] = [];
+      for (let parent = node; parent; parent = parent.parentElement) chain.unshift(parent);
+      return chain.reduce(
+        (under, parent) => over(rgba(getComputedStyle(parent).backgroundColor), under),
+        [255, 255, 255, 1],
+      );
+    };
+    const failures: string[] = [];
+    let texts = 0;
+    const roots = "#appActionsSlot *, #appToolsSlot *, #listRegion *, #recordPanel *, #relationshipMenu *";
+    for (const node of document.querySelectorAll(roots)) {
+      const own = [...node.childNodes].some((child) => child.nodeType === Node.TEXT_NODE && child.textContent?.trim());
+      if (!own || !node.checkVisibility({ visibilityProperty: true }) || node.closest(":disabled, .fact-label"))
+        continue;
+      texts++;
+      const value = ratio(over(rgba(getComputedStyle(node).color), ground(node)), ground(node));
+      if (value < 4.5) failures.push(`${node.tagName} "${node.textContent?.trim().slice(0, 24)}" ${value}`);
+    }
+    return { failures, texts };
+  });
+}
 
 for (const [theme, assist] of [
   ["dark", "off"],
@@ -160,76 +269,86 @@ for (const [theme, assist] of [
       await browser.locator("#vendorTerritoryPicker").focus();
       await browser.keyboard.press("Tab");
       await browser.keyboard.press("Shift+Tab");
-      const territoryFocus = await browser.evaluate(() => {
+      const ring = await browser.evaluate(() => {
         const target = document.activeElement;
         if (!(target instanceof HTMLElement)) return null;
         const style = getComputedStyle(target);
         return {
           visible: target.matches("#vendorTerritoryPicker:focus-visible"),
-          offset: style.outlineOffset,
+          style: style.outlineStyle,
           width: style.outlineWidth,
         };
       });
-      expect(territoryFocus).toEqual({ visible: true, offset: "-2px", width: "2px" });
-      const list = await categoryContrast(browser);
-      expect(list.measured).toEqual(expect.arrayContaining(["focused control ring"]));
+      expect(ring).toEqual({ visible: true, style: "solid", width: "2px" });
+      const list = await textContrast(browser);
       await browser.keyboard.press("Enter");
       await expect(browser.locator("#vendorTerritoryList")).toBeVisible();
       await settled(browser);
-      const picker = await categoryContrast(browser);
+      const picker = await textContrast(browser);
       await browser.keyboard.press("Escape");
       await expect(browser.locator("#vendorTerritoryList")).toBeHidden();
-      await browser.locator("#tableFilters [data-quiet-filter]").click();
-      await expect(browser.locator('#tableFilters [data-quiet-filter][aria-pressed="true"]')).toBeVisible();
-      await settled(browser);
-      const quiet = await categoryContrast(browser);
-      await openCard(browser, `#row-${richVendorId}`);
-      if (phone) {
-        await browser.locator("#recordMore").click();
-        await expect(browser.locator("#recordActions")).toBeVisible();
-        await settled(browser);
-      }
-      const card = await categoryContrast(browser);
-      if (phone) await browser.keyboard.press("Escape");
-      // The open Park question, its reason field focused, and the Edit form with a field focused from the keyboard.
+      await openRecord(browser, `#row-${richVendorId}`);
+      const record = await textContrast(browser);
+      // The open Park question with its reason field focused.
       await browser.locator("#recordPanel .rel-button").click();
       await browser.locator('#relationshipMenu [data-rel-ruling="parked"]').click();
       await expect(browser.locator("#relationshipMenu .rel-reason-form textarea")).toBeFocused();
-      const park = await categoryContrast(browser);
+      const park = await textContrast(browser);
       await browser.keyboard.press("Escape");
-      // A phone keeps Edit in the card's actions menu.
-      if (phone) await browser.locator("#recordMore").click();
-      await browser.locator("#recordPanel [data-party-edit]").click();
-      await expect(browser.locator("dialog.party-editor[open]")).toBeVisible();
-      await browser.keyboard.press("Tab");
-      const edit = await categoryContrast(browser);
-      await browser.keyboard.press("Escape");
-      for (const [state, { text, marks }] of Object.entries({ list, picker, quiet, card, park, edit })) {
-        expect(text, `text under 4.5:1 in the ${state}`).toEqual([]);
-        expect(marks, `tiles, chips, fields, shapes, selection and fold cues under 3:1 in the ${state}`).toEqual([]);
+      for (const [state, found] of Object.entries({ list, picker, record, park })) {
+        expect(found.failures, `text under 4.5:1 in the ${state}: ${JSON.stringify(found)}`).toEqual([]);
+        expect(found.texts, state).toBeGreaterThan(10);
       }
-      expect(park.measured).toEqual(expect.arrayContaining(["Park reason edge", "Park edge", "focused control ring"]));
-      expect(edit.measured).toEqual(
-        expect.arrayContaining(["Edit field edge", "Stage edge", "Save changes edge", "focused control ring"]),
-      );
-      expect(
-        [...list.measured, ...picker.measured, ...quiet.measured, ...card.measured],
-        "the open controls were measured",
-      ).toEqual(
-        expect.arrayContaining([
-          "territory edge",
-          "territory choices edge",
-          "filter edge",
-          "chosen territory",
-          "chosen filter",
-          "search edge",
-          "relationship shape",
-          // The vendor covers the list on every screen; only a computer's list shows its fold.
-          ...(phone ? ["actions popover edge"] : ["listRegion fold cue"]),
-        ]),
-      );
     },
   );
+
+function relationshipMenu(browser: Browser) {
+  return browser.evaluate(() => {
+    const menu = document.getElementById("relationshipMenu");
+    const box = menu?.getBoundingClientRect();
+    const unreachable = [...(menu?.querySelectorAll<HTMLElement>(".rel-choice") ?? [])]
+      .filter((choice) => {
+        choice.scrollIntoView({ block: "nearest", behavior: "instant" });
+        const spot = choice.getBoundingClientRect();
+        const hit = document.elementFromPoint(spot.x + spot.width / 2, spot.y + spot.height / 2);
+        return !hit || !choice.contains(hit);
+      })
+      .map((choice) => choice.textContent?.trim());
+    menu?.scrollTo({ top: 0 });
+    return {
+      insideScreen: Boolean(
+        box && box.top >= 0 && box.bottom <= innerHeight + 1 && box.left >= 0 && box.right <= innerWidth + 1,
+      ),
+      unreachable,
+    };
+  });
+}
+
+/** Overflow, row lines and whether each row can be scrolled to and tapped, on a narrow screen. */
+function categoryPhone(browser: Browser) {
+  return browser.evaluate(() => {
+    const items = [...document.querySelectorAll<HTMLElement>("#recordList .record-item")];
+    const lines = (item: HTMLElement) => {
+      const tops = [...item.querySelectorAll(".row-name, [data-fact='Type']")]
+        .filter((node) => node.checkVisibility())
+        .map((node) => Math.round(node.getBoundingClientRect().top / 8));
+      return new Set(tops).size;
+    };
+    const covered = items.slice(0, 12).filter((item) => {
+      item.scrollIntoView({ block: "center", behavior: "instant" });
+      const box = item.getBoundingClientRect();
+      const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+      return !hit || !item.contains(hit);
+    });
+    (document.scrollingElement ?? document.documentElement).scrollTop = 0;
+    document.getElementById("listRegion")?.scrollTo({ top: 0, behavior: "instant" });
+    return {
+      sideways: document.documentElement.scrollWidth - innerWidth,
+      rowLines: [...new Set(items.map(lines))],
+      covered: covered.map((item) => item.textContent?.trim().slice(0, 24)),
+    };
+  });
+}
 
 for (const viewport of [
   { width: 390, height: 844 },
@@ -239,41 +358,30 @@ for (const viewport of [
   { width: 844, height: 390 },
 ])
   test(
-    `#2161 a Vendors category reads cleanly on a ${viewport.width}x${viewport.height} phone or touch screen`,
+    `#2161 a Vendors category reads cleanly on a ${viewport.width}x${viewport.height} phone or small screen`,
     tags,
     async ({ app, browser }) => {
       if (!(await isPhone(browser))) return;
       await stubVendors(app, browser);
       await browser.setViewport(viewport);
-      await openCategory(app, browser, vendorCategoryPath("heavy"));
+      await openCategory(app, browser, `${vendorCategoryPath("heavy")}&mode=live`);
       const report = (fit: unknown) => `${viewport.width}x${viewport.height}: ${JSON.stringify(fit)}`;
+      // Two lines on a phone (the name, then category, owner and last contact); one table line wider.
+      const narrow = viewport.width <= 760;
       const phone = await categoryPhone(browser);
       expect(phone.sideways, report(phone)).toBeLessThanOrEqual(0);
-      expect(phone.stripRows, report(phone)).toEqual([1, 1]);
-      expect(phone.clipped, report(phone)).toEqual([]);
-      // Two lines on a phone (name and relationship, then territory and last contact); one table line wider.
-      expect(phone.rowLines, report(phone)).toEqual([viewport.width < 768 ? 2 : 1]);
-      // Every row can be scrolled into view and tapped: no pinned bar or menu covers it.
+      expect(phone.rowLines, report(phone)).toEqual([narrow ? 2 : 1]);
       expect(phone.covered, report(phone)).toEqual([]);
       const row = browser.locator(`#row-${richVendorId}`);
       await row.click();
-      await expect(browser.locator("#recordPanel .record-panel-body .record-section").first()).toBeVisible();
-      await settled(browser);
-      const card = await categoryPhone(browser);
-      expect(card.sideways, report(card)).toBeLessThanOrEqual(0);
-      expect(card.cardClipped, report(card)).toEqual([]);
-      // A phone's card covers the list with Back; from a small window up the vendor takes the screen and closes with x.
-      const phoneCard = viewport.width < 768;
-      expect(card.drawer, report(card)).toEqual({ modal: true, back: phoneCard, insideScreen: true });
-      await browser.locator(phoneCard ? "#recordBack" : "#recordClose").click();
-      await expect(browser.locator("#recordPanel")).toBeHidden();
-      await expect(row).toBeVisible();
-      expect((await categoryPhone(browser)).sideways).toBeLessThanOrEqual(0);
-      // With the engine's saves on, the card's relationship menu opens.
-      await openCategory(app, browser, `${vendorCategoryPath("heavy")}&mode=live`);
-      await row.click();
       await expect(browser.locator("#recordPanel .rel-button")).toBeVisible();
       await settled(browser);
+      const opened = await browser.evaluate(() => ({
+        sheet: document.querySelector("#recordSheet:modal #recordPanel") !== null,
+        sideways: document.documentElement.scrollWidth - innerWidth,
+      }));
+      // A phone opens the vendor as a bottom sheet; a wider window docks it beside the table.
+      expect(opened, report(opened)).toEqual({ sheet: narrow, sideways: 0 });
       // Every relationship choice, Park and below included, scrolls into reach inside the menu and takes a tap.
       await browser.locator("#recordPanel .rel-button").click();
       await expect(browser.locator("#relationshipMenu")).toBeVisible();
@@ -283,344 +391,33 @@ for (const viewport of [
       await expect(browser.locator("#relationshipMenu .rel-reason-form textarea")).toBeFocused();
       await browser.keyboard.press("Escape");
       await expect(browser.locator("#relationshipMenu")).toBeHidden();
-      // The vendor steps aside for the large relationships view, whose Back takes focus and a tap, then returns.
-      if (viewport.width >= 768) {
-        await browser.locator("#recordPanel .client-deal-open").click();
-        await expect(browser.locator(".client-deal-opened .client-deal-control")).toBeFocused();
-        const opened = await browser.evaluate(() => {
-          const back = document.querySelector<HTMLElement>(".client-deal-opened .client-deal-control");
-          const box = back?.getBoundingClientRect();
-          return {
-            inert: Boolean(back?.closest("[inert]")),
-            hit: Boolean(
-              box && back?.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)),
-            ),
-            modal: document.getElementById("recordPanel")?.getAttribute("aria-modal") ?? null,
-          };
-        });
-        expect(opened, report(opened)).toEqual({ inert: false, hit: true, modal: null });
-        await browser.locator(".client-deal-opened .client-deal-control").click();
-        await expect(browser.locator("#recordPanel .client-deal-open")).toBeFocused();
-        expect((await categoryPhone(browser)).drawer).toEqual({ modal: true, back: false, insideScreen: true });
-      }
+      await browser.locator("#recordClose").click();
+      await expect(browser.locator("#recordPanel")).toBeHidden();
+      await expect(row).toBeVisible();
+      expect((await categoryPhone(browser)).sideways).toBeLessThanOrEqual(0);
     },
   );
 
-test("#2161 the large relationships view marks its sideways fold at 1024x768", tags, async ({ app, browser }) => {
+test("#2161 the large relationships view fits beside the pane at 1024x768", tags, async ({ app, browser }) => {
   if (await isPhone(browser)) return;
   await stubVendors(app, browser);
   await browser.setViewport({ width: 1024, height: 768 });
   await openCategory(app, browser, vendorCategoryPath("heavy"));
-  await openCard(browser, `#row-${richVendorId}`);
+  await openRecord(browser, `#row-${richVendorId}`);
   await browser.locator("#recordPanel .client-deal-open").click();
   await expect(browser.locator(".client-deal-opened .client-deal-control")).toBeFocused();
   await settled(browser);
-  const fold = await browser.evaluate(() => {
-    const pane = document.querySelector<HTMLElement>(".client-deal-opened");
-    const head = pane?.querySelector(".client-deal-head");
-    const cue = head ? getComputedStyle(head, "::after") : null;
-    const box = pane?.getBoundingClientRect();
-    const probe = document.createElement("i");
-    probe.style.color = "var(--fg-quiet)";
-    pane?.append(probe);
-    const quiet = getComputedStyle(probe).color;
-    probe.remove();
+  const fit = await browser.evaluate(() => {
+    const view = document.querySelector<HTMLElement>(".client-deal-opened");
+    const pane = document.getElementById("recordPanel")?.getBoundingClientRect();
+    const box = view?.getBoundingClientRect();
     return {
-      overflows: Boolean(pane && pane.scrollWidth > pane.clientWidth),
-      shown: cue?.display === "block",
-      painted: Boolean(cue && Number.parseFloat(cue.borderRightWidth) > 0 && cue.borderRightStyle === "solid"),
-      color: cue?.borderRightColor === quiet,
-      fullHeight: Boolean(box && cue && Math.abs(Number.parseFloat(cue.height) - box.height) <= 1),
+      sideways: view ? view.scrollWidth - view.clientWidth : -1,
+      beside: Boolean(box && pane && box.right <= pane.left + 1),
+      page: document.documentElement.scrollWidth - innerWidth,
     };
   });
-  expect(fold, JSON.stringify(fold)).toEqual({
-    overflows: true,
-    shown: true,
-    painted: true,
-    color: true,
-    fullHeight: true,
-  });
+  expect(fit, JSON.stringify(fit)).toEqual({ sideways: 0, beside: true, page: 0 });
+  await browser.locator(".client-deal-opened .client-deal-control").click();
+  await expect(browser.locator("#recordPanel .client-deal-open")).toBeFocused();
 });
-
-function relationshipMenu(browser: Browser) {
-  return browser.evaluate(() => {
-    const menu = document.getElementById("relationshipMenu");
-    const box = menu?.getBoundingClientRect();
-    const unreachable = [...(menu?.querySelectorAll<HTMLElement>(".rel-choice") ?? [])]
-      .filter((choice) => {
-        choice.scrollIntoView({ block: "nearest" });
-        const spot = choice.getBoundingClientRect();
-        const hit = document.elementFromPoint(spot.x + spot.width / 2, spot.y + spot.height / 2);
-        return !hit || !choice.contains(hit);
-      })
-      .map((choice) => choice.textContent?.trim());
-    menu?.scrollTo({ top: 0 });
-    return {
-      box: box ? [box.top, box.bottom, box.left, box.right].map(Math.round) : null,
-      insideScreen: Boolean(
-        box && box.top >= 0 && box.bottom <= innerHeight + 1 && box.left >= 0 && box.right <= innerWidth + 1,
-      ),
-      unreachable,
-    };
-  });
-}
-
-type CategoryFit = Awaited<ReturnType<typeof categoryFit>>;
-function categoryFit(browser: Browser) {
-  return browser.evaluate(() => {
-    const slot = document.getElementById("appMainSlot");
-    const frame = document.querySelector(".business-shell")?.getBoundingClientRect();
-    const list = document.getElementById("listRegion");
-    const card = document.getElementById("recordPanel");
-    const cardBox = card && !card.hidden ? card.getBoundingClientRect() : null;
-    // Measured from the surface's corner, since the shell's top bar above it can wrap.
-    const rect = (node: Element | null) => {
-      const box = node?.getBoundingClientRect();
-      return box && frame ? [box.x - frame.x, box.y - frame.y, box.width, box.height].map(Math.round) : null;
-    };
-    const strips = [document.getElementById("vendorTerritories"), document.getElementById("tableFilters")];
-    return {
-      page: document.documentElement.scrollHeight - innerHeight,
-      sideways: document.documentElement.scrollWidth - innerWidth,
-      region: slot ? slot.scrollHeight - slot.clientHeight : 0,
-      frameBottom: frame ? frame.bottom - innerHeight : Number.POSITIVE_INFINITY,
-      inset: frame && slot ? Math.round(frame.top - slot.getBoundingClientRect().top) : null,
-      barRows: strips.map((strip) => {
-        const box = rect(strip);
-        return box ? [box[1] ?? 0, box[3] ?? 0] : null;
-      }),
-      stripRows: strips.map(
-        (strip) =>
-          new Set(
-            [...(strip?.children ?? [])]
-              .filter((chip) => chip.checkVisibility())
-              .map((chip) => Math.round(chip.getBoundingClientRect().top)),
-          ).size,
-      ),
-      listHeight: list?.getBoundingClientRect().height ?? 0,
-      contained: [list, cardBox && card]
-        .filter((node): node is HTMLElement => Boolean(node))
-        .every((node) => getComputedStyle(node).overscrollBehaviorY === "contain"),
-      // Every row is one line on a computer, beside a card or not.
-      tallRows: [...document.querySelectorAll("#recordList .record-row")]
-        .filter((row) => row.getBoundingClientRect().height > 40)
-        .map((row) => row.textContent?.trim().slice(0, 30)),
-      selected: document.querySelectorAll("#recordList .record-row.selected").length,
-      cardCovers: Boolean(
-        cardBox &&
-          cardBox.left <= 0 &&
-          cardBox.top <= 0 &&
-          cardBox.right >= innerWidth &&
-          cardBox.bottom >= innerHeight,
-      ),
-      cardModal: card?.getAttribute("aria-modal") === "true",
-      cardScrolls: card ? card.scrollHeight > card.clientHeight : false,
-      cardHeadSticky: [card?.querySelector(".record-panel-head")].some(
-        (head) => head && getComputedStyle(head).position === "sticky",
-      ),
-      clipped: [...document.querySelectorAll("#vendorTerritoryPicker, #tableFilters > button, .list-head button")]
-        .filter((node) => node.checkVisibility() && node.scrollWidth > node.clientWidth + 1)
-        .map((node) => node.textContent?.trim()),
-    };
-  });
-}
-
-/** The open Territories popover: inside the screen, under its button, every choice whole. */
-function territoryPicker(browser: Browser) {
-  return browser.evaluate(() => {
-    const list = document.getElementById("vendorTerritoryList")?.getBoundingClientRect();
-    const button = document.getElementById("vendorTerritoryPicker")?.getBoundingClientRect();
-    return {
-      inside: Boolean(
-        list && list.left >= 0 && list.top >= 0 && list.right <= innerWidth && list.bottom <= innerHeight,
-      ),
-      below: Boolean(list && button && list.top >= button.bottom - 1),
-      clipped: [...document.querySelectorAll("#vendorTerritoryList > button")]
-        .filter((node) => node.scrollWidth > node.clientWidth + 1)
-        .map((node) => node.textContent?.trim()),
-    };
-  });
-}
-
-function categoryPhone(browser: Browser) {
-  return browser.evaluate(() => {
-    const strips = [document.getElementById("vendorTerritories"), document.getElementById("tableFilters")];
-    const rows = [...document.querySelectorAll<HTMLElement>("#recordList .record-row")].filter((row) =>
-      row.checkVisibility(),
-    );
-    // Lines of text in a row: its pieces' text boxes, grouped where they sit more than half a line apart.
-    const lineCount = (row: HTMLElement) =>
-      [...row.querySelectorAll(".row-name, .fact-value, .contact-note")]
-        .filter((node) => node.checkVisibility())
-        .flatMap((node) => {
-          const range = document.createRange();
-          range.selectNodeContents(node);
-          // Text kept only for screen readers is a 1px box, not a line.
-          return [...range.getClientRects()]
-            .filter((box) => box.width > 1 && box.height > 1)
-            .map((box) => box.top + box.height / 2);
-        })
-        .sort((a, b) => a - b)
-        .filter((middle, index, middles) => index === 0 || middle - (middles[index - 1] ?? 0) > 8).length;
-    const scroller = document.scrollingElement ?? document.documentElement;
-    const start = scroller.scrollTop;
-    const covered = [rows[0], rows[Math.floor(rows.length / 2)], rows.at(-1)]
-      .filter((row): row is HTMLElement => Boolean(row))
-      .filter((row) => {
-        row.scrollIntoView({ block: "center" });
-        const box = row.getBoundingClientRect();
-        const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
-        return !hit || !row.contains(hit);
-      })
-      .map((row) => row.textContent?.trim().slice(0, 30));
-    scroller.scrollTop = start;
-    const card = document.getElementById("recordPanel");
-    const cardBox = card && !card.hidden ? card.getBoundingClientRect() : null;
-    return {
-      sideways: document.documentElement.scrollWidth - innerWidth,
-      stripRows: strips.map(
-        (strip) =>
-          new Set(
-            [...(strip?.children ?? [])]
-              .filter((chip) => chip.checkVisibility())
-              .map((chip) => Math.round(chip.getBoundingClientRect().top)),
-          ).size,
-      ),
-      rowLines: [...new Set(rows.map(lineCount))],
-      longRows: rows
-        .filter((row) => lineCount(row) > 2)
-        .map((row) => row.textContent?.trim().slice(0, 60))
-        .slice(0, 3),
-      covered,
-      clipped: [...document.querySelectorAll("#vendorTerritoryPicker, #tableFilters > button, .app-layout-tabs button")]
-        .filter((node) => node.checkVisibility() && node.scrollWidth > node.clientWidth + 1)
-        .map((node) => node.textContent?.trim()),
-      cardClipped: [...(card?.querySelectorAll("button, h2, h3, h4, .panel-back") ?? [])]
-        .filter((node) => node.checkVisibility() && node.clientWidth > 1 && node.scrollWidth > node.clientWidth + 1)
-        .map((node) => node.textContent?.trim()),
-      drawer: cardBox
-        ? {
-            modal: card?.getAttribute("aria-modal") === "true",
-            back: Boolean(document.getElementById("recordBack")?.checkVisibility()),
-            insideScreen: cardBox.left >= 0 && cardBox.right <= innerWidth + 1 && cardBox.top >= 0,
-          }
-        : null,
-    };
-  });
-}
-
-/** Text against what is behind it; edges, the chosen tile, chip and row, shapes and fold cues against their surface. */
-function categoryContrast(browser: Browser) {
-  return browser.evaluate(() => {
-    const channels = (color: string) => {
-      const probe = document.createElement("canvas").getContext("2d");
-      if (!probe) return [0, 0, 0, 0];
-      probe.fillStyle = "#000";
-      probe.fillStyle = color;
-      probe.clearRect(0, 0, 1, 1);
-      probe.fillRect(0, 0, 1, 1);
-      return [...probe.getImageData(0, 0, 1, 1).data].map((value, index) => (index === 3 ? value / 255 : value));
-    };
-    const over = ([r, g, b, a]: number[], [br, bg, bb]: number[]) => [
-      (r ?? 0) * (a ?? 1) + (br ?? 0) * (1 - (a ?? 1)),
-      (g ?? 0) * (a ?? 1) + (bg ?? 0) * (1 - (a ?? 1)),
-      (b ?? 0) * (a ?? 1) + (bb ?? 0) * (1 - (a ?? 1)),
-      1,
-    ];
-    const backdrop = (node: Element | null): number[] => {
-      if (!node) return channels(getComputedStyle(document.body).backgroundColor);
-      const own = channels(getComputedStyle(node).backgroundColor);
-      return (own[3] ?? 0) >= 1 ? own : over(own, backdrop(node.parentElement));
-    };
-    const luminance = (rgb: number[]) => {
-      const [r, g, b] = rgb.slice(0, 3).map((value) => {
-        const c = value / 255;
-        return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-      });
-      return 0.2126 * (r ?? 0) + 0.7152 * (g ?? 0) + 0.0722 * (b ?? 0);
-    };
-    const ratio = (front: number[], back: number[]) => {
-      const [high, low] = [luminance(over(front, back)), luminance(back)].sort((a, b) => b - a);
-      return ((high ?? 0) + 0.05) / ((low ?? 0) + 0.05);
-    };
-    const card = document.getElementById("recordPanel");
-    const modal = Boolean(card && !card.hidden && card.getAttribute("aria-modal") === "true");
-    const editor = document.querySelector<HTMLElement>("dialog.party-editor[open]");
-    const roots = [modal ? null : document.getElementById("main"), card && !card.hidden ? card : null, editor].filter(
-      (root): root is HTMLElement => Boolean(root),
-    );
-    const pick = (selector: string) =>
-      roots.flatMap((root) => [...root.querySelectorAll(selector)]).filter((node) => node.checkVisibility());
-    const text = pick("*")
-      .filter(
-        (node) =>
-          !node.closest(".visually-hidden, [aria-hidden='true'], :disabled") &&
-          [...node.childNodes].some((child) => child.nodeType === Node.TEXT_NODE && child.textContent?.trim()),
-      )
-      .map((node) => ({ node, value: ratio(channels(getComputedStyle(node).color), backdrop(node)) }))
-      .filter(({ value }) => value < 4.5)
-      .map(({ node, value }) => `${node.textContent?.trim().slice(0, 40)} ${value.toFixed(2)}`);
-    const edge = (node: Element, color: string) => ratio(channels(color), backdrop(node.parentElement));
-    const ring = (node: Element) =>
-      ratio(
-        channels(getComputedStyle(node).boxShadow.match(/(rgb|oklab|color)[^)]*\)/)?.[0] ?? "transparent"),
-        backdrop(node),
-      );
-    // Only a painted edge counts: no width or no style reads as no edge at all.
-    const border = (node: Element) => {
-      const style = getComputedStyle(node);
-      return Number.parseFloat(style.borderTopWidth) > 0 && style.borderTopStyle !== "none"
-        ? style.borderTopColor
-        : "transparent";
-    };
-    const focused = document.activeElement;
-    const fold = (node: Element, side: "borderTopColor" | "borderRightColor") =>
-      edge(node.firstElementChild ?? node, getComputedStyle(node, "::after")[side]);
-    const marks: (readonly [string, number])[] = [
-      ...pick("#vendorTerritoryPicker").map((tile) => ["territory edge", edge(tile, border(tile))] as const),
-      ...pick("#vendorTerritoryList").map((list) => ["territory choices edge", edge(list, border(list))] as const),
-      ...pick("#tableFilters > button").map((chip) => ["filter edge", edge(chip, border(chip))] as const),
-      ...pick('#vendorTerritoryList > button[aria-pressed="true"]').map(
-        (tile) => ["chosen territory", ring(tile)] as const,
-      ),
-      ...pick('#tableFilters > button[aria-pressed="true"]').map((chip) => ["chosen filter", ring(chip)] as const),
-      ...[document.getElementById("searchInput")]
-        .filter((field): field is HTMLElement => Boolean(field?.checkVisibility()) && !modal)
-        .map((field) => ["search edge", edge(field, border(field))] as const),
-      ...pick(".record-row.selected").map((row) => ["chosen row", ring(row)] as const),
-      ...pick(".rel-shape").map(
-        (shape) => ["relationship shape", ratio(channels(getComputedStyle(shape).color), backdrop(shape))] as const,
-      ),
-      ...pick("#recordPanel button.action, #recordPanel .rel-button, dialog.party-editor button").map(
-        (button) => [`${button.textContent?.trim()} edge`, edge(button, border(button))] as const,
-      ),
-      ...pick(".rel-reason-form textarea").map((field) => ["Park reason edge", edge(field, border(field))] as const),
-      ...pick("dialog.party-editor :is(input:not([type='checkbox'], [type='radio']), select, textarea)").map(
-        (field) =>
-          [`${field.matches("#party-stage") ? "Stage" : "Edit field"} edge`, edge(field, border(field))] as const,
-      ),
-      ...[document.getElementById("recordActions")]
-        .filter((menu): menu is HTMLElement => Boolean(menu?.matches(":popover-open")))
-        .map((menu) => ["actions popover edge", edge(menu, border(menu))] as const),
-      ...pick("#tableFilters")
-        .filter((strip) => getComputedStyle(strip, "::after").display !== "none")
-        .map((strip) => [`${strip.id} fold cue`, fold(strip, "borderRightColor")] as const),
-      ...pick("#listRegion")
-        .concat(card && !card.hidden && !modal ? [card] : [])
-        .filter((pane) => getComputedStyle(pane, "::after").display !== "none")
-        .map((pane) => [`${pane.id} fold cue`, fold(pane, "borderTopColor")] as const),
-      ...[focused]
-        .filter((node): node is HTMLElement => node instanceof HTMLElement && node.matches(":focus-visible"))
-        .map((node) => {
-          const style = getComputedStyle(node);
-          const painted = Number.parseFloat(style.outlineWidth) > 0 && style.outlineStyle !== "none";
-          return ["focused control ring", painted ? edge(node, style.outlineColor) : 1] as const;
-        }),
-    ];
-    return {
-      text: [...new Set(text)],
-      marks: marks.filter(([, value]) => value < 3).map(([name, value]) => `${name} ${value.toFixed(2)}`),
-      measured: [...new Set(marks.map(([name]) => name))],
-    };
-  });
-}

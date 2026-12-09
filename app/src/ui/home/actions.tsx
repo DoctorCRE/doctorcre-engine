@@ -1,60 +1,77 @@
-import { useState, useSyncExternalStore } from "react";
+import { useLayoutEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { formatCentralWeekday, formatFullCentralDate, isReplyQueueItem, type MovesFilter } from "./bento.ts";
-import type { InboxItem } from "./inbox";
+import { formatClock } from "../primitives/formatters.ts";
+import { formatFullCentralDate } from "./bento.ts";
 
-// On a computer the date and actions join the top bar, so the first task starts in the fold (flows B1).
-const wideTopbar = "(min-width: 1024px)";
-function subscribeWide(change: () => void) {
-  const query = matchMedia(wideTopbar);
-  query.addEventListener("change", change);
-  return () => query.removeEventListener("change", change);
-}
-function topbarSlot() {
-  if (!matchMedia(wideTopbar).matches) return null;
-  const topbar = document.getElementById("appTopbar");
-  if (!topbar) return null;
-  let slot = topbar.querySelector<HTMLElement>(":scope > .home-topbar-slot");
-  if (!slot) {
-    slot = document.createElement("div");
-    slot.className = "home-topbar-slot";
-    topbar.querySelector(".app-layout-title")?.after(slot);
-  }
-  return slot.isConnected ? slot : null;
-}
-
-const dateIconMonth = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short" });
-const dateIconDay = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", day: "numeric" });
-
-/** Today's month and day on a calendar page that opens Calendar. */
-function CalendarDateIcon({ today }: { today: string }) {
-  const parsed = Date.parse(today);
-  if (!Number.isFinite(parsed)) return null;
-  const date = new Date(parsed);
-  const month = dateIconMonth.format(date);
-  const day = dateIconDay.format(date);
-  // The link's name holds the date it shows, so speaking the visible date selects it.
+export function HomeActions({
+  today,
+  expanded,
+  toggleSchedule,
+  updatedAt,
+  refreshing,
+  refresh,
+}: {
+  today: string;
+  expanded?: boolean;
+  toggleSchedule?: () => void;
+  updatedAt?: number;
+  refreshing?: boolean;
+  refresh?: () => void;
+}) {
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
+  const [statusSlot] = useState(() => document.getElementById("appFreshnessSlot"));
+  useLayoutEffect(() => {
+    const title = document.querySelector("#appTopbar .app-layout-title");
+    if (!title) return;
+    const host = document.createElement("div");
+    host.className = "home-topbar-slot";
+    title.after(host);
+    setSlot(host);
+    return () => host.remove();
+  }, []);
+  const status =
+    statusSlot && refresh && updatedAt
+      ? createPortal(
+          <>
+            <button
+              type="button"
+              className="app-status-refresh"
+              aria-label="Refresh Home"
+              disabled={refreshing}
+              onClick={refresh}
+            >
+              <svg className="app-shell-icon app-refresh-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M21 12a9 9 0 1 1-2.64-6.36L21 8m0-5v5h-5" />
+              </svg>
+            </button>
+            <time dateTime={new Date(updatedAt).toISOString()}>Updated {formatClock(new Date(updatedAt))}</time>
+          </>,
+          statusSlot,
+        )
+      : null;
   return (
-    <a className="home-date-icon" href="/calendar" aria-label={`Calendar, ${month} ${day}`}>
-      <span className="home-date-icon-month">{month}</span> <span className="home-date-icon-day">{day}</span>
-    </a>
+    <>
+      {status}
+      {slot &&
+        createPortal(
+          <>
+            <time dateTime={today}>{formatFullCentralDate(today)}</time>
+            {toggleSchedule && (
+              <button
+                type="button"
+                className="v2-btn v2-btn--quiet home-schedule-toggle"
+                aria-expanded={expanded}
+                aria-controls="home-schedule"
+                onClick={toggleSchedule}
+              >
+                Today's Schedule
+              </button>
+            )}
+          </>,
+          slot,
+        )}
+    </>
   );
-}
-
-export function HomeActions({ today, inert = false }: { today: string; inert?: boolean }) {
-  const slot = useSyncExternalStore(subscribeWide, topbarSlot, () => null);
-  const actions = (
-    <section aria-label="Home actions" className="home-utility" inert={inert || undefined}>
-      <div className="home-utility-date">
-        {/* The calendar page beside it shows the month and day, so the visible words name only the weekday. */}
-        <h1 tabIndex={-1} aria-label={formatFullCentralDate(today)}>
-          <time dateTime={today}>{formatCentralWeekday(today)}</time>
-        </h1>
-        <CalendarDateIcon today={today} />
-      </div>
-    </section>
-  );
-  return slot ? createPortal(actions, slot) : actions;
 }
 
 /** Covering the other partner's Home sits in the account menu's Workspace group, out of the top bar. */
@@ -64,7 +81,7 @@ export function CoverMenuItem({ partner, disabled, cover }: { partner: string; d
   return createPortal(
     <button
       type="button"
-      className="home-cover-entry"
+      className="v2-menu-item home-cover-entry"
       disabled={disabled}
       onClick={() => {
         document.getElementById("accountMenu")?.setAttribute("hidden", "");
@@ -72,51 +89,12 @@ export function CoverMenuItem({ partner, disabled, cover }: { partner: string; d
         cover();
       }}
     >
+      {/* Lucide users, matching the account menu's icon column. */}
+      <svg className="app-shell-icon" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0zM22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" />
+      </svg>
       Cover {partner}
     </button>,
     group,
-  );
-}
-
-export type QueueFilter = "all" | "reply" | "doc";
-
-export function inQueue(item: InboxItem, filter: QueueFilter) {
-  if (filter === "all") return true;
-  if (isReplyQueueItem(item)) return filter === "reply";
-  return filter === "doc";
-}
-
-export function QueueFilters({ active, select }: { active: QueueFilter; select: (filter: QueueFilter) => void }) {
-  const filters: [QueueFilter, string][] = [
-    ["all", "All"],
-    ["reply", "Replies"],
-    ["doc", "Doc"],
-  ];
-  return (
-    <fieldset className="home-queue-filters" aria-label="Filter Action Queue">
-      {filters.map(([filter, label]) => (
-        <button type="button" key={filter} aria-pressed={active === filter} onClick={() => select(filter)}>
-          {label}
-        </button>
-      ))}
-    </fieldset>
-  );
-}
-
-export function MovesFilters({ active, select }: { active: MovesFilter; select: (filter: MovesFilter) => void }) {
-  const filters: [MovesFilter, string][] = [
-    ["all", "All"],
-    ["late", "Late"],
-    ["today", "Today"],
-    ["no_date", "No date"],
-  ];
-  return (
-    <fieldset className="home-queue-filters" aria-label="Filter Your Moves">
-      {filters.map(([filter, label]) => (
-        <button type="button" key={filter} aria-pressed={active === filter} onClick={() => select(filter)}>
-          {label}
-        </button>
-      ))}
-    </fieldset>
   );
 }
