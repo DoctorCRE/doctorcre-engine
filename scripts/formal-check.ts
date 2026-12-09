@@ -150,7 +150,9 @@ function modelDrift(repoRoot: string, model: FormalModel): Drift {
 
 async function downloadJar(jar: string): Promise<void> {
 	mkdirSync(path.dirname(jar), { recursive: true });
-	const response = await fetch(TLA2TOOLS_URL);
+	const response = await fetch(TLA2TOOLS_URL, {
+		signal: AbortSignal.timeout(120_000),
+	});
 	if (!response.ok)
 		throw new Error(`download failed with HTTP ${response.status}`);
 	const partial = `${jar}.${process.pid}.download`;
