@@ -201,36 +201,31 @@ for (const width of [390, 1440])
           response.request().postDataJSON().params.name === "read-invoice-tracker" &&
           response.status() === 503,
       ),
-      page.locator("#refreshInvoices").click(),
+      page.locator("#appSyncRefresh").click(),
     ]);
     await page.getByText("Invoices unavailable", { exact: true }).waitFor();
     assert.equal(await page.locator("[data-invoice]").count(), 0);
     fail = false;
     paid.received_on = validDate;
-    await page.locator("#refreshInvoices").focus();
+    await page.locator("#appSyncRefresh").focus();
     await page.keyboard.press("Enter");
     await page.locator("[data-invoice]").first().waitFor();
-    assert.equal(await page.locator("#refreshInvoices").evaluate((n) => n === document.activeElement), true);
+    assert.equal(await page.locator("#appSyncRefresh").evaluate((n) => n === document.activeElement), true);
     assert.equal(await page.locator("[data-invoice]").count(), 6);
     await page.locator("[data-invoice]").first().click();
     paid.received_on = "2026-03-01";
+    await page.locator("#openInvoicePayment").click();
     await page.locator("#markInvoicePaid").click();
     await page.getByText("Payment not sent. Current invoice could not be verified.", { exact: true }).waitFor();
     assert.equal(writes, 0);
     await page.locator("#closeInvoiceDetail").click();
     paid.received_on = paid.commission_invoiced_on;
-    await page.locator("#refreshInvoices").click();
+    await page.locator("#appSyncRefresh").click();
     await page.locator('[data-status="paid"]').click();
     await page.waitForFunction(() => document.querySelector(".row-age")?.textContent.startsWith("0"));
     await page.locator("[data-invoice]").click();
-    assert.equal(
-      await page
-        .locator("#invoiceDetailFacts .invoice-detail-facts > div")
-        .filter({ hasText: "Days to payment" })
-        .locator("strong")
-        .textContent(),
-      "0",
-    );
+    assert.equal(await page.locator("#invoiceAgeLabel").textContent(), "Days to payment");
+    assert.equal(await page.locator("#invoiceAge").textContent(), "0");
     assert.equal(
       await page.getByRole("link", { name: "Open deal", exact: true }).getAttribute("href"),
       "/deals?deal=demo-invoice-deal-5",
@@ -238,15 +233,15 @@ for (const width of [390, 1440])
     await page.locator("#closeInvoiceDetail").click();
     assert.equal(await page.locator("[data-invoice]").evaluate((n) => n === document.activeElement), true);
     paid.received_on = "2026-03-01";
-    await page.locator("#refreshInvoices").click();
+    await page.locator("#appSyncRefresh").click();
     await page.getByText("Invoices temporarily unavailable", { exact: true }).waitFor();
     assert.equal(await page.locator("[data-invoice]").count(), 1);
     paid.received_on = validDate;
     fail = true;
-    await page.locator("#refreshInvoices").click();
+    await page.locator("#appSyncRefresh").click();
     assert.equal(await page.locator("[data-invoice]").count(), 1);
     fail = false;
-    await page.locator("#refreshInvoices").click();
+    await page.locator("#appSyncRefresh").click();
     await page.waitForFunction(() => document.querySelector<HTMLElement>("#invoiceNotice")?.hidden);
     await page.waitForFunction(() => document.querySelector(".row-age")?.textContent.startsWith("16"));
     assert.equal(writes, 0);

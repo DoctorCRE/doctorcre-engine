@@ -9,47 +9,76 @@
 <link rel="stylesheet" href="/css/primitives.css">
 <link rel="stylesheet" href="/css/system.css">
 <link rel="stylesheet" href="/css/app-shell.css"><link rel="stylesheet" href="/css/invoice-tracker.css">
-</head><body>
-<div id="appShell"></div><script type="module" src="/js/app-shell.js"></script><nav aria-label="Skip links"><a class="invoice-skip" href="#main">Skip to invoices</a></nav>
+</head><body class="invoices-page">
+<div id="appShell"></div>
+<script type="module" src="/js/app-shell.js"></script>
+<a class="skip" href="#main">Skip to invoices</a>
 <main id="main" class="invoice-workspace">
-<h1 class="app-page-title" data-layout-slot="title">Invoices</h1>
-<section data-layout-slot="sidebar" class="invoice-controls" aria-label="Invoice filters"><label for="invoiceSearch">Search invoices</label><input id="invoiceSearch" type="search" placeholder="Deal name" autocomplete="off"><label for="invoiceOwner">Owner</label><select id="invoiceOwner"><option value="">All owners</option></select><button id="clearInvoiceFilters" type="button">Clear filters</button><div id="invoiceSummary" class="invoice-summary"><div class="invoice-aging" role="group" aria-label="Outstanding"><button id="allAges" class="invoice-chip" type="button" aria-pressed="true">All ages</button><div id="invoiceAging" class="invoice-aging-chips"></div></div></div></section>
-<div data-layout-slot="tabs" id="invoiceTabs" class="invoice-tabs" role="group" aria-label="Invoice status"><button type="button" data-status="all" aria-pressed="true">All</button><button type="button" data-status="unpaid" aria-pressed="false">Unpaid</button><button type="button" data-status="awaiting" aria-pressed="false">Awaiting invoice</button><button type="button" data-status="paid" aria-pressed="false">Paid</button></div>
-<p id="invoiceNotice" class="notice" data-tone="warn" role="status" hidden></p>
-<div data-layout-slot="actions" class="invoice-updated"><div data-layout-slot="status"><button id="refreshInvoices" type="button" data-layout-refresh aria-label="Refresh invoices" title="Refresh"><svg class="app-shell-icon app-refresh-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg></button></div></div>
-<span id="invoiceUpdated" data-layout-slot="freshness" class="invoice-updated-stamp" role="status">Updating…</span>
-<section class="invoice-ledger" aria-labelledby="invoiceCount"><div class="invoice-table"><div class="invoice-column-head"><span class="invoice-head-count"><h2 id="invoiceCount">Invoices</h2><span id="invoiceFiltered" aria-live="polite"></span><span id="invoiceTotals" class="invoice-totals"></span></span><span aria-hidden="true">Invoiced</span><span aria-hidden="true">Commission</span><span aria-hidden="true">Status</span><span aria-hidden="true">Payment timing</span></div><div id="invoiceRows" aria-busy="true"><p>Updating…</p></div></div>
-<dialog id="invoiceDetail" class="invoice-detail" aria-labelledby="invoiceDetailTitle">
-  <article>
-    <div class="invoice-detail-heading">
-      <div><span class="invoice-eyebrow">Commission</span><h2 id="invoiceDetailTitle"></h2></div>
-      <div class="invoice-detail-actions">
-        <div id="invoiceDealAction"></div>
-        <a id="invoiceDocAction" data-ask-doc hidden>Open Doc</a>
-        <button id="closeInvoiceDetail" type="button" aria-label="Close invoice" autofocus>×</button>
-      </div>
+  <h1 data-layout-slot="title">Invoices</h1>
+  <div data-layout-slot="actions" class="invoice-header-actions">
+    <div id="invoiceTabs" class="invoice-tabs" role="group" aria-label="Invoice status">
+      <button class="v2-tab" type="button" data-status="all" aria-pressed="true">All</button>
+      <button class="v2-tab" type="button" data-status="unpaid" aria-pressed="false">Unpaid</button>
+      <button class="v2-tab" type="button" data-status="awaiting" aria-pressed="false">Awaiting invoice</button>
+      <button class="v2-tab" type="button" data-status="paid" aria-pressed="false">Paid</button>
     </div>
-    <div class="invoice-detail-body">
-      <div id="invoiceDetailFacts"></div>
-      <div id="invoiceTimeline" class="invoice-timeline" aria-label="Invoice timeline"></div>
-      <div class="invoice-detail-bottom">
-        <form id="invoicePayment" hidden>
-          <label for="invoicePaidDate">Paid on</label>
-          <input id="invoicePaidDate" name="received_on" type="date" required>
-          <button id="markInvoicePaid" type="submit">Mark paid</button>
-          <p id="invoicePaymentNotice" class="notice" data-tone="danger" role="status" hidden></p>
-        </form>
-        <section>
-          <h3>Activity</h3>
-          <p id="invoiceActivity"></p>
-          <details id="invoiceOriginal"><summary>Details</summary><dl id="invoiceOriginalFacts"></dl></details>
-        </section>
-      </div>
-      <div id="invoiceInstallment"></div>
+    <button id="invoicePaneToggle" class="v2-btn v2-btn--quiet v2-btn--icon" type="button" aria-label="Invoice details" aria-expanded="false" disabled></button>
+  </div>
+  <div data-layout-slot="sidebar" class="invoice-controls" role="group" aria-label="Invoice filters">
+    <div id="invoiceOwner" class="v2-segmented" role="group" aria-label="Owner">
+      <button class="v2-segment" type="button" data-owner="" aria-pressed="true">All</button>
+      <button class="v2-segment" type="button" data-owner="joe" aria-label="A, Joe" title="Joe" aria-pressed="false">A</button>
+      <button class="v2-segment" type="button" data-owner="dell" aria-label="B, Dell" title="Dell" aria-pressed="false">B</button>
     </div>
-  </article>
-</dialog>
-</section>
+    <input id="invoiceSearch" class="v2-field" type="search" aria-label="Search invoices" placeholder="Search" autocomplete="off">
+    <button id="invoiceFilter" class="v2-btn v2-btn--quiet" type="button" aria-expanded="false" aria-keyshortcuts="F" data-shortcut-filter>Filter</button>
+    <div id="invoiceFiltered"></div>
+    <button id="clearInvoiceFilters" class="v2-btn v2-btn--quiet" type="button" hidden>Clear</button>
+    <output id="invoiceCount" aria-live="polite"></output>
+  </div>
+  <p id="invoiceNotice" class="notice" data-tone="warn" role="status" hidden></p>
+  <div class="invoice-ledger">
+    <section class="invoice-list" aria-label="Invoice ledger">
+      <div id="invoiceSummary" class="invoice-summary" hidden>
+        <div id="invoiceTotals"><span>Owed</span><strong id="invoiceOwed"></strong><small id="invoiceUnpaid"></small></div>
+        <div id="invoiceAging" class="invoice-aging" role="group" aria-label="Owed by age"></div>
+      </div>
+      <div id="invoicePhoneTabs"></div>
+      <div class="invoice-table">
+        <div class="invoice-column-head" aria-hidden="true"><span>Deal</span><span>Invoiced</span><span>Status</span><span>Age</span><span>Commission</span></div>
+        <div id="invoiceRows" aria-busy="true"><p>Updating…</p></div>
+      </div>
+    </section>
+    <div id="invoicePaneHost" hidden></div>
+  </div>
+  <template id="invoiceDetails">
+    <dl id="invoiceDetailFacts" class="v2-pane-facts">
+      <dt>Client</dt><dd id="invoiceClient">—</dd>
+      <dt>Deal</dt><dd id="invoiceDealAction"></dd>
+      <dt>Status</dt><dd id="invoiceDetailStatus"></dd>
+      <dt>Invoice sent</dt><dd id="invoiceSent"></dd>
+      <dt>Due date</dt><dd id="invoiceDue"></dd>
+      <dt id="invoiceAgeLabel">Days outstanding</dt><dd id="invoiceAge"></dd>
+      <dt id="invoiceInstallmentLabel" hidden>Installment</dt><dd id="invoiceInstallmentNumber" hidden></dd>
+    </dl>
+    <p id="invoiceSplit" hidden>Split pending</p>
+    <section aria-labelledby="invoiceHistory">
+      <h3 id="invoiceHistory">Payment history</h3>
+      <dl id="invoiceTimeline" class="v2-pane-facts"></dl>
+    </section>
+    <form id="invoicePayment" aria-labelledby="invoicePaymentTitle" hidden>
+      <h3 id="invoicePaymentTitle">Confirm payment</h3>
+      <p>Commission <strong id="invoicePaymentAmount"></strong></p>
+      <label for="invoicePaidDate">Paid on</label>
+      <input id="invoicePaidDate" class="v2-field" name="received_on" type="date" required>
+      <div class="invoice-payment-actions">
+        <button id="cancelInvoicePayment" class="v2-btn v2-btn--quiet" type="button">Cancel</button>
+        <button id="markInvoicePaid" class="v2-btn v2-btn--primary" type="submit">Confirm payment</button>
+      </div>
+      <p id="invoicePaymentNotice" class="notice" data-tone="danger" role="status" hidden></p>
+    </form>
+    <div id="invoiceInstallment"></div>
+  </template>
 </main>
 <script type="module" src="/js/invoice-tracker.js"></script>
 </body></html>

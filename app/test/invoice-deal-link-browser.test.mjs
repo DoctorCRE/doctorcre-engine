@@ -62,13 +62,14 @@ test('invoice details open the owning deal without recording payment', async t =
         assert.ok(appearance.height >= controlFloor(width), `Open deal has a ${controlFloor(width)}px target, got ${appearance.height}`);
         assert.equal(calls.filter(name => name === 'read-invoice-tracker').length, reads);
         if (i === 0) {
+          await page.locator('#openInvoicePayment').click();
           await page.locator('#invoicePaidDate').fill('2026-10-01');
-          await page.getByRole('button', { name: 'Close invoice', exact: true }).focus();
-          await page.keyboard.press('Shift+Tab');
+          await page.locator('#invoiceDetail .v2-pane-band button').last().focus();
+          await page.keyboard.press('Tab');
           await expect(link).toBeFocused();
           data.entries[0].gross_amount = '12501';
-          await page.evaluate(() => document.querySelector('#refreshInvoices').click());
-          await expect(page.locator('#invoiceDetailFacts')).toContainText('$12,501.00');
+          await page.evaluate(() => document.querySelector('#appSyncRefresh').click());
+          await expect(page.locator('#invoiceDetailTitle')).toContainText('$12,501.00');
           await expect(link).toBeFocused();
           const focus = await link.evaluate(node => {
             const style = getComputedStyle(node);
@@ -81,7 +82,7 @@ test('invoice details open the owning deal without recording payment', async t =
           await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
           assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
           const box = await page.locator('#invoiceDetail').boundingBox();
-          assert.ok(box.width <= width && (width === 390 || box.width > 850));
+          assert.ok(box.width <= width && (width === 390 || box.width === 400));
           const evidence = join(root, 'out/test-artifacts/invoice-deal-link');
           await mkdir(evidence, { recursive: true });
           await page.screenshot({ path: join(evidence, `${width}-${theme}-invoice.png`) });
@@ -102,7 +103,7 @@ test('invoice details open the owning deal without recording payment', async t =
       for (const id of ['javascript:alert(1)', '//outside.invalid', ' ', 'bad" onclick="alert(1)', '\u0000']) {
         data.entries[0].deal_id = id;
         const reads = calls.filter(name => name === 'read-invoice-tracker').length;
-        await page.locator('#refreshInvoices').click();
+        await page.locator('#appSyncRefresh').click();
         await expect.poll(() => calls.filter(name => name === 'read-invoice-tracker').length).toBeGreaterThan(reads);
         await page.locator(`[data-invoice="${data.entries[0].commission_id}"]`).click();
         await expect(page.getByRole('link', { name: 'Open deal', exact: true })).toHaveCount(0);

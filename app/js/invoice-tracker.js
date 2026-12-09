@@ -1,16 +1,19 @@
 import { BUSINESS_TIME_ZONE } from './business-date.js';
-import {onDialogClosed} from './dialog-lifecycle.js';
 import { createClient } from './client.js';
 import { invoiceReturnPath, resolveDealroomBoot } from './boot-mode.js';
 import { mountAutoRefresh, mountLiveRefresh, updatedLabel } from './auto-refresh.mjs';
 import { mountLiveRefresh as subscribeLive } from './ui-live-channel.generated.js';
 import { mountCommissionInstallment } from './ui-commission-installment.generated.js';
+import { button, icon, pane, popover, sheet, tag } from './ui-primitives.generated.js';
+import { TOUCH_LAYOUT } from './touch-layout.js';
 import { readInvoicePayment } from './ui-record-contracts.generated.js';
 import { localToday, isCalendarDay } from './calendar-model.js';
 import { partnerName } from './visual-system.js';
 import { uuidv4 } from './uuid.js';
 import { AGES, projectInvoices, validInvoiceTracker, isInvoiceBaseVersion, invoiceSummary, invoiceMoney, invoiceDate, invoiceInstallmentVersion, SPLIT_PENDING } from './invoice-tracker-model.js';
+const compactMoney = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 0, maximumFractionDigits: 2 });
 const ownerLabel = owner => partnerName(owner) || 'Unassigned';
+const summaryMoney = amount => amount === 0 ? invoiceMoney(amount) : compactMoney.format(amount);
 const missingAmounts = count => count ? ` · ${count} without a recorded amount` : '';
 const statusLabel=row=>row.status==='paid'?'Paid':row.status==='awaiting'?'Awaiting invoice':row.overdue?'Overdue':'Unpaid';
 const isEarlierVersion = (version, current) => current != null && (version === null || version < current);
@@ -99,130 +102,224 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
   }
   const pageParams = new URL(window.location.href).searchParams;
   const requested = pageParams.get('invoice');
-  let requestHandled=false;
-  const focusVisible=element=>{const target=element?.isConnected&&!element.disabled&&!element.closest('[inert]')&&element.getClientRects().length?element:$('refreshInvoices');target.focus();};
+  const phone = window.matchMedia?.(TOUCH_LAYOUT);
+  const listening = new window.AbortController();
+  const paneHost = $('invoicePaneHost');
+  const toggle = $('invoicePaneToggle');
+  const filter = $('invoiceFilter');
+  const tabs = $('invoiceTabs');
+  const clear = $('clearInvoiceFilters');
+  const refreshButton = $('appSyncRefresh');
+  const refreshIcon = refreshButton?.firstElementChild;
+  let requestHandled = false;
+  let owner = '', overThreshold = false;
+  let visible = [], lastSelected = null;
+  let detail = null, clientRead = null;
+  let filterPopover;
+
+  toggle.append(icon('pane'));
+  filter.prepend(icon('filter'));
+  toggle.setAttribute('aria-controls', paneHost.id);
   function element(tag, attributes, ...children) {
     const node = document.createElement(tag);
     for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, String(value));
     node.append(...children);
     return node;
   }
-  const paragraph = text => element('p', {}, text);
-  const missingNote = (count, text) => count ? [element('small', { class: 'invoice-missing' }, `${count} ${text}`)] : [];
-  const paint = (target, ...children) => {
-    const content = document.createDocumentFragment();
-    content.append(...children);
-    content.normalize();
-    if (target.childNodes.length === content.childNodes.length &&
-        [...content.childNodes].every((node, index) => node.isEqualNode(target.childNodes[index]))) return false;
-    const key = target.contains(document.activeElement) ? document.activeElement.dataset.invoiceKey : null;
-    target.replaceChildren(content);
-    if (key) focusVisible([...target.querySelectorAll('[data-invoice-key]')].find(node => node.dataset.invoiceKey === key));
-    return true;
+  const fields = element('div', {});
+  fields.append($('invoiceDetails').content.cloneNode(true));
+  const field = id => fields.querySelector(`#${id}`);
+  const paymentForm = field('invoicePayment');
+  const paymentDate = field('invoicePaidDate');
+  const paymentNotice = field('invoicePaymentNotice');
+  const confirm = field('markInvoicePaid');
+  const cancelPayment = field('cancelInvoicePayment');
+  const docLink = element('a', { id: 'invoiceDocAction', class: 'v2-btn v2-btn--secondary' }, 'Open Doc');
+  const focusVisible = node => {
+    (node?.isConnected && !node.disabled && node.getClientRects().length ? node : refreshButton || toggle)?.focus();
   };
-  const scoped=()=>rows?.filter(row=>!$('invoiceOwner').value || row.owner===$('invoiceOwner').value);
-  function render() {
-    const owned=scoped();
-    $('invoiceRows').setAttribute('aria-busy',String(!rows));
-    $('invoiceUpdated').textContent=updatedLabel(snapshot?.observed_at, BUSINESS_TIME_ZONE);
-    if(!owned){paint($('invoiceTotals'));paint($('invoiceAging'));paint($('invoiceRows'),paragraph('Updating…'));return;}
-    const totals=invoiceSummary(owned);
-    const hasOwedAmount = totals.unpaid > totals.unknown;
-    paint($('invoiceTotals'), '\n      ', element('span', { class: 'invoice-total owed' },
-      '\n        ', element('span', {}, 'Owed'),
-      '\n        ', hasOwedAmount ? element('strong', {}, invoiceMoney(totals.owed))
-        : element('strong', { class: 'invoice-missing-amount' }, 'No invoice amounts recorded yet'),
-      '\n        ', element('small', {}, `${totals.unpaid} unpaid`),
-      ...(hasOwedAmount ? missingNote(totals.unknown, 'without a recorded amount') : []), '\n      '));
-    paint($('invoiceAging'), ...totals.buckets.map(bucket => {
-      const money = bucket.count > bucket.unknown ? invoiceMoney(bucket.amount) : '';
-      const count = `${bucket.count} ${bucket.count===1?'invoice':'invoices'}${money ? missingAmounts(bucket.unknown) : ''}`;
-      return element('button', {
-        class: 'invoice-chip invoice-age', 'data-age': bucket.index, 'data-invoice-key': `age:${bucket.index}`,
-        'aria-pressed': age === bucket.index, 'aria-label': [bucket.label, money, count].filter(Boolean).join(', '),
-        title: count,
-      }, '\n        ', element('span', { class: 'age-label' }, bucket.label, element('b', { class: 'age-count' }, String(bucket.count))),
-      '\n        ', ...(money ? [element('strong', {}, money), ...missingNote(bucket.unknown, 'no amount')] : []), '\n      ');
+  const paint = (target, ...children) => {
+    const current = target.childNodes;
+    if (current.length === children.length && children.every((child, i) => child.isEqualNode(current[i]))) return;
+    const key = target.contains(document.activeElement) ? document.activeElement.dataset.invoiceKey : null;
+    target.replaceChildren(...children);
+    if (key) focusVisible([...target.querySelectorAll('[data-invoice-key]')].find(node => node.dataset.invoiceKey === key));
+  };
+  function invoiceTag(row) {
+    const tone = row.overdue ? 'danger' : { paid: 'ok', unpaid: 'info', awaiting: 'hold' }[row.status];
+    return tag(statusLabel(row), tone);
+  }
+  function renderFreshness() {
+    if (!refreshButton) return;
+    const observed = snapshot?.observed_at;
+    const stamp = updatedLabel(observed, BUSINESS_TIME_ZONE);
+    refreshButton.setAttribute('aria-label', `Refresh invoices. ${stamp}`);
+    const label = observed
+      ? element('span', {}, 'Updated ', element('time', { datetime: observed }, stamp.slice('Updated '.length)))
+      : stamp;
+    refreshButton.replaceChildren(refreshIcon, label);
+  }
+  function renderSummary(owned) {
+    const totals = invoiceSummary(owned);
+    const knownTotal = totals.unpaid === 0 || totals.unpaid > totals.unknown;
+    $('invoiceOwed').textContent = knownTotal ? summaryMoney(totals.owed) : '—';
+    $('invoiceUnpaid').textContent = `${totals.unpaid} unpaid${missingAmounts(totals.unknown)}`;
+    const largest = Math.max(0, ...totals.buckets.map(bucket => bucket.amount));
+    paint($('invoiceAging'), ...totals.buckets.map(({ label, index, count, unknown, amount }) => {
+      const money = count === 0 || count > unknown ? summaryMoney(amount) : '—';
+      const segment = element('button', {
+        type: 'button', class: 'invoice-age v2-btn v2-btn--ghost', 'data-age': index,
+        'data-invoice-key': `age:${index}`, 'aria-pressed': age === index,
+        'aria-label': `${label}, ${money}, ${count} ${count === 1 ? 'invoice' : 'invoices'}${missingAmounts(unknown)}`,
+      }, element('span', { class: 'invoice-age-bar', 'aria-hidden': 'true', ...(amount > 0 ? {} : { hidden: '' }) }),
+      element('span', { class: 'invoice-age-label' }, element('span', { class: 'invoice-age-glyph', 'aria-hidden': 'true' }), label),
+      element('strong', {}, money));
+      const share = largest ? Math.max(0, amount) * 100 / largest : 0;
+      segment.style.setProperty('--bucket-color', `var(--age-${index})`);
+      segment.style.setProperty('--bucket-weight', String(largest ? share : 1));
+      segment.style.setProperty('--bucket-share', `${share}%`);
+      return segment;
     }));
-    const term=$('invoiceSearch').value.trim().toLocaleLowerCase();
-    const visible=owned.filter(row=>(status==='all'||row.status===status)&&(age===null||(row.status==='unpaid'&&row.bucket===age))&&row.name.toLocaleLowerCase().includes(term));
-    $('invoiceCount').textContent=`Invoices · ${visible.length}`;$('invoiceFiltered').textContent=age===null?'':AGES[age];
-    paint($('invoiceRows'), ...(visible.length ? visible.flatMap(row => {
-      const age = element('span', { class: 'row-age' });
-      if (row.age !== null) age.append(String(row.age), element('small', {}, 'days',
-        element('span', { class: 'row-age-tail' }, row.status === 'paid' ? ' to payment' : ' outstanding')));
-      const button = element('button', {
-        type: 'button', class: `invoice-row ${row.status}${row.overdue ? ' overdue' : ''}`, 'data-age': row.bucket ?? '',
-        'data-invoice-key': row.key, 'data-invoice': row.key,
-        ...(row.key === selected ? { 'aria-current': 'true' } : {}),
-      }, '\n        ', element('span', {}, element('strong', { title: row.name }, row.name),
-        element('span', { class: 'invoice-sub' }, ...(row.splitPending
-          ? [element('span', { class: 'invoice-split' }, SPLIT_PENDING), ' · '] : []), ownerLabel(row.owner))),
-      '\n        ', element('span', { class: 'row-date' }, row.invoiceDay ? invoiceDate(row.invoiceDay) : ''),
-      '\n        ', element('span', { class: 'row-money' }, row.amount === null ? '' : invoiceMoney(row.amount)),
-      '\n        ', element('span', { class: 'invoice-state' }, statusLabel(row)),
-      '\n        ', age, '\n      ');
-      return ['\n      ', button];
-    }) : [paragraph('No invoices match')]));
-    $('allAges').setAttribute('aria-pressed',String(age===null));
-    for(const button of $('invoiceTabs').querySelectorAll('[data-status]'))button.setAttribute('aria-pressed',String(button.dataset.status===status));
-    if(selected)renderDetail();
-    if(requested&&!requestHandled){const row=rows.find(row=>row.key===requested);if(row){requestHandled=true;openDetail(row.key);}}
+  }
+  function renderRow(row) {
+    const invoiceDay = invoiceDate(row.invoiceDay);
+    const amount = invoiceMoney(row.amount);
+    const ageLabel = row.age === null ? '—' : `${row.age} days`;
+    const partner = ownerLabel(row.owner);
+    return element('button', {
+      type: 'button', class: `invoice-row v2-row${row.key === selected ? ' is-selected' : ''}`,
+      'data-age': row.bucket ?? '', 'data-invoice-key': row.key, 'data-invoice': row.key,
+      'aria-label': `${row.name}, ${partner}, invoiced ${invoiceDay}, ${statusLabel(row)}, ${ageLabel}, commission ${amount}${row.splitPending ? `, ${SPLIT_PENDING}` : ''}`,
+      ...(row.key === selected ? { 'aria-current': 'true' } : {}),
+    }, element('strong', { class: 'v2-row-title', title: row.name }, row.name),
+    element('span', { class: 'invoice-sub v2-row-meta' },
+      ...(row.splitPending ? [element('span', { class: 'invoice-split' }, SPLIT_PENDING), ' · '] : []), partner,
+      element('span', { class: 'invoice-sub-date' }, ` · ${invoiceDay}`)),
+    element('span', { class: 'row-date' }, invoiceDay),
+    element('span', { class: 'invoice-state' }, invoiceTag(row)),
+    element('span', { class: 'row-age' }, ageLabel),
+    element('span', { class: 'row-money' }, amount));
+  }
+  function renderFilters() {
+    const chip = (label, key, remove) => {
+      const close = button({ kind: 'ghost', label: `Remove filter: ${label}`, icon: 'close', iconOnly: true });
+      close.dataset.invoiceKey = key;
+      close.addEventListener('click', () => { remove(); render(); focusVisible(clear.hidden ? filter : clear); });
+      return element('span', { class: 'v2-chip' }, label, close);
+    };
+    const search = $('invoiceSearch').value.trim();
+    const chips = [];
+    if (age !== null) chips.push(chip(AGES[age], 'filter:age', () => { age = null; }));
+    if (overThreshold) chips.push(chip('Over $10,000', 'filter:amount', () => { overThreshold = false; }));
+    clear.hidden = !chips.length && !search && !owner && status === 'all';
+    paint($('invoiceFiltered'), ...chips);
+    filter.setAttribute('aria-pressed', String(overThreshold || age !== null));
+    for (const control of tabs.querySelectorAll('button')) {
+      control.setAttribute('aria-pressed', String(control.dataset.status === status));
+    }
+    for (const control of $('invoiceOwner').querySelectorAll('button')) {
+      control.setAttribute('aria-pressed', String(control.dataset.owner === owner));
+    }
+  }
+  function render() {
+    renderFreshness();
+    $('invoiceRows').setAttribute('aria-busy', String(!rows));
+    $('invoiceSummary').hidden = !rows;
+    renderFilters();
+    if (!rows) {
+      visible = [];
+      toggle.disabled = true;
+      toggle.setAttribute('aria-expanded', 'false');
+      $('invoiceCount').textContent = '';
+      paint($('invoiceRows'), element('p', {}, 'Updating…'));
+      return;
+    }
+    const owned = rows.filter(row => !owner || row.owner === owner);
+    renderSummary(owned);
+    const term = $('invoiceSearch').value.trim().toLocaleLowerCase();
+    visible = owned.filter(row => (status === 'all' || row.status === status)
+      && (age === null || (row.status === 'unpaid' && row.bucket === age))
+      && (!overThreshold || row.amount > 10000)
+      && row.name.toLocaleLowerCase().includes(term));
+    $('invoiceCount').textContent = `${visible.length} ${visible.length === 1 ? 'invoice' : 'invoices'}`;
+    toggle.disabled = !selected && !visible.length;
+    toggle.setAttribute('aria-expanded', String(Boolean(selected)));
+    paint($('invoiceRows'), ...(visible.length ? visible.map(renderRow) : [element('p', {}, 'No invoices match')]));
+    if (selected) renderDetail();
+    if (requested && !requestHandled && rows.some(row => row.key === requested)) {
+      requestHandled = true;
+      openDetail(requested);
+    }
+  }
+
+  const dealAvailable = id => /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(id);
+  const selectedRow = () => rows?.find(row => row.key === selected);
+  function docHref(row, question) {
+    const params = new URLSearchParams({ deal: row.deal_id, invoice: row.key });
+    if (pageParams.get('mode') === 'live') params.set('mode', 'live');
+    // Keep draft context in the fragment, outside HTTP requests.
+    return `/doc-chats?${params}#${new URLSearchParams({ question })}`;
   }
   function renderDetail() {
-    const row=rows?.find(row=>row.key===selected);
-    if(!row){closeDetail();return;}
-    $('invoiceDetailTitle').textContent=row.name;
-    paint($('invoiceDealAction'), /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(row.deal_id)
-      ? element('a', { 'data-invoice-key': `deal:${row.key}`, href: `/deals?deal=${encodeURIComponent(row.deal_id)}` }, 'Open deal')
-      : element('span', {}, 'Deal unavailable'));
-    const docParams = new URLSearchParams({ deal: row.deal_id, invoice: row.key });
-    if (pageParams.get('mode') === 'live') docParams.set('mode', 'live');
+    const row = selectedRow();
+    if (!row) { closeDetail(); return; }
+    const amount = invoiceMoney(row.amount);
+    detail.querySelector('.v2-pane-title').textContent = amount;
+    detail.setAttribute('aria-label', row.name);
+    detail.querySelector('.v2-pane-eyebrow').textContent = row.name;
+    paint(field('invoiceDealAction'), dealAvailable(row.deal_id)
+      ? element('a', { class: 'v2-btn v2-btn--quiet', 'data-invoice-key': `deal:${row.key}`,
+        href: `/deals?deal=${encodeURIComponent(row.deal_id)}` }, 'Open deal')
+      : element('span', {}, '—'));
+    paint(field('invoiceDetailStatus'), invoiceTag(row));
+    field('invoiceSent').textContent = invoiceDate(row.invoiceDay);
+    field('invoiceDue').textContent = invoiceDate(row.due_on);
+    field('invoiceAgeLabel').textContent = row.status === 'paid' ? 'Days to payment' : 'Days outstanding';
+    field('invoiceAge').textContent = row.age ?? '—';
+    field('invoiceSplit').hidden = !row.splitPending;
     const installments = rows.filter(entry => entry.deal_id === row.deal_id && entry.commission_id)
       .sort((a, b) => (a.invoiceDay ?? a.due_on ?? '9999').localeCompare(b.invoiceDay ?? b.due_on ?? '9999')
         || (a.due_on ?? '').localeCompare(b.due_on ?? '') || a.key.localeCompare(b.key));
-    const installment = installments.length > 1 && row.commission_id
-      ? installments.indexOf(row) + 1 : null;
-    const amount = row.amount === null ? '' : invoiceMoney(row.amount);
-    const due = row.due_on ? invoiceDate(row.due_on) : '';
+    const installment = installments.length > 1 && row.commission_id ? installments.indexOf(row) + 1 : null;
+    field('invoiceInstallmentLabel').hidden = field('invoiceInstallmentNumber').hidden = !installment;
+    field('invoiceInstallmentNumber').textContent = installment ?? '';
     const invoice = installment ? `installment ${installment} invoice` : 'invoice';
     const status = row.status === 'awaiting' ? 'awaiting invoice' : row.status;
-    const question = `About the ${invoice}${amount ? ` for ${amount}` : ''}${due ? ` due ${due}` : ''} (${status}): `;
-    // The fragment keeps the draft's invoice facts out of HTTP requests.
-    $('invoiceDocAction').href = `/doc-chats?${docParams}#${new URLSearchParams({ question })}`;
-    const commissionLabel = row.status === 'paid' ? 'Paid to DoctorCRE'
-      : row.status === 'awaiting' ? 'DoctorCRE commission' : 'Owed to DoctorCRE';
-    const fact = (label, value, attributes = {}) =>
-      element('div', {}, element('span', {}, label), element('strong', attributes, String(value)));
-    paint($('invoiceDetailFacts'), '\n      ', element('div', { class: 'invoice-detail-facts' },
-      '\n        ', ...(amount ? [fact(commissionLabel, amount)] : []),
-      '\n        ', fact('Status', statusLabel(row), { class: 'invoice-status-value' }),
-      '\n        ', ...(row.age === null ? [] : [fact(row.status === 'paid' ? 'Days to payment' : 'Days outstanding', row.age)]),
-      '\n      '), ...(row.splitPending ? [element('p', { class: 'invoice-split' }, SPLIT_PENDING)] : []));
-    paint($('invoiceTimeline'), ...[['Closed', row.closed_on], ['Invoiced', row.invoiceDay], ['Paid', row.received_on]]
-      .map(([label, day]) => element('div', { class: day ? 'invoice-milestone done' : 'invoice-milestone' },
-        element('strong', {}, label), ...(day ? [element('time', { datetime: day }, invoiceDate(day))] : []))));
-    $('invoiceActivity').textContent=row.status==='paid'?`Payment recorded ${invoiceDate(row.received_on)}.`:row.status==='awaiting'?'Waiting for an invoice date.':row.overdue?`Payment due ${invoiceDate(row.due_on)}.`:`Invoiced ${invoiceDate(row.invoiceDay)}.`;
-    paint($('invoiceOriginalFacts'), ...[['Installment',installment],['Owner',ownerLabel(row.owner)],['Closed',row.closed_on && invoiceDate(row.closed_on)],['Invoiced',row.invoiceDay && invoiceDate(row.invoiceDay)],['Commission',amount],['Due',due],['Paid',row.received_on && invoiceDate(row.received_on)]]
-      .filter(([, value]) => value).flatMap(([label, value]) => [element('dt', {}, label), element('dd', {}, String(value))]));
-    $('invoicePayment').hidden=!row.canMarkPaid;
-    $('invoicePaidDate').min=row.invoiceDay || '';$('invoicePaidDate').max=today();
-    const intent=invoiceStates.get(row.key)?.pending;
+    const subject = `the ${invoice}${row.amount === null ? '' : ` for ${amount}`}${row.due_on ? ` due ${invoiceDate(row.due_on)}` : ''} (${status})`;
+    docLink.href = docHref(row, `About ${subject}: `);
+    const reminder = detail.querySelector('#invoiceReminder');
+    reminder.hidden = row.status !== 'unpaid';
+    reminder.href = docHref(row, `Draft a payment reminder for ${subject}.`);
+    paint(field('invoiceTimeline'), ...[['Closed', row.closed_on], ['Invoice sent', row.invoiceDay], ['Payment received', row.received_on]]
+      .flatMap(([label, day]) => [element('dt', {}, label), element('dd', {}, day
+        ? element('time', { datetime: day }, invoiceDate(day)) : '—')]));
+
+    if (!row.canMarkPaid) paymentForm.hidden = true;
+    const intent = invoiceStates.get(row.key)?.pending;
     const sending = intent?.readAfter === null;
-    $('invoicePaidDate').disabled=Boolean(intent);
-    if(intent)$('invoicePaidDate').value=intent.args.received_on;
-    $('markInvoicePaid').disabled=preparingPayments.has(row.key) || sending;
-    $('markInvoicePaid').textContent=intent && !sending?'Retry payment':'Mark paid';
-    if(intent){$('invoicePaymentNotice').hidden=false;$('invoicePaymentNotice').textContent=sending?'Confirming payment…':'Payment confirmation pending.';}
-    else $('invoicePaymentNotice').hidden=true;
+    const mark = detail.querySelector('#openInvoicePayment');
+    mark.hidden = !row.canMarkPaid || !paymentForm.hidden;
+    mark.textContent = intent ? 'Review payment' : 'Mark paid';
+    field('invoicePaymentAmount').textContent = amount;
+    paymentDate.min = row.invoiceDay || '';
+    paymentDate.max = today();
+    paymentDate.disabled = Boolean(intent);
+    if (intent) paymentDate.value = intent.args.received_on;
+    cancelPayment.disabled = confirm.disabled = preparingPayments.has(row.key) || sending;
+    confirm.textContent = intent && !sending ? 'Retry payment' : 'Confirm payment';
+    paymentNotice.hidden = !intent;
+    if (intent) paymentNotice.textContent = sending ? 'Confirming payment…' : 'Payment confirmation pending.';
     renderInstallment(row.deal_id);
+    const installmentAction = detail.querySelector('#openInvoiceInstallment');
+    installmentAction.hidden = !installmentDeal;
+    installmentAction.setAttribute('aria-expanded', String(Boolean(field('invoiceInstallment').firstElementChild?.open)));
   }
   function renderInstallment(deal) {
     const writable = client.recordCommissionInstallment && snapshot?.invoice_status_by_deal?.[deal];
     const current = writable ? deal : null;
     if (current === installmentDeal) return;
     installmentDeal = current;
-    const host = $('invoiceInstallment');
+    const host = field('invoiceInstallment');
     if (!current) {
       host.replaceChildren();
       return;
@@ -237,47 +334,166 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
       onConflict: () => void auto.revalidate(),
     });
   }
-  // A computer keeps the table beside the drawer; a phone or small touch screen gives the drawer the screen.
-  const beside=window.matchMedia?.('(min-width: 1024px)');
-  const listening=new window.AbortController();
-  const showDetail=()=>beside?.matches ? $('invoiceDetail').show() : $('invoiceDetail').showModal();
-  const rowButton=key=>[...$('invoiceRows').querySelectorAll('[data-invoice]')].find(node=>node.dataset.invoice===key);
-  function openDetail(key,element) {
-    const switching=$('invoiceDetail').open;
-    if(!switching || selected!==key){$('invoicePaidDate').value=today();$('invoiceOriginal').open=false;$('invoicePaymentNotice').hidden=true;}
-    selected=key;opener=element || document.activeElement;
-    render();
-    if(!switching)showDetail();
-    rowButton(key)?.scrollIntoView?.({block:'nearest'});
+  function showPayment() {
+    paymentForm.hidden = false;
+    renderDetail();
+    focusVisible(paymentDate.disabled ? confirm : paymentDate);
   }
-  function returnFocus(){
-    if(!selected)return;
-    const key=selected;selected=null;
+  function showInstallment() {
+    const disclosure = field('invoiceInstallment').firstElementChild;
+    if (!disclosure) return;
+    disclosure.open = !disclosure.open;
+    if (disclosure.open) disclosure.querySelector('input:not(:disabled), button:not(:disabled)')?.focus();
+    detail.querySelector('#openInvoiceInstallment').setAttribute('aria-expanded', String(disclosure.open));
+  }
+  function mountDetail(tab) {
+    const row = selectedRow();
+    const makePane = phone?.matches ? sheet : pane;
+    const view = makePane({
+      tab,
+      record: {
+        eyebrow: row.name, title: invoiceMoney(row.amount), facts: [],
+        renderDetails: body => body.append(fields),
+        doc: { render: body => body.append(docLink) },
+      },
+      onClose: () => { if (detail === view) closeDetail(); },
+    });
+    detail = view;
+    view.id = 'invoiceDetail';
+    view.querySelector('.v2-pane-title').id = 'invoiceDetailTitle';
+    const close = view.querySelector('.v2-pane-band > button');
+    close.id = 'closeInvoiceDetail';
+    close.setAttribute('aria-label', 'Close invoice');
+    const mark = button({ kind: 'primary', label: 'Mark paid' });
+    mark.id = 'openInvoicePayment';
+    mark.addEventListener('click', showPayment);
+    const installment = button({ kind: 'quiet', label: 'Record installment' });
+    installment.id = 'openInvoiceInstallment';
+    installment.setAttribute('aria-controls', 'invoiceInstallment');
+    installment.setAttribute('aria-expanded', String(Boolean(field('invoiceInstallment').firstElementChild?.open)));
+    installment.addEventListener('click', showInstallment);
+    const reminder = element('a', { id: 'invoiceReminder', class: 'v2-btn v2-btn--quiet' }, 'Send reminder');
+    view.querySelector('.v2-pane-actions').append(mark, installment, reminder);
+    paneHost.hidden = false;
+    paneHost.replaceChildren(view);
+    render();
+    if (phone?.matches) view.showModal();
+    close.focus({ preventScroll: true });
+  }
+  const rowButton = key => [...$('invoiceRows').querySelectorAll('[data-invoice]')].find(node => node.dataset.invoice === key);
+  function openDetail(key, from) {
+    const first = !detail;
+    if (selected !== key) {
+      const previousDeal = selectedRow()?.deal_id;
+      selected = lastSelected = key;
+      const row = selectedRow();
+      paymentForm.hidden = paymentNotice.hidden = true;
+      paymentDate.value = today();
+      if (row.deal_id !== previousDeal) readClient(row.deal_id);
+    }
+    opener = from || rowButton(key);
+    if (first) mountDetail();
+    else render();
+    rowButton(key)?.scrollIntoView?.({ block: 'nearest' });
+  }
+  function readClient(deal) {
+    clientRead?.abort();
+    const target = field('invoiceClient');
+    target.textContent = '—';
+    if (!client.getDeal || !dealAvailable(deal)) return;
+    const request = new window.AbortController();
+    clientRead = request;
+    void client.getDeal(deal, { signal: request.signal }).then(result => {
+      const name = result?.deal?.client_name;
+      if (!request.signal.aborted && typeof name === 'string' && name.trim()) target.textContent = name;
+    }).catch(() => {
+      if (!request.signal.aborted) target.textContent = 'Unavailable';
+    });
+  }
+  function closeDetail() {
+    if (!detail) return;
+    const key = selected;
+    selected = null;
+    detail = null;
+    clientRead?.abort();
+    paneHost.firstElementChild?.close?.();
+    paneHost.replaceChildren();
+    paneHost.hidden = true;
     installmentDeal = null;
-    $('invoiceInstallment').replaceChildren();
+    field('invoiceInstallment').replaceChildren();
     render();
     focusVisible(rowButton(key) || opener);
   }
-  function closeDetail(){ $('invoiceDetail').close();returnFocus(); }
-  onDialogClosed($('invoiceDetail'),returnFocus);
-  // Rows scroll under the column names, whose height follows how the totals wrap, so that height is the table's scroll padding.
-  const columnHead=document.querySelector('.invoice-column-head');
-  const columnHeadSize=window.ResizeObserver?new window.ResizeObserver(()=>columnHead.parentElement.style.setProperty('--invoice-head-size',`${columnHead.getBoundingClientRect().height}px`)):null;
-  columnHeadSize?.observe(columnHead,{box:'border-box'});
-  // Crossing the computer width moves an open drawer between beside the table and over it.
-  beside?.addEventListener('change',()=>{if(!$('invoiceDetail').open)return;$('invoiceDetail').close();showDetail();},{signal:listening.signal});
-  // Escape closes a drawer open beside the table, as it closes one over it; in the search field it clears the search.
-  document.addEventListener('keydown',event=>{
-    const detail=$('invoiceDetail');
-    if(event.key==='Escape'&&detail.open&&!detail.matches(':modal')&&!event.target.closest?.('#appToolsSlot'))closeDetail();
-  },{signal:listening.signal});
-  $('closeInvoiceDetail').addEventListener('click',closeDetail);
-  $('invoiceRows').addEventListener('click',event=>{const button=event.target.closest('[data-invoice]');if(button)openDetail(button.dataset.invoice,button);});
-  $('invoiceTabs').addEventListener('click',event=>{const button=event.target.closest('[data-status]');if(button){status=button.dataset.status;if(['paid','awaiting'].includes(status))age=null;render();}});
-  $('invoiceAging').addEventListener('click',event=>{const button=event.target.closest('[data-age]');if(button){age=age===Number(button.dataset.age)?null:Number(button.dataset.age);status='unpaid';render();}});
-  $('allAges').addEventListener('click',()=>{age=null;render();});
-  $('invoiceSearch').addEventListener('input',render);$('invoiceOwner').addEventListener('change',render);
-  $('clearInvoiceFilters').addEventListener('click',()=>{status='all';age=null;$('invoiceSearch').value='';$('invoiceOwner').value='';render();});
+  function placeTabs() {
+    const destination = phone?.matches ? $('invoicePhoneTabs') : toggle.parentElement;
+    destination.prepend(tabs);
+    if (detail) {
+      const tab = detail.querySelector('.v2-segment[aria-pressed="true"]')?.textContent === 'Doc' ? 'doc' : 'details';
+      mountDetail(tab);
+    }
+  }
+  phone?.addEventListener('change', placeTabs, { signal: listening.signal });
+  placeTabs();
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !event.defaultPrevented && detail && !phone?.matches
+        && filter.getAttribute('aria-expanded') !== 'true' && !event.target.closest?.('#appToolsSlot')) closeDetail();
+  }, { signal: listening.signal });
+  toggle.addEventListener('click', () => {
+    if (detail) closeDetail();
+    else {
+      const row = visible.find(row => row.key === lastSelected) ?? visible[0];
+      if (row) openDetail(row.key, toggle);
+    }
+  });
+  cancelPayment.addEventListener('click', () => {
+    paymentForm.hidden = true;
+    renderDetail();
+    focusVisible(detail?.querySelector('#openInvoicePayment'));
+  });
+  $('invoiceRows').addEventListener('click', event => {
+    const control = event.target.closest('[data-invoice]');
+    if (control) openDetail(control.dataset.invoice, control);
+  });
+  tabs.addEventListener('click', event => {
+    const control = event.target.closest('[data-status]');
+    if (!control) return;
+    status = control.dataset.status;
+    if (status === 'paid' || status === 'awaiting') age = null;
+    render();
+  });
+  $('invoiceAging').addEventListener('click', event => {
+    const control = event.target.closest('button[data-age]');
+    if (!control) return;
+    const index = Number(control.dataset.age);
+    age = age === index ? null : index;
+    if (age !== null && (status === 'paid' || status === 'awaiting')) status = 'all';
+    render();
+  });
+  $('invoiceSearch').addEventListener('input', render);
+  $('invoiceOwner').addEventListener('click', event => {
+    const control = event.target.closest('[data-owner]');
+    if (!control) return;
+    owner = control.dataset.owner;
+    render();
+  });
+  filter.addEventListener('click', () => {
+    if (filter.getAttribute('aria-expanded') === 'true') { filterPopover?.close(); return; }
+    const option = button({ kind: 'quiet', label: 'Over $10,000' });
+    option.setAttribute('aria-pressed', String(overThreshold));
+    option.addEventListener('click', () => {
+      overThreshold = !overThreshold;
+      filterPopover.close();
+      render();
+      filter.focus();
+    });
+    filterPopover = popover(filter, option);
+    option.focus();
+  });
+  clear.addEventListener('click', () => {
+    status = 'all'; age = null; owner = ''; overThreshold = false; $('invoiceSearch').value = '';
+    render();
+    filter.focus();
+  });
   async function refresh({signal}={}) {
     try{
       const sequence = ++readSequence;
@@ -289,10 +505,6 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
       applyRead(next, sequence);
       selectSavedInstallment(selectedDeal);
       $('invoiceNotice').hidden = true;
-      const owner=$('invoiceOwner').value;const owners=[...new Set([...rows.map(row=>row.owner),owner].filter(Boolean))].sort();
-      const options = [element('option', { value: '' }, 'All owners'),
-        ...owners.map(value => element('option', { value }, ownerLabel(value)))];
-      if (paint($('invoiceOwner'), ...options)) $('invoiceOwner').value = owner;
       render();
     }catch(error){if(disposed||signal?.aborted)return;$('invoiceNotice').hidden=false;
       const signedOut=[401,403].includes(error?.status);
@@ -301,27 +513,36 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
         ? element('a', { href: `/auth/login?return_to=${encodeURIComponent(returnTo)}` }, 'Sign in')
         : 'Invoices temporarily unavailable');
       if(signedOut){snapshot=null;rows=null;invoiceStates.clear();paymentStore=null;closeDetail();render();}
-      else if(!rows){$('invoiceRows').replaceChildren(paragraph('Invoices unavailable'));$('invoiceRows').setAttribute('aria-busy','false');}
+      else if(!rows){$('invoiceRows').replaceChildren(element('p', {}, 'Invoices unavailable'));$('invoiceRows').setAttribute('aria-busy','false');}
     }
   }
   function selectSavedInstallment(deal) {
     const installment = savedInstallment;
     if (!installment || !rows.some(row => row.key === installment.id)) return;
     savedInstallment = null;
-    if (installment.deal === deal && !rows.some(row => row.key === selected)) selected = installment.id;
+    if (installment.deal === deal && !rows.some(row => row.key === selected)) {
+      selected = lastSelected = installment.id;
+      paymentForm.hidden = true;
+    }
   }
   const liveRefresh = mountLiveRefresh({ document, subscribe: subscribeLive, keys: ['invoices'], refresh });
   const auto = mountAutoRefresh({ document, window, refresh: liveRefresh.refresh, periodic: false });
-  $('refreshInvoices').addEventListener('click',()=>auto.refresh());
-  $('invoicePayment').addEventListener('submit',async event=>{
+  if (refreshButton) {
+    refreshButton.hidden = false;
+    refreshButton.classList.remove('v2-btn--ghost');
+    refreshButton.classList.add('v2-btn--quiet');
+    refreshButton.addEventListener('click', () => auto.refresh(), { signal: listening.signal });
+  }
+  paymentForm.addEventListener('submit',async event=>{
     event.preventDefault();const row=rows?.find(row=>row.key===selected);
-    if(!row?.canMarkPaid || disposed || preparingPayments.has(row.key))return;
+    if(!row?.canMarkPaid || paymentForm.hidden || disposed || preparingPayments.has(row.key))return;
     let intent = invoiceStates.get(row.key).pending;
     const replay = Boolean(intent);
-    if (intent?.readAfter === null || (!intent && !$('invoicePayment').reportValidity())) return;
+    if (intent?.readAfter === null || (!intent && !paymentForm.reportValidity())) return;
     if(!intent){
-      const receivedOn=$('invoicePaidDate').value;
-      preparingPayments.add(row.key);$('markInvoicePaid').disabled=true;
+      const receivedOn=paymentDate.value;
+      preparingPayments.add(row.key);
+      cancelPayment.disabled = confirm.disabled = true;
       let current;
       try{
         const sequence = ++readSequence;
@@ -330,25 +551,27 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
         if (!validInvoiceTracker(next)) throw new Error('Invalid invoice snapshot');
         if(next.actor!==paymentActor){snapshot=null;rows=null;invoiceStates.clear();paymentStore=null;closeDetail();render();throw new Error('Account changed');}
         if (!snapshot || selected !== row.key) return;
-        const displayedVersion = rows.find(item => item.key === row.key)?.base_version;
         applyRead(next, sequence, row.key);
         current = rows.find(item => item.key === row.key);
         render();
-        if(!current?.canMarkPaid || current.base_version!==displayedVersion){
-          $('invoicePaymentNotice').hidden=false;
-          $('invoicePaymentNotice').textContent='Invoice changed. Review its current details before recording payment.';
+        if(!current?.canMarkPaid || current.base_version !== row.base_version || current.amount !== row.amount){
+          paymentNotice.hidden=false;
+          paymentNotice.textContent='Invoice changed. Review its current details before recording payment.';
           return;
         }
       }catch{
-        if(!disposed){$('invoicePaymentNotice').hidden=false;$('invoicePaymentNotice').textContent='Payment not sent. Current invoice could not be verified.';}
+        if(!disposed){paymentNotice.hidden=false;paymentNotice.textContent='Payment not sent. Current invoice could not be verified.';}
         return;
-      }finally{preparingPayments.delete(row.key);if(!disposed && selected===row.key)$('markInvoicePaid').disabled=false;}
+      } finally {
+        preparingPayments.delete(row.key);
+        if (!disposed && selected === row.key) cancelPayment.disabled = confirm.disabled = false;
+      }
       intent = { args: Object.freeze({ commission_id: current.commission_id, base_version: current.base_version,
         received_on: receivedOn, idempotency_key: uuidv4() }), readAfter: null };
       const payment = invoiceStates.get(row.key);
       payment.pending = intent;
       try{savePayments();}catch{
-        payment.pending=null;renderDetail();$('invoicePaymentNotice').hidden=false;$('invoicePaymentNotice').textContent='Payment not recorded. Recovery storage unavailable.';return;
+        payment.pending=null;renderDetail();paymentNotice.hidden=false;paymentNotice.textContent='Payment not recorded. Recovery storage unavailable.';return;
       }
     }
     intent.readAfter = null;
@@ -385,10 +608,10 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     await auto.revalidate();
     if(disposed || selected!==row.key)return;
     renderDetail();
-    if(refusalMessage){$('invoicePaymentNotice').hidden=false;$('invoicePaymentNotice').textContent=refusalMessage;}
+    if(refusalMessage){paymentNotice.hidden=false;paymentNotice.textContent=refusalMessage;}
   });
   render();const ready=auto.refresh();
-  return {ready,refresh:()=>auto.refresh(),dispose(){disposed=true;listening.abort();columnHeadSize?.disconnect();liveRefresh.dispose();auto.dispose();}};
+  return {ready,refresh:()=>auto.refresh(),dispose(){disposed=true;listening.abort();clientRead?.abort();filterPopover?.close();liveRefresh.dispose();auto.dispose();}};
 }
 if(typeof document!=='undefined'&&document.getElementById('invoiceRows')){
   const boot=resolveDealroomBoot(window.location);
