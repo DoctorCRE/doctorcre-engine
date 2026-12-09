@@ -2,6 +2,7 @@ import { focusManager } from "@tanstack/react-query";
 import { createRoot } from "react-dom/client";
 import type { PushState } from "./phone-push-model.ts";
 import { createPhonePush } from "./phone-push-model.ts";
+import { markSaveWhenChanged } from "./settings-save.ts";
 
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object";
 const messages: Record<PushState["kind"], string> = {
@@ -47,7 +48,7 @@ export function mountPhonePush(element: Element, options: Parameters<typeof crea
         </p>
         <button
           type="button"
-          className="btn btn-secondary"
+          className="v2-btn v2-btn--secondary"
           disabled={busy}
           onClick={() => void (disabling ? model.disable() : model.enable())}
         >
@@ -278,3 +279,20 @@ const element =
     ? null
     : document.querySelector("html:is([data-updates-from-engine], [data-deals-saves-from-engine]) #phonePush");
 if (element) void start(element);
+
+// This bundle is the Settings page's own script, so it also marks the Notifications section's Save.
+const preferences = typeof document === "undefined" ? null : document.getElementById("prefForm");
+const preferenceSave = typeof document === "undefined" ? null : document.getElementById("prefSave");
+if (preferences instanceof HTMLFormElement && preferenceSave instanceof HTMLButtonElement) {
+  markSaveWhenChanged(
+    preferences,
+    preferenceSave,
+    () => !preferences.querySelector('[aria-invalid="true"]') && preferenceSave.textContent === "Save preferences",
+  );
+}
+
+// Chromium leaves a half-shown band link where it is when Tab reaches it; bring the whole link in.
+const band = typeof document === "undefined" ? null : document.querySelector(".settings-nav");
+band?.addEventListener("focusin", (event) => {
+  if (event.target instanceof HTMLElement) event.target.scrollIntoView({ block: "nearest", inline: "nearest" });
+});

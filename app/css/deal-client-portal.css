@@ -5,8 +5,8 @@
  */
 #workspace-client-portal {
   /* A field, button or toggle edge that holds 3:1 against either surface in every theme; the shell's hairline would not. */
-  --portal-edge: color-mix(in srgb, var(--fg-quiet) 75%, var(--surface-1));
-  --portal-ground: var(--ground);
+  --portal-edge: color-mix(in srgb, var(--fg-3) 75%, var(--bg-sheet));
+  --portal-ground: var(--bg-app);
   --portal-bar: 48px;
   min-width: 0;
 }
@@ -14,14 +14,14 @@
 .deal-client-portal-pane { display: grid; align-content: start; min-width: 0; }
 .deal-client-portal { display: grid; gap: var(--space-2); min-width: 0; margin: 0; padding-block: var(--space-3); overflow-wrap: anywhere; }
 .deal-client-portal-pane > :is(section, p):not(:first-child),
-.deal-client-portal-pane > :is(deal-client-portal-website-parity, deal-client-portal-sharing, deal-client-portal-messages) > :is(section, p) { border-block-start: var(--hairline-width) solid var(--hairline); }
+.deal-client-portal-pane > :is(deal-client-portal-website-parity, deal-client-portal-sharing, deal-client-portal-messages) > :is(section, p) { border-block-start: 1px solid var(--line-1); }
 deal-client-portal-access, deal-client-portal-website-parity, deal-client-portal-messages { display: block; min-width: 0; }
 deal-client-portal-sharing, deal-client-portal-slot { display: contents; }
 deal-client-portal-website-parity:empty, .deal-client-portal-status:empty, #workspace-client-portal [role="status"]:empty { display: none; }
-:is(.deal-client-portal, .deal-client-portal-pane > section) :is(h2, h3, h4) { margin: 0; font-size: var(--font-size-2); line-height: 1.35; }
+:is(.deal-client-portal, .deal-client-portal-pane > section) :is(h2, h3, h4) { margin: 0; font-size: var(--font-size-body); line-height: 1.35; }
 :is(.deal-client-portal, .deal-client-portal-pane > section) :is(h3, h4) { font-weight: var(--font-weight-strong); }
 #workspace-client-portal :is(p, ul, ol) { margin: 0; }
-.deal-client-portal-none, .deal-client-portal-audience, .deal-client-portal-warning { color: var(--fg-muted); }
+.deal-client-portal-none, .deal-client-portal-audience, .deal-client-portal-warning { color: var(--fg-2); }
 .deal-client-portal-message { white-space: pre-wrap; overflow-wrap: anywhere; }
 .deal-client-portal button:disabled { cursor: wait; }
 
@@ -60,7 +60,7 @@ deal-client-portal-access > .deal-client-portal { display: flex; flex-wrap: wrap
   align-self: stretch;
   width: var(--space-4);
   margin-inline-start: calc(-1 * var(--space-4) - var(--space-2));
-  border-inline-end: var(--hairline-width) solid var(--fg-quiet);
+  border-inline-end: 1px solid var(--fg-3);
   background: var(--portal-ground);
 }
 @container scroll-state(scrollable: inline-end) {
@@ -69,15 +69,15 @@ deal-client-portal-access > .deal-client-portal { display: flex; flex-wrap: wrap
 deal-client-portal-access > .deal-client-portal > :is(.deal-client-portal-none, [role="status"]) { flex: 1 1 14rem; min-width: 0; padding-inline: var(--space-1); }
 
 /* Portal view and Client view are one pair of quiet toggles; the chosen view is filled. */
-.deal-client-portal-views { display: flex; gap: var(--space-1); padding: 2px; border-radius: var(--radius-2); background: var(--surface-2); }
-#workspace-client-portal .deal-client-portal-views > .btn { min-height: calc(var(--touch) - 4px); padding-inline: var(--space-3); border: 0; color: var(--fg-muted); }
-#workspace-client-portal .deal-client-portal-views > .btn[aria-pressed="true"] { background: var(--surface-1); box-shadow: inset 0 0 0 var(--hairline-width) var(--portal-edge); color: var(--fg); font-weight: var(--font-weight-strong); }
+.deal-client-portal-views { display: flex; gap: var(--space-1); padding: 2px; border-radius: var(--radius-2); background: var(--bg-raised); }
+#workspace-client-portal .deal-client-portal-views > .btn { min-height: calc(var(--touch) - 4px); padding-inline: var(--space-3); border: 0; color: var(--fg-2); }
+#workspace-client-portal .deal-client-portal-views > .btn[aria-pressed="true"] { background: var(--bg-sheet); box-shadow: inset 0 0 0 1px var(--portal-edge); color: var(--fg-1); font-weight: var(--font-weight-strong); }
 #workspace-client-portal .deal-client-portal-pane[hidden] { display: none; }
 /* Client view reads like the client's portal; below a computer's width its two columns stack, centered. */
 .deal-client-portal-client { padding-inline: max(0px, (100% - 760px) / 2); }
 .deal-client-portal-client .deal-client-portal-audience { padding-block: var(--space-3) 0; }
 .deal-client-portal-column { display: grid; align-content: start; min-width: 0; }
-.deal-client-portal-column > section + section, .deal-client-portal-column + .deal-client-portal-column { border-block-start: var(--hairline-width) solid var(--hairline); }
+.deal-client-portal-column > section + section, .deal-client-portal-column + .deal-client-portal-column { border-block-start: 1px solid var(--line-1); }
 .deal-client-portal-list > li > .deal-client-portal-stops { flex-basis: 100%; display: grid; gap: var(--space-1); margin: 0; padding-inline-start: var(--space-4); }
 
 /* The site line opens the client's website in a new tab. The tab strip names the website, so its heading is for screen readers. */
@@ -90,10 +90,10 @@ deal-client-portal-access > .deal-client-portal > :is(.deal-client-portal-none, 
   gap: var(--space-2);
   min-height: var(--portal-bar);
   padding: var(--space-2) var(--space-3);
-  border: var(--hairline-width) solid var(--portal-edge);
+  border: 1px solid var(--portal-edge);
   border-radius: var(--radius-2);
-  background: var(--surface-1);
-  color: var(--fg);
+  background: var(--bg-sheet);
+  color: var(--fg-1);
   font: inherit;
   font-weight: var(--font-weight-strong);
   text-align: start;
@@ -101,12 +101,12 @@ deal-client-portal-access > .deal-client-portal > :is(.deal-client-portal-none, 
   cursor: pointer;
   transition: background-color var(--duration-hover) var(--ease-out);
 }
-.deal-client-portal-preview > span[aria-hidden] { flex: none; color: var(--fg-muted); }
-@media (hover: hover) { .deal-client-portal-preview:hover { background: var(--surface-2); } }
+.deal-client-portal-preview > span[aria-hidden] { flex: none; color: var(--fg-2); }
+@media (hover: hover) { .deal-client-portal-preview:hover { background: var(--bg-raised); } }
 
 /* People, shared items and messages are rows on hairlines. */
 .deal-client-portal-list { display: grid; padding: 0; list-style: none; }
-.deal-client-portal-list > li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0; padding-block: var(--space-2); border-block-end: var(--hairline-width) solid var(--hairline); }
+.deal-client-portal-list > li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0; padding-block: var(--space-2); border-block-end: 1px solid var(--line-1); }
 .deal-client-portal-list > li:last-child { border-block-end: 0; }
 .deal-client-portal-list > li > span:first-child { flex: 1 1 12rem; min-width: 0; }
 .deal-client-portal-list > li > p { flex-basis: 100%; }
@@ -115,7 +115,7 @@ deal-client-portal-access > .deal-client-portal > :is(.deal-client-portal-none, 
 /* Forms stack each label over its field and wrap at the pane's edge. */
 #workspace-client-portal form { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-2); min-width: 0; }
 #workspace-client-portal form > :is(p, ol, details, fieldset, h3, h4) { flex-basis: 100%; }
-#workspace-client-portal form label:has(> :is(input:not([type="checkbox"]), select)) { display: grid; flex: 1 1 10rem; gap: var(--space-1); min-width: 0; color: var(--fg-muted); font-size: var(--font-size-1); }
+#workspace-client-portal form label:has(> :is(input:not([type="checkbox"]), select)) { display: grid; flex: 1 1 10rem; gap: var(--space-1); min-width: 0; color: var(--fg-2); font-size: var(--font-size-small); }
 #workspace-client-portal form[data-enroll] > span { flex: 1 1 100%; }
 #workspace-client-portal form[data-client-message] { display: grid; }
 #workspace-client-portal form[data-client-message] > button { justify-self: start; }
@@ -127,8 +127,8 @@ deal-client-portal-access > .deal-client-portal > :is(.deal-client-portal-none, 
 #workspace-client-portal details > p { margin-block-end: var(--space-2); }
 #workspace-client-portal article { display: grid; gap: var(--space-2); min-width: 0; }
 /* A document request is one line of name and status; its uploads and review fit on the lines below. */
-#workspace-client-portal partner-portal-requests > article { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-3); padding-block-start: var(--space-2); border-block-start: var(--hairline-width) solid var(--hairline); }
-#workspace-client-portal partner-portal-requests > article > h3 + p { flex: 1 1 14rem; color: var(--fg-muted); text-align: end; }
+#workspace-client-portal partner-portal-requests > article { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-3); padding-block-start: var(--space-2); border-block-start: 1px solid var(--line-1); }
+#workspace-client-portal partner-portal-requests > article > h3 + p { flex: 1 1 14rem; color: var(--fg-2); text-align: end; }
 #workspace-client-portal partner-portal-requests > article > :not(h3, h3 + p) { flex-basis: 100%; }
 #workspace-client-portal partner-portal-requests > article > div { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); min-width: 0; }
 #workspace-client-portal partner-portal-requests > article > div > :is(p, form) { flex-basis: 100%; }
@@ -142,8 +142,8 @@ deal-client-portal-website-parity img { max-width: 100%; height: auto; border-ra
 deal-client-portal-website-parity .btn { justify-self: start; }
 #deal-client-copy:empty, #dealPortalWebsiteSkill:empty { display: none; }
 #deal-client-copy > section { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0; }
-#deal-client-copy > section > :is(h2, [role="status"], .deal-document-text) { flex-basis: 100%; margin: 0; font-size: var(--font-size-2); }
-#deal-client-copy .deal-document-text h3 { margin: 0 0 var(--space-1); font-size: var(--font-size-1); color: var(--fg-muted); }
+#deal-client-copy > section > :is(h2, [role="status"], .deal-document-text) { flex-basis: 100%; margin: 0; font-size: var(--font-size-body); }
+#deal-client-copy .deal-document-text h3 { margin: 0 0 var(--space-1); font-size: var(--font-size-small); color: var(--fg-2); }
 
 /* Fields, toggles and buttons hold a 3:1 edge in every theme; a primary button keeps its accent ink as its edge. */
 :root #recordPanel #workspace-client-portal :is(input:not([type="checkbox"], [type="radio"], [type="hidden"]), select, textarea) {
@@ -151,14 +151,14 @@ deal-client-portal-website-parity .btn { justify-self: start; }
   min-width: 0;
   max-width: 100%;
   padding: 0 var(--space-2);
-  border: var(--hairline-width) solid var(--portal-edge);
+  border: 1px solid var(--portal-edge);
   border-radius: var(--radius-2);
-  background: var(--surface-1);
-  color: var(--fg);
+  background: var(--bg-sheet);
+  color: var(--fg-1);
   font: inherit;
 }
 #workspace-client-portal textarea { min-height: calc(3lh + 2 * var(--space-2)); padding-block: var(--space-2); resize: vertical; }
-#workspace-client-portal :is(input, textarea)::placeholder { color: var(--fg-muted); opacity: 1; }
+#workspace-client-portal :is(input, textarea)::placeholder { color: var(--fg-2); opacity: 1; }
 #workspace-client-portal label:has(> input[type="checkbox"]) { display: inline-flex; align-items: center; gap: var(--space-2); min-height: var(--touch); }
 :root #recordPanel #workspace-client-portal input[type="checkbox"] {
   appearance: none;
@@ -168,28 +168,28 @@ deal-client-portal-website-parity .btn { justify-self: start; }
   min-inline-size: 1.25rem;
   min-block-size: 1.25rem;
   margin: 0;
-  border: var(--hairline-width) solid var(--portal-edge);
+  border: 1px solid var(--portal-edge);
   border-radius: var(--radius-1);
-  background: var(--surface-1);
+  background: var(--bg-sheet);
   cursor: pointer;
 }
-:root #recordPanel #workspace-client-portal input[type="checkbox"]:checked { border-color: var(--fg); background: var(--fg); box-shadow: inset 0 0 0 3px var(--surface-1); }
+:root #recordPanel #workspace-client-portal input[type="checkbox"]:checked { border-color: var(--fg-1); background: var(--fg-1); box-shadow: inset 0 0 0 3px var(--bg-sheet); }
 #workspace-client-portal .btn:not(.btn-quiet, .btn-primary) { border-color: var(--portal-edge); }
 #workspace-client-portal .btn-primary { border-color: var(--accent-ink); }
-#workspace-client-portal :is(:focus-visible, input[type="date"]:focus-within) { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }
+#workspace-client-portal :is(:focus-visible, input[type="date"]:focus-within) { outline: 2px solid var(--focus); outline-offset: 2px; }
 
 /*
  * Computer: the tab is one flush surface under the deal header and the page never scrolls, like Overview, Plan and
  * Activity. The bar runs across the top beside the update time; the panes meet at a hairline seam and each scrolls itself.
  */
 @media (min-width: 1024px) {
-  #workspace-client-portal { --portal-ground: var(--surface-1); }
+  #workspace-client-portal { --portal-ground: var(--bg-sheet); }
   .app-layout-main:has(#workspace-client-portal:not([hidden]) .deal-client-portal-pane) > #recordPanel { display: flex; flex-direction: column; height: 100%; }
   #recordPanel:has(#workspace-client-portal:not([hidden]) .deal-client-portal-pane) > #panelBody { display: flex; flex-direction: column; flex: 1; min-height: 0; padding-block-end: 0; }
   #panelBody:has(> #workspace-client-portal:not([hidden]) .deal-client-portal-pane) > .deal-freshness:first-child {
     /* The update time sits outside the tab, so it takes the bar's height here. */
     --portal-bar: 48px;
-    inset-block-start: calc(var(--space-2) + var(--hairline-width));
+    inset-block-start: calc(var(--space-2) + 1px);
     inset-inline-end: var(--space-2);
     display: flex;
     align-items: center;
@@ -202,25 +202,25 @@ deal-client-portal-website-parity .btn { justify-self: start; }
     grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1fr);
     min-height: 0;
     margin: 0;
-    border: var(--hairline-width) solid var(--hairline);
-    border-radius: var(--panel-radius);
-    background: var(--surface-1);
+    border: 1px solid var(--line-1);
+    border-radius: var(--radius-3);
+    background: var(--bg-sheet);
     overflow: clip;
   }
   #workspace-client-portal > [data-detail-read="client-website"]:has(> .deal-client-portal-pane) { display: contents; }
-  #workspace-client-portal deal-client-portal-access { grid-area: 1 / 1 / 2 / -1; min-height: var(--portal-bar); padding-inline: var(--space-2) 9rem; border-block-end: var(--hairline-width) solid var(--hairline); }
+  #workspace-client-portal deal-client-portal-access { grid-area: 1 / 1 / 2 / -1; min-height: var(--portal-bar); padding-inline: var(--space-2) 9rem; border-block-end: 1px solid var(--line-1); }
   #workspace-client-portal deal-client-portal-access > .deal-client-portal { min-height: var(--portal-bar); }
   #workspace-client-portal deal-client-portal-access > p { display: flex; align-items: center; min-height: var(--portal-bar); padding-inline: var(--space-1); }
   #workspace-client-portal .deal-client-portal-pane:first-of-type { grid-area: 2 / 1; }
-  #workspace-client-portal .deal-client-portal-pane:last-of-type { grid-area: 2 / 2; border-inline-start: var(--hairline-width) solid var(--hairline); }
+  #workspace-client-portal .deal-client-portal-pane:last-of-type { grid-area: 2 / 2; border-inline-start: 1px solid var(--line-1); }
   /* Client view: who sees the portal across the top, then two columns that each scroll themselves. */
   #workspace-client-portal .deal-client-portal-pane.deal-client-portal-client { display: grid; grid-area: 2 / 1 / 3 / -1; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1fr); padding-inline: 0; border-inline-start: 0; overflow: hidden; }
-  #workspace-client-portal .deal-client-portal-client > .deal-client-portal-audience { grid-column: 1 / -1; border-block-end: var(--hairline-width) solid var(--hairline); }
+  #workspace-client-portal .deal-client-portal-client > .deal-client-portal-audience { grid-column: 1 / -1; border-block-end: 1px solid var(--line-1); }
   #workspace-client-portal .deal-client-portal-column { container-type: scroll-state; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
   #workspace-client-portal .deal-client-portal-column::-webkit-scrollbar { display: none; }
-  #workspace-client-portal .deal-client-portal-column + .deal-client-portal-column { border-block-start: 0; border-inline-start: var(--hairline-width) solid var(--hairline); }
+  #workspace-client-portal .deal-client-portal-column + .deal-client-portal-column { border-block-start: 0; border-inline-start: 1px solid var(--line-1); }
   /* The website skill ends the publishing pane and the client copy ends the client's pane, each scrolling with its pane. */
-  #workspace-client-portal .deal-client-portal-pane :is(#dealPortalWebsiteSkill, #deal-client-copy) { flex: none; padding: 0 var(--space-3) var(--space-3); border-block-start: var(--hairline-width) solid var(--hairline); }
+  #workspace-client-portal .deal-client-portal-pane :is(#dealPortalWebsiteSkill, #deal-client-copy) { flex: none; padding: 0 var(--space-3) var(--space-3); border-block-start: 1px solid var(--line-1); }
   #workspace-client-portal .deal-client-portal-pane #dealPortalWebsiteSkill { padding-block-start: var(--space-3); }
   #workspace-client-portal .deal-client-portal-pane {
     container-type: scroll-state;
@@ -248,10 +248,10 @@ deal-client-portal-website-parity .btn { justify-self: start; }
     display: flex;
     align-items: center;
     min-height: var(--portal-bar);
-    background: var(--surface-1);
+    background: var(--bg-sheet);
   }
   @container scroll-state(scrollable: top) {
-    #workspace-client-portal .deal-client-portal-pane section > :is(h2, h3):first-child { box-shadow: 0 var(--hairline-width) 0 var(--hairline); }
+    #workspace-client-portal .deal-client-portal-pane section > :is(h2, h3):first-child { box-shadow: 0 1px 0 var(--line-1); }
   }
   /* A hairline fold marks what is hidden below the pane's frame. */
   #workspace-client-portal .deal-client-portal-pane::after {
@@ -263,7 +263,7 @@ deal-client-portal-website-parity .btn { justify-self: start; }
     flex: none;
     height: 0;
     margin-block-start: auto;
-    border-block-start: var(--hairline-width) solid var(--fg-quiet);
+    border-block-start: 1px solid var(--fg-3);
   }
   @container scroll-state(scrollable: bottom) {
     #workspace-client-portal .deal-client-portal-pane::after { display: block; }
@@ -274,8 +274,8 @@ deal-client-portal-website-parity .btn { justify-self: start; }
 @media (width < 1024px) {
   #workspace-client-portal deal-client-portal-access { margin-block-end: var(--space-1); padding-inline-end: calc(var(--touch) + var(--space-2)); }
   #workspace-client-portal deal-client-portal-access .deal-client-portal-line { margin-inline: calc(-1 * var(--space-1)); }
-  #workspace-client-portal .deal-client-portal-pane { border-block-start: var(--hairline-width) solid var(--hairline); }
-  #workspace-client-portal :is(#dealPortalWebsiteSkill, #deal-client-copy) { padding-block: var(--space-3); border-block-start: var(--hairline-width) solid var(--hairline); }
+  #workspace-client-portal .deal-client-portal-pane { border-block-start: 1px solid var(--line-1); }
+  #workspace-client-portal :is(#dealPortalWebsiteSkill, #deal-client-copy) { padding-block: var(--space-3); border-block-start: 1px solid var(--line-1); }
 }
 /* Phone: the tab strip names the client's website, so the bar's heading is for screen readers; the bar's controls wrap. */
 @media (max-width: 650px) {
@@ -307,7 +307,7 @@ deal-client-portal-website-parity .btn { justify-self: start; }
     align-self: stretch;
     width: var(--space-4);
     margin-inline-start: calc(-1 * var(--space-4) - var(--space-2));
-    border-inline-end: var(--hairline-width) solid var(--fg-quiet);
+    border-inline-end: 1px solid var(--fg-3);
     background: var(--portal-ground);
   }
   @container scroll-state(scrollable: inline-end) {

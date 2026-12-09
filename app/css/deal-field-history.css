@@ -2,9 +2,9 @@
   display: grid;
   gap: var(--space-4);
   min-width: 0;
-  color: var(--fg);
+  color: var(--fg-1);
   font-family: var(--font-text);
-  font-size: var(--font-size-2);
+  font-size: var(--font-size-body);
   line-height: var(--line-height-body);
 }
 
@@ -31,15 +31,15 @@
 
 .dfh-heading h2 {
   margin: 0;
-  font-size: var(--font-size-3);
+  font-size: var(--font-size-title);
   font-weight: var(--font-weight-strong);
-  line-height: var(--line-height-heading);
+  line-height: var(--line-height-title);
 }
 
 .dfh-subtitle {
   margin: 0;
-  color: var(--fg-muted);
-  font-size: var(--font-size-1);
+  color: var(--fg-2);
+  font-size: var(--font-size-small);
 }
 
 .dfh-btn {
@@ -49,10 +49,10 @@
   gap: var(--space-2);
   min-height: var(--touch);
   padding: 0 var(--space-3);
-  border: var(--hairline-width) solid var(--hairline-strong);
+  border: 1px solid var(--line-2);
   border-radius: var(--radius-2);
-  background: var(--surface-2);
-  color: var(--fg);
+  background: var(--bg-raised);
+  color: var(--fg-1);
   font: inherit;
   font-weight: var(--font-weight-strong);
   cursor: pointer;
@@ -65,7 +65,7 @@
 }
 
 .dfh-btn:hover:not(:disabled) {
-  background: var(--surface-3);
+  background: var(--bg-overlay);
 }
 
 .dfh-btn:active:not(:disabled) {
@@ -73,8 +73,8 @@
 }
 
 .dfh-btn:focus-visible {
-  outline: var(--focus-width) solid var(--focus-ring);
-  outline-offset: var(--focus-width);
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }
 
 .dfh-btn:disabled {
@@ -95,24 +95,19 @@
 
 .dfh-btn-quiet {
   background: transparent;
-  border-color: var(--hairline);
-  color: var(--fg-muted);
+  border-color: var(--line-1);
+  color: var(--fg-2);
 }
 
 .dfh-btn-select {
-  font-size: var(--font-size-1);
+  font-size: var(--font-size-small);
   padding: var(--space-1) var(--space-3);
 }
 
 .dfh-btn-selected {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--on-accent);
-}
-
-.dfh-btn-selected:hover:not(:disabled) {
-  background: var(--accent-hover);
-  border-color: var(--accent-hover);
+  background: var(--selected);
+  border-color: var(--ring);
+  color: var(--fg-1);
 }
 
 .dfh-banner {
@@ -123,8 +118,8 @@
   gap: var(--space-3);
   padding: var(--space-3) var(--space-4);
   border-radius: var(--radius-2);
-  border: var(--hairline-width) solid var(--hairline);
-  background: var(--surface-1);
+  border: 1px solid var(--line-1);
+  background: var(--bg-sheet);
 }
 
 .dfh-banner p {
@@ -135,17 +130,17 @@
 }
 
 .dfh-banner-ok {
-  border-color: var(--status-ok);
-  color: var(--status-ok-ink);
+  border-color: var(--ok);
+  color: var(--ok-ink);
 }
 
 .dfh-banner-alert {
-  border-color: var(--status-danger);
-  color: var(--status-danger-ink);
+  border-color: var(--danger);
+  color: var(--danger-ink);
 }
 
 .dfh-banner-status {
-  color: var(--fg-muted);
+  color: var(--fg-2);
 }
 
 .dfh-selection-bar {
@@ -153,8 +148,8 @@
   gap: var(--space-3);
   padding: var(--space-4);
   border-radius: var(--radius-3);
-  border: var(--hairline-width) solid var(--accent);
-  background: var(--surface-1);
+  border: 1px solid var(--ring);
+  background: var(--bg-sheet);
 }
 
 .dfh-selection-head {
@@ -168,7 +163,7 @@
 .dfh-selection-head h3,
 .dfh-restores h3 {
   margin: 0;
-  font-size: var(--font-size-2);
+  font-size: var(--font-size-body);
   font-weight: var(--font-weight-strong);
 }
 
@@ -193,7 +188,7 @@
   gap: var(--space-2);
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-2);
-  background: var(--surface-2);
+  background: var(--bg-raised);
   min-width: 0;
 }
 
@@ -206,8 +201,8 @@
 }
 
 .dfh-selection-meta {
-  color: var(--fg-quiet);
-  font-size: var(--font-size-1);
+  color: var(--fg-3);
+  font-size: var(--font-size-small);
   margin-inline-start: auto;
 }
 
@@ -219,8 +214,8 @@
 
 .dfh-confirm-copy {
   margin: 0;
-  color: var(--fg-muted);
-  font-size: var(--font-size-1);
+  color: var(--fg-2);
+  font-size: var(--font-size-small);
 }
 
 .dfh-confirm-buttons {
@@ -247,8 +242,8 @@
   gap: var(--space-3);
   padding: var(--space-3) var(--space-4);
   border-radius: var(--radius-3);
-  border: var(--hairline-width) solid var(--hairline);
-  background: var(--surface-1);
+  border: 1px solid var(--line-1);
+  background: var(--bg-sheet);
 }
 
 .dfh-restore-main {
@@ -260,14 +255,14 @@
 
 .dfh-restore-meta {
   margin: 0;
-  font-size: var(--font-size-1);
-  color: var(--fg-muted);
+  font-size: var(--font-size-small);
+  color: var(--fg-2);
 }
 
 .dfh-restore-fields {
   display: grid;
   gap: var(--space-1);
-  font-size: var(--font-size-1);
+  font-size: var(--font-size-small);
   overflow-wrap: anywhere;
 }
 
@@ -285,8 +280,8 @@
 }
 
 .dfh-undo-until {
-  color: var(--fg-quiet);
-  font-size: var(--font-size-1);
+  color: var(--fg-3);
+  font-size: var(--font-size-small);
 }
 
 .dfh-fields {
@@ -300,12 +295,13 @@
   min-width: 0;
   padding: var(--space-3) var(--space-4);
   border-radius: var(--radius-3);
-  border: var(--hairline-width) solid var(--hairline);
-  background: var(--surface-1);
+  border: 1px solid var(--line-1);
+  background: var(--bg-sheet);
 }
 
 .dfh-field-card-selected {
-  border-color: var(--accent);
+  border-color: var(--ring);
+  box-shadow: inset 0 0 0 99px var(--selected);
 }
 
 .dfh-field-head {
@@ -326,7 +322,7 @@
 
 .dfh-field-title h3 {
   margin: 0;
-  font-size: var(--font-size-2);
+  font-size: var(--font-size-body);
   font-weight: var(--font-weight-strong);
 }
 
@@ -335,10 +331,10 @@
   align-items: center;
   padding: calc(var(--space-1) / 2) var(--space-2);
   border-radius: var(--radius-round);
-  background: var(--surface-2);
-  color: var(--fg-quiet);
+  background: var(--bg-raised);
+  color: var(--fg-3);
   font-family: var(--font-mono);
-  font-size: var(--font-size-1);
+  font-size: var(--font-size-small);
 }
 
 .dfh-current-value {
@@ -350,32 +346,32 @@
 }
 
 .dfh-value-label {
-  color: var(--fg-quiet);
-  font-size: var(--font-size-1);
+  color: var(--fg-3);
+  font-size: var(--font-size-small);
 }
 
 .dfh-value-pill {
   padding: calc(var(--space-1) / 2) var(--space-2);
   border-radius: var(--radius-1);
-  background: var(--surface-2);
+  background: var(--bg-raised);
   font-weight: var(--font-weight-strong);
   overflow-wrap: anywhere;
 }
 
 .dfh-value-empty {
-  color: var(--fg-muted);
+  color: var(--fg-2);
   font-style: italic;
 }
 
 .dfh-value-unknown {
-  color: var(--fg-quiet);
+  color: var(--fg-3);
   font-style: italic;
 }
 
 .dfh-empty-history {
   margin: 0;
-  color: var(--fg-quiet);
-  font-size: var(--font-size-1);
+  color: var(--fg-3);
+  font-size: var(--font-size-small);
 }
 
 .dfh-entry-list {
@@ -388,8 +384,8 @@
   gap: var(--space-2);
   padding: var(--space-3);
   border-radius: var(--radius-2);
-  border: var(--hairline-width) solid var(--hairline);
-  background: var(--surface-2);
+  border: 1px solid var(--line-1);
+  background: var(--bg-raised);
   min-width: 0;
 }
 
@@ -398,7 +394,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
-  font-size: var(--font-size-1);
+  font-size: var(--font-size-small);
 }
 
 .dfh-entry-actor {
@@ -406,7 +402,7 @@
 }
 
 .dfh-entry-time {
-  color: var(--fg-quiet);
+  color: var(--fg-3);
 }
 
 .dfh-badge {
@@ -414,20 +410,20 @@
   align-items: center;
   padding: calc(var(--space-1) / 2) var(--space-2);
   border-radius: var(--radius-round);
-  background: var(--surface-3);
-  color: var(--fg-muted);
-  font-size: var(--font-size-1);
+  background: var(--bg-overlay);
+  color: var(--fg-2);
+  font-size: var(--font-size-small);
 }
 
 .dfh-badge-muted {
-  background: var(--surface-1);
-  color: var(--fg-quiet);
+  background: var(--bg-sheet);
+  color: var(--fg-3);
 }
 
 .dfh-badge-warn {
-  background: var(--surface-1);
-  color: var(--status-warn-ink);
-  border: var(--hairline-width) solid var(--status-warn);
+  background: var(--bg-sheet);
+  color: var(--warn-ink);
+  border: 1px solid var(--warn);
 }
 
 .dfh-entry-sides {
@@ -444,8 +440,8 @@
 }
 
 .dfh-side-label {
-  color: var(--fg-quiet);
-  font-size: var(--font-size-1);
+  color: var(--fg-3);
+  font-size: var(--font-size-small);
   min-width: 3.5rem;
 }
 

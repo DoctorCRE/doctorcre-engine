@@ -192,11 +192,11 @@ function DocLinkSettings({ request }: { request: DocLinkRequest }) {
             <code ref={codeText}>{code}</code>
           </p>
           <div className="pref-act">
-            <button className="btn doc-link-copy" type="button" onClick={() => void copyCode()}>
+            <button className="v2-btn v2-btn--secondary doc-link-copy" type="button" onClick={() => void copyCode()}>
               {copiedCode === code ? "Copied" : "Copy"}
             </button>
             <button
-              className="btn"
+              className="v2-btn v2-btn--secondary"
               type="button"
               onClick={() => {
                 setCode("");
@@ -210,16 +210,26 @@ function DocLinkSettings({ request }: { request: DocLinkRequest }) {
       ) : (
         <div className="pref-act">
           {status && (
-            <button className="btn" type="button" disabled={busy} onClick={() => void change("issue")}>
+            <button
+              className="v2-btn v2-btn--secondary"
+              type="button"
+              disabled={busy}
+              onClick={() => void change("issue")}
+            >
               {status.status === "not_set_up" ? "Make link code" : "Replace link code"}
             </button>
           )}
           {status && status.status !== "not_set_up" && (
-            <button className="btn" type="button" disabled={busy} onClick={() => void change("revoke")}>
+            <button
+              className="v2-btn v2-btn--secondary"
+              type="button"
+              disabled={busy}
+              onClick={() => void change("revoke")}
+            >
               Revoke link code
             </button>
           )}
-          <button className="btn" type="button" disabled={busy} onClick={() => void refresh()}>
+          <button className="v2-btn v2-btn--secondary" type="button" disabled={busy} onClick={() => void refresh()}>
             Refresh Doc status
           </button>
         </div>
@@ -369,7 +379,12 @@ function DocGrantSettings({ request }: { request: DocLinkRequest }) {
       {grants?.map((scope) => (
         <div key={scope.id}>
           <ApprovalDetails scope={scope} />
-          <button className="btn" type="button" disabled={revoking} onClick={() => void revoke(scope.id)}>
+          <button
+            className="v2-btn v2-btn--secondary"
+            type="button"
+            disabled={revoking}
+            onClick={() => void revoke(scope.id)}
+          >
             Revoke
           </button>
         </div>
@@ -378,7 +393,7 @@ function DocGrantSettings({ request }: { request: DocLinkRequest }) {
       {notice && <p role="status">{notice}</p>}
       {!grants && notice && (
         <button
-          className="btn"
+          className="v2-btn v2-btn--secondary"
           type="button"
           onClick={() => {
             const signal = lifetime.current?.signal;

@@ -1,5 +1,5 @@
 /* The timeline chart: one canvas that scrolls both ways under a sticky date header and list column. */
-.timeline { --list: 296px; --row: 34px; --head: 44px; display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--surface-1); border-radius: var(--radius-3); overflow: hidden; color: var(--fg); font: var(--font-weight-regular) var(--font-size-2) / 1.35 var(--font-text); }
+.timeline { --list: 296px; --row: 34px; --head: 44px; display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--bg-sheet); border-radius: var(--radius-3); overflow: hidden; color: var(--fg-1); font: var(--font-weight-regular) var(--font-size-body) / 1.35 var(--font-text); }
 .timeline, .timeline * { box-sizing: border-box; }
 :where(.timeline button, .deal-plan-tools button) { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
 :is(.timeline, .deal-plan-tools, .deal-plan-item) svg { flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; }
@@ -15,121 +15,120 @@
 
 .timeline-tools { height: 44px; flex: none; display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2); padding: 0 var(--space-2); }
 .timeline-zoom { display: flex; gap: 2px; margin: 0; padding: 0; border: 0; min-width: 0; }
-:is(.timeline-tools, .deal-plan-mobile .timeline-filters) button { height: var(--touch); padding: 0 10px; border-radius: var(--radius-2); display: flex; align-items: center; gap: 6px; color: var(--fg-quiet); font-size: var(--font-size-1); white-space: nowrap; transition: background var(--duration-hover), color var(--duration-hover); }
-.timeline-tools button:hover, .timeline-zoom [aria-pressed="true"] { background: var(--surface-3); color: var(--fg); }
-:is(.timeline, .deal-plan-tools) button:focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: -2px; }
+:is(.timeline-tools, .deal-plan-mobile .timeline-filters) button { height: var(--touch); padding: 0 10px; border-radius: var(--radius-2); display: flex; align-items: center; gap: 6px; color: var(--fg-3); font-size: var(--font-size-small); white-space: nowrap; transition: background var(--duration-hover), color var(--duration-hover); }
+.timeline-tools button:hover { background: var(--hover); color: var(--fg-1); }
+.timeline-zoom [aria-pressed="true"] { background: var(--selected); box-shadow: inset 0 0 0 1px var(--ring); color: var(--fg-1); }
+:is(.timeline, .deal-plan-tools) button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 
 /* The scrollbar is invisible until the chart is being scrolled, so it does not draw a border on the chart. */
 .timeline-scroll { position: relative; flex: 1 1 0; min-height: 0; overflow: auto; scrollbar-width: thin; scrollbar-color: transparent transparent; }
-.timeline-scroll[data-scrolling] { scrollbar-color: var(--hairline-strong) transparent; }
-.timeline-scroll:focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: -2px; }
+.timeline-scroll[data-scrolling] { scrollbar-color: var(--line-2) transparent; }
+.timeline-scroll:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .timeline-sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 .timeline-canvas { position: relative; width: max-content; min-width: 100%; min-height: 100%; display: flex; flex-direction: column; }
 
-.timeline-head { position: sticky; top: 0; z-index: 5; height: var(--head); flex: none; display: flex; background: var(--surface-1); }
-.timeline-corner { position: sticky; left: 0; z-index: 1; width: var(--list); flex: none; display: flex; align-items: center; background: var(--surface-1); }
+.timeline-head { position: sticky; top: 0; z-index: 5; height: var(--head); flex: none; display: flex; background: var(--bg-sheet); }
+.timeline-corner { position: sticky; left: 0; z-index: 1; width: var(--list); flex: none; display: flex; align-items: center; background: var(--bg-sheet); }
 .timeline-dates { position: relative; flex: none; }
 /* A month's name stays at the left of the dates for as long as the month is in view. */
 .timeline-month { position: absolute; top: 2px; height: 18px; }
-.timeline-month span { position: sticky; left: var(--list); display: inline-block; padding-left: 6px; font-size: var(--font-size-1); font-weight: var(--font-weight-strong); color: var(--fg-muted); white-space: nowrap; }
-.timeline-date { position: absolute; top: 24px; transform: translateX(-50%); font-size: var(--font-size-1); color: var(--fg-quiet); white-space: nowrap; }
-.timeline-today { position: absolute; top: 22px; height: 20px; padding: 0 var(--space-2); border-radius: var(--radius-round); transform: translateX(-50%); background: var(--accent); color: var(--on-accent); font-size: var(--font-size-1); font-weight: var(--font-weight-strong); line-height: 20px; white-space: nowrap; }
+.timeline-month span { position: sticky; left: var(--list); display: inline-block; padding-left: 6px; font-size: var(--font-size-small); font-weight: var(--font-weight-medium); color: var(--fg-2); white-space: nowrap; }
+.timeline-date { position: absolute; top: 24px; transform: translateX(-50%); font-size: var(--font-size-small); color: var(--fg-3); white-space: nowrap; }
+.timeline-today { position: absolute; top: 22px; height: 20px; padding: 0 var(--space-2); border-radius: var(--radius-round); transform: translateX(-50%); background: var(--accent); color: var(--on-accent); font-size: var(--font-size-small); font-weight: var(--font-weight-medium); line-height: 20px; white-space: nowrap; }
 
 .timeline-body { position: relative; z-index: 0; flex: 1; display: flex; flex-direction: column; }
 .timeline-grid { position: absolute; inset: 0 0 0 var(--list); pointer-events: none; }
-.timeline-weekend { position: absolute; top: 0; bottom: 0; background: color-mix(in srgb, var(--fg) 4%, transparent); }
-.timeline-month-line { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--hairline); }
+.timeline-weekend { position: absolute; top: 0; bottom: 0; background: var(--hover); }
+.timeline-month-line { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--line-1); }
 .timeline-now { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--accent); z-index: 1; }
 
-.timeline-row { position: relative; height: var(--row); flex: none; display: flex; box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--hairline) 38%, transparent); }
-.timeline .timeline-label { position: sticky; left: 0; z-index: 4; width: var(--list); flex: none; display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-3) 0 32px; background: var(--surface-1); text-align: left; min-width: 0; transition: background var(--duration-hover); }
-.timeline .timeline-group .timeline-label { padding-left: var(--space-2); gap: var(--space-1); font-weight: var(--font-weight-strong); }
+.timeline-row { position: relative; height: var(--row); flex: none; display: flex; box-shadow: inset 0 -1px 0 var(--line-1); }
+.timeline .timeline-label { position: sticky; left: 0; z-index: 4; width: var(--list); flex: none; display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-3) 0 32px; background: var(--bg-sheet); text-align: left; min-width: 0; transition: background var(--duration-hover); }
+.timeline .timeline-group .timeline-label { padding-left: var(--space-2); gap: var(--space-1); font-weight: var(--font-weight-medium); }
 .timeline-label-static { cursor: default; }
-.timeline-row:hover .timeline-label { background: color-mix(in srgb, var(--surface-2) 70%, var(--surface-1)); }
-.timeline-row[data-highlighted] .timeline-label { background: var(--surface-3); }
-.timeline-row[data-highlighted] .timeline-track { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.timeline-row:hover :is(.timeline-label, .timeline-track) { box-shadow: inset 0 0 0 99px var(--hover); }
+.timeline-row[data-highlighted] :is(.timeline-label, .timeline-track) { box-shadow: inset 0 0 0 99px var(--selected); }
 .timeline-row[data-parent] .timeline-label { padding-inline-start: 48px; }
-.timeline-row[data-parent] .timeline-label::before { content: ""; position: absolute; inset-inline-start: 33px; top: 0; width: 10px; height: 50%; border-inline-start: 1px solid var(--hairline-strong); border-block-end: 1px solid var(--hairline-strong); }
-.timeline-row:hover .timeline-track { background: color-mix(in srgb, var(--surface-2) 45%, transparent); }
+.timeline-row[data-parent] .timeline-label::before { content: ""; position: absolute; inset-inline-start: 33px; top: 0; width: 10px; height: 50%; border-inline-start: 1px solid var(--line-2); border-block-end: 1px solid var(--line-2); }
 .timeline-track { position: relative; flex: none; transition: background var(--duration-hover); }
-.timeline-list-fill { position: sticky; left: 0; z-index: 4; width: var(--list); flex: 1; background: var(--surface-1); }
+.timeline-list-fill { position: sticky; left: 0; z-index: 4; width: var(--list); flex: 1; background: var(--bg-sheet); }
 
 .timeline-group-title { display: flex; align-items: center; gap: var(--space-1); flex: 1; min-width: 0; }
 .timeline-group-title .timeline-name { flex: 0 1 auto; }
 .timeline-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.timeline-row[data-quiet] .timeline-name { color: var(--fg-quiet); }
-.timeline-when { font-size: var(--font-size-1); font-weight: var(--font-weight-regular); color: var(--fg-quiet); white-space: nowrap; }
-.timeline-when[data-tone="late"], .timeline-diamond-detail[data-tone="late"], .timeline-bar-meta[data-tone="late"] { color: var(--status-danger-ink); }
-.timeline-when[data-tone="soon"], .timeline-diamond-detail[data-tone="soon"], .timeline-bar-meta[data-tone="soon"] { color: var(--status-warn-ink); }
-.timeline-chevron { color: var(--fg-quiet); transition: transform var(--duration-hover) var(--ease-out); }
+.timeline-row[data-quiet] .timeline-name { color: var(--fg-3); }
+.timeline-when { font-size: var(--font-size-small); font-weight: var(--font-weight-regular); color: var(--fg-3); white-space: nowrap; }
+.timeline-when[data-tone="late"], .timeline-diamond-detail[data-tone="late"], .timeline-bar-meta[data-tone="late"] { color: var(--danger-ink); }
+.timeline-when[data-tone="soon"], .timeline-diamond-detail[data-tone="soon"], .timeline-bar-meta[data-tone="soon"] { color: var(--warn-ink); }
+.timeline-chevron { color: var(--fg-3); transition: transform var(--duration-hover) var(--ease-out); }
 .timeline-chevron-gap { width: 16px; flex: none; }
 .timeline-label[aria-expanded="true"] .timeline-chevron { transform: rotate(90deg); }
 
 /* Left-list marks: each row shows one shape for its kind and state. */
 .timeline-glyph { width: 20px; height: 20px; flex: none; display: grid; place-items: center; }
-.timeline-glyph-check { color: var(--status-ok-ink); stroke-width: 2.4; }
-.timeline-glyph-ring { display: block; width: 12px; height: 12px; border-radius: var(--radius-round); border: 1.5px solid var(--fg-quiet); }
+.timeline-glyph-check { color: var(--ok-ink); stroke-width: 2.4; }
+.timeline-glyph-ring { display: block; width: 12px; height: 12px; border-radius: var(--radius-round); border: 1.5px solid var(--fg-3); }
 .timeline-glyph-ring[data-ring="dashed"] { border-style: dashed; opacity: 0.75; }
-.timeline-glyph-ring[data-ring="current"] { border-color: var(--fg); box-shadow: inset 0 0 0 2px var(--surface-1), inset 0 0 0 6px var(--fg-muted); }
-.timeline-owner { width: 20px; height: 20px; border-radius: var(--radius-round); background: var(--surface-3); color: var(--fg); font-size: var(--font-size-1); font-weight: var(--font-weight-strong); line-height: 1; display: grid; place-items: center; flex: none; }
+.timeline-glyph-ring[data-ring="current"] { border-color: var(--fg-1); box-shadow: inset 0 0 0 2px var(--bg-sheet), inset 0 0 0 6px var(--fg-2); }
+.timeline-owner { width: 20px; height: 20px; border-radius: var(--radius-round); background: var(--pressed); color: var(--fg-1); font-size: var(--font-size-small); font-weight: var(--font-weight-medium); line-height: 1; display: grid; place-items: center; flex: none; }
 .timeline-glyph-diamond { display: block; width: 9px; height: 9px; transform: rotate(45deg); border-radius: var(--radius-1); background: var(--tone); }
 .timeline-glyph-diamond[data-state="proposed"] { background: none; box-shadow: inset 0 0 0 1.5px var(--tone); }
 .timeline-glyph-diamond[data-state="expected"] { background: none; outline: 1px dashed var(--tone); outline-offset: -1px; }
-.timeline-alert { width: 16px; height: 16px; border-radius: var(--radius-round); background: var(--status-danger-ink); color: var(--surface-1); font-size: var(--font-size-1); font-weight: var(--font-weight-strong); line-height: 1; display: grid; place-items: center; flex: none; }
+.timeline-alert { width: 16px; height: 16px; border-radius: var(--radius-round); background: var(--danger-ink); color: var(--bg-sheet); font-size: var(--font-size-small); font-weight: var(--font-weight-strong); line-height: 1; display: grid; place-items: center; flex: none; }
 
 /* Phase bars on group rows: bright up to today, dim for what is expected. */
-.timeline-phase-bar { position: absolute; top: 15px; height: 4px; border-radius: var(--radius-1); background: color-mix(in oklab, var(--tone) 30%, var(--surface-1)); z-index: 2; }
-.timeline-phase-spent { position: absolute; left: 0; top: 0; bottom: 0; border-radius: var(--radius-1); background: color-mix(in oklab, var(--tone) 85%, var(--surface-1)); }
+.timeline-phase-bar { position: absolute; top: 15px; height: 4px; border-radius: var(--radius-1); background: color-mix(in oklab, var(--tone) 30%, var(--bg-sheet)); z-index: 2; }
+.timeline-phase-spent { position: absolute; left: 0; top: 0; bottom: 0; border-radius: var(--radius-1); background: color-mix(in oklab, var(--tone) 85%, var(--bg-sheet)); }
 
 /* To-do bars and step pills on the chart track. */
-.timeline-bar { position: absolute; top: 6px; height: 22px; border-radius: var(--radius-2); z-index: 2; display: flex; align-items: center; font-size: var(--font-size-1); font-weight: var(--font-weight-regular); white-space: nowrap; background: color-mix(in oklab, var(--tone) 17%, var(--surface-1)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--tone) 46%, var(--surface-1)); transition: filter var(--duration-hover); }
+.timeline-bar { position: absolute; top: 6px; height: 22px; border-radius: var(--radius-2); z-index: 2; display: flex; align-items: center; font-size: var(--font-size-small); font-weight: var(--font-weight-regular); white-space: nowrap; background: color-mix(in oklab, var(--tone) 17%, var(--bg-sheet)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--tone) 46%, var(--bg-sheet)); transition: filter var(--duration-hover); }
 .timeline-probe { visibility: hidden; pointer-events: none; width: 0; height: 0; }
 .timeline-bar:hover, .timeline-bar[data-hovered], .timeline-date-mark:hover .timeline-diamond, .timeline-date-mark[data-hovered] .timeline-diamond { filter: brightness(1.16) saturate(1.12); }
-.timeline-bar:focus-visible, .timeline-date-mark:focus-visible .timeline-diamond { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 1px; }
+.timeline-bar:focus-visible, .timeline-date-mark:focus-visible .timeline-diamond { outline: 2px solid var(--focus); outline-offset: 1px; }
 .timeline .timeline-date-mark:focus-visible { outline: none; }
-.timeline-bar-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: var(--radius-2) 0 0 var(--radius-2); background: color-mix(in oklab, var(--tone) 46%, var(--surface-1)); }
+.timeline-bar-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: var(--radius-2) 0 0 var(--radius-2); background: color-mix(in oklab, var(--tone) 46%, var(--bg-sheet)); }
 .timeline-bar-fill[data-full] { border-radius: var(--radius-2); }
-.timeline-bar-name { position: relative; flex: 1; min-width: 0; padding: 0 var(--space-2); overflow: hidden; color: var(--fg); }
-.timeline-bar-meta { position: relative; flex: none; padding-right: var(--space-2); color: var(--fg-muted); display: inline-flex; align-items: center; }
-.timeline-bar-meta svg { color: var(--fg); stroke-width: 2.4; }
-.timeline-bar[data-label-pos="beside"] .timeline-bar-name { position: absolute; left: 100%; padding-left: var(--space-4); padding-right: 0; overflow: visible; color: var(--fg-muted); text-shadow: 0 0 2px var(--surface-1), 0 0 5px var(--surface-1); }
+.timeline-bar-name { position: relative; flex: 1; min-width: 0; padding: 0 var(--space-2); overflow: hidden; color: var(--fg-1); }
+.timeline-bar-meta { position: relative; flex: none; padding-right: var(--space-2); color: var(--fg-2); display: inline-flex; align-items: center; }
+.timeline-bar-meta svg { color: var(--fg-1); stroke-width: 2.4; }
+.timeline-bar[data-label-pos="beside"] .timeline-bar-name { position: absolute; left: 100%; padding-left: var(--space-4); padding-right: 0; overflow: visible; color: var(--fg-2); text-shadow: 0 0 2px var(--bg-sheet), 0 0 5px var(--bg-sheet); }
 
 .timeline-bar-name[data-covered], .timeline-diamond-label[data-covered] { visibility: hidden; }
 
-.timeline-bar[data-mark="todo-done"], .timeline-bar[data-mark="todo-stale"] { background: color-mix(in oklab, var(--tone) 46%, var(--surface-1)); box-shadow: none; }
-.timeline-bar[data-mark="todo-expected"] { background: color-mix(in oklab, var(--tone) 8%, var(--surface-1)); box-shadow: none; outline: 1px dashed color-mix(in oklab, var(--tone) 62%, var(--surface-1)); outline-offset: -1px; }
-.timeline-bar[data-mark="todo-expected"] .timeline-bar-name { color: var(--fg-muted); }
+.timeline-bar[data-mark="todo-done"], .timeline-bar[data-mark="todo-stale"] { background: color-mix(in oklab, var(--tone) 46%, var(--bg-sheet)); box-shadow: none; }
+.timeline-bar[data-mark="todo-expected"] { background: color-mix(in oklab, var(--tone) 8%, var(--bg-sheet)); box-shadow: none; outline: 1px dashed color-mix(in oklab, var(--tone) 62%, var(--bg-sheet)); outline-offset: -1px; }
+.timeline-bar[data-mark="todo-expected"] .timeline-bar-name { color: var(--fg-2); }
 
-.timeline-step { top: 8px; height: 18px; border-radius: var(--radius-round); background: color-mix(in oklab, var(--tone) 30%, var(--surface-1)); box-shadow: none; }
-.timeline-step[data-mark="step-done"] { background: color-mix(in oklab, var(--tone) 46%, var(--surface-1)); }
-:root[data-theme="light"] .timeline-step[data-mark="step-done"] { background: color-mix(in oklab, var(--tone) 58%, var(--surface-1)); }
-.timeline-step[data-mark="step-late"] { box-shadow: inset 0 0 0 1.5px var(--status-danger-ink); }
-.timeline-step[data-mark="step-undated"] { background: color-mix(in oklab, var(--tone) 18%, var(--surface-1)); outline: 1px dashed color-mix(in oklab, var(--tone) 62%, var(--surface-1)); outline-offset: -1px; }
+.timeline-step { top: 8px; height: 18px; border-radius: var(--radius-round); background: color-mix(in oklab, var(--tone) 30%, var(--bg-sheet)); box-shadow: none; }
+.timeline-step[data-mark="step-done"] { background: color-mix(in oklab, var(--tone) 46%, var(--bg-sheet)); }
+:root[data-theme="light"] .timeline-step[data-mark="step-done"] { background: color-mix(in oklab, var(--tone) 58%, var(--bg-sheet)); }
+.timeline-step[data-mark="step-late"] { box-shadow: inset 0 0 0 1.5px var(--danger-ink); }
+.timeline-step[data-mark="step-undated"] { background: color-mix(in oklab, var(--tone) 18%, var(--bg-sheet)); outline: 1px dashed color-mix(in oklab, var(--tone) 62%, var(--bg-sheet)); outline-offset: -1px; }
 
 /* Milestone diamonds on critical dates. */
 .timeline-date-mark { position: absolute; top: 0; bottom: 0; margin-left: -9px; padding-left: 3px; display: inline-flex; align-items: center; gap: 7px; z-index: 2; white-space: nowrap; }
 .timeline-diamond { position: relative; flex: none; width: 12px; height: 12px; transform: rotate(45deg); border-radius: var(--radius-1); background: var(--tone); z-index: 2; transition: filter var(--duration-hover); }
-.timeline-diamond[data-state="proposed"] { background: var(--surface-1); box-shadow: inset 0 0 0 1.5px var(--tone); }
-.timeline-diamond[data-state="expected"] { background: var(--surface-1); outline: 1px dashed var(--tone); outline-offset: -1px; }
-.timeline-diamond-label { position: relative; line-height: var(--row); font-size: var(--font-size-1); color: var(--fg); white-space: nowrap; z-index: 2; text-shadow: 0 0 2px var(--surface-1), 0 0 5px var(--surface-1); }
-.timeline-diamond-detail { color: var(--fg-quiet); margin-left: var(--space-2); }
+.timeline-diamond[data-state="proposed"] { background: var(--bg-sheet); box-shadow: inset 0 0 0 1.5px var(--tone); }
+.timeline-diamond[data-state="expected"] { background: var(--bg-sheet); outline: 1px dashed var(--tone); outline-offset: -1px; }
+.timeline-diamond-label { position: relative; line-height: var(--row); font-size: var(--font-size-small); color: var(--fg-1); white-space: nowrap; z-index: 2; text-shadow: 0 0 2px var(--bg-sheet), 0 0 5px var(--bg-sheet); }
+.timeline-diamond-detail { color: var(--fg-3); margin-left: var(--space-2); }
 
 /* Dependency arrows: right-angle routes under marks, masked around labels. */
 .timeline-links { position: absolute; left: var(--list); top: 0; z-index: 1; overflow: visible; pointer-events: none; }
 .timeline-links mask rect { stroke: none; }
-.timeline-link { fill: none; stroke: color-mix(in srgb, var(--fg-quiet) 78%, transparent); stroke-width: 1.25; stroke-linecap: round; stroke-linejoin: round; transition: opacity var(--duration-hover), stroke var(--duration-hover); }
-.timeline-link[data-at-risk] { stroke: var(--status-danger-ink); stroke-width: 1.5; }
+.timeline-link { fill: none; stroke: color-mix(in srgb, var(--fg-3) 78%, transparent); stroke-width: 1.25; stroke-linecap: round; stroke-linejoin: round; transition: opacity var(--duration-hover), stroke var(--duration-hover); }
+.timeline-link[data-at-risk] { stroke: var(--danger-ink); stroke-width: 1.5; }
 .timeline-links[data-dim] .timeline-link { opacity: 0.2; }
-.timeline-links[data-dim] .timeline-link[data-active] { opacity: 1; stroke: var(--fg); stroke-width: 1.5; }
-.timeline-links[data-dim] .timeline-link[data-active][data-at-risk] { stroke: var(--status-danger-ink); stroke-width: 1.75; }
+.timeline-links[data-dim] .timeline-link[data-active] { opacity: 1; stroke: var(--fg-1); stroke-width: 1.5; }
+.timeline-links[data-dim] .timeline-link[data-active][data-at-risk] { stroke: var(--danger-ink); stroke-width: 1.75; }
 
 /* Hover note: shows a mark's dates and where they come from. */
-.timeline-tip { position: absolute; z-index: 6; width: max-content; padding: 6px 10px; border-radius: var(--radius-2); background: var(--surface-3); box-shadow: var(--shadow-overlay); font-size: var(--font-size-1); line-height: 1.35; overflow-wrap: break-word; pointer-events: none; }
+.timeline-tip { position: absolute; z-index: 6; width: max-content; padding: 6px 10px; border-radius: var(--radius-2); background: var(--bg-overlay); box-shadow: var(--shadow); font-size: var(--font-size-small); line-height: 1.35; overflow-wrap: break-word; pointer-events: none; }
 .timeline-tip[data-place="above"] { transform: translateY(-100%); }
-.timeline-tip-title { display: block; font-weight: var(--font-weight-strong); color: var(--fg); }
-.timeline-tip-line { display: block; color: var(--fg-muted); }
-.timeline-tip-line[data-tone="late"] { color: var(--status-danger-ink); }
-.timeline-tip-line[data-tone="soon"] { color: var(--status-warn-ink); }
+.timeline-tip-title { display: block; font-weight: var(--font-weight-medium); color: var(--fg-1); }
+.timeline-tip-line { display: block; color: var(--fg-2); }
+.timeline-tip-line[data-tone="late"] { color: var(--danger-ink); }
+.timeline-tip-line[data-tone="soon"] { color: var(--warn-ink); }
 
 @media (max-width: 1300px) { .timeline { --list: 252px; } }
 @media (max-width: 760px) {
@@ -154,12 +153,12 @@
   #workspace-plan:not([hidden]) { min-height: 0; min-width: 0; flex: 1; }
 }
 .deal-plan { display: grid; grid-template-columns: 228px minmax(0, 1fr); gap: 12px; height: 100%; min-height: 0; position: relative; min-width: 0; }
-.deal-plan-chart { min-height: 0; min-width: 0; display: flex; flex-direction: column; position: relative; overflow: hidden; border-radius: var(--radius-3); background: var(--surface-1); }
+.deal-plan-chart { min-height: 0; min-width: 0; display: flex; flex-direction: column; position: relative; overflow: hidden; border-radius: var(--radius-3); background: var(--bg-sheet); }
 .deal-plan-chart .timeline { flex: 1 1 0; --head: 44px; }
-.deal-plan-count { padding-inline: var(--space-2); color: var(--fg-quiet); font-size: var(--font-size-1); }
+.deal-plan-count { padding-inline: var(--space-2); color: var(--fg-3); font-size: var(--font-size-small); }
 .timeline-filters { margin-right: auto; display: flex; align-items: center; min-width: 0; gap: 4px; }
 .timeline-filters fieldset { display: flex; border: 0; margin: 0; padding: 0; min-width: 0; }
-.timeline-filters input, .timeline-filters select { background: var(--surface-2); color: var(--fg); border: 0; border-radius: var(--radius-2); min-width: 0; min-height: var(--touch); padding: 0 8px; font: inherit; font-size: var(--font-size-1); }
+.timeline-filters input, .timeline-filters select { background: var(--bg-raised); color: var(--fg-1); border: 1px solid var(--ring); border-radius: var(--radius-2); min-width: 0; min-height: var(--touch); padding: 0 8px; font: inherit; font-size: var(--font-size-small); }
 .timeline-search { width: 182px; }
 /* The deal's plan opens on its steps: the filters and zoom sit under the chart (flows B3). */
 #workspace-plan .timeline-tools { order: 1; }
@@ -170,45 +169,44 @@
 .deal-plan-mobile .timeline-search { inline-size: 9rem; }
 #workspace-plan .timeline-filters .chip-bar button, .deal-plan-mobile .timeline-filters button { padding-inline: var(--space-2); }
 #workspace-plan .timeline-zoom { flex: none; }
-.timeline-filters [aria-pressed="true"], .deal-plan-list [aria-pressed="true"] { background: var(--surface-3); color: var(--fg); }
+.timeline-filters [aria-pressed="true"], .deal-plan-list [aria-pressed="true"] { background: var(--selected); box-shadow: inset 0 0 0 1px var(--ring); color: var(--fg-1); }
 .deal-plan-list { min-width: 0; display: flex; flex-direction: column; align-items: stretch; overflow: auto; }
-.deal-plan-list h3 { margin: 8px 0; color: var(--fg-quiet); font-size: var(--font-size-1); }
+.deal-plan-list h3 { margin: 8px 0; color: var(--fg-3); font-size: var(--font-size-small); }
 .deal-plan-list h3:not(:first-child) { margin-top: 24px; }
 .deal-plan-list ul { list-style: none; padding: 0; margin: 0; }
-.deal-plan-list button { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 32px; font: inherit; font-size: var(--font-size-2); background: transparent; border: 0; border-radius: var(--radius-2); text-align: left; color: var(--fg-muted); cursor: pointer; padding: 4px; }
-.deal-plan-list button:hover { background: var(--surface-2); }
+.deal-plan-list button { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 32px; font: inherit; font-size: var(--font-size-body); background: transparent; border: 0; border-radius: var(--radius-2); text-align: left; color: var(--fg-2); cursor: pointer; padding: 4px; }
+.deal-plan-list button:hover { background: var(--hover); }
 .deal-plan-list button span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.deal-plan-list small { color: var(--fg-quiet); white-space: nowrap; }
+.deal-plan-list small { color: var(--fg-3); white-space: nowrap; }
 .deal-plan-list span > small { display: block; overflow: hidden; text-overflow: ellipsis; }
 .deal-plan-list button i { width: 8px; height: 8px; flex: none; transform: rotate(45deg); border-radius: var(--radius-1); background: var(--phase-closing); }
 .deal-plan-gap { margin: 0; padding: var(--space-1) var(--space-2); overflow-wrap: anywhere; }
-.deal-plan-list p, .deal-plan-footer, .deal-plan-gap { color: var(--fg-quiet); font-size: var(--font-size-1); }
+.deal-plan-list p, .deal-plan-footer, .deal-plan-gap { color: var(--fg-3); font-size: var(--font-size-small); }
 .app-layout-main .deal-plan-footer { display: flex; align-items: center; gap: 12px; min-height: 30px; padding: 0 12px; }
 .deal-plan-legend { display: contents; }
-.deal-plan-legend > span::before { display: inline-block; content: ""; margin-right: 5px; width: 20px; height: 8px; border-radius: var(--radius-1); background: var(--fg-quiet); }
-.deal-plan-legend > span + span::before { border: 1px dashed var(--fg-quiet); background: transparent; }
-.deal-plan-details { min-width: 0; padding: var(--space-3); background: var(--surface-2); border-radius: var(--radius-3); }
+.deal-plan-legend > span::before { display: inline-block; content: ""; margin-right: 5px; width: 20px; height: 8px; border-radius: var(--radius-1); background: var(--fg-3); }
+.deal-plan-legend > span + span::before { border: 1px dashed var(--fg-3); background: transparent; }
+.deal-plan-details { min-width: 0; padding: var(--space-3); background: var(--bg-overlay); border: 1px solid var(--line-2); border-radius: var(--radius-3); }
 .deal-plan-details > button:first-child { float: right; }
 .deal-plan[data-board] > .deal-plan-details { position: absolute; z-index: 8; top: 48px; right: 0; width: min(310px, 100%); }
 .deal-plan-mobile .timeline-filters { margin-block-end: var(--space-2); }
 /* Filters are quiet chips, like the chart's toolbar: no browser button frame. */
 .deal-plan-mobile .timeline-filters button { background: transparent; border: 0; }
-.deal-plan-mobile .timeline-filters [aria-pressed="true"] { background: var(--surface-3); color: var(--fg); }
+.deal-plan-mobile .timeline-filters [aria-pressed="true"] { background: var(--selected); box-shadow: inset 0 0 0 1px var(--ring); color: var(--fg-1); }
 .deal-plan-items { margin: 0; padding: 0; list-style: none; }
-.deal-plan-item { border-block-end: var(--hairline-width) solid var(--hairline); }
+.deal-plan-item { border-block-end: 1px solid var(--line-1); }
 /* Each item reads as one row: its state mark, its name, and a quiet line with its phase and dates. */
-.deal-plan-item > button { display: flex; align-items: center; gap: var(--space-2); width: 100%; min-height: var(--touch); padding: var(--space-1) var(--space-2) 0; text-align: start; font: inherit; font-weight: var(--font-weight-strong); color: var(--fg); background: transparent; border: 0; overflow-wrap: anywhere; }
-.deal-plan-item-meta { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2); padding: 0 var(--space-2) var(--space-2) calc(var(--space-2) * 2 + 20px); color: var(--fg-muted); font-size: var(--font-size-1); }
-.deal-plan-proof { border-block-start: var(--hairline-width) solid var(--hairline); padding-block: var(--space-2); }
-.deal-plan-proof :is(p, h4, ul) { margin: 0; font-size: var(--font-size-1); }
+.deal-plan-item > button { display: flex; align-items: center; gap: var(--space-2); width: 100%; min-height: var(--touch); padding: var(--space-1) var(--space-2) 0; text-align: start; font: inherit; font-weight: var(--font-weight-medium); color: var(--fg-1); background: transparent; border: 0; overflow-wrap: anywhere; }
+.deal-plan-item-meta { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2); padding: 0 var(--space-2) var(--space-2) calc(var(--space-2) * 2 + 20px); color: var(--fg-2); font-size: var(--font-size-small); }
+.deal-plan-proof { border-block-start: 1px solid var(--line-1); padding-block: var(--space-2); }
+.deal-plan-proof :is(p, h4, ul) { margin: 0; font-size: var(--font-size-small); }
 .deal-plan-proof h4 { margin-block-start: var(--space-2); }
-.deal-plan-proof ul { padding-inline-start: var(--space-4); color: var(--fg-muted); }
-:is(.deal-plan-item-meta, .deal-plan-proof) [data-tone="soon"] { color: var(--status-warn-ink); }
+.deal-plan-proof ul { padding-inline-start: var(--space-4); color: var(--fg-2); }
+:is(.deal-plan-item-meta, .deal-plan-proof) [data-tone="soon"] { color: var(--warn-ink); }
 .timeline-label a { color: inherit; text-decoration: none; }
-.timeline-label a:hover { text-decoration: underline; }
-.timeline-attention { flex: none; width: 6px; height: 6px; border-radius: var(--radius-round); background: var(--status-warn-ink); }
+.timeline-attention { flex: none; width: 6px; height: 6px; border-radius: var(--radius-round); background: var(--warn-ink); }
 .timeline-group [aria-expanded="true"] .timeline-chevron { transform: rotate(90deg); }
-.timeline-group-signing { position: absolute; z-index: 3; inset-block: 0; display: flex; align-items: center; gap: 5px; transform: translateX(-4px); white-space: nowrap; color: var(--fg-muted); font-size: var(--font-size-1); }
+.timeline-group-signing { position: absolute; z-index: 3; inset-block: 0; display: flex; align-items: center; gap: 5px; transform: translateX(-4px); white-space: nowrap; color: var(--fg-2); font-size: var(--font-size-small); }
 .deal-plan[data-board] .timeline-group .timeline-phase-bar { height: 8px; top: calc(var(--row) / 2 - 4px); border-radius: 0; }
 .deal-plan[data-board] .timeline-phase-spent { border-radius: 0; }
 @media (max-width: 760px) {
@@ -218,27 +216,27 @@
   .timeline-filters button, .timeline-tools button { padding-inline: 7px; }
 }
 .timeline-grip { position: absolute; z-index: 4; top: 5px; width: 20px; height: 24px; border-radius: var(--radius-2); cursor: ew-resize; touch-action: none; opacity: 0; }
-.timeline-track:hover .timeline-grip, .timeline-grip:focus-visible { opacity: 1; }
-.timeline-grip::before { content: ""; display: block; width: 3px; height: 12px; margin: auto; border-inline: 1px solid var(--fg); }
-.timeline-drag-day { position: absolute; inset-block: 0; background: color-mix(in srgb, var(--accent) 14%, transparent); }
-.timeline-drag-label { position: absolute; z-index: 4; pointer-events: none; padding: 2px 6px; background: var(--accent); color: var(--on-accent); border-radius: var(--radius-2); font-size: var(--font-size-1); white-space: nowrap; }
+.timeline-row[data-highlighted] .timeline-grip, .timeline-grip:focus-visible { opacity: 1; }
+.timeline-grip::before { content: ""; display: block; width: 3px; height: 12px; margin: auto; border-inline: 1px solid var(--fg-1); }
+.timeline-drag-day { position: absolute; inset-block: 0; background: var(--selected); }
+.timeline-drag-label { position: absolute; z-index: 4; pointer-events: none; padding: 2px 6px; background: var(--bg-overlay); box-shadow: var(--shadow); color: var(--fg-1); border-radius: var(--radius-2); font-size: var(--font-size-small); white-space: nowrap; }
 @media (max-width: 760px), (pointer: coarse) { .timeline-grip { display: none; } }
-.timeline-drag-original { position: absolute; z-index: 3; pointer-events: none; height: 22px; border: 1px dashed var(--fg-muted); border-radius: var(--radius-2); }
+.timeline-drag-original { position: absolute; z-index: 3; pointer-events: none; height: 22px; border: 1px dashed var(--fg-2); border-radius: var(--radius-2); }
 .plan-confirmation { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
 .plan-confirmation label { display: flex; align-items: center; gap: var(--space-1); min-width: 0; }
 .plan-confirmation input { min-width: 0; }
 .deal-plan-mobile .deal-plan-details > :is(h3, p) { margin-block: var(--space-1); }
 .deal-plan-details form { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 8px; }
 .deal-plan-details label { display: flex; gap: 6px; align-items: center; justify-content: space-between; flex: 1 1 auto; }
-.deal-plan-details input { color: var(--fg); background: var(--surface-1); border: 1px solid var(--hairline); border-radius: var(--radius-2); padding: 4px; }
+.deal-plan-details input { color: var(--fg-1); background: var(--bg-raised); border: 1px solid var(--ring); border-radius: var(--radius-2); padding: var(--space-1); }
 .deal-plan-lengths { width: min(460px, 100%); max-height: calc(100% - 60px); overflow: auto; }
-.deal-plan-lengths > header { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); background: var(--surface-1); border-block-end: var(--hairline-width) solid var(--hairline); }
+.deal-plan-lengths > header { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); background: var(--bg-sheet); border-block-end: 1px solid var(--line-1); }
 .deal-plan-lengths h3 { margin: 0; }
-.deal-plan-lengths h4 { margin: var(--space-3) 0 var(--space-1); padding-block-end: var(--space-1); border-block-end: var(--hairline-width) solid var(--hairline); color: var(--fg-muted); font-size: var(--font-size-1); }
+.deal-plan-lengths h4 { margin: var(--space-3) 0 var(--space-1); padding-block-end: var(--space-1); border-block-end: 1px solid var(--line-1); color: var(--fg-2); font-size: var(--font-size-small); }
 .deal-plan-lengths .deal-plan-length { display: grid; grid-template-columns: minmax(0, 1fr) 4rem auto; align-items: center; gap: var(--space-1) var(--space-2); }
-.deal-plan-length label { overflow-wrap: anywhere; font-size: var(--font-size-2); }
+.deal-plan-length label { overflow-wrap: anywhere; font-size: var(--font-size-body); }
 .deal-plan-length input { width: 100%; min-width: 0; font: inherit; }
-.deal-plan-measured { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); color: var(--fg-muted); font-size: var(--font-size-1); }
+.deal-plan-measured { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); color: var(--fg-2); font-size: var(--font-size-small); }
 .deal-plan-measured button { white-space: nowrap; }
 @media (width >= 1024px) {
   .deal-plan-length :is(input, button) { min-height: 30px; }
@@ -314,9 +312,9 @@ body:has(#boardTimelineTools:not([hidden])) #appTopbar > .dealroom-heading :is(#
 #workspace-plan > .deal-plan {
   grid-template: minmax(0, 1fr) auto auto / minmax(0, 1fr) auto;
   gap: 0;
-  border: var(--hairline-width) solid var(--hairline);
-  border-radius: var(--panel-radius);
-  background: var(--surface-1);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-3);
+  background: var(--bg-sheet);
   overflow: clip;
 }
 #workspace-plan > .deal-plan > .deal-plan-list {
@@ -326,13 +324,13 @@ body:has(#boardTimelineTools:not([hidden])) #appTopbar > .dealroom-heading :is(#
   gap: var(--space-2);
   min-height: 40px;
   padding-inline: var(--space-3);
-  border-block-start: var(--hairline-width) solid var(--hairline);
+  border-block-start: 1px solid var(--line-1);
   overflow: auto hidden;
   scrollbar-width: none;
 }
 #workspace-plan .deal-plan-list :is(h3, h3:not(:first-child)) { flex: none; margin: 0; }
 #workspace-plan .deal-plan-list :is(ul, p) { flex: none; display: flex; gap: var(--space-1); margin: 0; }
-#workspace-plan .deal-plan-list button { width: auto; min-height: 28px; padding-inline: var(--space-2); border: var(--hairline-width) solid var(--hairline-strong); border-radius: var(--radius-round); white-space: nowrap; }
+#workspace-plan .deal-plan-list button { width: auto; min-height: 28px; padding-inline: var(--space-2); border: 1px solid var(--line-2); border-radius: var(--radius-round); white-space: nowrap; }
 #workspace-plan .deal-plan-list button span { flex: none; overflow: visible; }
 /* The corner names what the chart holds and keys its two bar styles. */
 #workspace-plan .deal-plan-count { display: grid; gap: 2px; }
@@ -340,7 +338,7 @@ body:has(#boardTimelineTools:not([hidden])) #appTopbar > .dealroom-heading :is(#
 #workspace-plan > .deal-plan > .deal-plan-chart { grid-area: 1 / 1; border-radius: 0; }
 .deal-plan-tools { grid-area: 2 / 1 / 3 / -1; min-width: 0; }
 /* A forecast gap is named above the chart it explains. */
-#workspace-plan .deal-plan-chart > .deal-plan-gap { flex: none; padding: var(--space-2) var(--space-3); border-block-end: var(--hairline-width) solid var(--hairline); }
+#workspace-plan .deal-plan-chart > .deal-plan-gap { flex: none; padding: var(--space-2) var(--space-3); border-block-end: 1px solid var(--line-1); }
 #workspace-plan > .deal-plan > .deal-plan-details {
   grid-area: 1 / 2;
   width: clamp(288px, 24vw, 360px);
@@ -348,15 +346,15 @@ body:has(#boardTimelineTools:not([hidden])) #appTopbar > .dealroom-heading :is(#
   min-height: 0;
   overflow: auto;
   border-radius: 0;
-  border-inline-start: var(--hairline-width) solid var(--hairline);
-  background: var(--surface-1);
+  border-inline-start: 1px solid var(--line-1);
+  background: var(--bg-sheet);
   overscroll-behavior: contain;
 }
 #workspace-plan .deal-plan-details > button:first-child { display: grid; place-items: center; min-width: var(--touch); min-height: var(--touch); padding: 0; }
 #workspace-plan .deal-plan-details > h3 { margin-block-start: 0; }
 /* Names get a quarter of the screen, so a step reads whole beside its date. */
 #workspace-plan .timeline { --list: clamp(256px, 25vw, 420px); border-radius: 0; }
-#workspace-plan .timeline-tools { height: 44px; flex-wrap: nowrap; gap: var(--space-1); border-block-start: var(--hairline-width) solid var(--hairline); }
+#workspace-plan .timeline-tools { height: 44px; flex-wrap: nowrap; gap: var(--space-1); border-block-start: 1px solid var(--line-1); }
 /* The filters keep one line and slide sideways when the screen is narrow; zoom and Today stay put. */
 #workspace-plan .timeline-filters { flex: 1 1 auto; flex-wrap: nowrap; min-width: 0; overflow: auto hidden; scrollbar-width: none; }
 #workspace-plan .timeline-filters > * { flex: none; }
@@ -377,15 +375,15 @@ body:has(#boardTimelineTools:not([hidden])) #appTopbar > .dealroom-heading :is(#
   align-self: stretch;
   width: var(--space-4);
   margin-inline-start: calc(-1 * var(--space-4));
-  border-inline-end: var(--hairline-width) solid var(--fg-quiet);
-  background: var(--surface-1);
+  border-inline-end: 1px solid var(--fg-3);
+  background: var(--bg-sheet);
 }
 @container scroll-state(scrollable: inline-end) {
   #workspace-plan :is(.timeline-filters, .deal-plan > .deal-plan-list)::after { display: block; }
 }
 #workspace-plan .timeline-search { inline-size: 8rem; }
 /* The list column and the time scale meet the bars at hairline seams. */
-#workspace-plan .timeline :is(.timeline-corner, .timeline-label, .timeline-list-fill) { box-shadow: inset calc(-1 * var(--hairline-width)) 0 0 var(--hairline); }
+#workspace-plan .timeline :is(.timeline-corner, .timeline-label, .timeline-list-fill) { box-shadow: inset calc(-1 * 1px) 0 0 var(--line-1); }
 /* A bar's name stays readable beside the list column while the bar runs on under it. */
 #workspace-plan .timeline-bar[data-label-pos="inside"] .timeline-bar-name { position: sticky; left: var(--list); flex: 0 1 auto; margin-inline-end: auto; text-overflow: ellipsis; }
 /* A name beside a short bar stops at a readable length; the item's pane and the hover note give it whole. */
@@ -400,26 +398,26 @@ body:has(#boardTimelineTools:not([hidden])) #appTopbar > .dealroom-heading :is(#
   z-index: 6;
   display: none;
   height: 0;
-  margin-block-start: calc(-1 * var(--hairline-width));
-  border-block-start: var(--hairline-width) solid var(--fg-quiet);
+  margin-block-start: calc(-1 * 1px);
+  border-block-start: 1px solid var(--fg-3);
 }
 @container scroll-state(scrollable: bottom) {
   #workspace-plan .timeline-scroll::after { display: block; }
 }
 @container scroll-state(scrollable: top) {
-  #workspace-plan .timeline-head { box-shadow: 0 var(--hairline-width) 0 var(--hairline); }
+  #workspace-plan .timeline-head { box-shadow: 0 1px 0 var(--line-1); }
 }
 /*
  * A deal's Plan marks hold 3:1 against the chart in every theme (WCAG 1.4.11): each bar keeps a soft phase fill for
  * its name and draws its edge in the phase's ink. Recorded work has a solid edge; expected work a dashed one.
  */
-#workspace-plan .timeline [data-phase] { --edge: color-mix(in oklab, var(--tone) 55%, var(--fg)); }
-#workspace-plan .timeline-bar { background: color-mix(in oklab, var(--tone) 16%, var(--surface-1)); box-shadow: inset 0 0 0 1.5px var(--edge); }
-#workspace-plan .timeline-bar:is([data-mark="todo-done"], [data-mark="todo-stale"], [data-mark="step-done"]) { background: color-mix(in oklab, var(--tone) 30%, var(--surface-1)); }
-#workspace-plan .timeline-bar-fill { background: color-mix(in oklab, var(--tone) 30%, var(--surface-1)); }
-#workspace-plan .timeline-bar:is([data-mark="todo-expected"], [data-mark="step-undated"]) { background: color-mix(in oklab, var(--tone) 8%, var(--surface-1)); box-shadow: none; outline: 1.5px dashed var(--edge); outline-offset: -1.5px; }
-#workspace-plan .timeline-step[data-mark="step-late"] { box-shadow: inset 0 0 0 1.5px var(--status-danger-ink); }
-#workspace-plan .timeline-phase-bar { top: 14px; height: 6px; background: repeating-linear-gradient(to right, var(--edge) 0 6px, transparent 6px 10px); }
+#workspace-plan .timeline [data-phase] { --edge: color-mix(in oklab, var(--tone) 55%, var(--fg-1)); }
+#workspace-plan .timeline-bar { background: color-mix(in oklab, var(--tone) 16%, var(--bg-sheet)); box-shadow: inset 0 0 0 1.5px var(--edge); }
+#workspace-plan .timeline-bar:is([data-mark="todo-done"], [data-mark="todo-stale"], [data-mark="step-done"]) { background: color-mix(in oklab, var(--tone) 30%, var(--bg-sheet)); }
+#workspace-plan .timeline-bar-fill { background: color-mix(in oklab, var(--tone) 30%, var(--bg-sheet)); }
+#workspace-plan .timeline-bar:is([data-mark="todo-expected"], [data-mark="step-undated"]) { background: color-mix(in oklab, var(--tone) 8%, var(--bg-sheet)); box-shadow: none; outline: 1.5px dashed var(--edge); outline-offset: -1.5px; }
+#workspace-plan .timeline-step[data-mark="step-late"] { box-shadow: inset 0 0 0 1.5px var(--danger-ink); }
+#workspace-plan .timeline-phase-bar { top: 14px; height: 6px; background: none; border: 1px dashed var(--edge); }
 #workspace-plan .timeline-phase-spent { background: var(--edge); }
 /* The filter and Typical lengths fields' edges hold 3:1 in every theme; the shell's hairline would not. */
-:root #recordPanel #workspace-plan :is(.timeline-filters, .deal-plan-details) input { border: var(--hairline-width) solid color-mix(in srgb, var(--fg-quiet) 75%, var(--surface-1)); }
+:root #recordPanel #workspace-plan :is(.timeline-filters, .deal-plan-details) input { border: 1px solid var(--ring); }

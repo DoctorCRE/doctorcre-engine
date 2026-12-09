@@ -53,11 +53,22 @@ function PreferenceRow({ row, busy, save }: { row: Preference; busy: boolean; sa
         ))}
       </select>
       <div className="pref-act">
-        <button className="btn" type="submit" aria-label={`Save ${name}`} disabled={busy || value === row.value}>
+        <button
+          className={`v2-btn ${value === row.value ? "v2-btn--secondary" : "v2-btn--primary"}`}
+          type="submit"
+          aria-label={`Save ${name}`}
+          disabled={busy || value === row.value}
+        >
           Save
         </button>
         {row.saved && (
-          <button className="btn" type="button" aria-label={`Reset ${name}`} disabled={busy} onClick={() => save(null)}>
+          <button
+            className="v2-btn v2-btn--secondary"
+            type="button"
+            aria-label={`Reset ${name}`}
+            disabled={busy}
+            onClick={() => save(null)}
+          >
             {defaultLabel ? `Reset to ${defaultLabel}` : "Reset"}
           </button>
         )}
@@ -147,7 +158,7 @@ export function DocPreferenceSettings({ request }: { request: DocLinkRequest }) 
         ))}
       {view.kind === "error" && (
         <button
-          className="btn"
+          className="v2-btn v2-btn--secondary"
           type="button"
           onClick={() => {
             if (!lifetime.current) return;
@@ -250,7 +261,7 @@ function ActionPreferenceRow({
       </select>
       <div className="pref-act">
         <button
-          className="btn"
+          className={`v2-btn ${choice === row.choice ? "v2-btn--secondary" : "v2-btn--primary"}`}
           type="submit"
           aria-label={`Save ${label.toLowerCase()}`}
           disabled={saving || choice === row.choice}
@@ -342,7 +353,7 @@ export function DocActionPreferenceSettings({ request }: { request: DocLinkReque
         ))}
       {view.kind === "error" && (
         <button
-          className="btn"
+          className="v2-btn v2-btn--secondary"
           type="button"
           onClick={() => {
             const signal = lifetime.current?.signal;
