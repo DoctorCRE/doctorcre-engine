@@ -95,7 +95,8 @@ body.has-app-layout .pipeline-layout { display: flex; flex: 1; align-items: stre
   .app-layout-tabbar:has(.board-toolbar) { padding-block: var(--space-1); }
   .app-layout-tabbar:has(.board-toolbar) > #appToolsSlot:empty { display: none; }
   /* The line break is its own flex line, so it is the 8px gap between the rows. */
-  .app-layout-tabs:has(> .board-toolbar) { flex-wrap: wrap; row-gap: 0; max-block-size: none; padding: 0; overflow: visible; }
+  .app-layout-tabs:has(> .board-toolbar) { flex-wrap: wrap; column-gap: var(--space-1); row-gap: 0; max-block-size: none; padding: 0; overflow: visible; }
+  .app-layout-tabs:has(> .board-toolbar) :is(.v2-segment, #dealFilterOpen) { padding-inline: var(--space-2); }
   .app-layout-tabs:has(> .board-toolbar)::before { content: ""; order: -1; flex-basis: 100%; block-size: var(--space-2); }
   .app-layout-tabs > .deals-tabs, #dealView { order: -2; }
   .app-layout-tabs > .deals-tabs { padding: 2px; }
