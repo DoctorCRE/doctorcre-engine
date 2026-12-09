@@ -38,8 +38,7 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test(`na
   await page.goto(`${server.origin}/deals?view=national&mode=fixture`);
   await page.locator('.account-card').first().waitFor();
   await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
-  if (!await page.locator('#stickyAddButton').isVisible()) await page.getByRole('button',{name:'Workspace sidebar',exact:true}).click();
-  await page.locator('#stickyAddButton').click();
+  await page.getByRole('button', { name: 'Add national account', exact: true }).click();
   await page.locator('#accountName').fill('Demo Separate Brand');
   await page.locator('#dialogSubmit').click();
   assert.equal(sent.length,0,'native validation blocks absent research');
@@ -128,11 +127,7 @@ for (const width of [390, 1440]) test(`use a company on file as a national accou
   }}};
   await routeAccountRequests(page, env);
   await page.goto(`${server.origin}/deals?view=national&mode=live`);
-  const add = async () => {
-    if (!await page.locator('#stickyAddButton').isVisible())
-      await page.getByRole('button',{name:'Workspace sidebar',exact:true}).click();
-    await page.getByRole('button',{name:'Add national account',exact:true}).click();
-  };
+  const add = () => page.getByRole('button',{name:'Add national account',exact:true}).click();
   const submit = page.getByRole('button',{name:'Create account',exact:true});
   const companyName = page.getByLabel('Company name',{exact:true});
   const owner = page.getByLabel('Account owner',{exact:true});
@@ -232,7 +227,8 @@ test('engine-backed national accounts confirm separate companies and save owner 
   await routeAccountRequests(page, env);
 
   await page.goto(`${server.origin}/deals?view=national&mode=live`);
-  await page.getByText(/No national accounts yet/).waitFor();
+  await page.locator('#accountGrid [data-add-account]').waitFor();
+  assert.equal(await page.locator('#accountGrid [data-account]').count(),0);
   await page.getByRole('button',{name:'Add national account',exact:true}).click();
   await page.getByLabel('Company name',{exact:true}).fill(account.account_name);
   await page.getByLabel('Account owner',{exact:true}).selectOption('joe');
@@ -244,7 +240,7 @@ test('engine-backed national accounts confirm separate companies and save owner 
   await page.getByRole('checkbox',{name:/separate company/}).check();
   await page.getByRole('button',{name:'Create separate company',exact:true}).click();
 
-  const card = page.getByRole('button',{name:/Demo Separate Company.*Open account/});
+  const card = page.locator(`#accountGrid [data-account="${accountId}"]`);
   await card.waitFor();
   assert.equal(await card.count(),1);
   await card.getByText('Deals late',{exact:true}).waitFor();
@@ -337,8 +333,8 @@ test('engine-backed market deals use account locations and an optional existing 
   });
 
   await page.goto(`${server.origin}/deals?view=national&mode=live`);
-  await page.getByRole('button',{name:/Demo National Company.*Open account/}).click();
-  const open = page.getByRole('button',{name:'Add market deal',exact:true});
+  await page.locator('#accountGrid').getByRole('button',{name:/Demo National Company/}).click();
+  const open = page.getByRole('button',{name:'+ Add market deal',exact:true});
   const submit = page.getByRole('button',{name:'Create market deal',exact:true});
   const chooseMarket = page.getByLabel('Market',{exact:true});
   await open.click();
@@ -351,18 +347,21 @@ test('engine-backed market deals use account locations and an optional existing 
   await page.getByLabel('Market agent (optional)',{exact:true}).selectOption({label:'Demo Agent'});
   await submit.click();
   await page.getByRole('button',{name:'Check creation outcome',exact:true}).click();
-  const first = page.locator('#rows').getByRole('button',{name:'Demo First Market Deal',exact:true});
+  const first = page.locator('#accountKanban').getByRole('button',{name:'Demo First Market Deal',exact:true});
   await first.waitFor();
   assert.equal(await first.count(),1);
   assert.deepEqual(writes[1],writes[0]);
-  assert.match(await page.locator('#rows').textContent(),/Demo Metro.*Demo Agent/s);
+  assert.match(await first.locator('xpath=ancestor::article').textContent(), /Demo Metro/);
+  await page.locator('#search').fill('Demo First Market Deal');
+  await page.locator('#rows').getByText('Demo Agent', { exact: true }).waitFor();
+  await page.locator('#search').fill('');
   assert.deepEqual(writes[0], {idempotency_key:writes[0].idempotency_key,name:'Demo First Market Deal',
     national_account_id:account,market_id:market,client_id:location,market_agent_id:agent,
     owner:'joe',phase:'pending',reason:'start_up'});
   await first.click();
   await page.getByRole('heading',{name:'Demo First Market Deal',exact:true}).waitFor();
   await page.goto(`${server.origin}/deals?view=national&mode=live`);
-  await page.getByRole('button',{name:/Demo National Company.*Open account/}).click();
+  await page.locator('#accountGrid').getByRole('button',{name:/Demo National Company/}).click();
 
   await open.click();
   await chooseMarket.selectOption({label:'Demo Metro'});
@@ -374,7 +373,7 @@ test('engine-backed market deals use account locations and an optional existing 
   await page.getByText('Choose the existing location with that name.',{exact:true}).waitFor();
   await page.getByLabel('Name',{exact:true}).fill('Demo New Location');
   await submit.click();
-  await page.locator('#rows').getByRole('button',{name:'Demo Second Market Deal',exact:true}).waitFor();
+  await page.locator('#accountKanban').getByRole('button',{name:'Demo Second Market Deal',exact:true}).waitFor();
   assert.deepEqual(writes.at(-1), {idempotency_key:writes.at(-1).idempotency_key,name:'Demo Second Market Deal',
     national_account_id:account,market_id:market,new_location:{name:'Demo New Location',kind:'company'},
     owner:'joe',phase:'pending',reason:'start_up'});
@@ -386,7 +385,7 @@ test('engine-backed market deals use account locations and an optional existing 
   await page.getByLabel('Location type',{exact:true}).selectOption({label:'Person'});
   await page.getByLabel('Name',{exact:true}).fill('Demo New Person');
   await submit.click();
-  await page.locator('#rows').getByRole('button',{name:'Demo Third Market Deal',exact:true}).waitFor();
+  await page.locator('#accountKanban').getByRole('button',{name:'Demo Third Market Deal',exact:true}).waitFor();
   assert.deepEqual(writes.at(-1).new_location, {name:'Demo New Person',kind:'person'});
   assert.notEqual(writes.at(-2).idempotency_key,writes.at(-1).idempotency_key);
   await page.locator('#accountBack').click();

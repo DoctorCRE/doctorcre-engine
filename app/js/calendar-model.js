@@ -126,11 +126,12 @@ function dayStrip(anchor) {
 /* ---------------------------------------------------------------- URL memory */
 
 /** The view the address names; anything unrecognised falls back, never errors. */
-export function parseCalendarState(search, today) {
+export function parseCalendarState(search, today, fallback = "month") {
   const params = new URLSearchParams(search || "");
   const requested = params.get("view");
-  const view = requested === "list" || CALENDAR_VIEWS.includes(requested) ? requested : "month";
   const day = params.get("day") === UNDATED ? UNDATED : toDay(params.get("day"));
+  // A link to a day opens the month at that day, whatever the opening view.
+  const view = requested === "list" || CALENDAR_VIEWS.includes(requested) ? requested : day ? "month" : fallback;
   const anchor = toDay(params.get("d")) || toDay(day) || today;
   return settleOpenDay({ view, anchor, day });
 }
@@ -306,8 +307,7 @@ export function timelineBlocks(entries) {
 
 /* ---------------------------------------------------------------- template */
 
-const RECORD_WORDS = { deal: "Deal", lead: "Lead", vendor: "Vendor", building: "Building" };
-const stepUrl = value => typeof value === "string" && /^\/(?:deals\?|relationships\?|leads\?lead=)/.test(value);
+const RECORD_WORDS = { deal: "Deal" };
 const dealRecord = (id, name) => ({ kind: "deal", name, url: id ? `/deals?deal=${encodeURIComponent(id)}` : null });
 
 /** "Joe", or "Joe and Dell" for a meeting both partners attend. */
@@ -321,7 +321,7 @@ export function recordsFor(entry) {
   return { word: kind ? `${RECORD_WORDS[kind]}${records.length > 1 ? "s" : ""}` : "", records };
 }
 
-/** When an entry happens: a step's or date's due day and how late it is, a meeting's time, nothing for a tour. */
+/** When an entry happens: a critical date's due day and how late it is, a meeting's time, nothing for a tour. */
 export function entryWhen(entry, today) {
   if (entry.type === "meeting") return entry.all_day ? "All day" : meetingTime(entry.at, BUSINESS_TIME_ZONE);
   if (entry.type === "tour") return "";
@@ -334,11 +334,17 @@ export function entryWhen(entry, today) {
 
 const endedSession = (error) => error?.status === 401 || error?.status === 403;
 
-export async function readCalendar(client, { concurrency = READ_CONCURRENCY, onProgress } = {}) {
+export async function readCalendar(client, {
+  concurrency = READ_CONCURRENCY, onProgress, random = Math.random,
+  pause = ms => new Promise(resolve => {
+    // eslint-disable-next-line no-restricted-syntax -- Two waits max per deal read, within the shared 100-request calendar budget.
+    setTimeout(resolve, ms);
+  }),
+} = {}) {
   const empty = { entries: [], undated: [], failed: [], dealCount: 0, readCount: 0 };
   if (client.getCalendarItems) {
     try {
-      const { critical_dates, next_steps } = await client.getCalendarItems();
+      const { critical_dates } = await client.getCalendarItems();
       const entries = critical_dates.flatMap(row => {
         const day = toDay(row.due_on);
         if (!day || !row.id || !row.deal_id || typeof row.deal_name !== "string" ||
@@ -351,27 +357,7 @@ export async function readCalendar(client, { concurrency = READ_CONCURRENCY, onP
           label: row.kind, owner: row.owner, type: "date", status: row.status ?? "confirmed", settled: false,
         }];
       });
-      entries.push(...(next_steps || []).map(row => {
-        if (!isCalendarDay(row.due_on) || !isText(row.id) ||
-            typeof row.what !== "string" || typeof row.record_label !== "string" || typeof row.owner !== "string" ||
-            !Number.isInteger(row.days_late) || row.days_late < 0 ||
-            !(row.open_url === null || stepUrl(row.open_url)))
-          throw new Error("Calendar step unreadable");
-        const label = row.what.trim().replace(/\s+/g, " ");
-        const why = typeof row.why === "string" ? row.why.trim().replace(/\s+/g, " ") : "";
-        const kind = Object.hasOwn(RECORD_WORDS, row.record_kind) ? row.record_kind : null;
-        const step = row.movable === true && kind && isText(row.record_id) &&
-          Number.isSafeInteger(row.change_id) && row.change_id >= 0
-          ? { id: row.id, version: row.change_id }
-          : null;
-        return {
-          key: `step:${row.id}`, type: "step", day: row.due_on, label, step,
-          why,
-          owner: row.owner, days_late: row.days_late, settled: false,
-          records: [{ id: row.record_id, kind, name: row.record_label, url: row.open_url }],
-        };
-      }));
-      return { ...empty, status: "ready", entries, stepActions: Array.isArray(next_steps) };
+      return { ...empty, status: "ready", entries };
     } catch (error) {
       if (error?.status !== 404) return { ...empty, status: endedSession(error) ? "unauthorized" : "unavailable" };
     }
@@ -393,6 +379,44 @@ export async function readCalendar(client, { concurrency = READ_CONCURRENCY, onP
   let next = 0;
 
   const takePage = createPageBudget();
+  const withJitter = ms => ms * (0.5 + random() * 0.5);
+  async function getDeal(dealId) {
+    // eslint-disable-next-line no-restricted-syntax -- Two retries max per legacy deal read, within the calendar page budget.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        return await client.getDeal(dealId);
+      } catch (error) {
+        const status = error?.status;
+        // The legacy MCP client exposes the status but does not carry response headers.
+        if (!(status === 408 || status >= 500 || error instanceof TypeError || error?.code === "read_timeout"))
+          throw error;
+        await pause(withJitter(200 * 2 ** attempt));
+        if (signedOut) throw error;
+        takePage();
+      }
+    }
+    return client.getDeal(dealId);
+  }
+  async function readDeal(deal) {
+    try {
+      const detail = await getDeal(deal.id);
+      if (!Array.isArray(detail?.critical_dates)) throw new Error("critical_dates unreadable");
+      const read = criticalDateEntries(deal, {
+        critical_dates: detail.critical_dates.filter(row => row?.status === "open" || row?.status === "proposed"),
+      });
+      const asDate = row => ({ ...row, owner: deal.owner, type: "date", records: [dealRecord(deal.id, row.deal_name)] });
+      entries.push(...read.entries.map(asDate));
+      undated.push(...read.undated.map(asDate));
+      readCount += 1;
+    } catch (error) {
+      if (endedSession(error)) {
+        signedOut = true;
+        onProgress?.({ ...empty, status: "unauthorized" });
+        return;
+      }
+      failed.push({ deal_id: deal.id, deal_name: deal.name || "Unnamed deal" });
+    }
+  }
   async function worker() {
     // eslint-disable-next-line no-restricted-syntax -- Workers share a max of 100 pages; takePage consumes the budget before each deal read.
     while (!signedOut && next < deals.length) {
@@ -402,25 +426,7 @@ export async function readCalendar(client, { concurrency = READ_CONCURRENCY, onP
         next = deals.length;
         return;
       }
-      const deal = deals[next++];
-      try {
-        const detail = await client.getDeal(deal.id);
-        if (!Array.isArray(detail?.critical_dates)) throw new Error("critical_dates unreadable");
-        const read = criticalDateEntries(deal, {
-          critical_dates: detail.critical_dates.filter(row => row?.status === "open" || row?.status === "proposed"),
-        });
-        const asDate = row => ({ ...row, owner: deal.owner, type: "date", records: [dealRecord(deal.id, row.deal_name)] });
-        entries.push(...read.entries.map(asDate));
-        undated.push(...read.undated.map(asDate));
-        readCount += 1;
-      } catch (error) {
-        if (endedSession(error)) {
-          signedOut = true;
-          onProgress?.({ ...empty, status: "unauthorized" });
-          return;
-        }
-        failed.push({ deal_id: deal.id, deal_name: deal.name || "Unnamed deal" });
-      }
+      await readDeal(deals[next++]);
       if (!signedOut) onProgress?.({
         status: "reading", entries: [...entries], undated: [...undated], failed: [...failed],
         dealCount: deals.length, readCount, actor: board.actor || null,

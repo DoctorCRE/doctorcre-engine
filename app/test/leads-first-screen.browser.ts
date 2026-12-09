@@ -454,7 +454,8 @@ test("Leads stage actions are quiet and markets answer the pointer", async (t) =
   assert.equal(expand.backgroundColor, "rgba(0, 0, 0, 0)", `Show all has no fill at rest: ${JSON.stringify(expand)}`);
   const chip = page.locator("#marketCounts [data-market]").first();
   const rest = await style(page, "#marketCounts [data-market]");
-  assert.equal(rest.borderTopColor, "rgba(0, 0, 0, 0)", `a market chip draws no outline: ${JSON.stringify(rest)}`);
+  // A market chip is a control, so its edge is painted; spatial-leads.e2e.ts proves it holds 3:1 in every theme.
+  assert.notEqual(rest.borderTopColor, "rgba(0, 0, 0, 0)", `a market chip draws its edge: ${JSON.stringify(rest)}`);
   await chip.hover();
   const hover = await style(page, "#marketCounts [data-market]");
   assert.notEqual(hover.backgroundColor, rest.backgroundColor, "a hovered market changes fill");
@@ -491,48 +492,10 @@ for (const width of [1440, 390])
   });
 
 for (const width of [390, 1440])
-  test(`Lead views replace names, omit unavailable markets and stay with the partner at ${width}px`, async (t) => {
+  test(`Lead board filters work without a Views button at ${width}px`, async (t) => {
     const { browser, page } = await openBoard(width, 900);
     t.after(() => browser.close());
-    const views = page.getByRole("button", { name: "Views", exact: true });
-    const dialog = page.getByRole("dialog", { name: "Views" });
-    for (const { market, stage, name } of [
-      { market: "Mobile, AL", stage: "new", name: "New in Mobile" },
-      { market: "Pensacola, FL", stage: "new", name: "Qualified in Pensacola" },
-      { market: "Pensacola, FL", stage: "qualified", name: "Qualified in Pensacola" },
-    ]) {
-      await page.locator("#marketFilter").selectOption(market);
-      await page.locator("#stageFilter").selectOption(stage);
-      await views.click({ timeout: 5000 });
-      await dialog.getByRole("textbox", { name: "View name" }).fill(name);
-      await dialog.getByRole("button", { name: "Save current view" }).click();
-      await dialog.getByRole("button", { name }).waitFor();
-      await dialog.getByRole("button", { name: "Close views" }).click();
-    }
-    await page.unrouteAll({ behavior: "wait" });
-    await routeLeads(page, {
-      getBoard: () => {
-        const board = fullBoard();
-        board.leads = board.leads.filter((row) => !("city" in row) || row.city !== "Mobile");
-        return board;
-      },
-    });
-    await page.reload();
-    await page.locator(".lead-card").first().waitFor();
-    await views.click();
-    await dialog.getByRole("button", { name: "New in Mobile" }).click();
-    assert.equal(await page.locator("#stageFilter").inputValue(), "new");
-    assert.equal(await page.locator("#marketFilter").inputValue(), "");
-    await page.getByText("Some saved filters are unavailable.").waitFor();
-    await views.click();
-    await dialog.getByRole("button", { name: "Qualified in Pensacola" }).click();
+    await page.locator("#stageFilter").selectOption("qualified");
+    assert.equal(await page.getByRole("button", { name: "Views", exact: true }).count(), 0);
     assert.equal(await page.locator("#stageFilter").inputValue(), "qualified");
-    assert.equal(await page.locator("#marketFilter").inputValue(), "Pensacola, FL");
-    await page.unrouteAll({ behavior: "wait" });
-    await routeLeads(page, { getBoard: fullBoard, actor: "dell" });
-    await page.evaluate(() => localStorage.removeItem("doctorcre-session-binding-v1"));
-    await page.reload();
-    await page.locator(".lead-card").first().waitFor();
-    await views.click();
-    await dialog.getByText("No saved views", { exact: true }).waitFor();
   });

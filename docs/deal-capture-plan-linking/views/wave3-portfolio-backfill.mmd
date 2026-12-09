@@ -1,0 +1,33 @@
+flowchart TD
+	g1(["Every deal: open, parked, won and lost"])
+	g2["Gather past mail, files, meetings, calls and invoices"]
+	g3["Rehearse on a staging copy; nothing changes"]
+	g4{{"Do the counts and samples hold up?"}}
+	g5(["Partner resolves grouped exceptions once"])
+	g6["Apply one deal at a time"]
+	g7{{"Did the deal change since the rehearsal?"}}
+	g8["Re-check that deal"]
+	g9["Saved, with no messages to clients"]
+	g10{{"Does a second run change nothing?"}}
+	g11(["Every deal's history is filled in"])
+	g1 --> g2
+	g2 --> g3
+	g3 --> g4
+	g4 -->|Not yet| g5
+	g5 -.->|Rehearse again| g3
+	g4 -->|Yes| g6
+	g6 --> g7
+	g7 -->|Yes| g8
+	g8 -.->|Back in line| g6
+	g7 -->|No| g9
+	g9 --> g10
+	g10 -->|Yes| g11
+	class g1,g5,g11 terminal
+	class g3 stage
+	class g2,g6,g8,g9 step
+	class g4,g7,g10 gate
+	classDef stage fill:#dcebf8,stroke:#315675,color:#172939
+	classDef step fill:#edf3f8,stroke:#597187,color:#172939
+	classDef worker fill:#d7f0e8,stroke:#357369,color:#172939
+	classDef gate fill:#fff0c9,stroke:#89641f,color:#172939
+	classDef terminal fill:#f0f0f0,stroke:#666666,color:#172939

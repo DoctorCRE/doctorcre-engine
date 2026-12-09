@@ -4,8 +4,8 @@
 	"type": "module",
 	"knip": {
 		"entry": [
-			".foreman/mutate.ts",
-			".foreman/production-check.ts"
+			"scripts/mutate.ts",
+			"scripts/perf-probe/engine-routes.ts"
 		],
 		"ignore": [
 			"app/**"
@@ -20,38 +20,48 @@
 		"lint": "biome ci",
 		"types": "wrangler types && tsc --noEmit",
 		"dead": "knip",
+		"probe:self-test": "node scripts/code-probe/code-probe.mjs --dir . --self-test",
+		"probe:diff": "node scripts/code-probe/code-probe.mjs --dir . --diff origin/main --baseline .code-audit-baseline.json",
+		"probe:all": "node scripts/code-probe/code-probe.mjs --dir . --all --baseline .code-audit-baseline.json",
+		"perf:self-test": "node scripts/perf-probe/perf-probe.mjs --self-test",
+		"perf:fast": "node scripts/perf-probe/perf-probe.mjs --mode fast",
+		"perf:routes": "node scripts/perf-probe/perf-probe.mjs --mode routes",
+		"perf:full": "node scripts/perf-probe/perf-probe.mjs --mode full",
 		"test": "node --test \"engine/**/*.test.ts\"",
 		"test:migration": "node scripts/database-check.ts --migration",
 		"test:compare": "node scripts/database-check.ts --compare",
 		"test:all": "node scripts/database-check.ts --all",
 		"build": "wrangler deploy --dry-run --outdir dist",
-		"check": "npm run check:engine && npm --prefix app run check",
+		"check": "npm run probe:diff && npm run check:engine && npm --prefix app run check:static && npm --prefix app run check:unit",
 		"check:engine": "npm run lint && npm run dead && node scripts/database-check.ts && npm run build",
 		"fix": "biome check --write",
+		"hooks:install": "git config --local core.hooksPath .githooks",
 		"schema:drift": "node scripts/schema-drift.ts",
 		"compare": "node scripts/compare-deals.ts",
 		"types:db": "kysely-codegen --dialect postgres --include-pattern \"public.*\" --date-parser string --type-mapping '{\"timestamp\":\"string\",\"timestamptz\":\"string\"}' --out-file engine/database.d.ts",
 		"types:next": "kysely-codegen --dialect postgres --include-pattern \"next.*\" --default-schema next --date-parser string --type-mapping '{\"timestamp\":\"string\",\"timestamptz\":\"string\"}' --out-file engine/next-database.d.ts"
 	},
 	"dependencies": {
-		"@anthropic-ai/sdk": "1.12.0",
+		"@anthropic-ai/sdk": "1.15.0",
 		"@modelcontextprotocol/sdk": "1.32.2",
 		"aws4fetch": "1.0.20",
-		"better-auth": "1.7.27",
-		"hono": "4.13.18",
-		"jose": "6.2.17",
-		"kysely": "0.29.8",
+		"better-auth": "1.7.29",
+		"hono": "4.13.23",
+		"jose": "6.2.19",
+		"kysely": "0.29.9",
 		"pg": "8.23.1",
 		"saxes": "6.0.0",
 		"zod": "4.6.7"
 	},
 	"devDependencies": {
-		"@biomejs/biome": "2.6.8",
-		"@types/node": "26.6.6",
+		"@biomejs/biome": "2.6.9",
+		"@types/node": "26.6.11",
 		"@types/pg": "8.23.1",
-		"knip": "6.45.1",
+		"fast-check": "^4.11.0",
+		"knip": "6.49.0",
 		"kysely-codegen": "0.20.0",
+		"oxc-parser": "0.160.0",
 		"typescript": "7.0.2",
-		"wrangler": "4.160.1"
+		"wrangler": "4.169.1"
 	}
 }

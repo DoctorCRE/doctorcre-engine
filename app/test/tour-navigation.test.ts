@@ -38,5 +38,13 @@ test("absent unknown stale route projection receipt and component evidence hide 
     });
   }
   for (const candidate of cases) assert.equal(navigationFromEvidence(detail.id, route, candidate), null);
-  assert.equal(navigationFromEvidence(detail.id, route, route.navigation, Date.now() + EVIDENCE_TTL_MS), null);
+  assert.equal(
+    navigationFromEvidence(
+      detail.id,
+      route,
+      route.navigation,
+      Date.parse(route.navigation.evidence.as_of) + EVIDENCE_TTL_MS,
+    ),
+    null,
+  );
 });

@@ -2,15 +2,87 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { relationshipNetworkFixture } from "../js/relationship-network-fixture.js";
 import {
+  directoryNodes,
   validNetwork,
   filterNetwork,
   introductionSuggestions,
   introductionRouteLabel,
   focusedNetwork,
+  indexConnections,
   escapeHtml,
 } from "../js/relationship-network-model.js";
 import { escapeText } from "../js/change-receipts.mjs";
 import { createLiveClient } from "../js/live-client.js";
+
+const node = (id) => ({ id, name: id });
+const link = (from, to, when = null, via = null) => ({
+  id: `${from}-${to}`, from, to, when, via, kind: "knows",
+});
+
+test("the default canvas puts a hub, its neighbors and the next strongest cluster ahead of isolated records", () => {
+  const snapshot = {
+    nodes: [
+      "A isolated", "B outer", "C small", "D neighbor", "E small", "F hub", "G neighbor", "H neighbor",
+      "I middle", "J medium", "K medium", "L medium",
+    ].map(node),
+    edges: [
+      link("C small", "E small"),
+      link("I middle", "D neighbor"),
+      link("I middle", "B outer"),
+      link("F hub", "G neighbor"),
+      link("F hub", "H neighbor"),
+      link("F hub", "I middle"),
+      link("J medium", "K medium"),
+      link("J medium", "L medium"),
+    ],
+    suggestions: [],
+  };
+  const graph = focusedNetwork(snapshot, null);
+  assert.deepEqual(graph.nodes.map(({ id }) => id), [
+    "F hub", "I middle", "G neighbor", "H neighbor", "B outer", "D neighbor",
+    "J medium", "K medium", "L medium", "C small", "E small",
+  ]);
+  assert.equal(graph.edges.length, 8);
+  assert.equal(graph.total, 11);
+  assert.deepEqual(focusedNetwork(snapshot, "missing").nodes, graph.nodes);
+  assert.deepEqual(focusedNetwork(snapshot, "A isolated").nodes.map(({ id }) => id), [
+    "A isolated", ...graph.nodes.map(({ id }) => id),
+  ]);
+  assert.deepEqual(focusedNetwork({ ...snapshot, edges: [] }, "A isolated", 2).nodes.map(({ id }) => id), [
+    "A isolated", "B outer",
+  ]);
+});
+
+test("the canvas favors recent hubs and keeps the whole suggested introduction visible", () => {
+  const introduction = { ...link("Y source", "Z target", null, "X connector"), kind: "can_introduce" };
+  const snapshot = {
+    nodes: ["A older", "B older", "C recent", "D recent", "X connector", "Y source", "Z target"].map(node),
+    edges: [link("A older", "B older", "2026-01-01"), link("C recent", "D recent", "2026-02-01")],
+    suggestions: [],
+  };
+  assert.deepEqual(focusedNetwork(snapshot, null, 2).nodes.map(({ id }) => id), ["C recent", "D recent"]);
+  const offered = { ...snapshot, edges: [...snapshot.edges, introduction], suggestions: [introduction] };
+  const graph = focusedNetwork(offered, null, 4);
+  assert.deepEqual(graph.nodes.map(({ id }) => id), ["X connector", "Y source", "Z target"]);
+  assert.deepEqual(graph.edges, [introduction]);
+  assert.equal(graph.total, 7);
+});
+
+test("Directory ranks by connection count, warm intros, named records, then name and ID", () => {
+  const intro = { ...link("intro", "hub"), kind: "can_introduce" };
+  const snapshot = {
+    nodes: [
+      node("isolated"), { ...node("unnamed"), unnamed: true }, node("intro"), node("hub"),
+      { id: "second", name: "Same name" }, { id: "first", name: "Same name" },
+    ],
+    edges: [intro, link("unnamed", "hub"), link("first", "hub"), link("second", "hub")],
+    suggestions: [intro],
+  };
+  const indexed = { ...snapshot, connectionsByNode: indexConnections(snapshot) };
+  assert.deepEqual(directoryNodes(indexed).map(({ id }) => id), [
+    "hub", "intro", "first", "second", "unnamed", "isolated",
+  ]);
+});
 
 test("relationship rendering uses the shared HTML escaping rule", () => {
   assert.equal(escapeHtml, escapeText);

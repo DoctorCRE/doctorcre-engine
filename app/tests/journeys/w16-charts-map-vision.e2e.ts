@@ -5,7 +5,6 @@ import { expect } from "e2e";
 import { workspace } from "../../test/leads-workspace-fixture.mjs";
 
 const deals = JSON.parse(readFileSync(new URL("../../test/fixtures/charts-synthetic.json", import.meta.url), "utf8"));
-const noKey = !process.env.TYPESAFE_API_KEY;
 
 async function serveFixtures(browser: Browser) {
   await browser.route("**/auth/session", (route) =>
@@ -56,7 +55,13 @@ test("W16 the By phase chart draws its bars in proportion to the board", async (
       ["Closed", 4],
     ],
   );
-  test.skip(await browser.evaluate(() => matchMedia("(max-width: 480px)").matches), "the phone view draws no bars");
+  if (await browser.evaluate(() => matchMedia("(max-width: 480px)").matches)) {
+    for (const row of rows) {
+      assert.equal(row.width, 0, `${row.phase}: phone bar width`);
+      assert.equal(row.height, 0, `${row.phase}: phone bar height`);
+    }
+    return;
+  }
   const largest = Math.max(...rows.map((row) => row.count));
   assert.ok(largest > 0);
   for (const row of rows) {
@@ -66,24 +71,49 @@ test("W16 the By phase chart draws its bars in proportion to the board", async (
   }
 });
 
-// W16: the territory pins are DOM markers over a canvas map, so the screenshot shows where they sit.
-test("W16 the territory map pins every lead market on the Gulf Coast", async ({ app, browser, agent }) => {
-  test.skip(noKey, "TYPESAFE_API_KEY is not set");
+// The pins are DOM markers projected over a canvas map.
+test("W16 the territory map pins every lead market on the Gulf Coast", async ({ app, browser }) => {
   await serveFixtures(browser);
   await app.open("/leads?mode=live");
   await browser.locator("#showTerritory").tap();
   await expect(browser.locator(".market-marker")).toHaveCount(2);
-  await expect(browser.locator('.market-marker[aria-label="Mobile, AL: 1 leads"] b')).toHaveText("1");
+  const mobileLabel = "Mobile, AL: 1 leads · 1 need action";
+  const mobileMarker = `.market-marker[aria-label="${mobileLabel}"]`;
+  await expect(browser.locator(`${mobileMarker} b`)).toHaveText("1");
   const coastalMarker = browser.locator(".market-marker").filter({ hasText: "13" });
   await expect(coastalMarker).toHaveCount(1);
   await expect(coastalMarker).toHaveAttribute("aria-label", /Pensacola, FL: 12/);
   await expect(coastalMarker).toHaveAttribute("aria-label", /Gulf Breeze, FL: 1/);
-  await browser.evaluate(() => {
-    document.querySelector("#territoryMap")?.scrollIntoView({ block: "center" });
-    return null;
+  const { map, markers } = await browser.evaluate(() => {
+    const territoryMap = document.querySelector("#territoryMap");
+    if (!territoryMap) throw new Error("Territory map is missing");
+    territoryMap.scrollIntoView({ block: "center" });
+    const bounds = (element: Element) => {
+      const { left, top, right, bottom, width, height } = element.getBoundingClientRect();
+      return { left, top, right, bottom, width, height };
+    };
+    return {
+      map: bounds(territoryMap),
+      markers: Array.from(document.querySelectorAll(".market-marker"), (marker) => ({
+        label: marker.getAttribute("aria-label"),
+        ...bounds(marker),
+      })),
+    };
   });
-  await agent.assert(
-    "Inside the Territory map rectangle, exactly two count markers showing 1 and 13 are visible along the coastline; a marker may also show its place name. There are no other map pins. The market-name pills and Stage filter outside this rectangle are not map pins.",
-    { vision: "only" },
+  await expect(browser.locator(mobileMarker)).toBeVisible();
+  await expect(coastalMarker).toBeVisible();
+  assert.ok(map.width > 0 && map.height > 0, "the territory map has rendered bounds");
+  for (const marker of markers) {
+    assert.ok(
+      marker.left > map.left && marker.right < map.right && marker.top > map.top && marker.bottom < map.bottom,
+      `${marker.label} is strictly inside the territory map`,
+    );
+  }
+  const mobile = markers.find(({ label }) => label === mobileLabel);
+  const coast = markers.find(({ label }) => label?.includes("Pensacola, FL: 12"));
+  assert.ok(mobile && coast, "both pins have rendered bounds");
+  assert.ok(
+    mobile.left + mobile.width / 2 < coast.left + coast.width / 2,
+    "Mobile is west of the Pensacola and Gulf Breeze cluster",
   );
 });

@@ -15,6 +15,8 @@ import type {
 	DocStandingJob,
 	DocStandingJobOccurrence,
 	DocTurn,
+	DocWorkflow,
+	DocWorkflowList,
 } from "../shared/doc.ts";
 import {
 	answerNextRead,
@@ -43,9 +45,11 @@ import {
 	revokeDocGrant,
 } from "./doc-approval.ts";
 import {
+	fileQuestionFiles,
 	parseQuestionFiles,
 	questionUploadLimit,
-	storeQuestionFiles,
+	type StagedQuestionFiles,
+	withStagedQuestionFiles,
 } from "./doc-attachments.ts";
 import {
 	addChildJobs,
@@ -275,6 +279,87 @@ const skillTitles = {
 	vendor_outreach: "Draft email",
 } satisfies Record<DocSkillContext["skill"], string>;
 
+const workflowQuery = z.strictObject({
+	q: z
+		.tuple([
+			z
+				.string()
+				.max(200)
+				.refine((q) => !q.includes("\0") && q.isWellFormed()),
+		])
+		.optional(),
+	kind: z.tuple([z.enum(["workflow", "playbook"])]).optional(),
+});
+
+const workflowLaunches = [
+	{ kind: "deal", skill: "catch_me_up" },
+	{ kind: "deal", skill: "client_website" },
+	{ kind: "deal", skill: "compare_lois" },
+	{ kind: "deal", workflow: "deal_follow_up" },
+	{ kind: "email", workflow: "email_reply" },
+	{ kind: "lead", skill: "lead_outreach" },
+	{ kind: "deal", skill: "requirement_email" },
+	{ kind: "vendor", skill: "vendor_outreach" },
+] satisfies DocWorkflow["launches"];
+
+async function listDocWorkflows(c: Context<DocEnv>) {
+	const parsed = workflowQuery.safeParse(c.req.queries());
+	if (!parsed.success) return reject(400, "invalid_field_value");
+	const connection = c.env.DATABASE?.connectionString;
+	if (!connection) return reject(503, "database_unavailable");
+	const q = parsed.data.q?.[0];
+	const pattern = q ? `%${q.replace(/([\\%_])/g, "\\$1")}%` : null;
+	const kind = parsed.data.kind?.[0] ?? null;
+	const workflows = await nextPartnerRead(
+		connection,
+		c.get("partner").slug,
+		async (db, owner) => {
+			if (!owner) return reject(422, "unauthenticated");
+			const {
+				rows: [menu],
+			} = await sql<{
+				workflows: Omit<DocWorkflow, "launches">[];
+			}>`
+				select coalesce((
+					select jsonb_agg(item order by lower(item.title) collate "C", item.item_id)
+					from (
+						select i.id as item_id, r.version, i.kind, r.title, left(r.notes, 240) as summary,
+							tags.topics, w.deal_kind, w.selector, i.private_to_user_id is not null as private
+						from knowledge_item i
+						cross join lateral live_knowledge_revision(i.id) r
+						left join workflow w on w.id = i.id
+						cross join lateral (
+							select array(
+								select t.topic from knowledge_revision_topic t
+								where (t.item_id, t.version) = (r.item_id, r.version)
+								order by t.topic collate "C"
+							) as topics
+						) tags
+						where i.kind in ('workflow', 'playbook') and (${kind}::text is null or i.kind = ${kind})
+							and (i.private_to_user_id is null or i.private_to_user_id = ${owner}::uuid)
+							and (${pattern}::text is null or r.title ilike ${pattern} or r.notes ilike ${pattern}
+								or exists (
+									select from knowledge_topic t where t.slug = any(tags.topics)
+										and (t.slug ilike ${pattern} or t.label ilike ${pattern})
+								))
+					) item
+				), '[]') as workflows
+				where knowledge_partner() = ${owner}::uuid
+			`.execute(db);
+			if (!menu) return reject(422, "unauthenticated");
+			return menu.workflows.map((item) => ({
+				...item,
+				launches: workflowLaunches.filter((launch) =>
+					item.topics.includes(
+						"skill" in launch ? launch.skill : launch.workflow,
+					),
+				),
+			}));
+		},
+	);
+	return c.json({ workflows } satisfies DocWorkflowList);
+}
+
 type Ask = {
 	files?: Awaited<ReturnType<typeof parseQuestionFiles>>;
 	key: string;
@@ -379,6 +464,9 @@ async function parseAsk(
 }
 
 type Conversation = Required<DocConversation> & {
+	custom_title: string | null;
+	pinned_at: string | null;
+	archived_at: string | null;
 	last_message_at: string;
 	state: "working" | "waiting_ok" | null;
 };
@@ -435,7 +523,7 @@ function reservedTurnResponse(
 
 const latestTurn = (
 	conversation: string | RawBuilder<unknown>,
-) => sql`select created_at, state, answer from doc_turn
+) => sql`select id, created_at, state, answer from doc_turn
 	where conversation_id = ${conversation} and owner_user_id = ${ACTING_USER}
 		and not cancelled_while_waiting
 	order by position desc limit 1`;
@@ -464,8 +552,13 @@ const firstTurn = sql`select id, question from doc_turn
 	order by position limit 1`;
 
 const conversationTitleLength = 80;
+const chatManagementFields = sql`c.title as custom_title,
+	to_jsonb(c.pinned_at) #>> '{}' as pinned_at,
+	to_jsonb(c.archived_at) #>> '{}' as archived_at`;
+const conversationTitle = sql`coalesce(c.title, left(first.question, ${conversationTitleLength})) as title`;
 const conversationFields = sql`c.id, to_jsonb(c.created_at) #>> '{}' as created_at,
-		left(first.question, ${conversationTitleLength}) as title,
+		${conversationTitle}, ${chatManagementFields},
+		to_jsonb(c.seen_at) #>> '{}' as seen_at,
 		to_jsonb(latest.created_at) #>> '{}' as last_message_at,
 		case when latest.state in ('queued', 'working', 'waiting') then 'working'
 			when latest.answer ->> 'kind' = 'clarification' or exists (
@@ -538,12 +631,108 @@ const turnFields = sql`t.id, to_jsonb(t.created_at) #>> '{}' as created_at, t.po
 	) end as draft_review`;
 
 const chatPageSize = 30;
+const chatTitle = z.strictObject({
+	title: z
+		.string()
+		.trim()
+		.refine((title) => [...title].length <= 120 && !title.includes("\0"))
+		.transform((title) => title || null)
+		.nullable(),
+});
+
+function changeChat<T>(
+	shape: z.ZodType<T>,
+	set: (body: T) => RawBuilder<unknown>,
+) {
+	return async (c: Context<DocEnv>) => {
+		const id = c.req.param("id");
+		if (!isUuid(id)) return reject(404, "not_found");
+		const body: unknown = await c.req.json().catch(() => null);
+		if (!isArguments(body)) return reject(400, "invalid_json");
+		const parsed = shape.safeParse(body);
+		if (!parsed.success)
+			return reject(
+				400,
+				"invalid_field_value",
+				parsed.error.issues.flatMap((issue) =>
+					issue.code === "unrecognized_keys"
+						? issue.keys
+						: issue.path.map(String),
+				),
+			);
+		return c.json(
+			await transact(
+				c,
+				async (tx) => {
+					const {
+						rows: [chat],
+					} = await sql<{ id: string; turn_id: string | null }>`
+						update doc_conversation c set ${set(parsed.data)}
+						where c.id = ${id} and c.owner_user_id = ${ACTING_USER}
+						returning c.id, (select id from (${latestTurn(sql`c.id`)}) latest) as turn_id
+					`.execute(tx);
+					if (!chat) return reject(404, "not_found");
+					if (chat.turn_id) recordDocTurnChange(tx, chat.turn_id);
+					return { id: chat.id };
+				},
+				{ expire: false },
+			),
+		);
+	};
+}
+
+// A search hit carries into each fork that keeps the matching turn.
+const chatSearch = (pattern: string) => sql`
+	matching_turns(chat_id, position) as (
+		select conversation_id, position from doc_turn
+		where owner_user_id = ${ACTING_USER} and state <> 'cancelled'
+			and (question ilike ${pattern} or answer ->> 'text' ilike ${pattern})
+		union
+		select child.id, m.position
+		from matching_turns m
+		join doc_turn anchor on anchor.conversation_id = m.chat_id and anchor.position > m.position
+		join doc_conversation child on child.forked_from_turn_id = anchor.id
+			and child.owner_user_id = anchor.owner_user_id
+		where child.owner_user_id = ${ACTING_USER}
+	),
+	matching_chats(id) as (
+		select chat_id from matching_turns
+		union
+		select id from doc_conversation where owner_user_id = ${ACTING_USER} and title ilike ${pattern}
+	),`;
+
+async function chatCursor(tx: DocTransaction, before: string) {
+	if (!isUuid(before)) return reject(404, "not_found");
+	const {
+		rows: [anchor],
+	} = await sql<{ created_at: string; pinned_at: string | null }>`
+		select latest.created_at::text as created_at, c.pinned_at::text as pinned_at
+		from doc_conversation c
+		cross join lateral (${latestTurn(sql`c.id`)}) latest
+		where c.owner_user_id = ${ACTING_USER} and c.id = ${before}
+	`.execute(tx);
+	if (!anchor) return reject(404, "not_found");
+	return sql`and (
+		chat.pinned_at is not null, coalesce(chat.pinned_at, '-infinity'), latest.created_at, chat.id
+	) < (
+		${anchor.pinned_at !== null}, ${anchor.pinned_at ?? "-infinity"}::timestamptz,
+		${anchor.created_at}::timestamptz, ${before}::uuid
+	)`;
+}
 
 async function listChats(
 	tx: DocTransaction,
-	before?: string,
-	requestedIds?: string,
-): Promise<DocConversationList> {
+	{
+		before,
+		ids: requestedIds,
+		archived,
+		q,
+	}: Record<string, string | undefined>,
+): Promise<
+	DocConversationList & {
+		conversations: (Conversation & { unseen: boolean })[];
+	}
+> {
 	const ids = requestedIds?.split(",");
 	if (
 		ids &&
@@ -552,43 +741,34 @@ async function listChats(
 			before !== undefined)
 	)
 		return reject(400, "invalid_field_value", ["ids"]);
-	let beforeAt: string | undefined;
-	if (before !== undefined) {
-		if (!isUuid(before)) reject(404, "not_found");
-		const {
-			rows: [anchor],
-		} = await sql<{ created_at: string }>`
-			select latest.created_at::text as created_at
-			from doc_conversation c
-			cross join lateral (${latestTurn(sql`c.id`)}) latest
-			where c.owner_user_id = ${ACTING_USER} and c.id = ${before}
-		`.execute(tx);
-		if (!anchor) reject(404, "not_found");
-		beforeAt = anchor.created_at;
-	}
-	const cursor =
-		before && beforeAt
-			? sql`and (latest.created_at, c.id) < (${beforeAt}::timestamptz, ${before}::uuid)`
-			: sql``;
-	const selected = ids ? sql`and c.id = any(${ids}::uuid[])` : sql``;
+	const query = q?.trim();
+	if (query && ([...query].length > 200 || query.includes("\0")))
+		return reject(400, "invalid_field_value", ["q"]);
+	const pattern = query && `%${query.replace(/[\\%_]/g, "\\$&")}%`;
+	const selected = ids
+		? sql`and chat.id = any(${ids}::uuid[])`
+		: archived === "1" || archived === "true"
+			? sql`and chat.archived_at is not null`
+			: sql`and chat.archived_at is null`;
+	const cursor = before === undefined ? sql`` : await chatCursor(tx, before);
 	// Limit conversations to the requested page before expanding first turns and branch history.
-	const { rows } = await sql<Conversation>`
-		with recursive page as materialized (
-			select c.id, c.owner_user_id, c.created_at, c.forked_from_turn_id,
+	const { rows } = await sql<Conversation & { unseen: boolean }>`
+		with recursive ${pattern ? chatSearch(pattern) : sql``} page as materialized (
+			select chat.id, chat.owner_user_id, chat.created_at, chat.forked_from_turn_id,
+				chat.title, chat.pinned_at, chat.archived_at, chat.seen_at,
 				latest.created_at as latest_created_at,
 				latest.state as latest_state,
 				latest.answer as latest_answer
-			from doc_conversation c
-			cross join lateral (${latestTurn(sql`c.id`)}) latest
-			where c.owner_user_id = ${ACTING_USER} ${cursor} ${selected}
-			order by latest.created_at desc, c.id desc
+			from doc_conversation chat
+			cross join lateral (${latestTurn(sql`chat.id`)}) latest
+			where chat.owner_user_id = ${ACTING_USER} ${cursor} ${selected}
+				${pattern ? sql`and chat.id in (select id from matching_chats)` : sql``}
+			order by chat.pinned_at desc nulls last, latest.created_at desc, chat.id desc
 			limit ${chatPageSize + 1}
 		),
 		branch(root_id, chat_id, before_position, fork) as (
 			select id, id, null::integer, forked_from_turn_id
 			from page
-			where latest_state not in ('queued', 'working', 'waiting')
-				and coalesce(latest_answer ->> 'kind', '') <> 'clarification'
 			union all
 			select b.root_id, c.id, anchor.position, c.forked_from_turn_id
 			from branch b
@@ -596,24 +776,26 @@ async function listChats(
 			join doc_conversation c on c.id = anchor.conversation_id
 			where b.fork is not null and c.owner_user_id = ${ACTING_USER}
 		),
-		waiting_ok as (
-			select distinct b.root_id as id
+		branch_status as (
+			select b.root_id as id, max(coalesce(t.answered_at, t.created_at)) as latest_answered_at,
+				bool_or(t.confirmation_key is null and jsonb_typeof(t.answer -> 'proposal') = 'object') as waiting_ok
 			from branch b
 			join doc_turn t on t.conversation_id = b.chat_id
-			where ${branchTurnFilter}
-				and t.confirmation_key is null
-				and jsonb_typeof(t.answer -> 'proposal') = 'object'
+			where ${branchTurnFilter} and t.state = 'answered'
+			group by b.root_id
 		)
 		select c.id, to_jsonb(c.created_at) #>> '{}' as created_at,
-			left(first.question, ${conversationTitleLength}) as title,
+			${conversationTitle}, ${chatManagementFields},
 			to_jsonb(c.latest_created_at) #>> '{}' as last_message_at,
+			b.latest_answered_at is not null and
+				(c.seen_at is null or b.latest_answered_at > c.seen_at) as unseen,
 			case when c.latest_state in ('queued', 'working', 'waiting') then 'working'
-				when c.latest_answer ->> 'kind' = 'clarification' or w.id is not null then 'waiting_ok'
+				when c.latest_answer ->> 'kind' = 'clarification' or b.waiting_ok then 'waiting_ok'
 			end as state
 		from page c
 		cross join lateral (${firstTurn}) first
-		left join waiting_ok w on w.id = c.id
-		order by c.latest_created_at desc, c.id desc
+		left join branch_status b on b.id = c.id
+		order by c.pinned_at desc nulls last, c.latest_created_at desc, c.id desc
 	`.execute(tx);
 	return {
 		conversations: rows.slice(0, chatPageSize),
@@ -1133,18 +1315,18 @@ async function reserve(
 	tx: DocTransaction,
 	{ key, args, edit, files, knowledgeDraft }: Ask,
 	{
-		skillLaunch = false,
-		bucket,
+		skillLaunch,
+		staged,
 		standing = false,
 	}: {
-		skillLaunch?: boolean;
-		bucket?: DocSkillBindings["DEAL_DOCUMENTS"];
+		skillLaunch?: "button" | "composer";
+		staged?: StagedQuestionFiles | undefined;
 		standing?: boolean;
 	} = {},
 ) {
 	await lockDocQueue(tx, ACTING_USER);
 	const request_hash = sortedHash(
-		skillLaunch
+		skillLaunch === "button"
 			? { context: args.context, conversation_id: args.conversation_id }
 			: edit
 				? { ...args, edit_from: edit.turn_id }
@@ -1205,7 +1387,7 @@ async function reserve(
 			where t.conversation_id = ${conversation_id} and t.owner_user_id = ${ACTING_USER}
 				and t.id = ${prior.id}`.execute(tx);
 		if (!turn) return reject(404, "not_found");
-		if (turn.state !== "failed" || skillLaunch || files)
+		if (turn.state !== "failed" || skillLaunch === "button" || files)
 			return { conversation_id, turn: await projectTurnContext(tx, turn) };
 		if (latest?.id !== turn.id) reject(409, "turn_superseded");
 		const bound = draftContext.safeParse(turn.context).data;
@@ -1372,8 +1554,8 @@ async function reserve(
 		select ${turnFields} from t cross join link`.execute(tx);
 	if (!turn) throw new Error("Doc reservation returned no turn");
 	if (files) {
-		if (!bucket) return reject(503, "database_unavailable");
-		await storeQuestionFiles(tx, turn.id, files, bucket);
+		if (!staged) return reject(503, "database_unavailable");
+		await fileQuestionFiles(tx, turn.id, staged);
 	}
 	recordDocTurnChange(tx, turn.id, state);
 	return { conversation_id, turn: await projectTurnContext(tx, turn) };
@@ -1424,37 +1606,78 @@ async function skillSessionStatus(
 	);
 }
 
+function lockSkillSession(tx: DocTransaction, { skill, id }: DocSkillContext) {
+	return sql`select pg_advisory_xact_lock(hashtextextended(
+		'doc-skill:' || ${ACTING_USER}::text || ':' || ${skill} || ':' || ${id}, 0))`.execute(
+		tx,
+	);
+}
+
+async function createSkillConversation(
+	tx: DocTransaction,
+	{ kind, id, skill }: DocSkillContext,
+) {
+	const { id: conversation } = await tx
+		.insertInto("doc_conversation")
+		.values({ owner_user_id: ACTING_USER })
+		.returning("id")
+		.executeTakeFirstOrThrow();
+	await sql`insert into doc_skill_session (conversation_id, owner_user_id, skill, deal_id, lead_id, vendor_id)
+		values (${conversation}, ${ACTING_USER}, ${skill},
+			${kind === "deal" ? id : null}, ${kind === "lead" ? id : null},
+			${kind === "vendor" ? id : null})`.execute(tx);
+	return conversation;
+}
+
 async function launchSkill(
 	tx: DocTransaction,
 	context: DocSkillContext,
 	launch: { key: string; rerun: boolean; question?: string },
 ) {
-	const { kind, id, skill } = context;
 	const current = await skillSessionStatus(tx, context);
 	if (current.conversation_id && !launch.rerun) return current;
-
 	const conversation_id =
-		current.conversation_id ??
-		(
-			await tx
-				.insertInto("doc_conversation")
-				.values({ owner_user_id: ACTING_USER })
-				.returning("id")
-				.executeTakeFirstOrThrow()
-		).id;
-	if (!current.conversation_id) {
-		await sql`insert into doc_skill_session (conversation_id, owner_user_id, skill, deal_id, lead_id, vendor_id)
-			values (${conversation_id}, ${ACTING_USER}, ${skill},
-				${kind === "deal" ? id : null}, ${kind === "lead" ? id : null},
-				${kind === "vendor" ? id : null})`.execute(tx);
-	}
-	const question = launch.question ?? `${skillTitles[skill]} for this ${kind}`;
+		current.conversation_id ?? (await createSkillConversation(tx, context));
+	const question =
+		launch.question ?? `${skillTitles[context.skill]} for this ${context.kind}`;
 	await reserve(
 		tx,
 		{ key: launch.key, args: { question, conversation_id, context } },
-		{ skillLaunch: true },
+		{ skillLaunch: "button" },
 	);
 	return skillSessionStatus(tx, context);
+}
+
+async function reserveComposerTurn(
+	tx: DocTransaction,
+	request: Ask,
+	staged?: StagedQuestionFiles,
+) {
+	const skill =
+		!request.args.conversation_id &&
+		docSkillContext.safeParse(request.args.context).data;
+	if (!skill) return reserve(tx, request, { staged });
+
+	await lockSkillSession(tx, skill);
+	if (skill.kind === "vendor") {
+		const vendor = await readVendorOutreach(tx, skill.id);
+		if (!vendor) return reject(404, "not_found");
+		const { readiness, hold_reason } = vendorOutreachReadiness(vendor);
+		if (readiness !== "ready")
+			throw new SaveRefusal(
+				new Refusal(409, "target_changed", { readiness, hold_reason }),
+			);
+	} else if (!(await readDocRecordPick(tx, skill))) {
+		return reject(404, "not_found");
+	}
+	const current = await skillSessionStatus(tx, skill);
+	const conversation_id =
+		current.conversation_id ?? (await createSkillConversation(tx, skill));
+	return reserve(
+		tx,
+		{ ...request, args: { ...request.args, conversation_id } },
+		{ staged, skillLaunch: "composer" },
+	);
 }
 
 async function skillSession(c: Context<DocEnv>, start: boolean) {
@@ -1480,11 +1703,7 @@ async function skillSession(c: Context<DocEnv>, start: boolean) {
 	}
 	return c.json(
 		await transact(c, async (tx) => {
-			if (launch)
-				await sql`select pg_advisory_xact_lock(hashtextextended(
-					'doc-skill:' || ${ACTING_USER}::text || ':' || ${context.skill} || ':' || ${context.id}, 0))`.execute(
-					tx,
-				);
+			if (launch) await lockSkillSession(tx, context);
 			if (context.kind === "vendor") {
 				const vendor = await readVendorOutreach(tx, context.id);
 				if (!vendor) return reject(404, "not_found");
@@ -2096,11 +2315,7 @@ export function docRoutes() {
 			});
 		})
 		.get("/conversations", async (c) =>
-			c.json(
-				await transact(c, (tx) =>
-					listChats(tx, c.req.query("before"), c.req.query("ids")),
-				),
-			),
+			c.json(await transact(c, (tx) => listChats(tx, c.req.query()))),
 		)
 		.get("/conversations/:id", async (c) => {
 			const id = c.req.param("id");
@@ -2113,6 +2328,7 @@ export function docRoutes() {
 					} = await sql<
 						Conversation & {
 							forked_from: DocForkOrigin | null;
+							seen_at: string | null;
 						}
 					>`select ${conversationFields},
 						case when c.forked_from_turn_id is not null then jsonb_build_object(
@@ -2167,6 +2383,34 @@ export function docRoutes() {
 				}),
 			);
 		})
+		.post(
+			"/conversations/:id/title",
+			changeChat(chatTitle, ({ title }) => sql`title = ${title}`),
+		)
+		.post(
+			"/conversations/:id/pin",
+			changeChat(
+				z.strictObject({ pinned: z.boolean() }),
+				({ pinned }) =>
+					sql`pinned_at = case when ${pinned} then coalesce(pinned_at, now()) end`,
+			),
+		)
+		.post(
+			"/conversations/:id/archive",
+			changeChat(
+				z.strictObject({ archived: z.boolean() }),
+				({ archived }) =>
+					sql`archived_at = case when ${archived} then coalesce(archived_at, now()) end`,
+			),
+		)
+		.post(
+			"/conversations/:id/seen",
+			changeChat(
+				z.strictObject({ unseen: z.boolean().optional() }),
+				({ unseen = false }) =>
+					sql`seen_at = case when not ${unseen} then greatest(seen_at, clock_timestamp()) end`,
+			),
+		)
 		.post("/conversations/:id/turns/:turn/child-jobs", async (c) => {
 			const { id, turn } = c.req.param();
 			if (!isUuid(id) || !isUuid(turn)) return reject(404, "not_found");
@@ -2254,6 +2498,7 @@ export function docRoutes() {
 			readOrContinueShare(c, c.req.param("id"), true),
 		)
 		.post("/shares/:id/revoke", (c) => revokeShare(c, c.req.param("id")))
+		.get("/workflows", listDocWorkflows)
 		.get("/skill-sessions/:kind/:id/:skill", (c) => skillSession(c, false))
 		.post("/skill-sessions/:kind/:id/:skill", (c) => skillSession(c, true))
 		.post("/skill-sessions/vendor/:id/vendor_outreach/recipient", (c) =>
@@ -2267,9 +2512,15 @@ export function docRoutes() {
 			}),
 			async (c) => {
 				const request = await parseAsk(c);
-				const result = await transact(c, (tx) =>
-					reserve(tx, request, { bucket: c.env.DEAL_DOCUMENTS }),
-				);
+				const bucket = c.env.DEAL_DOCUMENTS;
+				const result = request.files
+					? await withStagedQuestionFiles(
+							bucket ?? reject(503, "database_unavailable"),
+							request.files,
+							(staged) =>
+								transact(c, (tx) => reserveComposerTurn(tx, request, staged)),
+						)
+					: await transact(c, (tx) => reserveComposerTurn(tx, request));
 				return reservedTurnResponse(c, result, request.knowledgeDraft);
 			},
 		)
@@ -2323,10 +2574,11 @@ export function docRoutes() {
 			if (!isUuid(id)) return reject(404, "not_found");
 			const input = await shareRequest(c, docFilingStart);
 			return c.json(
-				await transact(
-					c,
-					(tx) => startDocTemplateFiling(tx, c.env, id, input),
-					{ expire: false },
+				await startDocTemplateFiling(
+					(run) => transact(c, run, { expire: false }),
+					c.env,
+					id,
+					input,
 				),
 				201,
 			);
@@ -2361,9 +2613,11 @@ export function docRoutes() {
 		.get("/local-filing/:id/download", (c) => {
 			const id = c.req.param("id");
 			if (!isUuid(id)) return reject(404, "not_found");
-			return transact(c, (tx) => downloadDocLocalFiling(tx, c.env, id), {
-				expire: false,
-			});
+			return downloadDocLocalFiling(
+				(run) => transact(c, run, { expire: false }),
+				c.env,
+				id,
+			);
 		})
 		.get("/turns/:id/skill-artifact/:sha256", userStamp, openDocSkillArtifact)
 		.post("/turns/:id/confirmation", userStamp, confirmDocSave)

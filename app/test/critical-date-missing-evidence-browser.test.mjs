@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildArtifact } from '../scripts/artifact.mjs';
 import { createQaServer } from '../scripts/qa-fixture-server.mjs';
-import { chromium, waitForAsync } from './browser-harness.mjs';
+import { chromium, returnToTab, waitForAsync } from './browser-harness.mjs';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const evidence = join(root, 'out/test-artifacts/WR39.S1.J6');
 let outDir, server, browser, origin;
@@ -78,7 +78,7 @@ for (const width of [1280, 390]) for (const theme of ['light', 'dark']) test(`cr
  const updated=await page.locator('#recordPanel').getAttribute('data-updated');
  await summary.focus();
  const refreshed=page.waitForResponse(r=>r.url().endsWith('/mcp') && r.request().postDataJSON()?.params?.name==='get-deal-room');
- await page.clock.fastForward(61_000);
+ await returnToTab(page);
  await refreshed;
  await waitForAsync(page,updated=>document.querySelector('#recordPanel')?.dataset.updated!==updated,updated);
  assert.ok(probe.reads>reads);

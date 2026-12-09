@@ -237,13 +237,14 @@ for (const theme of ["light", "dark"] as const) {
       });
     });
     await page.goto(`${origin}/?mode=live`);
-    const queue = page.getByRole("region", { name: "Action Queue", exact: true });
-    const queued = queue.getByRole("article").and(queue.locator(":scope > article"));
-    const waiting = page.getByRole("region", { name: "In motion and waiting", exact: true });
+    // Rechecks are not email, so they and their waiting rows sit in Your Moves.
+    const moves = page.getByRole("region", { name: "Your Moves", exact: true });
+    const queued = moves.locator("article:not(.home-waiting-card)");
+    const waiting = moves.locator("article.home-waiting-card");
     for (const { id, title, path, heading, detail, reason, review } of reviews) {
       const titleLink = page.getByRole("link", { name: title, exact: true });
       const queueRow = queued.filter({ has: titleLink });
-      const waitingRow = waiting.getByRole("article").filter({ has: titleLink });
+      const waitingRow = waiting.filter({ has: titleLink });
       const queuedLink = queueRow.getByRole("link", { name: title, exact: true });
       await queuedLink.waitFor();
       assert.equal(await page.getByRole("link", { name: title, exact: true }).count(), 1);
@@ -652,6 +653,8 @@ test("client deals share approved additions and client values, with one deal exc
     await page.goto(clientCard(origin, sequence));
     await page.getByRole("link", { name, exact: true }).click();
     await page.getByRole("tab", { name: "Overview" }).waitFor();
+    // The Command Center keeps the deal path in Edit details.
+    await page.getByRole("button", { name: "Edit details" }).click();
   }
   async function guidance() {
     await page.getByRole("button", { name: "Example space estimate", exact: true }).click();
@@ -681,6 +684,7 @@ test("client deals share approved additions and client values, with one deal exc
   await page.getByRole("button", { name: "Save skip" }).click();
   await page.getByText("Skip reason · Already reviewed outside this deal", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Close workflow details" }).click();
+  await page.getByRole("dialog", { name: "Deal details" }).getByRole("button", { name: "Close", exact: true }).click();
   await page.getByRole("tab", { name: "Plan" }).click();
   const plan = page.getByRole("tabpanel", { name: "Plan" });
   const rows = plan.getByRole("list", { name: "Plan items" });
@@ -717,6 +721,7 @@ test("client deals share approved additions and client values, with one deal exc
 test("an unconfigured deal keeps all eleven fallback to-dos with the existing disclosures", async (t) => {
   const { page, origin } = await openApp(t);
   await page.goto(`${origin}/deals?deal=${clientId(105)}`);
+  await page.getByRole("button", { name: "Edit details" }).click();
   const path = page.getByRole("region", { name: "Deal path" });
   await path.locator('[data-phase="research"]').getByText("Signed representation agreement").waitFor();
   assert.equal(await path.locator("[data-todo] > details > summary").count(), 11);

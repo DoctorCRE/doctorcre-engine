@@ -11,7 +11,7 @@ import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 
 export type DealOwnerOption = { readonly value: string; readonly label: string };
-export type DealViewMode = "board" | "list" | "timeline" | "closed" | "lost";
+export type DealViewMode = "board" | "list" | "attention" | "timeline" | "closed" | "lost";
 export type DealListGroup = "phase" | "owner" | "market" | "client";
 export type DealListColumn = "critical" | "step-date" | "market" | "activity";
 
@@ -40,17 +40,12 @@ export type DealsBoardControlsHandle = {
   readonly unmount: () => void;
 };
 
-const DEAL_VIEWS: readonly {
-  readonly value: DealViewMode;
-  readonly id: string;
-  readonly label: string;
-  readonly controls?: string;
-}[] = [
-  { value: "board", id: "boardView", label: "Board" },
-  { value: "list", id: "listView", label: "List" },
-  { value: "timeline", id: "timelineView", label: "Timeline", controls: "boardTimeline" },
-  { value: "closed", id: "closedView", label: "Closed deals", controls: "closedDealsView" },
-  { value: "lost", id: "lostView", label: "Lost deals", controls: "closedDealsView" },
+const DEAL_VIEWS: readonly { readonly value: DealViewMode; readonly label: string }[] = [
+  { value: "board", label: "Board" },
+  { value: "list", label: "List" },
+  { value: "timeline", label: "Timeline" },
+  { value: "closed", label: "Closed deals" },
+  { value: "lost", label: "Lost deals" },
 ];
 
 const GROUP_OPTIONS: readonly { readonly value: DealListGroup; readonly label: string }[] = [
@@ -121,32 +116,43 @@ function DealsBoardControls({
         ))}
       </ToggleGroup>
 
-      <fieldset className="chip-bar deals-view-fieldset" aria-label="Deal view">
-        <ToggleGroup
-          className="deals-view-toggles"
-          aria-label="View mode"
-          deselectable={false}
-          value={[state.view]}
-          onValueChange={([next]) => {
-            if (isDealViewMode(next) && next !== state.view) handlers.onViewChange(next);
-          }}
-        >
-          {DEAL_VIEWS.filter((item) => state.timelineEnabled || item.value !== "timeline").map((item) => (
-            <Toggle key={item.value} id={item.id} value={item.value} className="chip" aria-controls={item.controls}>
-              {item.label}
-            </Toggle>
-          ))}
-        </ToggleGroup>
-        <Toggle
-          id="parkedToggle"
-          className="chip"
-          pressed={state.parkedOpen}
-          onPressedChange={handlers.onParkedToggle}
-          hidden={!state.parkedVisible}
-        >
-          Parked
-        </Toggle>
-      </fieldset>
+      {/* One view menu keeps the owner, view and Parked choices on one toolbar row (flows B2, Q2 A). */}
+      <select
+        id="dealView"
+        className="deals-view-menu"
+        aria-label="Deal view"
+        value={state.view === "attention" ? "board" : state.view}
+        onChange={(event) => {
+          const next = event.currentTarget.value;
+          if (isDealViewMode(next) && next !== state.view) handlers.onViewChange(next);
+        }}
+      >
+        {DEAL_VIEWS.filter(
+          (item) => state.timelineEnabled || item.value !== "timeline" || state.view === "timeline",
+        ).map((item) => (
+          <option key={item.value} value={item.value}>
+            {item.label}
+          </option>
+        ))}
+      </select>
+      <Toggle
+        id="attentionToggle"
+        className="chip"
+        pressed={state.view === "attention"}
+        hidden={state.view !== "board" && state.view !== "attention"}
+        onPressedChange={(pressed) => handlers.onViewChange(pressed ? "attention" : "board")}
+      >
+        Needs attention
+      </Toggle>
+      <Toggle
+        id="parkedToggle"
+        className="chip"
+        pressed={state.parkedOpen}
+        onPressedChange={handlers.onParkedToggle}
+        hidden={!state.parkedVisible}
+      >
+        Parked
+      </Toggle>
 
       <Popover controller={optionsPopover}>
         <PopoverTrigger id="dealListOptionsOpen" className="chip" hidden={!state.listOptionsVisible}>

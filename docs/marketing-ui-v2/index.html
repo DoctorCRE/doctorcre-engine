@@ -1,0 +1,911 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<meta name="color-scheme" content="light dark">
+	<title>Marketing control room drawing</title>
+	<script>
+		(() => {
+			const dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+			const theme = dark ? "dark" : "light";
+			document.documentElement.dataset.theme = theme;
+			document.documentElement.style.colorScheme = theme;
+		})();
+	</script>
+	<style>
+		:root {
+			--ink: #172939;
+			--muted-ink: #435d6f;
+			--line: #cbd9e2;
+			--page: #ffffff;
+			--panel: #f4f8fb;
+			--card: #f8fbfd;
+			--canvas-dot: #d9e4eb;
+			--diagram: #ffffff;
+			--diagram-filter: none;
+			--button: #ffffff;
+			--hover: #e7f1f7;
+			--link: #184f68;
+			--focus: #196482;
+
+			/* DoctorCRE App tokens, light. */
+			--dc-ground: #e6e4df;
+			--dc-surface-1: #eeece8;
+			--dc-surface-2: #f4f2ee;
+			--dc-surface-3: #dbd8d2;
+			--dc-hairline: #d0ccc4;
+			--dc-hairline-strong: #aaa59c;
+			--dc-fg: #1e2126;
+			--dc-fg-muted: #474c54;
+			--dc-accent: #f57f29;
+			--dc-accent-ink: #9a440a;
+			--dc-focus: #b4520c;
+			--dc-ok: #2f7a4f;
+			--dc-ok-ink: #24613e;
+			--dc-warn: #946100;
+			--dc-warn-ink: #7a5000;
+			--dc-danger: #b23a30;
+			--dc-danger-ink: #962f26;
+			--dc-info: #2a6a99;
+			--dc-info-ink: #22587f;
+			font-family: system-ui, sans-serif;
+			color: var(--ink);
+		}
+
+		:root[data-theme="dark"] {
+			--ink: #e8f0f5;
+			--muted-ink: #b5c7d3;
+			--line: #3b4f60;
+			--page: #141d27;
+			--panel: #1b2733;
+			--card: #1b2733;
+			--canvas-dot: #2a3a48;
+			--diagram: #141d27;
+			--diagram-filter: invert(0.9) hue-rotate(180deg);
+			--button: #22313f;
+			--hover: #2b3e4f;
+			--link: #a7d8f1;
+			--focus: #a7d8f1;
+		}
+
+		/* The preview follows the page theme unless the owner picks one. */
+		:root[data-theme="dark"] .dc:not([data-preview-theme="light"]),
+		.dc[data-preview-theme="dark"] {
+			--dc-ground: #111419;
+			--dc-surface-1: #1a1e27;
+			--dc-surface-2: #222833;
+			--dc-surface-3: #283040;
+			--dc-hairline: #2b3240;
+			--dc-hairline-strong: #414b5c;
+			--dc-fg: #e3e7ed;
+			--dc-fg-muted: #b9c1cc;
+			--dc-accent: #f57f29;
+			--dc-accent-ink: #f8a267;
+			--dc-focus: #f57f29;
+			--dc-ok: #6cc497;
+			--dc-ok-ink: #8fd6b0;
+			--dc-warn: #dcae55;
+			--dc-warn-ink: #e8c47e;
+			--dc-danger: #ec8479;
+			--dc-danger-ink: #f3a59c;
+			--dc-info: #7ab4dc;
+			--dc-info-ink: #9cc8e6;
+			color-scheme: dark;
+		}
+		.dc[data-preview-theme="light"] {
+			--dc-ground: #e6e4df;
+			--dc-surface-1: #eeece8;
+			--dc-surface-2: #f4f2ee;
+			--dc-surface-3: #dbd8d2;
+			--dc-hairline: #d0ccc4;
+			--dc-hairline-strong: #aaa59c;
+			--dc-fg: #1e2126;
+			--dc-fg-muted: #474c54;
+			--dc-accent-ink: #9a440a;
+			--dc-focus: #b4520c;
+			--dc-ok: #2f7a4f;
+			--dc-ok-ink: #24613e;
+			--dc-warn: #946100;
+			--dc-warn-ink: #7a5000;
+			--dc-danger: #b23a30;
+			--dc-danger-ink: #962f26;
+			--dc-info: #2a6a99;
+			--dc-info-ink: #22587f;
+			color-scheme: light;
+		}
+
+		* { box-sizing: border-box; }
+		[hidden] { display: none !important; }
+		html, body { background: var(--page); }
+		body { margin: 0; padding-inline: 16px; color: var(--ink); }
+		main { max-width: 1240px; margin: 0 auto; }
+		header.page { padding-block: 28px 20px; }
+		h1, h2, h3, p { margin: 0; }
+		h1 { font-size: clamp(1.65rem, 4vw, 2.55rem); line-height: 1.1; letter-spacing: -0.045em; }
+		h2 { font-size: 1.35rem; letter-spacing: -0.02em; }
+		h3 { font-size: 0.95rem; }
+		header.page p, .view > p { margin-top: 10px; color: var(--muted-ink); line-height: 1.55; max-width: 68ch; }
+		a { color: var(--link); text-underline-offset: 0.2em; }
+		:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+		.layout { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 28px; }
+		nav.sections { align-self: start; position: sticky; top: 16px; display: grid; gap: 6px; }
+		nav.sections a { display: block; border-radius: 5px; padding: 8px 10px; font-size: 0.9rem; text-decoration: none; }
+		nav.sections a[aria-current="location"], nav.sections a:hover { background: var(--hover); }
+		.view { margin-bottom: 28px; }
+		.frame { margin-top: 14px; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; background: var(--diagram); }
+		.diagram-tools { display: flex; gap: 7px; align-items: center; padding: 8px; background: var(--panel); border-bottom: 1px solid var(--line); }
+		.diagram-tools button { min-width: 44px; min-height: 36px; border: 1px solid var(--line); border-radius: 5px; padding-inline: 9px; color: var(--ink); background: var(--button); cursor: pointer; font: inherit; font-size: 0.88rem; }
+		.diagram-tools button:hover { background: var(--hover); }
+		.diagram-tools output { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--muted-ink); font-size: 0.82rem; }
+		.canvas { position: relative; height: 520px; overflow: hidden; background: radial-gradient(var(--canvas-dot) 1px, transparent 1px) 0 0 / 18px 18px; cursor: grab; touch-action: none; }
+		.canvas:active { cursor: grabbing; }
+		.canvas:focus-visible { outline-offset: -3px; }
+		.canvas img { position: absolute; inset: 0 auto auto 0; max-width: none; transform-origin: 0 0; pointer-events: none; user-select: none; filter: var(--diagram-filter); }
+		.cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+		.cards article { border: 1px solid var(--line); border-radius: 9px; padding: 14px; background: var(--card); }
+		.cards p { margin-top: 6px; color: var(--muted-ink); line-height: 1.5; font-size: 0.92rem; }
+		.decisions { border-block: 1px solid var(--line); padding-block: 16px; line-height: 1.55; }
+		.decisions ul { padding-left: 20px; margin: 10px 0 0; }
+		.decisions li { margin-top: 6px; }
+		.decisions h3 { margin-top: 16px; }
+		footer { padding-block: 20px 28px; font-size: 0.87rem; color: var(--muted-ink); }
+		footer a { margin-right: 12px; }
+
+		/* Screen preview, drawn with the App's tokens. */
+		.preview-controls { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; justify-content: space-between; margin-top: 14px; }
+		.preview-tabs, .theme-pick { display: flex; flex-wrap: wrap; gap: 4px; }
+		.preview-tabs button, .theme-pick button { min-height: 36px; border: 1px solid var(--line); border-radius: 999px; padding-inline: 14px; background: var(--button); color: var(--ink); font: inherit; font-size: 0.88rem; cursor: pointer; }
+		.preview-tabs button[aria-selected="true"], .theme-pick button[aria-pressed="true"] { background: var(--ink); color: var(--page); border-color: var(--ink); }
+		.theme-pick { align-items: center; color: var(--muted-ink); font-size: 0.82rem; border: 0; padding: 0; margin: 0; }
+		.theme-pick span { margin-right: 4px; }
+
+		.dc { container-type: inline-size; margin-top: 12px; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--dc-ground); color: var(--dc-fg); font-size: 15px; line-height: 1.45; }
+		.dc button { font: inherit; color: inherit; }
+		.dc :focus-visible { outline: 2px solid var(--dc-focus); outline-offset: 2px; }
+		.dc-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 12px 16px; border-bottom: 1px solid var(--dc-hairline); background: var(--dc-surface-1); }
+		.dc-bar strong { font-size: 1.05rem; }
+		.dc-apptabs { display: flex; flex-wrap: wrap; gap: 2px; font-size: 13px; color: var(--dc-fg-muted); }
+		.dc-apptabs span { padding: 4px 10px; border-radius: 6px; }
+		.dc-apptabs span.on { background: var(--dc-surface-3); color: var(--dc-fg); font-weight: 600; }
+		.dc-body { padding: 16px; display: grid; gap: 14px; min-height: 420px; }
+		.dc-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+		.dc-chips { display: flex; flex-wrap: wrap; gap: 4px; border: 0; padding: 0; margin: 0; }
+		.dc-chip { min-height: 32px; padding-inline: 12px; border: 0; border-radius: 6px; background: transparent; color: var(--dc-fg-muted); font-size: 13px; cursor: pointer; }
+		.dc-chip[aria-pressed="true"] { background: var(--dc-surface-3); color: var(--dc-fg); font-weight: 600; }
+		.dc-week { color: var(--dc-fg-muted); font-size: 13px; display: flex; gap: 10px; align-items: center; }
+		.dc-muted { color: var(--dc-fg-muted); font-size: 13px; }
+		.dc-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+		.dc-cell { display: grid; gap: 2px; text-align: start; padding: 12px 14px; border: 1px solid var(--dc-hairline); border-radius: 10px; background: var(--dc-surface-2); cursor: pointer; }
+		.dc-cell:hover { border-color: var(--dc-hairline-strong); }
+		.dc-cell .k { font-size: 13px; color: var(--dc-fg-muted); }
+		.dc-cell .v { font-size: 1.3rem; font-weight: 650; letter-spacing: -0.01em; }
+		.dc-cell .s { font-size: 13px; color: var(--dc-fg-muted); }
+		.dc-pill { display: inline-block; justify-self: start; padding: 1px 8px; border-radius: 4px; font-size: 12.5px; background: var(--dc-surface-3); color: var(--dc-fg-muted); overflow-wrap: anywhere; }
+		.dc-pill.ok { background: color-mix(in srgb, var(--dc-ok) 9%, transparent); color: var(--dc-ok-ink); }
+		.dc-pill.warn { background: color-mix(in srgb, var(--dc-warn) 9%, transparent); color: var(--dc-warn-ink); }
+		.dc-pill.danger { background: color-mix(in srgb, var(--dc-danger) 9%, transparent); color: var(--dc-danger-ink); }
+		.dc-pill.info { background: color-mix(in srgb, var(--dc-info) 9%, transparent); color: var(--dc-info-ink); }
+		.dc-list { list-style: none; margin: 0; padding: 0; display: grid; }
+		.dc-list li { display: grid; grid-template-columns: 120px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 10px 2px; border-bottom: 1px solid var(--dc-hairline); }
+		.dc-list .t { font-weight: 600; }
+		.dc-h { font-size: 13px; font-weight: 650; color: var(--dc-fg-muted); text-transform: none; }
+		.dc-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+		.dc-table th { text-align: start; font-weight: 600; color: var(--dc-fg-muted); font-size: 12.5px; padding: 8px 10px; border-bottom: 1px solid var(--dc-hairline-strong); }
+		.dc-table td { padding: 10px; border-bottom: 1px solid var(--dc-hairline); vertical-align: top; }
+		.dc-table td.num { font-variant-numeric: tabular-nums; }
+		.dc-notice { padding: 8px 12px; border-radius: 6px; background: var(--dc-surface-2); font-size: 14px; }
+
+		.dc-cal-wrap { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+		.dc-cal-wrap.open { grid-template-columns: minmax(0, 1fr) minmax(280px, 360px); }
+		.dc-cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
+		.dc-day { display: grid; align-content: start; gap: 6px; min-height: 260px; padding: 8px; border-radius: 8px; background: var(--dc-surface-1); }
+		.dc-day[aria-current="date"] { box-shadow: inset 0 0 0 2px var(--dc-accent); }
+		.dc-day h4 { margin: 0; font-size: 12.5px; color: var(--dc-fg-muted); font-weight: 600; }
+		.dc-card { display: grid; gap: 4px; padding: 6px; border: 1px solid var(--dc-hairline); border-radius: 8px; background: var(--dc-surface-2); text-align: start; cursor: pointer; }
+		.dc-card:hover { border-color: var(--dc-hairline-strong); }
+		.dc-card[aria-current="true"] { border-color: var(--dc-accent); }
+		.dc-thumb { height: 54px; border-radius: 5px; display: grid; place-items: center; font-size: 11px; font-weight: 650; color: #1e2126; }
+		.dc-thumb.a { background: linear-gradient(135deg, #f7c59f, #e9e3d8); }
+		.dc-thumb.b { background: linear-gradient(135deg, #b9d6e8, #e3e9ee); }
+		.dc-thumb.c { background: linear-gradient(135deg, #c9e4cf, #eef0e6); }
+		.dc-card .t { font-size: 12.5px; font-weight: 600; }
+		.dc-empty { font-size: 12px; color: var(--dc-fg-muted); }
+		.dc-ws { display: grid; align-content: start; gap: 12px; padding: 14px; border-radius: 10px; background: var(--dc-surface-1); border: 1px solid var(--dc-hairline); }
+		.dc-ws header { display: flex; justify-content: space-between; align-items: start; gap: 8px; }
+		.dc-ws h3 { font-size: 15px; }
+		.dc-slide { height: 150px; border-radius: 8px; display: grid; place-items: center; text-align: center; padding: 12px; font-weight: 650; color: #1e2126; background: linear-gradient(135deg, #f7c59f, #e9e3d8); }
+		.dc-slide[data-slide="2"] { background: linear-gradient(135deg, #b9d6e8, #e3e9ee); }
+		.dc-slide[data-slide="3"] { background: linear-gradient(135deg, #c9e4cf, #eef0e6); }
+		.dc-slider { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+		.dc-btn { min-height: 32px; padding-inline: 12px; border: 1px solid var(--dc-hairline-strong); border-radius: 6px; background: var(--dc-surface-2); cursor: pointer; font-size: 13px; }
+		.dc-btn.primary { background: var(--dc-accent); border-color: var(--dc-accent); color: #1e2126; font-weight: 650; }
+		.dc-ws details { border-top: 1px solid var(--dc-hairline); padding-top: 6px; font-size: 13.5px; }
+		.dc-ws summary { cursor: pointer; display: flex; gap: 8px; align-items: center; }
+		.dc-ws details ul { margin: 6px 0 0; padding-left: 18px; color: var(--dc-fg-muted); }
+		.dc-diff { font-size: 13.5px; line-height: 1.6; padding: 8px 10px; border-radius: 6px; background: var(--dc-surface-2); }
+		.dc-diff del { color: var(--dc-danger-ink); background: color-mix(in srgb, var(--dc-danger) 14%, transparent); text-decoration: line-through; }
+		.dc-diff ins { color: var(--dc-ok-ink); background: color-mix(in srgb, var(--dc-ok) 14%, transparent); text-decoration: none; }
+		.dc-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; margin: 0; font-size: 13.5px; }
+		.dc-facts dt { color: var(--dc-fg-muted); }
+		.dc-facts dd { margin: 0; }
+		.dc-facts a, .dc a { color: var(--dc-accent-ink); }
+
+		.dc-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+		.dc-tpl { min-width: 0; display: grid; gap: 6px; padding: 10px; border: 1px solid var(--dc-hairline); border-radius: 10px; background: var(--dc-surface-2); }
+		.dc-tpl[hidden] { display: none; }
+		.dc-frame { aspect-ratio: 4 / 5; border-radius: 6px; border: 1px solid var(--dc-hairline); overflow: hidden; background: #f6f2ea; color: #1e2126; display: grid; grid-template-rows: auto 1fr auto; padding: 10px; font-size: 11px; }
+		.dc-frame b { font-size: 15px; line-height: 1.15; }
+		.dc-frame .band { align-self: end; height: 56px; border-radius: 4px; background: linear-gradient(135deg, #f57f29, #f7c59f); }
+		.dc-frame.v2 .band { background: linear-gradient(135deg, #2a6a99, #b9d6e8); }
+		.dc-frame.v3 .band { background: linear-gradient(135deg, #2f7a4f, #c9e4cf); }
+		.dc-frame.tile { place-items: center; grid-template-rows: 1fr; background: var(--dc-surface-3); color: var(--dc-fg-muted); font-size: 13px; }
+		.dc-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+
+		.dc-two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+		.dc-section { display: grid; gap: 8px; align-content: start; }
+		.dc-rows { list-style: none; margin: 0; padding: 0; }
+		.dc-rows li { display: grid; gap: 2px; padding: 8px 0; border-bottom: 1px solid var(--dc-hairline); font-size: 14px; }
+		.dc-rows .t { font-weight: 600; }
+		.dc-actions { display: flex; gap: 6px; margin-top: 4px; }
+
+		@container (max-width: 1150px) {
+			.dc-cal-wrap.open { grid-template-columns: minmax(0, 1fr); }
+		}
+		@media (max-width: 900px) {
+			.dc-cal { grid-template-columns: repeat(7, minmax(150px, 1fr)); overflow-x: auto; scroll-snap-type: x mandatory; }
+			.dc-day { scroll-snap-align: start; }
+		}
+		@media (max-width: 790px) {
+			.layout { display: block; }
+			nav.sections { position: static; display: flex; flex-wrap: wrap; margin-bottom: 22px; }
+			nav.sections a { border: 1px solid var(--line); }
+			.canvas { height: 420px; }
+			.cards { grid-template-columns: 1fr; }
+			.dc-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+			.dc-two { grid-template-columns: 1fr; }
+			.dc-list li { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+			.dc-table thead { display: none; }
+			.dc-table, .dc-table tbody, .dc-table tr, .dc-table td { display: block; width: 100%; }
+			.dc-table tr { padding: 10px 0; border-bottom: 1px solid var(--dc-hairline); }
+			.dc-table td { border: 0; padding: 2px 0; }
+			.dc-table td[data-label]::before { content: attr(data-label) ": "; color: var(--dc-fg-muted); font-size: 12.5px; }
+			.dc-cal { grid-template-columns: minmax(0, 1fr); overflow: visible; }
+			.dc-day { min-height: 0; }
+		}
+	</style>
+</head>
+<body>
+	<main>
+		<header class="page">
+			<h1>Marketing control room</h1>
+			<p>The Marketing screen grows from a review queue into a full workspace for every partner: your own status at a glance, a team snapshot, a weekly calendar with a richer review panel, the Campaign Book as a gallery, and one place to see and approve what the writer knows. Drawing for owner review.</p>
+		</header>
+		<div class="layout">
+			<nav class="sections" aria-label="Drawing sections">
+				<a href="#overview" aria-current="location">The control room</a>
+				<a href="#workspace">Your view and the team</a>
+				<a href="#calendar">Calendar and review</a>
+				<a href="#studio">Templates and brain</a>
+				<a href="#preview">Screen preview</a>
+				<a href="#decisions">Key decisions</a>
+			</nav>
+			<div>
+				<section class="view" id="overview">
+					<h2>The control room</h2>
+					<p>Marketing opens on your own work. From there you can see the whole team, plan the week, pick designs, check results and approve what the writer learns, all in one screen.</p>
+					<div class="frame">
+						<div class="diagram-tools" role="toolbar" aria-label="The control room diagram controls">
+							<button type="button" data-zoom="out" aria-label="Zoom out">−</button>
+							<button type="button" data-zoom="in" aria-label="Zoom in">+</button>
+							<button type="button" data-zoom="fit">Fit</button>
+							<output aria-label="Zoom level">100%</output>
+						</div>
+						<div class="canvas" role="application" aria-label="The control room diagram. Arrow keys pan, plus and minus zoom, zero fits.">
+							<img src="views/01-overview.svg" alt="A partner opens Marketing. Their own view shows their status and posts; all partners shows a read-only team snapshot; one partner's view is read only. Each opens the week as a calendar or list, where you approve, edit or cancel your own posts, reuse a design, check last week's results, and approve lessons that feed next week's writing.">
+						</div>
+					</div>
+					<div class="cards">
+						<article><h3>What happens</h3><p>Every partner lands on their own view. Switching to all partners or to one colleague shows their week read only, with names taken from the team list, never typed into the screen.</p></article>
+						<article><h3>Why it matters</h3><p>Each partner sees what needs them today without wading through everyone else's posts, and the whole team's week is one click away.</p></article>
+						<article><h3>How edge cases are protected</h3><p>An unknown or stale link falls back to your own view and cleans up the address. Only an account's owner can change its posts; every other view is look-only.</p></article>
+					</div>
+				</section>
+
+				<section class="view" id="workspace" hidden>
+					<h2>Your view and the team</h2>
+					<p>Your own view starts with a short status strip. The all-partners view shows a row per partner. Sign-in reminders reach only the partner they belong to.</p>
+					<div class="frame">
+						<div class="diagram-tools" role="toolbar" aria-label="Your view and the team diagram controls">
+							<button type="button" data-zoom="out" aria-label="Zoom out">−</button>
+							<button type="button" data-zoom="in" aria-label="Zoom in">+</button>
+							<button type="button" data-zoom="fit">Fit</button>
+							<output aria-label="Zoom level">100%</output>
+						</div>
+						<div class="canvas" role="application" aria-label="Your view and the team diagram. Arrow keys pan, plus and minus zoom, zero fits.">
+							<img src="views/02-partner-workspace.svg" alt="When Marketing opens or the week changes, the saved choice is checked. A missing or unknown choice becomes your own view and the address is cleaned up. Your view shows a status strip and checks only your own LinkedIn sync: a sign-in request shows a notice, otherwise none. All partners shows a team snapshot. One partner's view shows their sync by name. The partner switcher stays in place while a new week loads.">
+						</div>
+					</div>
+					<div class="cards">
+						<article><h3>What happens</h3><p>The strip shows posts waiting for your approval, your next automatic post, your LinkedIn sync and how many of your accounts have a post this week. The team snapshot lists every partner with the same numbers.</p></article>
+						<article><h3>Why it matters</h3><p>Today a partner can be told to sign in to LinkedIn because a colleague's sync stopped. After this change, each reminder goes only to the partner who can fix it.</p></article>
+						<article><h3>How edge cases are protected</h3><p>An old sync with no owner shows only in the team view, labelled as the office Mac. Changing weeks never hides the partner buttons, so the screen does not flicker.</p></article>
+					</div>
+				</section>
+
+				<section class="view" id="calendar" hidden>
+					<h2>Calendar and review</h2>
+					<p>The week becomes a Monday-to-Sunday calendar of post cards, with the fast list one click away. Either one opens a fuller review panel.</p>
+					<div class="frame">
+						<div class="diagram-tools" role="toolbar" aria-label="Calendar and review diagram controls">
+							<button type="button" data-zoom="out" aria-label="Zoom out">−</button>
+							<button type="button" data-zoom="in" aria-label="Zoom in">+</button>
+							<button type="button" data-zoom="fit">Fit</button>
+							<output aria-label="Zoom level">100%</output>
+						</div>
+						<div class="canvas" role="application" aria-label="Calendar and review diagram. Arrow keys pan, plus and minus zoom, zero fits.">
+							<img src="views/03-calendar-and-review.svg" alt="The Queue opens as a calendar by default or as a list. A card or row opens the review workspace, where a partner flips through slides, opens check details, reads why this angle was chosen with real source names, edits the caption and sees words added and removed, or approves or cancels their own post. If someone else saved first, the typed text is kept to save again.">
+						</div>
+					</div>
+					<div class="cards">
+						<article><h3>What happens</h3><p>Each card shows the platform, time, a thumbnail, its status and, in the team view, whose post it is. The review panel steps through carousel slides, opens every check, and shows your edits word by word.</p></article>
+						<article><h3>Why it matters</h3><p>Partners plan by the week, not by a list. Seeing the real titles behind "why this angle" and the exact flagged passages makes approving faster and safer.</p></article>
+						<article><h3>How edge cases are protected</h3><p>Posts land on the correct Central day, even late on a Sunday night. If a colleague saves first, your typed text is kept. Editing a post that needed approval still sends it back for approval.</p></article>
+					</div>
+				</section>
+
+				<section class="view" id="studio" hidden>
+					<h2>Templates and brain</h2>
+					<p>The Campaign Book becomes a gallery with live previews. A Brain and voice tab shows what the writer knows, and the scorecard names every idea and design.</p>
+					<div class="frame">
+						<div class="diagram-tools" role="toolbar" aria-label="Templates and brain diagram controls">
+							<button type="button" data-zoom="out" aria-label="Zoom out">−</button>
+							<button type="button" data-zoom="in" aria-label="Zoom in">+</button>
+							<button type="button" data-zoom="fit">Fit</button>
+							<output aria-label="Zoom level">100%</output>
+						</div>
+						<div class="canvas" role="application" aria-label="Templates and brain diagram. Arrow keys pan, plus and minus zoom, zero fits.">
+							<img src="views/04-templates-and-brain.svg" alt="Templates shows current Campaign Book designs, narrowed by format and approval, each with a safe preview that runs no scripts and makes no outside requests, plus resting dates, freshness and day-7 results. Brain and voice shows shared claims, playbook and visual rules; in your own view it adds your private voice guide and lessons to approve, which feed next week's writing. Other views see that voice guides stay private. Scorecard shows day-7 averages with real names.">
+						</div>
+					</div>
+					<div class="cards">
+						<article><h3>What happens</h3><p>Every current design shows a scaled live preview, whether it is approved, if it is new in the last 60 days, which accounts are resting from it and how it performed at day 7.</p></article>
+						<article><h3>Why it matters</h3><p>Partners pick designs by seeing them, and the scorecard stops saying "Earlier template" or "Earlier idea". The brain is visible in one place instead of hidden behind the writer.</p></article>
+						<article><h3>How edge cases are protected</h3><p>Previews can draw but cannot run code or reach the internet. A partner's voice guide never appears for anyone else. Lessons can be decided only from your own view.</p></article>
+					</div>
+				</section>
+
+				<section class="view" id="preview" hidden>
+					<h2>Screen preview</h2>
+					<p>A clickable mock of the proposed screen with made-up partners and posts, drawn in the App's own light and dark colors. Click a calendar card, flip slides, filter templates and decide a lesson.</p>
+					<div class="preview-controls">
+						<div class="preview-tabs" role="tablist" aria-label="Preview screens">
+							<button type="button" role="tab" id="pt-mine" aria-controls="pp-mine" aria-selected="true">Mine</button>
+							<button type="button" role="tab" id="pt-team" aria-controls="pp-team" aria-selected="false" tabindex="-1">Team Snapshot</button>
+							<button type="button" role="tab" id="pt-cal" aria-controls="pp-cal" aria-selected="false" tabindex="-1">Weekly Calendar</button>
+							<button type="button" role="tab" id="pt-tpl" aria-controls="pp-tpl" aria-selected="false" tabindex="-1">Template Gallery</button>
+							<button type="button" role="tab" id="pt-brain" aria-controls="pp-brain" aria-selected="false" tabindex="-1">Scorecard &amp; Brain</button>
+						</div>
+						<fieldset class="theme-pick" aria-label="Preview theme">
+							<span>Preview theme</span>
+							<button type="button" data-preview-theme="page" aria-pressed="true">Page</button>
+							<button type="button" data-preview-theme="light" aria-pressed="false">Light</button>
+							<button type="button" data-preview-theme="dark" aria-pressed="false">Dark</button>
+						</fieldset>
+					</div>
+
+					<div class="dc" id="dc">
+						<div class="dc-bar">
+							<strong>Marketing</strong>
+							<div class="dc-apptabs" aria-hidden="true">
+								<span data-app-tab="queue" class="on">Queue</span>
+								<span data-app-tab="linkedin">LinkedIn day 7</span>
+								<span data-app-tab="templates">Templates</span>
+								<span data-app-tab="scorecard">Scorecard</span>
+								<span data-app-tab="brain">Brain &amp; voice</span>
+							</div>
+						</div>
+
+						<div class="dc-body" role="tabpanel" id="pp-mine" aria-labelledby="pt-mine" data-app="queue">
+							<div class="dc-toolbar">
+								<fieldset class="dc-chips" aria-label="Partner view">
+									<button class="dc-chip" type="button" aria-pressed="true">Mine</button>
+									<button class="dc-chip" type="button" aria-pressed="false" data-go="team">All partners</button>
+									<button class="dc-chip" type="button" aria-pressed="false">Example Partner B</button>
+									<button class="dc-chip" type="button" aria-pressed="false">Example Partner C</button>
+									<button class="dc-chip" type="button" aria-pressed="false">Example Company</button>
+								</fieldset>
+								<div class="dc-week"><span>‹ Previous week</span><span>This week</span><span>Next week ›</span></div>
+							</div>
+							<section class="dc-strip" aria-label="Your status">
+								<button class="dc-cell" type="button" data-go="cal"><span class="k">Awaiting your approval</span><span class="v">1</span><span class="s">New template · Thu</span></button>
+								<button class="dc-cell" type="button" data-go="cal"><span class="k">Next auto-publish</span><span class="v">Fri 10:00 AM</span><span class="s">LinkedIn · example-dental-co</span></button>
+								<button class="dc-cell" type="button" data-go="team"><span class="k">Your LinkedIn sync</span><span class="v">Current</span><span class="s">Ran today at 5:04 AM</span></button>
+								<button class="dc-cell" type="button" data-go="cal"><span class="k">Posting coverage</span><span class="v">2 of 2</span><span class="s">accounts have a post this week</span></button>
+							</section>
+							<p class="dc-muted">No sign-in notice: Example Partner B's LinkedIn sync needs a sign-in, but that reminder goes only to them.</p>
+							<div>
+								<p class="dc-h">This week</p>
+								<ul class="dc-list">
+									<li><span class="t">Thu · 9:00 AM</span><span>LinkedIn · Example Dental opened a second office in Harbor City.</span><span class="dc-pill warn">Needs approval: new template</span></li>
+									<li><span class="t">Fri · 10:00 AM</span><span>LinkedIn · Three new leases closed this month.</span><span class="dc-pill ok">Auto-publishes in 49h</span></li>
+									<li><span class="t">Sun · 11:30 PM</span><span>Instagram · A practice tour in four photos.</span><span class="dc-pill ok">Auto-publishes in 111h</span></li>
+								</ul>
+							</div>
+						</div>
+
+						<div class="dc-body" role="tabpanel" id="pp-team" aria-labelledby="pt-team" data-app="queue" hidden>
+							<div class="dc-toolbar">
+								<fieldset class="dc-chips" aria-label="Partner view">
+									<button class="dc-chip" type="button" aria-pressed="false" data-go="mine">Mine</button>
+									<button class="dc-chip" type="button" aria-pressed="true">All partners</button>
+									<button class="dc-chip" type="button" aria-pressed="false">Example Partner B</button>
+									<button class="dc-chip" type="button" aria-pressed="false">Example Partner C</button>
+									<button class="dc-chip" type="button" aria-pressed="false">Example Company</button>
+								</fieldset>
+								<div class="dc-week"><span>This week</span></div>
+							</div>
+							<p class="dc-h">Team snapshot · read only</p>
+							<table class="dc-table">
+								<thead><tr><th scope="col">Owner</th><th scope="col">Awaiting approval</th><th scope="col">Scheduled</th><th scope="col">Published</th><th scope="col">Next auto-publish</th><th scope="col">LinkedIn sync</th><th scope="col">Day 7</th></tr></thead>
+								<tbody>
+									<tr><td data-label="Owner"><strong>Example Partner A</strong> <span class="dc-muted">(you)</span></td><td class="num" data-label="Awaiting approval">1</td><td class="num" data-label="Scheduled">2</td><td class="num" data-label="Published">0</td><td data-label="Next auto-publish">Fri 10:00 AM</td><td data-label="LinkedIn sync"><span class="dc-pill ok">Current</span></td><td data-label="Day 7">1 measured · 1 missing · best 4.1%</td></tr>
+									<tr><td data-label="Owner"><strong>Example Partner B</strong></td><td class="num" data-label="Awaiting approval">0</td><td class="num" data-label="Scheduled">1</td><td class="num" data-label="Published">0</td><td data-label="Next auto-publish">Thu 12:00 PM</td><td data-label="LinkedIn sync"><span class="dc-pill warn">Needs sign-in</span></td><td data-label="Day 7">Nothing due</td></tr>
+									<tr><td data-label="Owner"><strong>Example Partner C</strong></td><td class="num" data-label="Awaiting approval">0</td><td class="num" data-label="Scheduled">0</td><td class="num" data-label="Published">1</td><td data-label="Next auto-publish">Nothing scheduled</td><td data-label="LinkedIn sync"><span class="dc-pill danger">Page changed</span></td><td data-label="Day 7">1 measured · best 2.8%</td></tr>
+									<tr><td data-label="Owner"><strong>Example Company</strong></td><td class="num" data-label="Awaiting approval">0</td><td class="num" data-label="Scheduled">1</td><td class="num" data-label="Published">0</td><td data-label="Next auto-publish">Sat 9:00 AM</td><td data-label="LinkedIn sync"><span class="dc-muted">Shared account</span></td><td data-label="Day 7">best 5.0%</td></tr>
+								</tbody>
+							</table>
+							<p class="dc-muted">Facebook and Instagram sync: current, ran today. Office Mac sync (no partner): needs a sign-in since Nov 20.</p>
+						</div>
+
+						<div class="dc-body" role="tabpanel" id="pp-cal" aria-labelledby="pt-cal" data-app="queue" hidden>
+							<div class="dc-toolbar">
+								<fieldset class="dc-chips" aria-label="Queue view">
+									<button class="dc-chip" type="button" aria-pressed="true">Calendar</button>
+									<button class="dc-chip" type="button" aria-pressed="false" data-go="mine">List</button>
+									<span aria-hidden="true" style="width:1px;align-self:stretch;margin-inline:6px;background:var(--dc-hairline-strong)"></span>
+									<button class="dc-chip" type="button" aria-pressed="true">All</button>
+									<button class="dc-chip" type="button" aria-pressed="false">LinkedIn</button>
+									<button class="dc-chip" type="button" aria-pressed="false">Instagram</button>
+									<button class="dc-chip" type="button" aria-pressed="false">Needs approval</button>
+								</fieldset>
+								<div class="dc-week"><span>All partners · Week of Nov 30</span></div>
+							</div>
+							<div class="dc-cal-wrap" id="calWrap">
+								<section class="dc-cal" aria-label="Week calendar">
+									<section class="dc-day"><h4>Mon Nov 30</h4><p class="dc-empty">No posts</p></section>
+									<section class="dc-day"><h4>Tue Dec 1</h4>
+										<button class="dc-card" type="button" data-post="tour"><span class="dc-thumb c">Photo</span><span class="t">LinkedIn · 9:00 AM</span><span class="dc-muted">Example Partner C</span><span class="dc-pill">Published</span></button>
+									</section>
+									<section class="dc-day" aria-current="date"><h4>Wed Dec 2 · Today</h4><p class="dc-empty">No posts</p></section>
+									<section class="dc-day"><h4>Thu Dec 3</h4>
+										<button class="dc-card" type="button" data-post="office"><span class="dc-thumb a">PDF · 3 slides</span><span class="t">LinkedIn · 9:00 AM</span><span class="dc-muted">Example Partner A</span><span class="dc-pill warn">Needs approval</span></button>
+										<button class="dc-card" type="button" data-post="tour"><span class="dc-thumb b">Photo</span><span class="t">Facebook · 12:00 PM</span><span class="dc-muted">Example Partner B</span><span class="dc-pill ok">Scheduled</span></button>
+									</section>
+									<section class="dc-day"><h4>Fri Dec 4</h4>
+										<button class="dc-card" type="button" data-post="leases"><span class="dc-thumb b">Photo set</span><span class="t">LinkedIn · 10:00 AM</span><span class="dc-muted">Example Partner A</span><span class="dc-pill ok">Auto in 49h</span></button>
+									</section>
+									<section class="dc-day"><h4>Sat Dec 5</h4>
+										<button class="dc-card" type="button" data-post="leases"><span class="dc-thumb c">Photo</span><span class="t">LinkedIn · 9:00 AM</span><span class="dc-muted">Example Company</span><span class="dc-pill ok">Scheduled</span></button>
+									</section>
+									<section class="dc-day"><h4>Sun Dec 6</h4>
+										<button class="dc-card" type="button" data-post="tour"><span class="dc-thumb a">Photo set</span><span class="t">Instagram · 11:30 PM</span><span class="dc-muted">Example Partner A</span><span class="dc-pill ok">Scheduled</span></button>
+									</section>
+								</section>
+								<aside class="dc-ws" id="workspace-panel" aria-label="Review workspace" hidden>
+									<header>
+										<div><h3 id="wsTitle">LinkedIn · example-dental-co</h3><p class="dc-muted" id="wsMeta">Thu Dec 3 · 9:00 AM · Document · Harbor City quarterly carousel</p></div>
+										<button class="dc-btn" type="button" id="wsClose">Close</button>
+									</header>
+									<div class="dc-slide" id="slide" data-slide="1" aria-live="polite">Harbor City is growing<br><span style="font-weight:400">Slide 1 of 3</span></div>
+									<div class="dc-slider">
+										<button class="dc-btn" type="button" id="slidePrev">Previous</button>
+										<span class="dc-muted" id="slideCount">Slide 1 of 3</span>
+										<button class="dc-btn" type="button" id="slideNext">Next</button>
+									</div>
+									<div>
+										<p class="dc-h">Checks</p>
+										<details><summary><span class="dc-pill ok">Writing: passed</span></summary><ul><li>No findings</li></ul></details>
+										<details open><summary><span class="dc-pill warn">AI writing: flagged 62</span></summary><ul><li>Threshold 50 · 64 words</li><li>Combined text tokens 12–48</li></ul></details>
+										<details><summary><span class="dc-pill ok">Visual check: passed</span></summary><ul><li>Text stays inside the safe margins on every slide</li></ul></details>
+									</div>
+									<div>
+										<p class="dc-h">Changes while you edit</p>
+										<p class="dc-diff"><del>Three</del> <ins>Four</ins> new leases closed this <del>month.</del> <ins>quarter.</ins></p>
+									</div>
+									<div>
+										<p class="dc-h">Why this angle</p>
+										<dl class="dc-facts">
+											<dt>Angle</dt><dd>Second offices follow patient growth</dd>
+											<dt>Builds on</dt><dd>An earlier idea: swapped the market</dd>
+											<dt>Sources</dt><dd><a href="#preview">Harbor City growth playbook</a>, Recent activity pattern</dd>
+										</dl>
+									</div>
+									<div class="dc-actions">
+										<button class="dc-btn primary" type="button">Approve</button>
+										<button class="dc-btn" type="button">Edit text</button>
+										<button class="dc-btn" type="button">Cancel post</button>
+									</div>
+								</aside>
+							</div>
+							<p class="dc-muted">Click a card to open the review workspace. Inside it, use Previous and Next or the arrow keys on the slide.</p>
+						</div>
+
+						<div class="dc-body" role="tabpanel" id="pp-tpl" aria-labelledby="pt-tpl" data-app="templates" hidden>
+							<div class="dc-toolbar">
+								<fieldset class="dc-chips" aria-label="Format">
+									<button class="dc-chip" type="button" data-format="all" aria-pressed="true">All</button>
+									<button class="dc-chip" type="button" data-format="document" aria-pressed="false">Document</button>
+									<button class="dc-chip" type="button" data-format="photo_set" aria-pressed="false">Photo set</button>
+									<button class="dc-chip" type="button" data-format="photo" aria-pressed="false">Photo</button>
+								</fieldset>
+								<fieldset class="dc-chips" aria-label="Approval">
+									<button class="dc-chip" type="button" data-approval="all" aria-pressed="true">All</button>
+									<button class="dc-chip" type="button" data-approval="approved" aria-pressed="false">Approved</button>
+									<button class="dc-chip" type="button" data-approval="needs" aria-pressed="false">Needs first approval</button>
+								</fieldset>
+							</div>
+							<div class="dc-gallery" id="gallery">
+								<article class="dc-tpl" data-format="document" data-approval="approved">
+									<div class="dc-frame"><b>Harbor City is growing</b><span>Quarterly market carousel</span><span class="band"></span></div>
+									<strong>Harbor City quarterly carousel</strong>
+									<div class="dc-tags"><span class="dc-pill">Document</span><span class="dc-pill ok">Approved</span><span class="dc-pill info">New in the last 60 days</span></div>
+									<div class="dc-tags"><span class="dc-pill warn">Resting on LinkedIn · example-dental-co until Dec 17</span></div>
+									<span class="dc-muted">3.9% engagement per view · 2 posts</span>
+								</article>
+								<article class="dc-tpl" data-format="document" data-approval="needs">
+									<div class="dc-frame v2"><b>A second office</b><span>Opening story</span><span class="band"></span></div>
+									<strong>Example Dental opening story</strong>
+									<div class="dc-tags"><span class="dc-pill">Document</span><span class="dc-pill warn">Needs first approval</span><span class="dc-pill info">New in the last 60 days</span></div>
+									<span class="dc-muted">No day-7 numbers yet</span>
+								</article>
+								<article class="dc-tpl" data-format="photo_set" data-approval="approved">
+									<div class="dc-frame v3"><b>Practice tour</b><span>Four photos</span><span class="band"></span></div>
+									<strong>Practice tour photo set</strong>
+									<div class="dc-tags"><span class="dc-pill">Photo set</span><span class="dc-pill ok">Approved</span><span class="dc-pill">Older than 60 days</span></div>
+									<span class="dc-muted">4.4% engagement per view · 5 posts</span>
+								</article>
+								<article class="dc-tpl" data-format="photo" data-approval="needs">
+									<div class="dc-frame"><b>New listing</b><span>Single photo</span><span class="band"></span></div>
+									<strong>Single listing photo</strong>
+									<div class="dc-tags"><span class="dc-pill">Photo</span><span class="dc-pill warn">Needs first approval</span><span class="dc-pill">Older than 60 days</span></div>
+									<span class="dc-muted">No day-7 numbers yet</span>
+								</article>
+								<article class="dc-tpl" data-format="video" data-approval="approved">
+									<div class="dc-frame tile">Video · no preview</div>
+									<strong>Office walk-through clip</strong>
+									<div class="dc-tags"><span class="dc-pill">Video</span><span class="dc-pill ok">Approved</span><span class="dc-pill">Older than 60 days</span></div>
+									<span class="dc-muted">2.1% engagement per view · 3 posts</span>
+								</article>
+							</div>
+							<p class="dc-muted" id="galleryCount">5 designs</p>
+						</div>
+
+						<div class="dc-body" role="tabpanel" id="pp-brain" aria-labelledby="pt-brain" data-app="brain" hidden>
+							<div class="dc-two">
+								<div class="dc-section">
+									<p class="dc-h">Scorecard · Team averages at day 7</p>
+									<ul class="dc-rows">
+										<li><span class="t">Second offices follow patient growth</span><span class="dc-muted">Idea · 4.1% engagement per view · LinkedIn 2</span></li>
+										<li><span class="t">Practice tour photo set</span><span class="dc-muted">Design · 4.4% · LinkedIn 3 · Instagram 2</span></li>
+										<li><span class="t">Harbor City quarterly carousel</span><span class="dc-muted">Design · 3.9% · LinkedIn 2</span></li>
+									</ul>
+									<p class="dc-muted">Every average shows its real idea or design name.</p>
+								</div>
+								<div class="dc-section">
+									<p class="dc-h">Brain &amp; voice</p>
+									<ul class="dc-rows">
+										<li><span class="t">Claims we can make</span><span class="dc-muted">Quote lease counts only from closed deals · <a href="#preview">Open in Knowledge</a></span></li>
+										<li><span class="t">Playbook</span><span class="dc-muted">Lead with the market, then the practice · <a href="#preview">Open in Knowledge</a></span></li>
+										<li><span class="t">Visual rules</span><span class="dc-muted">One headline per slide, large type · <a href="#preview">Open in Knowledge</a></span></li>
+										<li><span class="t">Your voice</span><span class="dc-muted">Short sentences, plain numbers, no exclamation marks. Private to you.</span></li>
+									</ul>
+									<p class="dc-h">Proposed lessons</p>
+									<ul class="dc-rows" id="lessons">
+										<li><span class="t">Open with the number, not the question</span><span class="dc-muted">Your voice · from three of your edits</span>
+											<span class="dc-actions"><button class="dc-btn" type="button" data-decide="Approved. It feeds drafting from today.">Approve</button><button class="dc-btn" type="button" data-decide="Declined.">Decline</button></span></li>
+										<li><span class="t">Avoid "game-changer" in captions</span><span class="dc-muted">Shared · flagged by the AI writing check twice</span>
+											<span class="dc-actions"><button class="dc-btn" type="button" data-decide="Approved. It feeds drafting from today.">Approve</button><button class="dc-btn" type="button" data-decide="Declined.">Decline</button></span></li>
+									</ul>
+								</div>
+							</div>
+						</div>
+					</div>
+				</section>
+
+				<section class="view decisions" id="decisions" hidden>
+					<h2>Key decisions</h2>
+					<ul>
+						<li>Marketing still opens on your own work; the team and single-partner views stay look-only.</li>
+						<li>Every partner name comes from the team list, so the screen works the same for two partners or ten.</li>
+						<li>A LinkedIn sign-in reminder goes only to the partner whose sync stopped.</li>
+						<li>The week opens as a calendar; the fast list stays one click away.</li>
+						<li>Design previews draw in a locked box that cannot run code or reach the internet.</li>
+						<li>Your voice guide is visible only to you, and only in your own view.</li>
+						<li>The scorecard always names its ideas and designs.</li>
+						<li>No change to the database: everything reads what is already stored.</li>
+					</ul>
+					<h3>Questions with a recommended answer</h3>
+					<ul>
+						<li>An old office-Mac sync with no owner shows only in the team view. Recommended.</li>
+						<li>Adding a third partner needs a separate change to how partners are stored. Recommended to file on its own.</li>
+						<li>Lessons to approve move from Scorecard to Brain and voice so they appear in one place. Recommended.</li>
+						<li>The gallery shows only current designs, not retired ones. Recommended.</li>
+					</ul>
+				</section>
+
+				<footer>
+					<a href="README.md">Engineering drawing</a>
+					<a href="flows.md">Flows</a>
+					<a href="slices.md">Slices</a>
+					<a href="questions.md">Questions</a>
+					<a href="decisions.md">Decision record</a>
+				</footer>
+			</div>
+		</div>
+	</main>
+	<script>
+		function applyTheme(theme) {
+			if (theme !== "light" && theme !== "dark") return;
+			document.documentElement.dataset.theme = theme;
+			document.documentElement.style.colorScheme = theme;
+		}
+
+		if (window.parent !== window) {
+			window.addEventListener("message", (event) => {
+				if (event.origin !== window.location.origin) return;
+				if (event.data?.type === "foreman-live") applyTheme(event.data.theme);
+			});
+			window.parent.postMessage({ type: "foreman-ready" }, window.location.origin);
+		} else {
+			window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", (event) => {
+				applyTheme(event.matches ? "dark" : "light");
+			});
+		}
+
+		function setupDiagram(view) {
+			const tools = view.querySelector(".diagram-tools");
+			const canvas = view.querySelector(".canvas");
+			const diagram = canvas.querySelector("img");
+			canvas.tabIndex = 0;
+			const output = tools.querySelector("output");
+			const pointers = new Map();
+			let x = 0;
+			let y = 0;
+			let scale = 1;
+			let fitted = true;
+
+			function draw() {
+				diagram.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
+				output.value = `${Math.round(scale * 100)}%`;
+			}
+			function fit() {
+				if (!diagram.naturalWidth || !canvas.clientWidth) return;
+				scale = Math.min(1, (canvas.clientWidth - 24) / diagram.naturalWidth, (canvas.clientHeight - 24) / diagram.naturalHeight);
+				x = (canvas.clientWidth - diagram.naturalWidth * scale) / 2;
+				y = (canvas.clientHeight - diagram.naturalHeight * scale) / 2;
+				fitted = true;
+				draw();
+			}
+			function zoom(factor, anchorX = canvas.clientWidth / 2, anchorY = canvas.clientHeight / 2) {
+				const next = Math.min(4, Math.max(0.1, scale * factor));
+				x = anchorX - ((anchorX - x) * next) / scale;
+				y = anchorY - ((anchorY - y) * next) / scale;
+				scale = next;
+				fitted = false;
+				draw();
+			}
+			function pan(dx, dy) {
+				x += dx;
+				y += dy;
+				fitted = false;
+				draw();
+			}
+			function point(event) {
+				const rect = canvas.getBoundingClientRect();
+				return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+			}
+
+			tools.addEventListener("click", (event) => {
+				const action = event.target.closest("button")?.dataset.zoom;
+				if (action === "fit") fit();
+				if (action === "in") zoom(1.25);
+				if (action === "out") zoom(0.8);
+			});
+			canvas.addEventListener("wheel", (event) => {
+				if (document.activeElement !== canvas && !event.ctrlKey) return;
+				event.preventDefault();
+				const anchor = point(event);
+				zoom(Math.exp(-event.deltaY * 0.002), anchor.x, anchor.y);
+			}, { passive: false });
+			canvas.addEventListener("pointerdown", (event) => {
+				if (event.button !== 0 || pointers.size >= 2) return;
+				canvas.focus({ preventScroll: true });
+				canvas.setPointerCapture(event.pointerId);
+				pointers.set(event.pointerId, point(event));
+			});
+			canvas.addEventListener("pointermove", (event) => {
+				const before = pointers.get(event.pointerId);
+				if (!before) return;
+				const after = point(event);
+				const other = [...pointers.entries()].find(([id]) => id !== event.pointerId)?.[1];
+				pointers.set(event.pointerId, after);
+				if (other) {
+					const distance = Math.hypot(before.x - other.x, before.y - other.y);
+					const nextDistance = Math.hypot(after.x - other.x, after.y - other.y);
+					zoom(nextDistance / Math.max(1, distance), (before.x + other.x) / 2, (before.y + other.y) / 2);
+					pan((after.x - before.x) / 2, (after.y - before.y) / 2);
+				} else {
+					pan(after.x - before.x, after.y - before.y);
+				}
+			});
+			canvas.addEventListener("lostpointercapture", (event) => pointers.delete(event.pointerId));
+			canvas.addEventListener("keydown", (event) => {
+				const actions = {
+					ArrowLeft: () => pan(-32, 0),
+					ArrowRight: () => pan(32, 0),
+					ArrowUp: () => pan(0, -32),
+					ArrowDown: () => pan(0, 32),
+					"+": () => zoom(1.25),
+					"=": () => zoom(1.25),
+					"-": () => zoom(0.8),
+					"0": fit,
+				};
+				if (!Object.hasOwn(actions, event.key)) return;
+				event.preventDefault();
+				actions[event.key]();
+			});
+			diagram.addEventListener("load", fit);
+			new ResizeObserver(() => {
+				if (fitted) fit();
+			}).observe(canvas);
+			if (diagram.complete) fit();
+		}
+		for (const view of document.querySelectorAll(".view")) if (view.querySelector(".canvas")) setupDiagram(view);
+
+		const navigation = document.querySelectorAll("nav.sections a");
+		function showCurrentSection() {
+			const active = [...navigation].find((link) => link.hash === location.hash) ?? navigation[0];
+			for (const link of navigation) {
+				document.getElementById(link.hash.slice(1)).hidden = link !== active;
+				if (link === active) link.setAttribute("aria-current", "location");
+				else link.removeAttribute("aria-current");
+			}
+		}
+		window.addEventListener("hashchange", showCurrentSection);
+		showCurrentSection();
+
+		/* Screen preview. */
+		const tabs = [...document.querySelectorAll('.preview-tabs [role="tab"]')];
+		const appTabs = document.querySelectorAll("[data-app-tab]");
+		function selectTab(tab, focus = false) {
+			for (const other of tabs) {
+				const selected = other === tab;
+				other.setAttribute("aria-selected", String(selected));
+				other.tabIndex = selected ? 0 : -1;
+				document.getElementById(other.getAttribute("aria-controls")).hidden = !selected;
+			}
+			const app = document.getElementById(tab.getAttribute("aria-controls")).dataset.app;
+			for (const label of appTabs) label.classList.toggle("on", label.dataset.appTab === app);
+			if (focus) tab.focus();
+		}
+		document.querySelector(".preview-tabs").addEventListener("click", (event) => {
+			const tab = event.target.closest('[role="tab"]');
+			if (tab) selectTab(tab);
+		});
+		document.querySelector(".preview-tabs").addEventListener("keydown", (event) => {
+			const index = tabs.indexOf(document.activeElement);
+			if (index < 0) return;
+			const moves = { ArrowRight: 1, ArrowLeft: -1, Home: -index, End: tabs.length - 1 - index };
+			if (!Object.hasOwn(moves, event.key)) return;
+			event.preventDefault();
+			selectTab(tabs[(index + moves[event.key] + tabs.length) % tabs.length], true);
+		});
+		document.getElementById("dc").addEventListener("click", (event) => {
+			const go = event.target.closest("[data-go]")?.dataset.go;
+			if (go) selectTab(document.getElementById(`pt-${go}`), true);
+		});
+
+		const dc = document.getElementById("dc");
+		const themeButtons = document.querySelectorAll("[data-preview-theme]");
+		for (const button of themeButtons) {
+			button.addEventListener("click", () => {
+				const choice = button.dataset.previewTheme;
+				if (choice === "page") delete dc.dataset.previewTheme;
+				else dc.dataset.previewTheme = choice;
+				for (const other of themeButtons) other.setAttribute("aria-pressed", String(other === button));
+			});
+		}
+
+		const posts = {
+			office: { title: "LinkedIn · example-dental-co", meta: "Thu Dec 3 · 9:00 AM · Document · Harbor City quarterly carousel", slides: ["Harbor City is growing", "Two new practices this year", "Talk to us about a second office"] },
+			leases: { title: "LinkedIn · example-dental-co", meta: "Fri Dec 4 · 10:00 AM · Photo set · Practice tour photo set", slides: ["Four new leases", "Example Dental, Harbor City", "Closed this quarter"] },
+			tour: { title: "Instagram · example-partner-a", meta: "Sun Dec 6 · 11:30 PM · Photo set · Practice tour photo set", slides: ["Front desk", "Operatory", "Lab"] },
+		};
+		const wrap = document.getElementById("calWrap");
+		const panel = document.getElementById("workspace-panel");
+		const slide = document.getElementById("slide");
+		const count = document.getElementById("slideCount");
+		let current = posts.office;
+		let index = 0;
+		let opener = null;
+		function drawSlide() {
+			const total = current.slides.length;
+			slide.dataset.slide = String(index + 1);
+			slide.innerHTML = "";
+			slide.append(current.slides[index], document.createElement("br"));
+			const label = document.createElement("span");
+			label.style.fontWeight = "400";
+			label.textContent = `Slide ${index + 1} of ${total}`;
+			slide.append(label);
+			count.textContent = `Slide ${index + 1} of ${total}`;
+		}
+		function step(by) {
+			index = (index + by + current.slides.length) % current.slides.length;
+			drawSlide();
+		}
+		function closePanel() {
+			panel.hidden = true;
+			wrap.classList.remove("open");
+			for (const card of wrap.querySelectorAll(".dc-card")) card.removeAttribute("aria-current");
+			opener?.focus();
+		}
+		wrap.addEventListener("click", (event) => {
+			const card = event.target.closest(".dc-card");
+			if (!card) return;
+			opener = card;
+			current = posts[card.dataset.post];
+			index = 0;
+			document.getElementById("wsTitle").textContent = current.title;
+			document.getElementById("wsMeta").textContent = current.meta;
+			for (const other of wrap.querySelectorAll(".dc-card")) other.toggleAttribute("aria-current", other === card);
+			card.setAttribute("aria-current", "true");
+			drawSlide();
+			panel.hidden = false;
+			wrap.classList.add("open");
+			slide.focus();
+		});
+		document.getElementById("slidePrev").addEventListener("click", () => step(-1));
+		document.getElementById("slideNext").addEventListener("click", () => step(1));
+		document.getElementById("wsClose").addEventListener("click", closePanel);
+		slide.addEventListener("keydown", (event) => {
+			if (event.key === "ArrowLeft") step(-1);
+			if (event.key === "ArrowRight") step(1);
+		});
+		panel.addEventListener("keydown", (event) => {
+			if (event.key === "Escape") closePanel();
+		});
+
+		const filters = { format: "all", approval: "all" };
+		const gallery = document.getElementById("gallery");
+		function drawGallery() {
+			let shown = 0;
+			for (const card of gallery.children) {
+				const visible = (filters.format === "all" || card.dataset.format === filters.format)
+					&& (filters.approval === "all" || card.dataset.approval === filters.approval);
+				card.hidden = !visible;
+				if (visible) shown++;
+			}
+			document.getElementById("galleryCount").textContent = shown === 1 ? "1 design" : `${shown} designs`;
+		}
+		document.getElementById("pp-tpl").addEventListener("click", (event) => {
+			const button = event.target.closest("[data-format], [data-approval]");
+			if (!button) return;
+			const key = "format" in button.dataset ? "format" : "approval";
+			filters[key] = button.dataset[key];
+			for (const other of button.parentElement.children) other.setAttribute("aria-pressed", String(other === button));
+			drawGallery();
+		});
+
+		document.getElementById("lessons").addEventListener("click", (event) => {
+			const button = event.target.closest("[data-decide]");
+			if (!button) return;
+			const status = document.createElement("span");
+			status.setAttribute("role", "status");
+			status.style.fontWeight = "600";
+			status.textContent = button.dataset.decide;
+			button.parentElement.replaceWith(status);
+		});
+	</script>
+</body>
+</html>

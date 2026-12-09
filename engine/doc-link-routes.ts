@@ -5,7 +5,7 @@ import type { DocLinkCredential, DocLinkPresence } from "../shared/doc.ts";
 import { Refusal } from "./answer.ts";
 import { documentDisposition } from "./attachments.ts";
 import { docApprovalInstalled, docFileApproval } from "./doc-approval.ts";
-import { readQuestionFile } from "./doc-attachments.ts";
+import { findQuestionFile, readQuestionFile } from "./doc-attachments.ts";
 import { finishChildJob } from "./doc-child-jobs.ts";
 import { childOutcome } from "./doc-child-protocol.ts";
 import {
@@ -187,14 +187,10 @@ function supportsCatalogClaims(boundary: string | undefined) {
 	return boundary === "4" || boundary === docLinkPromptBoundary;
 }
 
-async function withMac(
+async function withMac<T extends object>(
 	c: Pick<Context<DocLinkEnv>, "req" | "env">,
-	run: (
-		tx: Transaction<DB>,
-		owner: string,
-		linkId: string,
-	) => Promise<Response>,
-) {
+	run: (tx: Transaction<DB>, owner: string, linkId: string) => Promise<T>,
+): Promise<T | Response> {
 	const credential = docLinkCredential(c);
 	if (!credential) return unauthorized();
 	const writer = c.env.DATABASE_WRITER;
@@ -255,25 +251,29 @@ export async function readDocLinkAttachment(
 	>,
 ) {
 	if (c.req.header("Origin") !== undefined) return c.body(null, 403, noStore);
-	return withMac(c, async (tx) => {
-		const claim = c.req.header("Doc-Claim-Id");
-		const id = c.req.param("id");
-		const file =
+	const claim = c.req.header("Doc-Claim-Id");
+	const id = c.req.param("id");
+	const found = await withMac(c, async (tx) => ({
+		file:
 			isUuid(claim) && isUuid(id)
-				? await readQuestionFile(tx, claim, id, c.env.DEAL_DOCUMENTS)
-				: null;
-		return file
-			? new Response(file.data, {
-					headers: {
-						...noStore,
-						"Content-Type": file.content_type,
-						"Content-Disposition": documentDisposition(file.name),
-						"Content-Length": String(file.data.byteLength),
-						"X-Content-Type-Options": "nosniff",
-					},
-				})
-			: c.body(null, 404, noStore);
-	});
+				? await findQuestionFile(tx, claim, id)
+				: null,
+	}));
+	if (found instanceof Response) return found;
+	const bucket = c.env.DEAL_DOCUMENTS;
+	const file =
+		found.file && bucket ? await readQuestionFile(bucket, found.file) : null;
+	return file
+		? new Response(file.data, {
+				headers: {
+					...noStore,
+					"Content-Type": file.content_type,
+					"Content-Disposition": documentDisposition(file.name),
+					"Content-Length": String(file.data.byteLength),
+					"X-Content-Type-Options": "nosniff",
+				},
+			})
+		: c.body(null, 404, noStore);
 }
 
 export function claimDocLink(c: Context<WriterEnv & DatabaseEnv>) {
@@ -561,19 +561,15 @@ export async function approveDocLinkFileWrite(
 			claim_id: z.uuid().optional(),
 		})
 		.safeParse(body).data;
+	const allowed =
+		supportsIsolatedPrompt(c.req.header("Doc-Link-Prompt-Boundary")) &&
+		c.req.header("Origin") === undefined;
+	if (filing && allowed)
+		return runDocFilingCommand((run) => withMac(c, run), c.env, filing);
 	return withMac(c, async (tx, owner) => {
 		if (!command && !filing && !inline && !next)
 			return new Response(null, { status: 400, headers: noStore });
-		if (
-			!supportsIsolatedPrompt(c.req.header("Doc-Link-Prompt-Boundary")) ||
-			c.req.header("Origin") !== undefined
-		)
-			return new Response(null, { status: 404, headers: noStore });
-		if (filing)
-			return (
-				(await runDocFilingCommand(tx, c.env, filing)) ??
-				new Response(null, { status: 404, headers: noStore })
-			);
+		if (!allowed) return new Response(null, { status: 404, headers: noStore });
 		if (next) {
 			const work = await claimDocLocalFiling(tx, next.claim_id);
 			return work

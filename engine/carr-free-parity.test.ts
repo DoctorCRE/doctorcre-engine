@@ -168,7 +168,7 @@ before(async () => {
 			('${person}', 'person', 'Example Contact'),
 			('${lead}', 'company', 'Example Willow Clinic'),
 			('${brand}', 'company', 'Example National Clinics');
-		insert into app_user (id, slug) values ('${partners.joe}', 'joe'), ('${partners.dell}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${partners.joe}', 'joe', true), ('${partners.dell}', 'dell', true);
 		insert into how_found values ('inbound', 'Inbound'), ('referral', 'Referral');
 		insert into role (slug, label, category_of) values
 			('client', 'Client', null), ('lead', 'Lead', null), ('national_account', 'National account', null),

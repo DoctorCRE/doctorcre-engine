@@ -6,6 +6,7 @@ import {
   type RefObject,
   useCallback,
   useEffect,
+  useEffectEvent,
   useId,
   useLayoutEffect,
   useMemo,
@@ -14,6 +15,7 @@ import {
 } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
+import { isStorageUnavailable, reportAppFailure } from "./failure-report.ts";
 import {
   arrowPath,
   DAY_WIDTH,
@@ -50,8 +52,7 @@ interface TimelineRowBase {
   note?: string;
 }
 
-export type TimelineTodo = TimelineRowBase &
-  (
+export type TimelineTodo = TimelineRowBase & { proofConflict?: boolean; parentId?: string } & (
     | { kind: "todo"; state: "done"; start: string; end: string }
     | {
         kind: "todo";
@@ -73,6 +74,7 @@ export type TimelineTodo = TimelineRowBase &
     | { kind: "todo"; state: "stale"; start: string }
     | { kind: "todo"; state: "unrecorded" }
     | { kind: "todo"; state: "waiting" }
+    | { kind: "todo"; state: "checked" }
   );
 
 export type TimelineStep = TimelineRowBase & { kind: "step"; owner: TimelinePartner; start: string } & (
@@ -128,13 +130,22 @@ export interface TimelineProps {
 type TimelineViewProps = TimelineProps & {
   phaseFolds: ReturnType<typeof useTimelineFolds>;
   controls?: ReactNode;
-  cornerLabel?: string;
+  cornerLabel?: ReactNode;
   toolsHost?: HTMLElement | undefined;
   board?: boolean;
   reveal?:
-    | { group: string; row?: string | undefined; day: string; focus?: boolean; fallbackIndex?: number }
+    | {
+        group: string;
+        row?: string | undefined;
+        day: string;
+        focus?: boolean;
+        fallbackIndex?: number;
+        fit?: "item" | "milestone";
+      }
     | undefined;
   onOpen?: (id: string) => void;
+  // The days of the deal's work: the chart opens at the finest zoom that shows them whole.
+  focus?: { from: string; to: string } | undefined;
   changeDate?:
     | {
         source: (id: string) => TimelineRow | undefined;
@@ -174,8 +185,8 @@ export function useTimelineFolds(key: string) {
 function writeFolds(key: string, folds: Folds) {
   try {
     localStorage.setItem(foldStorage(key), JSON.stringify(folds));
-  } catch {
-    // A private window keeps the fold for this visit only.
+  } catch (error) {
+    if (!isStorageUnavailable(error)) reportAppFailure("Could not save timeline folds.", error);
   }
 }
 
@@ -198,6 +209,21 @@ const CUTOUT_PAD_Y = 6;
 const TIP_LEFT_GAP = 4;
 const TIP_RIGHT_GAP = 8;
 const TIP_OFFSET = 6;
+
+// Days kept clear before the work, and after it for the last mark's name.
+const FIT_LEAD_DAYS = 7;
+const FIT_TAIL_DAYS = 28;
+// The finest zoom that shows the work whole, centred; work too long even for Month ends near the right edge.
+function fitView(focus: { from: string; to: string }, visible: number): { zoom: Zoom; middle: number } {
+  const first = dayOf(focus.from) - FIT_LEAD_DAYS;
+  const last = dayOf(focus.to) + 1 + FIT_TAIL_DAYS;
+  const zoom = ZOOMS.find((z) => (last - first) * DAY_WIDTH[z] <= visible) ?? "month";
+  const middle =
+    zoom === "month" && (last - first) * DAY_WIDTH.month > visible
+      ? last - visible / DAY_WIDTH.month / 2
+      : (first + last) / 2;
+  return { zoom, middle };
+}
 
 // Marks the chart while it is being scrolled, so the scrollbar can show only then.
 function useScrollCue(scroller: RefObject<HTMLElement | null>) {
@@ -303,8 +329,9 @@ const CheckIcon = ({ size, className }: { size: number; className?: string }) =>
   </svg>
 );
 
-function RowGlyph({ row }: { row: TimelineRow }) {
-  if (row.kind === "step") {
+// A row's mark for its kind and state; a list without owner columns marks a step by its state alone.
+export function RowGlyph({ row, owner = true }: { row: TimelineRow; owner?: boolean }) {
+  if (row.kind === "step" && owner) {
     return (
       <span className="timeline-owner" role="img" aria-label={row.owner}>
         {row.owner[0]}
@@ -314,12 +341,12 @@ function RowGlyph({ row }: { row: TimelineRow }) {
   const inner =
     row.kind === "date" ? (
       <i className="timeline-glyph-diamond" data-phase={row.phase} data-state={row.state} />
-    ) : row.state === "done" ? (
+    ) : row.state === "done" || row.state === "checked" ? (
       <CheckIcon size={14} className="timeline-glyph-check" />
     ) : (
       <i
         className="timeline-glyph-ring"
-        data-ring={row.state === "current" || row.state === "stale" ? "current" : "dashed"}
+        data-ring={row.kind === "step" || row.state === "current" || row.state === "stale" ? "current" : "dashed"}
       />
     );
   return (
@@ -364,7 +391,7 @@ function rowMeta(row: TimelineRow, now: number): RowMeta {
       lateDays: 0,
     };
   }
-  if (row.state === "unrecorded" || row.state === "waiting") {
+  if (row.state === "unrecorded" || row.state === "waiting" || row.state === "checked") {
     const when = row.when ?? (row.state === "unrecorded" ? "not recorded" : "no date yet");
     return { when, tone: "default", quiet: true, lateDays: 0 };
   }
@@ -474,7 +501,7 @@ function barSpec(
       step: true,
     };
   }
-  if (row.state === "unrecorded" || row.state === "waiting") return null;
+  if (row.state === "unrecorded" || row.state === "waiting" || row.state === "checked") return null;
   const startDay = dayOf(row.start);
   if (row.state === "stale") {
     const width = Math.max((now - startDay + 0.5) * px, MIN_BAR_WIDTH);
@@ -502,10 +529,12 @@ function rowBox(
   now: number,
   px: number,
   measure: Measure,
+  end?: number,
 ): RowBox | null {
   const rowTop = rowIndex * rowHeight;
   const y = rowTop + rowHeight / 2;
   if (row.kind === "date") {
+    if (end !== undefined && dayOf(row.day) >= end) return null;
     const center = (dayOf(row.day) - start) * px + px / 2;
     const detail = dateDetail(row);
     const labelWidth = measure(row.name) + (detail ? DIAMOND_DETAIL_GAP + measure(detail) : 0);
@@ -565,6 +594,7 @@ export function layoutTimeline(
   now: number,
   px: number,
   measure: Measure,
+  end?: number,
 ) {
   const boxes = new Map<string, RowBox>();
   const cutouts: Cutout[] = [];
@@ -575,7 +605,7 @@ export function layoutTimeline(
     if (!open) return { group, open, rows: [] };
     const rows = group.rows.map((row): LaidOutRow => {
       const meta = rowMeta(row, now);
-      const box = rowBox(row, meta, rowIndex++, rowHeight, start, now, px, measure);
+      const box = rowBox(row, meta, rowIndex++, rowHeight, start, now, px, measure, end);
       if (box) {
         boxes.set(row.id, box);
         if (box.cutout) cutouts.push(box.cutout);
@@ -734,7 +764,7 @@ function noteForRow(
       tone: "soon",
     };
   }
-  if (row.state === "unrecorded" || row.state === "waiting")
+  if (row.state === "unrecorded" || row.state === "waiting" || row.state === "checked")
     return { title: row.name, dates: meta.when ?? "", source: row.note ?? "", tone: "default" };
   const startDay = dayOf(row.start);
   const endDay = dayOf(row.end);
@@ -922,6 +952,32 @@ function DateGrip({
   );
 }
 
+function TimelineGroupHeading({ group }: { group: TimelineGroup }) {
+  return (
+    <>
+      <span className="timeline-group-title">
+        {group.href ? (
+          <a className="timeline-name" href={group.href} title={group.name}>
+            {group.name}
+          </a>
+        ) : (
+          <span className="timeline-name">{group.name}</span>
+        )}
+        {group.attention && (
+          <span className="timeline-attention" role="img" aria-label={group.attention} title={group.attention} />
+        )}
+        {group.done && <CheckIcon size={14} className="timeline-glyph-check" />}
+      </span>
+      {group.count && <span className="timeline-when">{group.count}</span>}
+      {group.owner && (
+        <span className="timeline-owner" role="img" aria-label={group.owner}>
+          {group.owner[0]}
+        </span>
+      )}
+    </>
+  );
+}
+
 export function Timeline({
   foldKey,
   phaseFolds,
@@ -937,6 +993,7 @@ export function Timeline({
   onOpen,
   changeDate,
   toolsHost,
+  focus,
 }: TimelineViewProps) {
   // middle is the day to centre after a zoom change; null puts today a third of the way in.
   const [view, setView] = useState<{ zoom: Zoom; middle: number | null }>({ zoom: "week", middle: null });
@@ -948,7 +1005,11 @@ export function Timeline({
   const pill = useRef<HTMLSpanElement>(null);
   const probe = useRef<HTMLSpanElement>(null);
   const tipRef = useRef<HTMLDivElement>(null);
-  const focusedReveal = useRef<TimelineViewProps["reveal"]>(undefined);
+  const handledReveal = useRef<TimelineViewProps["reveal"]>(undefined);
+  const isRevealing = useEffectEvent(() => reveal && reveal !== handledReveal.current);
+  // The chart frames the work once, when it opens; later reads keep the partner's zoom and place.
+  const [opening] = useState(focus);
+  const fitted = useRef(!opening);
   const [pillWidth, setPillWidth] = useState(0);
   const [rowHeight, setRowHeight] = useState(DEFAULT_ROW_HEIGHT);
   const [font, setFont] = useState("");
@@ -990,12 +1051,21 @@ export function Timeline({
 
   useLayoutEffect(() => {
     const visible = visibleTrack(scroller.current, corner.current);
+    if (!fitted.current && opening && visible > 0) {
+      fitted.current = true;
+      const fit = fitView(opening, visible);
+      if (fit.zoom !== view.zoom || fit.middle !== view.middle) {
+        setView(fit);
+        return;
+      }
+    }
+    if (isRevealing()) return;
     const [day, at] = view.middle === null ? [now + 0.5, 1 / 3] : [view.middle, 1 / 2];
     scroller.current?.scrollTo({ left: Math.max(0, (day - start) * DAY_WIDTH[view.zoom] - visible * at) });
-  }, [view, now, start]);
+  }, [view, now, start, opening]);
 
   useLayoutEffect(() => {
-    if (!reveal || reveal === focusedReveal.current || !scroller.current) return;
+    if (!reveal || reveal === handledReveal.current || !scroller.current) return;
     const scroll = scroller.current;
     let parent = groups.find((group) =>
       reveal.row ? group.rows.some((item) => item.id === reveal.row) : group.id === reveal.group,
@@ -1006,7 +1076,7 @@ export function Timeline({
       const visible = groups.flatMap((group) => group.rows.map((row) => ({ group, row })));
       const next = visible[Math.min(reveal.fallbackIndex ?? 0, visible.length - 1)];
       if (!next) {
-        focusedReveal.current = reveal;
+        handledReveal.current = reveal;
         scroll.focus({ preventScroll: true });
         return;
       }
@@ -1016,7 +1086,7 @@ export function Timeline({
       day = (row.kind === "date" ? row.day : "end" in row ? row.end : "due" in row ? row.due : null) ?? day;
     }
     if (!parent) return;
-    if (itemId && (folds[parent.id] ?? parent.startsFolded)) {
+    if ((itemId || reveal.fit) && (folds[parent.id] ?? parent.startsFolded)) {
       setFolds({ ...folds, [parent.id]: false });
       return;
     }
@@ -1024,8 +1094,30 @@ export function Timeline({
       itemId ? item.dataset.row === itemId : item.dataset.group === parent.id,
     );
     if (!row) return;
+    const visible = visibleTrack(scroll, corner.current);
+    const item = parent.rows.find((candidate) => candidate.id === itemId);
+    const end = dayOf(day) + 0.5;
+    const first = reveal.fit === "item" && item && "start" in item ? dayOf(item.start) : end;
+    const span = Math.max(0, end - first);
+    const center = (first + end) / 2;
+    if (reveal.fit) {
+      const fit = span * px > visible * 0.8;
+      const remaining = dayOf(to) - center;
+      const dateZoom = remaining * DAY_WIDTH.week < visible / 2 ? "day" : "week";
+      const nextZoom = fit
+        ? (ZOOMS.find((candidate) => (span + 2) * DAY_WIDTH[candidate] <= visible * 0.8) ?? "month")
+        : reveal.fit === "milestone" && (zoom === "month" || remaining * px < visible / 2)
+          ? dateZoom
+          : zoom;
+      if (nextZoom !== zoom) {
+        setView({ zoom: nextZoom, middle: center });
+        return;
+      }
+    }
+    handledReveal.current = reveal;
     scroll.scrollTo({
-      left: (dayOf(day) - start + 0.5) * px - visibleTrack(scroll, corner.current) / 2,
+      left: (center - start) * px - visible / 2,
+      behavior: reveal.fit && !matchMedia("(prefers-reduced-motion: reduce)").matches ? "smooth" : "instant",
       top:
         scroll.scrollTop +
         row.getBoundingClientRect().top -
@@ -1033,12 +1125,11 @@ export function Timeline({
         (corner.current?.offsetHeight ?? 0),
     });
     if (reveal.focus) {
-      focusedReveal.current = reveal;
       const target =
         row.querySelector<HTMLElement>(".timeline-grip") ?? row.querySelector<HTMLElement>("button.timeline-name");
       (target ?? scroll).focus({ preventScroll: true });
     }
-  }, [reveal, folds, groups, start, px, setFolds]);
+  }, [reveal, folds, groups, start, px, setFolds, zoom, to]);
 
   function changeZoom(next: Zoom) {
     const left = scroller.current?.scrollLeft ?? 0;
@@ -1057,7 +1148,7 @@ export function Timeline({
     boxes,
     cutouts,
     bodyHeight,
-  } = layoutTimeline(groups, folds, rowHeight, start, now, px, measure);
+  } = layoutTimeline(groups, folds, rowHeight, start, now, px, measure, dayOf(to));
   const preview = changeDate?.preview;
   const previewBox = preview && boxes.get(preview.id);
   const original = preview && changeDate?.source(preview.id);
@@ -1097,7 +1188,14 @@ export function Timeline({
       </p>
       <span ref={probe} className="timeline-bar timeline-probe" aria-hidden="true" />
       {toolsHost ? createPortal(tools, toolsHost) : tools}
-      <section className="timeline-scroll" ref={scroller} aria-label="Timeline" tabIndex={-1}>
+      <section
+        className="timeline-scroll"
+        ref={(node) => {
+          scroller.current = node;
+          if (node) node.tabIndex = 0;
+        }}
+        aria-label="Timeline"
+      >
         <div className="timeline-canvas">
           <div className="timeline-head">
             <div className="timeline-corner" ref={corner}>
@@ -1154,37 +1252,13 @@ export function Timeline({
               maskId={maskId}
             />
             {laidOutGroups.map(({ group, open, rows }) => {
-              const heading = (
-                <>
-                  <span className="timeline-group-title">
-                    {group.href ? (
-                      <a className="timeline-name" href={group.href} title={group.name}>
-                        {group.name}
-                      </a>
-                    ) : (
-                      <span className="timeline-name">{group.name}</span>
-                    )}
-                    {group.attention && (
-                      <span
-                        className="timeline-attention"
-                        role="img"
-                        aria-label={group.attention}
-                        title={group.attention}
-                      />
-                    )}
-                    {group.done && <CheckIcon size={14} className="timeline-glyph-check" />}
-                  </span>
-                  {group.count && <span className="timeline-when">{group.count}</span>}
-                  {group.owner && (
-                    <span className="timeline-owner" role="img" aria-label={group.owner}>
-                      {group.owner[0]}
-                    </span>
-                  )}
-                </>
-              );
               return (
                 <Fragment key={group.id}>
-                  <div className="timeline-row timeline-group" data-group={group.id}>
+                  <div
+                    className="timeline-row timeline-group"
+                    data-group={group.id}
+                    data-highlighted={reveal?.fit && !reveal.row && reveal.group === group.id ? "" : undefined}
+                  >
                     {group.href ? (
                       <div className="timeline-label">
                         {group.rows.length > 0 ? (
@@ -1207,7 +1281,7 @@ export function Timeline({
                         ) : (
                           <span className="timeline-chevron-gap" aria-hidden="true" />
                         )}
-                        {heading}
+                        <TimelineGroupHeading group={group} />
                       </div>
                     ) : group.rows.length > 0 ? (
                       <button
@@ -1220,12 +1294,12 @@ export function Timeline({
                         <svg className="timeline-chevron" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
                           <path d="M10 6l6 6-6 6" />
                         </svg>
-                        {heading}
+                        <TimelineGroupHeading group={group} />
                       </button>
                     ) : (
                       <div className="timeline-label timeline-label-static">
                         <span className="timeline-chevron-gap" aria-hidden="true" />
-                        {heading}
+                        <TimelineGroupHeading group={group} />
                       </div>
                     )}
                     <div className="timeline-track" style={{ width }}>
@@ -1257,16 +1331,25 @@ export function Timeline({
                           id={rowId(uid, row)}
                           className="timeline-row"
                           data-row={row.id}
+                          data-parent={row.kind === "todo" ? row.parentId : undefined}
+                          data-highlighted={reveal?.fit && reveal.row === row.id ? "" : undefined}
                           data-quiet={quiet ? "" : undefined}
                         >
                           <div className="timeline-label">
                             <RowGlyph row={row} />
                             {onOpen ? (
-                              <button type="button" className="timeline-name" onClick={() => onOpen(row.id)}>
+                              <button
+                                type="button"
+                                className="timeline-name"
+                                title={row.name}
+                                onClick={() => onOpen(row.id)}
+                              >
                                 {row.name}
                               </button>
                             ) : (
-                              <span className="timeline-name">{row.name}</span>
+                              <span className="timeline-name" title={row.name}>
+                                {row.name}
+                              </span>
                             )}
                             {alert && (
                               <span className="timeline-alert" role="img" aria-label={alert}>
@@ -1274,7 +1357,10 @@ export function Timeline({
                               </span>
                             )}
                             {when && (
-                              <span className="timeline-when" data-tone={optTone(tone)}>
+                              <span
+                                className="timeline-when"
+                                data-tone={optTone(row.kind === "todo" && row.proofConflict ? "soon" : tone)}
+                              >
                                 {when}
                               </span>
                             )}

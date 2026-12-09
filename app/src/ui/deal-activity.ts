@@ -7,10 +7,43 @@ import type {
   NextDealChangeEvent,
   NextDealTimeline,
 } from "../../../shared/deals.ts";
+import { type Child as DomChild, dom } from "./dom.ts";
 import { buildDocQuoteHref, type EmailQuoteSelection, extractEmailQuote } from "./home/email-quote.ts";
 import type { EmailThread } from "./home/email-thread.ts";
 import { mapConversationParagraphs, sourceExcerptText } from "./home/source-excerpt.ts";
-import { filedSendOutcomeHtml } from "./send-outcome.ts";
+import { filedSendOutcome } from "./send-outcome.ts";
+
+type Child = Node | string | number | null | undefined | Child[];
+
+function childNodes(...children: Child[]): (Node | string)[] {
+  const nodes: (Node | string)[] = [];
+  for (const child of children) {
+    if (Array.isArray(child)) {
+      for (const node of childNodes(...child)) append(node);
+    } else if (child != null && child !== "") append(child);
+  }
+  return nodes;
+
+  function append(node: Node | string | number) {
+    const last = nodes.at(-1);
+    if (typeof node === "object") nodes.push(node);
+    else if (typeof last === "string") nodes[nodes.length - 1] = last + node;
+    else nodes.push(String(node));
+  }
+}
+
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  attributes: Record<string, string | number | null> | null,
+  ...children: Child[]
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  for (const [name, value] of Object.entries(attributes ?? {})) {
+    if (value != null) node.setAttribute(name, String(value));
+  }
+  node.append(...childNodes(...children));
+  return node;
+}
 
 export type ActivityPorts = {
   businessDay: (when: Date) => string;
@@ -37,7 +70,7 @@ type EmailFold = (body: string, sender: string | null) => { text: string };
 type ActivityItem = {
   id: string;
   key: string;
-  filter: string;
+  filter: ActivityFilter;
   when: string;
   who: string;
   title: string;
@@ -47,36 +80,67 @@ type ActivityItem = {
   text: string;
   /** A filed email, opened as its conversation. */
   email?: string;
-  sendMark?: string;
+  sendOutcome?: unknown;
   /** A finished tour's visited properties. */
   properties?: string[];
   /** An activity whose deal attribution the open item can show. */
   activity?: string;
+  callId?: string | undefined;
+  noteId?: string | undefined;
+  callText?: string | undefined;
   day: string;
   caption: string;
 };
 
 type ItemFacts = Pick<ActivityItem, "id" | "filter" | "who" | "title"> &
-  Partial<Pick<ActivityItem, "summary" | "text" | "email" | "sendMark" | "properties" | "activity">> & {
+  Partial<
+    Pick<
+      ActivityItem,
+      "summary" | "text" | "email" | "sendOutcome" | "properties" | "activity" | "callId" | "noteId" | "callText"
+    >
+  > & {
     when: unknown;
   };
 
 const CALLS = new Set(["call", "meeting", "tour"]);
+const NOTE_KINDS = new Set(["note", "notes", "internal_note", "call_note"]);
+const NOTE_VERBS = new Set([
+  "note",
+  "add_note",
+  "add_deal_note",
+  "log_note",
+  "record_note",
+  "edit_note",
+  "update_note",
+]);
+const noteCode = (value: unknown) => (text(value) ?? "").trim().toLowerCase().replaceAll("-", "_");
+const isNoteKind = (value: unknown) => NOTE_KINDS.has(noteCode(value));
+
+function isNoteEvent(event: WireFields<NextDealChangeEvent> & { kind?: unknown; type?: unknown }) {
+  return (
+    isNoteKind(event.field) ||
+    NOTE_VERBS.has(noteCode(event.verb)) ||
+    isNoteKind(event.kind) ||
+    isNoteKind(event.type) ||
+    isNoteKind(record(event.new_value)?.kind)
+  );
+}
+
+const importedNoteAction = /^(?:(?:added|logged|recorded|edited|updated) (?:an? )?)?(?:internal |call )?notes?$/i;
 const ENDED_STEPS = new Map([
   ["done", "Done"],
   ["cancelled", "Cancelled"],
   ["expired", "Expired"],
 ]);
 const FILTERS = [
-  ["all", "All"],
   ["emails", "Emails"],
   ["notes", "Notes"],
   ["calls", "Calls and meetings"],
   ["documents", "Documents"],
   ["changes", "Changes"],
 ] as const;
-const EMPTY_LINE = new Map([
-  ["all", "Nothing recorded yet."],
+type ActivityFilter = (typeof FILTERS)[number][0];
+const EMPTY_LINE = new Map<ActivityFilter, string>([
   ["emails", "No emails."],
   ["notes", "No notes."],
   ["calls", "No calls or meetings."],
@@ -89,8 +153,11 @@ const activityOf = (id: unknown) => (typeof id === "string" && id ? { activity: 
 
 type WireFields<T> = { [K in T extends unknown ? keyof T : never]?: unknown };
 type ActivityDetail = WireFields<Omit<NextDealTimeline, "events"> & { history: NextDealTimeline["events"] }>;
-type ActivityNote = WireFields<DealNote> & { at?: unknown; recorded_at?: unknown };
-type ActivityEntry = WireFields<DealActivity> & { detail?: unknown; sender_name?: unknown; sender?: unknown };
+type NoteLink = { activity_id?: unknown; call_id?: unknown };
+type ActivityNote = WireFields<DealNote> & NoteLink & { at?: unknown; recorded_at?: unknown };
+type ActivityEntry = WireFields<DealActivity> &
+  NoteLink & { detail?: unknown; notes?: unknown; sender_name?: unknown; sender?: unknown; note_id?: unknown };
+type ActivityCorrespondence = WireFields<DealCorrespondence> & { note_id?: unknown };
 type ActivityStep = WireFields<DealStep> & { actor?: unknown };
 
 function propertyLine(
@@ -131,8 +198,8 @@ function values<T extends object>(list: readonly T[], key: keyof T): Set<string>
   );
 }
 
-const knownFilter = (filter: string | undefined): string =>
-  filter && FILTERS.some(([id]) => id === filter) ? filter : "all";
+const knownFilter = (filter: string | undefined): ActivityFilter =>
+  FILTERS.find(([id]) => id === filter)?.[0] ?? "emails";
 
 function weekStart(day: string): string {
   const date = new Date(`${day}T12:00:00Z`);
@@ -202,20 +269,13 @@ export function activityItems(
   const planTours = options.planTours ?? false;
   const notes: ActivityNote[] = rows<DealNote>(source.thread);
   const noteIds = values(notes, "id");
-  const correspondence = rows<DealCorrespondence>(source.correspondence);
+  const correspondence: ActivityCorrespondence[] = rows<DealCorrespondence>(source.correspondence);
   const correspondenceIds = values(correspondence, "activity_id");
   const activities: ActivityEntry[] = rows<DealActivity>(source.activities);
-  const activityIds = values(activities, "id");
-  const activityActors = new Map(
+  const activitiesById = new Map(
     activities.flatMap((activity) => {
       const id = text(activity.id);
-      return id && activity.actor !== undefined ? [[id, activity.actor] as const] : [];
-    }),
-  );
-  const activitySummaries = new Map(
-    activities.flatMap((activity) => {
-      const id = text(activity.id);
-      return id ? [[id, ports.noteText(activity.summary)] as const] : [];
+      return id ? [[id, activity] as const] : [];
     }),
   );
   const documents = rows<NextDealTimeline["documents"][number]>(source.documents);
@@ -232,6 +292,7 @@ export function activityItems(
         who: ports.timelineActor(note.actor),
         title: ports.noteText(note.text),
         ...activityOf(note.id),
+        callId: text(note.activity_id) ?? text(note.call_id) ?? undefined,
       },
       now,
       ports,
@@ -247,7 +308,10 @@ export function activityItems(
     if (id && seenCorrespondence.has(id)) continue;
     if (id) seenCorrespondence.add(id);
     const title = meeting ? text(entry.title)?.trim() || "Untitled meeting" : ports.emailSubject(entry.subject);
-    const summary = oneLine((meeting ? activitySummaries.get(id) || text(entry.summary) : text(entry.summary)) ?? "");
+    const activity = activitiesById.get(id);
+    const summary = (meeting && ports.noteText(activity?.summary)) || ports.noteText(entry.summary);
+    const detail = ports.noteText(activity?.notes) || ports.noteText(activity?.detail);
+    const callText = [...new Set([title, summary, detail].filter(Boolean))].join("\n");
     const visited = planTours && meeting ? rows(entry.properties).flatMap(propertyLine) : [];
     push(
       items,
@@ -256,16 +320,20 @@ export function activityItems(
         filter: meeting ? "calls" : "emails",
         when: entry.happened_at,
         who: meeting
-          ? id && activityActors.has(id)
-            ? ports.timelineActor(activityActors.get(id))
+          ? activity?.actor !== undefined
+            ? ports.timelineActor(activity.actor)
             : ""
           : text(entry.sender_name) || text(entry.sender) || "Unknown sender",
         title,
-        ...(summary ? { summary } : {}),
+        ...(summary ? { summary: oneLine(summary) } : {}),
         ...activityOf(id),
         ...(meeting
-          ? { text: [title, activitySummaries.get(id)].filter(Boolean).join("\n") }
-          : { email: id, sendMark: filedSendOutcomeHtml(entry.send_outcome, id) }),
+          ? {
+              text: callText,
+              callText: summary || detail ? callText : undefined,
+              noteId: text(entry.note_id) ?? text(activity?.note_id) ?? undefined,
+            }
+          : { email: id, sendOutcome: entry.send_outcome }),
         ...(visited.length ? { properties: visited } : {}),
       },
       now,
@@ -275,25 +343,37 @@ export function activityItems(
   const seenActivities = new Set<string>();
   for (const activity of activities) {
     const id = text(activity.id) ?? "";
-    if (id && (correspondenceIds.has(id) || noteIds.has(id) || seenActivities.has(id))) continue;
+    const kind = text(activity.kind) ?? "";
+    const call = CALLS.has(kind);
+    const note = isNoteKind(kind);
+    if (id && (correspondenceIds.has(id) || (!call && noteIds.has(id)) || seenActivities.has(id))) continue;
     if (id) seenActivities.add(id);
-    const raw = ports.noteText(activity.summary).trim() || ports.noteText(activity.detail);
-    const email = text(activity.kind) === "email";
+    const summary = ports.noteText(activity.summary).trim();
+    const detail = (ports.noteText(activity.notes) || ports.noteText(activity.detail)).trim();
+    const raw = summary || detail;
+    const email = kind === "email";
     const sender = text(activity.sender_name)?.trim() || text(activity.sender)?.trim() || null;
     const cleaned = email && raw ? fold(raw, sender).text : raw;
-    const kind = text(activity.kind);
+    const callText = [...new Set([summary, detail].filter(Boolean))].join("\n");
+    const linked =
+      call &&
+      id &&
+      (activity.note_id || noteIds.has(id) || notes.some((note) => note.activity_id === id || note.call_id === id));
     push(
       items,
       {
         id,
-        filter: email ? "emails" : kind && CALLS.has(kind) ? "calls" : "changes",
+        filter: email ? "emails" : call ? "calls" : note ? "notes" : "changes",
         when: activity.occurred_at,
         who: email ? sender || ports.timelineActor(activity.actor) : ports.timelineActor(activity.actor),
-        title: cleaned,
+        title: call ? cleaned.split("\n")[0] || (linked ? (kind === "call" ? "Call" : "Meeting") : "") : cleaned,
         ...activityOf(id),
+        ...(call && { callText, text: callText, noteId: text(activity.note_id) ?? undefined }),
+        ...(note && { callId: text(activity.activity_id) ?? text(activity.call_id) ?? undefined }),
       },
       now,
       ports,
+      note,
     );
   }
   for (const file of documents) {
@@ -335,12 +415,16 @@ export function activityItems(
   }
   for (const event of rows<NextDealChangeEvent>(source.history)) {
     const activityId = text(event.activity_id);
+    const note = isNoteEvent(event);
     if (
-      (activityId && (noteIds.has(activityId) || correspondenceIds.has(activityId) || activityIds.has(activityId))) ||
+      (activityId &&
+        (noteIds.has(activityId) ||
+          (note
+            ? isNoteKind(activitiesById.get(activityId)?.kind)
+            : correspondenceIds.has(activityId) || activitiesById.has(activityId)))) ||
       sameDocument(event, documentIds, documentNames)
     )
       continue;
-    const note = text(event.field) === "note";
     const verb = text(event.verb);
     const field = text(event.field);
     push(
@@ -348,6 +432,7 @@ export function activityItems(
       {
         id: text(event.id) ?? "",
         filter: note ? "notes" : "changes",
+        ...(note && activityId && { callId: activityId }),
         when: event.recorded_at,
         who: ports.timelineActor(event.actor),
         title: note
@@ -359,19 +444,31 @@ export function activityItems(
       },
       now,
       ports,
+      note,
     );
   }
+  const importedNotes = new Map(
+    rows<NextDealChangeEvent & { imported?: unknown }>(source.imported_deal_history).flatMap((event) => {
+      if (event.imported !== true || !isNoteEvent(event)) return [];
+      const verb = text(event.verb);
+      const field = text(event.field);
+      const key = text(event.id) ?? (field ? `${verb}:${field}` : verb);
+      return key ? [[key, ports.noteText(event.new_value)] as const] : [];
+    }),
+  );
   for (const event of ports.importedHistoryEntries(source.imported_deal_history)) {
     const facts = event.facts ? event.facts.split("\n") : [];
+    const note = importedNotes.has(event.id) || importedNoteAction.test(event.action);
+    const body = importedNotes.get(event.id);
     push(
       items,
       {
         id: event.id,
-        filter: "changes",
+        filter: note ? "notes" : "changes",
         when: event.when,
         who: event.actor,
-        title: [event.action, ...facts].filter(Boolean).join(" · "),
-        text: [event.action, ...facts].filter(Boolean).join("\n"),
+        title: body || [event.action, ...facts].filter(Boolean).join(" · "),
+        text: body || [event.action, ...facts].filter(Boolean).join("\n"),
       },
       now,
       ports,
@@ -391,13 +488,47 @@ function groups(items: ActivityItem[], now: Date, ports: ActivityPorts): { label
   return grouped;
 }
 
+const callNoteOpener = (key: string) => `note-for:${key}`;
+
+function callNotes(items: ActivityItem[]) {
+  const byId = new Map<string, ActivityItem>();
+  const byCall = new Map<string, ActivityItem>();
+  for (const item of items) {
+    if (item.filter !== "notes") continue;
+    if (item.id && !byId.has(item.id)) byId.set(item.id, item);
+    if (item.callId && !byCall.has(item.callId)) byCall.set(item.callId, item);
+  }
+  const targets = new Map<string, string>();
+  const withNotes = items.flatMap((item): ActivityItem[] => {
+    if (item.filter !== "calls") return [item];
+    const linked = (item.noteId ? byId.get(item.noteId) : undefined) ?? byCall.get(item.id) ?? byId.get(item.id);
+    if (linked) {
+      targets.set(callNoteOpener(item.key), linked.key);
+      return [item];
+    }
+    if (!item.callText) return [item];
+    const key = `notes:${item.key.slice("calls:".length)}`;
+    targets.set(callNoteOpener(item.key), key);
+    return [item, { ...item, key, filter: "notes", text: item.callText }];
+  });
+  return { items: withNotes, targets };
+}
+
 export function showActivityFilter(root: ParentNode, filter: string): string {
   const chosen = knownFilter(filter);
+  const current = root.querySelector<HTMLElement>("[data-activity-filter][aria-pressed='true']");
+  const close =
+    current?.dataset.activityFilter !== chosen
+      ? root.querySelector<HTMLElement>(".activity-pane [data-activity-close]")
+      : null;
+  close?.click();
   for (const chip of root.querySelectorAll<HTMLElement>("[data-activity-filter]")) {
-    chip.setAttribute("aria-pressed", String(chip.dataset.activityFilter === chosen));
+    const selected = chip.dataset.activityFilter === chosen;
+    chip.setAttribute("aria-pressed", String(selected));
+    if (close && selected) chip.focus({ preventScroll: true });
   }
   for (const row of root.querySelectorAll<HTMLElement>("[data-activity-kind]")) {
-    row.hidden = chosen !== "all" && row.dataset.activityKind !== chosen;
+    row.hidden = row.dataset.activityKind !== chosen;
   }
   for (const group of root.querySelectorAll<HTMLElement>("[data-activity-group]")) {
     group.hidden = ![...group.querySelectorAll<HTMLElement>("[data-activity-kind]")].some((row) => !row.hidden);
@@ -406,37 +537,104 @@ export function showActivityFilter(root: ParentNode, filter: string): string {
   if (empty) {
     const any = [...root.querySelectorAll<HTMLElement>("[data-activity-kind]")].some((row) => !row.hidden);
     empty.hidden = any;
-    if (!any && empty.dataset.waiting !== "true") empty.textContent = EMPTY_LINE.get(chosen) ?? "";
+    if (!any) empty.textContent = (chosen === "emails" && empty.dataset.waiting) || EMPTY_LINE.get(chosen) || "";
   }
   return chosen;
 }
 
-export function renderDealActivity(
-  detail: unknown,
-  options: {
-    planTours?: boolean;
-    now?: Date;
-    fold?: EmailFold;
-    filter?: string;
-    note?: string;
-    canNote?: boolean;
-    link?: (text: string) => string;
-    /** The key of the open item, if any. */
-    open?: string | null;
-    /** The open email's suggestions and conversation. */
-    emailHtml?: (activityId: string) => string;
+type ElementBuilder = ReturnType<typeof dom>["el"];
+
+type ActivityOptions = {
+  planTours?: boolean;
+  now?: Date;
+  fold?: EmailFold;
+  filter?: string;
+  note?: string;
+  canNote?: boolean;
+  link?: (text: string) => DomChild;
+  open?: string | null;
+  emailNodes?: (activityId: string) => DomChild;
+  ports: ActivityPorts;
+};
+
+function activityMeta(document: Document, el: ElementBuilder, item: ActivityItem) {
+  const actor = item.who && el("span", null, item.who);
+  const time = item.when ? el("time", { datetime: item.when }, item.caption) : item.caption;
+  const [first, second] = item.filter === "calls" ? [time, actor] : [actor, time];
+  return el(
+    "span",
+    { class: "activity-meta" },
+    filedSendOutcome(document, item.sendOutcome, item.email),
+    first,
+    first && second ? " · " : null,
+    second,
+  );
+}
+
+function activityRows(
+  document: Document,
+  items: ActivityItem[],
+  {
+    now,
+    ports,
+    selected,
+    open,
+    targets,
+  }: {
+    now: Date;
     ports: ActivityPorts;
+    selected: string;
+    open: string | null;
+    targets: ReadonlyMap<string, string>;
   },
-): { html: string; filter: string; open: string | null } {
-  const now = options.now ?? new Date();
-  const { ports } = options;
-  const esc = ports.escapeText;
-  const items = activityItems(detail, options);
-  const opened = items.find((item) => item.key === options.open) ?? null;
-  const selected = knownFilter(options.filter);
-  const anyVisible = selected === "all" ? items.length > 0 : items.some((item) => item.filter === selected);
-  const source = record<NextDealTimeline>(detail);
-  const known = Array.isArray(source?.correspondence);
+) {
+  const { el } = dom(document);
+  const visible = (item: ActivityItem) => item.filter === selected;
+  return groups(items, now, ports).map((group) =>
+    el(
+      "section",
+      { "data-activity-group": "", hidden: group.items.some(visible) ? null : "" },
+      el("h3", null, group.label),
+      el(
+        "ol",
+        null,
+        group.items.map((item) =>
+          el(
+            "li",
+            { class: "activity-row", "data-activity-kind": item.filter, hidden: visible(item) ? null : "" },
+            el(
+              "button",
+              {
+                type: "button",
+                class: "activity-open",
+                "data-activity-open": targets.has(callNoteOpener(item.key)) ? callNoteOpener(item.key) : item.key,
+                "aria-current": item.key === open ? "true" : null,
+              },
+              el("span", { class: "activity-title" }, item.title),
+              activityMeta(document, el, item),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+function activityEmptyLine(
+  el: ElementBuilder,
+  {
+    source,
+    known,
+    items,
+    selected,
+  }: {
+    source: WireFields<NextDealTimeline> | null;
+    known: boolean;
+    items: ActivityItem[];
+    selected: ActivityFilter;
+  },
+) {
+  if (!known && !items.length) return null;
   const waiting = known
     ? rows<NextDealTimeline["email_follow_ups"][number]>(source?.email_follow_ups).filter(
         (row) => row.kind === "file_to_deal",
@@ -446,98 +644,163 @@ export function renderDealActivity(
     !items.length && waiting
       ? `No emails or meetings filed yet. ${waiting} email${waiting === 1 ? " is" : "s are"} waiting to be filed on Overview.`
       : "";
-  const link = options.link ?? ((value: string) => esc(value));
-  const note = options.note ?? "";
-  const canNote = options.canNote ?? true;
-  const body = groups(items, now, ports)
-    .map((group) => {
-      const groupHidden = !group.items.some((item) => selected === "all" || item.filter === selected);
-      return `<section data-activity-group${groupHidden ? " hidden" : ""}><h3>${esc(group.label)}</h3><ol>${group.items
-        .map((item) => {
-          const who = item.who ? `<span>${esc(item.who)}</span>` : "";
-          const when = item.caption ? `<span>${esc(item.caption)}</span>` : "";
-          const meta = who && when ? `${who} · ${when}` : who || when;
-          const hidden = selected !== "all" && item.filter !== selected;
-          const current = item.key === opened?.key ? ' aria-current="true"' : "";
-          return `<li class="activity-row" data-activity-kind="${item.filter}"${hidden ? " hidden" : ""}><button type="button" class="activity-open" data-activity-open="${esc(item.key)}"${current}><span class="activity-title">${esc(item.title)}</span><span class="activity-meta">${item.sendMark ?? ""}${meta}</span></button></li>`;
-        })
-        .join("")}</ol></section>`;
-    })
-    .join("");
-  const emptyLine =
-    known || items.length
-      ? `<p class="activity-empty"${anyVisible ? " hidden" : ""}${waitingLine ? ' data-waiting="true"' : ""}>${esc(waitingLine || EMPTY_LINE.get(selected) || "")}</p>`
-      : "";
-  const pane = opened ? openItemHtml(opened, { esc, link, emailHtml: options.emailHtml ?? (() => "") }) : "";
-  const html = `<div class="deal-activity" data-detail-read="activity"${opened ? " data-open" : ""}><div class="activity-side">
-    <form id="activityNoteForm" class="activity-note"><label class="sr-only" for="activityNote">Note</label><textarea id="activityNote" name="text" rows="1" maxlength="10000" placeholder="Add a note"${canNote ? "" : " disabled"}>${esc(note)}</textarea><button class="btn" type="submit"${canNote ? "" : " disabled"}>Add note</button><p id="activityNoteStatus" role="status"></p></form>
-    <div class="chip-bar" role="group" aria-label="Activity filter">${FILTERS.map(
-      ([id, label]) =>
-        `<button type="button" class="chip" data-activity-filter="${id}" aria-pressed="${selected === id}">${label}</button>`,
-    ).join("")}</div>
-    ${known ? "" : '<p>Emails and meetings unavailable.</p><button class="btn" type="button" data-refresh-detail>Retry emails and meetings</button>'}
-    <div class="activity-list">${body}${emptyLine}</div></div>${pane}</div>`;
-  return { html, filter: selected, open: opened?.key ?? null };
+  return el(
+    "p",
+    {
+      class: "activity-empty",
+      hidden: items.some((item) => item.filter === selected) ? "" : null,
+      "data-waiting": waitingLine || null,
+    },
+    (selected === "emails" && waitingLine) || EMPTY_LINE.get(selected) || "",
+  );
 }
 
-/** Overview's note box in main, kept separate from the Communication list on the right. */
-export function renderOverviewNoteForm(options: {
-  note?: string;
-  canNote?: boolean;
-  ports: Pick<ActivityPorts, "escapeText">;
-}): string {
-  const esc = options.ports.escapeText;
-  const canNote = options.canNote ?? true;
-  return `<form id="overviewNoteForm" class="activity-note deal-overview-note"><label class="sr-only" for="overviewNote">Deal note</label><textarea id="overviewNote" name="text" rows="1" maxlength="10000" placeholder="Add a note" data-detail-focus="overview-note"${canNote ? "" : " disabled"}>${esc(options.note ?? "")}</textarea><p id="overviewNoteStatus" role="status"></p></form>`;
-}
-
-/** Overview's Communication list: the newest eight deduplicated items, each opening on Activity. */
-export function renderLatestActivity(
-  detail: unknown,
-  options: { planTours?: boolean; now?: Date; failed?: boolean; ports: ActivityPorts },
-): string {
-  const esc = options.ports.escapeText;
+export function renderDealActivity(document: Document, detail: unknown, options: ActivityOptions) {
+  const { el } = dom(document);
+  const now = options.now ?? new Date();
+  const { ports } = options;
+  const { items, targets } = callNotes(activityItems(detail, options));
+  const key = options.open && (targets.get(options.open) ?? options.open);
+  const opened = items.find((item) => item.key === key) ?? null;
+  const selected = opened?.filter ?? knownFilter(options.filter);
   const source = record<NextDealTimeline>(detail);
-  const known = !options.failed && Array.isArray(source?.correspondence);
-  const rows = activityItems(detail, options)
-    .slice(0, 8)
-    .map((item) => {
-      const meta = [item.who, item.caption].filter(Boolean).map(esc).join(" · ");
-      return `<li class="activity-row"><button type="button" class="activity-open" data-latest-activity="${esc(item.key)}"><span class="activity-title">${esc(item.summary || item.title)}</span><span class="activity-meta">${meta}</span></button></li>`;
-    })
-    .join("");
-  const failed = known
-    ? ""
-    : '<div class="deal-comm-failed"><p role="status">Communication couldn’t be loaded.</p><button type="button" class="btn" data-refresh-detail>Retry</button></div>';
-  const body = rows ? `${failed}<ol>${rows}</ol>` : failed || "<p>No activity yet</p>";
-  return `<section class="deal-latest" aria-labelledby="deal-latest-heading"><header><h2 id="deal-latest-heading">Communication</h2><button type="button" class="btn btn-quiet" data-all-activity>All activity</button></header>${body}</section>`;
+  const known = Array.isArray(source?.correspondence);
+  const open = opened?.key ?? null;
+  const element = el(
+    "div",
+    { class: "deal-activity", "data-detail-read": "activity", "data-open": opened ? "" : null },
+    el(
+      "div",
+      { class: "activity-side" },
+      activityNoteForm(el, options),
+      el(
+        "div",
+        { class: "chip-bar", role: "group", "aria-label": "Activity filter" },
+        FILTERS.map(([id, label]) =>
+          el(
+            "button",
+            { type: "button", class: "chip", "data-activity-filter": id, "aria-pressed": selected === id },
+            label,
+          ),
+        ),
+      ),
+      known
+        ? null
+        : el(
+            "div",
+            { class: "activity-unavailable" },
+            el("p", null, "Emails and meetings unavailable."),
+            el("button", { class: "btn", type: "button", "data-refresh-detail": "" }, "Retry emails and meetings"),
+          ),
+      el(
+        "div",
+        { class: "activity-list" },
+        activityRows(document, items, { now, ports, selected, open, targets }),
+        activityEmptyLine(el, { source, known, items, selected }),
+      ),
+    ),
+    opened ? openActivityItem(document, opened, options) : null,
+  );
+  return { element, filter: selected, open };
 }
 
-function openItemHtml(
+function activityNoteForm(el: ElementBuilder, { note, canNote = true }: Pick<ActivityOptions, "note" | "canNote">) {
+  const disabled = canNote ? null : "";
+  return el(
+    "form",
+    { id: "activityNoteForm", class: "activity-note" },
+    el("label", { class: "sr-only", for: "activityNote" }, "Note"),
+    el(
+      "textarea",
+      { id: "activityNote", name: "text", rows: 1, maxlength: 10000, placeholder: "Add a note", disabled },
+      note,
+    ),
+    el("button", { class: "btn", type: "submit", disabled }, "Add internal note"),
+    el("p", { id: "activityNoteStatus", role: "status" }),
+  );
+}
+
+/** Overview's note box, which Log update and Add note open; Enter saves it. */
+export function renderOverviewNoteForm(
+  document: Document,
+  { note, canNote = true }: Pick<ActivityOptions, "note" | "canNote">,
+) {
+  const { el } = dom(document);
+  return el(
+    "form",
+    { id: "overviewNoteForm", class: "activity-note deal-overview-note" },
+    el("label", { class: "sr-only", for: "overviewNote" }, "Deal note"),
+    el(
+      "textarea",
+      {
+        id: "overviewNote",
+        name: "text",
+        rows: 1,
+        maxlength: 10000,
+        placeholder: "Add a note",
+        "data-detail-focus": "overview-note",
+        disabled: canNote ? null : "",
+      },
+      note,
+    ),
+    el("p", { id: "overviewNoteStatus", role: "status" }),
+  );
+}
+
+function openActivityItem(
+  document: Document,
   item: ActivityItem,
-  {
-    esc,
-    link,
-    emailHtml,
-  }: { esc: (value: unknown) => string; link: (text: string) => string; emailHtml: (id: string) => string },
-): string {
-  const meta = [item.who, item.caption].filter(Boolean).map(esc).join(" · ");
+  { link = (text) => text, emailNodes }: ActivityOptions,
+) {
+  const { el } = dom(document);
+  const meta = [item.who, item.caption].filter(Boolean).join(" · ");
   const doc = (question?: string) =>
     `/doc-chats?${new URLSearchParams({ email: item.email ?? "" })}${question ? `#${new URLSearchParams({ question })}` : ""}`;
   const actions = item.email
-    ? `<a class="btn" href="${esc(doc("Draft a reply to this email."))}">Reply</a><a class="btn btn-quiet" href="${esc(doc())}">Ask Doc</a>`
-    : "";
-  // The heading is the text's first line, so the body never repeats it.
+    ? [
+        el("a", { class: "btn", href: doc("Draft a reply to this email.") }, "Reply"),
+        el("a", { class: "btn btn-quiet", href: doc() }, "Ask Doc"),
+      ]
+    : null;
   const [heading = item.title, ...rest] = item.text.split("\n").filter((line) => line.trim());
-  const body = item.email ? emailHtml(item.email) : rest.map((line) => `<p>${link(line)}</p>`).join("");
+  const body = item.email ? emailNodes?.(item.email) : rest.map((line) => el("p", null, link(line)));
   const visited = item.properties
-    ? `<ul class="activity-visited" aria-label="Visited properties">${item.properties.map((line) => `<li>${esc(line)}</li>`).join("")}</ul>`
-    : "";
+    ? el(
+        "ul",
+        { class: "activity-visited", "aria-label": "Visited properties" },
+        item.properties.map((line) => el("li", null, line)),
+      )
+    : null;
   const attribution = item.activity
-    ? `<button type="button" class="btn btn-quiet" data-attribution-id="${esc(item.activity)}" aria-expanded="false">Show deal attribution</button>`
-    : "";
-  return `<section class="activity-pane" aria-labelledby="activityPaneTitle"><header class="activity-pane-head"><h3 id="activityPaneTitle" tabindex="-1">${esc(oneLine(heading))}</h3><div class="activity-pane-actions">${actions}<button type="button" class="btn btn-quiet" data-activity-close><span class="activity-close-wide">Close</span><span class="activity-close-narrow">Back</span></button></div></header>
-    <p class="activity-meta">${item.sendMark ?? ""}${meta}</p><div class="activity-pane-body">${body}${visited}</div>${attribution}</section>`;
+    ? el(
+        "button",
+        { type: "button", class: "btn btn-quiet", "data-attribution-id": item.activity, "aria-expanded": "false" },
+        "Show deal attribution",
+      )
+    : null;
+  return el(
+    "section",
+    { class: "activity-pane", "aria-labelledby": "activityPaneTitle" },
+    el(
+      "header",
+      { class: "activity-pane-head" },
+      el("h3", { id: "activityPaneTitle", tabindex: -1 }, oneLine(heading)),
+      el(
+        "div",
+        { class: "activity-pane-actions" },
+        actions,
+        el(
+          "button",
+          { type: "button", class: "btn btn-quiet", "data-activity-close": "" },
+          el("span", { class: "activity-close-wide" }, "Close"),
+          el("span", { class: "activity-close-narrow" }, "Back"),
+        ),
+      ),
+    ),
+    el("p", { class: "activity-meta" }, filedSendOutcome(document, item.sendOutcome, item.email), meta),
+    el("div", { class: "activity-pane-body" }, body, visited),
+    attribution,
+  );
 }
 
 // Keep Activity schemas from probing dynamic code support under the page CSP.
@@ -576,46 +839,65 @@ type ExactActivity = z.infer<typeof findSource>;
 type FindRead = (path: string, signal: AbortSignal) => Promise<unknown>;
 type FindPorts = Pick<ActivityPorts, "escapeText" | "sourceTime">;
 
-function exactActivityHtml(
+function exactActivityNodes(
   source: ExactActivity,
   hit: ActivityHit,
   messages: z.infer<typeof findThread>["thread"],
-  { escapeText: esc, sourceTime }: FindPorts,
+  { sourceTime }: FindPorts,
 ) {
   const field = source.fields.find(({ field }) => field === hit.match.field);
   let focused = false;
-  const textHtml = (text: string, isTarget: boolean) => {
-    if (!isTarget || field?.revision !== hit.match.revision || field.text !== text) return esc(text);
+  const matchText = (text: string, isTarget: boolean) => {
+    if (!isTarget || field?.revision !== hit.match.revision || field.text !== text) return String(text ?? "");
     // The engine counts Unicode code points. String.slice counts UTF-16 code units.
     const chars = Array.from(text);
     const { offset, length } = hit.match;
-    if (offset + length > chars.length) return esc(text);
+    if (offset + length > chars.length) return String(text ?? "");
     focused = true;
-    return (
-      esc(chars.slice(0, offset).join("")) +
-      `<mark tabindex="-1">${esc(chars.slice(offset, offset + length).join(""))}</mark>` +
-      esc(chars.slice(offset + length).join(""))
-    );
+    return [
+      [
+        String(chars.slice(0, offset).join("") ?? ""),
+        el("mark", { tabindex: "-1" }, String(chars.slice(offset, offset + length).join("") ?? "")),
+      ],
+      String(chars.slice(offset + length).join("") ?? ""),
+    ];
   };
-  const changed = () => (focused ? "" : '<p role="status" tabindex="-1">This match changed since you searched.</p>');
-  const heading = `<h3>${findLabel[source.kind]} · ${esc(sourceTime(source.happened_at))}</h3>`;
+  const changed = () =>
+    focused ? "" : el("p", { role: "status", tabindex: "-1" }, "This match changed since you searched.");
+  const heading = el("h3", null, findLabel[source.kind], " · ", String(sourceTime(source.happened_at) ?? ""));
   if (source.kind !== "email") {
-    const summary = textHtml(source.fields.find(({ field }) => field === "summary")?.text ?? "", true);
-    return `${heading}${changed()}<p>${summary}</p>`;
+    const summary = matchText(source.fields.find(({ field }) => field === "summary")?.text ?? "", true);
+    return [heading, changed(), el("p", null, summary)];
   }
-  const thread = messages
-    .map((message) => {
-      const target = message.activity_id === source.activity_id;
-      const body = textHtml(message.body, target && hit.match.field === "message");
-      const earlier = message.folded
-        ? `<details${target && hit.match.field === "earlier_text" ? " open" : ""}><summary>Show earlier text</summary><p>${textHtml(message.folded, target && hit.match.field === "earlier_text")}</p></details>`
-        : "";
-      return `<article class="activity-message"><h4>
-          From ${esc(message.sender_name || "an unknown sender")} · <time datetime="${esc(message.happened_at)}">${esc(sourceTime(message.happened_at))}</time>
-          </h4>${target ? changed() : ""}<p>${body}</p>${earlier}</article>`;
-    })
-    .join("");
-  return heading + thread;
+  const thread = messages.map((message) => {
+    const target = message.activity_id === source.activity_id;
+    const body = matchText(message.body, target && hit.match.field === "message");
+    const earlier = message.folded
+      ? el(
+          "details",
+          { open: target && hit.match.field === "earlier_text" ? "" : null },
+          el("summary", null, "Show earlier text"),
+          el("p", null, matchText(message.folded, target && hit.match.field === "earlier_text")),
+        )
+      : "";
+    return el(
+      "article",
+      { class: "activity-message" },
+      el(
+        "h4",
+        null,
+        "\n          From ",
+        (message.sender_name || "an unknown sender") ?? "",
+        " · ",
+        el("time", { datetime: String(message.happened_at ?? "") }, String(sourceTime(message.happened_at) ?? "")),
+        "\n          ",
+      ),
+      target ? changed() : "",
+      el("p", null, body),
+      earlier,
+    );
+  });
+  return [heading, ...thread];
 }
 
 export function openActivityFind({
@@ -632,23 +914,63 @@ export function openActivityFind({
   const dialog = document.createElement("dialog");
   dialog.className = "dialog activity-find";
   dialog.setAttribute("aria-labelledby", "activityFindTitle");
-  dialog.innerHTML = `<header>
-    <div><h2 id="activityFindTitle">Find in Activity</h2><button class="btn btn-quiet" type="button" data-find-back hidden>Back to results</button></div>
-    <button class="btn btn-quiet" type="button" data-find-close>Close Find</button>
-    </header>
-    <div class="dialog-body">
-      <div data-find-search>
-        <form class="activity-find-form">
-          <label for="activityFindQuery">Search emails, notes and calls</label>
-          <input id="activityFindQuery" type="search" name="query" maxlength="120" required autofocus>
-          <button class="btn" type="submit">Find</button>
-        </form>
-        <p role="status" data-find-status></p>
-        <ol class="activity-find-results"></ol>
-        <button class="btn btn-quiet" type="button" data-find-more hidden>More matches</button>
-      </div>
-      <div class="activity-find-source" hidden></div>
-    </div>`;
+  dialog.replaceChildren(
+    ...childNodes([
+      el(
+        "header",
+        null,
+        "\n    ",
+        el(
+          "div",
+          null,
+          el("h2", { id: "activityFindTitle" }, "Find in Activity"),
+          el("button", { class: "btn btn-quiet", type: "button", "data-find-back": "", hidden: "" }, "Back to results"),
+        ),
+        "\n    ",
+        el("button", { class: "btn btn-quiet", type: "button", "data-find-close": "" }, "Close Find"),
+        "\n    ",
+      ),
+      "\n    ",
+      el(
+        "div",
+        { class: "dialog-body" },
+        "\n      ",
+        el(
+          "div",
+          { "data-find-search": "" },
+          "\n        ",
+          el(
+            "form",
+            { class: "activity-find-form" },
+            "\n          ",
+            el("label", { for: "activityFindQuery" }, "Search emails, notes and calls"),
+            "\n          ",
+            el("input", {
+              id: "activityFindQuery",
+              type: "search",
+              name: "query",
+              maxlength: "120",
+              required: "",
+              autofocus: "",
+            }),
+            "\n          ",
+            el("button", { class: "btn", type: "submit" }, "Find"),
+            "\n        ",
+          ),
+          "\n        ",
+          el("p", { role: "status", "data-find-status": "" }),
+          "\n        ",
+          el("ol", { class: "activity-find-results" }),
+          "\n        ",
+          el("button", { class: "btn btn-quiet", type: "button", "data-find-more": "", hidden: "" }, "More matches"),
+          "\n      ",
+        ),
+        "\n      ",
+        el("div", { class: "activity-find-source", hidden: "" }),
+        "\n    ",
+      ),
+    ]),
+  );
   const search = dialog.querySelector<HTMLElement>("[data-find-search]");
   const form = dialog.querySelector("form");
   const query = dialog.querySelector("input");
@@ -665,7 +987,6 @@ export function openActivityFind({
   let openedFrom: HTMLButtonElement | undefined;
   let resultsTop = 0;
 
-  const esc = ports.escapeText;
   async function run<T>(operation: (signal: AbortSignal) => Promise<T>, apply: (value: T) => void, fail: () => void) {
     pending?.abort();
     const request = new AbortController();
@@ -691,7 +1012,7 @@ export function openActivityFind({
       more.hidden = cursor === null;
     }
     back.focus();
-    current.innerHTML = '<p role="status">Opening the Activity item…</p>';
+    current.replaceChildren(...childNodes(el("p", { role: "status" }, "Opening the Activity item…")));
     const id = encodeURIComponent(hit.activity_id);
     void run(
       async (signal) => {
@@ -702,16 +1023,16 @@ export function openActivityFind({
           source.kind === "email" ? findThread.parse(await read(`${base}/emails/${id}`, signal)).thread : [];
         if (source.kind === "email" && !messages.some(({ activity_id }) => activity_id === source.activity_id))
           throw new Error("Email unavailable");
-        return exactActivityHtml(source, hit, messages, ports);
+        return exactActivityNodes(source, hit, messages, ports);
       },
-      (html) => {
-        current.innerHTML = html;
+      (children) => {
+        current.replaceChildren(...childNodes(children));
         const target = current.querySelector<HTMLElement>('mark, [role="status"]');
         target?.focus({ preventScroll: true });
         target?.scrollIntoView({ block: "center" });
       },
       () => {
-        current.innerHTML = '<p role="status">Couldn’t open this Activity item.</p>';
+        current.replaceChildren(...childNodes(el("p", { role: "status" }, "Couldn’t open this Activity item.")));
       },
     );
   };
@@ -729,7 +1050,23 @@ export function openActivityFind({
         const firstNew = results.childElementCount;
         for (const hit of page.matches) {
           const row = document.createElement("li");
-          row.innerHTML = `<button class="activity-open" type="button"><span class="activity-meta">${findLabel[hit.kind]} · ${esc(ports.sourceTime(hit.happened_at))}${hit.match.occurrence > 1 ? ` · Match ${hit.match.occurrence}` : ""}</span><span>${esc(hit.excerpt)}</span></button>`;
+          row.replaceChildren(
+            ...childNodes(
+              el(
+                "button",
+                { class: "activity-open", type: "button" },
+                el(
+                  "span",
+                  { class: "activity-meta" },
+                  findLabel[hit.kind],
+                  " · ",
+                  String(ports.sourceTime(hit.happened_at) ?? ""),
+                  hit.match.occurrence > 1 ? ` · Match ${hit.match.occurrence}` : "",
+                ),
+                el("span", null, String(hit.excerpt ?? "")),
+              ),
+            ),
+          );
           const button = row.querySelector("button");
           button?.addEventListener("click", () => openHit(hit, button));
           results.append(row);

@@ -9,23 +9,34 @@ import { uiBundle } from '../scripts/ui-bundle.mjs';
 const bundle = await uiBundle(path => readFile(new URL('../' + path, import.meta.url), 'utf8'), 'src/ui/portal/shell-home-sources.tsx');
 const { mountMarketStudy } = await import('data:text/javascript;base64,' + bundle.toString('base64'));
 const fixture = JSON.parse(await readFile(new URL('./fixtures/portal/example-health.market-study.json', import.meta.url)));
-const tick = () => new Promise(resolve => setTimeout(resolve, 30));
+const tick = () => new Promise(resolve => setImmediate(resolve));
+async function changeHash(dom, root, hash, heading) {
+  const changed = new Promise(resolve => {
+    const observer = new dom.window.MutationObserver(() => {
+      if (root.querySelector('h1')?.textContent !== heading) return;
+      observer.disconnect();
+      resolve();
+    });
+    observer.observe(root, { subtree: true, childList: true, characterData: true });
+  });
+  dom.window.location.hash = hash;
+  await changed;
+}
 async function open(data = fixture, hash = '') {
   const dom = new JSDOM('<div id="root"></div>', { url: 'https://example.test/example-health/' + hash });
   globalThis.window = dom.window; globalThis.document = dom.window.document;
   const root = document.querySelector('#root');
   const panel = mountMarketStudy(root, { package: structuredClone(data) });
-  await tick();
   return { root, panel, dom };
 }
-test('Home describes the market and Sources renders typed source runs', async () => {
+test('Home describes the market and Sources renders typed source runs', { timeout: 5000 }, async () => {
   const { root, panel, dom } = await open();
   assert.equal(root.querySelector('h1').textContent, fixture.market.home_title);
   assert.match(root.textContent, /Sample County's Next Chapter/);
   assert.match(root.textContent, /Major development activity/);
   assert.equal(root.querySelectorAll('[data-snapshot] article').length, 2);
   assert.doesNotMatch(root.textContent, /Asking|Candidate sites|\$1,000,000/);
-  dom.window.location.hash = '#sources'; await tick();
+  await changeHash(dom, root, '#sources', 'Sources');
   assert.equal(root.querySelector('h1').textContent, 'Sources');
   assert.match(root.textContent, /Every figure in this synthetic study is invented/);
   assert.equal(root.querySelector('nav [aria-current="page"]').textContent, 'Sources');
@@ -38,11 +49,12 @@ test('unknown fragments have a focused recovery page and expiry clears publicati
   assert.equal(document.activeElement, root.querySelector('h1'));
   dom.window.dispatchEvent(new dom.window.Event('doctorcre-session-invalidated'));
   assert.match(root.textContent, /session expired/);
-  dom.window.location.hash = '#home'; await tick();
+  const changed = new Promise(resolve => dom.window.addEventListener('hashchange', resolve, { once: true }));
+  dom.window.location.hash = '#home'; await changed;
   assert.doesNotMatch(root.textContent, /Sample County/);
   panel.dispose(); dom.window.close();
 });
-test('optional fields disappear and unsafe rich links cannot execute or leak credentials', async () => {
+test('optional fields disappear and unsafe rich links cannot execute or leak credentials', { timeout: 5000 }, async () => {
   const data = structuredClone(fixture);
   delete data.context_anchors; delete data.client.current_practice; delete data.client.logo;
   data.developments = [];
@@ -52,7 +64,7 @@ test('optional fields disappear and unsafe rich links cannot execute or leak cre
   const { root, panel, dom } = await open(data);
   assert.doesNotMatch(root.textContent, /Current practice|Regional context|Major development activity/);
   assert.match(root.textContent, /EXAMPLE/);
-  dom.window.location.hash = '#sources'; await tick();
+  await changeHash(dom, root, '#sources', 'Sources');
   assert.equal(root.querySelector('img, script'), null);
   assert.equal(root.querySelectorAll('a[href^="javascript:"], a[href^="data:"]').length, 0);
   assert.match(root.textContent, /<img src=x/);

@@ -46,9 +46,9 @@ test("a deal page puts the deal in the top bar and the full tab row beside its f
           "Activity",
           "Tours",
           "Documents",
-          "Client website",
+          "Client portal",
         ]);
-        await page.getByRole("tab", { name: "Client website" }).click();
+        await page.getByRole("tab", { name: "Client portal" }).click();
         await page.screenshot({ path: `${shots}/deal-header-${width}-${theme}.png` });
 
         const phone = width < 651;
@@ -58,14 +58,17 @@ test("a deal page puts the deal in the top bar and the full tab row beside its f
             .evaluateAll((tabs) =>
               tabs.map((tab) => tab.getBoundingClientRect()).map(({ top, height }) => [Math.round(top), height]),
             );
-          assert.equal(new Set(boxes.map(([top]) => top)).size, 2, "the tabs wrap onto a second row");
+          // On a phone the tabs keep one line and scroll sideways (docs/screens/deals.md).
+          assert.equal(new Set(boxes.map(([top]) => top)).size, 1, "the tabs keep one row");
           assert.equal(new Set(boxes.map(([, height]) => height)).size, 1, "every tab name reads on one line");
-        }
-        assert.equal(
-          await strip.evaluate((strip) => strip.scrollWidth <= strip.clientWidth),
-          true,
-          "the tab strip needs no horizontal scroll",
-        );
+          assert.equal(await strip.evaluate((strip) => getComputedStyle(strip).overflowX), "auto", "the tabs scroll");
+          await strip.getByRole("tab", { name: "Client portal" }).scrollIntoViewIfNeeded();
+        } else
+          assert.equal(
+            await strip.evaluate((strip) => strip.scrollWidth <= strip.clientWidth),
+            true,
+            "the tab strip needs no horizontal scroll",
+          );
         const outside = await strip.evaluate((strip) => {
           const bounds = strip.getBoundingClientRect();
           return [...strip.querySelectorAll('[role="tab"]')]
@@ -75,8 +78,11 @@ test("a deal page puts the deal in the top bar and the full tab row beside its f
             })
             .map((tab) => tab.textContent);
         });
+        if (phone) {
+          assert.equal(outside.includes("Client portal"), false, "the last tab scrolls into view whole");
+          return;
+        }
         assert.deepEqual(outside, [], "every tab shows whole");
-        if (phone) return;
 
         const [tabs, facts] = await Promise.all([
           strip.boundingBox(),
@@ -107,8 +113,10 @@ test("a scrolled deal page shows nothing above its pinned header", async (t) => 
     await t.test(`${width}`, async (t) => {
       const page = await browser.newPage({ viewport: { width, height } });
       t.after(() => page.close());
-      await page.goto(`${server.origin}/deals?mode=fixture&deal=d14`);
+      // Overview never scrolls on a computer; Activity's long history does.
+      await page.goto(`${server.origin}/deals?mode=fixture&deal=d14&tab=activity`);
       await page.locator("#panelTitle").filter({ hasText: "Demo Surgical Practice" }).waitFor();
+      await page.locator("#workspace-activity:not([hidden])").waitFor();
       const probe = await page.locator(".deal-detail > .workspace-header").evaluate((header) => {
         const scroller = header.closest<HTMLElement>(".app-layout-main");
         if (!scroller) return { scrolled: false, underHeader: false };
@@ -228,4 +236,31 @@ test("Documents takes a file by keyboard, click or drop and names it", async (t)
           "the dropped file goes through the same upload",
         );
       });
+});
+
+test("a sparse deal keeps its Updates heading at the top of the pane while the updates scroll", async (t) => {
+  const server = await startWorkerFixture({
+    assets: await appAssetSnapshot(),
+    env: { APP_ENV: "fixture", PARTNER_APP: { fetch: async () => new Response("synthetic") } },
+  });
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1024, height: 768 } });
+  await page.goto(`${server.origin}/deals?mode=fixture&deal=d14`);
+  const pane = page.locator(".deal-overview-grid > .deal-overview-side");
+  const updates = pane.locator(".deal-updates");
+  await updates.locator(".updates-history > summary").click();
+  await updates.locator(".updates-history[open]").waitFor();
+  const probe = await pane.evaluate((pane) => {
+    pane.scrollTop = 90;
+    const heading = pane.querySelector(".deal-updates > h3");
+    return {
+      scrolled: pane.scrollTop,
+      headingTop: Math.round(heading?.getBoundingClientRect().top ?? Number.NEGATIVE_INFINITY),
+      paneTop: Math.round(pane.getBoundingClientRect().top),
+    };
+  });
+  assert.equal(probe.scrolled, 90, "the expanded updates scroll the pane");
+  assert.ok(probe.headingTop >= probe.paneTop - 1, `the heading stays in the pane: ${JSON.stringify(probe)}`);
 });

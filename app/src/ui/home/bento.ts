@@ -1,7 +1,6 @@
-export type FocusModalKind = "queue" | "moves" | "attention" | "schedule" | "dates" | "waiting";
+export type FocusModalKind = "queue" | "moves" | "schedule" | "waiting";
 export type MovesFilter = "all" | "late" | "today" | "no_date";
-export type AttentionFilter = "all" | "missing" | "attention";
-type QueueTagTone = "reply" | "partner" | "file" | "doc" | "danger";
+type QueueTagTone = "reply" | "partner" | "file" | "doc" | "danger" | "step" | "call" | "waiting";
 export type QueueTag = Readonly<{ label: string; tone: QueueTagTone }>;
 
 export interface BentoInboxItem {
@@ -10,41 +9,18 @@ export interface BentoInboxItem {
   readonly source_state: string;
   readonly source_version?: unknown;
   readonly kind_label: string;
+  readonly source_type?: string;
   readonly due_on: string | null;
   readonly days_late?: number | null | undefined;
   readonly partnerAsk?: unknown;
   readonly reply_draft_id?: unknown;
   readonly fallback_reply_draft?: unknown;
   readonly send_outcome?: unknown;
-  readonly filingEmail?: { sender: { address: string; name: string } };
-}
-
-export type FilingQueueRow<Item> =
-  | { kind: "item"; item: Item }
-  | { kind: "sender"; sender: NonNullable<BentoInboxItem["filingEmail"]>["sender"]; emails: Item[] };
-
-export function groupFilingRows<Item extends BentoInboxItem>(items: readonly Item[]): FilingQueueRow<Item>[] {
-  const bySender = new Map<string, Item[]>();
-  for (const item of items) {
-    const address = item.filingEmail?.sender.address.toLowerCase();
-    if (!address) continue;
-    const emails = bySender.get(address);
-    if (emails) emails.push(item);
-    else bySender.set(address, [item]);
-  }
-  return items.flatMap<FilingQueueRow<Item>>((item) => {
-    const sender = item.filingEmail?.sender;
-    const emails = sender && bySender.get(sender.address.toLowerCase());
-    if (!sender || !emails || emails.length < 2) return [{ kind: "item", item }];
-    if (emails[0] !== item) return [];
-    return [{ kind: "sender", sender, emails }];
-  });
+  readonly filingEmail?: true;
 }
 
 export const QUEUE_PREVIEW_LIMIT = 4;
-export const MOVES_PREVIEW_LIMIT = 4;
-export const ATTENTION_PREVIEW_LIMIT = 4;
-export const DATES_PREVIEW_LIMIT = 4;
+export const MOVES_PREVIEW_LIMIT = 5;
 
 const fullCentralDate = new Intl.DateTimeFormat("en-US", {
   timeZone: "UTC",
@@ -53,10 +29,12 @@ const fullCentralDate = new Intl.DateTimeFormat("en-US", {
   day: "numeric",
 });
 
-export function formatFullCentralDate(today: string): string {
+const centralWeekday = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "long" });
+export function formatFullCentralDate(today: string, format = fullCentralDate): string {
   const parsed = Date.parse(today);
-  return Number.isFinite(parsed) ? fullCentralDate.format(new Date(parsed)) : today;
+  return Number.isFinite(parsed) ? format.format(new Date(parsed)) : today;
 }
+export const formatCentralWeekday = (today: string) => formatFullCentralDate(today, centralWeekday);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -102,30 +80,31 @@ export function queueTagForItem(item: BentoInboxItem, partner: string): QueueTag
     }
     return { label: "Draft ready", tone: "reply" };
   }
-  if (/file\b|confirm deal|choose the deal|choose vendor/i.test(item.title)) {
+  if (isFilingItem(item)) {
     return { label: "File email", tone: "file" };
   }
   return { label: "Doc", tone: "doc" };
 }
 
-export function queueBreakdown(items: readonly BentoInboxItem[], partner: string, meetingOutcomeCount = 0): string {
-  let replies = 0;
-  let partnerAsks = 0;
-  let filing = 0;
-  let doc = meetingOutcomeCount;
-  for (const item of items) {
-    const tag = queueTagForItem(item, partner);
-    if (tag.tone === "reply" || tag.tone === "danger") replies++;
-    else if (tag.tone === "partner") partnerAsks++;
-    else if (tag.tone === "file") filing++;
-    else doc++;
-  }
-  const parts: string[] = [];
-  if (replies) parts.push(`${replies} ${replies === 1 ? "reply" : "replies"} ready`);
-  if (filing) parts.push(`${filing} file email`);
-  if (partnerAsks) parts.push(`${partnerAsks} from ${partner}`);
-  if (doc) parts.push(`${doc} Doc`);
-  return parts.join(" · ");
+const isFilingItem = (item: BentoInboxItem) =>
+  Boolean(item.filingEmail) || /\bfile\b|confirm deal|choose the deal|choose vendor/i.test(item.title);
+
+/** Home's first column holds replies, emails to file and Doc's proposals from an email; every other item belongs to the second. */
+export function isEmailItem(item: BentoInboxItem): boolean {
+  return !item.partnerAsk && (item.source_type === "email_proposal" || isReplyQueueItem(item) || isFilingItem(item));
+}
+
+/** The category tag on a non-email Home row, by the list it came from. */
+export function workTagForItem(
+  item: BentoInboxItem,
+  partner: string,
+  tile: "inbox" | "reminders" | "waiting",
+): QueueTag {
+  if (tile === "inbox") return queueTagForItem(item, partner);
+  if (tile === "waiting") return { label: "Waiting", tone: "waiting" };
+  if ((item.days_late ?? 0) > 0) return { label: "Overdue", tone: "danger" };
+  if (/\bcall\b/i.test(item.kind_label)) return { label: "Call", tone: "call" };
+  return { label: "Next step", tone: "step" };
 }
 
 export type ReminderBucket = "late" | "today" | "no_date" | "folded";
@@ -163,29 +142,4 @@ export function filterMoves<T extends BentoInboxItem>(
     if (filter === "all") return true;
     return bucket === filter;
   });
-}
-
-export function movesKpiSubtext(summary: ReturnType<typeof movesSummary>): string {
-  const parts: string[] = [];
-  if (summary.late) parts.push(`${summary.late} late`);
-  if (summary.undated) parts.push(`${summary.undated} no date`);
-  if (summary.folded) parts.push(`${summary.folded} >2w late`);
-  if (!parts.length) return summary.today ? `${summary.today} due today` : "No steps due";
-  return parts.join(" · ");
-}
-
-export function attentionBreakdown(attentionCount: number, missingNextStep: number): string {
-  const missing = Math.min(missingNextStep, attentionCount);
-  const other = Math.max(0, attentionCount - missing);
-  const parts: string[] = [];
-  if (missing) parts.push(`${missing} missing next step`);
-  if (other) parts.push(`${other} ${other === 1 ? "needs" : "need"} attention`);
-  return parts.join(" · ");
-}
-
-export function dealsKpiSubtext(parked: number, attentionCount: number): string {
-  const parts: string[] = [];
-  if (parked) parts.push(`${parked} parked`);
-  if (attentionCount) parts.push(`${attentionCount} ${attentionCount === 1 ? "needs" : "need"} attention`);
-  return parts.length ? parts.join(" · ") : "Open Deals board";
 }

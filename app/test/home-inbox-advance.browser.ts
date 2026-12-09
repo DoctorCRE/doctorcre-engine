@@ -4,7 +4,7 @@ import test, { after, before, type TestContext } from "node:test";
 import type { Page } from "playwright";
 import { buildArtifact } from "../scripts/artifact.mjs";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
-import { chromium } from "./browser-harness.mjs";
+import { chromium, returnToTab } from "./browser-harness.mjs";
 import { ownedFixtureServer } from "./fixture-probe.ts";
 
 let server: Awaited<ReturnType<typeof ownedFixtureServer>>;
@@ -109,7 +109,6 @@ type HomeFixture = {
   cards: Card[];
   stepOwner?: string;
   decide?: (args: Record<string, unknown>) => void;
-  attentionSweep?: { scheduled_at: string; label: string; item_count: number; item_ids: string[] };
   thread?: typeof thread;
   draft?: { version: number; subject: string; body: string } & Record<string, unknown>;
   submit?: (args: Record<string, unknown>) => unknown;
@@ -163,7 +162,6 @@ async function openHome(
         schema_version: "home-inbox.v6",
         home_mark_drop: true,
         home_proposal_drop: true,
-        ...(remote.attentionSweep && { attention_sweep: remote.attentionSweep }),
         reminders: group("reminders"),
         inbox: group("inbox"),
         waiting: group("waiting"),
@@ -219,9 +217,7 @@ async function openHome(
       );
       result =
         remote.cards.find((card) => card.item_id === args.item_id) ??
-        (remote.attentionSweep && grouped
-          ? { ...grouped, requested_item_id: args.item_id }
-          : { state: "done", item_id: args.item_id });
+        (grouped ? { ...grouped, requested_item_id: args.item_id } : { state: "done", item_id: args.item_id });
     }
     if (name === "read-engine-home-draft" && args.id === replyId && remote.draft)
       result = {
@@ -288,7 +284,7 @@ test("Accepting an Inbox item keeps it open while decisions are left, then remov
     suggestion(12, "Send the plan to Pat"),
   ]);
   await page
-    .getByRole("region", { name: "Action Queue", exact: true })
+    .getByRole("region", { name: "Email", exact: true })
     .getByRole("link", { name: "Choose the deal for Maya's email" })
     .click();
   const first = pane(page, "Choose the deal for Maya's email");
@@ -301,15 +297,15 @@ test("Accepting an Inbox item keeps it open while decisions are left, then remov
         (button) => button.textContent === "Accept",
       ).length === 1,
   );
-  assert.deepEqual(await rowTitles(page, "Action Queue"), ["Choose the deal for Maya's email", "Send the plan to Pat"]);
+  assert.deepEqual(await rowTitles(page, "Email"), ["Choose the deal for Maya's email", "Send the plan to Pat"]);
   await accept.click();
   const second = pane(page, "Send the plan to Pat");
   await second.getByRole("button", { name: "Accept", exact: true }).waitFor();
   assert.equal(await first.count(), 0);
-  assert.deepEqual(await rowTitles(page, "Action Queue"), ["Send the plan to Pat"]);
+  assert.deepEqual(await rowTitles(page, "Email"), ["Send the plan to Pat"]);
   await second.getByRole("button", { name: "Accept", exact: true }).click();
   await second.waitFor({ state: "detached" });
-  assert.deepEqual(await rowTitles(page, "Action Queue"), []);
+  assert.deepEqual(await rowTitles(page, "Email"), []);
 });
 
 test("Mark done in an opened reminder removes its row and opens the next reminder, and the last one closes the pane", async (t) => {
@@ -353,7 +349,8 @@ test("The opened item's heading says where it sits in its tile, and Next walks t
   const second = pane(page, "Book the sample tour");
   await second.getByText("2 of 3", { exact: true }).waitFor();
   remote.cards = remote.cards.filter((card) => card.action_id !== id(3));
-  await page.clock.fastForward(60_000);
+  await page.clock.fastForward(1000);
+  await returnToTab(page);
   await second.getByText("This card was finished elsewhere.").waitFor();
   await second.getByRole("button", { name: "Next", exact: true }).click();
   await pane(page, "Call the sample practice").getByText("2 of 2", { exact: true }).waitFor();
@@ -365,7 +362,7 @@ test("Accepting one decision keeps the card open with the text typed into anothe
     suggestion(12, "Send the plan to Pat"),
   ]);
   await page
-    .getByRole("region", { name: "Action Queue", exact: true })
+    .getByRole("region", { name: "Email", exact: true })
     .getByRole("link", { name: "Choose the deal for Maya's email" })
     .click();
   const open = pane(page, "Choose the deal for Maya's email");
@@ -376,10 +373,11 @@ test("Accepting one decision keeps the card open with the text typed into anothe
   assert.equal(await words.inputValue(), "Send the revised floor plan");
 });
 
+// With its last item done, the Email column is confirmed empty, so focus lands on the next column's heading.
 test("Finishing the last item on Home closes the pane and puts focus on a tile heading, not the whole page", async (t) => {
   const page = await openHome(t, [suggestion(12, "Send the plan to Pat")]);
   await page
-    .getByRole("region", { name: "Action Queue", exact: true })
+    .getByRole("region", { name: "Email", exact: true })
     .getByRole("link", { name: "Send the plan to Pat" })
     .click();
   const open = pane(page, "Send the plan to Pat");
@@ -387,7 +385,7 @@ test("Finishing the last item on Home closes the pane and puts focus on a tile h
   await open.waitFor({ state: "detached" });
   assert.match(
     await page.evaluate(() => `${document.activeElement?.tagName} ${document.activeElement?.textContent}`),
-    /^H2 Action Queue/,
+    /^H2 Your Moves/,
   );
 });
 
@@ -456,9 +454,9 @@ for (const viewport of [
       draft: { version: 3, subject: `Re: ${tourSubject}`, body: "Here is the larger suite plan." },
     };
     const page = await openHome(t, remote.cards, remote, viewport);
-    const inbox = page.getByRole("region", { name: "Action Queue", exact: true });
+    const inbox = page.getByRole("region", { name: "Email", exact: true });
     if (viewport.width === 390) {
-      await inbox.getByRole("button", { name: /Review all 6/ }).waitFor();
+      await inbox.locator(".home-tile-title-btn").waitFor();
       assert.equal(await inbox.getByRole("link", { name: replyTitle, exact: true }).count(), 0);
     }
     const exact = `/inbox/card/${encodeURIComponent(draftCard(3).item_id)}?mode=live`;
@@ -546,12 +544,12 @@ for (const [width, height] of [
         },
       };
       const page = await openHome(t, remote.cards, remote, { width, height }, theme);
-      const queue = page.getByRole("region", { name: "Action Queue", exact: true });
-      const waiting = page.getByRole("region", { name: "In motion and waiting", exact: true });
-      await t.test("Wake stays visible with the queue folded", async () => {
+      const queue = page.getByRole("region", { name: "Email", exact: true });
+      const waiting = page.getByRole("region", { name: "Your Moves", exact: true });
+      await t.test("Wake stays visible beside a full queue", async () => {
         assert.ok(await waiting.getByRole("button", { name: "Wake", exact: true }).isVisible());
         const activeCount = await queue.locator("[data-inbox-row]").count();
-        assert.equal(activeCount, 4);
+        assert.equal(activeCount, width === 390 ? 4 : 6, "a phone previews four queue rows; a computer lists all six");
       });
       await queue.getByRole("link", { name: replyTitle, exact: true }).click();
       await pane(page, replyTitle).getByRole("button", { name: "Send reply", exact: true }).click();
@@ -561,7 +559,7 @@ for (const [width, height] of [
       const pending = waiting.getByRole("article").filter({ hasText: replyTitle });
       await pending.getByText("Pending", { exact: true }).waitFor();
       assert.ok(await waiting.getByRole("button", { name: "Wake", exact: true }).isVisible());
-      await queue.getByRole("button", { name: /Review all/ }).click();
+      await queue.locator(".home-tile-title-btn").click();
       const modal = page.getByRole("dialog", { name: "Action Queue" });
       await modal.getByRole("button", { name: "Doc", exact: true }).click();
       await modal.getByRole("button", { name: "All", exact: true }).click();
@@ -588,10 +586,10 @@ for (const [width, height] of [
         send_outcome: failed.send_outcome,
       };
       const page = await openHome(t, cards, { cards, draft }, { width, height }, theme);
-      const queue = page.getByRole("region", { name: "Action Queue", exact: true });
+      const queue = page.getByRole("region", { name: "Email", exact: true });
       const moves = page.getByRole("region", { name: "Your Moves", exact: true });
       assert.equal(await moves.getByRole("link", { name: replyTitle, exact: true }).count(), 0);
-      await queue.getByRole("button", { name: "Open all ↗", exact: true }).click();
+      await queue.locator(".home-tile-title-btn").click();
       const modal = page.getByRole("dialog", { name: "Action Queue" });
       await modal.getByRole("button", { name: "Replies", exact: true }).click();
       await modal.getByRole("link", { name: replyTitle, exact: true }).click();
@@ -797,7 +795,8 @@ test("Home keeps private delivery details out of Cover and shows confirmation on
     exactCoverReads += 1;
     return route.fulfill({ json: confirmed });
   });
-  await page.getByRole("button", { name: "Cover Dell" }).click();
+  await page.locator("#selfAvatar").click();
+  await page.locator("#accountMenu").getByRole("button", { name: "Cover Dell" }).click();
   const cover = page.getByRole("region", { name: "Covered Home" });
   await cover.getByText("No shared steps to cover.").waitFor();
   assert.equal(await cover.getByText("Confirmed sent", { exact: true }).count(), 0);
@@ -846,51 +845,26 @@ test("A live stale-reply refusal keeps the local edit and cannot approve unseen 
   assert.equal(submissions[0]?.review_activity_id, undefined);
 });
 
-for (const primary of [true, false]) {
-  test(`Home sweep opens only the released ${primary ? "primary" : "secondary"} proposal`, async (t) => {
-    const first = suggestion(51, "First sample proposal");
-    const second = suggestion(52, "Second sample proposal");
-    const selected = primary ? first : second;
-    const cards = [
-      {
-        ...first,
-        suggestions: [{ id: id(51) }, { id: id(52) }],
-        merged_source_ids: [id(51), id(52)],
-      },
-    ];
-    const page = await openHome(t, cards, {
-      cards,
-      attentionSweep: {
-        scheduled_at: "2026-11-25T14:00:00Z",
-        label: "Sweep",
-        item_count: 1,
-        item_ids: [selected.item_id],
-      },
-    });
-    await page.getByText(/Sweep · 8:00 AM Central/).click();
-    const link = page
-      .locator("details")
-      .filter({ hasText: /Sweep · 8:00 AM Central/ })
-      .getByRole("link", { name: primary ? "First sample proposal" : "Open proposal", exact: true });
-    const path = await link.getAttribute("href");
-    assert.ok(path);
-    assert.equal(new URL(path, server.origin).pathname, `/inbox/card/${encodeURIComponent(selected.item_id)}`);
-    const reads: string[] = [];
-    page.on("request", (request) => {
-      if (!request.url().endsWith("/mcp")) return;
-      const { params } = request.postDataJSON();
-      if (params.name === "read-engine-home-proposal") reads.push(params.arguments.id);
-    });
-    const destination = new URL(path, server.origin);
-    await page.route(destination.href, async (route) => {
-      destination.searchParams.set("mode", "live");
-      await route.fulfill({ status: 302, headers: { location: destination.href } });
-    });
-    await link.click();
-    await page.getByRole("button", { name: "Accept", exact: true }).waitFor();
-    assert.deepEqual(reads, [id(primary ? 51 : 52)]);
+test("A card link to one proposal of a grouped card opens only that proposal", async (t) => {
+  const first = suggestion(51, "First sample proposal");
+  const second = suggestion(52, "Second sample proposal");
+  const cards = [{ ...first, suggestions: [{ id: id(51) }, { id: id(52) }], merged_source_ids: [id(51), id(52)] }];
+  const page = await openHome(t, cards, { cards });
+  const reads: string[] = [];
+  page.on("request", (request) => {
+    if (!request.url().endsWith("/mcp")) return;
+    const { params } = request.postDataJSON();
+    if (params.name === "read-engine-home-proposal") reads.push(params.arguments.id);
   });
-}
+  const destination = new URL(`/inbox/card/${encodeURIComponent(second.item_id)}`, server.origin);
+  await page.route(destination.href, async (route) => {
+    destination.searchParams.set("mode", "live");
+    await route.fulfill({ status: 302, headers: { location: destination.href } });
+  });
+  await page.goto(destination.href);
+  await page.getByRole("button", { name: "Accept", exact: true }).waitFor();
+  assert.deepEqual(reads, [id(52)]);
+});
 
 test("Home opens the decisions for a deal-targeted call handoff alongside ordinary work", async (t) => {
   const proposal = id(83);

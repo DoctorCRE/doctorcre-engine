@@ -58,8 +58,8 @@ export async function card(page: Page, number?: number): Promise<Locator> {
     const check = await page.context().newPage();
     try {
       await check.goto("/deals");
-      await visible(check.locator("#listView"));
-      await check.locator("#listView").click();
+      await visible(check.locator("#dealView"));
+      await check.locator("#dealView").selectOption("list");
       await expect
         .poll(() =>
           check
@@ -97,8 +97,8 @@ export async function card(page: Page, number?: number): Promise<Locator> {
 }
 export async function deal(page: Page, number?: number): Promise<string> {
   await page.goto("/deals");
-  await visible(page.locator("#listView"));
-  await page.locator("#listView").click();
+  await visible(page.locator("#dealView"));
+  await page.locator("#dealView").selectOption("list");
   await expect
     .poll(() =>
       page
@@ -159,6 +159,8 @@ export async function complete(page: Page, row: Locator): Promise<string> {
   const id = await row.getAttribute("data-inbox-row");
   const pending = page.waitForResponse(rpc("complete-one-action"));
   const review = row.locator(".home-inline-review");
+  // With a pointer, a Home row shows its Mark done once the row has keyboard focus.
+  if (!(await review.count())) await row.locator("h3 a").focus();
   await ((await review.count()) ? review : row).getByRole("button", { name: "Mark done", exact: true }).click();
   const response = await pending;
   const args = response.request().postDataJSON().params.arguments;

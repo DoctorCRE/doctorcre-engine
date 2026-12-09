@@ -130,7 +130,7 @@ test('opening a deal replaces the board with a workspace and Back restores its s
   await page.route('**/data/board-seed.json', route => route.fulfill({json:seed}));
   await page.setViewportSize({width:390,height:844});
   await page.goto(`${server.url}/deals`);
-  await page.locator('#listView').click();
+  await page.locator('#dealView').selectOption('list');
   const deal = page.locator('.card-open:visible').last();
   const name = await deal.innerText();
   await page.evaluate(() => document.fonts.ready);
@@ -146,7 +146,7 @@ test('opening a deal replaces the board with a workspace and Back restores its s
   await expect(page.getByRole('tab', { name: 'Overview', exact: true })).toHaveAttribute('aria-selected', 'true');
   await page.getByRole('button', { name: 'Back to deals' }).click();
   await expect(page.locator('#main')).toBeVisible();
-  await expect(page.locator('#listView')).toHaveAttribute('aria-pressed','true');
+  await expect(page.locator('#dealView')).toHaveValue('list');
   await expect.poll(async () => Math.abs((await page.evaluate(() => scrollY)) - scroll)).toBeLessThanOrEqual(1);
   expect(await page.locator('#kanban').evaluate(board => ({top:board.scrollTop,left:board.scrollLeft}))).toEqual(boardScroll);
   await page.goForward();
@@ -206,17 +206,20 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test.des
       for (const value of ['Demo Long Client Name Medical Practice Associates', 'Legal', 'Joe']) await expect(page.locator('#workspaceFacts').getByText(value, {exact:false}).first()).toBeVisible();
       if (width === 390) {
         const facts = page.locator('#workspaceFacts');
-        expect(await facts.evaluate(el => el.getBoundingClientRect().height)).toBeLessThanOrEqual(48);
+        // The facts wrap onto short lines; every value sits whole inside the header without scrolling.
         const clip = await header.boundingBox();
+        const list = facts.locator('.workspace-facts');
+        expect(await list.evaluate(el => getComputedStyle(el).flexWrap)).toBe('wrap');
+        expect(await list.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
         for (const fact of await facts.locator('.workspace-facts > div').all()) {
           const box = await fact.boundingBox();
-          expect(box.x).toBeGreaterThanOrEqual(clip.x);
-          expect(box.x + box.width).toBeLessThanOrEqual(clip.x + clip.width);
+          expect(box.x).toBeGreaterThanOrEqual(clip.x - 1);
+          expect(box.x + box.width).toBeLessThanOrEqual(clip.x + clip.width + 1);
         }
         const client = facts.locator('dd').first();
         await expect(client).toHaveAttribute('title', 'Demo Long Client Name Medical Practice Associates');
         expect(await client.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true);
-        expect(await facts.locator('.workspace-facts').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       }
       if (tab === 'timeline') {
         await expect(page.locator('.phase-rail')).toBeVisible();

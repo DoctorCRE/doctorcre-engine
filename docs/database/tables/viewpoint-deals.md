@@ -1,6 +1,6 @@
 # Deals
 
-Each line shows a connection. The foreign keys below name the exact columns.
+Each line shows a connection. The foreign keys below name the exact columns. The [deal state view](next.deal_state.md) supplies the current position for board, detail and attention reads.
 
 ### Deal
 
@@ -15,19 +15,19 @@ flowchart LR
   center["Deal"]
   n0["Activity (area)"]
   center --- n0
-  n1["Client websites (area)"]
+  n1["Client portal (area)"]
   center --- n1
-  n2["Commissions (area)"]
+  n2["Client websites (area)"]
   center --- n2
-  n3["Deal field restore"]
+  n3["Commissions (area)"]
   center --- n3
-  n4["Deal kind"]
+  n4["Deal field restore"]
   center --- n4
-  n5["Deal open name"]
+  n5["Deal kind"]
   center --- n5
-  n6["Deal party"]
+  n6["Deal open name"]
   center --- n6
-  n7["Deal phase change"]
+  n7["Deal party"]
   center --- n7
 ```
 
@@ -40,21 +40,21 @@ config:
 ---
 flowchart LR
   center["Deal"]
-  n0["Deal plan date"]
+  n0["Deal phase change"]
   center --- n0
-  n1["Deal reason"]
+  n1["Deal plan date"]
   center --- n1
-  n2["Deal town history"]
+  n2["Deal reason"]
   center --- n2
-  n3["Doc (area)"]
+  n3["Deal town history"]
   center --- n3
-  n4["Documents (area)"]
+  n4["Doc (area)"]
   center --- n4
-  n5["Home and calendar (area)"]
+  n5["Documents (area)"]
   center --- n5
-  n6["Imported deals (area)"]
+  n6["Home and calendar (area)"]
   center --- n6
-  n7["Invoices (area)"]
+  n7["Imported deals (area)"]
   center --- n7
 ```
 
@@ -67,21 +67,21 @@ config:
 ---
 flowchart LR
   center["Deal"]
-  n0["Knowledge (area)"]
+  n0["Invoices (area)"]
   center --- n0
-  n1["Leases (area)"]
+  n1["Knowledge (area)"]
   center --- n1
-  n2["Offers (area)"]
+  n2["Leases (area)"]
   center --- n2
-  n3["People (area)"]
+  n3["Offers (area)"]
   center --- n3
-  n4["Property (area)"]
+  n4["People (area)"]
   center --- n4
-  n5["Relationships (area)"]
+  n5["Property (area)"]
   center --- n5
-  n6["Tours (area)"]
+  n6["Relationships (area)"]
   center --- n6
-  n7["Users and jobs (area)"]
+  n7["Tours (area)"]
   center --- n7
 ```
 
@@ -94,10 +94,12 @@ config:
 ---
 flowchart LR
   center["Deal"]
-  n0["Vendors and territories (area)"]
+  n0["Users and jobs (area)"]
   center --- n0
-  n1["Workflows (area)"]
+  n1["Vendors and territories (area)"]
   center --- n1
+  n2["Workflows (area)"]
+  center --- n2
 ```
 
 ### Deal field restore
@@ -169,18 +171,20 @@ config:
 ---
 flowchart LR
   center["Deal party"]
-  n0["Deal"]
+  n0["Client portal (area)"]
   center --- n0
-  n1["Leases (area)"]
+  n1["Deal"]
   center --- n1
-  n2["Offers (area)"]
+  n2["Leases (area)"]
   center --- n2
-  n3["People (area)"]
+  n3["Offers (area)"]
   center --- n3
-  n4["Relationships (area)"]
+  n4["People (area)"]
   center --- n4
-  n5["Users and jobs (area)"]
+  n5["Relationships (area)"]
   center --- n5
+  n6["Users and jobs (area)"]
+  center --- n6
 ```
 
 ### Deal phase change
@@ -361,6 +365,7 @@ flowchart LR
 | From table and columns                                                                            | To table and columns                                                       |
 | ------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
 | [activity_about](next.activity_about.md) (`deal_id`)                                              | [deal](next.deal.md) (`id`)                                                |
+| [call_purpose](next.call_purpose.md) (`deal_id`)                                                  | [deal](next.deal.md) (`id`)                                                |
 | [commission](next.commission.md) (`deal_id`)                                                      | [deal](next.deal.md) (`id`)                                                |
 | [company_document_template](next.company_document_template.md) (`deal_kind`)                      | [deal_kind](next.deal_kind.md) (`slug`)                                    |
 | [company_document_template](next.company_document_template.md) (`phase`)                          | [phase](next.phase.md) (`slug`)                                            |
@@ -440,6 +445,7 @@ flowchart LR
 | [imported_deal_party](next.imported_deal_party.md) (`deal_id`)                                    | [deal](next.deal.md) (`id`)                                                |
 | [introduction](next.introduction.md) (`deal_id`)                                                  | [deal](next.deal.md) (`id`)                                                |
 | [introduction](next.introduction.md) (`deal_id`, `introduced_party_id`, `maker_client_role`)      | [deal_party](next.deal_party.md) (`deal_id`, `party_id`, `role`)           |
+| [deal_invoice](next.deal_invoice.md) (`deal_id`)                                                  | [deal](next.deal.md) (`id`)                                                |
 | [invoice_email](next.invoice_email.md) (`deal_id`)                                                | [deal](next.deal.md) (`id`)                                                |
 | [invoice_email](next.invoice_email.md) (`deal_id`, `applied_phase_at`)                            | [deal_phase_change](next.deal_phase_change.md) (`deal_id`, `happened_at`)  |
 | [invoice_email](next.invoice_email.md) (`deal_id`, `prior_phase_at`)                              | [deal_phase_change](next.deal_phase_change.md) (`deal_id`, `happened_at`)  |
@@ -461,6 +467,14 @@ flowchart LR
 | [playbook_override](next.playbook_override.md) (`deal_id`)                                        | [deal](next.deal.md) (`id`)                                                |
 | [playbook_snapshot](next.playbook_snapshot.md) (`deal_id`)                                        | [deal](next.deal.md) (`id`)                                                |
 | [playbook_step](next.playbook_step.md) (`phase`)                                                  | [phase](next.phase.md) (`slug`)                                            |
+| [portal_document_request](next.portal_document_request.md) (`deal_id`)                            | [deal](next.deal.md) (`id`)                                                |
+| [portal_enrollment](next.portal_enrollment.md) (`deal_id`, `party_id`, `deal_party_role`)         | [deal_party](next.deal_party.md) (`deal_id`, `party_id`, `role`)           |
+| [portal_message](next.portal_message.md) (`deal_id`)                                              | [deal](next.deal.md) (`id`)                                                |
+| [portal_message_seen](next.portal_message_seen.md) (`deal_id`)                                    | [deal](next.deal.md) (`id`)                                                |
+| [portal_preview_grant](next.portal_preview_grant.md) (`deal_id`)                                  | [deal](next.deal.md) (`id`)                                                |
+| [portal_release](next.portal_release.md) (`deal_id`)                                              | [deal](next.deal.md) (`id`)                                                |
+| [portal_session](next.portal_session.md) (`deal_id`)                                              | [deal](next.deal.md) (`id`)                                                |
+| [portal_website_redirect](next.portal_website_redirect.md) (`deal_id`)                            | [deal](next.deal.md) (`id`)                                                |
 | [proposal](next.proposal.md) (`deal_id`)                                                          | [deal](next.deal.md) (`id`)                                                |
 | [proposal](next.proposal.md) (`filed_deal_id`)                                                    | [deal](next.deal.md) (`id`)                                                |
 | [proposal](next.proposal.md) (`from_phase`)                                                       | [phase](next.phase.md) (`slug`)                                            |
@@ -485,7 +499,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Activity](viewpoint-activity.md) (5) · [Changes and preferences](viewpoint-changes-preferences.md) (1) · [Client websites](viewpoint-website.md) (1) · [Commissions](viewpoint-commissions.md) (1) · [Doc](viewpoint-doc.md) (3) · [Documents](viewpoint-documents.md) (1) · [Home and calendar](viewpoint-home-calendar.md) (3) · [Imported deals](viewpoint-imported-deals.md) (9) · [Invoices](viewpoint-invoices.md) (3) · [Knowledge](viewpoint-knowledge.md) (6) · [Leads](viewpoint-leads.md) (2) · [Leases](viewpoint-leases.md) (4) · [Offers](viewpoint-offers.md) (7) · [People](viewpoint-people.md) (3) · [Property](viewpoint-property.md) (3) · [Relationships](viewpoint-relationships.md) (6) · [Tours](viewpoint-tours.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (37) · [Vendors and territories](viewpoint-vendors-territories.md) (3) · [Workflows](viewpoint-workflows.md) (7)
+[Activity](viewpoint-activity.md) (5) · [Changes and preferences](viewpoint-changes-preferences.md) (1) · [Client portal](viewpoint-client-portal.md) (8) · [Client websites](viewpoint-website.md) (1) · [Commissions](viewpoint-commissions.md) (1) · [Doc](viewpoint-doc.md) (3) · [Documents](viewpoint-documents.md) (1) · [Home and calendar](viewpoint-home-calendar.md) (3) · [Imported deals](viewpoint-imported-deals.md) (9) · [Invoices](viewpoint-invoices.md) (4) · [Knowledge](viewpoint-knowledge.md) (6) · [Leads](viewpoint-leads.md) (2) · [Leases](viewpoint-leases.md) (4) · [Offers](viewpoint-offers.md) (7) · [People](viewpoint-people.md) (3) · [Property](viewpoint-property.md) (3) · [Relationships](viewpoint-relationships.md) (6) · [Tours](viewpoint-tours.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (37) · [Vendors and territories](viewpoint-vendors-territories.md) (3) · [Workflows](viewpoint-workflows.md) (7)
 
 ## Tables
 
@@ -495,6 +509,7 @@ Numbers count foreign keys between the two areas.
 - [Deal open name](next.deal_open_name.md)
 - [Deal party](next.deal_party.md)
 - [Deal phase change](next.deal_phase_change.md)
+- [Deal state](next.deal_state.md)
 - [Deal plan date](next.deal_plan_date.md)
 - [Deal town history](next.deal_town_history.md)
 - [Deal town history agent](next.deal_town_history_agent.md)

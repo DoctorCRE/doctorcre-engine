@@ -27,7 +27,7 @@ before(async () => {
 		insert into party (id, kind, name) values
 			('${partner}', 'person', 'Example Partner'),
 			('${otherPartner}', 'person', 'Example Other Partner');
-		insert into app_user (id, slug) values ('${partner}', 'dell'), ('${otherPartner}', 'joe');
+		insert into app_user (id, slug, is_account_partner) values ('${partner}', 'dell', true), ('${otherPartner}', 'joe', true);
 		set local engine.job = '';
 		set local engine.user_id = '${partner}';
 		insert into how_found (slug, label) values ('referral', 'Referral');
@@ -239,6 +239,10 @@ test("lead reads preserve results and batch the expensive scans under the reader
 					schema_version: "lead-counts.v1",
 					new_from_email: 0,
 					follow_ups_late: 1,
+					outreach_active: 0,
+					hot_leads: 0,
+					engaged: 1,
+					etl_sent: 0,
 				});
 				const metrics = await Promise.all(
 					[boardQuery, queries[start], queries[countsStart]].map(

@@ -80,17 +80,33 @@ test("while a category loads it is named, never by its slug", async (t) => {
   await expectVendorScreen(page, loaded);
 });
 
+/** A vendor opens as a full-screen dialog named for it, at its own address; the list behind it is hidden. */
+async function openFocusView(page: Page, vendor: { id: string; name: string }) {
+  await page.locator(".record-row").filter({ hasText: vendor.name }).click();
+  const dialog = page.getByRole("dialog", { name: vendor.name });
+  await dialog.waitFor();
+  assert.equal(new URL(page.url()).searchParams.get("record"), vendor.id);
+  assert.equal(await page.locator("#recordList").evaluate((list) => Boolean(list.closest("[inert]"))), true);
+}
+
+/** Escape closes the vendor and returns to the list's own address. */
+async function closeFocusView(page: Page) {
+  await page.keyboard.press("Escape");
+  await page.locator("#recordPanel").waitFor({ state: "hidden" });
+  assert.equal(new URL(page.url()).searchParams.has("record"), false);
+}
+
 for (const [width, height] of [
   [1280, 640],
   [1440, 900],
 ] as const)
-  test(`the relationship counts stay on one row with the card open at ${width}x${height}`, async (t) => {
+  test(`the relationship counts stay on one row around an opened vendor at ${width}x${height}`, async (t) => {
     const { page } = await openVendors(t, roster, { view: banking, width, height });
     await expectVendorScreen(page, screenFor(roster, { view: banking }));
     const vendor = roster.rows.find((row) => row.name === "Demo Partner 01");
     assert.ok(vendor);
-    await page.locator(".record-row").filter({ hasText: vendor.name }).click();
-    await page.locator("body[data-card-open]").waitFor();
+    await openFocusView(page, vendor);
+    await closeFocusView(page);
     const tops = await page
       .locator(".table-filters .filter-count")
       .evaluateAll((counts) => counts.map((count) => Math.round(count.getBoundingClientRect().top)));
@@ -98,7 +114,7 @@ for (const [width, height] of [
     assert.equal(new Set(tops).size, 1, `every count shares one row: ${tops}`);
     const row = await page.locator(".table-filters").evaluate((el) => el.scrollWidth - el.clientWidth);
     assert.ok(row <= 0, `the row needs no scrolling (${row}px over)`);
-    await expectVendorScreen(page, screenFor(roster, { view: `${banking}&record=${vendor.id}` }));
+    await expectVendorScreen(page, screenFor(roster, { view: banking }));
   });
 
 test("the search hint shows whole for a long category name", async (t) => {
@@ -124,7 +140,7 @@ test("a vendor's card follows the screen spec's order and ends with Where", asyn
   await expectVendorScreen(page, screenFor(roster, { view: banking }));
   const vendor = roster.rows.find((row) => row.name === "Demo Partner 11");
   assert.ok(vendor);
-  await page.locator(".record-row").filter({ hasText: vendor.name }).click();
+  await openFocusView(page, vendor);
   await page.locator("#recordActivity").waitFor();
   const headings = await page
     .locator("#recordPanel .record-panel-body > section > h3, #recordPanel .detail-columns h3")
@@ -140,5 +156,6 @@ test("a vendor's card follows the screen spec's order and ends with Where", asyn
     `in the spec's order: ${headings.join(", ")}`,
   );
   assert.equal(headings.at(-2), "Where", "Where is the last vendor section before Recent activity");
-  await expectVendorScreen(page, screenFor(roster, { view: `${banking}&record=${vendor.id}` }));
+  await closeFocusView(page);
+  await expectVendorScreen(page, screenFor(roster, { view: banking }));
 });

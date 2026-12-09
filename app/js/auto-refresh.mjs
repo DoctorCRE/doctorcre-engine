@@ -17,20 +17,24 @@ export function mountAutoRefresh({ document, window, refresh, onResume, onWake, 
     dispose() { reads.dispose(); poller.dispose(); } };
 }
 
+function reportLiveRefreshFailure(error) {
+  if (error?.name !== "AbortError") console.warn("Live refresh failed", { name: error?.name });
+}
+
 export function mountLiveRefresh({ document, subscribe, keys, refresh, shouldRefresh = () => true }) {
   const window = document.defaultView;
   let disposed = false;
   let running;
   let pendingNotice = false;
 
-  function read(signal) {
+  function read(signal, onFailure) {
     if (disposed || signal?.aborted) return;
     if (running && !running.signal.aborted) return running.promise;
 
     const controller = new AbortController();
     const current = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
     pendingNotice = false;
-    const promise = (async () => refresh({ signal: current }))().finally(() => {
+    const promise = (async () => refresh({ signal: current }))().catch(onFailure).finally(() => {
       if (running?.promise !== promise) return;
       running = undefined;
       if (pendingNotice) void onNotice();
@@ -45,7 +49,7 @@ export function mountLiveRefresh({ document, subscribe, keys, refresh, shouldRef
       pendingNotice = true;
       return;
     }
-    try { await read(); } catch { /* Each page handles its own read errors. */ }
+    await read(undefined, reportLiveRefreshFailure);
   }
 
   const unsubscribe = subscribe(document, keys, onNotice);
@@ -70,7 +74,7 @@ export function mountLiveRefresh({ document, subscribe, keys, refresh, shouldRef
     refresh({ signal } = {}) {
       // A fallback revalidation can require a read started after the caller's save.
       return running && !running.signal.aborted
-        ? running.promise.catch(() => {}).then(() => read(signal))
+        ? running.promise.catch(reportLiveRefreshFailure).then(() => read(signal))
         : read(signal);
     },
     invalidate,

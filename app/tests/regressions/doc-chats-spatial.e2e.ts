@@ -1,0 +1,683 @@
+import type { Browser } from "@e2e-dev/web";
+import { expect } from "e2e";
+import {
+  approvalChat,
+  approvalTurns,
+  docLink,
+  fullChat,
+  fullChats,
+  fullTurns,
+  leadJobs,
+  otherChat,
+} from "../fixtures/doc-chats-spatial.ts";
+import { isPhone, spatialTest, stubJson } from "./spatial.ts";
+
+// The owner's rule for Ask Doc (flows B4): on a computer the page never scrolls, however long the chat or whatever
+// card is open. One flush frame holds the chats, the conversation and any lead jobs on hairline seams; each scrolls
+// inside itself and the question box docks at the bottom. A phone keeps the question box above the bottom menu.
+const test = spatialTest();
+type App = { open(path: string): Promise<void>; baseUrl?: string | undefined };
+const fullPath = `/doc-chats?mode=live&id=${fullChat.id}`;
+const computerSizes = [
+  { width: 1024, height: 768 },
+  { width: 1280, height: 720 },
+  { width: 1280, height: 800 },
+  { width: 1440, height: 900 },
+  { width: 1920, height: 1080 },
+];
+const phoneSizes = [
+  { width: 390, height: 844 },
+  { width: 320, height: 568 },
+  { width: 700, height: 900 },
+  { width: 740, height: 390 },
+  { width: 844, height: 390 },
+];
+
+async function stubChats(app: App, browser: Browser, chats = fullChats) {
+  await stubJson(app, browser, /\/api\/engine\/doc\/conversations(\?.*)?$/, {
+    conversations: chats,
+    next_before: null,
+  });
+  await stubJson(app, browser, /\/api\/engine\/doc\/link$/, docLink);
+  await stubJson(app, browser, new RegExp(`/api/engine/doc/conversations/${approvalChat.id}(\\?.*)?$`), {
+    conversation: approvalChat,
+    turns: approvalTurns,
+  });
+  await stubJson(app, browser, new RegExp(`/api/engine/doc/conversations/${otherChat.id}(\\?.*)?$`), {
+    conversation: otherChat,
+    turns: fullTurns.slice(0, 1),
+  });
+  await stubJson(app, browser, new RegExp(`/api/engine/doc/conversations/${fullChat.id}(\\?.*)?$`), {
+    conversation: fullChat,
+    turns: fullTurns,
+    child_jobs: leadJobs,
+  });
+}
+/** Resolves once every finite animation has finished; a working chat's spinner turns for as long as Doc works. */
+function settled(browser: Browser) {
+  return browser.evaluate(async () => {
+    const finite = document
+      .getAnimations()
+      .filter((animation) => animation.effect?.getComputedTiming().iterations !== Number.POSITIVE_INFINITY);
+    await Promise.all(finite.map((animation) => animation.finished.catch(() => null)));
+    return null;
+  });
+}
+async function openFull(app: App, browser: Browser) {
+  await app.open(fullPath);
+  await expect(browser.locator(".doc-chat__turns > li").first()).toBeVisible();
+  await settled(browser);
+}
+
+type DocFit = Awaited<ReturnType<typeof docFit>>;
+function docFit(browser: Browser) {
+  return browser.evaluate(() => {
+    const slot = document.getElementById("appMainSlot");
+    const frame = document.querySelector(".doc-chat-page");
+    const pane = document.querySelector(".doc-chat__scroll");
+    const composer = document.querySelector(".doc-chat__composer");
+    const box = (node: Element | null | undefined) => node?.getBoundingClientRect();
+    const frameBox = box(frame);
+    const paneBox = box(pane);
+    const style = frame ? getComputedStyle(frame) : null;
+    const lastBox = box([...document.querySelectorAll(".doc-chat__turns > li")].at(-1));
+    const composerBox = box(composer);
+    // The bottom of each heading line that runs across the frame: chats, toolbar and lead jobs.
+    const seams = [".doc-chat__chats-head", ".doc-chat__toolbar", ".doc-chat__jobs-head"]
+      .map((selector) => document.querySelector(selector))
+      .filter((node): node is Element => Boolean(node?.checkVisibility()))
+      .map((node) => Math.round(node.getBoundingClientRect().bottom));
+    const panes = [pane, document.querySelector(".doc-chat__chats"), document.querySelector(".doc-chat__lead-jobs")];
+    return {
+      page: document.documentElement.scrollHeight - innerHeight,
+      sideways: document.documentElement.scrollWidth - innerWidth,
+      region: slot ? slot.scrollHeight - slot.clientHeight : 0,
+      frameBottom: frameBox ? frameBox.bottom - innerHeight : Number.POSITIVE_INFINITY,
+      frameRadius: style?.borderTopLeftRadius ?? "",
+      paneHeight: paneBox?.height ?? 0,
+      // The chat opens at its latest turn, which shows whole above the question box.
+      latestShown: Boolean(lastBox && paneBox && lastBox.bottom <= paneBox.bottom + 1 && lastBox.bottom > paneBox.top),
+      composerBottom: composerBox?.bottom ?? 0,
+      composerClear: Boolean(paneBox && composerBox && paneBox.bottom <= composerBox.top + 1),
+      seams,
+      contained: panes.every((node) => !node || getComputedStyle(node).overscrollBehaviorY === "contain"),
+      // A word in a table cell, in a written answer or a visual, that breaks onto a second line away from a hyphen.
+      brokenWords: [...(frame?.querySelectorAll(".doc-chat__table :is(th, td)") ?? [])].flatMap((cell) =>
+        [...cell.childNodes]
+          .filter((child) => child.nodeType === Node.TEXT_NODE)
+          .flatMap((child) =>
+            [...(child.textContent ?? "").matchAll(/[^\s-]+/g)]
+              .filter(({ 0: word, index }) => {
+                const range = document.createRange();
+                range.setStart(child, index);
+                range.setEnd(child, index + word.length);
+                return new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size > 1;
+              })
+              .map(({ 0: word }) => word),
+          ),
+      ),
+      tableScrolls: [...(frame?.querySelectorAll(".doc-chat__table-scroll") ?? [])].map(
+        (node) => getComputedStyle(node).overflowX,
+      ),
+      clipped: [...(frame?.querySelectorAll("button, .btn, h2, .doc-chat__speaker, .doc-chat__job-state") ?? [])]
+        .filter((node) => node.checkVisibility() && node.clientWidth > 1 && node.scrollWidth > node.clientWidth + 1)
+        .map((node) => node.textContent?.trim()),
+    };
+  });
+}
+function expectComputerFits(fit: DocFit, report: string) {
+  expect(fit.page, report).toBeLessThanOrEqual(0);
+  expect(fit.region, report).toBeLessThanOrEqual(0);
+  expect(fit.sideways, report).toBeLessThanOrEqual(0);
+  expect(fit.frameBottom, report).toBeLessThanOrEqual(0);
+  expect(fit.contained, report).toBe(true);
+  expect(fit.clipped, report).toEqual([]);
+  expect(fit.brokenWords, report).toEqual([]);
+  expect(
+    fit.tableScrolls.filter((overflow) => overflow !== "auto"),
+    report,
+  ).toEqual([]);
+}
+
+for (const state of ["new", "full"] as const)
+  test(`B4 Ask Doc fills a computer screen without scrolling in a ${state} chat`, {
+    tags: ["regression", "spatial"],
+    requires: ["browser"],
+    retries: 0,
+  }, async ({ app, browser }) => {
+    if (await isPhone(browser)) return;
+    await stubChats(app, browser);
+    for (const viewport of computerSizes) {
+      await browser.setViewport(viewport);
+      if (state === "full") await openFull(app, browser);
+      else {
+        await app.open("/doc-chats?mode=live");
+        await expect(browser.locator(".doc-chat__empty")).toHaveText("What do you need?");
+        await settled(browser);
+      }
+      const fit = await docFit(browser);
+      const report = `${state} ${viewport.width}x${viewport.height}: ${JSON.stringify(fit)}`;
+      expectComputerFits(fit, report);
+      // One flush bordered frame; its heading lines meet on one seam across the chats, toolbar and lead jobs.
+      expect(fit.frameRadius, report).not.toBe("0px");
+      expect(new Set(fit.seams).size, report).toBe(1);
+      expect(fit.seams.length, report).toBe(state === "full" ? 3 : 2);
+      expect(fit.composerBottom, report).toBeGreaterThanOrEqual(viewport.height - 120);
+      expect(fit.composerClear, report).toBe(true);
+      if (state === "full") {
+        expect(fit.latestShown, report).toBe(true);
+        expect(fit.paneHeight, report).toBeGreaterThanOrEqual(240);
+      }
+    }
+  });
+
+test("B4 Ask Doc keeps long questions, open cards and lead jobs inside a computer screen", {
+  tags: ["regression", "spatial"],
+  requires: ["browser"],
+  retries: 0,
+}, async ({ app, browser }) => {
+  if (await isPhone(browser)) return;
+  await stubChats(app, browser);
+  for (const viewport of [computerSizes[0], computerSizes[1]]) {
+    if (!viewport) continue;
+    await browser.setViewport(viewport);
+    await openFull(app, browser);
+    const fits: Record<string, DocFit> = {};
+    // A save card, a wide table and a wide written table scrolled into the conversation's frame.
+    for (const [name, index] of [
+      ["table", 1],
+      ["save card", 4],
+      ["written table", 7],
+    ] as const) {
+      await browser.evaluate((turn) => {
+        document.querySelectorAll(".doc-chat__turns > li")[turn]?.scrollIntoView({ block: "start" });
+        return null;
+      }, index);
+      fits[name] = await docFit(browser);
+    }
+    await browser.locator(".doc-chat__job-queue .btn").first().click();
+    await expect(browser.locator(".doc-chat__job-detail")).toBeVisible();
+    fits["open job"] = await docFit(browser);
+    // A long question grows the box a few lines at most, never the page.
+    await browser.locator("#docQuestion").fill(Array.from({ length: 40 }, (_, line) => `Demo line ${line}`).join("\n"));
+    fits.typing = await docFit(browser);
+    const composer = await browser.evaluate(
+      () => document.querySelector(".doc-chat__composer")?.getBoundingClientRect().height ?? 0,
+    );
+    for (const [name, fit] of Object.entries(fits)) {
+      const report = `${name} ${viewport.width}x${viewport.height}: ${JSON.stringify(fit)}`;
+      expectComputerFits(fit, report);
+      expect(fit.paneHeight, report).toBeGreaterThanOrEqual(name === "typing" ? 120 : 240);
+    }
+    expect(composer, "typing box height").toBeLessThanOrEqual(viewport.height * 0.4 + 80);
+    await browser.locator("#docQuestion").fill("");
+  }
+});
+
+function phoneFit(browser: Browser) {
+  return browser.evaluate(() => {
+    const page = document.querySelector(".doc-chat-page");
+    const pane = document.querySelector(".doc-chat__scroll")?.getBoundingClientRect();
+    const composer = document.querySelector(".doc-chat__composer")?.getBoundingClientRect();
+    const menu = document.querySelector("nav[aria-label='Primary navigation']");
+    const menuTop =
+      menu && getComputedStyle(menu).position === "fixed" && menu.checkVisibility()
+        ? menu.getBoundingClientRect().top
+        : innerHeight;
+    const visible = (node: Element) => node.checkVisibility() && !node.closest("[aria-hidden='true'], .sr-only");
+    const share = [...(page?.querySelectorAll("button") ?? [])].find(
+      (node) => node.textContent?.trim() === "Share read-only copy",
+    );
+    const shareBox = share?.getBoundingClientRect();
+    const shareHit =
+      shareBox && document.elementFromPoint(shareBox.x + shareBox.width / 2, shareBox.y + shareBox.height / 2);
+    return {
+      // Share read-only copy is on screen and a tap on it lands on it, not on a pane drawn over it.
+      shareReachable: Boolean(share && shareHit && share.contains(shareHit)),
+      sideways: document.documentElement.scrollWidth - innerWidth,
+      composerAboveMenu: Boolean(composer && composer.bottom <= menuTop + 1 && composer.top >= 0),
+      // The conversation keeps a strip of the screen and ends above the question box.
+      paneHeight: pane?.height ?? 0,
+      paneClear: Boolean(pane && composer && pane.bottom <= composer.top + 1),
+      clipped: [...(page?.querySelectorAll("button, .btn, h2, .doc-chat__speaker, .doc-chat__job-state, time") ?? [])]
+        .filter((node) => visible(node) && node.clientWidth > 1 && node.scrollWidth > node.clientWidth + 1)
+        .map((node) => node.textContent?.trim()),
+      small: [
+        ...(page?.querySelectorAll("button, a, input:not([type='file']), select, textarea, summary, [role='button']") ??
+          []),
+      ]
+        // A link inside a sentence keeps its line height (WCAG 2.5.8 inline exception).
+        .filter((node) => visible(node) && !node.closest(".doc-chat__proposal-for"))
+        .filter((node) => {
+          const { width, height } = node.getBoundingClientRect();
+          return width < 44 || height < 44;
+        })
+        .map((node) => node.textContent?.trim() || node.getAttribute("aria-label")),
+    };
+  });
+}
+
+test("B4 Ask Doc reads cleanly on a phone and a small touch screen", {
+  tags: ["regression", "spatial"],
+  requires: ["browser"],
+  retries: 0,
+}, async ({ app, browser }) => {
+  if (!(await isPhone(browser))) return;
+  await stubChats(app, browser);
+  for (const viewport of phoneSizes) {
+    await browser.setViewport(viewport);
+    await openFull(app, browser);
+    await simulateTouch(browser);
+    const fit = await phoneFit(browser);
+    const report = `${viewport.width}x${viewport.height}: ${JSON.stringify(fit)}`;
+    expect(fit.sideways, report).toBeLessThanOrEqual(0);
+    expect(fit.shareReachable, report).toBe(true);
+    expect(fit.composerAboveMenu, report).toBe(true);
+    expect(fit.paneClear, report).toBe(true);
+    // At 320 wide the model, lead jobs and sharing buttons wrap to two toolbar lines.
+    expect(fit.paneHeight, report).toBeGreaterThanOrEqual(
+      viewport.height > 600 ? 160 : viewport.height > 500 ? 120 : 60,
+    );
+    expect(fit.clipped, report).toEqual([]);
+    expect(fit.small, report).toEqual([]);
+    // Lead jobs fold to one line on a phone; opened, they stay inside the screen and leave the toolbar and a
+    // strip of the conversation uncovered.
+    const toggle = browser.locator(".doc-chat__jobs-toggle");
+    await expect(toggle).toBeVisible();
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    const opened = await phoneFit(browser);
+    const jobsReport = `${report} jobs: ${JSON.stringify(opened)}`;
+    expect(opened.sideways, jobsReport).toBeLessThanOrEqual(0);
+    expect(opened.composerAboveMenu, jobsReport).toBe(true);
+    expect(opened.shareReachable, jobsReport).toBe(true);
+    expect(opened.paneClear, jobsReport).toBe(true);
+    expect(opened.paneHeight, jobsReport).toBeGreaterThanOrEqual(48);
+    expect(opened.clipped, jobsReport).toEqual([]);
+    expect(opened.small, jobsReport).toEqual([]);
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  }
+});
+
+test("B4 Ask Doc keeps a drafted question across chat switches", {
+  tags: ["regression", "spatial"],
+  requires: ["browser"],
+  retries: 0,
+}, async ({ app, browser }) => {
+  await stubChats(app, browser);
+  await openFull(app, browser);
+  const draft = "Example draft about the sample lease";
+  await browser.locator("#docQuestion").fill(draft);
+  await app.open(`/doc-chats?mode=live&id=${otherChat.id}`);
+  await expect(browser.locator(".doc-chat__turns > li").first()).toBeVisible();
+  await expect(browser.locator("#docQuestion")).toHaveValue("");
+  await openFull(app, browser);
+  await expect(browser.locator("#docQuestion")).toHaveValue(draft);
+});
+
+for (const [theme, assist] of [
+  ["dark", "off"],
+  ["light", "off"],
+  ["dark", "on"],
+  ["light", "on"],
+] as const)
+  test(`B4 chat rail keeps keyboard focus inside rows in ${theme} with Color Assist ${assist}`, {
+    tags: ["regression", "spatial"],
+    requires: ["browser"],
+    retries: 0,
+  }, async ({ app, browser }) => {
+    if (await isPhone(browser)) return;
+    await browser.setViewport({ width: 1024, height: 768 });
+    await stubChats(app, browser);
+    await openFull(app, browser);
+    await browser.evaluate(
+      ([theme, assist]) => {
+        document.documentElement.dataset.theme = theme;
+        document.documentElement.dataset.colorAssist = assist;
+        return null;
+      },
+      [theme, assist] as const,
+    );
+    await settled(browser);
+    for (const selector of ["#docChats > ul > li > a[aria-current]", "#docChats > ul > li > a:not([aria-current])"]) {
+      const focus = await focusRings(browser, [selector]);
+      expect(focus.failed).toEqual([]);
+      expect(focus.measured).toEqual([selector]);
+      const ring = await browser.evaluate(() => {
+        const node = document.activeElement;
+        if (!node) return null;
+        const style = getComputedStyle(node);
+        return {
+          width: Number.parseFloat(style.outlineWidth),
+          offset: Number.parseFloat(style.outlineOffset),
+          marker: style.boxShadow,
+        };
+      });
+      expect(ring?.width).toBeGreaterThan(0);
+      expect((ring?.offset ?? 0) + (ring?.width ?? 0)).toBeLessThanOrEqual(0);
+      if (selector.includes("[aria-current]") && !selector.includes(":not")) expect(ring?.marker).toContain("inset");
+    }
+  });
+
+for (const [theme, assist] of [
+  ["dark", "off"],
+  ["light", "off"],
+  ["dark", "on"],
+  ["light", "on"],
+] as const)
+  test(`B4 Ask Doc holds WCAG AA contrast in ${theme} with Color Assist ${assist}`, {
+    tags: ["regression", "spatial"],
+    requires: ["browser"],
+    retries: 0,
+  }, async ({ app, browser }) => {
+    await stubChats(app, browser);
+    await stubJson(app, browser, /\/api\/engine\/doc\/records\?/, { records: [] });
+    const phone = await isPhone(browser);
+    if (!phone) await browser.setViewport({ width: 1440, height: 900 });
+    await openFull(app, browser);
+    await browser.evaluate(
+      ([theme, assist]) => {
+        document.documentElement.dataset.theme = theme;
+        document.documentElement.dataset.colorAssist = assist;
+        return null;
+      },
+      [theme, assist] as const,
+    );
+    if (phone) {
+      await browser.locator(".doc-chat__jobs-toggle").click();
+      await browser.locator(".doc-chat__chats-toggle").click();
+      await expect(browser.locator(".doc-chat__chats[data-open]")).toBeVisible();
+    }
+    // Scrolled partway up, the conversation shows both fold cues.
+    await browser.evaluate(() => {
+      document.querySelectorAll(".doc-chat__turns > li")[3]?.scrollIntoView({ block: "center" });
+      return null;
+    });
+    await settled(browser);
+    const open = await docContrast(browser);
+    if (phone) {
+      // The scrim's visible strip is to the right of the drawer.
+      await browser.evaluate(() => {
+        document.querySelector<HTMLElement>(".doc-chat__scrim")?.click();
+        return null;
+      });
+      await expect(browser.locator(".doc-chat__chats[data-open]")).toHaveCount(0);
+    }
+    await browser.locator(".doc-chat__job-queue .btn").first().click();
+    await expect(browser.locator(".doc-chat__job-detail textarea")).toBeVisible();
+    await browser.locator(".doc-chat__job-detail textarea").fill("Example answer for the sample lead");
+    // An emptied subject shows its placeholder.
+    await browser.locator('input[aria-label="Subject"]').fill("");
+    const focus = await focusRings(browser, [
+      "#docQuestion",
+      ".doc-chat__proposal .btn-primary",
+      ".doc-chat__chart-target",
+    ]);
+    await browser.locator('[aria-label="Point Doc at a record"]').click();
+    await expect(browser.locator("dialog.doc-chat__picker[open] input")).toBeVisible();
+    await settled(browser);
+    const picker = await docContrast(browser);
+    await browser.keyboard.press("Escape");
+    await expect(browser.locator("dialog.doc-chat__picker[open]")).toHaveCount(0);
+    // A working turn waiting on the partner's approval.
+    await app.open(`/doc-chats?mode=live&id=${approvalChat.id}`);
+    await expect(browser.locator(".doc-chat__approval")).toBeVisible();
+    await settled(browser);
+    const approval = await docContrast(browser);
+    const states = { open, picker, approval };
+    for (const [state, { text, marks, placeholders }] of Object.entries(states)) {
+      expect(text, `text under 4.5:1 with ${state}`).toEqual([]);
+      expect(marks, `edges under 3:1 with ${state}`).toEqual([]);
+      expect(placeholders, `placeholders under 4.5:1 with ${state}`).toEqual([]);
+    }
+    expect(focus.failed, "focus rings under 3:1 or not shown").toEqual([]);
+    const measured = Object.values(states).flatMap((state) => state.measured);
+    expect(measured, "the open controls were measured").toEqual(
+      expect.arrayContaining([
+        "composer edge",
+        "card edge",
+        "field edge",
+        "table edge",
+        "chosen chat",
+        "conversation fold cue",
+        "chats fold cue",
+        "button edge",
+        "send edge",
+        "placeholder Subject",
+        "primary Approve",
+        "primary Save note",
+        "primary Save draft and open review",
+        "primary Send answer",
+      ]),
+    );
+    expect(focus.measured, "focused controls").toEqual([
+      "#docQuestion",
+      ".doc-chat__proposal .btn-primary",
+      ".doc-chat__chart-target",
+    ]);
+  });
+
+/** Moves keyboard focus onto each control with Tab and reads the ring it paints, on itself or its composer. */
+async function focusRings(browser: Browser, selectors: string[]) {
+  const failed: string[] = [];
+  const measured: string[] = [];
+  for (const selector of selectors) {
+    // Focus starts on the control, then Tab away and Shift+Tab back make it a real keyboard move onto it.
+    await browser.evaluate((target) => {
+      document.querySelector<HTMLElement | SVGElement>(target)?.focus();
+      return null;
+    }, selector);
+    await browser.keyboard.press("Tab");
+    await browser.keyboard.down("Shift");
+    await browser.keyboard.press("Tab");
+    await browser.keyboard.up("Shift");
+    const ring = await browser.evaluate((target) => {
+      const node = document.activeElement;
+      if (!node?.matches(target) || !node.matches(":focus-visible")) return { painted: false, value: 0 };
+      const outlined = [node, node.closest(".doc-chat__composer")].find(
+        (candidate) => candidate && getComputedStyle(candidate).outlineStyle !== "none",
+      );
+      if (!outlined || Number.parseFloat(getComputedStyle(outlined).outlineWidth) <= 0)
+        return { painted: false, value: 0 };
+      const channels = (color: string) => {
+        const probe = document.createElement("canvas").getContext("2d");
+        if (!probe) return [0, 0, 0, 0];
+        probe.fillStyle = "#000";
+        probe.fillStyle = color;
+        probe.clearRect(0, 0, 1, 1);
+        probe.fillRect(0, 0, 1, 1);
+        return [...probe.getImageData(0, 0, 1, 1).data].map((value, index) => (index === 3 ? value / 255 : value));
+      };
+      const backdrop = (element: Element | null): number[] => {
+        if (!element) return channels(getComputedStyle(document.body).backgroundColor);
+        const own = channels(getComputedStyle(element).backgroundColor);
+        if ((own[3] ?? 0) >= 1) return own;
+        const back = backdrop(element.parentElement);
+        const alpha = own[3] ?? 0;
+        return [0, 1, 2].map((channel) => (own[channel] ?? 0) * alpha + (back[channel] ?? 0) * (1 - alpha)).concat(1);
+      };
+      const luminance = (rgb: number[]) => {
+        const [r, g, b] = rgb.slice(0, 3).map((value) => {
+          const c = value / 255;
+          return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * (r ?? 0) + 0.7152 * (g ?? 0) + 0.0722 * (b ?? 0);
+      };
+      const [high, low] = [
+        luminance(channels(getComputedStyle(outlined).outlineColor)),
+        luminance(backdrop(outlined.matches("#docChats > ul > li > a") ? outlined : outlined.parentElement)),
+      ].sort((a, b) => b - a);
+      return { painted: true, value: ((high ?? 0) + 0.05) / ((low ?? 0) + 0.05) };
+    }, selector);
+    if (!ring.painted || ring.value < 3)
+      failed.push(`${selector} ${ring.painted ? ring.value.toFixed(2) : "not shown"}`);
+    else measured.push(selector);
+  }
+  return { failed, measured };
+}
+
+/**
+ * The e2e engine cannot emulate a touch screen, so pointer media rules are rewritten in place: rules for a coarse
+ * pointer and no hover apply, rules for a fine pointer or hover do not. Same-origin sheets and their imports only.
+ */
+function simulateTouch(browser: Browser) {
+  return browser.evaluate(() => {
+    const rewrite = (list: CSSRuleList) => {
+      for (const rule of list) {
+        if (rule instanceof CSSMediaRule) {
+          const text = rule.media.mediaText
+            .replace(/\((?:any-)?pointer:\s*coarse\)|\((?:any-)?hover:\s*none\)/g, "(min-width: 0px)")
+            .replace(/\((?:any-)?pointer:\s*fine\)|\((?:any-)?hover:\s*hover\)/g, "(max-width: 0px)");
+          if (text !== rule.media.mediaText) rule.media.mediaText = text;
+        }
+        if (rule instanceof CSSGroupingRule) rewrite(rule.cssRules);
+        // app-shell.css imports tokens.css, whose fine-pointer rule sets the 32px target.
+        if (rule instanceof CSSImportRule && rule.styleSheet) rewrite(rule.styleSheet.cssRules);
+      }
+    };
+    for (const sheet of document.styleSheets) {
+      try {
+        rewrite(sheet.cssRules);
+      } catch {
+        // Cross-origin font sheets refuse cssRules.
+      }
+    }
+    return null;
+  });
+}
+
+/** Text against what is behind it; the composer, fields, cards, tables, chosen chat and fold cues against their pane. */
+function docContrast(browser: Browser) {
+  return browser.evaluate(() => {
+    const channels = (color: string) => {
+      const probe = document.createElement("canvas").getContext("2d");
+      if (!probe) return [0, 0, 0, 0];
+      probe.fillStyle = "#000";
+      probe.fillStyle = color;
+      probe.clearRect(0, 0, 1, 1);
+      probe.fillRect(0, 0, 1, 1);
+      return [...probe.getImageData(0, 0, 1, 1).data].map((value, index) => (index === 3 ? value / 255 : value));
+    };
+    const over = ([r, g, b, a]: number[], [br, bg, bb]: number[]) => [
+      (r ?? 0) * (a ?? 1) + (br ?? 0) * (1 - (a ?? 1)),
+      (g ?? 0) * (a ?? 1) + (bg ?? 0) * (1 - (a ?? 1)),
+      (b ?? 0) * (a ?? 1) + (bb ?? 0) * (1 - (a ?? 1)),
+      1,
+    ];
+    const backdrop = (node: Element | null): number[] => {
+      if (!node) return channels(getComputedStyle(document.body).backgroundColor);
+      const own = channels(getComputedStyle(node).backgroundColor);
+      return (own[3] ?? 0) >= 1 ? own : over(own, backdrop(node.parentElement));
+    };
+    const luminance = (rgb: number[]) => {
+      const [r, g, b] = rgb.slice(0, 3).map((value) => {
+        const c = value / 255;
+        return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * (r ?? 0) + 0.7152 * (g ?? 0) + 0.0722 * (b ?? 0);
+    };
+    const ratio = (front: number[], back: number[]) => {
+      const [high, low] = [luminance(over(front, back)), luminance(back)].sort((a, b) => b - a);
+      return ((high ?? 0) + 0.05) / ((low ?? 0) + 0.05);
+    };
+    const roots = [document.querySelector(".doc-chat-page"), ...document.querySelectorAll("dialog[open]")].filter(
+      (node): node is Element => Boolean(node),
+    );
+    const pick = (selector: string) =>
+      roots.flatMap((root) => [...root.querySelectorAll(selector)]).filter((node) => node.checkVisibility());
+    const text = pick("*")
+      .filter(
+        (node) =>
+          !node.closest(".sr-only, [aria-hidden='true'], :disabled, [aria-disabled='true'], svg") &&
+          [...node.childNodes].some((child) => child.nodeType === Node.TEXT_NODE && child.textContent?.trim()),
+      )
+      .map((node) => ({ node, value: ratio(channels(getComputedStyle(node).color), backdrop(node)) }))
+      .filter(({ value }) => value < 4.5)
+      .map(({ node, value }) => `${node.textContent?.trim().slice(0, 40)} ${value.toFixed(2)}`);
+    const edge = (node: Element, color: string) => ratio(channels(color), backdrop(node.parentElement));
+    const border = (node: Element, side = "Top") =>
+      getComputedStyle(node).getPropertyValue(`border-${side.toLowerCase()}-color`);
+    const shadow = (node: Element) =>
+      getComputedStyle(node).boxShadow.match(/^(rgb|oklab|color)[^)]*\)/)?.[0] ?? "transparent";
+    // Every bordered button paints its edge, whatever its fill; a quiet button is text and has none.
+    const painted = (node: Element) => {
+      const style = getComputedStyle(node);
+      return (
+        Number.parseFloat(style.borderTopWidth) > 0 &&
+        style.borderTopStyle !== "none" &&
+        (channels(style.borderTopColor)[3] ?? 0) > 0
+      );
+    };
+    const buttons = pick(".btn:not(:disabled, .btn-quiet)");
+    const marks: (readonly [string, number])[] = [
+      ...buttons.map((button) => ["button edge", painted(button) ? edge(button, border(button)) : 0] as const),
+      ...buttons
+        .filter((button) => button.matches(".btn-primary"))
+        .map(
+          (button) =>
+            [`primary ${button.textContent?.trim()}`, painted(button) ? edge(button, border(button)) : 0] as const,
+        ),
+      ...pick(".doc-chat__send:not(:disabled)").map(
+        (button) => ["send edge", painted(button) ? edge(button, border(button)) : 0] as const,
+      ),
+      ...pick(".doc-chat__composer").map((node) => ["composer edge", edge(node, border(node))] as const),
+      ...pick("textarea, select, input:not([type='checkbox'], [type='radio'], [type='file'])")
+        .filter((field) => !field.closest(".doc-chat__composer"))
+        .map((field) => ["field edge", edge(field, border(field))] as const),
+      ...pick(".doc-chat__proposal").map((card) => ["card edge", edge(card, border(card))] as const),
+      ...pick(".doc-chat__table :is(th, td)").map(
+        (cell) => ["table edge", ratio(channels(border(cell, "Bottom")), backdrop(cell))] as const,
+      ),
+      ...pick(".doc-chat__chats a[aria-current]").map(
+        (row) => ["chosen chat", ratio(channels(shadow(row)), backdrop(row))] as const,
+      ),
+      ...pick(".doc-chat__scroll").flatMap((pane) =>
+        (["::before", "::after"] as const)
+          .filter((pseudo) => getComputedStyle(pane, pseudo).display !== "none")
+          .map(
+            (pseudo) =>
+              [
+                "conversation fold cue",
+                ratio(
+                  channels(
+                    getComputedStyle(pane, pseudo)[pseudo === "::before" ? "borderTopColor" : "borderBottomColor"],
+                  ),
+                  backdrop(pane),
+                ),
+              ] as const,
+          ),
+      ),
+      ...pick(".doc-chat__chats, .doc-chat__lead-jobs")
+        .filter((pane) => getComputedStyle(pane, "::after").display !== "none")
+        .map(
+          (pane) =>
+            [
+              `${pane.classList.contains("doc-chat__chats") ? "chats" : "lead jobs"} fold cue`,
+              ratio(channels(getComputedStyle(pane, "::after").borderTopColor), backdrop(pane)),
+            ] as const,
+        ),
+    ];
+    // An empty field's placeholder is read as a hint and holds text contrast.
+    const placeholders = pick("input[placeholder], textarea[placeholder]")
+      .filter(
+        (field): field is HTMLInputElement | HTMLTextAreaElement =>
+          (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) && field.value === "",
+      )
+      .map((field) => ({
+        name: field.getAttribute("aria-label") ?? field.id,
+        value: ratio(channels(getComputedStyle(field, "::placeholder").color), backdrop(field)),
+      }));
+    return {
+      placeholders: placeholders
+        .filter(({ value }) => value < 4.5)
+        .map(({ name, value }) => `${name} ${value.toFixed(2)}`),
+      text: [...new Set(text)],
+      marks: [...new Set(marks.filter(([, value]) => value < 3).map(([name, value]) => `${name} ${value.toFixed(2)}`))],
+      measured: [
+        ...new Set([...marks.map(([name]) => name), ...placeholders.map(({ name }) => `placeholder ${name}`)]),
+      ],
+    };
+  });
+}

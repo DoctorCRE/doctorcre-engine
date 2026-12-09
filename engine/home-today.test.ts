@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
+import { sql } from "kysely";
+import { isolate } from "./home-today.ts";
+import { nextTransaction } from "./next-connection.ts";
 import { isArguments } from "./save-door.ts";
 import { doorTest } from "./test-door.ts";
 
@@ -17,7 +20,7 @@ type TodayBody = {
 	reminders?: Section<{ late: Row[]; upcoming: Row[] }>;
 };
 
-const { db, setup, cleanup, request, save } = doorTest();
+const { db, setup, cleanup, request, save, readerUrl } = doorTest();
 const id = (n: number) =>
 	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const reader: Record<string, string> = { HOME_INBOX_READ_SCHEMA: "next" };
@@ -43,7 +46,7 @@ before(async () => {
 			('${id(3)}', 'company', 'Example Dental', 'referral'), ('${id(4)}', 'person', 'Dr. Example', null),
 			('${id(5)}', 'company', 'Solo Clinic', 'referral'), ('${id(6)}', 'company', 'Prospect Dental', 'referral'),
 			('${id(12)}', 'person', 'Example Assistant', null);
-		insert into app_user (id, slug) values ('${id(1)}', 'joe'), ('${id(2)}', 'dell'), ('${id(12)}', 'claude');
+		insert into app_user (id, slug, is_account_partner) values ('${id(1)}', 'joe', true), ('${id(2)}', 'dell', true), ('${id(12)}', 'claude', default);
 		insert into party_email (party_id, address, label) values ('${id(1)}', 'joe@example.test', 'work'),
 			('${id(4)}', 'dr.example@example.test', 'work'), ('${id(5)}', 'solo@example.test', 'work');
 		insert into party_company (person_id, company_id) values ('${id(4)}', '${id(3)}');
@@ -478,7 +481,8 @@ test("today keeps each Outlook occurrence independently of its review", async (t
 			);
 		},
 	);
-	await t.test("meetings and reminders fail independently", async () => {
+	await t.test("meetings and reminders fail independently", async (t) => {
+		const warnings = t.mock.method(console, "warn", () => {});
 		const cases = [
 			["calendar_agenda", "meetings", "reminders"],
 			["next_partner.next_step", "reminders", "meetings"],
@@ -492,6 +496,10 @@ test("today keeps each Outlook occurrence independently of its review", async (t
 				assert.equal(body[bad]?.state, "unavailable");
 				assert.equal(typeof body[bad]?.reason, "string");
 				assert.deepEqual(body[good], healthy[good]);
+				assert.deepEqual(warnings.mock.calls.at(-1)?.arguments, [
+					"Calendar section unavailable",
+					{ section: bad, failure: "42501" },
+				]);
 			} finally {
 				await db.query(`grant select on ${table} to engine_reader`);
 			}
@@ -524,6 +532,22 @@ test("today keeps each Outlook occurrence independently of its review", async (t
 			},
 		);
 	}
+});
+
+test("an invalid savepoint release fails the read instead of returning partial data", async () => {
+	await assert.rejects(
+		nextTransaction(readerUrl, "read", (tx) =>
+			isolate(
+				tx,
+				async () => {
+					await sql`release savepoint today_section`.execute(tx);
+					return "loaded";
+				},
+				"fallback",
+			),
+		),
+		{ code: "3B001" },
+	);
 });
 
 test("reminder home_item_id does not depend on the inbox page limit", async () => {

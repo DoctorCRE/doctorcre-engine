@@ -1,0 +1,575 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { afterEach, beforeEach, mock, test } from "node:test";
+import { URL } from "node:url";
+import expectedReplay from "../../docs/territory-radar/expected-results.json" with {
+	type: "json",
+};
+import type { RadarSource } from "../../shared/territory-radar.ts";
+import { arcgisPages, readArcgisSource } from "./adapters/arcgis-rest.ts";
+import { civicClerkSignals } from "./adapters/civicclerk.ts";
+import { readHtmlIndexSource } from "./adapters/html-index.ts";
+import { nwfwmdSignals, readNwfwmdSource } from "./adapters/nwfwmd-json.ts";
+import { readRssSource, rssSignals } from "./adapters/rss.ts";
+import { readShpdaSource } from "./adapters/shpda-http.ts";
+import { agendaSignals, createAgendaReader, pdfToText } from "./agenda-text.ts";
+import arcgis from "./fixtures/arcgis-erp.json" with { type: "json" };
+import civicEvents from "./fixtures/civicclerk-events.json" with {
+	type: "json",
+};
+import nwfRows from "./fixtures/nwfwmd-notices.json" with { type: "json" };
+import { createRadarHttp, type RadarSignal } from "./http.ts";
+import "./http.test.ts";
+
+const studioRoot = new URL("./", import.meta.url);
+const fixture = (name: string) =>
+	readFileSync(new URL(`fixtures/${name}`, studioRoot), "utf8");
+
+const newsXml = fixture("google-news.xml").trimEnd();
+const packet = fixture("agenda-packet.txt");
+const sourceDefaults = {
+	corridors: ["bay"],
+	jurisdiction: "Example Bay County",
+	signal_tier: 2,
+	default_confidence: "official",
+} satisfies Pick<
+	RadarSource,
+	"corridors" | "jurisdiction" | "signal_tier" | "default_confidence"
+>;
+const feedSource = {
+	...sourceDefaults,
+	id: "example-news",
+	name: "Example Gazette",
+	adapter: "rss",
+	url: "https://feeds.example.test/google-news.xml",
+	params: { strip_publisher: true },
+	signal_tier: 4,
+	default_confidence: "reported",
+} satisfies RadarSource;
+const clockStart = Date.parse("2027-01-04T02:00:00Z");
+
+beforeEach(() => {
+	mock.method(globalThis, "fetch", () => {
+		throw new Error("Use the recorded HTTP responses");
+	});
+});
+afterEach(() => mock.restoreAll());
+
+function recordedHttp(reply: (request: Request) => Response) {
+	const requests: { url: string; at: number }[] = [];
+	const sleeps: number[] = [];
+	let now = clockStart;
+	const fetcher: typeof fetch = async (input, init) => {
+		const request = new Request(input, init);
+		requests.push({ url: request.url, at: now - clockStart });
+		return reply(request);
+	};
+	const http = createRadarHttp({
+		fetcher,
+		lookup: async () => [{ address: "93.184.216.34" }],
+		now: () => now,
+		sleep: async (ms: number) => {
+			sleeps.push(ms);
+			now += ms;
+		},
+	});
+	return { http, requests, sleeps };
+}
+
+test("CivicClerk prefers the agenda packet and skips unlisted and fileless events", () => {
+	assert.deepEqual(
+		civicClerkSignals({
+			tenant: "examplecofl",
+			category_ids: [39, 32],
+			events: civicEvents,
+		}),
+		[
+			{
+				external_id: "1001:52",
+				title: "Development Review Committee agenda, 2027-01-06",
+				published_at: "2027-01-06T19:00:00Z",
+				source_url: "https://records.example.test/stream/52",
+				pdf: true,
+				tenant: "examplecofl",
+			},
+			{
+				external_id: "1004:71",
+				title: "Planning Board agenda, 2027-01-12",
+				published_at: "2027-01-12T22:00:00Z",
+				source_url: "https://records.example.test/stream/71",
+				pdf: true,
+				tenant: "examplecofl",
+			},
+		],
+	);
+});
+
+test("NWFWMD keeps the replay ERP notices and marks a non-JSON reply shape_changed", async () => {
+	const expected = [
+		{
+			external_id: "NW-2027-0001",
+			title: "ERP Individual: Example Pointe retail outparcels",
+			corridor: "okaloosa",
+			jurisdiction: "Okaloosa County",
+			published_at: "2026-12-29T00:00:00Z",
+		},
+		{
+			external_id: "NW-2027-0004",
+			title: "ERP Exemption: Example Commons stormwater",
+			corridor: "pensacola",
+			jurisdiction: "Escambia County",
+			published_at: "2026-12-31T00:00:00Z",
+		},
+	];
+	assert.deepEqual(nwfwmdSignals({ rows: nwfRows }), expected);
+	const source = {
+		...sourceDefaults,
+		id: "example-nwfwmd",
+		name: "Example District notices",
+		adapter: "nwfwmd-json",
+		url: "https://permits.example.test/api/custom/search/NWRcptNoticesList/",
+		params: {},
+		corridors: ["okaloosa", "pensacola"],
+	} satisfies RadarSource;
+	const replies = [
+		new Response("<html><title>Notices moved</title></html>", {
+			headers: { "content-type": "text/html" },
+		}),
+		Response.json(nwfRows),
+	];
+	const { http, requests } = recordedHttp((request) => {
+		assert.equal(request.url, source.url);
+		assert.match(request.headers.get("accept") ?? "", /application\/json/);
+		const reply = replies.shift();
+		assert.ok(reply, "Unexpected request to the notices endpoint");
+		return reply;
+	});
+	const outcome = await readNwfwmdSource(source, http);
+	assert.partialDeepStrictEqual(outcome, {
+		status: "failed",
+		error_kind: "shape_changed",
+	});
+	assert.deepEqual(outcome.signals, []);
+	const valid = await readNwfwmdSource(source, http);
+	assert.equal(valid.status, "ok");
+	assert.equal(valid.signals.length, expected.length);
+	assert.partialDeepStrictEqual(valid.signals, expected);
+	assert.deepEqual(
+		requests.map(({ url }) => url),
+		[source.url, source.url],
+	);
+});
+
+test("ArcGIS caps replay pages and marks the source truncated while keeping fetched records", async () => {
+	assert.deepEqual(
+		arcgisPages({
+			max_record_count: 2000,
+			page_size: 500,
+			cap_records: 1200,
+			total: 5000,
+		}),
+		{
+			pages: [
+				{ resultOffset: 0, resultRecordCount: 500 },
+				{ resultOffset: 500, resultRecordCount: 500 },
+				{ resultOffset: 1000, resultRecordCount: 200 },
+			],
+			truncated: true,
+		},
+	);
+
+	const layer = "https://gis.example.test/arcgis/rest/services/ERP/MapServer/1";
+	const source = {
+		...sourceDefaults,
+		id: "fdep-erp-nwd",
+		name: "Example Environmental Resource Permits",
+		adapter: "arcgis-rest",
+		url: `${layer}/query`,
+		params: {
+			layer_url: layer,
+			where: "DISTRICT='NWD'",
+			out_fields: ["OBJECTID", "PROJECT_NAME", "CITY", "ZIP5", "RECEIVED_DATE"],
+			page_size: 2,
+			cap_records: 3,
+		},
+	} satisfies RadarSource;
+	const pagesRead: { offset: string | null; size: string | null }[] = [];
+	const { http } = recordedHttp((request) => {
+		const url = new URL(request.url);
+		assert.equal(url.searchParams.get("f"), "json");
+		const endpoint = url.origin + url.pathname;
+		if (endpoint === layer) return Response.json(arcgis.layer);
+		assert.equal(endpoint, source.url);
+		if (url.searchParams.get("returnCountOnly") === "true") {
+			return Response.json(arcgis.count);
+		}
+		assert.equal(url.searchParams.get("returnGeometry"), "false");
+		assert.equal(url.searchParams.get("orderByFields"), "OBJECTID");
+		const page = arcgis.pages[pagesRead.length];
+		assert.ok(page, "ArcGIS requested records after reaching the cap");
+		pagesRead.push({
+			offset: url.searchParams.get("resultOffset"),
+			size: url.searchParams.get("resultRecordCount"),
+		});
+		return Response.json(page);
+	});
+	const outcome = await readArcgisSource(source, http);
+	assert.deepEqual(pagesRead, [
+		{ offset: "0", size: "2" },
+		{ offset: "2", size: "1" },
+	]);
+	assert.partialDeepStrictEqual(outcome, {
+		status: "ok",
+		error_kind: "truncated",
+	});
+	assert.equal(outcome.signals.length, 3);
+});
+
+test("Google News strips publishers without fetching linked articles", async () => {
+	const expected = [
+		{
+			external_id: "CBMiExampleOne",
+			title: "Harbor City Medical Office planned on Nine Mile Rd",
+			published_at: "2027-01-02T14:00:00Z",
+			source_url: "https://news.example.test/harbor-city-medical",
+		},
+		{
+			external_id: "CBMiExampleTwo",
+			title: "County approves rezoning for Example Bay apartments",
+			published_at: "2026-12-30T16:00:00Z",
+			source_url: "https://news.example.test/example-bay-apartments",
+		},
+	];
+	assert.equal(
+		JSON.stringify(rssSignals({ xml: newsXml, strip_publisher: true })),
+		expectedReplay["adapters.google_news"],
+	);
+	const { http, requests } = recordedHttp((request) => {
+		assert.equal(request.url, feedSource.url);
+		return new Response(newsXml, {
+			headers: { "content-type": "application/rss+xml" },
+		});
+	});
+	const outcome = await readRssSource(feedSource, http);
+	assert.deepEqual(
+		requests.map(({ url }) => url),
+		[feedSource.url],
+	);
+	assert.equal(outcome.status, "ok");
+	assert.equal(outcome.signals.length, expected.length);
+	assert.partialDeepStrictEqual(outcome.signals, expected);
+});
+
+test("RSS normalizes offset dates to UTC seconds", () => {
+	const xml =
+		"<rss><channel><item><title>Example clinic plans</title><link>https://news.example.test/clinic</link><pubDate>2027-01-02T08:00:00.123-06:00</pubDate></item></channel></rss>";
+	assert.equal(
+		rssSignals({ xml, strip_publisher: false })[0]?.published_at,
+		"2027-01-02T14:00:00Z",
+	);
+});
+
+test("ArcGIS cadastral sales use the source county and omit owner data", async () => {
+	const source = {
+		...sourceDefaults,
+		id: "floridagio-cadastral",
+		name: "Example cadastral records",
+		adapter: "arcgis-rest",
+		url: "https://gis.example.test/0/query",
+		params: {
+			layer_url: "https://gis.example.test/0",
+			where: "CO_NO = 13 AND DOR_UC = 10",
+			out_fields: ["OBJECTID", "CO_NO", "PARCEL_ID"],
+			page_size: 200,
+			cap_records: 1000,
+		},
+	} satisfies RadarSource;
+	const { http } = recordedHttp((request) => {
+		const url = new URL(request.url);
+		if (url.pathname === "/0") return Response.json({ maxRecordCount: 1000 });
+		assert.equal(
+			url.searchParams.get("where"),
+			"CO_NO = 13 AND DOR_UC = 10 AND SALE_YR1 = 2027",
+		);
+		if (url.searchParams.has("returnCountOnly"))
+			return Response.json({ count: 1 });
+		return Response.json({
+			features: [
+				{
+					attributes: {
+						OBJECTID: 1001,
+						CO_NO: 13,
+						PARCEL_ID: "1234-5678",
+						OWNER_NAME: "Example Owner",
+					},
+				},
+			],
+		});
+	});
+	const outcome = await readArcgisSource(source, http, "2027-01-04T02:00:00Z");
+	assert.equal(outcome.status, "ok");
+	assert.deepEqual(outcome.signals, [
+		{
+			external_id: "1001",
+			title: "Land sale, parcel 1234-5678",
+			source_url:
+				"https://gis.example.test/0/query?f=pjson&objectIds=1001&outFields=OBJECTID%2CCO_NO%2CPARCEL_ID&returnGeometry=false",
+			category: "land_sale",
+			stage: "land_sold",
+			county: "12005",
+		},
+	]);
+});
+
+test("Index and SHPDA readers emit matching links and SHPDA uses HTTP only", async () => {
+	const index = {
+		...sourceDefaults,
+		id: "example-index",
+		name: "Example Bay meeting documents",
+		adapter: "html-index",
+		url: "https://records.example.test/meetings/index.html",
+		params: { link_pattern: "(?:^|/)packets/[^/]+\\.pdf$" },
+	} satisfies RadarSource;
+	const shpda = {
+		...sourceDefaults,
+		id: "shpda-con-announcements",
+		name: "Example SHPDA announcements",
+		adapter: "shpda-http",
+		url: "http://shpda.example.test/Announcements/certificateofneed/conannouncements.aspx",
+		params: {},
+		corridors: ["mobile", "eastern-shore"],
+	} satisfies RadarSource;
+	const { http, requests } = recordedHttp((request) => {
+		switch (request.url) {
+			case index.url:
+				return new Response(fixture("agenda-index.html"));
+			case shpda.url:
+				return new Response(fixture("shpda-announcements.html"));
+			default:
+				throw new Error(`Unexpected request to ${request.url}`);
+		}
+	});
+	const agenda = await readHtmlIndexSource(index, http);
+	const con = await readShpdaSource(shpda, http);
+	assert.deepEqual(
+		requests.map(({ url }) => url),
+		[index.url, shpda.url],
+	);
+	assert.equal(agenda.status, "ok");
+	assert.equal(con.status, "ok");
+
+	const agendaLinks = [
+		[
+			"https://records.example.test/meetings/packets/2027-01-06.pdf",
+			"January 6 agenda packet",
+		],
+		[
+			"https://records.example.test/meetings/packets/2027-01-13.pdf",
+			"January 13 agenda packet",
+		],
+	];
+	const conLinks = [
+		[
+			"http://shpda.example.test/Announcements/certificateofneed/CON-2027-001.pdf",
+			"Example Surgery Center CON application",
+		],
+		[
+			"http://shpda.example.test/Announcements/CONRB/CONRB-2027-01-06.pdf",
+			"January 6 CON Review Board meeting",
+		],
+	];
+	assert.equal(agenda.signals.length, agendaLinks.length);
+	assert.equal(con.signals.length, conLinks.length);
+	assert.partialDeepStrictEqual(
+		agenda.signals,
+		agendaLinks.map(([url, title]) => ({
+			external_id: url,
+			title,
+			source_url: url,
+		})),
+	);
+	assert.partialDeepStrictEqual(
+		con.signals,
+		conLinks.map(([url, title]) => ({
+			external_id: url,
+			title,
+			source_url: url,
+			category: "medical",
+		})),
+	);
+});
+
+test("Collector blocks gated hosts, backs off once on 429, and spaces same-host requests", async () => {
+	const secondFeed = {
+		...feedSource,
+		id: "second-feed",
+		url: "https://feeds.example.test/second.xml",
+	};
+	const otherHost = {
+		...feedSource,
+		id: "other-feed",
+		url: "https://other.example.test/feed.xml",
+	};
+	for (const gate of [402, 403, 200]) {
+		const { http, requests } = recordedHttp((request) => {
+			if (request.url !== feedSource.url) return new Response(newsXml);
+			return new Response(
+				gate === 200
+					? '<html><head><title>Just a moment...</title></head><body><form id="challenge-form"></form></body></html>'
+					: "Access restricted",
+				{ status: gate, headers: { "content-type": "text/html" } },
+			);
+		});
+		const blocked = await readRssSource(feedSource, http);
+		assert.partialDeepStrictEqual(
+			blocked,
+			{
+				status: "failed",
+				error_kind: "blocked",
+			},
+			`Gate status ${gate}`,
+		);
+		assert.deepEqual(blocked.signals, []);
+		await readRssSource(secondFeed, http);
+		assert.equal((await readRssSource(otherHost, http)).status, "ok");
+		assert.deepEqual(
+			requests.map(({ url }) => url),
+			[feedSource.url, otherHost.url],
+		);
+	}
+
+	const throttled = recordedHttp(
+		() => new Response("Too many requests", { status: 429 }),
+	);
+	assert.equal(
+		(await readRssSource(feedSource, throttled.http)).status,
+		"failed",
+	);
+	assert.deepEqual(throttled.sleeps, [30_000]);
+	assert.deepEqual(throttled.requests, [
+		{ url: feedSource.url, at: 0 },
+		{ url: feedSource.url, at: 30_000 },
+	]);
+
+	const ordinary = recordedHttp(() => new Response(newsXml));
+	for (const source of [feedSource, secondFeed]) {
+		assert.equal((await readRssSource(source, ordinary.http)).status, "ok");
+	}
+	assert.deepEqual(
+		ordinary.requests.map(({ url }) => url),
+		[feedSource.url, secondFeed.url],
+	);
+	const [first, second] = ordinary.requests;
+	assert.ok(first && second && second.at - first.at >= 1000);
+});
+
+test("Agenda packets emit numbered development lines and stop at both run PDF limits", async () => {
+	const parent: RadarSignal = {
+		external_id: "1001:52",
+		title: "Development Review Committee agenda, 2027-01-06",
+		published_at: "2027-01-06T19:00:00Z",
+		source_url: "https://records.example.test/stream/52",
+		pdf: true,
+		tenant: "examplecofl",
+	};
+	const lines = agendaSignals({ parent, text: packet });
+	assert.equal(lines.length, 2);
+	assert.partialDeepStrictEqual(lines, [
+		{
+			external_id: "1001:52#2",
+			title: "2. Site plan for Example Bay Medical Office",
+			location_text: "123 Example Road",
+		},
+		{
+			external_id: "1001:52#4",
+			title: "4. Public hearing for Example Bay Apartments",
+			location_text: "456 Example Avenue",
+		},
+	]);
+	assert.equal(
+		lines[0]?.summary?.replace(/\s+/g, " ").trim(),
+		"Two-story building at 123 Example Road. The applicant proposes 12,500 square feet.",
+	);
+	assert.equal(
+		lines[1]?.summary?.replace(/\s+/g, " ").trim(),
+		"The property is at 456 Example Avenue. The proposal includes 240 dwelling units.",
+	);
+	assert.deepEqual(
+		agendaSignals({
+			parent,
+			text: "1. Call to order\n2. Roll call\n3. Adjournment\n",
+		}),
+		[],
+	);
+
+	const extractorCalls: unknown[] = [];
+	assert.equal(
+		await pdfToText(new Uint8Array([1]), async (_file, _args, options) => {
+			extractorCalls.push(options);
+			return { stdout: packet };
+		}),
+		packet,
+	);
+	assert.deepEqual(extractorCalls, [
+		{ timeout: 60_000, maxBuffer: 16 * 1024 * 1024 },
+	]);
+
+	const smallPdf = new Uint8Array(512);
+	const pdfsRequested: string[] = [];
+	const countLimited = createAgendaReader({
+		download: async (url: string) => {
+			pdfsRequested.push(url);
+			return smallPdf;
+		},
+		pdfToText: async () => packet,
+	});
+	for (let i = 1; i <= 151; i++) {
+		const signals = await countLimited({
+			...parent,
+			external_id: `packet-${i}`,
+			source_url: `https://records.example.test/packet-${i}.pdf`,
+		});
+		assert.equal(signals.length, i <= 150 ? 2 : 0, `PDF ${i}`);
+	}
+	assert.equal(pdfsRequested.length, 150);
+	assert.equal(
+		pdfsRequested.at(-1),
+		"https://records.example.test/packet-150.pdf",
+	);
+
+	const bytesRequested: string[] = [];
+	let extracted = 0;
+	const twentyMB = new Uint8Array(20_000_000);
+	const oneByte = new Uint8Array(1);
+	const bytesLimited = createAgendaReader({
+		download: async (url: string) => {
+			bytesRequested.push(url);
+			return url.includes("/large-") ? twentyMB : oneByte;
+		},
+		pdfToText: async () => {
+			extracted++;
+			return packet;
+		},
+	});
+	for (const filename of ["large-1.pdf", "large-2.pdf"]) {
+		const signals = await bytesLimited({
+			...parent,
+			external_id: filename,
+			source_url: `https://records.example.test/${filename}`,
+		});
+		assert.equal(signals.length, 2);
+	}
+	assert.deepEqual(
+		await bytesLimited({
+			...parent,
+			external_id: "over-budget",
+			source_url: "https://records.example.test/over-budget.pdf",
+		}),
+		[],
+	);
+	assert.equal(extracted, 2);
+	assert.deepEqual(bytesRequested, [
+		"https://records.example.test/large-1.pdf",
+		"https://records.example.test/large-2.pdf",
+	]);
+});

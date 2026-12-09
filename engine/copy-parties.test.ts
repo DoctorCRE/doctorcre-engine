@@ -179,6 +179,21 @@ test("people and companies keep their ids and names, a company is no longer an o
 	assert.deepEqual(await rows("select id from app_user"), [{ id: PARTNER }]);
 });
 
+test("a legacy copy preserves which actors were account partners", () =>
+	rolledBack(async () => {
+		await copy(`
+			insert into public.actor (id, slug, kind, display_name)
+			values ('${id(501)}', 'joe', 'human', 'Example Account Partner');
+		`);
+		assert.deepEqual(
+			await rows("select slug, is_account_partner from app_user order by slug"),
+			[
+				{ slug: "joe", is_account_partner: true },
+				{ slug: "partner_one", is_account_partner: false },
+			],
+		);
+	}));
+
 test("each old id maps to the record it became, a merged-away one to where its merges end", async () => {
 	assert.deepEqual(
 		await rows(

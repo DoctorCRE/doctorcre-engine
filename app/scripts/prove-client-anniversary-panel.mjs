@@ -1,3 +1,4 @@
+import { closeProofResource } from './script-errors.ts';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
@@ -60,13 +61,16 @@ export async function prove({origin,expectedCommit,cdpUrl,timeoutMs=30000}) {
     if(await section.getByRole('alert').count())throw insufficient('Anniversary panel read unavailable');
     assert.doesNotMatch(text,/America\/Chicago|\bC[SD]T\b|\bCentral\b/);
     assert.equal(await section.locator('p').filter({hasText:'As of '}).innerText(),`As of ${snapshot.as_of}. Scanned ${snapshot.coverage.scanned}. Skipped invalid ${snapshot.coverage.skipped_invalid}.`);
-    const rows=section.locator('ol > li');
+    const rows=section.locator('tbody > tr');
+    const inWords=day=>new Date(`${day}T12:00:00Z`).toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric',timeZone:'UTC'});
+    const farOff=days=>days===0?'Today':days===1?'Tomorrow':`In ${days} days`;
     assert.equal(await rows.count(),snapshot.rows.length);
     for(let i=0;i<snapshot.rows.length;i++) {
-      const r=snapshot.rows[i],row=rows.nth(i);
+      const r=snapshot.rows[i],row=rows.nth(i),cells=row.locator('td');
       assert.equal(await row.locator('a').nth(0).innerText(),r.client_name);
       assert.equal(await row.locator('a').nth(1).innerText(),r.deal_name);
-      assert.equal(await row.locator('p').innerText(),`Closed ${r.closed_on} · Anniversary ${r.anniversary_on} · ${r.years} years · ${r.days_until} days until`);
+      assert.equal(await cells.nth(2).innerText(),`${inWords(r.anniversary_on)} · ${r.years} years`);
+      assert.equal(await cells.nth(3).innerText(),farOff(r.days_until));
       assert.equal(await row.locator('a').nth(0).getAttribute('href'),`/clients?record=${encodeURIComponent(r.client_id)}`);
       assert.equal(await row.locator('a').nth(1).getAttribute('href'),`/deals?deal=${encodeURIComponent(r.deal_id)}`);
     }
@@ -79,7 +83,11 @@ export async function prove({origin,expectedCommit,cdpUrl,timeoutMs=30000}) {
     if(error.exitCode===78)throw error;
     if(!snapshotObserved || !containing || controller.signal.aborted || error.name==='TimeoutError' || !page || /session|unavailable|sign in/i.test(error.message))throw insufficient('Natural session or observation unavailable');
     throw error;
-  } finally { clearTimeout(timer); await page?.close().catch(()=>{}); await browser?.close().catch(()=>{}); }
+  } finally {
+    clearTimeout(timer);
+    await closeProofResource('Client anniversary proof page close failed', page);
+    await closeProofResource('Client anniversary proof browser close failed', browser);
+  }
 }
 async function main() {
   try {

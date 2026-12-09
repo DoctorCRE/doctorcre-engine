@@ -5,8 +5,7 @@ description: Check strict next-step edits and idempotency receipts when changing
 
 # Strict next-step saves
 
-- `StrictVersion` checks that every committed strict edit uses the step version current at its write. A stale Undo could otherwise overwrite a save the partner never saw.
-- `ReceiptSafety` checks that a key commits at most once. For a request that completes with a receipt already present when it took the key lock, it checks that a matching retry gets the original answer and changed arguments get `key_reuse`. A retry after a lost response could otherwise appear to fail or report another request's result.
+`StrictVersion` protects a partner's newer wording or date from stale Undo. `ReceiptSafety` protects the original result when a response is lost and prevents a key from recording a second effect.
 
 ## Run
 
@@ -33,25 +32,16 @@ Use the disposable PostgreSQL 18 server and synthetic `engine_verify` snapshot f
 )
 ```
 
-A pass ends with TLC finding no error after exploring 1,460 distinct states and all three product tests passing. The tests run the real SQL and save handlers. They exercise the strict date Undo, concurrent receipts and key reuse on the shared save layer, and lifecycle receipt replay after a newer change.
+## Model boundary
 
-## Match the model to the code
+The model starts with one step, one read version and four requests across two keys. The date edit and identical retry share a key with mismatched arguments. A wording edit uses the other key and can observe either version. Writes change one field, versions are relative history positions, and locks last through transaction end. The bound excludes no-op edits, other writers, owner-slot and status rules, receipt visibility, hash collisions and eventual success.
 
-| Model step | Code |
-| --- | --- |
-| `ReadWordingVersion` | A caller reads the latest step `change_id` before sending its edit. The date edit and its retry carry the same earlier `seen_change_id`. |
-| `LockKey`, `ReadReceipt` | `runNextSave` in `engine/next-save.ts` takes the transaction-scoped advisory lock, reads `save_receipt`, and resolves a matching or mismatched `request_hash` before it runs the change. `answerNextSave` in `engine/next-door.ts` wires the step route into this transaction. |
-| `LockStep`, `CheckVersion` | `changeStep` in `engine/next-steps.ts` calls `lockStep` before `checkStepVersion` and `unseenChanges`. `engine/seen-change.ts` reads the history version and checks touched fields. |
-| `Commit`, `RollBack` | `nextTransaction` in `engine/next-connection.ts` commits or aborts the entire save at `READ COMMITTED`. The write, `record_change` trigger and `save_receipt` insert become durable together. `schema/next.sql` gives the receipt key its primary key. |
+Compare the key boundary in [the save layer](../../../engine/next-save.ts), the version boundary in [next steps](../../../engine/next-steps.ts), and the commit boundary in [the connection](../../../engine/next-connection.ts).
 
-The model starts with one existing step and one read version. It explores four requests across two keys. The date edit and its identical retry share a key with a conflicting request. A wording edit uses its own key and can read before or after a committed edit. Each successful write changes one field, and versions are relative positions in the step's history. The retry can race the original request or arrive after it commits, regardless of whether its response arrived. Locks on the step and key last through commit or rollback. The bound covers strict edits. It excludes no-op edits, other row writers, status and owner-slot rules, receipt visibility policies, hash collisions, and eventual success.
+## Failures and sync
 
-## Read a failure
+Expect all three selected product cases to pass. To check the property on a scratch variant, remove the exact version check while retaining `crossed`, or make `ReadReceipt` ignore the receipt captured at lock. The analogous changes in `changeStep` and `runNextSave` must fail product tests. Restore the variants.
 
-TLC prints the invariant name and the shortest trace it found. Use `phase`, `seenVersion`, `history`, `receiptAtLock`, and `reply` to identify the payload and the transaction that won. `LockKey` captures `receiptAtLock` independently of `ReadReceipt`. If the code cannot take a step in the trace, correct the model. If the code can reach it, give the partner-visible outcome and the trace in save terms. Keep the property and file a product issue.
+Read TLC's counterexample against the code. Correct an impossible model transition. For a reachable one, keep the invariant and report the trace and partner-visible outcome.
 
-On scratch variants, removing `strict_version` handling from `changeStep` lets the stale date Undo return `200`. Bypassing the replay return in `runNextSave` makes a retry fail despite an existing receipt. In the model, removing the exact-version comparison while retaining `crossed` breaks `StrictVersion`. In `ReadReceipt`, replace `LET prior == receipt[Key(r)]` with `LET prior == NoReceipt`. TLC reports a `ReceiptSafety` violation when the matching retry returns `version_conflict` despite the committed receipt. Restore the lookup and confirm TLC passes.
-
-## Keep it in step
-
-Code synced at `23241ee49d7cc4c961ddca217ca9ce4ded57797a`. Review changes since that commit to `engine/next-steps.ts`, `engine/next-save.ts`, `engine/next-door.ts`, `engine/next-connection.ts`, `engine/seen-change.ts`, and `schema/next.sql`, plus any new writer of these records. Include the pre-move paths when comparing with the sync commit. Update the mapped action when a guard, lock, snapshot, or transaction boundary changes. Move the sync commit only after confirming the model matches, running the check, and repeating the scratch break. Use pstack `maintain-formal-verification-skill` when several unreviewed changes have accumulated.
+Code synced at `23241ee49d7cc4c961ddca217ca9ce4ded57797a`. Review changes since that commit to `engine/next-steps.ts`, `engine/next-save.ts`, `engine/next-door.ts`, `engine/next-connection.ts`, `engine/seen-change.ts`, and `schema/next.sql`, plus any new writer of these records. Include paths before the Engine move when comparing. Change the sync commit only after reconciling the model, running both checks and verifying that a scratch break fails.

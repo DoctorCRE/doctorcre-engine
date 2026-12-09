@@ -3,6 +3,7 @@ import { sql } from "kysely";
 import { isoMillis, Refusal, refuse } from "./answer.ts";
 import { nextTransaction } from "./next-connection.ts";
 import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
+import { stampNextSave } from "./next-save.ts";
 import {
 	clearable,
 	fit,
@@ -10,6 +11,7 @@ import {
 	isStoredText,
 	isUuid,
 } from "./request-shape.ts";
+import { SaveRefusal } from "./save.ts";
 
 // PostgreSQL rejects NUL and dates JS parses (Feb 31, year 0000, +23:00), yielding a 503.
 const captureRequest = {
@@ -69,6 +71,37 @@ export const invoiceEvidence = new Hono<NextSaveEnv>()
 				return { ...saved, evidence_ref };
 			},
 		);
+	})
+	.get("/invoice-emails/senders", async (c) => {
+		const stamp = c.get("stamp");
+		if (stamp.job !== "mail_capture")
+			return refuse(c, new Refusal(403, "unknown_job"));
+		if (!stamp.for_user)
+			return refuse(c, new Refusal(422, "actor_not_provisioned"));
+		const reader = c.env.DATABASE;
+		if (!reader) return refuse(c, new Refusal(503, "database_unavailable"));
+		try {
+			const rows = await nextTransaction(
+				reader.connectionString,
+				"read",
+				async (tx) => {
+					await stampNextSave(tx, stamp);
+					return tx
+						.selectFrom("invoice_mailbox")
+						.select("address")
+						.orderBy("address")
+						.execute();
+				},
+			);
+			return c.json({ senders: rows.map(({ address }) => address) });
+		} catch (error) {
+			return refuse(
+				c,
+				error instanceof SaveRefusal
+					? error.refusal
+					: new Refusal(503, "database_unavailable"),
+			);
+		}
 	})
 	.get("/invoice-emails", async (c) => {
 		if (c.get("stamp").job !== "lead_stage")

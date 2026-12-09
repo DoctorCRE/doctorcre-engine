@@ -222,7 +222,7 @@ function rowAria(row: Vendor, query: URLSearchParams, phone: boolean, inCategory
     : "";
   const days = date && row.quiet && row.quiet_days !== null ? `· ${row.quiet_days} days` : "";
   const contact = date || (row.quiet ? "No contact yet" : "");
-  const expanded = !phone && !query.has("record");
+  const expanded = !phone;
   const facts = [
     ["Relationship", related],
     ["Category", expanded && !inCategory ? row.recorded_category_label : ""],
@@ -275,13 +275,14 @@ function territoryTiles(markets: VendorRoster["markets"], rows: Vendor[], select
       count: rows.filter((row) => inMarket(row, id)).length,
     })),
   ];
-  return node(
-    "group",
-    counts.map(({ id, label, count }) =>
-      button(`${label} ${count}`, id === selected, [generic(label), generic(String(count))]),
-    ),
-    { name: "Territories" },
-  );
+  // The closed Territories picker names the chosen territory; its choices wait in a popover.
+  const chosen = counts.find(({ id }) => id && id === selected);
+  return chosen
+    ? button(`Territories ${chosen.label} ${chosen.count}`, false, [
+        generic("Territories"),
+        generic(`${chosen.label} ${chosen.count}`),
+      ])
+    : button("Territories");
 }
 
 function tableControls(rows: Vendor[], counted: boolean, relation: string | null, quiet: boolean) {
@@ -321,7 +322,6 @@ export function screenFor(
     live = false,
     light = false,
     afterList = false,
-    reopen = false,
   }: {
     view?: string;
     layout?: "desktop" | "phone";
@@ -332,7 +332,6 @@ export function screenFor(
     live?: boolean;
     light?: boolean;
     afterList?: boolean;
-    reopen?: boolean;
   } = {},
 ) {
   const url = new URL(view, origin);
@@ -400,7 +399,6 @@ export function screenFor(
   const territories = marketsEnabled ? [territoryTiles(roster.markets, placeRows, market)] : [];
   const filters = showRows ? [tableControls(marketRows, inCategory || marketsEnabled, relation, quiet)] : [];
   const sortable = (label: string) => button(label, (sort ?? "relationship") === label.toLowerCase());
-  const wide = !query.has("record");
   const headers = phone
     ? []
     : [
@@ -408,9 +406,9 @@ export function screenFor(
           sortable("Name"),
           generic([
             sortable("Relationship"),
-            ...(!inCategory && wide ? [generic("Category")] : []),
+            ...(!inCategory ? [generic("Category")] : []),
             sortable("Territory"),
-            ...(wide ? [generic("Location")] : []),
+            generic("Location"),
           ]),
           generic("Last contacted"),
           generic("Owner"),
@@ -478,8 +476,6 @@ export function screenFor(
             ["All", "Joe", "Dell"].map((label) => button(label, (owner ?? "all") === label.toLowerCase())),
             { name: "Record scope" },
           ),
-          ...(reopen && !meetings ? [button("Reopen last record")] : []),
-          ...(!meetings ? [button("Views")] : []),
         ],
         { name: "Vendors views" },
       ),

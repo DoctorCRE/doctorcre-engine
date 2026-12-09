@@ -1,3 +1,4 @@
+import { closeProofResource } from './script-errors.ts';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
@@ -29,11 +30,11 @@ export async function prove({ origin, expectedCommit, cdpUrl, timeoutMs = 30000,
       } catch { throw unavailable('Release containment is unproved'); }
     }
     if (!cdpUrl) throw unavailable('Existing signed-in browser required');
-    pendingConnection = Promise.resolve().then(() => engine.connectOverCDP(cdpUrl, { timeout: remaining() })).catch(() => { throw unavailable('Existing signed-in browser unavailable'); });
-    connection = await pendingConnection; controller.signal.throwIfAborted();
+    pendingConnection = Promise.resolve().then(() => engine.connectOverCDP(cdpUrl, { timeout: remaining() }));
+    connection = await pendingConnection.catch(() => { throw unavailable('Existing signed-in browser unavailable'); }); controller.signal.throwIfAborted();
     const context = connection.contexts()[0];
     if (!context) throw unavailable('Existing signed-in context required');
-    pendingPage = Promise.resolve().then(() => context.newPage()).catch(() => { throw unavailable('Existing signed-in page unavailable'); }); page = await pendingPage; controller.signal.throwIfAborted();
+    pendingPage = Promise.resolve().then(() => context.newPage()); page = await pendingPage.catch(() => { throw unavailable('Existing signed-in page unavailable'); }); controller.signal.throwIfAborted();
     page.setDefaultTimeout(remaining());
     let calls = 0;
     await page.route('**/*', route => {
@@ -104,10 +105,8 @@ export async function prove({ origin, expectedCommit, cdpUrl, timeoutMs = 30000,
   } catch (error) { if (controller.signal.aborted) throw unavailable('Total proof deadline exceeded'); throw error; }
   finally {
     clearTimeout(timer); controller.abort();
-    const acquiredPage = page || await pendingPage?.catch(() => undefined);
-    await acquiredPage?.close().catch(() => {});
-    const acquiredConnection = connection || await pendingConnection?.catch(() => undefined);
-    await acquiredConnection?.close().catch(() => {});
+    await closeProofResource('Research attention proof page cleanup failed', page ?? pendingPage);
+    await closeProofResource('Research attention proof connection cleanup failed', connection ?? pendingConnection);
   }
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

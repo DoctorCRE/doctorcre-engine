@@ -195,7 +195,7 @@ test('R2 unknown next step replays exact key and intent; reopened pending form r
 test('R3 superseded park reply preserves newer active state and open detail',async t=>{
  const {page}=await open(t);await detail(page);
  await page.evaluate(async()=>{const {state}=await import('/js/pipeline.js');state.client.patchDealField=async r=>{await new Promise(resolve=>window.releasePark=resolve);return {ok:true,event_id:'old-park',event_recorded_at:'2026-10-04T17:00:01Z'};};});
- await page.locator('.park-options summary').click();await page.locator('#detailParkForm input').fill('Old park');await page.locator('#detailParkForm button').click();
+ await page.locator('button[data-open-park]').click();await page.locator('#detailParkForm input').fill('Old park');await page.locator('#detailParkForm button[type=submit]').click();
  await page.evaluate(async()=>{const {state}=await import('/js/pipeline.js');state.fieldBase.set('d14|operating_state',{id:'new-revive',recorded_at:'2026-10-04T17:00:02Z'});state.deals.get('d14').operating_state='active';state.boardSync.requestRefresh=()=>{};releasePark();});
  await page.waitForTimeout(30);
  assert.equal(await page.evaluate(async()=>(await import('/js/pipeline.js')).state.deals.get('d14').operating_state),'active');
@@ -213,7 +213,7 @@ test('R4 accepted unassigned owner stays null despite a later selector change',a
 async function parkingConflict(page) {
  await detail(page);
  await page.evaluate(async()=>{const {state}=await import('/js/pipeline.js');state.client.patchDealField=async()=>({status:'conflict',conflict:{conflict_id:'synthetic-conflict',field:'operating_state',a:{actor:'joe',recorded_at:'2026-10-04T16:00:00Z',value:{state:'parked',reason:'other',note:'Awaiting landlord'}},b:{actor:'dell',recorded_at:'2026-10-04T17:00:00Z',value:{state:'active',reason:null,note:'Tour booked'}}}});});
- await page.locator('.park-options summary').click();await page.locator('#detailParkForm input').fill('Test conflict');await page.locator('#detailParkForm button').click();await page.waitForFunction(()=>document.querySelector('#conflictDialog').open);
+ await page.locator('button[data-open-park]').click();await page.locator('#detailParkForm input').fill('Test conflict');await page.locator('#detailParkForm button[type=submit]').click();await page.waitForFunction(()=>document.querySelector('#conflictDialog').open);
 }
 test('R5 operating-state conflict renders structured choices and attribution',async t=>{
  const {page}=await open(t);await parkingConflict(page);
@@ -244,7 +244,7 @@ test('R7 detail outages recover automatically and late failure cannot replace an
  assert.doesNotMatch(await page.locator('#panelBody').textContent(),/Updates temporarily unavailable/);
 });
 for(const width of [1440,390]) test('R8 list history has no persistent Undo at '+width,async t=>{
- const {page}=await open(t,{width});await page.locator('#listView').click();
+ const {page}=await open(t,{width});await page.locator('#dealView').selectOption('list');
  assert.equal(await page.locator('[data-id="d14"] [data-undo]').count(),0);
  assert.equal(await page.locator('[data-id="d14"] .auto-move').count(),1,'automatic history remains visible');
 });

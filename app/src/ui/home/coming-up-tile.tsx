@@ -1,5 +1,4 @@
 import { useQuery } from "@tanstack/react-query";
-import { DATES_PREVIEW_LIMIT } from "./bento.ts";
 import { type CriticalDate, comingUp, parseCriticalDates } from "./deal-tiles";
 import { lateDays } from "./sections";
 
@@ -19,113 +18,26 @@ export function useComingUpDates(enabled: boolean, today: string) {
     queryKey: ["home-coming-up"],
     queryFn: ({ signal }) => readDates(signal),
     enabled,
-    // eslint-disable-next-line no-restricted-syntax -- The critical dates read once a minute while visible and online.
-    refetchInterval: () => (navigator.onLine && document.visibilityState === "visible" ? 60_000 : false),
   });
   const rows = dates.data ? comingUp(dates.data, today) : [];
-  return {
-    rows,
-    isPending: dates.isPending,
-    isError: dates.isError,
-    loaded: Boolean(dates.data),
-  };
+  return { rows, isError: dates.isError, loaded: Boolean(dates.data) };
 }
 
-export function CriticalDatesPill({
-  count,
-  loaded,
-  isError,
-  onOpen,
-}: {
-  count: number;
-  loaded: boolean;
-  isError: boolean;
-  onOpen: (opener: HTMLElement) => void;
-}) {
-  if (!loaded || isError || count > 0) return null;
+/** An open critical date in the next 14 days as a Your Moves row; the whole row opens that day on Calendar. */
+export function CriticalDateRow({ date, today }: { date: CriticalDate; today: string }) {
+  const days = lateDays(today, date.day);
   return (
-    <button type="button" className="home-quiet-chip" onClick={(event) => onOpen(event.currentTarget)}>
-      <span className="home-quiet-dot" aria-hidden="true" />
-      <span>No critical dates in next 14d</span>
-    </button>
-  );
-}
-
-export function CriticalDateRows({ rows, today }: { rows: readonly CriticalDate[]; today: string }) {
-  return (
-    <ul className="home-dates-list" aria-label="Upcoming critical dates">
-      {rows.map((row) => {
-        const days = lateDays(today, row.day);
-        return (
-          <li key={row.id}>
-            <a href={`/calendar?day=${row.day}`}>
-              <span className="home-date-urgency" data-urgency={days <= 3 ? "urgent" : days <= 7 ? "soon" : undefined}>
-                {days === 0 ? "Today" : `${days}d`}
-              </span>
-              <span className="home-today-title">{row.kind}</span>
-              <span className="home-today-context">{row.dealName}</span>
-              <time className="home-today-time" dateTime={row.day}>
-                {weekday.format(new Date(row.day))}
-              </time>
-            </a>
-          </li>
-        );
-      })}
-    </ul>
-  );
-}
-
-/** Open critical dates on open deals in the next 14 days; rendered only when non-empty or unavailable. */
-export function ComingUpTile({
-  today,
-  rows,
-  isError,
-  onOpen,
-}: {
-  today: string;
-  rows: readonly CriticalDate[];
-  isError: boolean;
-  onOpen: (opener: HTMLElement) => void;
-}) {
-  if (!rows.length && !isError) return null;
-  const preview = rows.slice(0, DATES_PREVIEW_LIMIT);
-  return (
-    <section
-      className="home-slice home-bento-tile home-span-12 home-coming-up"
-      aria-label="Critical Dates · Next 14 Days"
-    >
-      <header className="home-tile-head">
-        <div className="home-tile-title-group">
-          <h2 tabIndex={-1}>
-            <button type="button" className="home-tile-title-btn" onClick={(event) => onOpen(event.currentTarget)}>
-              Critical Dates · Next 14 Days{" "}
-              {rows.length > 0 && <span className="home-count-pill amber">{rows.length}</span>}
-            </button>
-          </h2>
-        </div>
-        <div className="home-tile-head-actions">
-          <a className="home-tile-door" aria-label="Calendar" href="/calendar">
-            Calendar
-          </a>
-          {rows.length > 0 && (
-            <button type="button" className="home-expand-hint" onClick={(event) => onOpen(event.currentTarget)}>
-              Open all ↗
-            </button>
-          )}
-        </div>
-      </header>
-      {isError && (
-        <p role="status" className="home-tile-status">
-          Coming up unavailable.
-        </p>
-      )}
-      {preview.length > 0 && <CriticalDateRows rows={preview} today={today} />}
-      {rows.length > DATES_PREVIEW_LIMIT && (
-        <button type="button" className="home-tile-foot" onClick={(event) => onOpen(event.currentTarget)}>
-          <span>Showing soonest {preview.length} critical dates</span>
-          <strong>View all {rows.length} →</strong>
-        </button>
-      )}
-    </section>
+    <article className="inbox-row home-date-row" data-row-opens="">
+      <div className="inbox-copy">
+        <h3>
+          <a href={`/calendar?day=${date.day}`}>{date.kind}</a>
+        </h3>
+        <span className="home-tag home-tag-date">Critical date</span>
+        <p className="inbox-why">{date.dealName}</p>
+      </div>
+      <time className={days <= 3 ? "home-edge home-late" : "home-edge"} dateTime={date.day}>
+        {days === 0 ? "Today" : weekday.format(new Date(date.day))}
+      </time>
+    </article>
   );
 }

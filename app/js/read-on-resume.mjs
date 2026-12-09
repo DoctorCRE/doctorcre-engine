@@ -7,9 +7,8 @@ export function mountReadOnResume({ document, refresh }) {
   const read = () => {
     if (reading) { queued = true; return; }
     reading = true;
-    Promise.resolve().then(refresh).catch(() => {
-      // The page's read path renders its own failure. A rejected callback must
-      // not prevent the next return from retrying it.
+    Promise.resolve().then(refresh).catch(error => {
+      if (error?.name !== "AbortError") console.warn("Refresh on return failed", { name: error?.name });
     }).finally(() => {
       reading = false;
       if (queued && document.visibilityState === "visible") {

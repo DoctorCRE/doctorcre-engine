@@ -3,112 +3,37 @@ import { type ReactNode, type RefObject, useLayoutEffect, useRef, useState } fro
 import { createPortal } from "react-dom";
 import { pageScroller, TOUCH_LAYOUT } from "../../../js/touch-layout.js";
 import { mountRecordPanel } from "../record-panel";
-import { ATTENTION_PREVIEW_LIMIT, attentionBreakdown } from "./bento.ts";
-import { dealsAtAGlance, reviewCounts, reviewWeek } from "./deal-tiles";
+import { BoardSnapshot, type SnapshotCount } from "./board-snapshot.tsx";
+import { dealsAtAGlance } from "./deal-tiles";
 
 const sibling = (path: string) => import(new URL(path, import.meta.url).href);
 
-async function readDeals(week: string, signal: AbortSignal) {
+async function readDeals(signal: AbortSignal) {
   // The board's own modules supply its rules, so Home counts exactly as the board does.
-  const [{ createClient }, { sessionFetch }, ...rules] = await Promise.all(
-    ["./client.js", "./private-session.js", "./deal-items.js", "./deal-review-model.js", "./pipeline-model.js"].map(
-      sibling,
-    ),
+  const [{ createClient }, ...rules] = await Promise.all(
+    ["./client.js", "./deal-items.js", "./deal-review-model.js", "./pipeline-model.js"].map(sibling),
   );
-  const read = async (path: string): Promise<unknown> => {
-    const response: Response = await sessionFetch(path, {
-      signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
-    });
-    if (!response.ok) throw Error("Deals unavailable");
-    return response.json();
-  };
-  const [board, review] = await Promise.all([
-    createClient("live", { docContext: false }).then((client: { getBoard: (options: object) => Promise<unknown> }) =>
-      client.getBoard({ workspace: "team", signal }),
-    ),
-    read(`/api/engine/weekly-reviews?week_of=${week}`),
-  ]);
-  return { ...dealsAtAGlance(board, Object.assign({}, ...rules)), review: reviewCounts(review) };
+  const client = await createClient("live", { docContext: false });
+  const board: unknown = await client.getBoard({ workspace: "team", signal });
+  return dealsAtAGlance(board, Object.assign({}, ...rules));
 }
 
 export type HomeDealsData = Awaited<ReturnType<typeof readDeals>>;
 export type AttentionDeal = HomeDealsData["attention"][number];
 
-export function homeDealsQueryKey(today: string) {
-  return ["home-deals", reviewWeek(today)] as const;
-}
-
-export function useHomeDeals(enabled: boolean, today: string) {
-  return useQuery({
-    queryKey: homeDealsQueryKey(today),
-    queryFn: ({ queryKey: [, week], signal }) => readDeals(week, signal),
+export function useHomeDeals(enabled: boolean) {
+  const board = useQuery({
     enabled,
-    // eslint-disable-next-line no-restricted-syntax -- The deals read once a minute while visible and online.
-    refetchInterval: () => (navigator.onLine && document.visibilityState === "visible" ? 60_000 : false),
+    queryKey: ["home-deals"],
+    queryFn: ({ signal }) => readDeals(signal),
   });
-}
-
-export function DealBreakdown({ data, unavailable }: { data: HomeDealsData | undefined; unavailable: boolean }) {
-  const review = data?.review;
-  const counts =
-    review &&
-    [
-      [review.open, "open"],
-      [review.parked, "parked"],
-      [review.national, "national"],
-      [review.prospects, review.prospects === 1 ? "prospect" : "prospects"],
-    ].flatMap(([count, label]) => (count ? [`${count}\u00a0${label}`] : []));
-  if (review?.open === null) counts?.unshift("Open count unavailable");
-  const settled = [
-    review?.closed ? `${review.closed}\u00a0closed or lost` : null,
-    review?.dropped ? `${review.dropped}\u00a0dropped` : null,
-  ].filter(Boolean);
-
-  if (unavailable && !data) {
-    return (
-      <p role="status" className="home-tile-status">
-        Deals unavailable.
-      </p>
-    );
-  }
-  if (!data || !review) return null;
-
-  return (
-    <details className="home-deal-breakdown home-deals" open>
-      <summary>Deal breakdown</summary>
-      {!!counts?.length && (
-        <p className="home-deals-counts">
-          <a href="/deals">{counts.join(" · ")}</a>
-        </p>
-      )}
-      <ul className="home-phases">
-        {data.phases.map((phase) => (
-          <li key={phase.slug}>
-            <a href={`/deals?column=${phase.slug}`}>
-              {phase.label} <span>{phase.count}</span>
-            </a>
-          </li>
-        ))}
-      </ul>
-      {data.missingNextStep > 0 && (
-        <a className="home-deals-line" href="/deals?view=list&filter=no-next-step">
-          {data.missingNextStep} {data.missingNextStep === 1 ? "has" : "have"} no next step
-        </a>
-      )}
-      <a className="home-deals-line" href="/deals?view=review">
-        Monday review{" "}
-        <span>
-          {review.reviewed} of {review.total}
-        </span>
-        {!!settled.length && <small>includes {settled.join(" and ")} this week</small>}
-      </a>
-    </details>
-  );
+  return { data: board.data, isError: board.isError, isPending: board.isPending };
 }
 
 const noAttention: readonly AttentionDeal[] = [];
 
-export function DealsAttention({
+/** The Deals board's counts as a card that opens Deals; it also hosts Home's side record panel. */
+export function DealBoardSnapshot({
   data,
   unavailable,
   isPending,
@@ -116,7 +41,6 @@ export function DealsAttention({
   controller,
   panelRef,
   readItem,
-  onOpenModal,
 }: {
   data: HomeDealsData | undefined;
   unavailable: boolean;
@@ -125,7 +49,6 @@ export function DealsAttention({
   controller: RefObject<ReturnType<typeof mountRecordPanel> | null>;
   panelRef: RefObject<HTMLDialogElement | null>;
   readItem(id: string, signal: AbortSignal): Promise<{ title: string; content: ReactNode } | null>;
-  onOpenModal: (opener: HTMLElement) => void;
 }) {
   const section = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -231,84 +154,32 @@ export function DealsAttention({
     };
   }, [controller, loaded, panelRef, partner, readItem]);
 
-  const attention = data?.attention ?? noAttention;
-  const preview = attention.slice(0, ATTENTION_PREVIEW_LIMIT);
-  const breakdown = data ? attentionBreakdown(attention.length, data.missingNextStep) : "";
+  // The board's active, non-parked Local Deals from Research onward; Active is the other three's sum.
+  const counts: SnapshotCount[] = data
+    ? [
+        ["Active", data.stages.active],
+        ["Negotiating", data.stages.negotiating],
+        ["Site Selection", data.stages.siteSelection],
+        ["Closing Soon", data.stages.closingSoon],
+      ]
+    : [];
 
   return (
     <>
-      <section
-        className="home-slice home-bento-tile home-span-6 home-attention"
-        ref={section}
-        aria-label="Deals Needing Attention"
+      <BoardSnapshot
+        title="Deal Board"
+        icon="deals"
+        href="/deals"
+        status={data ? null : unavailable ? "Deals unavailable." : isPending ? "Loading deals…" : null}
+        note={data && unavailable ? "Counts may be out of date." : null}
+        counts={counts}
+        sectionRef={section}
+        headingRef={heading}
       >
-        <header className="home-tile-head">
-          <div className="home-tile-title-group">
-            <h2 id="home-deal-attention" tabIndex={-1} ref={heading}>
-              <button
-                type="button"
-                className="home-tile-title-btn"
-                onClick={(event) => onOpenModal(event.currentTarget)}
-              >
-                Deals Needing Attention{" "}
-                {data && (
-                  <span className={attention.length ? "home-count-pill amber" : "home-count-pill"}>
-                    {attention.length}
-                  </span>
-                )}
-              </button>
-            </h2>
-          </div>
-          <div className="home-tile-head-actions">
-            <button type="button" hidden ref={reopen} onClick={() => void controller.current?.reopen()}>
-              Reopen record
-            </button>
-            <button type="button" className="home-expand-hint" onClick={(event) => onOpenModal(event.currentTarget)}>
-              Open all ↗
-            </button>
-          </div>
-        </header>
-        {isPending && !data && <p className="home-tile-status">Loading deals…</p>}
-        {unavailable && !data && (
-          <p role="status" className="home-tile-status">
-            Deals unavailable.
-          </p>
-        )}
-        {data && !attention.length && <p className="home-tile-status">No deals need attention.</p>}
-        {preview.length > 0 && (
-          <ul className="home-deals-attention">
-            {preview.map((deal) => {
-              const missing = deal.missingNextStep;
-              return (
-                <li key={deal.id}>
-                  <button
-                    type="button"
-                    id={`home-attention-${deal.id}`}
-                    data-missing={missing || undefined}
-                    aria-haspopup="dialog"
-                    onClick={(event) =>
-                      void controller.current?.openBeside(
-                        { parent: { kind: "deal", id: deal.id } },
-                        event.currentTarget.id,
-                      )
-                    }
-                  >
-                    <span className="home-deal-row-top">
-                      <span className="home-deal-name">{deal.name}</span>
-                      <span className="home-deal-badge">{missing ? "Missing step" : "Needs attention"}</span>
-                    </span>
-                    <span className="home-deal-reason">{deal.reason}</span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-        <button type="button" className="home-tile-foot" onClick={(event) => onOpenModal(event.currentTarget)}>
-          <span>{breakdown || "Deal breakdown & Monday review"}</span>
-          <strong>{attention.length ? `Inspect all ${attention.length} →` : "Open breakdown →"}</strong>
+        <button type="button" hidden ref={reopen} onClick={() => void controller.current?.reopen()}>
+          Reopen record
         </button>
-      </section>
+      </BoardSnapshot>
       {evidence && createPortal(evidence.content, evidence.target)}
     </>
   );

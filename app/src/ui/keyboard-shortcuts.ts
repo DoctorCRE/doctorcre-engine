@@ -1,4 +1,5 @@
 import { navigationItems } from "../../js/routes.js";
+import { reportAppFailure } from "./failure-report.ts";
 import { blocksShortcut } from "./keyboard-input.ts";
 
 // One owner for the app shell's single-key shortcuts: 'g' sequences, '/',
@@ -141,6 +142,22 @@ function renderHelp(root: Document): HTMLDialogElement {
   return dialog;
 }
 
+/** Single keys the shell claims outside text fields; a page that turns typing into input leaves them alone. */
+export function isShellKey(key: string): boolean {
+  return key === "g" || key === "/" || key === "?" || key.toLowerCase() === "n";
+}
+
+/** Tracks the shell's pending 'g'; returns true for the key that finishes that sequence, which the shell owns. */
+export function shellSequenceWatcher(): (event: KeyboardEvent) => boolean {
+  let pendingG: number | null = null;
+  return (event) => {
+    if (MODIFIER_KEYS.has(event.key)) return false;
+    const live = pendingG !== null && event.timeStamp - pendingG < SEQUENCE_MS;
+    pendingG = !live && event.key === "g" && !blocksShortcut(event) ? event.timeStamp : null;
+    return live;
+  };
+}
+
 export function mountKeyboardShortcuts({
   root,
   openSearch,
@@ -239,8 +256,11 @@ const isMac = (win: Window) => /Mac|iPhone|iPad/.test(win.navigator.platform);
 export function hasOpenModal(doc: Document): boolean {
   try {
     if (doc.querySelector("dialog:modal")) return true;
-  } catch {
-    // Synthetic DOM test engines such as jsdom do not implement :modal.
+  } catch (error) {
+    // Some DOM engines do not implement :modal.
+    if (!(doc.defaultView && error instanceof doc.defaultView.DOMException && error.name === "SyntaxError")) {
+      reportAppFailure("Could not check for an open modal.", error);
+    }
   }
   return Boolean(doc.querySelector(ARIA_MODAL_SELECTOR));
 }
@@ -261,109 +281,55 @@ export function isReopenRecordShortcut(event: KeyboardEvent, doc: Document = doc
 
 export type ReopenLastRecordOptions<T> = {
   doc: Document;
-  button: HTMLButtonElement;
+  button?: HTMLButtonElement;
   hostKey: () => string;
   isOpen: () => boolean;
   canReopen?: () => boolean;
   reopen: (record: T) => void;
 };
 
-/** Host-scoped in-memory last-closed record slot backed by a visible button and Cmd+Shift+T. */
+/** Host-scoped in-memory last-closed record slot for Cmd+Shift+T. */
 export function createReopenLastRecord<T>(options: ReopenLastRecordOptions<T>) {
-  const { doc, button } = options;
+  const { doc } = options;
   const win = doc.defaultView;
   let slot: { hostKey: string; record: T } | null = null;
-  let leaving = false;
-
-  button.type = "button";
-  button.hidden = true;
-  button.textContent = "Reopen last record";
-  button.setAttribute("aria-keyshortcuts", win && !isMac(win) ? "Control+Shift+T" : "Meta+Shift+T");
 
   const available = () => {
-    if (!slot || leaving || options.isOpen() || hasOpenModal(doc)) return null;
+    if (!slot || options.isOpen()) return null;
     if (options.canReopen && !options.canReopen()) return null;
     return slot.hostKey === options.hostKey() ? slot : null;
-  };
-
-  const refresh = () => {
-    const nextHidden = !available();
-    if (button.hidden !== nextHidden) button.hidden = nextHidden;
   };
 
   const trigger = () => {
     const current = available();
     if (!current) return false;
     options.reopen(current.record);
-    refresh();
     return true;
   };
 
-  const observer =
-    win && doc.body
-      ? new win.MutationObserver((records) => {
-          if (records.some((record) => record.target !== button)) refresh();
-        })
-      : null;
-  let observing = false;
-  const syncObserver = () => {
-    if (!observer || !doc.body) return;
-    const want = Boolean(slot && !leaving);
-    if (want === observing) return;
-    if (want) {
-      observer.observe(doc.body, {
-        childList: true,
-        subtree: true,
-        attributes: true,
-        attributeFilter: ["open", "aria-modal", "hidden"],
-      });
-    } else {
-      observer.disconnect();
-    }
-    observing = want;
-  };
-
+  // Leads still supplies and refreshes its old header button.
+  const refresh = () => options.button?.remove();
+  refresh();
   const clear = () => {
     slot = null;
-    syncObserver();
-    refresh();
-  };
-
-  const onClick = () => {
-    trigger();
   };
   const onKeydown = (event: KeyboardEvent) => {
     if (isReopenRecordShortcut(event, doc) && trigger()) event.preventDefault();
   };
-  const onPagehide = () => {
-    leaving = true;
-    clear();
-  };
-
-  button.addEventListener("click", onClick);
-  doc.addEventListener("close", refresh, true);
   win?.addEventListener("keydown", onKeydown);
-  win?.addEventListener("pagehide", onPagehide);
+  win?.addEventListener("pagehide", clear);
   win?.addEventListener("doctorcre-session-invalidated", clear);
 
   return {
     remember(record: T, hostKey = options.hostKey()) {
-      leaving = false;
       slot = { hostKey, record };
-      syncObserver();
-      refresh();
     },
     clear,
     refresh,
     dispose() {
-      leaving = true;
-      slot = null;
-      button.hidden = true;
-      syncObserver();
-      button.removeEventListener("click", onClick);
-      doc.removeEventListener("close", refresh, true);
+      clear();
       win?.removeEventListener("keydown", onKeydown);
-      win?.removeEventListener("pagehide", onPagehide);
+      win?.removeEventListener("pagehide", clear);
       win?.removeEventListener("doctorcre-session-invalidated", clear);
     },
   };

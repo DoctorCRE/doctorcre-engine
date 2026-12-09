@@ -15,9 +15,10 @@ export type Check = {
 	reason: string;
 };
 
-const quietHour = new Intl.DateTimeFormat("en-US", {
+const chicagoTime = new Intl.DateTimeFormat("en-US", {
 	timeZone: "America/Chicago",
 	hour: "numeric",
+	minute: "numeric",
 	hourCycle: "h23",
 });
 
@@ -109,27 +110,10 @@ function jobsHeaders(config: ProbeConfig) {
 	};
 }
 
-export async function sample(
+export function samplePublic(
 	config: ProbeConfig,
 	fetcher: typeof fetch,
-	scheduledTime: number,
 ): Promise<Check[]> {
-	const hour = Number(quietHour.format(scheduledTime));
-	const headers = jobsHeaders(config);
-	const jobs =
-		hour >= 1 && hour < 6
-			? ({
-					name: "engine-jobs",
-					ok: null,
-					reason: "skipped_quiet_window",
-				} satisfies Check)
-			: check(
-					"engine-jobs",
-					headers ? endpoint(config.ENGINE_JOBS_ORIGIN, cadencePath) : null,
-					fetcher,
-					cadencePage,
-					headers ?? undefined,
-				);
 	return Promise.all([
 		check(
 			"app-release",
@@ -143,8 +127,39 @@ export async function sample(
 			fetcher,
 			engineHealth,
 		),
+	]);
+}
+
+export async function sample(
+	config: ProbeConfig,
+	fetcher: typeof fetch,
+	scheduledTime: number,
+	recheckJobs = true,
+): Promise<Check[]> {
+	const parts = chicagoTime.formatToParts(scheduledTime);
+	const hour = Number(parts.find(({ type }) => type === "hour")?.value);
+	const minute = Number(parts.find(({ type }) => type === "minute")?.value);
+	const reason =
+		hour >= 1 && hour < 6
+			? "skipped_quiet_window"
+			: minute % 15 !== 0 && !recheckJobs
+				? "skipped_cadence_interval"
+				: null;
+	const headers = jobsHeaders(config);
+	const jobs: Check | Promise<Check> = reason
+		? { name: "engine-jobs", ok: null, reason }
+		: check(
+				"engine-jobs",
+				headers ? endpoint(config.ENGINE_JOBS_ORIGIN, cadencePath) : null,
+				fetcher,
+				cadencePage,
+				headers ?? undefined,
+			);
+	const [publicChecks, jobsCheck] = await Promise.all([
+		samplePublic(config, fetcher),
 		jobs,
 	]);
+	return [...publicChecks, jobsCheck];
 }
 
 export function configured(config: ProbeConfig) {

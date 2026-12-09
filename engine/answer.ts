@@ -25,6 +25,16 @@ const HINTS = {
 	invalid_workbook: "Ask Doc to create a complete Excel workbook.",
 	email_not_stored: "Store the email before attaching its file.",
 	file_not_uploaded: "Upload the file before attaching it.",
+	link_conflict: "Use the deal binding a partner reviewed.",
+	object_mismatch: "Upload the matching file before attaching it.",
+	pdf_text_missing:
+		"Save the PDF page text before sending structured readings.",
+	parsing_sufficient: "Use the lease candidate already read from the PDF text.",
+	extraction_attempted: "Review the existing structured readings.",
+	document_not_lease: "Choose a lease document.",
+	document_not_executed:
+		"Choose a lease signed by both parties with an execution date.",
+	property_unresolved: "Choose a deal property and suites on that property.",
 	already_filed: "Open the existing filing for this file.",
 	predecessor_not_found: "Choose a document on this deal to replace.",
 	predecessor_kind_differs: "Choose a document of the same kind to replace.",
@@ -94,6 +104,8 @@ const HINTS = {
 	email_summary_result_conflict:
 		"The source and generator version already have a different summary result.",
 	version_conflict: "Re-read the record and ask the human before retrying.",
+	revision_read_only:
+		"This generated marketing lesson cannot be edited or retired.",
 	hidden_rows: "This revision has source or scope rows outside your access.",
 	knowledge_source_unavailable: "Use a source you can access.",
 	knowledge_concept_links_unavailable:
@@ -101,6 +113,10 @@ const HINTS = {
 	lesson_supersession_unavailable: "Remove predecessor items from this lesson.",
 	playbook_unavailable: "Open a deal with an approved workflow.",
 	preview_changed: "Prepare a new preview before releasing this copy.",
+	deal_not_found: "Choose an existing deal.",
+	invalid_amount: "Enter a positive amount with up to two decimal places.",
+	payments_exceed_gross: "The installments would exceed the recorded gross.",
+	invoice_date_in_future: "Use today or an earlier invoice date.",
 	invoice_not_found: "Choose an invoice with a commission payment.",
 	invoice_not_unpaid: "Choose an invoiced payment that is still unpaid.",
 	invoice_already_paid:
@@ -252,7 +268,8 @@ function objectIn(text: string): Record<string, unknown> | undefined {
 		return parsed && typeof parsed === "object" && !Array.isArray(parsed)
 			? (parsed as Record<string, unknown>)
 			: undefined;
-	} catch {
+	} catch (error) {
+		if (!(error instanceof SyntaxError)) throw error;
 		return undefined;
 	}
 }
@@ -350,7 +367,9 @@ export type Verb =
 	| "read-deal-document-text"
 	| "read-deal-email-thread"
 	| "read-deal-tour"
+	| "read-lease-candidate"
 	| "read-deal-workflow-playbook"
+	| "read-held-invoices"
 	| "read-home-card"
 	| "read-home-drop-reasons"
 	| "read-home-inbox-v5"

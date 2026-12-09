@@ -1,0 +1,461 @@
+import { Hono } from "hono";
+import { type Expression, sql, type Transaction } from "kysely";
+import {
+	jsonArrayFrom,
+	jsonBuildObject,
+	jsonObjectFrom,
+} from "kysely/helpers/postgres";
+import { isCalendarDate } from "../calendar-date.ts";
+import { nextPartnerRead } from "../next-connection.ts";
+import type { DB } from "../next-database.d.ts";
+import { asText, DATABASE_UNAVAILABLE, type DatabaseEnv } from "../reader.ts";
+import { isUuid } from "../uuid.ts";
+
+type QueueEnv = DatabaseEnv & {
+	Bindings: {
+		POST_MEDIA?: {
+			get(key: string): Promise<Pick<R2ObjectBody, "body"> | null>;
+		};
+	};
+};
+
+function isMonday(week: string | undefined): week is string {
+	return (
+		isCalendarDate(week) &&
+		!week.startsWith("0000-") &&
+		new Date(`${week}T00:00:00Z`).getUTCDay() === 1
+	);
+}
+
+function accountsWithOwners(db: Transaction<DB>) {
+	return db
+		.selectFrom("social_account as a")
+		.innerJoin("party as owner", "owner.id", "a.owner_party_id")
+		.leftJoin("app_user as owner_user", "owner_user.id", "owner.id")
+		.select((eb) =>
+			jsonBuildObject({
+				id: eb.ref("owner.id"),
+				slug: eb.ref("owner_user.slug"),
+				name: eb.ref("owner.name"),
+			}).as("owner"),
+		);
+}
+
+function readPartners(db: Transaction<DB>, self: string) {
+	return db
+		.selectFrom("party as owner")
+		.leftJoin("app_user as owner_user", "owner_user.id", "owner.id")
+		.select(["owner.id", "owner_user.slug", "owner.name"])
+		.select((eb) => eb("owner.id", "=", self).as("is_self"))
+		.where((eb) =>
+			eb.or([
+				eb("owner_user.is_account_partner", "=", true),
+				eb.and([
+					eb("owner.kind", "=", "company"),
+					eb.exists(
+						eb
+							.selectFrom("social_account")
+							.select("id")
+							.whereRef("owner_party_id", "=", "owner.id"),
+					),
+				]),
+			]),
+		)
+		.orderBy("is_self", "desc")
+		.orderBy(sql`owner.kind = 'company'`)
+		.orderBy("owner.name")
+		.orderBy("owner.id")
+		.execute();
+}
+
+function postsWithLatestText(db: Transaction<DB>) {
+	return accountsWithOwners(db)
+		.innerJoin("post as p", "p.social_account_id", "a.id")
+		.leftJoinLateral(
+			(eb) =>
+				eb
+					.selectFrom("post_text")
+					.select(["version", "body"])
+					.whereRef("post_id", "=", "p.id")
+					.orderBy("version", "desc")
+					.limit(1)
+					.as("latest_text"),
+			(join) => join.onTrue(),
+		)
+		.select([
+			"a.handle as account_handle",
+			sql<boolean>`knowledge_partner() is not null and
+				(owner.id = knowledge_partner() or owner.kind = 'company')`.as(
+				"can_review",
+			),
+		]);
+}
+
+async function readPosts(
+	db: Transaction<DB>,
+	startsAt: Expression<string>,
+	endsAt: Expression<string>,
+) {
+	const posts = await postsWithLatestText(db)
+		.select([
+			"p.id",
+			"p.social_account_id",
+			"p.platform",
+			"p.format",
+			"p.status",
+			"p.reason",
+			"p.approval_mode",
+			"p.approval_reasons",
+			"p.rotation_override_note",
+			"p.external_publisher",
+			"latest_text.version",
+			"latest_text.body",
+		])
+		.select((eb) => [
+			asText(eb.ref("p.scheduled_at")).$notNull().as("scheduled_at"),
+			asText(eb.ref("p.published_at")).as("published_at"),
+			asText(eb.ref("p.paused_at")).as("paused_at"),
+			sql<boolean>`p.status = 'scheduled' and p.paused_at is null
+				and exists (select from post_review r where r.post_id = p.id
+					and r.outcome = 'approved' and r.text_version = latest_text.version)
+				and not exists (select from post_visual_revision r where r.post_id = p.id and r.status = 'open')`.as(
+				"approved_latest",
+			),
+			jsonArrayFrom(
+				eb
+					.selectFrom("post_visual_revision as v")
+					.select([
+						"v.id",
+						"v.position",
+						"v.document_id",
+						"v.status",
+						"v.note",
+						"v.annotations",
+						"v.replaced_document_id",
+						"v.requested_at",
+						"v.resolved_at",
+					])
+					.whereRef("v.post_id", "=", "p.id")
+					// Every open request, and the latest resolved one on each slide.
+					.where((eb) =>
+						eb.or([
+							eb("v.status", "=", "open"),
+							eb.not(
+								eb.exists(
+									eb
+										.selectFrom("post_visual_revision as later")
+										.whereRef("later.post_id", "=", "v.post_id")
+										.whereRef("later.position", "=", "v.position")
+										.where("later.status", "=", "resolved")
+										.where(
+											sql<boolean>`(later.resolved_at, later.id) > (v.resolved_at, v.id)`,
+										),
+								),
+							),
+						]),
+					)
+					.orderBy("v.requested_at", "desc")
+					.orderBy("v.id"),
+			).as("visual_revisions"),
+			jsonArrayFrom(
+				eb
+					.selectFrom("post_media as m")
+					.innerJoin("document as d", "d.id", "m.document_id")
+					.select([
+						"m.position",
+						"m.document_id",
+						"m.content_type as media_type",
+						"d.name as filename",
+					])
+					.whereRef("m.post_id", "=", "p.id")
+					.orderBy("m.position"),
+			).as("media"),
+			jsonObjectFrom(
+				eb
+					.selectFrom("design_template")
+					.select(["id", "name", "format", "is_approved"])
+					.whereRef("id", "=", "p.design_template_id"),
+			).as("template"),
+			jsonObjectFrom(
+				eb
+					.selectFrom("idea as i")
+					.select([
+						"i.id",
+						"i.angle",
+						"i.hook",
+						"i.pillar",
+						"i.is_exploration",
+						"i.builds_on_idea_id",
+						"i.what_changed",
+					])
+					.select((eb) =>
+						jsonArrayFrom(
+							eb
+								.selectFrom("idea_source as s")
+								.leftJoinLateral(
+									(eb) =>
+										eb
+											.selectFrom("knowledge_revision as r")
+											.select("r.title")
+											.whereRef("r.item_id", "=", "s.item_id")
+											.where("r.status", "in", ["approved", "retired"])
+											.orderBy("r.version", "desc")
+											.limit(1)
+											.as("latest_revision"),
+									(join) => join.onTrue(),
+								)
+								.select(["s.item_id", "s.spike_key", "latest_revision.title"])
+								.whereRef("s.idea_id", "=", "i.id")
+								.orderBy("s.item_id")
+								.orderBy("s.spike_key"),
+						).as("sources"),
+					)
+					.whereRef("i.id", "=", "p.idea_id"),
+			).as("idea"),
+			jsonArrayFrom(
+				eb
+					.selectFrom("post_quality_check as q")
+					.distinctOn("q.check_kind")
+					.select([
+						"q.check_kind",
+						"q.provider",
+						"q.attempt",
+						"q.result",
+						"q.word_count",
+						"q.findings",
+					])
+					.select((eb) => [
+						eb.cast<number | null>("q.score", "double precision").as("score"),
+						eb
+							.cast<number | null>("q.threshold", "double precision")
+							.as("threshold"),
+					])
+					.whereRef("q.post_id", "=", "p.id")
+					.where("q.text_version", "=", (eb) =>
+						eb.fn.coalesce(
+							eb
+								.selectFrom("post_quality_check as latest_check")
+								.select("latest_check.text_version")
+								.whereRef("latest_check.post_id", "=", "p.id")
+								.whereRef(
+									"latest_check.text_version",
+									"=",
+									"latest_text.version",
+								)
+								.limit(1),
+							eb.val(1),
+						),
+					)
+					.orderBy("q.check_kind")
+					.orderBy("q.attempt", "desc"),
+			).as("quality_checks"),
+		])
+		.where("p.scheduled_at", ">=", startsAt)
+		.where("p.scheduled_at", "<", endsAt)
+		.orderBy("p.scheduled_at")
+		.orderBy("p.id")
+		.execute();
+	return posts.map(({ version, body, ...post }) => ({
+		...post,
+		text: version === null || body === null ? null : { version, body },
+	}));
+}
+
+async function readLinkedInDay7(db: Transaction<DB>, asOf: Expression<string>) {
+	const posts = await postsWithLatestText(db)
+		.select("p.id as post_id")
+		.select((eb) => [
+			asText(eb.ref("p.published_at")).$notNull().as("published_at"),
+			sql<string>`coalesce(left(latest_text.body, 140), '')`.as("text_preview"),
+			eb
+				.exists(
+					eb
+						.selectFrom("measurement")
+						.select("metric")
+						.whereRef("post_id", "=", "p.id")
+						.where("source", "=", "entered_by_hand"),
+				)
+				.as("has_hand_entry"),
+			jsonArrayFrom(
+				eb
+					.selectFrom("platform_metric as r")
+					.leftJoinLateral(
+						(eb) =>
+							eb
+								.selectFrom("measurement as m")
+								.select([
+									"m.value",
+									"m.not_measured_reason",
+									"m.source",
+									"m.taken_at",
+								])
+								.whereRef("m.post_id", "=", "p.id")
+								.whereRef("m.metric", "=", "r.metric")
+								.where(
+									"m.taken_at",
+									"<=",
+									sql<string>`p.published_at + interval '168 hours'`,
+								)
+								.orderBy("m.taken_at", "desc")
+								.orderBy(sql`(m.source = 'entered_by_hand')`, "desc")
+								.orderBy(sql`m.value is null`)
+								.orderBy("m.source")
+								.limit(1)
+								.as("reading"),
+						(join) => join.onTrue(),
+					)
+					.select([
+						"r.metric",
+						"reading.not_measured_reason",
+						"reading.source",
+						"reading.taken_at",
+					])
+					.select((eb) =>
+						eb
+							.cast<number | null>("reading.value", "double precision")
+							.as("value"),
+					)
+					.where("r.platform", "=", "linkedin")
+					.whereRef("r.reported_since", "<=", "p.published_at")
+					.orderBy("r.metric"),
+			).as("readings"),
+		])
+		.where("p.platform", "=", "linkedin")
+		.where("p.status", "=", "published")
+		.where("p.published_at", ">=", sql<string>`${asOf} - interval '28 days'`)
+		.where("p.published_at", "<=", sql<string>`${asOf} - interval '168 hours'`)
+		.orderBy("p.published_at", "desc")
+		.orderBy("p.id")
+		.execute();
+	return posts.map((post) => ({
+		...post,
+		day_7_complete:
+			post.readings.length === 6 &&
+			post.readings.every(({ value }) => value !== null),
+	}));
+}
+
+function readDetectorSummary(db: Transaction<DB>, endsAt: Expression<string>) {
+	return db
+		.selectFrom(
+			db
+				.selectFrom("post as p")
+				.innerJoin("post_quality_check as q", "q.post_id", "p.id")
+				.distinctOn("q.post_id")
+				.select("q.result")
+				.where(
+					"p.scheduled_at",
+					">=",
+					sql<string>`${endsAt} - interval '30 days'`,
+				)
+				.where("p.scheduled_at", "<", endsAt)
+				.where("q.check_kind", "=", "ai_writing_detector")
+				.where("q.text_version", "=", 1)
+				.orderBy("q.post_id")
+				.orderBy("q.attempt", "desc")
+				.as("detector"),
+		)
+		.select([
+			sql<number>`count(*)::float8`.as("total_checked"),
+			sql<number>`(count(*) filter (where result = 'passed'))::float8`.as(
+				"passed",
+			),
+			sql<number>`(count(*) filter (where result = 'flagged'))::float8`.as(
+				"flagged",
+			),
+			sql<number>`(count(*) filter (where result = 'not_scored_short'))::float8`.as(
+				"not_scored_short",
+			),
+		])
+		.executeTakeFirstOrThrow();
+}
+
+export const partnerMarketingQueue = new Hono<QueueEnv>().get(
+	"/marketing/queue",
+	async (c) => {
+		const week = c.req.query("week");
+		if (!isMonday(week)) return c.json({ error: "invalid_week" }, 400);
+		const database = c.env.DATABASE;
+		if (!database) return c.json(DATABASE_UNAVAILABLE, 503);
+		const queue = await nextPartnerRead(
+			database.connectionString,
+			c.get("partner").slug,
+			async (db, owner) => {
+				if (!owner) return;
+				const partner = await db
+					.selectFrom("app_user")
+					.select("id")
+					.where("id", "=", owner)
+					.where("is_account_partner", "=", true)
+					.executeTakeFirst();
+				if (!partner) return;
+				const startsAt = sql<string>`${week}::date::timestamp at time zone 'America/Chicago'`;
+				const endsAt = sql<string>`(${week}::date + 7)::timestamp at time zone 'America/Chicago'`;
+				return {
+					week_start: week,
+					partners: await readPartners(db, owner),
+					accounts: await accountsWithOwners(db)
+						.select(["a.id", "a.platform", "a.handle"])
+						.orderBy("a.platform")
+						.orderBy("a.handle")
+						.execute(),
+					posts: await readPosts(db, startsAt, endsAt),
+					linkedin_day_7: await readLinkedInDay7(
+						db,
+						sql<string>`least(now(), ${endsAt})`,
+					),
+					detector_summary: await readDetectorSummary(db, endsAt),
+				};
+			},
+		);
+		return queue ? c.json(queue) : c.json({ error: "unknown_owner" }, 400);
+	},
+);
+
+partnerMarketingQueue.get("/marketing/media/:documentId", async (c) => {
+	const id = c.req.param("documentId");
+	if (!isUuid(id)) return c.json({ error: "not_found" }, 404);
+	const database = c.env.DATABASE;
+	if (!database) return c.json(DATABASE_UNAVAILABLE, 503);
+	const document = await nextPartnerRead(
+		database.connectionString,
+		c.get("partner").slug,
+		(db) =>
+			db
+				.selectFrom("document as d")
+				.select("d.r2_key")
+				.select((eb) => eb.ref("d.content_type").$notNull().as("content_type"))
+				.where("d.id", "=", id)
+				.where("d.r2_bucket", "=", "post_media")
+				.where("d.content_type", "is not", null)
+				// A slide replaced after a redraw request stays viewable beside its replacement.
+				.where((eb) =>
+					eb.or([
+						eb.exists(
+							eb
+								.selectFrom("post_media as m")
+								.whereRef("m.document_id", "=", "d.id"),
+						),
+						eb.exists(
+							eb
+								.selectFrom("post_visual_revision as r")
+								.whereRef("r.document_id", "=", "d.id"),
+						),
+					]),
+				)
+				.where(sql<boolean>`knowledge_partner() is not null`)
+				.executeTakeFirst(),
+	);
+	if (!document) return c.json({ error: "not_found" }, 404);
+	const bucket = c.env.POST_MEDIA;
+	if (!bucket) return c.json(DATABASE_UNAVAILABLE, 503);
+	const file = await bucket.get(document.r2_key);
+	if (!file) return c.json({ error: "not_found" }, 404);
+	return new Response(file.body, {
+		headers: {
+			"Content-Type": document.content_type,
+			"Cache-Control": "private, no-store",
+			"X-Content-Type-Options": "nosniff",
+		},
+	});
+});

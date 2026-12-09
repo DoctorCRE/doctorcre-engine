@@ -58,21 +58,18 @@ for (const width of [1440, 390]) test(`V01 vendor search destination keeps Vendo
   assert.equal(clientContext.label, 'Clients');
   assert.deepEqual(errors, []);
 });
-for(const width of [1440,390])test(`W5 rendered directories, and a vendor card beside the table or over it on a phone, at ${width}px`,async t=>{
+for(const width of [1440,390])test(`W5 rendered directories, and a vendor card covering the screen as a dialog, at ${width}px`,async t=>{
   const h=await open(t,width),{page}=h;await page.goto(origin+'/vendors?all=true&mode=live', {waitUntil:'domcontentloaded'});await page.waitForSelector('.record-row').catch(async e=>{assert.fail(JSON.stringify({errors:h.errors,body:await page.locator('main').innerText()}));});
   assert.doesNotMatch(await page.locator('.record-row').first().innerText(), /Yours|Proven|Not recorded/);
   assert.equal(await page.locator('#pager').count(),0);assert.doesNotMatch(await page.locator('main').innerText(),/Checked a while ago|About this list|source|No filters|read again/i);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   await page.screenshot({animations:'disabled',path:`out/test-artifacts/w5/vendors-${width}.png`});
   await page.locator('.record-row').first().click();await page.waitForSelector('.relationship-section');
-  const phone=width<768;
-  assert.equal(await page.locator('#recordPanel').getAttribute('role'),phone?'dialog':'complementary');assert.equal(await page.locator('#appShell').evaluate(el=>el.inert),phone);
+  // A vendor opens as a full-screen focus view; the table behind it is out of reach until Escape.
+  assert.equal(await page.locator('#recordPanel').getAttribute('role'),'dialog');assert.equal(await page.locator('#appShell').evaluate(el=>el.inert),true);
   const box=await page.locator('#recordPanel').boundingBox();
-  if(phone)assert.ok(box.width>=width*.95,'the card takes the phone screen');
-  else{
-    assert.ok(box.width<width*.35,'the card sits beside the table');
-    assert.equal(await page.locator('.record-row').first().evaluate(row=>{const r=row.getBoundingClientRect();return row.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));}),true,'the table stays in reach');
-  }await page.screenshot({animations:'disabled',path:`out/test-artifacts/w5/vendor-overview-${width}.png`});
+  assert.ok(box.width>=width*.95,'the card takes the screen');
+  await page.screenshot({animations:'disabled',path:`out/test-artifacts/w5/vendor-overview-${width}.png`});
   const head=await page.locator('#recordTitle').boundingBox();assert.ok(head.y>=box.y && head.y+head.height<box.y+box.height);
   assert.match(await page.locator('#recordBody').innerText(),/Loan programs|Introductions made|Suggested introductions/);
   assert.equal(await page.locator('[data-details-key="intro-demo-intro"] .entry-detail').isVisible(),false);
@@ -106,7 +103,7 @@ test('an old market bookmark opens the vendor tiles, and a vendor from there ope
   assert.equal(new URL(page.url()).search, '');
   await page.locator('a.directory-tile', { hasText: 'All vendors' }).click();
   await page.locator('.record-row').first().click();
-  await page.getByRole('complementary').waitFor();
+  await page.getByRole('dialog').waitFor();
   await page.keyboard.press('Escape');
   assert.equal(await page.locator('#recordPanel').isVisible(), false);
 });
@@ -120,12 +117,12 @@ test('W5 filters, traversal and autonomous refresh recover without losing search
   await page.locator('[data-column-sort="territory"]').click();await resetRead;
   await page.waitForFunction(()=>document.querySelectorAll('.record-row').length>=25 && document.querySelector('#resultSummary').textContent.startsWith('62 '));
   assert.equal(await page.locator('[data-column-sort="relationship"]').getAttribute('aria-pressed'),'true');
-  await page.evaluate(()=>{document.getElementById('appMainSlot').scrollTo(0,1e6);scrollTo(0,1e6);});await page.waitForFunction(()=>document.querySelectorAll('.record-row').length>25);const search=await page.locator('.search-dock').boundingBox(),mainTop=await page.locator('#appMainSlot').evaluate(n=>n.getBoundingClientRect().top);assert.ok(search.y>=mainTop&&search.y<mainTop+16);assert.ok(search.height<60);assert.doesNotMatch(page.url(),/page=/);
+  await page.evaluate(()=>{document.getElementById('listRegion').scrollTo(0,1e6);scrollTo(0,1e6);});await page.waitForFunction(()=>document.querySelectorAll('.record-row').length>25);const search=await page.locator('.search-dock').boundingBox(),mainTop=await page.locator('#appMainSlot').evaluate(n=>n.getBoundingClientRect().top);assert.ok(search.y>=mainTop&&search.y<mainTop+16);assert.ok(search.height<60);assert.doesNotMatch(page.url(),/page=/);
   // Scrolling loads the next page only once the search's first page is the list on screen.
   const searchRead=page.waitForResponse(response=>{const url=new URL(response.url());return url.pathname==='/api/v1/business/vendors' && url.searchParams.get('q')==='Demo' && (url.searchParams.get('page')||'1')==='1';});
   await page.locator('#searchInput').fill('Demo');await page.clock.fastForward(400);await searchRead;
   await page.waitForFunction(()=>location.search.includes('q=Demo') && document.querySelectorAll('.record-row').length===25 && document.querySelector('#listRegion').getAttribute('aria-busy')==='false');
-  await page.evaluate(()=>{document.getElementById('appMainSlot').scrollTo(0,1e6);scrollTo(0,1e6);});await page.waitForFunction(()=>document.querySelectorAll('.record-row').length>25);
+  await page.evaluate(()=>{document.getElementById('listRegion').scrollTo(0,1e6);scrollTo(0,1e6);});await page.waitForFunction(()=>document.querySelectorAll('.record-row').length>25);
   const count=await page.locator('.record-row').count(), held=[], lastPage=String(Math.ceil(count/25));
   // Keep the final page pending so retained rows cannot masquerade as a settled poll.
   await page.route('**/api/v1/business/vendors?**',r=>{
@@ -180,7 +177,7 @@ test('W5 failed continuous page is visible and polling retries without scroll',a
   if(new URL(r.request().url()).searchParams.get('page')!=='2'||!fail)return r.fallback();
   failedPage=r;
  });
- await page.goto(origin+'/vendors?all=true&mode=live', {waitUntil:'domcontentloaded'});await page.waitForSelector('.record-row');await page.evaluate(()=>{document.getElementById('appMainSlot').scrollTo(0,1e6);scrollTo(0,1e6);});await settles(()=>assert.ok(failedPage));
+ await page.goto(origin+'/vendors?all=true&mode=live', {waitUntil:'domcontentloaded'});await page.waitForSelector('.record-row');await page.evaluate(()=>{document.getElementById('listRegion').scrollTo(0,1e6);scrollTo(0,1e6);});await settles(()=>assert.ok(failedPage));
  assert.match(await page.locator('#noticeRegion').innerText(),/Loading more/);
  await failedPage.fulfill({status:503,json:{error:'DEPENDENCY_UNAVAILABLE'}});
  await page.getByText('Could not load more',{exact:true}).waitFor();
@@ -382,9 +379,9 @@ for (const width of [390, 1440]) for (const tall of [false, true]) test(`vendor 
   await page.route('**/mcp', r => r.fulfill({ json: { jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: JSON.stringify(recording.research) }] } } }));
   await page.goto(origin + '/vendors?all=true&mode=live');
   await page.locator('.record-row').first().waitFor();
-  await page.evaluate(() => { document.getElementById('appMainSlot').scrollTo(0, 1e6); scrollTo(0, 1e6); });
+  await page.evaluate(() => { document.getElementById('listRegion').scrollTo(0, 1e6); scrollTo(0, 1e6); });
   await page.waitForFunction(() => document.querySelectorAll('.record-row').length >= 50);
-  await page.evaluate(() => { document.getElementById('appMainSlot').scrollTo(0, 1e6); scrollTo(0, 1e6); });
+  await page.evaluate(() => { document.getElementById('listRegion').scrollTo(0, 1e6); scrollTo(0, 1e6); });
   await page.waitForFunction(() => document.querySelectorAll('.record-row').length === 62);
   if (tall) await page.locator('.search-dock').evaluate(el => { el.style.paddingBottom = '160px'; });
   await page.clock.fastForward(50);
@@ -420,7 +417,7 @@ for (const width of [390, 1440]) for (const tall of [false, true]) test(`vendor 
   await page.clock.fastForward(400);
   await page.waitForFunction(() => document.querySelectorAll('.record-row').length === 1);
   await page.locator('.record-row').click();
-  await page.getByRole(width < 768 ? 'dialog' : 'complementary', { name: 'Demo Partner 02' }).waitFor();
+  await page.getByRole('dialog', { name: 'Demo Partner 02' }).waitFor();
 });
 
 test('session invalidation disconnects the search dock observer', async t => {

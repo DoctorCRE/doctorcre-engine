@@ -83,7 +83,10 @@ export function createDayRecorder({ window, store, onChange = () => {}, onError 
       notify(state, onChange, state.note);
     } catch (error) {
       release(state.stream); if (active === state) active = null;
-      await store.patch(note.scope, note.id, { status: "empty" }).catch(() => {});
+      await store.patch(note.scope, note.id, { status: "empty" }).catch(error => {
+        if (error?.name !== "AbortError" && error?.name !== "SecurityError" && error?.name !== "QuotaExceededError")
+          console.warn("Could not clear the failed recording", { name: error?.name });
+      });
       state.unlock?.(); notify(state, onChange, null); throw error;
     }
   }

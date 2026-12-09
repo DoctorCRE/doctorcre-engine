@@ -103,7 +103,7 @@ for(const width of [390,1280]) test(`a set link shows on the deal page and opens
  const card=page.locator('.kanban-card[data-id="d14"]');
  assert.equal(await page.locator('#kanban .client-portal-link').count(),0);
  await card.locator('.card-open').click();
- const link=page.locator('#recordPanel').getByRole('link',{name:/Client website/});
+ const link=page.locator('#recordPanel').getByRole('link',{name:/Client portal/});
  assert.equal(await link.getAttribute('href'),PORTAL);
  assert.equal(await link.getAttribute('target'),'_blank');
  assert.match(await link.getAttribute('rel'),/noopener/);
@@ -136,7 +136,7 @@ for (const width of [390, 1280]) {
    await page.locator('.kanban-card[data-id="d14"] .card-open').click();
    const snapshot = page.getByRole('region', {name:'Deal snapshot', exact:true});
    await snapshot.waitFor();
-   const link = snapshot.getByRole('link', {name:/Client website/});
+   const link = snapshot.getByRole('link', {name:/Client portal/});
    if (portal === PORTAL) {
     assert.equal(await link.getAttribute('href'), PORTAL);
     assert.equal(await link.getAttribute('target'), '_blank');
@@ -144,7 +144,7 @@ for (const width of [390, 1280]) {
     assert.equal(await page.locator('#recordPanel .client-portal-link').count(), 1);
    } else {
     assert.equal(await snapshot.getByRole('link').count(), 0);
-    if (portal) await snapshot.getByText('Client website link is invalid.', {exact:true}).waitFor();
+    if (portal) await snapshot.getByText('Client portal link is invalid.', {exact:true}).waitFor();
     else assert.equal(await snapshot.getByText('No client website linked.', {exact:true}).count(), 0);
    }
    assert.equal(await page.locator('#detailClientPortalForm').count(), 0);
@@ -160,4 +160,46 @@ test('a closed deal without a website has no website placeholder or setup', asyn
  await snapshot.waitFor();
  assert.equal(await snapshot.getByText('No client website linked.', {exact:true}).count(), 0);
  assert.equal(await page.locator('#detailClientPortalForm').count(), 0);
+});
+
+test("PV-2 the preview tab posts the grant in a top-level form, never in a URL", async (t) => {
+  const deal = "00000000-0000-4000-8000-000000000001";
+  const party = "00000000-0000-4000-8000-000000000002";
+  const grant = "g".repeat(43);
+  const submitted = [];
+  let closed = 0;
+  const tab = {
+    opener: {},
+    document: {
+      body: { textContent: "", append: (form) => { tab.form = form; } },
+      createElement: (tag) => tag === "form"
+        ? { tag, fields: [], append(field) { this.fields.push(field); }, submit() { submitted.push(this); } }
+        : { tag },
+    },
+    close: () => { closed++; },
+  };
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { open: () => tab } });
+  t.after(() => Reflect.deleteProperty(globalThis, "window"));
+  const { openPortalPreview } = await import("../js/client-portal-link.js");
+  const requests = [];
+  let exchange = "https://client.example.test/preview/exchange";
+  t.mock.method(globalThis, "fetch", async (path, init) => {
+    requests.push([path, init.method, init.body]);
+    return Response.json({ grant, exchange });
+  });
+
+  assert.equal(await openPortalPreview(deal, party), null);
+  assert.equal(tab.opener, null);
+  assert.deepEqual(requests, [[`/api/engine/deals/${deal}/client-portal/preview`, "POST", JSON.stringify({ party })]]);
+  const [form] = submitted;
+  assert.equal(form.method, "post");
+  assert.equal(form.action, exchange);
+  assert.deepEqual(form.fields.map(({ type, name, value }) => [type, name, value]), [["hidden", "grant", grant]]);
+
+  for (const refused of ["http://client.example.test/preview/exchange", "https://client.example.test/preview/exchange?grant=x"]) {
+    exchange = refused;
+    assert.match(await openPortalPreview(deal, party), /Could not open the preview/);
+  }
+  assert.equal(submitted.length, 1);
+  assert.equal(closed, 2);
 });

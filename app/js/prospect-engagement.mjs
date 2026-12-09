@@ -17,8 +17,19 @@ const writers = new WeakMap();
 const stores = new WeakMap();
 const prefix = 'doctorcre:prospect-write:';
 const matches = (request, row) => row?.client_id === request.client_id && row.status === request.status && row.version > request.base_version;
+
+function reportTabStorageFailure(operation, error) {
+  if (error?.name === 'SecurityError' || error?.name === 'QuotaExceededError') return;
+  console.warn('Prospect recovery storage failed', { operation, name: error?.name });
+}
+
 export function engagementStorage(win = globalThis.window) {
-  try { return win?.sessionStorage; } catch { return undefined; }
+  try {
+    return win?.sessionStorage;
+  } catch (error) {
+    reportTabStorageFailure('open', error);
+    return undefined;
+  }
 }
 
 export function createEngagementWriter(send, { storage = engagementStorage(), uuid = uuidv4 } = {}) {
@@ -31,18 +42,29 @@ export function createEngagementWriter(send, { storage = engagementStorage(), uu
     for (let i = 0; i < (loaded ? 0 : storage?.length); i++) {
       const name = storage.key(i);
       if (!name?.startsWith(prefix)) continue;
-      const request = JSON.parse(storage.getItem(name));
+      const raw = storage.getItem(name);
+      let request;
+      try {
+        request = JSON.parse(raw);
+      } catch (error) {
+        if (error instanceof SyntaxError) continue;
+        throw error;
+      }
       if (request?.client_id && request.idempotency_key && name === prefix + key(request))
         entries.set(key(request), { request: Object.freeze(request), attempted: true, sending: false });
     }
-  } catch { /* Storage can be unavailable; the in-memory request still survives retries. */ }
+  } catch (error) {
+    reportTabStorageFailure('read', error);
+  }
   function save(entry) {
-    try { storage?.setItem(prefix + key(entry.request), JSON.stringify(entry.request)); } catch { /* Keep the in-memory request. */ }
+    try { storage?.setItem(prefix + key(entry.request), JSON.stringify(entry.request)); }
+    catch (error) { reportTabStorageFailure('save', error); }
   }
   function clear(entry) {
     if (entries.get(key(entry.request)) !== entry) return;
     entries.delete(key(entry.request));
-    try { storage?.removeItem(prefix + key(entry.request)); } catch { /* Keep other requests. */ }
+    try { storage?.removeItem(prefix + key(entry.request)); }
+    catch (error) { reportTabStorageFailure('clear', error); }
   }
   function confirm(row, actor) {
     const entry = write.get(row?.client_id, actor);
@@ -64,7 +86,11 @@ export function createEngagementWriter(send, { storage = engagementStorage(), uu
       try {
         if (!matches(entry.request, await readBack?.(entry.request))) return false;
         clear(entry); return true;
-      } catch { return false; }
+      } catch (error) {
+        if (error?.name !== 'AbortError' && !confirmedEngagementRefusal(error ?? {}))
+          console.warn('Prospect request read-back failed', { name: error?.name });
+        return false;
+      }
     };
     entry.flight = (async () => {
       try {

@@ -13,7 +13,7 @@ import {
 	type RecordVisitSnapshot,
 } from "./record-visits.ts";
 import { SaveRefusal } from "./save.ts";
-import { readSchema, useFixturePartners } from "./test-copy.ts";
+import { readSchema } from "./test-copy.ts";
 import { doorTest } from "./test-door.ts";
 
 const { db, setup, cleanup, connectionString, writerUrl, request, save } =
@@ -176,7 +176,6 @@ const TOKEN_PATTERN = /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/;
 
 before(async () => {
 	await setup();
-	await useFixturePartners(db);
 	await db.query(`begin;
 		select set_config('engine.job', 'old_system', true);
 		insert into how_found (slug, label) values ('referral', 'Referral')
@@ -189,10 +188,10 @@ before(async () => {
 			('${clientId}', 'company', 'Example Dental Group', 'referral'),
 			('${vendorId}', 'company', 'Example Lender Co', null),
 			('${dualPartyId}', 'company', 'Dual Role Partners', 'referral');
-		insert into app_user (id, slug) values
-			('${alex}', 'partner_a'),
-			('${blair}', 'partner_b'),
-			('${helper}', 'claude');
+		insert into app_user (id, slug, is_account_partner) values
+			('${alex}', 'partner_a', true),
+			('${blair}', 'partner_b', true),
+			('${helper}', 'claude', default);
 		insert into role (slug, label) values
 			('lead', 'Lead'),
 			('client', 'Client'),

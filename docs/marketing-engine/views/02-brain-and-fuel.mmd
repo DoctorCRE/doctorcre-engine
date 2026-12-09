@@ -1,0 +1,34 @@
+flowchart TD
+	n1(["Weekly run starts on the office Mac"])
+	n2["Shared know-how both partners use"]
+	n3["Each partner's own voice rules, seen only by that partner"]
+	n4{{"Approved by a partner?"}}
+	n5["Our last two weeks of deals, turned into general patterns"]
+	n6{{"Only practice types, sizes and price ranges?"}}
+	n7["Industry news and trends, each with its source"]
+	n8["Last week's summary: what worked and what to avoid repeating"]
+	n9(["Writer receives this week's briefing"])
+	n10(["Left out of the briefing"])
+	n11(["Names, addresses and contact details stay private"])
+	n2 -->|Shared rows| n4
+	n3 -->|Rows for this partner| n4
+	n4 -->|Yes| n9
+	n4 -->|Not yet| n10
+	n1 -->|Looks back two weeks| n5
+	n5 --> n6
+	n6 -->|Yes| n9
+	n6 -->|Anything that could identify a client| n11
+	n1 -->|Scans public news| n7
+	n7 -->|Saved as a draft fact with its source| n9
+	n1 -->|Reads the weekly summary| n8
+	n8 -->|Winners, cold audiences, repeat limits| n9
+	class n1,n10,n11 terminal
+	class n2,n3 stage
+	class n5,n7,n8 step
+	class n9 worker
+	class n4,n6 gate
+	classDef stage fill:#dcebf8,stroke:#315675,color:#172939
+	classDef step fill:#edf3f8,stroke:#597187,color:#172939
+	classDef worker fill:#d7f0e8,stroke:#357369,color:#172939
+	classDef gate fill:#fff0c9,stroke:#89641f,color:#172939
+	classDef terminal fill:#f0f0f0,stroke:#666666,color:#172939

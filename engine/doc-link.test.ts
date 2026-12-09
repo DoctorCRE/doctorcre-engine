@@ -71,10 +71,10 @@ async function exerciseDocLink(
 			"insert into next.party (id, kind, name) values ($1, 'person', 'Example Partner')",
 			[owner],
 		);
-		await db.query("insert into next.app_user (id, slug) values ($1, $2)", [
-			owner,
-			slug,
-		]);
+		await db.query(
+			"insert into next.app_user (id, slug, is_account_partner) values ($1, $2, true)",
+			[owner, slug],
+		);
 		await db.query("commit");
 		await db.query(
 			`insert into doctorcre_auth."user"
@@ -2202,7 +2202,16 @@ async function exerciseDocLink(
 									[mail],
 								)
 							).rows,
-							[{ summary: quote }],
+							[],
+						);
+						assert.deepEqual(
+							(
+								await db.query(
+									"select kind, deal_id, status from next.proposal where activity_id = $1",
+									[mail],
+								)
+							).rows,
+							[{ kind: "file_to_deal", deal_id: deal.id, status: "pending" }],
 						);
 					},
 				);
@@ -2538,9 +2547,10 @@ test("Doc link claim projects authorized email quote context and withholds it wh
 			"insert into next.party (id, kind, name) values ($1, 'person', 'Example Partner')",
 			[appUserId],
 		);
-		await db.query("insert into next.app_user (id, slug) values ($1, 'joe')", [
-			appUserId,
-		]);
+		await db.query(
+			"insert into next.app_user (id, slug, is_account_partner) values ($1, 'joe', true)",
+			[appUserId],
+		);
 		await db.query("commit");
 		await db.query(
 			`insert into doctorcre_auth."user"

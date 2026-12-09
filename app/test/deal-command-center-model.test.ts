@@ -1,0 +1,761 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { NextDealTimeline } from "../../shared/deals.ts";
+import {
+  type CommandCenterInput,
+  dealCommandCenter,
+  plainText,
+  relativeDays,
+} from "../src/ui/deal-command-center-model.ts";
+import type { Plan } from "../src/ui/deal-plan-model.ts";
+
+const today = "2026-12-07";
+const proposal = "Proposal 3f2b9c1e-0d4a-4b7e-9a51-2c6d8e7f0a12";
+
+const plan: Plan = {
+  phases: [
+    { phase: "research", from_on: "2026-10-20", to_on: "2026-11-06", expected_from_on: null, expected_to_on: null },
+    {
+      phase: "site_selection",
+      from_on: "2026-11-06",
+      to_on: "2026-11-24",
+      expected_from_on: null,
+      expected_to_on: null,
+    },
+    { phase: "negotiation", from_on: "2026-11-24", to_on: null, expected_from_on: null, expected_to_on: "2026-12-20" },
+    { phase: "legal", from_on: null, to_on: null, expected_from_on: "2026-12-21", expected_to_on: "2027-01-30" },
+  ],
+  rows: [
+    {
+      kind: "todo",
+      id: "requirements",
+      phase: "research",
+      label: "Demo requirements call",
+      typical_days: 3,
+      state: "finished",
+      from_on: "2026-10-20",
+      to_on: "2026-10-28",
+    },
+    {
+      kind: "todo",
+      id: "plan_tour_route",
+      phase: "site_selection",
+      label: "Demo tour route",
+      typical_days: 2,
+      state: "not_recorded",
+      settlement: {
+        todo_key: "plan_tour_route",
+        state: "proved_on_day",
+        source: { source_kind: "tour_plan", source_id: "tour-demo", occurred_on: "2026-11-14" },
+        corroborating: [],
+      },
+    },
+    {
+      kind: "todo",
+      id: "sale_leaseback",
+      phase: "site_selection",
+      label: "Demo sale-leaseback check",
+      typical_days: 2,
+      state: "skipped",
+      skip_reason: "Lease, not purchase",
+    },
+    {
+      kind: "todo",
+      id: "rfp",
+      phase: "negotiation",
+      label: "Demo request for proposal",
+      typical_days: 4,
+      state: "finished",
+      from_on: "2026-11-24",
+      to_on: "2026-11-27",
+    },
+    {
+      kind: "todo",
+      id: "loi_submission",
+      phase: "negotiation",
+      label: "Demo LOI submission",
+      typical_days: 5,
+      state: "current",
+      from_on: "2026-11-28",
+      expected_to_on: "2026-12-09",
+      day: 10,
+    },
+    {
+      kind: "todo",
+      id: "client_signoff",
+      phase: "negotiation",
+      label: "Demo client sign-off",
+      typical_days: 3,
+      state: "expected",
+      expected_from_on: "2026-12-09",
+      expected_to_on: "2026-12-15",
+    },
+    {
+      kind: "todo",
+      id: "lender_letter",
+      phase: "negotiation",
+      label: "Demo lender letter",
+      typical_days: 3,
+      state: "expected",
+      expected_from_on: "2026-12-15",
+      expected_to_on: "2026-12-18",
+    },
+    {
+      kind: "todo",
+      id: "business_terms",
+      phase: "negotiation",
+      label: "Demo business terms",
+      typical_days: 3,
+      state: "undated",
+    },
+    {
+      kind: "todo",
+      id: "sublease",
+      phase: "negotiation",
+      label: "Demo sublease review",
+      typical_days: 2,
+      state: "not_recorded",
+      settlement: { todo_key: "sublease", state: "partner_skipped", by: "joe", skip_reason: null },
+    },
+    {
+      kind: "step",
+      id: "step:step-demo",
+      phase: "negotiation",
+      owner: "joe",
+      from_on: "2026-12-01",
+      to_on: "2026-12-09",
+      state: "open",
+      done_on: null,
+    },
+    {
+      kind: "todo",
+      id: "lease_draft",
+      phase: "legal",
+      label: "Demo lease draft",
+      typical_days: 10,
+      state: "expected",
+      expected_from_on: "2026-12-21",
+      expected_to_on: "2027-01-02",
+    },
+    {
+      kind: "critical_date",
+      id: "date-far",
+      phase: null,
+      label: "Demo lease expiration",
+      on: "2030-06-30",
+      status: "open",
+      at_risk: false,
+    },
+    {
+      kind: "critical_date",
+      id: "date-near",
+      phase: "negotiation",
+      label: "Demo counter due",
+      on: "2026-12-10",
+      status: "open",
+      at_risk: false,
+    },
+    {
+      kind: "critical_date",
+      id: "date-done",
+      phase: "research",
+      label: "Demo cleared date",
+      on: "2026-11-01",
+      status: "cleared",
+      at_risk: false,
+    },
+  ],
+  arrows: [],
+  expected_signing_on: "2027-01-30",
+  stale: null,
+};
+
+const input = (over: Partial<CommandCenterInput> = {}): CommandCenterInput => ({
+  today,
+  deal: {
+    id: "deal-demo",
+    name: "Demo Dental Relocation",
+    client_name: "Demo Dental Group",
+    client_id: "client-demo",
+    phase: "negotiation",
+  },
+  plan,
+  next_actions: [
+    {
+      id: "step-demo",
+      display_title: `Review the landlord counter on ${proposal}`,
+      display_instruction: "Call the landlord's broker and hold the rate.",
+    },
+  ],
+  ...over,
+});
+
+test("phase track marks done, active and upcoming phases from the deal's phase", () => {
+  const view = dealCommandCenter(input());
+  assert.deepEqual(
+    view.phases.map(({ key, state }) => `${key}:${state}`),
+    [
+      "research:done",
+      "site_selection:done",
+      "negotiation:active",
+      "legal:upcoming",
+      "due_diligence:upcoming",
+      "closing:upcoming",
+    ],
+  );
+  assert.equal(view.currentPhase, "negotiation");
+  assert.equal(view.phases[0]?.meta, "Done Nov 6");
+  assert.equal(view.phases[2]?.meta, "Day 14 · 1 of 6");
+  assert.equal(view.phases[3]?.meta, "Starts Dec 21");
+  assert.equal(view.phases[4]?.meta, "Not started");
+  assert.equal(view.phases[3]?.startsAfter, "Negotiating");
+});
+
+test("a closed deal shows every phase done and a pending deal shows none started", () => {
+  const closed = dealCommandCenter(input({ deal: { ...input().deal, phase: "closed" } }));
+  assert.ok(closed.phases.every((phase) => phase.state === "done"));
+  assert.equal(closed.currentPhase, "closing");
+  const pending = dealCommandCenter(input({ deal: { ...input().deal, phase: "pending" } }));
+  assert.ok(pending.phases.every((phase) => phase.state === "upcoming" && phase.active === null));
+  assert.equal(pending.currentPhase, "research");
+});
+
+test("the active phase leads with the open next step and its real owner, due date and next move", () => {
+  const negotiation = dealCommandCenter(input()).phases[2];
+  assert.ok(negotiation);
+  assert.deepEqual(negotiation.active, {
+    id: "step-demo",
+    title: "Review the landlord counter on",
+    target: { kind: "step", id: "step-demo" },
+    owner: "Joe",
+    due: "due Dec 9",
+    dueSoon: true,
+    repeat: null,
+    proof: null,
+    nextMove: "Call the landlord's broker and hold the rate.",
+    skipReason: null,
+  });
+  assert.deepEqual(
+    negotiation.upcoming.map((step) => `${step.title} | ${step.due}`),
+    ["Demo LOI submission | exp. Dec 9", "Demo client sign-off | exp. Dec 15"],
+  );
+  assert.equal(negotiation.more, 2);
+  assert.deepEqual(
+    negotiation.done.map((step) => `${step.title} | ${step.proof}`),
+    ["Demo request for proposal | Done Nov 27"],
+  );
+  // The Engine's `step:<id>` plan row and its `<id>` next action are one step, shown once.
+  const titles = [negotiation.active, ...negotiation.upcoming].map((step) => step?.title);
+  assert.equal(titles.filter((title) => title === "Review the landlord counter on").length, 1);
+});
+
+test("a Home link to a step past the first rows keeps that step on screen and opens its phase", () => {
+  const view = dealCommandCenter(
+    input({ deal: { ...input().deal, phase: "site_selection" }, focus_step: "business_terms" }),
+  );
+  assert.equal(view.openPhase, "negotiation");
+  const negotiation = view.phases[2];
+  assert.deepEqual(
+    negotiation?.upcoming.map((step) => step.id),
+    ["loi_submission", "business_terms"],
+  );
+  assert.equal(negotiation?.more, 3);
+  assert.equal(dealCommandCenter(input()).openPhase, "negotiation");
+});
+
+test("without a next step the current workflow step leads, with no invented next move", () => {
+  const negotiation = dealCommandCenter(
+    input({ plan: { ...plan, rows: plan.rows.filter((row) => row.kind !== "step") }, next_actions: [] }),
+  ).phases[2];
+  assert.equal(negotiation?.active?.title, "Demo LOI submission");
+  assert.deepEqual(negotiation?.active?.target, { kind: "todo", id: "loi_submission" });
+  assert.equal(negotiation?.active?.nextMove, null);
+  assert.equal(negotiation?.active?.owner, null);
+});
+
+test("an open step the plan does not chart still leads the current phase", () => {
+  const view = dealCommandCenter(
+    input({
+      plan: null,
+      next_actions: [
+        { id: "step-open", description: "Demo call the landlord", owner: "dell", due_on: "2026-12-08", status: "open" },
+        { id: "step-done", description: "Demo old step", status: "done" },
+      ],
+    }),
+  );
+  const negotiation = view.phases[2];
+  assert.equal(negotiation?.active?.title, "Demo call the landlord");
+  assert.deepEqual(negotiation?.active?.target, { kind: "step", id: "step-open" });
+  assert.equal(negotiation?.active?.owner, "Dell");
+  assert.equal(negotiation?.active?.due, "due Dec 8");
+  assert.deepEqual(
+    view.phases.flatMap((phase) => [phase.active, ...phase.upcoming, ...phase.done]).filter(Boolean).length,
+    1,
+  );
+});
+
+test("a prospect's open step waits on Research and leads Where we stand", () => {
+  const base = input();
+  const view = dealCommandCenter({
+    ...base,
+    deal: { ...base.deal, phase: "pending" },
+    plan: null,
+    next_actions: [{ id: "step-open", description: "Demo intro call", owner: "dell", status: "open" }],
+  });
+  assert.equal(view.currentPhase, "research");
+  assert.equal(view.phases[0]?.state, "upcoming");
+  assert.deepEqual(view.phases[0]?.active?.target, { kind: "step", id: "step-open" });
+  assert.equal(view.phases[0]?.active?.title, "Demo intro call");
+  assert.deepEqual(view.phases[0]?.upcoming, []);
+  assert.match(view.stand.summary, /next is Demo intro call \(Dell\)/);
+});
+
+test("a role recorded before its party was named leaves the contacts as they are", () => {
+  const named = dealCommandCenter(input());
+  const view = dealCommandCenter(
+    input({ participants: [...(input().participants ?? []), { role: "market_agent", party_id: "party-unnamed" }] }),
+  );
+  assert.deepEqual(view.contacts, named.contacts);
+});
+
+test("a repeating step says how often it repeats", () => {
+  const step = { id: "step-open", description: "Demo weekly check-in", status: "open" };
+  const active = (cadence: string | null) =>
+    dealCommandCenter(input({ plan: null, next_actions: [{ ...step, repeat_cadence: cadence }] })).phases[2]?.active;
+  assert.equal(active("every_week")?.repeat, "Repeats · Every week");
+  assert.equal(active(null)?.repeat, null);
+});
+
+test("a Home link to a finished step shows that step as completed", () => {
+  const done = { id: "step-done", description: "Demo signed lease sent", owner: "joe", status: "done" };
+  const view = dealCommandCenter(input({ next_actions: [done], focus_step: "step-done" }));
+  assert.equal(view.completedStep?.title, "Demo signed lease sent");
+  assert.equal(view.completedStep?.owner, "Joe");
+  assert.equal(dealCommandCenter(input({ next_actions: [done] })).completedStep, null);
+});
+
+test("Park deal shows only where the deal can still be parked or revived", () => {
+  assert.equal(dealCommandCenter(input()).canPark, true);
+  assert.equal(dealCommandCenter(input({ can_park: false })).canPark, false);
+});
+
+test("Mark done shows only where the partner can save, and suggested steps are counted", () => {
+  assert.equal(dealCommandCenter(input()).canSave, true);
+  const view = dealCommandCenter(input({ can_save: false, suggested: 2 }));
+  assert.equal(view.canSave, false);
+  assert.equal(view.stand.suggested, 2);
+});
+
+test("skipped template steps fold out with their reason and proved steps show their proof", () => {
+  const view = dealCommandCenter(input());
+  assert.deepEqual(
+    view.phases[1]?.skipped.map((step) => `${step.title} | ${step.skipReason}`),
+    ["Demo sale-leaseback check | Lease, not purchase"],
+  );
+  assert.deepEqual(
+    view.phases[2]?.skipped.map((step) => step.skipReason),
+    ["Not needed on this deal"],
+  );
+  assert.deepEqual(
+    view.phases[1]?.done.map((step) => step.proof),
+    ["Tour route · Nov 14"],
+  );
+  assert.equal(view.phases[1]?.total, 1);
+});
+
+test("where we stand is built from recorded facts and never shows internal ids", () => {
+  const view = dealCommandCenter(input());
+  assert.equal(view.stand.summary, "Negotiating: next is Review the landlord counter on (Joe, due Dec 9).");
+  assert.doesNotMatch(view.stand.summary, /Proposal|[0-9a-f]{8}-/i);
+  assert.equal(view.stand.ballInCourt, null);
+  const quiet = dealCommandCenter(input({ plan: null, next_actions: [] }));
+  assert.equal(quiet.stand.summary, "Negotiating: no open step is recorded.");
+});
+
+test("where we stand adds the leading offer, or else the latest touchpoint", () => {
+  const offered = dealCommandCenter(
+    input({
+      properties: [{ id: "p1", name: "Suite 200", address: "100 Example Way" }],
+      offers: [
+        {
+          id: "o1",
+          property_id: "p1",
+          round: 2,
+          status: "countered",
+          offered_at: "2026-12-01T15:00:00Z",
+          rent_per_sf_yr: 34,
+          term_months: 120,
+          ti_per_sf: 55,
+          free_rent_months: 3,
+        },
+      ],
+    }),
+  );
+  assert.match(offered.stand.summary, / Leading option is Suite 200 \(Round 2 · countered · Dec 1\)\.$/);
+  const touched = dealCommandCenter(
+    input({ thread: [{ text: `Client wants street signage. ${proposal}`, created_at: "2026-12-04T16:00:00Z" }] }),
+  );
+  assert.match(touched.stand.summary, / Latest: Client wants street signage\.$/);
+});
+
+test("ball in court names each distinct holder", () => {
+  const view = dealCommandCenter(
+    input({ proposal_ball_holders: [{ display_name: "Dell" }, { display_name: "Dell" }, { display_name: "Joe" }] }),
+  );
+  assert.equal(view.stand.ballInCourt, "Dell, Joe");
+});
+
+test("critical dates show the next two open dates with a soon flag", () => {
+  assert.deepEqual(dealCommandCenter(input()).stand.dates, [
+    { id: "date-near", label: "Demo counter due", when: "Dec 10", relative: "In 3 days", soon: true },
+    { id: "date-far", label: "Demo lease expiration", when: "Jun 30, 2030", relative: "In 43 months", soon: false },
+  ]);
+});
+
+test("relative days read naturally", () => {
+  assert.deepEqual([0, 1, -1, -4, 12, 200].map(relativeDays), [
+    "Today",
+    "Tomorrow",
+    "Yesterday",
+    "4 days ago",
+    "In 12 days",
+    "In 7 months",
+  ]);
+});
+
+test("property cards rank accepted and active offers first and cap at three", () => {
+  const view = dealCommandCenter(
+    input({
+      properties: [
+        { id: "p1", name: "Suite 200", address: "100 Example Way" },
+        { id: "p2", name: null, address: "200 Sample Ave" },
+        { id: "p3", name: "Suite 310", address: "300 Demo Blvd" },
+        { id: "p4", name: "Suite 400", address: "400 Demo Blvd" },
+      ],
+      offers: [
+        {
+          id: "o1",
+          property_id: "p3",
+          round: 1,
+          status: "rejected",
+          offered_at: null,
+          rent_per_sf_yr: 29.5,
+          term_months: 120,
+          ti_per_sf: 35,
+          free_rent_months: 0,
+        },
+        {
+          id: "o2",
+          property_id: "p1",
+          round: 1,
+          status: "superseded",
+          offered_at: null,
+          rent_per_sf_yr: 35,
+          term_months: 120,
+          ti_per_sf: 50,
+          free_rent_months: 2,
+        },
+        {
+          id: "o3",
+          property_id: "p1",
+          round: 2,
+          status: "open",
+          offered_at: null,
+          rent_per_sf_yr: 34,
+          term_months: 18,
+          ti_per_sf: null,
+          free_rent_months: null,
+        },
+      ],
+    }),
+  );
+  assert.deepEqual(
+    view.properties.cards.map((card) => `${card.name} | ${card.tag.kind} | ${card.tag.text} | ${card.rent}`),
+    [
+      "Suite 200 | active | Round 2 · open | $34.00",
+      "200 Sample Ave | listed | No offer yet | null",
+      "Suite 400 | listed | No offer yet | null",
+    ],
+  );
+  assert.deepEqual(view.properties.cards[0]?.terms, [["Term", "18 mo"]]);
+  assert.equal(view.properties.cards[0]?.place, "100 Example Way");
+  assert.equal(view.properties.cards[1]?.place, null);
+  assert.equal(view.properties.more, 1);
+  assert.equal(view.properties.summary, "4 properties · 1 active offer");
+  assert.equal(view.properties.canCompare, true);
+  assert.equal(view.askDoc[0]?.label, "Compare LOIs");
+});
+
+test("two offer rounds on one property can be compared", () => {
+  const offer = {
+    property_id: "p1",
+    status: "countered" as const,
+    offered_at: null,
+    rent_per_sf_yr: 30,
+    term_months: 120,
+    ti_per_sf: null,
+    free_rent_months: null,
+  };
+  const view = dealCommandCenter(
+    input({
+      properties: [{ id: "p1", name: "Suite 140", address: "140 Example Way" }],
+      offers: [
+        { ...offer, id: "o1", round: 1 },
+        { ...offer, id: "o2", round: 2, status: "open" },
+      ],
+    }),
+  );
+  assert.equal(view.properties.cards.length, 1);
+  assert.equal(view.properties.canCompare, true);
+  assert.equal(view.askDoc[0]?.label, "Compare LOIs");
+});
+
+test("a toured property says when it was toured", () => {
+  const view = dealCommandCenter(
+    input({
+      properties: [
+        {
+          id: "p1",
+          name: "Suite 140",
+          address: "140 Example Way",
+          toured: true,
+          toured_at: "2026-12-03T22:30:00.000Z",
+        },
+        { id: "p2", name: "Suite 220", address: "220 Example Way", toured: false, toured_at: null },
+        { id: "p3", name: "Suite 330", address: "330 Example Way" },
+      ],
+    }),
+  );
+  assert.deepEqual(
+    view.properties.cards.map((card) => card.toured),
+    ["Toured Dec 3", null, null],
+  );
+});
+
+test("Where we stand reads the recorded summary and the deal's size, move-in and fee when the read has them", () => {
+  const view = dealCommandCenter(
+    input({
+      stand_summary: "The deal is in the Negotiating phase. The record shows 1 open offer.",
+      vitals: {
+        target_size_min_sf: 2400,
+        target_size_max_sf: 3200,
+        target_move_in_on: "2027-03-01",
+        estimated_fee: 18250.4,
+      },
+    }),
+  );
+  assert.equal(view.stand.summary, "The deal is in the Negotiating phase. The record shows 1 open offer.");
+  assert.deepEqual(view.stand.vitals, [
+    { label: "Target", value: "2,400–3,200 SF" },
+    { label: "Move-in", value: "Mar 1, 2027" },
+    { label: "Est. fee", value: "$18,250" },
+  ]);
+  const older = dealCommandCenter(input());
+  assert.match(older.stand.summary, /^Negotiating: next is/);
+  assert.deepEqual(older.stand.vitals, []);
+  const partial = dealCommandCenter(
+    input({
+      vitals: { target_size_min_sf: null, target_size_max_sf: 1800, target_move_in_on: null, estimated_fee: null },
+    }),
+  );
+  assert.deepEqual(partial.stand.vitals, [{ label: "Target", value: "1,800 SF" }]);
+});
+
+test("offer terms format TI, whole-year terms and no free rent", () => {
+  const [card] = dealCommandCenter(
+    input({
+      properties: [{ id: "p1", name: "Suite 140", address: "140 Example Way" }],
+      offers: [
+        {
+          id: "o1",
+          property_id: "p1",
+          round: 1,
+          status: "accepted",
+          offered_at: null,
+          rent_per_sf_yr: 31.75,
+          term_months: 84,
+          ti_per_sf: 45,
+          free_rent_months: 0,
+        },
+      ],
+    }),
+  ).properties.cards;
+  assert.deepEqual(card?.terms, [
+    ["TI", "$45/SF"],
+    ["Term", "7 yrs"],
+    ["Free", "None"],
+  ]);
+  assert.equal(card?.tag.kind, "accepted");
+});
+
+test("no properties gives an empty list and a next-move Ask Doc chip", () => {
+  const view = dealCommandCenter(input());
+  assert.deepEqual(view.properties, { cards: [], more: 0, summary: "", canCompare: false });
+  assert.deepEqual(
+    view.askDoc.map((chip) => chip.label),
+    ["Next move", "Call prep", "Update portal"],
+  );
+});
+
+test("contacts list the client first, skip partners, cap at four and carry call and email when recorded", () => {
+  const view = dealCommandCenter(
+    input({
+      participants: [
+        {
+          role: "landlord_rep",
+          name: "Avery Example",
+          party_id: "a1",
+          phone: "+15555550178",
+          email: "avery@example.com",
+        },
+        { role: "partner", name: "Joe", actor: "joe" },
+        { role: "lender", name: "Sample Community Bank", party_id: "a2" },
+        { role: "contractor", name: "Sample Builders", party_id: "a3" },
+        { role: "architect", name: "Sample Architects", party_id: "a4" },
+      ],
+    }),
+  );
+  assert.deepEqual(
+    view.contacts.shown.map((contact) => `${contact.name} | ${contact.role} | ${contact.phone} | ${contact.email}`),
+    [
+      "Demo Dental Group | Client | null | null",
+      "Avery Example | Landlord's broker | +15555550178 | avery@example.com",
+      "Sample Community Bank | Lender | null | null",
+      "Sample Builders | General contractor | null | null",
+    ],
+  );
+  assert.deepEqual(
+    view.contacts.rest.map((contact) => contact.name),
+    ["Sample Architects"],
+  );
+});
+
+test("each contact calls and emails its own party, and the client its own recorded channels", () => {
+  const view = dealCommandCenter(
+    input({
+      client_phone: "+15555550100",
+      client_email: "office@example.com",
+      participants: [
+        { role: "client_contact", name: "Sample Contact", party_id: "c1", phone: null, email: "first@example.com" },
+        { role: "client_contact", name: "Sample Contact", party_id: "c2", phone: "+15555550111", email: null },
+      ],
+    }),
+  );
+  assert.deepEqual(
+    view.contacts.shown.map((contact) => `${contact.name} | ${contact.phone} | ${contact.email}`),
+    [
+      "Demo Dental Group | +15555550100 | office@example.com",
+      "Sample Contact | null | first@example.com",
+      "Sample Contact | +15555550111 | null",
+    ],
+  );
+});
+
+test("touchpoints merge emails, meetings, notes and activity newest first, capped at three", () => {
+  const view = dealCommandCenter(
+    input({
+      correspondence: [
+        {
+          kind: "email",
+          activity_id: "e1",
+          happened_at: "2026-12-01T15:00:00Z",
+          sender: "avery@example.com",
+          sender_name: null,
+          subject: "LOI round two",
+          summary: null,
+        },
+        { kind: "meeting", activity_id: "m1", happened_at: "2026-11-20T15:00:00Z", title: null },
+      ],
+      thread: [{ text: "Client needs six operatories.", created_at: "2026-11-30T15:00:00Z" }],
+      activities: [
+        { summary: `Call with the landlord's broker about ${proposal}`, occurred_at: "2026-12-07T15:00:00Z" },
+      ],
+    }),
+  );
+  assert.deepEqual(view.touchpoints, [
+    { kind: "activity", text: "Call with the landlord's broker about", source: "Activity · Mon, Dec 7" },
+    { kind: "email", text: "LOI round two", source: "Email from avery@example.com · Tue, Dec 1" },
+    { kind: "note", text: "Client needs six operatories.", source: "Note · Mon, Nov 30" },
+  ]);
+});
+
+test("an email in both correspondence and activity shows once, as the correspondence tells it", () => {
+  const view = dealCommandCenter(
+    input({
+      correspondence: [
+        {
+          kind: "email",
+          activity_id: "e1",
+          happened_at: "2026-12-05T15:00:00Z",
+          sender: null,
+          sender_name: "Avery Example",
+          subject: "Counter terms",
+          summary: null,
+        },
+      ],
+      thread: [{ text: "Client prefers Suite 140.", created_at: "2026-11-30T15:00:00Z" }],
+      activities: [
+        { id: "e1", summary: "Full email text the viewer may not see", occurred_at: "2026-12-05T15:00:00Z" },
+        { id: "a2", summary: "Call with the client", occurred_at: "2026-12-02T15:00:00Z" },
+        { id: "a2", summary: "Call with the client", occurred_at: "2026-12-02T15:00:00Z" },
+      ],
+    }),
+  );
+  assert.deepEqual(
+    view.touchpoints.map((touch) => touch.text),
+    ["Counter terms", "Call with the client", "Client prefers Suite 140."],
+  );
+});
+
+test("plain text strips ids, tidies spacing and shortens long text", () => {
+  assert.equal(plainText(`Approve ${proposal} today .`), "Approve today.");
+  assert.equal(plainText("a".repeat(200), 10), `${"a".repeat(9)}…`);
+  assert.equal(plainText(null), "");
+});
+
+test("the live client's Deal Detail keeps the client channels, summary, vitals and tours in the Command Center", async () => {
+  const { createLiveClient } = await import("../js/" + "live-client.js");
+  const wire = {
+    schema_version: "deal-timeline.v1",
+    deal_id: "deal-demo",
+    name: "Demo Dental Relocation",
+    phase: "negotiation",
+    client_phone: "+15555550100",
+    client_email: "office@example.com",
+    properties: [
+      { id: "p1", name: "Suite 140", address: "140 Example Way", toured: true, toured_at: "2026-12-03T22:30:00.000Z" },
+    ],
+    vitals: {
+      target_size_min_sf: 2400,
+      target_size_max_sf: 3200,
+      target_move_in_on: "2027-03-01",
+      estimated_fee: 18250.4,
+    },
+    stand_summary: "The deal is in the Negotiating phase. The record shows 1 open offer.",
+    email_follow_ups: [],
+  } satisfies Partial<NextDealTimeline>;
+  // The Engine's deal reads also carry the board's client name.
+  const read = { ...wire, client_name: "Demo Dental Group" };
+  const client = createLiveClient({
+    fetchImpl: async (_path: string, init: { body: string }) => {
+      const { id } = JSON.parse(init.body);
+      return Response.json({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(read) }] } });
+    },
+  });
+  const detail = await client.getDeal("deal-demo");
+  const view = dealCommandCenter({ ...detail, today, deal: { ...detail.deal, phase: "negotiation" } });
+  assert.deepEqual(
+    view.contacts.shown.map((contact) => `${contact.name} | ${contact.phone} | ${contact.email}`),
+    ["Demo Dental Group | +15555550100 | office@example.com"],
+  );
+  assert.equal(view.stand.summary, read.stand_summary);
+  assert.deepEqual(view.stand.vitals, [
+    { label: "Target", value: "2,400–3,200 SF" },
+    { label: "Move-in", value: "Mar 1, 2027" },
+    { label: "Est. fee", value: "$18,250" },
+  ]);
+  assert.deepEqual(
+    view.properties.cards.map((card) => card.toured),
+    ["Toured Dec 3"],
+  );
+});

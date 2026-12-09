@@ -107,8 +107,17 @@ for (const mobile of [false, true]) {
   test(`Knowledge opens the playbook in ${mobile ? "light on a phone" : "dark on desktop"}`, async (t) => {
     const { page, origin } = await openApp(t, mobile);
     await page.goto(`${origin}/knowledge`);
-    await page.getByRole("link", { name: "Deal workflow playbook" }).click();
-    await page.getByText("Playbook Template", { exact: true }).waitFor();
+    const playbookTab = page.getByRole("tab", { name: "Workflow playbook" });
+    if (mobile) await playbookTab.click();
+    else {
+      // Keyboard users reach the inactive tab with the arrow keys.
+      await page.getByRole("tab", { name: "Revisions" }).focus();
+      await page.keyboard.press("ArrowRight");
+      assert.equal(await playbookTab.evaluate((tab) => tab === document.activeElement), true);
+    }
+    assert.equal(await playbookTab.getAttribute("aria-selected"), "true");
+    // The template's choices sit in the Knowledge tab bar.
+    await page.locator("#appTabsSlot").getByRole("group", { name: "Deal kind" }).waitFor();
     const board = page.getByRole("region", { name: "Workflow phases" });
     await board.waitFor();
     assert.equal(await board.getByRole("heading", { level: 2 }).count(), 8);
@@ -150,7 +159,12 @@ for (const mobile of [false, true]) {
 test("Deal path opens the live board and saves a skip, reopen, completion, and warned move", async (t) => {
   const { page, origin, writes } = await openApp(t, false);
   await page.goto(`${origin}/deals?mode=live&deal=${workflowDealId}`);
-  await page.getByRole("link", { name: "Deal workflow playbook" }).click();
+  // The Command Center keeps the playbook link with the deal's dates in Edit details.
+  await page.getByRole("button", { name: "Edit details" }).click();
+  await page
+    .getByRole("dialog", { name: "Deal details" })
+    .getByRole("link", { name: "Deal workflow playbook" })
+    .click();
   await page.getByText("Live Deal Overlay", { exact: true }).waitFor();
   const board = page.getByRole("region", { name: "Workflow phases" });
   await board.getByRole("region", { name: "Prospective Client" }).getByText("Current phase").waitFor();

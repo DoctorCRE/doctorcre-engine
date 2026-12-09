@@ -10,6 +10,7 @@
     <link rel="icon" href="/icons/dealroom.svg" type="image/svg+xml" />
     <script src="/js/theme-boot.js"></script>
     <link rel="stylesheet" href="/css/tokens.css">
+    <link rel="stylesheet" href="/css/system.css">
     <link
       rel="preload" as="style" data-font-stylesheet
       href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;600&display=swap"
@@ -20,8 +21,8 @@
   </head>
   <body>
     <div id="appShell"></div><script type="module" src="/js/app-shell.js"></script>
-    <a class="skip" href="#main">Skip to relationships</a>
-    <section data-layout-slot="sidebar" class="relationship-filters">
+    <nav aria-label="Skip links"><a class="skip" href="#main">Skip to relationships</a></nav>
+    <section data-layout-slot="sidebar" class="relationship-filters" aria-label="Relationship filters">
       <label for="networkSearch">Find a relationship</label
       ><input
         id="networkSearch"
@@ -32,6 +33,7 @@
         <summary>Filter</summary>
         <div>
           <div id="networkKindFilter"></div>
+          <div id="networkOwner" role="group" aria-label="Owner" hidden></div>
           <label for="networkTerritory">Territory</label
           ><select id="networkTerritory">
             <option value="">All territories</option></select
@@ -39,18 +41,18 @@
           ><select id="networkVertical">
             <option value="">All verticals</option></select
           ><button type="button" id="networkReset">Clear filters</button
-          ><a href="/vendors">Vendors ↗</a><a href="/clients">Clients ↗</a>
+          ><a href="/vendors">Vendors</a><a href="/clients">Clients</a>
         </div>
       </details>
       <div data-layout-slot="status">
-        <time id="networkUpdated">Updating…</time
-        ><button
+        <button
           type="button"
           id="networkRefresh"
           data-layout-refresh
           aria-label="Refresh relationships"
+          title="Refresh"
         >
-          ↻
+          <svg class="app-shell-icon app-refresh-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg>
         </button>
       </div>
     </section>
@@ -87,10 +89,13 @@
           <h2 id="networkHeading" class="sr-only" tabindex="-1">Relationship network</h2>
           <div class="relationship-graph-head">
             <div id="networkLegend" class="relationship-legend">
-              <span data-kind="vendor">◇ Vendors</span
-              ><span data-kind="client">○ Clients</span
-              ><span data-kind="lead">◎ Leads</span
-              ><span data-kind="deal">▣ Deals</span>
+              <span data-kind="vendor"><svg class="legend-shape" viewBox="0 0 12 12" aria-hidden="true"><polygon points="6,1.2 10.8,6 6,10.8 1.2,6"/></svg> Vendors</span
+              ><span data-kind="client"><svg class="legend-shape" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="4.3"/></svg> Clients</span
+              ><span data-kind="lead"><svg class="legend-shape" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="4.3"/><circle cx="6" cy="6" r="1.7" fill="currentColor" stroke="none"/></svg> Leads</span
+              ><span data-kind="deal"><svg class="legend-shape" viewBox="0 0 12 12" aria-hidden="true"><rect x="1.8" y="1.8" width="8.4" height="8.4" rx="1.8"/><rect x="4.4" y="4.4" width="3.2" height="3.2" rx="0.6" fill="currentColor" stroke="none"/></svg> Deals</span
+              ><span class="legend-edge" data-edge="connection"><span aria-hidden="true"></span> Link</span
+              ><span class="legend-edge" data-edge="referred"><span aria-hidden="true"></span> Referred</span
+              ><span class="legend-edge" data-edge="can_introduce"><span aria-hidden="true"></span> Can introduce</span>
             </div>
             <div class="relationship-graph-tools">
               <button id="networkZoomOut" type="button" aria-label="Zoom out">
@@ -100,6 +105,7 @@
               ><button id="networkFit" type="button">Fit</button>
             </div>
           </div>
+          <p id="networkSummary"></p>
           <div
             id="networkCanvas"
             class="relationship-canvas"
@@ -129,6 +135,9 @@
         <h2 tabindex="-1">Deals sent</h2>
         <div id="networkReferrals"></div>
       </section>
+      <footer class="relationship-footer">
+        <time id="networkUpdated">Updating…</time>
+      </footer>
     </main>
     <script type="module" src="/js/relationship-network.js"></script>
   </body>

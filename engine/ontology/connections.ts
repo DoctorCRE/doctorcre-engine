@@ -4,6 +4,17 @@ import type { JsonObject } from "../database.d.ts";
 import { sqlState } from "../failure.ts";
 import type { DB } from "../next-database.d.ts";
 
+export const selectDealPathState = (db: Transaction<DB>) =>
+	db
+		.selectFrom("deal_state as state")
+		.select([
+			"state.deal_id",
+			"state.phase",
+			"state.outcome",
+			sql<string | null>`state.closed_on::text`.as("closed_on"),
+			sql<string | null>`state.invoiced_on::text`.as("invoiced_on"),
+		]);
+
 type ConnectionInventory = {
 	release: string;
 	relationships: Record<string, unknown>[];

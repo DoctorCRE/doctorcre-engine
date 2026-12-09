@@ -1,0 +1,34 @@
+flowchart TD
+	a1(["Client enters their email"])
+	a2{{"Human check passes?"}}
+	a3(["Asked to retry the check"])
+	a4["Same reply for every address"]
+	a5(["Sign-in email arrives from the portal"])
+	a6["Link opens a Continue page"]
+	a7{{"Client taps Continue within 15 minutes?"}}
+	a8(["Link expired, request a new one"])
+	a9(["Signed in for up to 7 days"])
+	b1(["Partner clicks View client portal"])
+	b2{{"Partner still signed in to the App?"}}
+	b3(["Broker preview opens for up to an hour"])
+	b4(["Preview ends"])
+	a1 -->|Submits the form| a2
+	a2 -->|Fails or times out| a3
+	a2 -->|Passes| a4
+	a4 -->|Only enrolled contacts get mail| a5
+	a5 -->|Email scanners can open it safely| a6
+	a6 --> a7
+	a7 -->|Yes| a9
+	a7 -->|Too late or already used| a8
+	b1 --> b2
+	b2 -->|Yes| b3
+	b2 -->|No| b4
+	b3 -->|Partner signs out or exits| b4
+	class a1,a3,a5,a8,a9,b1,b3,b4 terminal
+	class a4,a6 step
+	class a2,a7,b2 gate
+	classDef stage fill:#dcebf8,stroke:#315675,color:#172939
+	classDef step fill:#edf3f8,stroke:#597187,color:#172939
+	classDef worker fill:#d7f0e8,stroke:#357369,color:#172939
+	classDef gate fill:#fff0c9,stroke:#89641f,color:#172939
+	classDef terminal fill:#f0f0f0,stroke:#666666,color:#172939

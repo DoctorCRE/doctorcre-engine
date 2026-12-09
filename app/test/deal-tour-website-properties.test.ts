@@ -71,6 +71,7 @@ for (const hasSite of [true, false]) {
       dealId: deal,
       properties: [{ id: other, name: "Deal-only property", address: "9 Example Way" }],
       tourSaved() {},
+      counted() {},
       async request(path, init) {
         if (path === plans && init?.method === "POST") {
           assert.ok(typeof init.body === "string");
@@ -136,3 +137,46 @@ for (const hasSite of [true, false]) {
     });
   });
 }
+
+test("planned Tour reads honor Retry-After and disposal cancels a pending retry", { timeout: 3_000 }, async (t) => {
+  const dom = new JSDOM("<main></main>", { url: "https://app.example.test/deals" });
+  t.after(() => dom.window.close());
+  Object.defineProperty(globalThis, "document", { configurable: true, value: dom.window.document });
+  Object.defineProperty(globalThis, "window", { configurable: true, value: dom.window });
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, "document");
+    Reflect.deleteProperty(globalThis, "window");
+  });
+  t.mock.method(Math, "random", () => 0.5);
+  const root = dom.window.document.querySelector("main");
+  assert.ok(root);
+  const wait = Promise.withResolvers<number>();
+  let retry: (() => void) | undefined;
+  t.mock.method(dom.window, "setTimeout", (callback: () => void, delay: number) => {
+    retry = callback;
+    wait.resolve(delay);
+    return 123;
+  });
+  t.mock.method(dom.window, "clearTimeout", (id: number) => {
+    assert.equal(id, 123);
+    retry = undefined;
+  });
+  let reads = 0;
+  const panel = mountDealTourPlans(root, {
+    dealId: deal,
+    tourSaved() {},
+    counted() {
+      assert.fail("disposed read reached the screen");
+    },
+    async request(path) {
+      assert.equal(path, plans);
+      reads++;
+      return new Response(null, { status: 429, headers: { "retry-after": "2" } });
+    },
+  });
+  assert.equal(await wait.promise, 2_000);
+  assert.equal(typeof retry, "function");
+  panel.dispose();
+  assert.equal(retry, undefined);
+  assert.equal(reads, 1);
+});

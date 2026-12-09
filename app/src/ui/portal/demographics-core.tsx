@@ -41,22 +41,18 @@ const count = (value: number | undefined) => (known(value) ? number.format(value
 const dollars = (value: number | undefined) => (known(value) ? money.format(value) : "Unknown");
 
 function SourceLink({ url, children }: { url: string | undefined; children: ReactNode }) {
-  if (url) {
-    try {
-      const parsed = new URL(url);
-      if (parsed.protocol === "https:" && !parsed.username && !parsed.password)
-        return (
-          <a className="chart-source" href={url} target="_blank" rel="noopener noreferrer">
-            {children}
-          </a>
-        );
-    } catch {}
-  }
+  const parsed = url ? URL.parse(url) : null;
+  if (parsed?.protocol === "https:" && !parsed.username && !parsed.password)
+    return (
+      <a className="chart-source" href={url} target="_blank" rel="noopener noreferrer">
+        {children}
+      </a>
+    );
   return <span>Source unavailable</span>;
 }
 const listNamespaces = new WeakMap<object, number>();
 let listSequence = 0;
-function keyedRows<T>(rows: readonly T[]) {
+export function keyedRows<T>(rows: readonly T[]) {
   let namespace = listNamespaces.get(rows);
   if (namespace === undefined) {
     namespace = listSequence++;

@@ -1,3 +1,4 @@
+import { isoTimestamp, parseTimestamp } from './business-date.js';
 import { compareInstants } from './change-receipts.mjs';
 import { leadName } from './leads-model.js';
 import { partnerName } from './visual-system.js';
@@ -131,7 +132,7 @@ function compareRevision(a,b) {
   const numeric = value => typeof value === 'number' || /^\d+$/.test(value);
   if (numeric(a) && numeric(b)) return Math.sign(Number(a)-Number(b));
   if (numeric(a) !== numeric(b)) return null;
-  const left=Date.parse(a), right=Date.parse(b);
+  const left=parseTimestamp(a), right=parseTimestamp(b);
   if (Number.isFinite(left) && Number.isFinite(right)) return Math.sign(left-right);
   return String(a).localeCompare(String(b), 'en', {numeric:true});
 }
@@ -141,7 +142,7 @@ function compareRevision(a,b) {
 // scope remains ineligible until the page explicitly projects the response.
 const survivesFilters = method => method === 'getWorkspace';
 
-export function createDocContext({ page = 'home', now = () => Date.now() } = {}) {
+export function createDocContext({ page = 'home', now }) {
   let epoch = 0, authorizationGeneration = 0, selected = null, filters = {}, reads = new Map(), tickets = new Map();
   const listeners = new Set();
   const emit = () => listeners.forEach(listener => listener(snapshot()));
@@ -161,7 +162,7 @@ export function createDocContext({ page = 'home', now = () => Date.now() } = {})
     const ready = valid.length > 0 && valid.length === current.length && (!selected || !!active);
     return { schema: 'doctorcre-doc-context.v1', page, label: DOC_PAGES[page].label, epoch, authorizationGeneration, filters: { ...filters },
       selected: selected ? { ...selected } : null, active, records, ready,
-      observedAt: valid.length ? new Date(Math.min(...valid.map(read => read.at))).toISOString() : null,
+      observedAt: valid.length ? isoTimestamp(Math.min(...valid.map(read => read.at))) : null,
       recentActivity: active?.activityComplete === false ? [] : active?.activity.slice(0, 5) || [], state: ready ? 'ready' : current.some(read => read.state === 'pending') ? 'updating' : 'unavailable' };
   }
   const clear = () => { authorizationGeneration++; epoch++; selected = null; filters = {}; reads.clear(); tickets.clear(); emit(); };

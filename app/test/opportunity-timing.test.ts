@@ -1,8 +1,18 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parseOpportunityTiming, timingMarkup } from "../src/ui/lead-opportunity-timing.ts";
+import { JSDOM } from "jsdom";
+import { parseOpportunityTiming, renderTiming } from "../src/ui/lead-opportunity-timing.ts";
 
 import { supportedTiming, unknownTiming } from "./opportunity-timing-fixture.ts";
+
+function timingMarkup(...args: Parameters<typeof renderTiming> extends [Document, ...infer Rest] ? Rest : never) {
+  const window = new JSDOM().window;
+  try {
+    return renderTiming(window.document, ...args).outerHTML;
+  } finally {
+    window.close();
+  }
+}
 
 test("Added and source day remain separate across timezones", () => {
   for (const zone of ["UTC", "Pacific/Honolulu", "Asia/Tokyo"]) {

@@ -1,3 +1,5 @@
+import { handlePortalHost } from "./portal/shell.ts";
+import { handleShareHost } from "./share-host.js";
 import { routeContract, routeKey, actionLinkRoute, isRetiredPage, isLegacyDirectoryRef } from "../js/routes.js";
 import { appShellMarkup } from '../js/navigation.js';
 import { isEngineDealDetail } from '../js/local-deals-model.js';
@@ -8,9 +10,9 @@ import {
 
 const APP_ROUTES = new Map(Object.entries(routeContract.routes));
 const REDIRECTS = new Map(Object.entries(routeContract.redirects || {}));
-const DEAL_ROOM_BOOKMARKS = new Set([
-  '/', '/index.html', '/deals', '/leads', '/leads.html', '/workspace', '/workspace.html',
-  '/system-work.html', '/room.html', '/queue.html', '/auth/login', '/auth/reauth',
+const PORTAL_BOOKMARK_ORIGINS = new Map([
+  ['client.doctorcre.com', 'https://portal.doctorcre.com'],
+  ['client-staging.doctorcre.com', 'https://portal-staging.doctorcre.com'],
 ]);
 const RETIRED_MCP_TOOLS = new Set([
   "engineering-passport", "read-portfolio", "work-request-card", "unfinished-work",
@@ -174,6 +176,12 @@ async function claudeFetch(request, env, route) {
   return noStore(await env.PARTNER_APP.fetch(new Request(request, { headers, redirect: 'manual' })));
 }
 
+function cancelUnusedStream(stream) {
+  void stream?.cancel().catch(error => {
+    if (error?.name !== 'AbortError') console.warn('Could not cancel an unused Engine response stream.');
+  });
+}
+
 async function claudeResponse(request, env, route) {
   if (route.methods && !route.methods.includes(request.method)) {
     const response = json({ error: 'method_not_allowed' }, 405);
@@ -196,21 +204,21 @@ async function claudeResponse(request, env, route) {
     const response = await claudeFetch(request, env, route);
     if (browserRequest) {
       if (response.status === 400 || response.status === 401) {
-        void response.body?.cancel().catch(() => {});
+        cancelUnusedStream(response.body);
         return copySessionCookies(response, claudeRestartPage(request, response.status));
       }
       if (response.status >= 300 && response.status < 400 && !isSameOriginRedirect(response, requestUrl)) {
-        void response.body?.cancel().catch(() => {});
+        cancelUnusedStream(response.body);
         return copySessionCookies(response, claudeRestartPage(request, 400));
       }
       if (response.status >= 500) {
-        void response.body?.cancel().catch(() => {});
+        cancelUnusedStream(response.body);
         return copySessionCookies(response, signInPage(request));
       }
       return response;
     }
     if (response.status >= 500) {
-      void response.body?.cancel().catch(() => {});
+      cancelUnusedStream(response.body);
       return copySessionCookies(response, json({ error: 'temporarily_unavailable' }, 503));
     }
     return response;
@@ -230,7 +238,7 @@ async function authResponse(request, env, documentRequest) {
     const response = await engineFetch(request, env);
     if (response.status === 401 && documentRequest && new URL(request.url).pathname === '/auth/callback/google' &&
         request.headers.get('accept')?.includes('text/html')) {
-      void response.body?.cancel().catch(() => {});
+      cancelUnusedStream(response.body);
       return copySessionCookies(response, signInPage(request, 401));
     }
     if (response.status < 500 || (!documentRequest && response.status === 503)) return response;
@@ -245,7 +253,7 @@ async function pageGate(request, env, gateRequest) {
     return new Response(null, { status: 404, headers: JSON_HEADERS });
   const url = new URL(request.url);
   const response = await authResponse(new Request(new URL('/auth/session', url), { headers: request.headers }), env, false);
-  void response.body?.cancel().catch(() => {});
+  cancelUnusedStream(response.body);
   if (response.status === 200) return new Response(null, { headers: response.headers });
   if (response.status !== 401) return signInPage(request);
   return partnerLoginRedirect(url);
@@ -255,9 +263,10 @@ function gatedResponse(gate, response) {
   return noStore(copySessionCookies(gate, response));
 }
 
-function secure(response, path) {
+function secure(response, path, portalOrigin = null) {
   const headers = new Headers(response.headers);
-  const capture = path === "/tours/day.html" || path === "/calls" || path === "/calls.html";
+  const capture = path === "/tours/day.html";
+  const microphone = capture || path === "/marketing.html";
   const tourEditor = path === '/tours/route-editor.html';
   // This hash must match the inline script in workspace.html byte for byte.
   const scriptSource = path === '/workspace.html'
@@ -265,18 +274,20 @@ function secure(response, path) {
     : "script-src 'self'";
   headers.set("content-security-policy", [
     "default-src 'self'", "base-uri 'none'", "object-src 'none'", `frame-ancestors ${tourEditor ? "'self'" : "'none'"}`,
-    "form-action 'self'", scriptSource,
+    `form-action 'self'${portalOrigin ? ` ${portalOrigin}` : ''}`, scriptSource,
     // The sandboxed srcdoc website preview inherits this page's style policy.
     `style-src 'self' https://fonts.googleapis.com${path === "/doc-chats.html" ? " 'unsafe-inline'" : ""}`,
-    "font-src 'self' https://fonts.gstatic.com", "img-src 'self' data:",
+    "font-src 'self' https://fonts.gstatic.com",
+    // Ask Doc previews a chosen photo from a local object URL before it is sent.
+    `img-src 'self' data:${path === "/doc-chats.html" ? " blob:" : ""}`,
     "connect-src 'self' http://127.0.0.1:4682", "worker-src 'self'",
     ...(capture ? ["media-src 'self' blob:"] : []),
   ].join("; "));
   headers.set("strict-transport-security", "max-age=31536000; includeSubDomains");
   headers.set("x-content-type-options", "nosniff");
   headers.set("x-frame-options", tourEditor ? "SAMEORIGIN" : "DENY");
-  headers.set("referrer-policy", "same-origin");
-  headers.set("permissions-policy", `camera=(), geolocation=(), microphone=${capture ? "(self)" : "()"}, payment=(), usb=()`);
+  headers.set("referrer-policy", portalOrigin ? "strict-origin" : "same-origin");
+  headers.set("permissions-policy", `camera=(), geolocation=(), microphone=${microphone ? "(self)" : "()"}, payment=(), usb=()`);
   headers.set("cross-origin-opener-policy", "same-origin");
   headers.set("cross-origin-resource-policy", "same-origin");
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
@@ -322,7 +333,9 @@ async function assetResponse(request, env, path) {
     if (request.method === 'GET') body = `if (location.pathname === '/tours/day.html') location.replace('/tours' + location.search);
 ${await response.text()}`;
   }
-  const asset = secure(new Response(body, { status: response.status, statusText: response.statusText, headers }), path);
+  const portal = path === '/pipeline.html' ? URL.parse(env.CLIENT_PORTAL_ORIGIN ?? '') : null;
+  const portalOrigin = portal?.protocol === 'https:' && portal.origin === env.CLIENT_PORTAL_ORIGIN ? portal.origin : null;
+  const asset = secure(new Response(body, { status: response.status, statusText: response.statusText, headers }), path, portalOrigin);
   if (request.method !== 'GET' || !asset.ok || !path.endsWith('.html')) return asset;
   const tourPlanner = path === '/pipeline.html' && await switchedOn(env, DEAL_TOURS);
   const vendorTerritoryTiles = pathname === '/vendors' && await switchedOn(env, 'vendor-territory-tiles');
@@ -330,7 +343,7 @@ ${await response.text()}`;
     || (path === '/business.html' && pathname === '/clients');
   const directorySelection = pathname === '/leads' || pathname === '/vendors';
   const date = ['/pipeline.html', '/lease-anniversaries.html', '/workspace.html', '/inbox.html'].includes(path)
-    ? await Promise.resolve(env.ENGINE_ROUTING?.get('deal-cutover-date', { cacheTtl: 30 })).catch(() => null)
+    ? await readRoutingSetting(env, 'deal-cutover-date')
     : null;
   const rewriter = new HTMLRewriter().on('html', {
     element(node) {
@@ -430,9 +443,18 @@ function effectiveMcpVerb(params) {
   return { verb, args };
 }
 
+async function readRequestJson(request) {
+  try {
+    return await request.clone().json();
+  } catch (error) {
+    if (!(error instanceof SyntaxError) && error?.name !== 'AbortError') console.warn('Could not read the App request body.');
+    return null;
+  }
+}
+
 async function mcpCall(request, url) {
   if (request.method !== 'POST' || url.pathname !== '/mcp') return null;
-  try { return await request.clone().json(); } catch { return null; }
+  return readRequestJson(request);
 }
 
 // The old system's tools/call reply around an engine answer's exact text.
@@ -464,8 +486,17 @@ async function prospectsOn(env) {
   return board && saves;
 }
 
+async function readRoutingSetting(env, key) {
+  try {
+    return await env?.ENGINE_ROUTING?.get(key, { cacheTtl: 30 });
+  } catch {
+    console.warn('Could not read an App routing setting.', { key });
+    return null;
+  }
+}
+
 async function switchedOn(env, key) {
-  try { return await env?.ENGINE_ROUTING?.get(key, { cacheTtl: 30 }) === 'on'; } catch { return false; }
+  return await readRoutingSetting(env, key) === 'on';
 }
 
 // The app's own deadline for these reads in js/live-client.js and js/leads-client.js.
@@ -508,12 +539,12 @@ async function engineResponse(request, env, call) {
       (async () => {
         const response = await engineFetch(new Request(url, { headers, signal: controller.signal, redirect: 'manual' }), env);
         if (controller.signal.aborted) {
-          void response.body?.cancel().catch(() => {});
+          cancelUnusedStream(response.body);
           return null;
         }
         if ([401, 403, 429].includes(response.status)) return response;
         if (response.status >= 500 || (response.status !== 200 && response.status < 400)) {
-          void response.body?.cancel().catch(() => {});
+          cancelUnusedStream(response.body);
           return null;
         }
         reader = response.body?.getReader();
@@ -560,7 +591,7 @@ async function engineResponse(request, env, call) {
         // eslint-disable-next-line no-restricted-syntax -- One engine deadline per read, cleared when the response settles.
         timer = setTimeout(() => {
         controller.abort();
-        void reader?.cancel().catch(() => {});
+        cancelUnusedStream(reader);
         resolve(null);
       }, READ_DEADLINE_MS); }),
     ]);
@@ -947,7 +978,10 @@ async function sendEngineSave(request, env, path, body) {
   }
   try {
     return await engineFetch(new Request(new URL(path, request.url), { method: 'POST', headers, body: JSON.stringify(body), redirect: 'manual' }), env);
-  } catch { return null; }
+  } catch (error) {
+    if (error?.name !== 'AbortError') console.warn('Could not send a save to the Engine.');
+    return null;
+  }
 }
 
 async function engineAnswer(request, env, call, save, { body = call.params.arguments, rawClientError = false, uncertainServerError = false, mapReceipt } = {}) {
@@ -1000,7 +1034,10 @@ function decodeActionLink(ref) {
   if (!/^al1_[A-Za-z0-9_-]{1,120}$/.test(ref)) return null;
   try {
     return atob(ref.slice(4).replace(/-/g, '+').replace(/_/g, '/'));
-  } catch { return null; }
+  } catch (error) {
+    if (error?.name !== 'InvalidCharacterError') console.warn('Could not decode an action link.');
+    return null;
+  }
 }
 
 function retiredActionLink(ref) {
@@ -1028,11 +1065,11 @@ async function openEngineActionLink(request, env, url) {
       signal: request.signal,
     }), env);
     if (response.status === 404) {
-      void response.body?.cancel().catch(() => {});
+      cancelUnusedStream(response.body);
       return unavailableActionLink(request);
     }
     if (!response.ok) {
-      void response.body?.cancel().catch(() => {});
+      cancelUnusedStream(response.body);
       return response.status === 401 ? partnerLoginRedirect(url) : signInPage(request);
     }
     const path = actionLinkDestination(await response.json(), ref);
@@ -1050,7 +1087,10 @@ function oldToursPage(pathname) {
     const path = decodeURIComponent(pathname).replace(/\/+$/, '');
     return /^\/tours(?:\.html)?$/i.test(path) ||
       /^\/tours\/(?:[^/]+\/)*[^/.]+(?:\.html)?$/i.test(path);
-  } catch { return false; }
+  } catch (error) {
+    if (!(error instanceof URIError)) console.warn('Could not decode a Tours path.');
+    return false;
+  }
 }
 
 async function moveOldTours(request, env, url) {
@@ -1072,11 +1112,6 @@ async function moveOldTours(request, env, url) {
 async function handleRequest(request, env) {
   const url = new URL(request.url);
   const pathname = url.pathname;
-  if (url.origin === 'https://dealroom.doctorcre.com') {
-    if (['GET', 'HEAD'].includes(request.method) && DEAL_ROOM_BOOKMARKS.has(pathname))
-      return noStore(Response.redirect('https://app.doctorcre.com/deals', 302));
-    return json({ error: 'not_found' }, 404);
-  }
   if (pathname === '/share-target' || pathname === '/share-intake.html') {
     if (!['GET', 'HEAD', 'POST'].includes(request.method)) return json({ error: 'method_not_allowed' }, 405);
     return new Response(null, { status: 303, headers: { location: '/deals', 'cache-control': 'no-store' } });
@@ -1154,9 +1189,7 @@ self.addEventListener('activate', event => event.waitUntil((async () => {
       url.searchParams.delete('view');
       return gatedResponse(gate, new Response(null, { status: 302, headers: { location: url.pathname + url.search, 'cache-control': 'no-store' } }));
     }
-    if (route === '/calls')
-      return gatedResponse(gate, await assetResponse(request, env, '/phone-capture-retired.html'));
-    if (routeAsset === 'client-portal.html') {
+    if (route === '/client-portal') {
       const deal = url.searchParams.get('deal');
       if (deal) {
         const query = new URLSearchParams({ deal, tab: 'client-portal' });
@@ -1164,7 +1197,7 @@ self.addEventListener('activate', event => event.waitUntil((async () => {
           location: `/deals?${query}`, 'cache-control': 'no-store',
         } }));
       }
-      return gatedResponse(gate, await assetResponse(request, env, '/client-website-moved.html'));
+      return gatedResponse(gate, await assetResponse(request, env, `/${routeAsset}`));
     }
     return gatedResponse(gate, await assetResponse(request, env, `/${routeAsset}`));
   }
@@ -1191,7 +1224,9 @@ self.addEventListener('activate', event => event.waitUntil((async () => {
     const writeMethod = selection ? 'POST' : documentWriteMethod;
     const standingJob = /^\/api\/engine\/doc\/standing-jobs\/([^/]+)$/.exec(pathname);
     const standingJobDelete = standingJob && isUuid(standingJob[1]);
-    const allowed = writeMethod ? [writeMethod] : ['GET', 'HEAD', 'POST', ...(standingJobDelete ? ['DELETE'] : [])];
+    const visualRevision = /^\/api\/engine\/marketing\/posts\/([^/]+)\/visual-revision\/\d+$/.exec(pathname);
+    const visualRevisionDelete = visualRevision && isUuid(visualRevision[1]);
+    const allowed = writeMethod ? [writeMethod] : ['GET', 'HEAD', 'POST', ...(standingJobDelete || visualRevisionDelete ? ['DELETE'] : [])];
     if (!allowed.includes(request.method)) {
       const response = json({ error: 'method_not_allowed' }, 405);
       response.headers.set('allow', allowed.join(', '));
@@ -1199,7 +1234,7 @@ self.addEventListener('activate', event => event.waitUntil((async () => {
     }
     const itemProgress = /^\/api\/engine\/next-steps\/[^/]+\/items\/[^/]+\/progress$/.test(pathname);
     if (request.method === 'POST' && (itemProgress || /^\/api\/engine\/next-steps\/[^/]+\/end$/.test(pathname))) {
-      const command = await request.clone().json().catch(() => null);
+      const command = await readRequestJson(request);
       if (!isUuid(command?.idempotency_key) || !Number.isSafeInteger(command?.base_version) || command.base_version < 0
           || (itemProgress && typeof command.completed !== 'boolean'))
         return json({ error: 'invalid_arguments' }, 400);
@@ -1270,9 +1305,33 @@ self.addEventListener('activate', event => event.waitUntil((async () => {
 }
 
 export async function handleDoctorcreRequest(request, env) {
+  const url = new URL(request.url);
+  const bookmarkOrigin = PORTAL_BOOKMARK_ORIGINS.get(url.hostname);
+  if (bookmarkOrigin) {
+    if (request.method !== 'GET' && request.method !== 'HEAD') {
+      const response = json({ error: 'method_not_allowed' }, 405);
+      response.headers.set('allow', 'GET, HEAD');
+      return response;
+    }
+    return new Response(null, {
+      status: 308,
+      headers: {
+        'location': `${bookmarkOrigin}${url.pathname}${url.search}`,
+        'cache-control': 'no-store',
+        'referrer-policy': 'no-referrer',
+      },
+    });
+  }
+  const portal = URL.parse(env?.CLIENT_PORTAL_ORIGIN ?? '');
+  if (url.origin === env?.CLIENT_PORTAL_ORIGIN) return handlePortalHost(request, env);
+  if (url.origin === env?.MARKETING_INQUIRY_ORIGIN) {
+    return env.MARKETING_INQUIRY?.fetch(request) ??
+      new Response("This page isn't available right now.", { status: 503, headers: { 'cache-control': 'no-store' } });
+  }
+  if (url.hostname === portal?.hostname) return json({ error: 'not_found' }, 404);
   let response;
   try {
-    response = await handleRequest(request, env);
+    response = await handleShareHost(request, env) ?? await handleRequest(request, env);
     // Rebuilding a 101 response would lose the WebSocket attached by the engine.
     if (response.status === 101) return response;
     response = clearLegacySignInCookies(request, response);

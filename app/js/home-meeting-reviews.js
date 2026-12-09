@@ -1,8 +1,8 @@
-import { workCard } from './work-card.js';
+import { domElements, domChildren as childNodes } from "./navigation.js";
+import { homeWorkCard } from "./home-call-tasks.js";
 import { sessionFetch } from './private-session.js';
 import { BUSINESS_TIME_ZONE } from './business-date.js';
 
-const E = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
 const text = value => typeof value === 'string' && value.trim().length > 0;
 const instant = value => text(value) && Number.isFinite(Date.parse(value)) ? Date.parse(value) : null;
 /** The well-formed meeting reviews in a brief calendar section, newest first. */
@@ -66,10 +66,13 @@ async function saveEngineReview({ args, key, action, deal }) {
 }
 
 export function mountHomeMeetingReviews({ document, client, host, engine = false, onAnswer }) {
+  const { el } = domElements(document);
   let view = {}, actor = null, handled = new Set(), generation = 0, disposed = false, notice = '', commands, openKey = null;
   const decisions = new Map(), choices = new Map();
   const deals = () => {
-    const rows = (view.deals || []).filter(deal => text(deal?.id) && text(deal?.name) && (!engine || uuid(deal.id)));
+    const rows = (view.deals || []).filter(
+      (deal) => text(deal?.id) && text(deal?.name) && (!engine || uuid(deal.id)),
+    );
     return [...rows.filter(deal => deal.owner === actor), ...rows.filter(deal => deal.owner !== actor)];
   };
   const visible = () => {
@@ -78,34 +81,124 @@ export function mountHomeMeetingReviews({ document, client, host, engine = false
     const unique = engine ? new Map(reviews.map(review => [review.key, review])).values() : reviews;
     return Array.from(unique).filter(review => !handled.has(review.key) || decisions.get(review.key)?.state === 'uncertain');
   };
+  function dealChooser(review, options, chosen, disabled) {
+    if (options.length) {
+      return el("label", null, "Deal ",
+        el("select", { "data-review-deal": review.key, "data-home-key": `review:${review.key}:deal`,
+          disabled: disabled ? "" : null },
+          el("option", { value: "" }, "Choose a deal"),
+          options.map(deal => el("option", { value: deal.id, selected: deal.id === chosen ? "" : null }, deal.name)),
+        ),
+      );
+    }
+    if (view.deals !== null) return el("span", null, "No open deals to log this meeting on.");
+    return el("span", null, onAnswer ? "Couldn’t load deals." : "Couldn’t load deals. Retry Today to choose a deal.");
+  }
+
+  function reviewDecisionButtons(review, options, { decision, busy, uncertain }) {
+    const dismissing = decision?.action === "dismiss" && (busy || uncertain);
+    const chosen = decision?.deal?.id || choices.get(review.key) || "";
+    const logging = decision?.action === "log";
+    const logLabel = logging && uncertain ? "Check meeting log" : logging && busy ? "Logging…" : "It happened";
+    const dismissLabel = dismissing && uncertain ? "Check dismissal" : dismissing && busy ? "Saving…" : "Dismiss";
+    return [
+      dealChooser(review, options, chosen, busy || uncertain),
+      el("button", { type: "button", class: "home-outline",
+        "data-review-log": review.key, "data-home-key": `review:${review.key}:log`,
+        disabled: busy || dismissing || !chosen ? "" : null,
+      }, logLabel),
+      el("button", { type: "button", class: "home-outline",
+        "data-review-dismiss": review.key, "data-home-key": `review:${review.key}:dismiss`,
+        disabled: busy || uncertain && !dismissing ? "" : null,
+      }, dismissLabel),
+    ];
+  }
+
+  function reviewCard(review, options) {
+    const decision = decisions.get(review.key);
+    const busy = decision?.state === "submitting";
+    const uncertain = decision?.state === "uncertain";
+    const expanded = openKey === review.key;
+    const answerControls = reviewDecisionButtons(review, options, { decision, busy, uncertain });
+    const reviewButton = (label) =>
+      el("button", {
+          type: "button",
+          class: "home-outline",
+          "data-review-open": review.key ?? "",
+          "data-home-key": `review:${review.key ?? ""}:open`,
+          "aria-expanded": expanded,
+          "aria-controls": `meeting-review-${review.key ?? ""}`,
+        },
+        el("span", { class: "home-meeting-preview" }, String(label ?? "")),
+      );
+    return homeWorkCard(el, {
+      className: "home-call-task home-meeting-review",
+      attributes: { "data-review": review.key },
+      title: onAnswer
+        ? reviewButton(`Confirm ${review.title}`)
+        : String((engine ? `${review.title} was scheduled — confirm it happened` : review.title) ?? ""),
+      meta: [
+        onAnswer ? el("span", { class: "home-tag home-tag-meeting" }, "Meeting") : "",
+        engine ? "Scheduled for " : "",
+        el("time", { datetime: review.start ?? "" }, String(when(review) ?? "")),
+      ],
+      status: uncertain ? "Unconfirmed" : "",
+      body: [
+        decision?.error
+          ? el("p", { class: "home-call-task-error", role: "alert" }, String(decision.error ?? ""))
+          : "",
+      ],
+      actions: engine
+        ? [
+            onAnswer ? "" : reviewButton("Review meeting"),
+            el("div", {
+                class: "home-meeting-decision",
+                id: `meeting-review-${review.key ?? ""}`,
+                hidden: expanded ? null : "",
+              },
+              answerControls,
+            ),
+          ]
+        : answerControls,
+    });
+  }
+
   const render = () => {
     if (disposed) return;
     const focused = host.contains(document.activeElement) ? document.activeElement?.dataset.homeKey : null;
-    const reviews = visible(), options = deals();
+    const reviews = visible(),
+      options = deals();
     host.hidden = !reviews.length && !notice;
-    if (host.hidden) { host.replaceChildren(); return; }
-    const rows = reviews.map(review => {
-      const decision = decisions.get(review.key);
-      const busy = decision?.state === 'submitting', uncertain = decision?.state === 'uncertain';
-      const dismissing = decision?.action === 'dismiss' && (busy || uncertain);
-      const chosen = decision?.deal?.id || choices.get(review.key) || '';
-      const select = options.length
-        ? `<label>Deal <select data-review-deal="${E(review.key)}" data-home-key="review:${E(review.key)}:deal"${busy || uncertain ? ' disabled' : ''}><option value="">Choose a deal</option>${options.map(deal => `<option value="${E(deal.id)}"${deal.id === chosen ? ' selected' : ''}>${E(deal.name)}</option>`).join('')}</select></label>`
-        : view.deals === null ? (onAnswer ? '<span>Couldn’t load deals.</span>' : '<span>Couldn’t load deals. Retry Today to choose a deal.</span>')
-          : '<span>No open deals to log this meeting on.</span>';
-      const expanded = openKey === review.key;
-      const answerControls = `${select}<button type="button" class="home-outline" data-review-log="${E(review.key)}" data-home-key="review:${E(review.key)}:log"${busy || dismissing || !chosen ? ' disabled' : ''}>${decision?.action === 'log' && uncertain ? 'Check meeting log' : decision?.action === 'log' && busy ? 'Logging…' : 'It happened'}</button><button type="button" class="home-outline" data-review-dismiss="${E(review.key)}" data-home-key="review:${E(review.key)}:dismiss"${busy || uncertain && !dismissing ? ' disabled' : ''}>${dismissing && uncertain ? 'Check dismissal' : dismissing && busy ? 'Saving…' : 'Dismiss'}</button>`;
-      const reviewButton = label => `<button type="button" class="home-outline" data-review-open="${E(review.key)}" data-home-key="review:${E(review.key)}:open" aria-expanded="${expanded}" aria-controls="meeting-review-${E(review.key)}"><span class="home-meeting-preview">${E(label)}</span></button>`;
-      return workCard({ className: 'home-call-task home-meeting-review', attributes: `data-review="${E(review.key)}"`,
-        title: onAnswer ? reviewButton(`Confirm ${review.title}`) : E(engine ? `${review.title} was scheduled — confirm it happened` : review.title), meta: `${engine ? 'Scheduled for ' : ''}<time datetime="${E(review.start)}">${E(when(review))}</time>`, status: uncertain ? 'Unconfirmed' : '',
-        body: `${decision?.error ? `<p class="home-call-task-error" role="alert">${E(decision.error)}</p>` : ''}`,
-        actions: engine
-          ? `${onAnswer ? '' : reviewButton('Review meeting')}<div class="home-meeting-decision" id="meeting-review-${E(review.key)}"${expanded ? '' : ' hidden'}>${answerControls}</div>`
-          : answerControls });
-    }).join('');
-    const heading = onAnswer ? "" : engine ? '<h3>Did these meetings happen?</h3>' : '<header class="home-panel-head"><h2>Did these meetings happen?</h2><span class="home-period">Last 24 hours</span></header><p class="home-empty">From your Outlook calendar. Pick the deal and log the meeting, or dismiss it.</p>';
-    host.innerHTML = `${heading}${notice ? `<p class="home-call-task-notice" role="status">${E(notice)}</p>` : ''}${rows}`;
-    if (focused) ([...host.querySelectorAll('[data-home-key]')].find(node => node.dataset.homeKey === focused) || document.getElementById('homePrimaryAction'))?.focus();
+    if (host.hidden) {
+      host.replaceChildren();
+      return;
+    }
+    const rows = reviews.map(review => reviewCard(review, options));
+    const heading = onAnswer
+      ? ""
+      : engine
+        ? el("h3", null, "Did these meetings happen?")
+        : [
+            el("header", { class: "home-panel-head" },
+              el("h2", null, "Did these meetings happen?"),
+              el("span", { class: "home-period" }, "Last 24 hours"),
+            ),
+            el("p", { class: "home-empty" },
+              "From your Outlook calendar. Pick the deal and log the meeting, or dismiss it.",
+            ),
+          ];
+    host.replaceChildren(
+      ...childNodes([
+        heading,
+        notice ? el("p", { class: "home-call-task-notice", role: "status" }, String(notice ?? "")) : "",
+        rows,
+      ]),
+    );
+    if (focused)
+      (
+        [...host.querySelectorAll("[data-home-key]")].find((node) => node.dataset.homeKey === focused) ||
+        document.getElementById("homePrimaryAction")
+      )?.focus();
   };
   const answer = async (review, action = 'log') => {
     const prior = decisions.get(review.key);
@@ -156,7 +249,10 @@ export function mountHomeMeetingReviews({ document, client, host, engine = false
     render();
   };
   const onClick = event => {
-    const requested = event.target.closest('[data-review-open]')?.dataset.reviewOpen;
+    // On Home the whole card opens its decision, apart from the controls inside it.
+    const card = onAnswer && !event.target.closest('button, select, a, input, label, .home-meeting-decision')
+      ? event.target.closest('[data-review]')?.dataset.review : undefined;
+    const requested = event.target.closest('[data-review-open]')?.dataset.reviewOpen || card;
     if (requested) {
       openKey = openKey === requested ? null : requested;
       render();

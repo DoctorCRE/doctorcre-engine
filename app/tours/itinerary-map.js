@@ -110,7 +110,10 @@ export function mountAcceptedItinerary(root, initial) {
       if (state.route.stops.some(stop => stop.route_stop_id === saved?.stop)) {
         state = reduceMapEvent(state, { type: "route_stop_change", route_version: state.route_version, route_stop_id: saved.stop }).state;
       }
-    } catch { /* Invalid tab state is never authority for the accepted route. */ }
+    } catch (error) {
+      if (!(error instanceof SyntaxError) && error?.name !== "SecurityError" && error?.name !== "QuotaExceededError")
+        console.warn("Could not restore the selected itinerary stop", { name: error?.name });
+    }
   }
   function provenance(stopId) {
     const raw = routeInput.stops.find(stop => stop.route_stop_id === stopId);

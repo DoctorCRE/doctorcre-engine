@@ -91,6 +91,9 @@ test("the week strip is the anchor's Sunday-first week with a readable range tit
 test("the address is the view's memory: view, anchor and selected day round-trip, and junk is dropped", () => {
   const today = "2026-09-24";
   assert.deepEqual(parseCalendarState("", today), { view: "month", anchor: today, day: null });
+  assert.deepEqual(parseCalendarState("", today, "list"), { view: "list", anchor: today, day: null });
+  assert.equal(parseCalendarState("?view=month", today, "list").view, "month");
+  assert.equal(parseCalendarState("?day=2026-10-07", today, "list").view, "month");
   const state = parseCalendarState("?view=week&d=2026-10-05&day=2026-10-07", today);
   assert.deepEqual(state, { view: "week", anchor: "2026-10-05", day: "2026-10-07" });
   assert.equal(calendarHref(state), "/calendar?view=week&d=2026-10-05&day=2026-10-07");
@@ -261,7 +264,7 @@ test("readCalendar reads the board once and every deal's own record, and reports
   assert.equal(calendarPhase(result), "ready");
 });
 
-test("every entry reads in one template: what to do, the kind and name of its record, its owner, and when it is due or how late", async () => {
+test("calendar dates keep their record, owner, and due date when the feed includes reminders", async () => {
   const step = (id, record_kind, record_label, due_on, owner = "joe") => ({
     id, what: `Example step ${id}`, why: null, owner, record_kind, record_label, due_on, display_on: due_on,
     days_late: Math.max(0, daysBetween(due_on, "2026-10-20")), open_url: `/relationships?node=party:${id}`,
@@ -284,10 +287,6 @@ test("every entry reads in one template: what to do, the kind and name of its re
   };
   assert.deepEqual(entries.map(template), [
     ["LOI expiry", "Deal", "Example lease /deals?deal=d1", "Dell", "Due Oct 25"],
-    ["Example step s1", "Deal", "Example lease /relationships?node=party:s1", "Joe", "3 days late · Due Oct 17"],
-    ["Example step s2", "Vendor", "Example Supply /relationships?node=party:s2", "Dell", "1 day late · Due Oct 19"],
-    ["Example step s3", "Building", "Example Tower /relationships?node=party:s3", "Joe", "Due Oct 20"],
-    ["Example step s4", "", "Example Clinic /relationships?node=party:s4", "Joe", "Due Oct 21"],
   ]);
   const meeting = {
     type: "meeting", day: "2026-10-20", at: "2026-10-20T15:00:00.000Z", owners: ["joe", "dell"],
@@ -344,11 +343,30 @@ test("a deal whose record cannot be read makes the page PARTIAL and names it; it
     details: { d1: { critical_dates: [{ id: "x", due_on: "2026-10-02", kind: "loi_expiry", status: "open" }] } },
     detailErrors: { d2: httpError(502) },
   });
-  const result = await readCalendar(client);
+  const pauses = [];
+  const result = await readCalendar(client, { random: () => 0.5, pause: async ms => pauses.push(ms) });
+  assert.deepEqual(pauses, [150, 300]);
+  assert.equal(client.calls.filter(([, id]) => id === "d2").length, 3);
   assert.equal(result.status, "ready");
   assert.deepEqual(result.failed, [{ deal_id: "d2", deal_name: "Demo Bayside Ortho" }]);
   assert.equal(result.entries.length, 1);
   assert.equal(calendarPhase(result), "partial");
+});
+
+test("a transient deal read recovers while a missing deal is read only once", async () => {
+  const attempts = [];
+  const result = await readCalendar({
+    getBoard: async () => ({ deals: [deal, { ...deal, id: "missing" }] }),
+    getDeal: async id => {
+      attempts.push(id);
+      if (id === "missing") throw httpError(404);
+      if (attempts.length === 1) throw httpError(503);
+      return { critical_dates: [] };
+    },
+  }, { concurrency: 1, random: () => 0, pause: async () => {} });
+  assert.deepEqual(attempts, [deal.id, deal.id, "missing"]);
+  assert.equal(result.readCount, 1);
+  assert.deepEqual(result.failed.map(row => row.deal_id), ["missing"]);
 });
 
 test("a malformed deal answer counts as unread, never as a deal with no dates", async () => {
@@ -390,7 +408,7 @@ test("the per-deal reads are bounded: never more than the concurrency limit in f
     async getDeal() {
       inFlight += 1;
       peak = Math.max(peak, inFlight);
-      await new Promise((resolve) => setTimeout(resolve, 2));
+      await new Promise((resolve) => setImmediate(resolve));
       inFlight -= 1;
       return { critical_dates: [] };
     },
@@ -416,9 +434,7 @@ test("the calendar reads through the fixture adapter's real getBoard/getDeal sha
 
 test("the Calendar is a routed, shipped read-only surface", async () => {
   const routes = (await import("../js/routes.js")).routeContract;
-  const summary = await read("SUMMARY.md");
   assert.equal(routes.routes["/calendar"], "calendar.html");
-  assert.match(summary, /calendar\.html/);
 
   const js = await read("js/calendar.js");
   const model = await read("js/calendar-model.js");
@@ -540,12 +556,17 @@ test("reduced motion is honoured by the script too: no programmatic scroll anima
 
 test('Calendar bounds its batch read and reports the remaining deals as unread', async () => {
   let reads = 0;
+  let pauses = 0;
   const result = await readCalendar({
     getBoard: async () => ({ deals: Array.from({length: 120}, (_, i) => ({id: `demo-${i}`, name: `Demo ${i}`})) }),
-    getDeal: async () => { reads++; return { critical_dates: [] }; },
-  });
+    getDeal: async () => {
+      if (++reads === 1) throw httpError(503);
+      return { critical_dates: [] };
+    },
+  }, { concurrency: 1, random: () => 0, pause: async () => { pauses++; } });
   assert.equal(reads, 100);
-  assert.equal(result.failed.length, 20);
+  assert.equal(pauses, 1);
+  assert.equal(result.failed.length, 21);
   assert.equal(calendarPhase(result), 'partial');
 });
 

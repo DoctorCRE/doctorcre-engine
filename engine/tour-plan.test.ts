@@ -30,12 +30,17 @@ for (const migrated of [false, true]) {
 			await setup();
 			t.after(cleanup);
 			if (migrated) {
-				await db.query("drop table tour_stop, tour_plan");
+				await db.query(`
+					drop view portal_tours;
+					alter table portal_tour_revision drop constraint portal_tour_revision_tour_plan_id_fkey;
+					drop function deal_step_evidence(uuid);
+					drop table tour_stop, tour_plan;
+				`);
 			}
 			await db.query(`begin; set local engine.job = 'old_system';
 			insert into party (id, kind, name) values
 				('${owner}', 'person', 'Example One'), ('${partner}', 'person', 'Example Two');
-			insert into app_user (id, slug) values ('${owner}', 'joe'), ('${partner}', 'dell');
+			insert into app_user (id, slug, is_account_partner) values ('${owner}', 'joe', true), ('${partner}', 'dell', true);
 			insert into deal (id, name, owner_user_id) values
 				('${deal}', 'Example Deal', '${owner}'), ('${otherDeal}', 'Example Two', '${partner}');
 			insert into property (id, address) values ('${property}', 'Example Property');

@@ -48,8 +48,8 @@ before(async () => {
 		insert into party (id, kind, name) values
 			('${owner}', 'person', 'Example One'), ('${other}', 'person', 'Example Two'),
 			('${nonPartner}', 'person', 'Example Three');
-		insert into app_user (id, slug) values
-			('${owner}', 'joe'), ('${other}', 'dell'), ('${nonPartner}', 'former_partner');
+		insert into app_user (id, slug, is_account_partner) values
+			('${owner}', 'joe', true), ('${other}', 'dell', true), ('${nonPartner}', 'former_partner', default);
 		insert into role (slug, label) values ('lead', 'Lead'), ('client', 'Client');
 		insert into stage (role, slug, label) values ('lead', 'qualified', 'Qualified');
 		insert into how_found (slug, label) values ('referral', 'Referral');
@@ -456,6 +456,17 @@ async function answeredProposal(proposal: object, partner = owner) {
 	return { id, conversation_id, path: `/turns/${id}/confirmation` as const };
 }
 
+async function openTransactions() {
+	const {
+		rows: [row],
+	} = await db.query<{ count: number }>(
+		`select count(*)::int as count from pg_stat_activity
+		where datname = current_database() and pid <> pg_backend_pid()
+			and xact_start is not null and backend_type = 'client backend'`,
+	);
+	return row?.count;
+}
+
 async function waitForBlockedTransaction(
 	observer: pg.Client,
 	blocker?: number,
@@ -728,6 +739,7 @@ export {
 	mailQuote,
 	modelReply,
 	nonPartner,
+	openTransactions,
 	opinionMailRead,
 	opinionTool,
 	other,

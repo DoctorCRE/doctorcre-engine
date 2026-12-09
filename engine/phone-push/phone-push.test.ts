@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createECDH, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { after, before, beforeEach, test } from "node:test";
 import { sql } from "kysely";
-import { nextTransaction } from "../next-connection.ts";
+import { nextTransaction, setNextReadViewer } from "../next-connection.ts";
 import { SESSION_COOKIE, withPartnerAuth } from "../partner-auth.ts";
 import { readSchema } from "../test-copy.ts";
 import { workingDocTurn } from "../test-doc-skill-update.ts";
@@ -15,7 +15,16 @@ import {
 	drainPhonePush,
 } from "./outbox.ts";
 import { phonePushRoutes } from "./routes.ts";
-import { evaluateDealWatches, setDealWatch } from "./watches.ts";
+import {
+	evaluateDealWatches,
+	evaluateDealWatchQuery,
+	setDealWatch,
+} from "./watches.ts";
+import {
+	isSubscriptionKey,
+	phonePushConfig,
+	sendPhonePush,
+} from "./web-push.ts";
 
 const {
 	db,
@@ -85,7 +94,7 @@ before(async () => {
     begin; set local engine.job = 'old_system';
     insert into party (id,kind,name) values
       ('${principal.appUserId}','person','Example One'), ('${other.appUserId}','person','Example Two');
-    insert into app_user (id,slug) values ('${principal.appUserId}','joe'), ('${other.appUserId}','dell');
+    insert into app_user (id, slug, is_account_partner) values ('${principal.appUserId}','joe', true), ('${other.appUserId}','dell', true);
     insert into user_preference (user_id,time_zone,push_to_device)
       values ('${principal.appUserId}','America/Chicago',true), ('${other.appUserId}','America/Chicago',true);
     insert into deal (id,name,owner_user_id) values
@@ -438,7 +447,20 @@ test("partner routes require an Engine session and its write proof", async () =>
 		(await post("register", { ...input, session_id: principal.id })).status,
 		400,
 	);
-	assert.equal((await post("register", input)).status, 200);
+	const registrations = await Promise.all([
+		post("register", input),
+		post("register", {
+			...input,
+			idempotency_key: input.idempotency_key.toUpperCase(),
+		}),
+	]);
+	for (const response of registrations) {
+		assert.equal(response.status, 200);
+		assert.partialDeepStrictEqual(await response.json(), {
+			generation: 1,
+			state: "active",
+		});
+	}
 	const result = await request("devices", { headers });
 	assert.equal(result.status, 200);
 	const listed: unknown = await result.json();
@@ -446,23 +468,36 @@ test("partner routes require an Engine session and its write proof", async () =>
 		subscriptions: [{ state: "active" }],
 	});
 	assert.doesNotMatch(JSON.stringify(listed), /"endpoint"|"p256dh"|"auth":/);
-	assert.equal(
-		(
-			await post("revoke", {
-				installation_id: input.installation_id,
-				idempotency_key: randomUUID(),
-				base_generation: 1,
-			})
-		).status,
-		200,
-	);
+	const revoke = {
+		installation_id: input.installation_id,
+		idempotency_key: randomUUID(),
+		base_generation: 1,
+	};
+	const revoked = await post("revoke", revoke);
+	assert.equal(revoked.status, 200);
+	const replayed = await post("revoke", {
+		...revoke,
+		idempotency_key: revoke.idempotency_key.toUpperCase(),
+	});
+	assert.equal(replayed.status, 200);
+	assert.partialDeepStrictEqual(await replayed.json(), {
+		generation: 2,
+		state: "revoked",
+		replayed: true,
+	});
 	await db.query("delete from doctorcre_auth.session where id = $1", [
 		session.id,
 	]);
 	assert.equal((await request("devices", { headers })).status, 401);
 });
 
-test("a committed Doc event wakes the native alarm and a dropped provider response stays terminal", async () => {
+test("a committed Doc event wakes the native alarm and a provider timeout stays terminal", async (t) => {
+	const log = t.mock.method(console, "warn", () => {});
+	const deadline = new AbortController();
+	t.mock.method(AbortSignal, "timeout", (ms: number) => {
+		assert.ok(ms > 0 && ms <= 10_000);
+		return deadline.signal;
+	});
 	await register();
 	const turn = await workingDocTurn(
 		db,
@@ -479,10 +514,14 @@ test("a committed Doc event wakes the native alarm and a dropped provider respon
 			armEarlier: async (due) => {
 				armed.push(due);
 			},
-			http: async (request) => {
-				assert.ok(request instanceof Request);
+			http: async (input, init) => {
+				const request = new Request(input, init);
 				requests.push(request);
-				throw Error("response dropped");
+				deadline.abort(
+					new DOMException("fixture private timeout details", "TimeoutError"),
+				);
+				request.signal.throwIfAborted();
+				return new Response(null, { status: 201 });
 			},
 		});
 	await commitWithPhonePushWake(
@@ -501,6 +540,12 @@ test("a committed Doc event wakes the native alarm and a dropped provider respon
 	await Promise.all(pending);
 	assert.equal(requests.length, 1);
 	assert.equal(requests[0]?.redirect, "manual");
+	assert.equal(requests[0]?.signal.reason?.name, "TimeoutError");
+	assert.equal(log.mock.callCount(), 1);
+	assert.doesNotMatch(
+		JSON.stringify(log.mock.calls[0]?.arguments),
+		/fixture private timeout details/,
+	);
 	assert.equal(requests[0]?.headers.get("content-encoding"), "aes128gcm");
 	assert.match(requests[0]?.headers.get("authorization") ?? "", /^vapid t=/);
 	assert.ok(armed.includes(at.getTime() + 60_000));
@@ -513,4 +558,178 @@ test("a committed Doc event wakes the native alarm and a dropped provider respon
 	assert.deepEqual(rows, [
 		{ state: "unknown", attempts: 1, next_due_at: null },
 	]);
+});
+
+test("invalid push configuration is reported without exposing credentials", async (t) => {
+	const log = t.mock.method(console, "warn", () => {});
+	await runPhonePushAlarm(
+		{ ...bindings, PHONE_PUSH_VAPID_PRIVATE_KEY: "synthetic-private-key" },
+		{
+			now: at,
+			armEarlier: async () =>
+				assert.fail("Unconfigured push should not arm delivery"),
+		},
+	);
+	assert.equal(log.mock.callCount(), 1);
+	assert.doesNotMatch(
+		JSON.stringify(log.mock.calls[0]?.arguments),
+		/synthetic-private-key/,
+	);
+});
+
+test("invalid subscription keys are diagnosed without logging the key", (t) => {
+	const log = t.mock.method(console, "warn", () => {});
+	const invalid = "B".padEnd(87, "A");
+	assert.equal(isSubscriptionKey(invalid), false);
+	assert.equal(log.mock.callCount(), 1);
+	assert.doesNotMatch(
+		JSON.stringify(log.mock.calls[0]?.arguments),
+		new RegExp(invalid),
+	);
+});
+
+test("push keeps an accepted status when response cleanup fails", async (t) => {
+	const log = t.mock.method(console, "warn", () => {});
+	const config = await phonePushConfig(bindings);
+	assert.ok(config);
+	const http: typeof fetch = async () =>
+		new Response(
+			new ReadableStream({
+				cancel() {
+					throw new Error("synthetic private response body");
+				},
+			}),
+			{ status: 201 },
+		);
+	assert.deepEqual(
+		await sendPhonePush(
+			config,
+			{
+				id: randomUUID(),
+				device_id: randomUUID(),
+				user_id: randomUUID(),
+				generation: 1,
+				attempts: 1,
+				endpoint: "https://web.push.apple.com/example",
+				p256dh: devicePublic,
+				auth: "A".repeat(22),
+				target_ref: null,
+			},
+			at,
+			http,
+		),
+		{ kind: "accepted" },
+	);
+	assert.equal(log.mock.callCount(), 1);
+	assert.doesNotMatch(
+		JSON.stringify(log.mock.calls[0]?.arguments),
+		/synthetic private/,
+	);
+});
+
+test("deal watch candidates use primary-key lookups and cover late commits and catch-up history", async () => {
+	const userId = randomUUID();
+	const lateDeal = randomUUID();
+	const freshDeal = randomUUID();
+	const historicalDeal = randomUUID();
+	const {
+		rows: [clock],
+	} = await db.query<{ floor: Date }>(
+		"select clock_timestamp() + interval '1 second' as floor",
+	);
+	assert.ok(clock);
+	const { floor } = clock;
+	const historyAt = new Date(floor.getTime() + 60_000);
+	await db
+		.query(`
+		begin;
+		set local engine.job = 'old_system';
+		set constraints all immediate;
+		insert into party (id, kind, name) values ('${userId}', 'person', 'Example Watcher');
+		insert into app_user (id, slug, is_account_partner) values ('${userId}', 'watch-fixture', true);
+		insert into deal (id, name, owner_user_id) values
+			('${lateDeal}', 'Example Late Deal', '${principal.appUserId}'),
+			('${freshDeal}', 'Example Fresh Deal', '${principal.appUserId}'),
+			('${historicalDeal}', 'Example Historical Deal', '${principal.appUserId}');
+		alter table change disable trigger stamp_change;
+		insert into change (table_name, record, action, new_value, changed_at, changed_by_user_id)
+		select 'deal', jsonb_build_object('id', '${historicalDeal}'::uuid), 'update',
+			jsonb_build_object('owner_user_id', '${userId}'::uuid),
+			'${floor.toISOString()}'::timestamptz - n * interval '1 minute', '${principal.appUserId}'
+		from generate_series(1, 12000) n;
+		insert into change (table_name, record, action, new_value, changed_at, changed_by_user_id, saved_in)
+		values ('deal', jsonb_build_object('id', '${historicalDeal}'::uuid), 'update',
+			jsonb_build_object('owner_user_id', '${userId}'::uuid), '${historyAt.toISOString()}', '${principal.appUserId}', null);
+		alter table change enable trigger stamp_change;
+		commit;
+		analyze change;
+	`)
+		.catch(async (error: unknown) => {
+			await db.query("rollback");
+			throw error;
+		});
+	const sweep = (now = historyAt) =>
+		nextTransaction(connectionString, "save", (tx) =>
+			evaluateDealWatches(tx, { userId, origin, keyVersion, now }),
+		);
+	const {
+		rows: [history],
+	} = await db.query<{ id: string }>(
+		"select id from change where record = jsonb_build_object('id', $1::uuid) and saved_in is null and changed_at = $2",
+		[historicalDeal, historyAt],
+	);
+	assert.ok(history);
+	assert.equal(await sweep(floor), 0);
+	await db.query(
+		"update deal_watch_cursor set catch_up_after = $2 where user_id = $1",
+		[userId, floor],
+	);
+	try {
+		await db.query(
+			`begin; set local engine.user_id = '${principal.appUserId}'`,
+		);
+		await db.query("update deal set owner_user_id = $2 where id = $1", [
+			lateDeal,
+			userId,
+		]);
+		await nextTransaction(connectionString, "save", async (tx) => {
+			await setNextReadViewer(tx, principal.appUserId);
+			await tx
+				.updateTable("deal")
+				.set({ owner_user_id: userId })
+				.where("id", "=", freshDeal)
+				.execute();
+		});
+		const plan = await nextTransaction(connectionString, "save", async (tx) => {
+			await setNextReadViewer(tx, userId);
+			return sql`explain (format json) ${evaluateDealWatchQuery(userId, historyAt)}`.execute(
+				tx,
+			);
+		});
+		const json = JSON.stringify(plan.rows);
+		assert.match(json, /"Index Name":"change_pkey"/);
+		assert.doesNotMatch(
+			json,
+			/"Node Type":"Seq Scan"[^{}]*"Relation Name":"change","Alias":"c0"/,
+		);
+		assert.equal(await sweep(), 2);
+		await db.query("commit");
+	} finally {
+		await db.query("rollback");
+	}
+	assert.deepEqual([await sweep(), await sweep()], [1, 0]);
+	const { rows } = await db.query<{ deal_id: string; source_key: string }>(
+		"select deal_id, source_key from deal_watch_delivery where user_id = $1",
+		[userId],
+	);
+	assert.deepEqual(
+		rows.map(({ deal_id }) => deal_id).sort(),
+		[lateDeal, freshDeal, historicalDeal].sort(),
+	);
+	assert.ok(
+		rows.some(
+			({ deal_id, source_key }) =>
+				deal_id === historicalDeal && source_key === `engine:${history.id}`,
+		),
+	);
 });

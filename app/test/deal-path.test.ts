@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { dealPathHtml, pathQuestionHtml, todosByPhase } from "../src/ui/deal-path.ts";
+import { JSDOM } from "jsdom";
+import { dealPath, pathQuestion, todosByPhase } from "../src/ui/deal-path.ts";
+
+const { document } = new JSDOM().window;
+const dealPathHtml = (view: Parameters<typeof dealPath>[1]) => dealPath(document, view).outerHTML;
+const pathQuestionHtml = (phase: Parameters<typeof pathQuestion>[1], today: string) =>
+  pathQuestion(document, phase, today).outerHTML;
 
 const item = (id: string, status = "not_recorded") => ({ id, label: id, status, due_on: null, source: {} });
 const checklist = {

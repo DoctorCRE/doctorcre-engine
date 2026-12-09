@@ -2,13 +2,126 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { isDeepStrictEqual } from "node:util";
 import { readOntologyCatalog } from "../../scripts/ontology-catalog.ts";
+import { loadNextSection } from "../../scripts/test-database.ts";
 import { copyTest, readSchema } from "../test-copy.ts";
 
-const { db, setup, cleanup } = copyTest();
+const template = process.env.TEST_SNAPSHOT;
+assert.ok(template, "Run npm run check");
+const { db, setup, cleanup, connectionString } = copyTest({ template });
 before(async () => {
 	await setup();
+	const schema = await readSchema("next.sql");
+	await loadNextSection(
+		connectionString,
+		schema.replace(
+			"is_account_partner boolean not null default false",
+			"is_account_partner boolean generated always as (slug in ('joe', 'dell')) stored",
+		),
+	);
 	// Rewind the current database to the schema the historical publications describe.
 	await db.query(`
+		drop table if exists next.territory_radar_delivery, next.territory_radar_item,
+			next.territory_radar_partner_state, next.territory_radar_run,
+			next.territory_radar_snapshot, next.territory_radar_source;
+		delete from next.job where slug in ('territory_radar', 'territory_radar_mail');
+		drop index next.doc_turn_question_trgm, next.doc_turn_answer_text_trgm;
+		drop trigger stamp_doc_turn_answer on next.doc_turn;
+		drop function next.stamp_doc_turn_answer();
+		alter table next.doc_turn drop column answered_at;
+		alter table next.doc_conversation drop column archived_at, drop column pinned_at,
+			drop column seen_at, drop column title;
+		drop view next.deal_state;
+		drop function next.deal_step_evidence(uuid);
+		drop table next.call_purpose, next.calendar_occurrence;
+		drop policy call_capture_todo_read on next.todo;
+		revoke execute on function next.propose_critical_dates(uuid) from engine;
+		create or replace view next.deal_invoiced as
+		select deal_id, min(invoiced_on) as invoiced_on
+		from (select deal_id, invoiced_on from next.commission_payment where invoiced_on is not null
+			union all select deal_id, invoiced_on from next.imported_deal_invoiced) dated
+		group by deal_id;
+		drop trigger sync_deal_invoice on next.imported_deal_invoiced;
+		drop trigger sync_deal_invoice_on_insert on next.commission_payment;
+		drop trigger sync_deal_invoice_on_change on next.commission_payment;
+		drop trigger sync_deal_invoice_on_delete on next.commission_payment;
+		drop table next.deal_invoice;
+		drop function next.sync_deal_invoice(), next.check_deal_invoice_payment_day();
+		drop function next.marketing_week(uuid,date), next.marketing_day_7_averages(timestamptz);
+		drop function next.post_latest_quality_checks(uuid), next.post_rotation_conflicts(uuid), next.posts_at_day_7(timestamptz);
+		drop function next.post_day_7(timestamptz);
+		drop table next.marketing_inquiry_seen, next.marketing_inquiry, next.marketing_attribution,
+			next.link_click, next.tracked_link, next.inquiry_offer,
+			next.ad, next.ad_version, next.ad_approval, next.ad_handoff, next.ad_control,
+			next.ad_spend_ceiling, next.ad_spend_reading;
+		drop function next.marketing_inquiry_never_changes(), next.marketing_inquiry_new_lead_attributed();
+		delete from next.job where slug = 'marketing_inquiry';
+		drop table next.post_visual_revision;
+		drop trigger post_visual_revision_holds_post on next.post;
+		drop function next.post_visual_revision_holds_post();
+		alter table next.post drop column paused_at;
+		revoke update (scheduled_at) on next.post from engine;
+		revoke update (document_id, content_type) on next.post_media from engine;
+		drop function next.ad_month_commitment(date);
+		drop function next.marketing_attribution_party_found_by_post();
+		drop trigger idea_source_approved on next.post;
+		drop trigger post_approval_reasons on next.post;
+		drop trigger post_checked_before_auto on next.post;
+		drop trigger post_checked_before_auto on next.post_media;
+		drop trigger post_rotation on next.post;
+		drop trigger post_rotation on next.post_media;
+		drop trigger post_media_instagram_jpeg on next.post_media;
+		drop trigger post_review_approved_by_partner on next.post_review;
+		drop trigger post_approved_before_scheduled on next.post_text;
+		drop trigger post_final on next.post;
+		drop index next.post_review_once;
+		create unique index post_review_once on next.post_review (post_id, outcome) where outcome <> 'edited';
+		drop table next.idea_scope, next.idea_source, next.rotation_rule, next.post_quality_check;
+		drop trigger post_approved_before_scheduled on next.post;
+		drop trigger post_engine_publishes_from on next.post;
+		drop trigger post_blotato_before_engine_publishes_from on next.post;
+		drop trigger social_account_one_publisher on next.social_account;
+		drop function next.post_blotato_before_engine_publishes_from(), next.social_account_one_publisher();
+		alter table next.social_account drop column x_owned_by_partner;
+		alter table next.post drop column x_reply_to;
+		drop table next.brand_term;
+		delete from next.platform_format where (platform, format) = ('facebook', 'photo_set');
+		insert into next.platform_format values ('x', 'video');
+		alter table next.idea drop column builds_on_idea_id, drop column what_changed, drop column is_exploration;
+		alter table next.design_template drop column format, drop column document_id, drop column introduced_on,
+			drop column retired_on, drop column is_approved;
+		alter table next.post drop column approval_mode, drop column approval_reasons, drop column rotation_override_note,
+			drop column external_publisher, drop constraint post_status_check,
+			add constraint post_status_check check (status in ('scheduled', 'publishing', 'published', 'failed', 'cancelled'));
+		create trigger post_engine_publishes_from before insert or update of status on next.post
+			for each row when (new.status in ('scheduled', 'publishing')) execute function next.post_engine_publishes_from();
+		create trigger post_final before update on next.post
+			for each row when (old.status in ('published', 'failed', 'cancelled') and old.* is distinct from new.*)
+			execute function next.post_final();
+		alter table next.post_review drop constraint post_review_outcome_check,
+			drop constraint post_review_text_version_check, drop constraint post_review_edit_names_its_text,
+			drop constraint post_review_post_id_outcome_text_version_key,
+			add constraint post_review_outcome_check check (outcome in ('edited', 'cancelled', 'no_response')),
+			add constraint post_review_text_version_check check (text_version > 1),
+			add constraint post_review_edit_names_its_text check ((outcome = 'edited') = (text_version is not null)),
+			add unique (post_id, text_version);
+		do $$
+		begin
+			execute 'drop function ' || (
+				select string_agg(oid::regprocedure::text, ', ') from pg_proc
+				where pronamespace = 'next'::regnamespace and starts_with(proname, 'portal_')
+			) || ' cascade';
+			execute 'drop table ' || (
+				select string_agg(oid::regclass::text, ', ') from pg_class
+				where relnamespace = 'next'::regnamespace and relkind = 'r' and starts_with(relname, 'portal_')
+			) || ' cascade';
+		end $$;
+		revoke update (disabled_at, password_hash, changed_at) on next.deal_client_website from engine;
+		drop view next.deal_client_website_published_contents;
+		drop table next.deal_client_website_photo_approval, next.deal_client_website_property,
+			next.deal_client_website_revision;
+		drop function next.guard_client_website_member(), next.guard_client_website_revision();
+		alter table next.party_email drop constraint party_email_id_party_id_key;
+		delete from next.job where slug = 'client_portal';
 		drop table next.doc_local_filing;
 		alter table next.doc_link drop column protocol_version;
 		alter table next.doc_link drop column id, drop column local_folder;
@@ -31,6 +144,9 @@ before(async () => {
 				', saved_in)', ')'), ', pg_current_xact_id());', ');');
 		end $$;
 		drop table next.morning_digest_delivery, next.morning_digest_preference;
+		drop function next.propose_marketing_lesson(uuid,text,text,text,text[]);
+		drop table next.post_handoff;
+		drop table next.metric_sync;
 		drop trigger resolve_proposal_ask on next.proposal;
 		drop trigger require_handoff_ask on next.proposal;
 		drop trigger zz_keep_attention_proposal_route on next.proposal;
@@ -417,6 +533,80 @@ test("the published inventory matches the installed catalog in both directions",
 		await assertActiveCoverage();
 	}));
 
+test("Doc chat management publishes exactly its catalog changes with partner approval", () =>
+	inCatalog(async () => {
+		await approveModelChoiceFixture();
+		await installInTransaction("add-doc-chat-management.sql");
+		await installInTransaction("propose-doc-chat-management-ontology.sql");
+		await installInTransaction("propose-doc-chat-management-ontology.sql");
+		await db.query("set local search_path = pg_catalog");
+		const pending = await coverageGaps();
+		assert.equal(pending.length, 11);
+		assert.ok(pending.every((gap) => gap.startsWith("Unmapped ")));
+
+		const approval = await readSchema(
+			"approve-doc-chat-management-ontology.sql",
+		);
+		await db.query("savepoint publisher_approval");
+		await assert.rejects(db.query(approval), {
+			code: "23514",
+			message: "A signed-in partner decides ontology proposals",
+		});
+		await db.query("rollback to savepoint publisher_approval");
+		await db.query(
+			"set local engine.job = ''; set local engine.user_id = 'eeeeeeee-0000-4000-8000-000000000001'",
+		);
+		await db.query(approval);
+		await db.query(approval);
+		await db.query("set local search_path = pg_catalog");
+		await assertActiveCoverage();
+		assert.deepEqual(
+			await coverageGaps(undefined, "doc-model-choice-1"),
+			pending,
+		);
+	}));
+
+test("partner approval replaces the generated partner rule in the active catalog", () =>
+	inCatalog(async () => {
+		await approveModelChoiceFixture();
+		await installInTransaction("allow-additional-account-partners.sql");
+		await installInTransaction("propose-account-partner-flag-ontology.sql");
+		await installInTransaction("propose-account-partner-flag-ontology.sql");
+		await db.query("set local search_path = pg_catalog");
+		const pending = [
+			'Unmapped ["required","next.app_user","is_account_partner"]',
+			'Stale ["generated","next.app_user","is_account_partner"]',
+		];
+		assert.deepEqual(await coverageGaps(), pending);
+
+		const approval = await readSchema(
+			"approve-account-partner-flag-ontology.sql",
+		);
+		await db.query("savepoint publisher_approval");
+		await assert.rejects(db.query(approval), {
+			code: "23514",
+			message: "A signed-in partner decides ontology proposals",
+		});
+		await db.query("rollback to savepoint publisher_approval");
+		await db.query(
+			"set local engine.job = ''; set local engine.user_id = 'eeeeeeee-0000-4000-8000-000000000001'",
+		);
+		await db.query(approval);
+		await db.query(approval);
+		await db.query("set local search_path = pg_catalog");
+		await assertActiveCoverage();
+		const { rows } = await db.query(`
+			select version from next.ontology_release_revision
+			where release_key = 'account-partner-flag-1'
+				and key = 'column:next.app_user:is_account_partner'
+		`);
+		assert.deepEqual(rows, [{ version: 2 }]);
+		assert.deepEqual(
+			await coverageGaps(undefined, "doc-model-choice-1"),
+			pending,
+		);
+	}));
+
 test("the party county mappings reach the inventory only after partner approval", () =>
 	inCatalog(async () => {
 		await installInTransaction("add-party-county.sql");
@@ -769,3 +959,34 @@ test("practice types fold old values and publish their catalog only after approv
 		await db.query("set local search_path = pg_catalog");
 		await assertActiveCoverage();
 	}));
+
+test("the ontology catalog discovers the six radar tables with their record identities", async () => {
+	const fresh = copyTest();
+	try {
+		await fresh.setup();
+		const catalog = await readOntologyCatalog(fresh.db);
+		const radarTables = catalog
+			.filter(
+				({ kind, object }) =>
+					kind === "table" && object.startsWith("next.territory_radar_"),
+			)
+			.sort((left, right) => left.object.localeCompare(right.object))
+			.map(({ object, binding }) => [object, binding]);
+		assert.deepEqual(radarTables, [
+			[
+				"next.territory_radar_delivery",
+				{ identity: ["snapshot_id", "user_id"] },
+			],
+			["next.territory_radar_item", { identity: ["id"] }],
+			[
+				"next.territory_radar_partner_state",
+				{ identity: ["item_id", "user_id"] },
+			],
+			["next.territory_radar_run", { identity: ["id"] }],
+			["next.territory_radar_snapshot", { identity: ["id"] }],
+			["next.territory_radar_source", { identity: ["id"] }],
+		]);
+	} finally {
+		await fresh.cleanup();
+	}
+});

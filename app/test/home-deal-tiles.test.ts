@@ -1,13 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  type BoardRules,
-  comingUp,
-  dealsAtAGlance,
-  parseCriticalDates,
-  reviewCounts,
-  reviewWeek,
-} from "../src/ui/home/deal-tiles.ts";
+import { type BoardRules, comingUp, dealsAtAGlance, parseCriticalDates } from "../src/ui/home/deal-tiles.ts";
 
 const rules: BoardRules = {
   ...(await import("../js/" + "deal-items.js")),
@@ -49,51 +42,6 @@ test("Coming up leaves out done dates and refuses a malformed read", () => {
   assert.throws(() => parseCriticalDates({ schema_version: "calendar-critical-dates.v0", critical_dates: [] }));
 });
 
-test("the Monday review week starts on the Monday holding today", () => {
-  assert.equal(reviewWeek("2026-11-25"), "2026-11-23");
-  assert.equal(reviewWeek("2026-11-23"), "2026-11-23");
-  assert.equal(reviewWeek("2026-11-29"), "2026-11-23");
-  assert.equal(reviewWeek("2026-11-30"), "2026-11-30");
-});
-
-test("the Deals heading reads the engine count independently of Monday review progress", () => {
-  const deal = (state: string, workspace_kind: string, operating_state: string, reviewed: unknown = null) => ({
-    deal_id: "d",
-    state,
-    workspace_kind,
-    operating_state,
-    reviewed,
-  });
-  const items = [
-    deal("open", "team", "active", { by: "joe", at: "2026-11-23T15:00:00Z" }),
-    deal("open", "team", "active"),
-    deal("open", "team", "parked"),
-    deal("open", "national_account", "active"),
-    deal("open", "national_account", "parked"),
-    deal("lost", "team", "active"),
-    deal("closed", "national_account", "active"),
-    { party_id: "p", state: "open", reviewed: null },
-    { party_id: "p", state: "dropped", reviewed: null },
-  ];
-  assert.deepEqual(reviewCounts({ items, open_deals: { count: 1 } }), {
-    open: 1,
-    parked: 1,
-    national: 2,
-    prospects: 1,
-    closed: 2,
-    dropped: 1,
-    reviewed: 1,
-    total: 9,
-  });
-  assert.equal(reviewCounts({ items, open_deals: { count: 0 } }).open, 0);
-  for (const open_deals of [undefined, { status: "unavailable" }, { count: -1 }, { count: "2" }]) {
-    const counts = reviewCounts({ items, open_deals });
-    assert.equal(counts.open, null);
-    assert.equal(counts.total, items.length);
-  }
-  assert.throws(() => reviewCounts({ items: [null] }));
-});
-
 const deal = (id: string, fields: Record<string, unknown> = {}) => ({
   id,
   name: `Example ${id}`,
@@ -121,9 +69,48 @@ test("Home lists the deals the engine says need attention, with the board's reas
   };
   const glance = dealsAtAGlance(board, rules);
   assert.deepEqual(glance.attention, [
-    { id: "a", name: "Example a", reason, missingNextStep: false },
-    { id: "e", name: "Example e", reason: "A suggestion has waited 2 days.", missingNextStep: true },
+    { id: "a", name: "Example a", reason },
+    { id: "e", name: "Example e", reason: "A suggestion has waited 2 days." },
   ]);
-  assert.equal(glance.missingNextStep, 1);
   assert.equal(rules.attentionReason(deal("b", { attention: true })), null, "a stored flag is not attention");
+});
+
+test("Deal Board stages count active local deals from Research onward, and Active is their sum", () => {
+  const board = {
+    deals: [
+      deal("research", { phase: "Research" }),
+      deal("site", { phase: "Site selection" }),
+      deal("site-2", { phase: "Site selection" }),
+      deal("loi", { phase: "Negotiation" }),
+      deal("legal", { phase: "Legal" }),
+      deal("diligence", { phase: "Diligence" }),
+      deal("closing", { phase: "Closing" }),
+      deal("prospect", { phase: "On Deck" }),
+      deal("parked", { phase: "Negotiation", operating_state: "parked" }),
+      deal("paused", { phase: "Legal", operating_state: "paused" }),
+      deal("closed", { phase: "Closed" }),
+      deal("national", { phase: "Research", workspace_kind: "national_account" }),
+      deal("account", { phase: "Closing", account_client_id: "client-1" }),
+    ],
+  };
+  const { stages } = dealsAtAGlance(board, rules);
+  assert.deepEqual(stages, { active: 7, siteSelection: 3, negotiating: 1, closingSoon: 3 });
+  assert.equal(stages.active, stages.siteSelection + stages.negotiating + stages.closingSoon);
+});
+
+test("Deal Board stages are all zero when every deal is a prospect, parked, closed or a National Account", () => {
+  const board = {
+    deals: [
+      deal("prospect", { phase: "On Deck" }),
+      deal("parked", { phase: "Research", operating_state: "parked" }),
+      deal("closed", { phase: "Closed" }),
+      deal("national", { phase: "Negotiation", workspace_kind: "national_account" }),
+    ],
+  };
+  assert.deepEqual(dealsAtAGlance(board, rules).stages, {
+    active: 0,
+    siteSelection: 0,
+    negotiating: 0,
+    closingSoon: 0,
+  });
 });

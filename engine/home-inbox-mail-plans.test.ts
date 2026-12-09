@@ -4,7 +4,6 @@ import {
 	readHomeMailPriorities,
 	readHomeReviewCards,
 } from "./home-inbox-review.ts";
-import { useFixturePartners } from "./test-copy.ts";
 import { doorTest } from "./test-door.ts";
 import { planNodes, readWithPlans } from "./test-read-plan.ts";
 
@@ -17,12 +16,11 @@ const deal = id(3);
 
 before(async () => {
 	await setup();
-	await useFixturePartners(db);
 	await db.query(`begin;
 		set local engine.job = 'old_system';
 		insert into party (id, kind, name) values
 			('${partnerA}', 'person', 'Example Partner A'), ('${partnerB}', 'person', 'Example Partner B');
-		insert into app_user (id, slug) values ('${partnerA}', 'partner_a'), ('${partnerB}', 'partner_b');
+		insert into app_user (id, slug, is_account_partner) values ('${partnerA}', 'partner_a', true), ('${partnerB}', 'partner_b', true);
 		insert into party_email (party_id, address, label) values ('${partnerA}', 'partner@example.test', 'work');
 		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Deal', '${partnerA}');
 		create temporary table fixture_mail on commit drop as

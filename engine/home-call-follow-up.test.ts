@@ -24,7 +24,7 @@ before(async () => {
 		insert into job values ('call_capture', 'Example call capture');
 		insert into party (id, kind, name) values
 			('${recorderId}', 'person', 'Example Recorder'), ('${editorId}', 'person', 'Example Editor');
-		insert into app_user (id, slug) values ('${recorderId}', '${recorder.user}'), ('${editorId}', '${editor.user}');
+		insert into app_user (id, slug, is_account_partner) values ('${recorderId}', '${recorder.user}', true), ('${editorId}', '${editor.user}', true);
 		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Follow-up Deal', '${recorderId}');
 
 		select set_config('engine.job', 'call_capture', true), set_config('engine.user_id', '${recorderId}', true);

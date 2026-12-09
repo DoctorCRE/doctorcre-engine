@@ -6,7 +6,7 @@ Use a private checkout of this repository on the Mac Studio. Each configured job
 
 1. Apply [the job registration migration](../../schema/add-carr-retirement-jobs.sql). The live connection needs `Engine-Job: outlook-outbox`. Mail and reply requests use the existing `mail_capture` job with `Engine-For-User` set to the configured partner.
 2. Obtain the approved `hxprobe` executable for the profile. The existing installation builds it outside the old checkout. Keep its tested version and record its SHA-256 for the rehearsal. Set `decoder` to the absolute path of that executable. The runtime uses its `db <store-copy> <database> <files-copy>` command.
-3. Use an independent Python 3.11 or later environment on the Studio. Install the pinned WebSocket client from [requirements.txt](requirements.txt). Give the exact interpreter executable in the rendered plists Full Disk Access. Grant Outlook Automation to the launchd sender as part of the approved consent procedure. A copied plist does not transfer the old helper's Full Disk Access.
+3. Use an independent Python 3.11 or later environment on the Studio. Install the pinned dependencies from [requirements.txt](requirements.txt). Give the exact interpreter executable in the rendered plists Full Disk Access. Grant Outlook Automation to the launchd sender as part of the approved consent procedure. A copied plist does not transfer the old helper's Full Disk Access.
 4. Create a 0700 work directory on the Outlook profile's APFS volume, a 0700 log directory, and a 0600 JSON config file. Keep these outside the repository. Use the existing signed-in Claude CLI for the Engine router. Use the installed `engine_credentials` file if it is private and still valid. It carries `ENGINE_URL`, `ENGINE_ACCESS_CLIENT_ID`, and `ENGINE_ACCESS_CLIENT_SECRET`.
 5. Carry forward the mailbox settings from the installed Outlook configuration. Use the same Outlook profile, account address, folder account ID, mailbox owner slug, business domain, time zone, and partner copy address. Preserve the original private state and any unacknowledged delivery receipts. Use separate state paths for each partner.
 
@@ -40,6 +40,10 @@ The state paths have these migration sources.
 | `intake_state` | The old checkout's `out/outlook-intake/state.json` and its adjacent `binding.json`. Keep the existing Engine and calendar state in that file.                                                                       |
 | `router_state` | The old checkout's `out/email-router/state.json`.                                                                                                                                                                   |
 | `send_state`   | The directory named by the old `send_state` setting. Keep `ledger.jsonl`, `outbox/engine-reconcile-cursor`, saved receipts, and the managed attempt records. Point both runners at the same directory for rollback. |
+
+The intake job writes `agenda.json` beside `state.json` with mode `0600` after each successful calendar decode. Local assistants can read the same agenda, including attendees, that intake sends to the Engine. If calendar decoding fails, the last good file stays in place.
+
+Lease intake needs page text and stable character positions for citations. `pypdf` supplies those through a pure-Python dependency. `pdfplumber` adds layout and table tooling, while PyMuPDF ships a native library and PDFKit would require a compiled Swift helper. [pypdf text extraction](https://pypdf.readthedocs.io/en/stable/user/extract-text.html)
 
 The runtime checks each recipient through the Engine's Jobs Access door at `POST /jobs/mail-contact-policy` under the `mail_capture` job. A failed check, missing answer, or active do-not-contact restriction prevents dispatch. Verify the door against both copied mailboxes before enabling the sender.
 
@@ -87,7 +91,7 @@ To roll back, boot out the three new labels and verify the sender has exited bef
 From the Engine checkout, run this command.
 
 ```sh
-python3 -B -m unittest discover -s studio/mail/tests
+uv run --with pypdf --with websockets==16.0 python3 -B -m unittest discover -s studio/mail/tests -v
 ```
 
 The jobs use the existing Engine HTTP and WebSocket routes and macOS utilities. The WebSocket client uses the same pinned dependency as CARR #3330. Python's standard library supplies the HTTP client and state storage. [WebSocket client API](https://websockets.readthedocs.io/en/16.0/reference/sync/client.html)

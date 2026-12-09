@@ -7,6 +7,7 @@ import { claimFollowUp, finishFollowUp } from "./follow-up-queue.ts";
 import { nextTransaction } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
 import { doorTest } from "./test-door.ts";
+import { countDriverCalls } from "./test-driver-calls.ts";
 import {
 	followUpAnswer,
 	followUpBindings,
@@ -24,7 +25,7 @@ async function fixture(t: TestContext) {
 	} = await door.db.query<{ id: string }>(
 		`with stamp as (select set_config('engine.job', 'old_system', true)),
 		p as (insert into party (kind, name) select 'person', 'Joe Example' from stamp returning id)
-		insert into app_user (id, slug) select id, 'joe' from p returning id`,
+		insert into app_user (id, slug, is_account_partner) select id, 'joe', true from p returning id`,
 	);
 	assert.ok(owner);
 	const deal = await quietDeal(door.db, owner.id);
@@ -134,6 +135,25 @@ test("credit exhaustion preserves the warning and blocks the prepaid lane across
 	assert.equal((await state(other))?.state, "answered");
 });
 
+test("a follow-up provider redirect fails the draft without pausing the prepaid project", async (t) => {
+	const { db, deal, owner, sweep, tick, state } = await fixture(t);
+	const mail = await quietEmail(db, deal, owner, "Example redirect");
+	await sweep();
+	const fetch = t.mock.method(globalThis, "fetch", async () =>
+		Response.json(
+			{ error: { type: "insufficient_quota", code: "insufficient_quota" } },
+			{ status: 302, headers: { Location: "https://redirect.example.test" } },
+		),
+	);
+	await tick();
+	assert.equal(fetch.mock.callCount(), 1);
+	assert.deepEqual(await state(mail), { state: "failed", result: null });
+	assert.deepEqual(
+		(await db.query("select paused from follow_up_dispatch")).rows,
+		[{ paused: false }],
+	);
+});
+
 test("credit exhaustion pauses the prepaid lane after the mailbox deletes the claimed job", async (t) => {
 	const f = await fixture(t);
 	const first = await quietEmail(f.db, f.deal, f.owner, "Revoked mailbox copy");
@@ -178,6 +198,52 @@ test("a queued follow-up skips an older email when another deal gets newer mail 
 	await tick();
 	assert.equal(fetch.mock.callCount(), 0);
 	assert.deepEqual(await state(older), { state: "failed", result: null });
+});
+
+test("a claim batches stale jobs, skips locked jobs, and leaves later jobs queued", async (t) => {
+	const { db, owner, sweep, state, writerUrl } = await fixture(t);
+	const jobs = [];
+	for (const conversation of [
+		"Stale one",
+		"Locked",
+		"Stale two",
+		"Eligible",
+		"Later",
+	]) {
+		const deal = await quietDeal(db, owner);
+		const mail = await quietEmail(db, deal, owner, conversation);
+		await sweep();
+		jobs.push({ deal, mail, conversation });
+	}
+	const [first, locked, second, eligible, later] = jobs;
+	assert.ok(first && locked && second && eligible && later);
+	await quietEmail(db, first.deal, owner, first.conversation, { age: 0 });
+	await quietEmail(db, second.deal, owner, second.conversation, { age: 0 });
+	const claim = () =>
+		nextTransaction(writerUrl, "save", async (tx) => {
+			await sql`set local engine.job = 'follow_up_draft';
+				set local lock_timeout = '1s'`.execute(tx);
+			return claimFollowUp(tx);
+		});
+	await db.query("begin");
+	const { result, calls } = await countDriverCalls(t, writerUrl, async () => {
+		try {
+			await db.query(
+				"select from doc_judgment_job where activity_id = $1 for update",
+				[locked.mail],
+			);
+			return await claim();
+		} finally {
+			await db.query("rollback");
+		}
+	});
+	assert.equal(result?.activity_id, eligible.mail);
+	assert.equal((await state(first.mail))?.state, "failed");
+	assert.equal((await state(second.mail))?.state, "failed");
+	assert.equal((await state(locked.mail))?.state, "queued");
+	assert.equal((await state(later.mail))?.state, "queued");
+	assert.equal(await claim(), null);
+	assert.ok(calls <= 10, `Claim sent ${calls} driver calls`);
 });
 
 test("a live follow-up saves only the latest mailbox email across deals", async (t) => {
@@ -396,7 +462,7 @@ for (const [name, change] of [
 			await db.query(
 				`with stamp as (select set_config('engine.job', 'old_system', true)),
 			p as (insert into party (kind, name) select 'person', 'Dell Example' from stamp returning id),
-			u as (insert into app_user (id, slug) select id, 'dell' from p returning id)
+			u as (insert into app_user (id, slug, is_account_partner) select id, 'dell', true from p returning id)
 			update deal set owner_user_id = u.id from u where deal.id = $1`,
 				[deal],
 			);

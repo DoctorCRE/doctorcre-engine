@@ -127,15 +127,18 @@ for (const mode of ["equal", "descendant", "older", "unrelated", "unknown", "fai
     assert.equal((await prove({ ...options, engine, cdpUrl: "fixture" })).status, "passed");
   });
 for (const mode of ["late connection", "stalled evaluation"])
-  test(`proof deadline cleans ${mode}`, async (t) => {
+  test(`proof deadline cleans ${mode}`, { timeout: 10000 }, async (t) => {
     const options = await fixture(t, "equal");
     let closed = 0,
       pageClosed = 0;
+    const ready = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
     const page = {
       setDefaultTimeout() {},
       route: async () => {},
       goto: async () => null,
       evaluate: async () => {
+        ready.resolve();
         await new Promise(() => {});
         throw Error("unreachable");
       },
@@ -149,15 +152,22 @@ for (const mode of ["late connection", "stalled evaluation"])
     const connection = { contexts: () => [{ newPage: async () => page }], close: async () => closed++ };
     const engine = {
       connectOverCDP: async () => {
-        if (mode === "late connection") await new Promise((resolve) => setTimeout(resolve, 150));
+        if (mode === "late connection") {
+          ready.resolve();
+          await release.promise;
+        }
         return connection;
       },
     };
-    await assert.rejects(
-      prove({ ...options, engine, cdpUrl: "fixture", timeoutMs: 100 }),
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const expired = assert.rejects(
+      prove({ ...options, engine, cdpUrl: "fixture", timeoutMs: 5000 }),
       (error) => error instanceof Error && "exitCode" in error && error.exitCode === 78,
     );
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await ready.promise;
+    t.mock.timers.tick(5000);
+    release.resolve();
+    await expired;
     assert.equal(closed, 1);
     assert.equal(pageClosed, mode === "late connection" ? 0 : 1);
   });
@@ -219,7 +229,9 @@ test("proof CLI returns 78 when the context retires during page acquisition", as
   assert.ok(browser.isConnected(), "borrowed browser remains connected");
 });
 
-test("proof deadline closes a late CDP page before disconnecting and preserves existing tabs", async (t) => {
+test("proof deadline closes a late CDP page before disconnecting and preserves existing tabs", {
+  timeout: 10000,
+}, async (t) => {
   const options = await fixture(t, "equal");
   const { browser, connection, cdp, cdpUrl } = await borrowedBrowser(t);
   const context = connection.contexts()[0];
@@ -227,22 +239,26 @@ test("proof deadline closes a late CDP page before disconnecting and preserves e
   const existing = context.pages()[0] || (await context.newPage());
   await existing.goto("about:blank#existing");
   const newPage = context.newPage.bind(context);
-  const acquisitions: Promise<Page>[] = [];
-  context.newPage = () => {
-    const acquisition = newPage().then(async (page) => {
-      await new Promise((resolve) => setTimeout(resolve, 1500));
-      return page;
-    });
-    acquisitions.push(acquisition);
-    return acquisition;
+  const ready = Promise.withResolvers<Page>();
+  const release = Promise.withResolvers<void>();
+  context.newPage = async () => {
+    const page = await newPage();
+    ready.resolve(page);
+    await release.promise;
+    return page;
   };
   const engine = { connectOverCDP: async () => connection };
-  await assert.rejects(
-    prove({ ...options, engine, cdpUrl, timeoutMs: 1000 }),
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const expired = assert.rejects(
+    prove({ ...options, engine, cdpUrl, timeoutMs: 5000 }),
     (error) => error instanceof Error && "exitCode" in error && error.exitCode === 78,
   );
-  assert.equal(acquisitions.length, 1, "page acquisition started before deadline");
-  await Promise.allSettled(acquisitions);
+  const latePage = await ready.promise;
+  t.mock.timers.tick(5000);
+  release.resolve();
+  await expired;
+  t.mock.timers.reset();
+  assert.equal(latePage.isClosed(), true);
   const fresh = await cdp.connectOverCDP(cdpUrl);
   try {
     const freshContext = fresh.contexts()[0];

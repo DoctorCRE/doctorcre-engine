@@ -1,0 +1,431 @@
+import { z } from "zod";
+import { isCalendarDate } from "../calendar-date.ts";
+
+const termFields = [
+	"executed_on",
+	"commencement_on",
+	"expiration_on",
+	"rent_starts_on",
+	"rent_days_after_delivery",
+	"term_months",
+	"rent_per_sf_yr",
+	"nnn_per_sf_yr",
+	"premises_address",
+	"suite_label",
+] as const;
+const optionFields = [
+	"option_kind",
+	"option_notice_on",
+	"option_terms",
+] as const;
+const optionKind = z.enum(["renewal", "expansion", "early_termination"]);
+type TermField = (typeof termFields)[number];
+type OptionField = (typeof optionFields)[number];
+
+export const leaseReading = z.strictObject({
+	field: z.enum(["document_type", "signature", ...termFields, ...optionFields]),
+	value: z.string(),
+	option_number: z.number().optional(),
+	page: z.number(),
+	start: z.number(),
+	end: z.number(),
+	method: z.enum(["pdf_text", "structured_extraction"]),
+	confidence: z.number().optional(),
+});
+type LeaseReading = z.infer<typeof leaseReading>;
+type LeaseField = LeaseReading["field"];
+type Citation = Pick<LeaseReading, "page" | "start" | "end" | "method">;
+type CitedValue = { value: string; citations: Citation[] };
+export type FieldValue =
+	| ({ status: "found" } & CitedValue)
+	| { status: "missing" }
+	| { status: "contradictory"; values: CitedValue[] };
+
+type Source = { pages: readonly string[]; readings: readonly LeaseReading[] };
+type Document = { document_id: string; sha256: string };
+type LeaseCandidate = Document & {
+	document_type: "lease" | "loi" | "other";
+	executed: boolean;
+	terms: Record<TermField, FieldValue>;
+	options: {
+		number: number;
+		kind: FieldValue;
+		notice_on: FieldValue;
+		terms: FieldValue;
+	}[];
+	problems: string[];
+	savable: boolean;
+};
+
+const months = [
+	"january",
+	"february",
+	"march",
+	"april",
+	"may",
+	"june",
+	"july",
+	"august",
+	"september",
+	"october",
+	"november",
+	"december",
+];
+
+function isoDay(year: string, month: string, day: string) {
+	const value = `${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`;
+	return year !== "0000" && isCalendarDate(value) ? value : undefined;
+}
+
+function dateOf(value: string) {
+	if (isCalendarDate(value) && !value.startsWith("0000-")) return value;
+	const numeric = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(value);
+	if (numeric) {
+		const [, month = "", day = "", year = ""] = numeric;
+		return isoDay(year, month, day);
+	}
+	const named = /^([a-z]+) (\d{1,2}),[ \t]+(\d{4})$/i.exec(value);
+	if (!named) return;
+	const [, name = "", day = "", year = ""] = named;
+	const month = months.indexOf(name.toLowerCase()) + 1;
+	if (month) return isoDay(year, String(month), day);
+}
+
+const integerOf = (value: string, min: number) =>
+	/^\d+$/.test(value) && Number(value) >= min && Number(value) <= 2147483647
+		? String(Number(value))
+		: undefined;
+
+function moneyOf(value: string) {
+	const amount = /^(\d{1,8})(?:\.(\d{1,2}))?$/.exec(value);
+	if (!amount) return;
+	const [, whole, cents = ""] = amount;
+	return `${Number(whole)}.${cents.padEnd(2, "0")}`;
+}
+
+const storedText = (value: string) =>
+	value && !value.includes("\0") ? value : undefined;
+const normalizedKind = (value: string) => {
+	const kind = optionKind.safeParse(value.toLowerCase().replace(/[ -]+/g, "_"));
+	return kind.success ? kind.data : undefined;
+};
+
+const values: Record<LeaseField, (value: string) => string | undefined> = {
+	document_type: (value) =>
+		/^(lease|loi|other)$/.test(value) ? value : undefined,
+	signature: (value) => (/^(landlord|tenant)$/.test(value) ? value : undefined),
+	executed_on: dateOf,
+	commencement_on: dateOf,
+	expiration_on: dateOf,
+	rent_starts_on: dateOf,
+	rent_days_after_delivery: (value) => integerOf(value, 0),
+	term_months: (value) => integerOf(value, 1),
+	rent_per_sf_yr: moneyOf,
+	nnn_per_sf_yr: moneyOf,
+	premises_address: storedText,
+	suite_label: storedText,
+	option_kind: normalizedKind,
+	option_notice_on: dateOf,
+	option_terms: storedText,
+};
+
+const labels = new Map<string, LeaseField>([
+	["effective date", "executed_on"],
+	["date of execution", "executed_on"],
+	["commencement date", "commencement_on"],
+	["expiration date", "expiration_on"],
+	["rent commencement date", "rent_starts_on"],
+	["rent commencement", "rent_starts_on"],
+	["rent days after delivery", "rent_days_after_delivery"],
+	["term", "term_months"],
+	["base rent", "rent_per_sf_yr"],
+	["nnn", "nnn_per_sf_yr"],
+	["operating expenses", "nnn_per_sf_yr"],
+	["premises", "premises_address"],
+	["suite", "suite_label"],
+]);
+const optionLabels = new Map<string, OptionField>([
+	["kind", "option_kind"],
+	["notice date", "option_notice_on"],
+	["notice", "option_notice_on"],
+	["terms", "option_terms"],
+]);
+const title =
+	/^[ \t]*(LEASE(?: AGREEMENT)?|AMENDMENT|LETTER OF INTENT)[ \t]*\r?$/dgim;
+const signature =
+	/^[ \t]*((LANDLORD|TENANT):[^\r\n]*\r?\n[ \t]*By:[ \t]*([^\r\n]*?))[ \t]*\r?$/dgim;
+const labeled = /^[ \t]*([^:\s][^:\r\n]*):[ \t]*([^\r\n]*?)[ \t]*\r?$/dgim;
+
+export function leaseReadingsOf(pages: readonly string[]): LeaseReading[] {
+	return pages.flatMap((text, page) => {
+		const readings: LeaseReading[] = [];
+		for (const match of text.matchAll(title)) {
+			const value =
+				match[1]?.toUpperCase() === "LETTER OF INTENT" ? "loi" : "lease";
+			const span = match.indices?.[1];
+			if (span) readings.push(pdfReading("document_type", value, page, span));
+		}
+		for (const match of text.matchAll(signature)) {
+			const span = match.indices?.[1];
+			const signer = match[3]?.replace(/^\/s\/[ \t]*/i, "");
+			if (span && match[2] && signer && /[\p{L}\p{N}]/u.test(signer))
+				readings.push(
+					pdfReading("signature", match[2].toLowerCase(), page, span),
+				);
+		}
+		for (const match of text.matchAll(labeled)) {
+			const span = match.indices?.[2];
+			if (match[1] && match[2] && span) {
+				const reading = labeledReading(
+					match[1].trimEnd().toLowerCase(),
+					match[2],
+					page,
+					span,
+				);
+				if (reading) readings.push(reading);
+			}
+		}
+		return readings.sort((left, right) => left.start - right.start);
+	});
+}
+
+function pdfReading(
+	field: LeaseField,
+	value: string,
+	page: number,
+	[start, end]: [number, number],
+): LeaseReading {
+	return { field, value, page, start, end, method: "pdf_text" };
+}
+
+function labeledReading(
+	label: string,
+	text: string,
+	page: number,
+	span: [number, number],
+) {
+	const option = /^option (\d+) (kind|notice date|notice|terms)$/.exec(label);
+	if (option) {
+		const field = optionLabels.get(option[2] ?? "");
+		const number = Number(option[1]);
+		const value = field && values[field](text);
+		if (field && value && validOptionNumber(number))
+			return { ...pdfReading(field, value, page, span), option_number: number };
+		return;
+	}
+	let field = labels.get(label);
+	if (!field) return;
+	let raw = text;
+	if (field === "rent_starts_on" || field === "rent_days_after_delivery") {
+		const days = /^(\d+)(?: days? after delivery)?$/i.exec(text);
+		if (days?.[1]) {
+			field = "rent_days_after_delivery";
+			raw = days[1];
+		}
+	}
+	if (field === "term_months") {
+		const term = /^(\d+)(?:[ \t]+(months?|years?))?$/i.exec(text);
+		if (!term) return;
+		raw = String(
+			Number(term[1]) * (term[2]?.toLowerCase().startsWith("year") ? 12 : 1),
+		);
+	}
+	if (field === "rent_per_sf_yr" || field === "nnn_per_sf_yr") {
+		const amount = /^\$?(\d+(?:,\d{3})*(?:\.\d{1,2})?)(?=$|[ \t])/.exec(text);
+		if (!amount?.[1]) return;
+		raw = amount[1].replaceAll(",", "");
+		span = [span[0], span[0] + amount[0].length];
+	}
+	const value = values[field](raw);
+	if (value !== undefined) return pdfReading(field, value, page, span);
+}
+
+const validOptionNumber = (value: number | undefined): value is number =>
+	value !== undefined && Number.isInteger(value) && value > 0 && value <= 32767;
+
+function citedOn(pages: readonly string[], { page, start, end }: Citation) {
+	const text = Number.isInteger(page) ? pages[page] : undefined;
+	return (
+		text !== undefined &&
+		Number.isInteger(start) &&
+		Number.isInteger(end) &&
+		start >= 0 &&
+		start < end &&
+		end <= text.length
+	);
+}
+
+const foundValue = (field: FieldValue) =>
+	field.status === "found" ? field.value : null;
+
+export function leaseCandidateOf({
+	document_id,
+	sha256,
+	pages,
+	readings,
+}: Document & Source): LeaseCandidate {
+	return leaseCandidateFromSources({ document_id, sha256 }, [
+		{ pages, readings },
+	]);
+}
+
+export function leaseCandidateFromSources(
+	document: Document,
+	sources: readonly Source[],
+): LeaseCandidate {
+	const problems = new Set<string>();
+	type Group = Map<LeaseField, Map<string, Citation[]>>;
+	const termsGroup: Group = new Map();
+	const optionGroups = new Map<number, Group>();
+	for (const { pages, readings } of sources) {
+		for (const {
+			field,
+			value,
+			option_number,
+			page,
+			start,
+			end,
+			method,
+		} of readings) {
+			const citation = { page, start, end, method };
+			if (!citedOn(pages, citation)) {
+				problems.add("citation_out_of_range");
+				continue;
+			}
+			const parsed = values[field](value.trim());
+			const isOption = field.startsWith("option_");
+			if (
+				parsed === undefined ||
+				(isOption && !validOptionNumber(option_number))
+			) {
+				problems.add(`${field}_invalid`);
+				continue;
+			}
+			let group = termsGroup;
+			if (isOption && option_number !== undefined) {
+				group = optionGroups.get(option_number) ?? new Map();
+				optionGroups.set(option_number, group);
+			}
+			const byValue = group.get(field) ?? new Map<string, Citation[]>();
+			group.set(field, byValue);
+			const citations = byValue.get(parsed) ?? [];
+			citations.push(citation);
+			byValue.set(parsed, citations);
+		}
+	}
+	const fieldValue = (group: Group, field: LeaseField): FieldValue => {
+		const cited = Array.from(group.get(field) ?? [], ([value, citations]) => ({
+			value,
+			citations,
+		}));
+		const [first] = cited;
+		if (!first) return { status: "missing" };
+		if (cited.length === 1) return { status: "found", ...first };
+		problems.add(`${field}_contradictory`);
+		return { status: "contradictory", values: cited };
+	};
+
+	const type = foundValue(fieldValue(termsGroup, "document_type"));
+	const document_type = type === "lease" || type === "loi" ? type : "other";
+	const term = (field: TermField) => fieldValue(termsGroup, field);
+	const terms = {
+		executed_on: term("executed_on"),
+		commencement_on: term("commencement_on"),
+		expiration_on: term("expiration_on"),
+		rent_starts_on: term("rent_starts_on"),
+		rent_days_after_delivery: term("rent_days_after_delivery"),
+		term_months: term("term_months"),
+		rent_per_sf_yr: term("rent_per_sf_yr"),
+		nnn_per_sf_yr: term("nnn_per_sf_yr"),
+		premises_address: term("premises_address"),
+		suite_label: term("suite_label"),
+	};
+	const options = Array.from(optionGroups, ([number, group]) => ({
+		number,
+		kind: fieldValue(group, "option_kind"),
+		notice_on: fieldValue(group, "option_notice_on"),
+		terms: fieldValue(group, "option_terms"),
+	})).sort((left, right) => left.number - right.number);
+
+	const signatures = termsGroup.get("signature");
+	const execution = foundValue(terms.executed_on);
+	const commencement = foundValue(terms.commencement_on);
+	const expiration = foundValue(terms.expiration_on);
+	const executed =
+		execution !== null &&
+		signatures?.has("landlord") === true &&
+		signatures.has("tenant");
+	if (!executed) problems.add("document_not_executed");
+	if (document_type !== "lease") problems.add("document_not_lease");
+	for (const field of [
+		"executed_on",
+		"commencement_on",
+		"expiration_on",
+	] as const) {
+		if (terms[field].status === "missing") problems.add(`${field}_missing`);
+	}
+	if (
+		expiration &&
+		((commencement && expiration <= commencement) ||
+			(execution && expiration < execution))
+	)
+		problems.add("dates_out_of_order");
+
+	return {
+		...document,
+		document_type,
+		executed,
+		terms,
+		options,
+		problems: [...problems],
+		savable: problems.size === 0,
+	};
+}
+
+export type DealLeaseProperty = {
+	property_id: string;
+	address: string;
+	suites: readonly { suite_id: string; label: string | null }[];
+};
+
+type LeaseTarget =
+	| { status: "resolved"; property_id: string; suite_ids: string[] }
+	| { status: "property_unresolved"; choices: string[] };
+
+const normalized = (text: string) =>
+	text.toLowerCase().replace(/\p{P}/gu, "").replace(/\s+/g, " ").trim();
+
+export function leaseTargetOf({
+	premises_address,
+	suite_label,
+	deal_properties,
+}: {
+	premises_address: string | null;
+	suite_label: string | null;
+	deal_properties: readonly DealLeaseProperty[];
+}): LeaseTarget {
+	const unresolved = {
+		status: "property_unresolved",
+		choices: deal_properties.map(({ property_id }) => property_id),
+	} as const;
+	const properties =
+		premises_address === null
+			? deal_properties
+			: deal_properties.filter(
+					({ address }) => normalized(address) === normalized(premises_address),
+				);
+	const [property] = properties;
+	if (properties.length !== 1 || !property) return unresolved;
+
+	const { property_id } = property;
+	if (suite_label === null)
+		return { status: "resolved", property_id, suite_ids: [] };
+	const suites = property.suites.filter(
+		({ label }) =>
+			label !== null && normalized(label) === normalized(suite_label),
+	);
+	const [suite] = suites;
+	return suites.length === 1 && suite
+		? { status: "resolved", property_id, suite_ids: [suite.suite_id] }
+		: unresolved;
+}

@@ -1,4 +1,5 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
+import { partnerPortal } from "./client-portal/entrypoint.ts";
 import {
 	redeemWebsiteGrant,
 	verifyWebsitePassword,
@@ -23,6 +24,11 @@ import {
 	dueReplyDelivery,
 	reconcileReplyDeadline,
 } from "./live/reply-delivery.ts";
+import { runPaidAds } from "./marketing/ads/guard.ts";
+import { runPublisher } from "./marketing/bridge.ts";
+import { runDirectPublisher } from "./marketing/direct-publisher.ts";
+import { type MetaSyncBindings, runMetaSync } from "./marketing/meta-sync.ts";
+import { runReviewClose } from "./marketing/review-close.ts";
 import {
 	type MorningDigestBindings,
 	runMorningDigest,
@@ -30,61 +36,97 @@ import {
 import { runPhonePushAlarm } from "./phone-push/alarm.ts";
 import type { PhonePushBindings } from "./phone-push/routes.ts";
 import type { WriterEnv } from "./save.ts";
+import { runTerritoryRadar } from "./territory-radar/delivery.ts";
 import worker, {
 	partnerApp,
 	recordWorkerStart,
 	type WorkerEnv,
 } from "./worker.ts";
 
+export { ClientPortal } from "./client-portal/entrypoint.ts";
 export { LiveChannel } from "./live/channel.ts";
+export { MarketingInquiry } from "./marketing/inquiries/entrypoint.ts";
+
+const chicagoTime = new Intl.DateTimeFormat("en-US", {
+	timeZone: "America/Chicago",
+	hour: "numeric",
+	minute: "numeric",
+	hourCycle: "h23",
+});
+
+const warnScheduledFailure = (job: string) => (error: unknown) =>
+	console.warn(`${job} failed:`, failureKind(error));
 
 export default Object.assign(worker, {
 	scheduled(
 		controller: ScheduledController,
 		env: DocBackupBindings &
 			ContractDateWarningBindings &
-			MorningDigestBindings & {
+			MorningDigestBindings &
+			MetaSyncBindings &
+			Parameters<typeof runPublisher>[0] &
+			Parameters<typeof runDirectPublisher>[0] &
+			Parameters<typeof runPaidAds>[0] &
+			Parameters<typeof runTerritoryRadar>[0] & {
 				DEAL_DOCUMENTS?: Parameters<typeof cleanQuestionFiles>[0];
 			} & Pick<WorkerEnv["Bindings"], "LIVE_CHANNEL">,
 	) {
 		controller.noRetry();
 		const scheduledAt = new Date(controller.scheduledTime);
-		const dispatch = () =>
-			Promise.all([
-				dispatchDocBackup(env, true),
-				reconcileReplyDeadline(env.DATABASE_WRITER?.connectionString, env),
-				env.DATABASE_WRITER &&
-					dispatchStandingJobs(
-						env.DATABASE_WRITER.connectionString,
-						controller.scheduledTime,
-						env.LIVE_CHANNEL,
-					).catch((error: unknown) => {
-						console.warn(
-							"Doc standing job dispatch failed:",
-							failureKind(error),
-						);
-					}),
-				cleanQuestionFiles(env.DEAL_DOCUMENTS).catch((error: unknown) => {
-					console.warn("Doc question file cleanup failed:", failureKind(error));
-				}),
-				wakePhonePush(env, scheduledAt.getTime()),
-				runContractDateWarnings(env, scheduledAt)
-					.catch((error: unknown) => {
-						console.warn(
-							"Contract date warnings dispatch failed:",
-							failureKind(error),
-						);
-					})
+		const parts = chicagoTime.formatToParts(scheduledAt);
+		const hour = Number(parts.find(({ type }) => type === "hour")?.value);
+		const minute = Number(parts.find(({ type }) => type === "minute")?.value);
+		if ((hour >= 1 && hour < 6) || minute % 15 !== 0) return;
+
+		const marketing = async () => {
+			await Promise.all([
+				runReviewClose(env, scheduledAt)
+					.catch(warnScheduledFailure("Marketing review close"))
 					.then(() =>
-						runMorningDigest(env, scheduledAt).catch((error: unknown) => {
-							console.warn(
-								"Morning summary dispatch failed:",
-								failureKind(error),
-							);
-						}),
+						Promise.all([
+							runPublisher(env).catch(
+								warnScheduledFailure("Marketing publisher"),
+							),
+							runDirectPublisher(env).catch(
+								warnScheduledFailure("Direct publisher"),
+							),
+						]),
 					),
+				runPaidAds(env, scheduledAt).catch(warnScheduledFailure("Paid ads")),
 			]);
-		return livePublishContext.run(env, dispatch);
+			await runMetaSync(env, scheduledAt).catch(
+				warnScheduledFailure("Meta insights sync"),
+			);
+		};
+		const sweeps = async () => {
+			await dispatchDocBackup(env, true);
+			await reconcileReplyDeadline(env.DATABASE_WRITER?.connectionString, env);
+			if (env.DATABASE_WRITER)
+				await dispatchStandingJobs(
+					env.DATABASE_WRITER.connectionString,
+					controller.scheduledTime,
+					env.LIVE_CHANNEL,
+				).catch(warnScheduledFailure("Doc standing job dispatch"));
+			await cleanQuestionFiles(env.DEAL_DOCUMENTS).catch(
+				warnScheduledFailure("Doc question file cleanup"),
+			);
+			await wakePhonePush(env, scheduledAt.getTime());
+			await runContractDateWarnings(env, scheduledAt).catch(
+				warnScheduledFailure("Contract date warnings dispatch"),
+			);
+			await runMorningDigest(env, scheduledAt).catch(
+				warnScheduledFailure("Morning summary dispatch"),
+			);
+		};
+		return livePublishContext.run(env, () =>
+			Promise.all([
+				marketing(),
+				sweeps(),
+				runTerritoryRadar(env, scheduledAt).catch(
+					warnScheduledFailure("Territory Radar"),
+				),
+			]),
+		);
 	},
 });
 
@@ -123,6 +165,16 @@ export class LiveDoor extends WorkerEntrypoint<
 
 export class PartnerApp extends WorkerEntrypoint<WorkerEnv["Bindings"]> {
 	fetch(request: Request) {
+		const { pathname } = new URL(request.url);
+		if (
+			/^\/api\/engine\/deals\/[^/]+\/client-portal(?:\/|$)/.test(pathname) ||
+			(request.method === "POST" && pathname === "/auth/signout")
+		) {
+			recordWorkerStart();
+			return livePublishContext.run(this.env, () =>
+				partnerPortal.fetch(request, this.env, this.ctx),
+			);
+		}
 		return partnerApp.fetch(request, this.env, this.ctx);
 	}
 }

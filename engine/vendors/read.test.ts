@@ -28,7 +28,7 @@ test("the vendor card reads eligible contacts, effective holds and only the view
 				('${vendor}', 'company', 'Example Firm'), ('${ada}', 'person', 'Example Ada'),
 				('${jo}', 'person', 'Example Jo'), ('${former}', 'person', 'Example Former'),
 				('${future}', 'person', 'Example Future'), ('${empty}', 'person', 'Example Empty');
-			insert into app_user (id, slug) values ('${joe}', 'joe'), ('${dell}', 'dell');
+			insert into app_user (id, slug, is_account_partner) values ('${joe}', 'joe', true), ('${dell}', 'dell', true);
 			insert into role (slug, label) values ('vendor', 'Vendor');
 			insert into party_role (party_id, role) values ('${vendor}', 'vendor'), ('${empty}', 'vendor');
 			insert into party_company (person_id, company_id, started_on, ended_on) values
@@ -215,7 +215,7 @@ test("the Vendors list and drawer keep the same revisions and activity", async (
 	await door.db.query(`
 		select set_config('engine.user_id', '${joe}', true);
 		insert into party (id, kind, name) values ('${joe}', 'person', 'Example Partner');
-		insert into app_user (id, slug) values ('${joe}', 'joe');
+		insert into app_user (id, slug, is_account_partner) values ('${joe}', 'joe', true);
 		insert into role (slug, label) values ('vendor', 'Vendor'), ('contact', 'Contact');
 		insert into role (slug, label, category_of)
 			select 'category_' || n, 'Example category ' || n, 'vendor'
@@ -465,6 +465,7 @@ test("the Vendors list and drawer keep the same revisions and activity", async (
 								disposition: null,
 							},
 							{ observedAt: new Date(0), correlationId: "example" },
+							joe,
 						);
 						assert.equal(listed.rows.length, PAGE_SIZE);
 						const drawer = await readNextVendor(
@@ -473,6 +474,7 @@ test("the Vendors list and drawer keep the same revisions and activity", async (
 							duplicate,
 							"vendor-directory.v1",
 							{ observedAt: new Date(0), correlationId: "example" },
+							joe,
 						);
 						assert.equal(drawer.record.party_id, survivor);
 						assert.equal(queries.length, 2);

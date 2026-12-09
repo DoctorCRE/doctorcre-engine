@@ -13,6 +13,9 @@ export const meetingTime = (value, timeZone, { date = false } = {}) => {
   }).format(instant);
 };
 
+export const parseTimestamp = Date.parse;
+export const isoTimestamp = nowMs => new Date(nowMs).toISOString();
+
 export function businessDay(now = new Date()) {
   const parts = Object.fromEntries(dayFormat.formatToParts(now).map(({type,value}) => [type,value]));
   return `${parts.year}-${parts.month}-${parts.day}`;

@@ -6,6 +6,11 @@ import { createQaServer } from "../scripts/qa-fixture-server.mjs";
 import { chromium } from "./browser-harness.mjs";
 import { homeReminder, homeReminderDashboard } from "./fixtures/home-reminder.ts";
 
+const nextPaint = (page: Page) =>
+  page.evaluate(
+    () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+  );
+
 const captures = "out/test-artifacts/keyboard-shortcuts";
 const server = await (await createQaServer()).start();
 const browser = await chromium.launch();
@@ -115,7 +120,7 @@ async function stays(page: Page, path: string) {
   page.on("framenavigated", (frame) => {
     if (frame === page.mainFrame()) navigations.push(frame.url());
   });
-  await page.waitForTimeout(400);
+  await nextPaint(page);
   assert.deepEqual(navigations, []);
   assert.equal(pathOf(page), path);
 }
@@ -140,9 +145,15 @@ test("g x h and a timed-out g do not navigate", async (t) => {
   await page.keyboard.press("x");
   await page.keyboard.press("h");
   await stays(page, "/leads");
-  await page.keyboard.press("g");
-  await page.waitForTimeout(1100);
-  await page.keyboard.press("h");
+  const prevented = await page.evaluate(() =>
+    ["g", "h"].map((key, index) => {
+      const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+      Object.defineProperty(event, "timeStamp", { value: index * 1100 });
+      document.body.dispatchEvent(event);
+      return event.defaultPrevented;
+    }),
+  );
+  assert.deepEqual(prevented, [false, false]);
   await stays(page, "/leads");
 });
 
@@ -390,7 +401,7 @@ test("composing and Ctrl+'/' are not handled", async (t) => {
     }),
   );
   assert.deepEqual(prevented, [false, false, false, false]);
-  await page.waitForTimeout(200);
+  await nextPaint(page);
   assert.equal(await page.locator("dialog[open]").count(), 0);
 });
 
@@ -536,7 +547,7 @@ async function withProspects(page: Page, nextDealSaves = false) {
 
 // Visible board cards, column by column, as data-id lists (empty columns dropped).
 const boardColumns = (page: Page) =>
-  page.locator("#kanban > section.kanban-column[data-column]").evaluateAll((columns) =>
+  page.locator("#kanban > section.kanban-column[data-column]:not(#prospectsLane)").evaluateAll((columns) =>
     columns
       .map((column) =>
         Array.from(column.querySelectorAll<HTMLElement>(".kanban-card"))
@@ -548,10 +559,7 @@ const boardColumns = (page: Page) =>
 
 async function openBoard(t: TestContext) {
   const page = await open(t, "/deals?mode=live", { before: withProspects });
-  await page
-    .locator("#prospectsLane .card-open")
-    .nth(prospectRows.length - 1)
-    .waitFor();
+  await page.locator("#prospectRecords .card-open").last().waitFor();
   await page.locator("#kanban [data-column] .kanban-card").first().waitFor();
   return page;
 }
@@ -567,10 +575,10 @@ test("j and k walk the Prospects lane then each phase column, and Enter opens th
   const lastId = columns.at(-1)?.at(-1) ?? "";
   const path = pathOf(page);
 
-  await page.keyboard.press("j");
-  assert.equal(await isFocused(lane.first()), true, "with nothing selected, j starts at the first card");
-  await page.keyboard.press("j");
-  assert.equal(await isFocused(lane.last()), true);
+  for (const prospect of await lane.all()) {
+    await page.keyboard.press("j");
+    assert.equal(await isFocused(prospect), true, "j walks each card in the combined Prospects lane");
+  }
   await page.keyboard.press("j");
   assert.equal(await isFocused(tileOpen(page, firstColumn[0] ?? "")), true, "j leaves Prospects for the first phase");
   await page.keyboard.press("k");
@@ -602,7 +610,7 @@ test("j and k walk the Prospects lane then each phase column, and Enter opens th
 
 test("j and k move between rows in the Deals list", async (t) => {
   const page = await openBoard(t);
-  await page.locator("#listView").click();
+  await page.locator("#dealView").selectOption("list");
   const rows = page.locator("#kanban .deal-row");
   await rows.nth(1).waitFor();
   const ids = await rows.evaluateAll((nodes) =>
@@ -805,7 +813,7 @@ test("E and S do nothing in a text box or an open item", async (t) => {
   }, name);
   await page.keyboard.press("e");
   await page.keyboard.press("s");
-  await page.waitForTimeout(400);
+  await nextPaint(page);
   assert.equal(await doneToast().count(), 0);
   assert.equal(await snooze().count(), 0);
   assert.equal(await page.locator("[data-inbox-row] h3 a:visible").first().getAttribute("aria-expanded"), "true");
@@ -834,7 +842,7 @@ test("E and S do nothing on another row while an item is open", async (t) => {
   assert.equal(await page.evaluate(() => document.activeElement?.closest(".home-inline-review") !== null), true);
   await page.keyboard.press("e");
   await page.keyboard.press("s");
-  await page.waitForTimeout(400);
+  await nextPaint(page);
   assert.equal(await page.locator(".toast").filter({ hasText: "Marked done" }).count(), 0);
   assert.equal(await page.getByRole("dialog", { name: "Snooze cards" }).count(), 0);
 });
@@ -849,7 +857,7 @@ test("E and S do nothing on a focused row whose buttons are hidden", async (t) =
   });
   await page.keyboard.press("e");
   await page.keyboard.press("s");
-  await page.waitForTimeout(400);
+  await nextPaint(page);
   assert.equal(await page.locator(".toast").filter({ hasText: "Marked done" }).count(), 0);
   assert.equal(await page.getByRole("dialog", { name: "Snooze cards" }).count(), 0);
 });
@@ -862,7 +870,7 @@ test("g then e or s is swallowed and acts on no row", async (t) => {
     await page.keyboard.press("g");
     await page.keyboard.press(key);
   }
-  await page.waitForTimeout(400);
+  await nextPaint(page);
   assert.equal(await page.locator(".toast").filter({ hasText: "Marked done" }).count(), 0);
   assert.equal(await page.getByRole("dialog", { name: "Snooze cards" }).count(), 0);
   await stays(page, "/");
@@ -985,108 +993,93 @@ test("Calendar at 390×844 opens Add deal from Cmd+K and closes the day", async 
   await panel.waitFor({ state: "hidden" });
 });
 
-const leadDrawerId = "30000000-0000-0000-0000-000000000001";
-const leadPartyId = "30000000-0000-0000-0000-000000001000";
 const vendorDrawerId = "00000000-0000-4000-8000-000000000001";
 const vendorPartyId = "00000000-0000-4000-8000-000000000501";
 const savedId = "00000000-0000-4000-8000-000000000601";
 
 for (const width of [390, 1440]) {
   for (const theme of ["light", "dark"] as const) {
-    for (const kind of ["Lead", "Vendor"] as const) {
-      for (const entry of ["direct link", "list drawer"]) {
-        test(`Quick add saves Step and Note for the open ${kind} from a ${entry} at ${width}px in ${theme}`, async (t) => {
-          const lead = kind === "Lead";
-          const path = lead ? "/leads?mode=live" : "/vendors?mode=live&all=true";
-          const record = lead ? `&lead=${leadDrawerId}` : `&record=${vendorDrawerId}`;
-          const checkNote = lead && entry === "direct link" && width === 1440 && theme === "light";
-          const writes: unknown[] = [];
-          const noteKeys: string[] = [];
-          const page = await open(t, path + (entry === "direct link" ? record : ""), {
-            width,
-            theme,
-            before: async (page) => {
-              await page.route("**/api/engine/next-steps", async (route) => {
-                const { party_id, what, owner, idempotency_key } = route.request().postDataJSON();
-                assert.ok(idempotency_key);
-                assert.equal(route.request().method(), "POST");
-                assert.equal(await route.request().headerValue("x-carr-csrf"), "synthetic-qa-joe");
-                writes.push({ party_id, what, owner });
-                await route.fulfill({ status: 201, json: { next_step_id: savedId } });
+    for (const entry of ["direct link", "list drawer"]) {
+      test(`Quick add saves Step and Note for the open Vendor from a ${entry} at ${width}px in ${theme}`, async (t) => {
+        const path = "/vendors?mode=live&all=true";
+        const record = `&record=${vendorDrawerId}`;
+        const checkNote = entry === "direct link" && width === 1440 && theme === "light";
+        const writes: unknown[] = [];
+        const noteKeys: string[] = [];
+        const page = await open(t, path + (entry === "direct link" ? record : ""), {
+          width,
+          theme,
+          before: async (page) => {
+            await page.route("**/api/engine/next-steps", async (route) => {
+              const { party_id, what, owner, idempotency_key } = route.request().postDataJSON();
+              assert.ok(idempotency_key);
+              assert.equal(route.request().method(), "POST");
+              assert.equal(await route.request().headerValue("x-carr-csrf"), "synthetic-qa-joe");
+              writes.push({ party_id, what, owner });
+              await route.fulfill({ status: 201, json: { next_step_id: savedId } });
+            });
+            await page.route("**/api/engine/activities", async (route) => {
+              const { about, kind, summary, idempotency_key } = route.request().postDataJSON();
+              assert.ok(idempotency_key);
+              assert.equal(route.request().method(), "POST");
+              assert.equal(await route.request().headerValue("x-carr-csrf"), "synthetic-qa-joe");
+              noteKeys.push(idempotency_key);
+              if (checkNote && noteKeys.length === 1) {
+                await route.fulfill({ status: 502, json: { error: "carr_unavailable" } });
+                return;
+              }
+              writes.push({ about, kind, summary });
+              await route.fulfill({ status: 201, json: { activity_id: savedId } });
+            });
+            await page.route("**/vendors?mode=live**", async (route) => {
+              const response = await route.fetch();
+              const html = await response.text();
+              await route.fulfill({
+                response,
+                body: html.replace("<html", "<html data-clients-vendors-from-engine"),
               });
-              await page.route("**/api/engine/activities", async (route) => {
-                const { about, kind, summary, idempotency_key } = route.request().postDataJSON();
-                assert.ok(idempotency_key);
-                assert.equal(route.request().method(), "POST");
-                assert.equal(await route.request().headerValue("x-carr-csrf"), "synthetic-qa-joe");
-                noteKeys.push(idempotency_key);
-                if (checkNote && noteKeys.length === 1) {
-                  await route.fulfill({ status: 502, json: { error: "carr_unavailable" } });
-                  return;
-                }
-                writes.push({ about, kind, summary });
-                await route.fulfill({ status: 201, json: { activity_id: savedId } });
-              });
-              if (lead) return;
-              await page.route("**/vendors?mode=live**", async (route) => {
-                const response = await route.fetch();
-                const html = await response.text();
-                await route.fulfill({
-                  response,
-                  body: html.replace("<html", "<html data-clients-vendors-from-engine"),
-                });
-              });
-              await page.route(`**/api/v1/business/vendors/${vendorDrawerId}**`, async (route) => {
-                const response = await route.fetch();
-                const body = await response.json();
-                if (body.record) body.record.party_id = vendorPartyId;
-                await route.fulfill({ response, json: body });
-              });
-            },
-          });
-          page.setDefaultTimeout(5000);
-          const detail = page.locator(lead ? "#leadDetail[open]" : "#recordPanel");
-          if (entry === "list drawer") {
-            const row = lead
-              ? page.locator(`[data-lead-id="${leadDrawerId}"] .lead-open`)
-              : page.locator(`.record-row[data-record-id="${vendorDrawerId}"]`);
-            await row.click();
-          }
-          await detail.getByRole("heading", { name: lead ? "Contact" : "Conversations", exact: true }).waitFor();
-          const plus = (lead || width === 390 ? detail : page).getByRole("button", { name: "Quick add" });
-          const title = (await detail.locator(lead ? "#detailTitle" : "#recordTitle").textContent())?.trim() ?? "";
-          assert.ok(title);
-          for (const action of ["Step", "Note"]) {
-            await plus.click();
-            const picker = page.getByRole("dialog", { name: "Add a record" });
-            await picker.getByRole("button", { name: action, exact: true }).click();
-            const editor = page.getByRole("dialog", { name: `Add ${action.toLowerCase()}` });
-            await editor.getByText(title, { exact: true }).waitFor();
-            const field = editor.getByRole("textbox", { name: action, exact: true });
-            assert.equal(await isFocused(field), true);
-            await field.fill(`Example ${action.toLowerCase()}`);
-            await editor.getByRole("button", { name: `Save ${action.toLowerCase()}` }).click();
-            if (checkNote && action === "Note") {
-              await editor
-                .getByRole("status")
-                .getByText("The save could not be confirmed.", { exact: false })
-                .waitFor();
-              await editor.getByRole("button", { name: "Check outcome" }).click();
-              await editor.getByText("Note saved.", { exact: true }).waitFor();
-              assert.deepEqual(noteKeys, [noteKeys[0], noteKeys[0]]);
-            }
-            await editor.getByRole("status").getByText(`${action} saved.`, { exact: true }).waitFor();
-            await editor.getByRole("button", { name: "Done" }).click();
-            assert.equal(await isFocused(plus), true);
-            assert.equal(await detail.isVisible(), true);
-          }
-          const party_id = lead ? leadPartyId : vendorPartyId;
-          assert.deepEqual(writes, [
-            { party_id, what: "Example step", owner: "joe" },
-            { about: [{ party_id }], kind: "note", summary: "Example note" },
-          ]);
+            });
+            await page.route(`**/api/v1/business/vendors/${vendorDrawerId}**`, async (route) => {
+              const response = await route.fetch();
+              const body = await response.json();
+              if (body.record) body.record.party_id = vendorPartyId;
+              await route.fulfill({ response, json: body });
+            });
+          },
         });
-      }
+        page.setDefaultTimeout(5000);
+        const detail = page.locator("#recordPanel");
+        if (entry === "list drawer") await page.locator(`.record-row[data-record-id="${vendorDrawerId}"]`).click();
+        await detail.getByRole("heading", { name: "Conversations", exact: true }).waitFor();
+        const plus = detail.getByRole("button", { name: "Quick add" });
+        const title = (await detail.locator("#recordTitle").textContent())?.trim() ?? "";
+        assert.ok(title);
+        for (const action of ["Step", "Note"]) {
+          await plus.click();
+          const picker = page.getByRole("dialog", { name: "Add a record" });
+          await picker.getByRole("button", { name: action, exact: true }).click();
+          const editor = page.getByRole("dialog", { name: `Add ${action.toLowerCase()}` });
+          await editor.getByText(title, { exact: true }).waitFor();
+          const field = editor.getByRole("textbox", { name: action, exact: true });
+          assert.equal(await isFocused(field), true);
+          await field.fill(`Example ${action.toLowerCase()}`);
+          await editor.getByRole("button", { name: `Save ${action.toLowerCase()}` }).click();
+          if (checkNote && action === "Note") {
+            await editor.getByRole("status").getByText("The save could not be confirmed.", { exact: false }).waitFor();
+            await editor.getByRole("button", { name: "Check outcome" }).click();
+            await editor.getByText("Note saved.", { exact: true }).waitFor();
+            assert.deepEqual(noteKeys, [noteKeys[0], noteKeys[0]]);
+          }
+          await editor.getByRole("status").getByText(`${action} saved.`, { exact: true }).waitFor();
+          await editor.getByRole("button", { name: "Done" }).click();
+          assert.equal(await isFocused(plus), true);
+          assert.equal(await detail.isVisible(), true);
+        }
+        assert.deepEqual(writes, [
+          { party_id: vendorPartyId, what: "Example step", owner: "joe" },
+          { about: [{ party_id: vendorPartyId }], kind: "note", summary: "Example note" },
+        ]);
+      });
     }
     test(`legacy Deals explain why Quick add Step is unavailable at ${width}px in ${theme}`, async (t) => {
       const page = await open(t, "/deals?mode=live&deal=qa-deal-1", { width, theme });
@@ -1164,25 +1157,24 @@ for (const width of [1440, 390]) {
     assert.ok(firstId && secondId);
 
     const reopenBtn = page.getByRole("button", { name: "Reopen last record", exact: true });
-    assert.equal(await reopenBtn.isVisible(), false, "no slot before a close");
+    assert.equal(await reopenBtn.count(), 0, "no slot before a close");
     assert.equal(await dispatchReopenShortcut(page), false, "shortcut does nothing with empty slot");
 
     // Close A then open & close B: latest eligible close is B.
     await rows.nth(0).click();
     await page.locator("#recordTitle").waitFor();
     await page.waitForFunction(() => document.querySelector("#recordTitle")?.textContent !== "Opening…");
-    assert.equal(await reopenBtn.isVisible(), false, "hidden while record is open");
+    assert.equal(await reopenBtn.count(), 0, "hidden while record is open");
     assert.equal(await dispatchReopenShortcut(page), false, "suppressed while panel is open");
     await page.locator("#recordClose").click();
     await page.locator("#recordPanel").waitFor({ state: "hidden" });
-    await reopenBtn.waitFor({ state: "visible" });
+    assert.equal(await reopenBtn.count(), 0, "closing a record creates no header button");
 
     await rows.nth(1).click();
     await page.waitForFunction(() => document.querySelector("#recordTitle")?.textContent !== "Opening…");
-    assert.equal(await reopenBtn.isVisible(), false, "hidden while second record is open");
+    assert.equal(await reopenBtn.count(), 0, "hidden while second record is open");
     await page.locator("#recordClose").click();
     await page.locator("#recordPanel").waitFor({ state: "hidden" });
-    await reopenBtn.waitFor({ state: "visible" });
 
     // Suppressed inside inputs and while another modal is open.
     await page.locator("#searchInput").focus();
@@ -1192,18 +1184,16 @@ for (const width of [1440, 390]) {
 
     await page.keyboard.press("?");
     await helpDialog(page).waitFor();
-    assert.equal(await reopenBtn.isVisible(), false, "hidden while modal dialog is open");
+    assert.equal(await reopenBtn.count(), 0, "hidden while modal dialog is open");
     assert.equal(await dispatchReopenShortcut(page), false, "suppressed while modal dialog is open");
     await page.keyboard.press("Escape");
     await page.locator("dialog.keyboard-shortcuts").waitFor({ state: "detached" });
-    await reopenBtn.waitFor({ state: "visible" });
 
-    // Host-scoped: switching to People worth meeting hides the Categories/list slot.
+    // The Categories slot belongs to its host view.
     await page.getByRole("button", { name: "People worth meeting", exact: true }).click();
-    assert.equal(await reopenBtn.isVisible(), false, "hidden on another host view");
+    assert.equal(await reopenBtn.count(), 0, "hidden on another host view");
     assert.equal(await dispatchReopenShortcut(page), false, "suppressed on another host view");
     await page.getByRole("button", { name: "Categories", exact: true }).click();
-    await reopenBtn.waitFor({ state: "visible" });
 
     // Fresh read on keyboard reopen: shows updated live data and moves focus to title.
     renamed = "Renamed Synthetic Vendor B";
@@ -1213,14 +1203,13 @@ for (const width of [1440, 390]) {
     await page.waitForFunction((expected) => document.querySelector("#recordTitle")?.textContent === expected, renamed);
     assert.ok(detailReads > readsBefore, "reopen performs a fresh read");
     assert.equal(await isFocused(page.locator("#recordTitle")), true, "focus moves to reopened record title");
-    assert.equal(await reopenBtn.isVisible(), false, "hidden once reopened");
+    assert.equal(await reopenBtn.count(), 0, "hidden once reopened");
 
-    // Denial/not-found on visible button reopen shows clean unavailable state without stale data.
+    // Denial uses the unavailable state and clears the prior record.
     await page.locator("#recordClose").click();
     await page.locator("#recordPanel").waitFor({ state: "hidden" });
-    await reopenBtn.waitFor({ state: "visible" });
     denyStatus = 403;
-    await reopenBtn.click();
+    assert.equal(await dispatchReopenShortcut(page), true);
     await page.waitForFunction(() => document.querySelector("#recordTitle")?.textContent === "Record unavailable");
     assert.equal(await isFocused(page.locator("#recordTitle")), true, "focus moves to title even when unavailable");
     assert.equal(await page.locator("#recordBody").getByText(renamed).count(), 0, "no stale fields remain");
@@ -1230,7 +1219,7 @@ for (const width of [1440, 390]) {
     // Slot does NOT survive reload (Q09).
     await page.reload();
     await page.locator("#directoryTiles, .record-row").first().waitFor();
-    assert.equal(await reopenBtn.isVisible(), false, "slot clears on reload");
+    assert.equal(await reopenBtn.count(), 0, "slot clears on reload");
     assert.equal(await dispatchReopenShortcut(page), false, "shortcut inactive after reload");
   });
 
@@ -1265,22 +1254,21 @@ for (const width of [1440, 390]) {
     assert.ok(secondId);
 
     const reopenBtn = page.getByRole("button", { name: "Reopen last record", exact: true });
-    assert.equal(await reopenBtn.isVisible(), false);
+    assert.equal(await reopenBtn.count(), 0);
 
     // Close Lead A then open & close Lead B.
     await cards.nth(0).locator(".lead-open").click();
     await page.locator("#leadDetail[open] #detailStage").waitFor();
-    assert.equal(await reopenBtn.isVisible(), false);
+    assert.equal(await reopenBtn.count(), 0);
     assert.equal(await dispatchReopenShortcut(page), false);
     await page.locator("#closeDetail").click();
     await page.locator("#leadDetail").waitFor({ state: "hidden" });
-    await reopenBtn.waitFor({ state: "visible" });
+    assert.equal(await reopenBtn.count(), 0, "closing a lead creates no header button");
 
     await cards.nth(1).locator(".lead-open").click();
     await page.locator("#leadDetail[open] #detailStage").waitFor();
     await page.locator("#closeDetail").click();
     await page.locator("#leadDetail").waitFor({ state: "hidden" });
-    await reopenBtn.waitFor({ state: "visible" });
 
     // Suppressed inside search input and while another modal is open.
     await page.locator("#leadSearch").focus();
@@ -1290,11 +1278,10 @@ for (const width of [1440, 390]) {
 
     await page.keyboard.press("?");
     await helpDialog(page).waitFor();
-    assert.equal(await reopenBtn.isVisible(), false);
+    assert.equal(await reopenBtn.count(), 0);
     assert.equal(await dispatchReopenShortcut(page), false);
     await page.keyboard.press("Escape");
     await page.locator("dialog.keyboard-shortcuts").waitFor({ state: "detached" });
-    await reopenBtn.waitFor({ state: "visible" });
 
     // Fresh read on keyboard reopen shows updated data and moves focus to #detailTitle.
     renamed = "Renamed Synthetic Lead B";
@@ -1308,14 +1295,13 @@ for (const width of [1440, 390]) {
       "detailTitle",
       "focus moves to reopened lead title",
     );
-    assert.equal(await reopenBtn.isVisible(), false);
+    assert.equal(await reopenBtn.count(), 0);
 
-    // Denial/missing on visible Reopen button shows clean Record unavailable and clears stale body.
+    // A missing record clears the prior record.
     await page.locator("#closeDetail").click();
     await page.locator("#leadDetail").waitFor({ state: "hidden" });
-    await reopenBtn.waitFor({ state: "visible" });
     missingLead = true;
-    await reopenBtn.click();
+    assert.equal(await dispatchReopenShortcut(page), true);
     await page.waitForFunction(() => document.querySelector("#detailTitle")?.textContent === "Record unavailable");
     assert.equal(await isFocused(page.locator("#detailTitle")), true);
     assert.equal(await page.locator("#detailBody #detailStage").count(), 0, "no stale lead controls remain");
@@ -1325,7 +1311,7 @@ for (const width of [1440, 390]) {
     // Slot clears on reload (Q09).
     await page.reload();
     await cards.first().waitFor();
-    assert.equal(await reopenBtn.isVisible(), false);
+    assert.equal(await reopenBtn.count(), 0);
     assert.equal(await dispatchReopenShortcut(page), false);
   });
 }

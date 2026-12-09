@@ -2,6 +2,11 @@ import { type Kysely, sql } from "kysely";
 import { isoMillis } from "../answer.ts";
 import type { DB } from "../database.d.ts";
 import { asText } from "../reader.ts";
+import {
+	type EvidenceRow,
+	type SettledStep,
+	settleSteps,
+} from "./step-evidence.ts";
 
 export type DealType = "lease" | "renewal" | "purchase" | "land";
 type Status =
@@ -141,18 +146,23 @@ type WorkflowStep = {
 	phase: string;
 	position: number;
 	label: string;
-	completion_mode: "evidence" | "partner_checked";
+	completion_mode: "evidence" | "partner_checked" | "timing_only";
+	track: "main" | "alongside" | "conditional" | "after_close";
 	notes: string | null;
 	skipped: boolean;
 	skip_reason: string | null;
 	finished_on: string | null;
 	settled: boolean;
+	skip_by: string | null;
+	checked_by: string | null;
+	legacy_attestation: boolean;
 };
 
 export type WorkflowPlan = {
 	id: string;
 	selector: "standard" | "renewal" | "fallback";
 	deal_kind: "lease" | "purchase" | "other";
+	forecast_kind: "lease" | "purchase" | "other" | "renewal";
 } & (
 	| { state: "current"; version: number; steps: WorkflowStep[] }
 	| { state: "approval_pending" | "unavailable"; version: null; steps: [] }
@@ -173,6 +183,8 @@ type Item = {
 	notes?: string | null;
 	skip_reason?: string | null;
 	settled?: boolean;
+	settlement?: SettledStep;
+	track?: WorkflowStep["track"];
 };
 type Deal = {
 	id: string;
@@ -182,7 +194,7 @@ type Deal = {
 };
 type Facts = {
 	deal: Deal;
-	lease: {
+	lease?: {
 		status: string | null;
 		evidence_ref: string | null;
 		executed_on: string | null;
@@ -198,10 +210,11 @@ type Facts = {
 	}[];
 	templateCurrent: boolean;
 	workflow?: WorkflowPlan | null;
-	commissions: {
+	commissions?: {
 		status: string;
 		received_on: string | null;
 	}[];
+	stepEvidence?: EvidenceRow[];
 	requests: Request[];
 	today: string;
 };
@@ -232,49 +245,74 @@ const invoiceDate = new Intl.DateTimeFormat("en-US", {
 
 type Evidence = { evidence_ref: string; finished_on: string | null };
 
-function evidenceOf({ deal, lease, commissions }: Facts) {
-	const evidence = new Map<string, Evidence>();
+// The old-schema read supplies facts directly, before this view existed.
+function legacyProofRows({
+	deal,
+	lease,
+	commissions = [],
+}: Facts): EvidenceRow[] {
+	const rows: EvidenceRow[] = [];
+	const add = (
+		todo_key: string,
+		source_kind: string,
+		occurred_on: string | null,
+		detail: string,
+	) =>
+		rows.push({
+			todo_key,
+			source_kind,
+			source_id: deal.id,
+			occurred_on,
+			detail,
+		});
 	if (lease?.status === "current" && lease.evidence_ref) {
 		if (isDate(lease.executed_on))
-			evidence.set("executed_lease", {
-				evidence_ref: lease.evidence_ref,
-				finished_on: lease.executed_on,
-			});
+			add(
+				"executed_lease",
+				"current_lease",
+				lease.executed_on,
+				lease.evidence_ref,
+			);
 		if (isDate(lease.expiration_on))
-			evidence.set("expiration_recorded", {
-				evidence_ref: lease.evidence_ref,
-				finished_on: lease.recorded_on,
-			});
+			add(
+				"expiration_recorded",
+				"current_lease",
+				lease.recorded_on,
+				lease.evidence_ref,
+			);
 	}
 	if (isDate(deal.invoiced_on))
-		evidence.set("invoice_recorded", {
-			evidence_ref: `Invoiced ${invoiceDate.format(new Date(deal.invoiced_on))}`,
-			finished_on: deal.invoiced_on,
-		});
+		add(
+			"invoice_recorded",
+			"deal_invoice",
+			deal.invoiced_on,
+			"Invoice recorded",
+		);
 	const received = commissions.map((c) => c.received_on);
 	if (
 		commissions.length > 0 &&
 		commissions.every((c) => c.status === "received") &&
 		received.every(isDate)
 	)
-		evidence.set("commission_received", {
-			evidence_ref:
-				commissions.length === 1
-					? "Commission payment received"
-					: `${commissions.length} commission payments received`,
-			finished_on: received.toSorted().at(-1) ?? null,
-		});
-	return evidence;
+		add(
+			"commission_received",
+			"commission_payment",
+			received.toSorted().at(-1) ?? null,
+			commissions.length === 1
+				? "Commission payment received"
+				: `${commissions.length} commission payments received`,
+		);
+	return rows;
 }
 
-function settle(
+function withRequest(
 	item: Item,
 	evidence: Evidence | undefined,
 	request: Request | undefined,
 	today: string,
 ): Item {
 	const complete = evidence && { status: "complete" as const, ...evidence };
-	if (!request) return { ...item, ...complete };
+	if (!request || item.status === "skipped") return { ...item, ...complete };
 	const progress =
 		complete ||
 		(request.status === "fulfilled"
@@ -291,6 +329,38 @@ function settle(
 		due_on: request.due_on,
 		request,
 	};
+}
+
+function checklistProof(
+	settlement: SettledStep | undefined,
+	progress: WorkflowStep | null,
+	evidence: EvidenceRow[] | undefined,
+): Evidence | undefined {
+	switch (settlement?.state) {
+		case "partner_checked":
+			return {
+				evidence_ref: progress?.legacy_attestation
+					? "Legacy attestation"
+					: "Partner checked",
+				finished_on: progress?.finished_on ?? null,
+			};
+		case "proved_on_day":
+		case "proved_day_unknown": {
+			const { source } = settlement;
+			const detail = evidence?.find(
+				(row) =>
+					row.source_id === source.source_id &&
+					row.source_kind === source.source_kind,
+			)?.detail;
+			return {
+				evidence_ref:
+					source.source_kind === "deal_invoice" && isDate(source.occurred_on)
+						? `Invoiced ${invoiceDate.format(new Date(source.occurred_on))}`
+						: (detail ?? source.source_id),
+				finished_on: source.occurred_on,
+			};
+		}
+	}
 }
 
 export function criticalDateLabel(kind: string | null) {
@@ -351,36 +421,69 @@ export function checklistOf(facts: Facts) {
 			},
 		}),
 	};
-	const evidence = evidenceOf(facts);
+	const evidence = facts.stepEvidence ?? legacyProofRows(facts);
+	const evidenceByKey = Map.groupBy(evidence, (row) => row.todo_key);
 	const requests = new Map(facts.requests.map((r) => [r.row_key, r]));
-	const phases = (
+	const placed = (
 		templateCurrent && workflow?.state !== "unavailable" ? PHASES : []
 	).map(({ id, label, rows }) => {
-		const sources = new Map(rows.map(([key, , , source]) => [key, source]));
 		const steps: (
 			| WorkflowStep
-			| { todo_key: string; label: string; position?: never }
+			| (Pick<
+					WorkflowStep,
+					"todo_key" | "label" | "phase" | "track" | "completion_mode"
+			  > & { position?: never })
 		)[] = current
 			? current.steps.filter((step) => step.phase === id)
 			: rows.flatMap(([todo_key, label, types]) =>
-					!types || (type && types.includes(type)) ? [{ todo_key, label }] : [],
+					!types || (type && types.includes(type))
+						? [
+								{
+									todo_key,
+									label,
+									phase: id,
+									track: "main",
+									completion_mode: "evidence",
+								},
+							]
+						: [],
 				);
+		return { id, label, rows, steps };
+	});
+	const settlements = new Map(
+		settleSteps({
+			today: facts.today,
+			steps: placed.flatMap(({ steps }) => steps),
+			evidence,
+			progress:
+				current?.steps.map((step) => ({
+					todo_key: step.todo_key,
+					completed_on: step.finished_on,
+					skipped: step.skipped,
+					skip_reason: step.skip_reason,
+					by: step.skipped ? step.skip_by : step.checked_by,
+				})) ?? [],
+		}).map((row) => [row.todo_key, row]),
+	);
+	const phases = placed.map(({ id, label, rows, steps }) => {
+		const sources = new Map(rows.map(([key, , , source]) => [key, source]));
 		const items = steps.map((step) => {
 			const { todo_key: key, label } = step;
+			const settlement = settlements.get(key);
 			const progress = step.position === undefined ? null : step;
-			const finished =
-				evidence.get(key) ??
-				(progress?.finished_on
-					? {
-							evidence_ref: "Partner checked",
-							finished_on: progress.finished_on,
-						}
-					: undefined);
-			const item = settle(
+			const finished = checklistProof(
+				settlement,
+				progress,
+				evidenceByKey.get(key),
+			);
+			const item = withRequest(
 				{
 					id: key,
 					label,
-					status: "not_recorded",
+					status:
+						settlement?.state === "partner_skipped"
+							? "skipped"
+							: "not_recorded",
 					due_on: null,
 					evidence_ref: null,
 					finished_on: null,
@@ -388,6 +491,7 @@ export function checklistOf(facts: Facts) {
 					document_type:
 						sources.has(key) && !NOT_DOCUMENTS.has(key) ? key : null,
 					source: sources.get(key) ?? recordedBy("complete-deal-todo"),
+					...(facts.stepEvidence && settlement && { settlement }),
 				},
 				finished,
 				requests.get(key),
@@ -396,11 +500,8 @@ export function checklistOf(facts: Facts) {
 			return progress
 				? {
 						...item,
-						status:
-							progress.skipped && !FINISHED_CHECKLIST.has(item.status)
-								? ("skipped" as const)
-								: item.status,
 						position: progress.position,
+						track: progress.track,
 						completion_mode: progress.completion_mode,
 						notes: progress.notes,
 						skip_reason: progress.skip_reason,
@@ -493,7 +594,7 @@ const requestsOf = (db: Kysely<DB>, deal: string) =>
 export async function readChecklist(
 	db: Kysely<DB>,
 	deal: Deal,
-	lease: Facts["lease"],
+	lease: NonNullable<Facts["lease"]> | null,
 	criticalDates: Facts["criticalDates"],
 ) {
 	const sections = await db

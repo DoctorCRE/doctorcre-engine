@@ -1,0 +1,812 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<meta name="color-scheme" content="light dark">
+	<title>Paid ads drawing</title>
+	<script>
+		(() => {
+			const asked = new URLSearchParams(window.location.search).get("theme");
+			const dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+			const theme = asked === "light" || asked === "dark" ? asked : dark ? "dark" : "light";
+			document.documentElement.dataset.theme = theme;
+			document.documentElement.style.colorScheme = theme;
+		})();
+	</script>
+	<style>
+		:root {
+			--ink: #172939;
+			--muted-ink: #435d6f;
+			--line: #cbd9e2;
+			--page: #ffffff;
+			--panel: #f4f8fb;
+			--card: #f8fbfd;
+			--canvas-dot: #d9e4eb;
+			--diagram: #ffffff;
+			--diagram-filter: none;
+			--button: #ffffff;
+			--hover: #e7f1f7;
+			--link: #184f68;
+			--focus: #196482;
+
+			/* DoctorCRE App tokens, light. */
+			--dc-ground: #e6e4df;
+			--dc-surface-1: #eeece8;
+			--dc-surface-2: #f4f2ee;
+			--dc-hairline: #d0ccc4;
+			--dc-hairline-strong: #aaa59c;
+			--dc-fg: #1e2126;
+			--dc-fg-muted: #474c54;
+			--dc-accent: #f57f29;
+			--dc-accent-ink: #9a440a;
+			--dc-focus: #b4520c;
+			--dc-ok: #2f7a4f;
+			--dc-ok-ink: #24613e;
+			--dc-warn: #946100;
+			--dc-warn-ink: #7a5000;
+			--dc-danger: #b23a30;
+			--dc-danger-ink: #962f26;
+			--dc-info-ink: #22587f;
+			font-family: system-ui, sans-serif;
+			color: var(--ink);
+		}
+
+		:root[data-theme="dark"] {
+			--ink: #e8f0f5;
+			--muted-ink: #b5c7d3;
+			--line: #3b4f60;
+			--page: #141d27;
+			--panel: #1b2733;
+			--card: #1b2733;
+			--canvas-dot: #2a3a48;
+			--diagram: #141d27;
+			--diagram-filter: invert(0.9) hue-rotate(180deg);
+			--button: #22313f;
+			--hover: #2b3e4f;
+			--link: #a7d8f1;
+			--focus: #a7d8f1;
+		}
+
+		/* The preview follows the page theme unless the owner picks one. */
+		:root[data-theme="dark"] .dc:not([data-preview-theme="light"]),
+		.dc[data-preview-theme="dark"] {
+			--dc-ground: #111419;
+			--dc-surface-1: #1a1e27;
+			--dc-surface-2: #222833;
+			--dc-hairline: #2b3240;
+			--dc-hairline-strong: #414b5c;
+			--dc-fg: #e3e7ed;
+			--dc-fg-muted: #b9c1cc;
+			--dc-accent-ink: #f8a267;
+			--dc-focus: #f57f29;
+			--dc-ok: #6cc497;
+			--dc-ok-ink: #8fd6b0;
+			--dc-warn: #dcae55;
+			--dc-warn-ink: #e8c47e;
+			--dc-danger: #ec8479;
+			--dc-danger-ink: #f3a59c;
+			--dc-info-ink: #9cc8e6;
+			color-scheme: dark;
+		}
+		.dc[data-preview-theme="light"] {
+			--dc-ground: #e6e4df;
+			--dc-surface-1: #eeece8;
+			--dc-surface-2: #f4f2ee;
+			--dc-hairline: #d0ccc4;
+			--dc-hairline-strong: #aaa59c;
+			--dc-fg: #1e2126;
+			--dc-fg-muted: #474c54;
+			--dc-accent-ink: #9a440a;
+			--dc-focus: #b4520c;
+			--dc-ok: #2f7a4f;
+			--dc-ok-ink: #24613e;
+			--dc-warn: #946100;
+			--dc-warn-ink: #7a5000;
+			--dc-danger: #b23a30;
+			--dc-danger-ink: #962f26;
+			--dc-info-ink: #22587f;
+			color-scheme: light;
+		}
+
+		* { box-sizing: border-box; }
+		[hidden] { display: none !important; }
+		html, body { background: var(--page); }
+		body { margin: 0; padding-inline: 16px; color: var(--ink); }
+		main { max-width: 1240px; margin: 0 auto; }
+		header.page { padding-block: 28px 20px; }
+		h1, h2, h3, p { margin: 0; }
+		h1 { font-size: clamp(1.65rem, 4vw, 2.55rem); line-height: 1.1; letter-spacing: -0.045em; }
+		h2 { font-size: 1.35rem; letter-spacing: -0.02em; }
+		h3 { font-size: 0.95rem; }
+		header.page p, .view > p { margin-top: 10px; color: var(--muted-ink); line-height: 1.55; max-width: 68ch; }
+		a { color: var(--link); text-underline-offset: 0.2em; }
+		:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+		.layout { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 28px; }
+		nav.sections { align-self: start; position: sticky; top: 16px; display: grid; gap: 6px; }
+		nav.sections a { display: block; border-radius: 5px; padding: 8px 10px; font-size: 0.9rem; text-decoration: none; }
+		nav.sections a[aria-current="location"], nav.sections a:hover { background: var(--hover); }
+		.view { margin-bottom: 28px; }
+		.frame { margin-top: 14px; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; background: var(--diagram); }
+		.diagram-tools { display: flex; gap: 7px; align-items: center; padding: 8px; background: var(--panel); border-bottom: 1px solid var(--line); }
+		.diagram-tools button { min-width: 44px; min-height: 36px; border: 1px solid var(--line); border-radius: 5px; padding-inline: 9px; color: var(--ink); background: var(--button); cursor: pointer; font: inherit; font-size: 0.88rem; }
+		.diagram-tools button:hover { background: var(--hover); }
+		.diagram-tools output { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--muted-ink); font-size: 0.82rem; }
+		.canvas { position: relative; height: 560px; overflow: hidden; background: radial-gradient(var(--canvas-dot) 1px, transparent 1px) 0 0 / 18px 18px; cursor: grab; touch-action: none; }
+		.canvas:active { cursor: grabbing; }
+		.canvas:focus-visible { outline-offset: -3px; }
+		.canvas img { position: absolute; inset: 0 auto auto 0; max-width: none; transform-origin: 0 0; pointer-events: none; user-select: none; filter: var(--diagram-filter); }
+		.cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+		.cards article { border: 1px solid var(--line); border-radius: 9px; padding: 14px; background: var(--card); }
+		.cards p { margin-top: 6px; color: var(--muted-ink); line-height: 1.5; font-size: 0.92rem; }
+		.table-wrap { margin-top: 14px; overflow-x: auto; border: 1px solid var(--line); border-radius: 9px; }
+		table { border-collapse: collapse; width: 100%; font-size: 0.9rem; line-height: 1.45; }
+		th, td { text-align: left; vertical-align: top; padding: 9px 12px; border-bottom: 1px solid var(--line); }
+		th { background: var(--panel); font-weight: 600; }
+		tr:last-child td { border-bottom: 0; }
+		td.tag { white-space: nowrap; color: var(--muted-ink); font-variant-numeric: tabular-nums; }
+		.decisions { border-block: 1px solid var(--line); padding-block: 16px; line-height: 1.55; }
+		.decisions ul { padding-left: 20px; margin: 10px 0 0; }
+		.decisions li { margin-top: 6px; }
+		.decisions h3 { margin-top: 16px; }
+		footer { padding-block: 20px 28px; font-size: 0.87rem; color: var(--muted-ink); }
+		footer a { margin-right: 12px; }
+
+		/* Screen preview, drawn with the App's tokens. */
+		.preview-controls { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; justify-content: space-between; margin-top: 14px; }
+		.view-pick, .theme-pick { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; border: 0; padding: 0; margin: 0; }
+		.view-pick legend, .theme-pick legend { float: left; margin-right: 6px; color: var(--muted-ink); font-size: 0.82rem; }
+		.view-pick button, .theme-pick button { min-height: 36px; border: 1px solid var(--line); border-radius: 999px; padding-inline: 14px; background: var(--button); color: var(--ink); font: inherit; font-size: 0.88rem; cursor: pointer; }
+		.view-pick button[aria-pressed="true"], .theme-pick button[aria-pressed="true"] { background: var(--ink); color: var(--page); border-color: var(--ink); }
+		.dc { margin-top: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--dc-ground); color: var(--dc-fg); padding: 16px; font-size: 0.92rem; }
+		.dc-tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--dc-hairline); padding-bottom: 8px; }
+		.dc-tabs span { padding: 6px 10px; border-radius: 6px; color: var(--dc-fg-muted); }
+		.dc-tabs span.on { background: var(--dc-surface-2); color: var(--dc-fg); font-weight: 600; box-shadow: inset 0 -2px 0 var(--dc-accent); }
+		.dc-notice { margin-top: 12px; padding: 10px 12px; border-radius: 8px; background: var(--dc-surface-2); border: 1px solid var(--dc-hairline); color: var(--dc-ok-ink); font-weight: 600; }
+		.dc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; margin-top: 12px; }
+		.dc-card { background: var(--dc-surface-1); border: 1px solid var(--dc-hairline); border-radius: 10px; padding: 12px; display: grid; gap: 6px; align-content: start; }
+		.dc-card h4 { margin: 0; font-size: 0.95rem; }
+		.dc-card p { margin: 0; color: var(--dc-fg-muted); line-height: 1.45; }
+		.dc-owner { font-size: 0.82rem; }
+		.dc-badge { justify-self: start; border-radius: 999px; padding: 2px 10px; font-size: 0.8rem; font-weight: 600; border: 1px solid currentColor; }
+		.dc-badge.ok { color: var(--dc-ok-ink); }
+		.dc-badge.warn { color: var(--dc-warn-ink); }
+		.dc-badge.danger { color: var(--dc-danger-ink); }
+		.dc-badge.quiet { color: var(--dc-fg-muted); }
+		.dc-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+		.dc-btn { min-height: 34px; border-radius: 7px; border: 1px solid var(--dc-hairline-strong); background: var(--dc-surface-2); color: var(--dc-fg); padding-inline: 12px; font: inherit; font-size: 0.86rem; cursor: pointer; }
+		.dc-btn.primary { border-color: var(--dc-accent-ink); color: var(--dc-accent-ink); font-weight: 600; }
+		.dc-btn.danger { border-color: var(--dc-danger-ink); color: var(--dc-danger-ink); }
+		.dc-btn:focus-visible { outline: 2px solid var(--dc-focus); outline-offset: 2px; }
+		.dc-confirm { margin-top: 4px; padding: 10px; border-radius: 8px; background: var(--dc-surface-2); border: 1px solid var(--dc-hairline); display: grid; gap: 8px; }
+		.dc-confirm p { color: var(--dc-fg); }
+		.dc-failed { margin-top: 14px; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--dc-hairline); background: var(--dc-surface-1); }
+		.dc-failed strong { color: var(--dc-danger-ink); }
+
+		/* Paid ads preview additions, drawn with the App's tokens. */
+		.dc-strip { display: grid; gap: 8px; margin-top: 12px; padding: 12px; border-radius: 10px; background: var(--dc-surface-1); border: 1px solid var(--dc-hairline); }
+		.dc-strip-row { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; justify-content: space-between; }
+		.dc-strip p { margin: 0; color: var(--dc-fg-muted); }
+		.dc-strip strong { color: var(--dc-fg); }
+		.dc-meter { display: grid; gap: 3px; }
+		.dc-meter span { font-size: 0.82rem; color: var(--dc-fg-muted); }
+		.dc-bar { height: 8px; border-radius: 999px; background: var(--dc-surface-2); border: 1px solid var(--dc-hairline); overflow: hidden; }
+		.dc-bar i { display: block; height: 100%; background: var(--dc-accent); }
+		.dc-lines { margin: 0; padding-left: 18px; display: grid; gap: 3px; color: var(--dc-fg); }
+		.dc-lines li { line-height: 1.4; }
+		.dc-badge.info { color: var(--dc-info-ink); }
+		.dc-link { font-size: 0.82rem; color: var(--dc-info-ink); overflow-wrap: anywhere; }
+		.dc-score { margin-top: 14px; border-collapse: collapse; width: 100%; font-size: 0.88rem; background: var(--dc-surface-1); border: 1px solid var(--dc-hairline); border-radius: 10px; }
+		.dc-score th, .dc-score td { padding: 7px 10px; border-bottom: 1px solid var(--dc-hairline); text-align: left; background: transparent; color: var(--dc-fg); }
+		.dc-score th { font-weight: 600; color: var(--dc-fg-muted); }
+		.dc-score td.num, .dc-score th.num { text-align: right; font-variant-numeric: tabular-nums; }
+		.dc-score caption { text-align: left; padding: 8px 10px; font-weight: 600; caption-side: top; color: var(--dc-fg); }
+
+		@media (max-width: 790px) {
+			.layout { display: block; }
+			nav.sections { position: static; display: flex; flex-wrap: wrap; margin-bottom: 22px; }
+			nav.sections a { border: 1px solid var(--line); }
+			.canvas { height: 440px; }
+			.cards { grid-template-columns: 1fr; }
+		}
+	</style>
+</head>
+<body>
+	<main>
+		<header class="page">
+			<h1>Paid Facebook and Instagram ads, approved first and capped hard</h1>
+			<p>Today no ads run. This drawing lets a partner turn a published Facebook post into an ad, choose who sees it, when it runs and the most it may spend a day and in total, and approve that exact version. Only then does the Engine build it at Meta, check Meta's copy against the approval and switch it on. Every cent is counted in whole cents, a monthly ceiling caps all ads together, and any partner can stop an ad or every ad at once. The Scorecard shows what each ad cost per lead beside organic results. Drawing for owner review.</p>
+		</header>
+		<div class="layout">
+			<nav class="sections" aria-label="Drawing sections">
+				<a href="#overview" aria-current="location">How paid ads work</a>
+				<a href="#approve">Approving and launching</a>
+				<a href="#guard">Spend guard and stopping</a>
+				<a href="#build">How it gets built</a>
+				<a href="#preview">Paid ads tab preview</a>
+				<a href="#steps">Every step</a>
+				<a href="#keep">What stays, what changes</a>
+				<a href="#slices">Build pieces</a>
+				<a href="#decisions">Decisions and questions</a>
+			</nav>
+			<div>
+				<section class="view" id="overview">
+					<h2>How paid ads work</h2>
+					<p>An ad starts as a published Facebook post. Nothing reaches Meta until a partner approves one exact version, and nothing spends until Meta's copy matches it.</p>
+					<div class="frame">
+						<div class="diagram-tools" role="toolbar" aria-label="How paid ads work diagram controls">
+							<button type="button" data-zoom="out" aria-label="Zoom out">−</button>
+							<button type="button" data-zoom="in" aria-label="Zoom in">+</button>
+							<button type="button" data-zoom="fit">Fit</button>
+							<output aria-label="Zoom level">100%</output>
+						</div>
+						<div class="canvas" role="application" aria-label="How paid ads work diagram. Arrow keys pan, plus and minus zoom, zero fits.">
+							<img src="views/01-overview.svg" alt="A partner picks a published Facebook post and drafts an ad with an audience, schedule and daily and total caps. Until a partner approves that exact version it stays a draft and nothing reaches Meta. An approval with no room under the month's ceiling is refused. Otherwise the ad is built at Meta switched off and read back; if Meta's copy does not match, it does not launch and nothing is spent. If it matches it is switched on and Meta starts on the approved date. While it runs, spend is checked every 15 minutes, and a cap, a stop or the end date ends it with the reason. Clicks and leads feed the Scorecard's spend, clicks, leads and cost per lead.">
+						</div>
+					</div>
+					<div class="cards">
+						<article><h3>What happens</h3><p>A partner drafts and approves; the Engine builds the ad switched off, checks it, and switches it on. Meta holds delivery until the approved start.</p></article>
+						<article><h3>Why it matters</h3><p>Ads can bring leads the brokerage can measure in dollars per lead, without any chance of spending money nobody approved.</p></article>
+						<article><h3>How edge cases are protected</h3><p>The database refuses unapproved or over-ceiling ads, money is whole cents end to end, and a launch that fails part-way leaves only switched-off pieces that cannot spend.</p></article>
+					</div>
+				</section>
+
+				<section class="view" id="approve" hidden>
+					<h2>Approving and launching</h2>
+					<p>The approval card says, in plain words, who will see the ad, where, when and the most it can spend. Approving is the only way an ad moves toward Meta.</p>
+					<div class="frame">
+						<div class="diagram-tools" role="toolbar" aria-label="Approving and launching diagram controls">
+							<button type="button" data-zoom="out" aria-label="Zoom out">−</button>
+							<button type="button" data-zoom="in" aria-label="Zoom in">+</button>
+							<button type="button" data-zoom="fit">Fit</button>
+							<output aria-label="Zoom level">100%</output>
+						</div>
+						<div class="canvas" role="application" aria-label="Approving and launching diagram. Arrow keys pan, plus and minus zoom, zero fits.">
+							<img src="views/02-approval-and-launch.svg" alt="A partner opens a draft and reads the card in plain words: who, where, when and the caps. Approval is refused unless an account partner approves, the version is still the newest, and every month the ad touches has room under the ceiling. An approved ad is locked and nothing is sent yet. Within a minute the campaign, ad set and ad are made at Meta, all switched off, and read back. If the budget, schedule, audience or caps do not match, everything is archived and nothing is spent. Otherwise the pieces are switched on, smallest first, and Meta reviews the ad and starts on the approved date.">
+						</div>
+					</div>
+					<div class="cards">
+						<article><h3>One exact version</h3><p>Every edit is a new version. The approval names the version the partner read, so a later edit cannot slip through.</p></article>
+						<article><h3>Room under the ceiling</h3><p>Each running ad's whole total cap counts against every month it touches, so the month's real spend can never pass the ceiling.</p></article>
+						<article><h3>Built switched off</h3><p>Meta's copy is read back and compared before anything is switched on, and a retry finds what it already made instead of making it twice.</p></article>
+					</div>
+				</section>
+
+				<section class="view" id="guard" hidden>
+					<h2>Spend guard and stopping</h2>
+					<p>Two lines of defense: Meta's own caps are set so they cannot pass the approved ones, and the Engine checks spend every 15 minutes. Partners can stop at any moment.</p>
+					<div class="frame">
+						<div class="diagram-tools" role="toolbar" aria-label="Spend guard and stopping diagram controls">
+							<button type="button" data-zoom="out" aria-label="Zoom out">−</button>
+							<button type="button" data-zoom="in" aria-label="Zoom in">+</button>
+							<button type="button" data-zoom="fit">Fit</button>
+							<output aria-label="Zoom level">100%</output>
+						</div>
+						<div class="canvas" role="application" aria-label="Spend guard and stopping diagram. Arrow keys pan, plus and minus zoom, zero fits.">
+							<img src="views/03-spend-guard.svg" alt="Every 15 minutes a running ad's spend is read from Meta in whole cents and saved. If Meta rejected the ad, or the total cap or month's ceiling is reached, it is stopped for good with the reason. Past the end date it ends on schedule. If today's cap is reached it is paused until a partner resumes; otherwise it keeps running. Separately, when a partner presses Pause, Stop or Stop every ad, the request is recorded at once and Meta is told; if Meta does not confirm, it is asked again every minute until it does, and the ad ends up paused or stopped as asked.">
+						</div>
+					</div>
+					<div class="cards">
+						<article><h3>Daily cap that holds</h3><p>Meta may spend 75% over a daily budget on a busy day, so Meta's budget is set to four sevenths of the cap: a $50.00 cap becomes a $28.57 budget, and even the busiest day stays under $50.00.</p></article>
+						<article><h3>Stop means stop</h3><p>Pause and Stop are saved the moment they are pressed and repeated until Meta confirms. Stop every ad stops all of them in one press.</p></article>
+						<article><h3>Resume is careful</h3><p>Resume is the only button that can start spending, so it changes nothing until Meta confirms, and an unclear answer pauses the ad again.</p></article>
+					</div>
+				</section>
+
+				<section class="view" id="build" hidden>
+					<h2>How it gets built</h2>
+					<p>Three builders start together; the launch and guard piece starts once its two inputs are ready.</p>
+					<div class="frame">
+						<div class="diagram-tools" role="toolbar" aria-label="How it gets built diagram controls">
+							<button type="button" data-zoom="out" aria-label="Zoom out">−</button>
+							<button type="button" data-zoom="in" aria-label="Zoom in">+</button>
+							<button type="button" data-zoom="fit">Fit</button>
+							<output aria-label="Zoom level">100%</output>
+						</div>
+						<div class="canvas" role="application" aria-label="How it gets built diagram. Arrow keys pan, plus and minus zoom, zero fits.">
+							<img src="views/04-lanes-and-slices.svg" alt="After the owner approves this drawing, builder one does the database (approved versions, caps in cents and the monthly ceiling) and then drafts, approvals and paid results; builder two does the Meta ads connection that builds, reads back and reads spend; builder three does the Paid ads tab and Scorecard pane. Launch, the spend guard and pause, resume and stop are built once drafts and the Meta connection are ready. The combined build is checked with tests, the replay and the probes, gets one fresh review and one fix round, and the owner approves the merge. After it is live, a dry run spends nothing, then a first small ad runs.">
+						</div>
+					</div>
+				</section>
+
+				<section class="view" id="preview" hidden>
+					<h2>Paid ads tab preview</h2>
+					<p>A new tab in Marketing. Try Approve, Pause, Resume, Stop and Stop every ad. Made-up ads, Pages and numbers.</p>
+					<div class="preview-controls">
+						<fieldset class="theme-pick">
+							<legend>Preview theme</legend>
+							<button type="button" data-preview-theme="page" aria-pressed="true">Page</button>
+							<button type="button" data-preview-theme="light" aria-pressed="false">Light</button>
+							<button type="button" data-preview-theme="dark" aria-pressed="false">Dark</button>
+						</fieldset>
+					</div>
+					<section class="dc" id="dc" aria-label="Paid ads tab preview">
+						<div class="dc-tabs">
+							<span>Queue</span><span>LinkedIn day 7</span><span>Templates</span><span>Scorecard</span><span>Brain &amp; voice</span><span>Accounts</span><span class="on">Paid ads</span>
+						</div>
+						<div class="dc-strip">
+							<div class="dc-strip-row">
+								<p><strong>January</strong> · <span id="month-spent"></span> spent · <span id="month-committed"></span> committed of a $1,000.00 ceiling</p>
+								<button type="button" class="dc-btn danger" id="stop-all">Stop every ad</button>
+							</div>
+							<div class="dc-meter"><div class="dc-bar"><i id="month-bar"></i></div></div>
+							<div id="stop-all-confirm"></div>
+						</div>
+						<p class="dc-notice" id="notice" role="status" hidden></p>
+						<div class="dc-grid" id="ads"></div>
+						<table class="dc-score">
+							<caption>Scorecard · Paid ads this month</caption>
+							<thead><tr><th scope="col"></th><th scope="col" class="num">Spend</th><th scope="col" class="num">Clicks</th><th scope="col" class="num">Leads</th><th scope="col" class="num">Cost per lead</th></tr></thead>
+							<tbody>
+								<tr><th scope="row">Paid</th><td class="num">$150.00</td><td class="num">190</td><td class="num">4</td><td class="num">$37.50</td></tr>
+								<tr><th scope="row">Organic</th><td class="num">—</td><td class="num">210</td><td class="num">3</td><td class="num">—</td></tr>
+							</tbody>
+						</table>
+					</section>
+				</section>
+
+				<section class="view" id="steps" hidden>
+					<h2>Every step</h2>
+					<p>The engineering steps in plain words. The full contract for each is in the flows page.</p>
+					<div class="table-wrap">
+						<table>
+							<thead><tr><th scope="col">Step</th><th scope="col">What happens</th></tr></thead>
+							<tbody>
+								<tr><td class="tag">PA-1</td><td>The Paid ads tab reads every ad, its approved version, spend today and in total, the month's ceiling and whether the ads connection is ready.</td></tr>
+								<tr><td class="tag">PA-2</td><td>A partner drafts an ad from a published Facebook post, with its own tracked link, an audience, a schedule and caps in whole cents.</td></tr>
+								<tr><td class="tag">PA-3</td><td>Every edit before approval is a new version.</td></tr>
+								<tr><td class="tag">PA-4</td><td>An account partner approves the exact version they read; the database checks the caps, the dates and the month's ceiling. Nothing is sent yet.</td></tr>
+								<tr><td class="tag">PA-5</td><td>A draft or an approved ad not yet built can be discarded.</td></tr>
+								<tr><td class="tag">PA-6</td><td>Every minute the Engine builds approved ads at Meta switched off, checks Meta's copy, then switches them on.</td></tr>
+								<tr><td class="tag">PA-7</td><td>The Meta connection: exact campaign, ad set and ad content, the four-sevenths daily budget, and spend read in whole cents.</td></tr>
+								<tr><td class="tag">PA-8</td><td>Pause, Resume, Stop and Stop every ad. Pause and stop are saved at once and repeated until Meta confirms.</td></tr>
+								<tr><td class="tag">PA-9</td><td>Every 15 minutes each ad's spend, impressions and clicks are read and saved by day.</td></tr>
+								<tr><td class="tag">PA-10</td><td>The spend guard stops an ad at its total cap, the month's ceiling or a Meta rejection, pauses it at its daily cap, and ends it after its end date.</td></tr>
+								<tr><td class="tag">PA-11</td><td>Leads that come through an ad's own link count for that ad, so cost per lead is spend divided by those leads.</td></tr>
+								<tr><td class="tag">PA-12</td><td>The month's paid results beside organic ones, ad by ad.</td></tr>
+								<tr><td class="tag">PA-13</td><td>The Paid ads tab: month strip, Stop every ad, new ad form, approval card and controls.</td></tr>
+								<tr><td class="tag">PA-14</td><td>The Scorecard's Paid ads this month pane.</td></tr>
+							</tbody>
+						</table>
+					</div>
+				</section>
+
+				<section class="view" id="keep" hidden>
+					<h2>What stays, what changes</h2>
+					<p>Everything that posts today keeps working. Ads add new tables, two jobs and one tab.</p>
+					<div class="table-wrap">
+						<table>
+							<thead><tr><th scope="col">Today</th><th scope="col">After this batch</th></tr></thead>
+							<tbody>
+								<tr><td>No ads run.</td><td>Changed: partner-approved Facebook and Instagram ads with hard caps.</td></tr>
+								<tr><td>Tracked links belong to posts and count human clicks.</td><td>Kept; an ad gets its own link on its post, so paid and organic clicks stay apart.</td></tr>
+								<tr><td>Leads are credited to posts through their links.</td><td>Kept unchanged; a lead through an ad's link is that ad's lead.</td></tr>
+								<tr><td>Money elsewhere is stored with two decimals.</td><td>Kept there; ads use whole cents only.</td></tr>
+								<tr><td>Posts publish through Blotato or directly every minute.</td><td>Kept unchanged; ads run beside them.</td></tr>
+								<tr><td>Meta numbers are read daily with their own key.</td><td>Kept unchanged; ads use a separate business key.</td></tr>
+								<tr><td>Meta sign-ins can only post.</td><td>Kept unchanged; no partner sign-in can spend.</td></tr>
+								<tr><td>The Scorecard shows organic results.</td><td>Kept, plus a Paid ads this month pane.</td></tr>
+								<tr><td>Marketing has six tabs.</td><td>Kept, plus a Paid ads tab.</td></tr>
+							</tbody>
+						</table>
+					</div>
+				</section>
+
+				<section class="view" id="slices" hidden>
+					<h2>Build pieces</h2>
+					<p>Five pieces on four builder tracks. No file belongs to two tracks.</p>
+					<div class="table-wrap">
+						<table>
+							<thead><tr><th scope="col">Piece</th><th scope="col">Track</th><th scope="col">Starts after</th></tr></thead>
+							<tbody>
+								<tr><td>Database holds approved versions, whole-cent caps and the monthly ceiling</td><td>Database and drafts</td><td>Approval</td></tr>
+								<tr><td>Partners draft, edit, approve and discard ads and read paid results</td><td>Database and drafts</td><td>The database piece</td></tr>
+								<tr><td>The Meta connection builds switched-off ads, checks them and reads spend</td><td>Meta connection</td><td>Approval</td></tr>
+								<tr><td>The Paid ads tab and the Scorecard pane</td><td>Paid ads tab</td><td>Approval</td></tr>
+								<tr><td>Launch, spend guard, pause, resume and stop</td><td>Launch and guard</td><td>Drafts and the Meta connection</td></tr>
+							</tbody>
+						</table>
+					</div>
+				</section>
+
+				<section class="view decisions" id="decisions" hidden>
+					<h2>Decisions and questions</h2>
+					<ul>
+						<li>Nothing reaches Meta without a partner's approval of one exact version; the database enforces it.</li>
+						<li>Money is whole cents everywhere: the database, the screen and every calculation.</li>
+						<li>Each ad's total cap is Meta's hard spend cap; Meta's daily budget is four sevenths of the daily cap, so a busy day cannot pass it.</li>
+						<li>The monthly ceiling counts every running ad's whole total cap, so the month cannot overspend whatever Meta reports later.</li>
+						<li>Ads are built switched off, checked against the approval, and only then switched on.</li>
+						<li>Pause and Stop are saved at once and repeated until Meta confirms; Resume waits for Meta and is never repeated by itself.</li>
+						<li>The Meta business key and ad account stay outside this repository, as Worker secrets.</li>
+						<li>Each ad has its own tracked link, so cost per lead uses the lead tracking that already exists.</li>
+					</ul>
+					<h3>Questions with a recommended answer</h3>
+					<ul>
+						<li>The owner sets each month's ceiling, starting at $500 a month for the first two months. Recommended.</li>
+						<li>Ads use a Meta business system user's key, not a partner's own sign-in. Recommended.</li>
+						<li>No special ad category: practice space is not housing. Recommended.</li>
+						<li>Ads point to a tracked link now; Meta's in-app lead forms wait for their own drawing. Recommended.</li>
+						<li>Any account partner may approve and resume; any partner may pause or stop. Recommended.</li>
+						<li>Ads are built at Meta as soon as they are approved, and Meta's start time holds them until the approved date. Recommended.</li>
+					</ul>
+				</section>
+
+				<footer>
+					<a href="README.md">Engineering drawing</a>
+					<a href="flows.md">Flows</a>
+					<a href="current-state.md">Current state</a>
+					<a href="slices.md">Slices</a>
+					<a href="lanes.md">Lanes</a>
+					<a href="questions.md">Questions</a>
+					<a href="decisions.md">Decision record</a>
+					<a href="verification.md">Verification</a>
+				</footer>
+			</div>
+		</div>
+	</main>
+	<script>
+		function applyTheme(theme) {
+			if (theme !== "light" && theme !== "dark") return;
+			document.documentElement.dataset.theme = theme;
+			document.documentElement.style.colorScheme = theme;
+		}
+
+		const askedTheme = new URLSearchParams(window.location.search).get("theme");
+		if (window.parent !== window) {
+			window.addEventListener("message", (event) => {
+				if (event.origin !== window.location.origin) return;
+				if (event.data?.type === "foreman-live") applyTheme(event.data.theme);
+			});
+			window.parent.postMessage({ type: "foreman-ready" }, window.location.origin);
+		} else if (askedTheme !== "light" && askedTheme !== "dark") {
+			window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", (event) => {
+				applyTheme(event.matches ? "dark" : "light");
+			});
+		}
+
+		function setupDiagram(view) {
+			const tools = view.querySelector(".diagram-tools");
+			const canvas = view.querySelector(".canvas");
+			const diagram = canvas.querySelector("img");
+			canvas.tabIndex = 0;
+			const output = tools.querySelector("output");
+			const pointers = new Map();
+			let x = 0;
+			let y = 0;
+			let scale = 1;
+			let fitted = true;
+
+			function draw() {
+				diagram.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
+				output.value = `${Math.round(scale * 100)}%`;
+			}
+			function fit() {
+				if (!diagram.naturalWidth || !canvas.clientWidth) return;
+				scale = Math.min(1, (canvas.clientWidth - 24) / diagram.naturalWidth, (canvas.clientHeight - 24) / diagram.naturalHeight);
+				x = (canvas.clientWidth - diagram.naturalWidth * scale) / 2;
+				y = (canvas.clientHeight - diagram.naturalHeight * scale) / 2;
+				fitted = true;
+				draw();
+			}
+			function zoom(factor, anchorX = canvas.clientWidth / 2, anchorY = canvas.clientHeight / 2) {
+				const next = Math.min(4, Math.max(0.1, scale * factor));
+				x = anchorX - ((anchorX - x) * next) / scale;
+				y = anchorY - ((anchorY - y) * next) / scale;
+				scale = next;
+				fitted = false;
+				draw();
+			}
+			function pan(dx, dy) {
+				x += dx;
+				y += dy;
+				fitted = false;
+				draw();
+			}
+			function point(event) {
+				const rect = canvas.getBoundingClientRect();
+				return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+			}
+
+			tools.addEventListener("click", (event) => {
+				const action = event.target.closest("button")?.dataset.zoom;
+				if (action === "fit") fit();
+				if (action === "in") zoom(1.25);
+				if (action === "out") zoom(0.8);
+			});
+			canvas.addEventListener("wheel", (event) => {
+				if (document.activeElement !== canvas && !event.ctrlKey) return;
+				event.preventDefault();
+				const anchor = point(event);
+				zoom(Math.exp(-event.deltaY * 0.002), anchor.x, anchor.y);
+			}, { passive: false });
+			canvas.addEventListener("pointerdown", (event) => {
+				if (event.button !== 0 || pointers.size >= 2) return;
+				canvas.focus({ preventScroll: true });
+				canvas.setPointerCapture(event.pointerId);
+				pointers.set(event.pointerId, point(event));
+			});
+			canvas.addEventListener("pointermove", (event) => {
+				const before = pointers.get(event.pointerId);
+				if (!before) return;
+				const after = point(event);
+				const other = [...pointers.entries()].find(([id]) => id !== event.pointerId)?.[1];
+				pointers.set(event.pointerId, after);
+				if (other) {
+					const distance = Math.hypot(before.x - other.x, before.y - other.y);
+					const nextDistance = Math.hypot(after.x - other.x, after.y - other.y);
+					zoom(nextDistance / Math.max(1, distance), (before.x + other.x) / 2, (before.y + other.y) / 2);
+					pan((after.x - before.x) / 2, (after.y - before.y) / 2);
+				} else {
+					pan(after.x - before.x, after.y - before.y);
+				}
+			});
+			canvas.addEventListener("lostpointercapture", (event) => pointers.delete(event.pointerId));
+			canvas.addEventListener("keydown", (event) => {
+				const actions = {
+					ArrowLeft: () => pan(-32, 0),
+					ArrowRight: () => pan(32, 0),
+					ArrowUp: () => pan(0, -32),
+					ArrowDown: () => pan(0, 32),
+					"+": () => zoom(1.25),
+					"=": () => zoom(1.25),
+					"-": () => zoom(0.8),
+					"0": fit,
+				};
+				if (!Object.hasOwn(actions, event.key)) return;
+				event.preventDefault();
+				actions[event.key]();
+			});
+			diagram.addEventListener("load", fit);
+			new ResizeObserver(() => {
+				if (fitted) fit();
+			}).observe(canvas);
+			if (diagram.complete) fit();
+		}
+		for (const view of document.querySelectorAll(".view")) if (view.querySelector(".canvas")) setupDiagram(view);
+
+		const navigation = document.querySelectorAll("nav.sections a");
+		function showCurrentSection() {
+			const active = [...navigation].find((link) => link.hash === location.hash) ?? navigation[0];
+			for (const link of navigation) {
+				document.getElementById(link.hash.slice(1)).hidden = link !== active;
+				if (link === active) link.setAttribute("aria-current", "location");
+				else link.removeAttribute("aria-current");
+			}
+		}
+		window.addEventListener("hashchange", showCurrentSection);
+		showCurrentSection();
+
+
+		/* Paid ads tab preview: made-up ads in the drawn shape. Money is whole cents. */
+		function dollars(cents) {
+			const whole = Math.trunc(cents / 100).toLocaleString("en-US");
+			return `$${whole}.${String(cents % 100).padStart(2, "0")}`;
+		}
+		function meterPercent(spent, cap) {
+			return Math.min(100, Math.floor((spent * 100) / cap));
+		}
+		const badges = {
+			draft: ["quiet", "Draft"],
+			launching: ["info", "Building at Meta"],
+			live: ["ok", "Running"],
+			paused: ["warn", "Paused"],
+			stopped: ["danger", "Stopped"],
+		};
+		const ads = [
+			{
+				id: "d1", name: "Harbor City dental suites", page: "Example Partner A page", status: "draft", version: 2,
+				link: "engine.example.test/go/ad7k2q9", today: 0, total: 0, daily: 5000, lifetime: 50000,
+				lines: [
+					"People aged 30–65 within 25 miles of Harbor City, interested in Dentistry",
+					"Facebook and Instagram feeds",
+					"Mon Jan 11, 8:00 AM to Mon Jan 25, 8:00 AM Central, 14 days",
+					"At most $50.00 a day and $500.00 in total",
+					"Meta's daily budget is set to $28.57, so even its busiest day stays under $50.00",
+				],
+			},
+			{
+				id: "r1", name: "Northside practice for sale", page: "Example Partner A page", status: "live", version: 1,
+				link: "engine.example.test/go/ad3m8x1", today: 1210, total: 4210, daily: 5000, lifetime: 50000,
+				lines: [
+					"People aged 30–65 within 15 miles of Northside, interested in Dentistry",
+					"Facebook feed",
+					"Mon Jan 4, 8:00 AM to Mon Jan 18, 8:00 AM Central, 14 days",
+					"At most $50.00 a day and $500.00 in total",
+				],
+			},
+			{
+				id: "p1", name: "Westfield pediatric suite", page: "Example Brokerage page", status: "paused", version: 1,
+				reason: "Paused: today's cap was reached. A partner can resume it.",
+				link: "engine.example.test/go/ad9q4c2", today: 3000, total: 9000, daily: 3000, lifetime: 30000,
+				lines: [
+					"People aged 28–60 in the Westfield region",
+					"Facebook and Instagram feeds",
+					"Mon Jan 4, 8:00 AM to Mon Feb 1, 8:00 AM Central, 28 days",
+					"At most $30.00 a day and $300.00 in total",
+				],
+			},
+			{
+				id: "s1", name: "Harbor City open house", page: "Example Partner B page", status: "stopped", version: 1,
+				reason: "Reached its total cap",
+				link: "engine.example.test/go/ad2k7w5", today: 0, total: 10000, daily: 2000, lifetime: 10000,
+				lines: ["At most $20.00 a day and $100.00 in total"],
+			},
+		];
+		const grid = document.getElementById("ads");
+		const notice = document.getElementById("notice");
+		const stopAllConfirm = document.getElementById("stop-all-confirm");
+
+		function text(tag, className, value) {
+			const element = document.createElement(tag);
+			if (className) element.className = className;
+			element.textContent = value;
+			return element;
+		}
+		function button(label, className, action, id) {
+			const element = text("button", `dc-btn ${className}`, label);
+			element.type = "button";
+			element.dataset.action = action;
+			element.dataset.ad = id;
+			return element;
+		}
+		function meter(label, spent, cap) {
+			const wrap = document.createElement("div");
+			wrap.className = "dc-meter";
+			wrap.append(text("span", "", `${label}: ${dollars(spent)} of ${dollars(cap)}`));
+			const bar = document.createElement("div");
+			bar.className = "dc-bar";
+			const fill = document.createElement("i");
+			fill.style.width = `${meterPercent(spent, cap)}%`;
+			bar.append(fill);
+			wrap.append(bar);
+			return wrap;
+		}
+		function say(message) {
+			notice.textContent = message;
+			notice.hidden = false;
+		}
+		function drawMonth() {
+			const spent = ads.reduce((sum, ad) => sum + ad.total, 0);
+			const committed = ads
+				.filter((ad) => ["launching", "live", "paused"].includes(ad.status))
+				.reduce((sum, ad) => sum + ad.lifetime, 0);
+			document.getElementById("month-spent").textContent = dollars(spent);
+			document.getElementById("month-committed").textContent = dollars(committed);
+			document.getElementById("month-bar").style.width = `${meterPercent(committed, 100000)}%`;
+		}
+		function drawAds() {
+			grid.replaceChildren();
+			for (const ad of ads) {
+				const card = document.createElement("article");
+				card.className = "dc-card";
+				card.dataset.card = ad.id;
+				card.append(text("h4", "", ad.name));
+				const [tone, label] = ad.pending ?? badges[ad.status];
+				card.append(text("span", `dc-badge ${ad.pending ? "warn" : tone}`, label));
+				card.append(text("p", "dc-owner", `${ad.page} · version ${ad.version}`));
+				if (ad.reason) card.append(text("p", "", ad.reason));
+				const list = document.createElement("ul");
+				list.className = "dc-lines";
+				for (const line of ad.lines) list.append(text("li", "", line));
+				card.append(list);
+				if (ad.status !== "draft") {
+					card.append(meter("Today", ad.today, ad.daily), meter("Total", ad.total, ad.lifetime));
+				}
+				card.append(text("p", "dc-link", ad.link));
+				const actions = document.createElement("div");
+				actions.className = "dc-actions";
+				if (!ad.pending) {
+					if (ad.status === "draft") actions.append(button("Edit", "", "edit", ad.id), button("Approve this version", "primary", "ask-approve", ad.id), button("Discard", "", "discard", ad.id));
+					if (ad.status === "live") actions.append(button("Pause", "", "pause", ad.id), button("Stop", "danger", "ask-stop", ad.id));
+					if (ad.status === "paused") actions.append(button("Resume", "primary", "resume", ad.id), button("Stop", "danger", "ask-stop", ad.id));
+				}
+				if (actions.childElementCount) card.append(actions);
+				grid.append(card);
+			}
+			drawMonth();
+		}
+		function confirmBox(card, message, yes, yesClass, action, id) {
+			card.querySelector(".dc-confirm")?.remove();
+			const box = document.createElement("div");
+			box.className = "dc-confirm";
+			box.append(text("p", "", message));
+			const actions = document.createElement("div");
+			actions.className = "dc-actions";
+			actions.append(button(yes, yesClass, action, id), button("Cancel", "", "cancel", id));
+			box.append(actions);
+			card.append(box);
+			box.querySelector("button").focus();
+		}
+		function settle(ad, status, message) {
+			window.setTimeout(() => {
+				ad.pending = null;
+				ad.status = status;
+				say(message);
+				drawAds();
+			}, 900);
+		}
+		function stop(ad, reason, message) {
+			ad.status = "stopped";
+			ad.reason = reason;
+			ad.pending = ["warn", "Stop asked, waiting for Meta to confirm"];
+			settle(ad, "stopped", message);
+		}
+		grid.addEventListener("click", (event) => {
+			const control = event.target.closest("[data-action]");
+			if (!control) return;
+			const ad = ads.find((item) => item.id === control.dataset.ad);
+			const card = control.closest(".dc-card");
+			const action = control.dataset.action;
+			if (action === "cancel") control.closest(".dc-confirm").remove();
+			if (action === "edit") say("Editing saves a new version. The approval card always names the version.");
+			if (action === "discard") {
+				ads.splice(ads.indexOf(ad), 1);
+				say("Draft discarded. Nothing was sent to Meta.");
+				drawAds();
+			}
+			if (action === "ask-approve") confirmBox(card, `Approve version ${ad.version} exactly as shown? The Engine builds it at Meta switched off, checks it, then switches it on. It can spend at most ${dollars(ad.daily)} a day and ${dollars(ad.lifetime)} in total.`, `Approve version ${ad.version}`, "primary", "approve", ad.id);
+			if (action === "approve") {
+				ad.status = "launching";
+				ad.reason = null;
+				say("Approved. Building at Meta, switched off.");
+				drawAds();
+				settle(ad, "live", "Meta's copy matched the approval. Switched on; Meta starts on Mon Jan 11.");
+			}
+			if (action === "pause") {
+				ad.status = "paused";
+				ad.reason = "Paused by a partner.";
+				ad.pending = ["warn", "Pause asked, waiting for Meta to confirm"];
+				drawAds();
+				settle(ad, "paused", `${ad.name} paused. Meta confirmed.`);
+			}
+			if (action === "resume") {
+				ad.reason = null;
+				ad.pending = ["info", "Resume asked, waiting for Meta"];
+				drawAds();
+				settle(ad, "live", `${ad.name} is running again. Meta confirmed.`);
+			}
+			if (action === "ask-stop") confirmBox(card, "Stopping is final. Meta stops delivering, and a new ad is needed to run again.", "Stop this ad", "danger", "stop", ad.id);
+			if (action === "stop") {
+				stop(ad, "Stopped by a partner", `${ad.name} stopped. Meta confirmed.`);
+				drawAds();
+			}
+		});
+		document.getElementById("stop-all").addEventListener("click", () => {
+			stopAllConfirm.replaceChildren();
+			const box = document.createElement("div");
+			box.className = "dc-confirm";
+			box.append(text("p", "", "Stop every approved, building, running and paused ad now? Stopping is final."));
+			const actions = document.createElement("div");
+			actions.className = "dc-actions";
+			const yes = text("button", "dc-btn danger", "Stop every ad");
+			yes.type = "button";
+			const no = text("button", "dc-btn", "Cancel");
+			no.type = "button";
+			actions.append(yes, no);
+			box.append(actions);
+			stopAllConfirm.append(box);
+			yes.focus();
+			no.addEventListener("click", () => stopAllConfirm.replaceChildren());
+			yes.addEventListener("click", () => {
+				stopAllConfirm.replaceChildren();
+				for (const ad of ads) if (["launching", "live", "paused"].includes(ad.status)) stop(ad, "Stopped with every ad", "Every ad stopped. Meta confirmed.");
+				say("Every ad was asked to stop. Waiting for Meta to confirm.");
+				drawAds();
+			});
+		});
+		drawAds();
+
+		const dc = document.getElementById("dc");
+		const themeButtons = document.querySelectorAll("[data-preview-theme]");
+		for (const choice of themeButtons) {
+			choice.addEventListener("click", () => {
+				const picked = choice.dataset.previewTheme;
+				if (picked === "page") delete dc.dataset.previewTheme;
+				else dc.dataset.previewTheme = picked;
+				for (const other of themeButtons) other.setAttribute("aria-pressed", String(other === choice));
+			});
+		}
+	</script>
+</body>
+</html>

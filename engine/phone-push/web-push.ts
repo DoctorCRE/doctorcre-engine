@@ -7,6 +7,7 @@ import {
 	randomBytes,
 } from "node:crypto";
 import { importJWK, SignJWT } from "jose";
+import { failureKind } from "../failure.ts";
 import { isPushEndpoint } from "./devices.ts";
 import type { PhoneDelivery, PushOutcome } from "./outbox.ts";
 
@@ -57,7 +58,10 @@ export function isSubscriptionKey(value: string) {
 	try {
 		ECDH.convertKey(Buffer.from(value, "base64url"), "prime256v1");
 		return true;
-	} catch {
+	} catch (error) {
+		console.warn("Phone push subscription key invalid", {
+			kind: failureKind(error),
+		});
 		return false;
 	}
 }
@@ -89,6 +93,7 @@ function encryptPush(job: PhoneDelivery) {
 			schema_version: "web-push.v1",
 			notification_id: job.id,
 			target_ref: job.target_ref,
+			...(job.portal_notice && { portal_notice: job.portal_notice }),
 		}),
 	);
 	// RFC 8291 uses one RFC 8188 record with a 4,096-byte record size.
@@ -120,7 +125,6 @@ export async function sendPhonePush(
 		request = new Request(job.endpoint, {
 			method: "POST",
 			redirect: "manual",
-			signal: AbortSignal.timeout(10_000),
 			headers: {
 				authorization: `vapid t=${authorization}, k=${config.publicKey}`,
 				"content-encoding": "aes128gcm",
@@ -134,10 +138,16 @@ export async function sendPhonePush(
 		return { kind: "failed" };
 	}
 	try {
-		const response = await http(request);
+		const response = await http(request, {
+			signal: AbortSignal.timeout(10_000),
+		});
 		const { status } = response;
 		const retry = response.headers.get("Retry-After");
-		await response.body?.cancel().catch(() => undefined);
+		await response.body?.cancel().catch((error) => {
+			console.warn("Phone push response cleanup failed", {
+				kind: failureKind(error),
+			});
+		});
 		if (status >= 300 && status < 400) return { kind: "failed" };
 		if (response.ok) return { kind: "accepted" };
 		if (status === 404 || status === 410) return { kind: "gone" };
@@ -152,7 +162,8 @@ export async function sendPhonePush(
 			};
 		}
 		return { kind: "failed" };
-	} catch {
+	} catch (error) {
+		console.warn("Phone push transport failed", { kind: failureKind(error) });
 		return { kind: "unknown" };
 	}
 }

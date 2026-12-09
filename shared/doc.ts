@@ -87,6 +87,35 @@ export type DocConversationList = {
 	next_before: string | null;
 };
 
+type DocWorkflowLaunch =
+	| { kind: "deal"; workflow: "deal_follow_up" }
+	| { kind: "email"; workflow: "email_reply" }
+	| {
+			kind: "deal";
+			skill:
+				| "catch_me_up"
+				| "client_website"
+				| "compare_lois"
+				| "requirement_email";
+	  }
+	| { kind: "lead"; skill: "lead_outreach" }
+	| { kind: "vendor"; skill: "vendor_outreach" };
+
+export type DocWorkflow = {
+	item_id: string;
+	version: number;
+	kind: "workflow" | "playbook";
+	title: string;
+	summary: string | null;
+	topics: string[];
+	deal_kind: string | null;
+	selector: "standard" | "renewal" | "fallback" | null;
+	private: boolean;
+	launches: DocWorkflowLaunch[];
+};
+
+export type DocWorkflowList = { workflows: DocWorkflow[] };
+
 export type DocPreference = {
 	key: string;
 	label: string;

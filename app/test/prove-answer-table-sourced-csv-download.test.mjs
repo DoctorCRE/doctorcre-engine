@@ -38,25 +38,35 @@ test('proof uses checked-out assets, distinguishes fixture evidence and cleans o
     assert.equal(response.status,400,'encoded traversal is refused');
   }
   const origin = await start('pass');
-  for (const scenario of ['stalled evaluation','late launch']) await t.test(`${scenario} exits 78 without owned survivors`,async () => {
-    let acquired;
-    let started;
-    const launchStarted = new Promise(resolve => { started = resolve; });
+  for (const scenario of ['stalled evaluation','late launch']) await t.test(`${scenario} exits 78 without owned survivors`,{timeout:15000},async t => {
+    const ready = Promise.withResolvers(), release = Promise.withResolvers(), closed = Promise.withResolvers();
     const engine = {async launch(options) {
       const server = await chromium.launchServer({...options,args:[...CHROMIUM_SAFETY_ARGS,...(options.args || [])]});
+      t.after(() => server.close());
       const pid = server.process().pid;
       const browser = await chromium.connect(server.wsEndpoint());
       const originalClose = browser.close.bind(browser);
-      browser.close = async () => { await originalClose(); await server.close(); };
-      acquired = {browser,pid}; started();
-      if (scenario === 'late launch') await new Promise(resolve => setTimeout(resolve, 1200));
+      let closing;
+      browser.close = () => closing ??= (async () => {
+        await originalClose();
+        await server.close();
+        closed.resolve();
+      })();
+      t.after(() => browser.close());
+      if (scenario === 'late launch') {
+        ready.resolve({browser,pid});
+        await release.promise;
+      }
       else {
         const originalContext = browser.newContext.bind(browser);
         browser.newContext = async (...args) => {
           const context = await originalContext(...args), originalPage = context.newPage.bind(context);
           context.newPage = async () => {
             const page = await originalPage();
-            page.evaluate = () => new Promise(() => {});
+            page.evaluate = () => {
+              ready.resolve({browser,pid});
+              return new Promise(() => {});
+            };
             return page;
           };
           return context;
@@ -64,11 +74,16 @@ test('proof uses checked-out assets, distinguishes fixture evidence and cleans o
       }
       return browser;
     }};
-    const pending = prove({origin,timeoutMs:1000,fixture:true,engine});
-    await launchStarted;
+    t.after(() => release.resolve());
+    const pending = prove({origin,timeoutMs:2500,fixture:true,engine});
+    const acquired = await Promise.race([
+      ready.promise,
+      pending.then(receipt => assert.fail(`Proof returned before ${scenario}: ${JSON.stringify(receipt)}`)),
+    ]);
     const receipt = await pending;
+    release.resolve();
     assert.equal(receipt.exitCode,78,JSON.stringify(receipt));
-    await new Promise(resolve => setTimeout(resolve,1500));
+    await closed.promise;
     assert.equal(acquired.browser.isConnected(),false);
     assert.throws(() => process.kill(acquired.pid,0), {code:'ESRCH'});
   });
@@ -89,7 +104,8 @@ test('natural CLI release ancestry and deadline exit matrix', async t => {
   const unrelated = git(['commit-tree',tree,'-m','unrelated']);
   git(['update-ref','refs/remotes/origin/main',descendant]);
   await mkdir(resolve(root,'bin'));
-  await writeFile(resolve(root,'bin/git'), `#!/bin/sh\nif [ "$PROOF_SLOW_GIT" = 1 ]; then exec /bin/sleep 10; fi\nexec /usr/bin/git -C '${root}' "$@"\n`);
+  const slowPid = resolve(root,'slow-git.pid');
+  await writeFile(resolve(root,'bin/git'), `#!/bin/sh\nif [ "$PROOF_SLOW_GIT" = 1 ]; then printf '%s' "$$" > '${slowPid}'; read -r line; exit 1; fi\nexec /usr/bin/git -C '${root}' "$@"\n`);
   await chmod(resolve(root,'bin/git'),0o755);
   let release = equal, mode = 'pass';
   const assets = await proofAssetSnapshot();
@@ -123,11 +139,14 @@ test('natural CLI release ancestry and deadline exit matrix', async t => {
   const runNatural = async (options = {}) => {
     await prepare();
     return new Promise((resolve,reject) => {
-      const child = spawn(process.execPath,['scripts/prove-answer-table-sourced-csv-download.mjs','--origin',origin,...(options.defaultCommit ? [] : ['--commit',equal]),'--timeout-ms',String(options.timeout || 10000),...(options.noSession ? [] : ['--cdp-url',contextFixture.endpoint])],{env:{...process.env,PATH:`${root}/bin:${process.env.PATH}`,PROOF_SLOW_GIT:options.slow ? '1' : '0'}});
+      const child = spawn(process.execPath,['scripts/prove-answer-table-sourced-csv-download.mjs','--origin',origin,...(options.defaultCommit ? [] : ['--commit',equal]),'--timeout-ms',String(options.timeout || 10000),...(options.noSession ? [] : ['--cdp-url',contextFixture.endpoint])],{env:{...process.env,PATH:`${root}/bin:${process.env.PATH}`,PROOF_SLOW_GIT:options.slow ? '1' : '0'}, ...(options.slow ? { timeout: 2000, killSignal: 'SIGKILL' } : {})});
       let output = '';
       child.stdout.on('data',data=>output+=data);
       child.on('error',reject);
-      child.on('close',code=>resolve({code,receipt:JSON.parse(output)}));
+      child.on('close',(code,signal) => {
+        if (signal) reject(Error(`Proof exceeded its outer deadline: ${signal}`));
+        else resolve({code,receipt:JSON.parse(output)});
+      });
     });
   };
   for (const [name,sha,state,expected] of [['equal',equal,'pass',0],['descendant',descendant,'pass',0],['older',older,'pass',78],['unrelated',unrelated,'pass',78],['unknown','b'.repeat(40),'pass',78],['unreadable',equal,'unreadable',78],['assertion failure',equal,'fail',1]]) await t.test(name,async()=>{
@@ -159,9 +178,9 @@ test('natural CLI release ancestry and deadline exit matrix', async t => {
     assert.equal(await page.locator('th').nth(3).getAttribute('aria-sort'),before);
   });
   await t.test('slow ancestry shares total deadline',async()=>{
-    const start=Date.now();
-    const result=await runNatural({slow:true,timeout:300});
+    const result=await runNatural({slow:true,timeout:1000});
     assert.equal(result.code,78,JSON.stringify(result.receipt));
-    assert.ok(Date.now()-start<2000,'git must be killed within the proof deadline');
+    const pid = Number(await readFile(slowPid,'utf8'));
+    assert.throws(() => process.kill(pid,0), {code:'ESRCH'});
   });
 });

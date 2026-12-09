@@ -6,6 +6,8 @@ import type { Snapshot } from "./network.ts";
 // The app rejects names consisting only of characters removed by String.trim().
 const nameWhitespace =
 	"\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff";
+const automatedMailbox =
+	"^(noreply|no-reply|donotreply|mailer-daemon|postmaster|notifications)([+][^@]+)?@";
 
 export async function readNextNetwork(db: Transaction<DB>) {
 	const deals = db
@@ -14,6 +16,10 @@ export async function readNextNetwork(db: Transaction<DB>) {
 	const network = sql<Snapshot>`
 		(with parties as (
 			select * from party where btrim(name, ${nameWhitespace}) <> ''
+				and id not in (
+					select party_id from party_email group by party_id
+					having bool_and(address ~* ${automatedMailbox})
+				)
 		), deals as (
 			select * from (${deals}) d where btrim(d.name, ${nameWhitespace}) <> ''
 		), introductions as (
@@ -63,6 +69,23 @@ export async function readNextNetwork(db: Transaction<DB>) {
 			join activity_about ab on ab.activity_id = a.id and ab.party_id = o.party_id
 			where o.source = 'old_system' and a.kind = 'note'
 			order by o.party_id, r.role, a.happened_at desc, a.id
+		), edges (id, "from", "to", via, kind, "when", summary, detail) as (
+			select 'link:' || l.id, 'party:' || l.party_id, 'party:' || l.other_party_id, null,
+				l.kind, coalesce(l.started_on::timestamptz, l.created_at), left(coalesce(l.note, ''), 180), l.note
+			from party_link l join parties f on f.id = l.party_id join parties t on t.id = l.other_party_id
+			where (l.started_on is null or l.started_on <= current_date)
+				and (l.ended_on is null or l.ended_on > current_date)
+			union all
+			select 'introduction:' || i.id,
+				'party:' || case when i.made_by = 'vendor' then i.vendor_id else i.introduced_party_id end,
+				'party:' || case when i.made_by = 'vendor' then i.introduced_party_id else i.vendor_id end,
+				'party:' || i.via, 'introduced', i.happened_at, left(i.note, 180), i.note
+			from introductions i
+			where i.via is null or exists (select from parties p where p.id = i.via)
+			union all
+			select 'deal-credit:' || e.party_id || ':' || e.deal_id || ':' || e.kind,
+				'party:' || e.party_id, 'deal:' || e.deal_id, null, e.kind, e.happened_at, e.summary, e.detail
+			from deal_edges e
 		), nodes as (
 			select jsonb_build_object(
 				'id', 'party:' || p.id, 'record_id', p.id, 'name', p.name,
@@ -96,29 +119,14 @@ export async function readNextNetwork(db: Transaction<DB>) {
 			left join party_role l on l.party_id = p.id and l.role = 'lead'
 			left join app_user owner on owner.id = coalesce(v.owner_user_id, c.owner_user_id, l.owner_user_id)
 			left join active_do_not_contact held on held.party_id = p.id
+			where v.party_id is not null or cr.party_id is not null or l.party_id is not null
+				or ('party:' || p.id) in (select unnest(array["from", "to", via]) from edges)
 			union all
 			select jsonb_build_object(
 				'id', 'deal:' || d.id, 'record_id', d.id, 'name', d.name, 'kind', 'deal',
 				'territory', d.market, 'verticals', array_remove(array[cv.vertical], null),
 				'owner', d.owner, 'summary', d.phase, 'outcome', d.outcome, 'contact_state', 'active')
 			from deals d left join client_vertical cv on cv.party_id = d.client_id
-		), edges (id, "from", "to", via, kind, "when", summary, detail) as (
-			select 'link:' || l.id, 'party:' || l.party_id, 'party:' || l.other_party_id, null,
-				l.kind, coalesce(l.started_on::timestamptz, l.created_at), left(coalesce(l.note, ''), 180), l.note
-			from party_link l join parties f on f.id = l.party_id join parties t on t.id = l.other_party_id
-			where (l.started_on is null or l.started_on <= current_date)
-				and (l.ended_on is null or l.ended_on > current_date)
-			union all
-			select 'introduction:' || i.id,
-				'party:' || case when i.made_by = 'vendor' then i.vendor_id else i.introduced_party_id end,
-				'party:' || case when i.made_by = 'vendor' then i.introduced_party_id else i.vendor_id end,
-				'party:' || i.via, 'introduced', i.happened_at, left(i.note, 180), i.note
-			from introductions i
-			where i.via is null or exists (select from parties p where p.id = i.via)
-			union all
-			select 'deal-credit:' || e.party_id || ':' || e.deal_id || ':' || e.kind,
-				'party:' || e.party_id, 'deal:' || e.deal_id, null, e.kind, e.happened_at, e.summary, e.detail
-			from deal_edges e
 		)
 		select jsonb_build_object(
 			'nodes', coalesce((select jsonb_agg(item order by item->>'name', item->>'id') from nodes), '[]'),

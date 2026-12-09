@@ -1,4 +1,4 @@
-import { sql, type Transaction } from "kysely";
+import { type RawBuilder, sql, type Transaction } from "kysely";
 import { z } from "zod";
 import { activeOpenDeal, unansweredDealMail } from "./deals/attention.ts";
 import { selectDealState } from "./deals/next-board.ts";
@@ -24,7 +24,7 @@ async function followUpInstalled(tx: Tx) {
 	return row?.installed;
 }
 
-function quietSources(tx: Tx, dealIds?: string[]) {
+function quietSources(tx: Tx, dealIds?: RawBuilder<string[]>) {
 	return selectDealState(tx)
 		.clearSelect()
 		.crossJoinLateral(sql`(${unansweredDealMail})`.as("quiet"))
@@ -55,29 +55,36 @@ function quietSources(tx: Tx, dealIds?: string[]) {
 		);
 }
 
-function newestQuietSources(tx: Tx, dealIds?: string[]) {
-	return sql`
-		select distinct on (owner_user_id, conversation_id, case when conversation_id is null then activity_id end) *
-		from (${quietSources(tx, dealIds)}) eligible
-		order by owner_user_id, conversation_id, case when conversation_id is null then activity_id end,
-			happened_at desc, activity_id desc, deal_id
-	`;
+function newestQuietSources(tx: Tx, dealIds?: RawBuilder<string[]>) {
+	const unthreaded = sql`case when conversation_id is null then activity_id end`;
+	return tx
+		.selectFrom(quietSources(tx, dealIds).as("eligible"))
+		.distinctOn(["owner_user_id", "conversation_id", unthreaded])
+		.selectAll()
+		.orderBy("owner_user_id")
+		.orderBy("conversation_id")
+		.orderBy(unthreaded)
+		.orderBy("happened_at", "desc")
+		.orderBy("activity_id", "desc")
+		.orderBy("deal_id");
 }
 
 function unqueuedSources(tx: Tx) {
-	return sql`
-		select q.* from (${newestQuietSources(tx)}) q
-		where not exists (select from doc_judgment_job j where j.kind = 'follow_up_draft'
-			and j.owner_user_id = q.owner_user_id and j.activity_id = q.activity_id)
-	`;
+	return tx
+		.selectFrom(newestQuietSources(tx).as("q"))
+		.selectAll()
+		.where(sql<boolean>`not exists (select from doc_judgment_job j where j.kind = 'follow_up_draft'
+			and j.owner_user_id = q.owner_user_id and j.activity_id = q.activity_id)`);
 }
 
 export async function quietDealsToQueue(tx: Tx) {
 	if (!(await followUpInstalled(tx))) return [];
-	const { rows } = await sql<{ deal_id: string }>`
-		select distinct deal_id from (${unqueuedSources(tx)}) pending
+	const {
+		rows: [pending],
+	} = await sql<{ deal_ids: string[] | null }>`
+		select array_agg(distinct deal_id) as deal_ids from (${unqueuedSources(tx)}) pending
 	`.execute(tx);
-	return rows.map(({ deal_id }) => deal_id);
+	return pending?.deal_ids ?? [];
 }
 
 export async function queueQuietDrafts(tx: Tx, dealIds: string[]) {
@@ -105,18 +112,37 @@ type Input = {
 	hash: Buffer;
 };
 
-async function quietInput(tx: Tx, job: FollowUpJob) {
-	const {
-		rows: [input],
-	} = await sql<Input>`
+function quietInputQuery(
+	tx: Tx,
+	{
+		dealIds,
+		owner,
+		activity,
+	}: {
+		dealIds: RawBuilder<string[]>;
+		owner: RawBuilder<string>;
+		activity: RawBuilder<string>;
+	},
+) {
+	return sql<Input>`
 		select left(e.subject, 998) as subject, left(coalesce(e.authored, e.body), 12000) as body,
 			e.sender::text as recipient,
 			sha256(convert_to(jsonb_build_array(q.deal_id, q.owner_user_id, q.activity_id,
 				q.happened_at, q.conversation_id, e.sender, e.subject, coalesce(e.authored, e.body))::text, 'UTF8')) as hash
-		from (${newestQuietSources(tx, [job.follow_up_deal_id])}) q
+		from (${newestQuietSources(tx, dealIds)}) q
 		join email e using (activity_id)
-		where q.owner_user_id = ${job.owner_user_id} and q.activity_id = ${job.activity_id}
-	`.execute(tx);
+		where q.owner_user_id = ${owner} and q.activity_id = ${activity}
+	`;
+}
+
+async function quietInput(tx: Tx, job: FollowUpJob) {
+	const {
+		rows: [input],
+	} = await quietInputQuery(tx, {
+		dealIds: sql`${[job.follow_up_deal_id]}`,
+		owner: sql`${job.owner_user_id}`,
+		activity: sql`${job.activity_id}`,
+	}).execute(tx);
 	return input;
 }
 
@@ -126,50 +152,71 @@ export async function claimFollowUp(tx: Tx) {
 		rows: [dispatch],
 	} = await sql<{ ready: boolean }>`
 		select not paused and (retry_at is null or retry_at <= clock_timestamp()) as ready
-		from follow_up_dispatch for update
+		from follow_up_dispatch where singleton limit 1 for update
 	`.execute(tx);
 	if (!dispatch?.ready) return null;
 	const {
-		rows: [active],
-	} = await sql`
-		select from doc_judgment_job where kind = 'follow_up_draft' and state = 'working' and ${liveLease}
+		rows: [lease],
+	} = await sql<{ active: boolean }>`
+		select exists (select from doc_judgment_job
+			where kind = 'follow_up_draft' and state = 'working' and ${liveLease}) as active
 	`.execute(tx);
-	if (active) return null;
-	while (true) {
-		const {
-			rows: [job],
-		} = await sql<FollowUpJob>`
-			select id, follow_up_deal_id, activity_id, owner_user_id from doc_judgment_job
-			where kind = 'follow_up_draft' and state in ('queued', 'working')
-			order by created_at, id
-			limit 1
-			for update skip locked
-		`.execute(tx);
-		if (!job) return null;
-		const input = await quietInput(tx, job);
-		const update = tx.updateTable("doc_judgment_job").where("id", "=", job.id);
-		if (!input) {
-			await update.set({ state: "failed", ...clearLease }).execute();
-			continue;
-		}
-		const claim_id = crypto.randomUUID();
-		const { claim_until } = await update
-			.set({
-				state: "working",
-				claim_id,
-				claim_until: sql`clock_timestamp() + interval '60 seconds'`,
-				claim_source_hash: input.hash,
-			})
-			.returning(sql<string>`claim_until::text`.as("claim_until"))
-			.executeTakeFirstOrThrow();
-		// Reserve the lane even if mailbox revocation deletes the job.
-		const { dispatch_version } = await tx
-			.updateTable("follow_up_dispatch")
-			.set({ retry_at: claim_until })
-			.returning(sql<string>`xmin::text`.as("dispatch_version"))
-			.executeTakeFirstOrThrow();
-		return { ...job, input, claim_id, claim_until, dispatch_version };
-	}
+	if (lease?.active) return null;
+
+	const inputForCandidate = quietInputQuery(tx, {
+		dealIds: sql`array[candidate.follow_up_deal_id]`,
+		owner: sql.ref("candidate.owner_user_id"),
+		activity: sql.ref("candidate.activity_id"),
+	});
+	const claim_id = crypto.randomUUID();
+	// Lock only the queue prefix through the first eligible, unlocked job.
+	const {
+		rows: [claimed],
+	} = await sql<FollowUpJob & Input & { claim_until: string }>`
+		with recursive scanned as (
+			select null::uuid as id, null::timestamptz as created_at,
+				null::text as subject, null::text as body, null::text as recipient, null::bytea as hash
+			union all
+			select candidate.id, candidate.created_at, input.*
+			from scanned previous
+			cross join lateral (
+				select id, created_at, follow_up_deal_id, owner_user_id, activity_id
+				from doc_judgment_job
+				where kind = 'follow_up_draft' and state in ('queued', 'working')
+					and previous.hash is null
+					and (previous.id is null or (created_at, id) > (previous.created_at, previous.id))
+				order by created_at, id limit 1 for update skip locked
+			) candidate
+			left join lateral (${inputForCandidate}) input on true
+		), settled as (
+			update doc_judgment_job j
+			set state = case when scanned.hash is null then 'failed' else 'working' end,
+				claim_id = case when scanned.hash is not null then ${claim_id}::uuid end,
+				claim_until = case when scanned.hash is not null then clock_timestamp() + interval '60 seconds' end,
+				claim_source_hash = scanned.hash
+			from scanned where j.id = scanned.id
+			returning j.id, j.follow_up_deal_id, j.activity_id, j.owner_user_id,
+				j.claim_until::text, scanned.subject, scanned.body, scanned.recipient, scanned.hash
+		)
+		select * from settled where hash is not null
+	`.execute(tx);
+	if (!claimed) return null;
+
+	const { subject, body, recipient, hash, claim_until, ...job } = claimed;
+	// Reserve the lane even if mailbox revocation deletes the job.
+	const { dispatch_version } = await tx
+		.updateTable("follow_up_dispatch")
+		.where("singleton", "=", true)
+		.set({ retry_at: claim_until })
+		.returning(sql<string>`xmin::text`.as("dispatch_version"))
+		.executeTakeFirstOrThrow();
+	return {
+		...job,
+		input: { subject, body, recipient, hash },
+		claim_id,
+		claim_until,
+		dispatch_version,
+	};
 }
 
 type FollowUpClaim = NonNullable<Awaited<ReturnType<typeof claimFollowUp>>>;

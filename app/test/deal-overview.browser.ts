@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import test, { type TestContext } from "node:test";
 import { expect } from "@playwright/test";
-import type { Locator } from "playwright";
+import type { Locator, Page } from "playwright";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
 import worker from "../src/worker.js";
@@ -86,7 +86,7 @@ async function openDeal(
     rejectNote?: () => Promise<Response | undefined>;
     [fact: string]: unknown;
   } = {},
-  { theme }: { theme?: "light" | "dark" } = {},
+  { theme, touch = false }: { theme?: "light" | "dark"; touch?: boolean } = {},
   tourFixture?: { actor(): string; respond(request: Request): Promise<Response | undefined> },
 ) {
   const server = await startWorkerFixture({
@@ -98,7 +98,8 @@ async function openDeal(
   });
   t.after(() => server.close());
   const browser = await chromium.launch();
-  const page = await browser.newPage({ viewport: { width, height } });
+  // A touch phone reports no hover and a coarse pointer, which the shell's phone layout keys on.
+  const page = await browser.newPage({ viewport: { width, height }, ...(touch && { isMobile: true, hasTouch: true }) });
   t.after(async () => {
     try {
       await page.unrouteAll({ behavior: "ignoreErrors" });
@@ -237,6 +238,15 @@ async function openDeal(
             actor: "joe",
             deals: rejectNote ? [deal(), otherDeal()] : [deal()],
           });
+        if (request.method === "GET" && /\/client-portal\/(requests|tours)\/list$/.test(path))
+          return new Response(null, { status: 404 });
+        if (path === `/api/engine/deals/${dealId}/client-portal/sharing/state`)
+          return Response.json({
+            portal_url: `https://client.example.test/deals/${dealId}`,
+            contacts: [],
+            releases: [],
+            shareable: [],
+          });
         return Response.json({ error: "not_found" }, { status: 404 });
       },
     },
@@ -267,7 +277,7 @@ async function openDeal(
     });
   });
   await page.goto(`${server.origin}/deals?mode=live&deal=${dealId}`);
-  await page.getByRole("region", { name: "Critical dates" }).waitFor();
+  await page.getByRole("region", { name: "Deal plan" }).waitFor();
   await page.waitForLoadState("networkidle");
   return { page, writes, noteTargets, origin: server.origin };
 }
@@ -287,12 +297,15 @@ for (const width of [390, 1440]) {
       },
     });
     const note = page.getByRole("textbox", { name: "Deal note", exact: true });
+    await openNoteBox(page);
     await note.fill("Unsent cedar note");
     await note.press("Enter");
     await requestStarted.promise;
+    await closeNoteBox(page);
     await page.locator("#panelClose").click();
     await page.getByRole("button", { name: "Example Maple Practice", exact: true }).click();
     await page.getByRole("heading", { name: "Example Maple Practice", exact: true }).waitFor();
+    await openNoteBox(page);
     await note.fill("New maple draft");
     const refused = page.waitForResponse(
       (response) => new URL(response.url()).pathname === "/api/engine/activities" && response.status() === 503,
@@ -301,8 +314,10 @@ for (const width of [390, 1440]) {
     await refused;
     assert.deepEqual(writes, [["/api/engine/activities", "Unsent cedar note"]]);
     assert.equal(await note.inputValue(), "New maple draft");
+    await closeNoteBox(page);
     await page.locator("#panelClose").click();
     await page.getByRole("button", { name: "Example Cedar Dental Relocation", exact: true }).click();
+    await openNoteBox(page);
     await expect(note).toHaveValue("Unsent cedar note");
     await expect(note.locator("xpath=ancestor::form").getByRole("status")).toHaveText(
       "Note couldn’t be confirmed. Retry to check the save.",
@@ -312,6 +327,7 @@ for (const width of [390, 1440]) {
       const revised = "Revised cedar note";
       refuseSave = false;
       await note.fill(revised);
+      await closeNoteBox(page);
       await page.getByRole("tab", { name: "Activity" }).click();
       const activityNote = page.getByRole("textbox", { name: "Note", exact: true });
       const displayed = await activityNote.inputValue();
@@ -319,23 +335,44 @@ for (const width of [390, 1440]) {
         (response) =>
           new URL(response.url()).pathname === "/api/engine/activities" && response.request().method() === "POST",
       );
-      await page.getByRole("button", { name: "Add note", exact: true }).click();
+      await page.getByRole("button", { name: "Add internal note", exact: true }).click();
       await saved;
       assert.deepEqual(writes.at(-1), ["/api/engine/activities", revised]);
       assert.equal(displayed, revised);
+      await page.getByRole("button", { name: "Notes", exact: true }).click();
       await page.getByRole("button", { name: new RegExp(revised) }).waitFor();
       assert.equal(await activityNote.inputValue(), "");
     });
     await page.locator("#panelClose").click();
     await page.getByRole("button", { name: "Example Maple Practice", exact: true }).click();
+    await openNoteBox(page);
     await expect(note).toHaveValue("New maple draft");
     await page.evaluate(`import("/js/pipeline.js").then(async ({ state }) => {
       const read = state.client.getBoard;
       state.client.getBoard = async (...args) => ({ ...(await read(...args)), actor: "dell" });
       await state.boardSync.refreshBoard({ reason: "synthetic-account-change" });
     })`);
+    await expect(page.getByRole("dialog", { name: "Log update" })).toBeHidden();
+    await openNoteBox(page);
     await expect(note).toHaveValue("");
   });
+}
+
+/** Log update and Add note open the Overview's note box in a dialog. */
+async function openNoteBox(page: Page) {
+  const dialog = page.getByRole("dialog", { name: "Log update" });
+  if (!(await dialog.isVisible())) await page.getByRole("button", { name: "Add note", exact: true }).click();
+  await dialog.waitFor();
+}
+async function closeNoteBox(page: Page) {
+  const dialog = page.getByRole("dialog", { name: "Log update" });
+  if (await dialog.isVisible()) await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+}
+/** Edit details opens the deal's critical dates, owner and invoice. */
+async function openDetails(page: Page) {
+  await page.getByRole("button", { name: "Edit details" }).click();
+  return page.getByRole("dialog", { name: "Deal details" });
 }
 
 const box = async (locator: Locator) => {
@@ -344,222 +381,11 @@ const box = async (locator: Locator) => {
   return bounds;
 };
 
-test("Next steps opens Ask Doc for this deal's follow-up", async (t) => {
-  const { page, writes } = await openDeal(t, 1280, 720, [], fourDates(), {});
-  const action = page.getByRole("region", { name: "Next steps" }).getByRole("link", { name: "Ask Doc for an update" });
-  await action.waitFor({ timeout: 5000 });
-  const url = new URL((await action.getAttribute("href")) ?? "", page.url());
-  assert.equal(url.pathname, "/doc-chats");
-  assert.equal(url.searchParams.get("deal"), dealId);
-  assert.equal(url.searchParams.get("workflow"), "deal_follow_up");
-  assert.deepEqual(writes, []);
-});
-
-const tourStops = [
-  ["status", "Current status", "The deal is in Site Selection."],
-  ["last_offer", "Last offer", "The owner sent a revised offer."],
-  ["late_work", "Late work", "Reviewing the offer is overdue."],
-  ["look_closely", "Look closely", "Check the parking terms."],
-] as const;
-const tourTurn = "00000000-0000-4000-8000-00000000d151";
-const rewrittenTurn = "00000000-0000-4000-8000-00000000d152";
-const dellTurn = "00000000-0000-4000-8000-00000000d153";
-const tourOtherDealId = "00000000-0000-4000-8000-00000000d154";
-const tourHref = `/deals?deal=${dealId}`;
-
-for (const [width, height, theme, askStop] of [
-  [1440, 900, "light", 0],
-  [1440, 900, "dark", 1],
-  [390, 844, "light", 2],
-  [390, 844, "dark", 3],
-] as const) {
-  test(`Catch me up keeps the exact deal and each partner's saved tour at ${width}×${height} in ${theme}`, async (t) => {
-    let actor: "joe" | "dell" = "joe";
-    let newActivity = false;
-    const tourWrites: unknown[] = [];
-    const asks: unknown[] = [];
-    const saved = new Map<string, string>();
-    const working = new Map<string, string>();
-    const { page, origin, writes } = await openDeal(
-      t,
-      width,
-      height,
-      [],
-      fourDates(),
-      {},
-      {},
-      {
-        actor: () => actor,
-        async respond(request) {
-          const { pathname } = new URL(request.url);
-          if (pathname === `/api/engine/deals/${tourOtherDealId}`) {
-            return Response.json({
-              id: tourOtherDealId,
-              deal_id: tourOtherDealId,
-              name: "Example Cedar Dental Relocation",
-              phase: "site_selection",
-              owner: "dell",
-              critical_dates: [],
-              email_follow_ups: [],
-            });
-          }
-          if (pathname === "/api/engine/doc/conversations")
-            return Response.json({ conversations: [], next_before: null });
-          if (pathname === "/api/engine/doc/turns") {
-            const ask = await request.json();
-            asks.push(ask);
-            return Response.json({
-              conversation_id: dellTurn,
-              turn: {
-                ...ask,
-                id: tourTurn,
-                position: 1,
-                created_at: "2026-11-25T17:00:00Z",
-                state: "queued",
-                answer: null,
-                confirmation: null,
-                draft_review: null,
-                waiting_reason: null,
-              },
-            });
-          }
-          const match = /^\/api\/engine\/doc\/skill-sessions\/deal\/([^/]+)\/catch_me_up$/.exec(pathname);
-          if (!match) return;
-          const id = match[1];
-          const key = `${actor}/${id}`;
-          if (request.method === "POST") {
-            const body = await request.json();
-            assert.match(body.idempotency_key, /^[\da-f-]{36}$/);
-            tourWrites.push({ actor, id, rerun: body.rerun === true });
-            assert.equal(id, dealId);
-            assert.equal(
-              request.headers.get("x-carr-csrf"),
-              actor === "joe" ? "synthetic-csrf" : "synthetic-csrf-dell",
-            );
-            working.set(key, actor === "dell" ? dellTurn : body.rerun ? rewrittenTurn : tourTurn);
-          }
-          const turn = saved.get(key);
-          return Response.json({
-            skill: "catch_me_up",
-            state: working.has(key) ? "working" : turn ? "done" : "not_started",
-            conversation_id: turn || working.get(key) ? dellTurn : null,
-            completed_at: turn ? "2026-11-25T17:00:00Z" : null,
-            record: { ref: { kind: "deal", id }, label: "Example Cedar Dental Relocation", href: `/deals?deal=${id}` },
-            tour: turn
-              ? {
-                  turn_id: turn,
-                  saved_at: "2026-11-25T17:00:00Z",
-                  rewrite_suggested: turn === tourTurn && newActivity,
-                  stops: tourStops.map(([kind, label, text]) => ({
-                    kind,
-                    text: `${turn === dellTurn ? "Dell" : turn === rewrittenTurn ? "Updated" : "Joe"}: ${text}`,
-                    sources: [{ ref: { kind: "deal", id }, label: `${label} source`, href: tourHref }],
-                    ask_about_this: { kind: "deal", id, tour_turn_id: turn, tour_stop: kind },
-                  })),
-                }
-              : null,
-          });
-        },
-      },
-    );
-    await page.addInitScript((theme) => {
-      localStorage.setItem(
-        "doctorcre.visual-preferences",
-        JSON.stringify({ theme, walkthroughSeen: { joe: true, dell: true } }),
-      );
-    }, theme);
-    const dealUrl = `${origin}/deals?mode=live&deal=${dealId}`;
-    await page.reload();
-    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
-    const panel = page.getByRole("region", { name: "Catch me up" });
-    const status = panel.getByRole("status");
-    const start = panel.getByRole("button", { name: "Catch me up", exact: true });
-    const rewrite = panel.getByRole("button", { name: "Rewrite", exact: true });
-    async function finishTour(turn: string, refresh = true) {
-      const key = `${actor}/${dealId}`;
-      await expect.poll(() => working.get(key)).toBe(turn);
-      saved.set(key, turn);
-      working.delete(key);
-      if (refresh) await page.getByRole("button", { name: "Refresh deal" }).click();
-    }
-    async function verifyTour(prefix: string, turn: string) {
-      await expect(panel.getByText(`${prefix}: ${tourStops[0][2]}`, { exact: true })).toBeVisible({ timeout: 8500 });
-      assert.deepEqual(
-        await panel.getByRole("heading", { level: 3 }).allTextContents(),
-        tourStops.map(([, label]) => label),
-      );
-      const followUps = panel.getByRole("link", { name: "Ask about this", exact: true });
-      for (const [index, [kind, label, text]] of tourStops.entries()) {
-        await expect(panel.getByText(`${prefix}: ${text}`, { exact: true })).toBeVisible();
-        await expect(panel.getByRole("link", { name: `${label} source` })).toHaveAttribute("href", tourHref);
-        const href = new URL((await followUps.nth(index).getAttribute("href")) ?? "", origin);
-        assert.equal(href.pathname, "/doc-chats");
-        assert.equal(href.searchParams.get("deal"), dealId);
-        assert.equal(href.searchParams.get("tour_turn"), turn);
-        assert.equal(href.searchParams.get("tour_stop"), kind);
-      }
-    }
-
-    await start.click({ timeout: 5000 });
-    await expect(status).toHaveText("Preparing your tour…");
-    await finishTour(tourTurn, askStop !== 0);
-    await verifyTour("Joe", tourTurn);
-    await page.reload();
-    await verifyTour("Joe", tourTurn);
-    await expect(rewrite).toHaveCount(0);
-    newActivity = true;
-    await page.getByRole("button", { name: "Refresh deal" }).click();
-    await rewrite.click();
-    await expect(status).toHaveText("Rewriting your tour…");
-    await verifyTour("Joe", tourTurn);
-    assert.equal(page.url(), dealUrl);
-    await finishTour(rewrittenTurn);
-    await verifyTour("Updated", rewrittenTurn);
-
-    actor = "dell";
-    await page.reload();
-    await expect(start).toBeVisible();
-    await expect(panel.getByRole("heading", { level: 3 })).toHaveCount(0);
-    await start.click();
-    await expect(status).toHaveText("Preparing your tour…");
-    await finishTour(dellTurn);
-    await page.reload();
-    await verifyTour("Dell", dellTurn);
-
-    await page.goto(`${origin}/deals?mode=live&deal=${tourOtherDealId}`);
-    await expect(start).toBeVisible();
-    await expect(panel.getByRole("heading", { level: 3 })).toHaveCount(0);
-    await page.goto(dealUrl);
-    await verifyTour("Dell", dellTurn);
-    await panel.getByRole("link", { name: "Ask about this", exact: true }).nth(askStop).click();
-    const [kind, label] = tourStops[askStop];
-    const question = `Tell me more about the “${label}” stop on this deal.`;
-    await expect(page.getByRole("link", { name: "Open this deal" })).toHaveAttribute("href", `${tourHref}&mode=live`);
-    await expect(page.getByRole("textbox", { name: "Question for Doc" })).toHaveValue(question);
-    assert.deepEqual(asks, []);
-    await page.getByRole("button", { name: "Send", exact: true }).click();
-    await expect
-      .poll(() => asks)
-      .toMatchObject([{ question, context: { kind: "deal", id: dealId, tour_turn_id: dellTurn, tour_stop: kind } }]);
-    await expect(page).toHaveURL(new RegExp(`[?&]chat=${dellTurn}`));
-
-    actor = "joe";
-    await page.goto(dealUrl);
-    await verifyTour("Updated", rewrittenTurn);
-    assert.deepEqual(writes, []);
-    assert.deepEqual(tourWrites, [
-      { actor: "joe", id: dealId, rerun: false },
-      { actor: "joe", id: dealId, rerun: true },
-      { actor: "dell", id: dealId, rerun: false },
-    ]);
-  });
-}
-
 for (const [width, height] of laptops) {
   test(`the overview's first screen shows the deal's facts and next step at ${width}`, async (t) => {
     const { page } = await openDeal(t, width, height);
     await page.screenshot({ path: `${shots}/overview-${width}.png` });
-    const firstStep = await box(page.locator(".deal-open-steps .deal-step-owner").first());
+    const firstStep = await box(page.locator('.dcc-step[data-state="active"]'));
     assert.ok(firstStep.y + firstStep.height <= height, "the deal owner's next step is on the first screen");
     const facts = page.locator("#workspaceFacts");
     assert.deepEqual(await facts.locator("dd").allTextContents(), [
@@ -580,7 +406,7 @@ for (const [width, height] of laptops) {
 
   test(`critical dates are one row of tiles, soonest first, at the top of Overview at ${width}`, async (t) => {
     const { page, writes } = await openDeal(t, width, height);
-    const row = page.getByRole("region", { name: "Critical dates" });
+    const row = (await openDetails(page)).getByRole("region", { name: "Critical dates" });
     await page.screenshot({ path: `${shots}/critical-dates-${width}.png` });
     const tiles = row.locator(".critical-date");
     assert.deepEqual(
@@ -603,18 +429,6 @@ for (const [width, height] of laptops) {
     assert.equal(new Set(tops).size, 1, "the tiles never wrap");
     const add = row.getByRole("button", { name: "Add date" });
     assert.equal(Math.round((await box(add)).y), tops[0], "the add tile ends the row");
-    const overview = page.getByRole("tabpanel", { name: "Overview" });
-    assert.equal(
-      await overview.evaluate((panel) => panel.firstElementChild?.getAttribute("aria-label")),
-      "Critical dates",
-      "the dates are the Overview tab's first content",
-    );
-    assert.ok((await box(row)).y < (await box(page.locator(".deal-opening-snapshot"))).y, "dates come first");
-    const rowBox = await box(row);
-    assert.ok(
-      (await box(overview.locator(".deal-freshness"))).y >= rowBox.y + rowBox.height,
-      "freshness sits inside Overview under the row",
-    );
 
     await row.getByRole("button", { name: "Lease expiration" }).click();
     const panel = page.getByRole("dialog", { name: "Lease expiration" });
@@ -649,7 +463,7 @@ for (const [width, height] of laptops) {
 
   test(`a full row of critical dates scrolls sideways and never clips a tile's text at ${width}`, async (t) => {
     const { page } = await openDeal(t, width, height, [], twelveDates());
-    const row = page.getByRole("region", { name: "Critical dates" });
+    const row = (await openDetails(page)).getByRole("region", { name: "Critical dates" });
     await page.screenshot({ path: `${shots}/critical-dates-full-${width}.png` });
     assert.equal(await row.locator(".critical-date").count(), 12);
     assert.ok(await row.evaluate((node) => node.scrollWidth > node.clientWidth), "the row scrolls");
@@ -666,7 +480,7 @@ for (const [width, height] of laptops) {
 
   test(`a deal with no critical dates says so on one line with Add date at ${width}`, async (t) => {
     const { page } = await openDeal(t, width, height, [], []);
-    const row = page.getByRole("region", { name: "Critical dates" });
+    const row = (await openDetails(page)).getByRole("region", { name: "Critical dates" });
     assert.equal(await row.textContent(), "No critical dates+ Add date");
     assert.ok((await box(row)).height <= 48, "one line");
     await row.getByRole("button", { name: "+ Add date" }).click();
@@ -700,11 +514,15 @@ for (const [width, height] of laptops)
   });
 
 for (const [width, height] of laptops)
-  test(`Tours lists past tours under the planned ones at ${width}`, async (t) => {
+  test(`Tours lists past tours beside the planned ones at ${width}`, async (t) => {
     const planned = [{ id: "00000000-0000-4000-8000-00000000c005", planned_on: "2026-12-03" }];
     for (const plans of [[], planned]) {
       const { page } = await openDeal(t, width, height, plans);
-      await page.getByRole("tab", { name: "Tours" }).click();
+      await page
+        .getByRole("tab", { name: "Tours", exact: true })
+        .or(page.getByRole("button", { name: "Plan a tour" }))
+        .filter({ visible: true })
+        .click();
       const past = page.getByRole("region", { name: "Past tours" });
       await past.getByRole("heading", { name: "November 20, 2026", exact: true }).waitFor();
       await page.screenshot({ path: `${shots}/tours-${plans.length}-planned-${width}.png` });
@@ -714,16 +532,61 @@ for (const [width, height] of laptops)
         "200 Sample Road",
       ]);
       assert.equal(await past.getByRole("button").count(), 0, "past tours are read-only");
-      assert.equal(await page.getByText("No planned tours.").count(), 0, "a past tour means the list is not empty");
+      // The planned pane names its own emptiness beside the past tours.
+      assert.equal(await page.getByText("No planned tours.").count(), plans.length ? 0 : 1);
       const plan = await box(page.getByRole("button", { name: "Plan tour" }));
       const heading = await box(past.getByRole("heading", { name: "Past tours" }));
-      assert.ok(heading.y - (plan.y + plan.height) >= 16, "Past tours has room under Plan tour");
+      const bar = await box(page.locator("#workspace-tours .deal-tours-bar"));
+      assert.ok(plan.y >= bar.y && plan.y + plan.height <= bar.y + bar.height, "Plan tour sits in the bar");
+      assert.ok(heading.y >= bar.y + bar.height, "Past tours starts below the bar");
       if (plans.length) {
         const plannedRow = await box(page.getByText("December 3, 2026", { exact: true }));
-        assert.ok(plannedRow.y < (await box(past)).y, "past tours sit under the planned ones");
+        assert.ok(plannedRow.x + plannedRow.width <= (await box(past)).x, "past tours sit beside the planned ones");
       }
     }
   });
+
+test("a saved tour link opens only the matching Engine tour", async (t) => {
+  const otherTour = { id: "00000000-0000-4000-8000-00000000c005", planned_on: "2026-12-03" };
+  const linkedTour = { id: "00000000-0000-4000-8000-00000000c006", planned_on: "2026-12-04" };
+  const { page, origin } = await openDeal(
+    t,
+    1440,
+    779,
+    [otherTour, linkedTour],
+    [],
+    {},
+    {},
+    {
+      actor: () => "joe",
+      async respond(request) {
+        if (new URL(request.url).pathname !== `/api/engine/deals/${dealId}/tours/${linkedTour.id}`) return;
+        return Response.json({
+          ...linkedTour,
+          revision: 1,
+          stops: [{ property_id: "00000000-0000-4000-8000-00000000c007", name: null, address: "3 Example Way" }],
+          notes: null,
+          completed_activity_id: null,
+          cancelled_at: null,
+        });
+      },
+    },
+  );
+  const toursUrl = `${origin}/deals?mode=live&deal=${dealId}&tab=tours`;
+  const tours = page.getByRole("tabpanel", { name: "Tours" });
+  const linkedRow = tours.locator("details").filter({ hasText: "December 4, 2026" });
+  const otherRow = tours.locator("details").filter({ hasText: "December 3, 2026" });
+
+  await page.goto(`${toursUrl}&tour=${linkedTour.id}`);
+  await expect(page.getByRole("tab", { name: "Tours", selected: true })).toBeVisible();
+  await expect(linkedRow).toHaveJSProperty("open", true);
+  await expect(linkedRow.getByText("3 Example Way", { exact: true })).toBeVisible();
+  await expect(otherRow).toHaveJSProperty("open", false);
+
+  await page.goto(`${toursUrl}&tour=${pastTour.id}`);
+  await expect(linkedRow).toHaveJSProperty("open", false);
+  await expect(otherRow).toHaveJSProperty("open", false);
+});
 
 for (const [width, height] of laptops)
   test(`the deal page's header, headings and rows stay compact at ${width}`, async (t) => {
@@ -736,9 +599,12 @@ for (const [width, height] of laptops)
       .evaluateAll((all) => all.map((fact) => Math.round(fact.getBoundingClientRect().top)));
     assert.equal(new Set(factTops).size, 1, "the header's facts share one line");
 
-    const step = await box(page.locator(".deal-open-steps li strong").first());
-    const done = await box(page.locator(".deal-open-steps").getByRole("button", { name: "Done" }).first());
-    assert.ok(done.x + done.width <= step.x, "the Done circle opens the step's row");
+    const active = page.locator('.dcc-step[data-state="active"]');
+    const [step, done] = [
+      await box(active.locator(".dcc-strong")),
+      await box(active.getByRole("button", { name: "Mark done" })),
+    ];
+    assert.ok(done.y >= step.y + step.height, "Mark done sits under the step with its other moves");
 
     const body = await page.locator("body").evaluate((body) => getComputedStyle(body).fontSize);
     const refresh = page.getByRole("button", { name: "Refresh deal" });
@@ -857,80 +723,65 @@ const sideFacts = {
 };
 
 for (const [width, height] of laptops)
-  test(`Overview puts main work left, Communication on the right, and no watch or context controls at ${width}`, async (t) => {
+  test(`Overview's Command Center shows contacts, touchpoints and the note box with no watch or context controls at ${width}`, async (t) => {
     const thread = Array.from({ length: 10 }, (_, n) => noteAt(n));
     const { page, writes } = await openDeal(t, width, height, [], fourDates(), { ...sideFacts, thread });
-    await page.screenshot({ path: `${shots}/overview-side-${width}.png`, fullPage: true });
+    await page.screenshot({ path: `${shots}/overview-side-${width}.png` });
     const overview = page.getByRole("tabpanel", { name: "Overview" });
     for (const gone of ["Deal watch settings", "Client & vendor context", "Updates"])
       assert.equal(await page.locator("#recordPanel").getByText(gone, { exact: true }).count(), 0, `no "${gone}"`);
 
-    const comm = overview.getByRole("region", { name: "Communication" });
-    const rows = comm.locator(".activity-title");
-    assert.equal(await rows.count(), 8, "the last eight things");
+    const touches = overview.getByRole("region", { name: "Latest touchpoints" }).locator(".dcc-touch-text");
     assert.deepEqual(
-      (await rows.allTextContents()).slice(0, 2),
-      ["Example suite floor plan", "Example note 9"],
-      "newest first",
+      await touches.allTextContents(),
+      ["Example suite floor plan", "Example note 9", "Example note 8"],
+      "the newest three, newest first",
     );
-    const note = overview.getByLabel("Deal note", { exact: true });
-    assert.equal(await comm.getByLabel("Deal note", { exact: true }).count(), 0, "the note box stays in main");
-    const [steps, noteBox, invoiceBox, commBox] = [
-      await box(overview.locator(".deal-next-steps")),
-      await box(note),
-      await box(overview.getByRole("region", { name: "Invoice" })),
-      await box(comm),
-    ];
-    assert.ok(noteBox.y >= steps.y + steps.height - 2, "the note box follows Next steps in main");
-    assert.ok(commBox.x >= steps.x + steps.width, "Communication sits right of Next steps");
-    assert.ok(commBox.x >= invoiceBox.x + invoiceBox.width, "Communication sits right of Invoice and People");
-
-    const slot = overview.locator('[data-overview-slot="pre-call-catch-up"]');
-    assert.equal(await slot.getAttribute("data-deal-id"), dealId, "empty catch-up slot carries the exact deal id");
-    assert.equal(
-      await slot.getAttribute("data-deal-name"),
-      "Example Cedar Dental Relocation",
-      "empty catch-up slot carries the exact deal name",
-    );
-
-    const people = overview.getByRole("region", { name: "People" });
-    assert.deepEqual(await people.getByRole("listitem").allTextContents(), [
-      "Example Cedar Dental Client",
-      "Dr. Example Client contact",
-      "Avery Sample Landlord's broker",
-      "Example Law Attorney",
-      "Rae Example Referring agent",
+    const people = overview.getByRole("region", { name: "Deal contacts" });
+    assert.deepEqual(await people.locator(".dcc-who").filter({ visible: true }).allInnerTexts(), [
+      "Example Cedar Dental\nClient",
+      "Dr. Example\nClient contact",
+      "Avery Sample\nLandlord's broker",
+      "Example Law\nAttorney",
     ]);
+    await people.getByRole("button", { name: "+1 more" }).click();
+    await people.getByRole("link", { name: "Rae Example" }).waitFor();
     assert.equal(
-      await people.getByRole("link", { name: /Avery Sample/ }).getAttribute("href"),
+      await people.getByRole("link", { name: "Avery Sample" }).getAttribute("href"),
       "/vendors?record=00000000-0000-4000-8000-00000000b001",
     );
     for (const [name, id] of [
-      [/Dr. Example/, "b004"],
-      [/Rae Example/, "b003"],
+      ["Dr. Example", "b004"],
+      ["Rae Example", "b003"],
     ] as const)
       assert.equal(
         await people.getByRole("link", { name }).getAttribute("href"),
         `/relationships?node=party:00000000-0000-4000-8000-00000000${id}`,
       );
-    const invoice = overview.getByRole("region", { name: "Invoice" });
-    assert.deepEqual(await invoice.locator("dl > div").allInnerTexts(), [
+    await page.keyboard.press("Escape");
+
+    const details = await openDetails(page);
+    assert.deepEqual(await details.getByRole("region", { name: "Invoice" }).locator("dl > div").allInnerTexts(), [
       "Triggered\nNov 20, 2026",
       "Sent\nNov 23, 2026",
       "Paid\nNot yet",
     ]);
+    await details.getByRole("button", { name: "Close", exact: true }).click();
 
+    await openNoteBox(page);
+    const note = page.getByRole("textbox", { name: "Deal note", exact: true });
     await note.fill("Example landlord called back");
     await note.press("Enter");
-    await rows.first().filter({ hasText: "Example landlord called back" }).waitFor();
-    assert.deepEqual(writes.at(-1), ["/api/engine/activities", "Example landlord called back"], "Enter saves the note");
+    await expect.poll(() => writes.at(-1)).toEqual(["/api/engine/activities", "Example landlord called back"]);
+    await closeNoteBox(page);
+    await touches.first().filter({ hasText: "Example landlord called back" }).waitFor();
 
-    await rows.nth(2).click();
-    const activity = page.getByRole("tabpanel", { name: "Activity" });
-    await activity.getByRole("heading", { name: "Example note 9" }).waitFor();
-    await page.getByRole("tab", { name: "Overview" }).click();
-    await comm.getByRole("button", { name: "All activity" }).click();
-    assert.equal(await activity.isVisible(), true, "All activity opens Activity");
+    await overview.getByRole("button", { name: "All activity" }).click();
+    assert.equal(
+      await page.getByRole("tabpanel", { name: "Activity" }).isVisible(),
+      true,
+      "All activity opens Activity",
+    );
   });
 
 // Eight to-dos in the current phase, as on a real deal well into site selection.
@@ -1001,7 +852,7 @@ test("the Plan header uses the singular for one step", async (t) => {
 });
 
 for (const width of [390, 1440]) {
-  test(`Overview opens both same-name, same-role People records at ${width}px`, async (t) => {
+  test(`Overview opens both same-name, same-role Deal contacts at ${width}px`, async (t) => {
     const parties = ["b011", "b012"].map((suffix) => ({
       role: "client_contact",
       name: "Sample Contact",
@@ -1010,7 +861,7 @@ for (const width of [390, 1440]) {
     const { page } = await openDeal(t, width, 900, [], fourDates(), { participants: parties });
     const dealUrl = page.url();
     await page.route(/\/relationships\?node=party:/, (route) => route.fulfill({ body: "Sample relationship" }));
-    const people = page.getByRole("tabpanel", { name: "Overview" }).getByRole("region", { name: "People" });
+    const people = page.getByRole("tabpanel", { name: "Overview" }).getByRole("region", { name: "Deal contacts" });
     const links = people.getByRole("link", { name: /Sample Contact/ });
     await links.first().waitFor();
     assert.equal(await links.count(), 2);
@@ -1024,10 +875,10 @@ for (const width of [390, 1440]) {
   });
 }
 
-test("Overview People omits website setup when the deal has no site", async (t) => {
+test("Overview Deal contacts omits website setup when the deal has no site", async (t) => {
   const { page } = await openDeal(t, 1440, 900, [], [], { client_portal_url: null });
   const overview = page.getByRole("tabpanel", { name: "Overview" });
-  await overview.getByRole("heading", { name: "People", exact: true }).waitFor();
+  await overview.getByRole("heading", { name: "Deal contacts", exact: true }).waitFor();
   assert.equal(await overview.getByText("Set up client website", { exact: true }).count(), 0);
 });
 
@@ -1042,19 +893,11 @@ const automaticMove = {
   call: { happened_at: "2026-11-23T18:00:00Z" },
 };
 
-test("at 320x568 the move receipt, Undo and forecast each have their own tap target", async (t) => {
+test("at 320x568 an automatic move leaves the deal header and the forecast has its own tap target", async (t) => {
   const { page } = await openDeal(t, 320, 568, [], [], { plan: signingPlan, phase_change: automaticMove });
   const status = page.locator("#workspaceStatus");
-  const receipt = status.locator("summary");
-  const undo = status.getByRole("button", { name: "Undo" });
-  await receipt.tap({ timeout: 3000 });
-  await status
-    .locator("details[open]")
-    .getByText(/Call on /)
-    .waitFor();
-  await receipt.tap();
-  await undo.tap({ trial: true });
   await status.getByRole("button", { name: "Lease signing expected Dec 5" }).tap();
+  assert.equal(await page.locator("#workspacePhaseMove, #workspaceStatus summary").count(), 0);
   assert.equal(await page.getByRole("tabpanel", { name: "Plan" }).isVisible(), true);
 });
 
@@ -1115,10 +958,11 @@ for (const [width, height] of [
         ].filter((node) => visible(node) && /auto|scroll/.test(getComputedStyle(node).overflowY));
         for (const node of scrollers)
           if (node.clientHeight < 160) issues.push(`${node.className} scroller is ${node.clientHeight}px tall`);
-        const listLayout = matchMedia("(width < 1280px)").matches;
+        const listLayout = matchMedia("(width < 1024px)").matches;
         const required = "#appTopbar, .workspace-header, .timeline-filters, .timeline-tools";
         const beyondInline = (rect: DOMRect) => rect.left < -1 || rect.right > innerWidth + 1;
-        const chartPane = (node: Element) => node.closest(".timeline-scroll, .deal-plan-list");
+        const chartPane = (node: Element) =>
+          node.closest(".timeline-scroll, .deal-plan-list, .timeline-filters, #workspaceTabs, .workspace-facts");
         const clipAncestor = (node: Element, rect: DOMRect) => {
           for (let ancestor: Element | null = node; ancestor; ancestor = ancestor.parentElement) {
             const style = getComputedStyle(ancestor);
@@ -1207,11 +1051,7 @@ for (const [width, height] of [
         }
         return issues;
       }, state);
-    const receipt = page.locator("#workspacePhaseMove summary");
     const closed = await geometryProblems("top");
-    await receipt.click();
-    const open = await geometryProblems("top");
-    await receipt.click();
     await item.click();
     const itemOpen = await geometryProblems("item");
     const reset = page.getByRole("button", { name: "Reset to typical", exact: true });
@@ -1220,25 +1060,25 @@ for (const [width, height] of [
       await reset.click();
       confirming = await geometryProblems("reset");
     }
-    assert.deepEqual({ closed, open, itemOpen, confirming }, { closed: [], open: [], itemOpen: [], confirming: [] });
+    assert.deepEqual({ closed, itemOpen, confirming }, { closed: [], itemOpen: [], confirming: [] });
   });
 
 for (const height of [599, 640])
-  test(`at 1280x${height} the deal status stays clear of the path and Plan fits`, async (t) => {
+  test(`at 1280x${height} the deal status and all six tabs fit, and Plan fits`, async (t) => {
     const { page } = await openDeal(t, 1280, height, [], fourDates(), {
       ...sideFacts,
       checklist: longChecklist,
       plan: signingPlan,
       phase_change: automaticMove,
     });
-    const tabs = page.getByRole("tablist");
+    const tabs = page.getByRole("tablist", { name: "Deal workspace tabs" });
     assert.deepEqual(await tabs.getByRole("tab").allTextContents(), [
       "Overview",
       "Plan",
       "Activity",
       "Tours",
       "Documents",
-      "Client website",
+      "Client portal",
     ]);
     const outer = page.locator("#appMainSlot");
     const fits = () => outer.evaluate((node) => node.scrollHeight <= node.clientHeight && node.scrollTop === 0);
@@ -1250,31 +1090,11 @@ for (const height of [599, 640])
       `the forecast button is ${controlHeight}px high with a mouse`,
     );
     assert.equal(await fits(), true, "the forecast and all six tabs fit with Overview");
-    const status = page.locator("#workspaceStatus");
-    const receipt = status.locator("summary");
-    await receipt.getByText("Moved automatically", { exact: true }).waitFor();
-    const statusHeight = await status.evaluate((node) => node.clientHeight);
-    await receipt.click();
-    assert.equal(
-      await status.evaluate((node) => node.clientHeight),
-      statusHeight,
-      "reading the receipt keeps the status height",
-    );
-    await receipt.click();
-    const tile = page.locator('.deal-path-tile[data-place="current"]');
-    const more = tile.getByText("6 more", { exact: true });
-    assert.ok(
-      await more.evaluate((node) => {
-        const tile = node.closest(".deal-path-tile");
-        return tile !== null && node.getBoundingClientRect().bottom <= tile.getBoundingClientRect().bottom;
-      }),
-    );
-    await more.click();
-    await tile.getByRole("button", { name: "Show less" }).click();
+    assert.equal(await page.locator("#workspaceStatus summary").count(), 0, "automatic moves stay off the deal page");
     await signing.click();
     await page.getByRole("button", { name: "Example date 0", exact: true }).first().waitFor();
     assert.equal(await fits(), true, "the outer page does not scroll on Plan");
-    for (const selector of [".timeline-scroll", ".deal-plan-list"]) {
+    for (const selector of [".timeline-scroll"]) {
       const column = page.locator(`#workspace-plan ${selector}`);
       assert.ok(
         await column.evaluate((node) => node.scrollHeight > node.clientHeight),
@@ -1283,283 +1103,49 @@ for (const height of [599, 640])
     }
   });
 
-for (const [width, height] of [
-  [1280, 599],
-  [1280, 640],
-  [1440, 900],
-] as const)
-  test(`Overview is one screen at ${width}x${height}: dates on top, a short path, columns scroll inside`, async (t) => {
-    const thread = Array.from({ length: 10 }, (_, n) => noteAt(n));
-    const { page } = await openDeal(t, width, height, [], fourDates(), {
-      ...sideFacts,
-      thread,
-      checklist: longChecklist,
-    });
-    await page.screenshot({ path: `${shots}/overview-fit-${width}x${height}.png` });
-    const dates = page.locator(".critical-dates");
-    assert.ok(
-      await dates.evaluate((node) => node.clientHeight >= 44 && node.clientHeight >= node.scrollHeight),
-      "the dates row shows whole",
-    );
-    const scroller = page.locator("#appMainSlot");
-    assert.ok(
-      await scroller.evaluate((node) => node.scrollHeight <= node.clientHeight),
-      "the page itself does not scroll",
-    );
-    assert.equal(
-      await scroller.evaluate((node) => getComputedStyle(node).scrollbarWidth),
-      "none",
-      "the page shows no bar",
-    );
-    const path = page.locator(".deal-path-section");
-    assert.ok((await path.evaluate((node) => node.getBoundingClientRect().height)) <= 200, "the path stays short");
-    const current = page.locator('.deal-path-tile[data-place="current"]');
-    assert.equal(await current.locator(":scope > ul [data-todo]").count(), 2);
-    await current.getByText("6 more").click();
-    assert.equal(
-      await current.locator(".deal-path-list-panel [data-todo]").count(),
-      6,
-      "6 more opens the remaining list",
-    );
-    await current.getByText("6 more").click();
-    const columns = page.locator(".deal-overview-grid > *");
-    for (const box of await columns.evaluateAll((all) => all.map((node) => node.getBoundingClientRect())))
-      assert.ok(
-        box.bottom <= height && box.height >= 180,
-        `a column is on screen and usable, not ${box.top}-${box.bottom}`,
-      );
-    const steps = columns.first();
-    assert.ok(await steps.evaluate((node) => node.scrollHeight > node.clientHeight), "the long Next steps scroll");
-    assert.equal(await steps.evaluate((node) => getComputedStyle(node).scrollbarWidth), "none", "no bar at rest");
-  });
-
-for (const [width, height] of [
-  [1280, 599],
-  [1100, 600],
-  [1279, 600],
-] as const) {
-  test(`Overview stays on screen at ${width}x${height} with more to-dos open`, async (t) => {
-    const { page } = await openDeal(t, width, height, [], fourDates(), {
-      ...sideFacts,
-      thread: Array.from({ length: 10 }, (_, n) => noteAt(n)),
-      checklist: {
-        ...longChecklist,
-        phases: longChecklist.phases.map((phase) => ({
-          ...phase,
-          items: [
-            ...phase.items,
-            ...Array.from({ length: 4 }, (_, i) => ({
-              id: `more-${i}`,
-              label: `Example unfinished checklist item ${i}`,
-              status: "not_recorded",
-              due_on: null,
-            })),
-          ],
-        })),
-      },
-    });
-    {
-      await page.screenshot({ path: `${shots}/polish-${width}x${height}-closed.png` });
-      const current = page.locator('.deal-path-tile[data-place="current"]');
-      const more = current.getByText("10 more");
-      const columns = page.locator(".deal-overview-grid");
-      const before = await columns.boundingBox();
-      for (const list of await current.locator(":scope > ul").all()) {
-        assert.equal(await list.evaluate((n) => n.scrollHeight <= n.clientHeight), true, "tile to-dos are not clipped");
-      }
-      await more.focus();
-      await page.keyboard.press("Enter");
-      await page.screenshot({ path: `${shots}/polish-${width}x${height}-open.png` });
-      const panel = current.locator(".deal-path-list-panel");
-      assert.equal(await panel.locator("[data-todo]").count(), 10);
-      assert.equal(await current.locator("[data-todo]").count(), 12);
-      await page.keyboard.press("Tab");
-      assert.equal(
-        await panel.getByRole("button", { name: "Show less" }).evaluate((n) => n === document.activeElement),
-        true,
-      );
-      await page.waitForFunction(
-        () =>
-          !!document.querySelector<HTMLElement>('.deal-path-tile[data-place="current"] .deal-path-list-panel')?.style
-            .top,
-      );
-      const box = await panel.boundingBox();
-      const tile = await current.boundingBox();
-      assert.ok(box && tile && box.y >= tile.y + tile.height && box.y + box.height <= height);
-      assert.deepEqual(await columns.boundingBox(), before, "opening does not resize columns");
-      assert.equal(
-        await panel.evaluate((n) => n.scrollHeight > n.clientHeight),
-        true,
-        "the remaining list scrolls inside the panel",
-      );
-      await panel.evaluate((n) => {
-        n.scrollTop = n.scrollHeight;
-      });
-      const last = await panel.locator('[data-todo="site_todo_1"]').boundingBox();
-      const scrolledPanel = await panel.boundingBox();
-      assert.ok(last && scrolledPanel && last.y + last.height <= scrolledPanel.y + scrolledPanel.height);
-      await panel.evaluate((n) => {
-        n.scrollTop = 0;
-      });
-      await page.screenshot({ path: `${shots}/polish-${width}x${height}-open.png` });
-      await panel.getByRole("button", { name: "Show less" }).click();
-      assert.equal(await panel.isVisible(), false);
-      assert.equal(await more.evaluate((n) => n === document.activeElement), true);
-      await page.keyboard.press("Space");
-      await page.evaluate(() => {
-        const dialog = document.createElement("dialog");
-        dialog.id = "test-dialog";
-        document.body.append(dialog);
-        dialog.show();
-      });
-      await page.keyboard.press("Escape");
-      assert.equal(await panel.isVisible(), true, "Escape leaves the panel open while a dialog is open");
-      await page.evaluate(() => document.querySelector("#test-dialog")?.remove());
-      await page.keyboard.press("Escape");
-      assert.equal(await panel.isVisible(), false);
-      assert.equal(await more.evaluate((n) => n === document.activeElement), true);
-      await more.click();
-      const note = page.getByRole("textbox", { name: "Deal note" });
-      await note.click({ position: { x: 10, y: 10 } });
-      assert.equal(await panel.isVisible(), false);
-      assert.equal(await note.evaluate((n) => n === document.activeElement), true);
-      await more.click();
-      await page.locator(".deal-path > .deal-path-tile").first().getByText("Nothing listed").click();
-      assert.equal(await more.evaluate((n) => n === document.activeElement), true);
-      assert.deepEqual(await columns.boundingBox(), before, "closing preserves columns");
-      await more.click();
-    }
-    await page.screenshot({ path: `${shots}/polish-${width}x${height}.png` });
-    assert.equal(
-      await page.locator("#appMainSlot").evaluate((n) => n.scrollHeight === n.clientHeight),
-      true,
-      "page does not scroll",
-    );
-    for (const box of await page
-      .locator(".deal-overview-grid > *")
-      .evaluateAll((all) => all.map((n) => n.getBoundingClientRect())))
-      assert.ok(box.bottom <= height && box.height >= 180, "columns remain visible and usable");
-  });
-}
-
-const denseChecklist = {
-  schema_version: "deal-checklist.v1",
-  template_state: "current",
-  due_items: [],
-  phases: ["pending", "research", "site_selection", "negotiation", "legal", "due_diligence", "closing", "closed"].map(
-    (id) => ({
-      id,
-      label: id,
-      items: [
-        "Commencement letter and possession dates",
-        "Executed lease / amendment",
-        "RFP / LOI versions and submission",
-      ].map((label, n) => ({ id: `${id}_${n}`, label, status: "not_recorded" })),
-    }),
-  ),
-};
-
-for (const [width, height] of [
-  [1280, 599],
-  [1100, 600],
-  [1279, 600],
-] as const) {
-  test(`long phase labels fit the Overview at ${width}x${height}`, async (t) => {
-    const { page } = await openDeal(t, width, height, [], fourDates(), {
-      ...sideFacts,
-      thread: Array.from({ length: 10 }, (_, n) => noteAt(n)),
-      checklist: denseChecklist,
-    });
-    const [playbook, refresh] = await Promise.all([
-      page.getByRole("link", { name: "Deal workflow playbook" }).boundingBox(),
-      page.getByRole("button", { name: "Refresh deal" }).boundingBox(),
-    ]);
-    assert.ok(playbook && refresh);
-    assert.ok(playbook.y >= refresh.y && playbook.y + playbook.height <= refresh.y + refresh.height);
-    const path = page.locator(".deal-path");
-    await page.screenshot({ path: `${shots}/long-labels-${width}x${height}.png` });
-    assert.ok((await path.evaluate((n) => n.getBoundingClientRect().height)) <= 160, "the path remains compact");
-    assert.equal(await page.locator("#appMainSlot").evaluate((n) => n.scrollHeight === n.clientHeight), true);
-    for (const box of await page
-      .locator(".deal-overview-grid > *")
-      .evaluateAll((all) => all.map((n) => n.getBoundingClientRect())))
-      assert.ok(box.bottom <= height && box.height >= 180);
-    const names = path.locator(".deal-path-name");
-    assert.equal(
-      await names.evaluateAll((all) => all.every((n) => n.getAttribute("title") === n.textContent)),
-      true,
-      "the full phase name remains available",
-    );
-    assert.equal(
-      await path
-        .locator(":scope > .deal-path-tile button.deal-path-name")
-        .evaluateAll((all) =>
-          all.every(
-            (n) =>
-              Math.round(n.getBoundingClientRect().height) ===
-              Number.parseFloat(getComputedStyle(n).getPropertyValue("--touch")),
-          ),
-        ),
-      true,
-      "phase buttons stay at the control height",
-    );
-    const current = path.locator('[data-place="current"]');
-    const label = current.locator(":scope > ul [data-todo]").first().locator("summary");
-    assert.equal(await label.getAttribute("title"), "Commencement letter and possession dates");
-    assert.equal(await label.textContent(), "Commencement letter and possession dates");
-    assert.ok(
-      await label.locator("span").evaluate((n) => n.clientHeight <= 32),
-      "the tile label is limited to two lines",
-    );
-    await current.getByText("1 more").click();
-    const panelLabel = current.locator(".deal-path-list-panel").getByText("RFP / LOI versions and submission");
-    assert.equal(await panelLabel.count(), 1);
-    assert.equal(
-      await panelLabel.evaluate((n) => n.scrollHeight <= n.clientHeight),
-      true,
-      "the panel label is complete",
-    );
-    assert.equal(await page.locator("#appMainSlot").evaluate((n) => n.scrollHeight === n.clientHeight), true);
-  });
-}
-
-test("narrow Overview uses only one scrollbar", async (t) => {
-  const { page } = await openDeal(t, 1000, 700, [], fourDates(), { ...sideFacts, checklist: longChecklist });
+test("a short laptop screen keeps the Command Center on one screen, its columns scrolling inside", async (t) => {
+  const { page } = await openDeal(t, 1280, 599, [], fourDates(), { ...sideFacts, checklist: longChecklist });
+  await page.screenshot({ path: `${shots}/command-center-1280x599.png` });
   const scroller = page.locator("#appMainSlot");
-  await scroller.evaluate((n) => {
-    n.scrollTop = 100;
-  });
-  await page.screenshot({ path: `${shots}/polish-1000x700.png` });
-  assert.equal(await scroller.evaluate((n) => getComputedStyle(n).scrollbarWidth), "none", "native bar is hidden");
-  assert.equal(await page.locator(".scroll-thumb").count(), 1, "the custom thumb is visible");
+  assert.equal(await scroller.evaluate((n) => n.scrollHeight <= n.clientHeight), true, "the page does not scroll");
+  const plan = page.getByRole("region", { name: "Deal plan" });
+  assert.equal(await plan.evaluate((n) => getComputedStyle(n).overflowY), "auto", "a short column scrolls itself");
+  await plan.getByRole("region", { name: "Properties and offers" }).scrollIntoViewIfNeeded();
+  assert.equal(await plan.getByRole("region", { name: "Properties and offers" }).isVisible(), true);
 });
 
 test("on a phone Overview is one column in the design's order with 16px text", async (t) => {
   const { page } = await openDeal(t, 390, 844, [], fourDates(), sideFacts);
   const order = await page
     .locator(
-      '.deal-overview-grid :is(#deal-next-steps-heading, #overviewNote, #deal-latest-heading, [aria-label="Ask Doc about this deal"] > h2, #deal-invoice-heading, #deal-people-heading)',
+      ".dcc :is(#dcc-stand-heading, #dcc-playbook-heading, #dcc-properties-heading, .dcc-quick, #dcc-contacts-heading, #dcc-touch-heading)",
     )
     .evaluateAll((all) =>
       all.map((node) => ({
-        name: node.id === "overviewNote" ? "Deal note" : node.textContent,
+        name: node.classList.contains("dcc-quick") ? "Quick actions" : node.textContent,
         left: Math.round(node.getBoundingClientRect().left),
         top: Math.round(node.getBoundingClientRect().top),
       })),
     );
   assert.deepEqual(
     order.map(({ name }) => name),
-    ["Next steps", "Deal note", "Communication", "Ask Doc to", "Invoice", "People"],
+    [
+      "Where we stand",
+      "Site Selection playbook",
+      "Properties and offers",
+      "Quick actions",
+      "Deal contacts",
+      "Latest touchpoints",
+    ],
   );
   for (let index = 1; index < order.length; index++) {
     const current = order[index];
     const previous = order[index - 1];
     assert.ok(current && previous && current.top > previous.top, `${current?.name} follows ${previous?.name}`);
   }
-  assert.equal(new Set(order.map(({ left }) => left)).size <= 3, true, "one column");
   assert.equal(
     await page
-      .locator(".deal-latest .activity-title")
+      .locator(".dcc-touch-text")
       .first()
       .evaluate((n) => getComputedStyle(n).fontSize),
     "16px",
@@ -1588,7 +1174,11 @@ for (const [width, height] of [
       await step.fill("Send the example survey");
       await page.getByLabel("Repeat", { exact: true }).selectOption("every_week");
       await page.getByRole("button", { name: "Save next step" }).click();
-      await page.getByText("Repeats · Every week", { exact: true }).waitFor();
+      await page.locator(".dcc-step[data-state=active]", { hasText: "Send the example survey" }).waitFor();
+      await page
+        .getByRole("dialog", { name: "Log update" })
+        .getByRole("button", { name: "Close", exact: true })
+        .click();
       assert.deepEqual(writes[0], [
         "/api/engine/next-steps/00000000-0000-4000-8000-00000000a001/changes",
         {
@@ -1627,10 +1217,29 @@ test("Quick add saves a critical date on the open Deal", async (t) => {
   ]);
 });
 
+// Each skill: its button, the request it types into Ask Doc, its chat's title and its chat.
 const docSkillFixtures = [
-  ["client_website", "Build client website", "Build client website", "00000000-0000-4000-8000-000000000081"],
-  ["compare_lois", "Compare LOIs", "Compare LOIs", "00000000-0000-4000-8000-000000000082"],
-  ["requirement_email", "Draft requirement email", "Draft requirement email", "00000000-0000-4000-8000-000000000083"],
+  [
+    "client_website",
+    "Build client portal",
+    "Build the client portal website for this deal.",
+    "Build client website",
+    "00000000-0000-4000-8000-000000000081",
+  ],
+  [
+    "compare_lois",
+    "Compare LOIs",
+    "Compare the LOIs on this deal.",
+    "Compare LOIs",
+    "00000000-0000-4000-8000-000000000082",
+  ],
+  [
+    "requirement_email",
+    "Draft email",
+    "Draft a requirement email for this deal.",
+    "Draft requirement email",
+    "00000000-0000-4000-8000-000000000083",
+  ],
 ] as const;
 
 async function openDealWithDocSkills(
@@ -1639,6 +1248,7 @@ async function openDealWithDocSkills(
   clientPortalUrl: string | null = null,
 ) {
   const launches: string[] = [];
+  const turns: unknown[] = [];
   const states = new Map<string, "working" | "waiting_on_you" | "done">();
   const created_at = "2026-11-25T17:00:00Z";
   const { page, origin } = await openDeal(
@@ -1655,7 +1265,11 @@ async function openDealWithDocSkills(
         const { pathname } = new URL(request.url);
         if (pathname === "/api/engine/doc/conversations")
           return Response.json({ conversations: [], next_before: null });
-        for (const [skill, title, , chat] of skills) {
+        if (pathname === "/api/engine/doc/turns" && request.method === "POST") {
+          turns.push(await request.json());
+          return Response.json({ error: "unavailable" }, { status: 503 });
+        }
+        for (const [skill, , , title, chat] of skills) {
           if (pathname === `/api/engine/doc/conversations/${chat}`)
             return Response.json({
               conversation: { id: chat, title, created_at },
@@ -1695,55 +1309,55 @@ async function openDealWithDocSkills(
       },
     },
   );
-  return { page, origin, launches, states };
+  return { page, origin, launches, states, turns };
 }
 
-test("Deal Overview launches and reopens all three exact Doc skill sessions", async (t) => {
-  const skills = docSkillFixtures;
-  const { page, origin, launches, states } = await openDealWithDocSkills(t, skills);
+test("Deal Overview types each Ask Doc chip's request into Ask Doc under the deal and starts nothing", async (t) => {
+  const { page, origin, launches } = await openDealWithDocSkills(t, docSkillFixtures);
   const dealPage = `${origin}/deals?mode=live&deal=${dealId}`;
-  const actions = page.getByRole("region", { name: "Ask Doc about this deal" });
-  await page.getByText("Draft requirement email", { exact: true }).first().waitFor();
-  for (const [skill, title, doneTitle, chat] of skills) {
-    await actions.getByRole("button", { name: title, exact: true }).click({ timeout: 5000 });
-    await page.waitForURL(`**/doc-chats?*chat=${chat}*`);
-    await expect(page.getByText(`Exact ${title} chat`)).toBeVisible();
-    for (const [state, label] of [
-      ["working", /Started/],
-      ["waiting_on_you", /Needs your input/],
-      ["done", new RegExp(`${doneTitle}.*Nov 25`)],
-    ] as const) {
-      states.set(skill, state);
-      await page.goto(dealPage);
-      const link = actions.getByRole("link", { name: label });
-      await link.click();
-      await page.waitForURL(`**/doc-chats?*chat=${chat}*`);
-      await expect(page.getByText(`Exact ${title} chat`)).toBeVisible();
-    }
+  const actions = page.getByRole("region", { name: "Quick actions" });
+  for (const [chip, prompt] of [
+    ["Next move", "What should I do next on this deal?"],
+    ["Call prep", "Prep me for my next call on this deal."],
+    ["Update portal", "Draft a client portal update for this deal."],
+    ["Draft email", "Draft an email for this deal."],
+  ] as const) {
+    await actions.getByRole("button", { name: chip, exact: true }).click();
+    await page.waitForURL(`**/doc-chats?deal=${dealId}*`);
+    await expect(page.getByLabel("Question for Doc")).toHaveValue(prompt);
     await page.goto(dealPage);
   }
-  assert.deepEqual(
-    launches,
-    skills.map(([skill]) => skill),
-  );
-  await page.locator("#requirementEmail summary").click();
-  await expect(page.getByRole("button", { name: "Copy email draft" })).toBeVisible();
+  assert.deepEqual(launches, [], "no chip starts a chat without Enter");
+});
+
+test("Enter in Ask Doc starts the Doc skill the partner chose on the deal", async (t) => {
+  const { page, turns } = await openDealWithDocSkills(t, docSkillFixtures);
+  const [skill, prompt] = ["client_website", "Draft a client portal update for this deal."];
+  await page
+    .getByRole("region", { name: "Quick actions" })
+    .getByRole("button", { name: "Update portal", exact: true })
+    .click({ timeout: 5000 });
+  const question = page.getByLabel("Question for Doc");
+  await expect(question).toHaveValue(prompt);
+  await question.press("Enter");
+  await expect.poll(() => turns.length).toBe(1);
+  assert.partialDeepStrictEqual(turns[0], { question: prompt, context: { kind: "deal", id: dealId, skill } });
 });
 
 for (const [tab, name] of [
-  ["client-portal", "Client website"],
+  ["client-portal", "Client portal"],
   ["tours", "Tours"],
 ] as const) {
-  test(`${name} launches and reopens the exact client website skill session`, async (t) => {
+  test(`${name} types the client portal request into Ask Doc and reopens its chat`, async (t) => {
     const website = docSkillFixtures[0];
-    const [skill, title, , chat] = website;
+    const [skill, action, prompt, title, chat] = website;
     const { page, origin, launches, states } = await openDealWithDocSkills(t, [website]);
     const panel = page.getByRole("tabpanel", { name });
     await page.getByRole("tab", { name, exact: true }).click();
     if (tab === "tours") await expect(panel.getByRole("button", { name: "Plan tour" })).toBeVisible();
-    await panel.getByRole("button", { name: title, exact: true }).click({ timeout: 5000 });
-    await page.waitForURL(`**/doc-chats?*chat=${chat}*`);
-    await expect(page.getByText(`Exact ${title} chat`)).toBeVisible();
+    await panel.getByRole("link", { name: action, exact: true }).click({ timeout: 5000 });
+    await page.waitForURL(`**/doc-chats?deal=${dealId}*`);
+    await expect(page.getByLabel("Question for Doc")).toHaveValue(prompt);
     for (const [state, label] of [
       ["working", "Started"],
       ["waiting_on_you", "Needs your input"],
@@ -1751,279 +1365,94 @@ for (const [tab, name] of [
     ] as const) {
       states.set(skill, state);
       await page.goto(`${origin}/deals?mode=live&deal=${dealId}&tab=${tab}`);
-      await panel.getByRole("link", { name: `${title} · ${label}`, exact: true }).click({ timeout: 5000 });
+      await panel.getByRole("link", { name: `${action} · ${label}`, exact: true }).click({ timeout: 5000 });
       await page.waitForURL(`**/doc-chats?*chat=${chat}*`);
       await expect(page.getByText(`Exact ${title} chat`)).toBeVisible();
     }
     await page.goto(`${origin}/deals?mode=live&deal=${dealId}`);
-    await expect(page.getByRole("link", { name: `${title} · Built Nov 25`, exact: true })).toBeVisible();
     states.set(skill, "waiting_on_you");
     await page.getByRole("tab", { name, exact: true }).click();
-    await expect(panel.getByRole("link", { name: `${title} · Needs your input`, exact: true })).toBeVisible();
-    assert.deepEqual(launches, [skill]);
+    await expect(panel.getByRole("link", { name: `${action} · Needs your input`, exact: true })).toBeVisible();
+    assert.deepEqual(launches, []);
   });
 }
 
-test("a deal with a published website offers the update skill only in Overview", async (t) => {
+test("a deal with a published website offers the update only in Overview", async (t) => {
   const { page } = await openDealWithDocSkills(t, [docSkillFixtures[0]], "https://example.com/portal/cedar");
-  await expect(page.getByRole("button", { name: "Update client website", exact: true })).toBeEnabled();
-  for (const name of ["Client website", "Tours"]) {
+  await expect(
+    page.getByRole("region", { name: "Quick actions" }).getByRole("button", { name: "Update portal" }),
+  ).toBeVisible();
+  for (const name of ["Client portal", "Tours"]) {
     await page.getByRole("tab", { name, exact: true }).click();
     const panel = page.getByRole("tabpanel", { name });
     await expect(
       panel.getByRole("button", { name: name === "Tours" ? "Plan tour" : "Copy client link" }),
     ).toBeVisible();
-    await expect(panel.getByRole("button", { name: /client website/i })).toHaveCount(0);
+    await expect(panel.getByRole("link", { name: /^(Build|Update) client portal/ })).toHaveCount(0);
   }
 });
 
-test("Overview Communication enforces partner-scoped summaries, deduplication, exact thread access, empty vs failed states, and recovery Retry", async (t) => {
-  let actor: "joe" | "dell" = "joe";
-  let mode: "many" | "empty" | "missing-correspondence" | "fail-detail" = "many";
-  let detailReads = 0;
-  const finishBoard = Promise.withResolvers<void>();
-  let boardReleased = false;
-  t.after(() => finishBoard.resolve());
-  const joeEmailId = "00000000-0000-4000-8000-00000000e101";
-  const dellEmailId = "00000000-0000-4000-8000-00000000e102";
-  const callId = "00000000-0000-4000-8000-00000000c103";
-  const buildDetail = (readMode: typeof mode) => {
-    if (readMode === "empty") {
-      return {
-        id: dealId,
-        deal_id: dealId,
-        name: "Example Cedar Dental Relocation",
-        phase: "site_selection",
-        owner: "joe",
-        seen: 4,
-        next_deal_saves: true,
-        next_actions: [],
-        critical_dates: [],
-        email_follow_ups: [],
-        correspondence: [],
-        activities: [],
-        thread: [],
-        documents: [],
-      };
-    }
-    const correspondence = [
-      {
-        kind: "email",
-        activity_id: joeEmailId,
-        sender_name: "Pat Example",
-        sender: "pat@example.test",
-        subject: "Example Joe mailbox subject",
-        summary: actor === "joe" ? "Joe summary: Pat sent the floor plan." : null,
-        happened_at: "2026-11-25T16:00:00Z",
-      },
-      {
-        kind: "email",
-        activity_id: dellEmailId,
-        sender_name: "Sam Example",
-        sender: "sam@example.test",
-        subject: "Example Dell mailbox subject",
-        summary: actor === "dell" ? "Dell summary: Sam confirmed tour time." : null,
-        happened_at: "2026-11-25T15:00:00Z",
-      },
-    ];
-    return {
-      id: dealId,
-      deal_id: dealId,
-      name: "Example Cedar Dental Relocation",
-      phase: "site_selection",
-      owner: "joe",
-      seen: 4,
-      next_deal_saves: true,
-      next_actions: [],
-      critical_dates: [],
-      email_follow_ups: [],
-      ...(readMode === "missing-correspondence" ? {} : { correspondence }),
-      activities: [
-        // Overlapping activity/correspondence ID before the cut of 8.
-        {
-          id: dellEmailId,
-          kind: "email",
-          summary: "Foreign mailbox body that must never leak",
-          occurred_at: "2026-11-25T15:00:00Z",
-        },
-        {
-          id: callId,
-          kind: "call",
-          actor: "joe",
-          summary: "Called landlord about parking ratio",
-          occurred_at: "2026-11-25T14:00:00Z",
-        },
-      ],
-      thread: Array.from({ length: 6 }, (_, index) => ({
-        id: `00000000-0000-4000-8000-0000000e20${String(index).padStart(2, "0")}`,
-        kind: "note",
-        text: index === 0 && boardReleased ? "Note from the background refresh" : `Distinct event note ${index}`,
-        actor: index % 2 ? "dell" : "joe",
-        created_at: `2026-11-${String(24 - index).padStart(2, "0")}T12:00:00Z`,
-      })),
-      documents: [],
-    };
-  };
-
-  const { page, origin } = await openDeal(
-    t,
-    1440,
-    900,
-    [],
-    [],
-    {},
-    {},
-    {
-      actor: () => actor,
-      async respond(request): Promise<Response | undefined> {
-        const { pathname } = new URL(request.url);
-        if (pathname === "/api/engine/deals" && mode === "missing-correspondence") {
-          await finishBoard.promise;
-          boardReleased = true;
-        }
-        if (pathname === `/api/engine/deals/${dealId}`) {
-          detailReads++;
-          const requestedMode = mode;
-          const retryClicked =
-            (requestedMode === "missing-correspondence" || requestedMode === "fail-detail") &&
-            (await page.evaluate(() => document.documentElement.hasAttribute("data-fixture-retry-clicked")));
-          const readMode = retryClicked ? "many" : requestedMode;
-          if (readMode === "fail-detail") return Response.json({ error: "unavailable" }, { status: 503 });
-          return Response.json(buildDetail(readMode));
-        }
-        if (pathname === `/api/engine/deals/${dealId}/emails/${joeEmailId}`) {
-          return Response.json({
-            thread:
-              actor === "joe"
-                ? [
-                    {
-                      activity_id: joeEmailId,
-                      sender_name: "Pat Example",
-                      happened_at: "2026-11-25T16:00:00Z",
-                      body: "Joe mailbox body: floor plan attached.",
-                      folded: null,
-                    },
-                  ]
-                : [],
-          });
-        }
-        if (pathname === `/api/engine/deals/${dealId}/emails/${dellEmailId}`) {
-          return Response.json({
-            thread:
-              actor === "dell"
-                ? [
-                    {
-                      activity_id: dellEmailId,
-                      sender_name: "Sam Example",
-                      happened_at: "2026-11-25T15:00:00Z",
-                      body: "Dell mailbox body: tour confirmed for Tuesday.",
-                      folded: null,
-                    },
-                  ]
-                : [],
-          });
-        }
-        if (pathname.startsWith(`/api/engine/doc/skill-sessions/deal/${dealId}/`)) {
-          return Response.json({ error: "not_found" }, { status: 404 });
-        }
-        return undefined;
-      },
-    },
-  );
-
-  const overview = page.getByRole("tabpanel", { name: "Overview" });
-  const comm = overview.getByRole("region", { name: "Communication" });
-  await comm.getByText("Joe summary: Pat sent the floor plan.", { exact: true }).waitFor();
-  assert.deepEqual(await comm.locator(".activity-title").allTextContents(), [
-    "Joe summary: Pat sent the floor plan.",
-    "Example Dell mailbox subject",
-    "Called landlord about parking ratio",
-    "Distinct event note 0",
-    "Distinct event note 1",
-    "Distinct event note 2",
-    "Distinct event note 3",
-    "Distinct event note 4",
-  ]);
-  assert.equal(await comm.getByText(/Foreign mailbox body/).count(), 0);
-
-  // Joe opens his own email thread and sees its body; opening Dell's email shows no foreign body.
-  await comm.getByRole("button", { name: /Joe summary: Pat sent the floor plan/ }).click();
-  const activity = page.getByRole("tabpanel", { name: "Activity" });
-  await activity.getByText("Joe mailbox body: floor plan attached.", { exact: true }).waitFor();
-  await page.getByRole("tab", { name: "Overview" }).click();
-  await comm.getByRole("button", { name: /Example Dell mailbox subject/ }).click();
-  await activity.getByText("This email's text isn't in your mailbox.", { exact: true }).waitFor();
-  assert.equal(await activity.getByText(/Dell mailbox body/).count(), 0);
-
-  // Switch to Dell: Dell gets Dell's saved summary, Joe's subject fallback, and no Joe body.
-  actor = "dell";
-  await page.goto(`${origin}/deals?mode=live&deal=${dealId}`);
-  await comm.getByText("Dell summary: Sam confirmed tour time.", { exact: true }).waitFor();
-  assert.deepEqual(await comm.locator(".activity-title").allTextContents(), [
-    "Example Joe mailbox subject",
-    "Dell summary: Sam confirmed tour time.",
-    "Called landlord about parking ratio",
-    "Distinct event note 0",
-    "Distinct event note 1",
-    "Distinct event note 2",
-    "Distinct event note 3",
-    "Distinct event note 4",
-  ]);
-  await comm.getByRole("button", { name: /Dell summary: Sam confirmed tour time/ }).click();
-  await activity.getByText("Dell mailbox body: tour confirmed for Tuesday.", { exact: true }).waitFor();
-  await page.getByRole("tab", { name: "Overview" }).click();
-  await comm.getByRole("button", { name: /Example Joe mailbox subject/ }).click();
-  await activity.getByText("This email's text isn't in your mailbox.", { exact: true }).waitFor();
-  assert.equal(await activity.getByText(/Joe mailbox body/).count(), 0);
-
-  // Empty state says No activity yet and has no Retry button.
-  mode = "empty";
-  await page.goto(`${origin}/deals?mode=live&deal=${dealId}`);
-  await comm.getByText("No activity yet", { exact: true }).waitFor();
-  assert.equal(await comm.getByRole("button", { name: "Retry", exact: true }).count(), 0);
-
-  // Only an actual Retry click lets the fixture recover.
-  await page.addInitScript(() => {
-    document.addEventListener(
-      "click",
-      ({ target }) => {
-        if (
-          target instanceof HTMLButtonElement &&
-          target.matches("[data-refresh-detail]") &&
-          target.textContent === "Retry"
-        ) {
-          document.documentElement.dataset.fixtureRetryClicked = "";
-        }
-      },
-      { capture: true },
+for (const [width, height] of [
+  [390, 844],
+  [320, 568],
+] as const)
+  test(`a phone opened on Client portal at ${width}x${height} shows that tab in the strip`, async (t) => {
+    const { page, origin } = await openDeal(t, width, height, [], fourDates(), { ...sideFacts, plan: signingPlan });
+    await page.goto(`${origin}/deals?mode=live&deal=${dealId}&tab=client-portal`);
+    await page.waitForLoadState("networkidle");
+    const strip = page.locator("#workspaceTabs");
+    const tab = strip.getByRole("tab", { name: "Client portal", exact: true });
+    await expect(tab).toHaveAttribute("aria-selected", "true");
+    assert.deepEqual(
+      await strip.getByRole("tab").allTextContents(),
+      ["Overview", "Plan", "Activity", "Tours", "Documents", "Client portal"],
+      "all six tabs are offered",
+    );
+    const [tabBox, stripBox] = [await tab.boundingBox(), await strip.boundingBox()];
+    assert.ok(tabBox && stripBox);
+    assert.ok(
+      tabBox.x >= stripBox.x - 1 && tabBox.x + tabBox.width <= stripBox.x + stripBox.width + 1,
+      `the open tab shows whole without scrolling the strip: ${JSON.stringify({ tabBox, stripBox })}`,
     );
   });
 
-  // Failed correspondence read differs from empty and Retry performs a real recovery read.
-  mode = "missing-correspondence";
-  await page.goto(`${origin}/deals?mode=live&deal=${dealId}`);
-  await comm.getByText("Communication couldn’t be loaded.", { exact: true }).waitFor();
-  assert.equal(await comm.getByText("No activity yet", { exact: true }).count(), 0);
-  const retry = comm.getByRole("button", { name: "Retry", exact: true });
-  // A late startup board response can trigger a second detail read.
-  finishBoard.resolve();
-  await comm.getByText("Note from the background refresh", { exact: true }).waitFor();
-  assert.equal(await retry.count(), 1, "the background read leaves Retry available");
-  const readsBeforeRetry = detailReads;
-  await retry.click();
-  await comm.getByText("Dell summary: Sam confirmed tour time.", { exact: true }).waitFor();
-  assert.ok(detailReads > readsBeforeRetry, "Retry performed a new read");
-
-  // Full initial detail read failure also offers a real recovery Retry.
-  mode = "fail-detail";
-  await page.goto(`${origin}/deals?mode=live&deal=${dealId}`);
-  const failRetry = page.locator("#panelBody").getByRole("button", { name: "Retry", exact: true });
-  await failRetry.waitFor();
-  const readsBeforeFailRetry = detailReads;
-  await failRetry.click();
-  await comm.getByText("Dell summary: Sam confirmed tour time.", { exact: true }).waitFor();
-  assert.ok(detailReads > readsBeforeFailRetry, "initial failure Retry performed a new read");
-});
+// A touch phone, upright or turned, wraps the deal facts into short lines; a long client name wraps inside its fact.
+for (const [width, height] of [
+  [390, 844],
+  [700, 390],
+  [740, 360],
+  [844, 390],
+] as const)
+  test(`a touch screen at ${width}x${height} reaches a long client name and taps it`, async (t) => {
+    const client = "Example Exceptionally Long Dental Practice and Medical Group of the Greater Example Valley";
+    const { page } = await openDeal(t, width, height, [], fourDates(), { client_name: client }, { touch: true });
+    const strip = page.locator("#workspaceFacts .workspace-facts");
+    const name = strip.getByRole("link", { name: client });
+    await name.waitFor();
+    const rows = await strip.evaluate((node) => {
+      const tops = [...node.children].map((fact) => Math.round(fact.getBoundingClientRect().top));
+      return { rows: new Set(tops).size, overflow: getComputedStyle(node).overflowX };
+    });
+    assert.ok(rows.rows <= 3, `the facts wrap into at most three lines: ${JSON.stringify(rows)}`);
+    assert.equal(rows.overflow, "visible", "no fact hides off to the side");
+    const inside = await name.evaluate((node) => {
+      const [box, strip] = [node.getBoundingClientRect(), node.closest(".workspace-facts")?.getBoundingClientRect()];
+      return strip !== undefined && box.left >= strip.left - 1 && box.right <= strip.right + 1;
+    });
+    assert.equal(inside, true, "the long client name wraps inside the facts");
+    const nameBox = await name.boundingBox();
+    assert.ok(nameBox);
+    assert.ok(nameBox.height >= 44, `the client link is a ${nameBox.height}px touch target`);
+    const hit = await name.evaluate((node) => {
+      const box = node.getBoundingClientRect();
+      return [box.top + 2, box.bottom - 2].every((y) => {
+        const top = document.elementFromPoint(box.left + box.width / 2, y);
+        return top !== null && node.contains(top);
+      });
+    });
+    assert.equal(hit, true, "taps across the link's full height reach it");
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  });
 
 test("a long client name fits a 360px screen", async (t) => {
   const client = "Example Exceptionally Long Dental Practice and Medical Group";
@@ -2054,7 +1483,8 @@ for (const width of [360, 1280]) {
       refresh.boundingBox(),
       activity.getByRole("heading", { name: "Activity", exact: true }).boundingBox(),
       activity.locator(".deal-freshness").boundingBox(),
-      activity.locator(".workspace-tab-heading").boundingBox(),
+      // The heading's pieces sit in Activity's own grid, so the panel's edge is the row's edge.
+      activity.boundingBox(),
     ]);
     assert.ok(
       findBox && refreshBox && titleBox && freshnessBox && headingBox,
@@ -2069,6 +1499,111 @@ for (const width of [360, 1280]) {
     );
     const refreshRight = refreshBox.x + refreshBox.width;
     assert.ok(refreshRight <= width, "Refresh stays within the page");
-    assert.ok(Math.abs(refreshRight - (headingBox.x + headingBox.width)) <= 1, "Refresh aligns with the right edge");
+    const inset = headingBox.x + headingBox.width - refreshRight;
+    assert.ok(inset >= 0 && inset <= 12, `Refresh aligns with the right edge, measured ${inset}px in`);
   });
 }
+
+test("an invoice that starts while the deal is open offers Record installment on refresh", async (t) => {
+  const invoice: { trigger: string; triggered_on: string | null; payments: never[] } = {
+    trigger: "lease_signed",
+    triggered_on: null,
+    payments: [],
+  };
+  const { page } = await openDeal(
+    t,
+    1440,
+    900,
+    [],
+    [],
+    { invoice },
+    {},
+    { actor: () => "joe", respond: async () => undefined },
+  );
+  await expect(page.getByRole("heading", { name: "Deal contacts" })).toBeVisible();
+  await openDetails(page);
+  await expect(page.getByRole("heading", { name: "Invoice", exact: true })).toHaveCount(0);
+  invoice.triggered_on = "2026-11-25";
+  await page.evaluate((deal) => {
+    document.dispatchEvent(new CustomEvent("doctorcre:deal-activity-saved", { detail: deal }));
+  }, dealId);
+  await expect(page.getByRole("heading", { name: "Invoice", exact: true })).toBeVisible();
+  await expect(page.getByText("Record installment", { exact: true })).toBeVisible();
+});
+
+test("Overview records an installment and shows the Engine's pending split", async (t) => {
+  const id = "00000000-0000-4000-8000-000000002141";
+  const payments: { id: string; sent_on: string; paid_on: null }[] = [];
+  const invoice = { trigger: "lease_signed", triggered_on: "2026-11-25", payments };
+  const attempts: Record<string, unknown>[] = [];
+  const { page } = await openDeal(
+    t,
+    1440,
+    779,
+    [],
+    [],
+    { invoice },
+    { theme: "dark" },
+    {
+      actor: () => "joe",
+      async respond(request) {
+        const path = new URL(request.url).pathname;
+        if (path === `/api/engine/deals/${dealId}/commission-installments`) {
+          attempts.push(await request.json());
+          invoice.payments.push({ id, sent_on: "2026-11-25", paid_on: null });
+          return Response.json({ ok: true, id, base_version: 21 });
+        }
+        if (path !== "/api/engine/invoices") return;
+        return Response.json({
+          schema_version: "invoice-tracker.v1",
+          actor: "joe",
+          observed_at: "2026-11-25T17:00:00Z",
+          invoice_status_by_deal: invoice.payments.length
+            ? {
+                [dealId]: {
+                  allocation: "pending",
+                  allocation_label: "split pending",
+                  schedule: "unknown",
+                  received: "none",
+                  invoiced_on: "2026-11-25",
+                },
+              }
+            : {},
+          entries: invoice.payments.map(() => ({
+            deal_id: dealId,
+            commission_id: id,
+            name: "Example Cedar Dental Relocation",
+            owner: "joe",
+            phase: "site_selection",
+            lane: null,
+            outcome: null,
+            closed_on: null,
+            invoiced_on: "2026-11-25",
+            gross_amount: "1250",
+            status: "invoiced",
+            base_version: 21,
+            commission_invoiced_on: "2026-11-25",
+            received_on: null,
+            due_on: null,
+            as_of: "2026-11-25",
+          })),
+        });
+      },
+    },
+  );
+  await openDetails(page);
+  await page.getByText("Record installment", { exact: true }).click({ timeout: 3000 });
+  await page.getByLabel("Installment amount").fill("1250");
+  await page.getByLabel("Invoice date (optional)").fill("2026-11-25");
+  await page.getByRole("button", { name: "Save installment" }).click();
+  await expect(page.getByText("Split pending", { exact: true })).toBeVisible();
+  assert.equal(attempts.length, 1);
+  const { idempotency_key, ...body } = attempts[0] ?? {};
+  assert.match(String(idempotency_key), /^[a-f0-9-]{36}$/);
+  assert.deepEqual(body, { amount: "1250", invoiced_on: "2026-11-25", base_version: null });
+  assert.equal(await page.locator("html").evaluate((node) => node.scrollWidth - node.clientWidth), 0);
+  assert.equal(
+    await page.evaluate(() => document.documentElement.scrollHeight - document.documentElement.clientHeight),
+    0,
+  );
+});

@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { Hono } from "hono";
+import pg from "pg";
 import { everythingAboutMarket } from "../knowledge/market.ts";
 import { nextPartnerRead } from "../next-connection.ts";
 import type { NextSaveEnv } from "../next-door.ts";
 import { isArguments } from "../save-door.ts";
-import { useFixturePartners } from "../test-copy.ts";
+import { copyTest } from "../test-copy.ts";
 import { doorTest } from "../test-door.ts";
 import { nextChecklistStep } from "./checklist.ts";
 import { workflowSuggestions } from "./workflow-suggestions.ts";
@@ -42,12 +43,11 @@ const evidence = `From the checklist · ${what} is next in Negotiating`;
 
 before(async () => {
 	await setup();
-	await useFixturePartners(db);
 	await db
 		.query(`begin;
 		select set_config('engine.job', 'old_system', true), set_config('engine.user_id', '', true);
 		insert into party (id, kind, name) values ('${partnerA}', 'person', 'Partner A Example'), ('${partnerB}', 'person', 'Partner B Example');
-		insert into app_user (id, slug) values ('${partnerA}', 'partner_a'), ('${partnerB}', 'partner_b');
+		insert into app_user (id, slug, is_account_partner) values ('${partnerA}', 'partner_a', true), ('${partnerB}', 'partner_b', true);
 		select set_config('engine.user_id', '${partnerA}', true);
 		insert into deal_kind (slug, label) values ('lease', 'Lease');
 		insert into phase (slug, label) values
@@ -94,6 +94,111 @@ before(async () => {
 		});
 });
 after(cleanup);
+
+test("the workflow job batches replacement writes and skips locked and conflicting suggestions", async (t) => {
+	const fixture = copyTest();
+	await fixture.setup();
+	t.after(fixture.cleanup);
+	const [first, second, held, competing] = [id(25), id(26), id(27), id(28)];
+	const [oldFirst, oldSecond, oldHeld, winner] = [
+		id(29),
+		id(30),
+		id(31),
+		id(32),
+	];
+	// The trigger puts a competing row in the unique index during the insert.
+	await fixture.db.query(`begin;
+		set local engine.job = 'old_system';
+		insert into party (id, kind, name) values
+			('${partnerA}', 'person', 'Partner A Example'), ('${partnerB}', 'person', 'Partner B Example');
+		insert into app_user (id, slug, is_account_partner) values ('${partnerA}', 'partner_a', true), ('${partnerB}', 'partner_b', true);
+		insert into deal_kind (slug, label) values ('lease', 'Lease');
+		insert into phase (slug, label) values ('negotiation', 'Negotiating');
+		insert into deal (id, name, kind, owner_user_id) values
+			('${first}', 'Example First', 'lease', '${partnerA}'),
+			('${second}', 'Example Second', 'lease', '${partnerB}'),
+			('${held}', 'Example Held', 'lease', '${partnerA}'),
+			('${competing}', 'Example Competing', 'lease', '${partnerA}');
+		insert into deal_phase_change (deal_id, happened_at, phase)
+		select id, '2026-01-01T12:00:00Z', 'negotiation' from deal;
+		set local engine.job = 'workflow_suggestions';
+		insert into proposal (id, kind, evidence, proposed_by_job, deal_id, what, todo_key) values
+			('${oldFirst}', 'workflow_step', 'Example prior', 'workflow_suggestions', '${first}', 'Example prior', 'loi_grid'),
+			('${oldSecond}', 'workflow_step', 'Example prior', 'workflow_suggestions', '${second}', 'Example prior', 'loi_grid'),
+			('${oldHeld}', 'workflow_step', 'Example prior', 'workflow_suggestions', '${held}', 'Example prior', 'loi_grid');
+		create function fixture_insert_competing_suggestion() returns trigger language plpgsql as $$
+		begin
+			insert into next.proposal (id, kind, evidence, proposed_by_job, deal_id, what, todo_key)
+			values ('${winner}', new.kind, 'Example winner', new.proposed_by_job, new.deal_id, new.what, new.todo_key);
+			return new;
+		end $$;
+		create trigger fixture_competing_suggestion before insert on proposal for each row
+			when (new.deal_id = '${competing}' and new.id <> '${winner}')
+			execute function fixture_insert_competing_suggestion();
+		commit;`);
+
+	const writer = new URL(fixture.connectionString);
+	writer.searchParams.set("options", "-c statement_timeout=5000");
+	const app = new Hono<NextSaveEnv>()
+		.use(async (c, next) => {
+			c.set("stamp", job);
+			await next();
+		})
+		.route("/", workflowSuggestions);
+	await fixture.db.query(
+		`begin; select from proposal where id = '${oldHeld}' for update`,
+	);
+	const query = t.mock.method(pg.Client.prototype, "query");
+	let response: Response;
+	try {
+		response = await app.request(
+			`/${path}`,
+			{
+				method: "POST",
+				body: JSON.stringify({ idempotency_key: randomUUID() }),
+			},
+			{ DATABASE_WRITER: { connectionString: writer.href } },
+		);
+	} finally {
+		query.mock.restore();
+		await fixture.db.query("rollback");
+	}
+	const statements = query.mock.calls.map(({ arguments: [statement] }) =>
+		String(statement).trim().replaceAll('"', ""),
+	);
+
+	assert.deepEqual(
+		[response.status, await response.json()],
+		[200, { proposed: 2, already_proposed: 1 }],
+	);
+	const { rows } = await fixture.db.query({
+		text: `select p.deal_id, p.status, p.todo_key, p.id = any($1::uuid[]) as original,
+			coalesce(a.tier = 2 and a.recipient_id = p.ball_user_id and a.release_at >= p.created_at, false) as released
+		from proposal p left join attention_release_assignment a on a.source_kind = 'proposal' and a.source_id = p.id
+		order by p.deal_id, p.status`,
+		values: [[oldFirst, oldSecond, oldHeld, winner]],
+		rowMode: "array",
+	});
+	assert.deepEqual(rows, [
+		[first, "pending", "loi_submission", false, true],
+		[first, "withdrawn", "loi_grid", true, false],
+		[second, "pending", "loi_submission", false, true],
+		[second, "withdrawn", "loi_grid", true, false],
+		[held, "pending", "loi_grid", true, false],
+		[competing, "pending", "loi_submission", true, false],
+	]);
+	assert.deepEqual(
+		{
+			withdrawals: statements.filter((sql) =>
+				sql.startsWith("update proposal "),
+			).length,
+			inserts: statements.filter((sql) =>
+				sql.startsWith("insert into proposal "),
+			).length,
+		},
+		{ withdrawals: 1, inserts: 1 },
+	);
+});
 
 test("the next checklist step skips a finished to-do and a critical date", () => {
 	assert.deepEqual(

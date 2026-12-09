@@ -4,15 +4,14 @@ import { createClient } from './client.js';
 import { invoiceReturnPath, resolveDealroomBoot } from './boot-mode.js';
 import { mountAutoRefresh, mountLiveRefresh, updatedLabel } from './auto-refresh.mjs';
 import { mountLiveRefresh as subscribeLive } from './ui-live-channel.generated.js';
+import { mountCommissionInstallment } from './ui-commission-installment.generated.js';
 import { readInvoicePayment } from './ui-record-contracts.generated.js';
 import { localToday, isCalendarDay } from './calendar-model.js';
 import { partnerName } from './visual-system.js';
 import { uuidv4 } from './uuid.js';
-import { AGES, projectInvoices, validInvoiceTracker, isInvoiceBaseVersion, invoiceSummary, invoiceMoney, invoiceDate } from './invoice-tracker-model.js';
-const E=value=>String(value ?? '').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
+import { AGES, projectInvoices, validInvoiceTracker, isInvoiceBaseVersion, invoiceSummary, invoiceMoney, invoiceDate, invoiceInstallmentVersion, SPLIT_PENDING } from './invoice-tracker-model.js';
 const ownerLabel = owner => partnerName(owner) || 'Unassigned';
 const missingAmounts = count => count ? ` · ${count} without a recorded amount` : '';
-const missingNote = (count, text) => count ? `<small class="invoice-missing">${count} ${text}</small>` : '';
 const statusLabel=row=>row.status==='paid'?'Paid':row.status==='awaiting'?'Awaiting invoice':row.overdue?'Overdue':'Unpaid';
 const isEarlierVersion = (version, current) => current != null && (version === null || version < current);
 const paymentRefusals = new Map([
@@ -27,10 +26,12 @@ const paymentRefusals = new Map([
   ['actor_not_provisioned', 'Your account cannot mark this invoice paid.'],
   ['database_refused_the_statement', 'This payment could not be saved.'],
 ]);
-export function mountInvoiceTracker({ document, window, client, today=localToday, intervalMs }) {
+export function mountInvoiceTracker({ document, window, client, today=localToday }) {
   const $=id=>document.getElementById(id);
   let rows=null,status='all',age=null,selected=null,opener=null,disposed=false;
   let snapshot=null, readSequence=0;
+  let installmentDeal = null;
+  let savedInstallment = null;
   let invoiceStates = new Map();
   const preparingPayments=new Set();
   let paymentStore=null;
@@ -100,55 +101,69 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
   const requested = pageParams.get('invoice');
   let requestHandled=false;
   const focusVisible=element=>{const target=element?.isConnected&&!element.disabled&&!element.closest('[inert]')&&element.getClientRects().length?element:$('refreshInvoices');target.focus();};
-  const paint=(target,html)=>{
-    if(target.innerHTML===html)return;
-    const key=target.contains(document.activeElement)?document.activeElement.dataset.invoiceKey:null;
-    target.innerHTML=html;
-    if(key)focusVisible([...target.querySelectorAll('[data-invoice-key]')].find(node=>node.dataset.invoiceKey===key));
+  function element(tag, attributes, ...children) {
+    const node = document.createElement(tag);
+    for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, String(value));
+    node.append(...children);
+    return node;
+  }
+  const paragraph = text => element('p', {}, text);
+  const missingNote = (count, text) => count ? [element('small', { class: 'invoice-missing' }, `${count} ${text}`)] : [];
+  const paint = (target, ...children) => {
+    const content = document.createDocumentFragment();
+    content.append(...children);
+    content.normalize();
+    if (target.childNodes.length === content.childNodes.length &&
+        [...content.childNodes].every((node, index) => node.isEqualNode(target.childNodes[index]))) return false;
+    const key = target.contains(document.activeElement) ? document.activeElement.dataset.invoiceKey : null;
+    target.replaceChildren(content);
+    if (key) focusVisible([...target.querySelectorAll('[data-invoice-key]')].find(node => node.dataset.invoiceKey === key));
+    return true;
   };
   const scoped=()=>rows?.filter(row=>!$('invoiceOwner').value || row.owner===$('invoiceOwner').value);
-  const summary=$('invoiceSummary'), totalsBox=$('invoiceTotals'), agingBox=summary.querySelector('.invoice-aging');
-  const markWrapped=()=>summary.toggleAttribute('data-wrapped',agingBox.offsetTop>=totalsBox.offsetTop+totalsBox.offsetHeight);
   function render() {
     const owned=scoped();
     $('invoiceRows').setAttribute('aria-busy',String(!rows));
     $('invoiceUpdated').textContent=updatedLabel(snapshot?.observed_at, BUSINESS_TIME_ZONE);
-    if(!owned){paint($('invoiceTotals'),'');paint($('invoiceAging'),'');paint($('invoiceRows'),'<p>Updating…</p>');return;}
+    if(!owned){paint($('invoiceTotals'));paint($('invoiceAging'));paint($('invoiceRows'),paragraph('Updating…'));return;}
     const totals=invoiceSummary(owned);
     const hasOwedAmount = totals.unpaid > totals.unknown;
-    paint($('invoiceTotals'), `
-      <div class="invoice-total owed">
-        <span>Owed to DoctorCRE</span>
-        ${hasOwedAmount ? `<strong>${E(invoiceMoney(totals.owed))}</strong>`
-          : '<strong class="invoice-missing-amount">No invoice amounts recorded yet</strong>'}
-        <small>${totals.unpaid} unpaid</small>${hasOwedAmount ? missingNote(totals.unknown, 'without a recorded amount') : ''}
-      </div>
-      <div class="invoice-total"><span>Awaiting invoice</span><strong>${totals.awaiting}</strong></div>
-      <div class="invoice-total"><span>Paid</span><strong>${totals.paid}</strong></div>`);
-    const ceiling = Math.max(1, ...totals.buckets.map(bucket => bucket.amount));
-    paint($('invoiceAging'), totals.buckets.map(bucket => {
+    paint($('invoiceTotals'), '\n      ', element('span', { class: 'invoice-total owed' },
+      '\n        ', element('span', {}, 'Owed'),
+      '\n        ', hasOwedAmount ? element('strong', {}, invoiceMoney(totals.owed))
+        : element('strong', { class: 'invoice-missing-amount' }, 'No invoice amounts recorded yet'),
+      '\n        ', element('small', {}, `${totals.unpaid} unpaid`),
+      ...(hasOwedAmount ? missingNote(totals.unknown, 'without a recorded amount') : []), '\n      '));
+    paint($('invoiceAging'), ...totals.buckets.map(bucket => {
       const money = bucket.count > bucket.unknown ? invoiceMoney(bucket.amount) : '';
       const count = `${bucket.count} ${bucket.count===1?'invoice':'invoices'}${money ? missingAmounts(bucket.unknown) : ''}`;
-      return `<button class="invoice-chip invoice-age" data-age="${bucket.index}" data-invoice-key="age:${bucket.index}" aria-pressed="${age===bucket.index}"
-        aria-label="${E([bucket.label, money, count].filter(Boolean).join(', '))}" title="${E(count)}">
-        <span class="age-label">${bucket.label}<b class="age-count">${bucket.count}</b></span>
-        ${money ? `<strong>${E(money)}</strong>${missingNote(bucket.unknown, 'no amount')}` : ''}
-        <svg class="age-track" viewBox="0 0 100 3" preserveAspectRatio="none" aria-hidden="true"><rect class="age-base" width="100" height="3"/><rect class="age-fill" width="${bucket.amount / ceiling * 100}" height="3"/></svg>
-      </button>`;
-    }).join(''));
-    // The ResizeObserver reports a frame late; a reader right after this render must see the new row state.
-    markWrapped();
+      return element('button', {
+        class: 'invoice-chip invoice-age', 'data-age': bucket.index, 'data-invoice-key': `age:${bucket.index}`,
+        'aria-pressed': age === bucket.index, 'aria-label': [bucket.label, money, count].filter(Boolean).join(', '),
+        title: count,
+      }, '\n        ', element('span', { class: 'age-label' }, bucket.label, element('b', { class: 'age-count' }, String(bucket.count))),
+      '\n        ', ...(money ? [element('strong', {}, money), ...missingNote(bucket.unknown, 'no amount')] : []), '\n      ');
+    }));
     const term=$('invoiceSearch').value.trim().toLocaleLowerCase();
     const visible=owned.filter(row=>(status==='all'||row.status===status)&&(age===null||(row.status==='unpaid'&&row.bucket===age))&&row.name.toLocaleLowerCase().includes(term));
     $('invoiceCount').textContent=`Invoices · ${visible.length}`;$('invoiceFiltered').textContent=age===null?'':AGES[age];
-    paint($('invoiceRows'), visible.length ? visible.map(row => `
-      <button type="button" class="invoice-row ${row.status}${row.overdue?' overdue':''}" data-age="${row.bucket ?? ''}" data-invoice-key="${E(row.key)}" data-invoice="${E(row.key)}">
-        <span><strong>${E(row.name)}</strong><span class="invoice-sub">${E(ownerLabel(row.owner))}</span></span>
-        <span class="row-date">${row.invoiceDay ? E(invoiceDate(row.invoiceDay)) : ''}</span>
-        <span class="row-money">${row.amount === null ? "" : E(invoiceMoney(row.amount))}</span>
-        <span class="invoice-state">${statusLabel(row)}</span>
-        <span class="row-age">${row.age === null ? '' : `${row.age}<small>${row.status==='paid'?'days to payment':'days outstanding'}</small>`}</span>
-      </button>`).join('') : '<p>No invoices match</p>');
+    paint($('invoiceRows'), ...(visible.length ? visible.flatMap(row => {
+      const age = element('span', { class: 'row-age' });
+      if (row.age !== null) age.append(String(row.age), element('small', {}, 'days',
+        element('span', { class: 'row-age-tail' }, row.status === 'paid' ? ' to payment' : ' outstanding')));
+      const button = element('button', {
+        type: 'button', class: `invoice-row ${row.status}${row.overdue ? ' overdue' : ''}`, 'data-age': row.bucket ?? '',
+        'data-invoice-key': row.key, 'data-invoice': row.key,
+        ...(row.key === selected ? { 'aria-current': 'true' } : {}),
+      }, '\n        ', element('span', {}, element('strong', { title: row.name }, row.name),
+        element('span', { class: 'invoice-sub' }, ...(row.splitPending
+          ? [element('span', { class: 'invoice-split' }, SPLIT_PENDING), ' · '] : []), ownerLabel(row.owner))),
+      '\n        ', element('span', { class: 'row-date' }, row.invoiceDay ? invoiceDate(row.invoiceDay) : ''),
+      '\n        ', element('span', { class: 'row-money' }, row.amount === null ? '' : invoiceMoney(row.amount)),
+      '\n        ', element('span', { class: 'invoice-state' }, statusLabel(row)),
+      '\n        ', age, '\n      ');
+      return ['\n      ', button];
+    }) : [paragraph('No invoices match')]));
     $('allAges').setAttribute('aria-pressed',String(age===null));
     for(const button of $('invoiceTabs').querySelectorAll('[data-status]'))button.setAttribute('aria-pressed',String(button.dataset.status===status));
     if(selected)renderDetail();
@@ -159,7 +174,8 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     if(!row){closeDetail();return;}
     $('invoiceDetailTitle').textContent=row.name;
     paint($('invoiceDealAction'), /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(row.deal_id)
-      ? `<a data-invoice-key="deal:${E(row.key)}" href="/deals?deal=${E(encodeURIComponent(row.deal_id))}">Open deal</a>` : '<span>Deal unavailable</span>');
+      ? element('a', { 'data-invoice-key': `deal:${row.key}`, href: `/deals?deal=${encodeURIComponent(row.deal_id)}` }, 'Open deal')
+      : element('span', {}, 'Deal unavailable'));
     const docParams = new URLSearchParams({ deal: row.deal_id, invoice: row.key });
     if (pageParams.get('mode') === 'live') docParams.set('mode', 'live');
     const installments = rows.filter(entry => entry.deal_id === row.deal_id && entry.commission_id)
@@ -176,15 +192,19 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     $('invoiceDocAction').href = `/doc-chats?${docParams}#${new URLSearchParams({ question })}`;
     const commissionLabel = row.status === 'paid' ? 'Paid to DoctorCRE'
       : row.status === 'awaiting' ? 'DoctorCRE commission' : 'Owed to DoctorCRE';
-    paint($('invoiceDetailFacts'), `
-      <div class="invoice-detail-facts">
-        ${amount ? `<div><span>${commissionLabel}</span><strong>${E(amount)}</strong></div>` : ''}
-        <div><span>Status</span><strong class="invoice-status-value">${statusLabel(row)}</strong></div>
-        ${row.age === null ? '' : `<div><span>${row.status==='paid'?'Days to payment':'Days outstanding'}</span><strong>${row.age}</strong></div>`}
-      </div>`);
-    paint($('invoiceTimeline'),[['Closed',row.closed_on],['Invoiced',row.invoiceDay],['Paid',row.received_on]].map(([label,day])=>`<div class="invoice-milestone${day?' done':''}"><strong>${label}</strong>${day?`<time datetime="${day}">${invoiceDate(day)}</time>`:''}</div>`).join(''));
+    const fact = (label, value, attributes = {}) =>
+      element('div', {}, element('span', {}, label), element('strong', attributes, String(value)));
+    paint($('invoiceDetailFacts'), '\n      ', element('div', { class: 'invoice-detail-facts' },
+      '\n        ', ...(amount ? [fact(commissionLabel, amount)] : []),
+      '\n        ', fact('Status', statusLabel(row), { class: 'invoice-status-value' }),
+      '\n        ', ...(row.age === null ? [] : [fact(row.status === 'paid' ? 'Days to payment' : 'Days outstanding', row.age)]),
+      '\n      '), ...(row.splitPending ? [element('p', { class: 'invoice-split' }, SPLIT_PENDING)] : []));
+    paint($('invoiceTimeline'), ...[['Closed', row.closed_on], ['Invoiced', row.invoiceDay], ['Paid', row.received_on]]
+      .map(([label, day]) => element('div', { class: day ? 'invoice-milestone done' : 'invoice-milestone' },
+        element('strong', {}, label), ...(day ? [element('time', { datetime: day }, invoiceDate(day))] : []))));
     $('invoiceActivity').textContent=row.status==='paid'?`Payment recorded ${invoiceDate(row.received_on)}.`:row.status==='awaiting'?'Waiting for an invoice date.':row.overdue?`Payment due ${invoiceDate(row.due_on)}.`:`Invoiced ${invoiceDate(row.invoiceDay)}.`;
-    paint($('invoiceOriginalFacts'),[['Installment',installment],['Owner',ownerLabel(row.owner)],['Closed',row.closed_on && invoiceDate(row.closed_on)],['Invoiced',row.invoiceDay && invoiceDate(row.invoiceDay)],['Commission',amount],['Due',due],['Paid',row.received_on && invoiceDate(row.received_on)]].filter(([,value])=>value).map(([label,value])=>`<dt>${label}</dt><dd>${E(value)}</dd>`).join(''));
+    paint($('invoiceOriginalFacts'), ...[['Installment',installment],['Owner',ownerLabel(row.owner)],['Closed',row.closed_on && invoiceDate(row.closed_on)],['Invoiced',row.invoiceDay && invoiceDate(row.invoiceDay)],['Commission',amount],['Due',due],['Paid',row.received_on && invoiceDate(row.received_on)]]
+      .filter(([, value]) => value).flatMap(([label, value]) => [element('dt', {}, label), element('dd', {}, String(value))]));
     $('invoicePayment').hidden=!row.canMarkPaid;
     $('invoicePaidDate').min=row.invoiceDay || '';$('invoicePaidDate').max=today();
     const intent=invoiceStates.get(row.key)?.pending;
@@ -195,20 +215,62 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     $('markInvoicePaid').textContent=intent && !sending?'Retry payment':'Mark paid';
     if(intent){$('invoicePaymentNotice').hidden=false;$('invoicePaymentNotice').textContent=sending?'Confirming payment…':'Payment confirmation pending.';}
     else $('invoicePaymentNotice').hidden=true;
+    renderInstallment(row.deal_id);
   }
+  function renderInstallment(deal) {
+    const writable = client.recordCommissionInstallment && snapshot?.invoice_status_by_deal?.[deal];
+    const current = writable ? deal : null;
+    if (current === installmentDeal) return;
+    installmentDeal = current;
+    const host = $('invoiceInstallment');
+    if (!current) {
+      host.replaceChildren();
+      return;
+    }
+    mountCommissionInstallment(host, {
+      client, deal, today,
+      baseVersion: () => invoiceInstallmentVersion(rows ?? [], deal),
+      onSaved: id => {
+        savedInstallment = { deal, id };
+        void auto.revalidate();
+      },
+      onConflict: () => void auto.revalidate(),
+    });
+  }
+  // A computer keeps the table beside the drawer; a phone or small touch screen gives the drawer the screen.
+  const beside=window.matchMedia?.('(min-width: 1024px)');
+  const listening=new window.AbortController();
+  const showDetail=()=>beside?.matches ? $('invoiceDetail').show() : $('invoiceDetail').showModal();
+  const rowButton=key=>[...$('invoiceRows').querySelectorAll('[data-invoice]')].find(node=>node.dataset.invoice===key);
   function openDetail(key,element) {
+    const switching=$('invoiceDetail').open;
+    if(!switching || selected!==key){$('invoicePaidDate').value=today();$('invoiceOriginal').open=false;$('invoicePaymentNotice').hidden=true;}
     selected=key;opener=element || document.activeElement;
-    $('invoicePaidDate').value=today();$('invoiceOriginal').open=false;$('invoicePaymentNotice').hidden=true;
-    renderDetail();$('invoiceDetail').showModal();
+    render();
+    if(!switching)showDetail();
+    rowButton(key)?.scrollIntoView?.({block:'nearest'});
   }
   function returnFocus(){
     if(!selected)return;
     const key=selected;selected=null;
-    const button=[...$('invoiceRows').querySelectorAll('[data-invoice]')].find(node=>node.dataset.invoice===key);
-    focusVisible(button || opener);
+    installmentDeal = null;
+    $('invoiceInstallment').replaceChildren();
+    render();
+    focusVisible(rowButton(key) || opener);
   }
   function closeDetail(){ $('invoiceDetail').close();returnFocus(); }
   onDialogClosed($('invoiceDetail'),returnFocus);
+  // Rows scroll under the column names, whose height follows how the totals wrap, so that height is the table's scroll padding.
+  const columnHead=document.querySelector('.invoice-column-head');
+  const columnHeadSize=window.ResizeObserver?new window.ResizeObserver(()=>columnHead.parentElement.style.setProperty('--invoice-head-size',`${columnHead.getBoundingClientRect().height}px`)):null;
+  columnHeadSize?.observe(columnHead,{box:'border-box'});
+  // Crossing the computer width moves an open drawer between beside the table and over it.
+  beside?.addEventListener('change',()=>{if(!$('invoiceDetail').open)return;$('invoiceDetail').close();showDetail();},{signal:listening.signal});
+  // Escape closes a drawer open beside the table, as it closes one over it; in the search field it clears the search.
+  document.addEventListener('keydown',event=>{
+    const detail=$('invoiceDetail');
+    if(event.key==='Escape'&&detail.open&&!detail.matches(':modal')&&!event.target.closest?.('#appToolsSlot'))closeDetail();
+  },{signal:listening.signal});
   $('closeInvoiceDetail').addEventListener('click',closeDetail);
   $('invoiceRows').addEventListener('click',event=>{const button=event.target.closest('[data-invoice]');if(button)openDetail(button.dataset.invoice,button);});
   $('invoiceTabs').addEventListener('click',event=>{const button=event.target.closest('[data-status]');if(button){status=button.dataset.status;if(['paid','awaiting'].includes(status))age=null;render();}});
@@ -223,22 +285,33 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
       if (disposed || signal?.aborted) return;
       if (!validInvoiceTracker(next)) throw new Error('Invalid invoice snapshot');
       loadPayments(next.actor);
+      const selectedDeal = rows?.find(row => row.key === selected)?.deal_id;
       applyRead(next, sequence);
+      selectSavedInstallment(selectedDeal);
       $('invoiceNotice').hidden = true;
       const owner=$('invoiceOwner').value;const owners=[...new Set([...rows.map(row=>row.owner),owner].filter(Boolean))].sort();
-      const options='<option value="">Everyone</option>'+owners.map(value=>`<option value="${E(value)}">${E(ownerLabel(value))}</option>`).join('');
-      if($('invoiceOwner').innerHTML!==options){$('invoiceOwner').innerHTML=options;$('invoiceOwner').value=owner;}
+      const options = [element('option', { value: '' }, 'All owners'),
+        ...owners.map(value => element('option', { value }, ownerLabel(value)))];
+      if (paint($('invoiceOwner'), ...options)) $('invoiceOwner').value = owner;
       render();
     }catch(error){if(disposed||signal?.aborted)return;$('invoiceNotice').hidden=false;
       const signedOut=[401,403].includes(error?.status);
       const returnTo = invoiceReturnPath(pageParams) ?? '/invoices';
-      $('invoiceNotice').innerHTML=signedOut?`<a href="/auth/login?return_to=${encodeURIComponent(returnTo)}">Sign in</a>`:'Invoices temporarily unavailable';
+      $('invoiceNotice').replaceChildren(signedOut
+        ? element('a', { href: `/auth/login?return_to=${encodeURIComponent(returnTo)}` }, 'Sign in')
+        : 'Invoices temporarily unavailable');
       if(signedOut){snapshot=null;rows=null;invoiceStates.clear();paymentStore=null;closeDetail();render();}
-      else if(!rows){$('invoiceRows').innerHTML='<p>Invoices unavailable</p>';$('invoiceRows').setAttribute('aria-busy','false');}
+      else if(!rows){$('invoiceRows').replaceChildren(paragraph('Invoices unavailable'));$('invoiceRows').setAttribute('aria-busy','false');}
     }
   }
+  function selectSavedInstallment(deal) {
+    const installment = savedInstallment;
+    if (!installment || !rows.some(row => row.key === installment.id)) return;
+    savedInstallment = null;
+    if (installment.deal === deal && !rows.some(row => row.key === selected)) selected = installment.id;
+  }
   const liveRefresh = mountLiveRefresh({ document, subscribe: subscribeLive, keys: ['invoices'], refresh });
-  const auto = mountAutoRefresh({ document, window, refresh: liveRefresh.refresh, intervalMs });
+  const auto = mountAutoRefresh({ document, window, refresh: liveRefresh.refresh, periodic: false });
   $('refreshInvoices').addEventListener('click',()=>auto.refresh());
   $('invoicePayment').addEventListener('submit',async event=>{
     event.preventDefault();const row=rows?.find(row=>row.key===selected);
@@ -314,10 +387,8 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     renderDetail();
     if(refusalMessage){$('invoicePaymentNotice').hidden=false;$('invoicePaymentNotice').textContent=refusalMessage;}
   });
-  const rowWatch=window.ResizeObserver&&new window.ResizeObserver(markWrapped);
-  rowWatch?.observe(summary);rowWatch?.observe(totalsBox);
   render();const ready=auto.refresh();
-  return {ready,refresh:()=>auto.refresh(),dispose(){disposed=true;liveRefresh.dispose();auto.dispose();rowWatch?.disconnect();}};
+  return {ready,refresh:()=>auto.refresh(),dispose(){disposed=true;listening.abort();columnHeadSize?.disconnect();liveRefresh.dispose();auto.dispose();}};
 }
 if(typeof document!=='undefined'&&document.getElementById('invoiceRows')){
   const boot=resolveDealroomBoot(window.location);

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import test from "node:test";
 
 function object(path: string): Record<string, unknown> {
@@ -43,8 +43,22 @@ test("each staged project inherits every standard strict flag", () => {
 test("the check keeps Knip unconditional, dependencies exact and Node 26 mandatory", () => {
   const pkg = object("package.json");
   assert.ok(typeof pkg.scripts === "object" && pkg.scripts !== null && "check" in pkg.scripts);
-  assert.ok(typeof pkg.scripts.check === "string");
-  assert.match(pkg.scripts.check, / && knip && /);
+  assert.equal(pkg.scripts.check, "npm run check:probe && npm run check:static && npm run check:unit");
+  assert.ok("check:probe" in pkg.scripts);
+  assert.equal(
+    pkg.scripts["check:probe"],
+    "if [ -f ../scripts/code-probe/code-probe.mjs ] && git rev-parse --verify -q origin/main >/dev/null 2>&1; then npm --prefix .. run probe:diff; fi",
+  );
+  if (existsSync(new URL("../../scripts/code-probe/code-probe.mjs", import.meta.url))) {
+    const root = object("../package.json");
+    assert.ok(typeof root.scripts === "object" && root.scripts !== null && "check" in root.scripts);
+    assert.equal(
+      root.scripts.check,
+      "npm run probe:diff && npm run check:engine && npm --prefix app run check:static && npm --prefix app run check:unit",
+    );
+  }
+  assert.ok("check:static" in pkg.scripts && typeof pkg.scripts["check:static"] === "string");
+  assert.match(pkg.scripts["check:static"], / && knip && /);
   assert.ok(typeof pkg.engines === "object" && pkg.engines !== null && "node" in pkg.engines);
   assert.equal(pkg.engines.node, ">=26");
   for (const section of [pkg.dependencies, pkg.devDependencies]) {

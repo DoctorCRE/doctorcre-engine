@@ -2,45 +2,64 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { chromium } from './browser-harness.mjs';
+import { ownedFixtureServer } from './fixture-probe.ts';
 
 const root = new URL('../', import.meta.url);
 const now = new Date('2026-10-01T15:00:00Z');
 
-test('Deals board badges show the engine reason in both scopes', async t => {
+test('Deals cards show urgent pills and the attention list keeps every reason', async t => {
+  const server = await ownedFixtureServer(); t.after(() => server.close());
   const browser = await chromium.launch(); t.after(() => browser.close());
   const page = await browser.newPage({ timezoneId: 'America/Chicago', reducedMotion: 'reduce' });
-  await page.clock.install({ time: now });
-  const seed = JSON.parse(await readFile(new URL('data/board-seed.json', root), 'utf8'));
-  seed.deals.forEach((deal, i) => Object.assign(deal, { id: `synthetic-review-${i}`, phase: 'Research', owner: i % 2 ? 'dell' : 'joe', attention: null,
-    operating_state: 'active', workspace_kind: 'team', account_client_id: null, outcome: null, invoiced_on: null,
-    next_step: 'Confirm synthetic appointment', next_date: '2026-10-20', last_touch: null }));
-  Object.assign(seed.deals[0], { next_date: '2026-09-30', attention: { reason: 'A next step is late.', since: '2026-10-01' } });
-  Object.assign(seed.deals[1], { next_date: '2026-09-29', attention: { reason: 'A next step is late.', since: '2026-09-30' } });
-  Object.assign(seed.deals[2], { next_date: '2026-10-01', needs_attention: true });
-  Object.assign(seed.deals[3], { next_date: null, next_step: '' });
-  Object.assign(seed.deals[4], { next_date: null, updated_at: '2026-10-01T14:00:00Z' });
-  Object.assign(seed.deals[5], { next_date: '2026-09-01', operating_state: 'parked' });
-  Object.assign(seed.deals[6], { next_date: '2026-09-01', phase: 'Closed' });
-  seed.deals.unshift(...Array.from({ length: 5 }, (_, i) => ({ ...seed.deals[8], id: `synthetic-national-${i}`, name: `Demo National ${i}`, next_date: i === 0 ? '2026-09-01' : '2026-10-20' })));
-  seed.deals.forEach(deal => { deal.items = deal.next_step ? [{id:`demo-item-${deal.id}`,title:'Review sample item',status:'open',due_on:deal.next_date,bullets:[]}] : []; });
+  await page.clock.setFixedTime(now);
+  const lateStep = 'A next step is late.';
+  const replyReason = 'A client or broker email has had no answer for 2 working days.';
+  const cases = [
+    { id: 'soon', reason: lateStep, pill: { label: 'Date in 3d', reason: 'Critical date due 2026-10-04.' } },
+    { id: 'today', reason: lateStep, pill: { label: 'Date today', reason: 'Critical date due 2026-10-01.' } },
+    { id: 'overdue', reason: lateStep, pill: { label: 'Date overdue', reason: 'Critical date due 2026-09-30.' } },
+    { id: 'reply', reason: lateStep, pill: { label: 'Reply due', reason: replyReason } },
+    { id: 'late-step', reason: lateStep },
+    { id: 'no-step', reason: 'This deal has no next step and no suggestion.' },
+    { id: 'suggestion', reason: 'A suggestion has waited 2 days.' },
+    { id: 'quiet', reason: 'Nothing has happened for 14 days.' },
+  ];
   const errors = []; page.on('pageerror', error => errors.push(error.message));
-  await page.route('**/*', async route => {
-    const url = new URL(route.request().url());
-    if (url.origin !== 'http://localhost') return route.abort();
-    if (url.pathname === '/data/board-seed.json') return route.fulfill({ json: seed });
-    if (url.pathname.startsWith('/api/') || url.pathname === '/app-release') return route.fulfill({ json: {} });
-    const file = url.pathname === '/deals' ? 'pipeline.html' : url.pathname.slice(1);
-    try { return route.fulfill({ body: await readFile(new URL(file, root)), contentType: /\.m?js$/.test(file) ? 'text/javascript' : file.endsWith('.css') ? 'text/css' : file.endsWith('.json') ? 'application/json' : 'text/html' }); }
-    catch { return route.fulfill({ status: 404, body: '' }); }
+  await page.route('**/api/**', route => route.fulfill({ json: {} }));
+  await page.route('**/data/board-seed.json', async route => {
+    const seed = await (await route.fetch()).json();
+    seed.deals = seed.deals.slice(0, 5).concat(cases.map(({ id, reason, pill }) => ({
+      id, name: `Example ${id}`, phase: 'Research', owner: 'joe',
+      operating_state: 'active', workspace_kind: 'team',
+      attention: { reason, since: '2026-10-01' }, card_attention: pill ?? null,
+    })));
+    seed.deals.push({
+      id: 'parked', name: 'Example Parked', phase: 'Research', owner: 'joe',
+      operating_state: 'parked', parking_reason: 'client_paused', workspace_kind: 'team',
+    });
+    await route.fulfill({ json: seed });
   });
-  await page.goto('http://localhost/deals?view=board');
-  await page.locator('.kanban-card').first().waitFor();
-  const badges = await page.locator('.kanban-column').getByRole('button', { name: /^Needs attention:/ }).count();
-  await page.getByRole('button', { name: 'Joe', exact: true }).click();
-  const myBadges = await page.locator('.kanban-column').getByRole('button', { name: /^Needs attention:/ }).count();
-  assert.equal(badges, 2, 'a stored flag alone shows no badge');
-  assert.equal(myBadges, 1);
-  assert.equal(await page.getByRole('button', { name: 'Needs attention: A next step is late.', exact: true }).count(), 1);
+  await page.goto(`${server.origin}/deals?view=board&mode=fixture`);
+  const card = id => page.locator(`#kanban article[data-id="${id}"]`);
+  await card('soon').waitFor();
+  for (const { id, pill } of cases) {
+    assert.equal(await card(id).count(), 1);
+    const badges = card(id).locator('.deal-board-badge');
+    assert.deepEqual(await badges.allTextContents(), pill ? [pill.label] : [], id);
+    if (pill) assert.equal(await badges.getAttribute('title'), pill.reason);
+  }
+  await page.getByRole('button', { name: 'Parked', exact: true }).click();
+  assert.equal(await card('parked').locator('.deal-board-badge').textContent(), 'Client paused');
+
+  const attention = page.getByRole('button', { name: 'Needs attention', exact: true });
+  await attention.click();
+  assert.equal(await attention.getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.locator('#kanban .deal-row').count(), cases.length);
+  for (const { id, reason } of cases) {
+    assert.equal(await card(id).locator('.deal-attention-reason').textContent(), reason);
+  }
+  await attention.click();
+  assert.equal(await attention.getAttribute('aria-pressed'), 'false');
   assert.deepEqual(errors, []);
 });
 

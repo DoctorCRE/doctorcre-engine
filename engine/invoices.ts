@@ -2,7 +2,9 @@ import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
 import type { InvoiceTracker } from "../shared/invoices.ts";
 import { answer, answerNextRead, checkFields, refuse } from "./answer.ts";
+import { trackerInvoiceStatus } from "./deals/invoice.ts";
 import { selectNextDeals } from "./deals/next-board.ts";
+import { invoiceFactsOf } from "./deals/next-read.ts";
 import type { DB } from "./next-database.d.ts";
 import { asText, type DatabaseEnv, type Reader } from "./reader.ts";
 
@@ -52,6 +54,7 @@ function nextInvoiceEntries(db: Transaction<DB>) {
 	return db
 		.selectFrom(deals)
 		.leftJoin("commission_payment as p", "p.deal_id", "d.id")
+		.leftJoin("deal_invoice as i", "i.payment_id", "p.id")
 		.where((eb) =>
 			eb.or([
 				eb("d.invoiced_on", "is not", null),
@@ -75,12 +78,12 @@ function nextInvoiceEntries(db: Transaction<DB>) {
 			eb
 				.case()
 				.when(
-					eb.and([eb("p.id", "is not", null), eb("p.invoiced_on", "is", null)]),
+					eb.and([eb("p.id", "is not", null), eb("i.invoiced_on", "is", null)]),
 				)
 				.then("expected")
 				.when("p.received_on", "is not", null)
 				.then("received")
-				.when("p.invoiced_on", "is not", null)
+				.when("i.invoiced_on", "is not", null)
 				.then("invoiced")
 				.end()
 				.as("status"),
@@ -88,7 +91,7 @@ function nextInvoiceEntries(db: Transaction<DB>) {
 				where ch.table_name = 'commission_payment' and ch.record = jsonb_build_object('id', p.id))`.as(
 				"base_version",
 			),
-			asText(eb.ref("p.invoiced_on")).as("commission_invoiced_on"),
+			asText(eb.ref("i.invoiced_on")).as("commission_invoiced_on"),
 			asText(eb.ref("p.received_on")).as("received_on"),
 			asText(eb.ref("p.due_on")).as("due_on"),
 			asText(sql`current_date`).as("as_of"),
@@ -118,7 +121,19 @@ async function readNextInvoiceTracker(
 	db: Transaction<DB>,
 	partner: string,
 ): ReturnType<typeof readInvoiceTracker> {
-	return trackerAnswer(partner, await nextInvoiceEntries(db).execute());
+	const rows = await nextInvoiceEntries(db)
+		.select((eb) => invoiceFactsOf(eb.ref("d.id")).as("invoice_facts"))
+		.execute();
+	const statuses = new Map<string, ReturnType<typeof trackerInvoiceStatus>>();
+	const entries = rows.map(({ invoice_facts, ...entry }) => {
+		if (!statuses.has(entry.deal_id))
+			statuses.set(entry.deal_id, trackerInvoiceStatus(invoice_facts));
+		return entry;
+	});
+	return {
+		...trackerAnswer(partner, entries),
+		invoice_status_by_deal: Object.fromEntries(statuses),
+	};
 }
 
 export const invoices = new Hono<

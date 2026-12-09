@@ -1,4 +1,7 @@
+import { domElements, domChildren as childNodes } from "./navigation.js";
 import { mountMarketMap } from "./market-map-shell.js";
+import { BIVARIATE_GRID, classifyBivariateCell } from "./ui-bivariate-palette.generated.js";
+import { leadMarket } from "./leads-model.js";
 
 // The partners' 19 markets by their Census places: Daphne and Fairhope stand for the
 // Eastern Shore; 30A / Santa Rosa Beach has no place and lies inside this frame.
@@ -17,15 +20,15 @@ export function marketLocation(lead, places) {
     Math.abs(position[0]) <= 180 && Math.abs(position[1]) <= 90 && position.some(value => value !== 0) ? place : null;
 }
 export function marketFeatures(groups) {
-  return { type: "FeatureCollection", features: groups.flatMap(group => group.locations.map(({ place, leadIds }) =>
-    ({ type: "Feature", id: place.id, properties: { key: group.key, place: place.name, count: leadIds.length, leadIds },
+  return { type: "FeatureCollection", features: groups.flatMap(group => group.locations.map(({ place, leadIds, actionCount }) =>
+    ({ type: "Feature", id: place.id, properties: { key: group.key, place: place.name, count: leadIds.length, leadIds, actionCount },
       geometry: { type: "Point", coordinates: place.position } }))) };
 }
+const TERRITORY_SHAPES = "/data/leads-territory.geojson", MARKET_PLACES = "/data/leads-market-locations.json";
+const readJson = (fetchImpl, path, signal) => fetchImpl(path, { signal }).then(r => { if (!r.ok) throw new Error("Map unavailable"); return r.json(); });
 export async function mountTerritoryMap(root, selectLead, { signal, markets = operatingTerritory, padding = 32, describeLead = id => id, loadMapLibre, fetchImpl = fetch } = {}) {
-  const [geometry, places] = await Promise.all([
-    fetchImpl("/data/leads-territory.geojson", { signal }).then(r => { if (!r.ok) throw new Error("Map unavailable"); return r.json(); }),
-    fetchImpl("/data/leads-market-locations.json", { signal }).then(r => { if (!r.ok) throw new Error("Map unavailable"); return r.json(); }),
-  ]);
+  const { el } = domElements(root.ownerDocument);
+  const [geometry, places] = await Promise.all([readJson(fetchImpl, TERRITORY_SHAPES, signal), readJson(fetchImpl, MARKET_PLACES, signal)]);
   // The map paints from the page's colour tokens so it follows the theme; with no
   // stylesheet it paints nothing rather than inventing a colour.
   const doc = root.ownerDocument, view = doc.defaultView;
@@ -53,7 +56,10 @@ export async function mountTerritoryMap(root, selectLead, { signal, markets = op
   const refit = () => { if (framed) map.fitBounds(bounds, { padding, duration: 0 }); };
   if (bounds) { refit(); map.on("resize", refit); }
   // The paint reads theme tokens once; a theme switch repaints in place.
-  const themes = view && new view.MutationObserver(() => { for (const [layer, property, name] of paint) map.setPaintProperty(layer, property, token(name)); });
+  const themes = view && new view.MutationObserver((changes) => {
+    for (const [layer, property, name] of paint) map.setPaintProperty(layer, property, token(name));
+    if (changes.some(change => change.attributeName === "data-color-assist")) draw();
+  });
   themes?.observe(doc.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-color-assist"] });
   function closePreview() {
     if (!preview) return;
@@ -74,7 +80,9 @@ export async function mountTerritoryMap(root, selectLead, { signal, markets = op
     const members = [...new Set(item.features.flatMap(feature => feature.properties.leadIds))];
     const names = places.filter(place => item.features.some(feature => feature.id === place.id)).map(place => `${place.name}, ${place.state}`);
     const count = doc.createElement("strong"), precision = doc.createElement("small"), leads = doc.createElement("div");
-    count.textContent = `${members.length} ${members.length === 1 ? "lead" : "leads"} · ${names.join(" · ")}`;
+    const actionCount = actionTotal(item);
+    const action = actionCount > 0 ? ` · ${actionCount} need action` : "";
+    count.textContent = `${members.length} ${members.length === 1 ? "lead" : "leads"} · ${names.join(" · ")}${action}`;
     precision.textContent = "Market area only";
     leads.textContent = members.slice(0, 3).map(describeLead).join(" · ");
     if (members.length > 3) leads.textContent += ` · +${members.length - 3} more`;
@@ -138,9 +146,11 @@ export async function mountTerritoryMap(root, selectLead, { signal, markets = op
   // A marker shows its lead count. Markers that would touch merge, and a click zooms
   // in to them; a marker of one place also shows the place's name where it has room.
   const total = ({ features }) => features.reduce((sum, feature) => sum + feature.properties.count, 0);
-  function label(button, cluster) {
+  const actionTotal = ({ features }) => features.reduce((sum, feature) => sum + feature.properties.actionCount, 0);
+  function label(button, cluster, cellLabel = "C3") {
     const count = doc.createElement("b");
     count.textContent = total(cluster);
+    count.dataset.bivLabel = cellLabel;
     if (!cluster.named) return button.replaceChildren(count);
     const name = doc.createElement("span");
     name.textContent = cluster.features[0].properties.place;
@@ -212,6 +222,7 @@ export async function mountTerritoryMap(root, selectLead, { signal, markets = op
     const clusters = nameWhereRoom(mergeTouching(marketFeatures(latest).features.sort((a, b) => b.properties.count - a.properties.count)
       .map(feature => ({ position: map.project(feature.geometry.coordinates), features: [feature], named: false }))).sort((a, b) => total(b) - total(a)));
     probe.remove();
+    const maxClusterTotal = clusters.length ? total(clusters[0]) : 0;
     const keys = new Set(clusters.map(c => c.features.map(f=>f.id).sort().join("/")));
     for (const [key,item] of markers) if (!keys.has(key)) { if (preview?.item === item) closePreview(); item.marker.remove(); markers.delete(key); }
     for (const cluster of clusters) {
@@ -241,8 +252,13 @@ export async function mountTerritoryMap(root, selectLead, { signal, markets = op
       }
       item.features=cluster.features;
       const title=cluster.features.map(f=>`${f.properties.key}: ${f.properties.count}`).join(" · ");
-      label(item.button, cluster);
-      item.button.setAttribute("aria-label",new Set(cluster.features.map(feature => feature.id)).size>1 && map.getZoom()<11?`Zoom to markets · ${title}`:`${title} leads`);
+      const volume = total(cluster);
+      const actionCount = actionTotal(cluster);
+      const cell = classifyBivariateCell(volume, maxClusterTotal, actionCount / volume);
+      item.button.dataset.biv = cell.code;
+      label(item.button, cluster, cell.label);
+      const name = new Set(cluster.features.map(feature => feature.id)).size > 1 && map.getZoom() < 11 ? `Zoom to markets · ${title}` : `${title} leads`;
+      item.button.setAttribute("aria-label", `${name} · ${actionCount} need action`);
       const leadIds = cluster.features.flatMap(f => f.properties.leadIds);
       item.button.dataset.leadIds = JSON.stringify(leadIds);
       item.button.setAttribute("aria-pressed",String(leadIds.includes(selected)));
@@ -261,7 +277,69 @@ export async function mountTerritoryMap(root, selectLead, { signal, markets = op
       if (signal?.aborted) aborted();
     });
   } catch (error) { root.removeEventListener("mouseleave", leavePreview); doc.removeEventListener("keydown", dismissPreview); closePreview(); map.off("movestart", closePreview); map.off("moveend", draw); map.off("resize", refit); themes?.disconnect(); shell.destroy(); throw error; }
+  const legend = doc.createElement("div");
+  legend.className = "territory-legend";
+  legend.setAttribute("role", "img");
+  legend.setAttribute("aria-label", "More leads from left to right. Higher share needing action from bottom to top.");
+  legend.replaceChildren(
+    ...childNodes([
+      el("span", { class: "territory-legend-y" }, "Need action"),
+      "\n    ", el("div", { class: "territory-legend-grid" },
+        BIVARIATE_GRID.map((code) =>
+          el("span", { "data-biv": code }, el("span", { class: "territory-legend-code" }, code.toUpperCase())),
+        ),
+      ),
+      "\n    ", el("span", { class: "territory-legend-x" }, "More leads"),
+    ]),
+  );
+  root.after(legend);
   return { resize() { map.resize(); }, locate(lead) { return marketLocation(lead, places); },
     update(groups, leadId) { latest=groups;selected=leadId;draw(); },
-    dispose() {root.removeEventListener("mouseleave",leavePreview);doc.removeEventListener("keydown",dismissPreview);closePreview();closePicker(false);map.off("movestart",closePreview);map.off("moveend",draw);map.off("resize",refit);themes?.disconnect();for(const item of markers.values())item.marker.remove();shell.destroy();} };
+    dispose() {root.removeEventListener("mouseleave",leavePreview);doc.removeEventListener("keydown",dismissPreview);closePreview();closePicker(false);legend.remove();map.off("movestart",closePreview);map.off("moveend",draw);map.off("resize",refit);themes?.disconnect();for(const item of markers.values())item.marker.remove();shell.destroy();} };
+}
+
+// A lead's general location: the territory's own shapes drawn as a still picture with the lead's
+// market marked, read once from the App's static data, so it needs no map library or tiles.
+const territoryReads = new WeakMap();
+function readTerritory(fetchImpl) {
+  let read = territoryReads.get(fetchImpl);
+  if (!read) {
+    read = Promise.all([readJson(fetchImpl, TERRITORY_SHAPES), readJson(fetchImpl, MARKET_PLACES)]).then(([geometry, places]) => ({ geometry, places }));
+    read.catch(() => territoryReads.delete(fetchImpl));
+    territoryReads.set(fetchImpl, read);
+  }
+  return read;
+}
+function locationFrame(places, place) {
+  const points = [...operatingTerritory.map(market => marketLocation(market, places)).filter(Boolean), place].map(item => item.position);
+  const lons = points.map(([lon]) => lon), lats = points.map(([, lat]) => lat), pad = .35;
+  return { west: Math.min(...lons) - pad, east: Math.max(...lons) + pad, south: Math.min(...lats) - pad, north: Math.max(...lats) + pad };
+}
+function locationPicture(doc, geometry, frame, place) {
+  const scale = 100, squeeze = Math.cos(((frame.north + frame.south) / 2) * Math.PI / 180);
+  const width = (frame.east - frame.west) * squeeze * scale, height = (frame.north - frame.south) * scale;
+  const project = ([lon, lat]) => `${((lon - frame.west) * squeeze * scale).toFixed(1)} ${((frame.north - lat) * scale).toFixed(1)}`;
+  const { svg } = domElements(doc);
+  const picture = svg("svg", { viewBox: `0 0 ${width.toFixed(1)} ${height.toFixed(1)}`, class: "lead-location-map", role: "img", "aria-label": `${place.name}, ${place.state} on the territory map` });
+  picture.append(svg("rect", { class: "water", width: width.toFixed(1), height: height.toFixed(1) }));
+  const inFrame = rings => rings.flat().some(([lon, lat]) => lon >= frame.west - 2 && lon <= frame.east + 2 && lat >= frame.south - 2 && lat <= frame.north + 2);
+  for (const feature of geometry.features) {
+    const polygons = feature.geometry.type === "Polygon" ? [feature.geometry.coordinates] : feature.geometry.coordinates;
+    const shown = polygons.filter(inFrame);
+    if (!shown.length) continue;
+    const d = shown.flatMap(rings => rings.map(ring => `M${ring.map(project).join("L")}Z`)).join("");
+    picture.append(svg("path", { class: feature.properties.role === "territory" ? "land" : "context", d }));
+  }
+  const [x, y] = project(place.position).split(" ").map(Number);
+  picture.append(svg("circle", { class: "area", cx: x, cy: y, r: 22 }), svg("circle", { class: "spot", cx: x, cy: y, r: 6 }));
+  return picture;
+}
+export async function renderLeadLocation(root, lead, { fetchImpl = fetch } = {}) {
+  const { geometry, places } = await readTerritory(fetchImpl);
+  const doc = root.ownerDocument, { el } = domElements(doc);
+  const place = marketLocation(lead, places), market = leadMarket(lead);
+  root.replaceChildren(...childNodes(place
+    ? [locationPicture(doc, geometry, locationFrame(places, place), place), el("p", null, `${place.name}, ${place.state}`, el("small", null, " · Market area only"))]
+    : [el("p", { class: "empty" }, ...(market ? [market, el("small", null, " · Can't be shown on the map")] : ["Market not recorded"]))]));
+  return place;
 }

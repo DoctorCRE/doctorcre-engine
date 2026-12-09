@@ -1,4 +1,5 @@
 import type { LiveFrame, LiveNoticeFrame } from "../../../shared/live.ts";
+import { reportAppFailure } from "./failure-report.ts";
 
 const IDLE_MS = 30 * 60_000;
 const PING_MS = 30_000;
@@ -10,33 +11,78 @@ const directory = ["clients", "vendors", "relationships", "contact-reasons", "se
 const dealViews = ["deals-board", "deal", "pipeline", "home-deals", "home-drop-reasons"] as const;
 const invoiceViews = ["invoices", "deal"] as const;
 const tours = ["calendar", "home-tours", "deal"] as const;
+const leadViews = ["leads", "home-leads"] as const;
 
 const topics = {
-  deal: [...dealViews, "home-inbox", "search"],
-  lead: ["leads", "home-leads", "home-inbox", "search", "contact-reasons"],
-  candidate: ["leads", "home-leads", "search"],
-  party: [...directory, "leads", "deals-board", "deal"],
-  party_company: directory,
-  party_email: directory,
+  deal: [
+    ...dealViews,
+    ...leadViews,
+    "home-inbox",
+    "search",
+    "invoices",
+    "home-coming-up",
+    "home-tours",
+    "calendar",
+    "home-meetings",
+    "relationships",
+  ],
+  lead: [...leadViews, "home-inbox", "search", "contact-reasons", "home-deals", "relationships"],
+  candidate: [...leadViews, "search"],
+  party: [...directory, "leads", "deals-board", "deal", "calendar", "home-inbox", "home-meetings", "pipeline"],
+  party_company: [...directory, "calendar", "home-meetings", "leads"],
+  party_email: [...directory, "calendar", "home-meetings", "leads"],
   party_link: directory,
-  party_phone: directory,
-  client: ["clients", "deal", "search"],
-  activity: ["home-inbox", "deal", "relationships", "contact-reasons", "search"],
-  next_step: ["home-inbox", "home-deals", "calendar", "deals-board", "deal", "pipeline", "contact-reasons", "leads"],
-  email: ["home-inbox", "deal", "search"],
+  party_phone: [...directory, "leads"],
+  party_specialty: ["search", "leads"],
+  specialty: ["search", "leads"],
+  outside_id: ["search", "leads"],
+  client: ["clients", "deal", "search", "calendar", "pipeline", "relationships", ...leadViews],
+  do_not_contact: leadViews,
+  client_brand: ["home-deals", "search"],
+  national_account: ["home-deals", "search"],
+  activity: [
+    "home-inbox",
+    "deal",
+    "relationships",
+    "contact-reasons",
+    "search",
+    "home-deals",
+    "pipeline",
+    ...leadViews,
+  ],
+  next_step: [
+    "home-inbox",
+    "home-deals",
+    "calendar",
+    "deals-board",
+    "deal",
+    "pipeline",
+    "contact-reasons",
+    ...leadViews,
+  ],
+  email: ["home-inbox", "deal", "search", "home-deals", "pipeline"],
+  document: ["search", "pipeline"],
   meeting: ["calendar", "home-meetings", "home-tours", "home-inbox", "deal"],
-  critical_date: ["calendar", "home-coming-up", "deals-board", "deal", "pipeline"],
+  critical_date: ["calendar", "home-coming-up", "deals-board", "deal", "pipeline", "home-deals"],
   invoice: invoiceViews,
   commission: invoiceViews,
-  commission_payment: invoiceViews,
+  commission_payment: [
+    ...invoiceViews,
+    "home-deals",
+    "home-coming-up",
+    "home-tours",
+    "search",
+    "calendar",
+    "home-meetings",
+  ],
   tour_plan: tours,
   tour_stop: tours,
   introduction: ["clients", "vendors", "relationships", "contact-reasons"],
   calendar_agenda: ["calendar", "home-meetings", "home-inbox"],
   calendar_review_dismissal: ["calendar", "home-meetings", "home-inbox"],
-  proposal: ["home-inbox", "home-linked-review", "deal"],
+  proposal: ["home-inbox", "home-linked-review", "deal", "home-deals", "pipeline"],
   reply_draft: ["home-inbox", "home-linked-review", "deal"],
-  home_mark: ["home-inbox", "covered-home", "partner-ask"],
+  home_mark: ["home-inbox", "covered-home", "partner-ask", "calendar"],
   home_update: ["home-inbox"],
   weekly_review: ["home-deals"],
   partner_ask: ["home-inbox", "partner-ask"],
@@ -96,11 +142,15 @@ function reread(views: Set<View>, notice?: LiveNoticeFrame) {
 function notify(readers: readonly Reader[], notice?: LiveNoticeFrame) {
   for (const read of new Set(readers)) {
     try {
-      void Promise.resolve(notice ? read(notice) : read()).catch(() => {});
-    } catch {
-      // A view's own refresh failure cannot stop the channel or the other views.
+      void Promise.resolve(notice ? read(notice) : read()).catch(reportRefreshFailure);
+    } catch (error) {
+      reportRefreshFailure(error);
     }
   }
+}
+
+function reportRefreshFailure(error: unknown) {
+  reportAppFailure("Could not refresh a live view.", error);
 }
 
 function isSequence(value: unknown): value is number {
@@ -111,7 +161,8 @@ function parseFrame(data: string): LiveFrame | undefined {
   let frame: unknown;
   try {
     frame = JSON.parse(data);
-  } catch {
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) reportAppFailure("Could not read a live channel frame.", error);
     return;
   }
   if (!frame || typeof frame !== "object" || !("type" in frame) || !("seq" in frame) || !isSequence(frame.seq)) return;

@@ -21,7 +21,7 @@ before(async () => {
 			('${joeId}', 'person', 'Example Partner One'), ('${dellId}', 'person', 'Example Partner Two'),
 			('${vendor}', 'company', 'Example Lending'),
 			('${avery}', 'person', 'Avery Example'), ('${notVendor}', 'person', 'Blake Example');
-		insert into app_user (id, slug) values ('${joeId}', 'joe'), ('${dellId}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${joeId}', 'joe', true), ('${dellId}', 'dell', true);
 		insert into role (slug, label) values ('vendor', 'Vendor'), ('client', 'Client') on conflict do nothing;
 		insert into how_found values ('referral', 'Referral') on conflict do nothing;
 		update party set how_found = 'referral' where id = '${avery}';
@@ -32,16 +32,18 @@ before(async () => {
 });
 after(cleanup);
 
+const introductionArgs = (fields: object) => ({
+	...key(),
+	vendor_id: vendor,
+	made_by: "vendor",
+	introduced_party_id: avery,
+	introduced_on: "2026-01-05",
+	note: "Example referral",
+	...fields,
+});
+
 const introduce = (fields: object) =>
-	save(joe, "introductions", {
-		...key(),
-		vendor_id: vendor,
-		made_by: "vendor",
-		introduced_party_id: avery,
-		introduced_on: "2026-01-05",
-		note: "Example referral",
-		...fields,
-	});
+	save(joe, "introductions", introductionArgs(fields));
 
 test("an introduction the team made names the signed-in partner, and one the vendor made names none", async () => {
 	const args = {
@@ -56,7 +58,8 @@ test("an introduction the team made names the signed-in partner, and one the ven
 	const [status, added] = await save(joe, "introductions", args);
 	assert.equal(status, 201, JSON.stringify(added));
 	assert.match(String(added.version), /^\d+$/);
-	assert.deepEqual(added, {
+	const { change_id: _changeId, ...introduction } = added;
+	assert.deepEqual(introduction, {
 		version: added.version,
 		introduction_id: added.introduction_id,
 		vendor_id: vendor,
@@ -220,13 +223,15 @@ test("removing an introduction is replayable and keeps deal participation", asyn
 	const [, added] = await introduce({ deal_id: deal });
 	const args = { ...key(), version: added.version };
 	const path = `introductions/${added.introduction_id}/remove`;
+	const [status, removed] = await save(joe, path, args);
+	const { change_id: _changeId, ...removal } = removed;
+	assert.deepEqual(
+		[status, removal],
+		[200, { introduction_id: added.introduction_id }],
+	);
 	assert.deepEqual(await save(joe, path, args), [
 		200,
-		{ introduction_id: added.introduction_id },
-	]);
-	assert.deepEqual(await save(joe, path, args), [
-		200,
-		{ introduction_id: added.introduction_id, replayed: true },
+		{ ...removed, replayed: true },
 	]);
 	assert.equal(
 		(await save(joe, path, { ...key(), version: added.version }))[0],
@@ -337,4 +342,231 @@ test("a replacement using an earlier receipt preserves the newer note", async ()
 		[replacementDeal],
 	);
 	assert.deepEqual(rows, [{ note: "Example revised note" }]);
+});
+
+async function seedRevisionDeal(name: string) {
+	const id = randomUUID();
+	await db.query("begin");
+	await db.query("set local engine.job = 'old_system'");
+	await db.query(
+		"insert into deal (id, name, owner_user_id) values ($1, $2, $3)",
+		[id, name, joeId],
+	);
+	await db.query("commit");
+	return id;
+}
+
+async function introductionHistory(id: string) {
+	const { rows } = await db.query<{ change_id: number; action: string }>(
+		`select id::int as change_id, action from change
+		where table_name = 'introduction' and record ->> 'id' = $1
+		order by id`,
+		[id],
+	);
+	return rows;
+}
+
+const revisedNote = "Example revised referral";
+
+function assertIntroductionSave(
+	body: Record<string, unknown>,
+	id: string,
+	dealId: string,
+	note: string,
+) {
+	const { version } = body;
+	assert.ok(typeof version === "string");
+	assert.match(version, /^\d+$/);
+	assert.partialDeepStrictEqual(body, {
+		introduction_id: id,
+		vendor_id: vendor,
+		made_by: "team",
+		introduced_by: "joe",
+		introduced_party_id: avery,
+		introduced_on: "2026-01-05",
+		deal_id: dealId,
+		note,
+	});
+}
+
+test("introduction saves return their history revisions and a padded note adds no revision", async () => {
+	const dealId = await seedRevisionDeal("Example Introduction Revision Deal");
+	const [addStatus, added] = await introduce({
+		made_by: "team",
+		deal_id: dealId,
+	});
+	assert.equal(addStatus, 201, JSON.stringify(added));
+	const id = added.introduction_id;
+	assert.ok(typeof id === "string");
+	assertIntroductionSave(added, id, dealId, "Example referral");
+
+	const [editStatus, edited] = await save(joe, `introductions/${id}`, {
+		...key(),
+		note: { from: "Example referral", to: revisedNote },
+	});
+	assert.equal(editStatus, 200, JSON.stringify(edited));
+	assertIntroductionSave(edited, id, dealId, revisedNote);
+
+	const [removeStatus, removed] = await save(
+		joe,
+		`introductions/${id}/remove`,
+		{
+			...key(),
+			version: edited.version,
+		},
+	);
+	assert.equal(removeStatus, 200, JSON.stringify(removed));
+	assert.equal(removed.introduction_id, id);
+
+	const [addUnchangedStatus, unchanged] = await introduce({
+		made_by: "team",
+		deal_id: dealId,
+		note: revisedNote,
+	});
+	assert.equal(addUnchangedStatus, 201, JSON.stringify(unchanged));
+	const unchangedId = unchanged.introduction_id;
+	assert.ok(typeof unchangedId === "string");
+	const before = await introductionHistory(unchangedId);
+	assert.deepEqual(
+		before.map(({ action }) => action),
+		["insert"],
+	);
+	const [noOpStatus, noOp] = await save(joe, `introductions/${unchangedId}`, {
+		...key(),
+		note: { from: revisedNote, to: `  ${revisedNote}  ` },
+	});
+	assert.equal(noOpStatus, 200, JSON.stringify(noOp));
+	assertIntroductionSave(noOp, unchangedId, dealId, revisedNote);
+	assert.equal(Object.hasOwn(noOp, "change_id"), false);
+	const { rows } = await db.query(
+		"select note from introduction where id = $1",
+		[unchangedId],
+	);
+	assert.deepEqual(rows, [{ note: revisedNote }]);
+	assert.deepEqual(await introductionHistory(unchangedId), before);
+
+	const history = await introductionHistory(id);
+	assert.deepEqual(
+		history.map(({ action }) => action),
+		["insert", "update", "delete"],
+	);
+	assert.deepEqual(
+		[added.change_id, edited.change_id, removed.change_id],
+		history.map(({ change_id }) => change_id),
+	);
+	const [insert, update, deletion] = history;
+	assert.ok(insert && update && deletion);
+	assert.ok(
+		Number.isInteger(insert.change_id) &&
+			insert.change_id > 0 &&
+			insert.change_id < update.change_id &&
+			update.change_id < deletion.change_id,
+	);
+});
+
+test("introduction save receipts replay their original revisions after removal", async () => {
+	const dealId = await seedRevisionDeal("Example Introduction Replay Deal");
+	const addArgs = introductionArgs({ made_by: "team", deal_id: dealId });
+	const add = await save(joe, "introductions", addArgs);
+	assert.equal(add[0], 201, JSON.stringify(add[1]));
+	const id = add[1].introduction_id;
+	assert.ok(typeof id === "string");
+
+	const editPath = `introductions/${id}`;
+	const editArgs = {
+		...key(),
+		note: { from: "Example referral", to: revisedNote },
+	};
+	const edit = await save(joe, editPath, editArgs);
+	assert.equal(edit[0], 200, JSON.stringify(edit[1]));
+
+	const removePath = `${editPath}/remove`;
+	const removeArgs = { ...key(), version: edit[1].version };
+	const remove = await save(joe, removePath, removeArgs);
+	assert.equal(remove[0], 200, JSON.stringify(remove[1]));
+
+	for (const [path, args, [status, answer]] of [
+		["introductions", addArgs, add],
+		[editPath, editArgs, edit],
+		[removePath, removeArgs, remove],
+	] as const) {
+		assert.deepEqual(await save(joe, path, args), [
+			status,
+			{ ...answer, replayed: true },
+		]);
+	}
+
+	const legacyAnswer = { introduction_id: id };
+	await db.query(
+		"update save_receipt set answer = $2 where idempotency_key = $1",
+		[removeArgs.idempotency_key, legacyAnswer],
+	);
+	assert.deepEqual(await save(joe, removePath, removeArgs), [
+		200,
+		{ ...legacyAnswer, replayed: true },
+	]);
+	const history = await introductionHistory(id);
+	assert.deepEqual(
+		history.map(({ action }) => action),
+		["insert", "update", "delete"],
+	);
+	assert.deepEqual(
+		[add[1].change_id, edit[1].change_id, remove[1].change_id],
+		history.map(({ change_id }) => change_id),
+	);
+});
+
+test("a replacement returns the new introduction's insert revision from the shared transaction", async () => {
+	const dealId = await seedRevisionDeal("Example Revision Replacement Suite");
+	const fields = { made_by: "team", deal_id: dealId };
+	const [addStatus, original] = await introduce({
+		...fields,
+		introduced_by: "joe",
+	});
+	assert.equal(addStatus, 201, JSON.stringify(original));
+	const { introduction_id: originalId, version } = original;
+	assert.ok(typeof originalId === "string");
+	assert.ok(typeof version === "string");
+	assert.match(version, /^\d+$/);
+
+	const [status, replacement] = await introduce({
+		...fields,
+		unrecorded_only: true,
+		replaces: originalId,
+		replace_version: version,
+		introduced_by: "dell",
+	});
+	assert.equal(status, 201, JSON.stringify(replacement));
+	const replacementId = replacement.introduction_id;
+	assert.ok(typeof replacementId === "string");
+	assert.notEqual(replacementId, originalId);
+	assert.equal(replacement.introduced_by, "dell");
+
+	const {
+		rows: [removed, inserted, ...extra],
+	} = await db.query<{
+		introduction_id: string;
+		action: string;
+		change_id: number;
+		saved_in: string | null;
+	}>(
+		`select record ->> 'id' as introduction_id, action, id::int as change_id, saved_in::text
+		from change where table_name = 'introduction'
+		and ((record ->> 'id' = $1 and action = 'delete') or record ->> 'id' = $2)
+		order by id`,
+		[originalId, replacementId],
+	);
+	assert.ok(removed && inserted);
+	assert.deepEqual(extra, []);
+	assert.partialDeepStrictEqual(removed, {
+		introduction_id: originalId,
+		action: "delete",
+	});
+	assert.partialDeepStrictEqual(inserted, {
+		introduction_id: replacementId,
+		action: "insert",
+	});
+	assert.ok(removed.saved_in);
+	assert.equal(inserted.saved_in, removed.saved_in);
+	assert.equal(replacement.change_id, inserted.change_id);
 });

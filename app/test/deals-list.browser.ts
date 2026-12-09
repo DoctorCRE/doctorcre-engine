@@ -9,7 +9,7 @@ import { chromium } from "./browser-harness.mjs";
 const session = { actor: { slug: "joe" }, csrf_token: "synthetic-joe" };
 
 const phases = [
-  ["pending", "Prospective Client"],
+  ["pending", "Prospects"],
   ["research", "Research"],
   ["site_selection", "Site Selection"],
   ["negotiation", "Negotiating"],
@@ -180,7 +180,7 @@ test("Deals List groups rows in board order and keeps move receipts and Parked a
       const counts = phases.map(([slug, name]) => `${name} ${deals.filter((deal) => deal.phase === slug).length}`);
       assert.deepEqual(
         (await headings.allTextContents()).map((name) => name.trim().replace(/\s+/g, " ")),
-        [...counts, "Parked 3"],
+        [...counts, "Parked 3", "Closed 0"],
       );
       assert.equal(await list.locator(".deal-row").count(), deals.length);
       const plain = list
@@ -238,13 +238,13 @@ test("Deals List groups rows in board order and keeps move receipts and Parked a
       await phase.press("Enter");
       assert.equal(await plain.count(), 1);
 
-      const parkedToggle = headings.last().getByRole("button");
+      const parkedToggle = list.getByRole("button", { name: "Parked 3", exact: true });
       assert.equal(await parkedToggle.getAttribute("aria-expanded"), "false");
       await parkedToggle.press("Enter");
       const parkedRow = list.locator(".deal-row").filter({ hasText: parked.name });
       assert.equal(await parkedRow.getByText(parked.parking_note, { exact: true }).isVisible(), true);
       assert.equal(await parkedRow.getByRole("button", { name: "Revive" }).isVisible(), true);
-      assert.equal(await parkedRow.getByRole("button", { name: /Client website/ }).isVisible(), true);
+      assert.equal(await parkedRow.getByRole("button", { name: /Client portal/ }).isVisible(), true);
       assert.equal(await parkedRow.getByText("Moved automatically", { exact: true }).isVisible(), true);
       const parkedVendor = parkedRow.getByRole("link", { name: /Example Finance/ });
       assert.equal(await parkedVendor.isVisible(), true);
@@ -252,7 +252,7 @@ test("Deals List groups rows in board order and keeps move receipts and Parked a
       if (!hasTouch && width === 390) {
         await parkedRow.getByRole("button", { name: parked.name, exact: true }).click({ button: "right" });
         const menu = page.getByRole("menu", { name: `Actions for ${parked.name}` });
-        assert.deepEqual(await menu.getByRole("menuitem").allTextContents(), ["Open", "Revive", "Client website"]);
+        assert.deepEqual(await menu.getByRole("menuitem").allTextContents(), ["Open", "Revive", "Client portal"]);
         await page.keyboard.press("Escape");
       }
 
@@ -285,7 +285,7 @@ test("Deals List groups rows in board order and keeps move receipts and Parked a
       }
       assert.equal(await page.locator("html").getAttribute("data-theme"), theme);
       if (density !== undefined) {
-        assert.ok(density >= 11, `only ${density} full rows fit`);
+        assert.ok(density >= 9, `only ${density} full rows fit above the board actions and footer`);
       }
       for (const deal of crowdedParkedDeals) {
         await t.test(`${deal.vendors.length} vendors fit without overlap`, async (t) => {
@@ -336,9 +336,9 @@ test("Deals List groups rows in board order and keeps move receipts and Parked a
           await empty.waitFor();
           assert.equal(await today.count(), 0);
           const direct = await addDealPosition();
-          await page.getByRole("button", { name: "List", exact: true }).click();
+          await page.locator("#dealView").selectOption("List");
           await list.locator(".deal-row").first().waitFor();
-          await page.getByRole("button", { name: new RegExp(`^${view} deals$`, "i") }).click();
+          await page.locator("#dealView").selectOption(`${view[0]?.toUpperCase()}${view.slice(1)} deals`);
           await empty.waitFor();
           positions.push({ view, direct, fromList: await addDealPosition() });
         }
@@ -457,7 +457,7 @@ test("Deals List groups the same deals and remembers folds and columns", async (
       }
 
       await chooseGroup("Phase");
-      assert.equal(await list.getByRole("button", { name: "Prospective Client 3", exact: true }).count(), 1);
+      assert.equal(await list.getByRole("button", { name: "Prospects · 3", exact: true }).count(), 1);
       await chooseGroup("Owner");
       assert.equal(await list.getByRole("button", { name: "Dell 1", exact: true }).count(), 1);
       assert.equal(await list.getByRole("button", { name: "Joe 2", exact: true }).count(), 1);
@@ -498,142 +498,12 @@ test("Deals List groups the same deals and remembers folds and columns", async (
   }
 });
 
-test("Deals List saves and restores named views per partner", async (t) => {
-  let actor = "joe";
-  const joeDeal = deals[0];
-  const source = deals[3];
-  assert.ok(joeDeal && source);
-  const dellDeal = { ...source, owner: "dell", market: "Example Market" };
-  const { server, browser } = await listFixture(t, [joeDeal, dellDeal], () => actor);
-  for (const width of [390, 1440]) {
-    await t.test(`${width}px`, async (t) => {
-      actor = "joe";
-      const page = await browser.newPage({ viewport: { width, height: 900 } });
-      t.after(async () => {
-        await page.unrouteAll({ behavior: "wait" });
-        await page.close();
-      });
-      await page.route("**/api/engine/deals*", (route) => route.continue());
-      const list = await openList(page, server.origin, "light");
-      const listURL = page.url();
-      const toolbar = page.locator(".board-toolbar");
-      const owner = toolbar.locator("#boardChips");
-      const views = toolbar.getByRole("button", { name: "Views", exact: true });
-      const dialog = page.getByRole("dialog", { name: "Views", exact: true });
-
-      async function save(name: string) {
-        await views.click({ timeout: 5000 });
-        await dialog.getByLabel("View name").fill(name);
-        await dialog.getByRole("button", { name: "Save current view" }).click();
-        await dialog.getByText("View saved on this device.").waitFor();
-        await dialog.getByRole("button", { name: "Close views" }).click();
-      }
-
-      await owner.getByRole("button", { name: "Dell" }).click();
-      await save("Joe by phase");
-      await owner.getByRole("button", { name: "Joe" }).click();
-      await save("Joe by phase");
-      await owner.getByRole("button", { name: "Dell" }).click();
-      await toolbar.getByRole("button", { name: "List options" }).click();
-      await page.getByLabel("Group by").selectOption("market");
-      await page.keyboard.press("Escape");
-      await save("Dell by market");
-      await page.reload();
-
-      await views.click();
-      await dialog.getByRole("button", { name: "Joe by phase" }).click();
-      await list.getByRole("button", { name: joeDeal.name }).waitFor();
-      assert.equal(await list.getByRole("button", { name: dellDeal.name }).count(), 0);
-      assert.equal(await list.getByRole("button", { name: "Prospective Client 1" }).count(), 1);
-
-      await views.click();
-      await dialog.getByRole("button", { name: "Dell by market" }).click();
-      await list.getByRole("button", { name: dellDeal.name }).waitFor();
-      assert.equal(await list.getByRole("button", { name: joeDeal.name }).count(), 0);
-      assert.equal(await list.getByRole("button", { name: "Example Market 1" }).count(), 1);
-
-      await page.evaluate(() => {
-        const key = "doctorcre.list-views.v1:deals-list:joe";
-        const entries = JSON.parse(localStorage.getItem(key) ?? "[]");
-        entries.push({ name: "Old options", filters: "owner=former&filter=retired&group=retired" });
-        localStorage.setItem(key, JSON.stringify(entries));
-      });
-      await views.click();
-      await dialog.getByRole("button", { name: "Old options" }).click();
-      await page.getByRole("status").filter({ hasText: "Some saved filters are unavailable." }).waitFor();
-      assert.equal(await list.locator(".deal-row").count(), 2);
-
-      await page.evaluate(() => localStorage.removeItem("doctorcre-session-binding-v1"));
-      actor = "dell";
-      await page.goto(listURL);
-      await views.click();
-      await dialog.getByText("No saved views", { exact: true }).waitFor();
-      await dialog.getByRole("button", { name: "Close views" }).click();
-      await toolbar.getByRole("button", { name: "Board", exact: true }).click();
-      assert.equal(await views.isVisible(), false);
-    });
-  }
-});
-
-test("Deals List saves a view over corrupt storage and still reports a write failure", async (t) => {
+test("Deals List keeps its list options in the toolbar", async (t) => {
   const { browser, server } = await listFixture(t, [plainDeal]);
   const page = await browser.newPage();
-  const key = "doctorcre.list-views.v1:deals-list:joe";
   await openList(page, server.origin, "light");
-  await page.evaluate((key) => localStorage.setItem(key, "{broken"), key);
-  await page.getByRole("button", { name: "Views", exact: true }).click();
-
-  const dialog = page.getByRole("dialog", { name: "Views", exact: true });
-  const name = dialog.getByLabel("View name");
-  const save = dialog.getByRole("button", { name: "Save current view" });
-  const status = dialog.getByRole("status");
-  await name.fill("Recovered view");
-  await save.click();
-  await dialog.getByText(/View saved on this device|Could not save this view/).waitFor();
-  assert.equal(await status.textContent(), "View saved on this device.");
-  await dialog.getByRole("button", { name: "Recovered view", exact: true }).waitFor();
-
-  const saved = await page.evaluate((key) => localStorage.getItem(key), key);
-  assert.ok(saved);
-  assert.equal(JSON.parse(saved)[0]?.name, "Recovered view");
-
-  await page.evaluate(() => {
-    Storage.prototype.setItem = () => {
-      throw new DOMException("Synthetic storage quota", "QuotaExceededError");
-    };
-  });
-  await name.fill("Unsaved view");
-  await save.click();
-  await dialog.getByText("Could not save this view.", { exact: true }).waitFor();
-  assert.equal(await page.evaluate((key) => localStorage.getItem(key), key), saved);
-  assert.equal(await name.inputValue(), "Unsaved view");
-});
-
-test("Deals List keeps views saved from two open tabs", async (t) => {
-  const { browser, server } = await listFixture(t, [plainDeal]);
-  const context = await browser.newContext();
-  const first = await context.newPage();
-  const second = await context.newPage();
-
-  for (const page of [first, second]) {
-    await openList(page, server.origin, "light");
-    await page.getByRole("button", { name: "Views", exact: true }).click();
-    await page.getByText("No saved views", { exact: true }).waitFor();
-  }
-
-  for (const [page, name] of [
-    [first, "First tab"],
-    [second, "Second tab"],
-  ] as const) {
-    const dialog = page.getByRole("dialog", { name: "Views", exact: true });
-    await dialog.getByLabel("View name").fill(name);
-    await dialog.getByRole("button", { name: "Save current view" }).click();
-    await dialog.getByText("View saved on this device.").waitFor();
-  }
-
-  await first.reload();
-  await first.getByRole("button", { name: "Views", exact: true }).click();
-  const dialog = first.getByRole("dialog", { name: "Views", exact: true });
-  await dialog.getByRole("button", { name: "Second tab", exact: true }).waitFor();
-  assert.equal(await dialog.getByRole("button", { name: "First tab", exact: true }).count(), 1);
+  const toolbar = page.locator(".board-toolbar");
+  assert.equal(await toolbar.getByRole("button", { name: "Views", exact: true }).count(), 0);
+  await toolbar.getByRole("button", { name: "List options" }).click();
+  assert.equal(await page.getByLabel("Group by").isVisible(), true);
 });

@@ -4,10 +4,8 @@ export const routeEntries = [
   ["/","workspace.html","/"],
   ["/a/:ref","action-link.html","/"],
   ["/calendar","calendar.html","/business"],
-  ["/calls","calls.html","/business"],
-  ["/client-portal","client-portal.html","/business"],
+  ["/client-portal","client-website-moved.html","/business"],
   ["/clients","business.html","/clients"],
-  ["/deal-workflow","deal-workflow.html","/business"],
   ["/deals","pipeline.html","/deals"],
   ["/doc-chats","conversations.html","/conversations"],
   ["/doc/conversations/:conversation_id/turns/:msg_id","conversations.html","/conversations"],
@@ -17,6 +15,7 @@ export const routeEntries = [
   ["/knowledge","knowledge.html","/business"],
   ["/leads","leads.html","/leads"],
   ["/leases","lease-anniversaries.html","/business"],
+  ["/marketing","marketing.html","/business"],
   ["/relationships","relationships.html","/business"],
   ["/review-workflows","review-workflows-moved.html","/"],
   ["/search","search.html","/business"],
@@ -28,7 +27,7 @@ export const routeEntries = [
 ];
 export const routeContract = {
   schema: "doctorcre-app-routes.v1",
-  version: "1.30.0",
+  version: "1.31.0",
   routes: Object.fromEntries(routeEntries.map(([path, asset]) => [path, asset])),
   redirects: {
   "/workspace": "/",
@@ -36,6 +35,9 @@ export const routeContract = {
   "/business": "/",
   "/notifications": "/updates",
   "/conversations": "/doc-chats",
+  "/deal-workflow": "/knowledge?tab=playbook",
+  "/calls": "/deals",
+  "/calls.html": "/deals",
 },
   gatePaths: Object.fromEntries(routeEntries.map(([path, , gate]) => [path, gate])),
 };
@@ -53,9 +55,9 @@ export const navigationItems = [
   { label: "Home", href: "/" },
   { label: "Deals", href: "/deals" },
   { label: "Leads", href: "/leads" },
-  { label: "Calendar", href: "/calendar" },
+  { label: "Marketing", href: "/marketing" },
   { label: "Vendors", href: "/vendors" },
-  { label: "Knowledge", href: "/knowledge", secondary: true },
+  { label: "Calendar", href: "/calendar", secondary: true },
   { label: "Clients", href: "/clients", secondary: true },
   { label: "Relationships", href: "/relationships", secondary: true },
   { label: "Invoices", href: "/invoices", secondary: true },
@@ -63,15 +65,12 @@ export const navigationItems = [
   { label: "Updates", href: "/updates", secondary: true },
 ];
 
-export const toursDestination = { label: "Tours", href: "/tours" };
-
 export const switcherUtilityPages = [
+  { label: "Knowledge", href: "/knowledge" },
   { label: "Inbox", href: "/inbox" },
   { label: "Review workflows", href: "/review-workflows" },
   { label: "Search", href: "/search" },
   { label: "Settings", href: "/settings" },
-  toursDestination,
-  { label: "Client portal", href: "/client-portal" },
 ];
 
 export const sectionForRoute = {
@@ -82,6 +81,7 @@ export const sectionForRoute = {
   "/a/:ref": "/leads",
   "/pipeline": "/deals",
   "/conversations": "/doc-chats",
+  "/deal-workflow": "/knowledge?tab=playbook",
   "/workspace": "/",
   "/business": "/",
   "/tours/day.html": "/tours",
@@ -114,4 +114,16 @@ export function proposalReviewHref(proposalId, dealId) {
   return dealId
     ? `/deals?deal=${encodeURIComponent(dealId)}&proposal=${encodeURIComponent(proposalId)}`
     : `/inbox/card/${encodeURIComponent(`suggestion:${proposalId}`)}?exact=1`;
+}
+
+export function dealsPageOrigin(view) {
+  if (!document.referrer) return null;
+  const referrer = new URL(document.referrer);
+  return referrer.origin === location.origin && referrer.pathname === '/deals'
+    && referrer.searchParams.get('view') === view ? referrer : null;
+}
+
+export function returnToDealsPage(origin) {
+  if (history.length > 1) history.back();
+  else location.replace(origin);
 }

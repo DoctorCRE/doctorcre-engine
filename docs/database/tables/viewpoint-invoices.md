@@ -2,6 +2,15 @@
 
 Each line shows a connection. The foreign keys below name the exact columns.
 
+### Deal invoice
+
+```mermaid
+flowchart LR
+  invoice["Deal invoice"]
+  invoice --- deal["Deals (area)"]
+  invoice --- payment["Commissions (area)"]
+```
+
 ### Invoice email
 
 ```mermaid
@@ -46,7 +55,9 @@ flowchart LR
 | [invoice_email](next.invoice_email.md) (`changed_by_user_id`)                                    | [app_user](next.app_user.md) (`id`)                                                                   |
 | [invoice_email](next.invoice_email.md) (`changed_for_user_id`)                                   | [app_user](next.app_user.md) (`id`)                                                                   |
 | [invoice_email](next.invoice_email.md) (`payment_change_id`)                                     | [change](next.change.md) (`id`)                                                                       |
+| [deal_invoice](next.deal_invoice.md) (`payment_id`, `deal_id`)                                   | [commission_payment](next.commission_payment.md) (`id`, `deal_id`)                                    |
 | [invoice_email](next.invoice_email.md) (`payment_id`, `deal_id`)                                 | [commission_payment](next.commission_payment.md) (`id`, `deal_id`)                                    |
+| [deal_invoice](next.deal_invoice.md) (`deal_id`)                                                 | [deal](next.deal.md) (`id`)                                                                           |
 | [invoice_email](next.invoice_email.md) (`deal_id`)                                               | [deal](next.deal.md) (`id`)                                                                           |
 | [invoice_email](next.invoice_email.md) (`deal_id`, `applied_phase_at`)                           | [deal_phase_change](next.deal_phase_change.md) (`deal_id`, `happened_at`)                             |
 | [invoice_email](next.invoice_email.md) (`deal_id`, `prior_phase_at`)                             | [deal_phase_change](next.deal_phase_change.md) (`deal_id`, `happened_at`)                             |
@@ -60,9 +71,10 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Changes and preferences](viewpoint-changes-preferences.md) (1) · [Commissions](viewpoint-commissions.md) (1) · [Deals](viewpoint-deals.md) (3) · [Users and jobs](viewpoint-users-jobs.md) (6)
+[Changes and preferences](viewpoint-changes-preferences.md) (1) · [Commissions](viewpoint-commissions.md) (2) · [Deals](viewpoint-deals.md) (4) · [Users and jobs](viewpoint-users-jobs.md) (6)
 
 ## Tables
 
+- [Deal invoice](next.deal_invoice.md)
 - [Invoice email](next.invoice_email.md)
 - [Invoice mailbox](next.invoice_mailbox.md)

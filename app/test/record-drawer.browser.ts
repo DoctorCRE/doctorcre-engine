@@ -96,7 +96,7 @@ for (const dataset of ["clients", "vendors"] as const)
     [1440, 900],
     [390, 844],
   ] as const)
-    test(`a ${dataset} card names the record in full beside the table, or over it with a back link on a phone, at ${width}`, async (t) => {
+    test(`a ${dataset} card names the record in full ${dataset === "vendors" ? "across the screen" : "beside the table"}, or over it with a back link on a phone, at ${width}`, async (t) => {
       const phone = width < 768;
       const vendor = dataset === "vendors";
       const { page, panel } = await openDrawer(t, dataset, width, height);
@@ -171,7 +171,9 @@ for (const dataset of ["clients", "vendors"] as const)
         await panel.locator(".panel-back").click();
         await panel.waitFor({ state: "hidden" });
       } else {
-        assert.ok(card.width <= 420, `the card sits beside the table: ${card.width}px`);
+        // A vendor opens as a full-screen focus view; a client's card sits beside the table.
+        if (vendor) assert.ok(card.width >= width - 1, `the vendor takes the screen: ${card.width}px`);
+        else assert.ok(card.width <= 420, `the card sits beside the table: ${card.width}px`);
         assert.equal(card.back, 0, "a computer closes the card with its close button");
         for (const control of card.controls)
           assert.ok(control.height >= 28 && control.height <= 32, `${control.name} is 28 to 32px: ${control.height}px`);
@@ -180,6 +182,10 @@ for (const dataset of ["clients", "vendors"] as const)
             card.relationship >= 28 && card.relationship <= 32,
             `the relationship button: ${card.relationship}px`,
           );
+        if (vendor) {
+          await page.keyboard.press("Escape");
+          await panel.waitFor({ state: "hidden" });
+        }
         const row = page.locator(".record-row").nth(1);
         const next = await row.getAttribute("data-record-id");
         await row.click();
@@ -188,8 +194,13 @@ for (const dataset of ["clients", "vendors"] as const)
     });
 
 for (const dataset of ["clients", "vendors"] as const)
-  test(`a ${dataset} row opens its card beside the table, highlighted, and Escape or the x returns to the row`, async (t) => {
+  test(`a ${dataset} row opens its card ${dataset === "vendors" ? "full screen" : "beside the table"}, highlighted, and Escape or the x returns to the row`, async (t) => {
     const { page, panel } = await openDrawer(t, dataset, 1280, 640);
+    // A full-screen vendor covers the table, so the linked record closes before another row opens.
+    if (dataset === "vendors") {
+      await page.keyboard.press("Escape");
+      await panel.waitFor({ state: "hidden" });
+    }
     const row = page.locator(".record-row").nth(1);
     const rowId = await row.getAttribute("id");
     await row.click();
@@ -202,14 +213,22 @@ for (const dataset of ["clients", "vendors"] as const)
       return {
         highlighted: open?.id,
         role: document.querySelector("#recordPanel")?.getAttribute("role"),
-        backdrop: !document.querySelector<HTMLElement>("#recordBackdrop")?.hidden,
+        modal: document.querySelector("#recordPanel")?.getAttribute("aria-modal") ?? null,
         rowClear: rowBox.width > 0 && rowBox.right <= cardBox.left,
+        covers: cardBox.left <= 0 && cardBox.right >= innerWidth && cardBox.top <= 0 && cardBox.bottom >= innerHeight,
       };
     });
     assert.equal(beside.highlighted, rowId, "the open row is highlighted");
-    assert.equal(beside.role, "complementary", "the card is not a dialog on a computer");
-    assert.equal(beside.backdrop, false, "nothing covers the table");
-    assert.ok(beside.rowClear, "the open row shows whole beside the card");
+    if (dataset === "vendors") {
+      assert.deepEqual(
+        [beside.role, beside.modal, beside.covers],
+        ["dialog", "true", true],
+        "a vendor is a full-screen dialog",
+      );
+    } else {
+      assert.deepEqual([beside.role, beside.modal], ["complementary", null], "the card is not a dialog on a computer");
+      assert.ok(beside.rowClear, "the open row shows whole beside the card");
+    }
 
     await page.keyboard.press("Escape");
     await panel.waitFor({ state: "hidden" });

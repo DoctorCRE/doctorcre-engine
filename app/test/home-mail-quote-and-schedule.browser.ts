@@ -225,7 +225,17 @@ async function openHomePage(
     route.fulfill({ json: { schema_version: "calendar-critical-dates.v1", critical_dates: [] } }),
   );
   await page.route("**/api/engine/leads/counts", (route) =>
-    route.fulfill({ json: { schema_version: "lead-counts.v1", new_from_email: 0, follow_ups_late: 0 } }),
+    route.fulfill({
+      json: {
+        schema_version: "lead-counts.v1",
+        new_from_email: 0,
+        follow_ups_late: 0,
+        outreach_active: 0,
+        hot_leads: 0,
+        engaged: 0,
+        etl_sent: 0,
+      },
+    }),
   );
   await page.route("**/api/engine/weekly-reviews*", (route) =>
     route.fulfill({ json: { open_deals: { count: 0 }, items: [] } }),
@@ -772,7 +782,8 @@ test("#1739 stale 409 conflict on Cancel surfaces Review updated card and Doc re
 });
 
 test("#1730 quoting email with HTML entities preserves exact raw source text and clicking away dismisses toolbar", async (t) => {
-  const rawBody = "\uFEFFAT&amp;T&#39;s &quot;Suite A&quot;&nbsp;rent is $42/SF.";
+  const rawBody =
+    "\uFEFFAT&amp;T&#39;s &quot;Suite A&quot;&nbsp;rent is $42/SF. &copy; &lt;script&gt;synthetic&lt;/script&gt;";
   const { page } = await openHomePage(t, {
     thread: [
       {
@@ -787,7 +798,11 @@ test("#1730 quoting email with HTML entities preserves exact raw source text and
   });
   await page.getByRole("link", { name: "Reply to Sam about LOI Terms Update" }).click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByText('AT&T\'s "Suite A"\u00A0rent is $42/SF.').waitFor();
+  const source = dialog.locator(`[data-email-quote-source="${secondEmailId}"]`);
+  assert.ok(
+    (await source.textContent())?.includes('AT&T\'s "Suite A"\u00A0rent is $42/SF. © <script>synthetic</script>'),
+  );
+  assert.equal(await source.locator("script").count(), 0);
 
   await selectSubstringInLocator(page, `[data-email-quote-source="${secondEmailId}"]`, 'AT&T\'s "Suite A"\u00A0rent');
   const toolbar = dialog.getByRole("region", { name: "Selected email quote", exact: true });

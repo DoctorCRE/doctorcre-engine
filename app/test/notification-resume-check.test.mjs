@@ -29,12 +29,14 @@ test("a hidden Notifications page reads the feed once when it becomes visible", 
   assert.equal(reads, 1, "a repeated visible event cannot issue a second read");
 });
 
-test("failed reads can be retried on the next actual resume", async () => {
+test("failed reads report only an error name and can be retried on resume", async (t) => {
   const browser = events();
+  const warn = t.mock.method(console, "warn", () => {});
   let reads = 0;
   mountReadOnResume({ document: browser.doc, refresh: async () => {
     reads++;
-    if (reads === 1) throw new Error("synthetic feed failure");
+    if (reads === 1) throw new TypeError("synthetic feed failure");
+    if (reads === 2) throw new DOMException("synthetic cancellation", "AbortError");
   } });
   browser.visibility("hidden");
   browser.visibility("visible");
@@ -42,7 +44,13 @@ test("failed reads can be retried on the next actual resume", async () => {
   browser.visibility("hidden");
   browser.visibility("visible");
   await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(reads, 2);
+  browser.visibility("hidden");
+  browser.visibility("visible");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(reads, 3);
+  assert.deepEqual(warn.mock.calls.map(call => call.arguments), [
+    ["Refresh on return failed", { name: "TypeError" }],
+  ]);
 });
 
 test("a second return while a read is in flight queues one fresh read", async () => {

@@ -1,3 +1,4 @@
+import { reportAppFailure } from "./failure-report.ts";
 import type { CoordinateReview } from "./tour-coordinate-review-contract.ts";
 
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
@@ -203,7 +204,9 @@ export function coordinateReviewSession(
       let result: ReviewResult = "unknown";
       try {
         result = await io.write(structuredClone(pending));
-      } catch {}
+      } catch (error) {
+        if (current(n)) reportAppFailure("Could not confirm the tour coordinate review.", error);
+      }
       if (!current(n)) return;
       if (result === "confirmed") {
         pending = null;

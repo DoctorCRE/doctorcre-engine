@@ -1,7 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Context } from "hono";
 import { z } from "zod";
-import { readQuestionFile } from "./doc-attachments.ts";
+import { findQuestionFile, readQuestionFile } from "./doc-attachments.ts";
 import {
 	docFileBytes,
 	docInlineBytes,
@@ -111,12 +111,16 @@ export async function docMcp(
 										}),
 									},
 									async ({ attachment_id }) => {
-										const file = await readQuestionFile(
+										const found = await findQuestionFile(
 											tx,
 											claim,
 											attachment_id,
-											c.env.DEAL_DOCUMENTS,
 										);
+										const bucket = c.env.DEAL_DOCUMENTS;
+										const file =
+											found && bucket
+												? await readQuestionFile(bucket, found)
+												: null;
 										if (!file)
 											return {
 												isError: true,

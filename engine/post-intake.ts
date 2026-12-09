@@ -1,39 +1,151 @@
+import { createHash } from "node:crypto";
 import { type Context, Hono } from "hono";
 import { sql, type Transaction } from "kysely";
 import { jsonArrayFrom, jsonObjectFrom } from "kysely/helpers/postgres";
 import pg from "pg";
+import { z } from "zod";
 import { isInstant } from "./calendar-date.ts";
+import { failureKind } from "./failure.ts";
+import { brandFirewall, readBrandTerms } from "./marketing/brand-firewall.ts";
+import { publisherFor } from "./marketing/cut-over.ts";
+import { scanPostIdentifiers } from "./marketing/identifier-scan.ts";
+import {
+	InquiryLinkRefusal,
+	mintPostLinks,
+	postLinks,
+	preparePostLinks,
+} from "./marketing/links.ts";
+import { platformRefusals } from "./marketing/platforms/rules.ts";
 import { nextTransaction } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
+import { saveNextChange } from "./next-save.ts";
 import { storeMedia } from "./post-media.ts";
 import { asText, DATABASE_UNAVAILABLE } from "./reader.ts";
+import { SaveRefusal } from "./save.ts";
 import { isUuid } from "./uuid.ts";
 
 export type IntakeEnv = {
 	Bindings: {
 		NEXT_DATABASE?: { connectionString: string };
+		DATABASE_WRITER?: { connectionString: string };
 		POST_MEDIA: R2Bucket;
+		MARKETING_INQUIRY_ORIGIN?: string;
 	};
 };
 
-type NewPost = {
-	id: string;
-	social_account_id: string;
-	format: string;
-	scheduled_at: string;
-	text: string;
-	media: string[];
-};
+const uuid = z
+	.string()
+	.refine(isUuid)
+	.transform((id) => id.toLowerCase());
+const nonblank = z.string().refine((value) => /\S/.test(value));
+const mediaName = z
+	.string()
+	.trim()
+	.min(1)
+	.refine((name) => !name.includes("\0"));
+const scope = z.union([
+	z.strictObject({ practice_type: nonblank }),
+	z.strictObject({ practice_stage: nonblank }),
+	z.strictObject({ market_id: uuid }),
+]);
+const source = z.union([
+	z.strictObject({ item_id: uuid }),
+	z.strictObject({ spike_key: nonblank }),
+]);
+const ideaInput = z.strictObject({
+	id: uuid,
+	angle: nonblank,
+	hook: nonblank,
+	pillar: nonblank,
+	builds_on_idea_id: uuid.nullish(),
+	what_changed: z.string().nullish(),
+	is_exploration: z.boolean().default(false),
+	scope: z.array(scope).default([]),
+	sources: z.array(source).default([]),
+});
+const qualityCheck = z.strictObject({
+	check_kind: z.enum([
+		"writing_lint",
+		"compliance_firewall",
+		"ai_writing_detector",
+		"visual_layout",
+		"ai_image_detector",
+		"visual_critic",
+	]),
+	provider: nonblank,
+	attempt: z.int().min(1).max(3),
+	result: z.enum(["passed", "flagged", "not_scored_short"]),
+	score: z.number().min(0).max(1).nullish(),
+	threshold: z.number().min(0).max(1).nullish(),
+	word_count: z.int().min(0).max(2147483647).nullish(),
+	findings: z.json().optional(),
+});
+const slideReplacement = z.strictObject({
+	position: z.int().min(1).max(20),
+	document_id: uuid,
+});
+const postInput = z
+	.strictObject({
+		id: uuid,
+		social_account_id: uuid,
+		format: z.string(),
+		scheduled_at: z.string().refine(isInstant),
+		text: z.string(),
+		media: z.array(uuid),
+		idea: ideaInput.optional(),
+		design_template_id: uuid.nullish(),
+		approval_reasons: z
+			.array(
+				z.enum([
+					"new_template",
+					"video",
+					"rotation_override",
+					"quality_warning",
+					"ai_detector_warning",
+				]),
+			)
+			.default([]),
+		rotation_override_note: z.string().nullish(),
+		x_reply_to: z.string().nullish(),
+		quality_checks: z.array(qualityCheck).default([]),
+		links: postLinks,
+	})
+	.refine(({ format, media }) => (format === "text") === (media.length === 0))
+	.refine(
+		({ text, links }) =>
+			new Set(links.map(({ placeholder }) => placeholder)).size ===
+				links.length &&
+			links.every(({ placeholder }) => text.includes(placeholder)),
+	);
 
 // What each database refusal means to the batch.
 const REFUSALS: Record<string, string> = {
 	post_pkey: "post_exists",
 	post_engine_publishes_from: "before_engine_publishes_from",
+	post_blotato_before_engine_publishes_from: "after_engine_publishes_from",
+	post_x_reply_to_check: "invalid_post",
+	post_reply_only_on_x: "invalid_post",
 	post_platform_format_fkey: "format_not_offered",
 	post_text_body_check: "blank_text",
 	post_media_fits_format: "media_do_not_fit_format",
 	post_media_position_check: "media_do_not_fit_format",
 	post_media_type_fits_format: "media_type_does_not_fit_format",
+	post_media_instagram_jpeg: "media_type_does_not_fit_format",
+	post_approval_reasons: "approval_reason_missing",
+	post_rotation: "rotation_conflict",
+	post_rotation_override_note: "rotation_conflict",
+	post_checked_before_auto: "checks_missing",
+	post_template_retired: "template_retired",
+	idea_lineage: "idea_lineage",
+	idea_builds_on_idea_id_fkey: "idea_lineage",
+	post_design_template_id_fkey: "invalid_post",
+	idea_scope_practice_type_fkey: "invalid_post",
+	idea_scope_practice_stage_fkey: "invalid_post",
+	idea_scope_market_id_fkey: "invalid_post",
+	idea_source_item_id_fkey: "invalid_post",
+	idea_source_approved: "invalid_post",
+	post_quality_check_pkey: "invalid_post",
+	post_quality_check_result: "invalid_post",
 };
 
 function selectPosts(db: Transaction<DB>) {
@@ -47,6 +159,10 @@ function selectPosts(db: Transaction<DB>) {
 			"status",
 			"reason",
 			"platform_post_id",
+			"approval_mode",
+			"approval_reasons",
+			"external_publisher",
+			"idea_id",
 		])
 		.select((eb) => [
 			asText(eb.ref("scheduled_at")).$notNull().as("scheduled_at"),
@@ -66,6 +182,22 @@ function selectPosts(db: Transaction<DB>) {
 					.whereRef("post_media.post_id", "=", "post.id")
 					.orderBy("position"),
 			).as("media"),
+			asText(eb.ref("paused_at")).as("paused_at"),
+			jsonArrayFrom(
+				eb
+					.selectFrom("post_visual_revision as r")
+					.select([
+						"r.id",
+						"r.position",
+						"r.document_id",
+						"r.note",
+						"r.annotations",
+						"r.requested_at",
+					])
+					.whereRef("r.post_id", "=", "post.id")
+					.where("r.status", "=", "open")
+					.orderBy("r.position"),
+			).as("visual_revisions"),
 		]);
 }
 
@@ -79,24 +211,72 @@ function calendarDay(date: string) {
 		: undefined;
 }
 
-function parsePost(body: unknown): NewPost | undefined {
-	if (typeof body !== "object" || body === null) return undefined;
-	const { id, social_account_id, format, scheduled_at, text, media, ...rest } =
-		body as Record<string, unknown>;
-	if (
-		Object.keys(rest).length > 0 ||
-		!isUuid(id) ||
-		!isUuid(social_account_id) ||
-		typeof format !== "string" ||
-		!isInstant(scheduled_at) ||
-		typeof text !== "string" ||
-		!Array.isArray(media) ||
-		!media.every(isUuid) ||
-		// A text post carries no file, and every other post at least one.
-		(format === "text") !== (media.length === 0)
-	)
-		return undefined;
-	return { id, social_account_id, format, scheduled_at, text, media };
+async function saveIdea(db: Transaction<DB>, input: z.infer<typeof ideaInput>) {
+	const { scope, sources, builds_on_idea_id, what_changed, ...fields } = input;
+	const idea = {
+		...fields,
+		builds_on_idea_id: builds_on_idea_id ?? null,
+		what_changed: what_changed ?? null,
+	};
+	const saved = await db
+		.insertInto("idea")
+		.values({ ...idea, changed_at: sql<string>`now()` })
+		.onConflict((conflict) => conflict.column("id").doNothing())
+		.returning("id")
+		.executeTakeFirst();
+	if (!saved) {
+		const known = await db
+			.selectFrom("idea")
+			.select([
+				"id",
+				"angle",
+				"hook",
+				"pillar",
+				"is_exploration",
+				"builds_on_idea_id",
+				"what_changed",
+			])
+			.where("id", "=", input.id)
+			.executeTakeFirstOrThrow();
+		if (
+			known.angle !== idea.angle ||
+			known.hook !== idea.hook ||
+			known.pillar !== idea.pillar ||
+			known.is_exploration !== idea.is_exploration ||
+			known.builds_on_idea_id !== idea.builds_on_idea_id ||
+			known.what_changed !== idea.what_changed
+		)
+			throw new Refused("invalid_post");
+		const {
+			rows: [selectors],
+		} = await sql<{ same: boolean }>`
+			select (select coalesce(jsonb_agg(selector order by selector), '[]') from (
+				select jsonb_strip_nulls(to_jsonb(s) - 'idea_id') as selector
+				from idea_scope s where idea_id = ${idea.id}
+			) stored_scope) = (select coalesce(jsonb_agg(distinct value order by value), '[]')
+				from jsonb_array_elements(${JSON.stringify(scope)}::jsonb))
+			and (select coalesce(jsonb_agg(selector order by selector), '[]') from (
+				select jsonb_strip_nulls(to_jsonb(s) - 'idea_id') as selector
+				from idea_source s where idea_id = ${idea.id}
+			) stored_sources) = (select coalesce(jsonb_agg(distinct value order by value), '[]')
+				from jsonb_array_elements(${JSON.stringify(sources)}::jsonb)) as same
+		`.execute(db);
+		if (!selectors?.same) throw new Refused("invalid_post");
+		return;
+	}
+
+	if (scope.length)
+		await db
+			.insertInto("idea_scope")
+			.values(scope.map((selector) => ({ idea_id: idea.id, ...selector })))
+			.onConflict((conflict) => conflict.doNothing())
+			.execute();
+	if (sources.length)
+		await db
+			.insertInto("idea_source")
+			.values(sources.map((selector) => ({ idea_id: idea.id, ...selector })))
+			.onConflict((conflict) => conflict.doNothing())
+			.execute();
 }
 
 // The batch's weeks start on Monday in Central time.
@@ -107,12 +287,15 @@ function isMonday(week: string | undefined): week is string {
 // A refusal that undoes the whole save.
 class Refused extends Error {}
 
+const intakeDatabase = (c: Context<IntakeEnv>) =>
+	c.env.NEXT_DATABASE ?? c.env.DATABASE_WRITER;
+
 async function inTransaction<T>(
 	c: Context<IntakeEnv>,
 	mode: "job" | "save",
 	run: (db: Transaction<DB>) => Promise<T>,
 ): Promise<T | Response> {
-	const database = c.env.NEXT_DATABASE;
+	const database = intakeDatabase(c);
 	if (!database) return c.json(DATABASE_UNAVAILABLE, 503);
 	try {
 		return await nextTransaction(
@@ -127,13 +310,32 @@ async function inTransaction<T>(
 			},
 		);
 	} catch (error) {
-		const refusal =
-			error instanceof Refused
-				? error.message
-				: error instanceof pg.DatabaseError && REFUSALS[error.constraint ?? ""];
-		if (!refusal) throw error;
-		return c.json({ error: refusal }, refusal === "post_exists" ? 409 : 422);
+		return intakeRefusal(c, error);
 	}
+}
+
+function intakeRefusal(c: Context<IntakeEnv>, error: unknown) {
+	if (error instanceof InquiryLinkRefusal)
+		return c.json({ error: error.error }, error.status);
+	if (error instanceof SaveRefusal && error.refusal.error === "key_reuse")
+		return c.json({ error: "key_reuse" }, 409);
+	const refusal =
+		error instanceof Refused
+			? error.message
+			: error instanceof pg.DatabaseError && REFUSALS[error.constraint ?? ""];
+	if (!refusal) throw error;
+	if (refusal === "rotation_conflict") {
+		const rules =
+			error instanceof pg.DatabaseError &&
+			error.constraint === "post_rotation" &&
+			error.detail
+				? z.array(z.int()).parse(JSON.parse(error.detail))
+				: [];
+		return c.json({ error: refusal, rules }, 422);
+	}
+	const status =
+		refusal === "post_exists" ? 409 : refusal === "invalid_post" ? 400 : 422;
+	return c.json({ error: refusal }, status);
 }
 
 export const intake = new Hono<IntakeEnv>();
@@ -143,107 +345,283 @@ intake.post("/media", async (c) => {
 	const body = c.req.raw.body;
 	if (!body || !Number.isSafeInteger(length) || length <= 0)
 		return c.json({ error: "length_required" }, 411);
-	const name = c.req.query("name")?.trim();
-	if (!name) return c.json({ error: "name_required" }, 400);
-	if (!c.env.NEXT_DATABASE) return c.json(DATABASE_UNAVAILABLE, 503);
-	const id = crypto.randomUUID();
+	const names = new URL(c.req.url).searchParams.getAll("name");
+	const nameInput = mediaName.safeParse(names[0]);
+	if (names.length !== 1 || !nameInput.success)
+		return c.json({ error: "name_required" }, 400);
+	const name = nameInput.data;
+	const replay = uuid
+		.optional()
+		.safeParse(c.req.raw.headers.get("idempotency-key") ?? undefined);
+	if (!replay.success) return c.json({ error: "invalid_idempotency_key" }, 400);
+	if (!intakeDatabase(c)) return c.json(DATABASE_UNAVAILABLE, 503);
+
+	const id = replay.data ?? crypto.randomUUID();
+	const bucket = c.env.POST_MEDIA;
+	const nameHash =
+		replay.data && createHash("sha256").update(name).digest("hex");
 	const stored = await storeMedia(
 		{
 			put: (key, file, options) =>
-				c.env.POST_MEDIA.put(
-					key,
-					file.pipeThrough(new FixedLengthStream(length)),
-					options,
-				),
-			delete: (key) => c.env.POST_MEDIA.delete(key),
+				bucket.put(key, file.pipeThrough(new FixedLengthStream(length)), {
+					...options,
+					...(nameHash && { customMetadata: { intake_name_hash: nameHash } }),
+				}),
+			delete: (key) => bucket.delete(key),
 		},
 		id,
 		body,
 		length,
 	);
-	if ("refused" in stored) return c.json({ error: stored.refused }, 422);
-	// Stored before its row, so a document never names a missing file.
+	let contentType: string;
+	if ("refused" in stored) {
+		if (stored.refused !== "already_stored" || !nameHash)
+			return c.json({ error: stored.refused }, 422);
+		const original = await bucket.head(id);
+		const type = original?.httpMetadata?.contentType;
+		if (
+			!type ||
+			original.size !== length ||
+			original.customMetadata?.intake_name_hash !== nameHash
+		)
+			return c.json({ error: "media_key_conflict" }, 409);
+		contentType = type;
+	} else {
+		contentType = stored.type;
+	}
+
+	// A keyed upload can finish its database save after losing the first response.
 	try {
 		return await inTransaction(c, "save", async (db) => {
-			await db
+			const created = await db
 				.insertInto("document")
 				.values({
 					id,
 					name,
-					r2_key: stored.key,
-					content_type: stored.type,
+					r2_key: id,
+					content_type: contentType,
 					changed_at: sql<string>`now()`,
 				})
-				.execute();
-			return c.json({ document_id: id, content_type: stored.type }, 201);
+				.onConflict((conflict) => conflict.column("id").doNothing())
+				.returning("id")
+				.executeTakeFirst();
+			if (!created) {
+				const existing = await db
+					.selectFrom("document")
+					.select("id")
+					.where("id", "=", id)
+					.where("name", "=", name)
+					.where("r2_key", "=", id)
+					.where("r2_bucket", "=", "post_media")
+					.where("content_type", "=", contentType)
+					.executeTakeFirst();
+				if (!existing) return c.json({ error: "media_key_conflict" }, 409);
+			}
+			return c.json({ document_id: id, content_type: contentType }, 201);
 		});
 	} catch (error) {
-		// Best effort: a file no row names is never read, only kept.
-		await c.env.POST_MEDIA.delete(stored.key).catch(() => {});
+		if (!replay.data) {
+			await bucket.delete(id).catch((cleanupError: unknown) => {
+				console.warn("Post media cleanup failed", {
+					document_id: id,
+					failure: failureKind(cleanupError),
+				});
+			});
+		}
 		throw error;
 	}
 });
 
-intake.post("/posts", async (c) => {
-	const post = parsePost(await c.req.json().catch(() => undefined));
-	if (!post) return c.json({ error: "invalid_post" }, 400);
-	return inTransaction(c, "save", async (db) => {
-		const created = await db
-			.insertInto("post")
-			.columns([
-				"id",
-				"social_account_id",
-				"platform",
-				"format",
-				"scheduled_at",
-			])
-			.expression((eb) =>
-				eb
-					.selectFrom("social_account")
-					.select([
-						eb.val(post.id).as("id"),
-						"id as social_account_id",
-						"platform",
-						eb.val(post.format).as("format"),
-						eb.val(post.scheduled_at).as("scheduled_at"),
-					])
-					.where("id", "=", post.social_account_id),
+// Only a file a post uses comes back, so this route never reads deal documents or unattached uploads.
+intake.get("/media/:document_id", async (c) => {
+	const id = c.req.param("document_id");
+	if (!isUuid(id)) return c.json({ error: "not_found" }, 404);
+	const found = await inTransaction(c, "job", (db) =>
+		db
+			.selectFrom("document")
+			.select("r2_key")
+			.where("id", "=", id)
+			.where("r2_bucket", "=", "post_media")
+			.where(({ exists, selectFrom }) =>
+				exists(
+					selectFrom("post_media")
+						.select("post_media.document_id")
+						.whereRef("post_media.document_id", "=", "document.id"),
+				),
 			)
-			.executeTakeFirstOrThrow();
-		if (created.numInsertedOrUpdatedRows === 0n)
-			throw new Refused("unknown_account");
-		await db
-			.insertInto("post_text")
-			.values({
-				post_id: post.id,
-				version: 1,
-				body: post.text,
-				changed_at: sql<string>`now()`,
-			})
+			.executeTakeFirst(),
+	);
+	if (found instanceof Response) return found;
+	const file = found && (await c.env.POST_MEDIA.get(found.r2_key));
+	const type = file?.httpMetadata?.contentType;
+	if (!file || !type) return c.json({ error: "not_found" }, 404);
+	return new Response(file.body, {
+		headers: {
+			"Content-Type": type,
+			"Content-Length": String(file.size),
+			"Cache-Control": "private, no-store",
+			"X-Content-Type-Options": "nosniff",
+		},
+	});
+});
+
+async function savePostMedia(
+	tx: Transaction<DB>,
+	postId: string,
+	format: string,
+	documents: string[],
+) {
+	const requested = sql<{ document_id: string; position: string }>`
+		unnest(${documents}::uuid[]) with ordinality
+	`.as<"requested">(sql`requested(document_id, position)`);
+	const media = await tx
+		.insertInto("post_media")
+		.columns(["post_id", "format", "position", "document_id", "content_type"])
+		.expression((eb) =>
+			eb
+				.selectFrom(requested)
+				.innerJoin("document", "document.id", "requested.document_id")
+				.select([
+					eb.val(postId).as("post_id"),
+					eb.val(format).as("format"),
+					"requested.position",
+					"document.id as document_id",
+					"document.content_type",
+				])
+				.where("document.content_type", "is not", null),
+		)
+		.executeTakeFirstOrThrow();
+	// Only a file intake stored has a type.
+	if (media.numInsertedOrUpdatedRows !== BigInt(documents.length))
+		throw new Refused("unknown_document");
+}
+
+async function saveIntakePost(
+	tx: Transaction<DB>,
+	post: z.infer<typeof postInput>,
+	account: Parameters<typeof publisherFor>[0] & {
+		platform: string;
+		scheduled_at: string;
+	},
+	host: string,
+	inquiryOrigin: string | undefined,
+) {
+	const { platform, scheduled_at } = account;
+	const links = await preparePostLinks(tx, post.links, inquiryOrigin);
+	if (post.idea) await saveIdea(tx, post.idea);
+	await tx
+		.insertInto("post")
+		.values({
+			id: post.id,
+			social_account_id: post.social_account_id,
+			platform,
+			format: post.format,
+			scheduled_at,
+			changed_at: sql<string>`now()`,
+			status: post.approval_reasons.length ? "drafted" : "scheduled",
+			idea_id: post.idea?.id ?? null,
+			design_template_id: post.design_template_id ?? null,
+			approval_reasons: post.approval_reasons,
+			rotation_override_note: post.rotation_override_note ?? null,
+			external_publisher:
+				publisherFor(account) === "blotato" ? "blotato" : null,
+			x_reply_to: post.x_reply_to ?? null,
+		})
+		.execute();
+	await tx
+		.insertInto("post_text")
+		.values({
+			post_id: post.id,
+			version: 1,
+			body: await mintPostLinks(tx, post.id, post.text, host, links),
+			changed_at: sql<string>`now()`,
+		})
+		.execute();
+	if (post.quality_checks.length) {
+		await tx
+			.insertInto("post_quality_check")
+			.values(
+				post.quality_checks.map(({ findings, ...receipt }) => ({
+					...receipt,
+					post_id: post.id,
+					text_version: 1,
+					findings: sql`${JSON.stringify(findings === undefined ? [] : findings)}::jsonb`,
+				})),
+			)
 			.execute();
-		const requested = sql<{ document_id: string; position: string }>`
-			unnest(${post.media}::uuid[]) with ordinality
-		`.as<"requested">(sql`requested(document_id, position)`);
-		const media = await db
-			.insertInto("post_media")
-			.columns(["post_id", "format", "position", "document_id", "content_type"])
-			.expression((eb) =>
-				eb
-					.selectFrom(requested)
-					.innerJoin("document", "document.id", "requested.document_id")
-					.select([
-						eb.val(post.id).as("post_id"),
-						eb.val(post.format).as("format"),
-						"requested.position",
-						"document.id as document_id",
-						"document.content_type",
-					])
-					.where("document.content_type", "is not", null),
-			)
-			.executeTakeFirstOrThrow();
-		// Only a file intake stored has a type.
-		if (media.numInsertedOrUpdatedRows !== BigInt(post.media.length))
-			throw new Refused("unknown_document");
+	}
+	await savePostMedia(tx, post.id, post.format, post.media);
+	return { post_id: post.id };
+}
+
+intake.post("/posts", async (c) => {
+	const body: unknown = await c.req.json().catch(() => undefined);
+	const parsed = postInput.safeParse(body);
+	if (!parsed.success) return c.json({ error: "invalid_post" }, 400);
+	const post = parsed.data;
+	return inTransaction(c, "save", async (db) => {
+		const samePost = db
+			.selectFrom("post")
+			.select("id")
+			.where("id", "=", post.id);
+		if (await samePost.executeTakeFirst()) throw new Refused("post_exists");
+		const matches = await scanPostIdentifiers(db, [
+			post.text,
+			post.idea?.angle ?? "",
+			post.idea?.hook ?? "",
+			post.idea?.what_changed ?? "",
+			post.rotation_override_note ?? "",
+		]);
+		if (matches.length)
+			return c.json({ error: "identifier_found", matches }, 422);
+		const account = await db
+			.selectFrom("social_account")
+			.select("platform")
+			.select((eb) => [
+				asText(eb.ref("engine_publishes_from")).as("engine_publishes_from"),
+				asText(sql`${post.scheduled_at}::timestamptz`)
+					.$notNull()
+					.as("scheduled_at"),
+			])
+			.where("id", "=", post.social_account_id)
+			.forShare()
+			.executeTakeFirst();
+		if (!account) return c.json({ error: "unknown_account" }, 422);
+		const { platform } = account;
+		const findings = brandFirewall({
+			platform,
+			text: post.text,
+			brand: await readBrandTerms(db),
+		});
+		if (findings.length)
+			return c.json({ error: "brand_firewall", findings }, 422);
+		const refusals = platformRefusals({
+			platform,
+			format: post.format,
+			text: post.text,
+			media_count: post.media.length,
+			long_posts: true,
+		});
+		if (refusals.length)
+			return c.json({ error: "platform_rules", refusals }, 422);
+
+		const result = await saveNextChange(
+			db,
+			{
+				stamp: { job: "intake" },
+				verb: "intake-post",
+				args: { idempotency_key: post.id },
+			},
+			(tx) =>
+				saveIntakePost(
+					tx,
+					post,
+					account,
+					new URL(c.req.url).host,
+					c.env.MARKETING_INQUIRY_ORIGIN,
+				),
+		);
+		if (result.replayed === true) throw new Refused("post_exists");
 		const saved = await selectPosts(db)
 			.where("post.id", "=", post.id)
 			.executeTakeFirstOrThrow();
@@ -281,5 +659,68 @@ intake.get("/posts/:id", async (c) => {
 			.where("post.id", "=", id)
 			.executeTakeFirst();
 		return post ? c.json(post) : c.json({ error: "not_found" }, 404);
+	});
+});
+
+// A new file for one slide answers the partner's redraw request; the post still waits for their approval.
+intake.post("/posts/:id/media", async (c) => {
+	const id = c.req.param("id");
+	if (!isUuid(id)) return c.json({ error: "not_found" }, 404);
+	const body: unknown = await c.req.json().catch(() => undefined);
+	const parsed = slideReplacement.safeParse(body);
+	if (!parsed.success) return c.json({ error: "invalid_media" }, 400);
+	const { position, document_id } = parsed.data;
+	return inTransaction(c, "save", async (db) => {
+		const post = await db
+			.selectFrom("post")
+			.select("status")
+			.where("id", "=", id)
+			.forUpdate()
+			.executeTakeFirst();
+		if (!post) return c.json({ error: "not_found" }, 404);
+		if (post.status !== "drafted") return c.json({ error: "not_drafted" }, 409);
+		const existing = await db
+			.selectFrom("post_media")
+			.select("document_id")
+			.where("post_id", "=", id)
+			.where("position", "=", position)
+			.executeTakeFirst();
+		if (!existing) return c.json({ error: "media_not_found" }, 404);
+		if (existing.document_id === document_id)
+			return c.json({ error: "same_media" }, 422);
+		const document = await db
+			.selectFrom("document")
+			.select("content_type")
+			.where("id", "=", document_id)
+			.where("r2_bucket", "=", "post_media")
+			.where("content_type", "is not", null)
+			.executeTakeFirst();
+		if (!document?.content_type) throw new Refused("unknown_document");
+		await db
+			.updateTable("post_media")
+			.set({ document_id, content_type: document.content_type })
+			.where("post_id", "=", id)
+			.where("position", "=", position)
+			.execute();
+		await db
+			.deleteFrom("post_handoff")
+			.where("post_id", "=", id)
+			.where("action", "=", "prepare")
+			.execute();
+		await db
+			.updateTable("post_visual_revision")
+			.set({
+				status: "resolved",
+				resolved_at: sql<string>`now()`,
+				replaced_document_id: document_id,
+			})
+			.where("post_id", "=", id)
+			.where("position", "=", position)
+			.where("status", "=", "open")
+			.execute();
+		const saved = await selectPosts(db)
+			.where("post.id", "=", id)
+			.executeTakeFirstOrThrow();
+		return c.json(saved);
 	});
 });

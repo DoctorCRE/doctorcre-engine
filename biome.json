@@ -1,15 +1,33 @@
 {
 	"$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
 	"vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
-	"files": { "includes": ["**", "!.claude/skills", "!!app"] },
+	"files": {
+		"includes": [
+			"**",
+			"!.claude/skills",
+			"!!app",
+			"!!scripts/code-probe",
+			"!.code-audit-baseline.json"
+		]
+	},
 	"formatter": { "enabled": true },
 	"linter": {
 		"enabled": true,
 		"rules": {
 			"preset": "recommended",
 			"nursery": { "noFloatingPromises": "error" },
-			"style": { "noInferrableTypes": "error" }
+			"style": { "noInferrableTypes": "error" },
+			"suspicious": {
+				"noSkippedTests": "error",
+				"noExplicitAny": "error"
+			}
 		}
 	},
+	"overrides": [
+		{
+			"includes": ["**/*.test.{ts,tsx,js,mjs,cjs,mts,cts}"],
+			"linter": { "rules": { "suspicious": { "noFocusedTests": "error" } } }
+		}
+	],
 	"assist": { "actions": { "source": { "organizeImports": "on" } } }
 }

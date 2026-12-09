@@ -1,3 +1,5 @@
+import { reportAppFailure } from "./failure-report.ts";
+
 type Lifecycle = "stale" | "resolved" | "retired";
 export type ExactCard = {
   kind: "reply_draft";
@@ -32,7 +34,10 @@ export function parseExactCard(value: unknown, ref: string): ExactCard | null {
   let decoded: string;
   try {
     decoded = atob(ref.slice(4).replace(/-/g, "+").replace(/_/g, "/"));
-  } catch {
+  } catch (error) {
+    if (!(error instanceof DOMException && error.name === "InvalidCharacterError")) {
+      reportAppFailure("Could not decode an exact action link.", error);
+    }
     return null;
   }
   if (`al1_${btoa(decoded).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")}` !== ref) return null;

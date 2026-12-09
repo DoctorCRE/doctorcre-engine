@@ -1,0 +1,88 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import { calendarDays, captionDiff, resolveQueueView } from "../src/ui/marketing-calendar-model.ts";
+
+const state = JSON.parse(
+  readFileSync(new URL("../../docs/marketing-ui-v2/replay-starting-state.json", import.meta.url), "utf8"),
+);
+const id = (sequence: number) => `00000000-0000-4000-8000-${String(sequence).padStart(12, "0")}`;
+const rebuild = (runs: ReturnType<typeof captionDiff>, skip: "added" | "removed") =>
+  runs
+    .filter(({ kind }) => kind !== skip)
+    .map(({ text }) => text)
+    .join("");
+
+test("Queue opens as Calendar unless List is asked for", () => {
+  for (const selection of [null, "", "calendar", "grid", "List"])
+    assert.deepEqual(resolveQueueView({ selection }), { mode: "calendar", canonical: null }, String(selection));
+  assert.deepEqual(resolveQueueView({ selection: "list" }), { mode: "list", canonical: "list" });
+});
+
+test("the calendar lays the week on seven Central days and drops the next Monday", () => {
+  assert.deepEqual(calendarDays({ week: state.week, posts: state.calendar_posts }), [
+    { day: "2026-11-30", post_ids: [] },
+    { day: "2026-12-01", post_ids: [id(204)] },
+    { day: "2026-12-02", post_ids: [id(206)] },
+    { day: "2026-12-03", post_ids: [id(201), id(203)] },
+    { day: "2026-12-04", post_ids: [id(202)] },
+    { day: "2026-12-05", post_ids: [id(205)] },
+    { day: "2026-12-06", post_ids: [id(207)] },
+  ]);
+});
+
+test("posts at one instant order by id and summer weeks follow daylight time", () => {
+  const at = "2026-07-07T04:30:00Z";
+  const days = calendarDays({
+    week: "2026-07-06",
+    posts: [
+      { id: "b", scheduled_at: at },
+      { id: "a", scheduled_at: at },
+      { id: "early", scheduled_at: "2026-07-06T04:59:00Z" },
+      { id: "monday", scheduled_at: "2026-07-06T05:00:00Z" },
+    ],
+  });
+  assert.deepEqual(
+    days.slice(0, 2).map(({ post_ids }) => post_ids),
+    [["monday", "a", "b"], []],
+  );
+  assert.equal(days.length, 7);
+  assert.equal(days[6]?.day, "2026-07-12");
+});
+
+test("the caption diff matches the drawn replacement", () => {
+  assert.deepEqual(captionDiff(state.edit), [
+    { kind: "removed", text: "Three" },
+    { kind: "added", text: "Four" },
+    { kind: "same", text: " new leases closed this " },
+    { kind: "removed", text: "month." },
+    { kind: "added", text: "quarter." },
+  ]);
+});
+
+const pairs: [string, string][] = [
+  ["", ""],
+  ["", "A new caption."],
+  ["An old caption.", ""],
+  ["Same text.", "Same text."],
+  ["one two three", "zero one three four"],
+  ["a b c d", "d c b a"],
+  ["Line one\n\nLine two", "Line one\nLine two and more"],
+  ["  padded  ", "padded"],
+];
+for (const [before, after] of pairs) {
+  test(`the caption diff rebuilds both texts and merges runs for ${JSON.stringify([before, after])}`, () => {
+    const runs = captionDiff({ before, after });
+    assert.equal(rebuild(runs, "added"), before);
+    assert.equal(rebuild(runs, "removed"), after);
+    for (const [index, run] of runs.entries()) {
+      assert.ok(run.text.length > 0);
+      assert.notEqual(run.kind, runs[index + 1]?.kind, "adjacent runs differ");
+      if (run.kind === "added") assert.notEqual(runs[index + 1]?.kind, "removed", "removed comes before added");
+    }
+  });
+}
+
+test("an unchanged caption is one same run", () => {
+  assert.deepEqual(captionDiff({ before: "Same text.", after: "Same text." }), [{ kind: "same", text: "Same text." }]);
+});

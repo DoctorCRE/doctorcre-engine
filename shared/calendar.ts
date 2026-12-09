@@ -173,6 +173,13 @@ export type HomeTodayMeetings = {
 	meetings: MeetingSection & { follow_up_reviews: MeetingReview[] };
 };
 
+type CalendarOccurrence = {
+	key: string;
+	start: string;
+	end: string;
+	status: "scheduled" | "cancelled";
+};
+
 export type CalendarAgenda = {
 	schema: string;
 	source?: string;
@@ -184,9 +191,10 @@ export type CalendarAgenda = {
 	items: Record<string, unknown>[];
 	follow_up_reviews: (Record<string, unknown> & { key: string })[];
 	warnings: Record<string, unknown>[];
+	occurrences?: CalendarOccurrence[];
 };
 
-export type StoredCalendarAgenda = CalendarAgenda & {
+export type StoredCalendarAgenda = Omit<CalendarAgenda, "occurrences"> & {
 	dismissed: string[];
 	confirmed: string[];
 };

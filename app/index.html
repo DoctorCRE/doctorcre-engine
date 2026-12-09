@@ -8,6 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="/css/tokens.css">
+  <link rel="stylesheet" href="/css/system.css">
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;600&display=swap" rel="preload" as="style" data-font-stylesheet>
   <link rel="stylesheet" href="css/app.css">
   <link rel="stylesheet" href="/css/deal-items.css">
@@ -32,13 +33,14 @@
 
     <section id="boardSection">
       <div id="accountDealViews" data-layout-slot="tabs" class="page-views" role="group" aria-label="Account deal view" hidden>
-        <button class="chip" type="button" data-account-view="open" aria-controls="tableFrame" aria-pressed="true">Open deals</button>
+        <button class="chip" type="button" data-account-view="open" aria-controls="accountKanban" aria-pressed="true">Open deals</button>
         <button class="chip" type="button" data-account-view="closed" aria-controls="closedDealsView" aria-pressed="false">Closed deals</button>
       </div>
       <div class="deal-status" data-layout-slot="tabs">
         <span class="deployment-badge" id="deploymentBadge" data-mode="unknown" role="status" aria-live="polite">Checking environment…</span>
         <span class="sync" id="syncStatus" role="status">Checking connection…</span>
         <span class="capture" id="captureStatus" hidden>Capture inactive</span>
+        <button class="btn icon-btn" type="button" data-layout-refresh id="nationalRefresh" aria-label="Refresh" title="Refresh"><svg class="app-shell-icon app-refresh-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg></button>
       </div>
       <section id="closedDealsView" hidden aria-labelledby="closedDealsTitle">
         <h2 id="closedDealsTitle">Closed deals</h2>
@@ -55,8 +57,7 @@
           <button type="button" class="back-link" id="accountBack" hidden>← All national accounts</button>
           <button type="button" class="secondary" id="ownerButton" hidden></button>
           <span class="deal-filter-field">
-            <label for="dealFilter">Show</label>
-            <select id="dealFilter" class="deal-filter">
+            <select id="dealFilter" class="deal-filter" aria-label="Deal filter">
               <option value="active">Active</option>
               <option value="mine">Mine</option>
               <option value="attention">Needs attention</option>
@@ -74,7 +75,7 @@
           </label>
           <button type="button" class="primary" id="agendaButton">Review deals</button>
           <a class="secondary" id="mondayReviewLink" href="/deals?view=review" hidden>Monday review</a>
-          <button type="button" class="primary sticky-add-button" id="stickyAddButton" aria-label="Add deal">+ Add deal</button>
+          <button type="button" class="primary sticky-add-button" id="stickyAddButton">+ Add market deal</button>
         </div>
         <div class="sticky-table-header" aria-hidden="true">
           <span>Deal</span><span>Phase</span><span>Next step</span><span>Next date</span>
@@ -82,6 +83,7 @@
         </div>
       </div>
 
+      <div id="accountKanban" class="account-kanban" aria-label="Account deals by phase" hidden></div>
       <div class="table-frame" id="tableFrame">
         <table aria-label="Active and parked deals">
           <colgroup><col class="col-work"><col class="col-phase"><col class="col-step"><col class="col-date"><col class="col-owner"><col class="col-actions"></colgroup>
@@ -102,6 +104,7 @@
       <p class="receipts-live" id="receiptsLive" role="status" aria-live="polite"></p>
       <ol class="receipt-list" id="receiptsList" aria-label="Recent Deal Room changes"></ol>
     </section>
+    <time id="nationalUpdated" data-layout-slot="freshness" hidden></time>
   </main>
 
   <aside class="agenda-panel" id="agendaPanel" aria-label="Review agenda" aria-live="polite" hidden>
@@ -124,7 +127,7 @@
     <form method="dialog" id="dialogForm">
       <header><div><h2 id="dialogTitle">Edit</h2><p class="dialog-context" id="dialogContext">Deal Room</p></div><button type="button" data-dialog-cancel class="icon-button" aria-label="Close">×</button></header>
       <div id="dialogBody" class="dialog-body"></div>
-      <p class="form-error" id="formError" role="alert" hidden></p>
+      <p class="form-error notice" id="formError" role="alert" hidden></p>
       <footer><button type="button" data-dialog-cancel class="secondary">Cancel</button><button type="submit" class="primary" id="dialogSubmit">Save</button></footer>
     </form>
   </dialog>
@@ -162,7 +165,7 @@
       <section class="post-call" id="postCallPanel" aria-labelledby="postCallTitle" hidden>
         <header class="post-call-heading">
           <div><h3 id="postCallTitle">Post-call report</h3><p class="dialog-context">Weekly call follow-through</p></div>
-          <button type="button" class="text-button post-call-refresh" id="postCallRefresh" aria-label="Refresh" title="Refresh"><span aria-hidden="true">↻</span></button>
+          <button type="button" class="text-button post-call-refresh" id="postCallRefresh" aria-label="Refresh" title="Refresh"><svg class="app-shell-icon app-refresh-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg></button>
         </header>
         <div class="post-call-status" id="postCallStatus" role="status" aria-live="polite"></div>
         <div class="call-outcomes" id="postCallOutcomes" hidden></div><div class="post-call-report" id="postCallReport"></div>

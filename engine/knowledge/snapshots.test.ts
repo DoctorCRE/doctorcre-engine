@@ -37,7 +37,7 @@ before(async () => {
 		insert into party (id, kind, name, how_found) values
 			('${joe}', 'person', 'Example one', null), ('${dell}', 'person', 'Example two', null),
 			('${client}', 'company', 'Example client', 'referral');
-		insert into app_user (id, slug) values ('${joe}', 'joe'), ('${dell}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${joe}', 'joe', true), ('${dell}', 'dell', true);
 		insert into role (slug, label) values ('client', 'Client');
 		insert into party_role (party_id, role) values ('${client}', 'client');
 		insert into phase (slug, label) select p, p from unnest(array[

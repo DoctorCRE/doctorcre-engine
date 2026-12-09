@@ -3,13 +3,29 @@ await ensureBrowserAssets();
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { BOARD_STAGES,FILTER_STAGES,eligibleLead,leadTitle,visibleLeads,marketCounts,stageReview,undoReview } from '../js/leads-model.js';
-import {marketFeatures,marketLocation} from '../js/leads-territory-map.js';
+import {marketFeatures,marketLocation,renderLeadLocation} from '../js/leads-territory-map.js';
 import {lead,leads,detail,workspace,id,emptyQuietFollowUps} from './leads-workspace-fixture.mjs';
 import { readFile } from 'node:fs/promises';
 import { JSDOM } from 'jsdom';
 import { validateLeadWorkspace } from '../js/leads-client.js';
 const { mountLeadsWorkspace } = await import('../js/leads-workspace-app.js');
 const projectMarkets = (rows, places) => marketFeatures(marketCounts(rows, {}, row => marketLocation(row, places)));
+test('market action counts include unclaimed and overdue leads once and carry through to mapped locations', () => {
+ const market = { id: 'example-market', name: 'Example Market' };
+ const place = { id: 'example-place', name: 'Example Place', position: [-87, 31] };
+ const leads = [
+  lead(1, { market, owner: null }), lead(2, { market, owner: 'example-partner' }),
+  lead(3, { market, owner: 'example-partner' }), lead(4, { market, owner: null }),
+  lead(5, { market, suppressed: true }),
+ ];
+ const groups = marketCounts(leads, {}, row => row.id === id(4) ? null : place,
+  row => ({ days_overdue: row.id === id(3) ? 0 : 2 }));
+ assert.deepEqual(groups, [{
+  key: market.name, count: 4, actionCount: 3, unlocatedIds: [id(4)],
+  locations: [{ place, leadIds: [id(1), id(2), id(3)], actionCount: 2 }],
+ }]);
+ assert.equal(marketFeatures(groups).features[0].properties.actionCount, 2);
+});
 test('six stages, filter-only archive, exact lifecycle exclusions, suppression everywhere',()=>{
  assert.deepEqual(BOARD_STAGES.map(x=>x[1]),['New','Qualified','Outreach Active','Engaged','Nurture','Opportunity']);
  assert.equal(FILTER_STAGES.length,7);
@@ -209,4 +225,25 @@ test('source email displays the saved summary and original outside the current p
   panel = [...d.querySelectorAll('.detail-panel')].find(node => node.querySelector('h3')?.textContent === 'Source email');
   assert.equal(panel.querySelector('p').textContent, 'Original email body');
  } finally { app.dispose(); w.close(); }
+});
+
+test('a lead\'s Where picture is drawn from the App\'s own territory data and marks only a known market', async () => {
+  const files = { '/data/leads-territory.geojson': 'data/leads-territory.geojson', '/data/leads-market-locations.json': 'data/leads-market-locations.json' };
+  const reads = [];
+  const fetchImpl = async path => { reads.push(path); return new Response(await readFile(new URL(`../${files[path]}`, import.meta.url))); };
+  const { document } = new JSDOM('<div id="where"></div>').window;
+  const root = document.getElementById('where');
+  const place = await renderLeadLocation(root, { city: 'Pensacola', state: 'FL' }, { fetchImpl });
+  assert.deepEqual([place.name, place.state], ['Pensacola', 'FL']);
+  assert.equal(root.querySelectorAll('svg.lead-location-map circle.spot').length, 1);
+  assert.ok(root.querySelectorAll('svg path.land').length > 0);
+  assert.equal(root.querySelector('p').textContent, 'Pensacola, FL · Market area only');
+  // A known market without a map point is still named; only a lead with no market says it has none.
+  assert.equal(await renderLeadLocation(root, { city: 'Nowhere Demo', state: 'FL' }, { fetchImpl }), null);
+  assert.equal(root.textContent, "Nowhere Demo, FL · Can't be shown on the map");
+  assert.equal(await renderLeadLocation(root, { market: { name: 'Demo Coast' } }, { fetchImpl }), null);
+  assert.equal(root.textContent, "Demo Coast · Can't be shown on the map");
+  assert.equal(await renderLeadLocation(root, {}, { fetchImpl }), null);
+  assert.equal(root.textContent, 'Market not recorded');
+  assert.deepEqual(reads.sort(), Object.keys(files).sort());
 });

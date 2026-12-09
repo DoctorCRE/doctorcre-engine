@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { isArguments } from "./save-door.ts";
-import { useFixturePartners } from "./test-copy.ts";
 import { doorTest } from "./test-door.ts";
 
 const { db, setup, cleanup, request, save } = doorTest();
@@ -166,14 +165,13 @@ const messages: {
 
 before(async () => {
 	await setup();
-	await useFixturePartners(db);
 	await db.query(`begin;
 		select set_config('engine.job', 'old_system', true);
 		insert into party (id, kind, name) values
 			('${viewer}', 'person', 'Example Reviewer'), ('${other}', 'person', 'Other Reviewer'), ('${partnerB}', 'person', 'Wayne Example'),
 			('${sharedPartners[0]}', 'person', 'Shared One'), ('${sharedPartners[1]}', 'person', 'Shared Two');
-		insert into app_user (id, slug) values ('${viewer}', 'partner_a'), ('${other}', 'other-reviewer'), ('${partnerB}', 'partner_b'),
-			('${sharedPartners[0]}', 'shared-one'), ('${sharedPartners[1]}', 'shared-two');
+		insert into app_user (id, slug, is_account_partner) values ('${viewer}', 'partner_a', true), ('${other}', 'other-reviewer', default), ('${partnerB}', 'partner_b', true),
+			('${sharedPartners[0]}', 'shared-one', default), ('${sharedPartners[1]}', 'shared-two', default);
 		insert into party_email (party_id, address, label) values
 			('${sharedPartners[0]}', 'shared@example.test', 'work'), ('${sharedPartners[1]}', 'shared@example.test', 'work');
 		insert into party_email (party_id, address, label) values ('${partnerB}', 'partner_b@example.test', 'work');

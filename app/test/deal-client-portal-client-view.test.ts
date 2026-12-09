@@ -1,0 +1,186 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { JSDOM } from "jsdom";
+
+const { window } = new JSDOM();
+Object.defineProperty(globalThis, "document", { configurable: true, value: window.document });
+const { clientViewNodes, clientViewState } = await import("../src/ui/client-portal/client-view.ts");
+type ClientViewState = Parameters<typeof clientViewNodes>[0];
+
+const deal = "00000000-0000-4000-8000-0000000000d1";
+const render = (view: ClientViewState) => {
+  const host = window.document.createElement("div");
+  host.append(...clientViewNodes(view));
+  return host;
+};
+const headings = (host: HTMLElement) => [...host.querySelectorAll("h3")].map((heading) => heading.textContent);
+
+const sharing: NonNullable<ClientViewState["sharing"]> = {
+  portalUrl: "https://portal.example.test/deals/demo",
+  contacts: [
+    { party: "p1", name: "Demo Contact 1", enrolled: true, email: "e1", emails: [] },
+    { party: "p2", name: "Demo Contact 2", enrolled: false, email: "", emails: [] },
+  ],
+  releases: [
+    { id: "r1", kind: "critical_date", subject: "d1" },
+    { id: "r2", kind: "document_version", subject: "00000000-0000-4000-8000-0000000000f1" },
+    { id: "r3", kind: "client_copy", subject: "00000000-0000-4000-8000-0000000000f2" },
+  ],
+  shareable: [
+    { kind: "critical_date", subject: "d1", label: "Lease signing", due: "2026-12-15" },
+    {
+      kind: "document_version",
+      subject: "00000000-0000-4000-8000-0000000000f1",
+      label: "Demo floor plan.pdf",
+      due: "",
+    },
+    { kind: "client_copy", subject: "00000000-0000-4000-8000-0000000000f2", label: "Client copy", due: "2026-12-01" },
+    { kind: "next_step", subject: "s1", label: "Private step", due: "" },
+  ],
+};
+const full: ClientViewState = {
+  deal,
+  website: { deal, url: "https://website.example.test/demo-portal/" },
+  sharing,
+  requests: [
+    {
+      label: "Practice tax return",
+      due: "2026-12-10",
+      state: "needs_reupload",
+      contact: "Demo Contact 1",
+      upload: "00000000-0000-4000-8000-0000000000a1",
+    },
+  ],
+  tours: [
+    {
+      day: "2026-12-12",
+      stops: [{ address: "100 Demo Way", suite: "Suite 2", time: "09:00", note: "Use the east entrance." }],
+    },
+  ],
+  messages: [{ author: "Demo Partner", broker: true, body: "Here is the plan." }],
+};
+
+test("Client view shows every section of the client's portal with only what was shared", () => {
+  const host = render(full);
+  assert.deepEqual(headings(host), ["Website", "Shared with you", "Documents we need", "Tours", "Messages"]);
+  const text = host.textContent ?? "";
+  assert.match(text, /Seen by Demo Contact 1/);
+  assert.doesNotMatch(text, /Demo Contact 2/);
+  assert.match(text, /Date: Lease signing · 2026-12-15/);
+  assert.doesNotMatch(text, /Private step/);
+  assert.match(text, /Practice tax return/);
+  assert.match(text, /For Demo Contact 1 · Due 2026-12-10 · Needs re-upload/);
+  assert.match(text, /09:00 · 100 Demo Way · Suite 2/);
+  assert.match(text, /Here is the plan\./);
+});
+
+test("Client view keeps the website clickable, opening it the way Portal view does", () => {
+  const site = render(full).querySelector("button[data-open-client-website]");
+  assert.equal(site?.getAttribute("data-open-client-website"), deal);
+  assert.equal(site?.hasAttribute("disabled"), false);
+  assert.match(site?.textContent ?? "", /website\.example\.test\/demo-portal/);
+});
+
+test("Client view tells a failed read apart from an empty portal", () => {
+  const empty = render({
+    deal,
+    website: null,
+    sharing: { ...sharing, releases: [], contacts: [] },
+    requests: [],
+    tours: [],
+    messages: [],
+  });
+  assert.match(
+    empty.textContent ?? "",
+    /No website yet\..*Nothing shared yet\..*No documents requested\..*No tours shared yet\..*No messages yet\./s,
+  );
+  assert.match(empty.textContent ?? "", /No one is in the portal yet\./);
+  const failed = render({ deal, website: null, sharing: null, requests: null, tours: null, messages: null });
+  const text = failed.textContent ?? "";
+  assert.match(text, /Couldn’t load who sees the portal\./);
+  assert.match(text, /Couldn’t load document requests\./);
+  assert.match(text, /Couldn’t load tours\./);
+  assert.match(text, /Couldn’t load messages\./);
+  assert.doesNotMatch(text, /No messages yet/);
+});
+
+test("Client view keeps the client's links: the website, shared files and directions to each stop", () => {
+  const host = render(full);
+  assert.ok(host.querySelector("button[data-open-client-website]"));
+  const file = [...host.querySelectorAll("a")].find((link) => link.textContent === "Document: Demo floor plan.pdf");
+  assert.equal(file?.getAttribute("href"), "/api/engine/documents/00000000-0000-4000-8000-0000000000f1");
+  const hrefs = [...host.querySelectorAll("a")].map((link) => link.getAttribute("href"));
+  assert.ok(hrefs.includes("https://www.google.com/maps/dir/?api=1&destination=100%20Demo%20Way"));
+  assert.ok(hrefs.includes("https://maps.apple.com/?daddr=100%20Demo%20Way"));
+});
+
+test("Client view shows only each tour's released itinerary and names who each document request is for", () => {
+  const stop = (address: string, time: string) => ({ property_id: "p", address, suite: null, time, note: null });
+  const view = clientViewState(deal, "https://website.example.test/demo-portal", [
+    sharing,
+    {
+      contacts: [],
+      requests: [
+        { label: "Demo lease", due_on: "2026-12-10", state: "requested", contact: "Demo Contact 2", uploads: [] },
+      ],
+    },
+    {
+      tours: [
+        {
+          planned_on: "2026-12-20",
+          stops: [{ address: "999 Draft Street", planned_start_time: "08:00" }],
+          revisions: [
+            {
+              plan_revision: 3,
+              release_id: null,
+              itinerary: { date: "2026-12-20", stops: [stop("999 Draft Street", "08:00")] },
+            },
+            {
+              plan_revision: 2,
+              release_id: "rel-2",
+              itinerary: {
+                date: "2026-12-18",
+                stops: [{ ...stop("200 Released Road", "10:00"), note: "Use the east entrance." }],
+              },
+            },
+            {
+              plan_revision: 1,
+              release_id: "rel-1",
+              itinerary: { date: "2026-12-17", stops: [stop("100 Old Road", "09:00")] },
+            },
+          ],
+        },
+        { planned_on: "2026-12-22", stops: [{ address: "555 Unshared Lane" }], revisions: [] },
+      ],
+    },
+    { messages: [] },
+  ]);
+  assert.deepEqual(view.tours, [
+    {
+      day: "2026-12-18",
+      stops: [{ address: "200 Released Road", suite: "", time: "10:00", note: "Use the east entrance." }],
+    },
+  ]);
+  const text = render(view).textContent ?? "";
+  assert.doesNotMatch(text, /Draft Street|Old Road|Unshared Lane/);
+  assert.match(text, /Demo lease/);
+  assert.match(text, /For Demo Contact 2 · Due 2026-12-10/);
+});
+
+test("Client view offers the client copy and each request's upload for download, and each stop's meeting note", () => {
+  const host = render(full);
+  const href = (name: string) =>
+    [...host.querySelectorAll("a")].find((link) => link.textContent === name)?.getAttribute("href");
+  assert.equal(
+    href("Client copy: Client copy · 2026-12-01"),
+    `/api/engine/deals/${deal}/playbook-snapshots/00000000-0000-4000-8000-0000000000f2`,
+  );
+  assert.equal(
+    href("Download upload"),
+    `/api/engine/deals/${deal}/client-portal/requests/00000000-0000-4000-8000-0000000000a1/file`,
+  );
+  assert.match(
+    host.querySelector("#client-view-tours")?.closest("section")?.textContent ?? "",
+    /Use the east entrance\./,
+  );
+});

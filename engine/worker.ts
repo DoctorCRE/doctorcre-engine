@@ -31,6 +31,11 @@ import { closingAnniversaries } from "./deals/closing-anniversaries.ts";
 import { criticalDates } from "./deals/critical-dates.ts";
 import { contractDateWarningJobs } from "./deals/date-warnings.ts";
 import { dealFieldRestore } from "./deals/field-restore.ts";
+import {
+	leaseCandidates,
+	leaseExtractions,
+	leaseSaves,
+} from "./deals/lease-intake.ts";
 import { marketTerms } from "./deals/market-terms.ts";
 import { nationalAccounts } from "./deals/national-accounts.ts";
 import {
@@ -65,7 +70,11 @@ import { homeDropReasons } from "./home-drop-reasons.ts";
 import { homeInbox } from "./home-inbox.ts";
 import { homeMarks } from "./home-marks.ts";
 import { homeToday } from "./home-today.ts";
-import { invoiceJobs, invoiceUndo } from "./invoice-application.ts";
+import {
+	heldInvoices,
+	invoiceJobs,
+	invoiceUndo,
+} from "./invoice-application.ts";
 import { invoiceEvidence } from "./invoice-evidence.ts";
 import { invoicePayment } from "./invoice-payment.ts";
 import { invoices } from "./invoices.ts";
@@ -81,6 +90,24 @@ import { leads } from "./leads/routes.ts";
 import { leadSourceSenders } from "./leads/source-senders.ts";
 import { livePublishContext } from "./live/publish.ts";
 import { jobLive, partnerLive } from "./live/routes.ts";
+import { adControls } from "./marketing/ads/controls.ts";
+import { paidAds } from "./marketing/ads/routes.ts";
+import { marketingBrain } from "./marketing/brain.ts";
+import { marketingInquiries } from "./marketing/inquiries/routes.ts";
+import { linkedinSync } from "./marketing/linkedin-sync.ts";
+import {
+	marketingAttributions,
+	trackedLinkRedirects,
+} from "./marketing/links.ts";
+import { partnerMarketingQueue } from "./marketing/queue.ts";
+import { marketingReadings } from "./marketing/readings.ts";
+import { postReview } from "./marketing/review.ts";
+import { socialSignIn } from "./marketing/sign-in.ts";
+import { marketingSpikes } from "./marketing/spikes.ts";
+import { syncStatus } from "./marketing/sync-status.ts";
+import { marketingTemplates } from "./marketing/templates.ts";
+import { marketingTerritorySignals } from "./marketing/territory-signals.ts";
+import { partnerMarketingWeek, studioMarketingWeek } from "./marketing/week.ts";
 import { mondayReviewMarks } from "./monday-review/marks.ts";
 import { mondayReviewReads } from "./monday-review/read.ts";
 import { morningDigestJobs } from "./morning-digest.ts";
@@ -130,6 +157,8 @@ import { routerQueue } from "./router-queue.ts";
 import { search } from "./search/routes.ts";
 import { sessionRefusals } from "./session.ts";
 import { type SignInFixtureEnv, signInFixtures } from "./sign-in-fixtures.ts";
+import { territoryRadarJobs } from "./territory-radar/jobs.ts";
+import { territoryRadar } from "./territory-radar/routes.ts";
 import { updateReads, updates } from "./updates.ts";
 import {
 	corporateVendorPromotion,
@@ -230,14 +259,18 @@ const engine = new Hono<WorkerEnv>()
 
 export const partnerApi = new Hono<WorkerEnv>();
 partnerApi.use("/api/engine/*", userStamp);
+partnerApi.route("/api/engine", territoryRadar);
 partnerApi.route("/api/engine", dealTours);
 partnerApi.route("/api/engine", dealSourceReads);
+partnerApi.route("/api/engine", leaseCandidates);
+partnerApi.route("/api/engine", leaseSaves);
 partnerApi.route("/api/engine", dealFieldRestore);
 partnerApi.route("/api/engine", recordVisitReads);
 partnerApi.route("/api/engine", recordVisitSaves);
 partnerApi.route("/api/engine", vendorEmailThread);
 partnerApi.route("/api/engine", playbookSnapshots);
 partnerApi.route("/api/engine", workflowPlaybook);
+partnerApi.route("/api/engine", heldInvoices);
 partnerApi.route("/api/engine", engine);
 partnerApi.route("/api/engine", dealCallContext);
 partnerApi.route("/api/engine", callCaptureReview);
@@ -289,6 +322,18 @@ partnerApi.route("/api/engine", workflowSaves);
 partnerApi.route("/api/engine", knowledgeReview);
 partnerApi.route("/api/engine", knowledgeDrafts);
 partnerApi.route("/api/engine", marketKnowledge);
+partnerApi.route("/api/engine", syncStatus);
+partnerApi.route("/api/engine", socialSignIn);
+partnerApi.route("/api/engine", partnerMarketingWeek);
+partnerApi.route("/api/engine", partnerMarketingQueue);
+partnerApi.route("/api/engine", marketingTemplates);
+partnerApi.route("/api/engine", marketingBrain);
+partnerApi.route("/api/engine", marketingReadings);
+partnerApi.route("/api/engine", marketingAttributions);
+partnerApi.route("/api/engine", marketingInquiries);
+partnerApi.route("/api/engine", paidAds);
+partnerApi.route("/api/engine", adControls);
+partnerApi.route("/api/engine/marketing", postReview);
 
 const docLinkBodyLimit = bodyLimit({
 	maxSize: 512 * 1024,
@@ -354,6 +399,11 @@ app.use(
 	accessDoor("intake", (env) => env.INTAKE_ACCESS_AUD),
 );
 app.route("/intake", intake);
+app.route("/intake", linkedinSync);
+app.route("/intake", studioMarketingWeek);
+app.route("/intake", marketingSpikes);
+app.route("/intake", marketingTerritorySignals);
+app.route("/", trackedLinkRedirects);
 
 // The old system's Studio jobs save here, each naming itself and the partner it works for.
 app.use(
@@ -362,6 +412,7 @@ app.use(
 	jobStamp,
 );
 app.route("/jobs", jobLive);
+app.route("/jobs", territoryRadarJobs);
 app.route("/jobs", cadence);
 app.route("/jobs", nextDeals);
 app.route("/jobs", notificationReads);
@@ -385,6 +436,8 @@ app.route("/jobs", dealNoteDoor);
 app.route("/jobs", filedEmails);
 app.route("/jobs", attachmentFiles);
 app.route("/jobs", attachments);
+app.route("/jobs", leaseExtractions);
+app.route("/jobs", leaseSaves);
 app.route("/jobs", replyJobs);
 app.route("/jobs", mailContactPolicy);
 app.route("/jobs", invoiceEvidence);

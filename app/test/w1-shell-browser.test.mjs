@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFile, mkdir } from 'node:fs/promises';
 import { createQaServer } from '../scripts/qa-fixture-server.mjs';
 import { fileURLToPath } from 'node:url';
-import { chromium, settles, waitForAsync } from './browser-harness.mjs';
+import { chromium, returnToTab, settles, waitForAsync } from './browser-harness.mjs';
 import { controlFloor } from "./control-floor.ts";
 const root = new URL('../', import.meta.url);
 const contract = (await import("../js/routes.js")).routeContract;
@@ -25,6 +25,25 @@ async function open(t, { width = 1440, height = 960, actor = 'joe', live = false
     if (!localStorage.getItem('doctorcre.visual-preferences')) localStorage.setItem('doctorcre.visual-preferences', JSON.stringify({ walkthroughSeen: { joe: true, dell: true } }));
   });
   if (simulatedClock) await page.clock.install({ time: new Date('2026-10-01T15:00:00Z') });
+  if (signoutMode.startsWith('timeout-')) await page.addInitScript(mode => {
+    const deadlines = new WeakMap();
+    AbortSignal.timeout = () => {
+      const controller = new AbortController();
+      deadlines.set(controller.signal, controller);
+      return controller.signal;
+    };
+    const fetch = window.fetch.bind(window);
+    window.fetch = (path, init) => {
+      const target = mode === 'timeout-submit' ? '/auth/signout' : '/auth/session';
+      if (path !== target || init?.redirect !== 'manual') return fetch(path, init);
+      const controller = deadlines.get(init.signal);
+      if (!controller) return fetch(path, init);
+      return new Promise((_, reject) => {
+        init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true });
+        queueMicrotask(() => controller.abort(new DOMException('Timed out', 'TimeoutError')));
+      });
+    };
+  }, signoutMode);
   const errors = [], consoleErrors = [], calls = [];
   let signedOut = false;
   page.on('pageerror', error => errors.push(error.message));
@@ -41,7 +60,7 @@ async function open(t, { width = 1440, height = 960, actor = 'joe', live = false
     if (url.pathname === '/auth/signout') {
       if (request.method() !== 'POST' || request.headers()['x-carr-csrf'] !== 'synthetic-test-token' || signoutMode === 'refused')
         return route.fulfill({ status: 403 });
-      signedOut = signoutMode === 'success';
+      signedOut = ['success', 'timeout-verify'].includes(signoutMode);
       return route.fulfill({ status: 302, headers: { location: '/' } });
     }
     if (url.pathname === '/auth/login') return route.fulfill({ status: 302, headers: { location: '/' } });
@@ -63,6 +82,37 @@ async function connectRecorder(page) {
   await page.evaluate(async () => (await (await import('/js/global-call-mode.js')).mountGlobalCallMode(document)).checkEligibility());
   await page.waitForFunction(() => !document.getElementById('callModeButton').hidden);
 }
+
+test('the live shell verifies identity on boot and return without an idle clock', async t => {
+  const { page } = await open(t, { live: true, minimal: true, engineSignIn: true, simulatedClock: true });
+  await page.addInitScript(() => {
+    const fetchOriginal = window.fetch;
+    window.fetch = (input, init) => {
+      if (new URL(input instanceof Request ? input.url : input, location.href).pathname === '/auth/session') {
+        const data = document.documentElement.dataset;
+        data.sessionReads = String(Number(data.sessionReads ?? '0') + 1);
+      }
+      return fetchOriginal(input, init);
+    };
+  });
+  await page.reload();
+  await page.waitForFunction(() => document.querySelector('#selfAvatar')?.textContent === 'J');
+  const sessionReads = () => page.locator('html').getAttribute('data-session-reads');
+  assert.equal(await sessionReads(), '1');
+  for (const event of ['visibilitychange', 'focus', 'online']) {
+    const before = await sessionReads();
+    await page.clock.runFor(181_000);
+    assert.equal(await sessionReads(), before, 'an idle shell does not renew the session after cached verification expires');
+    const verified = page.waitForResponse('**/auth/session');
+    if (event === 'visibilitychange') await returnToTab(page);
+    else await page.evaluate(event => window.dispatchEvent(new Event(event)), event);
+    assert.equal((await verified).ok(), true);
+  }
+  const verified = page.waitForResponse('**/auth/session');
+  await page.reload();
+  assert.equal((await verified).ok(), true);
+});
+
 for (const width of [390, 1440]) test(`Ask Doc replaces the old shell controls at ${width}px in both themes`, async t => {
   const { page, errors, consoleErrors, calls } = await open(t, { width, live: true, minimal: true, engineSignIn: true });
   const askDoc = page.getByRole('link', { name: 'Ask Doc', exact: true });
@@ -155,6 +205,15 @@ for (const signoutMode of ['refused','still-authenticated']) test(`sign-out ${si
   assert.deepEqual(errors, []);
 });
 
+for (const signoutMode of ['timeout-submit', 'timeout-verify']) test(`sign-out recovers the control after ${signoutMode}`, async t => {
+  const { page, errors } = await open(t, { live: true, minimal: true, signoutMode });
+  await page.locator('#selfAvatar').click();
+  await page.getByText('Sign out', { exact: true }).click();
+  await page.getByText('Sign-out unavailable', { exact: true }).waitFor();
+  assert.equal(await page.locator('#accountSignOut').isEnabled(), true);
+  assert.deepEqual(errors, []);
+});
+
 test('desktop and phone navigation, account and Call mode work with reduced motion', async t => {
   await mkdir(new URL('out/test-artifacts/w1b/regression/', root), { recursive: true });
   for (const width of [1440, 390, 320]) await t.test(String(width), async t => {
@@ -190,10 +249,21 @@ for (const width of [320, 390]) test(`phone destinations are named, separate 44p
   const { page } = await open(t, { width, minimal: true });
   const bar = await page.locator('.app-shell-navigation > a, .app-shell-more-toggle').evaluateAll(nodes => nodes.map(node => {
     const label = node.querySelector('.app-shell-nav-label'), box = node.getBoundingClientRect(), text = label.getBoundingClientRect();
-    return { name: node.getAttribute('aria-label'), shown: label.innerText.trim(), labelVisible: text.width > 8 && text.height > 8 && getComputedStyle(label).clipPath === 'none', left: box.left, right: box.right, width: box.width, height: box.height, bottom: box.bottom };
+    return {
+      name: node.getAttribute('aria-label'),
+      shown: label.innerText.trim(),
+      labelVisible: text.width > 8 && text.height > 8 && getComputedStyle(label).clipPath === 'none',
+      labelFits: text.left >= box.left && text.right <= box.right,
+      left: box.left,
+      right: box.right,
+      width: box.width,
+      height: box.height,
+      bottom: box.bottom,
+    };
   }));
-  assert.deepEqual(bar.map(item => item.shown), ['Home', 'Deals', 'Leads', 'Calendar', 'Vendors', 'More']);
+  assert.deepEqual(bar.map(item => item.shown), ['Home', 'Deals', 'Leads', 'Marketing', 'Vendors', 'More']);
   assert.ok(bar.every(item => item.labelVisible), 'every phone destination shows its name');
+  assert.deepEqual(bar.filter(item => !item.labelFits).map(item => item.name), [], 'labels fit their targets');
   assert.ok(bar.every(item => item.width >= 44 && item.height >= 44), 'each target is at least 44px');
   for (const [i, item] of bar.entries()) if (i) assert.ok(item.left >= bar[i - 1].right, `${item.name} does not overlap ${bar[i - 1].name}`);
   const avatar = await page.locator('#selfAvatar').boundingBox();
@@ -203,7 +273,7 @@ for (const width of [320, 390]) test(`phone destinations are named, separate 44p
   await page.locator('.app-shell-navigation > a').first().focus();
   const order = [await page.evaluate(() => document.activeElement.getAttribute('aria-label'))];
   for (let i = 0; i < bar.length - 1; i++) { await page.keyboard.press('Tab'); order.push(await page.evaluate(() => document.activeElement.getAttribute('aria-label'))); }
-  assert.deepEqual(order, ['Home', 'Deals', 'Leads', 'Calendar', 'Vendors', 'More'], 'keyboard order follows the visible order');
+  assert.deepEqual(order, ['Home', 'Deals', 'Leads', 'Marketing', 'Vendors', 'More'], 'keyboard order follows the visible order');
 });
 
 // 200% browser zoom on a 1280x960 window is a 640x480 CSS-pixel viewport.
@@ -221,20 +291,16 @@ test('at 200% zoom exactly the active destination is current and the bar stays u
   assert.deepEqual(await current(), ['Calendar'], 'only Calendar is current after navigating');
 });
 
-test('workspace pages have global controls and the standalone portal fits desktop and phone', async t => {
+test('workspace pages have global controls and the old client portal bookmark fits desktop and phone', async t => {
   const { page, errors } = await open(t, { reducedMotion: "reduce" });
   for (const width of [1440,390]) {
     await page.setViewportSize({width,height:960});
     for (const path of Object.keys(contract.routes)) {
       await page.goto(`http://localhost${path}`);
       if (path === '/client-portal') {
-        await page.getByRole('heading', { name: 'Your client portal', exact: true }).waitFor();
-        assert.equal(await page.getByLabel('Portal password').count(), 1);
+        await page.getByRole('heading', { name: 'Client websites', exact: true }).waitFor();
+        assert.equal(await page.getByRole('link', { name: 'Deals', exact: true }).getAttribute('href'), '/deals');
         assert.equal(await page.locator('#appShell, #selfAvatar, #callModeButton, #colorAssistButton').count(), 0);
-      } else if (path === '/deal-workflow') {
-        await page.getByRole('heading', { name: 'Deal workflow', exact: true }).waitFor();
-        assert.equal(await page.getByRole('link', { name: 'Back to Knowledge' }).count(), 1);
-        assert.equal(await page.locator('#appShell').count(), 0);
       } else {
         await page.waitForFunction(() => document.querySelector('#selfAvatar')?.textContent === 'J').catch(error => { error.message = `${path} ${width}px identity: ${error.message}`; throw error; });
         assert.equal(await page.getByLabel('Dark mode',{exact:true}).count(),1,path); assert.equal(await page.locator('#callModeButton').count(),1,path); assert.equal(await page.locator('#colorAssistButton').count(),1,path);
@@ -289,7 +355,7 @@ test('PR182 account portal preserves immediate forward and return keyboard paths
 
 for (const { name, path, updated, retry, error } of [
   { name:'Leads', path:'/leads?mode=live', updated:'#boardUpdated', retry:'#refreshBoard', error:'#leadBoardError' },
-  { name:'Deals', path:'/deals?mode=live', updated:'#boardAsOf', retry:'#retryRead', error:'#boardStatusLabel' },
+  { name:'Deals', path:'/deals?mode=live', updated:'footer #boardAsOf', retry:'#retryRead', error:'#boardStatusLabel' },
 ]) for (const status of [503,401,403]) test(`QA-008 ${name} failure and recovery after ${status}`, async t => {
   const server = await (await createQaServer()).start();
   t.after(()=>server.close());
@@ -355,7 +421,7 @@ for (const [width, height] of [[390, 960], [1440, 960], [390, 600], [390, 700]])
   assert.equal(await guide.getByRole('button', { name: 'Back', exact: true }).isDisabled(), true);
   const steps = [
     ['Home', '[data-app-nav-item][href="/"]'], ['Deals', '[data-app-nav-item][href="/deals"]'],
-    ['Leads', '[data-app-nav-item][href="/leads"]'], ['Calendar', '[data-app-nav-item][href="/calendar"]'],
+    ['Leads', '[data-app-nav-item][href="/leads"]'], ['Marketing', '[data-app-nav-item][href="/marketing"]'],
     ['Call mode', '#callModeButton'],
   ];
   for (const [index, [title, selector]] of steps.entries()) {
@@ -618,12 +684,22 @@ for (const height of [340, 360]) test(`rail footer stays visible at 1280x${heigh
     assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
     const home = page.locator('.app-shell-navigation > a').first();
     await home.focus();
-    assert.ok(await home.evaluate(node => {
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Tab');
+    const outline = await home.evaluate(node => {
       const menu = node.closest('.app-shell-menu').getBoundingClientRect();
       const rect = node.getBoundingClientRect();
       const style = getComputedStyle(node);
-      return rect.top - parseFloat(style.outlineWidth) - parseFloat(style.outlineOffset) >= menu.top;
-    }), 'Home focus outline fits inside the scrolling menu');
+      const reach = parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
+      return {
+        visible: node.matches(':focus-visible') && style.outlineStyle !== 'none',
+        top: rect.top - reach - menu.top,
+        left: rect.left - reach - menu.left,
+        right: menu.right - rect.right - reach,
+      };
+    });
+    assert.ok(outline.visible && outline.top >= 0 && outline.left >= 0 && outline.right >= 0,
+      `Home focus outline fits inside the scrolling menu: ${JSON.stringify(outline)}`);
     const boxes = await page.locator('.app-shell-controls :is(.quick-add-trigger, #selfAvatar)').evaluateAll(nodes => nodes.map(node => {
       const r = node.getBoundingClientRect();
       return { top: r.top, bottom: r.bottom, left: r.left, right: r.right };
@@ -640,7 +716,8 @@ test('touch bottom bar retains its controls at 820px', async t => {
   const controls = page.locator('.app-shell-controls');
   assert.equal(await controls.evaluate(node => getComputedStyle(node).flexDirection), 'row');
   const avatar = page.locator('#selfAvatar');
-  assert.equal(await avatar.evaluate(node => getComputedStyle(node).borderRadius), '50%');
+  const round = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--radius-round').trim());
+  assert.equal(await avatar.evaluate(node => getComputedStyle(node).borderRadius), round);
   const box = await avatar.boundingBox();
   assert.ok(box && box.y >= 0 && box.y + box.height <= 600);
 });

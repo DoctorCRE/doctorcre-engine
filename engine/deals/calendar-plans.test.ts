@@ -19,6 +19,8 @@ const editedStep = id(51);
 const leadStep = id(52);
 const vendorStep = id(53);
 const buildingStep = id(54);
+const calendarDate = id(60);
+const planTarget = "2026-01-22";
 const now = "2026-01-15T15:00:00Z";
 
 before(async () => {
@@ -35,7 +37,7 @@ before(async () => {
 			('${client}', 'company', 'Example Client Co', 'referral'),
 			('${lead}', 'company', 'Example Lead Co', 'referral'),
 			('${vendor}', 'company', 'Example Vendor Co', null);
-		insert into app_user (id, slug) values ('${joe}', 'joe'), ('${dell}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${joe}', 'joe', true), ('${dell}', 'dell', true);
 		insert into party_role (party_id, role, stage) values
 			('${client}', 'client', null),
 			('${lead}', 'lead', 'new'),
@@ -51,6 +53,11 @@ before(async () => {
 		insert into deal_phase_change (deal_id, happened_at, phase)
 			select md5('example-cal-deal-' || n)::uuid, '2026-01-01T12:00:00Z', 'research'
 			from generate_series(1, 25) n;
+		insert into deal_kind values ('lease', 'Lease');
+		update deal set kind = 'lease' where id = md5('example-cal-deal-2')::uuid;
+		select write_deal_plan_date(md5('example-cal-deal-2')::uuid, 'requirements', '${planTarget}');
+		insert into critical_date (id, deal_id, kind, due_on, source)
+			values ('${calendarDate}', md5('example-cal-deal-2')::uuid, 'loi_expiry', '2026-01-23', 'Example date');
 		insert into next_step (id, deal_id, owner_party_id, what, due_on, hold_until)
 			select md5('example-cal-step-' || n)::uuid, md5('example-cal-deal-' || n)::uuid,
 				case when n % 2 = 0 then '${joe}'::uuid else '${dell}'::uuid end,
@@ -169,4 +176,19 @@ test("Calendar steps handle an empty open-step set cleanly", async () => {
 		0,
 		`expected 0 change scans for 0 visible steps, got ${totalChangeLoops}`,
 	);
+});
+
+test("Calendar shows the critical date and excludes the saved working date from Plan", async () => {
+	const { result } = await readWithPlans(
+		readerUrl,
+		joe,
+		(tx) => readNextCalendarDates(tx, joe, now),
+		() => false,
+	);
+	assert.ok("critical_dates" in result);
+	assert.deepEqual(
+		result.critical_dates.map(({ id, due_on }) => ({ id, due_on })),
+		[{ id: calendarDate, due_on: "2026-01-23" }],
+	);
+	assert.ok(result.next_steps.every(({ due_on }) => due_on !== planTarget));
 });

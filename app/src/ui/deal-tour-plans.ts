@@ -18,12 +18,14 @@ type TourProperty = TourPropertySearch["properties"][number];
 type TourPlace = Pick<TourProperty, "address" | "name">;
 const place = z.object({ address: z.string(), name: z.string().nullable() }) satisfies z.ZodType<TourPlace>;
 const plans = z.object({
-  tours: z.array(z.object({ id: z.uuid(), planned_on: z.iso.date() })),
+  tours: z.array(
+    z.object({ id: z.uuid(), planned_on: z.iso.date(), planned_start_time: z.string().nullable().default(null) }),
+  ),
   past_tours: z.array(
     z.object({ id: z.uuid(), happened_at: z.iso.datetime({ offset: true }), properties: z.array(place) }),
   ),
 }) satisfies z.ZodType<{
-  tours: Pick<DealTours["tours"][number], "id" | "planned_on">[];
+  tours: Pick<DealTours["tours"][number], "id" | "planned_on" | "planned_start_time">[];
   past_tours: (Pick<DealTours["past_tours"][number], "id" | "happened_at"> & { properties: TourPlace[] })[];
 }>;
 const planReceipt = z.object({ id: z.uuid(), revision: z.int().positive() }) satisfies z.ZodType<
@@ -31,12 +33,13 @@ const planReceipt = z.object({ id: z.uuid(), revision: z.int().positive() }) sat
 >;
 const tour = planReceipt.extend({
   planned_on: z.iso.date(),
+  planned_start_time: z.string().nullable().default(null),
   notes: z.string().nullable(),
   stops: z.array(place.extend({ property_id: z.uuid() })),
   completed_activity_id: z.uuid().nullable(),
   cancelled_at: z.string().nullable(),
 }) satisfies z.ZodType<
-  Omit<TourPlanDetail, "deal_id" | "planned_start_time" | "stops"> & {
+  Omit<TourPlanDetail, "deal_id" | "stops"> & {
     stops: Pick<TourPlanDetail["stops"][number], "property_id" | "name" | "address">[];
   }
 >;
@@ -73,6 +76,10 @@ const refusal = z.object({
   fields: z.array(z.string()).optional(),
 });
 const date = new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeZone: "UTC" });
+const clock = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone: "UTC" });
+/** "December 3, 2026 at 2:30 PM", or the date alone when the tour has no start time. */
+const tourWhen = (day: string, start: string | null) =>
+  `${date.format(new Date(day))}${start ? ` at ${clock.format(new Date(`1970-01-01T${start}Z`))}` : ""}`;
 const happened = new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeZone: "America/Chicago" });
 
 type Tour = z.infer<typeof tour>;
@@ -167,10 +174,11 @@ function searchProperties(
       const { properties } = await findProperties(read, term);
       for (const property of properties)
         results.append(propertyChoice(property, () => pick(property, { property_id: property.id })));
+      results.firstElementChild?.scrollIntoView({ block: "center" });
       noMatch.hidden = properties.length > 0;
       if (!noMatch.hidden) {
         status.textContent = "No properties match your search.";
-        control(form, ".tour-editor").scrollIntoView({ block: "end" });
+        noMatch.scrollIntoView({ block: "center" });
         address.focus({ preventScroll: true });
       }
     } catch {
@@ -227,29 +235,31 @@ function planForm(
   const notesField = '<label>Tour notes (optional)<textarea name="notes" rows="2"></textarea></label>';
   const form = element("form");
   form.innerHTML = `<fieldset class="tour-editor">
-    <div data-tour-layout>
-      <div data-linked-properties></div>
-      <div data-tour-destination>
+    <div class="tour-editor-panes" data-tour-layout>
+      <div class="tour-editor-pane" data-tour-destination>
         <div class="tour-fields">
           <label>${complete ? "Visit date" : "Tour date"}<input type="date" name="date" required></label>
-          ${complete ? visitTime : notesField}
+          ${complete ? visitTime : `<label>Start time (optional)<input type="time" name="start"></label>${notesField}`}
         </div>
         <ol class="tour-stops" aria-label="${complete ? "Visited properties" : "Tour stops"}"></ol>
       </div>
+      <div class="tour-editor-pane tour-editor-add">
+        <p role="status" data-search-status></p>
+        <div data-results class="deal-tour-actions"></div>
+        <div data-new-property hidden><div class="tour-fields">
+          <label>New property address<input data-address></label>
+          <label>Property name (optional)<input data-name></label>
+          <button type="button" class="btn">Add property</button>
+        </div></div>
+        <div data-linked-properties></div>
+      </div>
     </div>
-    <div data-new-property hidden><div class="tour-fields">
-      <label>New property address<input data-address></label>
-      <label>Property name (optional)<input data-name></label>
-      <button type="button" class="btn">Add property</button>
-    </div></div>
     <div class="tour-editor-dock">
       <fieldset class="tour-fields" aria-label="${complete ? "Add a visited property" : "Add a stop"}">
         <div class="tour-search-row">
-          <label>Property name or address<input data-query maxlength="100"></label>
+          <label>Property name or address<input data-query maxlength="100" placeholder="Name or street address"></label>
           <button type="button" class="btn" data-search>Search properties</button>
         </div>
-        <p role="status" data-search-status></p>
-        <div data-results class="deal-tour-actions"></div>
       </fieldset>
       <p role="alert"></p>
       <div class="deal-tour-actions"><button class="btn btn-primary" type="submit">${complete ? "Save meeting" : "Save tour"}</button>
@@ -265,6 +275,7 @@ function planForm(
   const dateInput = control<HTMLInputElement>(form, "[name=date]");
   dateInput.value = saved?.planned_on ?? "";
   if (!complete) {
+    control<HTMLInputElement>(form, "[name=start]").value = saved?.planned_start_time ?? "";
     const note = control<HTMLTextAreaElement>(form, "[name=notes]");
     note.value = saved?.notes ?? "";
     bindNoteBullets(note);
@@ -349,6 +360,8 @@ function planForm(
       linked.append(element("li", button));
     }
     propertySource.append(element("h3", heading), linked);
+    // The deal's own properties come before the date, so the first one shows above the footer on a phone.
+    control(form, "[data-tour-destination]").before(control(form, ".tour-editor-add"));
   }
 
   function showWebsiteProperties(properties: WebsiteProperty[]) {
@@ -356,11 +369,9 @@ function planForm(
     const cards = element("ul");
     cards.className = "tour-linked-properties";
     cards.setAttribute("aria-label", heading);
-    control(form, "[data-tour-layout]").classList.add("field-grid");
     let dragging: WebsiteProperty | undefined;
     const add = (property: WebsiteProperty) => addDraftStop(property, { property_id: property.property_id });
     const target = control(form, "[data-tour-destination]");
-    target.after(propertySource);
     target.ondragover = (event) => {
       if (dragging && !fields.disabled) event.preventDefault();
     };
@@ -445,7 +456,13 @@ function planForm(
       }
       body = { revision: editor.saved.revision, happened_at: visit.toISOString(), visited_stops: selected };
     } else {
-      const plan = { planned_on, notes: notes.trim() ? notes : null, stops: selected };
+      const start = String(values.get("start") ?? "");
+      const plan = {
+        planned_on,
+        planned_start_time: start || null,
+        notes: notes.trim() ? notes : null,
+        stops: selected,
+      };
       body =
         editor.mode === "edit"
           ? ({ revision: editor.saved.revision, ...plan } satisfies Omit<EditTourPlan, "idempotency_key">)
@@ -544,6 +561,7 @@ function tourRow(
   row.ontoggle = () => {
     if (row.open) void load();
   };
+  const reload = () => void load();
   let busy = false;
   const cancellationKeys = new Map<number, string>();
   async function load() {
@@ -553,7 +571,7 @@ function tourRow(
     try {
       const saved = await read(tour, path);
       if (!row.isConnected) return;
-      title.textContent = date.format(new Date(saved.planned_on));
+      title.textContent = tourWhen(saved.planned_on, saved.planned_start_time);
       if (saved.completed_activity_id || saved.cancelled_at) return reconcile();
       const { stops, notes } = saved;
       const list = element("ol", ...stops.map((stop) => element("li", label(stop))));
@@ -594,10 +612,7 @@ function tourRow(
       }
       body.append(Object.assign(element("div", ...controls), { className: "deal-tour-actions" }), status);
     } catch {
-      body.replaceChildren(
-        "Could not load the tour. ",
-        action("Reload tour", () => void load()),
-      );
+      body.replaceChildren("Could not load the tour. ", action("Reload tour", reload));
     } finally {
       busy = false;
     }
@@ -606,7 +621,9 @@ function tourRow(
 }
 
 function pastTours(tours: z.infer<typeof plans>["past_tours"]) {
-  const list = element("ul");
+  const list = tours.length
+    ? element("ul")
+    : Object.assign(element("p", "No past tours."), { className: "tour-empty" });
   for (const { happened_at, properties } of tours) {
     const stops = properties.length
       ? element("ol", ...properties.map((property) => element("li", label(property))))
@@ -620,17 +637,92 @@ function pastTours(tours: z.infer<typeof plans>["past_tours"]) {
 }
 
 type Request = (path: string, init?: RequestInit) => Promise<Response>;
+
+function waitForTourRead(delay: number, signal: AbortSignal) {
+  signal.throwIfAborted();
+  return new Promise<void>((resolve, reject) => {
+    function abort() {
+      window.clearTimeout(timer);
+      reject(signal.reason);
+    }
+    // eslint-disable-next-line no-restricted-syntax -- Two waits max per Tour read, cleared when the panel closes.
+    const timer = window.setTimeout(() => {
+      signal.removeEventListener("abort", abort);
+      resolve();
+    }, delay);
+    signal.addEventListener("abort", abort, { once: true });
+  });
+}
+
+function tourReadDelay({ status, headers }: Response): number | null {
+  if (status !== 408 && status !== 429 && status < 500) return null;
+  const header = headers.get("retry-after") ?? "";
+  const delay = /^\d+$/.test(header) ? Number(header) * 1000 : Math.max(0, Date.parse(header) - Date.now()) || 0;
+  return delay <= 5_000 ? delay : null;
+}
+
+async function requestTourRead(request: Request, path: string, lifetime: AbortSignal) {
+  const get = () => {
+    lifetime.throwIfAborted();
+    return request(path, { signal: AbortSignal.any([lifetime, AbortSignal.timeout(15_000)]) });
+  };
+  // eslint-disable-next-line no-restricted-syntax -- Two retries max per Tour list or detail read, until disposal.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let response: Response | undefined;
+    try {
+      response = await get();
+    } catch (error) {
+      lifetime.throwIfAborted();
+      if (!(error instanceof TypeError || (error instanceof Error && error.name === "TimeoutError"))) throw error;
+    }
+    let retryAfter = 0;
+    if (response) {
+      const delay = tourReadDelay(response);
+      if (delay === null) return response;
+      retryAfter = delay;
+      await response.body?.cancel();
+    }
+    await waitForTourRead(Math.max(retryAfter, 200 * 2 ** attempt * (0.5 + Math.random() * 0.5)), lifetime);
+  }
+  return get();
+}
+
+/** How many planned and past tours a deal has, so an empty Tours tab can fold into Overview. */
+export async function dealTourCount(dealId: string, request: Request) {
+  const response = await request(`/api/engine/deals/${encodeURIComponent(dealId)}/tours`, {
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!response.ok) throw Error("Tours unavailable");
+  const { tours, past_tours } = plans.parse(await response.json());
+  return tours.length + past_tours.length;
+}
 export function mountDealTourPlans(
   host: Element,
-  options: { dealId: string; properties?: unknown; request: Request; tourSaved: () => void },
+  options: {
+    dealId: string;
+    properties?: unknown;
+    request: Request;
+    initialTourId?: string | null;
+    tourSaved: () => void;
+    /** Each landed list read reports how many planned and past tours the deal has. */
+    counted: (count: number) => void;
+  },
 ) {
   const lifetime = new AbortController();
   const path = `/api/engine/deals/${encodeURIComponent(options.dealId)}/tours`;
   const heading = element("h2", "Planned tours");
   heading.tabIndex = -1;
+  const actions = element("div");
+  actions.className = "deal-tours-bar";
   const body = element("div");
-  const panel = Object.assign(element("section", heading, body), { className: "deal-tours" });
+  body.className = "deal-tours-body";
+  const panel = Object.assign(element("section", actions, body), { className: "deal-tours deal-tour-plans" });
   host.replaceChildren(panel);
+  /** The bar holds the heading and, on the list, Plan tour; the body below it shows one view. */
+  function show(view: "loading" | "list" | "editor" | "unavailable", ...controls: HTMLElement[]) {
+    panel.dataset.view = view;
+    actions.replaceChildren(heading, ...controls);
+  }
   let dirty = false;
   let editorForm: HTMLFormElement | undefined;
   function confirmLeave() {
@@ -641,8 +733,14 @@ export function mountDealTourPlans(
   }
   const read: Read = async (schema, endpoint, init) => {
     lifetime.signal.throwIfAborted();
-    const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(15000)]);
-    const response = await options.request(endpoint, { ...init, signal });
+    const tourDetail = endpoint.startsWith(`${path}/`) && !endpoint.slice(path.length + 1).includes("/");
+    const response =
+      !init && (endpoint === path || tourDetail)
+        ? await requestTourRead(options.request, endpoint, lifetime.signal)
+        : await options.request(endpoint, {
+            ...init,
+            signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(15_000)]),
+          });
     const payload: unknown = await response.json();
     if (!response.ok) throw payload;
     return schema.parse(payload);
@@ -666,6 +764,7 @@ export function mountDealTourPlans(
     const linked = propertyList.safeParse(options.properties).data ?? [];
     const form = planForm(read, endpoint, editor, { dealId: options.dealId, linked }, finish, markDirty);
     editorForm = form;
+    show("editor");
     body.replaceChildren(form);
     if (editor.mode === "plan") {
       heading.focus({ preventScroll: true });
@@ -681,29 +780,34 @@ export function mountDealTourPlans(
   async function load(saved?: string, changed = false) {
     heading.textContent = "Planned tours";
     const loading = element("p", "Loading tours…");
+    const reload = () => void load(saved, changed);
+    show("loading");
     body.replaceChildren(loading);
     try {
       const { tours, past_tours } = await read(plans, path);
       if (!loading.isConnected) return;
-      body.replaceChildren(action("Plan tour", () => open({ mode: "plan" })));
-      for (const { id, planned_on } of tours) {
-        const title = date.format(new Date(planned_on));
+      options.counted(tours.length + past_tours.length);
+      show(
+        "list",
+        action("Plan tour", () => open({ mode: "plan" })),
+      );
+      const planned = Object.assign(element("div"), { className: "tour-plan-list" });
+      for (const { id, planned_on, planned_start_time } of tours) {
+        const title = tourWhen(planned_on, planned_start_time);
         const row = tourRow(read, `${path}/${id}`, title, open, reconcile);
-        body.append(row);
+        planned.append(row);
         row.open = id === saved;
       }
-      if (!tours.length && !past_tours.length) body.append(element("p", "No planned tours."));
-      if (past_tours.length) body.append(pastTours(past_tours));
+      if (!tours.length) planned.append(Object.assign(element("p", "No planned tours."), { className: "tour-empty" }));
+      body.replaceChildren(planned, pastTours(past_tours));
     } catch {
       if (!loading.isConnected) return;
       const message = changed ? "Tour updated. Reload tours to see the change." : "Could not load tours.";
-      body.replaceChildren(
-        element("p", message),
-        action("Reload tours", () => void load(saved, changed)),
-      );
+      show("unavailable");
+      body.replaceChildren(element("p", message), action("Reload tours", reload));
     }
   }
-  void load();
+  void load(options.initialTourId ?? undefined);
   return {
     confirmLeave,
     hasUnsavedChanges: () => dirty,

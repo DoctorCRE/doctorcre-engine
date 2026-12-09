@@ -9,8 +9,8 @@ import subprocess
 from zoneinfo import ZoneInfo
 
 from .agenda import agenda
-from .engine import JobError, http_door, pages, private_file
-from .intake import capture, message_id
+from .engine import JobError, http_door, private_file
+from .intake import capture
 from .live import run_live
 from .outbox import managed_bindings, sweep
 from .outlook import ADDRESS, press_outlook, sender_ready, snapshot, start_outlook
@@ -91,28 +91,15 @@ def now():
     return datetime.now(timezone.utc)
 
 
-def attachment_routing(door, config, copied):
-    if not copied.attachments:
-        return {}
-    candidates = {message_id(row) for row in copied.messages if any(
-        "active deals" in path.casefold().split("/") for path in row.get("folders", []))}
-    found = {}
-    if not candidates:
-        return found
-    for mails, _, body in pages(door, "/jobs/router-queue", "emails", query={"days": 7, "limit": 200}):
-        for mail in mails:
-            if mail.get("mailbox_user") != config.owner:
-                raise JobError("attachment_route_mailbox_mismatch")
-            mid = mail.get("message_id")
-            if mid in candidates:
-                found[mid] = {**mail, "open_deals": body["open_deals"]}
-        if candidates <= found.keys():
-            break
-    return found
-
-
 def run_intake(config, door, *, copy=snapshot, start=start_outlook, clock=now):
     home = config.intake_state.parent
+
+    def save_agenda(payload):
+        path = home / "agenda.json"
+        if path.exists() or path.is_symlink():
+            private_file(path)
+        save(path, payload)
+
     private_directory(home)
     with locked(home / "lock") as acquired:
         if not acquired:
@@ -123,8 +110,7 @@ def run_intake(config, door, *, copy=snapshot, start=start_outlook, clock=now):
         observed = clock()
         with copy(config) as (copied, load_attachment):
             return capture(config, state, lambda: save(config.intake_state, state), door, copied,
-                           observed, load_attachment, lambda: attachment_routing(door, config, copied),
-                           managed_bindings(config))
+                           observed, load_attachment, bindings=managed_bindings(config), save_agenda=save_agenda)
 
 
 def run_router(config, door):

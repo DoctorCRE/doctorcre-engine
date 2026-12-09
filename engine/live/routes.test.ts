@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { withPartnerAuth } from "../partner-auth.ts";
 import { copyTest, readSchema } from "../test-copy.ts";
 import { partnerApp } from "../worker.ts";
+import { revokeLiveSession } from "./session.ts";
 import { channelTest } from "./test-channel.ts";
 
 const appOrigin = "https://app.example.test";
@@ -28,6 +29,27 @@ test("partner live door requires the exact browser Origin and a WebSocket upgrad
 	assert.equal(response.status, 426);
 });
 
+test("live revocation passes a deadline to the channel", async (t) => {
+	const deadline = new AbortController();
+	t.mock.method(AbortSignal, "timeout", (ms: number) => {
+		assert.ok(ms > 0 && ms <= 5_000);
+		return deadline.signal;
+	});
+	const binding = {
+		getByName: () => ({
+			async fetch(request: Request) {
+				deadline.abort(new DOMException("deadline", "TimeoutError"));
+				request.signal.throwIfAborted();
+				return new Response(null, { status: 204 });
+			},
+		}),
+	};
+	await assert.rejects(
+		revokeLiveSession(binding, { id: "fixture", expiresAt: new Date(0) }),
+		{ name: "TimeoutError" },
+	);
+});
+
 test("partner live upgrades and session revocation", async (t) => {
 	const { db, setup, cleanup, connectionString } = copyTest();
 	await setup();
@@ -39,7 +61,7 @@ test("partner live upgrades and session revocation", async (t) => {
 		`begin;
 		 select set_config('engine.job', 'old_system', true);
 		 insert into next.party (id, kind, name) values ('${userId}', 'person', 'Example Partner'), ('${otherUserId}', 'person', 'Other Partner');
-		 insert into next.app_user (id, slug) values ('${userId}', 'joe'), ('${otherUserId}', 'dell');
+		 insert into next.app_user (id, slug, is_account_partner) values ('${userId}', 'joe', true), ('${otherUserId}', 'dell', true);
 		 insert into doctorcre_auth."user"
 		 (id, partner_user_id, name, email, "emailVerified", "createdAt", "updatedAt")
 		 values ('fixture', '${userId}', 'Example Partner', 'fixture@example.test', true, now(), now()),
@@ -134,6 +156,13 @@ test("partner live upgrades and session revocation", async (t) => {
 				assert.equal(upgrades.length, 0);
 				for (const name of ["x-live-user", "x-live-session", "x-live-expiry"])
 					chosen.headers.set(name, "forged");
+				const malformed = await partnerApp.request(
+					`${liveURL}?after=invalid`,
+					{ headers: chosen.headers },
+					env,
+				);
+				assert.equal(malformed.status, 400);
+				assert.equal(upgrades.length, 0);
 				const target = await openTab(chosen.headers);
 				assert.equal(new URL(target.request.url).search, "?after=epoch%3A7");
 				assert.deepEqual(Object.fromEntries(target.request.headers), {

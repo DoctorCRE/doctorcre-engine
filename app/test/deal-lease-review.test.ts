@@ -1,0 +1,85 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  candidateResponse,
+  type LeaseCandidateRead,
+  leaseAttempt,
+  leaseCommand,
+  leaseDraft,
+} from "../src/ui/deal-lease-review-data.ts";
+
+const documentId = "00000000-0000-4000-8000-000000000001";
+const propertyId = "00000000-0000-4000-8000-000000000002";
+const suiteId = "00000000-0000-4000-8000-000000000003";
+const missing = { status: "missing" } as const;
+const cited = (value: string) => ({ value, citations: [{ page: 1, start: 10, end: 20, method: "pdf_text" }] }) as const;
+const found = (value: string) => ({ ...cited(value), status: "found" }) as const;
+
+function candidate(target: LeaseCandidateRead["target"]) {
+  return candidateResponse.parse({
+    document_id: documentId,
+    candidate: {
+      document_id: documentId,
+      document_type: "lease",
+      executed: true,
+      terms: {
+        executed_on: found("2026-12-01"),
+        commencement_on: found("2027-01-01"),
+        expiration_on: found("2032-01-01"),
+        premises_address: found("100 Example Way"),
+        suite_label: found("210"),
+        rent_per_sf_yr: { status: "contradictory", values: [cited("20.00"), cited("26.00")] },
+        nnn_per_sf_yr: found("0.00"),
+        term_months: missing,
+        rent_starts_on: missing,
+        rent_days_after_delivery: found("0"),
+      },
+      options: [{ number: 2, kind: found("renewal"), notice_on: found("2031-10-01"), terms: found("Five years") }],
+    },
+    target,
+  });
+}
+
+test("the lease draft uses cited values and leaves conflicting and missing terms for review", () => {
+  const draft = leaseDraft(candidate({ status: "resolved", property_id: propertyId, suite_ids: [suiteId] }));
+  assert.deepEqual(draft.suiteIds, [suiteId]);
+  assert.equal(draft.terms.rent_per_sf_yr, "");
+  assert.equal(draft.terms.term_months, "");
+  draft.terms.rent_per_sf_yr = "26.00";
+  const result = leaseCommand(draft, 2, documentId);
+  assert.ok(result.command);
+  assert.deepEqual(result.command, {
+    base_version: 2,
+    document_id: documentId,
+    property_id: propertyId,
+    suite_ids: [suiteId],
+    terms: {
+      executed_on: "2026-12-01",
+      commencement_on: "2027-01-01",
+      expiration_on: "2032-01-01",
+      rent_starts_on: null,
+      rent_days_after_delivery: 0,
+      term_months: null,
+      rent_per_sf_yr: "26.00",
+      nnn_per_sf_yr: "0.00",
+    },
+    options: [{ number: 2, kind: "renewal", notice_on: "2031-10-01", terms: "Five years" }],
+  });
+});
+
+test("a retry reuses the lease command key until the terms or predecessor change", () => {
+  const draft = leaseDraft(candidate({ status: "property_unresolved", choices: [propertyId] }));
+  assert.equal(draft.propertyId, "");
+  assert.equal(draft.suiteIds, null);
+  draft.propertyId = propertyId;
+  draft.suiteIds = [];
+  const first = leaseCommand(draft, null, documentId);
+  const rebased = leaseCommand(draft, 1, documentId);
+  assert.ok(first.command);
+  assert.ok(rebased.command);
+  const attempt = leaseAttempt(first.command, null);
+  assert.equal(leaseAttempt(first.command, attempt).body, attempt.body);
+  const next = JSON.parse(leaseAttempt(rebased.command, attempt).body);
+  assert.notEqual(next.idempotency_key, JSON.parse(attempt.body).idempotency_key);
+  assert.equal(next.base_version, 1);
+});

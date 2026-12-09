@@ -341,10 +341,10 @@ test("B05-13 the fixture derives candidates the way findCatchUpCandidates does: 
 
 /* ----------------------------------------------------------------------- B05-14 */
 
-test("Search keeps its route and shared UI rules", () => {
+test("Search keeps its route and shared UI rules", async () => {
   assert.equal(routes.routes["/search"], "search.html");
   assert.doesNotMatch(html, /id="searchAuthorization">[^<]*record layer/);
-  assert.match(css, /#searchChips \.chip, #savedViewList \.chip \{ min-height: var\(--touch\)/, "every control the tab adds clears the touch floor");
+  assert.match(await read("css/system.css"), /@media \(pointer: coarse\) \{ \.chip \{ min-width: var\(--touch\); min-height: var\(--touch\); \} \}/, "every chip the tab adds clears the touch floor");
   assert.doesNotMatch(css.slice(css.indexOf("V5-UX-B05")), /#[0-9a-fA-F]{3,8}\b/, "no literal colour in the B05 block");
   assert.doesNotMatch(pageJs, /new Date\(/, "the page keeps no clock of its own");
 });
@@ -581,9 +581,9 @@ test("highlightParts leaves text unmarked for an empty or blank query", () => {
 });
 
 const blockedStorage = () => ({
-  getItem() { throw new Error("storage blocked"); },
-  setItem() { throw new Error("storage blocked"); },
-  removeItem() { throw new Error("storage blocked"); },
+  getItem() { throw new DOMException("Storage blocked", "SecurityError"); },
+  setItem() { throw new DOMException("Storage blocked", "SecurityError"); },
+  removeItem() { throw new DOMException("Storage blocked", "SecurityError"); },
 });
 
 const mapStorage = () => {
@@ -600,22 +600,24 @@ const answers = (query) => ({
 const idle = () => new Promise((resolve) => setImmediate(resolve));
 
 /** Mount the real Search page markup in jsdom with a stub client. */
-async function mountSearchPage(t, { storage = mapStorage(), localStorageThrows = false } = {}) {
+async function mountSearchPage(t, { storage = mapStorage(), storageError } = {}) {
   const html = await readFile(new URL("../search.html", import.meta.url), "utf8");
   const dom = new JSDOM(html, { url: "https://app.doctorcre.com/search" });
-  const keys = ["document", "window", "history", "location"];
+  const keys = ["document", "window", "history", "location", ...(storageError ? ["localStorage"] : [])];
   const saved = Object.fromEntries(keys.map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
-  for (const key of keys) Object.defineProperty(globalThis, key, { value: dom.window[key], configurable: true, writable: true });
-  if (localStorageThrows) Object.defineProperty(globalThis, "localStorage", { get() { throw new Error("storage blocked"); }, configurable: true });
+  for (const key of keys) {
+    Object.defineProperty(globalThis, key, key === "localStorage"
+      ? { get() { throw storageError; }, configurable: true }
+      : { value: dom.window[key], configurable: true, writable: true });
+  }
   t.after(() => {
     for (const key of keys) saved[key] ? Object.defineProperty(globalThis, key, saved[key]) : delete globalThis[key];
-    if (localStorageThrows) delete globalThis.localStorage;
     dom.window.close();
   });
   const sent = [];
   const client = { selfActor: "joe", find: async (args) => { sent.push(args.query ?? args); return answers(String(args.query ?? "")); } };
   const { mountSearch } = await import("../js/search.js");
-  const mounted = mountSearch(localStorageThrows ? { client } : { client, storage });
+  const mounted = mountSearch(storageError ? { client } : { client, storage });
   await idle();
   const document = dom.window.document;
   const search = async (query) => {
@@ -703,11 +705,18 @@ test("chips still work for the session when storage throws on every call", async
   assert.deepEqual(page.sent, ["alpha"]);
 });
 
-test("chips still work when reading localStorage itself throws", async (t) => {
-  const page = await mountSearchPage(t, { localStorageThrows: true });
-  await page.search("alpha");
-  assert.deepEqual(page.chips(), ["alpha"]);
-});
+for (const [storageError, warnings] of [
+  [new DOMException("Synthetic storage refusal", "SecurityError"), []],
+  [new TypeError("Synthetic storage details"), [["Could not access Search storage", { name: "TypeError" }]]],
+]) {
+  test(`Search chips still work after a localStorage ${storageError.name}`, async (t) => {
+    const warn = t.mock.method(console, "warn", () => {});
+    const page = await mountSearchPage(t, { storageError });
+    await page.search("alpha");
+    assert.deepEqual(page.chips(), ["alpha"]);
+    assert.deepEqual(warn.mock.calls.map(call => call.arguments), warnings);
+  });
+}
 
 test("chips still work when storage silently drops what was written", async (t) => {
   const dropping = { getItem: () => null, setItem() {}, removeItem() {} };
@@ -723,4 +732,17 @@ test("chips return from storage on the next visit", async (t) => {
   await first.search("alpha");
   const second = await mountSearchPage(t, { storage });
   assert.deepEqual(second.chips(), ["alpha"]);
+});
+
+test("search highlights matching text without parsing record names or queries as markup", async t => {
+  const page = await mountSearchPage(t);
+  const payload = "<strong>sample</strong><script>sample</script>";
+  await page.search(payload);
+  const title = page.document.querySelector("#searchResults h3");
+  const match = title.querySelector("mark");
+  assert.equal(match.firstChild.nodeType, page.dom.window.Node.TEXT_NODE);
+  assert.equal(match.firstChild.textContent, payload);
+  assert.equal(match.childElementCount, 0);
+  assert.equal(title.querySelector("strong, script"), null);
+  assert.equal(page.document.querySelector("#recentSearches .chip").textContent, payload);
 });

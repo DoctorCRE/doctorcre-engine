@@ -1,0 +1,743 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { createRoot } from "react-dom/client";
+import { z } from "zod";
+import { markPageEntryLoaded, resolveDealroomBoot } from "../../js/boot-mode.js";
+import { businessDay } from "../../js/business-date.js";
+import { createCurrentRead, fetchRead } from "../../js/live-client.js";
+import { Accounts } from "./marketing-accounts.tsx";
+import { accountsFor, signInNotice } from "./marketing-accounts-model.ts";
+import { adsPath, PaidAdsTab } from "./marketing-ads.tsx";
+import { adsSchema, paidScorecardSchema } from "./marketing-ads-model.ts";
+import { Brain } from "./marketing-brain.tsx";
+import { type QueueFocus, resolveQueueView } from "./marketing-calendar-model.ts";
+import { StatusStrip, SyncNotice, TeamSnapshot } from "./marketing-header.tsx";
+import { LinkedInDay7 } from "./marketing-linkedin.tsx";
+import { type Platform, Queue } from "./marketing-queue.tsx";
+import { Scorecard } from "./marketing-scorecard.tsx";
+import { Templates } from "./marketing-templates.tsx";
+import { templateApproval, templateFormat } from "./marketing-templates-model.ts";
+import { type PartnerView, resolvePartnerView } from "./marketing-view.ts";
+
+const text = z.string();
+const nullableText = text.nullable();
+const accountOwner = z.object({ id: text, slug: nullableText, name: text });
+const marketingPartner = accountOwner.extend({ is_self: z.boolean() });
+const qualityCheck = z.object({
+  check_kind: text,
+  provider: text,
+  attempt: z.number(),
+  result: z.enum(["passed", "flagged", "not_scored_short"]),
+  score: z.number().nullable(),
+  threshold: z.number().nullable(),
+  word_count: z.number().nullable(),
+  findings: z.unknown(),
+});
+const point = z.object({ x: z.number(), y: z.number() });
+const visualAnnotationSchema = z.discriminatedUnion("kind", [
+  point.extend({ id: text, kind: z.literal("pin"), comment: text }),
+  point.extend({ id: text, kind: z.literal("box"), width: z.number(), height: z.number(), comment: text }),
+  z.object({ id: text, kind: z.literal("path"), points: z.array(point), comment: text }),
+]);
+const visualRevisionSchema = z.object({
+  id: text,
+  position: z.number(),
+  document_id: text,
+  status: z.enum(["open", "resolved"]),
+  note: nullableText,
+  annotations: z.array(visualAnnotationSchema),
+  replaced_document_id: nullableText,
+  requested_at: text,
+  resolved_at: nullableText,
+});
+const queuePost = z.object({
+  id: text,
+  social_account_id: text,
+  account_handle: text,
+  owner: accountOwner,
+  platform: text,
+  format: text,
+  scheduled_at: text,
+  published_at: nullableText,
+  status: z.enum(["drafted", "scheduled", "publishing", "published", "failed", "cancelled"]),
+  reason: nullableText,
+  approval_mode: z.enum(["auto_window", "explicit_required"]),
+  approval_reasons: z.array(text),
+  rotation_override_note: nullableText,
+  can_review: z.boolean(),
+  paused_at: nullableText.default(null),
+  approved_latest: z.boolean().default(false),
+  visual_revisions: z.array(visualRevisionSchema).default([]),
+  text: z.object({ version: z.number(), body: text }).nullable(),
+  media: z.array(z.object({ position: z.number(), document_id: text, media_type: text, filename: text })),
+  template: z.object({ id: text, name: text, format: text, is_approved: z.boolean() }).nullable(),
+  idea: z
+    .object({
+      id: text,
+      angle: text,
+      hook: nullableText,
+      pillar: nullableText,
+      is_exploration: z.boolean(),
+      builds_on_idea_id: nullableText,
+      what_changed: nullableText,
+      sources: z.array(z.object({ item_id: nullableText, spike_key: nullableText, title: nullableText })),
+    })
+    .nullable(),
+  quality_checks: z.array(qualityCheck),
+});
+const reading = z.object({
+  metric: text,
+  value: z.number().nullable(),
+  not_measured_reason: nullableText,
+  source: nullableText,
+  taken_at: nullableText,
+});
+const linkedInPost = z.object({
+  post_id: text,
+  account_handle: text,
+  owner: accountOwner,
+  published_at: text,
+  text_preview: text,
+  can_review: z.boolean(),
+  has_hand_entry: z.boolean(),
+  day_7_complete: z.boolean(),
+  readings: z.array(reading),
+});
+const queueSchema = z.object({
+  week_start: text,
+  partners: z.array(marketingPartner),
+  accounts: z.array(z.object({ id: text, platform: text, handle: text, owner: accountOwner })),
+  posts: z.array(queuePost),
+  linkedin_day_7: z.array(linkedInPost),
+  detector_summary: z.object({
+    total_checked: z.number(),
+    passed: z.number(),
+    flagged: z.number(),
+    not_scored_short: z.number(),
+  }),
+});
+const syncSchema = z.object({
+  syncs: z.array(
+    z.object({
+      source: z.enum(["meta_insights", "linkedin_chrome"]),
+      run_on: text,
+      outcome: z.enum(["ok", "partial", "failed", "needs_sign_in"]),
+      posts_read: z.number(),
+      error: nullableText,
+      started_at: text,
+      finished_at: text,
+      owner: accountOwner.nullable(),
+    }),
+  ),
+});
+const dayReading = z.object({ value: z.number().nullable(), not_measured_reason: nullableText });
+const comparedPost = z.object({ id: text, published_at: text, engagement_per_view: z.number() });
+const average = z.object({
+  posts: z.number(),
+  engagement_per_view: z.number(),
+  platform_post_counts: z.record(text, z.number()),
+});
+const weekSchema = z.object({
+  posts: z.array(
+    z.object({
+      id: text,
+      social_account_id: text,
+      platform: text,
+      format: text,
+      status: text,
+      design_template_id: nullableText,
+      idea_id: nullableText,
+      day_7: z.record(text, dayReading).nullable(),
+    }),
+  ),
+  day_7: z.object({
+    accounts: z.array(
+      z.object({ id: text, platform: text, handle: text, posts: z.number(), best: comparedPost, worst: comparedPost }),
+    ),
+  }),
+  cold: z.object({
+    practice_types: z.array(text),
+    practice_stages: z.array(text),
+    markets: z.array(z.object({ id: text, name: text })),
+  }),
+  lessons: z.object({
+    revisions: z.array(
+      z.object({
+        item_id: text,
+        version: z.number(),
+        title: text,
+        notes: nullableText,
+        status: text,
+        private_to_user_id: nullableText,
+      }),
+    ),
+  }),
+  demand: z.object({
+    links: z.array(z.object({ code: text, destination: text, human_clicks: z.number() })),
+    attributions: z.array(z.object({ party_id: text, post_id: text })),
+  }),
+  stale_sources: z.array(text),
+});
+const templatesSchema = z.object({
+  as_of: text,
+  templates: z.array(
+    z.object({
+      id: text,
+      name: text,
+      format: text,
+      is_approved: z.boolean(),
+      introduced_on: text,
+      retired_on: nullableText,
+      fresh: z.boolean(),
+      preview: z.boolean(),
+      uses: z.object({ total: z.number(), last_used_at: nullableText }),
+      cooldowns: z.array(
+        z.object({
+          social_account_id: text,
+          platform: text,
+          handle: text,
+          owner: accountOwner,
+          last_used_at: text,
+          free_after: text,
+        }),
+      ),
+      day_7: z.object({ posts: z.number(), engagement_per_view: z.number() }).nullable(),
+    }),
+  ),
+});
+const accountsSchema = z.object({
+  accounts: z.array(
+    z.object({
+      id: text,
+      platform: text,
+      handle: text,
+      owner: accountOwner.extend({ kind: z.enum(["person", "company"]) }),
+      publisher: z.object({ direct_from: nullableText }),
+      connection: z.object({
+        state: z.enum(["connected", "expiring", "expired", "not_connected"]),
+        signed_in_at: nullableText,
+        expires_at: nullableText,
+        signed_in_by: z.object({ slug: text, name: text }).nullable(),
+        scopes: z.array(text),
+      }),
+      can_connect: z.boolean(),
+    }),
+  ),
+});
+const brainRuleTopic = z.enum(["marketing_claims", "marketing_playbook", "marketing_visuals", "marketing_voice"]);
+const brainRevision = z.object({
+  item_id: text,
+  version: z.number(),
+  title: text,
+  notes: nullableText,
+  is_private: z.boolean(),
+});
+const brainSchema = z.object({
+  week_start: text,
+  averages: z.object({
+    ideas: z.array(average.extend({ idea_id: text, angle: text, hook: nullableText, pillar: nullableText })),
+    templates: z.array(average.extend({ design_template_id: text, name: text, format: text })),
+  }),
+  knowledge: z.array(
+    brainRevision.extend({
+      topic: brainRuleTopic,
+      effective_on: text,
+      kind: text.optional(),
+    }),
+  ),
+  pending: z
+    .array(
+      brainRevision.extend({
+        topic: z.enum([...brainRuleTopic.options, "marketing_learning"]),
+        status: z.enum(["draft", "proposed"]),
+        kind: text,
+      }),
+    )
+    .default([]),
+});
+
+export type QueuePost = z.infer<typeof queuePost>;
+export type VisualAnnotation = z.infer<typeof visualAnnotationSchema>;
+export type VisualRevision = z.infer<typeof visualRevisionSchema>;
+export type LinkedInPost = z.infer<typeof linkedInPost>;
+export type MarketingQueue = z.infer<typeof queueSchema>;
+export type MarketingPartner = z.infer<typeof marketingPartner>;
+export type Sync = z.infer<typeof syncSchema>["syncs"][number];
+export type Week = z.infer<typeof weekSchema>;
+export type Template = z.infer<typeof templatesSchema>["templates"][number];
+export type MarketingBrain = z.infer<typeof brainSchema>;
+export type SocialAccount = z.infer<typeof accountsSchema>["accounts"][number];
+export type Read<T> = { state: "loading" } | { state: "failed" } | { state: "ready"; data: T };
+export type Saved = { ok: true; data: unknown } | { ok: false; error: string };
+export type Api = {
+  save: (path: string, body: object) => Promise<Saved>;
+  remove: (path: string) => Promise<Saved>;
+  reloadQueue: () => Promise<MarketingQueue | undefined>;
+  reloadWeek: () => Promise<Week | undefined>;
+  reloadBrain: () => Promise<MarketingBrain | undefined>;
+  today: string;
+};
+type Params = Record<string, string | null>;
+
+const central = (options: Intl.DateTimeFormatOptions) =>
+  new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", ...options });
+const dayFormat = central({ weekday: "short", month: "short", day: "numeric" });
+const timeFormat = central({ hour: "numeric", minute: "2-digit" });
+const weekdayFormat = central({ weekday: "short" });
+const monthDayFormat = central({ month: "short", day: "numeric" });
+export const centralDay = (instant: string) => dayFormat.format(new Date(instant));
+export const centralTime = (instant: string) => timeFormat.format(new Date(instant));
+export const centralWeekday = (instant: string) => weekdayFormat.format(new Date(instant));
+export const centralMonthDay = (instant: string) => monthDayFormat.format(new Date(instant));
+export const dateLabel = (day: string, today: string) => (day === today ? "Today" : centralDay(`${day}T12:00:00Z`));
+export const percent = (share: number) => `${(share * 100).toFixed(1)}%`;
+
+export { platformLabels } from "./marketing-ads-model.ts";
+
+function mondayOf(day: string) {
+  const date = new Date(`${day}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() - ((date.getUTCDay() + 6) % 7));
+  return date.toISOString().slice(0, 10);
+}
+function shiftWeek(week: string, weeks: number) {
+  const date = new Date(`${week}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + weeks * 7);
+  return date.toISOString().slice(0, 10);
+}
+
+async function readJson<T>(path: string, schema: z.ZodType<T>, signal?: AbortSignal) {
+  const response = await fetchRead(path, { headers: { accept: "application/json" }, ...(signal ? { signal } : {}) });
+  if (!response.ok) throw new Error(`${path} ${response.status}`);
+  const parsed = schema.safeParse(await response.json(), { jitless: true });
+  if (!parsed.success) throw new Error(`${path} shape`);
+  return parsed.data;
+}
+
+/** Reads `path` once it is set and again whenever it changes. A reload of the same path keeps showing the last answer. */
+function useRead<T>(path: string | null, schema: z.ZodType<T>): [Read<T>, () => Promise<T | undefined>] {
+  const [state, setState] = useState<{ path: string; read: Read<T> } | null>(null);
+  const load = useCallback(() => {
+    if (!path) return Promise.resolve(undefined);
+    setState((current) =>
+      current?.path === path && current.read.state === "ready" ? current : { path, read: { state: "loading" } },
+    );
+    const settle = (read: Read<T>) => setState((current) => (current?.path === path ? { path, read } : current));
+    return readJson(path, schema).then(
+      (data) => {
+        settle({ state: "ready", data });
+        return data;
+      },
+      () => {
+        settle({ state: "failed" });
+        return undefined;
+      },
+    );
+  }, [path, schema]);
+  useEffect(() => {
+    if (path && state?.path !== path) void load();
+  }, [path, state?.path, load]);
+  return [state && state.path === path ? state.read : { state: "loading" }, load];
+}
+
+// A request whose outcome is unknown keeps its idempotency key, so trying again cannot save twice.
+const unsettledKeys = new Map<string, string>();
+function save(path: string, body: object): Promise<Saved> {
+  return write("POST", path, body);
+}
+
+function remove(path: string): Promise<Saved> {
+  return write("DELETE", path, {});
+}
+
+async function write(method: "POST" | "DELETE", path: string, body: object): Promise<Saved> {
+  const intent = JSON.stringify([method, path, body]);
+  const idempotency_key = unsettledKeys.get(intent) ?? crypto.randomUUID();
+  unsettledKeys.set(intent, idempotency_key);
+  let response: Response;
+  try {
+    response = await fetchRead(path, {
+      method,
+      headers: { accept: "application/json", "content-type": "application/json" },
+      body: JSON.stringify({ idempotency_key, ...body }),
+    });
+  } catch {
+    return { ok: false, error: "not_sent" };
+  }
+  unsettledKeys.delete(intent);
+  const data: unknown = await response.json().catch(() => null);
+  if (response.ok) return { ok: true, data };
+  const error = z.object({ error: text }).safeParse(data);
+  return { ok: false, error: error.success ? error.data.error : `status_${response.status}` };
+}
+
+const tabs = [
+  { id: "queue", label: "Queue" },
+  { id: "linkedin", label: "LinkedIn day 7" },
+  { id: "templates", label: "Templates" },
+  { id: "scorecard", label: "Scorecard" },
+  { id: "brain", label: "Brain & voice" },
+  { id: "accounts", label: "Accounts" },
+  { id: "ads", label: "Paid ads" },
+] as const;
+type Tab = (typeof tabs)[number]["id"];
+const resolveTab = (value: string | null): Tab => tabs.find((tab) => tab.id === value)?.id ?? "queue";
+
+function selectPartnerQueue(queue: Read<MarketingQueue>, view: PartnerView): Read<MarketingQueue> {
+  if (queue.state !== "ready" || view.kind === "all") return queue;
+  const { data } = queue;
+  const matchesPost = (post: Pick<QueuePost, "owner" | "can_review">) =>
+    view.kind === "mine" ? post.can_review : post.owner.id === view.id;
+  const ownerIds = new Set(
+    data.partners
+      .filter((partner) => (view.kind === "mine" ? partner.is_self || partner.slug === null : partner.id === view.id))
+      .map((partner) => partner.id),
+  );
+  return {
+    state: "ready",
+    data: {
+      ...data,
+      posts: data.posts.filter(matchesPost),
+      linkedin_day_7: data.linkedin_day_7.filter(matchesPost),
+      accounts: data.accounts.filter(({ owner }) => ownerIds.has(owner.id)),
+    },
+  };
+}
+
+function PartnerSwitcher({
+  partners,
+  view,
+  choose,
+}: {
+  partners: MarketingPartner[];
+  view: PartnerView;
+  choose: (selection: string | null) => void;
+}) {
+  if (partners.length <= 1) return null;
+  const options = [
+    { id: "mine", value: null, label: "Mine", pressed: view.kind === "mine" },
+    { id: "all", value: "all", label: "All partners", pressed: view.kind === "all" },
+    ...partners
+      .filter((partner) => !partner.is_self)
+      .map(({ id, slug, name }) => ({
+        id,
+        value: slug ?? id,
+        label: name,
+        pressed: view.kind === "owner" && view.id === id,
+      })),
+  ];
+  return (
+    <fieldset className="marketing-partners" aria-label="Partner view">
+      {/* A fieldset scrolls an inner box its own scroll-state cannot see, so the strip that slides is a plain box. */}
+      <div className="marketing-filters">
+        {options.map(({ id, value, label, pressed }) => (
+          <button
+            key={id}
+            type="button"
+            className="marketing-filter"
+            aria-pressed={pressed}
+            onClick={() => choose(value)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
+const optional = (value: string, fallback: string) => (value === fallback ? null : value);
+
+function Marketing({ tabsHost }: { tabsHost: HTMLElement | null }) {
+  const today = businessDay();
+  const [search, setSearch] = useState(() => location.search);
+  const params = new URLSearchParams(search);
+  const setParams = useCallback((changes: Params) => {
+    const url = new URL(location.href);
+    for (const [key, value] of Object.entries(changes))
+      if (value === null) url.searchParams.delete(key);
+      else url.searchParams.set(key, value);
+    history.replaceState(history.state, "", url);
+    setSearch(url.search);
+  }, []);
+  const tab = resolveTab(params.get("tab"));
+  const [opened, setOpened] = useState<ReadonlySet<Tab>>(() => new Set([tab]));
+  const [week, setWeek] = useState(() => mondayOf(today));
+  const [queue, setQueue] = useState<Read<MarketingQueue>>({ state: "loading" });
+  // The last loaded partner list keeps the switcher on screen while another week loads or a read fails.
+  const [partners, setPartners] = useState<MarketingPartner[] | null>(null);
+  const [platform, setPlatform] = useState<Platform>("all");
+  const [queueFocus, setQueueFocus] = useState<QueueFocus>("all");
+  const [brief, reloadWeek] = useRead(`/api/engine/marketing/week?week=${week}`, weekSchema);
+  const [syncRead, reloadSyncs] = useRead("/api/engine/marketing/syncs", syncSchema);
+  const [brain, reloadBrain] = useRead(
+    opened.has("scorecard") || opened.has("brain") ? `/api/engine/marketing/brain?week=${week}` : null,
+    brainSchema,
+  );
+  const [templates, reloadTemplates] = useRead(
+    opened.has("templates") ? "/api/engine/marketing/templates" : null,
+    templatesSchema,
+  );
+  const [accountsRead, reloadAccounts] = useRead(
+    opened.has("accounts") ? "/api/engine/marketing/accounts" : null,
+    accountsSchema,
+  );
+  const [ads, reloadAds] = useRead(opened.has("ads") ? adsPath : null, adsSchema);
+  const [paid, reloadPaid] = useRead(
+    opened.has("scorecard") ? `${adsPath}/scorecard?month=${today.slice(0, 7)}` : null,
+    paidScorecardSchema,
+  );
+  // The sign-in callback's result is read once; the canonical rule then drops it from the address.
+  const [accountsNotice, setAccountsNotice] = useState(() => signInNotice(params.get("sign_in")));
+  const syncs: Read<Sync[]> = syncRead.state === "ready" ? { state: "ready", data: syncRead.data.syncs } : syncRead;
+
+  // Only the newest queue read may settle, so a late answer for another week never replaces the selected one.
+  const weekRef = useRef(week);
+  weekRef.current = week;
+  const queueRead = useMemo(() => createCurrentRead(), []);
+  const reloadQueue = useCallback(
+    (targetWeek = weekRef.current) =>
+      queueRead.run(
+        ({ signal, read }) => read(readJson(`/api/engine/marketing/queue?week=${targetWeek}`, queueSchema, signal)),
+        {
+          success: (data): MarketingQueue | undefined => {
+            setQueue({ state: "ready", data });
+            setPartners(data.partners);
+            return data;
+          },
+          failure: () => {
+            setQueue({ state: "failed" });
+            return undefined;
+          },
+        },
+      ),
+    [queueRead],
+  );
+  useEffect(() => {
+    setQueue({ state: "loading" });
+    void reloadQueue(week);
+  }, [reloadQueue, week]);
+  useEffect(() => setOpened((current) => (current.has(tab) ? current : new Set(current).add(tab))), [tab]);
+
+  const partnerParam = params.get("partner");
+  const view = resolvePartnerView({ selection: partnerParam, partners: partners ?? [] });
+  // An explicit non-Mine partner in the address stays non-Mine until a partner list resolves it.
+  const mine = (!partnerParam || partnerParam === "mine" || partners !== null) && view.kind === "mine";
+  const queueView = resolveQueueView({ selection: params.get("view") });
+  const selectedQueue = selectPartnerQueue(queue, view);
+  const accounts: Read<SocialAccount[]> =
+    accountsRead.state !== "ready"
+      ? accountsRead
+      : view.kind === "mine" && !mine
+        ? { state: "loading" }
+        : { state: "ready", data: accountsFor({ accounts: accountsRead.data.accounts, view }) };
+  const postId = params.get("post");
+
+  // Each value the screen cannot use is rewritten once to its canonical form; nothing adds a history entry.
+  useEffect(() => {
+    const canonical: Params = {
+      tab: optional(tab, "queue"),
+      view: queueView.canonical,
+      format: optional(templateFormat(params.get("format")), "all"),
+      approval: optional(templateApproval(params.get("approval")), "all"),
+      sign_in: null,
+    };
+    if (partners) canonical.partner = view.canonical;
+    if (postId && selectedQueue.state === "ready" && !selectedQueue.data.posts.some(({ id }) => id === postId))
+      canonical.post = null;
+    const changes = Object.fromEntries(Object.entries(canonical).filter(([key, value]) => params.get(key) !== value));
+    if (Object.keys(changes).length) setParams(changes);
+  });
+
+  const choose = (next: Tab) => setParams({ tab: optional(next, "queue") });
+  const openQueue = (changes: Params) => setParams({ tab: null, ...changes });
+  const allPartners = view.kind === "all";
+  const api: Api = { save, remove, reloadQueue, reloadWeek, reloadBrain, today };
+  const weekLabel = week === mondayOf(today) ? "This week" : `Week of ${centralDay(`${week}T12:00:00Z`)}`;
+  const weekControl = (
+    <div className="marketing-week">
+      <button className="btn btn-quiet marketing-week-step" type="button" onClick={() => setWeek(shiftWeek(week, -1))}>
+        Previous week
+      </button>
+      <span className="marketing-week-current">{weekLabel}</span>
+      <button className="btn btn-quiet marketing-week-step" type="button" onClick={() => setWeek(shiftWeek(week, 1))}>
+        Next week
+      </button>
+    </div>
+  );
+
+  const tabList = (
+    <div className="marketing-tabs" role="tablist" aria-label="Marketing views">
+      {tabs.map(({ id, label }) => (
+        <button
+          key={id}
+          id={`marketing-tab-${id}`}
+          type="button"
+          role="tab"
+          aria-selected={tab === id}
+          aria-controls="marketing-panel"
+          className="tab"
+          onClick={() => choose(id)}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+
+  function renderTab() {
+    switch (tab) {
+      case "queue":
+        return (
+          <>
+            {view.kind === "mine" && selectedQueue.state === "ready" && partners && (
+              <StatusStrip
+                queue={selectedQueue.data}
+                partners={partners}
+                syncs={syncs}
+                today={today}
+                onApprovals={() => {
+                  setQueueFocus("review");
+                  setPlatform("all");
+                  openQueue({ post: null });
+                }}
+                onPost={(id) => openQueue({ post: id })}
+                onSync={() => choose("linkedin")}
+                onCoverage={() => {
+                  setQueueFocus("all");
+                  setPlatform("all");
+                  openQueue({ view: null, post: null });
+                }}
+              />
+            )}
+            {allPartners && queue.state === "ready" && (
+              <TeamSnapshot
+                queue={queue.data}
+                syncs={syncs.state === "ready" ? syncs.data : []}
+                day7Accounts={brief.state === "ready" ? brief.data.day_7.accounts : []}
+                today={today}
+              />
+            )}
+            <Queue
+              read={selectedQueue}
+              api={api}
+              allPartners={allPartners}
+              mine={view.kind === "mine"}
+              reload={() => void reloadQueue()}
+              week={week}
+              mode={queueView.mode}
+              setMode={(mode) => setParams({ view: optional(mode, "calendar") })}
+              platform={platform}
+              setPlatform={setPlatform}
+              focus={queueFocus}
+              setFocus={setQueueFocus}
+              postId={postId}
+              setPostId={(id) => setParams({ post: id })}
+            />
+          </>
+        );
+      case "linkedin":
+        return (
+          <LinkedInDay7
+            queue={selectedQueue}
+            view={view}
+            syncs={syncs}
+            api={api}
+            reload={() => {
+              void reloadQueue();
+              void reloadSyncs();
+            }}
+          />
+        );
+      case "templates":
+        return (
+          <Templates
+            read={templates}
+            queue={selectedQueue}
+            format={templateFormat(params.get("format"))}
+            approval={templateApproval(params.get("approval"))}
+            setFilter={(key, value) => setParams({ [key]: optional(value, "all") })}
+            reload={() => {
+              void reloadTemplates();
+              void reloadQueue();
+            }}
+          />
+        );
+      case "scorecard":
+        return (
+          <Scorecard
+            brief={brief}
+            brain={brain}
+            queue={selectedQueue}
+            allPartners={allPartners}
+            paid={paid}
+            reloadPaid={reloadPaid}
+            reload={() => {
+              void reloadQueue();
+              void reloadWeek();
+              void reloadBrain();
+            }}
+          />
+        );
+      case "brain":
+        return <Brain brain={brain} brief={brief} mine={mine} api={api} />;
+      case "accounts":
+        return (
+          <Accounts
+            read={accounts}
+            mine={mine}
+            now={new Date().toISOString()}
+            notice={accountsNotice}
+            setNotice={setAccountsNotice}
+            api={api}
+            reload={reloadAccounts}
+          />
+        );
+      case "ads":
+        return (
+          <PaidAdsTab
+            read={ads}
+            api={api}
+            reload={async () => {
+              void reloadPaid();
+              await reloadAds();
+            }}
+          />
+        );
+    }
+  }
+
+  return (
+    <>
+      {tabsHost ? createPortal(tabList, tabsHost) : tabList}
+      <div
+        id="marketing-panel"
+        role="tabpanel"
+        aria-labelledby={`marketing-tab-${tab}`}
+        className="marketing-panel"
+        data-tab={tab}
+      >
+        <div className="marketing-bar">
+          <PartnerSwitcher
+            partners={partners ?? []}
+            view={view}
+            choose={(selection) => setParams({ partner: selection })}
+          />
+          {tab !== "accounts" && tab !== "ads" && weekControl}
+        </div>
+        {syncs.state === "ready" && partners && <SyncNotice syncs={syncs.data} partners={partners} view={view} />}
+        {renderTab()}
+      </div>
+    </>
+  );
+}
+
+const host = document.getElementById("marketing");
+markPageEntryLoaded();
+if (host) {
+  if (resolveDealroomBoot(location).mode !== "live") {
+    host.textContent = "Sign in to the live DoctorCRE app to use Marketing.";
+  } else {
+    createRoot(host).render(<Marketing tabsHost={document.getElementById("marketingTabs")} />);
+  }
+  document.documentElement.removeAttribute("data-first-paint");
+}

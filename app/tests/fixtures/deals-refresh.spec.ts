@@ -12,7 +12,7 @@ test.afterAll(async () => {
 });
 
 async function mockReads(page: Page) {
-  const requests = { feed: 0, saves: 0, title: "Demo Practice Deal", updates: 0, activity: 0 };
+  const requests = { board: 0, feed: 0, saves: 0, title: "Demo Practice Deal", updates: 0, activity: 0 };
   await page.route("**/*", async (route) => {
     const url = new URL(route.request().url());
     if (url.origin !== server.url) return route.abort();
@@ -60,6 +60,7 @@ async function mockReads(page: Page) {
       };
       let result = {};
       if (name === "deal-room-board") {
+        requests.board++;
         result = {
           actor: "joe",
           board_from_engine: true,
@@ -94,7 +95,7 @@ const dealName = (page: Page) => page.locator('.kanban-card[data-id="d14"] .card
 const updated = /^Updated \d{1,2}:\d{2} [AP]M$/i;
 test.use({ locale: "en-US", timezoneId: "America/Chicago" });
 
-test("a Client website link keeps Overview selected when the deal read fails", async ({ page }) => {
+test("a Client portal link keeps Overview selected when the deal read fails", async ({ page }) => {
   await mockReads(page);
   const detailRequested = Promise.withResolvers<void>();
   const releaseDetail = Promise.withResolvers<void>();
@@ -110,7 +111,7 @@ test("a Client website link keeps Overview selected when the deal read fails", a
   const overview = room.getByRole("tab", { name: "Overview", selected: true });
   try {
     await expect.soft(overview).toBeVisible({ timeout: 1000 });
-    await expect.soft(room.getByRole("tab", { name: "Client website" })).toHaveCount(0, { timeout: 1000 });
+    await expect.soft(room.getByRole("tab", { name: "Client portal" })).toHaveCount(0, { timeout: 1000 });
   } finally {
     releaseDetail.resolve();
   }
@@ -119,8 +120,8 @@ test("a Client website link keeps Overview selected when the deal read fails", a
 });
 
 for (const [path, ready] of [
-  [local, "#boardAsOf"],
-  [national, "#syncStatus"],
+  [local, "footer #boardAsOf"],
+  [national, "footer #nationalUpdated"],
   ["/search?mode=live", "#appSyncTime"],
   ["/notifications?mode=live", "#feedState"],
 ] as const) {
@@ -153,7 +154,7 @@ test("Local Deals hides legacy recent changes after cutover", async ({ page }) =
 test("National Accounts hides its moves slot outside the pulse wrapper after cutover", async ({ page }) => {
   await mockReads(page);
   await page.goto(server.url + national);
-  await expect(page.locator("#syncStatus")).toHaveText(updated);
+  await expect(page.locator("footer #nationalUpdated")).toHaveText(updated);
   const moves = page.locator('[data-layout-slot="moves"]');
   await moves.evaluate((slot) => {
     slot.removeAttribute("hidden");
@@ -164,7 +165,7 @@ test("National Accounts hides its moves slot outside the pulse wrapper after cut
 
 test("The Notifications bookmark opens Updates and refreshes its Engine activity", async ({ page }) => {
   const requests = await mockReads(page);
-  await page.goto(server.url + "/notifications?mode=live");
+  await page.goto(`${server.url}/notifications?mode=live`);
   await expect(page).toHaveURL(/\/updates\?mode=live$/);
   await expect(page.getByRole("heading", { name: "Who did what" })).toBeVisible();
   await expect(page.locator("#activityList")).toContainText("Review the demo layout");
@@ -180,31 +181,32 @@ test("National Accounts opens an account while the old activity feed is unavaila
   await page.goto(server.url + national);
   await page.getByRole("button", { name: /Demo National Practice/ }).click();
   await expect(page.locator("#workspaceTitle")).toHaveText(account.account_name);
-  await expect(page.getByText(requests.title, { exact: true })).toBeVisible();
-  await expect(page.locator("#syncStatus")).toHaveText(updated);
+  await expect(page.locator("#accountKanban").getByRole("button", { name: requests.title, exact: true })).toBeVisible();
+  await expect(page.locator("footer #nationalUpdated")).toHaveText(updated);
   expect(requests.feed).toBe(0);
 });
 
 for (const width of [1440, 390]) {
-  test(`Deals shows the last update inline at ${width}px`, async ({ page }, testInfo) => {
+  test(`Deals shows freshness in the footer at ${width}px`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: 900 });
     await mockReads(page);
-    for (const [path, footer] of [
-      [local, "#boardAsOf"],
-      [national, "#syncStatus"],
+    for (const [path, id] of [
+      [local, "boardAsOf"],
+      [national, "nationalUpdated"],
     ] as const) {
       await page.goto(server.url + path);
-      const stamp = page.locator(`:is(#appTopbar, #appMainSlot, #appToolsSlot) ${footer}`);
-      await expect(stamp).toBeVisible();
+      const stamp = page.locator(`footer #${id}`);
       await expect(stamp).toHaveText(updated);
+      await expect(stamp).toBeVisible();
+      await expect(page.locator(`#appTopbar #${id}, #appToolsSlot #${id}`)).toHaveCount(0);
       if (process.env.DEALS_REFRESH_SCREENSHOTS) {
-        await page.screenshot({ path: testInfo.outputPath(`${footer.slice(1)}-${width}.png`) });
+        await page.screenshot({ path: testInfo.outputPath(`${id}-${width}.png`) });
       }
     }
   });
 }
 
-for (const trigger of ["focus", "visibility", "interval", "save"]) {
+for (const trigger of ["focus", "visibility after a quiet minute", "save"]) {
   test(`Local Deals refreshes the board on ${trigger}`, async ({ page }) => {
     const requests = await mockReads(page);
     await page.clock.install({ time: new Date("2026-11-20T16:00:00Z") });
@@ -220,16 +222,21 @@ for (const trigger of ["focus", "visibility", "interval", "save"]) {
       await expect(dealName(page)).toHaveText("Demo Practice After Save");
       return;
     }
+    const originalTitle = requests.title;
     requests.title = "Demo Practice Refreshed";
     if (trigger === "focus") await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-    if (trigger === "visibility")
+    if (trigger === "visibility after a quiet minute") {
+      const boardReads = requests.board;
+      await page.clock.runFor(61_000);
+      await expect(dealName(page)).toHaveText(originalTitle);
+      expect(requests.board).toBe(boardReads);
       await page.evaluate(() => {
         Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
         document.dispatchEvent(new Event("visibilitychange"));
         Reflect.deleteProperty(document, "visibilityState");
         document.dispatchEvent(new Event("visibilitychange"));
       });
-    if (trigger === "interval") await page.clock.fastForward(60_000);
+    }
     await expect(dealName(page)).toHaveText(requests.title);
   });
 }

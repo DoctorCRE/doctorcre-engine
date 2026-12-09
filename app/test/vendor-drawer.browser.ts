@@ -77,12 +77,13 @@ function personVendor(
     summary: string;
     detail: null;
   }[],
+  email = "demo.vendor@example.test",
 ) {
   const payload = directoryFixture(url);
   // The fixture is declared as a loose record; a detail read carries one vendor record.
   const record = payload.record as (Record<string, unknown> & { relationship: object }) | undefined;
   if (!record) return payload;
-  const contact = { phone: "(555) 010-0100", cell: "(555) 010-0199", email: "demo.vendor@example.test" };
+  const contact = { phone: "(555) 010-0100", cell: "(555) 010-0199", email };
   Object.assign(record, contact, {
     party_kind: "person",
     name: "Demo Vendor Person",
@@ -150,6 +151,32 @@ for (const [width, height, read, contactId] of [
     assert.equal(drawer.emptySections, 0, "no empty section draws its dividers");
     assert.equal(drawer.closingLine, "0px", "no second divider under the last contact");
   });
+
+test("an ordinary contact email reads whole on one line on a 360px phone", async (t) => {
+  const email = "intake@syntheticpractice.example";
+  const server = await startFixtureServer();
+  t.after(() => server.stop());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 360, height: 780 } });
+  await page.route("https://**", (r) => r.abort());
+  await page.route("**/api/v1/business/**", (r) =>
+    r.fulfill({ json: personVendor(r.request().url(), vendorId, undefined, email) }),
+  );
+  await page.goto(`${server.url}/vendors?all=true&record=${vendorId}`);
+  const contacts = page.locator("#recordPanel").getByRole("region", { name: "Vendor contacts" });
+  await contacts.getByText(email).first().waitFor();
+  const lines = await contacts
+    .locator("dd")
+    .filter({ hasText: email })
+    .first()
+    .evaluate((dd) => {
+      const text = document.createRange();
+      text.selectNodeContents(dd);
+      return new Set([...text.getClientRects()].map((line) => Math.round(line.top))).size;
+    });
+  assert.equal(lines, 1, `${email} breaks across ${lines} lines`);
+});
 
 test("a vendor card's subtitle joins firm and category on one line and puts Owner on its own", async (t) => {
   const server = await startFixtureServer();

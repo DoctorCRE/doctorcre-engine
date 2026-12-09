@@ -48,6 +48,7 @@ import {
 	mailQuote,
 	nativeRows,
 	nonPartner,
+	openTransactions,
 	opinionMailRead,
 	opinionTool,
 	other,
@@ -599,7 +600,7 @@ test("the Doc-stop migration can run twice on saved turns and restores the fresh
 	`);
 	await prior.db.query(`begin; set local engine.job = 'old_system';
 		insert into party (id, kind, name) values ('${owner}', 'person', 'Example Partner');
-		insert into app_user (id, slug) values ('${owner}', 'joe');
+		insert into app_user (id, slug, is_account_partner) values ('${owner}', 'joe', true);
 		with chat as (insert into doc_conversation (owner_user_id) values ('${owner}') returning id)
 		insert into doc_turn (conversation_id, owner_user_id, position, idempotency_key, request_hash, question, state, answer)
 		select id, '${owner}', 1, gen_random_uuid(), 'example', 'Example answered question', 'answered', '{"kind":"answer"}'
@@ -1897,18 +1898,34 @@ test("question attachments reach only the live answering Mac through HTTP and MC
 	const binding = { connectionString };
 	const files = new Map<string, Uint8Array>();
 	const reads: string[] = [];
+	const transactions: Record<"put" | "get" | "delete", number[]> = {
+		put: [],
+		get: [],
+		delete: [],
+	};
+	let puts = 0;
+	const watch = async (call: keyof typeof transactions) => {
+		transactions[call].push((await openTransactions()) ?? -1);
+	};
 	const env = {
 		DATABASE: binding,
 		DATABASE_WRITER: binding,
 		DEAL_DOCUMENTS: {
 			put: async (key: string, bytes: Uint8Array) => {
+				await watch("put");
+				puts += 1;
 				files.set(key, bytes);
 				return {};
 			},
 			get: async (key: string) => {
+				await watch("get");
 				reads.push(key);
 				const bytes = files.get(key);
 				return bytes ? { body: new Response(Buffer.from(bytes)).body } : null;
+			},
+			delete: async (keys: string[]) => {
+				await watch("delete");
+				for (const key of keys) files.delete(key);
 			},
 		},
 	};
@@ -1979,6 +1996,13 @@ test("question attachments reach only the live answering Mac through HTTP and MC
 		Buffer.concat([pdf, Buffer.from(" changed")]),
 	);
 	assert.equal((await upload(changed)).status, 409);
+	assert.equal(puts, 6, "the replay and the refused upload staged their files");
+	assert.equal(files.size, 2, "files the database did not keep are removed");
+	assert.deepEqual(transactions, {
+		put: [0, 0, 0, 0, 0, 0],
+		get: [],
+		delete: [0, 0],
+	});
 	assert.equal((await upload(form("application/pdf", photo))).status, 422);
 	assert.equal((await upload(form("text/plain"))).status, 422);
 	assert.equal(
@@ -2066,6 +2090,7 @@ test("question attachments reach only the live answering Mac through HTTP and MC
 	assert.equal((await tool(file.id, headers(foreign))).status, 404);
 	assert.deepEqual(reads, []);
 	const bytes = await fetchBytes(file.id, headers());
+	assert.deepEqual(transactions.get, [0], "HTTP reads R2 after its commit");
 	assert.equal(bytes.status, 200);
 	assert.equal(bytes.headers.get("Cache-Control"), "no-store");
 	assert.deepEqual(Buffer.from(await bytes.arrayBuffer()), pdf);

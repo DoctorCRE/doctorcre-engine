@@ -4,7 +4,7 @@ import {createLeadBoardClient,validateLeadDetail,validateLeadWorkspace} from '..
 import {chromium, settles} from './browser-harness.mjs';
 import {routeLeads} from './leads-browser-fixture.mjs';
 const tick=()=>new Promise(r=>setTimeout(r,10));
-async function setup(overrides={},mapFactory=async()=>({update(){},dispose(){}}),configure=()=>{}){
+async function setup(overrides={},mapFactory=async()=>({update(){},dispose(){}}),configure=()=>{},locationFactory){
  const dom=new JSDOM(await readFile(new URL('../leads.html',import.meta.url),'utf8'),{url:'https://example.test/leads',pretendToBeVisual:true});const w=dom.window,d=w.document;
  w.HTMLDialogElement.prototype.showModal=function(){this.open=true};w.HTMLDialogElement.prototype.close=function(){if(this.open){this.open=false;this.dispatchEvent(new w.Event('close'))}};
  let board=workspace(),actor='example-partner',writes=[];
@@ -13,9 +13,28 @@ async function setup(overrides={},mapFactory=async()=>({update(){},dispose(){}})
  linkClient:async(l,clientId,key)=>{writes.push({l,clientId,key});board.leads.find(x=>x.id===l.id).client_id=clientId;return{ok:true}},
  claimLead:async(l,key)=>{writes.push({l,key});board.leads.find(x=>x.id===l.id).owner=actor;return{ok:true}},...overrides};
  configure(w);
- const app=mountLeadsWorkspace(d,client,{mapFactory});await tick();
+ const app=mountLeadsWorkspace(d,client,{mapFactory,...(locationFactory&&{locationFactory})});await tick();
  return{dom,w,d,app,client,board,writes,setActor:a=>{actor=a},close:()=>{app.dispose();w.close()}};
 }
+test('Leads renders markup-like names and notes as text', async t => {
+  const label = 'Demo <span data-fixture-text>Lead</span> & Partners';
+  const note = '<svg data-fixture-text>Demo note</svg>';
+  const board = workspace();
+  board.leads[0].doctor_name = label;
+  const s = await setup({
+    getWorkspace: async () => board,
+    getLeadDetail: async () => ({ detail: { ...detail(board.leads[0]), notes: note } }),
+  });
+  t.after(s.close);
+  const card = s.d.querySelector(`[data-lead-id="${id(1)}"]`);
+  assert.equal(card.querySelector('[data-lead-name]').textContent, label);
+  assert.equal(card.querySelector('[data-fixture-text]'), null);
+  await s.app.readDetail(id(1));
+  const details = s.d.getElementById('detailBody');
+  assert.ok(details.textContent.includes(note));
+  assert.equal(details.querySelector('[data-fixture-text]'), null);
+});
+
 test('Reach out uses the board lead ID on the card and in its drawer',async t=>{
  const s=await setup({},undefined,w=>{w.document.documentElement.dataset.partnerSignIn='engine'});
  t.after(s.close);
@@ -76,6 +95,36 @@ test('territory reveal coalesces repeated activation while filters remain usable
   assert.equal(calls,1);assert.equal(select.value,'Mobile, AL');
   assert.deepEqual([...s.d.querySelectorAll('#leadBoard .lead-card')].map(node=>node.dataset.leadId),before);
   assert.ok(updates.length>0);assert.ok(updates.at(-1).every(group=>group.key==='Mobile, AL'));
+ }finally{s.close()}
+});
+test('the Where picture reads its map data only once half of it is on screen',async()=>{
+  let watch,drawn=0;
+  const s=await setup({},undefined,w=>{
+    w.IntersectionObserver=class{constructor(callback,options){watch={callback,options,observer:this,targets:[]}}observe(node){watch.targets.push(node)}disconnect(){watch.disconnected=true}};
+  },async root=>{drawn++;root.textContent='Picture'});
+  try{
+    s.d.querySelector('#leadBoard .lead-open').click();await tick();
+    const body=s.d.querySelector('#detailBody [data-lead-location] .lead-location-body');
+    assert.deepEqual([watch.targets[0]===body,watch.options.threshold,drawn],[true,0.5,0]);
+    watch.callback([{intersectionRatio:0.2}],watch.observer);await tick();
+    assert.equal(drawn,0,'a sliver at the fold reads nothing');
+    watch.callback([{intersectionRatio:0.6}],watch.observer);await tick();
+    assert.deepEqual([drawn,watch.disconnected,body.textContent],[1,true,'Picture']);
+  }finally{s.close()}
+});
+test('Show territory opens, hides and reopens the map it loaded once',async()=>{
+ let calls=0,resized=0;
+ const s=await setup({},async()=>{calls++;return{update(){},dispose(){},resize(){resized++}}});
+ try{
+  const button=s.d.getElementById('showTerritory'),map=s.d.getElementById('territoryMap');
+  const shown=()=>[button.getAttribute('aria-expanded'),map.hidden,button.hidden,button.textContent];
+  button.click();await tick();
+  assert.deepEqual(shown(),['true',false,false,'Hide territory']);
+  button.click();
+  assert.deepEqual(shown(),['false',true,false,'Show territory']);
+  button.click();
+  assert.deepEqual(shown(),['true',false,false,'Hide territory']);
+  assert.equal(calls,1);assert.equal(resized,1);
  }finally{s.close()}
 });
 test('failed territory reveal keeps the market filters and lead list usable',async()=>{
@@ -609,7 +658,7 @@ test('detail polling keeps keyboard focus on the same expanded original entry',a
   await s.app.refresh();assert.equal(s.d.activeElement,s.d.querySelector(`[data-entry-key="${key}"] summary`));assert.equal(s.d.querySelector(`[data-entry-key="${key}"]`).open,true);
  }finally{s.close()}
 });
-test('a failed first read backs off before reconnecting',async(t)=>{
+test('a failed first read waits for reconnection without polling',async(t)=>{
  t.mock.timers.enable({apis:['Date']});
  let reads=0,next=0;const pending=new Map();
  const s=await setup({getWorkspace:async()=>{if(++reads===1)throw Object.assign(new Error('offline'),{code:'network_error'});return structuredClone(workspace())}},undefined,w=>{
@@ -619,10 +668,15 @@ test('a failed first read backs off before reconnecting',async(t)=>{
  try{
   assert.equal(s.d.querySelectorAll('.lead-card').length,0);
   assert.match(s.d.getElementById('leadBoardError').textContent,/Connection interrupted/);
-  const retry=[...pending.values()].find(timer=>timer.ms===120_000);
-  assert.ok(retry,'a failed first read doubles the one-minute cadence');
-  assert.equal(reads,1);
-  t.mock.timers.tick(120_000);retry.fn();await tick();
+  t.mock.timers.tick(120_000);
+  for (const [timerId, timer] of [...pending]) {
+   if (timer.ms > 120_000) continue;
+   pending.delete(timerId);
+   timer.fn();
+  }
+  await tick();
+  assert.equal(reads,1,'elapsed time alone does not retry a failed read');
+  s.w.dispatchEvent(new s.w.Event('online'));await tick();
   assert.equal(reads,2);assert.equal(s.d.querySelectorAll('.lead-card').length,10);
   assert.equal(s.d.getElementById('leadBoardError').hidden,true);assert.equal(s.writes.length,0);
  }finally{s.close()}

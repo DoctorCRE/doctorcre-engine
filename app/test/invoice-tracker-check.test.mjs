@@ -30,13 +30,18 @@ test('invoice dates use the shared calendar rule with strict date-only inputs',a
   await assert.rejects(adapter.markInvoicePaid({commission_id:data.entries[0].commission_id,base_version:1,received_on:day,idempotency_key:day}),e=>e.payload.error==='invalid_received_on',day);
  }
 });
-test('receipt transport bounds a hung fetch and hung body without replay',async()=>{
+test('receipt transport bounds a hung fetch and hung body without replay',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']});
  for(const phase of ['fetch','body']){
   let writes=0,signal;
+   const bodyStarted = Promise.withResolvers();
   const client=createLiveClient({writeTimeoutMs:20,fetchImpl:async(_,init)=>{writes++;signal=init.signal;
-   return phase==='fetch'?new Promise(()=>{}):{ok:true,json:()=>new Promise(()=>{})};}});
-  const outcome=await Promise.race([client.markInvoicePaid({commission_id:'demo',base_version:1,received_on:today,idempotency_key:'hung'}).then(()=> 'success',()=> 'bounded'),new Promise(resolve=>setTimeout(()=>resolve('hung'),150))]);
-  assert.equal(outcome,'bounded',phase);assert.equal(writes,1);assert.equal(signal.aborted,true);
+    return phase==='fetch'?new Promise(()=>{}):{ok:true,json:()=>{bodyStarted.resolve();return new Promise(()=>{});}};}});
+   const pending=client.markInvoicePaid({commission_id:'demo',base_version:1,received_on:today,idempotency_key:'hung'});
+   if(phase==='body') await bodyStarted.promise;
+   t.mock.timers.tick(20);
+   await assert.rejects(pending);
+   assert.equal(writes,1);assert.equal(signal.aborted,true);
  }
 });
 test('awaiting is a normal closed-deal state; commission amounts remain separate from benefits',()=>{
@@ -81,8 +86,8 @@ test('live snapshot uses authenticated MCP and caller cancellation; receipt pres
 });
 test('Home reads the same invoice snapshot and fails closed when it is malformed',async()=>{
  const client={getBoard:async()=>({actor:'joe',deals:[]}),getLeadBoard:async()=>({leads:[]}),getInvoiceTracker:async()=>payload()};
- const result=await readHomeDashboard(client);assert.equal(result.reads.invoices.state,'read');assert.equal(projectInvoices(result.invoices,{today}).filter(row=>row.overdue).length,3);
- client.getInvoiceTracker=async()=>({entries:[]});const bad=await readHomeDashboard(client);assert.equal(bad.invoices,null);assert.equal(bad.reads.invoices.state,'error');assert.equal(invoiceHref('demo 1'),'/invoices?invoice=demo%201');
+ const result=await readHomeDashboard(client, { now: () => Date.parse('2026-10-01T15:00:00Z') });assert.equal(result.reads.invoices.state,'read');assert.equal(projectInvoices(result.invoices,{today}).filter(row=>row.overdue).length,3);
+ client.getInvoiceTracker=async()=>({entries:[]});const bad=await readHomeDashboard(client, { now: () => Date.parse('2026-10-01T15:00:00Z') });assert.equal(bad.invoices,null);assert.equal(bad.reads.invoices.state,'error');assert.equal(invoiceHref('demo 1'),'/invoices?invoice=demo%201');
 });
 test('the App routes invoices to the invoice tracker',async()=>{
  const routes=(await import("../js/routes.js")).routeContract;
@@ -97,4 +102,22 @@ test('reversed payment chronology refuses the snapshot while genuine same-day pa
  paid.received_on='2026-03-01';paid.commission_invoiced_on='2026-03-05';
  assert.equal(validInvoiceTracker(data),false);
  assert.equal(projectInvoices(data,{today}),null);
+});
+
+test('split pending is shown only for an installment with a pending Engine allocation', () => {
+ const data = payload();
+ const [payment, ready] = data.entries;
+ const awaiting = data.entries.find(row => !row.commission_id);
+ const pending = { invoiced_on: null, schedule: 'unknown', received: 'none', allocation: 'pending', allocation_label: 'split pending' };
+ data.invoice_status_by_deal = {
+   [payment.deal_id]: pending,
+   [ready.deal_id]: { ...pending, schedule: 'complete', allocation: 'ready', allocation_label: null },
+   [awaiting.deal_id]: pending,
+ };
+ const byDeal = new Map(projectInvoices(data, { today }).map(row => [row.deal_id, row]));
+ assert.equal(byDeal.get(payment.deal_id).splitPending, true);
+ assert.equal(byDeal.get(ready.deal_id).splitPending, false);
+ assert.equal(byDeal.get(awaiting.deal_id).splitPending, false);
+ delete data.invoice_status_by_deal;
+ assert.equal(projectInvoices(data, { today }).some(row => row.splitPending), false);
 });

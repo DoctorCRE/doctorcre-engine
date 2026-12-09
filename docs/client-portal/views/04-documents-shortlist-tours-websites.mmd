@@ -1,0 +1,45 @@
+flowchart TD
+	d1(["Broker requests a file"])
+	d2["Client uploads a PDF or photo"]
+	d3{{"Safe file under 25 MB?"}}
+	d4(["Asked for a different file"])
+	d5["In review"]
+	d6{{"Broker accepts?"}}
+	d7(["Accepted"])
+	d8(["Needs re-upload, with a short note"])
+	p1(["Broker shares a property"])
+	p2["Client taps Love, Maybe or Pass"]
+	p3(["Broker sees each contact's reaction"])
+	t1(["Broker publishes a tour"])
+	t2{{"Client response"}}
+	t3(["Tour confirmed"])
+	t4(["Broker asked to reschedule"])
+	t5(["Tour changed, please confirm again"])
+	w1(["Client opens an old website link"])
+	w2{{"Website moved to the portal?"}}
+	w3(["Signs in and lands on the deal website"])
+	w4(["Old website keeps working for now"])
+	d1 -->|Shown in Requested from you| d2
+	d2 -->|Upload finishes| d3
+	d3 -->|No| d4
+	d3 -->|Yes| d5
+	d5 --> d6
+	d6 -->|Yes| d7
+	d6 -->|No| d8
+	p1 -->|Shown with estimated monthly cost| p2
+	p2 -->|Saved with an optional note| p3
+	t1 --> t2
+	t2 -->|Confirm this tour| t3
+	t2 -->|Need to reschedule| t4
+	t3 -->|Broker edits stops or times| t5
+	w1 --> w2
+	w2 -->|Yes| w3
+	w2 -->|Not yet| w4
+	class d1,d4,d7,d8,p1,p3,t1,t3,t4,t5,w1,w3,w4 terminal
+	class d2,d5,p2 step
+	class d3,d6,t2,w2 gate
+	classDef stage fill:#dcebf8,stroke:#315675,color:#172939
+	classDef step fill:#edf3f8,stroke:#597187,color:#172939
+	classDef worker fill:#d7f0e8,stroke:#357369,color:#172939
+	classDef gate fill:#fff0c9,stroke:#89641f,color:#172939
+	classDef terminal fill:#f0f0f0,stroke:#666666,color:#172939

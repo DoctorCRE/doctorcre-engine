@@ -5,6 +5,7 @@ import type { Page } from "playwright";
 import { chromium } from "playwright";
 import { proofFetch, readAppRelease } from "./app-release-reader.mjs";
 import { guardProofReads } from "./proof-read-guard.ts";
+import { closeProofResource } from "./script-errors.ts";
 
 type ProofPage = Pick<Page, "setDefaultTimeout" | "evaluate" | "goto" | "locator" | "close"> & {
   route(pattern: string, handler: Parameters<Page["route"]>[1]): Promise<unknown>;
@@ -86,21 +87,17 @@ export async function prove({
       }
     }
     if (!cdpUrl) throw unavailable("Existing signed-in browser required");
-    pendingConnection = Promise.resolve()
-      .then(() => engine.connectOverCDP(cdpUrl, { timeout: remaining() }))
-      .catch(() => {
-        throw unavailable("Existing signed-in browser unavailable");
-      });
-    connection = await pendingConnection;
+    pendingConnection = Promise.resolve().then(() => engine.connectOverCDP(cdpUrl, { timeout: remaining() }));
+    connection = await pendingConnection.catch(() => {
+      throw unavailable("Existing signed-in browser unavailable");
+    });
     controller.signal.throwIfAborted();
     const context = connection.contexts()[0];
     if (!context) throw unavailable("Existing signed-in context required");
-    pendingPage = Promise.resolve()
-      .then(() => context.newPage())
-      .catch(() => {
-        throw unavailable("Existing signed-in page unavailable");
-      });
-    page = await pendingPage;
+    pendingPage = Promise.resolve().then(() => context.newPage());
+    page = await pendingPage.catch(() => {
+      throw unavailable("Existing signed-in page unavailable");
+    });
     controller.signal.throwIfAborted();
     page.setDefaultTimeout(remaining());
     let calls = 0;
@@ -209,10 +206,8 @@ export async function prove({
   } finally {
     clearTimeout(timer);
     controller.abort();
-    const acquiredPage = page || (await pendingPage?.catch(() => undefined));
-    await acquiredPage?.close().catch(() => {});
-    const acquiredConnection = connection || (await pendingConnection?.catch(() => undefined));
-    await acquiredConnection?.close().catch(() => {});
+    await closeProofResource("Research source proof page cleanup failed", page ?? pendingPage);
+    await closeProofResource("Research source proof connection cleanup failed", connection ?? pendingConnection);
     guard?.assertSafe();
   }
 }

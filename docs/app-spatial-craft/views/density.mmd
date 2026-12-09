@@ -1,0 +1,18 @@
+flowchart TD
+	n1(["Partner opens a list or board"])
+	n2["One title bar and one toolbar"]
+	n3["Records fill the rest of the screen"]
+	n4["One plain line and one action"]
+	n5["The list scrolls inside its own area"]
+	n1 -->|Header stays short| n2
+	n2 -->|First record near the top| n3
+	n3 -->|Nothing to show| n4
+	n3 -->|More than fits| n5
+	class n1 terminal
+	class n2,n3 stage
+	class n4,n5 step
+	classDef stage fill:#dcebf8,stroke:#315675,color:#172939
+	classDef step fill:#edf3f8,stroke:#597187,color:#172939
+	classDef worker fill:#d7f0e8,stroke:#357369,color:#172939
+	classDef gate fill:#fff0c9,stroke:#89641f,color:#172939
+	classDef terminal fill:#f0f0f0,stroke:#666666,color:#172939

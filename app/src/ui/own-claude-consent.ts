@@ -157,7 +157,7 @@ export function mountClaudeConsent(host: HTMLElement, options: ConsentOptions) {
           credentials: "same-origin",
           cache: "no-store",
           redirect: "error",
-          signal: abort.signal,
+          signal: AbortSignal.any([abort.signal, AbortSignal.timeout(15_000)]),
           headers: {
             accept: "application/json",
             "content-type": "application/json",
@@ -214,7 +214,7 @@ export function mountClaudeConsent(host: HTMLElement, options: ConsentOptions) {
         credentials: "same-origin",
         cache: "no-store",
         redirect: "error",
-        signal: abort.signal,
+        signal: AbortSignal.any([abort.signal, AbortSignal.timeout(15_000)]),
         headers: { accept: "application/json" },
       });
       if (abort.signal.aborted) return;
@@ -265,7 +265,7 @@ if (root instanceof HTMLElement) {
   mountClaudeConsent(root, {
     path: location.pathname + location.search,
     origin: location.origin,
-    request: (path, init) => fetch(path, init),
+    request: window.fetch.bind(window),
     navigate: (url) => location.replace(url),
   });
 }

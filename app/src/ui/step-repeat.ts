@@ -1,3 +1,4 @@
+import { dom } from "./dom.ts";
 import { type Cadence, cadences, isCadence, repeatMark } from "./repeat-cadence.ts";
 
 export { repeatMark };
@@ -17,6 +18,14 @@ export const repeatOptions =
     .map(([value, label]) => `<option value="${value}">${label}</option>`)
     .join("");
 
+export function repeatOptionNodes(document: Document) {
+  const { el } = dom(document);
+  return [
+    el("option", { value: "" }, "Does not repeat"),
+    ...Object.entries(cadences).map(([value, label]) => el("option", { value }, label)),
+  ];
+}
+
 type StepFields = { due_on: string | null; repeat_cadence: Cadence | null };
 type StepCommand =
   | ({ action: "create"; id?: never; what: string } & StepFields & ({ party_id: string } | { deal_id: string }))
@@ -34,7 +43,12 @@ async function request(path: string, init: RequestInit = {}) {
     new URL("./private-session.js", import.meta.url).href
   );
   const response = await sessionFetch(path, { ...init, signal: AbortSignal.timeout(10_000) });
-  const body: unknown = await response.json().catch(() => null);
+  const body: unknown = await response.json().catch((error: unknown) => {
+    if (!(error instanceof DOMException && error.name === "AbortError")) {
+      console.warn("Could not read the repeating step response.", { status: response.status });
+    }
+    return null;
+  });
   if (!response.ok) throw Object.assign(Error("Step request refused"), { status: response.status, payload: body });
   return body;
 }
@@ -134,53 +148,45 @@ async function readPartyStep(partyId: string) {
 export function mountPartyStep(host: HTMLElement, partyId: string, dateLabel: (value: string) => string | null) {
   if (!uuid(partyId)) return;
   host.dataset.partyStep = partyId;
-  host.innerHTML = `<h3>Next step</h3><p data-step-summary hidden><span></span> <time></time> <small></small></p>
-    <div>
-      <button class="btn" type="button" data-step-done hidden>Done</button>
-      <button class="btn" type="button" data-step-undo hidden>Undo</button>
-      <button class="btn" type="button" data-step-reload hidden>Refresh step</button>
-    </div>
-    <details hidden><summary>Add step</summary>
-      <form><fieldset class="party-step-fields"><label>Your next step<textarea name="what" rows="2" maxlength="10000" required></textarea></label>
-      <label>Next date<input type="date" name="date"></label>
-      <label for="party-repeat-${partyId}">Repeat</label><select id="party-repeat-${partyId}" name="cadence">${repeatOptions}</select></fieldset>
-      <button class="btn" type="submit">Save next step</button></form>
-    </details><p role="status"></p>`;
-  const summary = host.querySelector<HTMLElement>("[data-step-summary]");
-  const description = summary?.querySelector("span");
-  const time = summary?.querySelector("time");
-  const mark = summary?.querySelector("small");
-  const editor = host.querySelector("details");
-  const editorLabel = editor?.querySelector("summary");
-  const form = host.querySelector("form");
-  const fields = form?.querySelector("fieldset");
-  const instruction = form?.querySelector("textarea");
-  const date = form?.querySelector("input");
-  const cadence = form?.querySelector("select");
-  const submit = form?.querySelector<HTMLButtonElement>('[type="submit"]');
-  const status = host.querySelector<HTMLElement>('[role="status"]');
-  const done = host.querySelector<HTMLButtonElement>("[data-step-done]");
-  const undoButton = host.querySelector<HTMLButtonElement>("[data-step-undo]");
-  const reload = host.querySelector<HTMLButtonElement>("[data-step-reload]");
-  if (
-    !summary ||
-    !description ||
-    !time ||
-    !mark ||
-    !editor ||
-    !editorLabel ||
-    !form ||
-    !fields ||
-    !instruction ||
-    !date ||
-    !cadence ||
-    !submit ||
-    !status ||
-    !done ||
-    !undoButton ||
-    !reload
-  )
-    return;
+  const { el } = dom(host.ownerDocument);
+  const description = el("span", null);
+  const time = el("time", null);
+  const mark = el("small", null);
+  const summary = el("p", { "data-step-summary": "", hidden: "" }, description, " ", time, " ", mark);
+  const done = el("button", { class: "btn", type: "button", "data-step-done": "", hidden: "" }, "Done");
+  const undoButton = el("button", { class: "btn", type: "button", "data-step-undo": "", hidden: "" }, "Undo");
+  const reload = el("button", { class: "btn", type: "button", "data-step-reload": "", hidden: "" }, "Refresh step");
+  const instruction = el("textarea", { name: "what", rows: 2, maxlength: 10000, required: "" });
+  const date = el("input", { type: "date", name: "date" });
+  const cadence = el(
+    "select",
+    { id: `party-repeat-${partyId}`, name: "cadence" },
+    repeatOptionNodes(host.ownerDocument),
+  );
+  const fields = el(
+    "fieldset",
+    { class: "party-step-fields" },
+    el("label", null, "Your next step", instruction),
+    "\n      ",
+    el("label", null, "Next date", date),
+    "\n      ",
+    el("label", { for: cadence.id }, "Repeat"),
+    cadence,
+  );
+  const submit = el("button", { class: "btn", type: "submit" }, "Save next step");
+  const form = el("form", null, fields, "\n      ", submit);
+  const editorLabel = el("summary", null, "Add step");
+  const editor = el("details", { hidden: "" }, editorLabel, "\n      ", form, "\n    ");
+  const status = el("p", { role: "status" });
+  host.replaceChildren(
+    el("h3", null, "Next step"),
+    summary,
+    "\n    ",
+    el("div", null, "\n      ", done, "\n      ", undoButton, "\n      ", reload, "\n    "),
+    "\n    ",
+    editor,
+    status,
+  );
 
   let step: Awaited<ReturnType<typeof readPartyStep>> | undefined;
   let undo: Extract<StepCommand, { action: "reopen" }> | undefined;

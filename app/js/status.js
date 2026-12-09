@@ -1,3 +1,4 @@
+import { domElements, domChildren as childNodes, paintChangedChildren } from "./navigation.js";
 import { mountLocalTicker } from './visibility-poll.mjs';
 import { fetchRead, mountAutoRefresh } from "./auto-refresh.mjs";
 import {
@@ -10,10 +11,9 @@ import { resolveDealroomBoot } from "./boot-mode.js";
 import { mountPrefs } from "./shell.js";
 import { formatClock } from "./visual-system.js";
 
+const { el } = domElements();
 const $ = (id) => document.getElementById(id);
-const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({
-  "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
-}[char]));
+
 
 const view = {
   sequence: 0,
@@ -32,7 +32,9 @@ let client = null;
 function storage() {
   try {
     return globalThis.localStorage || null;
-  } catch {
+  } catch (error) {
+    if (error?.name !== "SecurityError" && error?.name !== "QuotaExceededError")
+      console.warn("Could not access status storage", { name: error?.name });
     return null;
   }
 }
@@ -52,7 +54,9 @@ function renderHeadline() {
 
 function renderChips() {
   const chip = appChip(view.release);
-  $("statusChips").innerHTML = `<span class="chip" data-state="${chip.state}">${escapeHtml(chip.text)}</span>`;
+  $("statusChips").replaceChildren(
+    ...childNodes(el("span", { class: "chip", "data-state": chip.state }, String(chip.text ?? ""))),
+  );
 }
 
 /** C21: a timestamped last-known picture, every chip dimmed and captioned. */
@@ -60,18 +64,29 @@ function renderLastKnown(model) {
   const block = $("lastKnownBlock");
   if (!model.lastKnown) {
     block.hidden = true;
-    $("lastKnownChips").innerHTML = "";
+    $("lastKnownChips").replaceChildren();
     return;
   }
   block.hidden = false;
   $("lastKnownTitle").textContent = model.lastKnownTitle;
   $("lastKnownAsOf").textContent = model.lastKnownAsOf;
-  $("lastKnownChips").innerHTML = (view.snapshot?.reads || []).map((row) => {
-    const clock = row.state === "read" ? formatClock(row.observed_at) : null;
-    const name = row.id === APP_READ_ID ? "app" : row.id;
-    const text = clock ? `${name}: updated ${clock}` : `${name}: unknown (${row.reason || REFUSAL_SENTENCE})`;
-    return `<span class="chip" data-state="${escapeHtml(row.coverage_word === "read" ? "read" : "unknown")}" data-current="no">${escapeHtml(text)} · not current</span>`;
-  }).join("");
+  $("lastKnownChips").replaceChildren(
+    ...childNodes(
+      (view.snapshot?.reads || []).map((row) => {
+        const clock = row.state === "read" ? formatClock(row.observed_at) : null;
+        const name = row.id === APP_READ_ID ? "app" : row.id;
+        const text = clock ? `${name}: updated ${clock}` : `${name}: unknown (${row.reason || REFUSAL_SENTENCE})`;
+        return el("span", {
+            class: "chip",
+            "data-state": (row.coverage_word === "read" ? "read" : "unknown") ?? "",
+            "data-current": "no",
+          },
+          String(text ?? ""),
+          " · not current",
+        );
+      }),
+    ),
+  );
 }
 
 function renderIdentity() {
@@ -83,10 +98,17 @@ function renderIdentity() {
 }
 
 function renderStatic() {
-  $("providerLinks").innerHTML = PROVIDER_LINKS
-    .map((link) => `<li><a class="btn" href="${escapeHtml(link.href)}" target="_blank" rel="noopener">${escapeHtml(link.label)}</a></li>`)
-    .join("");
-
+  $("providerLinks").replaceChildren(
+    ...childNodes(
+      PROVIDER_LINKS.map((link) =>
+        el("li", null,
+          el("a", { class: "btn", href: link.href ?? "", target: "_blank", rel: "noopener" },
+            String(link.label ?? ""),
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 function render() {
@@ -102,25 +124,68 @@ const LAYER_LABEL = {
   controller_assessment: "Controller assessment", candidate_outcome_oracle: "Candidate outcome oracle",
   activation_readback: "Activation readback", actual_business_outcome: "Business outcome",
 };
-let lastAssuranceHtml = null;
 function renderAssurance() {
   const model = assuranceHealthState(view.assurance, view.assuranceScope);
   if (view.assuranceError) model.reason = view.assuranceError;
   else if (view.assurancePending) model.reason = "Updating…";
-  const html = INTEGRATION_GAPS.map(gap => {
+  const gaps = INTEGRATION_GAPS.map((gap) => {
     const covered = gap.id === "v5-a01";
     const state = covered ? model.state : "unknown";
-    const orb = covered && model.green ? "healthy" : state === "failed" ? "urgent" : state === "degraded" ? "attention" : "still";
-    const scope = covered && model.scope ? `<p class="assurance-context">${escapeHtml(model.scope.workflow_key)} · v${model.scope.workflow_version}${model.scope.work_request_id ? ` · ${escapeHtml(model.scope.work_request_id)}` : ""} · this scope only</p>` : "";
-    const layers = covered && model.evidence.length ? `<ul class="assurance-evidence">${model.evidence.map(row =>
-      `<li data-layer="${row.layer}"><span>${LAYER_LABEL[row.layer]}</span><span>${escapeHtml(row.state)} · ${escapeHtml(row.age)}${row.expired ? " · expired" : ""}</span></li>`).join("")}</ul>` : "";
-    return `<div class="state-block" data-state="${state}" data-gap="${gap.id}">
-      <h3><span class="orb" data-state="${orb}" aria-hidden="true"></span> ${escapeHtml(gap.title)}</h3>
-      ${scope}<p><span class="gap-word">${state}</span> · ${escapeHtml(covered ? model.reason : gap.reason)}</p>${layers}
-    </div>`;
-  }).join("");
-  if (html !== lastAssuranceHtml) { $("integrationGaps").innerHTML = html; lastAssuranceHtml = html; }
-  const subject = model.scope ? ` for ${model.scope.workflow_key} v${model.scope.workflow_version}${model.scope.work_request_id ? `, ${model.scope.work_request_id}` : ""}` : "";
+    const orb =
+      covered && model.green
+        ? "healthy"
+        : state === "failed"
+          ? "urgent"
+          : state === "degraded"
+            ? "attention"
+            : "still";
+    const scope =
+      covered && model.scope
+        ? el("p", { class: "assurance-context" },
+            String(model.scope.workflow_key ?? ""),
+            " · v",
+            model.scope.workflow_version,
+            model.scope.work_request_id ? [" · ", String(model.scope.work_request_id ?? "")] : "",
+            " · this scope only",
+          )
+        : "";
+    const layers =
+      covered && model.evidence.length
+        ? el("ul", { class: "assurance-evidence" },
+            model.evidence.map((row) =>
+              el("li", { "data-layer": row.layer },
+                el("span", null, LAYER_LABEL[row.layer]),
+                el("span", null,
+                  String(row.state ?? ""),
+                  " · ",
+                  String(row.age ?? ""),
+                  row.expired ? " · expired" : "",
+                ),
+              ),
+            ),
+          )
+        : "";
+    return el("div", { class: "state-block", "data-state": state, "data-gap": gap.id },
+      "\n      ", el("h3", null,
+        el("span", { class: "orb", "data-state": orb, "aria-hidden": "true" }),
+        " ",
+        String(gap.title ?? ""),
+      ),
+      "\n      ",
+      scope,
+      el("p", null,
+        el("span", { class: "gap-word" }, state),
+        " · ",
+        String((covered ? model.reason : gap.reason) ?? ""),
+      ),
+      layers,
+      "\n    ",
+    );
+  });
+  paintChangedChildren($("integrationGaps"), gaps);
+  const subject = model.scope
+    ? ` for ${model.scope.workflow_key} v${model.scope.workflow_version}${model.scope.work_request_id ? `, ${model.scope.work_request_id}` : ""}`
+    : "";
   const announcement = `Assurance health${subject}: ${model.state}.${model.state === "unknown" ? ` ${model.reason}` : ""}`;
   // The persistent live region changes only with the scoped result, never its ticking ages.
   if ($("assuranceLive").textContent !== announcement) $("assuranceLive").textContent = announcement;

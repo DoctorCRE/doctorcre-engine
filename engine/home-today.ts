@@ -6,6 +6,7 @@ import { type Meeting, meetingsFromSnapshot } from "./calendar/meetings.ts";
 import { readStoredAgenda } from "./calendar/next-agenda.ts";
 import { PARTNERS } from "./clients/read.ts";
 import { openDealExists, selectOpenDeals } from "./deals/next-read.ts";
+import { failureKind } from "./failure.ts";
 import { readCompletionReviews } from "./home-inbox-reviews-updates.ts";
 import {
 	datedPartnerSteps,
@@ -58,16 +59,22 @@ export async function isolate<T, F>(
 	db: Transaction<DB>,
 	read: () => Promise<T>,
 	fallback: F,
+	section: "calendar" | "meetings" | "reminders" = "calendar",
 ): Promise<T | F> {
 	await sql`savepoint today_section`.execute(db);
+	let result: T | F;
 	try {
-		return await read();
-	} catch {
+		result = await read();
+	} catch (error) {
+		console.warn("Calendar section unavailable", {
+			section,
+			failure: failureKind(error),
+		});
 		await sql`rollback to savepoint today_section`.execute(db);
-		return fallback;
-	} finally {
-		await sql`release savepoint today_section`.execute(db).catch(() => {});
+		result = fallback;
 	}
+	await sql`release savepoint today_section`.execute(db);
+	return result;
 }
 
 function handledReviewKeys(stored: unknown) {
@@ -275,6 +282,7 @@ export async function readHomeToday(
 				true,
 			),
 		noMeetings("Today's meetings could not be loaded."),
+		"meetings",
 	);
 	const reminders = await isolate(
 		db,
@@ -285,6 +293,7 @@ export async function readHomeToday(
 			late: [],
 			upcoming: [],
 		},
+		"reminders",
 	);
 	return {
 		ok: true,

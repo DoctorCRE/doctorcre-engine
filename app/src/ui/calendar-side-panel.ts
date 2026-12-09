@@ -8,6 +8,7 @@ import type {
 } from "../../../shared/calendar.ts";
 import { createPageBudget } from "../../js/read-budget.mjs";
 import { pageScroller, TOUCH_LAYOUT } from "../../js/touch-layout.js";
+import { reportAppFailure } from "./failure-report.ts";
 import { mountRecordPanel, type PanelRead, type PanelSelection } from "./record-panel.ts";
 
 type CalendarListRow = CalendarList["items"][number];
@@ -15,15 +16,12 @@ const path = "/api/engine/calendar/list";
 const owners = z.enum(["both", "joe", "dell"]) satisfies z.ZodType<CalendarListScope["owner"]>;
 const groups = z.enum(["time", "deal"]) satisfies z.ZodType<CalendarListScope["group"]>;
 const recordKinds = z.enum(["deal", "lead", "client", "vendor"]);
-const sourceKinds = z.enum(["next_step", "critical_date"]);
 const rowSchema = z.object({
   id: z.guid(),
-  source_kind: sourceKinds,
+  source_kind: z.literal("critical_date"),
   owner: z.string().nullable(),
   title: z.string(),
-  instruction: z.string().nullable(),
   due_on: z.iso.date().nullable(),
-  hold_until: z.string().nullable(),
   record_id: z.guid(),
   record_kind: z.enum([...recordKinds.options, "building", "party"]),
   record_label: z.string(),
@@ -35,13 +33,16 @@ const rowSchema = z.object({
     .string()
     .regex(/^\/(?:deals|leads|clients|vendors|relationships)\?[^\s\\]*$/u)
     .nullable(),
-}) satisfies z.ZodType<CalendarListRow>;
+}) satisfies z.ZodType<Omit<CalendarListRow, "hold_until" | "instruction">>;
+type CalendarDateRow = z.infer<typeof rowSchema>;
 const pageSchema = z.object({
   schema_version: z.literal("calendar-list.v1"),
   as_of: z.iso.date(),
-  items: z.array(rowSchema),
+  items: z
+    .array(z.discriminatedUnion("source_kind", [rowSchema, z.object({ source_kind: z.literal("next_step") })]))
+    .transform((rows) => rows.filter((row) => row.source_kind === "critical_date")),
   next_cursor: z.string().min(1).nullable(),
-}) satisfies z.ZodType<CalendarList>;
+}) satisfies z.ZodType<Omit<CalendarList, "items"> & { items: CalendarDateRow[] }>;
 const changedScope = z.object({
   reason: z.literal("cursor_scope_changed"),
 }) satisfies z.ZodType<CalendarListScopeChanged>;
@@ -49,8 +50,7 @@ const changedScope = z.object({
 const datesSchema = z.looseObject({
   schema_version: z.literal("calendar-critical-dates.v1" satisfies CalendarCriticalDates["schema_version"]),
   critical_dates: z.array(z.unknown()),
-  next_steps: z.array(z.unknown()).optional(),
-} satisfies Record<keyof Pick<CalendarCriticalDates, "schema_version" | "critical_dates" | "next_steps">, z.ZodType>);
+} satisfies Record<keyof Pick<CalendarCriticalDates, "schema_version" | "critical_dates">, z.ZodType>);
 const meetingsSchema = z.looseObject({
   schema_version: z.literal("calendar-meetings.v1" satisfies CalendarMeetings["schema_version"]),
   meetings: z.array(z.unknown()),
@@ -75,7 +75,7 @@ type Options = {
   formatDay(day: string | null): string | null;
 };
 
-function selectionFor(row: CalendarListRow): PanelSelection | null {
+function selectionFor(row: CalendarDateRow): PanelSelection | null {
   const kind = recordKinds.safeParse(row.record_kind);
   if (
     !kind.success ||
@@ -92,16 +92,9 @@ function element<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string) {
   return node;
 }
 
-function context(row: CalendarListRow, formatDay: Options["formatDay"]) {
+function context(row: CalendarDateRow, formatDay: Options["formatDay"]) {
   const owner = row.owner === "joe" || row.owner === "dell" ? ownerLabels[row.owner] : (row.owner ?? "Unassigned");
-  return [
-    row.source_kind === "next_step" ? "Next step" : "Critical date",
-    owner,
-    formatDay(row.due_on) ?? "No date",
-    row.hold_until && (row.hold_until === "infinity" ? "On hold" : `On hold until ${formatDay(row.hold_until)}`),
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  return ["Critical date", owner, formatDay(row.due_on) ?? "No date"].join(" · ");
 }
 
 function calendarElement(id: string) {
@@ -144,6 +137,21 @@ export function mountCalendarList({ partner, request, updated, formatDay, onHist
     return { kind: "ready", ...pageSchema.parse(payload) } as const;
   }
 
+  async function readDatesPage(scope: CalendarListScope, after: string | null, signal: AbortSignal) {
+    const takePage = createPageBudget();
+    let cursor = after;
+    // eslint-disable-next-line no-restricted-syntax -- The shared read budget caps pages that only contain reminders.
+    while (true) {
+      signal.throwIfAborted();
+      const page = await readPage(scope, cursor ? { cursor } : {}, signal);
+      if (page.kind !== "ready") return page;
+      if (cursor && page.next_cursor === cursor) throw Error("Calendar List could not load");
+      if (page.items.length || !page.next_cursor) return page;
+      takePage();
+      cursor = page.next_cursor;
+    }
+  }
+
   function clearRows() {
     list.replaceChildren();
     rows.clear();
@@ -152,7 +160,7 @@ export function mountCalendarList({ partner, request, updated, formatDay, onHist
     list.scrollTop = 0;
   }
 
-  function appendRow(row: CalendarListRow) {
+  function appendRow(row: CalendarDateRow) {
     if (rows.has(row.beside_source)) return;
     let section = sections.get(row.group_key);
     if (!section) {
@@ -192,20 +200,18 @@ export function mountCalendarList({ partner, request, updated, formatDay, onHist
     status.textContent = "Reading Calendar List…";
     const result = (async () => {
       try {
-        let page = await readPage(current, before ? { cursor: before } : {}, signal);
+        let page = await readDatesPage(current, before, signal);
         if (signal.aborted) return false;
         const restart = before !== null && page.kind === "scope_changed";
-        if (restart) page = await readPage(current, {}, signal);
+        if (restart) page = await readDatesPage(current, null, signal);
         if (signal.aborted) return false;
-        if (page.kind !== "ready" || (before !== null && page.next_cursor === before)) {
-          throw Error("Calendar List could not load");
-        }
+        if (page.kind !== "ready") throw Error("Calendar List could not load");
         if (reset || restart) clearRows();
         for (const row of page.items) appendRow(row);
         cursor = page.next_cursor;
         if (!cursor && document.activeElement === more) heading.focus({ preventScroll: true });
         more.hidden = !cursor;
-        status.textContent = rows.size ? "" : "No open steps or upcoming critical dates.";
+        status.textContent = rows.size ? "" : "No upcoming critical dates.";
         updated(page.as_of);
         return true;
       } catch {
@@ -278,8 +284,14 @@ export function mountCalendarList({ partner, request, updated, formatDay, onHist
             takePage();
             if (!(await fetchPage(false))) break;
           }
-        } catch {
-          /* The loaded rows remain available when the old extent cannot be restored. */
+        } catch (error) {
+          if (
+            scope === current &&
+            !lifetime.signal.aborted &&
+            !(error instanceof Error && error.message === "read_paused")
+          ) {
+            reportAppFailure("Could not restore the Calendar List position.", error);
+          }
         }
         restore();
       })();
@@ -297,8 +309,7 @@ export function mountCalendarList({ partner, request, updated, formatDay, onHist
     visitRequest: request,
     async read(selection, { signal }): Promise<PanelRead> {
       const { parent, source, item } = selection;
-      if (item || !source || !sourceKinds.safeParse(source.kind).success || !z.guid().safeParse(source.id).success)
-        return unavailable;
+      if (item || source?.kind !== "critical_date" || !z.guid().safeParse(source.id).success) return unavailable;
       const key = `${source.kind}:${source.id}`;
       const page = await readPage(scope, { source: key }, signal);
       if (page.kind !== "ready" || page.items.length !== 1) return unavailable;
@@ -312,7 +323,6 @@ export function mountCalendarList({ partner, request, updated, formatDay, onHist
         title: row.record_label,
         render(body) {
           body.append(element("h2", row.title), element("p", context(row, formatDay)));
-          if (row.instruction && row.instruction !== row.title) body.append(element("p", row.instruction));
           if (row.open_url) {
             const anchor = element("a", `Open ${parent.kind}`);
             anchor.href = row.open_url;

@@ -15,25 +15,20 @@ const oldName = "Example Original Practice";
 const confirmedName = "Example Confirmed Practice";
 const newName = "Example Updated Practice";
 const stepDay = "2026-10-20";
-const stepId = "demo-step";
+const moveDay = "2026-10-21";
+const wakeEvents = ["visibilitychange", "focus", "online"] as const;
 
-const calendarPayload = (name: string, dueOn = stepDay, version = 0) => ({
+const calendarPayload = (name: string, dueOn = stepDay) => ({
   schema_version: "calendar-critical-dates.v1",
-  critical_dates: [],
-  next_steps: [
+  critical_dates: [
     {
-      id: stepId,
-      what: name,
+      id: "demo-date",
+      deal_id: "demo-deal",
+      deal_name: "Example lease",
+      kind: name,
       owner: "joe",
-      record_kind: "deal",
-      record_id: "demo-deal",
-      record_label: "Example lease",
       due_on: dueOn,
-      display_on: dueOn,
-      days_late: 0,
-      open_url: "/deals?deal=demo-deal",
-      movable: true,
-      change_id: version,
+      done: false,
     },
   ],
 });
@@ -43,6 +38,7 @@ type Surface = {
   topic: string;
   endpoint: string;
   tool?: string;
+  refreshButton?: string;
   payload: (name: string) => object;
 };
 
@@ -58,6 +54,7 @@ const surfaces: Record<string, Surface> = {
     topic: "deal",
     endpoint: "/mcp",
     tool: "find",
+    refreshButton: "Search",
     payload: (name) => {
       const payload = searchFixture.captures[0]?.payload;
       const party = payload?.parties[0];
@@ -70,6 +67,7 @@ const surfaces: Record<string, Surface> = {
     topic: "lead",
     endpoint: "/mcp",
     tool: "lead-board",
+    refreshButton: "Refresh leads",
     payload: (name) => {
       const board = workspace();
       const lead = board.leads[0];
@@ -81,6 +79,7 @@ const surfaces: Record<string, Surface> = {
     path: "/relationships",
     topic: "introduction",
     endpoint: "/api/v1/business/relationships",
+    refreshButton: "Refresh relationships",
     payload: (name) => {
       const network = relationshipNetworkFixture("2026-10-20T15:00:00Z");
       const node = network.nodes[0];
@@ -90,9 +89,10 @@ const surfaces: Record<string, Surface> = {
   },
   Invoices: {
     path: "/invoices",
-    topic: "commission_payment",
+    topic: "deal",
     endpoint: "/mcp",
     tool: "read-invoice-tracker",
+    refreshButton: "Refresh invoices",
     payload: (name) => {
       const tracker = invoiceTrackerFixture("2026-10-20");
       const entry = tracker.entries[0];
@@ -119,6 +119,10 @@ async function liveTab(page: Page) {
         });
       }
 
+      send(message: string) {
+        if (message === "ping") this.onmessage?.(new MessageEvent("message", { data: "pong" }));
+      }
+
       close() {
         this.readyState = 3;
         this.onclose?.();
@@ -133,6 +137,23 @@ async function frame(page: Page, detail: object) {
     (value) => window.dispatchEvent(new CustomEvent("fixture-live-frame", { detail: value })),
     detail,
   );
+}
+
+async function wake(page: Page, event: (typeof wakeEvents)[number]) {
+  await page.evaluate((event) => {
+    if (event === "visibilitychange") {
+      Object.defineProperties(document, {
+        visibilityState: { configurable: true, value: "hidden" },
+        hidden: { configurable: true, value: true },
+      });
+      document.dispatchEvent(new Event(event));
+      Reflect.deleteProperty(document, "visibilityState");
+      Reflect.deleteProperty(document, "hidden");
+      document.dispatchEvent(new Event(event));
+    } else {
+      window.dispatchEvent(new Event(event));
+    }
+  }, event);
 }
 
 const hello = { type: "hello", epoch: "demo", seq: 0 };
@@ -170,11 +191,14 @@ test("signed-in pages reread their own records on live notices", async (t) => {
           const realFetch = window.fetch;
           window.fetch = (input, init) => {
             const path = new URL(input instanceof Request ? input.url : input, location.href).pathname;
+            const data = document.documentElement.dataset;
+            if (path.startsWith("/api/engine/calendar/")) {
+              data.fixtureCalendarReads = String(Number(data.fixtureCalendarReads ?? "0") + 1);
+            }
             if (
               path === endpoint &&
               (!tool || (typeof init?.body === "string" && JSON.parse(init.body).params?.name === tool))
             ) {
-              const data = document.documentElement.dataset;
               data.fixtureReads = String(Number(data.fixtureReads ?? "0") + 1);
             }
             return realFetch(input, init);
@@ -236,44 +260,78 @@ test("signed-in pages reread their own records on live notices", async (t) => {
         await expect(page.getByText(manualName, { exact: true }).first()).toBeVisible();
         assert.equal(await reads(), "4", "two clicks request one follow-up read");
 
-        await t.test("confirms a moved step when its notice overlaps the save readback", async () => {
-          const destination = "2026-10-21";
-          await page.route(`**/api/engine/next-steps/${stepId}/changes`, (route) => {
-            assert.equal(route.request().postDataJSON().due_on, destination);
-            payloadOverride = calendarPayload(manualName, destination, 1);
-            return route.fulfill({ json: { next_step_id: stepId, change_id: 1 } });
-          });
-          await page.getByRole("button", { name: "Week", exact: true }).click();
-          await page
-            .locator("#calGrid")
-            .getByRole("button", { name: new RegExp(manualName) })
-            .click();
-          await page.getByRole("button", { name: "Move step", exact: true }).click();
-          const editor = page.getByRole("dialog", { name: "Move step" });
-          await editor.getByLabel("Due date").fill(destination);
+        const calendarReads = () => page.locator("html").getAttribute("data-fixture-calendar-reads");
+        await t.test("waits for a notice or wake-up instead of polling", async () => {
+          const before = await calendarReads();
+          await page.clock.runFor(61_000);
+          assert.equal(await calendarReads(), before, "a quiet minute does not read dates or meetings");
 
-          const readback = Promise.withResolvers<void>();
-          const trailing = Promise.withResolvers<void>();
-          let saveReads = 0;
-          holdCalendarRead = () => (++saveReads === 1 ? readback.promise : trailing.promise);
-          try {
-            const requested = page.waitForRequest((request) => new URL(request.url()).pathname === surface.endpoint);
-            await editor.getByRole("button", { name: "Save date" }).click();
-            await requested;
-            await frame(page, notice("next_step", 3));
-            readback.resolve();
-            await expect(editor).toBeHidden();
-            await expect(page.locator("#calStepStatus")).toHaveText("Moved next step to Wed, Oct 21, 2026.", {
-              timeout: 2_000,
-            });
-          } finally {
-            holdCalendarRead = undefined;
-            readback.resolve();
-            trailing.resolve();
+          for (const event of wakeEvents) {
+            const updated = `Example Calendar after ${event}`;
+            payloadOverride = calendarPayload(updated);
+            await wake(page, event);
+            await expect(page.locator("#calGrid .cal-chip").filter({ hasText: updated })).toBeVisible();
           }
-          await expect(
-            page.locator(`#calGrid [data-day="${destination}"] .cal-chip`).filter({ hasText: manualName }),
-          ).toHaveCount(1);
+        });
+
+        await t.test("List updates on a Central day notice and wakes only when the day changes", async () => {
+          const listDateId = "10000000-0000-4000-8000-000000000001";
+          const listDealId = "10000000-0000-4000-8000-000000000002";
+          let asOf = stepDay;
+          let title = "Example Calendar List deadline";
+          await page.route("**/api/engine/calendar/list?**", (route) =>
+            route.fulfill({
+              json: {
+                schema_version: "calendar-list.v1",
+                as_of: asOf,
+                items: [
+                  {
+                    id: listDateId,
+                    source_kind: "critical_date",
+                    owner: "joe",
+                    title,
+                    instruction: null,
+                    due_on: moveDay,
+                    hold_until: null,
+                    record_kind: "deal",
+                    record_id: listDealId,
+                    record_label: "Example lease",
+                    group_key: asOf === stepDay ? "this_week" : asOf === moveDay ? "today" : "late",
+                    group_label: asOf === stepDay ? "This week" : asOf === moveDay ? "Today" : "Late",
+                    beside: `deal:${listDealId}`,
+                    beside_source: `critical_date:${listDateId}`,
+                    open_url: `/deals?deal=${listDealId}`,
+                  },
+                ],
+                next_cursor: null,
+              },
+            }),
+          );
+          await page.clock.setSystemTime(new Date("2026-10-21T04:50:00Z"));
+          await page.goto(new URL("/calendar?view=list&mode=live", server.origin).href);
+          const list = page.locator("#calList");
+          await expect(list.getByRole("heading", { name: "This week", exact: true })).toBeVisible();
+          await expect(page.locator("html")).toHaveAttribute("data-fixture-socket", "connected");
+          title = "Example Calendar List from live";
+          await frame(page, hello);
+          await expect(list.getByText(title, { exact: true })).toBeVisible();
+          const before = await calendarReads();
+          for (const event of ["visibilitychange", "focus"] as const) {
+            await wake(page, event);
+            assert.equal(await calendarReads(), before, `same-day ${event} does not reread List`);
+          }
+
+          await page.clock.setSystemTime(new Date("2026-10-21T05:00:00Z"));
+          asOf = moveDay;
+          await wake(page, "focus");
+          await expect(list.getByRole("heading", { name: "Today", exact: true })).toBeVisible();
+
+          await page.clock.setSystemTime(new Date("2026-10-22T05:00:00Z"));
+          asOf = "2026-10-22";
+          await frame(page, { ...notice("day", 1), id: asOf, version: null });
+          await expect(list.getByRole("heading", { name: "Late", exact: true })).toBeVisible();
+          await expect(list.getByText(title, { exact: true })).toHaveCount(1);
+          await expect(list.getByRole("heading", { name: "Today", exact: true })).toHaveCount(0);
         });
         return;
       }
@@ -288,6 +346,20 @@ test("signed-in pages reread their own records on live notices", async (t) => {
         await expect(page.getByRole("link", { name: newName, exact: true })).toBeFocused();
       }
       assert.equal(await reads(), "3");
+
+      if (surface.refreshButton) {
+        await page.clock.runFor(61_000);
+        assert.equal(await reads(), "3", "a quiet minute does not read in the background");
+
+        for (const event of wakeEvents) {
+          name = `Example ${event} Practice`;
+          await wake(page, event);
+          await expect(page.getByText(name, { exact: true }).first()).toBeVisible();
+        }
+        name = "Example Manually Refreshed Practice";
+        await page.getByRole("button", { name: surface.refreshButton, exact: true }).click();
+        await expect(page.getByText(name, { exact: true }).first()).toBeVisible();
+      }
 
       if (label === "Search") {
         await t.test("keeps focus when the same party moves from Organizations to Clients", async () => {
@@ -320,6 +392,20 @@ test("signed-in pages reread their own records on live notices", async (t) => {
             .getByRole("link", { name: party.name, exact: true });
           await expect(client).toHaveAttribute("href", "/clients?record=demo-party");
           await expect(client).toBeFocused();
+
+          payloadOverride = {
+            ...results(["client"]),
+            files: [
+              { id: "demo-file", name: "Example floor plan.pdf", deal_id: "demo-deal", deal_name: "Example lease" },
+            ],
+          };
+          const reread = page.waitForResponse(
+            (response) =>
+              new URL(response.url()).pathname === surface.endpoint &&
+              response.request().postDataJSON()?.params?.name === surface.tool,
+          );
+          await frame(page, notice("document", 5));
+          assert.equal((await reread).ok(), true);
         });
       }
     });

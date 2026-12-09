@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Fragment, useEffect, useState } from "react";
 import { object } from "./inbox";
 import type { MeetingRead } from "./meetings";
+import { TileIcon } from "./tile-icon.tsx";
 import { ended, type MeetingRow, meetingRows, nextChange, nowLine } from "./today-lines.ts";
 
 const sibling = (path: string) => import(new URL(path, import.meta.url).href);
@@ -40,8 +41,6 @@ export function useTodayTours(enabled: boolean, today: string) {
     queryKey: homeToursQueryKey(today),
     queryFn: ({ queryKey: [, date] }) => readTours(date),
     enabled,
-    // eslint-disable-next-line no-restricted-syntax -- Tours read once a minute while visible and online, like meetings.
-    refetchInterval: () => (navigator.onLine && document.visibilityState === "visible" ? 60_000 : false),
   });
 }
 
@@ -89,7 +88,12 @@ function MeetingLine({ row: { meeting }, now, isNext }: { row: MeetingRow; now: 
           {formatMeetingTime(meeting)}
         </time>
         <span className="home-today-title">{meeting.title}</span>
-        {text(meeting.context_label) && <span className="home-today-context"> · {meeting.context_label}</span>}
+        {text(meeting.context_label) && (
+          <span className="home-today-context">
+            <span className="sr-only"> · </span>
+            {meeting.context_label}
+          </span>
+        )}
         {past ? (
           <span className="home-today-mark">Ended</span>
         ) : (
@@ -161,39 +165,40 @@ export function TodayMeetings({
 
   const tourRows = toursData ?? [];
   const count = tourRows.length + rows.length;
+  const showCount = !toursError || count > 0;
   const calendar = `/calendar?${new URLSearchParams({ view: "day", d: today })}`;
   const line = nowLine(rows, now);
   const timed = rows.some(({ meeting }) => meeting.all_day !== true);
   const nextRow = rows.find(({ meeting }) => !ended(meeting, now) && meeting.all_day !== true);
-  const footerNote = nextRow
-    ? `Next: ${nextRow.meeting.title} at ${formatMeetingTime(nextRow.meeting)}`
-    : count > 0
-      ? "All meetings ended"
-      : "Nothing scheduled today";
 
   return (
-    <section
-      className="home-slice home-bento-tile home-span-5 home-today"
-      aria-label="Today's Schedule"
-      aria-busy={toursPending}
-    >
+    <section className="home-slice home-bento-tile home-today" aria-label="Today's Schedule" aria-busy={toursPending}>
       <header className="home-tile-head">
         <div className="home-tile-title-group">
           <h2 tabIndex={-1}>
-            <a href={calendar}>Today's Schedule</a> <span className="home-count-pill">{count}</span>
+            {onOpenModal ? (
+              <button
+                type="button"
+                className="home-tile-title-btn"
+                onClick={(event) => onOpenModal(event.currentTarget)}
+              >
+                <TileIcon name="schedule" />
+                Today's Schedule {showCount && <span className="home-count-pill">{count}</span>}
+              </button>
+            ) : (
+              <>
+                <TileIcon name="schedule" />
+                <a href={calendar}>Today's Schedule</a> {showCount && <span className="home-count-pill">{count}</span>}
+              </>
+            )}
           </h2>
         </div>
-        <div className="home-tile-head-actions">
-          {onOpenModal ? (
-            <button type="button" className="home-expand-hint" onClick={(event) => onOpenModal(event.currentTarget)}>
-              Full day ↗
-            </button>
-          ) : (
-            <a className="home-tile-door" href={calendar}>
-              Calendar
-            </a>
-          )}
-        </div>
+        {onOpenModal && (
+          <a className="home-tile-link" href={calendar}>
+            Calendar
+            <TileIcon name="open" />
+          </a>
+        )}
       </header>
       {toursError && (
         <p className="home-tile-status" role="status">
@@ -209,8 +214,11 @@ export function TodayMeetings({
               <>
                 <span className="home-today-time">Tour</span>
                 <span className="home-tour-copy">
-                  <span className="home-today-title">{tour.records[0]?.name}</span>{" "}
-                  <span className="home-today-context">· {tour.label}</span>
+                  <span className="home-today-title">{tour.records[0]?.name}</span>
+                  <span className="home-today-context">
+                    <span className="sr-only"> · </span>
+                    {tour.label}
+                  </span>
                 </span>
               </>
             );
@@ -245,10 +253,6 @@ export function TodayMeetings({
           )}
         </section>
       )}
-      <a className="home-tile-foot" href={calendar}>
-        <span className="home-tile-foot-note">{footerNote}</span>
-        <strong>Calendar →</strong>
-      </a>
     </section>
   );
 }

@@ -629,7 +629,10 @@ function linkBackend(
 		if (
 			outcome.kind === "startup_failed" ||
 			outcome.readinessIssue ||
-			(check && (outcome.kind === "answered" || outcome.kind === "failed"))
+			(check &&
+				(outcome.kind === "answered" ||
+					outcome.kind === "failed" ||
+					outcome.kind === "invalid_output"))
 		) {
 			const probe = `The ${label} readiness probe`;
 			const failure =
@@ -1390,8 +1393,43 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 			if (verified && !progress?.signal.aborted)
 				driver.rememberBlocker(kind, outcome);
 			const { claim_id } = claim;
-			let retriedRefusal = false;
-			while (now() < expires) {
+			let retriedCorrection = false;
+			while (true) {
+				if (claim.kind === "turn" && outcome.kind === "invalid_output") {
+					const remaining = remainingTime();
+					if (
+						!retriedCorrection &&
+						remaining > 0 &&
+						!progress?.signal.aborted &&
+						!signal?.aborted
+					) {
+						retriedCorrection = true;
+						const id = outcome.nativeSessionId;
+						const correction = {
+							instruction: id
+								? "Your previous reply was not valid JSON. Return only the required JSON answer object without repeating tool calls."
+								: "The previous reply was not valid JSON. Answer the supplied turn and return only the required JSON answer object.",
+						};
+						outcome = await driver.run(remaining, {
+							...task,
+							...(id
+								? { nativeSession: { mode: "resume", id } }
+								: task.nativeSession && {
+										nativeSession: { mode: "ephemeral" },
+									}),
+							input: JSON.stringify(
+								id ? { correction } : { ...chatInput(claim, true), correction },
+							),
+						});
+						if (!progress?.signal.aborted)
+							driver.rememberBlocker("chat", outcome);
+					}
+					if (outcome.kind !== "answered") {
+						console.error(`Doc link ${driver.name}: invalid_json_output`);
+						outcome = { kind: "failed" };
+					}
+				}
+				if (now() >= expires) break;
 				const cancelled = progress?.signal.aborted;
 				const { kind } = outcome;
 				const attribution = runWith ? { provider: runWith.provider } : {};
@@ -1440,13 +1478,13 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 					continue;
 				if (result?.status === 422 && !cancelled && kind === "answered") {
 					const refusal =
-						!retriedRefusal &&
+						!retriedCorrection &&
 						turnInput &&
 						turnRefusal.safeParse(await result.json().catch(() => undefined))
 							.data;
 					const remaining = remainingTime();
 					if (refusal && remaining > 0) {
-						retriedRefusal = true;
+						retriedCorrection = true;
 						const { status: _status, ...details } = refusal;
 						const correction = { ...details, answer: outcome.answer };
 						const nativeSession = outcome.nativeSessionId;
@@ -1461,7 +1499,11 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 						});
 						if (progress?.signal.aborted) continue;
 						driver.rememberBlocker("chat", outcome);
-						if (outcome.kind === "answered") continue;
+						if (
+							outcome.kind === "answered" ||
+							outcome.kind === "invalid_output"
+						)
+							continue;
 					}
 					outcome = { kind: "failed" };
 					continue;

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { z } from "zod";
 import type { DocStandingJob, DocStandingJobOccurrence } from "../../../shared/doc.ts";
 import type { DocLinkRequest } from "./doc-link";
@@ -111,27 +111,46 @@ function LastRun({ run }: { run: Occurrence | null }) {
   );
 }
 
+type ChatPickerState = { kind: "loading" | "ready" | "error"; page: ChatPage };
+type ChatPickerEvent = { kind: "read" } | { kind: "loaded"; page: ChatPage; append: boolean } | { kind: "failed" };
+
+function chatPickerTransition(state: ChatPickerState, event: ChatPickerEvent): ChatPickerState {
+  switch (event.kind) {
+    case "read":
+      return { ...state, kind: "loading" };
+    case "loaded":
+      if (state.kind !== "loading") return state;
+      return {
+        kind: "ready",
+        page: {
+          ...event.page,
+          conversations: event.append
+            ? [...state.page.conversations, ...event.page.conversations]
+            : event.page.conversations,
+        },
+      };
+    case "failed":
+      return state.kind === "loading" ? { ...state, kind: "error" } : state;
+  }
+}
+
 function ChatPicker({ initial, request }: { initial: string; request: DocLinkRequest }) {
-  const [page, setPage] = useState<ChatPage>({ conversations: [], next_before: null });
-  const [state, setState] = useState<"loading" | "ready" | "error">("loading");
+  const [{ kind: state, page }, dispatch] = useReducer(chatPickerTransition, {
+    kind: "loading",
+    page: { conversations: [], next_before: null },
+  });
   const [value, setValue] = useState(initial);
   const lifetime = useRef<AbortController | null>(null);
   const load = useCallback(
     async (signal: AbortSignal, before: string | null) => {
-      setState("loading");
+      dispatch({ kind: "read" });
       try {
         const response = await request(before ? `${chatPath}?before=${before}` : chatPath, { signal });
         if (!response.ok) throw Error("Doc chats unavailable");
         const next = chatPage.parse(await response.json());
-        if (!signal.aborted) {
-          setPage(({ conversations }) => ({
-            conversations: before ? [...conversations, ...next.conversations] : next.conversations,
-            next_before: next.next_before,
-          }));
-          setState("ready");
-        }
+        if (!signal.aborted) dispatch({ kind: "loaded", page: next, append: before !== null });
       } catch {
-        if (!signal.aborted) setState("error");
+        if (!signal.aborted) dispatch({ kind: "failed" });
       }
     },
     [request],
@@ -450,7 +469,7 @@ export function DocStandingJobSettings({ request }: { request: DocLinkRequest })
   }
 
   return (
-    <section className="card glass standing-job-settings" aria-labelledby="standingJobTitle">
+    <section className="card standing-job-settings" id="standingJobs" aria-labelledby="standingJobTitle">
       <h2 id="standingJobTitle">Standing jobs</h2>
       {view.kind === "ready" && (
         <>

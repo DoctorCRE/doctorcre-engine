@@ -1,8 +1,35 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createSessionBoundary, SESSION_TRUST_MS } from '../js/private-session.js';
+import { createSessionBoundary, sessionFetch, SESSION_TRUST_MS } from '../js/private-session.js';
 const session = actor => ({actor:{slug:actor},csrf_token:`synthetic-${actor}`});
 const defer = () => {let resolve;const promise=new Promise(r=>{resolve=r;});return {promise,resolve};};
+test('session reads and guarded requests pass a deadline or the supplied cancellation to fetch', async t => {
+ const timeout = new AbortController();
+ const originalTimeout = AbortSignal.timeout;
+ t.mock.method(AbortSignal, 'timeout', ms => ms === 30_000 ? timeout.signal : originalTimeout(ms));
+ const started = defer();
+ const transport = (path, { signal }) => {
+   if (path === '/auth/session' && !signal.aborted) return Response.json(session('example'));
+   started.resolve();
+   return new Promise((_, reject) => {
+     if (signal.aborted) reject(signal.reason);
+     else signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+   });
+ };
+ const boundary = createSessionBoundary({ fetchImpl: transport, invalidate: () => assert.fail('cancellation revoked the session') });
+ await boundary.verify();
+ const guarded = boundary.fetch('/api/private');
+ await started.promise;
+ const deadline = new DOMException('Timed out', 'TimeoutError');
+ timeout.abort(deadline);
+ await assert.rejects(guarded, error => error === deadline);
+
+ const caller = AbortSignal.abort(new DOMException('Cancelled', 'AbortError'));
+ await assert.rejects(boundary.fetch('/auth/session', { signal: caller }), error => error === caller.reason);
+ t.mock.method(globalThis, 'fetch', transport);
+ await assert.rejects(sessionFetch('/example'), error => error === deadline);
+ await assert.rejects(sessionFetch('/example', { signal: caller }), error => error === caller.reason);
+});
 // Mirrors the old system: a POST whose CSRF token is not the cookie session's is refused.
 const csrfServer=(identity,effect)=>async(path,init={})=>{
  if(path==='/auth/session')return Response.json(identity());

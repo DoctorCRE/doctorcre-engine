@@ -16,7 +16,7 @@ before(async () => {
 		insert into party (id, kind, name) values
 			('${joeId}', 'person', 'Example Partner One'), ('${avery}', 'person', 'Avery Example'),
 			('${blake}', 'company', 'Blake Example Lending');
-		insert into app_user (id, slug) values ('${joeId}', 'joe');
+		insert into app_user (id, slug, is_account_partner) values ('${joeId}', 'joe', true);
 		commit;`);
 });
 after(cleanup);

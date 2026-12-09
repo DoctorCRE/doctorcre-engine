@@ -40,8 +40,8 @@ async function seed(tx: Reader) {
 				(${uuid(1)}, 'person', 'Example Partner'),
 				(${uuid(2)}, 'person', 'Example Other Partner') returning id
 		)
-		insert into app_user (id, slug)
-			select id, case when id = ${uuid(1)} then 'joe' else 'dell' end from partners`.execute(
+		insert into app_user (id, slug, is_account_partner)
+			select id, case when id = ${uuid(1)} then 'joe' else 'dell' end, true from partners`.execute(
 		tx,
 	);
 	await sql`insert into how_found (slug, label) values ('referral', 'Referral');

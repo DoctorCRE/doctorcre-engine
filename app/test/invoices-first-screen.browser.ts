@@ -85,15 +85,6 @@ async function openInvoices(width: number, height: number, { partial = false } =
       body: Buffer.from(await response.arrayBuffer()),
     });
   });
-  // Records the strip's row state in the same task that first paints the rows, before any ResizeObserver runs.
-  await page.addInitScript(() =>
-    new MutationObserver((_, observer) => {
-      const summary = document.getElementById("invoiceSummary");
-      if (!summary || !document.querySelector("[data-invoice]")) return;
-      observer.disconnect();
-      document.documentElement.dataset.wrappedWithRows = String(summary.hasAttribute("data-wrapped"));
-    }).observe(document, { childList: true, subtree: true }),
-  );
   await page.goto("http://localhost/invoices?mode=live");
   await page.locator("[data-invoice]").first().waitFor();
   return { browser, page };
@@ -113,26 +104,18 @@ const measure = (page: Page) =>
     const table = document.querySelector(".invoice-table");
     return {
       pageScroll: document.documentElement.scrollHeight - innerHeight,
+      pageOverflow: document.documentElement.scrollWidth - innerWidth,
       mainScroll: main.scrollHeight - main.clientHeight,
       strip: box("#invoiceSummary"),
       ledger: box(".invoice-ledger"),
       head: box(".invoice-column-head"),
       firstRow: box("[data-invoice]"),
       tableOverflow: table ? table.scrollHeight - table.clientHeight : 0,
-      wrappedWithRows: document.documentElement.dataset.wrappedWithRows,
       updated: document.getElementById("invoiceUpdated")?.textContent ?? "",
       today: document.querySelector(".app-layout")?.getAttribute("data-today"),
-      parts: [...document.querySelectorAll("#invoiceSummary :is(.invoice-totals, .invoice-chip)")].map((node) => {
+      parts: [...document.querySelectorAll("#invoiceSummary .invoice-chip")].map((node) => {
         const { top, bottom } = node.getBoundingClientRect();
         return { top, bottom };
-      }),
-      divider: (({ content, visibility }) => (content === "none" ? "none" : visibility))(
-        getComputedStyle(document.querySelector(".invoice-aging") ?? document.body, "::before"),
-      ),
-      tracks: [...document.querySelectorAll<HTMLElement>(".invoice-age")].map((chip) => {
-        const outer = chip.getBoundingClientRect();
-        const track = chip.querySelector(".age-track")?.getBoundingClientRect() ?? new DOMRect();
-        return { chipLeft: outer.left, chipRight: outer.right, left: track.left, right: track.right };
       }),
     };
   });
@@ -153,25 +136,16 @@ for (const [width, height, partial] of [
     const layout = await measure(page);
     const detail = JSON.stringify(layout);
     assert.equal(layout.today, "open", "Today is open beside the table");
-    assert.ok(oneRow(layout.parts), `the totals and every age chip share one row: ${detail}`);
-    assert.equal(layout.divider, "visible", `a divider separates the totals from the age chips: ${detail}`);
-    assert.equal(layout.wrappedWithRows, "false", "the divider shows as soon as the rows do");
-    assert.ok(
-      layout.tracks.length === 4 &&
-        layout.tracks.every(
-          (track) => track.left > track.chipLeft && track.right < track.chipRight && track.right > track.chipRight - 16,
-        ),
-      `each age bar spans its chip and ends inside it: ${detail}`,
-    );
+    // Unrecorded amounts add a note to each chip, so beside Today they may take a second line.
+    if (!partial) assert.ok(oneRow(layout.parts), `All ages and every age chip share one toolbar line: ${detail}`);
+    assert.equal(layout.pageOverflow, 0, `nothing runs off the side: ${detail}`);
     assert.equal(layout.pageScroll, 0, detail);
     assert.ok(layout.mainScroll <= 0, `the main region does not scroll: ${detail}`);
-    // An unpriced count adds one short line under the amount.
-    const stripLimit = partial ? 84 : 64;
     assert.ok(
-      layout.strip.height > 0 && layout.strip.height <= stripLimit,
-      `the summary is one short strip: ${detail}`,
+      layout.strip.height > 0 && layout.strip.height <= (partial ? 80 : 48),
+      `the age chips are one short line: ${detail}`,
     );
-    assert.ok(layout.strip.bottom <= layout.ledger.top, `the strip sits above the table: ${detail}`);
+    assert.ok(layout.strip.bottom <= layout.ledger.top, `the chips sit above the table: ${detail}`);
     assert.ok(layout.ledger.top <= 200, `the table starts near the top: ${detail}`);
     assert.ok(
       layout.ledger.bottom <= height && layout.ledger.height >= height / 2,
@@ -189,44 +163,18 @@ for (const [width, height, partial] of [
     assert.equal(scrolled.pageScroll, 0, "scrolling the rows does not scroll the page");
   });
 
-test("Invoices summary strip wraps without a stray divider at 1024x768 with Today open", async (t) => {
+test("Invoices age chips wrap onto a second line at 1024x768 with Today open", async (t) => {
   const { browser, page } = await openInvoices(1024, 768, { partial: true });
   t.after(() => browser.close());
   await capture(page, "invoices-1024x768-partial");
   const layout = await measure(page);
   const detail = JSON.stringify(layout);
   assert.equal(layout.today, "open", "Today is open beside the table");
-  assert.equal(oneRow(layout.parts), false, `the age chips wrap under the totals: ${detail}`);
-  assert.equal(layout.divider, "hidden", `no divider sits at the start of the wrapped row: ${detail}`);
-  assert.equal(layout.wrappedWithRows, "true", "the divider hides as soon as the rows show");
+  assert.equal(oneRow(layout.parts), false, `the age chips wrap: ${detail}`);
+  assert.equal(layout.pageOverflow, 0, `nothing runs off the side: ${detail}`);
 });
 
-for (const partial of [false, true])
-  test(`Invoices summary strip holds still at every width near its wrap point${partial ? " with unrecorded amounts" : ""}`, async (t) => {
-    const { browser, page } = await openInvoices(1240, 800, { partial });
-    t.after(() => browser.close());
-    const unsteady: string[] = [];
-    for (let width = 1240; width <= 1270; width++) {
-      await page.setViewportSize({ width, height: 800 });
-      const strip = await page.evaluate(async () => {
-        const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
-        for (let i = 0; i < 3; i++) await frame();
-        const summary = document.getElementById("invoiceSummary");
-        const states: boolean[] = [];
-        for (let i = 0; i < 8; i++) {
-          states.push(summary?.hasAttribute("data-wrapped") ?? false);
-          await frame();
-        }
-        const aging = document.querySelector(".invoice-aging")?.getBoundingClientRect();
-        const totals = document.getElementById("invoiceTotals")?.getBoundingClientRect();
-        return { states, wrapped: (aging?.top ?? 0) >= (totals?.bottom ?? 0) };
-      });
-      if (strip.states.some((state) => state !== strip.wrapped)) unsteady.push(`${width}: ${JSON.stringify(strip)}`);
-    }
-    assert.deepEqual(unsteady, [], "the strip keeps one wrapped state that matches its layout");
-  });
-
-test("Invoices age chips in the summary strip filter the table and mark the active chip", async (t) => {
+test("Invoices age chips in the toolbar filter the table and mark the active chip", async (t) => {
   const { browser, page } = await openInvoices(1440, 900);
   t.after(() => browser.close());
   const strip = page.locator("#invoiceSummary");
@@ -252,34 +200,27 @@ test("Invoices age chips in the summary strip filter the table and mark the acti
   assert.ok((await page.locator("[data-invoice]").count()) > ages.length, "All ages restores every unpaid invoice");
 });
 
-test("Invoices summary strip wraps cleanly at 390x844", async (t) => {
+test("Invoices age chips scroll sideways in one line at 390x844", async (t) => {
   const { browser, page } = await openInvoices(390, 844);
   t.after(() => browser.close());
   await capture(page, "invoices-390x844");
   const layout = await page.evaluate(() => {
-    const parts = [
-      ...document.querySelectorAll<HTMLElement>("#invoiceSummary :is(.invoice-total, #allAges, .invoice-age)"),
-    ]
-      .map((node) => node.getBoundingClientRect())
-      .map(({ left, right, top, bottom }) => ({ left, right, top, bottom }));
+    const strip = document.getElementById("invoiceSummary");
+    const chips = [...document.querySelectorAll<HTMLElement>("#invoiceSummary .invoice-chip")].map((node) => {
+      const { top, bottom } = node.getBoundingClientRect();
+      return { top, bottom };
+    });
     return {
       overflow: document.documentElement.scrollWidth > innerWidth,
-      parts,
+      chips,
+      scrolls: strip ? strip.scrollWidth > strip.clientWidth : false,
       firstRow: document.querySelector("[data-invoice]")?.getBoundingClientRect().top ?? Number.POSITIVE_INFINITY,
     };
   });
   const detail = JSON.stringify(layout);
   assert.equal(layout.overflow, false, detail);
-  assert.equal(layout.parts.length, 8, `three totals, All ages and four age chips: ${detail}`);
-  assert.ok(
-    layout.parts.every((part) => part.left >= 0 && part.right <= 390),
-    `every part of the strip fits the width: ${detail}`,
-  );
-  const overlaps = layout.parts.some((a, i) =>
-    layout.parts
-      .slice(i + 1)
-      .some((b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1),
-  );
-  assert.equal(overlaps, false, `no part of the strip covers another: ${detail}`);
-  assert.ok(layout.firstRow < 844, `an invoice shows on the first screen: ${detail}`);
+  assert.equal(layout.chips.length, 5, `All ages and four age chips: ${detail}`);
+  assert.ok(oneRow(layout.chips), `the chips share one line: ${detail}`);
+  assert.equal(layout.scrolls, true, `the line scrolls inside itself: ${detail}`);
+  assert.ok(layout.firstRow < 844 * 0.3, `an invoice starts in the top third: ${detail}`);
 });

@@ -35,7 +35,7 @@ function evidenceGate(evidence) {
   assert.ok(evidence?.sources.length, 'Research evidence is required for a new sub-client');
   for (const source of evidence.sources) {
     assert.equal(new URL(source.url).protocol, 'https:');
-    assert.ok(Number.isFinite(Date.parse(source.observed_at)) && Date.parse(source.observed_at) <= Date.now() + 300000);
+    assert.ok(Number.isFinite(Date.parse(source.observed_at)) && Date.parse(source.observed_at) <= Date.parse('2026-10-23T00:00:00Z') + 300000);
   }
   for (const field of ['name', 'company', 'phone', 'specialty', 'market']) {
     assert.ok(evidence.field_evidence[field]?.length, `evidence for ${field}`);

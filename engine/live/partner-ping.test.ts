@@ -20,7 +20,7 @@ before(async () => {
 	await db.query(`begin; set local engine.job = 'old_system';
 		insert into party (id, kind, name) values
 			('${joe}', 'person', 'Example A'), ('${dell}', 'person', 'Example B');
-		insert into app_user (id, slug) values ('${joe}', 'joe'), ('${dell}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${joe}', 'joe', true), ('${dell}', 'dell', true);
 		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Deal', '${joe}');
 		commit;`);
 });
@@ -52,6 +52,15 @@ test("a committed assignment or confirmed mention reaches only the recipient's M
 	assert.equal((await recipientMac("live", upgrade)).status, 101);
 	const [, recipient] = channel.lastPair();
 	assert.ok(author && recipient);
+	const log = t.mock.method(console, "warn", () => {});
+	const attached = recipient.attachment;
+	channel.message(recipient, '{"readiness":"synthetic-private-frame"');
+	assert.deepEqual(recipient.attachment, attached);
+	assert.equal(log.mock.callCount(), 1);
+	assert.doesNotMatch(
+		JSON.stringify(log.mock.calls[0]?.arguments),
+		/synthetic-private-frame/,
+	);
 	const opening = recipient.frames[0];
 	assert.ok(opening && typeof opening === "object" && "epoch" in opening);
 	const cursor = `${opening.epoch}:0`;

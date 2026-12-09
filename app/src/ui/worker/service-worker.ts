@@ -1,4 +1,5 @@
-export {};
+import { portalNoticeBody } from "../../../../shared/client-portal-notices.ts";
+import { reportAppFailure } from "../failure-report.ts";
 
 declare const self: ServiceWorkerGlobalScope;
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object";
@@ -43,7 +44,7 @@ self.addEventListener("message", (event) => {
 });
 async function networkOnly(request: Request) {
   try {
-    return await fetch(request);
+    return await fetch(request, { signal: AbortSignal.any([request.signal, AbortSignal.timeout(60_000)]) });
   } catch {
     const path = new URL(request.url).pathname;
     if (request.mode === "navigate" && !/^\/(?:auth|api)\//.test(path) && path !== "/mcp")
@@ -56,7 +57,7 @@ async function networkOnly(request: Request) {
 }
 async function shell(request: Request) {
   try {
-    const response = await fetch(request);
+    const response = await fetch(request, { signal: AbortSignal.any([request.signal, AbortSignal.timeout(10_000)]) });
     if (cacheable(response)) await (await caches.open(SHELL_CACHE)).put(request, response.clone());
     return response;
   } catch {
@@ -76,37 +77,49 @@ self.addEventListener("push", (event) => {
   event.waitUntil(
     (async () => {
       let destination = "/notifications.html";
+      let body = "Open DoctorCRE to review.";
       try {
         const value: unknown = event.data?.json();
-        if (
-          object(value) &&
-          value.schema_version === "web-push.v1" &&
-          typeof value.target_ref === "string" &&
-          /^al1_[A-Za-z0-9_-]{1,120}$/.test(value.target_ref)
-        )
-          destination = `/a/${value.target_ref}`;
-      } catch {
-        /* Invalid payloads still produce a generic visible notification. */
+        if (object(value) && value.schema_version === "web-push.v1") {
+          if (typeof value.target_ref === "string" && /^al1_[A-Za-z0-9_-]{1,120}$/.test(value.target_ref))
+            destination = `/a/${value.target_ref}`;
+          const notice = value.portal_notice;
+          if (notice === "message" || notice === "upload") body = portalNoticeBody[notice];
+        }
+      } catch (error) {
+        if (!(error instanceof SyntaxError)) reportAppFailure("Could not read push notification data.", error);
       }
       await self.registration.showNotification("DoctorCRE", {
-        body: "Open DoctorCRE to review.",
+        body,
         data: { destination },
       });
     })(),
   );
 });
+// A pushed card, or the Ask Doc chat whose answer finished while its page was hidden.
+const noticeDestination = /^\/(?:a\/al1_[A-Za-z0-9_-]{1,120}|doc-chats\?chat=[0-9a-f-]{36})$/;
+// The chat's page keeps other query settings, so its open window counts when it shows the same chat.
+function sameChat(open: string, target: string) {
+  const [a, b] = [new URL(open), new URL(target)];
+  return (
+    b.pathname === "/doc-chats" &&
+    a.origin === b.origin &&
+    a.pathname === b.pathname &&
+    a.searchParams.get("chat") === b.searchParams.get("chat")
+  );
+}
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   event.waitUntil(
     (async () => {
       const data: unknown = event.notification.data;
       const path =
-        object(data) && typeof data.destination === "string" && /^\/a\/al1_[A-Za-z0-9_-]{1,120}$/.test(data.destination)
+        object(data) && typeof data.destination === "string" && noticeDestination.test(data.destination)
           ? data.destination
           : "/notifications.html";
       const url = new URL(path, self.location.origin).href;
       const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
-      const exact = clients.find((client) => client.url === url);
+      const exact = clients.find((client) => client.url === url || sameChat(client.url, url));
       if (exact) await exact.focus();
       else await self.clients.openWindow(url);
     })(),

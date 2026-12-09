@@ -85,7 +85,7 @@ before(async () => {
 			('${blockedAttorneyId}', 'person', 'Blocked Counsel');
 		insert into party (id, kind, name, how_found) values
 			('${leadId}', 'person', 'Example Lead', 'referral');
-		insert into app_user (id, slug) values ('${joeId}', 'joe'), ('${dellId}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${joeId}', 'joe', true), ('${dellId}', 'dell', true);
 		insert into party_role (party_id, role, stage) values ('${leadId}', 'lead', 'new');
 		insert into party_role (party_id, role) values
 			('${attorneyId}', 'vendor'), ('${attorneyId}', 'attorney'),

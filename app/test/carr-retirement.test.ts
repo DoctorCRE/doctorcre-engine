@@ -25,24 +25,13 @@ test("the App uses PartnerApp and closes old transport paths with no CARR bindin
   assert.deepEqual(calls, ["/auth/session", "/api/engine/pipeline/changes"]);
 });
 
-test("the Deal Room hostname only redirects its admitted bookmarks", async () => {
-  const env = { ...release, PARTNER_APP: { fetch: async () => assert.fail("bookmark used a service binding") } };
-  const send = (path: string, method: string) =>
-    worker.fetch(new Request(`https://dealroom.doctorcre.com${path}`, { method }), env);
-  for (const [path, method] of [
-    ["/", "GET"],
-    ["/workspace.html?return_to=%2Finbox", "GET"],
-    ["/deals", "HEAD"],
-  ] as const) {
-    const response = await send(path, method);
-    assert.equal(response.status, 302);
-    assert.equal(response.headers.get("location"), "https://app.doctorcre.com/deals");
-    assert.equal(response.headers.get("cache-control"), "no-store");
-  }
-  for (const [path, method] of [
-    ["/api/v1/business/clients", "GET"],
-    ["/js/app.js", "GET"],
-    ["/deals", "POST"],
-  ] as const)
-    assert.equal((await send(path, method)).status, 404);
+test("the retired Deal Room hostname has no special bookmark redirect", async () => {
+  const env = { ...release };
+  const bookmark = await worker.fetch(new Request("https://dealroom.doctorcre.com/deals"), env);
+  const ordinary = await worker.fetch(new Request("https://app.example.test/deals"), env);
+  assert.equal(bookmark.status, ordinary.status);
+  assert.equal(bookmark.headers.get("location"), ordinary.headers.get("location"));
+  const response = await worker.fetch(new Request("https://dealroom.doctorcre.com/share-target"), env);
+  assert.equal(response.status, 303);
+  assert.equal(response.headers.get("location"), "/deals");
 });

@@ -5,11 +5,7 @@ import {
 	sql,
 	type Transaction,
 } from "kysely";
-import {
-	jsonArrayFrom,
-	jsonBuildObject,
-	jsonObjectFrom,
-} from "kysely/helpers/postgres";
+import { jsonArrayFrom, jsonObjectFrom } from "kysely/helpers/postgres";
 import {
 	DEAL_BOARD_VERSION,
 	DEAL_ITEMS_VERSION,
@@ -25,6 +21,7 @@ import {
 import { asText } from "../reader.ts";
 import {
 	attentionFrom,
+	boardCardAttention,
 	dealAttention,
 	unansweredBoardMail,
 } from "./attention.ts";
@@ -42,16 +39,7 @@ import {
 	planFactsOf,
 	planForRead,
 } from "./plan-read.ts";
-import {
-	boardClosedOn,
-	boardInvoicedOn,
-	boardLost,
-	boardOutcome,
-	boardPhase,
-	CLOSED_PHASES,
-	ENDED_PHASES,
-	openBoardDeal,
-} from "./shared.ts";
+import { CLOSED_PHASES, ENDED_PHASES } from "./shared.ts";
 
 export const OPEN_BOARD_PHASES = [
 	"pending",
@@ -65,12 +53,7 @@ export const OPEN_BOARD_PHASES = [
 
 type BoardList = "open" | "closed" | "lost";
 // Keep this in step with sync_deal_open_name in schema/next.sql.
-export const isOpenBoardDeal = openBoardDeal(
-	sql`phase`,
-	sql`outcome`,
-	sql`closed_on`,
-	sql`invoiced_on`,
-);
+export const isOpenBoardDeal = sql<boolean>`cohort = 'open'`;
 
 const legacyOpenBoardPhases = new Map<
 	string,
@@ -122,9 +105,13 @@ const planKindFields = [
 const planDealFields = [
 	"d.id",
 	"owner.slug as owner",
-	boardPhase.as("phase"),
-	boardOutcome.as("outcome"),
-	sql<string | null>`(${boardInvoicedOn})::text`.as("invoiced_on"),
+	"state.phase",
+	sql<"won" | "lost" | null>`state.outcome`.as("outcome"),
+	"state.cohort",
+	"state.parked",
+	"state.phase_entry_basis",
+	sql<string | null>`state.phase_entered_on::text`.as("phase_entered_on"),
+	sql<string | null>`state.invoiced_on::text`.as("invoiced_on"),
 	dealType.as("type"),
 	...planKindFields,
 ] as const;
@@ -162,25 +149,15 @@ export const selectDealState = (db: Transaction<DB>, batched = false) =>
 		.selectFrom("deal as d")
 		.innerJoin("app_user as owner", "owner.id", "d.owner_user_id")
 		.leftJoin("imported_deal_board as imported", "imported.deal_id", "d.id")
-		.leftJoin("deal_invoiced as invoiced", "invoiced.deal_id", "d.id")
-		.leftJoinLateral(
-			sql<CurrentPhase>`(${
-				batched
-					? sql`select * from board_phase pc where pc.deal_id = d.id`
-					: sql`select pc.phase, pc.happened_at, pc.reason, pc.changed_at, pc.changed_by_job
-						from deal_phase_change pc where pc.deal_id = d.id
-						order by pc.happened_at desc limit 1`
-			})`.as<"p">(sql`p`),
-			(join) => join.onTrue(),
+		.innerJoin(
+			sql<
+				DB["deal_state"]
+			>`${sql.table(batched ? "board_deal_state" : "deal_state")}`.as("state"),
+			"state.deal_id",
+			"d.id",
 		)
 		.leftJoinLateral(
-			sql<{ happened_at: string }>`(${
-				batched
-					? sql`select p.last_closed_at as happened_at where p.phase in (${sql.join(CLOSED_PHASES)})`
-					: sql`select pc.happened_at from deal_phase_change pc
-						where pc.deal_id = d.id and pc.phase = 'closed' and p.phase in (${sql.join(CLOSED_PHASES)})
-						order by pc.happened_at desc limit 1`
-			})`.as<"last_close">(sql`last_close`),
+			sql<CurrentPhase>`(select (state.phase_events[1]).*)`.as("p"),
 			(join) => join.onTrue(),
 		)
 		.select(planDealFields)
@@ -253,7 +230,7 @@ export const selectNextDeals = (
 		.select((eb) => {
 			const phaseAt = eb.ref("p.happened_at");
 			return [
-				sql<string | null>`(${boardClosedOn})::text`.as("closed_on"),
+				asText(eb.ref("state.closed_on")).as("closed_on"),
 				sql<string | null>`case when p.phase = 'dead' then p.reason end`.as(
 					"lost_reason",
 				),
@@ -273,7 +250,7 @@ export const selectNextDeals = (
 				"a.account_owner",
 				eb
 					.case()
-					.when(boardLost)
+					.when("state.outcome", "=", "lost")
 					.then(null)
 					.else(
 						eb.fn.coalesce(
@@ -343,7 +320,7 @@ export const selectNextDeals = (
 					.as("workspace_kind"),
 				eb
 					.case()
-					.when("d.parking_reason", "is", null)
+					.when("state.parked", "=", false)
 					.then("active")
 					.else("parked")
 					.end()
@@ -397,7 +374,7 @@ export const selectNextDeals = (
 				"items",
 			),
 			(batched
-				? sql`coalesce(p.phase_started_on, '{}'::jsonb)`
+				? sql`coalesce((select phase_started_on from board_phase_dates where deal_id = d.id), '{}'::jsonb)`
 				: sql`(select coalesce(jsonb_object_agg(phase, started_on), '{}') from (
 				select phase, min((happened_at at time zone 'America/Chicago')::date) as started_on
 				from deal_phase_change where deal_id = d.id group by phase
@@ -449,17 +426,6 @@ export function nextBoardQuery(
 	list: BoardList = "open",
 ) {
 	const rows = selectNextDealsWithFacts(db)
-		.select(
-			sql<
-				string | null
-			>`(select (min(pc.happened_at) at time zone 'America/Chicago')::date::text
-				from deal_phase_change pc
-				where pc.deal_id = d.id and pc.phase = p.phase and pc.happened_at > coalesce((
-					select prior.happened_at from deal_phase_change prior
-					where prior.deal_id = d.id and prior.phase <> p.phase
-					order by prior.happened_at desc limit 1
-				), '-infinity'::timestamptz))`.as("phase_entered_on"),
-		)
 		.where("c.party_id", "is not", null)
 		.$if(workspace !== "all", (q) =>
 			q.where(
@@ -641,7 +607,7 @@ export async function readFlaggedBoardDeals(
 					]),
 				)
 				.then(
-					jsonBuildObject(
+					jsonObjectFrom(
 						planFactsOf(db, eb.ref("board.id"), eb.ref("board.kind")),
 					),
 				)
@@ -716,31 +682,31 @@ type TimelineStep = Omit<
 
 export function boardReadQuery(db: Transaction<DB>, scope: Scope) {
 	const inScope = boardScope(scope);
-	const rows = selectNextDealsWithFacts(db, true)
-		.select(
-			sql<
-				string | null
-			>`(p.entered_at at time zone 'America/Chicago')::date::text`.as(
-				"phase_entered_on",
-			),
-		)
-		.where("c.party_id", "is not", null);
+	const rows = selectNextDealsWithFacts(db, true).where(
+		"c.party_id",
+		"is not",
+		null,
+	);
 
 	return db
 		.with(
+			(cte) => cte("board_deal_state").materialized(),
+			() => db.selectFrom("deal_state").selectAll(),
+		)
+		.with(
 			(cte) => cte("board_phase_events").materialized(),
 			() => sql`(
-			select pc.*, lead(phase) over history as prior_phase,
-				lag(happened_at) over history as next_at
-			from deal_phase_change pc
-			window history as (partition by deal_id order by happened_at desc))`,
+			select pc.*, lead(pc.phase) over history as prior_phase,
+				lag(pc.happened_at) over history as next_at
+			from board_deal_state state cross join lateral unnest(state.phase_events) pc
+			window history as (partition by pc.deal_id order by pc.happened_at desc))`,
 		)
 		.with(
 			(cte) => cte("board_phase_spans").materialized(),
 			() => sql<{ deal_id: string }>`(
 			select deal_id, jsonb_agg(jsonb_build_object('phase', phase, 'from_on',
 				case when not (changed_by_job is not distinct from 'old_system'
-					and happened_at = changed_at and prior_phase is null)
+					and happened_at = changed_at and source_event_id is null and prior_phase is null)
 					then (happened_at at time zone 'America/Chicago')::date end,
 				'to_on', (next_at at time zone 'America/Chicago')::date) order by happened_at) as spans
 			from board_phase_events group by deal_id)`,
@@ -759,13 +725,8 @@ export function boardReadQuery(db: Transaction<DB>, scope: Scope) {
 		.with(
 			(cte) => cte("board_phase").materialized(),
 			() => sql`(
-			select distinct on (p.deal_id) p.*, dates.phase_started_on,
-				max(happened_at) filter (where phase = 'closed') over deal as last_closed_at,
-				max(happened_at) filter (where phase is distinct from prior_phase) over deal as entered_at
-			from board_phase_events p
-			join board_phase_dates dates using (deal_id)
-			window deal as (partition by p.deal_id)
-			order by p.deal_id, happened_at desc)`,
+			select distinct on (deal_id) *
+			from board_phase_events order by deal_id, happened_at desc)`,
 		)
 		.with(
 			(cte) => cte("board_audit").materialized(),
@@ -791,7 +752,7 @@ export function boardReadQuery(db: Transaction<DB>, scope: Scope) {
 		)
 		.with(
 			"board_unanswered",
-			() => sql`(
+			() => sql<{ deal_id: string }>`(
 			select deal_id, min(due) as due from (${unansweredBoardMail}) mail group by deal_id)`,
 		)
 		.with(
@@ -875,6 +836,11 @@ export function boardReadQuery(db: Transaction<DB>, scope: Scope) {
 			const visible = eb.selectFrom("board").selectAll("board").where(inScope);
 			const open = visible
 				.where(isOpenBoardDeal)
+				.leftJoin(
+					"board_unanswered as unanswered",
+					"unanswered.deal_id",
+					"board.id",
+				)
 				.leftJoin("board_actions as deal_actions", (join) =>
 					join
 						.onRef("deal_actions.subject_id", "=", "board.id")
@@ -904,6 +870,7 @@ export function boardReadQuery(db: Transaction<DB>, scope: Scope) {
 				.orderBy("next_date", (o) => o.asc().nullsLast())
 				.orderBy("name")
 				.select((eb) => [
+					boardCardAttention(eb.ref("board.id")).as("card_attention"),
 					clientWebsiteOf(db, eb.ref("board.id"), eb.ref("board.client_id")).as(
 						"client_portal_url",
 					),
@@ -911,17 +878,18 @@ export function boardReadQuery(db: Transaction<DB>, scope: Scope) {
 						.case()
 						.when("board.operating_state", "=", "active")
 						.then(
-							jsonBuildObject({
-								...planFactsOf(
+							jsonObjectFrom(
+								planFactsOf(
 									db,
 									eb.ref("board.id"),
 									eb.ref("board.kind"),
 									sql`coalesce(phase_spans.spans, '[]'::jsonb)`,
+								).select(
+									sql<TimelineStep[]>`coalesce(timeline.steps, '[]'::json)`.as(
+										"steps",
+									),
 								),
-								steps: sql<
-									TimelineStep[]
-								>`coalesce(timeline.steps, '[]'::json)`,
-							}),
+							),
 						)
 						.end()
 						.as("timeline_facts"),
@@ -966,14 +934,16 @@ export function boardReadQuery(db: Transaction<DB>, scope: Scope) {
 					"invoiced_on",
 				])
 				.select((eb) =>
-					jsonBuildObject(
+					jsonObjectFrom(
 						planFactsOf(
 							db,
 							eb.ref("board.id"),
 							eb.ref("board.kind"),
 							sql`coalesce(phase_spans.spans, '[]'::jsonb)`,
 						),
-					).as("facts"),
+					)
+						.$notNull()
+						.as("facts"),
 				)
 				.where("operating_state", "=", "active")
 				.where("attention", "is", null)

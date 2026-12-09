@@ -1,92 +1,95 @@
-import { type ReactNode, useRef } from "react";
-import { formatFullCentralDate, isReplyQueueItem, type MovesFilter } from "./bento.ts";
+import { useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
+import { formatCentralWeekday, formatFullCentralDate, isReplyQueueItem, type MovesFilter } from "./bento.ts";
 import type { InboxItem } from "./inbox";
 
-export function HomeActions({
-  today,
-  cover,
-  criticalPill,
-  primaryAdd = true,
-  restricted = false,
-}: {
-  today: string;
-  cover?: ReactNode;
-  criticalPill?: ReactNode;
-  primaryAdd?: boolean;
-  restricted?: boolean;
-}) {
-  const add = useRef<HTMLDialogElement>(null);
-  function quickAdd() {
-    if (!document.querySelector(".quick-add-trigger[data-quick-add-trigger]")) add.current?.showModal();
+// On a computer the date and actions join the top bar, so the first task starts in the fold (flows B1).
+const wideTopbar = "(min-width: 1024px)";
+function subscribeWide(change: () => void) {
+  const query = matchMedia(wideTopbar);
+  query.addEventListener("change", change);
+  return () => query.removeEventListener("change", change);
+}
+function topbarSlot() {
+  if (!matchMedia(wideTopbar).matches) return null;
+  const topbar = document.getElementById("appTopbar");
+  if (!topbar) return null;
+  let slot = topbar.querySelector<HTMLElement>(":scope > .home-topbar-slot");
+  if (!slot) {
+    slot = document.createElement("div");
+    slot.className = "home-topbar-slot";
+    topbar.querySelector(".app-layout-title")?.after(slot);
   }
+  return slot.isConnected ? slot : null;
+}
+
+const dateIconMonth = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short" });
+const dateIconDay = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", day: "numeric" });
+
+/** Today's month and day on a calendar page that opens Calendar. */
+function CalendarDateIcon({ today }: { today: string }) {
+  const parsed = Date.parse(today);
+  if (!Number.isFinite(parsed)) return null;
+  const date = new Date(parsed);
+  const month = dateIconMonth.format(date);
+  const day = dateIconDay.format(date);
+  // The link's name holds the date it shows, so speaking the visible date selects it.
   return (
-    <section aria-label="Home actions" className="home-utility">
-      <div className="home-utility-date">
-        <h1 tabIndex={-1}>
-          <time dateTime={today}>{formatFullCentralDate(today)}</time>
-        </h1>
-        {!restricted && criticalPill}
-      </div>
-      {!restricted && (
-        <div className="home-utility-controls">
-          {cover}
-          <a href="/doc-chats#home=catch-up">Ask Doc: Catch me up</a>
-          <button
-            type="button"
-            className={primaryAdd ? "home-btn-primary" : undefined}
-            aria-haspopup="dialog"
-            data-quick-add-trigger=""
-            onClick={quickAdd}
-          >
-            + Add
-          </button>
-          <dialog ref={add} className="home-quick-add" aria-labelledby="home-quick-add-title">
-            <h2 id="home-quick-add-title">Quick add</h2>
-            <a href="/doc-chats#home=next-step">Add a next step with Doc</a>
-            <a
-              href="/calls"
-              onClick={(event) => {
-                const call = document.querySelector<HTMLButtonElement>("#callModeButton:not([hidden]):not(:disabled)");
-                if (!call) return;
-                event.preventDefault();
-                add.current?.close();
-                call.click();
-              }}
-            >
-              Record a call
-            </a>
-            <form method="dialog">
-              <button type="submit">Close</button>
-            </form>
-          </dialog>
-        </div>
-      )}
-    </section>
+    <a className="home-date-icon" href="/calendar" aria-label={`Calendar, ${month} ${day}`}>
+      <span className="home-date-icon-month">{month}</span> <span className="home-date-icon-day">{day}</span>
+    </a>
   );
 }
 
-export type QueueFilter = "all" | "reply" | "partner" | "doc";
+export function HomeActions({ today, inert = false }: { today: string; inert?: boolean }) {
+  const slot = useSyncExternalStore(subscribeWide, topbarSlot, () => null);
+  const actions = (
+    <section aria-label="Home actions" className="home-utility" inert={inert || undefined}>
+      <div className="home-utility-date">
+        {/* The calendar page beside it shows the month and day, so the visible words name only the weekday. */}
+        <h1 tabIndex={-1} aria-label={formatFullCentralDate(today)}>
+          <time dateTime={today}>{formatCentralWeekday(today)}</time>
+        </h1>
+        <CalendarDateIcon today={today} />
+      </div>
+    </section>
+  );
+  return slot ? createPortal(actions, slot) : actions;
+}
+
+/** Covering the other partner's Home sits in the account menu's Workspace group, out of the top bar. */
+export function CoverMenuItem({ partner, disabled, cover }: { partner: string; disabled: boolean; cover: () => void }) {
+  const [group] = useState(() => document.getElementById("accountWorkspaceControls"));
+  if (!group) return null;
+  return createPortal(
+    <button
+      type="button"
+      className="home-cover-entry"
+      disabled={disabled}
+      onClick={() => {
+        document.getElementById("accountMenu")?.setAttribute("hidden", "");
+        document.getElementById("selfAvatar")?.setAttribute("aria-expanded", "false");
+        cover();
+      }}
+    >
+      Cover {partner}
+    </button>,
+    group,
+  );
+}
+
+export type QueueFilter = "all" | "reply" | "doc";
 
 export function inQueue(item: InboxItem, filter: QueueFilter) {
   if (filter === "all") return true;
-  if (item.partnerAsk) return filter === "partner";
   if (isReplyQueueItem(item)) return filter === "reply";
-  return filter === "doc" && item.dashboard_tile !== "waiting";
+  return filter === "doc";
 }
 
-export function QueueFilters({
-  active,
-  select,
-  partner,
-}: {
-  active: QueueFilter;
-  select: (filter: QueueFilter) => void;
-  partner: string;
-}) {
+export function QueueFilters({ active, select }: { active: QueueFilter; select: (filter: QueueFilter) => void }) {
   const filters: [QueueFilter, string][] = [
     ["all", "All"],
     ["reply", "Replies"],
-    ["partner", `From ${partner}`],
     ["doc", "Doc"],
   ];
   return (

@@ -10,7 +10,7 @@ const review = { key: 'a1b2c3d4e5f60718', title: 'Demo site tour', start: '2026-
 const calendar = { state: 'partial', items: [], notes: [], follow_up_reviews: [review] };
 const deals = [{ id: 'demo-other', name: 'Demo other deal', owner: 'dell' }, { id: 'demo-deal', name: 'Demo deal', owner: 'joe' }];
 const ready = { calendar, deals, actor: 'joe', signedOut: false };
-const settle = () => new Promise(resolve => setTimeout(resolve, 10));
+const settle = () => new Promise(resolve => setImmediate(resolve));
 
 function mount(logActivity = async () => ({ ok: true, activity_id: 'demo-activity' }), answerBoardQuestion = async args => ({ ok: true, answer: { question_id: args.question_id, answer_text: args.answer_text } }), observeStorage = () => {}) {
   const dom = new JSDOM('<a id="homePrimaryAction" href="/deals">Deals</a><section id="reviews" hidden></section>', { url: 'https://fixture.example/' });
@@ -170,4 +170,22 @@ test('a refused dismissal leaves the meeting available to log', async () => {
   assert.match(h.host.textContent, /not dismissed/);
   assert.equal(h.host.querySelector('[data-review-log]').disabled, false);
   h.close();
+});
+
+test('a Home meeting review card carries a Meeting tag and the whole card opens its decision', () => {
+  const dom = new JSDOM('<section id="reviews" hidden></section>', { url: 'https://fixture.example/' });
+  const host = dom.window.document.getElementById('reviews');
+  const controller = mountHomeMeetingReviews({ document: dom.window.document, host, engine: true, onAnswer: () => {} });
+  controller.update(ready);
+  const decision = () => host.querySelector('.home-meeting-decision');
+  assert.equal(host.querySelector('.home-meeting-review .home-tag')?.textContent, 'Meeting');
+  assert.equal(decision().hidden, true);
+  host.querySelector('.home-meeting-review time').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
+  assert.equal(decision().hidden, false, 'a click on the card body opens the decision');
+  host.querySelector('[data-review-log]').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
+  assert.equal(decision().hidden, false, 'a control inside the card keeps the decision open');
+  host.querySelector('.home-meeting-review .work-card-meta').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
+  assert.equal(decision().hidden, true, 'a second click on the card closes it');
+  controller.dispose();
+  dom.window.close();
 });

@@ -116,10 +116,12 @@ flowchart LR
   center --- n2
   n3["Knowledge supersession"]
   center --- n3
-  n4["Users and jobs (area)"]
+  n4["Marketing review (area)"]
   center --- n4
-  n5["Workflows (area)"]
+  n5["Users and jobs (area)"]
   center --- n5
+  n6["Workflows (area)"]
+  center --- n6
 ```
 
 ### Knowledge revision
@@ -299,10 +301,12 @@ flowchart LR
   center["Practice stage"]
   n0["Knowledge scope"]
   center --- n0
-  n1["Relationships (area)"]
+  n1["Marketing review (area)"]
   center --- n1
-  n2["Users and jobs (area)"]
+  n2["Relationships (area)"]
   center --- n2
+  n3["Users and jobs (area)"]
+  center --- n3
 ```
 
 ## Foreign keys
@@ -317,6 +321,8 @@ flowchart LR
 | [company_document_template](next.company_document_template.md) (`todo_key`)                     | [todo](next.todo.md) (`key`)                                                    |
 | [doc_knowledge_revision](next.doc_knowledge_revision.md) (`item_id`, `version`)                 | [knowledge_revision](next.knowledge_revision.md) (`item_id`, `version`)         |
 | [home_mark](next.home_mark.md) (`knowledge_revision_id`)                                        | [knowledge_revision](next.knowledge_revision.md) (`home_review_id`)             |
+| [idea_scope](next.idea_scope.md) (`practice_stage`)                                             | [practice_stage](next.practice_stage.md) (`slug`)                               |
+| [idea_source](next.idea_source.md) (`item_id`)                                                  | [knowledge_item](next.knowledge_item.md) (`id`)                                 |
 | [knowledge_concept](next.knowledge_concept.md) (`changed_by_user_id`)                           | [app_user](next.app_user.md) (`id`)                                             |
 | [knowledge_concept](next.knowledge_concept.md) (`changed_for_user_id`)                          | [app_user](next.app_user.md) (`id`)                                             |
 | [knowledge_concept](next.knowledge_concept.md) (`changed_by_job`)                               | [job](next.job.md) (`slug`)                                                     |
@@ -390,7 +396,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Activity](viewpoint-activity.md) (1) · [Changes and preferences](viewpoint-changes-preferences.md) (1) · [Clients](viewpoint-clients.md) (1) · [Deals](viewpoint-deals.md) (6) · [Doc](viewpoint-doc.md) (2) · [Documents](viewpoint-documents.md) (1) · [Home and calendar](viewpoint-home-calendar.md) (1) · [Relationships](viewpoint-relationships.md) (2) · [Users and jobs](viewpoint-users-jobs.md) (38) · [Vendors and territories](viewpoint-vendors-territories.md) (3) · [Workflows](viewpoint-workflows.md) (7)
+[Activity](viewpoint-activity.md) (1) · [Changes and preferences](viewpoint-changes-preferences.md) (1) · [Clients](viewpoint-clients.md) (1) · [Deals](viewpoint-deals.md) (6) · [Doc](viewpoint-doc.md) (2) · [Documents](viewpoint-documents.md) (1) · [Home and calendar](viewpoint-home-calendar.md) (1) · [Marketing review](viewpoint-marketing-review.md) (2) · [Relationships](viewpoint-relationships.md) (2) · [Users and jobs](viewpoint-users-jobs.md) (38) · [Vendors and territories](viewpoint-vendors-territories.md) (3) · [Workflows](viewpoint-workflows.md) (7)
 
 ## Tables
 

@@ -440,7 +440,8 @@ test("A Plan deep link waits for the engine deal before showing optional tabs", 
       const tabs = page.getByRole("tablist", { name: "Deal workspace tabs" });
       const tabLabels = () => tabs.getByRole("tab").allTextContents();
       const selection = () => tabs.getByRole("tab", { selected: true }).allTextContents();
-      const always = ["Overview", "Activity", "Tours", "Documents"];
+      // The deal has no documents: Documents waits for the deal read, then folds into Overview.
+      const always = ["Overview", "Activity", "Tours"];
       await page.goto(`${server.origin}/deals?mode=live&deal=${deal.id}&tab=${requested}`, { waitUntil: "commit" });
       await page.waitForFunction(() => performance.getEntriesByName("first-contentful-paint").length > 0);
       assert.deepEqual(await tabLabels(), []);
@@ -452,12 +453,10 @@ test("A Plan deep link waits for the engine deal before showing optional tabs", 
       assert.deepEqual(await tabLabels(), always);
       assert.deepEqual(await selection(), [requested === "activity" ? "Activity" : "Overview"]);
       details.resolve();
-      await tabs.getByRole("tab", { name: "Client website" }).waitFor();
+      await tabs.getByRole("tab", { name: "Client portal" }).waitFor();
       assert.deepEqual(
         await tabLabels(),
-        hasPlan
-          ? ["Overview", "Plan", "Activity", "Tours", "Documents", "Client website"]
-          : [...always, "Client website"],
+        hasPlan ? ["Overview", "Plan", "Activity", "Tours", "Client portal"] : [...always, "Client portal"],
       );
       await page.getByRole("tabpanel", { name: selected }).waitFor();
       assert.deepEqual(await selection(), [selected]);
@@ -696,6 +695,6 @@ test("The first board column holds still at 390px when the read lands", async (t
   const before = await top("#kanban > .kanban-column");
   release();
   await page.locator('.kanban-card[data-id="demo-deal"]').waitFor();
-  assert.equal(await top("#kanban > .kanban-column:not(.board-placeholder)"), before);
+  assert.equal(await top('#kanban > .kanban-column:has(.kanban-card[data-id="demo-deal"])'), before);
   assert.deepEqual(errors, []);
 });

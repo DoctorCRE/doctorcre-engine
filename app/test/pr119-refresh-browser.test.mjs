@@ -58,7 +58,7 @@ test('PR119 finding 8: loaded Doc Chats traversal expires as a whole and can rec
 test('all legacy deal links open the shared addressable snapshot',async t=>{
  const {page,errors}=await open(t);await page.goto(origin+'/deals?view=national',{waitUntil:'domcontentloaded'});
  await page.locator('.account-card').first().click();
- await page.locator('.deal-link').first().click();
+ await page.locator('#accountKanban .card-open').first().click();
  await page.waitForURL('**/deals?deal=*');
  await page.locator('#detailUpdateForm').waitFor();
  assert.equal(await page.locator('#dealUpdate').inputValue(),'');

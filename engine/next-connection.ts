@@ -10,7 +10,7 @@ const modes = {
 		isolation: "repeatable read",
 		access: "read only",
 		setup: sql.raw(
-			"set local role engine_reader; set local search_path = next_partner, next, pg_temp",
+			"set local role engine_reader; set local search_path = next_partner, next, pg_temp; set local jit = off",
 		),
 	},
 	save: {

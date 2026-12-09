@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>Spatial Craft Drawing</title>
+	<style>
+		:root {
+			--ink: var(--foreground, #172939);
+			--muted-ink: var(--muted-foreground, #435d6f);
+			--line: #cbd9e2;
+			--panel: #f4f8fb;
+			--link: var(--primary, #184f68);
+			font-family: system-ui, sans-serif;
+			color: var(--ink);
+		}
+
+		* { box-sizing: border-box; }
+		body { margin: 0; }
+		main { max-width: 1120px; margin: 0 auto; }
+		header { padding-block: 28px 20px; }
+		h1, h2, h3, p { margin: 0; }
+		h1 { font-size: clamp(1.65rem, 4vw, 2.55rem); line-height: 1.1; letter-spacing: -.045em; }
+		h2 { font-size: 1.35rem; letter-spacing: -.02em; }
+		header p, .view > p { margin-top: 10px; color: var(--muted-ink); line-height: 1.55; max-width: 65ch; }
+		.decisions p { margin-top: 10px; }
+		a { color: var(--link); text-underline-offset: .2em; }
+		:focus-visible { outline: 2px solid #196482; outline-offset: 3px; }
+		.layout { display: grid; grid-template-columns: 184px minmax(0, 1fr); gap: 28px; }
+		nav { align-self: start; position: sticky; top: 16px; display: grid; gap: 8px; }
+		nav a { display: block; border-radius: 5px; padding: 8px 10px; font-size: .9rem; text-decoration: none; }
+		nav a[aria-current="location"], nav a:hover { background: #e7f1f7; color: #184f68; }
+		.view { margin-bottom: 28px; }
+		.frame { margin-top: 14px; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; background: white; }
+		.diagram-tools { display: flex; gap: 7px; align-items: center; padding: 8px; background: var(--panel); border-bottom: 1px solid var(--line); }
+		.diagram-tools button { min-width: 36px; min-height: 32px; border: 1px solid var(--line); border-radius: 5px; padding-inline: 9px; color: #172939; background: white; cursor: pointer; font: inherit; font-size: .88rem; }
+		.diagram-tools button:hover { background: #e7f1f7; }
+		.diagram-tools output { margin-left: auto; font-variant-numeric: tabular-nums; color: #435d6f; font-size: .82rem; }
+		.canvas { position: relative; height: 470px; overflow: hidden; background: radial-gradient(#d9e4eb 1px, transparent 1px) 0 0 / 18px 18px; cursor: grab; touch-action: none; }
+		.canvas:active { cursor: grabbing; }
+		.canvas:focus-visible { outline-offset: -3px; }
+		.canvas img { position: absolute; inset: 0 auto auto 0; max-width: none; transform-origin: 0 0; pointer-events: none; user-select: none; }
+		.decisions { border-block: 1px solid var(--line); padding-block: 16px; line-height: 1.55; }
+		footer { padding-block: 20px 28px; font-size: .87rem; }
+		footer a + a { margin-left: 12px; }
+
+		@media (max-width: 790px) {
+			.layout { display: block; }
+			nav { position: static; display: flex; flex-wrap: wrap; margin-bottom: 22px; }
+			nav a { border: 1px solid var(--line); }
+			.canvas { height: 400px; }
+		}
+
+		body { background: var(--page, #ffffff); }
+
+		@media (prefers-color-scheme: dark) {
+			:root:not([data-theme="light"]) { --ink: #e6edf2; --muted-ink: #a9bac6; --line: #3a4a57; --panel: #1c2731; --link: #8cc8e6; --page: #121a21; }
+			:root:not([data-theme="light"]) nav a[aria-current="location"], :root:not([data-theme="light"]) nav a:hover { background: #1f3343; color: #cfe6f3; }
+			:root:not([data-theme="light"]) .diagram-tools button { color: #e6edf2; background: #22303b; }
+			:root:not([data-theme="light"]) .diagram-tools button:hover { background: #2b3d4b; }
+			:root:not([data-theme="light"]) .diagram-tools output { color: #a9bac6; }
+			:root:not([data-theme="light"]) .canvas { background-color: #f7fafc; }
+		}
+		:root[data-theme="dark"] { --ink: #e6edf2; --muted-ink: #a9bac6; --line: #3a4a57; --panel: #1c2731; --link: #8cc8e6; --page: #121a21; }
+		:root[data-theme="dark"] nav a[aria-current="location"], :root[data-theme="dark"] nav a:hover { background: #1f3343; color: #cfe6f3; }
+		:root[data-theme="dark"] .diagram-tools button { color: #e6edf2; background: #22303b; }
+		:root[data-theme="dark"] .diagram-tools button:hover { background: #2b3d4b; }
+		:root[data-theme="dark"] .diagram-tools output { color: #a9bac6; }
+		:root[data-theme="dark"] .canvas { background-color: #f7fafc; }
+		main { padding-inline: 16px; }
+	</style>
+</head>
+<body>
+	<main>
+		<header>
+			<h1>Spatial craft and screen consolidation</h1>
+			<p>Cleaner surfaces, more records above the fold on every screen, and fewer places to look, without losing a link or an action.</p>
+		</header>
+		<div class="layout">
+			<nav aria-label="Drawing sections">
+				<a href="#overview" aria-current="location">Overview</a>
+				<a href="#surfaces">Clean surfaces</a>
+				<a href="#density">Screen density</a>
+				<a href="#navigation">Fewer screens</a>
+				<a href="#lead-to-deal">Lead to deal</a>
+				<a href="#decisions">Key decisions</a>
+			</nav>
+			<div>
+				<section class="view" id="overview">
+					<h2>Overview</h2>
+					<p>Calmer screens that show more records, in fewer places, checked on every change.</p>
+					<div class="frame">
+						<div class="diagram-tools" role="toolbar" aria-label="Overview diagram controls">
+							<button type="button" data-zoom="out" aria-label="Zoom out">−</button>
+							<button type="button" data-zoom="in" aria-label="Zoom in">+</button>
+							<button type="button" data-zoom="fit">Fit</button>
+							<output aria-label="Zoom level"></output>
+						</div>
+						<div class="canvas" role="application" aria-label="Overview diagram. Arrow keys pan, plus and minus zoom, zero fits.">
+							<img src="views/overview.svg" alt="A partner opening a screen sees calm surfaces, records near the top, one-line empty areas and fewer screens, all checked on desktop and phone.">
+						</div>
+					</div>
+				</section>
+				<section class="view" id="surfaces" hidden>
+					<h2>Clean surfaces</h2>
+					<p>Status reads as a word or small mark instead of a colored edge. Each shared element has one style, and corners use three standard sizes.</p>
+					<div class="frame">
+						<div class="diagram-tools" role="toolbar" aria-label="Clean surfaces diagram controls">
+							<button type="button" data-zoom="out" aria-label="Zoom out">−</button>
+							<button type="button" data-zoom="in" aria-label="Zoom in">+</button>
+							<button type="button" data-zoom="fit">Fit</button>
+							<output aria-label="Zoom level"></output>
+						</div>
+						<div class="canvas" role="application" aria-label="Clean surfaces diagram. Arrow keys pan, plus and minus zoom, zero fits.">
+							<img src="views/surfaces.svg" alt="Colored edges become status words, repeated styles become one shared style, and hand-typed corners become three standard sizes, the same in light and dark.">
+						</div>
+					</div>
+				</section>
+				<section class="view" id="density" hidden>
+					<h2>Screen density</h2>
+					<p>Each list or board keeps one title bar and one toolbar, starts its records near the top and scrolls inside its own area.</p>
+					<div class="frame">
+						<div class="diagram-tools" role="toolbar" aria-label="Screen density diagram controls">
+							<button type="button" data-zoom="out" aria-label="Zoom out">−</button>
+							<button type="button" data-zoom="in" aria-label="Zoom in">+</button>
+							<button type="button" data-zoom="fit">Fit</button>
+							<output aria-label="Zoom level"></output>
+						</div>
+						<div class="canvas" role="application" aria-label="Screen density diagram. Arrow keys pan, plus and minus zoom, zero fits.">
+							<img src="views/density.svg" alt="A list or board opens with a short header, records filling the screen, one plain line when empty and an inner scroll when full.">
+						</div>
+					</div>
+				</section>
+				<section class="view" id="navigation" hidden>
+					<h2>Fewer screens</h2>
+					<p>The playbook becomes a Knowledge tab, app status joins Settings, empty tours and documents fold into Overview, and old bookmarks still land.</p>
+					<div class="frame">
+						<div class="diagram-tools" role="toolbar" aria-label="Fewer screens diagram controls">
+							<button type="button" data-zoom="out" aria-label="Zoom out">−</button>
+							<button type="button" data-zoom="in" aria-label="Zoom in">+</button>
+							<button type="button" data-zoom="fit">Fit</button>
+							<output aria-label="Zoom level"></output>
+						</div>
+						<div class="canvas" role="application" aria-label="Fewer screens diagram. Arrow keys pan, plus and minus zoom, zero fits.">
+							<img src="views/navigation.svg" alt="Knowledge gains the playbook tab, Settings gains app status, empty deal tabs fold into Overview, and old tours or calls bookmarks open Deals.">
+						</div>
+					</div>
+				</section>
+				<section class="view" id="lead-to-deal" hidden>
+					<h2>Lead to deal</h2>
+					<p>Turn a qualified lead into a deal from its drawer, using the same Add deal form as the Prospects lane.</p>
+					<div class="frame">
+						<div class="diagram-tools" role="toolbar" aria-label="Lead to deal diagram controls">
+							<button type="button" data-zoom="out" aria-label="Zoom out">−</button>
+							<button type="button" data-zoom="in" aria-label="Zoom in">+</button>
+							<button type="button" data-zoom="fit">Fit</button>
+							<output aria-label="Zoom level"></output>
+						</div>
+						<div class="canvas" role="application" aria-label="Lead to deal diagram. Arrow keys pan, plus and minus zoom, zero fits.">
+							<img src="views/lead-to-deal.svg" alt="From a qualified lead, Turn into deal opens Add deal with the lead's details. Saving opens the deal page; cancelling leaves the lead as it was.">
+						</div>
+					</div>
+				</section>
+				<section class="decisions" id="decisions" hidden>
+					<h2>Key decisions</h2>
+					<p>Status moves from colored edges into words and small marks. Every corner and shared element uses the existing design tokens, in light and dark.</p>
+					<p>Every list and board starts its records near the top and fits one computer screen. Empty areas take one line. No page scrolls sideways on desktop or phone.</p>
+					<p>Knowledge holds the playbook, Settings holds app status, and empty tours and documents fold into the deal Overview. Every old link still opens.</p>
+					<p>Owner approval is pending for the drawing and nine open questions.</p>
+				</section>
+				<footer>
+					<a href="README.md">Drawing packet</a>
+					<a href="questions.md">Owner decisions</a>
+				</footer>
+			</div>
+		</div>
+	</main>
+	<script>
+		function setupDiagram(view) {
+			const tools = view.querySelector(".diagram-tools");
+			const canvas = view.querySelector(".canvas");
+			const diagram = canvas.querySelector("img");
+			canvas.tabIndex = 0;
+			const output = tools.querySelector("output");
+			const pointers = new Map();
+			let x = 0;
+			let y = 0;
+			let scale = 1;
+			let fitted = true;
+
+			function draw() {
+				diagram.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
+				output.value = `${Math.round(scale * 100)}%`;
+			}
+
+			function fit() {
+				if (!diagram.naturalWidth || !canvas.clientWidth) return;
+				scale = Math.min(
+					1,
+					(canvas.clientWidth - 24) / diagram.naturalWidth,
+					(canvas.clientHeight - 24) / diagram.naturalHeight,
+				);
+				x = (canvas.clientWidth - diagram.naturalWidth * scale) / 2;
+				y = (canvas.clientHeight - diagram.naturalHeight * scale) / 2;
+				fitted = true;
+				draw();
+			}
+
+			function zoom(factor, anchorX = canvas.clientWidth / 2, anchorY = canvas.clientHeight / 2) {
+				const next = Math.min(4, Math.max(0.1, scale * factor));
+				x = anchorX - ((anchorX - x) * next) / scale;
+				y = anchorY - ((anchorY - y) * next) / scale;
+				scale = next;
+				fitted = false;
+				draw();
+			}
+
+			function pan(dx, dy) {
+				x += dx;
+				y += dy;
+				fitted = false;
+				draw();
+			}
+
+			function point(event) {
+				const rect = canvas.getBoundingClientRect();
+				return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+			}
+
+			tools.addEventListener("click", (event) => {
+				const action = event.target.closest("button")?.dataset.zoom;
+				if (action === "fit") fit();
+				if (action === "in") zoom(1.25);
+				if (action === "out") zoom(0.8);
+			});
+			canvas.addEventListener("wheel", (event) => {
+				if (document.activeElement !== canvas && !event.ctrlKey) return;
+				event.preventDefault();
+				const anchor = point(event);
+				zoom(Math.exp(-event.deltaY * 0.002), anchor.x, anchor.y);
+			}, { passive: false });
+			canvas.addEventListener("pointerdown", (event) => {
+				if (event.button !== 0 || pointers.size >= 2) return;
+				canvas.focus({ preventScroll: true });
+				canvas.setPointerCapture(event.pointerId);
+				pointers.set(event.pointerId, point(event));
+			});
+			canvas.addEventListener("pointermove", (event) => {
+				const before = pointers.get(event.pointerId);
+				if (!before) return;
+				const after = point(event);
+				const other = [...pointers.entries()].find(([id]) => id !== event.pointerId)?.[1];
+				pointers.set(event.pointerId, after);
+				if (other) {
+					const distance = Math.hypot(before.x - other.x, before.y - other.y);
+					const nextDistance = Math.hypot(after.x - other.x, after.y - other.y);
+					zoom(nextDistance / Math.max(1, distance), (before.x + other.x) / 2, (before.y + other.y) / 2);
+					pan((after.x - before.x) / 2, (after.y - before.y) / 2);
+				} else {
+					pan(after.x - before.x, after.y - before.y);
+				}
+			});
+			canvas.addEventListener("lostpointercapture", (event) => pointers.delete(event.pointerId));
+			canvas.addEventListener("keydown", (event) => {
+				const actions = {
+					ArrowLeft: () => pan(-32, 0),
+					ArrowRight: () => pan(32, 0),
+					ArrowUp: () => pan(0, -32),
+					ArrowDown: () => pan(0, 32),
+					"+": () => zoom(1.25),
+					"=": () => zoom(1.25),
+					"-": () => zoom(0.8),
+					"0": fit,
+				};
+				if (!Object.hasOwn(actions, event.key)) return;
+				event.preventDefault();
+				actions[event.key]();
+			});
+			diagram.addEventListener("load", fit);
+			new ResizeObserver(() => {
+				if (fitted) fit();
+			}).observe(canvas);
+			if (diagram.complete) fit();
+		}
+
+		for (const view of document.querySelectorAll(".view")) setupDiagram(view);
+
+		const navigation = document.querySelectorAll("nav a");
+		function showCurrentSection() {
+			const active = [...navigation].find((link) => link.hash === location.hash) ?? navigation[0];
+			for (const link of navigation) {
+				document.getElementById(link.hash.slice(1)).hidden = link !== active;
+				if (link === active) {
+					link.setAttribute("aria-current", "location");
+				} else {
+					link.removeAttribute("aria-current");
+				}
+			}
+		}
+		window.addEventListener("hashchange", showCurrentSection);
+		showCurrentSection();
+	</script>
+</body>
+</html>

@@ -1,0 +1,211 @@
+@import url("/css/scroll-motion.css");
+
+body {
+  margin: 0;
+  background: var(--ground);
+  color: var(--fg);
+  font: var(--font-weight-regular) 1rem / 1.55 var(--font-text);
+}
+
+.portal-card,
+.portal-content {
+  box-sizing: border-box;
+  padding: clamp(1rem, 5vw, 2rem);
+  margin-inline: auto;
+}
+
+.portal-card {
+  max-width: 30rem;
+  margin-block: clamp(1rem, 9vh, 6rem);
+  background: var(--surface-1);
+  border: 1px solid var(--hairline-strong);
+  border-radius: 1rem;
+}
+
+.portal-content {
+  max-width: 64rem;
+}
+
+.portal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: .75rem clamp(1rem, 5vw, 2rem);
+  gap: 1rem;
+  background: var(--surface-1);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.portal-brand {
+  color: var(--fg);
+  font-weight: var(--font-weight-strong);
+  margin-block: 0;
+}
+
+h1 {
+  font-size: var(--font-size-4);
+  line-height: 1.2;
+  margin: .5rem 0 1.25rem;
+}
+
+.portal-card form:not([hidden]) {
+  display: grid;
+  gap: .75rem;
+}
+
+input, button, a {
+  box-sizing: border-box;
+  font: inherit;
+}
+
+input[type="email"], button, .portal-primary, .portal-header a {
+  min-height: 44px;
+}
+
+input[type="email"], button, .portal-primary {
+  padding: .5rem .75rem;
+  border: 1px solid var(--hairline-strong);
+  border-radius: .45rem;
+  background: var(--surface-2);
+  color: var(--fg);
+}
+
+button, .portal-primary {
+  cursor: pointer;
+  font-weight: var(--font-weight-strong);
+}
+
+.portal-primary, .portal-header a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.portal-primary {
+  background: var(--accent);
+  color: var(--on-accent);
+  border-color: var(--accent);
+  text-decoration: none;
+}
+
+.portal-primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 3px;
+}
+
+button:disabled {
+  opacity: .55;
+  cursor: default;
+}
+
+#portal-status:empty {
+  display: none;
+}
+
+#portal-retry p {
+  color: var(--fg-muted);
+}
+
+.portal-content a:not(.portal-primary),
+.portal-deal-switcher a,
+.portal-preview-banner a {
+  color: var(--fg);
+}
+
+.portal-preview-banner {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: .25rem 1rem;
+  padding: .75rem clamp(1rem, 5vw, 2rem);
+  color: var(--fg);
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--hairline-strong);
+}
+
+.portal-preview-banner p,
+.portal-thread p {
+  margin-block: 0;
+}
+
+.portal-deal-switcher {
+  max-width: 64rem;
+  margin-inline: auto;
+  padding-inline: clamp(1rem, 5vw, 2rem);
+}
+
+.portal-deal-switcher ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+  list-style: none;
+  padding: 0;
+}
+
+/* On a phone the deals sit in one row that slides sideways. */
+@media (max-width: 40rem) {
+  .portal-deal-switcher ul {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .portal-deal-switcher li {
+    flex: none;
+  }
+}
+
+.portal-deal-switcher a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding-inline: .75rem;
+}
+
+.portal-deal-switcher [aria-current="page"] {
+  background: var(--surface-2);
+  border-radius: .45rem;
+  font-weight: var(--font-weight-strong);
+}
+
+.portal-thread {
+  display: grid;
+  gap: .75rem;
+  list-style: none;
+  padding: 0;
+}
+
+.portal-thread li,
+.portal-content form:has(#portal-message-body) {
+  display: grid;
+  gap: .5rem;
+  padding: 1rem;
+  background: var(--surface-1);
+  border: 1px solid var(--hairline-strong);
+  border-radius: .45rem;
+  overflow-wrap: anywhere;
+}
+
+#portal-message-body {
+  box-sizing: border-box;
+  width: 100%;
+  padding: .75rem;
+  font: inherit;
+  color: var(--fg);
+  background: var(--surface-2);
+  border: 1px solid var(--hairline-strong);
+  border-radius: .45rem;
+  resize: vertical;
+}
+
+.portal-content img {
+  max-width: 100%;
+  height: auto;
+}

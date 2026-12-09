@@ -20,7 +20,7 @@ before(async () => {
 	await db.query(`begin; set local engine.job = 'old_system';
 		insert into party (id, kind, name) values
 			('${owner}', 'person', 'Example One'), ('${other}', 'person', 'Example Two');
-		insert into app_user (id, slug) values ('${owner}', 'joe'), ('${other}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${owner}', 'joe', true), ('${other}', 'dell', true);
 		insert into activity (id, kind, happened_at)
 			select id, 'email', now() from unnest(array['${mail}', '${otherMail}', '${jobMail}']::uuid[]) id;
 		insert into email (activity_id, message_id, sender, subject, body)
@@ -116,7 +116,7 @@ test("the origin migration preserves existing job drafts and can run twice", asy
 		alter table reply_draft drop column if exists confirmed_doc_turn_id, alter column proposed_by_job set not null;
 		begin; set local engine.job = 'old_system';
 		insert into party (id, kind, name) values ('${owner}', 'person', 'Example One');
-		insert into app_user (id, slug) values ('${owner}', 'joe');
+		insert into app_user (id, slug, is_account_partner) values ('${owner}', 'joe', true);
 		insert into activity (id, kind, happened_at) values ('${jobMail}', 'email', now());
 		insert into email (activity_id, message_id, sender, subject, body)
 			values ('${jobMail}', '<job@example.test>', 'sender@example.test', 'Example', 'Please reply');

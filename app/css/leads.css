@@ -4,17 +4,20 @@
    own styles. Stages carry a shape in their header and a border pattern under
    Color Assist, so no stage is told by hue alone. */
 .leads-body, .leads-body *, .leads-body *::before, .leads-body *::after { box-sizing: border-box; }
-.leads-body { margin: 0; background: var(--ground); color: var(--fg); font-family: var(--font-text); font-size: var(--font-size-2); line-height: var(--line-height-body); }
+/* A field, button or cue edge that holds 3:1 against the ground and either surface in every theme; the hairlines would not. */
+.leads-body { --leads-edge: color-mix(in srgb, var(--fg-quiet) 80%, var(--surface-1)); margin: 0; background: var(--ground); color: var(--fg); font-family: var(--font-text); font-size: var(--font-size-2); line-height: var(--line-height-body); }
 :where(.leads-workspace, .controls, .freshness, .detail-dialog, .stage-dialog) :is(button, input, select, textarea) { font: inherit; color: inherit; }
-:where(.leads-workspace, .controls, .freshness, .detail-dialog, .stage-dialog) button { min-height: var(--touch); padding: var(--space-1) var(--space-3); border: var(--hairline-width) solid var(--hairline-strong); border-radius: var(--radius-2); background: var(--surface-2); cursor: pointer; transition: background-color var(--duration-hover) var(--ease-out), border-color var(--duration-hover) var(--ease-out); }
+:where(.leads-workspace, .controls, .freshness, .detail-dialog, .stage-dialog) button { min-height: var(--touch); padding: var(--space-1) var(--space-3); border: var(--hairline-width) solid var(--leads-edge); border-radius: var(--radius-2); background: var(--surface-2); cursor: pointer; transition: background-color var(--duration-hover) var(--ease-out), border-color var(--duration-hover) var(--ease-out); }
 :where(.leads-workspace, .controls, .freshness, .detail-dialog, .stage-dialog) button:hover { background: var(--surface-3); }
 :where(.leads-workspace, .controls, .freshness, .detail-dialog, .stage-dialog) button:disabled { opacity: .5; cursor: wait; }
-:where(.leads-workspace, .controls, .freshness, .detail-dialog, .stage-dialog) :is(input, select, textarea) { min-width: 0; min-height: var(--touch); padding: 0 var(--space-3); border: var(--hairline-width) solid var(--hairline-strong); border-radius: var(--radius-2); background: var(--surface-2); }
+:where(.leads-workspace, .detail-dialog, .stage-dialog) :is(.btn:not(.btn-primary, .btn-quiet, .btn-danger), .quick-add-trigger) { border-color: var(--leads-edge); }
+:where(.leads-workspace, .controls, .freshness, .detail-dialog, .stage-dialog) :is(input, select, textarea) { min-width: 0; min-height: var(--touch); padding: 0 var(--space-3); border: var(--hairline-width) solid var(--leads-edge); border-radius: var(--radius-2); background: var(--surface-2); }
 :where(.leads-workspace, .controls, .freshness, .detail-dialog, .stage-dialog) textarea { padding-block: var(--space-2); }
-:where(.leads-workspace, .controls, .freshness, .detail-dialog, .stage-dialog) :is(input, select, textarea):hover { border-color: var(--fg-quiet); }
+:where(.leads-workspace, .controls, .freshness, .detail-dialog, .stage-dialog) :is(input, select, textarea):hover { border-color: var(--fg-muted); }
 :where(.leads-workspace, .controls, .freshness, .detail-dialog, .stage-dialog) input::placeholder { color: var(--fg-quiet); }
-:where(.leads-workspace, .controls, .freshness, .detail-dialog, .stage-dialog) select { width: 100%; }
+:where(.leads-workspace, .controls, .freshness, .detail-dialog, .stage-dialog) select { width: 100%; appearance: none; padding-inline-end: 28px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%238b949e' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 10px center; }
 :where(.leads-workspace, .controls, .freshness, .detail-dialog, .stage-dialog) :focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }
+.leads-body #appTabsSlot button:focus-visible { outline-offset: calc(-1 * var(--focus-width)); }
 :where(.leads-workspace, .controls, .freshness, .detail-dialog, .stage-dialog) :is(h1, h2, h3) { margin: 0; font-weight: var(--font-weight-strong); line-height: var(--line-height-heading); }
 :where(.leads-workspace, .controls, .freshness, .detail-dialog, .stage-dialog) h1 { font-size: var(--font-size-4); }
 :where(.leads-workspace, .controls, .freshness, .detail-dialog, .stage-dialog) h2 { font-size: var(--font-size-3); }
@@ -25,16 +28,16 @@
 .skip:focus { top: var(--space-3); }
 
 .leads-workspace { display: flex; flex-direction: column; width: 100%; padding: var(--space-5) var(--space-6) var(--space-7); }
-:is(#leadCount, #boardUpdated) { margin-left: var(--space-2); white-space: nowrap; color: var(--fg-muted); font-size: var(--font-size-1); font-weight: var(--font-weight-regular); font-variant-numeric: tabular-nums; }
-/* Below desktop the toolbar's parts stack in the page, freshness first. */
-.leads-toolbar { display: contents; }
-.board-status { order: -1; display: flex; align-items: center; justify-content: flex-end; gap: var(--space-3); margin-bottom: var(--space-3); }
+#leadCount { margin-left: var(--space-2); white-space: nowrap; color: var(--fg-muted); font-size: var(--font-size-1); font-weight: var(--font-weight-regular); font-variant-numeric: tabular-nums; }
+/* Below desktop the toolbar's parts are the page's own rows, so the stage picker can stay pinned while the board scrolls. */
+.leads-toolbar, .lead-surface { display: contents; }
+.board-status { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2); }
 .freshness { display: flex; align-items: center; gap: var(--space-2); color: var(--fg-muted); font-size: var(--font-size-1); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.freshness button { min-width: var(--touch); padding: 0; border-color: var(--hairline); background: transparent; color: var(--fg-muted); font-size: var(--font-size-2); }
+.freshness button { min-width: var(--touch); padding: 0; background: transparent; color: var(--fg-muted); font-size: 18px; line-height: 1; }
 .freshness button:hover { background: var(--surface-2); color: var(--fg); }
 
 /* --- territory ------------------------------------------------------------ */
-.territory-entry { display: inline-flex; align-items: center; gap: var(--space-2); min-height: var(--touch); padding: var(--space-1) var(--space-3); border: var(--hairline-width) solid var(--hairline-strong); border-radius: var(--radius-2); color: var(--fg); text-decoration: none; }
+.territory-entry { display: inline-flex; align-items: center; gap: var(--space-2); min-height: var(--touch); padding: var(--space-1) var(--space-3); border: var(--hairline-width) solid var(--leads-edge); border-radius: var(--radius-2); color: var(--fg); text-decoration: none; white-space: nowrap; }
 .territory-entry:hover { background: var(--surface-1); }
 .territory-entry:focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }
 .territory { min-width: 0; margin-top: var(--space-5); padding-top: var(--space-4); border-top: var(--hairline-width) solid var(--hairline); scroll-margin-top: calc(var(--touch) + var(--space-5)); }
@@ -44,21 +47,33 @@
 .research-facts p { margin: var(--space-1) 0 0; }
 .research-source, .research-expiry { color: var(--fg-muted); font-size: var(--font-size-1); }
 .leads-workspace:has(#refreshEmptyBoard) :is(.territory, .territory-entry),
-.leads-workspace:has(#leadBoard[data-unavailable]) :is(.controls, .stage-nav, .territory, .territory-entry) { display: none; }
+.leads-workspace:has(#leadBoard[data-unavailable]) :is(.leads-toolbar > .search, .controls, .stage-nav, .territory, .territory-entry) { display: none; }
 .section-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2) var(--space-3); margin-bottom: var(--space-3); }
 .section-heading h2 { font-size: var(--font-size-2); }
 .section-heading time { color: var(--fg-muted); font-size: var(--font-size-1); font-variant-numeric: tabular-nums; }
-#territoryMapFrame { position: relative; }
-#territoryMap { --map-border: var(--fg-muted); position: relative; height: 220px; overflow: hidden; border: var(--hairline-width) solid var(--hairline); border-radius: var(--radius-2); background: var(--surface-2); }
+#territoryMapFrame { position: relative; display: grid; grid-template-areas: "map" "legend"; grid-template-columns: minmax(0, 1fr); }
+#territoryMap { grid-area: map; --map-border: var(--fg-muted); position: relative; height: 220px; overflow: hidden; border: var(--hairline-width) solid var(--hairline); border-radius: var(--radius-2); background: var(--surface-2); }
+#territoryMap[hidden] ~ :is(.territory-legend, .map-place-members) { display: none; }
+.territory-legend { grid-area: legend; justify-self: end; display: grid; grid-template-areas: "y grid" ". x"; align-items: center; gap: var(--space-1) var(--space-2); padding-block: var(--space-2); color: var(--fg-muted); font-size: var(--font-size-1); }
+.territory-legend-y { grid-area: y; }
+.territory-legend-x { grid-area: x; text-align: center; }
+.territory-legend-grid { grid-area: grid; display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--hairline-width); }
+.territory-legend-grid [data-biv] { display: grid; place-items: center; min-width: 2rem; min-height: var(--space-4); background: var(--biv-fill); color: var(--biv-ink); }
+.territory-legend-code { display: none; }
+[data-color-assist="on"] .territory-legend-code { display: inline; }
 /* Map pins keep one size everywhere; they mark places, they are not toolbar controls. */
-.market-marker { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-1); min-width: 44px; min-height: 44px; padding: 0 var(--space-2); border: var(--hairline-width) solid var(--hairline-strong); border-radius: var(--radius-round); background: var(--surface-1); color: var(--fg-muted); font-size: var(--font-size-1); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.market-marker { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-1); min-width: 44px; min-height: 44px; padding: 0 var(--space-2); border: var(--hairline-width) solid var(--leads-edge); border-radius: var(--radius-round); background: var(--surface-1); color: var(--fg-muted); font-size: var(--font-size-1); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .market-marker b { color: var(--fg); font-weight: var(--font-weight-strong); }
 .market-marker > * { pointer-events: none; }
 .market-marker:hover { background: var(--surface-2); }
+.market-marker[data-biv] { background: var(--biv-fill); color: var(--biv-ink); }
+.market-marker[data-biv] b { color: inherit; }
+.market-marker[data-biv]:hover { border-color: var(--biv-ink); }
+[data-color-assist="on"] .market-marker b::after { content: attr(data-biv-label); display: block; font-family: var(--font-mono); font-weight: var(--font-weight-regular); line-height: 1; }
 .market-marker[aria-pressed="true"] { outline: var(--focus-width) solid var(--fg); outline-offset: 2px; }
 .map-lead-preview { position: absolute; z-index: 2; top: var(--space-2); width: 18rem; max-height: calc(100% - var(--space-4)); overflow: auto; display: grid; gap: var(--space-1); padding: var(--space-2) var(--space-3); border: var(--hairline-width) solid var(--hairline); border-radius: var(--radius-2); background: var(--surface-1); color: var(--fg); font-size: var(--font-size-1); overflow-wrap: anywhere; }
 .map-lead-preview small { color: var(--fg-muted); }
-.map-place-members { position: absolute; z-index: 2; inset: var(--space-2); left: auto; width: min(24rem, calc(100% - var(--space-2) - var(--space-2))); display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-2) var(--space-3); border: var(--hairline-width) solid var(--hairline); border-radius: var(--radius-2); background: var(--surface-1); color: var(--fg); }
+.map-place-members { grid-area: map; position: absolute; z-index: 2; inset: var(--space-2); left: auto; width: min(24rem, calc(100% - var(--space-2) - var(--space-2))); display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-2) var(--space-3); border: var(--hairline-width) solid var(--hairline); border-radius: var(--radius-2); background: var(--surface-1); color: var(--fg); }
 .map-place-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
 .map-place-heading button { min-width: var(--touch); min-height: var(--touch); }
 .map-place-members small { color: var(--fg-muted); }
@@ -85,35 +100,80 @@
 .stage-nav { display: flex; align-items: center; gap: var(--space-3); width: min(100%, 360px); margin-bottom: var(--space-3); color: var(--fg-muted); }
 .stage-nav select { flex: 1; width: 0; color: var(--fg); }
 .stage-columns { display: grid; gap: var(--space-4); align-items: start; }
-.stage-column { min-width: 0; background: var(--ground); scroll-margin-top: var(--tabbar-height); }
+/* A lane is a size container so its cards can put Reach out on the owner line when the lane is wide enough. */
+.stage-column { container: lead-lane / inline-size; min-width: 0; background: var(--ground); scroll-margin-top: var(--tabbar-height); }
 .stage-head { display: flex; align-items: center; gap: var(--space-2); margin: 0 0 var(--space-2); min-height: var(--touch); border-bottom: var(--hairline-width) solid var(--hairline); font-size: var(--font-size-1); white-space: nowrap; }
-.stage-head span { color: var(--fg-muted); font-weight: var(--font-weight-regular); font-variant-numeric: tabular-nums; }
+.stage-head span { padding: 1px 7px; border-radius: var(--radius-round); background: var(--surface-3); color: var(--fg-muted); font-size: 0.75rem; font-weight: var(--font-weight-strong); line-height: 1.4; font-variant-numeric: tabular-nums; }
 .stage-column[data-expanded="true"] .lead-stack { max-height: min(640px, 65dvh); overflow-y: auto; overscroll-behavior: contain; }
 .stage-column[data-expanded="true"] .stage-head { position: sticky; top: calc(var(--tabbar-height) + var(--hairline-width)); z-index: 2; background: var(--ground); }
 .stage-head button { flex: none; margin-left: auto; padding-inline: var(--space-2); border-color: transparent; background: transparent; color: var(--fg-muted); font-size: var(--font-size-1); }
 .stage-head button:hover { background: var(--surface-2); color: var(--fg); }
-.lead-stack { display: grid; gap: var(--space-2); }
+.lead-stack { display: flex; flex-direction: column; gap: var(--space-2); container-type: scroll-state; }
+.lead-stack > * { flex: none; }
+/* A solid fold under a lane that scrolls marks the cards hidden below its frame. */
+.lead-stack::after {
+  content: "";
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: none;
+  flex: none;
+  height: var(--space-1);
+  margin-block-start: calc(-1 * (var(--space-2) + var(--space-1)));
+  border-top: var(--hairline-width) solid var(--fg-quiet);
+  background: var(--lane-ground, var(--ground));
+}
+@container scroll-state(scrollable: bottom) {
+  .lead-stack::after { display: block; }
+}
 .stage-column[data-drop-active="true"] { background: var(--surface-2); }
 .lead-card[data-selected="true"] { border-color: var(--fg); outline: var(--focus-width) solid var(--fg); }
 .lead-card { transition: background-color var(--duration-hover) var(--ease-out); }
 .lead-card:hover { background: var(--surface-3); }
-.lead-card .work-card-meta { align-self: center; }
-.lead-card .work-card-status { grid-column: 1; grid-row: 3; justify-self: start; color: var(--status-warn-ink); background: color-mix(in srgb, var(--status-warn) 12%, var(--surface-2)); }
+.lead-card .work-card-meta { align-self: center; overflow: hidden; white-space: var(--meta-wrap, normal); text-overflow: ellipsis; }
+.lead-card [data-quick-menu] { padding-inline: 0; }
+.lead-card .work-card-status { grid-column: 1; grid-row: 4; justify-self: start; white-space: nowrap; color: var(--status-warn-ink); background: color-mix(in srgb, var(--status-warn) 12%, var(--surface-2)); }
 .lead-card .work-card-body { grid-column: 1; }
 .lead-email-badge { justify-self: start; padding: var(--space-1) var(--space-2); border-radius: var(--radius-round); background: color-mix(in srgb, var(--status-info-ink) 12%, var(--surface-2)); color: var(--status-info-ink); font-size: var(--font-size-1); }
 .lead-card .work-card-actions { display: contents; }
 .lead-card-tools, .lead-card-outreach { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
-.lead-card-tools { grid-column: 2; grid-row: 2; align-self: center; }
-.lead-card-outreach { grid-column: 1 / -1; margin-top: var(--space-1); }
+.lead-card { grid-template-columns: var(--card-columns, minmax(0, 1fr) auto); column-gap: var(--space-2); }
+.lead-card > .lead-open, .lead-card .work-card-title { grid-column: 1 / -1; align-self: start; }
+.lead-card .lead-open { display: flex; align-items: flex-start; padding-block: var(--space-1); text-align: left; }
+.lead-card-tools { grid-column: var(--tools-column, 2); grid-row: 2; align-self: center; }
+.lead-card-outreach { grid-column: var(--outreach-column, 1 / -1); grid-row: var(--outreach-row, 3); align-self: center; margin-top: var(--outreach-gap, var(--space-1)); }
+.lead-card :is([data-reach-out], [data-claim]) { border-color: transparent; background: transparent; color: var(--fg); font-size: var(--font-size-1); font-weight: 500; }
+.lead-card [data-quick-menu] { border-color: transparent; background: transparent; color: var(--fg-muted); font-size: var(--font-size-1); }
+@media (hover: hover) {
+  .lead-card :is([data-reach-out], [data-quick-menu], [data-claim]):hover { border-color: transparent; background: var(--surface-2); color: var(--fg); }
+}
 [data-reach-out] { min-width: var(--touch); }
 [data-reach-out][aria-disabled="true"] { opacity: .5; cursor: wait; }
 .outreach-status:empty { position: absolute; }
 .outreach-status:not(:empty) { color: var(--fg-muted); font-size: var(--font-size-1); }
-.lead-card [data-claim] { padding-inline: var(--space-2); border-color: var(--hairline); background: transparent; }
+.lead-card [data-claim] { padding-inline: var(--space-2); background: transparent; }
+/* When the lane has room, cards sit on two lines with Reach out and tools aligned alongside the owner. */
+@container lead-lane (min-width: 11.5rem) {
+  .lead-card:not(:has([data-claim], .directory-select)) { --card-columns: minmax(0, 1fr) auto auto; --outreach-column: 2; --outreach-row: 2; --outreach-gap: 0; --tools-column: 3; --meta-wrap: nowrap; column-gap: var(--space-1); }
+  .lead-card:not(:has([data-claim], .directory-select)) [data-reach-out] { padding-inline: var(--space-1); }
+}
+@container lead-lane (min-width: 15.5rem) {
+  .lead-card:has([data-claim]):not(:has(.directory-select)) { --card-columns: minmax(0, 1fr) auto auto; --outreach-column: 2; --outreach-row: 2; --outreach-gap: 0; --tools-column: 3; --meta-wrap: nowrap; column-gap: 2px; }
+  .lead-card:has([data-claim]):not(:has(.directory-select)) .lead-card-outreach [data-reach-out] { padding-inline: 3px; }
+  .lead-card:has([data-claim]):not(:has(.directory-select)) .lead-card-tools { gap: 2px; }
+  .lead-card:has([data-claim]):not(:has(.directory-select)) [data-claim] { padding-inline: 3px; }
+}
+@container lead-lane (min-width: 24rem) {
+  .lead-card:not(:has(.directory-select)) { --card-columns: minmax(0, 1fr) auto auto; --outreach-column: 2; --outreach-row: 2; --outreach-gap: 0; --tools-column: 3; --meta-wrap: nowrap; }
+}
+@container lead-lane (min-width: 36rem) {
+  .lead-card { --card-columns: minmax(0, 1fr) auto auto; --outreach-column: 2; --outreach-row: 2; --outreach-gap: 0; --tools-column: 3; --meta-wrap: nowrap; }
+}
 /* A mouse finds the handle on hover; touch keeps it shown, since a long press needs a visible target. */
 @media (min-width: 761px) and (hover: hover) and (pointer: fine) {
   .lead-card .drag-handle { opacity: 0; transition: opacity var(--duration-hover) var(--ease-out); }
   .lead-card:is(:hover, :focus-within) .drag-handle { opacity: 1; }
+  .lead-card .work-card-title { padding-right: var(--space-4); }
 }
 .detail-actions:has(button, .auto-move) { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-3); margin-bottom: var(--space-4); }
 .drag-handle { position: absolute; top: 0; right: 0; display: flex; align-items: center; justify-content: center; min-width: var(--touch); min-height: var(--touch); color: var(--fg-quiet); cursor: grab; touch-action: none; }
@@ -127,7 +187,7 @@
 .stage-empty { padding: var(--space-3) var(--space-1); color: var(--fg-quiet); font-size: var(--font-size-1); }
 .filtered-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: var(--space-3); }
 .dragging { opacity: .45; }
-#stageError, #leadBoardError, #leadDetailRecovery { margin-bottom: var(--space-3); padding: var(--space-3); border: var(--hairline-width) solid var(--status-danger); border-left-width: 3px; border-radius: var(--radius-2); background: var(--surface-1); color: var(--status-danger-ink); }
+#stageError, #leadBoardError, #leadDetailRecovery { margin-bottom: var(--space-3); padding: var(--space-3); border: var(--hairline-width) solid var(--status-danger); border-radius: var(--radius-2); background: var(--surface-1); color: var(--status-danger-ink); }
 [data-color-assist="on"] :is(#stageError, #leadBoardError) { border-left-style: double; border-left-width: 5px; }
 
 /* --- dialogs ------------------------------------------------------------------ */
@@ -137,16 +197,28 @@
 dialog::backdrop { background: var(--scrim); }
 .dialog-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); margin-bottom: var(--space-4); padding-bottom: var(--space-3); border-bottom: var(--hairline-width) solid var(--hairline); }
 .dialog-heading h2 { flex: 1; min-width: 0; font-size: var(--font-size-3); overflow-wrap: anywhere; }
-.dialog-heading #copyLeadLink { flex: none; font-size: var(--font-size-2); white-space: nowrap; }
-.copy-status { flex-basis: 100%; margin: 0; color: var(--fg-muted); font-size: var(--font-size-2); }
-.copy-status:empty { display: none; }
-.dialog-heading button { min-width: var(--touch); border-color: var(--hairline); background: transparent; color: var(--fg-muted); font-size: var(--font-size-3); line-height: 1; }
+.dialog-heading button { min-width: var(--touch); background: transparent; color: var(--fg-muted); font-size: var(--font-size-3); line-height: 1; }
 .dialog-heading button:hover { background: var(--surface-2); color: var(--fg); }
 #detailFollowUp { margin: 0 0 var(--space-4); color: var(--fg-muted); font-size: var(--font-size-2); }
-.detail-summary { display: flex; align-items: center; justify-content: space-between; gap: var(--space-5); margin-bottom: var(--space-5); }
-.detail-summary h3 { margin-bottom: var(--space-2); color: var(--fg-muted); font-size: var(--font-size-1); }
-.detail-summary label { display: grid; gap: var(--space-1); width: min(55%, 280px); color: var(--fg-muted); }
-.detail-overview { display: grid; grid-template-columns: 1fr 1.2fr; gap: var(--space-5); margin-bottom: var(--space-5); }
+/* One bar holds what a partner changes or does now: Stage, the score beside it, then the actions. */
+.detail-summary { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-3) var(--space-5); margin-bottom: var(--space-4); padding-bottom: var(--space-4); border-bottom: var(--hairline-width) solid var(--hairline); }
+.detail-summary h3 { margin-bottom: var(--space-1); color: var(--fg-muted); font-size: var(--font-size-1); font-weight: var(--font-weight-regular); }
+.detail-summary .detail-stage { display: grid; flex: 0 1 15rem; gap: var(--space-1); color: var(--fg-muted); font-size: var(--font-size-1); }
+.detail-summary .detail-stage select { color: var(--fg); font-size: var(--font-size-2); }
+.detail-summary .detail-actions { flex: 1 1 auto; justify-content: flex-end; margin: 0; }
+.detail-overview { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(14rem, .9fr); gap: var(--space-5); margin-bottom: var(--space-5); }
+/* A lead's general location: the territory drawn still, its market ringed. */
+/* The picture and its caption line keep their space, so the panel holds its place while it loads and nothing below it moves. */
+.lead-location-body { display: grid; grid-template-rows: 9rem minmax(1lh, auto); gap: var(--space-2); font-size: var(--font-size-2); }
+.lead-location-body > p:not(.empty) { color: var(--fg); }
+.lead-location-body small { color: var(--fg-muted); font-size: var(--font-size-1); }
+.lead-location-map { --map-border: var(--fg-muted); display: block; width: 100%; height: 100%; background: var(--map-water); border: var(--hairline-width) solid var(--hairline); border-radius: var(--radius-2); }
+.lead-location-map .water { fill: var(--map-water); }
+.lead-location-map .context { fill: var(--map-context); stroke: var(--map-border); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.lead-location-map .land { fill: var(--map-land); stroke: var(--map-border); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.lead-location-map .area { fill: var(--accent); fill-opacity: .18; stroke: var(--accent); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.lead-location-map .spot { fill: var(--accent-ink, var(--fg)); stroke: var(--surface-1); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.lead-location .empty { padding: 0; align-self: center; }
 .detail-panel { min-width: 0; padding-top: var(--space-4); border-top: var(--hairline-width) solid var(--hairline); }
 .detail-panel h3 { margin-bottom: var(--space-3); }
 .detail-panel dl { display: grid; grid-template-columns: 90px minmax(0, 1fr); gap: var(--space-2) var(--space-3); margin: 0; }
@@ -180,76 +252,194 @@ dialog::backdrop { background: var(--scrim); }
 .stage-dialog form { display: grid; gap: var(--space-4); }
 .stage-dialog label { display: grid; gap: var(--space-2); }
 .stage-dialog textarea { width: 100%; min-height: 90px; }
-#saveStage { justify-self: start; min-width: 130px; border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
-#saveStage:hover { border-color: var(--accent-hover); background: var(--accent-hover); }
+/* The accent fill alone holds under 3:1 against a light dialog, so the button keeps an ink edge in every theme. */
+#saveStage { justify-self: start; min-width: 130px; border-color: var(--accent-ink); background: var(--accent); color: var(--on-accent); }
+#saveStage:hover { background: var(--accent-hover); }
 .maplibregl-ctrl-attrib { display: none; }
 .maplibregl-canvas:focus-visible { outline-offset: -4px; }
 
 /* --- responsive ---------------------------------------------------------------- */
 .stages-hidden { display: none; }
 .lane-cue { display: none; }
-/* Desktop: the board fills the screen below one toolbar row and each stage scrolls inside itself, so the page never scrolls (owner, 2026-11-24). */
+/* A computer, a turned phone or a short screen keeps the filters on one row that slides sideways when it runs out. */
+@media (min-width: 1024px), (max-height: 500px) {
+  .controls {
+    --ring: calc(var(--focus-width) + 2px);
+    container-type: scroll-state;
+    /* Holds the filters' hidden captions inside the sliding row, so they never widen the page. */
+    position: relative;
+    display: flex;
+    flex: 3 1 0;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+    margin: calc(-1 * var(--ring)) 0;
+    padding: var(--ring);
+    overflow: auto hidden;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+  .controls::-webkit-scrollbar { display: none; }
+  .controls > label { flex: 1 0 7.5rem; }
+  .leads-toolbar :is(input, select) { padding-inline: var(--space-2); }
+  .controls > :is(button, #quietStatus) { flex: none; }
+  #quietStatus { white-space: nowrap; }
+  /* A solid edge at the row's end marks filters past it. */
+  .controls::after {
+    content: "";
+    position: sticky;
+    right: 0;
+    z-index: 1;
+    display: none;
+    flex: none;
+    align-self: stretch;
+    width: var(--space-3);
+    margin: calc(-1 * var(--ring)) 0 calc(-1 * var(--ring)) calc(-1 * (var(--space-3) + var(--space-2)));
+    border-inline-end: var(--hairline-width) solid var(--fg-quiet);
+    background: var(--ground);
+  }
+  @container scroll-state(scrollable: inline-end) {
+    .controls::after { display: block; }
+  }
+}
+/*
+ * Computer: one bordered surface holds the stage lanes, meeting at hairline seams, and the Territory docked along
+ * the bottom; each lane scrolls its own cards and the page never scrolls (owner, 2026-11-24 and 2026-12-04).
+ */
 @media (min-width: 1024px) {
   .leads-body .app-layout-main { display: flex; flex-direction: column; }
   .leads-workspace { flex: 1; min-height: 0; }
   .leads-workspace > * { flex: none; }
+  /* One toolbar row: search, the filters (which slide sideways when the row runs out), Stage and refresh. */
   .leads-toolbar { display: flex; align-items: center; gap: var(--space-2); margin-bottom: var(--space-3); }
-  .controls { display: flex; flex: 1; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0; margin: 0; }
-  .controls > label { flex: 1 0 7.5rem; }
-  .leads-toolbar :is(input, select) { padding-inline: var(--space-2); }
-  .controls > button { flex: none; }
-  #quietStatus { flex: none; white-space: nowrap; }
+  .leads-toolbar > .search { flex: 1 1 0; min-width: 10rem; max-width: 22rem; }
   :is(.controls > label, .stage-nav) > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  .stage-nav { flex: 0 1 8.5rem; width: auto; margin: 0; }
-  .board-status { order: 0; flex: none; margin: 0; }
-  /* Territory is already on screen below the board. */
+  .stage-nav { flex: 0 1 9rem; width: auto; margin: 0; }
+  .board-status { flex: none; margin: 0; }
+  /* Territory is already on screen along the bottom of the board. */
   .territory-entry { display: none; }
   #leadBoardError { height: 32px; margin-bottom: var(--space-2); padding: 0 var(--space-3); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--font-size-1); line-height: 30px; }
   #leadBoardError button { min-height: 24px; padding: 0 var(--space-2); line-height: 1; }
-  #leadBoard { position: relative; display: flex; flex: 1; flex-direction: column; min-height: 12rem; container-type: inline-size; }
+  .lead-surface {
+    --lane-ground: var(--surface-1);
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+    border-radius: var(--panel-radius);
+    background: var(--surface-1);
+    /* The frame is drawn outside the box, so a lane that fills the board is exactly the board's width. */
+    box-shadow: 0 0 0 var(--hairline-width) var(--hairline);
+    overflow: clip;
+  }
+  #leadBoard { --lane-head: 40px; position: relative; display: flex; flex: 1; flex-direction: column; min-height: 12rem; container-type: inline-size; }
   /* The cues sit in the stage heading row, and the edge lanes' headings make room for them. */
-  .lane-cue:not([hidden]) { position: absolute; top: 0; z-index: 1; display: inline-flex; align-items: center; justify-content: center; gap: var(--space-1); min-width: var(--touch); min-height: var(--touch); padding: 0 var(--space-3); border: var(--hairline-width) solid var(--hairline-strong); border-radius: var(--touch); background: var(--surface-1); box-shadow: var(--shadow-raised); color: var(--fg); font: inherit; font-size: var(--font-size-1); white-space: nowrap; cursor: pointer; }
+  .lane-cue:not([hidden]) { position: absolute; top: calc((var(--lane-head) - var(--touch)) / 2); z-index: 2; display: inline-flex; align-items: center; justify-content: center; gap: var(--space-1); min-width: var(--touch); min-height: var(--touch); padding: 0 var(--space-3); border: var(--hairline-width) solid var(--leads-edge); border-radius: var(--radius-round); background: var(--surface-1); color: var(--fg); font: inherit; font-size: var(--font-size-1); white-space: nowrap; cursor: pointer; }
   .lane-cue:hover { background: var(--surface-2); }
   .lane-cue:focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }
-  .lane-cue[data-lane-step="-1"] { left: 0; padding: 0; }
-  .lane-cue[data-lane-step="1"] { right: 0; }
-  .stage-column[data-under-back] .stage-head { padding-left: calc(var(--touch) + var(--space-2)); }
-  .stage-column[data-under-ahead] .stage-head { padding-right: calc(var(--cue-ahead) + var(--space-2)); }
-  /* Every stage with leads shares the width when each gets 204px. Otherwise as many whole lanes of at least 280px as fit share it, leaving room for the stage cues, and more lanes scroll sideways and snap to a lane edge, so none is cut off. */
-  #leadBoard .stage-columns { --lanes: 2; flex: 1; min-height: 0; grid-template-columns: none; grid-template-rows: minmax(0, 1fr); grid-auto-flow: column; grid-auto-columns: minmax(calc((100% - (var(--lanes) - 1) * var(--space-3)) / var(--lanes)), 1fr); gap: var(--space-3); align-items: stretch; overflow-x: auto; scroll-snap-type: x mandatory; }
-  @container (min-width: 864px) { #leadBoard .stage-columns { --lanes: 3; } }
-  @container (min-width: 1156px) { #leadBoard .stage-columns { --lanes: 4; } }
-  @container (min-width: 1448px) { #leadBoard .stage-columns { --lanes: 5; } }
-  @container (min-width: 1740px) { #leadBoard .stage-columns { --lanes: 6; } }
-  @container (min-width: 636px) { #leadBoard .stage-columns:not(:has(> :nth-child(4 of .stage-column:not([data-empty])))) { --lanes: 3; } }
-  @container (min-width: 852px) { #leadBoard .stage-columns:not(:has(> :nth-child(5 of .stage-column:not([data-empty])))) { --lanes: 4; } }
-  @container (min-width: 1068px) { #leadBoard .stage-columns:not(:has(> :nth-child(6 of .stage-column:not([data-empty])))) { --lanes: 5; } }
-  @container (min-width: 1284px) { #leadBoard .stage-columns { --lanes: 6; } }
+  .lane-cue[data-lane-step="-1"] { left: var(--space-1); padding: 0; }
+  .lane-cue[data-lane-step="1"] { right: var(--space-1); }
+  /* A solid edge on the side that has more lanes, beside the cue that names them. */
+  #leadBoard:has(> .lane-cue:not([hidden]))::before,
+  #leadBoard:has(> .lane-cue:not([hidden]))::after { content: ""; position: absolute; inset-block: 0; z-index: 2; display: none; border-inline-start: var(--hairline-width) solid var(--fg-quiet); pointer-events: none; }
+  #leadBoard:has(> .lane-cue[data-lane-step="-1"]:not([hidden]))::before { left: 0; display: block; }
+  #leadBoard:has(> .lane-cue[data-lane-step="1"]:not([hidden]))::after { right: 0; display: block; }
+  .stage-column[data-under-back] .stage-head { padding-left: calc(var(--touch) + var(--space-1) + var(--space-2)); }
+  .stage-column[data-under-ahead] .stage-head { padding-right: calc(var(--cue-ahead) + var(--space-1) + var(--space-2)); }
+  /* Every stage with leads shares the width when each gets 204px. Otherwise as many whole lanes of at least 280px as fit share it, leaving room for the stage cues, and more lanes scroll sideways and snap to a lane edge, so none is cut off. Lanes meet at 1px seams. */
+  #leadBoard .stage-columns { --lanes: 2; flex: 1; min-height: 0; grid-template-columns: none; grid-template-rows: minmax(0, 1fr); grid-auto-flow: column; grid-auto-columns: minmax(calc((100% - (var(--lanes) - 1) * var(--hairline-width)) / var(--lanes)), 1fr); gap: var(--hairline-width); align-items: stretch; overflow: auto hidden; overscroll-behavior-x: contain; scroll-snap-type: x mandatory; scrollbar-width: none; background: var(--hairline); }
+  #leadBoard .stage-columns::-webkit-scrollbar { display: none; }
+  @container (min-width: 842px) { #leadBoard .stage-columns { --lanes: 3; } }
+  @container (min-width: 1123px) { #leadBoard .stage-columns { --lanes: 4; } }
+  @container (min-width: 1404px) { #leadBoard .stage-columns { --lanes: 5; } }
+  @container (min-width: 1685px) { #leadBoard .stage-columns { --lanes: 6; } }
+  @container (min-width: 614px) { #leadBoard .stage-columns:not(:has(> :nth-child(4 of .stage-column:not([data-empty])))) { --lanes: 3; } }
+  @container (min-width: 819px) { #leadBoard .stage-columns:not(:has(> :nth-child(5 of .stage-column:not([data-empty])))) { --lanes: 4; } }
+  @container (min-width: 1024px) { #leadBoard .stage-columns:not(:has(> :nth-child(6 of .stage-column:not([data-empty])))) { --lanes: 5; } }
+  @container (min-width: 1229px) { #leadBoard .stage-columns { --lanes: 6; } }
   #leadBoard:not(:has(.dragging)) .stage-columns:has(.lead-card) > .stage-column:not(:has(.lead-card)) { display: none; }
-  .stage-column { display: flex; flex-direction: column; min-height: 0; scroll-snap-align: start; }
-  .lead-stack { flex: 1; min-height: 0; align-content: start; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+  .stage-column { display: flex; flex-direction: column; min-height: 0; background: var(--surface-1); scroll-snap-align: start; }
+  .stage-column[data-drop-active="true"] { --lane-ground: var(--surface-2); }
+  .stage-head { flex: none; min-height: var(--lane-head); margin: 0; padding-inline: var(--space-3) var(--space-1); background: inherit; }
+  .stage-head button { padding-inline: var(--space-2); }
+  .lead-stack { flex: 1; min-height: 0; padding: var(--space-2); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
+  .lead-stack::-webkit-scrollbar { display: none; }
   .stage-column[data-expanded="true"] .lead-stack { max-height: none; }
   .stage-column[data-expanded="true"] .stage-head { position: static; }
-  #leadBoard :is(.filtered-list, .filtered-empty) { min-height: 0; overflow-y: auto; }
-  .territory { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-3); margin-top: 0; padding-top: var(--space-2); }
-  .territory .section-heading { flex-wrap: nowrap; margin: 0; }
+  .lead-card { padding: var(--space-1) var(--space-2) var(--space-2); }
+  .stage-empty { padding: var(--space-2) var(--space-1); }
+  #leadBoard :is(.filtered-list, .filtered-empty) { flex: 1; min-height: 0; align-content: start; padding: var(--space-3); overflow-y: auto; }
+  /* A chosen stage's list carries the lanes' solid fold over the leads hidden below its frame. */
+  #leadBoard > .filtered-list { container-type: scroll-state; }
+  #leadBoard > .filtered-list::after {
+    content: "";
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    display: none;
+    grid-column: 1 / -1;
+    height: var(--space-1);
+    margin-block-start: calc(-1 * (var(--space-3) + var(--space-1)));
+    border-top: var(--hairline-width) solid var(--fg-quiet);
+    background: var(--lane-ground);
+  }
+  @container scroll-state(scrollable: bottom) {
+    #leadBoard > .filtered-list::after { display: block; }
+  }
+  /* The Territory docks along the bottom of the surface, on the seam under the lanes. */
+  .territory {
+    position: relative;
+    display: grid;
+    flex: none;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: 0 var(--space-3);
+    margin: 0;
+    padding: var(--space-1) var(--space-3);
+    border-top: var(--hairline-width) solid var(--hairline);
+  }
+  .territory .section-heading { grid-area: 1 / 1; flex-wrap: nowrap; margin: 0; }
   /* One line of markets; the rest fold into the +N chip. The padding keeps a chip's focus ring inside the clip. */
-  #marketCounts { --ring: calc(var(--focus-width) + 2px); order: 1; flex: 1; min-width: 0; max-height: calc(var(--touch) + 2 * var(--ring)); margin: calc(-1 * var(--ring)); padding: var(--ring); overflow: hidden; }
-  .territory:has(#moreMarkets[aria-expanded="true"]) #marketCounts { max-height: none; }
-  #marketCounts button { flex: none; }
-  #moreMarkets { order: 1; flex: none; border-radius: var(--radius-round); }
-  #showTerritory { order: 2; flex: none; }
-  #territoryMapFrame { order: 3; flex-basis: 100%; }
-  #territoryMap:not([hidden]) { margin-top: var(--space-2); }
-  .map-credit { order: 4; flex-basis: 100%; }
+  #marketCounts { --ring: calc(var(--focus-width) + 2px); grid-area: 1 / 2; min-width: 0; max-height: calc(var(--touch) + 2 * var(--ring)); margin: calc(-1 * var(--ring)); padding: var(--ring); overflow: hidden; }
+  /* Every market shows at once up to four rows, two beside an open map, about a quarter of the screen; more scroll inside so the lanes keep the rest. */
+  .territory { --market-rows: 4; }
+  .territory:has(#territoryMap:not([hidden])) { --market-rows: 2; }
+  .territory:has(#moreMarkets[aria-expanded="true"]) #marketCounts {
+    container-type: scroll-state;
+    max-height: min(calc(var(--market-rows) * (var(--touch) + var(--space-2)) - var(--space-2) + 2 * var(--ring)), 25dvh);
+    overflow: hidden auto;
+    overscroll-behavior: contain;
+    scrollbar-width: none;
+  }
+  #marketCounts::after { content: ""; position: sticky; bottom: calc(-1 * var(--ring)); display: none; flex: 1 0 100%; height: var(--space-1); margin-top: calc(-1 * var(--space-2) - var(--space-1)); border-top: var(--hairline-width) solid var(--fg-quiet); background: var(--surface-1); }
+  @container scroll-state(scrollable: bottom) {
+    .territory:has(#moreMarkets[aria-expanded="true"]) #marketCounts::after { display: block; }
+  }
+  #marketCounts button { flex: none; border-color: var(--leads-edge); background: var(--surface-2); }
+  #moreMarkets { grid-area: 1 / 3; border-radius: var(--radius-round); }
+  #showTerritory { grid-area: 1 / 4; }
+  .territory:has(#moreMarkets[aria-expanded="true"]) > :is(.section-heading, #moreMarkets, #showTerritory) { align-self: start; min-height: var(--touch); }
+  /* The open map keeps under a quarter of the screen, its legend under it and the credit beside the legend; the lanes keep the rest. */
+  #territoryMapFrame { grid-column: 1 / -1; }
+  #territoryMap:not([hidden]) { height: clamp(9rem, 24dvh, 16rem); margin-top: var(--space-1); }
+  .territory-legend { padding-block: var(--space-1) var(--space-2); }
+  .map-credit { position: absolute; left: var(--space-3); bottom: var(--space-2); margin: 0; }
   .territory:has(#territoryMap[hidden]) .map-credit { display: none; }
 }
 @media (max-width: 1100px) {
-  .leads-workspace { padding: var(--space-4); }
   .detail-overview { grid-template-columns: 1fr 1fr; }
+  .detail-overview > .lead-location { grid-column: 1 / -1; }
 }
+/* Phone and small touch screen: the page scrolls. Search shares its row with Territory and refresh, the filters take two compact rows, and Stage stays pinned. */
 @media (max-width: 1023px) {
-  .leads-workspace { padding: var(--space-3) var(--space-4) calc(var(--tabbar-height) + var(--space-6)); }
+  html:has(body.leads-body .leads-workspace) { scroll-padding-block-start: calc(2 * (var(--touch) + 2 * var(--space-2) + var(--hairline-width)) + var(--touch)); }
+  .leads-workspace { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--space-2); align-content: start; }
+  :is(.leads-workspace, .leads-toolbar, .lead-surface) > * { grid-column: 1 / -1; min-width: 0; }
+  .leads-toolbar > .search { grid-area: 1 / 1; margin-bottom: var(--space-2); }
+  .leads-toolbar > .search input { padding-inline: var(--space-2); }
+  .board-status { grid-area: 1 / 2; align-self: start; gap: var(--space-1); margin-bottom: var(--space-2); }
+  .board-status :is(button, .territory-entry) { padding-inline: var(--space-2); }
   /* The phone title row only fits the time; the Stage picker already names the total. */
   #leadCount { display: none; }
   .has-app-layout .leads-workspace { --leads-header-offset: calc(var(--touch) + 2 * var(--space-2) + var(--hairline-width)); }
@@ -261,14 +451,26 @@ dialog::backdrop { background: var(--scrim); }
   .stages-hidden { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); margin: var(--space-3) 0 0; color: var(--fg-muted); font-size: var(--font-size-1); }
   .stages-hidden button { min-height: var(--touch); padding: var(--space-1) var(--space-3); border: 0; background: transparent; color: var(--fg); font: inherit; text-decoration: underline; text-underline-offset: 4px; cursor: pointer; }
   #territoryMap { height: 180px; }
-  .map-place-members { position: static; width: auto; height: 280px; margin-top: var(--space-2); }
-  .controls { grid-template-columns: 1fr 1fr; gap: var(--space-2); }
-  .controls .search { grid-column: 1 / -1; }
+  .map-place-members { grid-area: auto; position: static; width: auto; height: 280px; margin-top: var(--space-2); }
+  /* The filters name themselves by their choice ("All owners"), so their captions stay with screen readers. */
+  .controls { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); margin-bottom: var(--space-3); }
+  .controls > label > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   :is(input, select, textarea) { font-size: var(--font-size-2); }
   #leadBoard .stage-columns { grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
   :is(.detail-dialog, .stage-dialog) { width: calc(100vw - 20px); max-height: calc(100dvh - 20px); padding: var(--space-4); border-radius: var(--radius-3); }
   .detail-overview, .detail-columns { grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
   .stage-proposal { font-size: var(--font-size-2); }
+}
+/* A turned phone or a short screen: the filters and Stage join the search row and Stage stops pinning, so a lead's name and owner show above the bottom menu. */
+@media (max-width: 1023px) and (max-height: 500px) {
+  html:has(body.leads-body .leads-workspace) { scroll-padding-block-start: 0; }
+  .leads-workspace { grid-template-columns: minmax(7.5rem, 1fr) minmax(0, 2fr) minmax(7.5rem, 1fr) auto; }
+  .controls { grid-area: 1 / 2; margin: calc(-1 * var(--ring)) 0 calc(var(--space-2) - var(--ring)); }
+  .controls > label { flex: 0 0 9.5rem; }
+  .stage-nav { grid-area: 1 / 3; position: static; width: auto; margin-bottom: var(--space-2); padding: 0; border: 0; background: none; }
+  .stage-nav > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .board-status { grid-area: 1 / 4; }
+  .stage-column[data-expanded="true"] .stage-head { top: var(--leads-header-offset, 0px); }
 }
 @media (prefers-reduced-motion: reduce) {
   button, .lead-card, .stage-column, .drag-handle { transition: none; }
@@ -279,6 +481,7 @@ dialog::backdrop { background: var(--scrim); }
 .lead-open [data-lead-name] { position: relative; z-index: 1; }
 .lead-card button:not(.lead-open), .drag-handle { position: relative; z-index: 1; }
 .lead-card .drag-handle { position: absolute; }
+.leads-workspace .lead-open:focus-visible { outline: none; }
 .lead-open:focus-visible::after { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }
 
 @media (max-width: 1023px) {
@@ -305,6 +508,9 @@ dialog::backdrop { background: var(--scrim); }
   .lead-card h3 { min-height: var(--touch); padding-right: calc(var(--touch) + var(--space-2)); }
   .detail-panel dl { align-items: baseline; }
   .detail-panel dd > a { display: inline-flex; align-items: center; min-height: var(--touch); }
+  /* Every link and disclosure in an open lead or stage review is a whole touch target, not only the buttons. */
+  :is(#leadDetail, #stageDialog) :is(a[href], summary) { display: inline-flex; align-items: center; max-width: 100%; min-height: var(--touch); }
+  :is(#leadDetail, #stageDialog) summary { display: list-item; align-content: center; }
 }
 
 .lead-card .work-card-title { padding-right: calc(var(--touch) + var(--space-2)); }
@@ -325,7 +531,6 @@ dialog::backdrop { background: var(--scrim); }
 .lead-timing details { margin-top: var(--space-2); }
 .lead-timing dd { min-width: 0; margin-inline-start: 0; }
 .lead-timing li + li { margin-top: var(--space-4); }
-.lead-reachability { overflow-wrap: anywhere; font-size: var(--font-size-1); }
 
 .skip:not(:focus) { clip-path: inset(50%); }
 .skip:focus { min-width: var(--touch); min-height: var(--touch); align-content: center; }
@@ -373,17 +578,27 @@ dialog::backdrop { background: var(--scrim); }
   .lead-card:not(:hover, :focus-within) .directory-select:not(:has(:checked)) { opacity: 0; }
 }
 
-.reopen-record { min-height: 32px; padding: 0 var(--space-3); border: var(--hairline-width) solid var(--hairline-strong); border-radius: var(--radius-2); background: var(--surface-2); color: var(--fg); font: inherit; font-size: var(--font-size-1); white-space: nowrap; cursor: pointer; }
-.reopen-record:hover { background: var(--surface-3); }
-.reopen-record:focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }
-.reopen-record[hidden] { display: none; }
-@media (max-width: 1023px), (hover: none) and (pointer: coarse) {
-  .reopen-record { min-height: var(--touch); }
-}
-
-.detail-dialog[data-view="beside"]:not(:modal) { position: fixed; inset: calc(var(--topbar-height, 0px) + var(--space-2)) var(--space-2) var(--space-2) auto; width: clamp(340px, 30vw, 420px); max-height: none; margin: 0; z-index: 40; box-shadow: var(--shadow-overlay); }
-body[data-lead-view="beside"] .app-layout-main { padding-inline-end: calc(clamp(340px, 30vw, 420px) + var(--space-3)); }
+/* Beside the board, an open lead is a second flush surface on the board's own gutters: no shadow, no overlap. */
+.leads-body { --lead-beside: clamp(340px, 30vw, 420px); }
+.detail-dialog[data-view="beside"]:not(:modal) { position: fixed; inset: calc(var(--topbar-height, 0px) + var(--pad)) var(--pad) calc(var(--layout-bottom, 0px) + var(--pad)) auto; width: var(--lead-beside); height: auto; max-height: none; margin: 0; padding: var(--space-4); border-color: var(--hairline); z-index: 40; box-shadow: none; overscroll-behavior: contain; }
+body[data-lead-view="beside"] .app-layout-main { padding-inline-end: calc(var(--lead-beside) + 2 * var(--pad)); }
 .detail-dialog[data-view="beside"]:not(:modal) :is(.detail-overview, .detail-columns) { grid-template-columns: minmax(0, 1fr); }
+/* The narrow pane gives the name its own full line under the actions. */
+.detail-dialog[data-view="beside"]:not(:modal) .dialog-heading > h2 { flex-basis: 100%; order: 1; }
+.detail-dialog[data-view="beside"]:not(:modal) .dialog-heading > h2 + * { margin-inline-start: auto; }
 
 body[data-lead-view="page"] main.leads-workspace { display: none; }
 .detail-dialog[data-view="page"] { position: fixed; inset: var(--topbar-height, 0px) 0 0 0; width: 100%; max-width: none; max-height: none; margin: 0; border: 0; border-radius: 0; box-shadow: none; z-index: 40; }
+
+.lead-inquiry-chips { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+.lead-inquiry-source { padding: var(--space-1) var(--space-2); border-radius: var(--radius-round); background: var(--surface-2); color: var(--fg); font-size: var(--font-size-1); overflow-wrap: anywhere; }
+.inquiry-list, .inquiry-matches { list-style: none; margin: 0; padding: 0; overflow-wrap: anywhere; }
+.inquiry-list > li { display: grid; gap: var(--space-2); padding-block: var(--space-3); }
+.inquiry-list > li + li { border-top: var(--hairline-width) solid var(--hairline); }
+.inquiry-list time { color: var(--fg-muted); }
+.inquiry-actions, .inquiry-matches > li { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
+.inquiry-matches { display: grid; gap: var(--space-2); }
+.inquiry-list .original-entry { white-space: pre-wrap; }
+@media (min-width: 1024px) {
+  body:has(#inquiryPane[open]) .app-layout-main { padding-inline-end: calc(var(--lead-beside) + 2 * var(--pad)); }
+}

@@ -1,0 +1,302 @@
+{
+	"scenario": "Synthetic Wave 2 replay for issue 2140. Every name, address, day, digest and amount is made up.",
+	"today": "2026-12-04",
+	"partners": {
+		"joe": "00000000-0000-4000-8000-000000000001",
+		"dell": "00000000-0000-4000-8000-000000000002"
+	},
+	"deals": {
+		"cedar": {
+			"deal_id": "00000000-0000-4000-8000-0000000000c1",
+			"name": "Example Cedar Dental",
+			"client": "Dr. Jordan Patel",
+			"cohort": "open"
+		},
+		"birch": {
+			"deal_id": "00000000-0000-4000-8000-0000000000b1",
+			"name": "Example Birch Orthodontics",
+			"client": "Dr. Avery Lin",
+			"cohort": "open"
+		},
+		"aspen": {
+			"deal_id": "00000000-0000-4000-8000-0000000000a1",
+			"name": "Example Birch Orthodontics, first office",
+			"client": "Dr. Avery Lin",
+			"cohort": "closed_won"
+		}
+	},
+	"conversation_item": {
+		"mailbox": "00000000-0000-4000-8000-000000000001",
+		"occurred_on": "2026-11-30",
+		"conversation_id": "synthetic-conversation-1",
+		"external_addresses": [
+			"leasing@example-landlord.test",
+			"dr.patel@example-cedar.test"
+		],
+		"explicit_deal_id": null,
+		"corroborators": []
+	},
+	"conversation_rows": [
+		{
+			"mailbox": "00000000-0000-4000-8000-000000000001",
+			"deal_id": "00000000-0000-4000-8000-0000000000c1",
+			"occurred_on": "2026-11-10",
+			"external_addresses": [
+				"leasing@example-landlord.test",
+				"dr.patel@example-cedar.test"
+			]
+		},
+		{
+			"mailbox": "00000000-0000-4000-8000-000000000002",
+			"deal_id": "00000000-0000-4000-8000-0000000000b1",
+			"occurred_on": "2026-11-12",
+			"external_addresses": [
+				"leasing@example-landlord.test",
+				"dr.patel@example-cedar.test"
+			]
+		}
+	],
+	"ambiguity_item": {
+		"mailbox": "00000000-0000-4000-8000-000000000002",
+		"occurred_on": "2026-12-01",
+		"conversation_id": null,
+		"external_addresses": ["dr.lin@example-birch.test"],
+		"explicit_deal_id": null,
+		"corroborators": ["property:00000000-0000-4000-8000-0000000000e2"]
+	},
+	"ambiguity_deals": [
+		{
+			"deal_id": "00000000-0000-4000-8000-0000000000b1",
+			"cohort": "open",
+			"party_addresses": ["dr.lin@example-birch.test"],
+			"corroborators": ["property:00000000-0000-4000-8000-0000000000e2"]
+		},
+		{
+			"deal_id": "00000000-0000-4000-8000-0000000000a1",
+			"cohort": "closed_won",
+			"party_addresses": ["dr.lin@example-birch.test"],
+			"corroborators": ["property:00000000-0000-4000-8000-0000000000e2"]
+		}
+	],
+	"attachment_filed": [
+		{
+			"deal_id": "00000000-0000-4000-8000-0000000000c1",
+			"sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+			"document_id": "00000000-0000-4000-8000-0000000000d1"
+		}
+	],
+	"attachment_list": [
+		{
+			"attachment_key": "synthetic-attachment-1",
+			"sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+			"bytes": 48213,
+			"content_type": "application/pdf",
+			"object": {
+				"sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+				"bytes": 48213,
+				"content_type": "application/pdf"
+			}
+		},
+		{
+			"attachment_key": "synthetic-attachment-2",
+			"sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+			"bytes": 1024,
+			"content_type": "application/pdf",
+			"object": {
+				"sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+				"bytes": 1024,
+				"content_type": "application/pdf"
+			}
+		},
+		{
+			"attachment_key": "synthetic-attachment-3",
+			"sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+			"bytes": 2048,
+			"content_type": "application/pdf",
+			"object": null
+		},
+		{
+			"attachment_key": "synthetic-attachment-4",
+			"sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+			"bytes": 4096,
+			"content_type": "application/pdf",
+			"object": {
+				"sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+				"bytes": 4096,
+				"content_type": "application/pdf"
+			}
+		}
+	],
+	"lease_pages": [
+		"LEASE AGREEMENT\nLandlord: Example Landlord LLC\nTenant: Example Cedar Dental PLLC\nPremises: 100 Example Way\nSuite: 210\nEffective Date: October 15, 2026",
+		"Commencement Date: January 1, 2027\nExpiration Date: December 31, 2036\nBase Rent: $32.50 per square foot per year",
+		"LANDLORD: Example Landlord LLC\nBy: /s/ Example Signer\nTENANT: Example Cedar Dental PLLC\nBy: /s/ Example Doctor"
+	],
+	"lease_readings": [
+		{
+			"field": "document_type",
+			"value": "lease",
+			"page": 0,
+			"start": 0,
+			"end": 15,
+			"method": "pdf_text"
+		},
+		{
+			"field": "premises_address",
+			"value": "100 Example Way",
+			"page": 0,
+			"start": 91,
+			"end": 106,
+			"method": "pdf_text"
+		},
+		{
+			"field": "suite_label",
+			"value": "210",
+			"page": 0,
+			"start": 114,
+			"end": 117,
+			"method": "pdf_text"
+		},
+		{
+			"field": "executed_on",
+			"value": "2026-10-15",
+			"page": 0,
+			"start": 134,
+			"end": 150,
+			"method": "pdf_text"
+		},
+		{
+			"field": "commencement_on",
+			"value": "2027-01-01",
+			"page": 1,
+			"start": 19,
+			"end": 34,
+			"method": "pdf_text"
+		},
+		{
+			"field": "expiration_on",
+			"value": "2036-12-31",
+			"page": 1,
+			"start": 52,
+			"end": 69,
+			"method": "pdf_text"
+		},
+		{
+			"field": "rent_per_sf_yr",
+			"value": "32.50",
+			"page": 1,
+			"start": 81,
+			"end": 87,
+			"method": "pdf_text"
+		},
+		{
+			"field": "signature",
+			"value": "landlord",
+			"page": 2,
+			"start": 0,
+			"end": 53,
+			"method": "pdf_text"
+		},
+		{
+			"field": "signature",
+			"value": "tenant",
+			"page": 2,
+			"start": 54,
+			"end": 110,
+			"method": "pdf_text"
+		},
+		{
+			"field": "rent_per_sf_yr",
+			"value": "34.00",
+			"page": 1,
+			"start": 70,
+			"end": 87,
+			"method": "structured_extraction",
+			"confidence": 0.99
+		}
+	],
+	"draft_pages": [
+		"LEASE AGREEMENT\nDRAFT FOR DISCUSSION\nCommencement Date: January 1, 2027\nExpiration Date: December 31, 2036",
+		"TENANT: Example Cedar Dental PLLC\nBy: /s/ Example Doctor"
+	],
+	"draft_readings": [
+		{
+			"field": "document_type",
+			"value": "lease",
+			"page": 0,
+			"start": 0,
+			"end": 15,
+			"method": "pdf_text"
+		},
+		{
+			"field": "commencement_on",
+			"value": "2027-01-01",
+			"page": 0,
+			"start": 56,
+			"end": 71,
+			"method": "pdf_text"
+		},
+		{
+			"field": "expiration_on",
+			"value": "2036-12-31",
+			"page": 0,
+			"start": 89,
+			"end": 106,
+			"method": "pdf_text"
+		},
+		{
+			"field": "signature",
+			"value": "tenant",
+			"page": 1,
+			"start": 0,
+			"end": 56,
+			"method": "pdf_text"
+		}
+	],
+	"cedar_properties": [
+		{
+			"property_id": "00000000-0000-4000-8000-0000000000e1",
+			"address": "100 Example Way",
+			"suites": [
+				{
+					"suite_id": "00000000-0000-4000-8000-0000000000f1",
+					"label": "210"
+				},
+				{
+					"suite_id": "00000000-0000-4000-8000-0000000000f2",
+					"label": "220"
+				}
+			]
+		}
+	],
+	"occurrence_stored": {
+		"revision": 1,
+		"status": "scheduled",
+		"starts_at": "2026-12-08T21:00:00Z",
+		"ends_at": "2026-12-08T22:00:00Z",
+		"observed_at": "2026-12-03T14:00:00Z"
+	},
+	"call_steps": [
+		{
+			"todo_key": "requirements",
+			"phase": "research",
+			"track": "main",
+			"completion_mode": "evidence"
+		},
+		{
+			"todo_key": "market_survey",
+			"phase": "site_selection",
+			"track": "main",
+			"completion_mode": "evidence"
+		}
+	],
+	"cedar_call_evidence": [
+		{
+			"todo_key": "requirements",
+			"source_kind": "call_report",
+			"source_id": "00000000-0000-4000-8000-0000000000a9",
+			"occurred_on": "2026-11-18",
+			"detail": "Call with consent and a named purpose"
+		}
+	]
+}

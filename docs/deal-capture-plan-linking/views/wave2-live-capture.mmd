@@ -1,0 +1,53 @@
+flowchart TD
+	c1(["New mail arrives in one partner's mailbox"])
+	c2{{"Has a partner already rejected a deal for it?"}}
+	c3{{"Same conversation in this mailbox, same people, one deal?"}}
+	c4{{"Exactly one deal, open or ended, matches the people and the property?"}}
+	c5(["Waits for a partner to pick the deal; its files wait too"])
+	c6["Linked to that deal"]
+	c7["Files saved to the deal from that mailbox only"]
+	c8{{"Is it a lease or LOI?"}}
+	c9["Terms read, each with its page"]
+	c10{{"Signed, with no conflicting terms?"}}
+	c11(["Kept as a deal file with its terms shown"])
+	c12(["Partner confirms the terms and the property"])
+	c13["Lease version saved"]
+	c14(["Key lease dates proposed for confirmation"])
+	d1(["Meeting on the calendar"])
+	d2["Every move or cancellation is kept"]
+	d3(["Counts once a partner confirms it happened"])
+	e1(["Recorded call"])
+	e2(["Counts only for the deal it named, with consent"])
+	f1(["Invoice mail from a trusted sender"])
+	f2(["Matched to one installment overnight"])
+	c1 --> c2
+	c2 -->|Yes| c5
+	c2 -->|No| c3
+	c3 -->|Yes| c6
+	c3 -->|No earlier conversation| c4
+	c3 -->|New people or several deals| c5
+	c4 -->|Yes| c6
+	c4 -->|None or several| c5
+	c5 -.->|Partner picks| c6
+	c6 --> c7
+	c7 --> c8
+	c8 -->|Yes| c9
+	c8 -->|No| c11
+	c9 --> c10
+	c10 -->|No| c11
+	c10 -->|Yes| c12
+	c12 --> c13
+	c13 --> c14
+	d1 -->|Moved or cancelled| d2
+	d2 -->|Partner confirms| d3
+	e1 -->|Consent and purpose named| e2
+	f1 -->|Once per message| f2
+	class c1,c11,c14,d1,d3,e1,e2,f1,f2 terminal
+	class c6,c7,c9,c13,d2 step
+	class c5,c12 worker
+	class c2,c3,c4,c8,c10 gate
+	classDef stage fill:#dcebf8,stroke:#315675,color:#172939
+	classDef step fill:#edf3f8,stroke:#597187,color:#172939
+	classDef worker fill:#d7f0e8,stroke:#357369,color:#172939
+	classDef gate fill:#fff0c9,stroke:#89641f,color:#172939
+	classDef terminal fill:#f0f0f0,stroke:#666666,color:#172939

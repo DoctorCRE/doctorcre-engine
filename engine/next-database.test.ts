@@ -253,7 +253,7 @@ const TERMS = [
 // Only the owner adds users.
 const USERS = `insert into party (id, kind, name) values
 	('${USER}', 'person', 'Jordan Example'), ('${TEAMMATE}', 'person', 'Riley Example');
-insert into app_user (id, slug) values ('${USER}', 'joe'), ('${TEAMMATE}', 'dell')`;
+insert into app_user (id, slug, is_account_partner) values ('${USER}', 'joe', true), ('${TEAMMATE}', 'dell', true)`;
 const asUser = (user: string) =>
 	`select set_config('engine.user_id', '${user}', true), set_config('engine.job', '', true)`;
 const asJob = (job: string, forUser = "") =>
@@ -315,10 +315,11 @@ update social_account set engine_publishes_from = '${ENGINE_FROM}' where id = '$
 set role engine;
 insert into social_sign_in values ('${LINKEDIN}', 'example-person-1', '${USER}',
 	'2026-06-01T15:00:00+00:00', '2026-07-31T15:00:00+00:00', '{openid,profile,w_member_social}');
-insert into idea (id, angle, hook, pillar) values
-	('${RENT_IDEA}', 'Example rents rose this year', 'number', 'local_market'),
-	('${CHECKLIST_IDEA}', 'Five example lease questions', 'checklist', 'education');
-insert into design_template (id, name) values ('${STAT_CARD}', 'Example stat card'), ('${PHOTO}', 'Example photo backdrop');
+insert into idea (id, angle, hook, pillar, is_exploration) values
+	('${RENT_IDEA}', 'Example rents rose this year', 'number', 'local_market', true),
+	('${CHECKLIST_IDEA}', 'Five example lease questions', 'checklist', 'education', true);
+insert into design_template (id, name, format, is_approved) values
+	('${STAT_CARD}', 'Example stat card', 'photo', true), ('${PHOTO}', 'Example photo backdrop', 'photo', true);
 insert into post (id, social_account_id, platform, format, idea_id, design_template_id, scheduled_at, status, reason,
 	platform_post_id, published_at)
 values ${POST_ROWS.map(
@@ -339,7 +340,16 @@ values ('${post(8)}', 'photo', 1, '${PHOTO_FILE}', 'image/jpeg');
 insert into post (id, social_account_id, platform, format, scheduled_at) values
 	('${OPEN}', '${LINKEDIN}', 'linkedin', 'photo', now() + interval '2 hours'),
 	('${CLOSED}', '${LINKEDIN}', 'linkedin', 'photo', now() + interval '30 minutes');
-insert into post_text (post_id, version, body) values ('${OPEN}', 1, 'Five example lease questions');
+insert into post_text (post_id, version, body) values
+	('${OPEN}', 1, 'Five example lease questions'),
+	('${CLOSED}', 1, 'Five example agreement questions'),
+	('${post(8)}', 1, 'Five example purchase questions');
+insert into post_quality_check (post_id, text_version, check_kind, provider, attempt, result, word_count)
+select post_id, version, kind, 'fixture', 1,
+	case when kind = 'ai_writing_detector' then 'not_scored_short' else 'passed' end,
+	case when kind = 'ai_writing_detector' then 5 end
+from post_text
+cross join unnest(array['writing_lint', 'compliance_firewall', 'ai_writing_detector', 'visual_layout', 'visual_critic']) kind;
 insert into measurement (post_id, platform, metric, taken_at, source, value, not_measured_reason)
 select p.id, p.platform, r.metric, p.published_at + make_interval(hours => r.hours), 'example_source', r.value,
 	case when r.value is null then 'Example: no number came back' end
@@ -603,6 +613,7 @@ const STAMPED = [
 	"post_text",
 	"post_media",
 	"post_review",
+	"post_visual_revision",
 	"measurement",
 	"deal_todo_progress",
 	"deal_town_history",
@@ -1700,6 +1711,10 @@ const RULES: Record<string, Case[]> = {
 	"the engine holds only posts scheduled from its account's engine_publishes_from, and none means never":
 		[
 			[
+				`update social_account set engine_publishes_from = null where id = '${LINKEDIN}'`,
+				notGranted("social_account"),
+			],
+			[
 				`insert into social_account (platform, owner_party_id, handle, engine_publishes_from)
 				values ('facebook', '${USER}', 'example-page', now())`,
 				notGranted("social_account"),
@@ -1752,7 +1767,7 @@ const RULES: Record<string, Case[]> = {
 			["update post_text set body = 'Example'", notGranted("post_text")],
 			["delete from post_text", notGranted("post_text")],
 		],
-	"a post's media fit its format, in order, are the files' own type, and never change":
+	"a post's media fit its format, in order, are the files' own type, and change only by a new file":
 		[
 			[
 				newMedium({ post_id: post(5), format: "text" }),
@@ -2550,12 +2565,11 @@ const OWNER_RULES: Record<string, Case[]> = {
 			"post_review_in_window",
 		],
 	],
-	"the engine claims no post once its account's engine_publishes_from moves past it":
+	"an account cannot move its cut-over past an Engine post waiting to be claimed":
 		[
 			[
-				`update social_account set engine_publishes_from = '2026-07-01' where id = '${LINKEDIN}';
-			set local role engine; ${CLAIM}`,
-				"post_engine_publishes_from",
+				`update social_account set engine_publishes_from = '2026-07-01' where id = '${LINKEDIN}'`,
+				"social_account_one_publisher",
 			],
 		],
 	"a platform offers formats from the known lists, each once": [
@@ -2589,8 +2603,17 @@ const OWNER_RULES: Record<string, Case[]> = {
 };
 // What the engine may change; every other column, and every row of history, stays as stored.
 const CHANGEABLE: Record<string, string[]> = {
+	ad: [
+		"final_at",
+		"launch_claimed_at",
+		"launch_claimed_until",
+		"reason",
+		"status",
+	],
+	ad_control: ["outcome", "settled_at"],
 	claude_proposal: ["status"],
 	corporate_vendor: ["promoted_party_id"],
+	marketing_inquiry: ["party_id"],
 	knowledge_revision: [
 		"age_band",
 		"amount",
@@ -2661,6 +2684,13 @@ const CHANGEABLE: Record<string, string[]> = {
 	],
 	deal_client_website_attempt: ["failed_attempts", "window_started_at"],
 	calendar_agenda: ["observed_at", "snapshot"],
+	calendar_occurrence: [
+		"ends_at",
+		"observed_at",
+		"revision",
+		"starts_at",
+		"status",
+	],
 	invoice_email: ["deal_id", "payment_id", "status"],
 	suite: ["area_basis", "area_sf", "condition", "floor", "label"],
 	space_need: [
@@ -2754,7 +2784,13 @@ const CHANGEABLE: Record<string, string[]> = {
 		"working_slot",
 	],
 	doc_email_draft: ["approval_id", "body", "recipients", "subject", "version"],
-	doc_conversation: ["owner_user_id"],
+	doc_conversation: [
+		"archived_at",
+		"owner_user_id",
+		"pinned_at",
+		"seen_at",
+		"title",
+	],
 	doc_skill_session: ["completed_at", "completed_position"],
 	follow_up_dispatch: ["paused", "retry_at"],
 	doc_judgment_job: [
@@ -2985,8 +3021,62 @@ const CHANGEABLE: Record<string, string[]> = {
 	email: ["authored", "history"],
 	social_account: ["handle", "platform_account_id"],
 	idea: ["angle", "hook", "pillar"],
-	design_template: ["name"],
-	post: ["platform_post_id", "published_at", "reason", "status"],
+	design_template: ["is_approved", "name"],
+	post: [
+		"paused_at",
+		"platform_post_id",
+		"published_at",
+		"reason",
+		"scheduled_at",
+		"status",
+	],
+	post_media: ["content_type", "document_id"],
+	post_visual_revision: [
+		"annotations",
+		"document_id",
+		"note",
+		"replaced_document_id",
+		"requested_at",
+		"requested_by_user_id",
+		"resolved_at",
+		"status",
+	],
+	territory_radar_delivery: [
+		"attempts",
+		"claimed_at",
+		"failure_kind",
+		"sent_at",
+		"status",
+	],
+	territory_radar_item: [
+		"category",
+		"confidence",
+		"corridor",
+		"jurisdiction",
+		"last_run_id",
+		"location_text",
+		"market_id",
+		"previous_stage",
+		"published_at",
+		"relevance",
+		"signal_tier",
+		"source_name",
+		"source_url",
+		"stage",
+		"stage_changed_at",
+		"story_key",
+		"summary",
+		"title",
+		"updated_at",
+	],
+	territory_radar_partner_state: ["state", "updated_at"],
+	territory_radar_source: [
+		"items_last_run",
+		"last_error_kind",
+		"last_ok_at",
+		"last_run_id",
+		"last_status",
+	],
 };
 // Columns the engine leaves to their default when it adds a row.
 const STAMP_COLUMNS = [
@@ -3172,6 +3262,7 @@ const DEFAULTED: Record<string, string[]> = {
 		"changed_by_user_id",
 		"changed_for_user_id",
 		"engine_publishes_from",
+		"x_owned_by_partner",
 	],
 	partner_ask: [
 		"created_at",
@@ -3219,6 +3310,9 @@ const REMOVABLE = [
 	"knowledge_source",
 	"knowledge_supersession",
 	"playbook_step",
+	"post_handoff",
+	"post_visual_revision",
+	"territory_radar_partner_state",
 ];
 
 // Each case runs in a transaction it rolls back, so a broken rule leaves nothing behind.
@@ -4855,6 +4949,52 @@ for (const [rule, cases] of Object.entries(RULES))
 for (const [rule, cases] of Object.entries(OWNER_RULES))
 	test(rule, () => asOwner(cases));
 
+const RADAR_TABLES = [
+	"territory_radar_delivery",
+	"territory_radar_item",
+	"territory_radar_partner_state",
+	"territory_radar_run",
+	"territory_radar_snapshot",
+	"territory_radar_source",
+];
+
+test("the partner reader can read all radar tables and the radar jobs are registered", async () => {
+	const reader = await connect("engine_reader");
+	try {
+		for (const table of RADAR_TABLES) {
+			await reader.query(`select * from next.${table} limit 1`);
+			const { rows } = await reader.query(
+				`select has_any_column_privilege($1, 'insert') as insert,
+					has_any_column_privilege($1, 'update') as update,
+					has_table_privilege($1, 'delete') as delete,
+					has_table_privilege($1, 'truncate') as truncate`,
+				[`next.${table}`],
+			);
+			assert.deepEqual(
+				rows,
+				[
+					{
+						insert: false,
+						update: false,
+						delete: false,
+						truncate: false,
+					},
+				],
+				table,
+			);
+		}
+	} finally {
+		await reader.end();
+	}
+	const { rows: jobs } = await db.query(`
+		select slug, label from next.job
+		where slug in ('territory_radar', 'territory_radar_mail') order by slug`);
+	assert.deepEqual(jobs, [
+		{ slug: "territory_radar", label: "Territory Radar collector" },
+		{ slug: "territory_radar_mail", label: "Territory Radar Monday email" },
+	]);
+});
+
 test("the engine adds, changes and removes only what its grants name, and empties no table", async () => {
 	const { rows } = await db.query(
 		`select c.relname as table,
@@ -4875,9 +5015,12 @@ test("the engine adds, changes and removes only what its grants name, and emptie
 			table,
 			changeable: CHANGEABLE[table] ?? null,
 			addable: ![
+				"ad_spend_ceiling",
 				"census_county",
+				"brand_term",
 				"corporate_vendor",
 				"corporate_vendor_category",
+				"deal_invoice",
 				"deal_open_name",
 				"deal_plan_date",
 				"deal_todo_progress",
@@ -4892,6 +5035,7 @@ test("the engine adds, changes and removes only what its grants name, and emptie
 				"email_template_trigger",
 				"email_template_variant",
 				"invoice_mailbox",
+				"inquiry_offer",
 				"imported_automatic_phase_move",
 				"imported_change",
 				"imported_deal_board",
@@ -4906,6 +5050,7 @@ test("the engine adds, changes and removes only what its grants name, and emptie
 				"change",
 				"platform_metric",
 				"platform_format",
+				"rotation_rule",
 				"practice_type",
 				"relationship_level",
 				"reply_draft_sent_capture",
@@ -4916,6 +5061,7 @@ test("the engine adds, changes and removes only what its grants name, and emptie
 				"company_document_template",
 				"knowledge_topic",
 				"practice_stage",
+				"territory_radar_source",
 				"workflow",
 			].includes(table),
 			defaulted: DEFAULTED[table] ?? null,
@@ -4923,6 +5069,32 @@ test("the engine adds, changes and removes only what its grants name, and emptie
 			emptied: false,
 		})),
 	);
+});
+
+test("live records grant only the capture writes and reader access", async () => {
+	const { rows } = await db.query(`
+		select
+			has_table_privilege('engine', 'call_purpose', 'insert') as purpose_insert,
+			has_table_privilege('engine', 'call_purpose', 'select') as purpose_read,
+			has_table_privilege('engine_reader', 'call_purpose', 'select') as reader_purpose_read,
+			has_any_column_privilege('engine_reader', 'call_purpose', 'insert') as reader_purpose_insert,
+			has_table_privilege('engine_reader', 'calendar_occurrence', 'select') as reader_occurrence_read,
+			has_any_column_privilege('engine_reader', 'calendar_occurrence', 'update') as reader_occurrence_update,
+			has_function_privilege('engine', 'propose_critical_dates(uuid)', 'execute') as engine_propose,
+			has_function_privilege('engine_reader', 'propose_critical_dates(uuid)', 'execute') as reader_propose
+	`);
+	assert.deepEqual(rows, [
+		{
+			purpose_insert: true,
+			purpose_read: false,
+			reader_purpose_read: true,
+			reader_purpose_insert: false,
+			reader_occurrence_read: true,
+			reader_occurrence_update: false,
+			engine_propose: true,
+			reader_propose: false,
+		},
+	]);
 });
 
 test("the deal reader can form the website link but cannot read its password verifier", () =>
@@ -5736,6 +5908,26 @@ test("an account's engine_publishes_from waits while the engine claims one of it
 	}
 });
 
+test("a Blotato save holds the account even before it cuts over", async () => {
+	const [engine, owner] = [await connect(), await connect("none")];
+	try {
+		await engine.query(
+			`begin; ${newPost({ social_account_id: X, platform: "x", external_publisher: "blotato" })}`,
+		);
+		await assert.rejects(
+			owner.query(
+				"select from social_account where id = $1 for no key update nowait",
+				[X],
+			),
+			{ code: "55P03" },
+		);
+	} finally {
+		await engine.query("rollback");
+		await engine.end();
+		await owner.end();
+	}
+});
+
 test("posts compare at day 7, best and worst per account", async () => {
 	const ranked = (
 		n: number,
@@ -6229,6 +6421,8 @@ const MERGE_KEYS = [
 	"lead_email_attention_pkey",
 	"lead_email_source_activity_id_party_id_key",
 	"lead_stage_move_party_id_from_stage_to_stage_activity_id_key",
+	"marketing_attribution_pkey",
+	"metric_sync_source_run_on_owner_party_id_key",
 	"national_account_pkey",
 	"next_step_id_party_id",
 	"next_step_one_open_per_owner",
@@ -7757,7 +7951,7 @@ test("lease and LOI dates are repeatable proposals, then a user's confirmation s
 		await db.query(`${newLease({ rent_starts_on: "2026-07-01" })}; ${newOption()};
 			insert into offer (deal_id, property_id, round, from_party_id, from_role, offered_at, expires_on)
 			values ('${DEAL}', '${PROPERTY}', 4, '${CLIENT}', 'client', now(), '2026-06-10');
-			select propose_critical_dates('${DEAL}'); select propose_critical_dates('${DEAL}')`);
+			set local role engine; select propose_critical_dates('${DEAL}'); select propose_critical_dates('${DEAL}'); reset role`);
 		assert.deepEqual(
 			(
 				await db.query(
@@ -7765,6 +7959,11 @@ test("lease and LOI dates are repeatable proposals, then a user's confirmation s
 				)
 			).rows,
 			[
+				{
+					kind: "lease_commencement",
+					status: "proposed",
+					due_on: "2026-07-01",
+				},
 				{ kind: "lease_end", status: "proposed", due_on: "2033-06-30" },
 				{ kind: "loi_expiry", status: "proposed", due_on: "2026-06-10" },
 				{ kind: "option_notice", status: "proposed", due_on: "2032-12-31" },
@@ -7785,6 +7984,37 @@ test("lease and LOI dates are repeatable proposals, then a user's confirmation s
 				confirmed_now: true,
 			},
 		]);
+		const successor = id(701);
+		await db.query(
+			`${newLease({
+				id: successor,
+				version: 2,
+				offer_id: null,
+				commencement_on: "2026-08-01",
+			})}; set local role engine; select propose_critical_dates('${DEAL}'); reset role`,
+		);
+		assert.deepEqual(
+			(
+				await db.query(`select lease_version_id, due_on::text, status, confirmed_by_user_id, resolution_reason
+				from critical_date where kind = 'lease_commencement' order by due_on`)
+			).rows,
+			[
+				{
+					lease_version_id: LEASE,
+					due_on: "2026-07-01",
+					status: "done",
+					confirmed_by_user_id: USER,
+					resolution_reason: "Example completed",
+				},
+				{
+					lease_version_id: successor,
+					due_on: "2026-08-01",
+					status: "proposed",
+					confirmed_by_user_id: null,
+					resolution_reason: null,
+				},
+			],
+		);
 	});
 });
 
@@ -7866,7 +8096,6 @@ const COMMISSION_REFUSALS: Record<string, Case[]> = {
 	],
 	"payments never add up to more than the gross, checked when the change is saved": [
 		[`${COMMISSION}; ${payment({ amount: 6000 })}; ${payment({})}; ${CHECK_AT_COMMIT}`, "commission_payments_within_gross"],
-		[`insert into commission (deal_id, expected) values ('${DEAL}', 10000); ${payment({})}; ${CHECK_AT_COMMIT}`, "commission_payments_within_gross"],
 		[`${COMMISSION}; ${payment({})}; update commission set gross = 4000; ${CHECK_AT_COMMIT}`, "commission_payments_within_gross"],
 	],
 	"others' shares go to a person or company, by kind, and never add up to more than the whole": [
@@ -9575,7 +9804,6 @@ const INVOICE_REFUSALS: Case[] = [
 	[`${INVOICE_SETUP}; ${invoiceEmail({email_date: '2026-03-01'})}`, 'invoice_email_date_matches_time'],
 	[`${INVOICE_SETUP}; ${invoiceEmail({occurred_at: '-infinity'})}`, 'invoice_email_date_matches_time'],
 	[`${INVOICE_SETUP}; ${invoiceEmail()}; ${payment({id: id(983)})}; ${asJob("lead_stage")}; ${APPLY_INVOICE}`, 'invoice_email_needs_user'],
-	[`${INVOICE_SETUP}; ${invoiceEmail()}; ${payment({id: id(983), invoiced_on: '2026-03-01'})}; ${asJob("lead_stage")}; ${APPLY_INVOICE}`, 'invoice_email_needs_user'],
 	[`${payment({id: INVOICE_PAYMENT, deal_id: LENDER_DEAL, amount: 500})}; ${invoiceEmail({deal_id: LENDER_DEAL})}; ${APPLY_INVOICE}`, 'invoice_email_needs_prior_phase'],
 	[`${INVOICE_SETUP}; insert into invoice_email (status) values ('applied')`, notGranted('invoice_email')],
 	[`${INVOICE_SETUP}; ${invoiceEmail()}; ${invoiceEmail({id: id(982)})}`, "invoice_email_evidence_ref_key"],
@@ -9687,11 +9915,11 @@ test("a direct user resolves doubtful evidence and undo restores the payment's p
 	});
 });
 
-test("a user dates a later payment and the deal reads its earliest invoice", async () => {
+test("a job dates a later payment and the deal reads its earliest invoice", async () => {
 	await rolledBack(async () => {
 		await db.query(`${INVOICE_SETUP}; ${payment({ id: id(983), invoiced_on: "2026-03-01" })};
 			${invoiceEmail({ client_name: null, property_address: "  100 EXAMPLE Way,   Springfield ", deal_name: " example DENTAL Springfield deal " })};
-			${asUser(USER)}; ${APPLY_INVOICE}; ${CHECK_AT_COMMIT}`);
+			${asJob("lead_stage")}; ${APPLY_INVOICE}; ${CHECK_AT_COMMIT}`);
 		assert.equal(
 			(
 				await db.query(
@@ -9912,7 +10140,7 @@ test("invoice matching and payment checks cannot straddle a user's transaction",
 			insert into deal_party (deal_id, party_id, role) values ('${deal}', '${client}', 'client');
 			insert into commission (deal_id, gross) values ('${deal}', 1000);
 			${payment({ id: selected, deal_id: deal, amount: 500 })};
-			${payment({ id: other, deal_id: deal, amount: 500, invoiced_on: "2026-03-01" })};
+			${payment({ id: other, deal_id: deal, amount: 500 })};
 			insert into deal_phase_change values ('${deal}', '2026-03-01', 'legal', 'Example prior phase');
 			${invoiceEmail({ deal_id: deal, payment_id: selected, deal_name: "Example Snapshot Deal", client_name: "Example Invoice Client" })};
 			create function pause_mailbox_test() returns boolean language plpgsql as $$

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { PHASES } from "./deal-plan-model.ts";
 
 type Length = {
@@ -13,6 +13,7 @@ type Length = {
 export const savePlanChange = (request: typeof fetch, path: string, body: object) =>
   request(`/api/engine/${path}`, {
     method: "POST",
+    signal: AbortSignal.timeout(15_000),
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ idempotency_key: crypto.randomUUID(), ...body }),
   });
@@ -37,10 +38,13 @@ export function TypicalLengths({
   const [saving, setSaving] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
-    void request(`/api/engine/typical-lengths?deal_kind=${encodeURIComponent(kind)}`, { signal: controller.signal })
+    void request(`/api/engine/typical-lengths?deal_kind=${encodeURIComponent(kind)}`, {
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]),
+    })
       .then(async (response) => {
         if (!response.ok) throw new Error();
         const body: { items: Length[] } = await response.json();
+        if (controller.signal.aborted) return;
         setItems(body.items);
         setStatus(body.items.length ? "" : "No typical lengths for this deal kind.");
       })
@@ -81,45 +85,50 @@ export function TypicalLengths({
 
   return (
     <section className="deal-plan-details deal-plan-lengths" aria-label="Typical lengths">
-      <button type="button" className="btn btn-quiet" aria-label="Close typical lengths" onClick={close}>
-        ×
-      </button>
-      <h3>Typical lengths</h3>
-      <p role="status">{status}</p>
+      <header>
+        <h3>Typical lengths</h3>
+        <button type="button" className="btn btn-quiet" aria-label="Close typical lengths" onClick={close}>
+          ×
+        </button>
+      </header>
+      {status && <p role="status">{status}</p>}
       {items.map((item, index) => (
-        <div className="deal-plan-length" key={item.todo}>
+        <Fragment key={item.todo}>
           {item.phase && item.phase !== items[index - 1]?.phase && <h4>{PHASES[item.phase]}</h4>}
           <form
+            className="deal-plan-length"
             onSubmit={(event) => {
               event.preventDefault();
               void setDays(item, Number(new FormData(event.currentTarget).get("days")));
             }}
           >
-            <label>
-              {item.label}
-              <input
-                aria-label={`${item.label} days`}
-                name="days"
-                type="number"
-                min="1"
-                max="2147483647"
-                step="1"
-                required
-                key={item.base_version}
-                defaultValue={item.days}
-                disabled={!canSave || saving}
-              />
-            </label>
+            <label htmlFor={`typical-days-${item.todo}`}>{item.label}</label>
+            <input
+              id={`typical-days-${item.todo}`}
+              aria-label={`${item.label} days`}
+              name="days"
+              type="number"
+              min="1"
+              max="2147483647"
+              step="1"
+              required
+              key={item.base_version}
+              defaultValue={item.days}
+              disabled={!canSave || saving}
+            />
             {canSave && (
-              <button type="submit" disabled={saving}>
+              <button className="btn" type="submit" disabled={saving}>
                 Save
               </button>
             )}
             {item.measured_days !== null && (
-              <span>
-                {item.measured_days} days across {item.measured_count} deals
+              <div className="deal-plan-measured">
+                <span>
+                  Measured: {item.measured_days}d across {item.measured_count} deals
+                </span>
                 {canSave && (
                   <button
+                    className="btn btn-quiet"
                     type="button"
                     disabled={saving}
                     onClick={() => void setDays(item, item.measured_days ?? item.days)}
@@ -127,10 +136,10 @@ export function TypicalLengths({
                     Use measured
                   </button>
                 )}
-              </span>
+              </div>
             )}
           </form>
-        </div>
+        </Fragment>
       ))}
     </section>
   );

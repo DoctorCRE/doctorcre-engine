@@ -1,0 +1,53 @@
+[
+	{
+		"id": 1001,
+		"eventName": "Development Review Committee",
+		"startDateTime": "2027-01-06T19:00:00Z",
+		"categoryId": 39,
+		"publishedFiles": [
+			{
+				"fileId": 51,
+				"type": "Agenda",
+				"streamUrl": "https://records.example.test/stream/51"
+			},
+			{
+				"fileId": 52,
+				"type": "Agenda Packet",
+				"streamUrl": "https://records.example.test/stream/52"
+			}
+		]
+	},
+	{
+		"id": 1002,
+		"eventName": "Board of County Commissioners",
+		"startDateTime": "2027-01-07T15:00:00Z",
+		"categoryId": 26,
+		"publishedFiles": [
+			{
+				"fileId": 61,
+				"type": "Agenda",
+				"streamUrl": "https://records.example.test/stream/61"
+			}
+		]
+	},
+	{
+		"id": 1003,
+		"eventName": "Planning Board",
+		"startDateTime": "2027-01-05T22:00:00Z",
+		"categoryId": 32,
+		"publishedFiles": []
+	},
+	{
+		"id": 1004,
+		"eventName": "Planning Board",
+		"startDateTime": "2027-01-12T22:00:00Z",
+		"categoryId": 32,
+		"publishedFiles": [
+			{
+				"fileId": 71,
+				"type": "Agenda",
+				"streamUrl": "https://records.example.test/stream/71"
+			}
+		]
+	}
+]

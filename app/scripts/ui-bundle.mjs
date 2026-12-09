@@ -2,6 +2,7 @@ import { build, transform } from "esbuild";
 import { readFile } from "node:fs/promises";
 import { posix } from "node:path";
 import { fileURLToPath } from "node:url";
+import { getSystemErrorMap } from "node:util";
 
 // React islands compile to browser modules with a shared runtime. The island
 // sources are read through readSource, so an artifact verified from committed
@@ -10,9 +11,12 @@ import { fileURLToPath } from "node:url";
 export const UI_SOURCE = "src/ui";
 export const SHARED_SOURCE = "../shared";
 export const isSharedSource = path => path.startsWith(`${SHARED_SOURCE}/`) && path.endsWith('.ts');
+export const PORTAL_DEAL = "src/portal/deal-client.ts";
+export const PORTAL_DEAL_ASSET = "js/ui-client-portal-deal.generated.js";
 export const UI_SOURCE_EXTRAS = new Set([
   'js/boot-mode.js', 'js/business-date.js', 'js/routes.js', 'js/read-budget.mjs',
   'js/email-action-receipt.mjs', 'js/visibility-poll.mjs', 'js/read-on-resume.mjs',
+  PORTAL_DEAL, "src/portal/documents.ts", "src/portal/home.ts", "src/portal/messages.ts",
   'js/toast.js', 'js/touch-layout.js', 'contracts/client-needs.v1.json',
 ]);
 const UI_ENTRY = `${UI_SOURCE}/index.tsx`;
@@ -20,13 +24,16 @@ const INSTALL = fileURLToPath(new URL("../", import.meta.url));
 
 export const FORM_ENTRY = `${UI_SOURCE}/deal-room-forms.tsx`;
 export const UI_ENTRIES = {
+  'ui-dom': 'dom',
   'ui-record-contracts': 'record-contracts',
   'ui-lead-reachability': 'lead-reachability',
+  'ui-bivariate-palette': 'bivariate-palette',
   'ui-tour-coordinate-review': 'tour-coordinate-review',
   'ui-tour-navigation': 'tour-navigation',
   'ui-tour-stop-drag': 'tour-stop-drag',
   'ui-broker-cheat-sheet': 'broker-cheat-sheet',
   'ui-phone-push': 'phone-push',
+  'ui-app-status': 'app-status',
   'ui-phone-call-recovery': 'phone-call-recovery',
   'ui-doc-link-settings': 'doc-link-settings',
   'ui-sign-ins': 'sign-ins',
@@ -49,10 +56,10 @@ export const UI_ENTRIES = {
   'ui-relationship-shapes': 'relationship-shapes',
   'ui-card-menu': 'card-quick-menu',
   'ui-directory-selection': 'directory-selection',
-  'ui-saved-list-views': 'saved-list-views',
   'ui-note-bullets': 'note-bullets',
   'ui-card-due': 'card-due',
   'ui-scroll-thumb': 'scroll-thumb',
+  'ui-scroll-motion': 'scroll-motion',
   'ui-new-version': 'new-version',
   'ui-live-channel': 'live-channel',
   'ui-quick-add': 'quick-add',
@@ -69,9 +76,10 @@ export const UI_ENTRIES = {
   'ui-deals-board-controls': 'deals-board-controls',
   'ui-automatic-phase-undo': 'automatic-phase-undo',
   'ui-agenda': 'deal-room-agenda',
-  'ui-monday-review': 'monday-review',
+  'ui-monday-review-page': 'monday-review-page',
   'ui-lead-opportunity-timing': 'lead-opportunity-timing',
   'ui-lead-research': 'lead-research',
+  'ui-lead-inquiries': 'lead-inquiries',
   'ui-lead': 'lead-guidance',
   'ui-ideal-client-profile': 'ideal-client-profile',
   'ui-vendor-meetings': 'vendor-meetings',
@@ -79,6 +87,7 @@ export const UI_ENTRIES = {
   'ui-deal-documents': 'deal-documents',
   'ui-doc-chat': 'doc-chat',
   'ui-knowledge': 'knowledge',
+  'ui-marketing': 'marketing',
   'ui-workflow-todo': 'workflow-todo',
   'ui-deal-playbook': 'deal-playbook',
   'ui-checklist': 'deal-checklist',
@@ -88,8 +97,10 @@ export const UI_ENTRIES = {
   'ui-client-deals': 'client-deals',
   'ui-vendor-relationships': 'vendor-relationships',
   'ui-deal-client-portal': 'deal-client-portal',
+  'ui-client-portal-sign-in': 'client-portal/sign-in',
   'ui-timeline': 'timeline',
   'ui-deal-plan': 'deal-plan',
+  'ui-commission-installment': 'commission-installment',
   'ui-page-placeholders': 'page-placeholders',
   'ui-deal-tours': 'deal-tours',
   'ui-deal-tour-plans': 'deal-tour-plans',
@@ -98,6 +109,7 @@ export const UI_ENTRIES = {
   'ui-deal-activity': 'deal-activity',
   'ui-send-outcome': 'send-outcome',
   'ui-deal-overview-side': 'deal-overview-side',
+  'ui-deal-command-center': 'deal-command-center',
   'ui-home-today': 'home/today-panel',
   'ui-step-repeat': 'step-repeat',
   'ui-step-item-progress': 'step-item-progress',
@@ -126,6 +138,7 @@ export async function uiAssets(readSource) {
     splitting: true, outdir: 'js', entryNames: '[name].generated', chunkNames: 'ui-shared-[hash].generated',
   });
   const assets = new Map(result.outputFiles.map(file => [posix.relative(INSTALL, file.path), Buffer.from(file.contents)]));
+  assets.set(PORTAL_DEAL_ASSET, await uiBundle(readSource, PORTAL_DEAL));
   const worker = await buildUi(readSource, { entryPoints: [`${UI_SOURCE}/worker/service-worker.ts`], format: 'iife' });
   assets.set('public-shell/sw.js', Buffer.from(worker.outputFiles[0].contents));
   return assets;
@@ -136,7 +149,13 @@ async function buildUi(readSource, options) {
     try {
       const source = await readSource(path);
       return source == null ? null : String(source);
-    } catch { return null; }
+    } catch (error) {
+      // The fixture graph signals a missing candidate with this message.
+      if (error?.code === 'ENOENT' || error?.message === `Missing generated module input ${path}`) return null;
+      const code = [...getSystemErrorMap().values()].find(([name]) => name === error?.code)?.[0];
+      console.warn('UI source read failed', code ?? (error instanceof TypeError ? 'TypeError' : 'Error'));
+      return null;
+    }
   };
   const result = await build({
     absWorkingDir: INSTALL, bundle: true, write: false, format: "esm",
@@ -149,10 +168,11 @@ async function buildUi(readSource, options) {
         const { code } = await transform(await readFile(path, "utf8"), { define: { require: "undefined" } });
         return { contents: code, loader: "js" };
       });
-      builder.onResolve({ filter: /^\.|^src\/ui\// }, async (args) => {
+      builder.onResolve({ filter: /^\.|^src\/(?:ui|portal)\// }, async (args) => {
         if (args.kind !== "entry-point" && args.namespace !== "ui-source") return undefined;
         const base = args.kind === "entry-point" ? posix.normalize(args.path)
           : posix.normalize(posix.join(posix.dirname(args.importer), args.path));
+        if (base === 'js/live-client.js') return { path: './live-client.js', external: true };
         if (UI_SOURCE_EXTRAS.has(base)) {
           const contents = await read(base);
           if (contents !== null) return { path: base, namespace: 'ui-source', pluginData: contents };

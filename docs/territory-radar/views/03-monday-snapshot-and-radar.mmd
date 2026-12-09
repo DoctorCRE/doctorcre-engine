@@ -1,0 +1,43 @@
+%%{init: {"layout": "elk", "flowchart": {"htmlLabels": false}}}%%
+flowchart TD
+	m1(["Every quarter hour"])
+	m2{{"Monday, between 6:30 a.m. and noon Central?"}}
+	m3(["Nothing happens; the database stays asleep"])
+	m4["This week's snapshot, built once"]
+	m5["Top 5 don't-miss"]
+	m6["Every area, pinned items first"]
+	m7["Rumor watch, kept apart"]
+	m8(["Partner watches, pins or dismisses"])
+	m9["Each partner's own view, dismissed items gone"]
+	m10{{"Already emailed this partner this week?"}}
+	m11(["Not sent again"])
+	m12["Email sent"]
+	m13(["Marked sent"])
+	m14["Tried again next quarter hour"]
+	m15(["Stops after three tries"])
+	m1 -->|Checks the clock| m2
+	m2 -->|No| m3
+	m2 -->|Yes| m4
+	m4 -->|Picks| m5
+	m4 -->|Groups| m6
+	m4 -->|Sets aside| m7
+	m5 --> m9
+	m6 --> m9
+	m7 --> m9
+	m8 -->|Shapes| m9
+	m9 -->|Ready| m10
+	m10 -->|Yes| m11
+	m10 -->|No| m12
+	m12 -->|Delivered| m13
+	m12 -.->|Mail service error| m14
+	m14 -.->|Third failure| m15
+	class m1,m3,m11,m13,m15 terminal
+	class m2,m10 gate
+	class m4,m9 stage
+	class m5,m6,m7,m12,m14 step
+	class m8 worker
+	classDef stage fill:#dcebf8,stroke:#315675,color:#172939
+	classDef step fill:#edf3f8,stroke:#597187,color:#172939
+	classDef worker fill:#d7f0e8,stroke:#357369,color:#172939
+	classDef gate fill:#fff0c9,stroke:#89641f,color:#172939
+	classDef terminal fill:#f0f0f0,stroke:#666666,color:#172939

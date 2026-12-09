@@ -29,18 +29,14 @@ for (const width of [390, 1280]) for (const theme of ['dark', 'light']) {
     assert.ok(actionOffset <= 160, `account action starts ${actionOffset}px into the card`);
     assert.match(await card.innerText(), /Open account/);
     await card.click();
-    await page.locator('#accountGrid').waitFor({ state: 'hidden' });
+    const board = page.locator('#accountKanban');
+    await board.waitFor();
     await shot('detail');
-    const phases = await page.locator('select[data-phase]').evaluateAll(nodes => nodes.map(node => {
-      const style = getComputedStyle(node);
-      const canvas = document.createElement('canvas');
-      const context = canvas.getContext('2d');
-      context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
-      return { label: node.selectedOptions[0].textContent, width: node.clientWidth,
-        needed: context.measureText(node.selectedOptions[0].textContent).width + 28 };
-    }));
-    assert.ok(phases.length > 0);
-    assert.ok(phases.every(phase => phase.width >= phase.needed), JSON.stringify(phases));
+    const phases = await board.locator('.account-stage h3').allTextContents();
+    assert.deepEqual(phases.map(label => label.replace(/\d+$/, '')), [
+      'Prospects', 'Research', 'Site Selection', 'Negotiating', 'Legal', 'Due Diligence', 'Closing',
+    ]);
+    assert.equal(await card.getAttribute('aria-pressed'), 'true');
     assert.equal(await page.locator('h1').count(), 1, 'the account is named once, in the top bar');
     assert.equal(await page.locator('#workspaceTitle').innerText(), accountName);
     assert.equal(await page.locator('#ownerButton').innerText(), owner);

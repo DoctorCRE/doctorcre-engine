@@ -1,17 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  attentionBreakdown,
   type BentoInboxItem,
-  dealsKpiSubtext,
   filterMoves,
+  formatCentralWeekday,
   formatFullCentralDate,
-  groupFilingRows,
+  isEmailItem,
   isReplyQueueItem,
-  movesKpiSubtext,
   movesSummary,
-  queueBreakdown,
   queueTagForItem,
+  workTagForItem,
 } from "../src/ui/home/bento.ts";
 
 const baseItem = (overrides: Partial<BentoInboxItem> = {}): BentoInboxItem => ({
@@ -28,24 +26,42 @@ test("formatFullCentralDate formats YYYY-MM-DD as full weekday with short month 
   assert.equal(formatFullCentralDate("2026-11-25"), "Wednesday, Nov 25");
 });
 
-test("filing rows group by address and keep the original cards in queue order", () => {
-  const maya = { address: "maya@example.test", name: "Maya Example" };
-  const first = { ...baseItem({ item_id: "suggestion:1" }), filingEmail: { sender: maya } };
-  const sameName = {
-    ...baseItem({ item_id: "suggestion:2" }),
-    filingEmail: { sender: { address: "other@example.test", name: maya.name } },
-  };
-  const last = {
-    ...baseItem({ item_id: "suggestion:3" }),
-    filingEmail: { sender: { address: "MAYA@example.test", name: "M. Example" } },
-  };
-  const unrelated = baseItem({ item_id: "suggestion:4", title: "Choose the deal for Maya's email" });
-  assert.deepEqual(groupFilingRows([first, sameName, unrelated, last]), [
-    { kind: "sender", sender: maya, emails: [first, last] },
-    { kind: "item", item: sameName },
-    { kind: "item", item: unrelated },
-  ]);
-  assert.deepEqual(groupFilingRows([last]), [{ kind: "item", item: last }]);
+test("formatCentralWeekday names only the weekday, since the calendar page beside it shows the month and day", () => {
+  assert.equal(formatCentralWeekday("2026-11-25"), "Wednesday");
+  assert.equal(formatCentralWeekday("2026-11-30"), "Monday");
+  assert.equal(formatCentralWeekday("not a day"), "not a day");
+});
+
+test("Home splits email items from every other item and tags each row by its kind", () => {
+  const reply = baseItem({ item_id: "reply_draft:1", kind_label: "Reply draft", title: "Send reply to Maya" });
+  const filing = { ...baseItem({ item_id: "suggestion:1", title: "Pick the deal" }), filingEmail: true as const };
+  const doc = baseItem({ item_id: "suggestion:2", kind_label: "Suggestion", title: "Update the lease term" });
+  assert.equal(isEmailItem(reply), true);
+  assert.equal(isEmailItem(filing), true);
+  assert.equal(isEmailItem(doc), false);
+  assert.equal(isEmailItem({ ...doc, source_type: "email_proposal" }), true);
+  assert.deepEqual(queueTagForItem(filing, "Dell"), { label: "File email", tone: "file" });
+  // "file" inside a word is no filing.
+  const notice = baseItem({
+    item_id: "notification:1",
+    kind_label: "Knowledge",
+    title: "Recheck the town for Sample profile",
+  });
+  assert.equal(isEmailItem(notice), false);
+  assert.deepEqual(queueTagForItem(notice, "Dell"), { label: "Doc", tone: "doc" });
+  assert.equal(isEmailItem(baseItem({ item_id: "suggestion:3", title: "File the sample lease" })), true);
+
+  assert.deepEqual(workTagForItem(doc, "Dell", "inbox"), { label: "Doc", tone: "doc" });
+  assert.deepEqual(workTagForItem(baseItem({ days_late: 2 }), "Dell", "reminders"), {
+    label: "Overdue",
+    tone: "danger",
+  });
+  assert.deepEqual(workTagForItem(baseItem({ kind_label: "Call follow-up" }), "Dell", "reminders"), {
+    label: "Call",
+    tone: "call",
+  });
+  assert.deepEqual(workTagForItem(baseItem(), "Dell", "reminders"), { label: "Next step", tone: "step" });
+  assert.deepEqual(workTagForItem(baseItem(), "Dell", "waiting"), { label: "Waiting", tone: "waiting" });
 });
 
 test("queueTagForItem classifies replies, partner asks, failed deliveries, filing, and Doc items", () => {
@@ -123,15 +139,6 @@ test("queueTagForItem classifies replies, partner asks, failed deliveries, filin
   });
 });
 
-test("queueBreakdown omits zero counts and includes meeting outcomes under Doc", () => {
-  const items = [
-    baseItem({ kind_label: "Reply draft" }),
-    baseItem({ kind_label: "Suggestion", title: "Confirm deal for Sam" }),
-  ];
-  assert.equal(queueBreakdown(items, "Dell", 1), "1 reply ready · 1 file email · 1 Doc");
-  assert.equal(queueBreakdown([], "Joe", 0), "");
-});
-
 test("movesSummary and filterMoves separate late, today, no date, and >14d folded items", () => {
   const items = [
     baseItem({ item_id: "a", days_late: 3, due_on: "2026-11-27" }),
@@ -142,7 +149,6 @@ test("movesSummary and filterMoves separate late, today, no date, and >14d folde
   ];
   const summary = movesSummary(items);
   assert.deepEqual(summary, { total: 5, late: 2, today: 1, undated: 1, folded: 1 });
-  assert.equal(movesKpiSubtext(summary), "2 late · 1 no date · 1 >2w late");
   assert.deepEqual(
     filterMoves(items, "all", false).map((item) => item.item_id),
     ["a", "b", "d", "e"],
@@ -163,14 +169,4 @@ test("movesSummary and filterMoves separate late, today, no date, and >14d folde
     filterMoves(items, "no_date", false).map((item) => item.item_id),
     ["e"],
   );
-});
-
-test("attentionBreakdown and dealsKpiSubtext omit zeroes cleanly", () => {
-  assert.equal(attentionBreakdown(6, 2), "2 missing next step · 4 need attention");
-  assert.equal(attentionBreakdown(2, 1), "1 missing next step · 1 needs attention");
-  assert.equal(attentionBreakdown(1, 0), "1 needs attention");
-  assert.equal(attentionBreakdown(0, 0), "");
-  assert.equal(dealsKpiSubtext(4, 3), "4 parked · 3 need attention");
-  assert.equal(dealsKpiSubtext(0, 1), "1 needs attention");
-  assert.equal(dealsKpiSubtext(0, 0), "Open Deals board");
 });

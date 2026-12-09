@@ -12,7 +12,6 @@ Object.defineProperty(globalThis, "HTMLRewriter", { configurable: true, value: F
 const CSRF = "synthetic-host-mount-csrf";
 const DEAL_ID = "00000000-0000-4000-8000-00000000a101";
 const STEP_ID = "00000000-0000-4000-8000-00000000a102";
-const RECEIPT_ID = "00000000-0000-4000-8000-00000000a103";
 
 function visitSnapshot(kind: "deal" | "vendor", id: string, changeId: string) {
   return {
@@ -134,12 +133,11 @@ test("Settings mounts contract-date reminder settings and saves with verified CS
   assert.equal(saves[0]?.csrf, CSRF);
 });
 
-test("Deal page mounts Since last visit on Overview and lazy-mounts Field history with restore reload", async (t) => {
+test("Deal page mounts Since last visit on Overview, highlights the changed owner and never reads field history", async (t) => {
   const visitCalls: string[] = [];
   let dealReads = 0;
-  let dealName = "Example Oak Dental";
+  const dealName = "Example Oak Dental";
   let fieldHistoryReads = 0;
-  const restorePosts: { csrf: string | null; body: unknown }[] = [];
 
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),
@@ -190,59 +188,7 @@ test("Deal page mounts Since last visit on Overview and lazy-mounts Field histor
             if (request.method === "GET") return Response.json(visitSnapshot("deal", DEAL_ID, "15"));
             if (request.method === "POST") return Response.json(visitAck("deal", DEAL_ID, "15"));
           }
-          if (pathname === `/api/engine/deals/${DEAL_ID}/field-history`) {
-            fieldHistoryReads += 1;
-            return Response.json({
-              deal_id: DEAL_ID,
-              fields: [
-                {
-                  field: "name",
-                  current_value: dealName,
-                  current_version: dealName === "Example Oak Dental" ? 5 : 6,
-                  history: [
-                    {
-                      source_kind: "change",
-                      change_id: "14",
-                      action: "update",
-                      changed_at: "2026-11-28T15:00:00.000Z",
-                      who: "Dell",
-                      job: null,
-                      source: { kind: "partner_edit" },
-                      before: { known: true, value: "Example Cedar Dental" },
-                      after: { known: true, value: "Example Oak Dental" },
-                      restorable: true,
-                    },
-                  ],
-                },
-              ],
-              recent_restores: [],
-            });
-          }
-          if (pathname === `/api/engine/deals/${DEAL_ID}/field-restore`) {
-            restorePosts.push({ csrf: request.headers.get("x-carr-csrf"), body: await request.json() });
-            dealName = "Example Cedar Dental";
-            return Response.json({
-              receipt_id: RECEIPT_ID,
-              deal_id: DEAL_ID,
-              kind: "restore",
-              source: "restore",
-              change_id: 20,
-              historical_source: { kind: "change", ref: "14" },
-              actor: "joe",
-              who: "Joe",
-              restored_at: "2026-11-29T16:05:00.000Z",
-              undo_expires_at: "2026-12-06T16:05:00.000Z",
-              fields: [
-                {
-                  field: "name",
-                  before: "Example Oak Dental",
-                  after: "Example Cedar Dental",
-                  before_version: 5,
-                  after_version: 6,
-                },
-              ],
-            });
-          }
+          if (pathname === `/api/engine/deals/${DEAL_ID}/field-history`) fieldHistoryReads += 1;
           return Response.json({ error: "not_found" }, { status: 404 });
         },
       },
@@ -260,21 +206,13 @@ test("Deal page mounts Since last visit on Overview and lazy-mounts Field histor
   await expect(visitBanner).toContainText("Since your last visit");
   await expect(visitBanner).toContainText("1 change");
   await expect.poll(() => visitCalls).toEqual(["GET", "POST"]);
+  await expect(
+    page.locator('#recordPanel [data-slv-field="owner_user_id"][data-since-last-visit-changed]').first(),
+  ).toBeVisible();
 
-  assert.equal(fieldHistoryReads, 0, "Field history stays lazy until opened");
-  await page.locator("#dealFieldHistoryDetails > summary").click();
-  const historyRegion = page.getByRole("region", { name: "Deal field history" });
-  await expect(historyRegion).toBeVisible();
-  await expect.poll(() => fieldHistoryReads).toBe(1);
-
-  const readsBeforeRestore = dealReads;
-  await historyRegion.getByRole("button", { name: "Restore Example Cedar Dental" }).click();
-  await historyRegion.getByRole("button", { name: /Review restore/i }).click();
-  await historyRegion.getByRole("button", { name: /Confirm restore/i }).click();
-  await expect(historyRegion.getByText("Restored 1 field.")).toBeVisible();
-  assert.equal(restorePosts.length, 1);
-  assert.equal(restorePosts[0]?.csrf, CSRF);
-  await expect.poll(() => dealReads).toBeGreaterThan(readsBeforeRestore);
+  // Field history is not part of the deal page.
+  assert.equal(await page.locator("#dealFieldHistoryDetails").count(), 0);
+  assert.equal(fieldHistoryReads, 0);
 });
 
 test("Calendar List and Vendors side panels defer Since last visit until visible (Q08)", async (t) => {
@@ -297,7 +235,7 @@ test("Calendar List and Vendors side panels defer Since last visit until visible
           if (url.pathname === "/api/engine/calendar/list") {
             const item = {
               id: STEP_ID,
-              source_kind: "next_step",
+              source_kind: "critical_date",
               owner: "joe",
               title: "Confirm signage dimensions",
               instruction: "Check sign dimensions with landlord",
@@ -309,7 +247,7 @@ test("Calendar List and Vendors side panels defer Since last visit until visible
               group_key: "2026-12-03",
               group_label: "Thu, Dec 3",
               beside: `deal:${DEAL_ID}`,
-              beside_source: `next_step:${STEP_ID}`,
+              beside_source: `critical_date:${STEP_ID}`,
               open_url: `/deals?deal=${DEAL_ID}`,
             };
             return Response.json({
@@ -370,154 +308,6 @@ test("Calendar List and Vendors side panels defer Since last visit until visible
   await expect.poll(() => vendorVisitCalls).toEqual(["GET", "POST"]);
   await page.locator("#recordClose").click();
   await expect(page.locator("#recordPanel")).toBeHidden();
-});
-
-test("Deal Field History resolves UUID owner_user_id and market_id labels and Overview highlights changed fields", async (t) => {
-  const joeId = "00000000-0000-4000-8000-00000000b101";
-  const dellId = "00000000-0000-4000-8000-00000000b102";
-  const currentMarketId = "00000000-0000-4000-8000-00000000b201";
-  const priorMarketId = "00000000-0000-4000-8000-00000000b202";
-
-  const server = await startWorkerFixture({
-    assets: await appAssetSnapshot(),
-    env: {
-      PARTNER_SIGN_IN: "engine",
-      ENGINE_ROUTING: { get: async () => "on" },
-      PARTNER_APP: {
-        async fetch(request: Request) {
-          const { pathname } = new URL(request.url);
-          if (pathname === "/auth/session") {
-            return Response.json({ actor: { slug: "joe" }, csrf_token: CSRF });
-          }
-          const dealPayload = {
-            id: DEAL_ID,
-            deal_id: DEAL_ID,
-            name: "Example Oak Dental",
-            client_name: "Example Oak Dental",
-            client_id: "00000000-0000-4000-8000-00000000c201",
-            phase: "site_selection",
-            owner: "joe",
-            seen: 15,
-            kind: "lease",
-            reason: "relocation",
-            market: "Example North Metro",
-            market_id: currentMarketId,
-            next_deal_saves: true,
-            next_actions: [],
-            critical_dates: [],
-            vendors: [],
-            participants: [],
-            documents: [],
-            email_follow_ups: [],
-            correspondence: [],
-            thread: [],
-          };
-          if (pathname === "/api/engine/deals") {
-            return Response.json({
-              schema_version: "local-deals-board.v2",
-              actor: "joe",
-              deals: [dealPayload],
-            });
-          }
-          if (pathname === `/api/engine/deals/${DEAL_ID}`) {
-            return Response.json(dealPayload);
-          }
-          if (pathname === "/api/engine/deals/step-owners") {
-            return Response.json([
-              { owner_party_id: dellId, slug: "dell", label: "Dell" },
-              { owner_party_id: joeId, slug: "joe", label: "Joe" },
-            ]);
-          }
-          if (pathname === "/api/engine/markets") {
-            return Response.json([
-              { market_id: currentMarketId, name: "Example North Metro" },
-              { market_id: priorMarketId, name: "Example South Metro" },
-            ]);
-          }
-          if (pathname === `/api/engine/records/deal/${DEAL_ID}/visits`) {
-            return Response.json(
-              request.method === "GET" ? visitSnapshot("deal", DEAL_ID, "15") : visitAck("deal", DEAL_ID, "15"),
-            );
-          }
-          if (pathname === `/api/engine/deals/${DEAL_ID}/field-history`) {
-            return Response.json({
-              deal_id: DEAL_ID,
-              fields: [
-                {
-                  field: "owner_user_id",
-                  current_value: joeId,
-                  current_version: 5,
-                  history: [
-                    {
-                      source_kind: "change",
-                      change_id: "14",
-                      action: "update",
-                      changed_at: "2026-11-28T15:00:00.000Z",
-                      who: "Dell",
-                      job: null,
-                      source: { kind: "partner_edit" },
-                      before: { known: true, value: dellId },
-                      after: { known: true, value: joeId },
-                      restorable: true,
-                    },
-                  ],
-                },
-                {
-                  field: "market_id",
-                  current_value: currentMarketId,
-                  current_version: 4,
-                  history: [
-                    {
-                      source_kind: "change",
-                      change_id: "13",
-                      action: "update",
-                      changed_at: "2026-11-27T15:00:00.000Z",
-                      who: "Joe",
-                      job: null,
-                      source: { kind: "partner_edit" },
-                      before: { known: true, value: priorMarketId },
-                      after: { known: true, value: currentMarketId },
-                      restorable: true,
-                    },
-                  ],
-                },
-              ],
-              recent_restores: [],
-            });
-          }
-          return Response.json({ error: "not_found" }, { status: 404 });
-        },
-      },
-    },
-  });
-  t.after(() => server.close());
-
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-  await page.goto(`${server.origin}/deals?deal=${DEAL_ID}&mode=live`);
-
-  await expect(
-    page.locator('#recordPanel [data-slv-field="owner_user_id"][data-since-last-visit-changed]').first(),
-  ).toBeVisible();
-
-  await page.locator("#dealFieldHistoryDetails > summary").click();
-  const historyRegion = page.getByRole("region", { name: "Deal field history" });
-  await expect(historyRegion).toBeVisible();
-  await expect(historyRegion).toContainText("Joe");
-  await expect(historyRegion).toContainText("Dell");
-  await expect(historyRegion).toContainText("Example North Metro");
-  await expect(historyRegion).toContainText("Example South Metro");
-  assert.equal(
-    (await historyRegion.textContent())?.includes("Partner ("),
-    false,
-    "Must never render raw Partner UUID prefix",
-  );
-  assert.equal(
-    (await historyRegion.textContent())?.includes("Market ("),
-    false,
-    "Must never render raw Market UUID prefix",
-  );
 });
 
 test("Deal Documents mounts Clause comments viewer, preserves session on 403 AUTHORIZATION_REFUSED, and opens deep links", async (t) => {
@@ -676,7 +466,11 @@ test("Deal Documents mounts Clause comments viewer, preserves session on 403 AUT
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   await page.goto(`${server.origin}/deals?deal=${DEAL_ID}&mode=live`);
 
-  await page.getByRole("tab", { name: "Documents", exact: true }).click();
+  await page
+    .getByRole("tab", { name: "Documents", exact: true })
+    .or(page.getByRole("button", { name: "Add a document" }))
+    .filter({ visible: true })
+    .click();
   await page.getByRole("button", { name: "Open text for Synthetic Lease.pdf, Version 1" }).click();
 
   const dialog = page.getByRole("dialog", { name: "Synthetic Lease.pdf" });
@@ -824,7 +618,11 @@ test("Deal Offer Rounds resolves property labels, mounts late-arriving offers, a
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   await page.goto(`${server.origin}/deals?deal=${DEAL_ID}&mode=live`);
 
-  await page.getByRole("tab", { name: "Documents", exact: true }).click();
+  await page
+    .getByRole("tab", { name: "Documents", exact: true })
+    .or(page.getByRole("button", { name: "Add a document" }))
+    .filter({ visible: true })
+    .click();
   // Offers arrive on a subsequent refresh.
   includeOffers = true;
   await page.locator("[data-refresh-detail]").click();

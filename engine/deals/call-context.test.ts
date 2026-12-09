@@ -3,11 +3,12 @@ import { after, before, test } from "node:test";
 import { z } from "zod";
 import { readSchema } from "../test-copy.ts";
 import { type Caller, doorTest } from "../test-door.ts";
+import { countDriverCalls } from "../test-driver-calls.ts";
 import worker from "../worker.ts";
 
 const id = (n: number) =>
 	`00000000-0000-4000-8000-${n.toString(16).padStart(12, "0")}`;
-const { db, setup, cleanup, request } = doorTest();
+const { db, setup, cleanup, request, writerUrl } = doorTest();
 const callCapture = { job: "call_capture", for_user: "joe" };
 
 before(async () => {
@@ -311,9 +312,16 @@ test("native capture refuses another claim and validates every recipient against
 	);
 });
 
-test("concurrent upload and filing retries save one call and one proposal per effect", async () => {
+test("concurrent capture retries save one call and record all effect outcomes in one batch", async (t) => {
 	const session = nativeCall(id(902));
-	assert.equal((await session.claim()).status, 201);
+	const claims = await Promise.all([session.claim(), session.claim()]);
+	assert.deepEqual(claims.map(({ status }) => status).sort(), [200, 201]);
+	assert.deepEqual(claims[0]?.body, claims[1]?.body);
+	assert.equal(
+		(await session.call("", { started_at: startedAt, deal_ids: [id(10)] }))
+			.status,
+		409,
+	);
 	const candidates = [
 		{
 			kind: "next_step",
@@ -369,7 +377,10 @@ test("concurrent upload and filing retries save one call and one proposal per ef
 		);
 	}
 
-	const filings = await Promise.all([session.file(), session.file()]);
+	const { result: filings, calls } = await countDriverCalls(t, writerUrl, () =>
+		Promise.all([session.file(), session.file()]),
+	);
+	assert.ok(calls <= 38, `Filing and its replay sent ${calls} driver calls`);
 	assert.deepEqual(filings.map((result) => result.status).sort(), [200, 201]);
 	const report = z
 		.object({ activity_id: z.uuid(), about: z.unknown() })
@@ -395,6 +406,17 @@ test("concurrent upload and filing retries save one call and one proposal per ef
 		[report.activity_id],
 	);
 	assert.equal(activity.rowCount, 1);
+	assert.deepEqual(
+		report.effects,
+		rows.rows.toReversed().map(({ id: proposal_id, deal_id }, i) => ({
+			effect_key: ["note", "step"][i],
+			deal_id,
+			kind: ["log_call", "next_step"][i],
+			proposal_id,
+			applied: null,
+			refusal: null,
+		})),
+	);
 	for (const [index, decision] of ["accept", "dismiss"].entries()) {
 		const proposal = rows.rows[index];
 		const response = await request(
@@ -526,8 +548,17 @@ test("plain phase and next-step changes go on the call and can be undone once", 
 		});
 	assert.equal((await undo("move", "dell")).status, 404);
 	for (const effect of ["move", "step"]) {
-		assert.equal((await undo(effect, "joe")).status, 200);
-		assert.equal((await undo(effect, "joe")).status, 200);
+		const replies = await Promise.all([
+			undo(effect, "joe"),
+			undo(effect, "joe"),
+		]);
+		for (const response of replies) {
+			assert.equal(response.status, 200);
+			assert.deepEqual(await response.json(), {
+				effect_key: effect,
+				status: "undone",
+			});
+		}
 	}
 	assert.deepEqual((await session.call()).body.undone_effects, [
 		"move",
@@ -576,4 +607,89 @@ test("PostgreSQL protects both established capture batch hashes from the engine 
 		}
 	}
 	assert.equal((await session.upload([])).status, 200);
+});
+
+test("a consented call proves only the named deal and replay cannot change its purpose", async () => {
+	const session = nativeCall(id(920), id(900), "2026-11-19T02:00:00Z");
+	assert.equal((await session.claim()).status, 201);
+	assert.equal((await session.upload([])).status, 201);
+	const purpose = {
+		deal_id: id(10),
+		todo_key: "requirements",
+		participant_party_ids: [id(4)],
+	};
+	const consent = "all_participants";
+	for (const input of [
+		{ purposes: [purpose] },
+		{ consent, purposes: [{ ...purpose, deal_id: id(14) }] },
+		{
+			consent,
+			purposes: [{ ...purpose, participant_party_ids: [id(4), id(8)] }],
+		},
+		{ consent, purposes: [{ ...purpose, participant_party_ids: [] }] },
+		{ consent, purposes: [{ ...purpose, todo_key: "example_unknown" }] },
+	]) {
+		const rejected = await session.file(input);
+		assert.equal(rejected.status, 422);
+		assert.equal(rejected.body.error, "invalid_field_value");
+	}
+
+	const input = { consent, purposes: [purpose] };
+	const saved = await session.file(input);
+	assert.equal(saved.status, 201, JSON.stringify(saved.body));
+	assert.deepEqual(await session.file(input), { ...saved, status: 200 });
+	assert.equal(
+		(await session.file({ ...input, consent: "not_obtained" })).status,
+		409,
+	);
+	const activityId = saved.body.activity_id;
+	assert.deepEqual(
+		(
+			await db.query(
+				`select deal_id, todo_key, participant_party_ids from call_purpose
+			where activity_id = $1`,
+				[activityId],
+			)
+		).rows,
+		[purpose],
+	);
+	const evidence = (dealId: string) =>
+		db.query(
+			`select todo_key, source_kind, source_id, occurred_on::text, detail
+			from deal_step_evidence($1) where source_kind = 'call_report'`,
+			[dealId],
+		);
+	assert.deepEqual((await evidence(id(10))).rows, [
+		{
+			todo_key: "requirements",
+			source_kind: "call_report",
+			source_id: activityId,
+			occurred_on: "2026-11-18",
+			detail: "Call with consent and a named purpose",
+		},
+	]);
+	assert.deepEqual((await evidence(id(11))).rows, []);
+	await db.query(
+		`insert into call_purpose (activity_id, deal_id, todo_key, participant_party_ids)
+			values ($1, $2, 'requirements', array[$3::uuid])`,
+		[activityId, id(14), id(4)],
+	);
+	assert.deepEqual((await evidence(id(14))).rows, []);
+
+	const withoutConsent = nativeCall(id(921));
+	assert.equal((await withoutConsent.claim()).status, 201);
+	assert.equal((await withoutConsent.upload([])).status, 201);
+	const filed = await withoutConsent.file({
+		consent: "not_obtained",
+		purposes: [purpose],
+	});
+	assert.equal(filed.status, 201);
+	assert.deepEqual(
+		(
+			await db.query("select from call_purpose where activity_id = $1", [
+				filed.body.activity_id,
+			])
+		).rows,
+		[],
+	);
 });

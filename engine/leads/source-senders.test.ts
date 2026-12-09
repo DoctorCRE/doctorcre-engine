@@ -52,6 +52,83 @@ test("the jobs door returns lead-source senders in name order and requires Acces
 	}
 });
 
+test("the jobs door keeps lead-source senders in order after a table rewrite", async () => {
+	const ids = [5, 4, 3, 2, 1].map(
+		(suffix) => `00000000-0000-4000-8000-00000000000${suffix}`,
+	);
+	const physicalOrder = async () => {
+		const { rows } = await db.query<{ id: string }>(
+			"select id from lead_source_sender order by ctid",
+		);
+		return rows.map(({ id }) => id);
+	};
+	const expected = [
+		200,
+		{
+			senders: [
+				{
+					name: "Shared Source",
+					address: "m@example.test",
+					domain: null,
+					fields: { name: "Contact" },
+				},
+				{
+					name: "Shared Source",
+					address: "z@example.test",
+					domain: null,
+					fields: null,
+				},
+				{
+					name: "Shared Source",
+					address: null,
+					domain: "a.example.test",
+					fields: null,
+				},
+				{
+					name: "Shared Source",
+					address: null,
+					domain: "z.example.test",
+					fields: null,
+				},
+				{
+					name: "Zulu Source",
+					address: "a@example.test",
+					domain: null,
+					fields: null,
+				},
+			],
+		},
+	];
+
+	await db.query(
+		`insert into lead_source_sender (id, name, address, domain, fields) values
+			($1, 'Shared Source', 'm@example.test', null, '{"name":"Contact"}'),
+			($2, 'Shared Source', 'z@example.test', null, null),
+			($3, 'Shared Source', null, 'a.example.test', null),
+			($4, 'Shared Source', null, 'z.example.test', null),
+			($5, 'Zulu Source', 'a@example.test', null, null)`,
+		ids,
+	);
+	try {
+		assert.deepEqual(await physicalOrder(), ids);
+		assert.deepEqual(
+			await save(job, "leads/sources", {}, "GET"),
+			expected,
+			"sender response before the table rewrite",
+		);
+
+		await db.query("cluster lead_source_sender using lead_source_sender_pkey");
+		assert.deepEqual(await physicalOrder(), ids.toReversed());
+		assert.deepEqual(
+			await save(job, "leads/sources", {}, "GET"),
+			expected,
+			"sender response after the table rewrite",
+		);
+	} finally {
+		await db.query("delete from lead_source_sender");
+	}
+});
+
 test("the database requires exactly one address or hostname and a name", async () => {
 	for (const [address, domain, name] of [
 		["notices@example.test", "leads.example.test", "Example Source"],

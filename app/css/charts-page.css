@@ -1,0 +1,231 @@
+/*
+ * Charts: one flush surface whose tiles meet at hairline seams, like Home, the Deals board and a deal's tabs.
+ * The canvas lends its tiles to the surface's grid, so the snapshot bar, the slice strip, every chart and
+ * Historical client fit share one frame. On a computer it fills the view and never scrolls; a tile scrolls itself.
+ * On a phone the tiles stack in reading order and the page scrolls.
+ */
+:root {
+  /* A control or mark edge that holds 3:1 against the surface in every theme; the shell's hairline would not. */
+  --charts-edge: color-mix(in srgb, var(--fg-quiet) 75%, var(--surface-1));
+}
+/*
+ * The open page tab carries an edge as well as a tint, so it reads as open in every theme. The shell clears the tab's
+ * shadow and its outline is the focus ring, so the edge is drawn by an overlay.
+ */
+.page-views a[aria-current="page"] { position: relative; }
+.page-views a[aria-current="page"]::after { content: ""; position: absolute; inset: 0; border: var(--hairline-width) solid var(--charts-edge); border-radius: inherit; pointer-events: none; }
+.charts-surface {
+  /* Every control's height: the system's control height, and a full 44px target below a computer or under a finger. */
+  --charts-control: var(--touch);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--hairline-width);
+  border: var(--hairline-width) solid var(--hairline);
+  border-radius: var(--panel-radius);
+  background: var(--hairline);
+  overflow: clip;
+}
+.charts-canvas { display: contents; }
+.charts-surface > :is(.charts-bar, .state-block, .charts-fit),
+.charts-canvas > * { min-width: 0; margin: 0; background: var(--surface-1); }
+.charts-surface > .state-block { border: 0; border-radius: 0; }
+.charts-surface > .state-block .btn { border-color: var(--charts-edge); }
+/* Each tile is the containing block for its screen-reader labels, so none of them grows the main region. */
+.charts-canvas > *, .charts-fit { position: relative; }
+
+.charts-bar { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-3); padding: var(--space-1) var(--space-3); }
+.charts-bar h2 { margin: 0; font-size: var(--font-size-3); }
+.charts-bar #chartsReadAt { white-space: nowrap; }
+.charts-bar p:empty { display: none; }
+
+/* The slice strip: what is chosen, its share of the board, and the ways out. */
+#chartsSelection { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); min-height: 44px; margin: 0; padding: var(--space-1) var(--space-3); box-sizing: border-box; }
+#chartsSelection .chip-label { color: var(--fg); font-weight: var(--font-weight-strong); overflow-wrap: anywhere; }
+#chartsSelection .chip-list { gap: var(--space-1); }
+.charts-surface .chip { min-height: var(--charts-control); border-color: var(--charts-edge); text-decoration: none; }
+.charts-surface a.chip { color: var(--fg); }
+
+.chart-card { display: flex; flex-direction: column; padding: 0 var(--space-3) var(--space-2); }
+#chartCoverage:focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: calc(-1 * var(--focus-width)); }
+.chart-card > * { flex: none; }
+.chart-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-2); padding-block: var(--space-2) var(--space-1); background: var(--surface-1); }
+.chart-head h2 { margin: 0; font-size: var(--font-size-2); font-weight: var(--font-weight-strong); line-height: 1.4; }
+.chart-total { color: var(--fg-quiet); font-size: var(--font-size-1); font-weight: var(--font-weight-regular); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.chart-card > .caption { padding-block-start: var(--space-1); }
+.chart-card .count-line { font-size: var(--font-size-3); }
+.chart-card .state-block { padding: var(--space-2) 0; border: 0; background: transparent; }
+.chart-card .state-block h3 { color: var(--fg-muted); font-size: var(--font-size-2); }
+.chart-card[data-skeleton] { padding-block: var(--space-3); }
+
+/* A chosen row carries an edge, not only a tint, so it reads as chosen in every theme. */
+.charts-surface .chart-table tr[data-selected="true"] > th { box-shadow: inset 0 0 0 var(--hairline-width) var(--fg-quiet); }
+.chart-table thead th { padding-block: var(--space-1); }
+/* A label breaks between words, never inside one; the bar column gives way first. */
+.charts-surface .chart-table tbody th { overflow-wrap: break-word; }
+.charts-surface .chart-bar-cell { width: 40%; }
+#chartAccounts .chart-table :is(th, td) { white-space: nowrap; }
+
+.chart-subhead { display: flex; align-items: baseline; gap: var(--space-2); margin: var(--space-3) 0 var(--space-1); color: var(--fg-muted); font-size: var(--font-size-1); font-weight: var(--font-weight-strong); }
+.chart-parked { margin: 0; padding: 0; list-style: none; }
+.chart-parked li { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 var(--space-2); padding-block: var(--space-1); border-block-start: var(--hairline-width) solid var(--hairline); font-size: var(--font-size-1); }
+.chart-parked li > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+
+.market-attention { gap: var(--space-3); }
+.charts-surface .market-attention-pick { border-color: var(--charts-edge); }
+/* The chosen market carries a ring in the text colour, which holds 3:1 against the tile whatever its cell's fill. */
+.charts-surface .market-attention-pick[aria-pressed="true"] { border-color: var(--fg); box-shadow: 0 0 0 var(--hairline-width) var(--fg); }
+
+/* A table wider than its tile slides sideways inside it, and a fold marks columns past the edge. */
+.charts-surface .chart-scroll { display: flex; overscroll-behavior-x: contain; container-type: scroll-state; }
+.charts-surface .chart-scroll > table { flex: none; width: auto; min-width: 100%; }
+.charts-surface .chart-scroll::after {
+  content: "";
+  position: sticky;
+  right: 0;
+  z-index: 1;
+  display: none;
+  flex: none;
+  width: var(--space-3);
+  margin-inline-start: calc(-1 * var(--space-3));
+  border-inline-end: var(--hairline-width) solid var(--fg-quiet);
+  background: var(--surface-1);
+}
+@container scroll-state(scrollable: inline-end) {
+  .charts-surface .chart-scroll::after { display: block; }
+}
+
+/* Historical client fit is the last tile: its disclosure is the tile's heading. */
+.charts-fit > .historical-fit { margin: 0; padding: 0 var(--space-3) var(--space-2); border: 0; border-radius: 0; background: transparent; }
+.charts-fit > .historical-fit > details > summary { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: var(--space-2); min-height: max(40px, var(--charts-control)); background: var(--surface-1); font-weight: var(--font-weight-strong); list-style: none; }
+/* A disclosure's chevron turns inside the summary's own padding, so it never overflows the label. */
+.charts-surface details > summary { padding-inline-end: var(--space-1); }
+.charts-fit > .historical-fit > details > summary::-webkit-details-marker { display: none; }
+.charts-fit > .historical-fit > details > summary::after { content: ""; width: 6px; height: 6px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: translateY(-2px) rotate(45deg); transition: transform var(--duration-hover) var(--ease-out); }
+.charts-fit > .historical-fit > details[open] > summary::after { transform: translateY(1px) rotate(225deg); }
+@media (prefers-reduced-motion: reduce) { .charts-fit > .historical-fit > details > summary::after { transition: none; } }
+:root[data-motion="reduced"] .charts-fit > .historical-fit > details > summary::after { transition: none; }
+.charts-fit .historical-fit p { margin-block: var(--space-1); color: var(--fg-muted); font-size: var(--font-size-1); }
+.charts-fit .historical-fit form { gap: var(--space-2); margin-block: var(--space-2); }
+.charts-fit .historical-fit :is(input, button, select) { min-height: var(--charts-control); border: var(--hairline-width) solid var(--charts-edge); border-radius: var(--radius-2); background: var(--surface-2); color: var(--fg); font: inherit; }
+.charts-fit .historical-fit label { color: var(--fg-muted); font-size: var(--font-size-1); }
+/* On a phone each fit row is a card, so the table keeps the tile's width instead of sliding sideways. */
+@media (max-width: 600px) {
+  .charts-surface .historical-fit .chart-scroll > table { flex: 1 1 auto; width: 100%; min-width: 0; }
+}
+.charts-fit .historical-fit :is(input, button, select):focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 1px; }
+
+/* The board's "No national accounts" answer is the Accounts tile's own empty state; a second block would repeat it. */
+.charts-surface > #chartsState[data-state="partial"] { display: none; }
+
+/* Computer: the surface fills the main region under the top bar, and the page and the main region never scroll. */
+@media (min-width: 1024px) {
+  .app-layout-main:has(> .shell > .charts-surface) { display: flex; flex-direction: column; overflow: hidden; }
+  .app-layout-main > .shell:has(> .charts-surface) { display: flex; flex: 1; flex-direction: column; min-height: 0; container: charts / inline-size; }
+  .app-layout-main > .shell > .hero:has(> div:empty) { display: none; }
+  .charts-surface { flex: 1; min-height: 0; }
+  .charts-bar { grid-area: bar; align-content: center; }
+  /* While the board loads or cannot be read there is no slice strip, so the bar takes its place. */
+  .charts-surface:not(:has(#chartsSelection)) > .charts-bar { grid-column: 1 / -1; }
+  #chartsSelection { grid-area: sel; }
+  #chartPhase { grid-area: ph; }
+  #chartType { grid-area: ty; }
+  #chartSegment { grid-area: se; }
+  #chartMarket { grid-area: mk; }
+  #chartWaiting { grid-area: wt; }
+  #chartCoverage { grid-area: cv; }
+  #chartAccounts { grid-area: ac; }
+  #chartOwners { grid-area: ow; }
+  .charts-fit { grid-area: fit; }
+  /* With no charts to draw, the state takes the charts' rows and Historical client fit keeps its own across the width. */
+  .charts-surface > #chartsState:not([hidden], [data-state="partial"]),
+  .charts-canvas > .chart-card[data-skeleton] { grid-row: ph-start / fit-start; grid-column: 1 / -1; }
+  .charts-surface > #chartsState:not([hidden]) { align-content: center; justify-items: center; text-align: center; }
+  .charts-surface:has(> #chartsState:not([hidden], [data-state="partial"])) > .charts-fit { grid-column: 1 / -1; }
+  .charts-surface:has(> #chartsState:not([hidden], [data-state="partial"])) .chart-card[data-skeleton] { display: none; }
+  /*
+   * A full-width surface: the snapshot bar beside the slice strip; the counts by phase, type and segment; the market
+   * grid with operating state and coverage; then accounts, the owner split and Historical client fit.
+   */
+  @container charts (min-width: 880px) {
+    .charts-surface {
+      grid-template-columns: repeat(12, minmax(0, 1fr));
+      grid-template-rows: auto minmax(0, 7fr) minmax(0, 6fr) minmax(0, 4fr);
+      grid-template-areas:
+        "bar bar bar bar sel sel sel sel sel sel sel sel"
+        "ph ph ph ph ty ty ty ty se se se se"
+        "mk mk mk mk mk mk wt wt wt cv cv cv"
+        "ac ac ac ac ac ow ow ow fit fit fit fit";
+    }
+    #chartsSelection { justify-content: flex-end; }
+  }
+  /* Beside an open side panel the tiles pair up, two to a row. */
+  @container charts (max-width: 879.98px) {
+    .charts-surface {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-template-rows: auto auto repeat(4, minmax(0, 1fr)) minmax(0, 0.75fr);
+      grid-template-areas: "bar bar" "sel sel" "ph ty" "se mk" "wt cv" "ac ow" "fit fit";
+    }
+  }
+
+  .charts-canvas > .chart-card,
+  .charts-fit {
+    container-type: scroll-state;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--hairline-strong) transparent;
+  }
+  /* Keyboard focus scrolls clear of a tile's pinned heading: its padding and one line of its title. */
+  .charts-canvas > .chart-card { scroll-padding-block-start: calc(var(--space-2) + var(--space-1) + 1.4 * var(--font-size-2) + var(--focus-width)); }
+  /* Focus clears the pinned summary (40px or a control's height). A date field scrolls only its focused segment into
+     view, so the padding also takes in that field's inner inset and edge. */
+  .charts-fit { display: flex; flex-direction: column; scroll-padding-block-start: calc(max(40px, var(--charts-control)) + var(--focus-width) + var(--space-2) + var(--hairline-width)); }
+  .charts-fit > * { flex: none; }
+  /* A fold marks rows hidden below the tile's frame, and the heading gains a seam once rows pass under it. */
+  .charts-canvas > .chart-card::after,
+  .charts-fit::after {
+    content: "";
+    position: sticky;
+    pointer-events: none;
+    bottom: calc(-1 * var(--space-2));
+    z-index: 2;
+    display: none;
+    flex: none;
+    height: 0;
+    margin: auto calc(-1 * var(--space-3)) 0;
+    border-block-start: var(--hairline-width) solid var(--fg-quiet);
+  }
+  .charts-fit::after { bottom: 0; margin-inline: 0; }
+  @container scroll-state(scrollable: bottom) {
+    .charts-canvas > .chart-card::after,
+    .charts-fit::after { display: block; }
+  }
+  @container scroll-state(scrollable: top) {
+    .chart-head,
+    .charts-fit > .historical-fit > details > summary { box-shadow: 0 var(--hairline-width) 0 var(--hairline); }
+  }
+  /* The legend stays in view beside the markets; once it wraps above them it scrolls away instead of covering them. */
+  .market-attention { container: market-attention / inline-size; }
+  @container market-attention (min-width: 28rem) {
+    .market-attention-legend { position: sticky; top: calc(var(--space-2) + 2rem); }
+  }
+  /* A mouse row is the 32px control height; the cell padding goes so the counts sit close together. */
+  .charts-surface .chart-table tbody :is(th, td) { padding-block: 0; }
+}
+
+/* Phone and small touch screen: the tiles stack and the page scrolls; every control is a full touch target. */
+@media (width < 1024px) {
+  html:has(.charts-surface) { scroll-padding-block-start: var(--tabbar-height); }
+  .charts-surface .chart-card { padding-block-end: var(--space-3); }
+  .chart-head { position: static; }
+  .market-attention-markets { flex-basis: 100%; }
+  .charts-fit > .historical-fit > details > summary { position: static; }
+}
+/* Below a computer's width, or under a finger, every control in the surface is a 44px target. */
+@media (width < 1024px), (pointer: coarse) {
+  .charts-surface { --charts-control: max(44px, var(--touch)); }
+  .charts-surface :is(button, a, summary, input, select, [role="button"]) { min-height: var(--charts-control); }
+  .charts-surface :is(a, summary):not(.chip) { display: inline-flex; align-items: center; }
+  .charts-surface .chart-details summary { display: flex; }
+}

@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from "react";
+import { createRef, useEffect, useId, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import {
@@ -12,6 +12,8 @@ import {
   parseEngineDocumentExtraction,
 } from "./deal-document-text";
 import { DocumentTextViewer } from "./deal-document-text-viewer";
+import { DealDocumentUpload, type DealDocumentUploadProps } from "./deal-document-upload";
+import { DealLeaseReview } from "./deal-lease-review";
 import {
   buildCounterofferEmail,
   buildCounterofferNote,
@@ -31,7 +33,37 @@ import {
   TERM_FIELD_ROWS,
 } from "./offer-rounds.ts";
 
-export { mountDealDocumentUpload } from "./deal-document-upload.tsx";
+export function mountDealDocumentUpload(element: HTMLElement, props: DealDocumentUploadProps) {
+  const root = createRoot(element);
+  const controller = new AbortController();
+  const fileInput = createRef<HTMLInputElement>();
+  const hasUnsavedChanges = () => Boolean(fileInput.current?.files?.length);
+  function update(documents: DealDocumentUploadProps["documents"]) {
+    root.render(
+      <>
+        <DealLeaseReview {...props} documents={documents} />
+        <DealDocumentUpload {...props} documents={documents} signal={controller.signal} fileInput={fileInput} />
+      </>,
+    );
+  }
+  update(props.documents);
+  return {
+    update,
+    hasUnsavedChanges,
+    confirmLeave() {
+      const input = fileInput.current;
+      if (!input || !hasUnsavedChanges()) return true;
+      if (!element.ownerDocument.defaultView?.confirm("Leave this deal and discard the selected file?")) return false;
+      // Browser Back retries the navigation after the partner confirms.
+      input.value = "";
+      return true;
+    },
+    dispose() {
+      controller.abort();
+      root.unmount();
+    },
+  };
+}
 
 type Document = {
   id: string;
@@ -186,6 +218,11 @@ function CounterofferModeler({
   onClose,
 }: CounterofferModelerProps) {
   const idPrefix = useId();
+  const section = useRef<HTMLElement>(null);
+  // The modeler opens below every round, so the round's button may have scrolled it out of the pane.
+  useEffect(() => {
+    section.current?.scrollIntoView?.({ block: "nearest" });
+  }, []);
   const defaults = useMemo(
     () => ({
       squareFeet: squareFeet ?? null,
@@ -277,7 +314,7 @@ function CounterofferModeler({
   }
 
   return (
-    <section className="offer-counter-modeler" aria-label="Try counteroffer terms">
+    <section ref={section} className="offer-counter-modeler" aria-label="Try counteroffer terms">
       <div className="offer-counter-head">
         <div>
           <h3>Try counteroffer terms</h3>

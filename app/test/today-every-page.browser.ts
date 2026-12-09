@@ -35,9 +35,9 @@ const drawnPagesWithoutToday = new Set([
   "/calls",
   "/calendar",
   "/deals",
-  "/deal-workflow",
   "/clients",
   "/leads",
+  "/marketing",
   "/vendors",
   "/updates",
   "/settings",
@@ -68,6 +68,7 @@ async function open(
     malformedEndedReminder = false,
     meetingState = "ready",
     meetingItems = true,
+    meetingTitle = "Example site visit",
     meetingsMayBeMissing,
     todayStatus = 200,
     theme = "dark",
@@ -77,6 +78,7 @@ async function open(
     malformedEndedReminder?: boolean;
     meetingState?: string;
     meetingItems?: boolean;
+    meetingTitle?: string;
     meetingsMayBeMissing?: boolean;
     todayStatus?: number;
     theme?: string;
@@ -145,7 +147,7 @@ async function open(
             meetingState !== "empty" && meetingItems
               ? [
                   {
-                    title: "Example site visit",
+                    title: meetingTitle,
                     start: "2026-11-19T16:00:00Z",
                     end: "2026-11-19T17:00:00Z",
                     context_label: "Example Dental",
@@ -290,6 +292,17 @@ test("Today uses the engine without the former page marker and the shell omits M
   assert.deepEqual(on.legacy, []);
 });
 
+test("Today displays HTML-like meeting titles as literal text", async (t) => {
+  const meetingTitle = "<script data-fixture>synthetic</script><b>Example site visit</b>";
+  const { today } = await open(t, "/invoices", { meetingTitle });
+  const summary = today.locator(".calendar-panel-meeting summary");
+  const title = summary.locator("strong");
+  await title.waitFor();
+  assert.equal(await title.textContent(), meetingTitle);
+  assert.equal(await title.evaluate((node) => node.childElementCount), 0);
+  assert.match((await summary.textContent()) ?? "", /<\/b>\s+Nov 19/);
+});
+
 for (const width of [360, 1280])
   for (const theme of ["light", "dark"]) {
     test(`Today shows meetings and reminder filters at ${width}px in ${theme}`, async (t) => {
@@ -309,7 +322,7 @@ for (const width of [360, 1280])
       );
       assert.equal(await meetings.getByText(/Last synced/).count(), 0);
       const owners = today.getByRole("group", { name: "Reminders for" });
-      const both = owners.getByRole("button", { name: "Both", exact: true });
+      const both = owners.getByRole("button", { name: "All", exact: true });
       const dell = owners.getByRole("button", { name: "Dell", exact: true });
       await both.waitFor();
       const buttons = await owners.getByRole("button").evaluateAll((nodes) =>
@@ -416,7 +429,7 @@ for (const [path, settled, isRefreshRequest] of [
 ] as const) {
   test(`Phone account menu refresh works on drawn ${path} without generic Today`, async (t) => {
     const { page, readToday } = await open(t, path, { width: 390 });
-    await page.locator(settled, { hasText: /Updated|unavailable/i }).waitFor();
+    await page.locator(settled, { hasText: /Updated|unavailable/i }).waitFor({ state: "attached" });
     assert.equal(await page.locator("#appTodayToggle").count(), 0);
     assert.equal(await page.locator("#appToday").isVisible(), false);
     assert.equal(await page.locator("#appToday").evaluate((rail) => rail.childElementCount), 0);

@@ -28,6 +28,15 @@ for (const width of [1440, 390]) test(`every coincident place member opens its r
   await page.keyboard.press('Enter');
   const chooser = page.getByRole('region', { name: 'Leads in this place', exact: true });
   await chooser.waitFor();
+  const pickerBounds = await chooser.boundingBox();
+  const legendBounds = await page.locator('.territory-legend').boundingBox();
+  assert.ok(pickerBounds && legendBounds);
+  if (width === 390) {
+    assert.ok(legendBounds.y + legendBounds.height <= pickerBounds.y, 'the phone chooser sits below the legend');
+    assert.ok(pickerBounds.x >= 0 && pickerBounds.x + pickerBounds.width <= width, 'the phone chooser fits the viewport');
+  } else {
+    assert.ok(pickerBounds.y + pickerBounds.height <= legendBounds.y, 'the desktop chooser ends above the legend');
+  }
   assert.match(await chooser.innerText(), /Market area only/);
   assert.equal(await chooser.locator('a').count(), 0, 'a city group offers no address navigation');
   assert.equal(await page.locator('#marketFilter').inputValue(), '', 'opening members does not change filters');
@@ -71,7 +80,7 @@ test('a cluster zooms once then exposes every nearby place member at terminal zo
   await page.goto('http://localhost/leads');
   await page.getByRole('button', { name: 'Show territory', exact: true }).click();
   await page.getByRole('button', { name: /Zoom to markets/ }).click();
-  const marker = page.getByRole('button', { name: /Example Bay, FL: 1.* leads$/ });
+  const marker = page.getByRole('button', { name: /Example Bay, FL: 1.* leads · 2 need action$/ });
   await marker.waitFor();
   await marker.focus();
   await page.keyboard.press('Enter');

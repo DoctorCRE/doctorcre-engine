@@ -7,7 +7,7 @@ import { doorTest } from "../test-door.ts";
 import { checklistOf } from "./checklist.ts";
 import { readNextBoard } from "./next-board.ts";
 import { readNextDealDetail } from "./next-detail.ts";
-import { forecastAttention, planOf } from "./plan.ts";
+import { forecastAttention, forecastChain, planOf } from "./plan.ts";
 
 type Facts = Parameters<typeof planOf>[0];
 
@@ -98,6 +98,259 @@ const date = (kind: string, due_on: string, status = "open") => ({
 	label: `Example ${kind}`,
 	due_on,
 	status,
+});
+
+test("the replay forecasts Cedar signing and leaves Birch signing and age unknown", () => {
+	type Input = Parameters<typeof forecastChain>[0];
+	type Fixture = Omit<Input, "today">;
+	const today = "2026-12-04";
+	const cedarForecast: Fixture = {
+		cohort: "open",
+		parked: false,
+		phase: "negotiation",
+		phase_entered_on: "2026-11-20",
+		phase_entry_basis: "recorded_move",
+		steps: [
+			{
+				todo_key: "offer_strategy",
+				phase: "negotiation",
+				track: "main",
+				completion_mode: "partner_checked",
+				state: "open",
+				finished_on: null,
+				typical_days: null,
+				target_on: null,
+			},
+			{
+				todo_key: "loi_submission",
+				phase: "negotiation",
+				track: "main",
+				completion_mode: "evidence",
+				state: "open",
+				finished_on: null,
+				typical_days: 10,
+				target_on: null,
+			},
+			{
+				todo_key: "loi_grid",
+				phase: "negotiation",
+				track: "main",
+				completion_mode: "evidence",
+				state: "open",
+				finished_on: null,
+				typical_days: 5,
+				target_on: null,
+			},
+			{
+				todo_key: "business_terms",
+				phase: "negotiation",
+				track: "main",
+				completion_mode: "evidence",
+				state: "open",
+				finished_on: null,
+				typical_days: null,
+				target_on: "2027-01-08",
+			},
+			{
+				todo_key: "contract_draft",
+				phase: "legal",
+				track: "main",
+				completion_mode: "evidence",
+				state: "open",
+				finished_on: null,
+				typical_days: 5,
+				target_on: null,
+			},
+			{
+				todo_key: "legal_readiness",
+				phase: "legal",
+				track: "main",
+				completion_mode: "partner_checked",
+				state: "open",
+				finished_on: null,
+				typical_days: null,
+				target_on: null,
+			},
+			{
+				todo_key: "executed_lease",
+				phase: "legal",
+				track: "main",
+				completion_mode: "evidence",
+				state: "open",
+				finished_on: null,
+				typical_days: 14,
+				target_on: null,
+			},
+			{
+				todo_key: "send_benefit_summary",
+				phase: "closing",
+				track: "alongside",
+				completion_mode: "partner_checked",
+				state: "open",
+				finished_on: null,
+				typical_days: null,
+				target_on: null,
+			},
+		],
+	};
+	const birchForecast: Fixture = {
+		cohort: "open",
+		parked: true,
+		phase: "research",
+		phase_entered_on: null,
+		phase_entry_basis: "seeded_unknown",
+		steps: [
+			{
+				todo_key: "requirements",
+				phase: "research",
+				track: "main",
+				completion_mode: "evidence",
+				state: "open",
+				finished_on: null,
+				typical_days: 7,
+				target_on: null,
+			},
+			{
+				todo_key: "market_survey",
+				phase: "research",
+				track: "main",
+				completion_mode: "evidence",
+				state: "open",
+				finished_on: null,
+				typical_days: 10,
+				target_on: null,
+			},
+		],
+	};
+	const cedar = forecastChain({ ...cedarForecast, today });
+	assert.deepEqual(cedar, {
+		expected_signing_on: "2027-01-27",
+		gap: null,
+		stale: null,
+		rows: [
+			{ todo_key: "offer_strategy", on: "2026-12-04", basis: "estimated" },
+			{ todo_key: "loi_submission", on: "2026-12-14", basis: "estimated" },
+			{ todo_key: "loi_grid", on: "2026-12-19", basis: "estimated" },
+			{ todo_key: "business_terms", on: "2027-01-08", basis: "confirmed" },
+			{ todo_key: "contract_draft", on: "2027-01-13", basis: "estimated" },
+			{ todo_key: "legal_readiness", on: "2027-01-13", basis: "estimated" },
+			{ todo_key: "executed_lease", on: "2027-01-27", basis: "estimated" },
+			{
+				todo_key: "send_benefit_summary",
+				on: "2027-01-27",
+				basis: "estimated",
+			},
+		],
+	});
+	assert.deepEqual(forecastChain({ ...birchForecast, today }), {
+		expected_signing_on: null,
+		gap: null,
+		stale: null,
+		rows: [
+			{ todo_key: "requirements", on: "2026-12-11", basis: "estimated" },
+			{ todo_key: "market_survey", on: "2026-12-21", basis: "estimated" },
+		],
+	});
+});
+
+test("alongside work and partner checks leave main dates and arrows intact", () => {
+	const original = facts();
+	const list = original.checklist;
+	const alongside = {
+		id: "send_benefit_summary",
+		label: "Send benefit summary",
+		status: "not_recorded",
+		finished_on: null,
+		track: "alongside",
+	} as const;
+	const independent = {
+		id: "offer_strategy",
+		label: "Offer strategy",
+		status: "complete",
+		finished_on: "2030-06-13",
+		completion_mode: "partner_checked",
+	} as const;
+	const plan = planOf({
+		...original,
+		checklist: {
+			phases: list.phases.map((phase) =>
+				phase.id === "negotiation"
+					? {
+							...phase,
+							items: [alongside, independent, ...phase.items],
+						}
+					: phase,
+			),
+		},
+	});
+	const base = planOf(original);
+	assert.deepEqual(row(plan, "loi_grid"), row(base, "loi_grid"));
+	assert.equal(plan.expected_signing_on, base.expected_signing_on);
+	assert.deepEqual(plan.arrows, base.arrows);
+});
+
+test("a confirmed untimed step anchors later estimates and survives an earlier gap", () => {
+	const { business_terms: _, ...lengths } = LENGTHS;
+	const { loi_grid: __, ...withGap } = lengths;
+	const own_dates = { business_terms: "2030-07-20" };
+	for (const earlierGap of [false, true]) {
+		const plan = planOf(
+			facts({
+				lengths: earlierGap ? withGap : lengths,
+				own_dates,
+			}),
+		);
+		assert.equal(expectedTo(plan, "business_terms"), "2030-07-20");
+		assert.equal(expectedTo(plan, "contract_draft"), "2030-07-30");
+		assert.equal(
+			plan.forecast_gap?.reason,
+			earlierGap ? "missing_todo_length" : undefined,
+		);
+	}
+});
+
+test("seed-only phases forecast without aging the current work or raising forecast attention", () => {
+	const input = facts({
+		phase_entry_basis: "seeded_unknown",
+		phase_entered_on: null,
+		checklist: checklist(),
+		critical_dates: [date("loi_expiry", "2030-06-16")],
+	});
+	const plan = planOf(input);
+	assert.partialDeepStrictEqual(row(plan, "loi_submission"), {
+		state: "current",
+		from_on: null,
+		day: null,
+		expected_to_on: "2030-06-29",
+	});
+	assert.equal(plan.stale, null);
+	assert.equal(forecastAttention(null, input, plan), null);
+	const withFinish = planOf({
+		...input,
+		checklist: checklist({ loi_submission: "2030-04-01" }),
+	});
+	assert.partialDeepStrictEqual(row(withFinish, "loi_grid"), {
+		state: "current",
+		day: null,
+	});
+	assert.equal(withFinish.stale, null);
+});
+
+test("only an active deal's current main target can become stale", () => {
+	const active = facts({ own_dates: { loi_grid: "2030-06-14" } });
+	assert.deepEqual(planOf(active).stale, { phase: "negotiation", days: 10 });
+	for (const input of [
+		facts({ ...active, cohort: "closed_won" }),
+		facts({ ...active, cohort: "lost" }),
+		facts({ ...active, parked: true }),
+	]) {
+		assert.equal(planOf(input).stale, null);
+		const critical = {
+			...input,
+			critical_dates: [date("loi_expiry", "2030-06-13")],
+		};
+		assert.equal(forecastAttention(null, critical, planOf(critical)), null);
+	}
 });
 
 test("a finished to-do runs from the later of the last finish and its phase's start to its own finish", () => {
@@ -533,6 +786,7 @@ test("an unfinished move-in with a finished_on value is not finished", () => {
 });
 
 test("a deal sitting more than twice the typical length on its to-do is stale and expects nothing", () => {
+	assert.equal(planOf(facts({ today: "2030-07-17" })).stale, null);
 	const plan = planOf(facts({ today: "2030-07-20" }));
 	assert.deepEqual(plan.stale, { phase: "negotiation", days: 45 });
 	assert.partialDeepStrictEqual(row(plan, "loi_grid"), {
@@ -689,7 +943,7 @@ test("approved workflow and stable progress drive Overview, Plan, Timeline and s
 			select kind.slug, todo.key, 2 from deal_kind kind cross join todo;
 		insert into party (id, kind, name, how_found) values
 			('${joe}', 'person', 'Example Joe', null), ('${client}', 'company', 'Example Practice', 'referral');
-		insert into app_user (id, slug) values ('${joe}', 'joe');
+		insert into app_user (id, slug, is_account_partner) values ('${joe}', 'joe', true);
 		insert into party_role (party_id, role) values ('${client}', 'client');
 		insert into property (id, address) values ('${property}', 'Example Suite');
 		insert into deal (id, name, kind, owner_user_id) values
@@ -1116,14 +1370,14 @@ test("approved workflow and stable progress drive Overview, Plan, Timeline and s
 			.flatMap(({ items }) => items)
 			.find(({ id }) => id === "move_in");
 	assert.partialDeepStrictEqual(await moveIn(), {
-		status: "complete",
+		status: "skipped",
 		skip_reason: "Example temporary waiver",
 	});
 	await db.query("update deal set kind = 'purchase' where id = $1", [deal]);
 	assert.equal(await moveIn(), undefined);
 	await db.query("update deal set kind = 'lease' where id = $1", [deal]);
 	assert.partialDeepStrictEqual(await moveIn(), {
-		status: "complete",
+		status: "skipped",
 		skip_reason: "Example temporary waiver",
 	});
 	await db.query(
@@ -1160,7 +1414,7 @@ test("signed-in Plan and Deals Timeline share the forecast without implicit save
 		select seed_knowledge_workflows();
 		insert into party (id, kind, name, how_found) values
 			('${joe}', 'person', 'Example Joe', null), ('${client}', 'company', 'Example Practice', 'referral');
-		insert into app_user (id, slug) values ('${joe}', 'joe');
+		insert into app_user (id, slug, is_account_partner) values ('${joe}', 'joe', true);
 		insert into party_role (party_id, role) values ('${client}', 'client');
 		insert into property (id, address) values ('${property}', 'Example Suite');
 		insert into lease (id, party_id, property_id) values ('${oldLease}', '${client}', '${property}');
@@ -1188,6 +1442,7 @@ test("signed-in Plan and Deals Timeline share the forecast without implicit save
 		options: {
 			phase?: string;
 			kind?: string | null;
+			reason?: string | null;
 			renewal?: boolean;
 			stale?: boolean;
 			seedTarget?: boolean;
@@ -1197,19 +1452,14 @@ test("signed-in Plan and Deals Timeline share the forecast without implicit save
 			phase = "negotiation",
 			kind = "lease",
 			renewal = false,
+			reason = renewal ? "renewal" : "start_up",
 			stale = false,
 			seedTarget = !renewal,
 		} = options;
 		const deal = randomUUID();
 		await db.query(
 			"insert into deal (id, name, kind, reason, owner_user_id, renews_lease_id) values ($1, $2, 'lease', $3, $4, $5)",
-			[
-				deal,
-				name,
-				renewal ? "renewal" : "start_up",
-				joe,
-				renewal ? oldLease : null,
-			],
+			[deal, name, reason, joe, renewal ? oldLease : null],
 		);
 		await db.query(
 			"insert into deal_party (deal_id, party_id, role) values ($1, $2, 'client')",
@@ -1350,11 +1600,31 @@ test("signed-in Plan and Deals Timeline share the forecast without implicit save
 		},
 	);
 
+	await t.test(
+		"a Lease selected by start-up reason forecasts with no recorded kind",
+		async () => {
+			const fixture = await addDeal("Example reason-selected lease", {
+				kind: null,
+				reason: "start_up",
+			});
+			const { plan } = await read(fixture, day(101));
+			assert.equal(plan.forecast_gap, null);
+			assert.equal(expectedTo(plan, "loi_grid"), day(12));
+			const detail = await get<{ kind: string | null }>(
+				`deals/${fixture.deal}`,
+			);
+			assert.equal(detail.kind, null);
+		},
+	);
+
 	for (const kind of [null, "purchase", "land", "other"]) {
 		await t.test(
 			`an untimed deal kind (${kind}) shows its record and keeps its target`,
 			async () => {
-				const fixture = await addDeal(`Example untimed ${kind}`, { kind });
+				const fixture = await addDeal(`Example untimed ${kind}`, {
+					kind,
+					reason: kind === null ? null : "start_up",
+				});
 				const { plan, timeline } = await read(fixture, null);
 				assert.deepEqual(datedTodos(plan), []);
 				assert.deepEqual(datedTodos(timeline), []);
@@ -1473,13 +1743,17 @@ test("signed-in Plan and Deals Timeline share the forecast without implicit save
 	);
 
 	await t.test(
-		"a stale lease keeps its recorded milestone and saved target with zero expected dates",
+		"a stale lease keeps its recorded milestone and confirmed Move-in without chain estimates",
 		async () => {
 			const fixture = await addDeal("Example stale lease", { stale: true });
 			const saved = await savedState(fixture.deal);
 			const { plan, timeline } = await read(fixture, null);
 			assert.deepEqual(plan.stale, { phase: "negotiation", days: 43 });
-			assert.deepEqual(datedTodos(plan), []);
+			assert.deepEqual(
+				datedTodos(plan).map(({ id }) => id),
+				["move_in"],
+			);
+			assert.equal(expectedTo(plan, "move_in"), target);
 			assert.deepEqual(datedTodos(timeline), []);
 			assert.deepEqual(plan.own_dates, { move_in: target });
 			assert.ok(plan.base_version > 0);
@@ -1538,7 +1812,7 @@ test("signed-in Plan and Deals Timeline share the forecast without implicit save
 			assert.equal(expectedTo(plan, "legal_review"), day(73));
 			assert.equal(expectedTo(plan, "ti_scope"), null);
 			assert.equal(expectedTo(plan, "executed_lease"), null);
-			assert.equal(expectedTo(plan, "move_in"), null);
+			assert.equal(expectedTo(plan, "move_in"), target);
 			assert.deepEqual(plan.own_dates, { move_in: target });
 			assert.equal(expectedTo(timeline, "loi_grid"), day(12));
 			assert.deepEqual(plan.forecast_gap, {

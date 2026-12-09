@@ -1,26 +1,29 @@
 import { useEffect } from "react";
+import { reportAppFailure } from "../failure-report.ts";
 
 const HOME_TITLE = "Home · DoctorCRE";
 
-function runBadge(api: unknown, ...args: number[]): void {
+async function runBadge(api: unknown, ...args: number[]) {
   if (typeof api !== "function") return;
-  let result: unknown;
   try {
-    result = api.apply(navigator, args);
-  } catch {
-    return;
+    await api.apply(navigator, args);
+  } catch (error) {
+    if (
+      !(error instanceof DOMException && ["InvalidStateError", "NotAllowedError", "SecurityError"].includes(error.name))
+    ) {
+      reportAppFailure("Could not update the Home app badge.", error);
+    }
   }
-  void Promise.resolve(result).catch(() => {});
 }
 
 export function setHomeTabBadge(count: number): void {
   if (count > 0) {
     document.title = `(${count}) ${HOME_TITLE}`;
-    runBadge(navigator.setAppBadge, count);
+    void runBadge(navigator.setAppBadge, count);
     return;
   }
   document.title = HOME_TITLE;
-  runBadge(navigator.clearAppBadge);
+  void runBadge(navigator.clearAppBadge);
 }
 
 export function useHomeTabBadge(home: boolean, count: number | null): void {

@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { type Context, Hono } from "hono";
-import { sql, type Transaction } from "kysely";
+import { sql, type Transaction, type Updateable } from "kysely";
 import { jsonArrayFrom, jsonObjectFrom } from "kysely/helpers/postgres";
+import { z } from "zod";
 import type { ReplyDraftReceipt } from "../shared/home.ts";
 import { answerNextRead, isoMillis, Refusal, refuse } from "./answer.ts";
 import {
@@ -34,7 +35,7 @@ import {
 import { livePublishContext } from "./live/publish.ts";
 import { reconcileReplyDeadline } from "./live/reply-delivery.ts";
 import { nextTransaction, setNextReadViewer } from "./next-connection.ts";
-import type { DB } from "./next-database.d.ts";
+import type { DB, ReplyDraft } from "./next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
 import { stampNextSave } from "./next-save.ts";
 import { defaultPartnerTimeZone } from "./preferences.ts";
@@ -94,6 +95,68 @@ const fail = (refusal: Refusal): never => {
 	throw new SaveRefusal(refusal);
 };
 
+type DraftStatus = "pending" | "dismissed" | "approved" | "sent" | "failed";
+// The database rule reply_draft_sent_once decides the finer cases, such as which failure reasons allow a retry.
+const draftMoves: ReadonlyMap<string, readonly DraftStatus[]> = new Map(
+	Object.entries({
+		pending: ["approved", "dismissed"],
+		approved: ["approved", "sent", "failed"],
+		failed: ["approved", "sent", "failed"],
+		sent: [],
+		dismissed: [],
+	} satisfies Record<DraftStatus, readonly DraftStatus[]>),
+);
+
+function moveDraft(
+	tx: Transaction<DB>,
+	draft: { id: string; revision: number; status: string },
+	to: DraftStatus,
+	values: Omit<Updateable<ReplyDraft>, "status">,
+) {
+	if (!draftMoves.get(draft.status)?.includes(to))
+		fail(new Refusal(409, "draft_changed", { version: draft.revision }));
+	return tx
+		.updateTable("reply_draft")
+		.set({ ...values, status: to })
+		.where("id", "=", draft.id)
+		.where("status", "=", draft.status);
+}
+
+// A repeated key is ambiguous, so it is refused rather than read as its first value.
+function readQuery<S extends z.ZodType>(
+	c: Context,
+	schema: S,
+): z.output<S> | undefined {
+	const parsed = schema.safeParse(c.req.query());
+	const single = Object.values(c.req.queries()).every(
+		(values) => values.length === 1,
+	);
+	return parsed.success && single ? parsed.data : undefined;
+}
+const digits = z.string().regex(/^\d+$/).transform(Number);
+const uuid = z.string().refine(isUuid);
+const listQuery = z.object({
+	after: uuid.optional(),
+	limit: digits.pipe(z.int().min(1).max(100)).default(100),
+	unconfirmed: z.literal("true").optional(),
+});
+const scheduleQuery = z.union([
+	z.object({
+		choice: z.literal("pick"),
+		local_time: z.string().regex(/^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d$/),
+	}),
+	z
+		.object({
+			choice: z.enum(["tomorrow", "monday"]),
+			local_time: z.never().optional(),
+		})
+		.transform(({ choice }) => ({ choice })),
+]);
+const attachmentQuery = z.object({
+	version: digits.refine(isChangeId),
+	claim_token: uuid,
+});
+
 export function changePendingDraft(
 	tx: Transaction<DB>,
 	draft: { id: string; revision: number; status: string },
@@ -107,14 +170,16 @@ export function changePendingDraft(
 		fail(new Refusal(409, "version_conflict", current));
 	if (draft.status !== "pending")
 		fail(new Refusal(409, "draft_changed", current));
-	return tx
-		.updateTable("reply_draft")
-		.set(
-			"reason" in request
-				? { status: "dismissed", dismiss_reason: request.reason.trim() }
-				: { subject: request.subject, body: request.body },
-		)
-		.where("id", "=", draft.id)
+	return (
+		"reason" in request
+			? moveDraft(tx, draft, "dismissed", {
+					dismiss_reason: request.reason.trim(),
+				})
+			: tx
+					.updateTable("reply_draft")
+					.set({ subject: request.subject, body: request.body })
+					.where("id", "=", draft.id)
+	)
 		.returning(["id as draft_id", "revision as version", "status"])
 		.executeTakeFirstOrThrow();
 }
@@ -262,27 +327,22 @@ async function dismissOlderDrafts(
 	owner_user_id: string,
 	conversation: string,
 ) {
-	await tx
-		.updateTable("reply_draft")
-		.set({
-			status: "dismissed",
-			dismiss_reason: replacedDraftReason,
-		})
-		.where("status", "=", "pending")
-		.where("id", "in", (eb) =>
-			eb
-				.selectFrom("reply_draft as pending")
-				.innerJoin("email", "email.activity_id", "pending.email_activity_id")
-				.innerJoin("activity", "activity.id", "email.activity_id")
-				.select("pending.id")
-				.where("email.conversation_id", "=", conversation)
-				.where("pending.owner_user_id", "=", owner_user_id)
-				.where("pending.status", "=", "pending")
-				.orderBy("activity.happened_at", "desc")
-				.orderBy("activity.id", "desc")
-				.offset(1),
-		)
+	const older = await tx
+		.selectFrom("reply_draft as pending")
+		.innerJoin("email", "email.activity_id", "pending.email_activity_id")
+		.innerJoin("activity", "activity.id", "email.activity_id")
+		.select(["pending.id", "pending.revision", "pending.status"])
+		.where("email.conversation_id", "=", conversation)
+		.where("pending.owner_user_id", "=", owner_user_id)
+		.where("pending.status", "=", "pending")
+		.orderBy("activity.happened_at", "desc")
+		.orderBy("activity.id", "desc")
+		.offset(1)
 		.execute();
+	for (const draft of older)
+		await moveDraft(tx, draft, "dismissed", {
+			dismiss_reason: replacedDraftReason,
+		}).execute();
 }
 
 function savePendingDraft(
@@ -383,17 +443,13 @@ export const replyDrafts = new Hono<AttachmentEnv>().post(
 							})),
 						)
 						.execute();
-				const approved = await tx
-					.updateTable("reply_draft")
-					.set({
-						status: "approved",
-						subject: request.subject,
-						body: request.body,
-						to_address: request.to,
-						cc_address: request.cc,
-						failure_reason: null,
-					})
-					.where("id", "=", draft.id)
+				const approved = await moveDraft(tx, draft, "approved", {
+					subject: request.subject,
+					body: request.body,
+					to_address: request.to,
+					cc_address: request.cc,
+					failure_reason: null,
+				})
 					.returning("revision")
 					.executeTakeFirstOrThrow();
 				return {
@@ -428,6 +484,14 @@ replyDrafts
 	.get("/reply-drafts/:id/schedule-preview", async (c) => {
 		const id = c.req.param("id");
 		if (!isUuid(id)) return refuse(c, new Refusal(404, "not_found"));
+		const query = readQuery(c, scheduleQuery);
+		if (!query)
+			return refuse(
+				c,
+				new Refusal(400, "invalid_field_value", {
+					fields: ["choice", "local_time"],
+				}),
+			);
 		return answerNextRead(c, "read-reply-draft", async (db, userId) => {
 			const draft = await db
 				.selectFrom("reply_draft")
@@ -443,7 +507,7 @@ replyDrafts
 				.where("user_id", "=", userId)
 				.executeTakeFirst();
 			return resolveReplySchedule(
-				c.req.query(),
+				query,
 				preference?.time_zone ?? defaultPartnerTimeZone,
 				Date.now(),
 			);
@@ -668,8 +732,7 @@ export const replyJobs = new Hono<AttachmentEnv>()
 				if (
 					draft.revision !== request.version ||
 					(await hasManagedRelease(tx, draft.id)) ||
-					digest(draft) !== request.sha256 ||
-					!["approved", "failed", "sent"].includes(draft.status)
+					digest(draft) !== request.sha256
 				)
 					fail(new Refusal(409, "draft_changed", { version: draft.revision }));
 				if (draft.status === "sent" && request.status === "sent") {
@@ -680,16 +743,11 @@ export const replyJobs = new Hono<AttachmentEnv>()
 							}),
 						);
 				} else {
-					await tx
-						.updateTable("reply_draft")
-						.set({
-							status: request.status,
-							sent_item_id: request.sent_item_id ?? null,
-							sent_at: request.sent_at ?? null,
-							failure_reason: request.reason ?? null,
-						})
-						.where("id", "=", draft.id)
-						.execute();
+					await moveDraft(tx, draft, request.status, {
+						sent_item_id: request.sent_item_id ?? null,
+						sent_at: request.sent_at ?? null,
+						failure_reason: request.reason ?? null,
+					}).execute();
 				}
 				return {
 					draft_id: draft.id,
@@ -700,15 +758,9 @@ export const replyJobs = new Hono<AttachmentEnv>()
 		),
 	)
 	.get("/reply-drafts", async (c) => {
-		const { after, limit = "100", unconfirmed } = c.req.query();
-		if (
-			(after && !isUuid(after)) ||
-			!/^\d+$/.test(limit) ||
-			Number(limit) < 1 ||
-			Number(limit) > 100 ||
-			(unconfirmed !== undefined && unconfirmed !== "true")
-		)
-			return refuse(c, new Refusal(400, "invalid_field_value"));
+		const query = readQuery(c, listQuery);
+		if (!query) return refuse(c, new Refusal(400, "invalid_field_value"));
+		const { after, limit, unconfirmed } = query;
 		const reader = c.env.DATABASE;
 		if (!reader) return refuse(c, new Refusal(503, "database_unavailable"));
 		try {
@@ -746,9 +798,9 @@ export const replyJobs = new Hono<AttachmentEnv>()
 					if (after) query = query.where("id", ">", after);
 					const rows = await query
 						.orderBy("id")
-						.limit(Number(limit) + 1)
+						.limit(limit + 1)
 						.execute();
-					const page = rows.slice(0, Number(limit));
+					const page = rows.slice(0, limit);
 					const drafts = page.map((d) => ({
 						draft_id: d.id,
 						version: d.revision,
@@ -997,17 +1049,13 @@ async function freezeRelease(
 ) {
 	const { subject, body, to, cc } = values;
 	const { attachments, scheduled_for, retry } = options;
-	const approved = await tx
-		.updateTable("reply_draft")
-		.set({
-			status: "approved",
-			subject,
-			body,
-			to_address: to,
-			cc_address: cc,
-			failure_reason: null,
-		})
-		.where("id", "=", draft.id)
+	const approved = await moveDraft(tx, draft, "approved", {
+		subject,
+		body,
+		to_address: to,
+		cc_address: cc,
+		failure_reason: null,
+	})
 		.returning(["revision", "to_address", "cc_address"])
 		.executeTakeFirstOrThrow();
 	const manifest = {
@@ -1383,31 +1431,27 @@ async function changeSchedule(
 
 async function fetchReleaseAttachment(c: Context<AttachmentEnv>) {
 	const { id, document } = c.req.param();
-	const { version, claim_token } = c.req.query();
 	if (!isUuid(id) || !isUuid(document))
 		return refuse(c, new Refusal(404, "not_found"));
-	if (
-		!version ||
-		!/^\d+$/.test(version) ||
-		!isChangeId(Number(version)) ||
-		!isUuid(claim_token)
-	)
+	const query = readQuery(c, attachmentQuery);
+	if (!query)
 		return refuse(
 			c,
 			new Refusal(400, "invalid_field_value", {
 				fields: ["version", "claim_token"],
 			}),
 		);
+	const { version, claim_token } = query;
 	const writer = c.env.DATABASE_WRITER;
 	if (!writer) return refuse(c, new Refusal(503, "database_unavailable"));
 	try {
-		return await nextTransaction(
+		const { expected, current } = await nextTransaction(
 			writer.connectionString,
 			"save",
 			async (tx) => {
 				await stampNextSave(tx, c.get("stamp"));
 				const draft = await locked(tx, c, id);
-				const release = await requireRelease(tx, draft, Number(version));
+				const release = await requireRelease(tx, draft, version);
 				if (
 					!waitingRelease(release) ||
 					!release.lease_live ||
@@ -1425,20 +1469,20 @@ async function fetchReleaseAttachment(c: Context<AttachmentEnv>) {
 				);
 				if (!current || !sameAttachments([expected], [current.entry]))
 					return fail(new Refusal(422, "reply_attachment_unavailable"));
-				const body = await replyAttachmentBytes(c.env, current);
-				if (!body)
-					return fail(new Refusal(422, "reply_attachment_unavailable"));
-				return new Response(body, {
-					headers: {
-						"Content-Type": expected.content_type,
-						"Content-Length": String(expected.bytes),
-						"Content-Disposition": documentDisposition(expected.name),
-						"X-Content-Type-Options": "nosniff",
-						"Cache-Control": "private, no-store",
-					},
-				});
+				return { expected, current };
 			},
 		);
+		const body = await replyAttachmentBytes(c.env, current);
+		if (!body) return fail(new Refusal(422, "reply_attachment_unavailable"));
+		return new Response(body, {
+			headers: {
+				"Content-Type": expected.content_type,
+				"Content-Length": String(expected.bytes),
+				"Content-Disposition": documentDisposition(expected.name),
+				"X-Content-Type-Options": "nosniff",
+				"Cache-Control": "private, no-store",
+			},
+		});
 	} catch (error) {
 		return refuse(
 			c,

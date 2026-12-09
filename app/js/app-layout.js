@@ -1,13 +1,13 @@
 import { TOUCH_LAYOUT } from './touch-layout.js';
 import { resolveDealroomBoot } from './boot-mode.js';
-import { mountAutoRefresh } from './auto-refresh.mjs';
+import { mountAutoRefresh, updatedLabel } from './auto-refresh.mjs';
 
 const waiting = '<span class="skeleton-line"></span><span class="skeleton-line short"></span>';
-const time = value => { const date = new Date(value || ''); return Number.isFinite(date.valueOf()) ? date.toLocaleTimeString([], { hour:'numeric', minute:'2-digit', hour12:true }) : '—'; };
 const DRAWN_NO_TODAY_PATHS = new Set([
   '/deals',
   '/clients',
   '/leads',
+  '/marketing',
   '/vendors',
   '/updates',
   '/notifications',
@@ -20,7 +20,11 @@ function hasGenericToday(pathname, search, hasCalendarPanel) {
   return !DRAWN_NO_TODAY_PATHS.has(pathname) && !pathname.startsWith('/doc/conversations/');
 }
 
-function createAppLayout(root, title = '') {
+const SIDEBAR_ICON = '<svg class="app-shell-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>';
+const TODAY_ICON = '<svg class="app-shell-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';
+const REFRESH_ICON = '<svg class="app-shell-icon app-refresh-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg>';
+
+function createAppLayout(root, title = '', genericToday) {
   const todayContent = `<section class="calendar-panel" aria-label="Meetings"><h3>Meetings</h3><div id="appScheduleSlot" role="status" aria-busy="true">${waiting}</div><div id="appMeetingReviews" hidden></div></section>
       <section aria-labelledby="appRemindersTitle"><h3 id="appRemindersTitle">Dated reminders</h3><div id="appTodayOwners" hidden></div><div id="appTodayLate" hidden><h4>Late</h4><div id="appTodayNeeds"></div></div><div id="appTodayNext" role="status" aria-busy="true">${waiting}</div></section>
       <button type="button" id="appTodayRetry" class="app-layout-item" hidden>Retry Today</button>`;
@@ -28,8 +32,8 @@ function createAppLayout(root, title = '') {
   layout.id = 'appLayout';
   layout.className = 'app-layout';
   layout.innerHTML = `<aside id="appSidebar" class="app-layout-sidebar"><div class="app-layout-sidebar-head"><h2></h2><button type="button" data-layout-close="sidebar" aria-label="Close workspace">‹</button></div></aside>
-    <div class="app-layout-center"><div id="appTopbar" class="app-layout-topbar" role="region" aria-label="App controls"><button type="button" id="appSidebarToggle" aria-label="Workspace sidebar" aria-controls="appSidebar" aria-expanded="false" title="Workspace sidebar">☷</button><span class="app-layout-title"></span><button type="button" id="appTodayToggle" aria-label="Today sidebar" aria-controls="appToday" aria-expanded="true" title="Today">◷</button></div><div class="app-layout-tabbar" role="navigation" aria-label="Page controls"><div id="appTabsSlot" class="app-layout-tabs" role="group"></div></div><div id="appToolsSlot" class="app-layout-tools"></div><div id="appMainSlot" class="app-layout-main"></div></div>
-    <aside id="appToday" class="app-layout-today" aria-labelledby="appTodayTitle"><div class="app-layout-sidebar-head"><h2 id="appTodayTitle">Today</h2><time id="appSyncTime" hidden></time><button type="button" data-layout-close="today" aria-label="Close Today">›</button></div><p id="appConnection" role="status" hidden></p>${todayContent}</aside>
+    <div class="app-layout-center"><div id="appTopbar" class="app-layout-topbar" role="region" aria-label="App controls"><button type="button" id="appSidebarToggle" aria-label="Workspace sidebar" aria-controls="appSidebar" aria-expanded="false" title="Workspace sidebar">${SIDEBAR_ICON}</button><span class="app-layout-title"></span><button type="button" id="appTodayToggle" aria-label="Today sidebar" aria-controls="appToday" aria-expanded="true" title="Today">${TODAY_ICON}</button></div><div class="app-layout-tabbar" role="navigation" aria-label="Page controls"><div id="appTabsSlot" class="app-layout-tabs" role="group"></div></div><div id="appToolsSlot" class="app-layout-tools"></div><div id="appMainSlot" class="app-layout-main"></div><footer class="app-freshness">${genericToday ? '<time id="appSyncTime" hidden></time>' : ''}</footer></div>
+    <aside id="appToday" class="app-layout-today" aria-labelledby="appTodayTitle"><div class="app-layout-sidebar-head"><h2 id="appTodayTitle">Today</h2><button type="button" data-layout-close="today" aria-label="Close Today">›</button></div><p id="appConnection" role="status" hidden></p>${todayContent}</aside>
     <button class="app-layout-scrim" id="appDrawerScrim" type="button" aria-label="Close sidebar" hidden></button>`;
   layout.querySelector('#appSidebar').setAttribute('aria-label', `${title} workspace`);
   layout.querySelector('#appTabsSlot').setAttribute('aria-label', `${title} views`);
@@ -48,7 +52,7 @@ export function mountAppLayout(root, host, pathname) {
   if (!genericToday) delete root.documentElement.dataset.firstToday;
   const title = pathname === '/' ? 'Home' : pathname === '/vendors' ? 'Vendors' : pathname === '/clients' ? 'Clients' : pathname === '/deals' ? 'Local Deals' : root.title.split('·')[0].trim() || root.querySelector('main h1, .page-kicker')?.textContent.trim();
   const engineToday = root.documentElement.hasAttribute('data-home-today-from-engine');
-  const layout = createAppLayout(root, title);
+  const layout = createAppLayout(root, title, genericToday);
   host.after(layout);
   const skip = root.querySelector('.skip');
   if (skip) host.querySelector('header')?.prepend(skip);
@@ -62,6 +66,7 @@ export function mountAppLayout(root, host, pathname) {
     tabs: pageViews,
     actions: pageViews,
     sidebar: layout.querySelector('#appToolsSlot'),
+    freshness: layout.querySelector('.app-freshness'),
     moves: !engineToday && genericToday && layout.querySelector('#appToday'),
   };
   for (const node of [...root.querySelectorAll('[data-layout-slot]')]) {
@@ -109,11 +114,12 @@ export function mountAppLayout(root, host, pathname) {
   const placeTabs = () => {
     const home = phone.matches && !slots.title.querySelector('h1.repeats-page') ? pageViews : slots.title;
     for (const node of phoneTabs) if (node.parentNode !== home) home.prepend(node);
+    // Re-inserting the row would drop focus from a control inside it, so it moves only when misplaced.
     if (!phone.matches) {
-      slots.title.after(pageViews);
+      if (slots.title.nextElementSibling !== pageViews) slots.title.after(pageViews);
       if (!crowded(slots.title) && !crowded(pageViews)) return;
     }
-    tabbar.prepend(pageViews);
+    if (tabbar.firstElementChild !== pageViews) tabbar.prepend(pageViews);
   };
   placeTabs();
   phone.addEventListener('change', placeTabs);
@@ -135,7 +141,10 @@ export function mountAppLayout(root, host, pathname) {
       const savedToday = win.localStorage.getItem(todayKey);
       if (savedToday !== null) today = savedToday !== 'closed';
     }
-  } catch {}
+  } catch (error) {
+    if (error?.name !== 'SecurityError' && error?.name !== 'QuotaExceededError')
+      console.warn('Could not read layout preferences', { name: error?.name });
+  }
   const sidebarToggle = layout.querySelector('#appSidebarToggle'), todayToggle = layout.querySelector('#appTodayToggle');
   const todayPanel = layout.querySelector('#appToday');
   sidebarToggle.hidden = engineToday;
@@ -181,8 +190,15 @@ export function mountAppLayout(root, host, pathname) {
   const toggle = region => {
     if (region === 'today' && !genericToday) return;
     if (phone.matches) { if (drawer === region) closeDrawer(); else openRegion(region); return; }
-    else if (region === 'sidebar') { sidebar = !sidebar; try { win.localStorage.setItem(`doctorcre:sidebar:${pageKey}`, sidebar ? 'open' : 'closed'); } catch {} }
-    else { today = !today; try { win.localStorage.setItem(todayKey, today ? 'open' : 'closed'); } catch {} }
+    const isSidebar = region === 'sidebar';
+    if (isSidebar) sidebar = !sidebar;
+    else today = !today;
+    try {
+      win.localStorage.setItem(isSidebar ? `doctorcre:sidebar:${pageKey}` : todayKey, (isSidebar ? sidebar : today) ? 'open' : 'closed');
+    } catch (error) {
+      if (error?.name !== 'SecurityError' && error?.name !== 'QuotaExceededError')
+        console.warn('Could not save layout preferences', { name: error?.name });
+    }
     paint();
     if (region === 'sidebar' && !sidebar) sidebarToggle.focus();
     if (region === 'today' && !today) todayToggle.focus();
@@ -242,7 +258,7 @@ export function mountAppLayout(root, host, pathname) {
   refreshButton.id = 'appSyncRefresh';
   refreshButton.type = 'button';
   refreshButton.setAttribute('aria-label', 'Refresh workspace');
-  refreshButton.textContent = '↻';
+  refreshButton.innerHTML = REFRESH_ICON;
   (root.getElementById('accountWorkspaceControls') || layout.querySelector('.app-layout-sidebar-head')).append(refreshButton);
   refreshButton.onclick = () => {
     refreshToday?.();
@@ -286,7 +302,7 @@ export function mountAppLayout(root, host, pathname) {
   const stampSyncTime = () => {
     const observed = new Date().toISOString();
     const stamp = layout.querySelector('#appSyncTime');
-    stamp.textContent = `Updated ${time(observed)}`;
+    stamp.textContent = updatedLabel(observed);
     stamp.dateTime = observed;
     stamp.hidden = false;
   };

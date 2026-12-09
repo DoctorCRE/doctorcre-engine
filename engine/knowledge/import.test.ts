@@ -16,7 +16,7 @@ before(async () => {
 		begin;
 		set local engine.job = 'old_system';
 		insert into party (id, kind, name) values ('${partner}', 'person', 'Example Partner');
-		insert into app_user (id, slug) values ('${partner}', 'joe');
+		insert into app_user (id, slug, is_account_partner) values ('${partner}', 'joe', true);
 		insert into public.actor (id, slug, kind, display_name) values ('${partner}', 'example-partner', 'human', 'Example Partner');
 		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Deal', '${partner}');
 		insert into knowledge_item (id, kind) values ('${represented}', 'doctrine');

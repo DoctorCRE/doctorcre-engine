@@ -294,10 +294,11 @@ test("partners see and manage prospects from Deals", async (t) => {
       await page
         .locator("#boardAsOf")
         .filter({ hasText: /^Updated / })
-        .waitFor();
+        .waitFor({ state: "attached" });
       const lane = page.locator("#prospectsLane");
       const loadError = page.getByRole("alert").filter({ hasText: "Could not load prospects." });
-      assert.equal(await lane.count(), 0, `Prospects lane should be absent at ${width}px before the switch`);
+      assert.equal(await lane.getByRole("button", { name: "Add prospect" }).count(), 0);
+      assert.equal(await lane.getByRole("button", { name: existingDeal.name, exact: true }).isVisible(), true);
       assert.equal(await loadError.count(), 0);
       assert.equal(await turn.count(), 0);
       for (const suffix of ["", `/${party}`, "/search?query=Example"]) {
@@ -418,7 +419,7 @@ test("partners see and manage prospects from Deals", async (t) => {
       assert.match((await lane.textContent()) ?? "", /Unclaimed[\s\S]*Needs attention[\s\S]*Thu, Nov 19/);
       assert.equal(
         await lane
-          .locator(".work-card-meta")
+          .locator("#prospectRecords .work-card-meta")
           .first()
           .evaluate((element) => element.clientWidth > (element.parentElement?.clientWidth ?? 0) / 2),
         true,
@@ -452,13 +453,10 @@ test("partners see and manage prospects from Deals", async (t) => {
         await open.waitFor();
       }
       const prospectNames = [prospect.name, birchProspect.name];
-      const entries = lane.getByRole("article");
+      const entries = lane.locator("#prospectRecords").getByRole("article");
       const deal = page.getByRole("button", { name: existingDeal.name, exact: true });
       await deal.waitFor();
-      assert.equal(
-        await deal.evaluate((button) => button.closest("[data-column]")?.previousElementSibling?.id),
-        "prospectsLane",
-      );
+      assert.equal(await deal.evaluate((button) => button.closest("[data-column]")?.id), "prospectsLane");
       const titles = () => entries.getByRole("heading").allTextContents();
       assert.deepEqual(await titles(), prospectNames);
       const tileRadius = await entries.first().evaluate((entry) => getComputedStyle(entry).borderRadius);
@@ -466,8 +464,7 @@ test("partners see and manage prospects from Deals", async (t) => {
       const tileText = await entries.allTextContents();
       await page.screenshot({ path: `out/test-artifacts/prospect-list-rows/board-${width}.png` });
 
-      const list = page.getByRole("button", { name: "List", exact: true });
-      await list.click();
+      await page.locator("#dealView").selectOption("List");
       await settles(async () =>
         assert.equal(await entries.first().evaluate((entry) => getComputedStyle(entry).borderRadius), "0px"),
       );
@@ -505,12 +502,12 @@ test("partners see and manage prospects from Deals", async (t) => {
       await dialog.waitFor();
       assert.match((await dialog.textContent()) ?? "", /Referral[\s\S]*Call again[\s\S]*First line/);
       await dialog.getByRole("button", { name: "Back to Deals" }).click();
-      await page.getByRole("button", { name: "Board", exact: true }).click();
+      await page.locator("#dealView").selectOption("Board");
       await settles(async () =>
         assert.equal(await entries.first().evaluate((entry) => getComputedStyle(entry).borderRadius), tileRadius),
       );
       assert.deepEqual(await titles(), prospectNames);
-      await list.click();
+      await page.locator("#dealView").selectOption("List");
       await open.click();
       await dialog.getByRole("button", { name: "Turn into deal" }).click();
       const unclaimedForm = page.getByRole("dialog", { name: "Add deal" });
@@ -518,6 +515,18 @@ test("partners see and manage prospects from Deals", async (t) => {
       assert.equal(await unclaimedOwner.inputValue(), "");
       assert.equal(await unclaimedOwner.evaluate((control) => control.matches(":invalid")), true);
       await unclaimedForm.getByRole("button", { name: "Cancel" }).click();
+      await dialog.waitFor();
+      // The Leads drawer's Turn into deal lands here and opens the same Add deal, once.
+      const listPage = page.url();
+      await page.goto(`${server.origin}/deals?mode=live&prospect=${party}&convert=1`);
+      await unclaimedForm.waitFor();
+      assert.equal(await unclaimedForm.getByLabel("Deal name").inputValue(), prospect.name);
+      assert.equal(new URL(page.url()).searchParams.get("convert"), null, "a reload does not open Add deal again");
+      await unclaimedForm.getByRole("button", { name: "Cancel" }).click();
+      await dialog.waitFor();
+      assert.equal(await unclaimedForm.isVisible(), false);
+      await page.goto(listPage);
+      await open.click();
       await dialog.waitFor();
       notes = [{ ...note, activity_id: crypto.randomUUID(), summary: "Other partner update" }, ...notes];
       await dialog.getByRole("button", { name: "Reload prospect" }).click();
@@ -830,9 +839,9 @@ test("partners see and manage prospects from Deals", async (t) => {
       await page.locator("#workspaceFacts").getByText(matchedClient.display_name).waitFor();
       assert.equal(await birchDetail.count(), 0);
       await page.getByRole("tab", { name: "Activity" }).click();
-      const dealNote = page
-        .getByRole("tabpanel", { name: "Activity" })
-        .getByText("Edited before saving", { exact: true });
+      const activity = page.getByRole("tabpanel", { name: "Activity" });
+      await activity.getByRole("button", { name: "Notes", exact: true }).click();
+      const dealNote = activity.getByText("Edited before saving", { exact: true });
       await dealNote.waitFor();
       assert.equal(await dealNote.count(), 1);
       assert.equal(conversionAttempts, 3);
@@ -843,7 +852,7 @@ test("partners see and manage prospects from Deals", async (t) => {
         .getByText(/ · 1 prospect$/)
         .waitFor();
       assert.equal(await birchName.count(), 0);
-      assert.equal(await lane.getByRole("heading", { name: "Prospects 1" }).count(), 1);
+      assert.equal(await lane.getByRole("heading", { name: "Prospects · 2" }).count(), 1);
       if (width === 1440) {
         await page.goto(`${server.origin}/deals?mode=live&prospect=${party}`);
         await drop.click();

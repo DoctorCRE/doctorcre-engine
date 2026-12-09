@@ -1,0 +1,247 @@
+{
+	"issue": "DoctorCRE/doctorcre-engine#2140",
+	"replay": ".claude/skills/verify-engine/replay.py",
+	"image": "foreman-doctorcre-replay:1",
+	"timeout_seconds": 120,
+	"observations": [
+		"links.same_mailbox_conversation",
+		"links.closed_deal_ambiguity",
+		"links.reviewed_conflict",
+		"attachments.accepted_link",
+		"attachments.other_mailbox",
+		"lease.executed_candidate",
+		"lease.unsigned_draft",
+		"lease.target",
+		"calendar.moved",
+		"calendar.stale",
+		"calls.cedar_purpose",
+		"calls.birch_no_purpose",
+		"snapshot.final"
+	],
+	"events": [
+		{
+			"stage": "links",
+			"step": "same_mailbox_conversation",
+			"kind": "call",
+			"module": "engine/activity/link-ladder.ts",
+			"export": "linkLadder",
+			"inputs": {
+				"item": {
+					"$state": "conversation_item"
+				},
+				"conversation": {
+					"$state": "conversation_rows"
+				},
+				"deals": [],
+				"decisions": [],
+				"reviewed_deal_id": null
+			}
+		},
+		{
+			"stage": "links",
+			"step": "closed_deal_ambiguity",
+			"kind": "call",
+			"module": "engine/activity/link-ladder.ts",
+			"export": "linkLadder",
+			"inputs": {
+				"item": {
+					"$state": "ambiguity_item"
+				},
+				"conversation": [],
+				"deals": {
+					"$state": "ambiguity_deals"
+				},
+				"decisions": [],
+				"reviewed_deal_id": null
+			}
+		},
+		{
+			"stage": "links",
+			"step": "reviewed_conflict",
+			"kind": "call",
+			"module": "engine/activity/link-ladder.ts",
+			"export": "linkLadder",
+			"inputs": {
+				"item": {
+					"mailbox": "00000000-0000-4000-8000-000000000001",
+					"occurred_on": "2026-12-02",
+					"conversation_id": null,
+					"external_addresses": ["dr.patel@example-cedar.test"],
+					"explicit_deal_id": "00000000-0000-4000-8000-0000000000b1",
+					"corroborators": []
+				},
+				"conversation": [],
+				"deals": [],
+				"decisions": [],
+				"reviewed_deal_id": "00000000-0000-4000-8000-0000000000c1"
+			}
+		},
+		{
+			"stage": "attachments",
+			"step": "accepted_link",
+			"kind": "call",
+			"module": "engine/attachment-filing.ts",
+			"export": "attachmentDispositions",
+			"inputs": {
+				"mailbox": "00000000-0000-4000-8000-000000000001",
+				"mailboxes": ["00000000-0000-4000-8000-000000000001"],
+				"linked_deal_ids": ["00000000-0000-4000-8000-0000000000c1"],
+				"filed": {
+					"$state": "attachment_filed"
+				},
+				"attachments": {
+					"$state": "attachment_list"
+				}
+			}
+		},
+		{
+			"stage": "attachments",
+			"step": "other_mailbox",
+			"kind": "call",
+			"module": "engine/attachment-filing.ts",
+			"export": "attachmentDispositions",
+			"inputs": {
+				"mailbox": "00000000-0000-4000-8000-000000000002",
+				"mailboxes": ["00000000-0000-4000-8000-000000000001"],
+				"linked_deal_ids": ["00000000-0000-4000-8000-0000000000c1"],
+				"filed": {
+					"$state": "attachment_filed"
+				},
+				"attachments": {
+					"$state": "attachment_list"
+				}
+			}
+		},
+		{
+			"stage": "lease",
+			"step": "executed_candidate",
+			"kind": "call",
+			"module": "engine/deals/lease-candidate.ts",
+			"export": "leaseCandidateOf",
+			"inputs": {
+				"document_id": "00000000-0000-4000-8000-0000000000d3",
+				"sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+				"pages": {
+					"$state": "lease_pages"
+				},
+				"readings": {
+					"$state": "lease_readings"
+				}
+			}
+		},
+		{
+			"stage": "lease",
+			"step": "unsigned_draft",
+			"kind": "call",
+			"module": "engine/deals/lease-candidate.ts",
+			"export": "leaseCandidateOf",
+			"inputs": {
+				"document_id": "00000000-0000-4000-8000-0000000000d2",
+				"sha256": "9999999999999999999999999999999999999999999999999999999999999999",
+				"pages": {
+					"$state": "draft_pages"
+				},
+				"readings": {
+					"$state": "draft_readings"
+				}
+			}
+		},
+		{
+			"stage": "lease",
+			"step": "target",
+			"kind": "call",
+			"module": "engine/deals/lease-candidate.ts",
+			"export": "leaseTargetOf",
+			"inputs": {
+				"premises_address": "100 Example Way",
+				"suite_label": "210",
+				"deal_properties": {
+					"$state": "cedar_properties"
+				}
+			}
+		},
+		{
+			"stage": "calendar",
+			"step": "moved",
+			"kind": "call",
+			"module": "engine/calendar/occurrences.ts",
+			"export": "occurrenceChange",
+			"inputs": {
+				"stored": {
+					"$state": "occurrence_stored"
+				},
+				"observed": {
+					"status": "scheduled",
+					"starts_at": "2026-12-09T21:00:00Z",
+					"ends_at": "2026-12-09T22:00:00Z",
+					"observed_at": "2026-12-04T14:00:00Z"
+				}
+			}
+		},
+		{
+			"stage": "calendar",
+			"step": "stale",
+			"kind": "call",
+			"module": "engine/calendar/occurrences.ts",
+			"export": "occurrenceChange",
+			"inputs": {
+				"stored": {
+					"$state": "occurrence_stored"
+				},
+				"observed": {
+					"status": "cancelled",
+					"starts_at": "2026-12-08T21:00:00Z",
+					"ends_at": "2026-12-08T22:00:00Z",
+					"observed_at": "2026-12-02T14:00:00Z"
+				}
+			}
+		},
+		{
+			"stage": "calls",
+			"step": "cedar_purpose",
+			"kind": "call",
+			"module": "engine/deals/step-evidence.ts",
+			"export": "settleSteps",
+			"inputs": {
+				"today": {
+					"$state": "today"
+				},
+				"steps": {
+					"$state": "call_steps"
+				},
+				"evidence": {
+					"$state": "cedar_call_evidence"
+				},
+				"progress": []
+			}
+		},
+		{
+			"stage": "calls",
+			"step": "birch_no_purpose",
+			"kind": "call",
+			"module": "engine/deals/step-evidence.ts",
+			"export": "settleSteps",
+			"inputs": {
+				"today": {
+					"$state": "today"
+				},
+				"steps": {
+					"$state": "call_steps"
+				},
+				"evidence": [],
+				"progress": []
+			}
+		},
+		{
+			"stage": "snapshot",
+			"step": "final",
+			"kind": "state",
+			"inputs": {
+				"deals": {
+					"$state": "deals"
+				}
+			},
+			"next_step": null
+		}
+	]
+}

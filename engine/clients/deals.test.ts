@@ -5,7 +5,7 @@ import type { VendorRelationships } from "../../shared/relationships.ts";
 import { doorTest } from "../test-door.ts";
 import type { ClientDeal } from "./deals.ts";
 
-const { db, setup, cleanup, request } = doorTest();
+const { db, setup, cleanup, request, save } = doorTest();
 const joe = randomUUID();
 const dell = randomUUID();
 const practice = randomUUID();
@@ -35,7 +35,7 @@ before(async () => {
 			('${other}', 'company', 'Example Other Clinic'), ('${lender}', 'company', 'Example Bank'),
 			('${passedLender}', 'company', 'Example Credit Union'), ('${attorney}', 'person', 'Example Counsel');
 		update party set how_found = 'referral' where id in ('${practice}', '${doctor}', '${other}', '${lender}');
-		insert into app_user (id, slug) values ('${joe}', 'joe'), ('${dell}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${joe}', 'joe', true), ('${dell}', 'dell', true);
 		insert into party_role (party_id, role) values ('${practice}', 'client'), ('${doctor}', 'client'),
 			('${other}', 'client'), ('${lender}', 'vendor'), ('${passedLender}', 'vendor'), ('${attorney}', 'vendor');
 		insert into client (party_id) values ('${practice}'), ('${other}');
@@ -86,14 +86,20 @@ const introduction = (
 test("a client's deals, its linked people's too, carry their vendors and the introductions made for them", async () => {
 	const response = await read(practice);
 	assert.equal(response.status, 200, await response.clone().text());
-	const { deals } = (await response.json()) as { deals: ClientDeal[] };
-	const withVersions = deals.map((entry) => ({
-		...entry,
-		introductions: entry.introductions.map(({ version, ...intro }) => {
-			assert.match(version, /^\d+$/);
-			return intro;
+	const {
+		deals,
+	}: {
+		deals: (ClientDeal & { introductions_change_id?: unknown })[];
+	} = await response.json();
+	const dealDetails = deals.map(
+		({ introductions_change_id: _changeId, introductions, ...entry }) => ({
+			...entry,
+			introductions: introductions.map(({ version, ...intro }) => {
+				assert.match(version, /^\d+$/);
+				return intro;
+			}),
 		}),
-	}));
+	);
 	const deal = (id: string, name: string, owner: string) => ({
 		id,
 		name,
@@ -101,7 +107,7 @@ test("a client's deals, its linked people's too, carry their vendors and the int
 		client_id: id === doctorDeal ? doctor : practice,
 		client_name: id === doctorDeal ? "Example Reed" : "Example Birch Dental",
 	});
-	assert.deepEqual(withVersions, [
+	assert.deepEqual(dealDetails, [
 		{
 			...deal(openDeal, "Example Open Suite", "joe"),
 			phase: "negotiation",
@@ -267,4 +273,212 @@ test("a client-made introduction is visible on a linked deal and leaves vendor r
 			},
 		],
 	});
+});
+
+async function seedClientDeals(
+	name: string,
+	deals: readonly [id: string, name: string][],
+) {
+	const client = randomUUID();
+	await db.query("begin");
+	await db.query("set local engine.job = 'old_system'");
+	await db.query(
+		"insert into party (id, kind, name, how_found) values ($1, 'company', $2, 'referral')",
+		[client, name],
+	);
+	await db.query(
+		"insert into party_role (party_id, role) values ($1, 'client')",
+		[client],
+	);
+	await db.query("insert into client (party_id) values ($1)", [client]);
+	for (const [id, dealName] of deals) {
+		await db.query(
+			"insert into deal (id, name, owner_user_id) values ($1, $2, $3)",
+			[id, dealName, joe],
+		);
+		await db.query(
+			"insert into deal_party (deal_id, party_id, role) values ($1, $2, 'client')",
+			[id, client],
+		);
+	}
+	await db.query("commit");
+	return client;
+}
+
+async function readDeals(client: string) {
+	const response = await read(client);
+	assert.equal(response.status, 200, await response.clone().text());
+	const {
+		deals,
+	}: { deals: (ClientDeal & { introductions_change_id?: unknown })[] } =
+		await response.json();
+	return (id: string) => {
+		const deal = deals.find((deal) => deal.id === id);
+		assert.ok(deal, `client deal ${id} was returned`);
+		return deal;
+	};
+}
+
+async function post(path: string, status: number, fields: object) {
+	const [actual, answer] = await save({ user: "joe" }, path, {
+		idempotency_key: randomUUID(),
+		...fields,
+	});
+	assert.equal(actual, status, JSON.stringify(answer));
+	return answer;
+}
+
+const addReferral = (client: string, deal: string, vendor: string) =>
+	post("introductions", 201, {
+		made_by: "team",
+		introduced_party_id: client,
+		introduced_on: "2026-01-05",
+		vendor_id: vendor,
+		deal_id: deal,
+		note: "Example referral",
+	});
+
+function revision(value: unknown) {
+	assert.ok(
+		typeof value === "number" && Number.isInteger(value) && value > 0,
+		`expected a positive integer change_id, got ${value}`,
+	);
+	return value;
+}
+
+test("client deals keep their introduction revision through removal and unrelated changes", async () => {
+	const tracked = randomUUID();
+	const untouched = randomUUID();
+	const unrelated = randomUUID();
+	const client = await seedClientDeals("Example Revision Dental", [
+		[tracked, "Example Revision Suite"],
+		[untouched, "Example No Introduction Suite"],
+		[unrelated, "Example Other Revision Suite"],
+	]);
+	const bank = randomUUID();
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into party (id, kind, name) values ('${bank}', 'company', 'Example Revision Bank');
+		insert into party_role (party_id, role) values ('${bank}', 'vendor');
+		insert into deal_party (deal_id, party_id, role) values ('${tracked}', '${bank}', 'lender');
+		commit;`);
+
+	const initial = await readDeals(client);
+	assert.equal(initial(tracked).introductions_change_id, 0);
+	assert.equal(initial(untouched).introductions_change_id, 0);
+
+	const added = await addReferral(client, tracked, bank);
+	const addId = revision(added.change_id);
+	const afterAdd = (await readDeals(client))(tracked);
+	assert.equal(afterAdd.introductions_change_id, addId);
+	assert.deepEqual(
+		afterAdd.introductions.map(({ id }) => id),
+		[added.introduction_id],
+	);
+
+	const path = `introductions/${added.introduction_id}`;
+	const edited = await post(path, 200, {
+		note: { from: "Example referral", to: "Example revised referral" },
+	});
+	const editId = revision(edited.change_id);
+	assert.ok(editId > addId);
+	const afterEdit = (await readDeals(client))(tracked);
+	assert.equal(afterEdit.introductions_change_id, editId);
+	assert.deepEqual(
+		afterEdit.introductions.map(({ note }) => note),
+		["Example revised referral"],
+	);
+
+	const removed = await post(`${path}/remove`, 200, {
+		version: edited.version,
+	});
+	const deleteId = revision(removed.change_id);
+	assert.ok(deleteId > editId);
+	const afterRemove = (await readDeals(client))(tracked);
+	assert.equal(afterRemove.introductions_change_id, deleteId);
+	assert.deepEqual(afterRemove.introductions, []);
+	assert.deepEqual(afterRemove.vendors, [
+		{
+			party_id: bank,
+			name: "Example Revision Bank",
+			roles: [{ role: "lender", label: "Lender" }],
+			introduction_id: null,
+		},
+	]);
+
+	const {
+		rows: [latest],
+	} = await db.query<{ id: number }>(
+		"select max(id)::int as id from change where table_name = 'deal' and record ->> 'id' = $1",
+		[tracked],
+	);
+	assert.ok(latest);
+	const renamed = await post(`deals/${tracked}/changes`, 200, {
+		seen_change_id: latest.id,
+		fields: { name: "Example Renamed Revision Suite" },
+	});
+	const renameId = revision(renamed.change_id);
+	assert.ok(renameId > deleteId);
+	const otherIntroduction = await addReferral(client, unrelated, bank);
+	const unrelatedId = revision(otherIntroduction.change_id);
+	assert.ok(unrelatedId > renameId);
+
+	const final = await readDeals(client);
+	assert.equal(final(tracked).name, "Example Renamed Revision Suite");
+	assert.equal(final(tracked).introductions_change_id, deleteId);
+	assert.equal(final(untouched).introductions_change_id, 0);
+	assert.equal(final(unrelated).introductions_change_id, unrelatedId);
+});
+
+test("moving an introduction advances both client deals and later edits advance only the destination", async () => {
+	const source = randomUUID();
+	const destination = randomUUID();
+	const client = await seedClientDeals("Example Move Dental", [
+		[source, "Example Move Source Suite"],
+		[destination, "Example Move Destination Suite"],
+	]);
+	const older = await addReferral(client, source, lender);
+	const newer = await addReferral(client, source, passedLender);
+
+	const beforeMove = await readDeals(client);
+	assert.equal(beforeMove(destination).introductions_change_id, 0);
+	assert.deepEqual(beforeMove(destination).introductions, []);
+	const olderId = revision(older.change_id);
+	const newerId = revision(newer.change_id);
+	assert.ok(newerId > olderId);
+	assert.equal(beforeMove(source).introductions_change_id, newerId);
+	assert.deepEqual(
+		new Set(beforeMove(source).introductions.map(({ id }) => id)),
+		new Set([older.introduction_id, newer.introduction_id]),
+	);
+
+	const path = `introductions/${older.introduction_id}`;
+	const moved = await post(path, 200, {
+		deal_id: { from: source, to: destination },
+	});
+	const moveId = revision(moved.change_id);
+	assert.ok(moveId > newerId);
+	const afterMove = await readDeals(client);
+	assert.equal(afterMove(source).introductions_change_id, moveId);
+	assert.equal(afterMove(destination).introductions_change_id, moveId);
+	assert.deepEqual(
+		afterMove(destination).introductions.map(({ id }) => id),
+		[older.introduction_id],
+	);
+
+	const edited = await post(path, 200, {
+		note: { from: "Example referral", to: "Example destination referral" },
+	});
+	const editId = revision(edited.change_id);
+	assert.ok(editId > moveId);
+	const afterEdit = await readDeals(client);
+	assert.equal(afterEdit(destination).introductions_change_id, editId);
+	assert.deepEqual(
+		afterEdit(destination).introductions.map(({ note }) => note),
+		["Example destination referral"],
+	);
+	assert.equal(afterEdit(source).introductions_change_id, moveId);
+	assert.deepEqual(
+		afterEdit(source).introductions.map(({ id }) => id),
+		[newer.introduction_id],
+	);
 });

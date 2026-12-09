@@ -1,5 +1,5 @@
 import type { HomeCardGroup, HomeDashboardCard } from "../../../../shared/home.ts";
-import { proposalReviewHref } from "../../../js/routes.js";
+import { reportAppFailure } from "../failure-report.ts";
 import { saveStepItemProgress } from "../step-item-progress.ts";
 import {
   type AutomaticResolution,
@@ -61,8 +61,8 @@ export async function readDashboardGroups(signal: AbortSignal, cover?: "other") 
   const path = "/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6";
   const response = await request(cover ? `${path}&cover=other` : path, { signal });
   const answer: unknown = await response.json().catch(() => null);
-  if (!response.ok || !object(answer) || answer.ok !== true || answer.schema_version !== "home-inbox.v6")
-    throw Error(unavailable);
+  if (!response.ok) throw Object.assign(Error(unavailable), { status: response.status });
+  if (!object(answer) || answer.ok !== true || answer.schema_version !== "home-inbox.v6") throw Error(unavailable);
   const reminders = cards(answer.reminders);
   const inbox = cards(answer.inbox);
   const waiting = cards(answer.waiting);
@@ -85,7 +85,10 @@ export async function readDashboardGroups(signal: AbortSignal, cover?: "other") 
 export async function readDashboard(signal: AbortSignal): Promise<DashboardSnapshot> {
   const [groups, automatic] = await Promise.all([
     readDashboardGroups(signal),
-    readAutomaticCompletions(signal).catch(() => []),
+    readAutomaticCompletions(signal).catch((error: unknown) => {
+      if (!signal.aborted) reportAppFailure("Could not read Home automatic completions.", error);
+      return [];
+    }),
   ]);
   const items = dashboardTiles.flatMap((tile) =>
     groups[tile].map((item): InboxItem => {
@@ -93,54 +96,14 @@ export async function readDashboard(signal: AbortSignal): Promise<DashboardSnaps
       return { ...parsed, dashboard_tile: tile };
     }),
   );
-  const attentionSweep = readAttentionSweep(groups.attention_sweep, items);
-  return {
-    grouped: true,
-    engine_marks: true,
-    items: [...items, ...automatic],
-    ...(attentionSweep && { attentionSweep }),
-  };
+  return { grouped: true, engine_marks: true, items: [...items, ...automatic] };
 }
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 
-function readAttentionSweep(value: unknown, items: InboxItem[]): DashboardSnapshot["attentionSweep"] {
-  if (
-    !object(value) ||
-    typeof value.scheduled_at !== "string" ||
-    !Number.isFinite(Date.parse(value.scheduled_at)) ||
-    typeof value.label !== "string" ||
-    !value.label.trim() ||
-    !Array.isArray(value.item_ids) ||
-    value.item_count !== value.item_ids.length ||
-    !value.item_ids.every((id): id is string => typeof id === "string")
-  )
-    return;
-
-  const byItem = new Map(items.map((item) => [item.item_id, item]));
-  const links = [...new Set(value.item_ids)].flatMap((id) => {
-    const item = byItem.get(id);
-    const [kind, source, extra] = id.split(":");
-    if (extra === undefined && source && uuid.test(source) && (kind === "suggestion" || kind === "reply_draft")) {
-      return [
-        {
-          id,
-          title: item?.title ?? (kind === "suggestion" ? "Open proposal" : "Open reply draft"),
-          href: kind === "suggestion" ? proposalReviewHref(source) : `/inbox/card/${encodeURIComponent(id)}`,
-        },
-      ];
-    }
-    const href = item?.open_url;
-    return item && href?.startsWith("/") && !/^[/][\\/]/.test(href) && !href.startsWith("/api/")
-      ? [{ id, title: item.title, href }]
-      : [];
-  });
-  if (links.length) return { scheduledAt: value.scheduled_at, label: value.label, links };
-}
-
 async function readAutomaticCompletions(signal: AbortSignal) {
   const response = await request("/api/engine/home/held-steps", { signal });
-  if (!response.ok) return [];
+  if (!response.ok) throw Object.assign(Error("Home automatic completions unavailable."), { status: response.status });
   const answer: unknown = await response.json();
   if (!object(answer) || !Array.isArray(answer.automatic_resolutions)) return [];
   const items = new Map<string, InboxItem>();

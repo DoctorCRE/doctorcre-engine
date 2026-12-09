@@ -749,7 +749,7 @@ export function mountClaudeReview(host: HTMLElement, options: ReviewOptions) {
           credentials: "same-origin",
           cache: "no-store",
           redirect: "error",
-          signal: abort.signal,
+          signal: AbortSignal.any([abort.signal, AbortSignal.timeout(15_000)]),
           headers: {
             accept: "application/json",
             "content-type": "application/json",
@@ -837,7 +837,7 @@ export function mountClaudeReview(host: HTMLElement, options: ReviewOptions) {
         credentials: "same-origin",
         cache: "no-store",
         redirect: "error",
-        signal: abort.signal,
+        signal: AbortSignal.any([abort.signal, AbortSignal.timeout(15_000)]),
         headers: { accept: "application/json" },
       };
       const [sessionResponse, reviewResponse] = await Promise.all([
@@ -902,6 +902,6 @@ if (root instanceof HTMLElement) {
     path: location.pathname,
     search: location.search,
     origin: location.origin,
-    request: (path, init) => fetch(path, init),
+    request: window.fetch.bind(window),
   });
 }

@@ -161,13 +161,23 @@ async function openDeal(
       body: Buffer.from(await reply.arrayBuffer()),
     });
   });
+  const portalReads: string[] = [];
+  page.on("request", (request) => {
+    const { pathname } = new URL(request.url());
+    if (pathname.includes("/client-portal/")) portalReads.push(pathname);
+  });
   await page.goto(`${server.origin}/deals?mode=live&deal=${dealId}`);
+  await page.locator(".deal-path").waitFor({ state: "attached" });
+  // The Command Center keeps the path in Edit details; a deal read without email follow-ups shows it inline.
+  const details = page.getByRole("button", { name: "Edit details" });
+  if (await details.count()) await details.click();
   await page.locator(".deal-path").waitFor();
   await page.waitForLoadState("networkidle");
+  assert.deepEqual(portalReads, [], "the Overview does not load the Client portal tab");
   return { page, writes, path: page.getByRole("region", { name: "Deal path" }), releaseMove: () => releaseMove?.() };
 }
 
-test("the desktop path keeps the three nearby phases visible and opens the others by count", async (t) => {
+test("the desktop path starts at the phase before the current one and opens later phases by count", async (t) => {
   const { page, path } = await openDeal(t, { width: 1440, height: 772 });
   assert.equal(await page.locator("#detailPhase").count(), 0, "the phase dropdown is gone");
   const tiles = path.locator(".deal-path-tile");
@@ -186,12 +196,7 @@ test("the desktop path keeps the three nearby phases visible and opens the other
     "Negotiating",
     "Legal",
   ]);
-  const pathRow = path.locator(".deal-path");
-  const height = (await pathRow.boundingBox())?.height;
-  await path.getByText("2 earlier phases").click();
-  assert.equal(await path.getByText("Prospective Client", { exact: true }).isVisible(), true);
-  assert.equal((await pathRow.boundingBox())?.height, height);
-  await path.getByText("2 earlier phases").click();
+  assert.equal(await path.getByText("2 earlier phases").isVisible(), false, "earlier phases stay off the path");
   await path.getByText("3 later phases").click();
   assert.equal(await path.getByText("Closed", { exact: true }).isVisible(), true);
   await path.getByText("3 later phases").click();
@@ -212,8 +217,14 @@ test("the desktop path keeps the three nearby phases visible and opens the other
     "a critical date shows only in its own row",
   );
   assert.equal(await path.locator('[data-phase="closed"] [data-todo="invoice_recorded"]').count(), 1);
-  assert.match((await page.locator("#workspacePhaseMove").textContent()) ?? "", /Moved automatically.*Nov 23.*Undo/);
-  assert.equal(await current.getByText(/Moved automatically/).count(), 0);
+  assert.equal(
+    await page
+      .locator("#recordPanel")
+      .getByText(/Moved automatically/)
+      .count(),
+    0,
+    "automatic moves stay off the deal page",
+  );
   await path.getByText("Market survey", { exact: true }).click();
   assert.equal(await path.getByText("Market survey filed").isVisible(), true, "a to-do opens to what is filed");
 });
@@ -323,7 +334,7 @@ test("phase popover closes on second click, outside click and Escape, and ignore
 
   await legal.click();
   await ask.waitFor();
-  await page.locator("#panelTitle").click();
+  await page.getByRole("heading", { name: "Deal details" }).click();
   assert.equal(await ask.count(), 0, "clicking outside closes the popover");
   assert.equal(await legal.evaluate((node) => node === document.activeElement), true, "outside click returns focus");
 
@@ -361,15 +372,14 @@ test("unavailable checklist says so instead of Nothing listed, and deals without
   assert.equal(await path.locator(".deal-path-tile").count(), 8);
 });
 
-test("Park is a quiet line at the bottom and a parked deal shows Revive at the top", async (t) => {
+test("Park deal opens the park form and a parked deal shows Revive at the top", async (t) => {
   const open = await openDeal(t, { width: 1440, height: 772 });
-  const overview = open.page.locator("#workspace-overview");
-  const park = overview.locator(".deal-park-line");
-  assert.equal(await park.locator("summary").textContent(), "Park deal");
-  const last = await overview.evaluate(
-    (section) => section.lastElementChild?.lastElementChild?.lastElementChild?.className,
-  );
-  assert.equal(last, "deal-park-line", "Park ends the last column of Overview");
+  await open.page
+    .getByRole("dialog", { name: "Deal details" })
+    .getByRole("button", { name: "Close", exact: true })
+    .click();
+  await open.page.getByRole("region", { name: "Quick actions" }).getByRole("button", { name: "Park deal" }).click();
+  await open.page.locator("#detailParkDialog[open]").waitFor();
   const parked = await openDeal(t, { width: 1440, height: 772 }, { parked: true });
   const line = parked.page.locator(".deal-parked-line");
   assert.match((await line.textContent()) ?? "", /Client paused.*Waiting on the partner's buy-in.*Parked on/);

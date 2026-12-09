@@ -131,7 +131,7 @@ const COPIES: [file: string, input?: string][] = [
 const HISTORY = `
 insert into client_brand (location_id, brand_id, started_on, ended_on) values ('${id(13)}', '${id(16)}', '2023-01-01', '2024-01-01');
 insert into party (id, kind, name) values ('${id(450)}', 'person', 'Example Former Owner');
-insert into app_user (id, slug) values ('${id(450)}', 'joe');
+insert into app_user (id, slug, is_account_partner) values ('${id(450)}', 'joe', true);
 insert into national_account_owner (account_id, owner_id, started_on, ended_on) values ('${id(16)}', '${id(450)}', '2023-01-01', '2024-03-01');
 `;
 
@@ -377,6 +377,7 @@ test("batched lists match the individual lists for every workspace and keep acco
 			assert.deepEqual(
 				board.deals.map(
 					({
+						card_attention,
 						open_actions,
 						client_actions,
 						timeline_facts,
@@ -994,6 +995,47 @@ test("market and phase edits supersede the imported display values", async () =>
 			assert.equal(deals.find((d) => d.id === id(31))?.market, null);
 			assert.equal(deals.find((d) => d.id === id(40))?.phase, "touring");
 			assert.deepEqual(await readNextBoardDeals(tx, allBoards, "lost"), []);
+			throw rollback;
+		}),
+		rollback,
+	);
+});
+
+test("List and Timeline date a copied Prospective Client move and omit the seed date", async () => {
+	const copied = id(550);
+	const seed = id(551);
+	const rollback = new Error("roll back example copied phase moves");
+	await assert.rejects(
+		nextTransaction(connectionString, "save", async (tx) => {
+			await sql`reset role; set local engine.job = 'old_system';
+				insert into phase (slug, label) values ('pending', 'Prospective Client') on conflict do nothing;
+				insert into deal (id, name, kind, owner_user_id) values
+					(${sql.lit(copied)}, 'Example copied prospect', 'lease', ${sql.lit(id(1))}),
+					(${sql.lit(seed)}, 'Example seeded prospect', 'lease', ${sql.lit(id(1))});
+				insert into deal_party (deal_id, party_id, role) values
+					(${sql.lit(copied)}, ${sql.lit(id(12))}, 'client'),
+					(${sql.lit(seed)}, ${sql.lit(id(12))}, 'client');
+				alter table deal_phase_change disable trigger stamp_change;
+				insert into deal_phase_change (deal_id, phase, happened_at, changed_at, changed_by_job, source_event_id) values
+					(${sql.lit(copied)}, 'pending', '2025-01-02T03:00:00Z', '2025-01-02T03:00:00Z', 'old_system', ${sql.lit(id(552))}),
+					(${sql.lit(seed)}, 'pending', '2025-01-02T03:00:00Z', '2025-01-02T03:00:00Z', 'old_system', null);
+				alter table deal_phase_change enable trigger stamp_change;
+				set local role engine_reader;
+				set local search_path = next_partner, next, pg_temp`.execute(tx);
+			const deals = await readNextBoardDeals(tx, allBoards, "open");
+			assert.deepEqual(
+				[seed, copied].map(
+					(id) => deals.find((d) => d.id === id)?.phase_entered_on,
+				),
+				[null, "2025-01-01"],
+			);
+			const board = await readNextBoard(tx, { partner: "partner_one" });
+			const pendingSpan = (id: string) =>
+				board.deals
+					.find((deal) => deal.id === id)
+					?.timeline?.phase_spans.find(({ phase }) => phase === "pending");
+			assert.equal(pendingSpan(seed)?.from_on, null);
+			assert.equal(pendingSpan(copied)?.from_on, "2025-01-01");
 			throw rollback;
 		}),
 		rollback,

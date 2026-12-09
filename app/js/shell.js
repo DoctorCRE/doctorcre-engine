@@ -12,11 +12,16 @@ const PREF_WORDS = {
   motion: { reduced: "Motion paused", full: "Motion on" },
 };
 
+export function warnPreferenceStorage(error) {
+  if (!["SecurityError", "QuotaExceededError"].includes(error?.name)) console.warn("Browser preferences could not be accessed.");
+}
+
 function parse(value) {
   try {
     const parsed = JSON.parse(value || "{}");
     return parsed && typeof parsed === "object" ? parsed : {};
   } catch {
+    console.warn("Saved browser preferences could not be read.");
     return {};
   }
 }
@@ -40,21 +45,26 @@ export function migratePreferences(storage, { storageKey = PREFERENCES_KEY, lega
   let current = {};
   try {
     current = parse(storage.getItem(storageKey));
-  } catch {
+  } catch (error) {
+    warnPreferenceStorage(error);
     return {};
   }
   if (Object.keys(current).length > 0) {
     for (const key of legacyKeys) {
-      try { storage.removeItem(key); } catch { /* a convenience, never a requirement */ }
+      try { storage.removeItem(key); } catch (error) { warnPreferenceStorage(error); }
     }
     return current;
   }
   for (const key of legacyKeys) {
     let legacy = {};
-    try { legacy = parse(storage.getItem(key)); } catch { continue; }
-    try { storage.removeItem(key); } catch { /* a convenience, never a requirement */ }
+    try { legacy = parse(storage.getItem(key)); }
+    catch (error) {
+      warnPreferenceStorage(error);
+      continue;
+    }
+    try { storage.removeItem(key); } catch (error) { warnPreferenceStorage(error); }
     if (Object.keys(legacy).length === 0) continue;
-    try { storage.setItem(storageKey, JSON.stringify(legacy)); } catch { /* a convenience, never a requirement */ }
+    try { storage.setItem(storageKey, JSON.stringify(legacy)); } catch (error) { warnPreferenceStorage(error); }
     return legacy;
   }
   return current;
@@ -75,7 +85,8 @@ function applyPreferences(preferences) {
     button.setAttribute("aria-label", words);
     button.setAttribute("title", words);
   });
-  try { localStorage.setItem("dealroom-theme", preferences.theme === "dark" ? "night" : "light"); } catch {}
+  try { globalThis.localStorage?.setItem("dealroom-theme", preferences.theme === "dark" ? "night" : "light"); }
+  catch (error) { warnPreferenceStorage(error); }
   const live = document.getElementById("prefsLive");
   if (live) live.textContent = `${PREF_WORDS.theme[preferences.theme]}.`;
 }
@@ -92,23 +103,25 @@ export function mountPrefs({ storageKey = PREFERENCES_KEY, legacyKeys = LEGACY_P
   if (mountedPrefs.has(document)) return mountedPrefs.get(document);
   let store = storage ?? null;
   if (storage === undefined) {
-    try { store = globalThis.localStorage || null; } catch { /* storage access may be blocked */ }
+    try { store = globalThis.localStorage || null; } catch (error) { warnPreferenceStorage(error); }
   }
   const system = systemPreferences();
   const saved = migratePreferences(store, { storageKey, legacyKeys });
-  try { if (!saved.theme && store?.getItem("dealroom-theme") === "light") saved.theme = "light"; } catch {}
+  try { if (!saved.theme && store?.getItem("dealroom-theme") === "light") saved.theme = "light"; }
+  catch (error) { warnPreferenceStorage(error); }
   let current = resolvePreferences({ ...DEFAULT_PREFERENCES, ...saved, density: "comfortable", motion: system.prefersReducedMotion ? "reduced" : "full" }, system);
   let walkthroughSeen = {};
   const readWalkthrough = () => {
     let stored;
-    try { stored = parse(store?.getItem(storageKey)).walkthroughSeen; } catch {}
+    try { stored = parse(store?.getItem(storageKey)).walkthroughSeen; }
+    catch (error) { warnPreferenceStorage(error); }
     walkthroughSeen = Object.fromEntries(['joe', 'dell'].map(actor => [actor, walkthroughSeen[actor] === true || stored?.[actor] === true]));
     return walkthroughSeen;
   };
   const persist = () => {
     const seen = readWalkthrough();
     const value = Object.values(seen).some(Boolean) ? { ...current, walkthroughSeen: seen } : current;
-    try { store?.setItem(storageKey, JSON.stringify(value)); } catch { /* a convenience, never a requirement */ }
+    try { store?.setItem(storageKey, JSON.stringify(value)); } catch (error) { warnPreferenceStorage(error); }
   };
   applyPreferences(current);
   document.querySelectorAll("button[data-pref][data-on]").forEach((button) => button.addEventListener("click", () => {
@@ -154,8 +167,8 @@ export async function mountNotificationBadge(client, { elementId = "navUnreadBad
       const feed = await client.updatesCount();
       if (sequence !== readSequence) return;
       renderNotificationBadge(feed?.unread_count, badge);
-    } catch {
-      // Fail quiet: no fake number, no error drawn into the top bar.
+    } catch (error) {
+      if (error?.name !== "AbortError") console.warn("Could not read the unread notification count.");
       return false;
     }
   };

@@ -225,12 +225,22 @@ test("Deals board controls render ui-sdk primitives and dispatch owner, view, an
   });
   assert.equal(parked.getAttribute("aria-pressed"), "true");
 
-  const listButton = host.querySelector<HTMLButtonElement>('#listView[data-slot="toggle"]');
-  assert.ok(listButton);
+  const attention = host.querySelector<HTMLButtonElement>("#attentionToggle");
+  assert.ok(attention);
+  await flush(() => attention.click());
+  assert.equal(attention.getAttribute("aria-pressed"), "true");
+  assert.equal(events.at(-1), "view:attention");
+  await flush(() => attention.click());
+  assert.equal(attention.getAttribute("aria-pressed"), "false");
+  assert.equal(events.at(-1), "view:board");
+
+  const viewMenu = host.querySelector<HTMLSelectElement>("#dealView");
+  assert.ok(viewMenu);
   await flush(() => {
-    listButton.click();
+    viewMenu.value = "list";
+    viewMenu.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
   });
-  assert.equal(listButton.getAttribute("aria-pressed"), "true");
+  assert.equal(viewMenu.value, "list");
 
   const optionsTrigger = host.querySelector<HTMLButtonElement>('#dealListOptionsOpen[data-slot="popover-trigger"]');
   assert.ok(optionsTrigger && !optionsTrigger.hidden, "List options trigger appears on List view");
@@ -319,7 +329,7 @@ test("Deals board controls expose named agent-ready controls through ui-sdk agen
     assert.ok(entry.label, `${entry.component} ${entry.ref} has an accessible label`);
   }
   const labels = components.map((entry) => entry.label);
-  for (const expected of ["Deal owner", "View mode", "Parked", "List options"]) {
+  for (const expected of ["Deal owner", "Parked", "List options"]) {
     assert.ok(labels.includes(expected), `${expected} is visible in agent snapshot (${labels.join(", ")})`);
   }
 
@@ -340,16 +350,18 @@ test("Deals board controls expose named agent-ready controls through ui-sdk agen
   assert.equal(state.parkedOpen, true);
 });
 
-test("View ToggleGroup omits timeline and moves ArrowRight focus from List to Closed deals when timeline is disabled", async (t) => {
+test("View menu omits Timeline until the board reads from the Engine", async (t) => {
   const { dom, host, cleanup } = installDom();
   assert.ok(host);
 
   let state: DealsBoardControlsState = { ...baseState(), timelineEnabled: false };
+  const views: string[] = [];
   let handle: ReturnType<typeof mountDealsBoardControls> | undefined;
   await flush(() => {
     handle = mountDealsBoardControls(host, state, {
       onOwnerChange() {},
       onViewChange(view) {
+        views.push(view);
         state = { ...state, view };
         handle?.update(state);
       },
@@ -367,35 +379,21 @@ test("View ToggleGroup omits timeline and moves ArrowRight focus from List to Cl
     cleanup();
   });
 
-  assert.equal(
-    Boolean(host.querySelector("#timelineView")),
-    false,
-    "omits timeline toggle when timelineEnabled is false",
-  );
-
-  const listButton = host.querySelector<HTMLButtonElement>('#listView[data-slot="toggle"]');
-  const closedButton = host.querySelector<HTMLButtonElement>('#closedView[data-slot="toggle"]');
-  assert.ok(listButton && closedButton);
+  const menu = host.querySelector<HTMLSelectElement>("#dealView");
+  assert.ok(menu);
+  const options = () => [...menu.options].map((option) => option.textContent);
+  assert.deepEqual(options(), ["Board", "List", "Closed deals", "Lost deals"]);
 
   await flush(() => {
-    listButton.focus();
-    listButton.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    menu.value = "closed";
+    menu.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
   });
-  assert.equal(dom.window.document.activeElement?.id, "closedView", "ArrowRight moves from List to Closed deals");
-  assert.equal(closedButton.getAttribute("tabindex"), "0", "visible Closed deals toggle owns the roving tab stop");
+  assert.deepEqual(views, ["closed"]);
+  assert.equal(menu.value, "closed");
 
   state = { ...state, timelineEnabled: true };
   await flush(() => {
     mounted.update(state);
   });
-  assert.equal(
-    Boolean(host.querySelector<HTMLButtonElement>('#timelineView[data-slot="toggle"]')),
-    true,
-    "mounts timeline toggle once timelineEnabled becomes true",
-  );
-  await flush(() => {
-    listButton.focus();
-    listButton.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
-  });
-  assert.equal(dom.window.document.activeElement?.id, "timelineView", "ArrowRight reaches Timeline when enabled");
+  assert.deepEqual(options(), ["Board", "List", "Timeline", "Closed deals", "Lost deals"]);
 });

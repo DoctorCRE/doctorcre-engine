@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { expect } from "@playwright/test";
-import type { Locator, WebSocketRoute } from "playwright";
+import type { Locator, Page, WebSocketRoute } from "playwright";
+import type { DealCardAttention } from "../../shared/deals.ts";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
-import { chromium } from "./browser-harness.mjs";
+import { chromium, returnToTab } from "./browser-harness.mjs";
 
 const dealId = "00000000-0000-4000-8000-000000000021";
 const stepId = "00000000-0000-4000-8000-000000000022";
@@ -51,9 +52,23 @@ async function scrollBoard(scroller: Locator) {
 async function openDeals(
   t: TestContext,
   query = "",
-  { viewport = { width: 1440, height: 800 }, suggestFromEmail = false } = {},
+  { viewport = { width: 1440, height: 800 }, suggestFromEmail = false, simulatedClock = false } = {},
 ) {
-  const data = { phase: "research", step: initialStep, date: "", attention: "", pendingAsk: false };
+  const data: {
+    phase: string;
+    step: string;
+    date: string;
+    attention: string;
+    cardAttention: DealCardAttention | null;
+    pendingAsk: boolean;
+  } = {
+    phase: "research",
+    step: initialStep,
+    date: "",
+    attention: "",
+    cardAttention: null,
+    pendingAsk: false,
+  };
   const counts = { board: 0, detail: 0, concurrentBoard: 0 };
   const emailReads: string[] = [];
   const otherEmailReady = Promise.withResolvers<void>();
@@ -70,6 +85,7 @@ async function openDeals(
     seen: 1,
     operating_state: "active",
     attention: data.attention ? { reason: data.attention } : null,
+    card_attention: data.cardAttention,
   });
   const step = () => ({
     id: data.step === initialStep ? "00000000-0000-4000-8000-000000000020" : stepId,
@@ -164,6 +180,7 @@ async function openDeals(
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport });
+  if (simulatedClock) await page.clock.install();
   const connected = Promise.withResolvers<WebSocketRoute>();
   const sockets: WebSocketRoute[] = [];
   const closed = new Set<WebSocketRoute>();
@@ -209,6 +226,46 @@ async function openDeals(
   };
 }
 
+// The Command Center's next step, and the Overview dialogs that hold suggestions and dates.
+const activeStep = (page: Page) => page.locator(".dcc-step[data-state=active]");
+async function openSuggestions(page: Page) {
+  await page.locator(".dcc-suggested").click();
+}
+async function openDetails(page: Page) {
+  await page.getByRole("button", { name: "Edit details" }).click();
+}
+
+test("live Deals rereads its board and open deal on return without an idle clock", async (t) => {
+  const { page, data, counts, notice } = await openDeals(t, "", { simulatedClock: true });
+  await expect.poll(() => counts.board).toBe(2);
+  await page.locator(`.kanban-card[data-id="${dealId}"] .card-open`).click();
+  const steps = activeStep(page);
+  await expect(steps).toContainText(initialStep);
+
+  const before = { ...counts };
+  await page.clock.runFor(61_000);
+  assert.deepEqual(counts, before, "a quiet minute reads neither the board nor the open deal");
+
+  data.step = nextStep;
+  notice("next_step", stepId);
+  await expect(steps).toContainText(nextStep, immediate);
+  await expect.poll(() => counts.board).toBe(before.board + 1);
+
+  for (const event of ["visibilitychange", "focus", "online"]) {
+    const board = counts.board;
+    data.step = `Example step after ${event}`;
+    if (event === "visibilitychange") await returnToTab(page);
+    else await page.evaluate((event) => window.dispatchEvent(new Event(event)), event);
+    await expect(steps).toContainText(data.step, immediate);
+    await expect.poll(() => counts.board).toBe(board + 1);
+  }
+
+  data.step = "Example step after manual refresh";
+  await openDetails(page);
+  await page.getByRole("button", { name: "Refresh deal" }).click();
+  await expect(steps).toContainText(data.step, immediate);
+});
+
 test("Deals board moves a card and refreshes attention from live notices while a dialog is open", async (t) => {
   const { page, data, notice } = await openDeals(t);
   const research = page.locator('.kanban-column[data-column="research"]');
@@ -224,16 +281,19 @@ test("Deals board moves a card and refreshes attention from live notices while a
   assert.equal(await research.evaluate((column) => column.scrollTop), boardPosition);
   data.attention = "A next step is late.";
   notice("next_step", stepId);
-  await expect(moved.getByRole("button", { name: /needs attention/i })).toBeVisible(immediate);
-  data.attention = "";
+  data.cardAttention = { label: "Date today", reason: "Critical date due 2026-11-30." };
   notice("critical_date", dateId);
-  await expect(moved.getByRole("button", { name: /needs attention/i })).toHaveCount(0, immediate);
+  await expect(moved.getByText("Date today", { exact: true })).toBeVisible(immediate);
+  data.cardAttention = null;
+  notice("critical_date", dateId);
+  await expect(moved.locator(".deal-board-badge")).toHaveCount(0, immediate);
   await expect(input).toBeFocused();
   await expect(input).toHaveValue(draft);
 });
 
 test("a matching saved step leaves the open suggestion draft and keyboard selection intact", async (t) => {
   const { page, data, notice } = await openDeals(t, `&deal=${dealId}`);
+  await openSuggestions(page);
   const suggestion = page.getByRole("listitem", { name: nextStep });
   await suggestion.getByRole("button", { name: "Edit" }).click();
   const date = suggestion.getByLabel("Due date", { exact: true });
@@ -244,7 +304,7 @@ test("a matching saved step leaves the open suggestion draft and keyboard select
 
   data.step = nextStep;
   notice("next_step", stepId);
-  const saved = page.getByRole("list", { name: "Open steps" });
+  const saved = activeStep(page);
   await expect(saved).toContainText(nextStep, immediate);
   await expect(wording).toHaveValue(draft, immediate);
   await expect(date).toHaveValue("2027-04-01");
@@ -270,6 +330,7 @@ test("canceling a deferred suggestion edit loads the remaining filing suggestion
   const { page, data, notice, emailReads, releaseOtherEmail } = await openDeals(t, `&deal=${dealId}`, {
     suggestFromEmail: true,
   });
+  await openSuggestions(page);
   const suggestion = page.getByRole("listitem", { name: nextStep });
   const filing = page.getByRole("listitem", { name: filingTitle });
   const other = page.getByRole("listitem", { name: otherFilingTitle });
@@ -280,7 +341,7 @@ test("canceling a deferred suggestion edit loads the remaining filing suggestion
 
   data.step = nextStep;
   notice("next_step", stepId);
-  await expect(page.getByRole("list", { name: "Open steps" })).toContainText(nextStep, immediate);
+  await expect(activeStep(page)).toContainText(nextStep, immediate);
   releaseOtherEmail();
   await expect(other.getByText(otherBody)).toBeVisible(immediate);
   await suggestion.getByRole("button", { name: "Cancel" }).click();
@@ -297,12 +358,13 @@ test("canceling a deferred suggestion edit loads the remaining filing suggestion
 test("canceling a deferred edit shows the remaining suggestion's pending handoff", async (t) => {
   const { page, data, notice, releaseOtherEmail } = await openDeals(t, `&deal=${dealId}`, { suggestFromEmail: true });
   releaseOtherEmail();
+  await openSuggestions(page);
   const suggestion = page.getByRole("listitem", { name: nextStep });
   await suggestion.getByRole("button", { name: "Edit" }).click();
   data.step = nextStep;
   data.pendingAsk = true;
   notice("next_step", stepId);
-  await expect(page.getByRole("list", { name: "Open steps" })).toContainText(nextStep, immediate);
+  await expect(activeStep(page)).toContainText(nextStep, immediate);
   await suggestion.getByRole("button", { name: "Cancel" }).click();
   const filing = page.getByRole("listitem", { name: filingTitle });
   await expect(filing.getByText("With Example Partner", { exact: true })).toBeVisible(immediate);
@@ -315,12 +377,13 @@ test("a saved next step keeps keyboard focus on the unchanged client link", asyn
   await link.focus();
   data.step = nextStep;
   notice("next_step", stepId);
-  await expect(page.getByRole("list", { name: "Open steps" })).toContainText(nextStep, immediate);
+  await expect(activeStep(page)).toContainText(nextStep, immediate);
   await expect(link).toBeFocused(immediate);
 });
 
 test("the first live critical date keeps keyboard focus on Add date", async (t) => {
   const { page, data, notice } = await openDeals(t, `&deal=${dealId}`);
+  await openDetails(page);
   const addDate = page.getByRole("button", { name: "Add date" });
   await addDate.focus();
   data.date = "2027-03-31";
@@ -357,11 +420,16 @@ test("a Deals reconnect resumes the cursor and rereads the board and open deal o
 });
 
 test("Deals tears down live reads on a non-persisted page exit", async (t) => {
-  const { page, data, counts, sockets, closed, heartbeat, notice } = await openDeals(t, `&deal=${dealId}`);
+  const { page, data, counts, sockets, closed, heartbeat, notice } = await openDeals(t);
+  const research = page.locator('.kanban-column[data-column="research"]');
+  const facts = page.locator("#workspaceFacts");
+  // Let the first live handshake refresh the board before opening a deal.
+  await expect.poll(() => counts.board).toBe(2);
+  await research.getByRole("button", { name, exact: true }).click();
+  await expect(facts).toContainText("Research");
   await page.clock.install();
   data.phase = "legal";
   notice("deal", dealId);
-  const facts = page.locator("#workspaceFacts");
   await expect(facts).toContainText("Legal", immediate);
   await expect(page.locator(`.kanban-column[data-column="legal"] [data-id="${dealId}"]`)).toHaveCount(1, immediate);
   const { board, detail } = counts;
@@ -413,9 +481,15 @@ test("Deals List refreshes each topic and coalesces notices during a board read"
 });
 
 test("an open deal refreshes phase, new steps and dates while keeping the selected tab and unsent input", async (t) => {
-  const { page, data, counts, notice } = await openDeals(t, `&deal=${dealId}`);
+  const { page, data, counts, notice } = await openDeals(t);
+  const research = page.locator('.kanban-column[data-column="research"]');
+  // An open deal would also refresh during the initial live handshake.
+  await expect.poll(() => counts.board).toBe(2);
+  await research.getByRole("button", { name, exact: true }).click();
   const notes = page.locator("#overviewNoteForm textarea");
+  await page.getByRole("button", { name: "Add note", exact: true }).click();
   await notes.fill(draft);
+  await page.getByRole("dialog", { name: "Log update" }).getByRole("button", { name: "Close", exact: true }).click();
   const activity = page.getByRole("tab", { name: "Activity" });
   await activity.click();
   const started = counts.detail;
@@ -431,8 +505,10 @@ test("an open deal refreshes phase, new steps and dates while keeping the select
   data.step = nextStep;
   data.attention = "A next step is late.";
   notice("next_step", stepId);
-  await expect(page.getByRole("list", { name: "Open steps" })).toContainText(nextStep, immediate);
-  await expect(page.getByRole("region", { name: "Next steps" })).toContainText("A next step is late.", immediate);
+  await expect(activeStep(page)).toContainText(nextStep, immediate);
+  // The engine's attention shows on the board card, not as a banner on the deal page.
+  await expect(page.locator(".dcc")).not.toContainText("A next step is late.");
+  await openDetails(page);
   await page.getByRole("button", { name: "Add date" }).click();
   const dialog = page.getByRole("dialog", { name: "Add critical date" });
   const source = dialog.getByLabel("Where did this date come from?");
@@ -448,6 +524,7 @@ test("an open deal refreshes phase, new steps and dates while keeping the select
 
 test("a live phase move keeps the open deal's path scroll position on a phone", async (t) => {
   const { page, data, notice } = await openDeals(t, `&deal=${dealId}`, { viewport: { width: 390, height: 844 } });
+  await openDetails(page);
   const path = page.locator(".deal-path");
   const current = path.locator("[aria-current=step]");
   await expect(current).toContainText("Research");

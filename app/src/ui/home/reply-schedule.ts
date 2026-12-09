@@ -5,15 +5,10 @@ export type SchedulePreview = Readonly<{
   time_zone: string;
 }>;
 
-export type ReplyRelease = Readonly<{
-  scheduled_for: string | null;
-  ready_at: string | null;
-  dispatched_at: string | null;
-  review_required_at: string | null;
-  outcome: "pending" | "confirmed_sent" | "failed";
-  attempt_id: string | null;
-  failure_reason: string | null;
-}>;
+type ReplyRelease =
+  | { kind: "unscheduled" }
+  | { kind: "dispatched"; scheduledFor: string }
+  | { kind: "pending"; scheduledFor: string; readyAt: string | null };
 
 export type ScheduleState =
   | { kind: "none" }
@@ -36,33 +31,22 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 const isIsoInstant = (value: unknown): value is string =>
   typeof value === "string" && Number.isFinite(Date.parse(value));
-const nullableString = (value: unknown): string | null => (typeof value === "string" ? value : null);
-
 export function parseReplyRelease(value: unknown): ReplyRelease | null {
   if (!isRecord(value)) return null;
-  const outcome = value.outcome;
+  const { outcome, scheduled_for: scheduledFor } = value;
   if (outcome !== "pending" && outcome !== "confirmed_sent" && outcome !== "failed") return null;
-  return {
-    scheduled_for: isIsoInstant(value.scheduled_for) ? value.scheduled_for : null,
-    ready_at: isIsoInstant(value.ready_at) ? value.ready_at : null,
-    dispatched_at: isIsoInstant(value.dispatched_at) ? value.dispatched_at : null,
-    review_required_at: isIsoInstant(value.review_required_at) ? value.review_required_at : null,
-    outcome,
-    attempt_id: nullableString(value.attempt_id),
-    failure_reason: nullableString(value.failure_reason),
-  };
+  if (!isIsoInstant(scheduledFor) || isIsoInstant(value.review_required_at)) return { kind: "unscheduled" };
+  if (outcome !== "pending" || isIsoInstant(value.dispatched_at)) return { kind: "dispatched", scheduledFor };
+  return { kind: "pending", scheduledFor, readyAt: isIsoInstant(value.ready_at) ? value.ready_at : null };
 }
 
 export function deriveScheduleState(release: ReplyRelease | null): ScheduleState {
-  if (!release?.scheduled_for) return { kind: "none" };
-  if (release.review_required_at !== null) return { kind: "none" };
-  if (release.dispatched_at !== null || release.outcome !== "pending")
-    return { kind: "dispatched", scheduledFor: release.scheduled_for };
-  const readyMs = release.ready_at ? Date.parse(release.ready_at) : Number.NaN;
-  const scheduledMs = Date.parse(release.scheduled_for);
-  if (Number.isFinite(readyMs) && readyMs < scheduledMs)
-    return { kind: "releasing", scheduledFor: release.scheduled_for, canCancel: true };
-  return { kind: "waiting", scheduledFor: release.scheduled_for, canSendNow: true, canCancel: true };
+  if (!release || release.kind === "unscheduled") return { kind: "none" };
+  if (release.kind === "dispatched") return release;
+  const { scheduledFor, readyAt } = release;
+  if (readyAt && Date.parse(readyAt) < Date.parse(scheduledFor))
+    return { kind: "releasing", scheduledFor, canCancel: true };
+  return { kind: "waiting", scheduledFor, canSendNow: true, canCancel: true };
 }
 
 export function buildSchedulePreviewPath(draftId: string, choice: ScheduleChoice, localTime?: string): string {

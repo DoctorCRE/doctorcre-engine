@@ -17,17 +17,17 @@ flowchart LR
   center --- n0
   n1["Changes and preferences (area)"]
   center --- n1
-  n2["Client websites (area)"]
+  n2["Client portal (area)"]
   center --- n2
-  n3["Clients (area)"]
+  n3["Client websites (area)"]
   center --- n3
-  n4["Commissions (area)"]
+  n4["Clients (area)"]
   center --- n4
-  n5["Deals (area)"]
+  n5["Commissions (area)"]
   center --- n5
-  n6["Doc (area)"]
+  n6["Deals (area)"]
   center --- n6
-  n7["Documents (area)"]
+  n7["Doc (area)"]
   center --- n7
 ```
 
@@ -40,21 +40,21 @@ config:
 ---
 flowchart LR
   center["App user"]
-  n0["Email (area)"]
+  n0["Documents (area)"]
   center --- n0
-  n1["Home and calendar (area)"]
+  n1["Email (area)"]
   center --- n1
-  n2["Imported deals (area)"]
+  n2["Home and calendar (area)"]
   center --- n2
-  n3["Invoices (area)"]
+  n3["Imported deals (area)"]
   center --- n3
-  n4["Knowledge (area)"]
+  n4["Invoices (area)"]
   center --- n4
-  n5["Leads (area)"]
+  n5["Knowledge (area)"]
   center --- n5
-  n6["Leases (area)"]
+  n6["Leads (area)"]
   center --- n6
-  n7["Marketing categories (area)"]
+  n7["Leases (area)"]
   center --- n7
 ```
 
@@ -67,21 +67,21 @@ config:
 ---
 flowchart LR
   center["App user"]
-  n0["Marketing posts (area)"]
+  n0["Marketing categories (area)"]
   center --- n0
-  n1["Marketing review (area)"]
+  n1["Marketing posts (area)"]
   center --- n1
-  n2["Offers (area)"]
+  n2["Marketing review (area)"]
   center --- n2
-  n3["Ontology (area)"]
+  n3["Offers (area)"]
   center --- n3
-  n4["People (area)"]
+  n4["Ontology (area)"]
   center --- n4
-  n5["Property (area)"]
+  n5["Paid ads (area)"]
   center --- n5
-  n6["Relationships (area)"]
+  n6["People (area)"]
   center --- n6
-  n7["Social accounts (area)"]
+  n7["Property (area)"]
   center --- n7
 ```
 
@@ -94,12 +94,18 @@ config:
 ---
 flowchart LR
   center["App user"]
-  n0["Tours (area)"]
+  n0["Relationships (area)"]
   center --- n0
-  n1["Vendors and territories (area)"]
+  n1["Social accounts (area)"]
   center --- n1
-  n2["Workflows (area)"]
+  n2["Territory Radar (area)"]
   center --- n2
+  n3["Tours (area)"]
+  center --- n3
+  n4["Vendors and territories (area)"]
+  center --- n4
+  n5["Workflows (area)"]
+  center --- n5
 ```
 
 ### Job
@@ -215,6 +221,10 @@ flowchart LR
 | [activity_document_citation](next.activity_document_citation.md) (`changed_by_user_id`)                        | [app_user](next.app_user.md) (`id`)                       |
 | [activity_document_citation](next.activity_document_citation.md) (`changed_for_user_id`)                       | [app_user](next.app_user.md) (`id`)                       |
 | [activity_document_citation](next.activity_document_citation.md) (`changed_by_job`)                            | [job](next.job.md) (`slug`)                               |
+| [ad](next.ad.md) (`created_by_user_id`)                                                                        | [app_user](next.app_user.md) (`id`)                       |
+| [ad_approval](next.ad_approval.md) (`approved_by_user_id`, `by_account_partner`)                               | [app_user](next.app_user.md) (`id`, `is_account_partner`) |
+| [ad_control](next.ad_control.md) (`requested_by_user_id`)                                                      | [app_user](next.app_user.md) (`id`)                       |
+| [ad_version](next.ad_version.md) (`created_by_user_id`)                                                        | [app_user](next.app_user.md) (`id`)                       |
 | [app_user](next.app_user.md) (`id`, `kind`)                                                                    | [party](next.party.md) (`id`, `kind`)                     |
 | [attention_interrupt_delivery](next.attention_interrupt_delivery.md) (`user_id`)                               | [app_user](next.app_user.md) (`id`)                       |
 | [attention_release_assignment](next.attention_release_assignment.md) (`recipient_id`, `is_account_partner`)    | [app_user](next.app_user.md) (`id`, `is_account_partner`) |
@@ -226,6 +236,7 @@ flowchart LR
 | [calendar_agenda](next.calendar_agenda.md) (`changed_for_user_id`)                                             | [app_user](next.app_user.md) (`id`)                       |
 | [calendar_agenda](next.calendar_agenda.md) (`user_id`)                                                         | [app_user](next.app_user.md) (`id`)                       |
 | [calendar_agenda](next.calendar_agenda.md) (`changed_by_job`)                                                  | [job](next.job.md) (`slug`)                               |
+| [calendar_occurrence](next.calendar_occurrence.md) (`user_id`)                                                 | [app_user](next.app_user.md) (`id`)                       |
 | [calendar_review_dismissal](next.calendar_review_dismissal.md) (`changed_by_user_id`)                          | [app_user](next.app_user.md) (`id`)                       |
 | [calendar_review_dismissal](next.calendar_review_dismissal.md) (`changed_for_user_id`)                         | [app_user](next.app_user.md) (`id`)                       |
 | [calendar_review_dismissal](next.calendar_review_dismissal.md) (`user_id`)                                     | [app_user](next.app_user.md) (`id`)                       |
@@ -475,6 +486,7 @@ flowchart LR
 | [market_county](next.market_county.md) (`changed_by_user_id`)                                                  | [app_user](next.app_user.md) (`id`)                       |
 | [market_county](next.market_county.md) (`changed_for_user_id`)                                                 | [app_user](next.app_user.md) (`id`)                       |
 | [market_county](next.market_county.md) (`changed_by_job`)                                                      | [job](next.job.md) (`slug`)                               |
+| [marketing_inquiry_seen](next.marketing_inquiry_seen.md) (`seen_by_user_id`)                                   | [app_user](next.app_user.md) (`id`)                       |
 | [measurement](next.measurement.md) (`changed_by_user_id`)                                                      | [app_user](next.app_user.md) (`id`)                       |
 | [measurement](next.measurement.md) (`changed_for_user_id`)                                                     | [app_user](next.app_user.md) (`id`)                       |
 | [measurement](next.measurement.md) (`changed_by_job`)                                                          | [job](next.job.md) (`slug`)                               |
@@ -562,6 +574,12 @@ flowchart LR
 | [playbook_step](next.playbook_step.md) (`changed_by_user_id`)                                                  | [app_user](next.app_user.md) (`id`)                       |
 | [playbook_step](next.playbook_step.md) (`changed_for_user_id`)                                                 | [app_user](next.app_user.md) (`id`)                       |
 | [playbook_step](next.playbook_step.md) (`changed_by_job`)                                                      | [job](next.job.md) (`slug`)                               |
+| [portal_document_request](next.portal_document_request.md) (`requested_by`)                                    | [app_user](next.app_user.md) (`id`)                       |
+| [portal_enrollment](next.portal_enrollment.md) (`enrolled_by`)                                                 | [app_user](next.app_user.md) (`id`)                       |
+| [portal_message](next.portal_message.md) (`author_user_id`)                                                    | [app_user](next.app_user.md) (`id`)                       |
+| [portal_preview_grant](next.portal_preview_grant.md) (`partner_user_id`)                                       | [app_user](next.app_user.md) (`id`)                       |
+| [portal_release](next.portal_release.md) (`released_by`)                                                       | [app_user](next.app_user.md) (`id`)                       |
+| [portal_session](next.portal_session.md) (`partner_user_id`)                                                   | [app_user](next.app_user.md) (`id`)                       |
 | [post](next.post.md) (`changed_by_user_id`)                                                                    | [app_user](next.app_user.md) (`id`)                       |
 | [post](next.post.md) (`changed_for_user_id`)                                                                   | [app_user](next.app_user.md) (`id`)                       |
 | [post](next.post.md) (`changed_by_job`)                                                                        | [job](next.job.md) (`slug`)                               |
@@ -574,6 +592,10 @@ flowchart LR
 | [post_text](next.post_text.md) (`changed_by_user_id`)                                                          | [app_user](next.app_user.md) (`id`)                       |
 | [post_text](next.post_text.md) (`changed_for_user_id`)                                                         | [app_user](next.app_user.md) (`id`)                       |
 | [post_text](next.post_text.md) (`changed_by_job`)                                                              | [job](next.job.md) (`slug`)                               |
+| [post_visual_revision](next.post_visual_revision.md) (`changed_by_user_id`)                                    | [app_user](next.app_user.md) (`id`)                       |
+| [post_visual_revision](next.post_visual_revision.md) (`changed_for_user_id`)                                   | [app_user](next.app_user.md) (`id`)                       |
+| [post_visual_revision](next.post_visual_revision.md) (`requested_by_user_id`)                                  | [app_user](next.app_user.md) (`id`)                       |
+| [post_visual_revision](next.post_visual_revision.md) (`changed_by_job`)                                        | [job](next.job.md) (`slug`)                               |
 | [practice_stage](next.practice_stage.md) (`changed_by_user_id`)                                                | [app_user](next.app_user.md) (`id`)                       |
 | [practice_stage](next.practice_stage.md) (`changed_for_user_id`)                                               | [app_user](next.app_user.md) (`id`)                       |
 | [practice_stage](next.practice_stage.md) (`changed_by_job`)                                                    | [job](next.job.md) (`slug`)                               |
@@ -607,6 +629,7 @@ flowchart LR
 | [save_receipt](next.save_receipt.md) (`knowledge_user_id`)                                                     | [app_user](next.app_user.md) (`id`)                       |
 | [social_account](next.social_account.md) (`changed_by_user_id`)                                                | [app_user](next.app_user.md) (`id`)                       |
 | [social_account](next.social_account.md) (`changed_for_user_id`)                                               | [app_user](next.app_user.md) (`id`)                       |
+| [social_account](next.social_account.md) (`owner_party_id`, `x_owned_by_partner`)                              | [app_user](next.app_user.md) (`id`, `is_account_partner`) |
 | [social_account](next.social_account.md) (`changed_by_job`)                                                    | [job](next.job.md) (`slug`)                               |
 | [social_sign_in](next.social_sign_in.md) (`signed_in_by_user_id`)                                              | [app_user](next.app_user.md) (`id`)                       |
 | [space_need](next.space_need.md) (`changed_by_user_id`)                                                        | [app_user](next.app_user.md) (`id`)                       |
@@ -627,6 +650,8 @@ flowchart LR
 | [territory_piece](next.territory_piece.md) (`changed_by_user_id`)                                              | [app_user](next.app_user.md) (`id`)                       |
 | [territory_piece](next.territory_piece.md) (`changed_for_user_id`)                                             | [app_user](next.app_user.md) (`id`)                       |
 | [territory_piece](next.territory_piece.md) (`changed_by_job`)                                                  | [job](next.job.md) (`slug`)                               |
+| [territory_radar_delivery](next.territory_radar_delivery.md) (`user_id`, `is_account_partner`)                 | [app_user](next.app_user.md) (`id`, `is_account_partner`) |
+| [territory_radar_partner_state](next.territory_radar_partner_state.md) (`user_id`, `is_account_partner`)       | [app_user](next.app_user.md) (`id`, `is_account_partner`) |
 | [todo](next.todo.md) (`changed_by_user_id`)                                                                    | [app_user](next.app_user.md) (`id`)                       |
 | [todo](next.todo.md) (`changed_for_user_id`)                                                                   | [app_user](next.app_user.md) (`id`)                       |
 | [todo](next.todo.md) (`changed_by_job`)                                                                        | [job](next.job.md) (`slug`)                               |
@@ -662,7 +687,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Activity](viewpoint-activity.md) (15) · [Changes and preferences](viewpoint-changes-preferences.md) (17) · [Client websites](viewpoint-website.md) (4) · [Clients](viewpoint-clients.md) (26) · [Commissions](viewpoint-commissions.md) (14) · [Deals](viewpoint-deals.md) (37) · [Doc](viewpoint-doc.md) (8) · [Documents](viewpoint-documents.md) (16) · [Email](viewpoint-email.md) (22) · [Home and calendar](viewpoint-home-calendar.md) (29) · [Imported deals](viewpoint-imported-deals.md) (15) · [Invoices](viewpoint-invoices.md) (6) · [Knowledge](viewpoint-knowledge.md) (38) · [Leads](viewpoint-leads.md) (15) · [Leases](viewpoint-leases.md) (17) · [Marketing categories](viewpoint-marketing-categories.md) (6) · [Marketing posts](viewpoint-marketing-posts.md) (6) · [Marketing review](viewpoint-marketing-review.md) (6) · [Offers](viewpoint-offers.md) (16) · [Ontology](viewpoint-ontology.md) (5) · [People](viewpoint-people.md) (22) · [Property](viewpoint-property.md) (18) · [Relationships](viewpoint-relationships.md) (26) · [Social accounts](viewpoint-social-accounts.md) (4) · [Tours](viewpoint-tours.md) (6) · [Vendors and territories](viewpoint-vendors-territories.md) (39) · [Workflows](viewpoint-workflows.md) (20)
+[Activity](viewpoint-activity.md) (15) · [Changes and preferences](viewpoint-changes-preferences.md) (17) · [Client portal](viewpoint-client-portal.md) (6) · [Client websites](viewpoint-website.md) (4) · [Clients](viewpoint-clients.md) (26) · [Commissions](viewpoint-commissions.md) (14) · [Deals](viewpoint-deals.md) (37) · [Doc](viewpoint-doc.md) (8) · [Documents](viewpoint-documents.md) (16) · [Email](viewpoint-email.md) (22) · [Home and calendar](viewpoint-home-calendar.md) (30) · [Imported deals](viewpoint-imported-deals.md) (15) · [Invoices](viewpoint-invoices.md) (6) · [Knowledge](viewpoint-knowledge.md) (38) · [Leads](viewpoint-leads.md) (15) · [Leases](viewpoint-leases.md) (17) · [Marketing categories](viewpoint-marketing-categories.md) (6) · [Marketing posts](viewpoint-marketing-posts.md) (6) · [Marketing review](viewpoint-marketing-review.md) (11) · [Offers](viewpoint-offers.md) (16) · [Ontology](viewpoint-ontology.md) (5) · [Paid ads](viewpoint-paid-ads.md) (4) · [People](viewpoint-people.md) (22) · [Property](viewpoint-property.md) (18) · [Relationships](viewpoint-relationships.md) (26) · [Social accounts](viewpoint-social-accounts.md) (5) · [Territory Radar](viewpoint-territory-radar.md) (2) · [Tours](viewpoint-tours.md) (6) · [Vendors and territories](viewpoint-vendors-territories.md) (39) · [Workflows](viewpoint-workflows.md) (20)
 
 ## Tables
 

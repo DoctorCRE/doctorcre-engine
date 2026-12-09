@@ -32,6 +32,30 @@ import { routeContract } from "../js/routes.js";
 const HOST = "doctorcre-app-staging.joe-bookout-carr-us.workers.dev";
 const request = (path, init) => new Request(`https://${HOST}${path}`, init);
 
+test("the dedicated inquiry host forwards the original request and returns the binding response", async () => {
+  const origin = "https://go.example.test";
+  const inquiry = new Request(`${origin}/inquire/aud0001`, {
+    method: "POST",
+    headers: {
+      origin,
+      cookie: "__Host-inquiry_form=fixture",
+      "cf-connecting-ip": "192.0.2.1",
+    },
+    body: "name=Example",
+  });
+  const thanks = new Response(null, { status: 303, headers: { location: "/inquire/aud0001/thanks" } });
+  const env = { MARKETING_INQUIRY_ORIGIN: origin };
+  assert.equal(await handleDoctorcreRequest(inquiry, {
+    ...env,
+    MARKETING_INQUIRY: { fetch: async forwarded => {
+      assert.equal(forwarded, inquiry);
+      assert.equal(await forwarded.text(), "name=Example");
+      return thanks;
+    } },
+  }), thanks);
+  assert.equal((await handleDoctorcreRequest(inquiry, env)).status, 503);
+});
+
 function environment({ partnerApp, assets } = {}) {
   return {
     APP_ENV: "staging",
@@ -41,6 +65,19 @@ function environment({ partnerApp, assets } = {}) {
     ASSETS: assets || { fetch: async (assetRequest) => new Response(`asset:${new URL(assetRequest.url).pathname}`) },
   };
 }
+
+test('a failed routing lookup leaves the tour planner closed and reports the failure', async (t) => {
+  const warn = t.mock.method(console, 'warn', () => {});
+  const response = await handleDoctorcreRequest(request('/api/engine/properties/search'), {
+    ...environment({ partnerApp: { fetch: async () => assert.fail('Planner request reached the Engine') } }),
+    ENGINE_ROUTING: { get: async () => { throw new Error('Synthetic private payload'); } },
+  });
+  assert.equal(response.status, 404);
+  assert.deepEqual(await response.json(), { error: 'not_found' });
+  assert.deepEqual(warn.mock.calls.map(call => call.arguments), [
+    ['Could not read an App routing setting.', { key: 'deal-tours-from-engine' }],
+  ]);
+});
 
 test('older directory references reach only the corresponding engine read', async () => {
   const forwarded = [];
@@ -461,6 +498,8 @@ test("Deal Workbench and Side Panel engine routes forward cleanly with session a
     ["GET", `/api/engine/records/deal/${dealId}/visits`],
     ["POST", `/api/engine/records/deal/${dealId}/visits`],
     ["GET", `/api/engine/records/lead/${dealId}/visits`],
+    ["GET", "/api/engine/marketing/inquiries"],
+    ["POST", `/api/engine/marketing/inquiries/${dealId}/seen`],
     ["GET", `/api/engine/records/client/${dealId}/visits`],
     ["GET", `/api/engine/records/vendor/${dealId}/visits`],
   ];
@@ -564,4 +603,27 @@ test("Attention OS uses the signed-in proxy for sweep preferences, tier cursors,
     ...reads.map(path => ["GET", path, null]),
     ...[...writes].map(([path, body]) => ["POST", path, body]),
   ]);
+});
+
+test("marketing revision dismissal forwards DELETE only for a post and slide position", async () => {
+  const path = "/api/engine/marketing/posts/00000000-0000-4000-8000-000000000001/visual-revision";
+  const forwarded = [];
+  const body = { idempotency_key: "00000000-0000-4000-8000-000000000002" };
+  const env = {
+    ...environment(),
+    PARTNER_APP: {
+      async fetch(req) {
+        forwarded.push([req.method, new URL(req.url).pathname, req.headers.get("x-carr-csrf"), await req.json()]);
+        return new Response(null, { status: 204 });
+      },
+    },
+  };
+  const remove = (target) => handleDoctorcreRequest(request(target, {
+    method: "DELETE", headers: { "x-carr-csrf": "fixture-csrf", "content-type": "application/json" },
+    body: JSON.stringify(body),
+  }), env);
+  assert.equal((await remove(path)).status, 405);
+  assert.equal((await remove(`${path}/first`)).status, 405);
+  assert.equal((await remove(`${path}/2`)).status, 204);
+  assert.deepEqual(forwarded, [["DELETE", `${path}/2`, "fixture-csrf", body]]);
 });

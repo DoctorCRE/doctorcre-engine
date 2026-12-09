@@ -1,3 +1,5 @@
+import { domChildren, domElements } from "../js/navigation.js";
+
 const FIELD_LABELS = Object.freeze([
   ["county", "County"], ["municipality", "Municipality"], ["special_authority", "Special authority"],
   ["parcel", "Parcel"], ["site_address", "Site address"], ["building", "Building"],
@@ -10,9 +12,6 @@ const COVERAGE_REASONS = Object.freeze({
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const panelStates = new WeakMap();
 
-function escape(value) {
-  return String(value ?? "").replace(/[&<>"']/g, character => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character]);
-}
 function shortDate(value) {
   const date = Date.parse(value);
   return Number.isFinite(date) ? new Date(date).toISOString().slice(0, 10) : "Unknown";
@@ -24,13 +23,15 @@ function timestamp(value) {
 function localDate(date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
-function sourceLink(locator) {
+function sourceLink(el, locator) {
   if (typeof locator !== "string") return "Unknown";
   try {
     const url = new URL(locator);
-    if (url.protocol !== "https:") return escape(locator);
-    return `<a href="${escape(url.href)}" target="_blank" rel="noopener noreferrer">Details</a>`;
-  } catch { return escape(locator); }
+    if (url.protocol !== "https:") return String(locator ?? "");
+    return el("a", { href: url.href ?? "", target: "_blank", rel: "noopener noreferrer" }, "Details");
+  } catch {
+    return String(locator ?? "");
+  }
 }
 function stateLabel(status) {
   if (status === "reviewed") return "Reviewed";
@@ -61,60 +62,171 @@ export function propertyPanelView(evidence) {
       conflicts: Array.isArray(raw.conflicts) ? raw.conflicts : [] };
   });
 }
-function provenance(item) {
-  return `<dl class="property-provenance">
-    <div><dt>Reference</dt><dd>${sourceLink(item.source?.locator)}</dd></div>
-    <div><dt>Evidence class</dt><dd>${escape(humanToken(item.source?.evidence_class))}</dd></div>
-    <div><dt>Retrieved</dt><dd>${escape(timestamp(item.source?.retrieved_at))}</dd></div>
-    <div><dt>As of</dt><dd>${escape(timestamp(item.as_of))}</dd></div>
-    <div><dt>Effective</dt><dd>${escape(timestamp(item.effective_from))}${item.effective_to ? ` to ${escape(timestamp(item.effective_to))}` : " onward"}</dd></div>
-    <div><dt>Geometry precision</dt><dd>${escape(humanToken(item.geometry_precision))}</dd></div>
-    <div><dt>Geometry method</dt><dd>${escape(humanToken(item.geometry_method))}</dd></div>
-    <div><dt>Coordinate system</dt><dd>${escape(item.source_crs || "Unknown")}</dd></div>
-    <div><dt>Review</dt><dd>${escape(item.review_state)}</dd></div>
-    <div><dt>Determination</dt><dd>Context only</dd></div>
-  </dl>`;
+function provenance(el, item) {
+  return el("dl", { class: "property-provenance" },
+    "\n    ", el("div", null, el("dt", null, "Reference"), el("dd", null, sourceLink(el, item.source?.locator))),
+    "\n    ", el("div", null,
+      el("dt", null, "Evidence class"),
+      el("dd", null, String(humanToken(item.source?.evidence_class) ?? "")),
+    ),
+    "\n    ", el("div", null,
+      el("dt", null, "Retrieved"),
+      el("dd", null, String(timestamp(item.source?.retrieved_at) ?? "")),
+    ),
+    "\n    ", el("div", null, el("dt", null, "As of"), el("dd", null, String(timestamp(item.as_of) ?? ""))),
+    "\n    ", el("div", null,
+      el("dt", null, "Effective"),
+      el("dd", null,
+        String(timestamp(item.effective_from) ?? ""),
+        item.effective_to ? ` to ${timestamp(item.effective_to) ?? ""}` : " onward",
+      ),
+    ),
+    "\n    ", el("div", null,
+      el("dt", null, "Geometry precision"),
+      el("dd", null, String(humanToken(item.geometry_precision) ?? "")),
+    ),
+    "\n    ", el("div", null,
+      el("dt", null, "Geometry method"),
+      el("dd", null, String(humanToken(item.geometry_method) ?? "")),
+    ),
+    "\n    ", el("div", null,
+      el("dt", null, "Coordinate system"),
+      el("dd", null, String((item.source_crs || "Unknown") ?? "")),
+    ),
+    "\n    ", el("div", null, el("dt", null, "Review"), el("dd", null, String(item.review_state ?? ""))),
+    "\n    ", el("div", null, el("dt", null, "Determination"), el("dd", null, "Context only")),
+    "\n  ",
+  );
 }
-export function propertyFactDetail(item) {
-  const conflict = item.conflicts.length ? `<div class="property-conflicts"><b>Conflicting details</b>${item.conflicts.map(candidate =>
-    `<section><h4>${escape(candidate.value || "Unknown")}</h4>${provenance(candidate)}</section>`).join("")}</div>` : "";
-  return `${item.status !== "reviewed" ? `<p>${escape(coverageReason(item.reason))}</p>` : ""}${provenance(item)}${conflict}`;
+export function propertyFactDetail(document, item) {
+  const { el } = domElements(document);
+  const conflict = item.conflicts.length
+    ? el("div", { class: "property-conflicts" },
+        el("b", null, "Conflicting details"),
+        item.conflicts.map((candidate) =>
+          el("section", null,
+            el("h4", null, String((candidate.value || "Unknown") ?? "")),
+            provenance(el, candidate),
+          ),
+        ),
+      )
+    : "";
+  return [
+    item.status !== "reviewed" ? el("p", null, String(coverageReason(item.reason) ?? "")) : "",
+    provenance(el, item),
+    conflict,
+  ];
 }
-function diagram(items) {
+function diagram(svg, items) {
   const x = [20, 275, 530, 20, 275, 530];
   const y = [20, 20, 20, 126, 126, 126];
-  const lines = [[0, 1], [1, 2], [0, 3], [1, 4], [2, 5], [3, 4], [4, 5]];
-  return `<svg class="property-layer-diagram" viewBox="0 0 790 235" role="img" aria-label="Jurisdiction and site evidence layers">
-    <title>Jurisdiction and site evidence layers</title>
-    ${lines.map(([a, b]) => `<path class="property-flow" d="M ${x[a] + 220} ${y[a] + 36} L ${x[b] + 20} ${y[b] + 36}"/>`).join("")}
-    ${items.map((item, index) => `<g class="property-layer-node ${escape(item.status)}" data-layer="${escape(item.field)}" transform="translate(${x[index]} ${y[index]})">
-      <rect width="230" height="74" rx="14"/><circle cx="22" cy="22" r="6"/>
-      <text x="37" y="27" class="node-label">${escape(item.label)}</text>
-      <text x="18" y="56" class="node-value">${escape(diagramValue(item.value))}</text>
-    </g>`).join("")}
-  </svg>`;
+  const lines = [
+    [0, 1],
+    [1, 2],
+    [0, 3],
+    [1, 4],
+    [2, 5],
+    [3, 4],
+    [4, 5],
+  ];
+  return svg("svg", {
+      class: "property-layer-diagram",
+      viewBox: "0 0 790 235",
+      role: "img",
+      "aria-label": "Jurisdiction and site evidence layers",
+    },
+    "\n    ", svg("title", null, "Jurisdiction and site evidence layers"),
+    "\n    ",
+    lines.map(([a, b]) =>
+      svg("path", { class: "property-flow", d: `M ${x[a] + 220} ${y[a] + 36} L ${x[b] + 20} ${y[b] + 36}` }),
+    ),
+    "\n    ",
+    items.map((item, index) =>
+      svg("g", {
+          class: `property-layer-node ${item.status ?? ""}`,
+          "data-layer": item.field ?? "",
+          transform: `translate(${x[index]} ${y[index]})`,
+        },
+        "\n      ", svg("rect", { width: "230", height: "74", rx: "14" }),
+        svg("circle", { cx: "22", cy: "22", r: "6" }),
+        "\n      ", svg("text", { x: "37", y: "27", class: "node-label" }, item.label),
+        "\n      ", svg("text", { x: "18", y: "56", class: "node-value" }, diagramValue(item.value)),
+        "\n    ",
+      ),
+    ),
+    "\n  ",
+  );
 }
-export function renderPropertyPanel(evidence) {
+export function renderPropertyPanel(document, evidence) {
+  const { el, svg } = domElements(document);
   const items = propertyPanelView(evidence);
-  if (!items.some(item => item.status === "reviewed" || item.status === "conflicted")) return `<p class="hint">Property evidence is unavailable. No reviewed jurisdiction or site facts are recorded for this property and date.</p>
-    <details><summary>Field coverage</summary><ul>${items.map(item =>
-      `<li>${escape(item.label)} · ${escape(item.state_label)} · ${escape(coverageReason(item.reason))}</li>`).join("")}</ul></details>`;
-  return `<div class="property-panel-body">
-    ${diagram(items)}
-    <div class="property-fact-grid">${items.map(item => `<button type="button" class="property-fact ${escape(item.status)}" data-evidence-field="${escape(item.field)}" aria-haspopup="dialog">
-      <span class="property-fact-title">${escape(item.label)} <span>${escape(item.state_label)}</span></span>
-      <strong>${escape(item.value)}</strong>
-      <small>${escape(shortDate(item.as_of))} · ${escape(humanToken(item.geometry_precision))}</small>
-      ${item.source?.locator ? `<small>${escape(item.source.locator)}</small>` : ""}
-      ${item.conflicts.length ? `<small>${item.conflicts.map(candidate => escape(candidate.value || "Unknown")).join(" · ")}</small>` : ""}
-    </button>`).join("")}</div>
-    <p class="property-context-note"><b>Context only.</b> Jurisdiction and parcel evidence is analytical context. Verify the governing authority before a legal or regulatory decision.</p>
-  </div>`;
+  if (!items.some((item) => item.status === "reviewed" || item.status === "conflicted"))
+    return [
+      el("p", { class: "hint" },
+        "Property evidence is unavailable. No reviewed jurisdiction or site facts are recorded for this property and date.",
+      ),
+      "\n    ", el("details", null,
+        el("summary", null, "Field coverage"),
+        el("ul", null,
+          items.map((item) =>
+            el("li", null,
+              String(item.label ?? ""),
+              " · ",
+              String(item.state_label ?? ""),
+              " · ",
+              String(coverageReason(item.reason) ?? ""),
+            ),
+          ),
+        ),
+      ),
+    ];
+  return el("div", { class: "property-panel-body" },
+    "\n    ",
+    diagram(svg, items),
+    "\n    ", el("div", { class: "property-fact-grid" },
+      items.map((item) =>
+        el("button", {
+            type: "button",
+            class: `property-fact ${item.status ?? ""}`,
+            "data-evidence-field": item.field ?? "",
+            "aria-haspopup": "dialog",
+          },
+          "\n      ", el("span", { class: "property-fact-title" },
+            String(item.label ?? ""),
+            " ",
+            el("span", null, String(item.state_label ?? "")),
+          ),
+          "\n      ", el("strong", null, String(item.value ?? "")),
+          "\n      ", el("small", null,
+            String(shortDate(item.as_of) ?? ""),
+            " · ",
+            String(humanToken(item.geometry_precision) ?? ""),
+          ),
+          "\n      ",
+          item.source?.locator ? el("small", null, String(item.source.locator ?? "")) : "",
+          "\n      ",
+          item.conflicts.length
+            ? el("small", null,
+                item.conflicts.map((candidate) => String((candidate.value || "Unknown") ?? "")).join(" · "),
+              )
+            : "",
+          "\n    ",
+        ),
+      ),
+    ),
+    "\n    ", el("p", { class: "property-context-note" },
+      el("b", null, "Context only."),
+      " Jurisdiction and parcel evidence is analytical context. Verify the governing authority before a legal or regulatory decision.",
+    ),
+    "\n  ",
+  );
 }
 
-export function mountPropertyPanel({ tour, request }) {
+export function mountPropertyPanel({ tour, request, document = globalThis.document }) {
   const root = document.getElementById("property-evidence");
   if (!root) return;
+  const { el } = domElements(document);
+  const Date = document.defaultView.Date;
   const state = panelStates.get(root) || { key: null, current: null, loading: false };
   panelStates.set(root, state);
   const tourStops = Array.isArray(tour?.stops) ? tour.stops : [];
@@ -124,20 +236,58 @@ export function mountPropertyPanel({ tour, request }) {
   const priorDate = root.querySelector("#property-evidence-date")?.value;
   const priorTime = root.querySelector("#property-evidence-time")?.value;
   const selected = properties.find(stop => stop.property_id === prior) || properties[0];
-  root.innerHTML = `<div class="property-panel-head"><div><p class="eyebrow">Site intelligence</p><h3>Property evidence</h3></div>
-    <label for="property-evidence-select">Property <select id="property-evidence-select">${properties.map(stop =>
-      `<option value="${escape(stop.property_id)}">${escape(stop.name || stop.address || stop.property_id)}</option>`).join("")}</select></label>
-    <label for="property-evidence-date">As of <input id="property-evidence-date" type="date" aria-describedby="property-evidence-time-help" value="${escape(priorDate ?? localDate(new Date()))}"></label>
-    <label for="property-evidence-time">Time (UTC, optional) <input id="property-evidence-time" type="time" step="1" aria-describedby="property-evidence-time-help" value="${escape(priorTime ?? "")}"></label></div>
-    <p id="property-evidence-time-help" class="hint">A time uses the selected date in UTC. Leave time blank for now on today's date or the end of another date in UTC.</p>
-    <div id="property-evidence-content" aria-live="polite">${properties.length ? "Loading evidence…" : "No property is selected."}</div>
-    <dialog id="property-evidence-dialog" class="property-evidence-dialog"><button type="button" class="property-dialog-close" aria-label="Close">×</button><div class="property-dialog-content"></div></dialog>`;
+  root.replaceChildren(
+    ...domChildren([
+      el("div", { class: "property-panel-head" },
+        el("div", null, el("p", { class: "eyebrow" }, "Site intelligence"), el("h3", null, "Property evidence")),
+        "\n    ", el("label", { for: "property-evidence-select" },
+          "Property ",
+          el("select", { id: "property-evidence-select" },
+            properties.map((stop) =>
+              el("option", { value: stop.property_id ?? "" },
+                String((stop.name || stop.address || stop.property_id) ?? ""),
+              ),
+            ),
+          ),
+        ),
+        "\n    ", el("label", { for: "property-evidence-date" },
+          "As of ",
+          el("input", {
+            id: "property-evidence-date",
+            type: "date",
+            "aria-describedby": "property-evidence-time-help",
+            value: priorDate ?? localDate(new Date()) ?? "",
+          }),
+        ),
+        "\n    ", el("label", { for: "property-evidence-time" },
+          "Time (UTC, optional) ",
+          el("input", {
+            id: "property-evidence-time",
+            type: "time",
+            step: "1",
+            "aria-describedby": "property-evidence-time-help",
+            value: priorTime ?? "" ?? "",
+          }),
+        ),
+      ),
+      "\n    ", el("p", { id: "property-evidence-time-help", class: "hint" },
+        "A time uses the selected date in UTC. Leave time blank for now on today's date or the end of another date in UTC.",
+      ),
+      "\n    ", el("div", { id: "property-evidence-content", "aria-live": "polite" },
+        properties.length ? "Loading evidence…" : "No property is selected.",
+      ),
+      "\n    ", el("dialog", { id: "property-evidence-dialog", class: "property-evidence-dialog" },
+        el("button", { type: "button", class: "property-dialog-close", "aria-label": "Close" }, "×"),
+        el("div", { class: "property-dialog-content" }),
+      ),
+    ]),
+  );
   if (!selected) { state.key = null; state.current = null; state.loading = false; return; }
   const select = root.querySelector("#property-evidence-select");
   select.value = selected.property_id;
   function renderCurrent() {
     const content = root.querySelector("#property-evidence-content");
-    if (state.current) content.innerHTML = renderPropertyPanel(state.current);
+    if (state.current) content.replaceChildren(...domChildren(renderPropertyPanel(root.ownerDocument, state.current)));
     else if (state.loading) content.textContent = "Loading evidence…";
     else {
       const message = root.ownerDocument.createElement("p"); message.textContent = "Property evidence is temporarily unavailable.";
@@ -189,7 +339,16 @@ export function mountPropertyPanel({ tour, request }) {
     const item = propertyPanelView(state.current).find(fact => fact.field === button.dataset.evidenceField);
     if (!item) return;
     const dialog = root.querySelector("dialog");
-    dialog.querySelector(".property-dialog-content").innerHTML = `<p class="eyebrow">${escape(item.state_label)}</p><h3>${escape(item.label)}</h3><strong>${escape(item.value)}</strong>${propertyFactDetail(item)}`;
+    dialog
+      .querySelector(".property-dialog-content")
+      .replaceChildren(
+        ...domChildren([
+          el("p", { class: "eyebrow" }, String(item.state_label ?? "")),
+          el("h3", null, String(item.label ?? "")),
+          el("strong", null, String(item.value ?? "")),
+          propertyFactDetail(root.ownerDocument, item),
+        ]),
+      );
     dialog.showModal();
   };
   void load();

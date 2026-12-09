@@ -34,8 +34,8 @@ before(async () => {
 			('${attendeeOne}', 'person', 'Dr. Example One', null),
 			('${attendeeTwo}', 'person', 'Dr. Example Two', 'referral'),
 			('${assistant}', 'person', 'Example Assistant', null);
-		insert into app_user (id, slug) values
-			('${joe}', 'joe'), ('${dell}', 'dell'), ('${assistant}', 'claude');
+		insert into app_user (id, slug, is_account_partner) values
+			('${joe}', 'joe', true), ('${dell}', 'dell', true), ('${assistant}', 'claude', default);
 		insert into party_email (party_id, address, label, is_primary) values
 			('${attendeeOne}', 'one@example.test', 'work', true),
 			('${attendeeTwo}', 'two@example.test', 'work', true);
@@ -223,7 +223,7 @@ test("Calendar meetings and tours degrade independently when table grants are re
 	}
 
 	const toursOnlyRange = { from: "2026-01-16", to: "2026-01-25" };
-	for (const table of ["imported_deal_board", "commission_payment"]) {
+	for (const table of ["deal", "deal_state"]) {
 		await db.query(`revoke select on ${table} from engine_reader`);
 		try {
 			const degraded = await readWithPlans(

@@ -70,6 +70,7 @@ viewpoints:
       - next.deal_party
       - next.deal_phase_change
       - next.deal_plan_date
+      - next.deal_state
       - next.deal_town_history
       - next.deal_town_history_agent
       - next.deal_reason
@@ -205,6 +206,7 @@ viewpoints:
       - next.activity
       - next.activity_about
       - next.activity_document_citation
+      - next.call_purpose
       - next.deal_attention_alert
       - next.next_step
   - id: home-calendar
@@ -216,6 +218,7 @@ viewpoints:
       - next.attention_release_assignment
       - next.attention_sweep_delivery
       - next.calendar_agenda
+      - next.calendar_occurrence
       - next.calendar_review_dismissal
       - next.contract_date_warning
       - next.home_mark
@@ -261,6 +264,7 @@ viewpoints:
     desc: Tables in this area and their foreign keys, including links to other areas.
     distance: 0
     tables:
+      - next.deal_invoice
       - next.invoice_email
       - next.invoice_mailbox
   - id: marketing-posts
@@ -270,6 +274,18 @@ viewpoints:
     tables:
       - next.post
       - next.post_media
+  - id: paid-ads
+    name: Paid ads
+    desc: Ad versions, approvals, delivery controls and spend.
+    distance: 0
+    tables:
+      - next.ad
+      - next.ad_version
+      - next.ad_approval
+      - next.ad_handoff
+      - next.ad_control
+      - next.ad_spend_ceiling
+      - next.ad_spend_reading
   - id: marketing-categories
     name: Marketing categories
     desc: Tables in this area and their foreign keys, including links to other areas.
@@ -283,14 +299,28 @@ viewpoints:
     desc: Tables in this area and their foreign keys, including links to other areas.
     distance: 0
     tables:
+      - next.idea_scope
+      - next.idea_source
+      - next.metric_sync
+      - next.tracked_link
+      - next.link_click
+      - next.marketing_attribution
+      - next.inquiry_offer
+      - next.marketing_inquiry
+      - next.marketing_inquiry_seen
       - next.platform_metric
+      - next.post_handoff
+      - next.post_quality_check
       - next.post_review
       - next.post_text
+      - next.post_visual_revision
+      - next.rotation_rule
   - id: social-accounts
     name: Social accounts
     desc: Tables in this area and their foreign keys, including links to other areas.
     distance: 0
     tables:
+      - next.brand_term
       - next.social_account
       - next.social_sign_in
   - id: tours
@@ -308,6 +338,41 @@ viewpoints:
       - next.deal_client_website
       - next.deal_client_website_attempt
       - next.deal_client_website_grant
+      - next.deal_client_website_photo_approval
+      - next.deal_client_website_property
+      - next.deal_client_website_revision
+  - id: client-portal
+    name: Client portal
+    desc: Enrollment, shared records and client activity.
+    distance: 0
+    tables:
+      - next.portal_contact
+      - next.portal_document_request
+      - next.portal_enrollment
+      - next.portal_message
+      - next.portal_message_notice
+      - next.portal_message_seen
+      - next.portal_preview_grant
+      - next.portal_property_reaction
+      - next.portal_release
+      - next.portal_session
+      - next.portal_sign_in_challenge
+      - next.portal_sign_in_link
+      - next.portal_tour_response
+      - next.portal_tour_revision
+      - next.portal_upload
+      - next.portal_website_redirect
+  - id: territory-radar
+    name: Territory Radar
+    desc: Public development signals, weekly snapshots and partner watch states.
+    distance: 0
+    tables:
+      - next.territory_radar_delivery
+      - next.territory_radar_item
+      - next.territory_radar_partner_state
+      - next.territory_radar_run
+      - next.territory_radar_snapshot
+      - next.territory_radar_source
   - id: users-jobs
     name: Users and jobs
     desc: Tables in this area and their foreign keys, including links to other areas.

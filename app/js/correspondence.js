@@ -29,3 +29,34 @@ export async function loadEvidence(detail = {}) {
   const items = newestFirst(detail.email_threads.map(row => ({ title: emailSubject(row.subject), when: row.latest_message_at })), item => item.when);
   return { threads: { state: 'ready', count: items.length, items }, meetings };
 }
+
+function evidenceGroupNode(el, { key, title, none, kind, label }, state) {
+  if (state.state === 'refused') return el("div", { "class": "evidence-group", "data-evidence-group": key, "data-state": "refused" },
+    el("h4", null, title, " unavailable"),
+    el("a", { "href": "/auth/login" }, "Sign in"),
+  );
+  if (state.state === 'loading') return el("div", { "class": "evidence-group", "data-evidence-group": key, "data-state": "loading" }, el("h4", null, title, " loading…"));
+  if (state.state !== 'ready') return el("div", { "class": "evidence-group", "data-evidence-group": key, "data-state": state.state },
+    el("h4", null, title, " unavailable"),
+    el("button", { "class": "btn", "type": "button", "data-refresh-detail": "" }, "Refresh deal"),
+  );
+  if (!state.items?.length) return el("div", { "class": "evidence-group", "data-evidence-group": key }, el("h4", null, title), el("p", null, none));
+  return el("div", { "class": "evidence-group", "data-evidence-group": key },
+    el("h4", null, title),
+    el("ol", { "class": "evidence-timeline" },
+      state.items.map(item => el("li", { "class": "evidence-item", "data-kind": kind },
+          el("details", null,
+            el("summary", null, el("span", null, item.title), el("time", { "datetime": item.when }, sourceTime(item.when))),
+            el("p", null, label),
+          ),
+        )),
+    ),
+  );
+}
+export function evidenceNodes(el, view = {}) {
+  const groups = GROUPS.filter(group => view[group.key]?.state);
+  return groups.length ? el("section", { "class": "correspondence-evidence", "aria-label": "Evidence" },
+    el("h3", null, "Evidence"),
+    groups.map(group => evidenceGroupNode(el, group, view[group.key])),
+  ) : '';
+}

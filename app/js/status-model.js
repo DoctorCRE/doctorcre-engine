@@ -1,3 +1,4 @@
+import { isoTimestamp } from "./business-date.js";
 import { formatClock } from "./visual-system.js";
 
 /** The one sentence any refusal becomes, whatever the server said. */
@@ -59,12 +60,12 @@ export function statusHeadline({ release, snapshot = null }) {
  * rows is exactly the stale-looks-live failure the service worker already
  * refuses for /api/, and this file will not reintroduce it.
  */
-export function snapshotFromReads(reads, now) {
+export function snapshotFromReads(reads, nowMs) {
   const source = reads && typeof reads === "object" ? reads : {};
   const ids = source[APP_READ_ID] ? [APP_READ_ID] : [];
   return {
     schema: SNAPSHOT_SCHEMA,
-    saved_at: new Date(now || Date.now()).toISOString(),
+    saved_at: isoTimestamp(nowMs),
     reads: ids.map((id) => {
       const read = source[id] || {};
       const ok = answered(read);
@@ -92,17 +93,22 @@ export function readSnapshot(storage) {
       .filter((row) => row && typeof row === "object" && row.id === APP_READ_ID)
       .map((row) => Object.fromEntries(SNAPSHOT_READ_KEYS.map((key) => [key, row[key] ?? null])));
     return { schema: parsed.schema, saved_at: parsed.saved_at, reads };
-  } catch {
+  } catch (error) {
+    if (!(error instanceof SyntaxError) && error?.name !== "SecurityError" && error?.name !== "QuotaExceededError")
+      console.warn("Could not read the saved status snapshot", { name: error?.name });
     return null;
   }
 }
 
 /** Returns whether the write landed; a refusing store is not an error here. */
 export function writeSnapshot(storage, snapshot) {
+  if (!storage) return false;
   try {
     storage.setItem(SNAPSHOT_KEY, JSON.stringify(snapshot));
     return true;
-  } catch {
+  } catch (error) {
+    if (error?.name !== "SecurityError" && error?.name !== "QuotaExceededError")
+      console.warn("Could not save the status snapshot", { name: error?.name });
     return false;
   }
 }

@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
+import pg from "pg";
 import { z } from "zod";
+import { canReadOntologyBinding } from "./doc-ontology.ts";
+import { nextPartnerRead } from "./next-connection.ts";
 import { definitionIdentity } from "./ontology/connections.ts";
 import { readSchema } from "./test-copy.ts";
 import {
@@ -9,6 +12,7 @@ import {
 	client,
 	complete,
 	connectionString,
+	continuityClaim,
 	db,
 	docClientRequest,
 	exampleClient,
@@ -60,6 +64,16 @@ const countResult = z.object({
 	unit: z.literal("deals"),
 	scope: z.object({}),
 	definition_pin: definitionIdentity,
+});
+const mappedResult = z.object({
+	path_evidence: z.array(definitionIdentity).min(1),
+});
+const sourcedAnswer = answerShape.extend({
+	sources: z.array(
+		answerShape.shape.sources.element.extend({
+			definition: definitionIdentity.optional(),
+		}),
+	),
 });
 
 async function installDocPublication() {
@@ -192,6 +206,15 @@ test("a working Doc claim keeps its publication and a saved pin keeps exact hist
 		.loose()
 		.parse(await call(credential, claim_id, "validate_answer", candidate));
 	assert.equal((await finish(validated)).status, 204);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select release_key, kind, key, version from doc_ontology_revision where turn_id = $1",
+				[queued.turn.id],
+			)
+		).rows,
+		[baseline.definition_pin],
+	);
 	const turn = (await send("/turns", 200, ask)).turn;
 	const [chip] = answerShape.parse(turn.answer).sources;
 	assert.ok(chip);
@@ -274,6 +297,139 @@ test("a working Doc claim keeps its publication and a saved pin keeps exact hist
 	} finally {
 		await db.query("rollback");
 	}
+});
+
+test("a failed ontology read spends a slot and rolls back its evidence before a retry", async (t) => {
+	await installDocPublication();
+	const { ref: deal } = await sharedDeal("Example retry deal");
+	const credential = await issue(owner);
+	const queued = await client()("/turns", 202, {
+		question:
+			"How many deals are open on Home? Check this deal's recent activity too.",
+		context: deal,
+		idempotency_key: randomUUID(),
+	});
+	const { claim_id } = await continuityClaim(credential);
+	const metric = { key: "open_deals", scope: { surface: "home" } };
+	const mapped = { source: `deal:${deal.id}`, paths: ["deal_recent_activity"] };
+	const home = countResult.parse(
+		await call(credential, claim_id, "read_metric", metric),
+	);
+	const state = async () => {
+		const {
+			rows: [row],
+		} = await db.query<{
+			claim_state: {
+				reads: number;
+				continuity: { evidence: { covered_reads: number } };
+			};
+		}>("select claim_state from doc_turn where id = $1", [queued.turn.id]);
+		assert.ok(row);
+		return row.claim_state;
+	};
+	const before = await state();
+	assert.equal(before.continuity.evidence.covered_reads, 1);
+
+	const query = pg.Client.prototype.query;
+	for (const [name, args] of [
+		["read", mapped],
+		["read_metric", metric],
+	] as const) {
+		let reader: pg.Client | undefined;
+		let injected = false;
+		const fault = t.mock.method(
+			pg.Client.prototype,
+			"query",
+			function (this: pg.Client, ...args: unknown[]) {
+				const [sql] = args;
+				if (typeof sql === "string" && sql.endsWith(" read only"))
+					reader = this;
+				if (this === reader && sql === "commit" && !injected) {
+					// Fail after the tool has captured its evidence.
+					injected = true;
+					args[0] = "do $$ begin raise sqlstate '40001'; end $$";
+				}
+				return Reflect.apply(query, this, args);
+			},
+		);
+		try {
+			assert.deepEqual(await call(credential, claim_id, name, args), {
+				status: "unavailable",
+			});
+			assert.ok(injected);
+		} finally {
+			fault.mock.restore();
+		}
+	}
+	assert.deepEqual(await state(), {
+		...before,
+		reads: 3,
+		continuity: {
+			...before.continuity,
+			evidence: { ...before.continuity.evidence, incomplete: true },
+		},
+	});
+	const retried = mappedResult.parse(
+		await call(credential, claim_id, "read", mapped),
+	);
+	const validated = sourcedAnswer.parse(
+		await call(credential, claim_id, "validate_answer", {
+			kind: "answer",
+			text: `Home has ${home.count} open ${home.count === 1 ? "deal" : "deals"} and ${home.parked_count} parked ${home.parked_count === 1 ? "deal" : "deals"} on ${home.business_day}.`,
+			sources: [mapped.source, home.definition_pin, ...retried.path_evidence],
+		}),
+	);
+	assert.deepEqual(
+		validated.sources.map(({ definition }) => definition),
+		[undefined, home.definition_pin, ...retried.path_evidence],
+	);
+	assert.equal((await state()).reads, 4);
+});
+
+test("the read limit still permits a plain refusal with a verified ontology citation", async () => {
+	await installDocPublication();
+	const { ref: deal } = await sharedDeal("Example budget deal");
+	const credential = await issue(owner);
+	await client()("/turns", 202, {
+		question: "Can you tell me the deal's original asking rent?",
+		context: deal,
+		idempotency_key: randomUUID(),
+	});
+	const { claim_id } = await claim(credential);
+	const source = `deal:${deal.id}`;
+	const { path_evidence } = mappedResult.parse(
+		await call(credential, claim_id, "read", {
+			source,
+			paths: ["deal_recent_activity"],
+		}),
+	);
+	const missing = { key: "asking_rent", scope: { surface: "home" } };
+	for (let attempt = 0; attempt < 3; attempt++) {
+		assert.deepEqual(await call(credential, claim_id, "read_metric", missing), {
+			status: "unavailable",
+		});
+	}
+	const limited = await opinionTool(
+		credential,
+		claim_id,
+		"read_metric",
+		missing,
+	);
+	assert.equal(limited.isError, true);
+	assert.match(limited.content[0]?.text ?? "", /Doc read limit exceeded/);
+	const text = "I can't answer that from our records";
+	const validated = sourcedAnswer.parse(
+		await call(credential, claim_id, "validate_answer", {
+			kind: "answer",
+			text,
+			sources: [source, ...path_evidence],
+		}),
+	);
+	assert.equal(validated.text, text);
+	assert.deepEqual(
+		validated.sources.map(({ definition }) => definition),
+		[undefined, ...path_evidence],
+	);
 });
 
 test("the prepared reply, exact role citation and receipt recheck current access", async () => {
@@ -1002,5 +1158,44 @@ test("an existing shared prefix rechecks cited mail for exact review and canonic
 	await assertShortened();
 	await recipient(`/shares/${share_id}/continue`, 409, {
 		review_token: original.review_token,
+	});
+});
+
+test("a deal path checks all recorded activity in one target query", async (t) => {
+	const { ref: deal } = await sharedDeal("Example activity path");
+	const first = randomUUID();
+	const second = randomUUID();
+	const email = await replyEmail();
+	await db.query(`begin;
+		set local engine.job = 'old_system';
+		insert into activity (id, kind, happened_at) values
+			('${first}', 'note', now()), ('${second}', 'note', now());
+		insert into activity_about (activity_id, deal_id) values
+			('${first}', '${deal.id}'), ('${second}', '${deal.id}'), ('${email}', '${deal.id}');
+		commit;`);
+
+	await nextPartnerRead(connectionString, "joe", async (tx) => {
+		const query = t.mock.method(pg.Client.prototype, "query");
+		const check = async (...ids: string[]) => {
+			query.mock.resetCalls();
+			const allowed = await canReadOntologyBinding(tx, {
+				kind: "path",
+				path: "deal_recent_activity",
+				start: deal.id,
+				targets: ids.map((id) => ({ id })),
+			});
+			return { allowed, queries: query.mock.callCount() };
+		};
+		assert.deepEqual(await check(), { allowed: true, queries: 1 });
+		assert.deepEqual(await check(first), { allowed: true, queries: 2 });
+		assert.deepEqual(await check(first, second), { allowed: true, queries: 2 });
+		assert.deepEqual(await check(first, randomUUID()), {
+			allowed: false,
+			queries: 2,
+		});
+		assert.deepEqual(await check(email, second), {
+			allowed: false,
+			queries: 2,
+		});
 	});
 });

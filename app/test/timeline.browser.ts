@@ -1161,7 +1161,7 @@ for (const width of [390, 1440]) {
           assert.ok(await notice.isVisible(), fixture.notice);
           const noticeBox = await box(notice);
           const neighbor =
-            width === 390 ? host.getByRole("list", { name: "Plan items" }) : host.locator(".deal-plan-footer");
+            width === 390 ? host.getByRole("list", { name: "Plan items" }) : host.locator(".timeline-scroll");
           assert.ok(noticeBox.y < (await box(neighbor)).y);
           assert.ok(noticeBox.x >= 0 && noticeBox.x + noticeBox.width <= width);
         } else {
@@ -1328,4 +1328,104 @@ for (const [width, height] of [
       ]);
     });
   }
+}
+
+for (const { width, theme } of [
+  { width: 1440, theme: "dark" },
+  { width: 390, theme: "light" },
+]) {
+  test(`Plan provides the proof records and partner decisions at ${width}px in ${theme}`, async (t) => {
+    const { page } = await open(t, { width, height: 800, mountChart: false });
+    const first = { source_kind: "offer_round", source_id: "example-round-1", occurred_on: "2026-11-20" };
+    const second = { ...first, source_id: "example-round-2" };
+    const base = { kind: "todo", phase: "negotiation", typical_days: null } as const;
+    const plan = {
+      ...planFixture,
+      rows: [
+        {
+          ...base,
+          id: "business_terms",
+          label: "Agreed business terms",
+          state: "finished",
+          from_on: null,
+          to_on: "2026-11-20",
+          settlement: { todo_key: "business_terms", state: "proved_on_day", source: first, corroborating: [second] },
+        },
+        {
+          ...base,
+          id: "invoice_recorded",
+          label: "Invoice recorded",
+          state: "not_recorded",
+          settlement: {
+            todo_key: "invoice_recorded",
+            state: "conflict",
+            sources: [
+              { source_kind: "deal_invoice", source_id: "imported:example", occurred_on: "2026-11-21" },
+              { source_kind: "deal_invoice", source_id: "example-installment", occurred_on: "2026-11-24" },
+            ],
+          },
+        },
+        {
+          ...base,
+          id: "review",
+          label: "Review terms",
+          state: "finished",
+          from_on: null,
+          to_on: "2026-11-22",
+          settlement: { todo_key: "review", state: "partner_checked", by: "dell" },
+        },
+        {
+          ...base,
+          id: "survey",
+          label: "Market survey",
+          state: "skipped",
+          skip_reason: "Example renewal",
+          settlement: { todo_key: "survey", state: "partner_skipped", by: "joe", skip_reason: "Example renewal" },
+        },
+      ],
+    } satisfies Plan;
+    await page.evaluate(
+      async ({ plan, theme }) => {
+        document.documentElement.dataset.theme = theme;
+        const modulePath = "/js/ui-deal-plan.generated.js";
+        const { mountDealPlan }: typeof import("../src/ui/deal-plan.tsx") = await import(modulePath);
+        const host = document.querySelector<HTMLElement>("#host");
+        if (!host) throw Error("Missing Plan host");
+        const statusHost = document.createElement("div");
+        host.after(statusHost);
+        mountDealPlan(host).update({
+          mode: "plan",
+          today: "2026-11-29",
+          viewer: "joe",
+          deal: "example",
+          phase: "negotiation",
+          active: true,
+          kind: "lease",
+          plan,
+          steps: [],
+          canSave: false,
+          statusHost,
+          request: fetch,
+          reload: async () => {},
+        });
+      },
+      { plan, theme },
+    );
+    await page.getByText("Proof conflict", { exact: true }).waitFor({ timeout: 3000 });
+    await page.getByRole("button", { name: "Agreed business terms", exact: true }).first().click();
+    const proof = page.getByRole("region", { name: "Agreed business terms", exact: true });
+    await proof.getByText("Proof source", { exact: true }).waitFor();
+    await proof.getByText("Corroborating records", { exact: true }).waitFor();
+    assert.equal(await proof.getByText(/Accepted offer round.*Nov 20/).count(), 2);
+    await page.getByRole("button", { name: "Invoice recorded", exact: true }).first().click();
+    const conflict = page.getByRole("region", { name: "Invoice recorded", exact: true });
+    await conflict.getByText(/Imported invoice date.*Nov 21/).waitFor();
+    await conflict.getByText(/Installment invoice.*Nov 24/).waitFor();
+    await page.getByRole("button", { name: "Review terms", exact: true }).first().click();
+    await page.getByRole("region", { name: "Review terms" }).getByText("Checked by Dell", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "Market survey", exact: true }).first().click();
+    const skip = page.getByRole("region", { name: "Market survey" });
+    await skip.getByText("Skipped by Joe", { exact: true }).waitFor();
+    await skip.getByText("Example renewal", { exact: true }).waitFor();
+  });
 }

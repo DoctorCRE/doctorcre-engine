@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { isArguments } from "../save-door.ts";
 import { doorTest } from "../test-door.ts";
+import { countDriverCalls } from "../test-driver-calls.ts";
 
 const id = (n: number) =>
 	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -25,7 +26,7 @@ before(async () => {
 		insert into party (id, kind, name) values
 			('${joe}', 'person', 'Example Joe'), ('${dell}', 'person', 'Example Dell'),
 			('${lender}', 'company', 'Example Lender'), ('${architect}', 'person', 'Example Architect');
-		insert into app_user (id, slug) values ('${joe}', 'joe'), ('${dell}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${joe}', 'joe', true), ('${dell}', 'dell', true);
 		insert into role (slug, label, category_of) values ('vendor', 'Vendor', null), ('lender', 'Lender', 'vendor');
 		insert into party_role (party_id, role, owner_user_id) values
 			('${lender}', 'vendor', '${joe}'), ('${architect}', 'vendor', '${dell}');
@@ -79,9 +80,9 @@ before(async () => {
 });
 after(() => door.cleanup());
 
-const get = (path: string, switched = true) =>
+const get = (path: string, switched = true, user = "joe") =>
 	door.request(
-		{ user: "joe" },
+		{ user },
 		`vendors${path}`,
 		{ method: "GET" },
 		switched ? { DIRECTORY_READ_SCHEMA: "next" } : {},
@@ -456,4 +457,54 @@ test("the vendor list and drawer expose the same exact revision before and after
 	const after = await listedRevision();
 	assert.notEqual(after, before);
 	assert.equal(revision(await drawer(architect)), after);
+});
+
+test("vendor lists and drawers read each partner's ownership without a second viewer lookup", async (t) => {
+	const reads = [
+		["joe", "?contract=vendor-directory.v1&q=Example"],
+		["dell", "?contract=vendor-directory.v1&q=Example"],
+		["joe", "?contract=vendor-directory.v1&scope=mine"],
+		["dell", "?contract=vendor-directory.v1&scope=mine"],
+		["joe", `/${lender}?contract=vendor-directory.v2`],
+		["dell", `/${lender}?contract=vendor-directory.v2`],
+		["dell", "/V-102?contract=vendor-directory.v3"],
+		["joe", `/${id(599)}?contract=vendor-directory.v2`],
+	] as const;
+	const answers = [];
+	for (const [user, path] of reads) {
+		const { result, calls } = await countDriverCalls(t, door.readerUrl, () =>
+			get(path, true, user),
+		);
+		const body: unknown = await result.json();
+		assert.ok(body && typeof body === "object");
+		const owned = (row: unknown) =>
+			row && typeof row === "object" && "owned_by_viewer" in row
+				? [row.owned_by_viewer]
+				: [];
+		answers.push({
+			status: result.status,
+			calls,
+			owned:
+				"rows" in body && Array.isArray(body.rows)
+					? body.rows.flatMap(owned)
+					: "record" in body
+						? owned(body.record)
+						: body,
+		});
+	}
+	const found = (calls: number, ...owned: boolean[]) => ({
+		status: 200,
+		calls,
+		owned,
+	});
+	assert.deepEqual(answers, [
+		found(9, false, true),
+		found(9, true, false),
+		found(9, true, true, true),
+		found(9, true, true),
+		found(9, true),
+		found(9, false),
+		found(9, true),
+		{ status: 404, calls: 7, owned: { error: "RECORD_NOT_FOUND" } },
+	]);
 });

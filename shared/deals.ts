@@ -66,8 +66,11 @@ type NextDealSummary = DealSummary & {
 	phase_change: PhaseChange | null;
 };
 
+export type DealCardAttention = { label: string; reason: string };
+
 export type NextDealBoard = DealBoard & {
 	deals: (NextDealSummary & {
+		card_attention: DealCardAttention | null;
 		item_schema_version: typeof DEAL_ITEMS_VERSION;
 		next_step_required: boolean;
 		open_actions: {
@@ -205,6 +208,30 @@ export type LegacyDealTimeline = DealTimeline & {
 
 export type NextDealTimeline = DealTimeline &
 	NextDealSummary & {
+		client_phone: NullableText;
+		client_email: NullableText;
+		participants: {
+			role: string;
+			name: string;
+			party_id: string;
+			actor: NullableText;
+			phone: NullableText;
+			email: NullableText;
+		}[];
+		properties: {
+			id: string;
+			name: NullableText;
+			address: string;
+			toured: boolean;
+			toured_at: NullableText;
+		}[];
+		vitals: {
+			target_size_min_sf: number | null;
+			target_size_max_sf: number | null;
+			target_move_in_on: NullableText;
+			estimated_fee: number | null;
+		};
+		stand_summary: NullableText;
 		correspondence: DealCorrespondence[];
 		events: NextDealChangeEvent[];
 		imported_deal_history: unknown;

@@ -1,8 +1,12 @@
 import { validEmailDraftReceipt, validEmailDraftSaveReceipt } from './email-draft.js';
 import { sessionFetch } from './private-session.js';
-import { PHASE_BY_SLUG, TYPE_TO_UI } from './client.js';
+import { authorLabel, PHASE_BY_SLUG, TYPE_TO_UI } from './client.js';
 import { requireReviewReceipt } from './deal-review-model.js';
-import { isEngineDealDetail } from './local-deals-model.js';
+import { dealNoteArgs, dealUpdateKey, isEngineDealDetail, nextStepKey, partnerDealStep, prepareDealDetail, prepareNextStep } from './local-deals-model.js';
+import { columnBySlug, noteText } from './pipeline-model.js';
+import { businessDay } from './business-date.js';
+import { sourceTime } from './email-source-line.js';
+import { formatCalendarDate } from './visual-system.js';
 /**
  * Live client: same interface as fixture, against the deployed Worker.
  * Verbs travel as MCP JSON-RPC tools/call over the cookie-authenticated /mcp
@@ -16,7 +20,7 @@ import { createMcpRequests, unknownMcpOutcome } from './mcp-requests.mjs';
 import { observeDocClient } from './doc-context.js';
 import { createEngagementWriter } from './prospect-engagement.mjs';
 import { requireEmailActionReceipt } from './email-action-receipt.mjs';
-import { classifyCommandOutcome } from './command-feedback.mjs';
+import { classifyCommandOutcome, pendingCommand, performCommand } from './command-feedback.mjs';
 import { createRetainedCommands } from './retained-commands.mjs';
 import { parseChangesPage, parseEnginePreference, parseMarkedUpdates, parseUpdates, parseUpdatesCount } from './notifications-model.js';
 
@@ -34,8 +38,11 @@ const NEXT_CREATION_REFUSALS = new Set([
 
 const clientCopyPath = (deal) => `/api/engine/deals/${encodeURIComponent(deal)}/playbook-snapshots`;
 const clientCopyFile = (deal, snapshot) => `${clientCopyPath(deal)}/${encodeURIComponent(snapshot)}`;
+const installmentsPath = deal => `/api/engine/deals/${encodeURIComponent(deal)}/commission-installments`;
 
 export { dealTypeLabel } from './client.js';
+export { createCurrentRead } from './current-read.mjs';
+export { authorLabel, fetchRead };
 
 /**
  * @param {Object} [opts]
@@ -49,6 +56,16 @@ export { dealTypeLabel } from './client.js';
 const sharedReads = new WeakMap();
 let browserCallDecisions;
 const SHARED_READ_VERBS = new Set(['deal-room-board', 'morning-brief']);
+
+async function readResponseJson(response, message) {
+  if ([204, 205, 304].includes(response.status)) return null;
+  try {
+    return await response.json();
+  } catch (error) {
+    if (error?.name !== 'AbortError') console.warn(message, { status: response.status });
+    return null;
+  }
+}
 
 export function createLiveClient(opts = {}) {
   const baseUrl = (opts.baseUrl || '').replace(/\/$/, '');
@@ -80,7 +97,8 @@ export function createLiveClient(opts = {}) {
       body: JSON.stringify(body) });
     const data = await response.json();
     if (!response.ok) throw Object.assign(Error('Save refused'), { status: response.status, payload: data });
-    if (typeof data?.[receipt] !== 'string') throw Error('Save receipt unavailable');
+    if (typeof receipt === 'function' ? !receipt(data) : typeof data?.[receipt] !== 'string')
+      throw Error('Save receipt unavailable');
     return { ok: true, data, sent: body };
   };
   const sessionCommands = createRetainedCommands({ scope: commandSession });
@@ -104,7 +122,6 @@ export function createLiveClient(opts = {}) {
       entry.read = rawRpc(verb, args, controller.signal, readTimeoutMs).finally(() => {
         if (reads.get(key) === current) reads.delete(key);
       });
-      entry.read.catch(() => {});
       reads.set(key, entry);
     }
     const shared = entry;
@@ -120,7 +137,7 @@ export function createLiveClient(opts = {}) {
 
   // Engine answers keep their status and body so the page can read the refusal's code.
   const engineAnswer = async response => {
-    const body = await response.json().catch(() => null);
+    const body = await readResponseJson(response, 'Could not read the Engine response.');
     if (!response.ok) throw Object.assign(new Error(`engine ${response.status}`), { status: response.status, payload: body });
     return body;
   };
@@ -219,7 +236,10 @@ export function createLiveClient(opts = {}) {
         return receipt;
       };
       if (!removals) {
-        const detail = await rpc('get-deal-room', { deal }).catch(() => null);
+        const detail = await rpc('get-deal-room', { deal }).catch(error => {
+          if (error?.name !== 'AbortError') console.warn('Could not read the current market agents.');
+          return null;
+        });
         if (detail?.deal_id !== deal || !Number.isSafeInteger(detail.seen) || !Array.isArray(detail.participants))
           throw Object.assign(new Error('Could not read the current market agents. Reload the deal and try again.'), { code: 'not_sent' });
         removals = new Map();
@@ -291,7 +311,8 @@ export function createLiveClient(opts = {}) {
       if (focus) query.set(focus.key, focus.id);
       const read = () => fetchReadImpl(`/api/v1/business/relationships?${query}`, {signal,credentials:'same-origin',cache:'no-store',headers:{accept:'application/json'}});
       let response = await read();
-      if (focus && response.status === 400 && (await response.json().catch(() => null))?.error === 'QUERY_INVALID') {
+      if (focus && response.status === 400
+          && (await readResponseJson(response, 'Could not read the relationships refusal.'))?.error === 'QUERY_INVALID') {
         query.delete(focus.key);
         response = await read();
       }
@@ -304,8 +325,22 @@ export function createLiveClient(opts = {}) {
     // to. It passes through untouched: it is the record layer's own identity for
     // an event, in the record layer's own field vocabulary, and translating or
     // rebuilding it would be inventing one.
+    async getHeldInvoices(deal, signal) {
+      const path = `/api/engine/deals/${encodeURIComponent(deal)}/held-invoices`;
+      return engineAnswer(await fetchReadImpl(path, { signal, headers: { accept: 'application/json' } }));
+    },
+    async applyHeldInvoice(deal, invoice, selection) {
+      const path = `/api/engine/deals/${encodeURIComponent(deal)}/held-invoices/${encodeURIComponent(invoice)}/apply`;
+      return this.savePartnerRecord(path, path, 'invoice_id', selection);
+    },
     async getInvoiceTracker({ signal } = {}) { return rpc('read-invoice-tracker', {}, signal); },
     async markInvoicePaid(args) { return write('record-commission-receipt', args, opts.writeTimeoutMs || 10_000); },
+    pendingCommissionInstallment(deal) { return sessionCommands.pending(installmentsPath(deal)); },
+    async recordCommissionInstallment(deal, args) {
+      const path = installmentsPath(deal);
+      return this.savePartnerRecord(path, path, data => data?.ok === true && typeof data.id === 'string'
+        && Number.isSafeInteger(data.base_version) && data.base_version > 0, args);
+    },
     async undoAutomaticPhaseMove(args) { return write('undo-automatic-phase-move', args); },
     async undoInvoiceClose(args) { return write('undo-invoice-close', args); },
     async listPracticeOrigination({signal, ...args} = {}) { return rpc('list-practice-origination', args, signal); },
@@ -657,7 +692,7 @@ export function createLiveClient(opts = {}) {
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ resolution: 'done', base_version, idempotency_key }),
         });
-        const body = await response.json().catch(() => null);
+        const body = await readResponseJson(response, 'Could not read the step completion response.');
         if (!response.ok) throw Object.assign(new Error('Step completion refused'), { status: response.status, payload: body });
         if (body?.error || body?.next_step_id !== next_step_id || body.status !== 'done'
             || !Number.isSafeInteger(body.change_id) || body.change_id <= base_version)
@@ -842,4 +877,89 @@ export function createLiveClient(opts = {}) {
     async revertDealField(args) { return write('revert-deal-field', args); },
   };
   return opts.docContext === false ? client : observeDocClient(client);
+}
+
+function validateDetail(detail, id) {
+  if (!detail?.deal || detail.deal.id !== id || typeof detail.deal.name !== 'string') throw new Error('Invalid detail');
+  for (const field of ['activities','thread','next_actions','critical_dates','participants','premises','negotiation_rounds','documents','history','email_follow_ups','workflow_suggestions','correspondence']) {
+    if (detail[field] !== undefined && (!Array.isArray(detail[field]) || detail[field].some(row => !row || typeof row !== 'object'))) throw new Error('Invalid detail section');
+  }
+  return prepareDealDetail(detail);
+}
+export function readDealDetail(client, id, signal) {
+  return readWithDeadline(current => client.getDeal(id, { signal: current }), { signal })
+    .then(detail => validateDetail(detail, id));
+}
+
+export async function readCurrentStepDeal(client, id) {
+  try { return await client.getDeal(id); }
+  catch (error) {
+    if (error?.name !== 'AbortError') console.warn('Could not read the deal for the current step.');
+    return null;
+  }
+}
+
+export function prospectClient(client) {
+  return { prospectRequest: fetchRead, saveProspect: (path, operation, receipt, args) =>
+    client.savePartnerRecord(path, `prospect:${operation}`, receipt, args) };
+}
+
+export function createWeeklyReviewClient(week) {
+  const path = '/api/engine/weekly-reviews';
+  let client = createLiveClient();
+  let commands = {};
+  return {
+    async read(signal) {
+      const response = await fetchRead(`${path}?week_of=${week}`, { signal });
+      if (!response.ok) throw new Error('Review unavailable');
+      return { review: await response.json(), canEdit: response.headers.get('x-doctorcre-deal-saves') === 'on' };
+    },
+    async edits() {
+      const { actor } = await client.askSession();
+      client = createLiveClient({ selfActor: actor });
+      return {
+        actor, prospect: prospectClient(client), today: businessDay(),
+        async step(id) { return partnerDealStep(await readDealDetail(client, id), actor); },
+        mark(row, confirm) {
+          const markId = row.reviewed?.id;
+          const key = `weekly:${week}:${row.kind}:${row.id}:${markId ?? 'mark'}`;
+          const seen_change_id = row.reviewVersion;
+          const fields = markId ? { seen_change_id }
+            : { seen_change_id, week_of: week, [row.kind === 'deal' ? 'deal_id' : 'party_id']: row.id };
+          return client.savePartnerRecord(markId ? `${path}/${encodeURIComponent(markId)}/remove` : path,
+            key, 'review_id', confirm ? undefined : fields);
+        },
+        async deal(row, edit) {
+          if (!Number.isSafeInteger(row.seen)) return { status: 'failed' };
+          const isNote = edit.kind === 'note';
+          const operationKey = isNote ? dealUpdateKey(actor, row.id) : nextStepKey(row.id);
+          const pending = pendingCommand(commands, operationKey);
+          const seen = pending ? pending.request.seen_change_id : row.seen;
+          let args = { deal: row.id, text: edit.text };
+          if (isNote) args = dealNoteArgs(args, seen, pending, new Date().toISOString());
+          else {
+            args = { ...args, seen_change_id: seen, next_date: edit.due };
+            if (pending) args = { ...pending.request, ...args };
+            else {
+              const detail = await readCurrentStepDeal(client, row.id);
+              const prepared = prepareNextStep({ detail, actor, args, reviewed: { currentStep: edit.current } });
+              if (prepared.status !== 'ready') return prepared.status === 'failed' ? null : prepared;
+              args = prepared.args;
+            }
+          }
+          return performCommand({ operationKey, args, newKey: uuidv4,
+            getState: () => commands, setState: next => { commands = next; },
+            call: request => isNote ? client.addDealNote(request) : client.setNextStep(request) });
+        },
+      };
+    },
+    async dealNotes(id, signal) {
+      const detail = await readDealDetail(client, id, signal);
+      return detail.thread.filter(note => note.kind === 'note').slice(0, 3).map(note => ({
+        id: note.id, summary: noteText(note.text), by: note.actor, at: note.at || note.created_at || note.recorded_at,
+      }));
+    },
+    phaseLabel: phase => columnBySlug(phase)?.label,
+    authorLabel, dateLabel: formatCalendarDate, timeLabel: sourceTime,
+  };
 }

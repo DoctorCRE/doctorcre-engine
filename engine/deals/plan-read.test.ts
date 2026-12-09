@@ -3,6 +3,7 @@ import { after, before, test } from "node:test";
 import { sql } from "kysely";
 import { doorTest } from "../test-door.ts";
 import { planNodes, readWithPlans } from "../test-read-plan.ts";
+import { readNextDealDetail } from "./next-detail.ts";
 import { planVersionOf, stepsOf } from "./plan-read.ts";
 
 const { db, setup, cleanup, readerUrl } = doorTest();
@@ -21,14 +22,20 @@ before(async () => {
 	await db.query(`begin;
 		set local engine.job = 'old_system';
 		insert into deal_kind (slug, label) values ('lease', 'Lease') on conflict do nothing;
+		insert into phase (slug, label) values ('pending', 'Prospective Client') on conflict do nothing;
 		insert into party (id, kind, name) values
 			('${joe}', 'person', 'Example Joe'),
 			('${dell}', 'person', 'Example Dell');
-		insert into app_user (id, slug) values ('${joe}', 'joe'), ('${dell}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${joe}', 'joe', true), ('${dell}', 'dell', true);
 		insert into deal (id, name, kind, owner_user_id) values
 			('${dealWithDate}', 'Example Deal With Plan Date', 'lease', '${joe}'),
 			('${dealWithoutDate}', 'Example Deal Without Plan Date', 'lease', '${joe}'),
 			('${dealWithSteps}', 'Example Deal With Open Steps', 'lease', '${joe}');
+		alter table deal_phase_change disable trigger stamp_change;
+		insert into deal_phase_change (deal_id, phase, happened_at, changed_at, changed_by_job, source_event_id) values
+			('${dealWithDate}', 'pending', '2025-01-02T03:00:00Z', '2025-01-02T03:00:00Z', 'old_system', '${id(20)}'),
+			('${dealWithoutDate}', 'pending', '2025-01-02T03:00:00Z', '2025-01-02T03:00:00Z', 'old_system', null);
+		alter table deal_phase_change enable trigger stamp_change;
 		insert into deal (id, name, kind, owner_user_id)
 		select ('00000000-0000-4000-8000-' || lpad((1000 + n)::text, 12, '0'))::uuid,
 			'Example Unrelated Deal ' || n, 'lease', '${dell}'
@@ -57,6 +64,34 @@ before(async () => {
 after(async () => {
 	await db.query("rollback");
 	await cleanup();
+});
+
+test("the deal plan and changes date a copied Prospective Client move and omit the seed date", async () => {
+	const { result } = await readWithPlans(
+		readerUrl,
+		joe,
+		async (tx) => {
+			const read = async (deal: string) => {
+				const detail = await readNextDealDetail(tx, deal);
+				assert.ok("plan" in detail);
+				return {
+					from_on: detail.plan.phases.find(({ phase }) => phase === "pending")
+						?.from_on,
+					moves: detail.events.filter(({ verb }) => verb === "move-phase"),
+				};
+			};
+			return {
+				seed: await read(dealWithoutDate),
+				copied: await read(dealWithDate),
+			};
+		},
+		() => false,
+	);
+	assert.deepEqual(result.seed, { from_on: null, moves: [] });
+	assert.equal(result.copied.from_on, "2025-01-01");
+	assert.partialDeepStrictEqual(result.copied.moves, [
+		{ verb: "move-phase", actor: "old_system", new_value: "pending" },
+	]);
 });
 
 test("planVersionOf avoids @> on btree change_record and skips change when a deal has no plan dates", async () => {

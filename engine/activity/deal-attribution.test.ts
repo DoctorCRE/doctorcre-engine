@@ -29,8 +29,8 @@ before(async () => {
 		insert into party (id, kind, name) values
 			('${viewer}', 'person', 'Example Viewer'),
 			('${otherPartner}', 'person', 'Example Owner');
-		insert into app_user (id, slug) values
-			('${viewer}', 'joe'), ('${otherPartner}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values
+			('${viewer}', 'joe', true), ('${otherPartner}', 'dell', true);
 		insert into deal (id, name, owner_user_id) values
 			('${firstDeal.id}', '${firstDeal.name}', '${otherPartner}'),
 			('${secondDeal.id}', '${secondDeal.name}', '${viewer}');

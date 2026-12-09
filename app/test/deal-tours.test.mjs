@@ -9,7 +9,7 @@ const deal = '11111111-1111-4111-8111-111111111111';
 const other = '22222222-2222-4222-8222-222222222222';
 const tour = '33333333-3333-4333-8333-333333333333';
 const row = {id:tour,deal_id:deal,name:'Demo tour',status:'draft'};
-const settle = () => new Promise(resolve => setTimeout(resolve, 40));
+const settle = () => new Promise(resolve => setImmediate(resolve));
 function open(client, navigate = () => {}) {
   const dom = new JSDOM('<div id="view"></div>');
   globalThis.window = dom.window; globalThis.document = dom.window.document;
@@ -187,9 +187,11 @@ test('the Engine tour planner requires stops and shows their visiting order afte
     { property_id: other, position: 2, planned_start_time: null, name: 'Example Clinic', address: '1 Example Way' },
   ];
   let reply = { ...detail, properties: stops };
+  const counts = [];
   const panel = mountDealTourPlans(root, {
     dealId: deal,
     tourSaved() { assert.fail('a read must not save the tour'); },
+    counted(count) { counts.push(count); },
     async request(url) {
       if (url === path) return Response.json({ tours: [summary], past_tours: [] });
       assert.equal(url, `${path}/${tour}`);
@@ -217,6 +219,7 @@ test('the Engine tour planner requires stops and shows their visiting order afte
   }
 
   const planned = await when('details');
+  assert.deepEqual(counts, [1], 'the list read reports the deal has one tour');
   planned.open = true;
   const reload = await when('details button');
   assert.match(planned.textContent, /Could not load the tour/);

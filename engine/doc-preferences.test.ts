@@ -79,10 +79,10 @@ test("Doc preferences are shared or private by key and restore defaults on remov
 			"insert into next.party (id, kind, name) values ($1, 'person', 'Example Partner')",
 			[id],
 		);
-		await db.query("insert into next.app_user (id, slug) values ($1, $2)", [
-			id,
-			slug,
-		]);
+		await db.query(
+			"insert into next.app_user (id, slug, is_account_partner) values ($1, $2, true)",
+			[id, slug],
+		);
 		await db.query("commit");
 		await db.query(
 			`insert into doctorcre_auth."user"
@@ -216,7 +216,7 @@ test("Doc preferences are shared or private by key and restore defaults on remov
 	};
 
 	await t.test(
-		"saving filing Always ask routes grounded Doc work to partner review",
+		"saving filing Always ask routes verified vendor mail to partner review",
 		async () => {
 			await db.query(await readSchema("add-doc-action-preferences.sql"));
 			const actionPath = `${appOrigin}/api/engine/doc/action-preferences`;
@@ -243,11 +243,16 @@ test("Doc preferences are shared or private by key and restore defaults on remov
 				});
 			}
 
-			const deal = randomUUID();
+			const vendor = randomUUID();
 			await db.query(
-				`with stamp as (select set_config('engine.job', 'old_system', true))
-			insert into deal (id, name, owner_user_id) select $1, 'Example filing destination', $2 from stamp`,
-				[deal, users.joe],
+				`with stamp as (select set_config('engine.job', 'old_system', true)),
+			vendor as (insert into party (id, kind, name)
+				select $1, 'company', 'Example filing vendor' from stamp returning id),
+			role as (insert into role (slug, label) values ('vendor', 'Vendor') returning slug),
+			assignment as (insert into party_role (party_id, role) select id, slug from vendor, role)
+			insert into party_email (party_id, address, label)
+				select id, 'sender@example.test', 'work' from vendor`,
+				[vendor],
 			);
 			for (const partner of ["joe", "dell"] as const) {
 				const owner = users[partner];
@@ -260,9 +265,9 @@ test("Doc preferences are shared or private by key and restore defaults on remov
 				mailbox as (insert into email_mailbox select activity_id, $2::uuid from mail),
 				job as (insert into doc_judgment_job (owner_user_id, activity_id, idempotency_key, kind)
 					select $2, activity_id, $1, 'email_filing' from mail returning id),
-				target as (insert into doc_judgment_destination (job_id, position, deal_id) select id, 1, $3 from job)
+				target as (insert into doc_judgment_destination (job_id, position, vendor_id) select id, 1, $3 from job)
 				insert into activity_about (activity_id, party_id) select activity_id, $2 from mail`,
-					[activity, owner, deal],
+					[activity, owner, vendor],
 				);
 				await docLinkOwnerTransaction(connectionString, owner, async (tx) => {
 					const work = await claimDocWork(tx, owner, "backup_mail");
@@ -273,7 +278,7 @@ test("Doc preferences are shared or private by key and restore defaults on remov
 							result: {
 								facts: [
 									{
-										destination: { kind: "deal", id: deal },
+										destination: { kind: "vendor", id: vendor },
 										text: "Visit on Monday.",
 										quote: "Drop by Monday.",
 									},
@@ -285,9 +290,9 @@ test("Doc preferences are shared or private by key and restore defaults on remov
 				});
 				const { rows } = await db.query(
 					`select
-				exists (select from activity_about where activity_id = $1 and deal_id = $2) as filed,
-				exists (select from proposal where activity_id = $1 and status = 'pending' and filing_scope = 'deal') as needs_review`,
-					[activity, deal],
+				exists (select from activity_about where activity_id = $1 and party_id = $2) as filed,
+				exists (select from proposal where activity_id = $1 and status = 'pending' and filing_scope = 'vendor') as needs_review`,
+					[activity, vendor],
 				);
 				assert.deepEqual(rows, [
 					{ filed: partner === "dell", needs_review: partner === "joe" },
@@ -1048,7 +1053,7 @@ test("Assistant action choices preserve current rules, obey owner locks and alwa
 	await db.query(`begin; set local engine.job = 'old_system';
 		insert into party (id, kind, name) values
 			('${users.joe}', 'person', 'Example One'), ('${users.dell}', 'person', 'Example Two');
-		insert into app_user (id, slug) values ('${users.joe}', 'joe'), ('${users.dell}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${users.joe}', 'joe', true), ('${users.dell}', 'dell', true);
 		commit;`);
 	const as = <T>(
 		user: keyof typeof users,

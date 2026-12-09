@@ -231,23 +231,7 @@ test("vendor rows take one line each under one header row that names the columns
   for (const { label, header, value } of columns) assert.equal(value, header, `${label} values sit under their label`);
 });
 
-test("every vendor fact reads on one line at 1280x640 with the card open", async (t) => {
-  const page = await openVendors(t, 1280, 640, undefined, (url) => withoutHistory(url, uneven));
-  await page.locator(".record-row .row-head").first().click();
-  await page.locator("body[data-card-open]").waitFor();
-  const wrapped = await page.evaluate(() =>
-    [...document.querySelectorAll(".record-row .fact-value")]
-      .filter((value) => {
-        const range = document.createRange();
-        range.selectNodeContents(value);
-        return new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size > 1;
-      })
-      .map((value) => value.textContent),
-  );
-  assert.deepEqual(wrapped, [], "no fact wraps with the card open");
-});
-
-// A 1280 window with a mouse loses 15px to its scrollbar, which tipped the table into stacked rows; the headless browser draws none, so those two are 1265 wide.
+// A 1280 window with a mouse loses 15px to its scrollbar; the headless browser draws none, so those two are 1265 wide.
 for (const [name, width, height] of [
   ["1280x599 with a scrollbar", 1265, 599],
   ["1280x640 with a scrollbar", 1265, 640],
@@ -255,11 +239,28 @@ for (const [name, width, height] of [
   ["1440x900", 1440, 900],
   ["1024x700", 1024, 700],
 ] as const)
-  test(`the Vendors table keeps its columns with the card open at ${name}`, async (t) => {
+  test(`an opened vendor takes the whole screen and Escape returns to the table at ${name}`, async (t) => {
     const page = await openVendors(t, width, height);
     await page.locator(".record-row .row-head").first().click();
-    await page.locator("body[data-card-open]").waitFor();
+    await page.locator('#recordPanel[aria-modal="true"]').waitFor();
     await page.screenshot({ path: `${shots}/vendors-card-${width}x${height}.png` });
+    const card = await page.evaluate(() => {
+      const panel = document.getElementById("recordPanel")?.getBoundingClientRect();
+      const close = document.getElementById("recordClose")?.getBoundingClientRect();
+      return {
+        covers: Boolean(
+          panel && panel.left <= 0 && panel.top <= 0 && panel.right >= innerWidth && panel.bottom >= innerHeight,
+        ),
+        closeOnScreen: Boolean(
+          close && close.width > 0 && close.left >= 0 && close.right <= innerWidth && close.top >= 0,
+        ),
+        tableInert: Boolean(document.querySelector("#recordList")?.closest("[inert]")),
+        sideways: document.documentElement.scrollWidth > innerWidth,
+      };
+    });
+    assert.deepEqual(card, { covers: true, closeOnScreen: true, tableInert: true, sideways: false });
+    await page.keyboard.press("Escape");
+    await page.locator("#recordPanel").waitFor({ state: "hidden" });
     const table = await page.evaluate(() => ({
       header: document.querySelector(".list-head")?.checkVisibility() ?? false,
       rowHeights: [...document.querySelectorAll(".record-row")].map((row) =>

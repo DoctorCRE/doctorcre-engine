@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, mkdir } from 'node:fs/promises';
-import { chromium, pausedClock, waitForAsync } from './browser-harness.mjs';
+import { chromium, pausedClock, returnToTab, waitForAsync } from './browser-harness.mjs';
 const root = new URL('../', import.meta.url);
 const phases = ['On Deck', 'Research', 'Site selection', 'Negotiation', 'Legal', 'Diligence', 'Closing', 'Closed'];
 async function open(t, { width = 1440, height = 960, reducedMotion = 'no-preference', many = false, review = false, deal = null, prospect = false, legalDestination = false, savesOn = false, timezoneId, prepareLive } = {}) {
@@ -54,7 +54,7 @@ const refresh = page => page.evaluate(async () => (await import('/js/pipeline.js
 // The second of headroom keeps a slow runner from pausing at a time that has already passed.
 const freezeClock = async page => page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
 
-test('a linked Deals detail 503 or timeout leaves board refresh and change-feed polling running', async t => {
+test('a linked Deals detail 503 or timeout preserves board and change-feed refresh on return', async t => {
   for (const failure of ['503', 'timeout']) await t.test(failure, async t => {
     const held = Promise.withResolvers();
     const cursor = 'demo-deals-cursor';
@@ -104,9 +104,9 @@ test('a linked Deals detail 503 or timeout leaves board refresh and change-feed 
       const url = new URL(response.url());
       return url.pathname === '/pipeline/changes' && url.searchParams.get('cursor') === cursor;
     });
-    await page.clock.runFor(60_000 - elapsed);
-    assert.ok((await board).ok(), 'board refresh continues');
-    assert.ok((await feed).ok(), 'feed polling continues from the initial cursor');
+    await returnToTab(page);
+    assert.ok((await board).ok(), 'the board refreshes on return');
+    assert.ok((await feed).ok(), 'the feed refreshes from the initial cursor');
   });
 });
 
@@ -115,7 +115,7 @@ for (const [label, selector] of [['sourced Terms', '#panelTerms'], ['Mark inacti
     const { page } = await open(t, { deal: 'd14', prospect: true, savesOn: true });
     await page.getByRole('region', { name: 'Deal snapshot' }).waitFor();
     assert.equal(await page.locator(selector).count(), 0);
-    await page.getByRole('tab', { name: 'Documents' }).click();
+    await page.getByRole('tab', { name: 'Documents', exact: true }).or(page.getByRole('button', { name: 'Add a document' })).filter({ visible: true }).click();
     await page.getByRole('tabpanel', { name: 'Documents' }).waitFor();
   });
 }
@@ -217,7 +217,7 @@ test('W4 desktop/phone render, owner filters, equal cards, wide detail and reduc
     assert.equal(await page.locator('#pageTitle').textContent(), 'Local Deals');
     const titles = await page.evaluate(() => [...document.querySelectorAll('h1, .app-layout-title')].filter(node => node.checkVisibility() && node.textContent.trim() === 'Local Deals').length);
     assert.equal(titles, 1, 'Local Deals shows once, as the page title');
-    assert.equal(await page.locator('#boardView').getAttribute('aria-pressed'), 'true');
+    assert.equal(await page.locator('#dealView').inputValue(), 'board');
     assert.deepEqual(await page.locator('#boardChips button').allTextContents(), ['All', 'Joe', 'Dell']);
     assert.equal(await page.locator('.kanban-column').count(), 7);
     assert.equal(await page.locator('.kanban-column [data-id="d06"],.kanban-column [data-id="d07"],.kanban-column [data-id="d08"]').count(), 0);
@@ -326,13 +326,13 @@ test('W4 drag and keyboard phase writes, manual phase, park, revive and undo rec
   await page.locator('#completionConfirm').click();
   await waitForAsync(page, async () => (await import('/js/pipeline.js')).state.deals.get('d14').phase === 'Legal');
   await page.locator('.kanban-column [data-id="d14"] .card-open').click(); await page.waitForSelector('.deal-path');
-  await page.getByText('3 earlier phases',{exact:true}).click();
-  await page.locator('.deal-path button[data-path-phase="site_selection"]').click();
+  // Overview's path starts at the phase before the current one.
+  await page.locator('.deal-path button[data-path-phase="negotiation"]').click();
   await page.locator('.deal-path-ask').waitFor();
   assert.equal(await page.locator('.deal-path [aria-current="step"]').getAttribute('data-phase'), 'legal');
   await page.locator('.deal-path-ask button[type="submit"]').click();
-  await waitForAsync(page, async () => (await import('/js/pipeline.js')).state.deals.get('d14').phase === 'Site selection');
-  await page.locator('.park-options summary').click(); await page.locator('#detailParkForm input').fill('Demo unverified import'); await page.locator('#detailParkForm button').click();
+  await waitForAsync(page, async () => (await import('/js/pipeline.js')).state.deals.get('d14').phase === 'Negotiation');
+  await page.locator('button[data-open-park]').click(); await page.locator('#detailParkForm input').fill('Demo unverified import'); await page.locator('#detailParkForm button[type=submit]').click();
   await waitForAsync(page, async () => (await import('/js/pipeline.js')).state.deals.get('d14').operating_state === 'parked');
   assert.equal(await page.locator('.kanban-column [data-id="d14"]').count(), 0);
   await page.locator('#parkedToggle').click(); await page.locator('.parked-lane [data-id="d14"] .card-open').click();
@@ -341,7 +341,7 @@ test('W4 drag and keyboard phase writes, manual phase, park, revive and undo rec
   const revived = await page.evaluate(async () => (await (await import('/js/pipeline.js')).state.client.getChanges(null)).events.filter(e => e.field === 'operating_state').at(-1));
   assert.equal(revived.actor, 'joe'); assert.equal(revived.new_value.state, 'active');
   await page.locator('[data-id="d14"]').focus(); await page.keyboard.press('Enter'); await page.keyboard.press('ArrowRight'); await page.keyboard.press('Enter'); await page.locator('#completionConfirm').click();
-  await waitForAsync(page, async () => (await import('/js/pipeline.js')).state.deals.get('d14').phase === 'Negotiation');
+  await waitForAsync(page, async () => (await import('/js/pipeline.js')).state.deals.get('d14').phase === 'Legal');
   assert.deepEqual(errors, []);
 });
 
@@ -370,7 +370,7 @@ for (const width of [1440, 390]) test(`keyboard move into a collapsed stage rest
 
 test('W4 list attention order, whole-row detail, timed scroll and draft preservation, failure recovery', async t => {
   const { page, errors } = await open(t, { many: true });
-  await page.locator('#listView').click();
+  await page.locator('#dealView').selectOption('list');
   assert.equal(await page.locator('.deal-list [data-column="negotiation"] .deal-row').first().getAttribute('data-attention'), 'true');
   assert.equal(await page.locator('.parked-card').count(), 0); await page.locator('#parkedToggle').click(); assert.equal(await page.locator('.parked-card').count(), 2);
   await page.locator('#parkedToggle').click();
@@ -400,9 +400,9 @@ test('W4 lost park response retries the original field exactly once; next-step e
     };
   });
   await page.locator('[data-id="d14"] .card-open').click();
-  await page.locator('.park-options summary').click();
+  await page.locator('button[data-open-park]').click();
   await page.locator('#detailParkForm input').fill('Demo duplicate import');
-  await page.locator('#detailParkForm button').click();
+  await page.locator('#detailParkForm button[type=submit]').click();
   await page.getByRole('button', { name: 'Back to deals', exact: true }).click();
   await page.locator('[data-retry-write]').click();
   await waitForAsync(page, async () => (await import('/js/pipeline.js')).state.deals.get('d14').operating_state === 'parked');
@@ -453,7 +453,9 @@ test('W4 a long automatic reason keeps its date visible without persistent card 
     const { state } = await import('/js/pipeline.js'); const original = state.client.getBoard;
     state.client.getBoard = async (...args) => {
       const board = await original(...args);
-      board.deals.find(d => d.id === 'd14').phase_change.reason = 'Demo submitted letter of intent with updated negotiated terms';
+      const deal = board.deals.find(d => d.id === 'd14');
+      deal.phase_change.reason = 'Demo submitted letter of intent with updated negotiated terms';
+      deal.card_attention = { label: 'Date in 3d', reason: 'Critical date due 2026-10-08.' };
       return board;
     };
   });
@@ -466,7 +468,7 @@ test('W4 a long automatic reason keeps its date visible without persistent card 
   await card.hover();
   await page.waitForFunction(resting => getComputedStyle(document.querySelector('[data-id="d14"]')).borderRightColor !== resting, restingBorder);
   // Attention reads in words, never a bare colour dot (S8).
-  assert.equal(await card.getByText('Needs attention', { exact: true }).count(), 1);
+  assert.equal(await card.getByText('Date in 3d', { exact: true }).count(), 1);
   await card.locator('.card-open').click();
   assert.equal(await page.locator('#recordPanel .auto-move time').textContent(), 'Sat, Oct 3, 2026');
 });
@@ -655,12 +657,12 @@ for (const theme of ['dark', 'light']) {
 }
 
 
-test('deal review keeps closed deals off the board and searches invoiced history', async t => {
+test('deal review keeps the Closed column folded and searches invoiced history', async t => {
  const {page,errors}=await open(t,{width:1280});
  assert.equal(await page.locator('#boardLive').textContent(),'4 open deals · 2 parked');
- assert.equal(await page.locator('[data-column="closed"]').count(),0);
+ assert.equal(await page.locator('[data-column="closed"]').getAttribute('data-collapsed'),'true');
  assert.equal(await page.locator('#kanban [data-id="d20"]').count(),0);
- await page.getByRole('button',{name:'Closed deals',exact:true}).click();
+ await page.locator('#dealView').selectOption('Closed deals');
  assert.match(await page.locator('#closedDealsList').textContent(),/Demo/);
  const closed=page.locator('#closedDealsList [data-id="d20"]');
  assert.equal(await closed.count(),1);
@@ -673,7 +675,7 @@ test('deal review keeps closed deals off the board and searches invoiced history
  await page.getByLabel('Search closed deals').fill('no matching demo deal');
  assert.match(await page.locator('#closedDealsList').textContent(),/No closed deals/);
  await page.getByLabel('Search closed deals').fill('');
- await page.getByRole('button',{name:'Board',exact:true}).click();
+ await page.locator('#dealView').selectOption('Board');
  assert.equal(await page.locator('.kanban-column').count(),7);
  assert.deepEqual(errors,[]);
 });
@@ -727,7 +729,7 @@ test('deal review works in both themes at 390 and 1280 pixels', async t => {
   await shot('board');
   await page.getByRole('button',{name:'Parked',exact:true}).click();
   assert.equal(await page.locator('.parked-lane').evaluate(e=>e.open),true);
-  await page.getByRole('button',{name:'Closed deals',exact:true}).click();await shot('closed');
+  await page.locator('#dealView').selectOption('Closed deals');await shot('closed');
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   await page.getByRole('button',{name:'Add deal',exact:true}).click();
   assert.equal(await page.locator('#addDealDialog').evaluate(e=>e.scrollWidth<=e.clientWidth),true);
@@ -738,32 +740,29 @@ test('deal review works in both themes at 390 and 1280 pixels', async t => {
 });
 
 
-for (const savesOn of [false,true]) test(`a column add button opens Add deal in that phase${savesOn ? ' with engine saves' : ''}`, async t=>{
+for (const savesOn of [false,true]) test(`one board Add deal opens the stage picker${savesOn ? ' with engine saves' : ''}`, async t=>{
  const {page,errors}=await open(t,{savesOn});
- await page.getByRole('button',{name:'Add deal to Negotiating',exact:true}).click();
- assert.equal(await page.locator('#addDealDialog').evaluate(e=>e.open),true);
- assert.equal(await page.locator('#addDealStage').inputValue(),'Negotiation');
+ const add = page.getByRole('button',{name:'Add deal',exact:true});
+ assert.equal(await add.count(),1);
+ assert.equal(await page.locator('#kanban [data-add-to]').count(),0);
+ assert.equal(await page.locator('.board-actions #addDealOpen').count(),1);
+ await add.click();
+ await page.locator('#addDealDialog[open]').waitFor();
+ assert.equal(await page.locator('#addDealStage').inputValue(),'On Deck');
+ await page.locator('#addDealStage').selectOption('Negotiation');
  await page.keyboard.press('Escape');
- assert.equal(await page.evaluate(()=>document.activeElement?.getAttribute('aria-label')),'Add deal to Negotiating','focus returns to the column button');
- await page.getByRole('button',{name:'Add deal to Negotiating',exact:true}).click();
- await page.evaluate(()=>{
-  document.querySelectorAll('[data-add-to]').forEach(button=>button.replaceWith(button.cloneNode(true)));
-  window.addDealClosed=new Promise(resolve=>document.querySelector('#addDealDialog').addEventListener('close',()=>setTimeout(resolve),{once:true}));
- });
- await page.keyboard.press('Escape');
- await page.evaluate(()=>window.addDealClosed);
- assert.equal(await page.evaluate(()=>document.activeElement?.getAttribute('aria-label')),'Add deal to Negotiating','focus finds the column button after the board redraws');
- await page.getByRole('button',{name:'Add deal',exact:true}).click();
- assert.notEqual(await page.locator('#addDealStage').inputValue(),'Negotiation','the header Add deal keeps its default phase');
- await page.keyboard.press('Escape');
+ await page.locator('#addDealDialog').waitFor({state:'hidden'});
+ assert.equal(await add.evaluate(node=>node===document.activeElement),true);
  if (!savesOn) {
-  await page.getByRole('button',{name:'Add deal to Negotiating',exact:true}).click();
-  await page.getByLabel('Deal name',{exact:true}).fill('Demo Column Deal');
+  await add.click();
+  assert.equal(await page.locator('#addDealStage').inputValue(),'On Deck');
+  await page.locator('#addDealStage').selectOption('Negotiation');
+  await page.getByLabel('Deal name',{exact:true}).fill('Demo Board Deal');
   await page.getByLabel('Client',{exact:true}).fill('C-demo');
-  await page.evaluate(()=>{window.addDealClosed=new Promise(resolve=>document.querySelector('#addDealDialog').addEventListener('close',()=>setTimeout(resolve),{once:true}));});
   await page.getByRole('button',{name:'Create deal',exact:true}).click();
-  await page.evaluate(()=>window.addDealClosed);
-  assert.match(await page.evaluate(()=>document.activeElement?.closest('.kanban-column[data-column="negotiation"] .kanban-card')?.textContent ?? ''),/Demo Column Deal/,'a save focuses the new card');
+  const card = page.locator('.kanban-column[data-column="negotiation"] .kanban-card').filter({hasText:'Demo Board Deal'});
+  await card.waitFor();
+  assert.equal(await card.evaluate(node=>node.contains(document.activeElement)),true);
  }
  assert.deepEqual(errors,[]);
 });
@@ -780,7 +779,7 @@ test('closing a deal from its details removes the card and retains its close dat
  await waitForAsync(page,()=>!document.querySelector('.deal-path-ask'));
  await page.getByRole('button', { name: 'Back to deals', exact: true }).click();
  assert.equal(await page.locator('#kanban [data-id="d14"]').count(),0);
- await page.getByRole('button',{name:'Closed deals',exact:true}).click();
+ await page.locator('#dealView').selectOption('Closed deals');
  assert.match(await page.locator('#closedDealsList [data-id="d14"]').textContent(),/Oct 4, 2026/);
  assert.deepEqual(errors,[]);
 });
@@ -793,7 +792,7 @@ test('failed board reads remain unavailable after local view repaints',async t=>
   await state.boardSync.refreshBoard({reason:'failed-read-regression'});
  });
  await waitForAsync(page,async()=>(await import('/js/pipeline.js')).state.boardSync.stats().board_failed>0);
- await page.locator('#listView').click();
+ await page.locator('#dealView').selectOption('list');
  assert.match(await page.locator('#boardLive').textContent(),/could not be read|unavailable/i);
  assert.match(await page.locator('#boardAsOf').textContent(),/unavailable/i);
  assert.deepEqual(errors,[]);
@@ -818,7 +817,7 @@ test('a move offers Undo only in its temporary toast, never on cards after reloa
   await page.reload();
   await waitForAsync(page, async () => (await import('/js/pipeline.js')).state.deals.size > 0);
   assert.equal(await page.locator('[data-id="d14"] [data-undo]').count(), 0, 'the moved card has no Undo after reload');
-  await page.getByRole('button', {name:'Closed deals', exact:true}).click();
+  await page.locator('#dealView').selectOption('Closed deals');
   await page.locator('[data-id="d20"]').waitFor();
   assert.equal(await page.locator('[data-id="d20"] [data-undo]').count(), 0, 'persisted automatic move history never restores card Undo');
   assert.equal(await page.locator('.toast [data-undo]').count(), 0, 'reload never restores an Undo toast');
@@ -847,10 +846,10 @@ test('successful deal updates disappear from the DOM after five seconds in both 
   for (const reducedMotion of ['no-preference', 'reduce']) await t.test(reducedMotion, async t => {
     const {page, errors} = await open(t, {reducedMotion});
     await page.locator('.kanban-column [data-id="d14"] .card-open').click();
-    await page.locator('.park-options summary').click();
+    await page.locator('button[data-open-park]').click();
     await page.locator('#detailParkForm input').fill('Demo review later');
     await freezeClock(page);
-    await page.locator('#detailParkForm button').click();
+    await page.locator('#detailParkForm button[type=submit]').click();
     await waitForAsync(page, async () => (await import('/js/pipeline.js')).state.deals.get('d14').operating_state === 'parked');
     assert.equal(await page.locator('.toast').textContent(), 'Deal parked');
     assert.equal(await page.locator('.toast button').count(), 0, 'a save with no reverse route offers no Undo');
@@ -961,7 +960,7 @@ for (const width of [390, 1440]) test(`missing action items stay visible across 
     await refresh(page);
     const card = page.locator('.kanban-column [data-id="d14"]');
     assert.equal(await card.getByText('No next step set', { exact: true }).count(), 0);
-    await page.locator('#listView').click();
+    await page.locator('#dealView').selectOption('list');
     const row = page.locator('.deal-row[data-id="d14"]');
     assert.equal(await row.getByText('Next step missing', { exact: true }).isVisible(), true);
     await row.click();
@@ -981,12 +980,12 @@ for (const width of [390, 1440]) test(`missing action items stay visible across 
     await mkdir(new URL('out/test-artifacts/next-step-gap/', root), { recursive: true });
     if (value === null) await page.screenshot({ path: new URL(`out/test-artifacts/next-step-gap/${width}-detail.png`, root).pathname });
     await page.getByRole('button', { name: 'Back to deals', exact: true }).click();
-    await page.locator('#boardView').click();
+    await page.locator('#dealView').selectOption('board');
   }
   await page.evaluate(() => { window.demoNextStep = { text: 'Confirm the demo appointment' }; window.demoItems = [{ id: 'demo-gap-item', title: window.demoNextStep.text, status: 'open', due_on: null, bullets: [] }]; });
   await refresh(page);
   assert.equal(await page.locator('.kanban-column [data-id="d14"]').getByText('Confirm the demo appointment', { exact: true }).count(), 0);
-  await page.locator('#listView').click();
+  await page.locator('#dealView').selectOption('list');
   const row = page.locator('.deal-row[data-id="d14"]');
   assert.equal(await row.getByText('Confirm the demo appointment', { exact: true }).isVisible(), true);
   assert.equal(await row.getByText('Next step missing', { exact: true }).count(), 0);
@@ -995,7 +994,7 @@ for (const width of [390, 1440]) test(`missing action items stay visible across 
   await page.locator('.deal-opening-snapshot').waitFor();
   assert.equal(await page.locator('#recordPanel').getByText('Next step missing', { exact: true }).count(), 0);
   await page.getByRole('button', { name: 'Back to deals', exact: true }).click();
-  await page.getByRole('button', { name: 'Closed deals', exact: true }).click();
+  await page.locator('#dealView').selectOption('Closed deals');
   await page.locator('.closed-deal[data-id="d20"] .card-open').click();
   await page.locator('.deal-opening-snapshot').waitFor();
   assert.equal(await page.locator('#recordPanel').getByText('Next step missing', { exact: true }).count(), 0);
@@ -1188,19 +1187,21 @@ test('parked deals sit in the closed Parked lane at every width, the headline co
     assert.equal(await page.locator('#boardLive').textContent(), `${await page.locator('.kanban-column .kanban-card').count()} open deals · 1 parked`);
     if (width === 390) {
       const shown = await page.locator('.kanban-column').evaluateAll(nodes => nodes.filter(n => n.getClientRects().length).map(n => n.dataset.column));
-      assert.deepEqual(shown, ['research']);
+      assert.deepEqual(shown, ['pending', 'research']);
       const tabs = await page.locator('#appTabsSlot').evaluate(node => {
         const bounds = node.getBoundingClientRect();
         const buttons = [...node.querySelectorAll('button')].filter(button => button.getClientRects().length);
+        // The phone toolbar is one row that scrolls within itself (flows B2): every control sits inside its scroll width.
         return {
           overflowX: getComputedStyle(node).overflowX,
           fits: buttons.every(button => {
             const rect = button.getBoundingClientRect();
-            return rect.left >= bounds.left && rect.right <= bounds.right;
+            return rect.left + node.scrollLeft >= bounds.left && rect.right + node.scrollLeft <= bounds.left + node.scrollWidth;
           }),
+          page: document.documentElement.scrollWidth <= innerWidth,
         };
       });
-      assert.deepEqual(tabs, { overflowX: 'visible', fits: true });
+      assert.deepEqual(tabs, { overflowX: 'auto', fits: true, page: true });
     }
     await lane.locator('summary').click();
     assert.equal(await parked.isVisible(), true);
@@ -1208,14 +1209,16 @@ test('parked deals sit in the closed Parked lane at every width, the headline co
   });
 });
 
-test('the Deals heading shows one update time and a refresh that updates the timestamp', async t => {
+test('the Deals header refresh updates the footer timestamp', async t => {
   const { page, errors } = await open(t, { width: 1440 });
   const band = await page.locator('.dealroom-heading').evaluate(node => {
     const visible = [...node.querySelectorAll('button, time, .as-of')].filter(n => n.getClientRects().length && getComputedStyle(n).visibility !== 'hidden');
-    return { refresh: visible.filter(n => n.textContent.trim() === '↻').length, clocks: visible.filter(n => /\d:\d\d/.test(n.textContent)).length };
+    return { refresh: visible.filter(n => n.matches('[data-layout-refresh]') && Boolean(n.querySelector('svg.app-refresh-icon'))).length, clocks: visible.filter(n => /\d:\d\d/.test(n.textContent)).length };
   });
-  assert.deepEqual(band, { refresh: 1, clocks: 1 });
-  const before = await page.locator('#boardAsOf').textContent();
+  assert.deepEqual(band, { refresh: 1, clocks: 0 });
+  const stamp = page.locator('footer #boardAsOf');
+  const before = await stamp.textContent();
+  assert.match(before, /^Updated /);
   await page.clock.fastForward(61_000);
   await page.locator('#retryRead').click();
   await page.waitForFunction(before => document.querySelector('#boardAsOf')?.textContent !== before, before);
@@ -1256,7 +1259,7 @@ test('Park and Revive keep the reason, note, date and original phase on the new 
     const header = page.locator('#recordPanel header.workspace-header');
     const parkedStatus = header.getByText(/ · Parked$/);
     const form = page.locator('#detailParkForm');
-    await page.getByText('Park deal', { exact: true }).click();
+    await page.getByRole('button', { name: 'Park deal' }).click();
     const reason = form.getByLabel('Park reason');
     await reason.waitFor({ timeout: 3000 });
     assert.equal(await parkedStatus.count(), 0);
@@ -1291,7 +1294,7 @@ test('Park and Revive keep the reason, note, date and original phase on the new 
     assert.equal(await parked.count(), 0);
 
     await openDeal.click();
-    await page.getByText('Park deal', { exact: true }).click();
+    await page.getByRole('button', { name: 'Park deal' }).click();
     await reason.selectOption({ label: 'Client paused' });
     await form.getByRole('button', { name: 'Park', exact: true }).click();
     await parked.getByText('Client paused', { exact: true }).waitFor();

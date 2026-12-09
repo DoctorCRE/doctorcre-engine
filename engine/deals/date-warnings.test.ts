@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, type TestContext, test } from "node:test";
+import type { NoticeInput } from "../live/core.ts";
+import { livePublishContext } from "../live/publish.ts";
 import { nextTransaction } from "../next-connection.ts";
+import { stampNextSave } from "../next-save.ts";
 import { isArguments } from "../save-door.ts";
-import { copyTest, readSchema, useFixturePartners } from "../test-copy.ts";
+import { copyTest, readSchema } from "../test-copy.ts";
 import { doorTest } from "../test-door.ts";
 import { readNextCalendarDates } from "./calendar.ts";
 import {
@@ -13,6 +16,7 @@ import {
 	dispatchContractDateWarningPushes,
 	INITIAL_WARNING_OFFSETS,
 	runContractDateWarnings,
+	transitionPushState,
 } from "./date-warnings.ts";
 
 const joeCaller = { user: "partner_a" };
@@ -29,7 +33,6 @@ const closedDeal = randomUUID();
 
 before(async () => {
 	await template.setup();
-	await useFixturePartners(template.db);
 	await template.db.query(`begin;
 		set local engine.job = 'old_system';
 		insert into phase (slug, label) values ('negotiation', 'Negotiating'), ('closed', 'Closed');
@@ -37,9 +40,9 @@ before(async () => {
 		insert into party (id, kind, name) values
 			('${partnerA}', 'person', 'Example Partner A'),
 			('${partnerB}', 'person', 'Example Partner B');
-		insert into app_user (id, slug) values
-			('${partnerA}', 'partner_a'),
-			('${partnerB}', 'partner_b');
+		insert into app_user (id, slug, is_account_partner) values
+			('${partnerA}', 'partner_a', true),
+			('${partnerB}', 'partner_b', true);
 		insert into deal (id, name, kind, owner_user_id) values
 			('${deal}', 'Example Clinic Lease', 'lease', '${partnerA}'),
 			('${dealTwo}', 'Example Dental Expansion', 'lease', '${partnerA}'),
@@ -731,9 +734,20 @@ test("G02 sender boundary handles pre-dispatch refusal, uncertain outcomes, and 
 		},
 		reconcile: async (key) => {
 			reconciledKeys.push(key);
+			if (key === deliveredKey) {
+				throw Object.assign(
+					new Error("example@example.test private deal details"),
+					{
+						code: "EXAMPLE_SECRET",
+						name: "ExampleSecret",
+					},
+				);
+			}
 			return { status: "unknown" };
 		},
 	};
+	const warnings: unknown[][] = [];
+	t.mock.method(console, "warn", (...args: unknown[]) => warnings.push(args));
 	const runUnknown = await dispatchContractDateWarningPushes(
 		{
 			DATABASE_WRITER: { connectionString: fx.writerUrl },
@@ -744,6 +758,14 @@ test("G02 sender boundary handles pre-dispatch refusal, uncertain outcomes, and 
 	assert.equal(runUnknown.delivered, 0);
 	assert.equal(thirdAttempts.length, 0);
 	assert.deepEqual(reconciledKeys.sort(), [deliveredKey, notSentKey].sort());
+	assert.deepEqual(warnings, [
+		[
+			{
+				message: "Contract date warning push reconciliation failed",
+				name: "Error",
+			},
+		],
+	]);
 
 	const reconcileSender: ContractDateWarningPushSender = {
 		deliver: async (payload) => {
@@ -768,6 +790,74 @@ test("G02 sender boundary handles pre-dispatch refusal, uncertain outcomes, and 
 		(a) => a.critical_date_id === uncertainNotSentDate,
 	);
 	assert.deepEqual(thirdAttempts[0], originalNotSentPayload);
+});
+
+test("contract warning reservation caps deadlock retries without sending", async (t) => {
+	const fx = await warningFixture(t);
+	await fx.setPushPreference(fx.partnerA, { pushToDevice: true });
+	await fx.addConfirmedDate(fx.deal, "other", "2026-08-20");
+	const now = new Date("2026-08-13T13:00:00Z");
+	await fx.runAt(now.toISOString());
+	await fx.db.query(`
+		create function refuse_warning_claim() returns trigger language plpgsql as $$
+		begin raise exception 'Synthetic deadlock' using errcode = '40P01'; end
+		$$;
+		create trigger refuse_warning_claim before update on contract_date_warning
+			for each row execute function refuse_warning_claim()
+	`);
+	const delays: number[] = [];
+	const jitter = [0.5, 0.75];
+	await assert.rejects(
+		dispatchContractDateWarningPushes(
+			{
+				DATABASE_WRITER: { connectionString: fx.writerUrl },
+				CONTRACT_DATE_WARNING_PUSH: {
+					deliver: async () => assert.fail("No push was reserved"),
+				},
+			},
+			now,
+			{
+				random: () => jitter.shift() ?? assert.fail("Retry budget exceeded"),
+				sleep: async (ms: number) => {
+					delays.push(ms);
+				},
+			},
+		),
+		{ code: "40P01" },
+	);
+	assert.deepEqual(delays, [50, 150]);
+	const { rows } = await fx.db.query(
+		"select push_state, push_attempt_count from contract_date_warning",
+	);
+	assert.deepEqual(rows, [{ push_state: "pending", push_attempt_count: 0 }]);
+});
+
+test("a delivered contract warning cannot transition to skipped", async (t) => {
+	const fx = await warningFixture(t);
+	await fx.setPushPreference(fx.partnerA, { pushToDevice: true });
+	await fx.addConfirmedDate(fx.deal, "other", "2026-08-20");
+	await fx.runAt("2026-08-13T13:00:00Z", { deliver: async () => {} });
+	const {
+		rows: [warning],
+	} = await fx.db.query<{ id: string }>("select id from contract_date_warning");
+	assert.ok(warning);
+	await nextTransaction(fx.writerUrl, "save", async (tx) => {
+		await stampNextSave(tx, warningJob);
+		const updated = await transitionPushState(
+			tx,
+			"contract_date_warning",
+			warning.id,
+			{
+				state: "skipped",
+				error: "missed_day",
+			},
+		);
+		assert.equal(updated.length, 0);
+	});
+	const { rows } = await fx.db.query(
+		"select push_state from contract_date_warning",
+	);
+	assert.deepEqual(rows, [{ push_state: "delivered" }]);
 });
 
 test("G02 Q23 applies schedule edits to future occurrences only and leaves missed days unsent", async (t) => {
@@ -1248,6 +1338,95 @@ test("G02 Home reminder filter ignores malformed contract-date-warning refs with
 	const reminders = await fx.readHomeReminders(joeCaller);
 	assert.ok(Array.isArray(reminders));
 });
+
+for (const entry of ["scheduled job", "HTTP job route"] as const) {
+	test(`the ${entry} publishes new warnings after commit and skips repeat sweeps`, async (t) => {
+		const fx = await warningFixture(t);
+		const criticalDate = await fx.addConfirmedDate(
+			deal,
+			"option_notice",
+			"2026-04-04",
+		);
+		const now = new Date("2026-03-05T12:00:00Z");
+		const notices: { notice: NoticeInput; committed: number }[] = [];
+		let publishRequests = 0;
+		const bindings = {
+			LIVE_CHANNEL: {
+				getByName: () => ({
+					async fetch(req: Request) {
+						publishRequests++;
+						const batch = await req.json<{ notices: NoticeInput[] }>();
+						const warnings = batch.notices.filter(
+							({ topic }) => topic === "critical_date",
+						);
+						if (warnings.length === 0)
+							return new Response(null, { status: 204 });
+						const committed = await fx.db.query(
+							"select id from contract_date_warning where critical_date_id = $1",
+							[criticalDate],
+						);
+						for (const notice of warnings)
+							notices.push({ notice, committed: committed.rows.length });
+						return new Response(null, {
+							status: entry === "scheduled job" ? 204 : 503,
+						});
+					},
+				}),
+			},
+		};
+		t.mock.method(console, "error", () => {});
+		t.mock.timers.enable({ apis: ["Date"], now });
+		const requestSweep = () =>
+			fx.request(
+				warningJob,
+				"deals/contract-date-warnings",
+				{
+					method: "POST",
+					body: JSON.stringify({ idempotency_key: randomUUID() }),
+				},
+				bindings,
+			);
+		const sweep = async () => {
+			if (entry === "scheduled job")
+				return (
+					await livePublishContext.run(bindings, () =>
+						fx.runAt(now.toISOString()),
+					)
+				).sweep;
+			const response = await requestSweep();
+			assert.equal(response.status, 200);
+			return response.json();
+		};
+
+		if (entry === "HTTP job route") {
+			await fx.db.query(`alter table save_receipt add constraint reject_sweep
+				check (verb <> 'sweep-contract-date-warnings')`);
+			t.mock.method(console, "warn", () => {});
+			assert.equal((await requestSweep()).status, 422);
+			assert.equal(publishRequests, 0);
+			await fx.db.query(
+				"alter table save_receipt drop constraint reject_sweep",
+			);
+		}
+
+		assert.deepEqual(await sweep(), { created: 1, existing: 0 });
+		assert.deepEqual(
+			notices,
+			Array.from({ length: entry === "scheduled job" ? 1 : 3 }, () => ({
+				notice: {
+					topic: "critical_date",
+					id: criticalDate,
+					version: null,
+					audience: { kind: "tabs" },
+				},
+				committed: 1,
+			})),
+		);
+		const afterInsert = publishRequests;
+		assert.deepEqual(await sweep(), { created: 0, existing: 1 });
+		assert.equal(publishRequests, afterInsert);
+	});
+}
 
 test("a warning ID collision rejects the sweep and rolls back its inserts", async (t) => {
 	const fx = await warningFixture(t);

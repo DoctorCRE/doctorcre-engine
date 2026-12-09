@@ -9,6 +9,13 @@ export { isInvoiceBaseVersion };
 export function validInvoiceTracker(payload) {
   return validateInvoiceSnapshot(payload, date, invoiceKey);
 }
+
+export const SPLIT_PENDING = 'Split pending';
+
+export function invoiceInstallmentVersion(rows, deal) {
+  return rows.reduce((version, row) => row.deal_id === deal && row.commission_id && row.base_version > (version ?? 0)
+    ? row.base_version : version, null);
+}
 // One projection decides status, invoice age and Home attention. Client-benefit
 // values are deliberately outside this contract, including unknown amounts.
 export function projectInvoices(payload, { today = localToday(), scope = 'team' } = {}) {
@@ -20,6 +27,7 @@ export function projectInvoices(payload, { today = localToday(), scope = 'team' 
     const bucket = age === null ? null : age > 90 ? 3 : age > 60 ? 2 : age > 30 ? 1 : 0;
     return { ...row, key: invoiceKey(row), invoiceDay, status, age, bucket,
       amount: row.gross_amount === null ? null : Number(row.gross_amount),
+      splitPending: Boolean(row.commission_id) && payload.invoice_status_by_deal?.[row.deal_id]?.allocation === 'pending',
       overdue: status === 'unpaid' && row.due_on !== null && row.due_on < today,
       canMarkPaid: status === 'unpaid' && Boolean(row.commission_id) };
   }).sort((a, b) => Number(b.overdue) - Number(a.overdue) || (b.age ?? -1) - (a.age ?? -1) || a.name.localeCompare(b.name) || a.key.localeCompare(b.key));

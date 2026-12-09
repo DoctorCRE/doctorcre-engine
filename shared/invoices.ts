@@ -1,3 +1,10 @@
+export type InvoiceStatus = {
+	invoiced_on: string | null;
+	schedule: "unknown" | "partial" | "complete";
+	received: "none" | "partial" | "all";
+	allocation: "pending" | "ready";
+};
+
 type InvoiceTrackerEntry = {
 	deal_id: string | null;
 	name: string | null;
@@ -21,6 +28,10 @@ export type InvoiceTracker = {
 	schema_version: "invoice-tracker.v1";
 	actor: string;
 	entries: InvoiceTrackerEntry[];
+	invoice_status_by_deal?: Record<
+		string,
+		InvoiceStatus & { allocation_label: "split pending" | null }
+	>;
 	observed_at: string;
 };
 
@@ -45,3 +56,27 @@ export type InvoiceApplicationReceipt = {
 	status: string;
 	application_id: string | null;
 };
+
+export type HeldInvoices = {
+	invoices: {
+		invoice_id: string;
+		evidence_ref: string;
+		sender: string;
+		deal_name: string;
+		client_name: string | null;
+		property_address: string | null;
+		occurred_at: string;
+		email_date: string;
+		status: "captured";
+	}[];
+	payments: {
+		payment_id: string;
+		amount: string;
+		base_version: number | null;
+	}[];
+};
+
+export type HeldInvoiceSelection = Pick<
+	HeldInvoices["payments"][number],
+	"payment_id" | "base_version"
+>;

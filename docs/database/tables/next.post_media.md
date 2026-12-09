@@ -2,18 +2,18 @@
 
 ## Columns
 
-| Name                | Type                     | Default | Nullable | Children | Parents                           | Comment |
-| ------------------- | ------------------------ | ------- | -------- | -------- | --------------------------------- | ------- |
-| changed_at          | timestamp with time zone |         | false    |          |                                   |         |
-| changed_by_job      | text                     |         | true     |          | [next.job](next.job.md)           |         |
-| changed_by_user_id  | uuid                     |         | true     |          | [next.app_user](next.app_user.md) |         |
-| changed_for_user_id | uuid                     |         | true     |          | [next.app_user](next.app_user.md) |         |
-| content_type        | text                     |         | false    |          | [next.document](next.document.md) |         |
-| created_at          | timestamp with time zone | now()   | false    |          |                                   |         |
-| document_id         | uuid                     |         | false    |          | [next.document](next.document.md) |         |
-| format              | text                     |         | false    |          | [next.post](next.post.md)         |         |
-| position            | smallint                 |         | false    |          |                                   |         |
-| post_id             | uuid                     |         | false    |          | [next.post](next.post.md)         |         |
+| Name                | Type                     | Default | Nullable | Children                                                  | Parents                           | Comment |
+| ------------------- | ------------------------ | ------- | -------- | --------------------------------------------------------- | --------------------------------- | ------- |
+| changed_at          | timestamp with time zone |         | false    |                                                           |                                   |         |
+| changed_by_job      | text                     |         | true     |                                                           | [next.job](next.job.md)           |         |
+| changed_by_user_id  | uuid                     |         | true     |                                                           | [next.app_user](next.app_user.md) |         |
+| changed_for_user_id | uuid                     |         | true     |                                                           | [next.app_user](next.app_user.md) |         |
+| content_type        | text                     |         | false    |                                                           | [next.document](next.document.md) |         |
+| created_at          | timestamp with time zone | now()   | false    |                                                           |                                   |         |
+| document_id         | uuid                     |         | false    |                                                           | [next.document](next.document.md) |         |
+| format              | text                     |         | false    |                                                           | [next.post](next.post.md)         |         |
+| position            | smallint                 |         | false    | [next.post_visual_revision](next.post_visual_revision.md) |                                   |         |
+| post_id             | uuid                     |         | false    | [next.post_visual_revision](next.post_visual_revision.md) | [next.post](next.post.md)         |         |
 
 ## Viewpoints
 
@@ -25,6 +25,7 @@
 
 | Name                                     | Type        | Definition                                                                                                                                                                                                                                                            |
 | ---------------------------------------- | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| post_checked_before_auto                 | TRIGGER     | CREATE CONSTRAINT TRIGGER post_checked_before_auto AFTER INSERT ON next.post_media DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION post_checked_before_auto()                                                                                             |
 | post_media_changed_at_not_null           | n           | NOT NULL changed_at                                                                                                                                                                                                                                                   |
 | post_media_changed_by_a_user_or_a_job    | CHECK       | CHECK (((num_nonnulls(changed_by_user_id, changed_by_job) = 1) AND ((changed_by_job IS NOT NULL) OR (changed_for_user_id IS NULL))))                                                                                                                                  |
 | post_media_changed_by_job_fkey           | FOREIGN KEY | FOREIGN KEY (changed_by_job) REFERENCES job(slug)                                                                                                                                                                                                                     |
@@ -42,6 +43,7 @@
 | post_media_post_id_format_fkey           | FOREIGN KEY | FOREIGN KEY (post_id, format) REFERENCES post(id, format)                                                                                                                                                                                                             |
 | post_media_post_id_not_null              | n           | NOT NULL post_id                                                                                                                                                                                                                                                      |
 | post_media_type_fits_format              | CHECK       | CHECK (<br />CASE format<br />    WHEN 'video'::text THEN (content_type = 'video/mp4'::text)<br />    WHEN 'document'::text THEN (content_type = 'application/pdf'::text)<br />    ELSE (content_type = ANY (ARRAY['image/jpeg'::text, 'image/png'::text]))<br />END) |
+| post_rotation                            | TRIGGER     | CREATE CONSTRAINT TRIGGER post_rotation AFTER INSERT OR UPDATE OF document_id ON next.post_media DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION post_rotation()                                                                                          |
 
 ## Indexes
 
@@ -51,10 +53,13 @@
 
 ## Triggers
 
-| Name          | Definition                                                                                                                                          |
-| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| record_change | CREATE TRIGGER record_change AFTER INSERT OR DELETE OR UPDATE ON next.post_media FOR EACH ROW EXECUTE FUNCTION record_change('post_id', 'position') |
-| stamp_change  | CREATE TRIGGER stamp_change BEFORE INSERT OR UPDATE ON next.post_media FOR EACH ROW EXECUTE FUNCTION stamp_change()                                 |
+| Name                      | Definition                                                                                                                                                                   |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| post_checked_before_auto  | CREATE CONSTRAINT TRIGGER post_checked_before_auto AFTER INSERT ON next.post_media DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION post_checked_before_auto()    |
+| post_media_instagram_jpeg | CREATE TRIGGER post_media_instagram_jpeg BEFORE INSERT OR UPDATE ON next.post_media FOR EACH ROW EXECUTE FUNCTION post_media_instagram_jpeg()                                |
+| post_rotation             | CREATE CONSTRAINT TRIGGER post_rotation AFTER INSERT OR UPDATE OF document_id ON next.post_media DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION post_rotation() |
+| record_change             | CREATE TRIGGER record_change AFTER INSERT OR DELETE OR UPDATE ON next.post_media FOR EACH ROW EXECUTE FUNCTION record_change('post_id', 'position')                          |
+| stamp_change              | CREATE TRIGGER stamp_change BEFORE INSERT OR UPDATE ON next.post_media FOR EACH ROW EXECUTE FUNCTION stamp_change()                                                          |
 
 ---
 

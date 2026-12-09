@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import test from "node:test";
+import { launchProofBrowser } from "../scripts/app-release-reader.mjs";
 import { classifyRelease, requireContainingRelease } from "../scripts/containing-release.ts";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
 
@@ -39,8 +40,54 @@ test("containing release accepts equal and descendant, refuses older unrelated a
   });
 });
 
+for (const [description, failure, warning] of [
+  [
+    "a system error",
+    Object.assign(Error("synthetic detail"), { code: "EIO" }),
+    ["Proof browser close failed at deadline", "EIO"],
+  ],
+  [
+    "unrecognized error metadata",
+    Object.assign(Error("synthetic detail"), { code: "SYNTHETIC_DETAIL", name: "SyntheticDetail" }),
+    ["Proof browser close failed at deadline", "Error"],
+  ],
+  ["an aborted close", new DOMException("synthetic detail", "AbortError"), undefined],
+  ["an already closed target", Error("browser.close: Target page, context or browser has been closed"), undefined],
+  ["an exited process", Object.assign(Error("synthetic detail"), { code: "ESRCH" }), undefined],
+  ["a removed file", Object.assign(Error("synthetic detail"), { code: "ENOENT" }), undefined],
+] as const) {
+  test(`proof deadline keeps the original failure when browser close reports ${description}`, async (t) => {
+    const warn = t.mock.method(console, "warn", () => {});
+    const owner = new AbortController();
+    const reason = Error("Synthetic proof deadline");
+    const browser = await launchProofBrowser(
+      {
+        async launch() {
+          return {
+            async close() {
+              throw failure;
+            },
+            async newPage() {
+              return { evaluate: () => new Promise(() => {}) };
+            },
+          };
+        },
+      },
+      {},
+      { signal: owner.signal },
+    );
+    const observing = (await browser.newPage()).evaluate();
+    owner.abort(reason);
+    await assert.rejects(observing, (error) => error === reason);
+    assert.deepEqual(
+      warn.mock.calls.map((call) => call.arguments),
+      warning ? [warning] : [],
+    );
+  });
+}
+
 test("legacy release and browser declarations match consumed runtime shapes", async () => {
-  const { proofFetch, readAppRelease, launchProofBrowser } = await import("../scripts/app-release-reader.mjs");
+  const { proofFetch, readAppRelease } = await import("../scripts/app-release-reader.mjs");
   const { CHROMIUM_SAFETY_ARGS } = await import("../scripts/chromium-safety-args.mjs");
   const { startWorkerFixture } = await import("../scripts/fixture-http.mjs");
   const source_commit = "1".repeat(40);

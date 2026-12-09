@@ -76,7 +76,7 @@ before(async () => {
 		insert into party (id, kind, name) values
 			('${joe}', 'person', 'Example Joe'), ('${dell}', 'person', 'Example Dell'),
 			('${agent}', 'person', 'Example Agent'), ('${otherAgent}', 'person', 'Example Unattributed Agent');
-		insert into app_user (id, slug) values ('${joe}', 'joe'), ('${dell}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${joe}', 'joe', true), ('${dell}', 'dell', true);
 		insert into role (slug, label) values ('listing_agent', 'Listing agent');
 		insert into phase (slug, label) values ('research', 'Research'), ('closed', 'Closed'), ('dead', 'Lost');
 		insert into market (id, name) values

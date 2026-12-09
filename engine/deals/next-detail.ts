@@ -1,4 +1,9 @@
-import { type Expression, sql, type Transaction } from "kysely";
+import {
+	type Expression,
+	type InferResult,
+	sql,
+	type Transaction,
+} from "kysely";
 import {
 	jsonArrayFrom,
 	jsonBuildObject,
@@ -17,6 +22,7 @@ import type {
 	DocumentTextRequest,
 } from "../../shared/documents.ts";
 import { filingReviewNeeded } from "../activity/filing-evidence.ts";
+import { isoMillis } from "../answer.ts";
 import {
 	decisionPosition,
 	mailGroup,
@@ -29,7 +35,10 @@ import {
 	emailSuggestionTitle,
 	savedEmailAction,
 } from "../home-email-title.ts";
-import { readHomeReviewCards } from "../home-inbox-review.ts";
+import {
+	authorizedProposalRoutes,
+	readHomeReviewCards,
+} from "../home-inbox-review.ts";
 import { type StepItem, stepCopy, stepItemFields } from "../home-steps.ts";
 import type { DB, JsonObject } from "../next-database.d.ts";
 import {
@@ -38,7 +47,7 @@ import {
 	recordLinks,
 } from "../old-record-names.ts";
 import { asText } from "../reader.ts";
-import { checklistType } from "./checklist.ts";
+import { checklistType, criticalDateLabel } from "./checklist.ts";
 import { invoiceOf } from "./invoice.ts";
 import {
 	checkInNextStep,
@@ -56,12 +65,12 @@ import {
 	planForRead,
 	planVersionOf,
 	seededWithoutMove,
+	stepEvidenceOf,
 	stepsOf,
 	typicalLengthsOf,
+	workflowForRead,
 	workflowGuidanceOf,
-	workflowPlanOf,
 } from "./plan-read.ts";
-import { ENDED_PHASES } from "./shared.ts";
 import { dealEmailSummary } from "./side-panel-comm.ts";
 import { workflowSuggestionStep } from "./workflow-suggestion-read.ts";
 
@@ -85,12 +94,33 @@ type ImportedDealEvent = Omit<
 	new_value: JsonObject | null;
 };
 
+const dealPhoneOf = (db: Transaction<DB>, party: Expression<string | null>) =>
+	db
+		.selectFrom("party_phone")
+		.select("number")
+		.where("party_id", "=", party)
+		.orderBy("is_primary", "desc")
+		.orderBy("created_at", "desc")
+		.orderBy("id", "desc")
+		.limit(1);
+
+const dealEmailOf = (db: Transaction<DB>, party: Expression<string | null>) =>
+	db
+		.selectFrom("party_email")
+		.select("address")
+		.where("party_id", "=", party)
+		.orderBy("is_primary", "desc")
+		.orderBy("created_at", "desc")
+		.orderBy("id", "desc")
+		.limit(1);
+
 export function nextDealDetailQuery(
 	db: Transaction<DB>,
 	deal: string,
 	userId?: string,
 ) {
 	return selectNextDealsWithFacts(db)
+		.crossJoinLateral(workflowForRead(sql.ref("d.id")))
 		.select((eb) => [
 			sql
 				.lit<typeof DEAL_TIMELINE_VERSION>(DEAL_TIMELINE_VERSION)
@@ -112,6 +142,31 @@ export function nextDealDetailQuery(
 			clientWebsiteOf(db, eb.ref("d.id"), eb.ref("c.party_id")).as(
 				"client_portal_url",
 			),
+			dealPhoneOf(db, eb.ref("c.party_id")).as("client_phone"),
+			dealEmailOf(db, eb.ref("c.party_id")).as("client_email"),
+			eb
+				.selectFrom("phase")
+				.select("label")
+				.whereRef("slug", "=", "state.phase")
+				.as("phase_label"),
+			jsonObjectFrom(
+				eb
+					.selectFrom("space_need as n")
+					.select((eb) => [
+						eb.ref("n.min_sf").$castTo<number | null>().as("min_sf"),
+						eb.ref("n.max_sf").$castTo<number | null>().as("max_sf"),
+					])
+					.whereRef("n.deal_id", "=", "d.id")
+					.where(sql`num_nonnulls(n.min_sf, n.max_sf)`, ">", 0)
+					.orderBy("n.created_at", "desc")
+					.orderBy("n.id", "desc")
+					.limit(1),
+			).as("target_size"),
+			eb
+				.selectFrom("commission")
+				.select(sql<number | null>`expected::float8`.as("expected"))
+				.whereRef("deal_id", "=", "d.id")
+				.as("estimated_fee"),
 			asText(sql`(now() at time zone 'America/Chicago')::date`)
 				.$notNull()
 				.as("today"),
@@ -120,7 +175,40 @@ export function nextDealDetailQuery(
 				eb
 					.selectFrom("deal_property as dp")
 					.innerJoin("property as p", "p.id", "dp.property_id")
-					.select(["p.id", "p.name", "p.address"])
+					.leftJoinLateral(
+						(query) =>
+							query
+								.selectFrom("tour_plan as tour")
+								.innerJoin(
+									"activity as visit",
+									"visit.id",
+									"tour.completed_activity_id",
+								)
+								.innerJoin(
+									"activity_about as visited",
+									"visited.activity_id",
+									"visit.id",
+								)
+								.select("visit.happened_at")
+								.whereRef("tour.deal_id", "=", "dp.deal_id")
+								.whereRef("visited.property_id", "=", "dp.property_id")
+								.where("tour.cancelled_at", "is", null)
+								.orderBy("visit.happened_at", "desc")
+								.limit(1)
+								.as("latest_visit"),
+						(join) => join.onTrue(),
+					)
+					.select((eb) => [
+						"p.id",
+						"p.name",
+						"p.address",
+						eb("latest_visit.happened_at", "is not", null)
+							.$castTo<boolean>()
+							.as("toured"),
+						isoMillis(eb.ref("latest_visit.happened_at"))
+							.$castTo<string | null>()
+							.as("toured_at"),
+					])
 					.whereRef("dp.deal_id", "=", "d.id")
 					.orderBy("p.address")
 					.orderBy("p.id"),
@@ -138,14 +226,25 @@ export function nextDealDetailQuery(
 					.select(["s.repeat_cadence", "items.step_items"]),
 			).as("next_actions"),
 			phaseSpansOf(eb.ref("d.id")).as("phase_spans"),
-			typicalLengthsOf(eb.ref("d.kind")).as("typical_lengths"),
+			typicalLengthsOf(
+				eb.ref("selected_workflow.workflow"),
+				eb.ref("d.kind"),
+			).as("typical_lengths"),
+			stepEvidenceOf(eb.ref("d.id")).as("step_evidence"),
 			ownDatesOf(eb.ref("d.id")).as("own_dates"),
 			planVersionOf(eb.ref("d.id")).as("plan_version"),
-			workflowPlanOf(eb.ref("d.id")).as("workflow"),
+			"selected_workflow.workflow",
 			sql<TodoHistoryEntry[]>`deal_todo_history(d.id)`.as("todo_history"),
 			jsonArrayFrom(
 				selectDealParties(db, eb.ref("d.id"))
-					.select(["dp.role", "p.name", "u.slug as actor", "dp.party_id"])
+					.select((eb) => [
+						"dp.role",
+						"p.name",
+						"u.slug as actor",
+						"dp.party_id",
+						dealPhoneOf(db, eb.ref("dp.party_id")).as("phone"),
+						dealEmailOf(db, eb.ref("dp.party_id")).as("email"),
+					])
 					.where("dp.role", "<>", "client"),
 			).as("participants"),
 			jsonArrayFrom(
@@ -261,6 +360,61 @@ export function nextDealDetailQuery(
 		.where("d.id", "=", deal);
 }
 
+const summaryList = new Intl.ListFormat("en-US");
+
+function standSummary({
+	phase_label,
+	parked,
+	offers,
+	next_actions,
+	next_critical_date,
+	correspondence,
+}: Pick<
+	InferResult<ReturnType<typeof nextDealDetailQuery>>[number],
+	| "phase_label"
+	| "parked"
+	| "offers"
+	| "next_actions"
+	| "next_critical_date"
+	| "correspondence"
+>): string | null {
+	const phase = phase_label?.trim();
+	const status = [parked && "parked", phase && `in the ${phase} phase`]
+		.filter(Boolean)
+		.join(" ");
+	const count = (total: number, noun: string) =>
+		total > 0 ? `${total} ${noun}${total === 1 ? "" : "s"}` : null;
+	const openOffers = count(
+		offers.filter(({ status }) => status === "open").length,
+		"open offer",
+	);
+	const accepted = offers.some(({ status }) => status === "accepted");
+	const latestEmail = correspondence.find(({ kind }) => kind === "email");
+	const facts = [
+		accepted ? "an accepted offer" : null,
+		openOffers,
+		!accepted && !openOffers ? count(offers.length, "recorded offer") : null,
+		count(
+			next_actions.filter(({ status }) => status === "open").length,
+			"open next step",
+		),
+		next_critical_date?.due_on
+			? `the next deadline (${criticalDateLabel(next_critical_date.kind)}) on ${next_critical_date.due_on}`
+			: null,
+		latestEmail
+			? `the latest email dated ${latestEmail.happened_at.slice(0, 10)}`
+			: null,
+	].filter((fact) => fact !== null);
+	return (
+		[
+			status ? `The deal is ${status}.` : null,
+			facts.length ? `The record shows ${summaryList.format(facts)}.` : null,
+		]
+			.filter(Boolean)
+			.join(" ") || null
+	);
+}
+
 export async function readNextDealDocumentText(
 	db: Transaction<DB>,
 	{
@@ -307,18 +461,18 @@ export async function readNextDealDocumentText(
 		: { pages };
 }
 
-// The conversation of an email filed to the deal, as Home shows it to the same partner.
 export async function readNextDealEmailThread(
 	db: Transaction<DB>,
 	userId: string,
 	{ deal, email }: { deal: string; email: string },
 ) {
 	const filed = await db
-		.selectFrom("activity_about as ab")
-		.innerJoin("email as e", "e.activity_id", "ab.activity_id")
+		.selectFrom(
+			dealCorrespondenceActivityIds(sql`${deal}::uuid`).as("eligible"),
+		)
+		.innerJoin("email as e", "e.activity_id", "eligible.activity_id")
 		.select("e.activity_id")
-		.where("ab.deal_id", "=", deal)
-		.where("ab.activity_id", "=", email)
+		.where("eligible.activity_id", "=", email)
 		.executeTakeFirst();
 	if (!filed) return null;
 	const { thread } = await readHomeEmailThread(db, userId, email);
@@ -331,10 +485,73 @@ type WorkflowSuggestionContext = {
 	proposals: Parameters<typeof workflowSuggestionStep>[0]["proposals"];
 };
 
+type ProposalBallHolder = {
+	proposal_id: string;
+	user_id: string;
+	display_name: string;
+	routing_revision: string;
+};
+
+const proposalBallHolders = (deal: Expression<string>) => sql<
+	ProposalBallHolder[]
+>`(select coalesce(json_agg(json_build_object('proposal_id', route.proposal_id,
+		'user_id', route.ball_user_id, 'display_name', route.ball_display_name,
+		'routing_revision', route.routing_revision) order by route.proposal_id), '[]')
+	from ${authorizedProposalRoutes} route where route.deal_id = ${deal})`;
+
+const notFound = { error: "not_found" } as const;
+
 export async function readNextDealDetail(
 	db: Transaction<DB>,
 	deal: string,
 	userId?: string,
+) {
+	const read = await readDealTimeline(db, deal, userId, false);
+	return read?.timeline ?? notFound;
+}
+
+// The Deal page shows only the proposals whose ball the viewer holds.
+export async function readNextDealPage(
+	db: Transaction<DB>,
+	deal: string,
+	userId: string,
+) {
+	const read = await readDealTimeline(db, deal, userId, true);
+	if (!read) return notFound;
+	const { timeline, holders } = read;
+	const actions = new Map(
+		holders
+			.filter(({ user_id }) => user_id === userId)
+			.map((route) => [
+				route.proposal_id,
+				{
+					ball_user_id: route.user_id,
+					ball_display_name: route.display_name,
+					routing_revision: route.routing_revision,
+				},
+			]),
+	);
+	function project<T extends { proposal_id: string | null }>(proposals: T[]) {
+		return proposals.flatMap((proposal) => {
+			if (!proposal.proposal_id) return [proposal];
+			const route = actions.get(proposal.proposal_id);
+			return route ? [{ ...proposal, ...route }] : [];
+		});
+	}
+	const page = {
+		...timeline,
+		proposal_ball_holders: holders,
+		email_follow_ups: project(timeline.email_follow_ups),
+		workflow_suggestions: project(timeline.workflow_suggestions),
+	};
+	return page satisfies NextDealTimeline;
+}
+
+async function readDealTimeline(
+	db: Transaction<DB>,
+	deal: string,
+	userId: string | undefined,
+	withHolders: boolean,
 ) {
 	const record = await db
 		.with(
@@ -401,11 +618,18 @@ export async function readNextDealDetail(
 					where ws.deal_id = detail.id
 				), '[]'::jsonb)
 			) end`.as("workflow_suggestion_context"),
+			(withHolders
+				? proposalBallHolders(sql.ref("detail.id"))
+				: sql<ProposalBallHolder[]>`'[]'::json`
+			).as("proposal_ball_holders"),
 		])
 		.executeTakeFirst();
-	if (!record) return { error: "not_found" as const };
+	if (!record) return null;
 	const {
 		today,
+		phase_label,
+		target_size,
+		estimated_fee,
 		commissions,
 		critical_dates,
 		email_follow_ups,
@@ -414,10 +638,12 @@ export async function readNextDealDetail(
 		plan_version,
 		todo_history,
 		workflow,
+		step_evidence,
 		workflow_guidance,
 		workflow_suggestion_context,
 		workflow_suggestions,
 		latest_released,
+		proposal_ball_holders,
 		...detail
 	} = record;
 	const {
@@ -428,7 +654,7 @@ export async function readNextDealDetail(
 	} = planForRead(
 		{
 			...detail,
-			commissions,
+			step_evidence,
 			critical_dates,
 			steps: detail.next_actions,
 			lengths: typical_lengths,
@@ -436,18 +662,13 @@ export async function readNextDealDetail(
 			today,
 			workflow,
 		},
-		detail.operating_state === "active" &&
-			!detail.closed_on &&
-			!detail.invoiced_on &&
-			!detail.outcome &&
-			!ENDED_PHASES.includes(detail.phase ?? ""),
+		detail.cohort === "open" && !detail.parked,
 	);
 	const suggested = workflow_suggestion_context
 		? workflowSuggestionStep({
 				...detail,
 				workflow,
-				commissions,
-				lease: detail.lease,
+				step_evidence,
 				...workflow_suggestion_context,
 			})
 		: null;
@@ -507,6 +728,13 @@ export async function readNextDealDetail(
 	const named = (text: string | null) => text && nameOldRecords(text, names);
 	const timeline = {
 		...checkInNextStep(names)(detail),
+		vitals: {
+			target_size_min_sf: target_size?.min_sf ?? null,
+			target_size_max_sf: target_size?.max_sf ?? null,
+			target_move_in_on: own_dates.move_in ?? null,
+			estimated_fee,
+		},
+		stand_summary: standSummary({ ...detail, phase_label }),
 		market:
 			detail.market === "Market unspecified in source" ? null : detail.market,
 		attention,
@@ -580,8 +808,39 @@ export async function readNextDealDetail(
 			...(checklist.workflow && { workflow: checklist.workflow }),
 		},
 	};
-	return timeline satisfies NextDealTimeline;
+	return {
+		timeline: timeline satisfies NextDealTimeline,
+		holders: proposal_ball_holders,
+	};
 }
+
+const dealCorrespondenceActivityIds = (deal: Expression<string>) => sql<{
+	activity_id: string;
+}>`(
+	select ab.activity_id from activity_about ab where ab.deal_id = ${deal}
+	union
+	select ab.activity_id
+	from deal_party client
+	join activity_about ab on ab.party_id = client.party_id
+	where client.deal_id = ${deal} and client.role = 'client'
+		and not exists (
+			select from deal_party other
+			where other.party_id = client.party_id and other.role = 'client' and other.deal_id <> ${deal}
+		)
+		and not exists (
+			select from activity_about other
+			where other.activity_id = ab.activity_id and other.deal_id is not null and other.deal_id <> ${deal}
+		)
+		and not exists (
+			select from change removed
+			where removed.table_name = 'activity_about' and removed.action = 'delete'
+				and removed.changed_by_user_id is not null
+				-- The delete record carries the old deal ID and can use change_record_deal.
+				and removed.record->>'deal_id' = ${deal}::text
+				and removed.old_value->>'activity_id' = ab.activity_id::text
+				and removed.old_value @> jsonb_build_object('deal_id', ${deal})
+		)
+)`;
 
 const correspondenceOf = (
 	deal: Expression<string>,
@@ -590,10 +849,10 @@ const correspondenceOf = (
 	with entries as materialized (
 		select a.id, a.kind, a.happened_at, a.summary,
 			e.activity_id, e.sender, e.sender_name, e.subject
-		from activity_about ab
-		join activity a on a.id = ab.activity_id
+		from ${dealCorrespondenceActivityIds(deal)} eligible
+		join activity a on a.id = eligible.activity_id
 		left join email e on e.activity_id = a.id
-		where ab.deal_id = ${deal} and (a.kind = 'meeting' or e.activity_id is not null)
+		where a.kind = 'meeting' or e.activity_id is not null
 		order by a.happened_at desc, a.id desc
 		limit ${HISTORY_CAP}
 	)

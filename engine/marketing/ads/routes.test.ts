@@ -1,0 +1,921 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { Hono } from "hono";
+import { z } from "zod";
+import replay from "../../../docs/marketing-paid-ads/replay-fixture.json" with {
+	type: "json",
+};
+import state from "../../../docs/marketing-paid-ads/replay-starting-state.json" with {
+	type: "json",
+};
+import { copyTest } from "../../test-copy.ts";
+import { paidAds } from "./routes.ts";
+
+type Bindings = {
+	DATABASE?: { connectionString: string };
+	DATABASE_WRITER?: { connectionString: string };
+	META_ADS_TOKEN?: string;
+	META_AD_ACCOUNT_ID?: string;
+	MARKETING_INQUIRY_ORIGIN?: string;
+};
+
+const api = new Hono<{
+	Bindings: Bindings;
+	Variables: { stamp: { user: string } };
+}>();
+api.use("*", async (c, next) => {
+	const user = c.req.header("Test-User");
+	if (user) c.set("stamp", { user });
+	await next();
+});
+api.route("/api/engine", paidAds);
+
+const base = "https://engine.example.test/api/engine/marketing/ads";
+const id = (n: number) =>
+	`22000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const postId = id(20);
+const key = (n: number) => ({ idempotency_key: id(100 + n) });
+
+function call(
+	suffix: string,
+	body: object | string | undefined,
+	env: Bindings,
+	user = "partner_a",
+) {
+	return api.request(
+		base + suffix,
+		{
+			method: body === undefined ? "GET" : "POST",
+			headers: { "content-type": "application/json", "Test-User": user },
+			...(body === undefined
+				? {}
+				: { body: typeof body === "string" ? body : JSON.stringify(body) }),
+		},
+		env,
+	);
+}
+
+async function answer(response: Response, status: number, expected: object) {
+	const body: unknown = await response.json();
+	assert.equal(response.status, status, JSON.stringify(body));
+	assert.deepEqual(body, expected);
+}
+
+test("the replay's early refusals happen before a connection or session is needed", async () => {
+	const expected = new Map<string, [number, string]>([
+		["list_unavailable", [503, "database_unavailable"]],
+		["approval_bad_id", [404, "not_found"]],
+		["scorecard_bad_month", [400, "invalid_month"]],
+	]);
+	const cases = replay.events.filter(({ stage }) => stage === "ads");
+	assert.equal(cases.length, expected.size);
+	for (const { step, inputs } of cases) {
+		const result = expected.get(step);
+		if (!result || typeof inputs.url !== "string")
+			assert.fail(`Unexpected route replay step ${step}`);
+		const response = await paidAds.request(
+			inputs.url,
+			{
+				method: inputs.method,
+				...(inputs.body && { body: JSON.stringify(inputs.body) }),
+			},
+			{},
+		);
+		await answer(response, result[0], { error: result[1] });
+	}
+
+	const env = {
+		get DATABASE(): never {
+			throw new Error("unexpected reader binding");
+		},
+		get DATABASE_WRITER(): never {
+			throw new Error("unexpected writer binding");
+		},
+	};
+	for (const path of ["versions", "approval", "discard"])
+		await answer(await call(`/invalid/${path}`, "{", env, ""), 404, {
+			error: "not_found",
+		});
+	for (const month of ["", "2027-00", "2027-1", "2027-13"])
+		await answer(
+			await call(`/scorecard?month=${month}`, undefined, env, ""),
+			400,
+			{ error: "invalid_month" },
+		);
+	for (const path of ["", "versions", "approval", "discard"])
+		await answer(
+			await call(path ? `/${id(90)}/${path}` : "", "{", {}, ""),
+			503,
+			{ error: "database_unavailable" },
+		);
+	await answer(await call("/scorecard?month=2027-01", undefined, {}, ""), 503, {
+		error: "database_unavailable",
+	});
+
+	const bindings = {
+		DATABASE: { connectionString: "" },
+		DATABASE_WRITER: { connectionString: "" },
+	};
+	await answer(await call("", undefined, bindings, ""), 422, {
+		error: "unauthenticated",
+	});
+	await answer(
+		await call("/scorecard?month=2027-01", undefined, bindings, ""),
+		422,
+		{ error: "unauthenticated" },
+	);
+	for (const [suffix, invalid] of [
+		["", "invalid_ad"],
+		[`/${id(90)}/versions`, "invalid_ad"],
+		[`/${id(90)}/approval`, "invalid_approval"],
+		[`/${id(90)}/discard`, "invalid_ad"],
+	] as const) {
+		await answer(await call(suffix, "{", bindings, ""), 422, {
+			error: "unauthenticated",
+		});
+		await answer(await call(suffix, "{", bindings), 400, { error: invalid });
+	}
+});
+
+async function withDatabase(
+	run: (fixture: ReturnType<typeof copyTest>, env: Bindings) => Promise<void>,
+) {
+	const fixture = copyTest();
+	try {
+		await fixture.setup();
+		await fixture.db.query(`
+			set engine.job = 'old_system';
+			insert into party (id, kind, name) values
+				('${id(1)}', 'person', 'Example Partner'), ('${id(2)}', 'person', 'Example Teammate');
+			insert into app_user (id, slug, is_account_partner) values ('${id(1)}', 'partner_a', true), ('${id(2)}', 'teammate', default);
+			insert into social_account (id, owner_party_id, platform, handle)
+			values ('${id(3)}', '${id(1)}', 'facebook', 'Example Page'),
+				('${id(4)}', '${id(1)}', 'linkedin', 'Example LinkedIn');
+			insert into post (id, social_account_id, platform, format, scheduled_at, status, external_publisher)
+			values ('${postId}', '${id(3)}', 'facebook', 'photo', now() + interval '1 day', 'drafted', 'blotato'),
+				('${id(21)}', '${id(3)}', 'facebook', 'text', now() + interval '1 day', 'scheduled', 'blotato');
+			insert into post_text (post_id, version, body) values
+				('${postId}', 1, 'Earlier creative'), ('${id(21)}', 1, 'Scheduled creative');
+			set engine.job = '';
+			set engine.user_id = '${id(1)}';
+			insert into post_text (post_id, version, body) values ('${postId}', 2, 'Final creative');
+			set engine.user_id = '';
+			set engine.job = 'old_system';
+			insert into post_quality_check (post_id, text_version, check_kind, provider, attempt, result, word_count)
+			select p, 1, k, 'example', 1,
+				case k when 'ai_writing_detector' then 'not_scored_short' else 'passed' end, 2
+			from unnest(array['${postId}', '${id(21)}']::uuid[]) p
+			cross join unnest(array['writing_lint', 'compliance_firewall', 'ai_writing_detector']) k;
+			update post set status = 'scheduled' where id = '${postId}';
+			update post set status = 'publishing' where id = '${postId}';
+			update post set status = 'published', platform_post_id = 'example-photo', published_at = now() - interval '1 hour'
+			where id = '${postId}';
+			insert into post (id, social_account_id, platform, format, scheduled_at, status, platform_post_id, published_at)
+			values ('${id(22)}', '${id(4)}', 'linkedin', 'text', now(), 'published', 'example-linkedin', now()),
+				('${id(23)}', '${id(3)}', 'facebook', 'text', now(), 'published', 'example-text', now());
+			insert into post_text (post_id, version, body)
+			values ('${id(22)}', 1, 'LinkedIn creative'), ('${id(23)}', 1, 'Text creative');
+		`);
+		const binding = { connectionString: fixture.connectionString };
+		await run(fixture, { DATABASE: binding, DATABASE_WRITER: binding });
+	} finally {
+		await fixture.cleanup();
+	}
+}
+
+const draftResponse = z.strictObject({
+	ad_id: z.uuid(),
+	version: z.literal(1),
+	tracked_link: z
+		.string()
+		.regex(/^https:\/\/engine\.example\.test\/go\/[a-z0-9]{7}$/),
+});
+
+test("ad drafts refuse clinical destination URLs and save neutral ones", () =>
+	withDatabase(async ({ db }, env) => {
+		const draft = {
+			...key(1),
+			post_id: postId,
+			name: "Example ad",
+			version: {
+				...state.version,
+				starts_at: new Date(Date.now() + 2 * 86400000).toISOString(),
+				ends_at: new Date(Date.now() + 5 * 86400000).toISOString(),
+			},
+		};
+		await answer(
+			await call(
+				"",
+				{
+					...draft,
+					destination:
+						"https://example.test/new-patient-special?utm_campaign=patients",
+				},
+				env,
+			),
+			422,
+			{ error: "ad_rules", codes: ["destination_not_neutral"] },
+		);
+		const destination = "https://example.test/inquire/lease-review";
+		const response = await call("", { ...draft, destination }, env);
+		assert.equal(response.status, 201);
+		const saved = draftResponse.parse(await response.json());
+		assert.deepEqual(
+			(await db.query("select ad_id, destination from tracked_link")).rows,
+			[{ ad_id: saved.ad_id, destination }],
+		);
+	}));
+
+test("an ad can mint an offer link, with a replay returning the same link", () =>
+	withDatabase(async ({ db }, env) => {
+		const offer = "lease_timeline_audit";
+		const origin = "https://go.example.test";
+		const draft = {
+			...key(1),
+			post_id: postId,
+			name: "Harbor City dental suites",
+			version: {
+				...state.version,
+				starts_at: new Date(Date.now() + 2 * 86400000).toISOString(),
+				ends_at: new Date(Date.now() + 5 * 86400000).toISOString(),
+			},
+		};
+		await db.query(
+			"update inquiry_offer set active = false where slug = 'lease_math_review'",
+		);
+		for (const [target, inquiryOrigin, status, error] of [
+			[{ offer: "missing_offer" }, origin, 422, "unknown_offer"],
+			[{ offer: "lease_math_review" }, origin, 422, "unknown_offer"],
+			[{ offer }, undefined, 503, "inquiry_origin_unavailable"],
+			[{ offer }, "http://go.example.test", 503, "inquiry_origin_unavailable"],
+			[{ offer, destination: origin }, origin, 400, "invalid_ad"],
+			[{}, origin, 400, "invalid_ad"],
+		] as const) {
+			await answer(
+				await call(
+					"",
+					{ ...draft, ...target },
+					{
+						...env,
+						...(inquiryOrigin && { MARKETING_INQUIRY_ORIGIN: inquiryOrigin }),
+					},
+				),
+				status,
+				{ error },
+			);
+		}
+		for (const table of ["ad", "ad_version", "tracked_link", "save_receipt"]) {
+			assert.deepEqual((await db.query(`select * from ${table}`)).rows, []);
+		}
+		const response = await call(
+			"",
+			{ ...draft, offer },
+			{ ...env, MARKETING_INQUIRY_ORIGIN: origin },
+		);
+		assert.equal(response.status, 201);
+		const saved = draftResponse.parse(await response.json());
+		await answer(await call("", { ...draft, offer }, env), 201, saved);
+		const code = saved.tracked_link.split("/").at(-1);
+		assert.deepEqual(
+			(
+				await db.query(
+					"select code, post_id, destination, offer from tracked_link where ad_id = $1",
+					[saved.ad_id],
+				)
+			).rows,
+			[
+				{
+					code,
+					post_id: postId,
+					offer,
+					destination: `${origin}/inquire/${code}`,
+				},
+			],
+		);
+	}));
+
+test("draft, edit, approve and discard use a single receipt and preserve refusal order", async (t) => {
+	const fetcher = t.mock.method(globalThis, "fetch", () =>
+		assert.fail("The paid ads router must not call the network"),
+	);
+	await withDatabase(async ({ db }, env) => {
+		const {
+			rows: [flight],
+		} = await db.query<{
+			starts_at: string;
+			ends_at: string;
+			across_months: string;
+			month: string;
+			following: string;
+		}>(`
+			with calendar as (
+				select date_trunc('month', now() at time zone 'America/Chicago') + interval '1 month' as start
+			)
+			select to_char(start, 'YYYY-MM') as month, to_char(start + interval '1 month', 'YYYY-MM') as following,
+				to_char(start + interval '10 days', 'YYYY-MM-DD') || 'T14:00:00Z' as starts_at,
+				to_char(start + interval '15 days', 'YYYY-MM-DD') || 'T14:00:00Z' as ends_at,
+				to_char(start + interval '1 month 10 days', 'YYYY-MM-DD') || 'T14:00:00Z' as across_months
+			from calendar
+		`);
+		assert.ok(flight);
+		const version = {
+			...state.version,
+			starts_at: flight.starts_at,
+			ends_at: flight.ends_at,
+		};
+		const draft = {
+			...key(1),
+			post_id: postId,
+			name: "Example ad",
+			destination: "https://www.example.test/listing",
+			version,
+		};
+		const first = await call("", draft, env);
+		assert.equal(first.status, 201);
+		const saved = draftResponse.parse(await first.json());
+		const ad = `/${saved.ad_id}`;
+		await answer(await call("", draft, env), 201, saved);
+		await answer(await call("", { ...draft, name: "Other" }, env), 409, {
+			error: "key_reuse",
+		});
+		for (const n of [21, 22]) {
+			await answer(
+				await call(
+					"",
+					{
+						...draft,
+						...key(n),
+						post_id: id(n),
+						version: { ...version, daily_cap_cents: 90000 },
+					},
+					env,
+				),
+				422,
+				{ error: "post_not_promotable" },
+			);
+		}
+		await answer(
+			await call("", { ...draft, ...key(23), post_id: id(23) }, env),
+			422,
+			{
+				error: "ad_rules",
+				codes: ["instagram_needs_photo"],
+			},
+		);
+		await answer(
+			await call("", { ...draft, ...key(24), post_id: id(999) }, env),
+			404,
+			{ error: "not_found" },
+		);
+		for (const cents of ["5e3", "5000.5", '"5000"', "5000.0000000000000001"]) {
+			await answer(
+				await call(
+					"",
+					JSON.stringify(draft).replace(
+						'"daily_cap_cents":5000',
+						`"daily_cap_cents":${cents}`,
+					),
+					env,
+				),
+				400,
+				{ error: "invalid_ad" },
+			);
+		}
+		await answer(
+			await call("", { ...draft, destination: "http://example.test" }, env),
+			400,
+			{ error: "invalid_ad" },
+		);
+
+		const noAd = `/${id(999)}`;
+		await answer(
+			await call(`${noAd}/versions`, { ...key(2), version }, env),
+			404,
+			{ error: "not_found" },
+		);
+		const housing = {
+			...version,
+			special_ad_category: "housing",
+			audience: {
+				...version.audience,
+				age_min: 18,
+				age_max: 65,
+				interests: [],
+			},
+		};
+		await answer(
+			await call(
+				`${ad}/versions`,
+				{ ...key(2), version: { ...version, special_ad_category: "housing" } },
+				env,
+			),
+			422,
+			{
+				error: "ad_rules",
+				codes: ["housing_requires_full_age_range", "housing_forbids_interests"],
+			},
+		);
+		await answer(
+			await call(`${ad}/versions`, { ...key(2), version: housing }, env),
+			201,
+			{ ad_id: saved.ad_id, version: 2 },
+		);
+		const pinned = await db.query(
+			"select version, text_version, special_ad_category from ad_version where ad_id = $1 order by version",
+			[saved.ad_id],
+		);
+		assert.deepEqual(pinned.rows, [
+			{ version: 1, text_version: 2, special_ad_category: "none" },
+			{ version: 2, text_version: 2, special_ad_category: "housing" },
+		]);
+		assert.deepEqual(
+			(
+				await db.query(
+					"select code, post_id, destination from tracked_link where ad_id = $1",
+					[saved.ad_id],
+				)
+			).rows,
+			[
+				{
+					code: saved.tracked_link.split("/").at(-1),
+					post_id: postId,
+					destination: draft.destination,
+				},
+			],
+		);
+
+		const approved = { ad_id: saved.ad_id, status: "approved", version: 2 };
+		await answer(
+			await call(
+				`${noAd}/approval`,
+				{ ...key(3), version: 1 },
+				env,
+				"teammate",
+			),
+			404,
+			{ error: "not_found" },
+		);
+		await answer(
+			await call(`${ad}/approval`, { ...key(3), version: 1 }, env, "teammate"),
+			403,
+			{ error: "not_account_partner" },
+		);
+		await answer(
+			await call(`${ad}/approval`, { ...key(3), version: 1 }, env),
+			409,
+			{ error: "stale_version" },
+		);
+		await answer(
+			await call(`${ad}/approval`, { ...key(3), version: 2 }, env),
+			422,
+			{ error: "no_monthly_ceiling", months: [flight.month] },
+		);
+		assert.equal(
+			(
+				await db.query(
+					"select count(*) from save_receipt where idempotency_key = $1",
+					[key(3).idempotency_key],
+				)
+			).rows[0].count,
+			"0",
+		);
+		await db.query("insert into ad_spend_ceiling values ($1, 50000)", [
+			`${flight.month}-01`,
+		]);
+		await answer(
+			await call(`${ad}/approval`, { ...key(3), version: 2 }, env),
+			200,
+			approved,
+		);
+		await answer(
+			await call(`${ad}/approval`, { ...key(3), version: 2 }, env),
+			200,
+			approved,
+		);
+		await answer(
+			await call(`${ad}/versions`, { ...key(4), version: housing }, env),
+			422,
+			{ error: "ad_not_draft" },
+		);
+		await answer(
+			await call(`${ad}/approval`, { ...key(4), version: 1 }, env),
+			422,
+			{ error: "ad_not_draft" },
+		);
+
+		await db.query(`
+			insert into ad (id, created_by_user_id, post_id, name)
+			values ('${id(95)}', '${id(1)}', '${postId}', 'Example past flight');
+			insert into ad_version (ad_id, version, created_by_user_id, post_id, text_version,
+				headline, call_to_action, audience, placements, starts_at, ends_at, daily_cap_cents, lifetime_cap_cents)
+			select '${id(95)}', 1, created_by_user_id, post_id, 2, headline, call_to_action, audience,
+				placements, now() - interval '1 day', now() + interval '1 day', daily_cap_cents, lifetime_cap_cents
+			from ad_version where ad_id = '${saved.ad_id}' and version = 1;
+		`);
+		await answer(
+			await call(`/${id(95)}/approval`, { ...key(10), version: 1 }, env),
+			422,
+			{ error: "ad_rules", codes: ["starts_in_past"] },
+		);
+
+		const another = await call(
+			"",
+			{
+				...draft,
+				...key(5),
+				version: { ...version, ends_at: flight.across_months },
+			},
+			env,
+		);
+		assert.equal(another.status, 201);
+		const second = draftResponse.parse(await another.json());
+		const secondAd = `/${second.ad_id}`;
+		await answer(
+			await call(`${secondAd}/approval`, { ...key(6), version: 1 }, env),
+			422,
+			{ error: "no_monthly_ceiling", months: [flight.following] },
+		);
+		await db.query("insert into ad_spend_ceiling values ($1, 50000)", [
+			`${flight.following}-01`,
+		]);
+		await answer(
+			await call(`${secondAd}/approval`, { ...key(6), version: 1 }, env),
+			422,
+			{ error: "over_monthly_ceiling", months: [flight.month] },
+		);
+
+		await answer(await call(`${noAd}/discard`, key(7), env), 404, {
+			error: "not_found",
+		});
+		await db.query(
+			"insert into ad_handoff (ad_id, step, external_id) values ($1, 'campaign', 'example-campaign')",
+			[saved.ad_id],
+		);
+		await answer(await call(`${ad}/discard`, key(7), env), 422, {
+			error: "ad_not_discardable",
+		});
+		await db.query(
+			"update ad_spend_ceiling set ceiling_cents = 100000 where month = $1",
+			[`${flight.month}-01`],
+		);
+		await answer(
+			await call(`${secondAd}/approval`, { ...key(6), version: 1 }, env),
+			200,
+			{ ad_id: second.ad_id, status: "approved", version: 1 },
+		);
+		const discarded = { ad_id: second.ad_id, status: "discarded" };
+		await answer(
+			await call(`${secondAd}/discard`, key(7), env),
+			200,
+			discarded,
+		);
+		await answer(
+			await call(`${secondAd}/discard`, key(7), env),
+			200,
+			discarded,
+		);
+		await answer(await call(`${secondAd}/discard`, key(8), env), 422, {
+			error: "ad_not_discardable",
+		});
+	});
+	assert.equal(fetcher.mock.callCount(), 0);
+});
+
+const boardResponse = z.object({
+	month: z.unknown(),
+	can_approve: z.boolean(),
+	ads_connection: z.enum(["ready", "missing"]),
+	promotable_posts: z.array(z.object({ id: z.string(), text: z.string() })),
+	ads: z.array(
+		z.looseObject({
+			id: z.string(),
+			approved: z.looseObject({ at: z.string() }).nullable(),
+			version: z.looseObject({ starts_at: z.string(), ends_at: z.string() }),
+			pending_control: z.looseObject({ requested_at: z.string() }).nullable(),
+		}),
+	),
+});
+
+function addScorecardInquiries(db: ReturnType<typeof copyTest>["db"]) {
+	return db.query(`
+		insert into role (slug, label) values ('lead', 'Lead');
+		insert into stage (role, slug, label) values ('lead', 'new', 'New');
+		insert into party_role (party_id, role, stage) values ('${id(62)}', 'lead', 'new');
+		insert into marketing_inquiry (id, received_at, link_code, post_id, offer, name, email, outcome, party_id)
+		select id, (first_day + time_shift) at time zone 'America/Chicago', code, '${postId}',
+			'lease_timeline_audit', 'Example Prospect', 'prospect@example.test', outcome, party_id
+		from month_fixture cross join (values
+			('${id(70)}'::uuid, interval '0 seconds', 'paid001', 'known_contact', '${id(60)}'::uuid),
+			('${id(71)}', interval '1 hour', 'organic', 'new_lead', '${id(62)}'),
+			('${id(72)}', interval '2 hours', 'organic', 'needs_review', null),
+			('${id(73)}', interval '-1 second', 'paid001', 'needs_review', null),
+			('${id(74)}', interval '1 month', 'paid001', 'needs_review', null)
+		) samples(id, time_shift, code, outcome, party_id);
+	`);
+}
+
+const noInquiries = { new_lead: 0, known_contact: 0, needs_review: 0 };
+
+test("the board and Scorecard report latest readings, Central month attribution and approved Housing details", () =>
+	withDatabase(async ({ db }, env) => {
+		const {
+			rows: [dates],
+		} = await db.query<{ month: string }>(
+			"select to_char(now() at time zone 'America/Chicago', 'YYYY-MM') as month",
+		);
+		assert.ok(dates);
+		const read = await call("", undefined, env, "teammate");
+		assert.equal(read.status, 200);
+		const empty = boardResponse.parse(await read.json());
+		assert.deepEqual(empty.month, {
+			month: dates.month,
+			ceiling_cents: null,
+			committed_cents: 0,
+			spent_cents: 0,
+		});
+		assert.equal(empty.can_approve, false);
+		assert.equal(empty.ads_connection, "missing");
+		assert.deepEqual(empty.ads, []);
+		assert.deepEqual(
+			empty.promotable_posts.map(
+				({ id, text }: { id: string; text: string }) => ({ id, text }),
+			),
+			[
+				{ id: id(23), text: "Text creative" },
+				{ id: postId, text: "Final creative" },
+			],
+		);
+		await answer(await call("", undefined, env, "unknown"), 422, {
+			error: "unauthenticated",
+		});
+		await answer(
+			await call(`/scorecard?month=${dates.month}`, undefined, env, "unknown"),
+			422,
+			{ error: "unauthenticated" },
+		);
+
+		const a = id(50);
+		const b = id(51);
+		const c = id(52);
+		const audience = {
+			places: [
+				{ kind: "city", key: "100", name: "Example City", radius_miles: 15 },
+			],
+			age_min: 18,
+			age_max: 65,
+			interests: [],
+		};
+		await db.query(`
+			create temp table month_fixture as
+			select date_trunc('month', now() at time zone 'America/Chicago') as first_day,
+				(now() at time zone 'America/Chicago')::date as today;
+			insert into ad_spend_ceiling select first_day, 100000 from month_fixture;
+			insert into ad (id, created_by_user_id, post_id, name, created_at) values
+				('${a}', '${id(1)}', '${postId}', 'Example active', '2025-01-01'),
+				('${b}', '${id(1)}', '${postId}', 'Example results', '2025-01-02'),
+				('${c}', '${id(1)}', '${postId}', 'Example click', '2025-01-02');
+			insert into ad_version (ad_id, version, created_by_user_id, post_id, text_version, headline,
+				call_to_action, special_ad_category, audience, placements, starts_at, ends_at, daily_cap_cents, lifetime_cap_cents)
+			select id, 1, created_by_user_id, post_id, 2, 'Example headline', 'LEARN_MORE', 'housing',
+				'${JSON.stringify(audience)}', array['facebook', 'instagram'],
+				first_day::timestamp at time zone 'America/Chicago',
+				(first_day + interval '15 days')::timestamp at time zone 'America/Chicago', 5000, 50000
+			from ad cross join month_fixture;
+			insert into ad_approval (ad_id, version, approved_by_user_id, approved_at)
+			select '${a}', 1, '${id(1)}', first_day - interval '1 day' from month_fixture;
+			update ad set status = 'approved' where id = '${a}';
+			update ad set status = 'launching' where id = '${a}';
+			update ad set status = 'live' where id = '${a}';
+			insert into tracked_link (code, post_id, destination, ad_id, offer) values
+				('paid001', '${postId}', 'https://go.example.test/inquire/paid001', '${a}', 'lease_timeline_audit'),
+				('paid002', '${postId}', 'https://example.test', '${b}', null),
+				('paid003', '${postId}', 'https://example.test', '${c}', null),
+				('organic', '${postId}', 'https://go.example.test/inquire/organic', null, 'lease_timeline_audit');
+			insert into ad_control (ad_id, action, guard_reason) values ('${a}', 'pause', 'daily_cap');
+			insert into ad_spend_reading (ad_id, day, read_at, spend_cents, impressions, link_clicks)
+			select '${a}'::uuid, today, today + interval '1 hour', 15000, 19000, 240 from month_fixture
+			union all select '${a}'::uuid, today, today + interval '2 hours', 14001, 18000, 200 from month_fixture
+			union all select '${a}'::uuid, first_day::date - 1, first_day - interval '1 hour', 999, 7, 7 from month_fixture
+			union all select '${b}'::uuid, today, today + interval '1 hour', 1000, 200, 40 from month_fixture;
+			insert into link_click (code, clicked_at, is_bot)
+			select code, (first_day at time zone 'America/Chicago') + time_shift, is_bot
+			from month_fixture cross join (values
+				('paid001', interval '0 seconds', false), ('paid001', interval '1 hour', false),
+				('paid001', interval '2 hours', true), ('paid001', interval '-1 second', false),
+				('paid003', interval '1 hour', true), ('organic', interval '2 hours', false),
+				('organic', interval '1 month', false)
+			) clicks(code, time_shift, is_bot);
+			insert into party (id, kind, name, how_found, created_at)
+			select who, 'person', 'Example Lead', 'marketing_post',
+				(first_day at time zone 'America/Chicago') + time_shift
+			from month_fixture cross join (values
+				('${id(60)}'::uuid, interval '0 seconds'), ('${id(61)}', interval '1 hour'),
+				('${id(62)}', interval '2 hours'), ('${id(63)}', interval '3 hours'),
+				('${id(64)}', interval '4 hours'), ('${id(65)}', interval '-1 second')
+			) lead(who, time_shift);
+			insert into marketing_attribution (party_id, post_id, how, link_code) values
+				('${id(60)}', '${postId}', 'tracked_link', 'paid001'), ('${id(61)}', '${postId}', 'tracked_link', 'paid001'),
+				('${id(62)}', '${postId}', 'tracked_link', 'organic'), ('${id(63)}', '${postId}', 'lead_said', null),
+				('${id(64)}', '${postId}', 'partner_judgment', null), ('${id(65)}', '${postId}', 'tracked_link', 'paid001');
+		`);
+		await addScorecardInquiries(db);
+		const bindingReady = {
+			...env,
+			META_ADS_TOKEN: "example-token",
+			META_AD_ACCOUNT_ID: "example-account",
+			OWN_CLAUDE_RESOURCE: "https://redirects.example.test/mcp",
+		};
+		const listed = await call("", undefined, bindingReady);
+		assert.equal(listed.status, 200);
+		const list = boardResponse.parse(await listed.json());
+		assert.ok(
+			list.ads.every(
+				({ tracked_link }) =>
+					typeof tracked_link === "string" &&
+					tracked_link.startsWith("https://redirects.example.test/go/"),
+			),
+		);
+		assert.deepEqual(list.month, {
+			month: dates.month,
+			ceiling_cents: 100000,
+			committed_cents: 50000,
+			spent_cents: 15001,
+		});
+		assert.equal(list.ads_connection, "ready");
+		assert.equal(list.can_approve, true);
+		assert.deepEqual(
+			list.ads.map(({ id }: { id: string }) => id),
+			[b, c, a],
+		);
+		const active = list.ads[2];
+		assert.ok(active?.approved && active.pending_control);
+		assert.deepEqual(active, {
+			id: a,
+			name: "Example active",
+			status: "live",
+			reason: null,
+			post: { id: postId, social_account_id: id(3), handle: "Example Page" },
+			tracked_link: "https://redirects.example.test/go/paid001",
+			latest_version: 1,
+			approved: {
+				version: 1,
+				by: { slug: "partner_a", name: "Example Partner" },
+				at: active.approved.at,
+			},
+			version: {
+				headline: "Example headline",
+				call_to_action: "LEARN_MORE",
+				special_ad_category: "housing",
+				audience,
+				placements: ["facebook", "instagram"],
+				starts_at: active.version.starts_at,
+				ends_at: active.version.ends_at,
+				daily_cap_cents: 5000,
+				lifetime_cap_cents: 50000,
+				meta_daily_budget_cents: 2857,
+			},
+			spend: { today_cents: 14001, total_cents: 15000 },
+			pending_control: {
+				action: "pause",
+				requested_at: active.pending_control.requested_at,
+				by: "guard",
+			},
+		});
+		assert.ok(active.approved.at < active.version.starts_at);
+		assert.ok(active.version.starts_at < active.version.ends_at);
+		assert.equal(list.ads[0]?.approved, null);
+		assert.equal(list.ads[0]?.pending_control, null);
+
+		await answer(
+			await call(`/scorecard?month=${dates.month}`, undefined, env),
+			200,
+			{
+				month: dates.month,
+				ceiling_cents: 100000,
+				paid: {
+					spend_cents: 15001,
+					impressions: 18200,
+					link_clicks: 240,
+					human_clicks: 2,
+					leads: 2,
+					cost_per_lead_cents: 7501,
+					inquiries: { ...noInquiries, known_contact: 1 },
+				},
+				organic: {
+					human_clicks: 1,
+					leads: 3,
+					inquiries: { ...noInquiries, new_lead: 1, needs_review: 1 },
+				},
+				ads: [
+					{
+						ad_id: a,
+						name: "Example active",
+						status: "live",
+						spend_cents: 14001,
+						impressions: 18000,
+						link_clicks: 200,
+						human_clicks: 2,
+						leads: 2,
+						cost_per_lead_cents: 7001,
+					},
+					{
+						ad_id: b,
+						name: "Example results",
+						status: "draft",
+						spend_cents: 1000,
+						impressions: 200,
+						link_clicks: 40,
+						human_clicks: 0,
+						leads: 0,
+						cost_per_lead_cents: null,
+					},
+					{
+						ad_id: c,
+						name: "Example click",
+						status: "draft",
+						spend_cents: 0,
+						impressions: 0,
+						link_clicks: 0,
+						human_clicks: 0,
+						leads: 0,
+						cost_per_lead_cents: null,
+					},
+				],
+			},
+		);
+		await answer(await call("/scorecard?month=2001-01", undefined, env), 200, {
+			month: "2001-01",
+			ceiling_cents: null,
+			paid: {
+				spend_cents: 0,
+				impressions: 0,
+				link_clicks: 0,
+				human_clicks: 0,
+				leads: 0,
+				cost_per_lead_cents: null,
+				inquiries: noInquiries,
+			},
+			organic: { human_clicks: 0, leads: 0, inquiries: noInquiries },
+			ads: [],
+		});
+	}));
+
+test("paid ads reads cap each list with deterministic ties and aggregate every qualifying result", () =>
+	withDatabase(async ({ db }, env) => {
+		const all = Array.from({ length: 205 }, (_, n) => id(1000 + n));
+		const posts = Array.from({ length: 55 }, (_, n) => id(2000 + n));
+		await db.query(
+			`
+			insert into post (id, social_account_id, platform, format, scheduled_at, status, platform_post_id, published_at)
+			select p, '${id(3)}', 'facebook', 'text', now(), 'published', 'example-' || p, now()
+			from unnest($1::uuid[]) p
+		`,
+			[posts],
+		);
+		await db.query(
+			"insert into post_text (post_id, version, body) select p, 1, 'Example' from unnest($1::uuid[]) p",
+			[posts],
+		);
+		await db.query(
+			`
+			insert into ad (id, created_by_user_id, post_id, name)
+			select a, '${id(1)}', '${postId}', 'Example ad' from unnest($1::uuid[]) a
+		`,
+			[all],
+		);
+		await db.query(`
+			insert into ad_version (ad_id, version, created_by_user_id, post_id, text_version, headline,
+				call_to_action, audience, placements, starts_at, ends_at, daily_cap_cents, lifetime_cap_cents)
+			select id, 1, created_by_user_id, post_id, 2, 'Example', 'LEARN_MORE',
+				'{}', array['facebook'], '2027-01-11T14:00Z', '2027-01-25T14:00Z', 5000, 50000 from ad;
+			insert into tracked_link (code, post_id, destination, ad_id)
+			select 'ad' || right(id::text, 5), post_id, 'https://example.test', id from ad;
+			insert into ad_spend_reading (ad_id, day, spend_cents, impressions, link_clicks)
+			select id, '2027-01-11', 100, 10, 1 from ad;
+			update ad set status = 'discarded', final_at = now() where id = '${all[0]}';
+		`);
+		const listResponse = await call("", undefined, env);
+		assert.equal(listResponse.status, 200);
+		const list = boardResponse.parse(await listResponse.json());
+		assert.deepEqual(
+			list.ads.map(({ id }: { id: string }) => id),
+			all.slice(1, 101),
+		);
+		assert.deepEqual(
+			list.promotable_posts.map(({ id }: { id: string }) => id),
+			posts.slice(0, 50),
+		);
+		const cardResponse = await call("/scorecard?month=2027-01", undefined, env);
+		assert.equal(cardResponse.status, 200);
+		const card = z
+			.object({
+				ads: z.array(z.object({ ad_id: z.string() })),
+				paid: z.object({ spend_cents: z.number() }),
+			})
+			.parse(await cardResponse.json());
+		assert.deepEqual(
+			card.ads.map(({ ad_id }: { ad_id: string }) => ad_id),
+			all.slice(0, 200),
+		);
+		assert.equal(card.paid.spend_cents, 20500);
+	}));

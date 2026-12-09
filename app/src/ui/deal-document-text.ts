@@ -1,4 +1,5 @@
 import type { ClauseAnchor, DocumentClauseContext, DocumentExtraction } from "../../../shared/documents.ts";
+import { readAppResponseJson } from "./failure-report.ts";
 
 export type TextIdentity = { deal_id: string; attachment_id: string; content_hash: string };
 export type TextPosition = { page: number; line: number; offset: number };
@@ -768,7 +769,7 @@ export type DealClauseCommentsClient = {
 
 async function requestJson(request: EngineRequestFn, path: string, init: RequestInit): Promise<unknown> {
   const response = await request(path, init);
-  const payload: unknown = await response.json().catch(() => null);
+  const payload = await readAppResponseJson(response, "Could not read the document clause response.");
   if (!response.ok) throw new ClauseApiError(response.status, payload);
   return payload;
 }

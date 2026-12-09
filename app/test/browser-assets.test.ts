@@ -27,6 +27,7 @@ async function copyCheckout(t: TestContext) {
     "scripts/temp-directory.mjs",
     "scripts/ui-bundle.mjs",
     "src/ui",
+    "src/portal",
     "test/browser-assets.ts",
     "test/browser-harness.mjs",
     "test/component-document.mjs",

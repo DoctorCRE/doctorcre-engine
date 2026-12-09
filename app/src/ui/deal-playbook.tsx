@@ -1,4 +1,5 @@
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 import type {
   DealPlaybook,
@@ -401,7 +402,6 @@ function Playbook({ dealId, ports, canMove }: { dealId: string | null; ports: Po
     }
   }
 
-  const returnTo = dealId ? `/deals?deal=${encodeURIComponent(dealId)}` : "/knowledge";
   const visible = graph ? boardSteps(graph, { kind, owner, search }) : [];
   const deal = graph?.deal ?? null;
   const followups = visible.filter(({ placement }) => placement.track === "after_close");
@@ -471,85 +471,110 @@ function Playbook({ dealId, ports, canMove }: { dealId: string | null; ports: Po
     );
   }
 
+  // The template's choices join the Knowledge tab bar, so its first step starts in the fold (flows B5).
+  const tabBar = dealId ? null : document.getElementById("appTabsSlot");
+  const kindChoices = (
+    <>
+      {graph && (
+        <fieldset className="playbook-kinds" aria-label="Deal kind">
+          {[...filters, ...(deal?.kind === "fallback" ? ["fallback" as const] : [])].map((key) => (
+            <button
+              key={key}
+              type="button"
+              aria-pressed={kind === key}
+              onClick={() => {
+                setKind(key);
+                setPanel(null);
+                setMessage("");
+              }}
+            >
+              {kindLabels[key]}
+            </button>
+          ))}
+        </fieldset>
+      )}
+    </>
+  );
+  const toolChoices = (
+    <>
+      {deal && (
+        <>
+          <span className="playbook-deal" title={deal.name}>
+            {deal.name}
+          </span>
+          <small>{deal.owner}</small>
+        </>
+      )}
+      {graph && (
+        <>
+          <label>
+            <span className="sr-only">Search steps</span>
+            <input
+              type="search"
+              placeholder="Search steps"
+              value={search}
+              onChange={(event) => setSearch(event.currentTarget.value)}
+            />
+          </label>
+          <label>
+            <span className="sr-only">Owner role</span>
+            <select
+              value={owner}
+              onChange={(event) => {
+                const value = event.currentTarget.value;
+                setOwner(Object.keys(roleLabels).find((role): role is PlaybookRole => role === value) ?? "");
+              }}
+            >
+              <option value="">All owners</option>
+              {Object.entries(roleLabels).map(([key, label]) => (
+                <option key={key} value={key}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+        </>
+      )}
+      {firstAdvisory && (
+        <button
+          type="button"
+          className="playbook-advisory"
+          onClick={(event) => {
+            setKind(deal?.kind ?? "all");
+            choose({ kind: "advisory", phase: firstAdvisory.id }, event.currentTarget);
+          }}
+        >
+          ◆ {firstAdvisory.label} advisory
+        </button>
+      )}
+    </>
+  );
   return (
-    <div className="playbook">
-      <header className="playbook-top">
-        <a href={returnTo} className="playbook-control">
-          {dealId ? "Back to deal" : "Back to Knowledge"}
-        </a>
-        <h1>Deal workflow</h1>
-        {graph && (
-          <fieldset className="playbook-kinds" aria-label="Deal kind">
-            {[...filters, ...(deal?.kind === "fallback" ? ["fallback" as const] : [])].map((key) => (
-              <button
-                key={key}
-                type="button"
-                aria-pressed={kind === key}
-                onClick={() => {
-                  setKind(key);
-                  setPanel(null);
-                  setMessage("");
-                }}
-              >
-                {kindLabels[key]}
-              </button>
-            ))}
-          </fieldset>
-        )}
-      </header>
-      <div className="playbook-tools">
-        <strong>{dealId ? "Live Deal Overlay" : "Playbook Template"}</strong>
-        {deal && (
-          <>
-            <span className="playbook-deal" title={deal.name}>
-              {deal.name}
-            </span>
-            <small>{deal.owner}</small>
-          </>
-        )}
-        {graph && (
-          <>
-            <label>
-              <span className="sr-only">Search steps</span>
-              <input
-                type="search"
-                placeholder="Search steps"
-                value={search}
-                onChange={(event) => setSearch(event.currentTarget.value)}
-              />
-            </label>
-            <label>
-              <span className="sr-only">Owner role</span>
-              <select
-                value={owner}
-                onChange={(event) => {
-                  const value = event.currentTarget.value;
-                  setOwner(Object.keys(roleLabels).find((role): role is PlaybookRole => role === value) ?? "");
-                }}
-              >
-                <option value="">All owners</option>
-                {Object.entries(roleLabels).map(([key, label]) => (
-                  <option key={key} value={key}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </>
-        )}
-        {firstAdvisory && (
-          <button
-            type="button"
-            className="playbook-advisory"
-            onClick={(event) => {
-              setKind(deal?.kind ?? "all");
-              choose({ kind: "advisory", phase: firstAdvisory.id }, event.currentTarget);
-            }}
-          >
-            ◆ {firstAdvisory.label} advisory
-          </button>
-        )}
-      </div>
+    <div className="playbook" data-bar={tabBar ? "tabs" : undefined}>
+      {tabBar ? (
+        createPortal(
+          <div className="playbook-bar">
+            {kindChoices}
+            {toolChoices}
+          </div>,
+          tabBar,
+        )
+      ) : (
+        <>
+          <header className="playbook-top">
+            {dealId && (
+              <a href={`/deals?deal=${encodeURIComponent(dealId)}`} className="playbook-control">
+                Back to deal
+              </a>
+            )}
+            {kindChoices}
+          </header>
+          <div className="playbook-tools">
+            <strong>{dealId ? "Live Deal Overlay" : "Playbook Template"}</strong>
+            {toolChoices}
+          </div>
+        </>
+      )}
       <div className="playbook-content" id="workflow-board">
         {graph ? (
           <section

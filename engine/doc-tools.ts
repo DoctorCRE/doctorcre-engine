@@ -78,6 +78,7 @@ import {
 	describeDocMatches,
 	findDocRecords,
 	readCatchUpDeal,
+	readDealDiscrepancies,
 	readDocRecord,
 	readDocRecordPick,
 	type Source,
@@ -116,6 +117,10 @@ import {
 import { openDealsScope } from "./ontology/open-deals.ts";
 import { sortedHash } from "./save.ts";
 import { isArguments } from "./save-door.ts";
+import {
+	radarSearchInput,
+	searchTerritoryRadar,
+} from "./territory-radar/doc-tool.ts";
 import { isUuid, UUID } from "./uuid.ts";
 import { findVendorsForDoc, type VendorSource } from "./vendors/corporate.ts";
 import {
@@ -335,25 +340,46 @@ const knowledgeProposalTool = legacyProposalTool.extend({
 		.shape,
 	kind: z.enum([...proposal.shape.kind.options, "knowledge_draft"]),
 });
-const answer = z.strictObject({
-	kind: z.enum(["answer", "clarification", "refusal"]),
-	text,
-	sources: z.array(z.unknown()).max(40),
-	proposal: z.unknown().optional(),
-	artifact: z.unknown().optional(),
-	stops: z
-		.array(
-			z.strictObject({
-				kind: tourStopKind,
-				text,
-				sources: z.array(z.unknown()).length(1),
-			}),
-		)
-		.length(tourStopKind.options.length)
-		.optional(),
-	visuals: z.unknown().optional(),
-	caveats: z.unknown().optional(),
-});
+const answer = z
+	.strictObject({
+		kind: z.enum(["answer", "clarification", "refusal"]),
+		text,
+		sources: z.array(z.unknown()).max(40),
+		proposal: z.unknown().optional(),
+		artifact: z.unknown().optional(),
+		stops: z
+			.array(
+				z.strictObject({
+					kind: tourStopKind,
+					text,
+					sources: z.array(z.unknown()).length(1),
+				}),
+			)
+			.length(tourStopKind.options.length)
+			.optional(),
+		visuals: z.unknown().optional(),
+		caveats: z.unknown().optional(),
+		follow_ups: z
+			.array(
+				z
+					.string()
+					.refine((question) => !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(question), {
+						message: "Use a single line without control characters",
+					})
+					.trim()
+					.min(1)
+					.max(120),
+			)
+			.max(3)
+			.optional(),
+	})
+	.refine(
+		({ kind, follow_ups }) => kind === "answer" || follow_ups === undefined,
+		{
+			path: ["follow_ups"],
+			message: "Only answers may include follow_ups",
+		},
+	);
 
 type DraftSource = Omit<Source, "ref"> & {
 	ref: { kind: "reply_draft"; id: string };
@@ -364,7 +390,13 @@ type DocumentSource = {
 	label: string;
 	href: string;
 };
+type RadarSource = {
+	ref: { kind: "territory_radar_item"; id: string };
+	label: string;
+	href: string;
+};
 type ClaimSource =
+	| RadarSource
 	| Source
 	| AttentionSource
 	| DocMatch
@@ -435,6 +467,28 @@ type ClaimRead = {
 	state: DocTurnClaimState;
 	timeout: number | null;
 };
+
+const markdownLink = /\[[^[\]\n]+\]\(((?:[^()\s]|\([^()\s]*\))+)\)/g;
+const appPath = /^\/(?!\/)[^\\\p{Cc}\s]*$/u;
+
+// Answers can echo untrusted mail and Radar text, so external links must be pages a tool returned this turn.
+function assertSourceLinks(texts: (string | null)[], state: DocClaimState) {
+	const pages = new Set(
+		Object.values(state.sources).flatMap((record) =>
+			"href" in record && /^https?:\/\//i.test(record.href)
+				? [record.href]
+				: [],
+		),
+	);
+	for (const text of texts)
+		for (const [, url = ""] of text?.matchAll(markdownLink) ?? [])
+			if (!appPath.test(url) && !pages.has(url))
+				throw new Error("Link only to app pages or this turn's source pages");
+}
+
+function isRadarSource(record: ClaimSource): record is RadarSource {
+	return record.ref.kind === "territory_radar_item";
+}
 
 function isMailSource(record: ClaimSource): record is MailSource {
 	return record.ref.kind === "email";
@@ -780,6 +834,7 @@ function propose(payload: unknown, state: DocClaimState, context: unknown) {
 		record.ref.kind === "contact" ||
 		record.ref.kind === "document" ||
 		record.ref.kind === "attention_item" ||
+		isRadarSource(record) ||
 		isVendorSource(record) ||
 		isKnowledgeEvidence(record) ||
 		isFilingSource(record)
@@ -846,7 +901,9 @@ function mentionsSnapshotDate(text: string, date: string | null) {
 	if (!day.safeParse(date).success || date === null) return false;
 	const formats = [
 		date,
-		...calendarDates.map((format) => format.format(new Date(date))),
+		...calendarDates.map((format) =>
+			format.format(new Date(`${date}T00:00:00Z`)),
+		),
 	];
 	return formats.some((value) => new RegExp(`\\b${value}\\b`, "i").test(text));
 }
@@ -942,8 +999,17 @@ export function validateDocAnswer(
 			proposal: null,
 		};
 	}
-	const { kind, text, sources, proposal, artifact, stops, visuals } =
-		answer.parse(payload);
+	const {
+		kind,
+		text,
+		sources,
+		proposal,
+		artifact,
+		stops,
+		visuals,
+		follow_ups,
+	} = answer.parse(payload);
+	assertSourceLinks([text, ...(stops ?? []).map((stop) => stop.text)], state);
 	if (kind === "answer" && state.continuity) {
 		const { required_refs, stale_refs } = state.continuity;
 		const needed = new Set(required_refs.length ? required_refs : stale_refs);
@@ -1102,6 +1168,12 @@ export function validateDocAnswer(
 	}
 	const caveats =
 		kind === "answer" ? requiredCaveats(text, allKeys, state) : [];
+	const uniqueFollowUps = follow_ups?.filter(
+		(question, index, questions) =>
+			questions.findIndex(
+				(candidate) => candidate.toLowerCase() === question.toLowerCase(),
+			) === index,
+	);
 	return {
 		kind,
 		text,
@@ -1117,6 +1189,7 @@ export function validateDocAnswer(
 		}),
 		...(savedStops && { stops: savedStops }),
 		...(validatedVisuals !== undefined && { visuals: validatedVisuals }),
+		...(uniqueFollowUps?.length && { follow_ups: uniqueFollowUps }),
 	};
 }
 
@@ -1506,6 +1579,22 @@ export function registerDocTools(
 		return facts;
 	}
 
+	async function dealDiscrepancyFacts(
+		db: Transaction<DB>,
+		{ ref }: Source,
+		{ observe }: ReadEvidence,
+	) {
+		if (ref.kind !== "deal") return {};
+		const notes = await readDealDiscrepancies(db, ref.id);
+		return {
+			ref,
+			open_discrepancies: notes.map(({ id, happened_at, summary }) => {
+				observe({ kind: "activity_link", id }, true);
+				return { happened_at, summary };
+			}),
+		};
+	}
+
 	function canReadDeal(id: string) {
 		return (
 			(id === deal && (!skill || state.skill_read === true)) ||
@@ -1621,17 +1710,31 @@ export function registerDocTools(
 			);
 		if (Object.keys(state.sources).length) state.returned_record = true;
 		state[pool] = used + 1;
+		const continuity = state.continuity;
 		const before = optional
 			? {
-					...state,
 					sources: { ...state.sources },
+					observed_knowledge: state.observed_knowledge,
 					numeric_facts: state.numeric_facts && { ...state.numeric_facts },
+					returned_record: state.returned_record,
+					step: state.step,
 					knowledge_pages: state.knowledge_pages && {
 						...state.knowledge_pages,
 					},
+					ontology_observed: state.ontology_observed?.slice(),
+					ontology_citations: state.ontology_citations && {
+						...state.ontology_citations,
+					},
+					continuity: continuity && {
+						...continuity,
+						evidence: {
+							...continuity.evidence,
+							verified: continuity.evidence.verified.slice(),
+						},
+					},
 				}
 			: undefined;
-		const evidence = state.continuity?.evidence;
+		const evidence = continuity?.evidence;
 		const observed: DocObservation[] = [];
 		const verified: DocObservation[] = [];
 		const related = new Map<string, DocObservation[]>();
@@ -1681,22 +1784,9 @@ export function registerDocTools(
 				return result;
 			})
 			.catch(() => {
-				if (evidence) evidence.incomplete = true;
-				if (before) {
-					state.sources = before.sources;
-					if (before.observed_knowledge)
-						state.observed_knowledge = before.observed_knowledge;
-					else delete state.observed_knowledge;
-					if (before.numeric_facts) state.numeric_facts = before.numeric_facts;
-					else delete state.numeric_facts;
-					if (before.returned_record)
-						state.returned_record = before.returned_record;
-					else delete state.returned_record;
-					if (before.knowledge_pages)
-						state.knowledge_pages = before.knowledge_pages;
-					else delete state.knowledge_pages;
-					return toolResult({ status: "unavailable" });
-				}
+				if (before) Object.assign(state, before);
+				if (state.continuity) state.continuity.evidence.incomplete = true;
+				if (before) return toolResult({ status: "unavailable" });
 				state.failed = true;
 				throw new Error("A Doc read failed");
 			});
@@ -2012,22 +2102,20 @@ export function registerDocTools(
 				async (args) => {
 					if (state.failed || state.choices)
 						throw new Error("Choose an authorized source first");
-					const result = await readTransaction((db) =>
-						draftFromFileTemplate(db, args, {
-							turnId,
-							bindings: templateBindings,
-							state,
-							canReadDeal,
-							missingRules: (db, { concepts, ...target }) =>
-								checkMandatoryActionRules(
-									db,
-									{ kind: "draft_from_file_template", ...target },
-									context,
-									state.sources,
-									concepts,
-								),
-						}),
-					);
+					const result = await draftFromFileTemplate(readTransaction, args, {
+						turnId,
+						bindings: templateBindings,
+						state,
+						canReadDeal,
+						missingRules: (db, { concepts, ...target }) =>
+							checkMandatoryActionRules(
+								db,
+								{ kind: "draft_from_file_template", ...target },
+								context,
+								state.sources,
+								concepts,
+							),
+					});
 					if (state.continuity) state.continuity.evidence.incomplete = true;
 					const response = toolResult(result);
 					return "error" in result ? { ...response, isError: true } : response;
@@ -2077,7 +2165,7 @@ export function registerDocTools(
 				"stage_skill_result",
 				{
 					description:
-						"Stage the exact HTML preview or Excel comparison privately. Return this tool's result verbatim as the answer proposal.",
+						"Stage website_revision for exact structured website content, website_preview for HTML only, or an Excel comparison. Return this tool's result verbatim as the answer proposal.",
 					inputSchema: stageSkillInput,
 				},
 				async (args) => {
@@ -2171,68 +2259,79 @@ export function registerDocTools(
 			inputSchema: z.strictObject({ key: z.string(), scope: openDealsScope }),
 		},
 		({ key, scope }) =>
-			read(async (db) => {
-				const result = await readDocMetric(
-					db,
-					state.ontology_publication?.metric,
-					key,
-					scope,
-				);
-				if (!result) return { status: "unavailable" };
-				recordOntology([result.evidence]);
-				return result.metric;
-			}),
+			read(
+				async (db) => {
+					const result = await readDocMetric(
+						db,
+						state.ontology_publication?.metric,
+						key,
+						scope,
+					);
+					if (!result) return { status: "unavailable" };
+					recordOntology([result.evidence]);
+					return result.metric;
+				},
+				{ optional: true },
+			),
 	);
 	server.registerTool(
 		"read",
 		{
 			description:
-				"Read a source returned by find, an exact comparison pick, or the exact deal:<id> for Catch me up, vendor:<id>, or reply_draft:<id> from turn context. For a new email use the exact skill record from turn context.",
+				"Read a source returned by find, an exact comparison pick, or the exact deal:<id> for Catch me up, vendor:<id>, or reply_draft:<id> from turn context. For a new email use the exact skill record from turn context. For open deal discrepancies use open_discrepancies, which includes older notes beyond recent activity.",
 			inputSchema: z.strictObject({
 				source,
 				paths: z.array(pathKey).min(1).optional(),
 			}),
 		},
-		({ source, paths }) =>
-			read(async (db, evidence) => {
+		({ source, paths }) => {
+			if (paths)
+				return read(
+					async (db, evidence) => {
+						const [kind, id] = source.split(":");
+						if (
+							(kind !== "deal" && kind !== "client") ||
+							!isUuid(id) ||
+							source !== `${kind}:${id}` ||
+							(!Object.hasOwn(state.sources, source) &&
+								!(kind === "deal" && deal === id) &&
+								!state.comparison?.some(
+									(pick) => pick.kind === kind && pick.id === id,
+								))
+						)
+							return { status: "unavailable" };
+						const members = state.ontology_publication?.paths.filter(
+							(member) =>
+								member.read_key === "read" &&
+								member.source === kind &&
+								paths.includes(member.key),
+						);
+						if (!members || members.length !== new Set(paths).size)
+							return { status: "unavailable" };
+						const record = await readDocRecordPick(db, { kind, id });
+						const result =
+							record &&
+							(await readDocPaths(db, kind, id, record.label, members));
+						if (!record || !result) return { status: "unavailable" };
+						const facts = await readRecord(db, record, evidence);
+						if (!facts) return { status: "unavailable" };
+						state.step = `Looking up ${record.label}`;
+						await captureRecordFacts(db, record, facts, evidence);
+						recordOntology(result.evidence);
+						return {
+							...evidence.remember(record),
+							...facts,
+							...result.facts,
+							...(await dealDiscrepancyFacts(db, record, evidence)),
+							path_evidence: result.evidence.map(
+								({ definition }) => definition,
+							),
+						};
+					},
+					{ optional: true },
+				);
+			return read(async (db, evidence) => {
 				const { remember, bind, observe, incomplete } = evidence;
-				if (paths) {
-					const [kind, id] = source.split(":");
-					if (
-						(kind !== "deal" && kind !== "client") ||
-						!isUuid(id) ||
-						source !== `${kind}:${id}` ||
-						(!Object.hasOwn(state.sources, source) &&
-							!(kind === "deal" && deal === id) &&
-							!state.comparison?.some(
-								(pick) => pick.kind === kind && pick.id === id,
-							))
-					)
-						return { status: "unavailable" };
-					const members = state.ontology_publication?.paths.filter(
-						(member) =>
-							member.read_key === "read" &&
-							member.source === kind &&
-							paths.includes(member.key),
-					);
-					if (!members || members.length !== new Set(paths).size)
-						return { status: "unavailable" };
-					const record = await readDocRecordPick(db, { kind, id });
-					const result =
-						record && (await readDocPaths(db, kind, id, record.label, members));
-					if (!record || !result) return { status: "unavailable" };
-					const facts = await readRecord(db, record, evidence);
-					if (!facts) return { status: "unavailable" };
-					state.step = `Looking up ${record.label}`;
-					await captureRecordFacts(db, record, facts, evidence);
-					recordOntology(result.evidence);
-					return {
-						...remember(record),
-						...facts,
-						...result.facts,
-						path_evidence: result.evidence.map(({ definition }) => definition),
-					};
-				}
 				const tourDeal = tour ?? tourAsk;
 				if (tourDeal && source === `deal:${tourDeal.id}`) {
 					const record = await readDocRecordPick(db, tourDeal);
@@ -2253,7 +2352,11 @@ export function registerDocTools(
 						observe,
 					);
 					if (facts.activity.length) incomplete();
-					return { ...cited, ...facts };
+					return {
+						...cited,
+						...facts,
+						...(await dealDiscrepancyFacts(db, record, evidence)),
+					};
 				}
 				if (clauseContext && source === `deal:${clauseContext.id}`) {
 					const record = await readDocRecordPick(db, {
@@ -2341,6 +2444,7 @@ export function registerDocTools(
 				if (
 					record &&
 					(isKnowledgeEvidence(record) ||
+						isRadarSource(record) ||
 						isDocumentSource(record) ||
 						isAttentionSource(record) ||
 						isMailSource(record) ||
@@ -2360,9 +2464,15 @@ export function registerDocTools(
 					if (pick) remember(record);
 					else observe(record.ref, true);
 					await captureRecordFacts(db, record, facts, evidence);
+					if (record.ref.kind === "deal")
+						return {
+							...facts,
+							...(await dealDiscrepancyFacts(db, record, evidence)),
+						};
 				}
 				return facts;
-			}),
+			});
+		},
 	);
 	server.registerTool(
 		"attention_summary",
@@ -2572,6 +2682,34 @@ export function registerDocTools(
 								path_evidence: evidence.map(({ definition }) => definition),
 							}
 						: result;
+				},
+				{ optional: true },
+			),
+	);
+	server.registerTool(
+		"search_territory_radar",
+		{
+			description:
+				"Search stored Territory Radar items about local development, filings, and other market signals. Returns source keys, links, and dates. The lookback is 90 days by default.",
+			inputSchema: radarSearchInput,
+			annotations: { readOnlyHint: true },
+		},
+		(input) =>
+			read(
+				async (db, { remember }) => {
+					const items = await searchTerritoryRadar(db, partnerId, input);
+					return {
+						items: items.map((item) => ({
+							...item,
+							...remember({
+								ref: { kind: "territory_radar_item", id: item.id },
+								label: item.published_at
+									? `${item.source_name} · ${item.published_at.slice(0, 10)}`
+									: `${item.source_name} · detected ${item.detected_at.slice(0, 10)}`,
+								href: item.source_url,
+							}),
+						})),
+					};
 				},
 				{ optional: true },
 			),

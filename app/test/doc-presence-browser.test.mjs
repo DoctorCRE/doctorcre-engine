@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { chromium, pausedClock, settles } from './browser-harness.mjs';
+import { chromium, pausedClock, returnToTab, settles } from './browser-harness.mjs';
 import { directoryFixture } from './fixtures/vendor-directory.synthetic.mjs';
 import { workspace, detail, emptyQuietFollowUps } from './leads-workspace-fixture.mjs';
 import { createFixtureClient } from '../js/fixture-client.js';
@@ -197,11 +197,11 @@ test('R18 closed Deal detail cannot survive an empty board projection',async t=>
  let empty=false;
  const {page,goto}=await setup(t,{onRoute:async(route,{url})=>{
   if(empty && url.pathname==='/mcp' && route.request().postDataJSON().params.name==='deal-room-board'){await rpc(route,{deals:[],actor:'joe',workspace_kind:'team'});return true;}return false;
- }});await page.clock.install();await goto('/deals?mode=live&deal=d14');
+ }});await goto('/deals?mode=live&deal=d14');
  await page.waitForFunction(()=>window.docContext?.snapshot().active?.id==='d14');
  await page.locator('#panelClose').click();
  await page.waitForFunction(()=>window.docContext?.snapshot().selected===null);
- empty=true;await page.clock.fastForward(61_000);
+ empty=true;await returnToTab(page);
  await page.waitForFunction(()=>document.querySelectorAll('.kanban-card').length===0);
  const c=await readContext(page);assert.equal(c.ready,true);assert.deepEqual(c.records,[]);
 });

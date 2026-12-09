@@ -1,18 +1,31 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { JSDOM } from 'jsdom';
 import { localDeals } from '../js/deal-review-model.js';
 import { autoHtml, automaticPhaseReceipt, renderEndedDealList, renderPhaseReceipt } from '../js/deal-items.js';
-import { urgencyOrder, automaticMove, noteEntries, PHASE_TRIGGERS } from '../js/local-deals-model.js';
+import { dealsNeedingAttention, urgencyOrder, automaticMove, dealNoteArgs, noteEntries, PHASE_TRIGGERS } from '../js/local-deals-model.js';
 
 const base={id:'demo-1',name:'Demo One',phase:'Research',owner:'joe',next_step:'Confirm tour',last_touch:'2026-10-01',last_review_at:'2026-10-01T16:00:00Z'};
-const now=Date.parse('2026-10-01T17:00:00Z');
 test('local scope excludes national and invoiced assignments and filters only owner',() => {
   const rows=[base,{...base,id:'national',workspace_kind:'national_account'},{...base,id:'parent',account_client_id:'demo-account'},{...base,id:'invoice',invoiced_on:'2026-10-01'},{...base,id:'dell',owner:'dell'}];
   assert.deepEqual(localDeals(rows).map(d=>d.id),['demo-1','dell']); assert.deepEqual(localDeals(rows,'joe').map(d=>d.id),['demo-1']);
 });
+test('the attention list keeps active deals with a recorded reason', () => {
+  const flagged = { ...base, attention: { reason: 'Confirm the next step' } };
+  assert.deepEqual(dealsNeedingAttention([
+    base, flagged, { ...flagged, operating_state: 'parked' },
+    { ...base, attention: { reason: ' ' } }, { ...base, needs_attention: true },
+  ]), [flagged]);
+});
 test('an overdue next step sorts first', () => {
   const overdue={...base,id:'overdue',next_date:'2026-09-30'};
-  assert.equal(urgencyOrder([base,overdue],now)[0].id,'overdue');
+  assert.equal(urgencyOrder([base,overdue],'2026-10-01')[0].id,'overdue');
+});
+test('a new note uses the supplied timestamp and a retry keeps the original', () => {
+  const args = { text: 'Synthetic note' };
+  const first = dealNoteArgs(args, 'demo-change', null, '2026-10-01T17:00:00.000Z');
+  assert.deepEqual(first, { ...args, seen_change_id: 'demo-change', happened_at: '2026-10-01T17:00:00.000Z' });
+  assert.deepEqual(dealNoteArgs(args, 'demo-change', { request: first }, '2026-10-01T17:01:00.000Z'), first);
 });
 test('automatic move and invoice close name only dated evidence with an exact undo target',() => {
  const change={event_id:'event-1',prior_phase:'research',phase:'negotiation',automatic:true,reason:'LOI sent',evidence_date:'2026-10-03'};
@@ -56,9 +69,8 @@ test('active backfilled and newly created prospects retain board membership, inc
 });
 
 test('orders overdue deals by their oldest open item', () => {
-  const now = Date.parse('2026-10-10T12:00:00Z');
   const deal = (id, due, next) => ({id, name:id, phase:'Research', next_step:'Follow up', next_date:next, items:[{status:'open', due_on:due}]});
-  assert.deepEqual(urgencyOrder([deal('recent','2026-10-09','2026-01-01'), deal('old','2026-10-01','2026-10-09')], now).map(d => d.id), ['old','recent']);
+  assert.deepEqual(urgencyOrder([deal('recent','2026-10-09','2026-01-01'), deal('old','2026-10-01','2026-10-09')], '2026-10-10').map(d => d.id), ['old','recent']);
 });
 
 test('automatic receipts show their source to partners', () => {
@@ -71,7 +83,6 @@ test('automatic receipts show their source to partners', () => {
 
 test('automatic receipts keep their captions and offer Undo only when allowed', async () => {
   const { automaticPhaseReceipt, renderPhaseReceipt, renderInvoiceClose, renderEndedDealList } = await import('../js/deal-items.js');
-  const { JSDOM } = await import('jsdom');
   const deal = { id: 'demo', name: 'Example', seen: 4, phase_change: { source: 'copied', automatic: true, event_id: 'event', prior_phase: 'legal', phase: 'closed', evidence_date: '2026-11-17', undoable: false } };
   const html = renderPhaseReceipt(deal, automaticPhaseReceipt(deal, null, { showEngineMoves: true }), '');
   assert.match(html, /Closed automatically/);
@@ -86,9 +97,10 @@ test('automatic receipts keep their captions and offer Undo only when allowed', 
 });
 
 test('Lost deals says when its loss reason was not recorded', () => {
-  const nodes = { '#closedSearch': { value: '' }, '#closedCount': {}, '#closedDealsList': {} };
-  const view = { querySelector: key => nodes[key] };
+  const view = new JSDOM('<input id="closedSearch"><div id="closedCount"></div><div id="closedDealsList"></div>').window.document;
   const rows = [{ id: 'sample-lost', name: 'Sample Lost Deal', outcome: 'lost', lost_reason: null }];
   renderEndedDealList(view, { rows, dealTypeLabel: () => '', lost: true });
-  assert.match(nodes['#closedDealsList'].innerHTML, /<dt>Reason for loss<\/dt><dd>Not recorded before this system<\/dd>/);
+  assert.equal(view.querySelector('#closedDealsList dt:nth-of-type(1)')?.textContent, 'Client');
+  const reason = [...view.querySelectorAll('#closedDealsList dt')].find(term => term.textContent === 'Reason for loss');
+  assert.equal(reason?.nextElementSibling?.textContent, 'Not recorded before this system');
 });

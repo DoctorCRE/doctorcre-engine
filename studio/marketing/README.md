@@ -1,0 +1,46 @@
+# Studio marketing
+
+Run the jobs under the partner’s macOS login. Install the Engine’s Node dependencies with `npm ci`. Give the jobs an absolute path to a private Node environment file containing `ENGINE_ORIGIN`, `ENGINE_ACCESS_CLIENT_ID`, and `ENGINE_ACCESS_CLIENT_SECRET`. Add `SIGHTENGINE_USER` and `SIGHTENGINE_SECRET` when a weekly plan uses external images.
+
+## LinkedIn
+
+Use a normal window in the partner’s signed-in Chrome. In that Chrome, enable **View → Developer → Allow JavaScript from Apple Events** and grant Chrome Automation to the job’s launcher. The collector opens one temporary tab in that window and reads the English-language feed and analytics pages there.
+
+Replace the path placeholders in the [LinkedIn LaunchAgent](launchd/com.doctorcre.marketing-linkedin.plist) before installing it into the partner’s GUI launchd domain. macOS must use the America/Chicago system time zone for the 06:30 schedule. The job derives the Engine run date in America/Chicago, including across daylight saving changes. Run `runtime.ts linkedin <owner>` in that partner’s Chrome session, or add the slug after `linkedin` in the LaunchAgent arguments. Omitting the slug keeps the original collector behavior across all due LinkedIn posts.
+
+## Weekly drafts
+
+Install Python Playwright for local Chromium rendering and PyTorch, Transformers, SentencePiece, and safetensors for the local Desklib model. Point the plan at the Python interpreter, Chromium executable, and an already downloaded model snapshot. The model process loads its tokenizer and weights from that directory in offline mode. [Desklib model card](https://huggingface.co/desklib/ai-text-detector-v1.01) · [Playwright for Python](https://playwright.dev/python/docs/intro)
+
+Give the [weekly LaunchAgent](launchd/com.doctorcre.marketing-weekly.plist) the current private weekly plan. Use an explicit Monday date for `week`, or set it to `"auto"` for the upcoming Monday in America/Chicago, including today if it is Monday. A single-partner plan puts `owner`, `slots`, and `knowledge` at the top level. A roster keeps `week` and runtime settings at the top level and supplies one `{ owner, slots, knowledge }` entry per partner in `partners`. Top-level `knowledge` is optional in a roster. Each run receives the shared entries and its own knowledge. The job waits for every partner and reports any failures together. Each slot names the social account, publication time, post format, and Campaign Book template when it uses one. Use the same post ID if the operator needs to re-run a planned slot. The Engine refuses a second post with that ID. The LaunchAgent template runs Mondays at 07:00 in the system time zone.
+
+Choose the partner’s installed Doc Link driver in `doc.provider` and `doc.binary`. Supply the slot plan and the following local commands in the [runtime configuration](runtime.ts) as arrays containing an executable followed by any arguments. Each command reads one JSON value from standard input and writes one JSON value to standard output.
+
+- `external_signals` receives an empty object and returns an array of public findings with `title`, `notes`, and an HTTPS `url`. Entries can include `category` and an ISO `published_at` date or datetime.
+- Optional `territory_signals` replaces the live Territory Radar read for local testing. It receives an empty object and returns an array of signals in the [`territorySignal`](signals.ts) shape. Without it, each run reads the last 14 days of the owner's undismissed radar filings from `/intake/territory-signals`. The weekly brief ranks these signals alongside public findings and internal spikes.
+- Optional `copy_critic` receives `{ slot_ticket, draft }` after copy lint and the firewall pass. Return `passed`, `findings`, and five booleans in `checks` for `scroll_stop`, `rule_of_one`, `specificity`, `platform_native`, and `counterpart_respect`. Failed findings feed the next attempt and the writing-lint receipt.
+- `visual_critic` receives temporary local media paths and content types. Configure an independent vision model with the approved Campaign Book rubric. Return its provider and a list of actionable findings.
+
+Slots support LinkedIn, Instagram, Facebook, and X. For photos, the studio can generate an editorial chart, corridor map, lease redline, or financial ledger. Photo sets and documents use carousels, and video slots use prepared media. Set a slot's optional `presentation` to choose a format. Generated visuals use 1080 × 1350 JPEGs or a portrait PDF for document slots. Optional `brand_mark` points to a local PNG, JPEG, WebP, or SVG for generated visuals on brokerage platforms.
+
+Personal X captions use a 280-character limit unless the slot sets `long_posts` to true. Set `brand_terms` in the plan or slot to flag brokerage terms in X copy. Generated X visuals omit the brand mark.
+
+Doc receives a slot ticket with the audience, hook archetype, format, Central quarter, offer rung, and lead signal. Hook and offer rotation use recorded values when available. When Engine history omits either value, Studio rotates it by account, Central ISO week, and slot order. At a steady weekly cadence, each hook appears once every eight slots and three of every four slots use no offer. Use optional `platforms` and `jobs` arrays to scope approved knowledge. Weekly drafts use the `organic` job. Optional top-level `exemplars` contains approved `{ platform, post, edits? }` entries whose edits contain `before`, `after`, and `note`. Doc receives only exemplars for the active platform, plus recent partner caption edits and weekly visual revision notes.
+
+Facebook checks the first 125 characters and counts external-link posts per account in the Central calendar month. A draft still over the two-post cap after three attempts fails before saving. For prepared video, put any draft beat-one on-screen headline on the first line of the first slide copy block. Instagram carousels with generated or template slide copy need a separate headline on slide two. Rendered 9:16 text stays within x 140–940 and y 270–1240 at 1080 × 1920.
+
+For HTML templates, mark slide panels with `data-marketing-slide` and copy fields with `data-marketing-copy`. Existing Campaign Book templates can also use the `main` panel, its direct `section` children, and their headings and paragraphs. Put one draft copy field per line.
+
+The weekly runtime uses external signals during drafting. Saving them as draft knowledge revisions requires an Engine intake contract. The integrated Engine currently provides the offline marketing knowledge loader for that write. [Marketing drawing](../../docs/marketing-engine/flows.md#mk-4-zero-chore-fuel-is-gathered) · [Offline loader](../../scripts/load-marketing-knowledge.ts)
+
+## Redraw annotated images
+
+Run `runtime.ts revisions <plan.json>` with the private intake environment. Reuse the weekly plan or supply a plan with `python`, `chromium`, `doc`, `visual_critic`, and optional `brand_mark` and `brand_terms`. The job checks the current Central week and the next two weeks. To choose weeks, add comma-separated Monday dates after the plan path. Each redraw downloads the current slide from the Engine and renders a copy with the partner's marks numbered in annotation order. Doc receives the current slide as attached image 1 and the marked-up copy as attached image 2. The job deletes both temporary files after the redraw. If either image cannot be produced, Doc receives the reason and the redraw continues.
+
+Set optional `revision_failures` to a private JSON file path to cap retries. After three runs in a row fail on the same request, the job skips it and reports it as `paused_after_failures` until the partner edits it or opens a new request. A successful redraw clears the count.
+
+Replace the placeholders in the [revisions LaunchAgent](launchd/com.doctorcre.marketing-revisions.plist) and install it in the partner’s GUI launchd domain to check every 15 minutes. Review uploaded replacements in Queue’s Before/After Compare view and approve the draft there. If a redraw fails, the job reports the post, slide, and findings on standard error after processing the remaining requests.
+
+## Publisher and Meta credentials
+
+The Engine accepts `BLOTATO_API_KEYS` as a JSON object keyed by partner slug and `META_INSIGHTS_TOKENS` as a JSON object keyed by platform account ID or partner slug. Meta checks the account ID first. Both bindings accept a `default` entry and fall back to the existing `BLOTATO_API_KEY` or `META_INSIGHTS_TOKEN` when a valid map has no matching entry.

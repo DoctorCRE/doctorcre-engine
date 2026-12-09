@@ -5,12 +5,13 @@ import { createMcpRequests } from './mcp-requests.mjs';
 import { privateSession } from './private-session.js';
 import { mountAppLayout } from "./app-layout.js";
 import { TOUCH_LAYOUT } from "./touch-layout.js";
-import { mountPrefs } from "./shell.js";
+import { mountPrefs, warnPreferenceStorage } from "./shell.js";
 import { dealsSaveToEngine, resolveDealroomBoot } from "./boot-mode.js";
 import { mountAutoRefresh } from "./auto-refresh.mjs";
 import { mountNavigation } from "./navigation.js";
 import { mountLiveChannel } from "./ui-live-channel.generated.js";
-import { mountNewVersionNotice } from "./ui-new-version.generated.js";
+import { mountVersionReload } from "./ui-new-version.generated.js";
+import { mountScrollMotion } from "./ui-scroll-motion.generated.js";
 
 function mountShellQuickAdd(root, pathname) {
   const plus = createQuickAddButton(root);
@@ -110,9 +111,12 @@ export function mountAppShell(root = document, pathname = globalThis.location?.p
     const scope = new URL('/tours/', location.href);
     void root.defaultView.navigator.serviceWorker?.getRegistration(scope.href).then(registration => {
       if (registration?.scope === scope.href) return registration.update();
-    }).catch(() => {});
+    }).catch(error => {
+      if (error?.name !== 'AbortError') console.warn('Could not update the offline tour service worker.');
+    });
   }
   const history = () => import('./ui-switcher-history.generated.js');
+  const warnRecents = () => console.warn('Could not record recent workspace destinations.');
   // eslint-disable-next-line no-restricted-syntax -- One frame after initial page readiness records local recents; it performs no network reads or polling.
   const track = () => root.defaultView.requestAnimationFrame(() => {
     void Promise.all([history(), import('./doc-context.js')]).then(([{ rememberAddress, rememberDestination }, { pageDocContext }]) => {
@@ -121,12 +125,14 @@ export function mountAppShell(root = document, pathname = globalThis.location?.p
       pageDocContext?.subscribe(snapshot => {
         if (!retired && snapshot.selected?.kind === 'deal') rememberDestination(`deal:${snapshot.selected.id}`);
       });
-    }).catch(() => {});
+    }).catch(warnRecents);
   });
   const homeRoot = pathname === '/' && root.getElementById('homeRoot');
   if (homeRoot && !homeRoot.dataset.homeReady) homeRoot.addEventListener('doctorcre:home-ready', track, { once: true });
   else track();
-  root.defaultView.addEventListener('popstate', () => { if (!retired) void history().then(({ rememberAddress }) => rememberAddress(location.href)).catch(() => {}); });
+  root.defaultView.addEventListener('popstate', () => {
+    if (!retired) void history().then(({ rememberAddress }) => rememberAddress(location.href)).catch(warnRecents);
+  });
   const search = host.querySelector('.app-shell-search');
   const toggle = root.createElement('button');
   toggle.type = 'button';
@@ -137,7 +143,7 @@ export function mountAppShell(root = document, pathname = globalThis.location?.p
   const mac = /Mac|iPhone|iPad/.test(root.defaultView.navigator.platform);
   toggle.setAttribute('aria-keyshortcuts', mac ? 'Meta+K' : 'Control+K');
   toggle.title = mac ? 'Search (⌘K)' : 'Search (Ctrl+K)';
-  toggle.innerHTML = search.innerHTML;
+  toggle.append(...Array.from(search.childNodes, (node) => node.cloneNode(true)));
   if (search.hasAttribute("aria-current")) toggle.setAttribute("aria-current", "page");
   search.replaceWith(toggle);
   const { picker, plus } = mountShellQuickAdd(root, pathname);
@@ -147,13 +153,12 @@ export function mountAppShell(root = document, pathname = globalThis.location?.p
     opening = true;
     const opener = root.activeElement instanceof HTMLElement && root.activeElement !== root.body ? root.activeElement : toggle;
     try {
-      const [{ openQuickSwitcher, readQuickSwitcherSources, switcherInboxReader }, { navigationItems, switcherUtilityPages, toursDestination }, { createClient }] = await Promise.all([
+      const [{ openQuickSwitcher, readQuickSwitcherSources, switcherInboxReader }, { navigationItems, switcherUtilityPages }, { createClient }] = await Promise.all([
         import('./ui-quick-switcher.generated.js'), import('./routes.js'), import('./client.js'),
       ]);
       if (retired) return;
       const boot = resolveDealroomBoot(location);
-      const pages = [...navigationItems, ...switcherUtilityPages].filter(page =>
-        !engineSignIn || (!page.carrOnly && page !== toursDestination));
+      const pages = [...navigationItems, ...switcherUtilityPages];
       openQuickSwitcher({ opener, pages, newDeal: () => picker.newDeal(opener), read: async (publish) => {
         const client = await createClient(boot.mode, boot.options);
         return readQuickSwitcherSources(() => client.getBoard(), () => client.getRelationshipNetwork(), switcherInboxReader(createMcpRequests(), boot.mode === "fixture"), publish);
@@ -171,7 +176,12 @@ export function mountAppShell(root = document, pathname = globalThis.location?.p
     }
   }, true);
   const shortcuts = mountKeyboardShortcuts({ root, openSearch: open, openAdd: event => picker.handleShortcut(event, false) });
-  root.defaultView.addEventListener('doctorcre-session-invalidated', () => { retired = true; toggle.disabled = true; shortcuts.dispose(); void history().then(({ clearRecents }) => clearRecents()).catch(() => {}); }, { once: true });
+  root.defaultView.addEventListener('doctorcre-session-invalidated', () => {
+    retired = true;
+    toggle.disabled = true;
+    shortcuts.dispose();
+    void history().then(({ clearRecents }) => clearRecents()).catch(() => console.warn('Could not clear recent workspace destinations.'));
+  }, { once: true });
   const home = pathname === '/' && root.getElementById('homeRoot');
   const ready = home && !home.dataset.homeReady
     ? new Promise(resolve => home.addEventListener('doctorcre:home-ready', resolve, { once: true }))
@@ -180,7 +190,7 @@ export function mountAppShell(root = document, pathname = globalThis.location?.p
   mountAccount(root, host, pathname, reactWorkspace, ready);
   mountAppLayout(root, host, pathname);
   const topbar = root.getElementById("appTopbar");
-  mountNewVersionNotice(root, topbar);
+  mountVersionReload(root);
   const workspace = root.getElementById("accountWorkspaceControls");
   workspace.hidden = false;
   const controls = host.querySelector(".app-shell-controls");
@@ -190,8 +200,18 @@ export function mountAppShell(root = document, pathname = globalThis.location?.p
   topbar.insertBefore(host.querySelector(".app-shell-search"), topbarEnd);
   topbar.insertBefore(host.querySelector("#askDocLink"), topbarEnd);
   const phone = root.defaultView.matchMedia(TOUCH_LAYOUT);
-  // The open deal's title needs the phone top bar at its full width.
-  const mobileDealTabs = pathname === '/deals' ? root.querySelector('.app-layout-tabbar') : null;
+  // On a phone the Deals board's own Add is its one add control. Quick add returns to the top bar with an
+  // open deal, and stays there on National Accounts, which has no board Add.
+  const national = new URLSearchParams(root.defaultView.location.search).get('view') === 'national';
+  const boardAdd = pathname === '/deals' && !national ? root.getElementById('addDealOpen') : null;
+  const placePlus = () => {
+    if (!phone.matches) return;
+    plus.hidden = Boolean(boardAdd) && !root.body.classList.contains("workspace-open");
+    // Moving a node drops its focus, so Quick add moves only when it is misplaced.
+    // Pages whose Today comes from the Engine have no Today toggle to end the top bar.
+    const end = topbarEnd?.parentElement === topbar ? topbarEnd : null;
+    if (plus.parentElement !== topbar || plus.nextElementSibling !== end) topbar.insertBefore(plus, end);
+  };
   const arrangeControls = () => {
     for (const control of displayControls) {
       if (phone.matches) workspace.append(control);
@@ -199,13 +219,14 @@ export function mountAppShell(root = document, pathname = globalThis.location?.p
     }
     if (phone.matches) {
       workspace.append(callButton);
-      if (mobileDealTabs) mobileDealTabs.append(plus);
-      else topbar.insertBefore(plus, topbarEnd);
+      placePlus();
     } else {
+      plus.hidden = false;
       controls.prepend(plus, callButton);
     }
   };
   phone.addEventListener("change", arrangeControls);
+  if (boardAdd) new root.defaultView.MutationObserver(placePlus).observe(root.body, { attributeFilter: ["class"] });
   arrangeControls();
   if (engineSignIn && resolveDealroomBoot(location).mode === "live") mountLiveChannel(root, topbar);
 
@@ -298,9 +319,24 @@ function mountAccount(root, host, pathname, reactWorkspaceRequested, ready) {
     panel.querySelector("#accountProfile").onclick = () => {
       const dialog = root.createElement("dialog");
       dialog.className = "app-shell-profile";
-      dialog.innerHTML = `<header><h2>Profile</h2><button type="button" aria-label="Close profile">×</button></header><div class="app-shell-profile-identity"><span>${identity.initial}</span><h3>${identity.name}</h3></div>`;
+      const header = root.createElement("header");
+      const title = root.createElement("h2");
+      title.textContent = "Profile";
+      const button = root.createElement("button");
+      button.type = "button";
+      button.setAttribute("aria-label", "Close profile");
+      button.textContent = "×";
+      header.append(title, button);
+      const person = root.createElement("div");
+      person.className = "app-shell-profile-identity";
+      const initial = root.createElement("span");
+      initial.textContent = identity.initial;
+      const name = root.createElement("h3");
+      name.textContent = identity.name;
+      person.append(initial, name);
+      dialog.append(header, person);
       root.body.append(dialog);
-      dialog.querySelector("button").onclick = () => dialog.close();
+      button.onclick = () => dialog.close();
       dialog.addEventListener("close", () => { dialog.remove(); avatar.focus(); });
       close(); dialog.showModal();
     };
@@ -329,8 +365,16 @@ function mountAccount(root, host, pathname, reactWorkspaceRequested, ready) {
   root.addEventListener("keydown", (event) => { if (event.key === "Escape" && !panel.hidden) { close(); avatar.focus(); } });
   const assist = host.querySelector("#colorAssistButton");
   const applyAssist = (enabled) => { root.documentElement.dataset.colorAssist = enabled ? "on" : "off"; assist.setAttribute("aria-pressed", String(enabled)); };
-  try { applyAssist(localStorage.getItem("dealroom-color-assist") === "on"); } catch { applyAssist(false); }
-  assist.onclick = () => { const enabled = root.documentElement.dataset.colorAssist !== "on"; applyAssist(enabled); try { localStorage.setItem("dealroom-color-assist", enabled ? "on" : "off"); } catch {} };
+  let colorAssist = false;
+  try { colorAssist = localStorage.getItem("dealroom-color-assist") === "on"; }
+  catch (error) { warnPreferenceStorage(error); }
+  applyAssist(colorAssist);
+  assist.onclick = () => {
+    const enabled = root.documentElement.dataset.colorAssist !== "on";
+    applyAssist(enabled);
+    try { localStorage.setItem("dealroom-color-assist", enabled ? "on" : "off"); }
+    catch (error) { warnPreferenceStorage(error); }
+  };
   const boot = resolveDealroomBoot(globalThis.location);
   const boundary = privateSession();
   const workspace = reactWorkspaceRequested ? mountFlaggedWorkspace(root, pathname, () => !boundary?.revoked) : null;
@@ -356,7 +400,7 @@ function mountAccount(root, host, pathname, reactWorkspaceRequested, ready) {
           if (boundary.revoked || !panel.hidden || root.querySelector('dialog:modal') || preferences.hasSeenWalkthrough(identity.slug)) return;
           openWalkthrough(root);
           preferences.rememberWalkthrough(identity.slug);
-        }).catch(() => {});
+        }).catch(() => console.warn('Could not open the App walkthrough.'));
       }
     } catch {
       if (!boundary?.revoked) {
@@ -366,7 +410,7 @@ function mountAccount(root, host, pathname, reactWorkspaceRequested, ready) {
     }
   };
   readIdentity();
-  mountAutoRefresh({ document: root, window: globalThis.window, refresh: readIdentity });
+  mountAutoRefresh({ document: root, window: globalThis.window, refresh: readIdentity, periodic: false });
   panel.querySelector("#accountSignOut").onclick = async (event) => {
     if (boot.mode === "fixture") { panel.querySelector("#accountStatus").textContent = "Demo account"; return; }
     if (!session?.csrf_token) { panel.querySelector("#accountStatus").textContent = "Sign-in unavailable"; return; }
@@ -377,18 +421,17 @@ function mountAccount(root, host, pathname, reactWorkspaceRequested, ready) {
       // that redirect into a fresh login flow before we check revocation.
       await boundary.verify();
       const response = await fetch("/auth/signout", { method: "POST", credentials: "same-origin",
-        redirect: "manual", headers: { "x-carr-csrf": session.csrf_token } });
+        redirect: "manual", headers: { "x-carr-csrf": session.csrf_token }, signal: AbortSignal.timeout(10_000) });
       if ([401,403].includes(response.status)) { boundary.revoke(); return; }
       if (response.type !== "opaqueredirect") throw new Error();
       const after = await fetch("/auth/session", { credentials: "same-origin", cache: "no-store",
-        redirect: "manual", headers: { accept: "application/json" } });
+        redirect: "manual", headers: { accept: "application/json" }, signal: AbortSignal.timeout(10_000) });
       if (after.status !== 401) throw new Error();
       session = null;
       boundary.revoke('signed-out');
     } catch { if (!boundary?.revoked) { panel.querySelector("#accountStatus").textContent = "Sign-out unavailable"; button.disabled = false; } }
   };
-  if (pathname === "/calls") root.querySelector(".app-shell-call-availability").hidden = true;
-  if (pathname !== "/calls" && !root.getElementById("callModeDialog")) {
+  if (!root.getElementById("callModeDialog")) {
     let callMode;
     const loadCallMode = () => {
       if (boundary?.revoked) return Promise.resolve(null);
@@ -414,8 +457,30 @@ function mountAccount(root, host, pathname, reactWorkspaceRequested, ready) {
   }
 }
 
+let playbookMounted = false;
+// Knowledge holds Revisions and the Workflow playbook; the playbook reads only once its tab opens.
+function showKnowledgeTab(name) {
+  for (const tab of document.querySelectorAll('[aria-label="Knowledge views"] [role=tab]')) {
+    const selected = (tab.id === 'knowledgeTabPlaybook') === (name === 'playbook');
+    tab.setAttribute('aria-selected', String(selected));
+    tab.tabIndex = selected ? 0 : -1;
+    document.getElementById(tab.getAttribute('aria-controls')).hidden = !selected;
+  }
+  const host = document.getElementById('dealPlaybook');
+  if (name !== 'playbook' || playbookMounted) return;
+  playbookMounted = true;
+  void Promise.all([import('./ui-deal-playbook.generated.js'), import('./live-client.js')])
+    .then(([{ mountDealPlaybook }, { createLiveClient }]) => {
+      if (privateSession()?.revoked) return;
+      const deal = new URLSearchParams(location.search).get('deal');
+      const dispose = mountDealPlaybook(host, createLiveClient(), deal, dealsSaveToEngine());
+      window.addEventListener('doctorcre-session-invalidated', dispose, { once: true });
+    }).catch(() => { host.textContent = 'Workflow unavailable. Reload to try again.'; });
+}
+
 if (typeof document !== "undefined") {
   mountAppShell();
+  mountScrollMotion();
   const knowledgeHost = document.getElementById('knowledgeReview');
   if (knowledgeHost) {
     const boot = resolveDealroomBoot(location);
@@ -424,16 +489,31 @@ if (typeof document !== "undefined") {
         const client = await createClient(boot.mode, boot.options);
         if (!privateSession()?.revoked) mountKnowledge(knowledgeHost, client, businessDay());
       }).catch(() => { knowledgeHost.textContent = 'Knowledge is unavailable.'; });
-  }
-  const playbookHost = document.getElementById('dealPlaybook');
-  if (playbookHost) {
-    void Promise.all([import('./ui-deal-playbook.generated.js'), import('./live-client.js')])
-      .then(([{ mountDealPlaybook }, { createLiveClient }]) => {
-        if (privateSession()?.revoked) return;
-        const deal = new URLSearchParams(location.search).get('deal');
-        const dispose = mountDealPlaybook(playbookHost, createLiveClient(), deal, dealsSaveToEngine());
-        window.addEventListener('doctorcre-session-invalidated', dispose, { once: true });
-      }).catch(() => { playbookHost.textContent = 'Workflow unavailable. Reload to try again.'; });
+    showKnowledgeTab(new URLSearchParams(location.search).get('tab') === 'playbook' ? 'playbook' : 'revisions');
+    const views = document.querySelector('[aria-label="Knowledge views"]');
+    const choose = tab => {
+      const name = tab.id === 'knowledgeTabPlaybook' ? 'playbook' : 'revisions';
+      const url = new URL(location.href);
+      if (name === 'playbook') url.searchParams.set('tab', name); else url.searchParams.delete('tab');
+      history.replaceState(history.state, '', url);
+      showKnowledgeTab(name);
+    };
+    views?.addEventListener('click', event => {
+      const tab = event.target.closest('[role=tab]');
+      if (tab) choose(tab);
+    });
+    // The tablist keeps one tab stop; arrows, Home and End move between its tabs (app-layout.js leaves nested tablists alone).
+    views?.addEventListener('keydown', event => {
+      const tabs = [...views.querySelectorAll('[role=tab]')];
+      const at = tabs.indexOf(event.target.closest('[role=tab]'));
+      if (at < 0) return;
+      const next = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: tabs.length - 1 }[event.key];
+      if (next === undefined) return;
+      event.preventDefault();
+      const tab = tabs[(next + tabs.length) % tabs.length];
+      choose(tab);
+      tab.focus();
+    });
   }
   const actionHost = document.getElementById('actionLink');
   if (actionHost && location.pathname.startsWith('/a/')) {

@@ -1,0 +1,35 @@
+flowchart TD
+	n1(["Partner opens Templates"])
+	n2["Gallery of current Campaign Book designs"]
+	n3["Narrowed by format and by approval"]
+	n4["Safe preview: no scripts and no outside requests"]
+	n5["Resting dates per account, freshness and day-7 results"]
+	n6(["Partner opens Brain and voice"])
+	n7["Approved claims, playbook and visual rules"]
+	n8{{"Is this your own view?"}}
+	n9["Your private voice guide"]
+	n10(["Voice guides stay private to each partner"])
+	n11(["Approve or decline proposed lessons"])
+	n12(["Approved lessons feed next week's writing"])
+	n13(["Partner opens Scorecard"])
+	n14["Day-7 averages with real idea and design names"]
+	n1 -->|Shows| n2
+	n2 -->|Pick filters| n3
+	n3 -->|Each design shows| n4
+	n3 -->|Each design shows| n5
+	n6 -->|Shared for everyone| n7
+	n6 -->|Check whose view| n8
+	n8 -->|Mine| n9
+	n8 -->|Another partner or all partners| n10
+	n9 -->|Lessons waiting for you| n11
+	n11 -->|Approved today| n12
+	n13 -->|Shows| n14
+	class n1,n6,n10,n11,n12,n13 terminal
+	class n2,n7 stage
+	class n3,n4,n5,n9,n14 step
+	class n8 gate
+	classDef stage fill:#dcebf8,stroke:#315675,color:#172939
+	classDef step fill:#edf3f8,stroke:#597187,color:#172939
+	classDef worker fill:#d7f0e8,stroke:#357369,color:#172939
+	classDef gate fill:#fff0c9,stroke:#89641f,color:#172939
+	classDef terminal fill:#f0f0f0,stroke:#666666,color:#172939

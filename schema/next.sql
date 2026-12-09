@@ -75,7 +75,7 @@ create table app_user (
 	created_at timestamptz not null default now(),
 	-- The name the user signs in under, which today's answers show wherever they name a user.
 	slug text not null unique check (slug ~ '\S'),
-	is_account_partner boolean generated always as (slug in ('joe', 'dell')) stored,
+	is_account_partner boolean not null default false,
 	unique (id, is_account_partner),
 	foreign key (id, kind) references party (id, kind)
 );
@@ -718,6 +718,7 @@ create constraint trigger deal_plan_date_workflow_todo after update of kind, rea
 
 -- Reads find a party's old ids by party.
 create index outside_id_by_party on outside_id (party_id);
+create index if not exists outside_id_by_deal on outside_id (deal_id, source, value) where deal_id is not null;
 
 create table phase (
 	slug text primary key,
@@ -1371,6 +1372,18 @@ create table calendar_agenda (
 	snapshot json not null,
 	constraint calendar_agenda_size check (length(snapshot::text) +
 		length(regexp_replace(snapshot::text, '[^\U00010000-\U0010FFFF]', '', 'g')) <= 262144)
+);
+
+create table calendar_occurrence (
+	user_id uuid not null references app_user,
+	key text not null check (key ~ '^[a-f0-9]{16}$'),
+	revision integer not null check (revision >= 1),
+	status text not null check (status in ('scheduled', 'moved', 'cancelled')),
+	starts_at timestamptz not null,
+	ends_at timestamptz not null,
+	observed_at timestamptz not null,
+	primary key (user_id, key),
+	check (ends_at >= starts_at)
 );
 
 create table calendar_review_dismissal (
@@ -2814,8 +2827,14 @@ language sql
 begin atomic
 	insert into critical_date (deal_id, kind, due_on, source, lease_version_id, option_number)
 	select wanted, dates.kind, dates.due_on, 'Signed lease', l.id, null
-	from current_lease l cross join lateral (values ('lease_end', l.expiration_on), ('rent_start', l.rent_starts_on)) dates(kind, due_on)
-	where (l.deal_id = wanted or l.lease_id = (select renews_lease_id from deal where id = wanted)) and dates.due_on is not null and (dates.kind <> 'rent_start' or l.deal_id = wanted)
+	from current_lease l cross join lateral (values
+		('lease_end', l.expiration_on), ('rent_start', l.rent_starts_on),
+		('lease_commencement', l.commencement_on)
+	) dates(kind, due_on)
+	where dates.due_on is not null and (
+		l.deal_id = wanted or (dates.kind = 'lease_end'
+			and l.lease_id = (select renews_lease_id from deal where id = wanted))
+	)
 	on conflict do nothing;
 	insert into critical_date (deal_id, kind, due_on, source, lease_version_id, option_number)
 	select wanted, 'option_notice', o.notice_on, 'Signed lease option', l.id, o.number
@@ -2826,6 +2845,8 @@ begin atomic
 	where deal_id = wanted and expires_on is not null and status = 'open'
 	on conflict do nothing;
 end;
+
+revoke all on function propose_critical_dates(uuid) from public;
 
 create function activity_entry(a activity) returns jsonb
 language sql stable
@@ -2893,13 +2914,41 @@ create table idea (
 	created_at timestamptz not null default now(),
 	angle text not null,
 	hook text not null,
-	pillar text not null
+	pillar text not null,
+	builds_on_idea_id uuid references idea,
+	what_changed text,
+	is_exploration boolean not null default false,
+	constraint idea_lineage check (is_exploration or
+		(builds_on_idea_id is not null and builds_on_idea_id <> id and coalesce(what_changed ~ '\S', false)))
+);
+
+create table idea_scope (
+	idea_id uuid not null references idea,
+	practice_type text references practice_type,
+	practice_stage text,
+	market_id uuid references market,
+	check (num_nonnulls(practice_type, practice_stage, market_id) = 1),
+	unique nulls not distinct (idea_id, practice_type, practice_stage, market_id)
+);
+
+create table idea_source (
+	idea_id uuid not null references idea,
+	item_id uuid,
+	spike_key text check (spike_key ~ '\S'),
+	check (num_nonnulls(item_id, spike_key) = 1),
+	unique nulls not distinct (idea_id, item_id, spike_key)
 );
 
 create table design_template (
 	id uuid primary key default gen_random_uuid(),
 	created_at timestamptz not null default now(),
-	name text not null unique
+	name text not null unique,
+	format text not null check (format in ('text', 'photo', 'photo_set', 'document', 'video')),
+	document_id uuid references document,
+	introduced_on date not null default ((now() at time zone 'America/Chicago')::date),
+	retired_on date,
+	is_approved boolean not null default false,
+	constraint design_template_retired_after_introduced check (retired_on >= introduced_on)
 );
 
 -- A photo set is several photos or a carousel, a document is a PDF carousel, and an Instagram video is a Reel.
@@ -2911,9 +2960,9 @@ create table platform_format (
 
 insert into platform_format
 select platform, unnest(formats) from (values
-	('x', array['text', 'photo', 'photo_set', 'video']),
+	('x', array['text', 'photo', 'photo_set']),
 	('linkedin', array['text', 'photo', 'photo_set', 'document', 'video']),
-	('facebook', array['text', 'photo', 'video']),
+	('facebook', array['text', 'photo', 'photo_set', 'video']),
 	('instagram', array['photo', 'photo_set', 'video'])
 ) as offered (platform, formats);
 
@@ -2926,10 +2975,26 @@ create table post (
 	design_template_id uuid references design_template,
 	scheduled_at timestamptz not null,
 	status text not null default 'scheduled'
-		check (status in ('scheduled', 'publishing', 'published', 'failed', 'cancelled')),
+		check (status in ('drafted', 'scheduled', 'publishing', 'published', 'failed', 'cancelled')),
 	reason text check (reason ~ '\S'),
 	platform_post_id text,
 	published_at timestamptz,
+	approval_reasons text[] not null default '{}',
+	approval_mode text generated always as (
+		case when cardinality(approval_reasons) = 0 then 'auto_window' else 'explicit_required' end
+	) stored,
+	rotation_override_note text,
+	external_publisher text check (external_publisher = 'blotato'),
+	constraint post_approval_reason_values check (
+		coalesce(array_ndims(approval_reasons), 0) <= 1
+		and array_position(approval_reasons, null) is null
+		and approval_reasons <@ array['new_template', 'video', 'rotation_override', 'quality_warning', 'ai_detector_warning']
+	),
+	constraint post_rotation_override_note check (
+		case when 'rotation_override' = any(approval_reasons)
+			then coalesce(rotation_override_note ~ '\S', false)
+			else rotation_override_note is null end
+	),
 	constraint post_published_has_id_and_time
 		check (num_nonnulls(platform_post_id, published_at) = case status when 'published' then 2 else 0 end),
 	constraint post_failed_or_cancelled_says_why check ((status in ('failed', 'cancelled')) = (reason is not null)),
@@ -2943,13 +3008,16 @@ create table post (
 create function post_final() returns trigger
 language plpgsql as $$
 begin
+	if to_jsonb(new) - 'approval_mode' = to_jsonb(old) - 'approval_mode' then
+		return new;
+	end if;
 	raise exception 'a published, failed or cancelled post never changes'
 		using errcode = 'check_violation', constraint = 'post_final';
 end $$;
 
 -- A retry is a new post, so a failure stays on record, and a published post keeps the time its readings count from.
 create trigger post_final before update on post
-	for each row when (old.status in ('published', 'failed', 'cancelled') and old.* is distinct from new.*)
+	for each row when (old.status in ('published', 'failed', 'cancelled'))
 	execute function post_final();
 
 create function post_status_moves() returns trigger
@@ -2958,10 +3026,13 @@ begin
 	if not (case tg_op
 		when 'INSERT' then new.status not in ('publishing', 'cancelled')
 		else old.status = new.status
-			or old.status = 'scheduled' and new.status in ('publishing', 'cancelled')
+			or old.status = 'drafted' and new.status in ('scheduled', 'cancelled')
+			or old.status = 'scheduled' and (new.status in ('publishing', 'cancelled')
+				or new.status = 'drafted' and (cardinality(new.approval_reasons) > 0 or new.paused_at is not null
+					or exists (select from post_visual_revision where post_id = new.id and status = 'open')))
 			or old.status = 'publishing' and new.status in ('published', 'failed')
 	end) then
-		raise exception 'a post starts scheduled, published or failed, moves from scheduled to publishing or cancelled, and from publishing to published or failed'
+		raise exception 'post status cannot move from its previous state'
 			using errcode = 'check_violation', constraint = 'post_status_moves';
 	end if;
 	return new;
@@ -2985,9 +3056,46 @@ begin
 	return new;
 end $$;
 
--- Scheduled means the engine will publish it; a post another publisher sent is stored as published or failed.
-create trigger post_engine_publishes_from before insert or update of status on post
-	for each row when (new.status in ('scheduled', 'publishing')) execute function post_engine_publishes_from();
+-- The external bridge has its own publisher.
+create trigger post_engine_publishes_from before insert or update of status, external_publisher, scheduled_at on post
+	for each row when (new.external_publisher is null and new.status in ('scheduled', 'publishing')) execute function post_engine_publishes_from();
+
+create function post_blotato_before_engine_publishes_from() returns trigger
+language plpgsql set search_path = pg_catalog, next, pg_temp as $$
+declare
+	cut_over timestamptz;
+begin
+	-- Lock the account even before it cuts over, so its time cannot move until this save ends.
+	select engine_publishes_from into cut_over from social_account where id = new.social_account_id for share;
+	if new.scheduled_at >= cut_over then
+		raise exception 'Blotato holds only posts scheduled before the account cuts over'
+			using errcode = 'check_violation', constraint = 'post_blotato_before_engine_publishes_from';
+	end if;
+	return new;
+end $$;
+
+create trigger post_blotato_before_engine_publishes_from
+	before insert or update of status, external_publisher, scheduled_at, social_account_id on post
+	for each row when (new.external_publisher = 'blotato' and new.status in ('drafted', 'scheduled', 'publishing'))
+	execute function post_blotato_before_engine_publishes_from();
+
+create function social_account_one_publisher() returns trigger
+language plpgsql set search_path = pg_catalog, next, pg_temp as $$
+begin
+	if exists (
+		select from post
+		where social_account_id = new.id and status in ('drafted', 'scheduled', 'publishing')
+		and case when external_publisher = 'blotato' then scheduled_at >= new.engine_publishes_from
+			else new.engine_publishes_from is null or scheduled_at < new.engine_publishes_from end
+	) then
+		raise exception 'live posts would be assigned to the wrong publisher at the new cut-over'
+			using errcode = 'check_violation', constraint = 'social_account_one_publisher';
+	end if;
+	return new;
+end $$;
+
+create trigger social_account_one_publisher before update of engine_publishes_from on social_account
+	for each row execute function social_account_one_publisher();
 
 -- An edit is a new version, never an overwrite; the latest version is the one posted.
 create table post_text (
@@ -3002,9 +3110,11 @@ create table post_text (
 create function post_text_before_review_closes() returns trigger
 language plpgsql as $$
 begin
-	if not exists (select from post
-		where id = new.post_id and status = 'scheduled' and now() < scheduled_at - interval '1 hour') then
-		raise exception 'a post''s text is edited only while it is scheduled, until review closes an hour before its time'
+	perform from post
+	where id = new.post_id and status in ('drafted', 'scheduled') and now() < scheduled_at - interval '1 hour'
+	for update;
+	if not found then
+		raise exception 'a post''s text is edited only while it is drafted or scheduled, until review closes an hour before its time'
 			using errcode = 'check_violation', constraint = 'post_text_before_review_closes';
 	end if;
 	return new;
@@ -3031,17 +3141,33 @@ create table post_media (
 	foreign key (document_id, content_type) references document (id, content_type)
 );
 
--- A post goes out unless cancelled. At review's close a post nobody edited or cancelled gets no_response.
+create function post_media_instagram_jpeg() returns trigger
+language plpgsql as $$
+begin
+	if new.format in ('photo', 'photo_set') and new.content_type <> 'image/jpeg'
+		and exists (select from post where id = new.post_id and platform = 'instagram') then
+		raise exception 'Instagram photos must be JPEG'
+			using errcode = 'check_violation', constraint = 'post_media_instagram_jpeg';
+	end if;
+	return new;
+end $$;
+
+create trigger post_media_instagram_jpeg before insert or update on post_media
+	for each row execute function post_media_instagram_jpeg();
+
+-- At review's close a scheduled post nobody edited or cancelled gets no_response.
 create table post_review (
 	post_id uuid not null references post,
-	outcome text not null check (outcome in ('edited', 'cancelled', 'no_response')),
-	text_version smallint check (text_version > 1),
-	constraint post_review_edit_names_its_text check ((outcome = 'edited') = (text_version is not null)),
-	unique (post_id, text_version),
+	outcome text not null constraint post_review_outcome_check check (
+		outcome in ('edited', 'cancelled', 'no_response') or outcome = 'approved' and text_version is not null),
+	text_version smallint constraint post_review_text_version_check
+		check (text_version >= 1 and (outcome <> 'edited' or text_version > 1)),
+	constraint post_review_edit_names_its_text check (outcome = 'approved' or (outcome = 'edited') = (text_version is not null)),
+	unique (post_id, outcome, text_version),
 	foreign key (post_id, text_version) references post_text
 );
 
-create unique index post_review_once on post_review (post_id, outcome) where outcome <> 'edited';
+create unique index post_review_once on post_review (post_id, outcome) where outcome in ('cancelled', 'no_response');
 
 create function post_review_in_window() returns trigger
 language plpgsql as $$
@@ -3051,8 +3177,8 @@ begin
 	-- Held, so an edit and the job writing no_response take turns on one post.
 	select * into reviewed from post where id = new.post_id for update;
 	if (new.outcome = 'no_response') <> (now() >= reviewed.scheduled_at - interval '1 hour')
-		or exists (select from post_review
-			where post_id = new.post_id and (outcome = 'no_response') <> (new.outcome = 'no_response')) then
+		or new.outcome <> 'approved' and exists (select from post_review
+			where post_id = new.post_id and outcome <> 'approved' and (outcome = 'no_response') <> (new.outcome = 'no_response')) then
 		raise exception 'edits and cancels come before review closes, an hour before the post, and no_response at its close, alone'
 			using errcode = 'check_violation', constraint = 'post_review_in_window';
 	end if;
@@ -3066,6 +3192,296 @@ end $$;
 
 create trigger post_review_in_window before insert on post_review
 	for each row execute function post_review_in_window();
+
+create function idea_source_approved() returns trigger
+language plpgsql security definer as $$
+declare
+	wanted uuid;
+	owner_id uuid;
+begin
+	if tg_table_name = 'post' then
+		select owner_party_id into owner_id from social_account where id = new.social_account_id;
+	end if;
+	wanted := new.idea_id;
+	if exists (
+		select from idea_source s join knowledge_item k on k.id = s.item_id
+		where s.idea_id = wanted and (
+			not exists (select from knowledge_revision r where r.item_id = k.id and r.status = 'approved')
+			or tg_table_name = 'post' and k.private_to_user_id is not null
+				and k.private_to_user_id is distinct from owner_id
+				and k.private_to_user_id is distinct from nullif(current_setting('engine.user_id', true), '')::uuid
+		)
+	) then
+		raise exception 'the idea source must be approved and visible to the post owner'
+			using errcode = 'check_violation', constraint = 'idea_source_approved';
+	end if;
+	return null;
+end $$;
+
+do $$ begin
+	execute format('alter function idea_source_approved() set search_path = pg_catalog, %I, pg_temp', current_schema());
+end $$;
+revoke execute on function idea_source_approved() from public;
+
+create constraint trigger idea_source_approved after insert on idea_source
+	deferrable initially deferred for each row execute function idea_source_approved();
+create constraint trigger idea_source_approved after insert on post
+	deferrable initially deferred for each row when (new.idea_id is not null and new.status in ('drafted', 'scheduled'))
+	execute function idea_source_approved();
+
+create function post_review_approved_by_partner() returns trigger
+language plpgsql as $$
+begin
+	if new.text_version is not null and not exists (
+		select from app_user u
+		join post p on p.id = new.post_id
+		join social_account a on a.id = p.social_account_id
+		join party owner on owner.id = a.owner_party_id
+		where u.id = nullif(current_setting('engine.user_id', true), '')::uuid
+			and u.is_account_partner and nullif(current_setting('engine.job', true), '') is null
+			and (owner.id = u.id or owner.kind = 'company')
+	) then
+		raise exception 'only an account partner can approve a post'
+			using errcode = 'check_violation', constraint = 'post_review_approved_by_partner';
+	end if;
+	return new;
+end $$;
+
+create trigger post_review_approved_by_partner before insert on post_review
+	for each row when (new.outcome = 'approved') execute function post_review_approved_by_partner();
+
+create table post_quality_check (
+	post_id uuid not null,
+	text_version smallint not null,
+	check_kind text not null check (check_kind in (
+		'writing_lint', 'compliance_firewall', 'ai_writing_detector', 'visual_layout', 'ai_image_detector', 'visual_critic')),
+	provider text not null check (provider ~ '\S'),
+	attempt smallint not null check (attempt between 1 and 3),
+	result text not null check (result in ('passed', 'flagged', 'not_scored_short')),
+	score numeric check (score between 0 and 1),
+	threshold numeric check (threshold between 0 and 1),
+	word_count integer check (word_count >= 0),
+	findings jsonb not null default '[]',
+	primary key (post_id, text_version, check_kind, attempt),
+	foreign key (post_id, text_version) references post_text,
+	constraint post_quality_check_result check (
+		(result <> 'not_scored_short' or check_kind = 'ai_writing_detector' and score is null)
+		and (score is null or threshold is not null and (result = 'flagged') = (score > threshold))
+		and (check_kind <> 'ai_writing_detector' or (
+			word_count is not null and (word_count < 40) = (result = 'not_scored_short')
+			and (score is null) = (result = 'not_scored_short')
+		))
+	)
+);
+
+create table rotation_rule (
+	id smallint primary key,
+	description text not null
+);
+
+insert into rotation_rule (id, description) values
+	(1, 'Allow at least 21 days between uses of a template on the same account'),
+	(2, 'Use a format at most twice per account per Central calendar week'),
+	(3, 'Use an image on only one channel per Central calendar week'),
+	(4, 'Run an idea on at most two channels per Central calendar week'),
+	(5, 'Use different hooks on consecutive posts on the same account'),
+	(6, 'Use a source at most three times, spanning at least two Central calendar weeks on the third use'),
+	(7, 'Use at least one template introduced in the last 60 days each week'),
+	(8, 'Plan at least 20 percent exploration posts each week');
+
+create function post_rotation_conflicts(post_id uuid) returns table (rule_id smallint)
+language sql stable
+as $$
+	with active as (
+		select p.*, i.hook, date_trunc('week', p.scheduled_at at time zone 'America/Chicago') as week
+		from post p left join idea i on i.id = p.idea_id where p.status not in ('cancelled', 'failed')
+	), candidate as (
+		select * from active where id = $1
+	), week_posts as (
+		select a.* from active a cross join candidate c where a.week = c.week
+	), neighbors as (
+		(select a.hook from active a cross join candidate c
+			where a.social_account_id = c.social_account_id and (a.scheduled_at, a.id) < (c.scheduled_at, c.id)
+			order by a.scheduled_at desc, a.id desc limit 1)
+		union all
+		(select a.hook from active a cross join candidate c
+			where a.social_account_id = c.social_account_id and (a.scheduled_at, a.id) > (c.scheduled_at, c.id)
+			order by a.scheduled_at, a.id limit 1)
+	)
+	select r.id from rotation_rule r cross join candidate c
+	where case r.id
+		when 1 then exists (
+			select from active a where a.id <> c.id and a.social_account_id = c.social_account_id
+				and a.design_template_id = c.design_template_id
+				and a.scheduled_at > c.scheduled_at - interval '504 hours'
+				and a.scheduled_at < c.scheduled_at + interval '504 hours')
+		when 2 then (select count(*) from week_posts a where a.social_account_id = c.social_account_id and a.format = c.format) > 2
+		when 3 then exists (
+			select from post_media m join post_media other using (document_id)
+			join week_posts a on a.id = other.post_id and a.platform <> c.platform
+			where m.post_id = c.id and m.content_type in ('image/jpeg', 'image/png'))
+		when 4 then (select count(distinct a.platform) from week_posts a where a.idea_id = c.idea_id) > 2
+		when 5 then exists (select from neighbors n where n.hook = c.hook)
+		when 6 then exists (
+			select from idea_source wanted
+			join idea_source used on (used.item_id is not null and used.item_id = wanted.item_id)
+				or (used.spike_key is not null and used.spike_key = wanted.spike_key)
+			join active a on a.idea_id = used.idea_id
+			where wanted.idea_id = c.idea_id
+			group by wanted.item_id, wanted.spike_key
+			having count(*) > 3 or count(*) = 3 and count(distinct a.week) = 1)
+		else false end
+	order by r.id
+$$;
+
+create function post_rotation() returns trigger
+language plpgsql as $$
+declare
+	saved post;
+	rules smallint[];
+	lock_key bigint;
+begin
+	if tg_table_name = 'post' then
+		select * into saved from post where id = new.id;
+	else
+		select * into saved from post where id = new.post_id;
+	end if;
+	if saved.status in ('cancelled', 'failed') or (tg_table_name = 'post_media' and saved.status = 'published') then
+		return null;
+	end if;
+
+	-- Shared documents and sources can collide across different accounts and ideas.
+	for lock_key in
+		select distinct hashtextextended(key, 0) from (
+			select 'marketing account ' || saved.social_account_id as key
+			union all select 'marketing idea ' || saved.idea_id where saved.idea_id is not null
+			union all select 'marketing image ' || document_id from post_media
+				where post_id = saved.id and content_type in ('image/jpeg', 'image/png')
+			union all select 'marketing source ' || coalesce(item_id::text, 'spike ' || spike_key)
+				from idea_source where idea_id = saved.idea_id
+		) keys order by 1
+	loop
+		perform pg_advisory_xact_lock(lock_key);
+	end loop;
+
+	if not ('rotation_override' = any(saved.approval_reasons)) then
+		select array_agg(rule_id order by rule_id) into rules from post_rotation_conflicts(saved.id);
+		if rules is not null then
+			raise exception 'post exceeds a rotation limit'
+				using errcode = 'check_violation', constraint = 'post_rotation', detail = array_to_json(rules)::text;
+		end if;
+	end if;
+	return null;
+end $$;
+
+create constraint trigger post_rotation after insert on post
+	deferrable initially deferred for each row when (new.status in ('drafted', 'scheduled'))
+	execute function post_rotation();
+create constraint trigger post_rotation after insert or update of document_id on post_media
+	deferrable initially deferred for each row execute function post_rotation();
+
+create function post_latest_quality_checks(wanted uuid) returns setof post_quality_check
+language sql stable
+begin atomic
+	select distinct on (check_kind) q.* from post_quality_check q
+	where post_id = wanted and text_version = 1 order by check_kind, attempt desc;
+end;
+
+create function post_approval_reasons() returns trigger
+language plpgsql as $$
+declare
+	saved post;
+	template design_template;
+begin
+	if tg_table_name = 'post' then
+		select * into saved from post where id = new.id;
+	else
+		select * into saved from post where id = new.post_id;
+	end if;
+	select * into template from design_template where id = saved.design_template_id;
+	if template.retired_on <= (now() at time zone 'America/Chicago')::date then
+		raise exception 'the design template is retired'
+			using errcode = 'check_violation', constraint = 'post_template_retired';
+	end if;
+	if (saved.format = 'video' and not ('video' = any(saved.approval_reasons)))
+		or (not template.is_approved and not ('new_template' = any(saved.approval_reasons)))
+		or exists (
+			select from post_latest_quality_checks(saved.id)
+			where result = 'flagged' and not (
+				case when check_kind = 'ai_writing_detector' then 'ai_detector_warning' else 'quality_warning' end
+				= any(saved.approval_reasons))
+		) then
+		raise exception 'the post is missing a required approval reason'
+			using errcode = 'check_violation', constraint = 'post_approval_reasons';
+	end if;
+	return null;
+end $$;
+
+create constraint trigger post_approval_reasons after insert on post
+	deferrable initially deferred for each row when (new.status in ('drafted', 'scheduled'))
+	execute function post_approval_reasons();
+create constraint trigger post_approval_reasons after insert on post_quality_check
+	deferrable initially deferred for each row when (new.text_version = 1)
+	execute function post_approval_reasons();
+
+create function post_checked_before_auto() returns trigger
+language plpgsql as $$
+declare
+	saved post;
+	required text[] := array['writing_lint', 'compliance_firewall', 'ai_writing_detector'];
+begin
+	if tg_table_name = 'post' then
+		select * into saved from post where id = new.id;
+	else
+		select * into saved from post where id = new.post_id;
+	end if;
+	if saved.approval_mode = 'auto_window' and saved.status not in ('failed', 'cancelled')
+		and (tg_table_name = 'post' or saved.status <> 'published') then
+		if exists (select from post_media where post_id = saved.id) then
+			required := required || array['visual_layout', 'visual_critic'];
+		end if;
+		if exists (
+			select unnest(required) except
+			select check_kind from post_latest_quality_checks(saved.id) where result in ('passed', 'not_scored_short')
+		) then
+			raise exception 'the automatic approval window requires passing quality checks'
+				using errcode = 'check_violation', constraint = 'post_checked_before_auto';
+		end if;
+	end if;
+	return null;
+end $$;
+
+create constraint trigger post_checked_before_auto after insert on post
+	deferrable initially deferred for each row when (new.status in ('drafted', 'scheduled'))
+	execute function post_checked_before_auto();
+create constraint trigger post_checked_before_auto after insert on post_media
+	deferrable initially deferred for each row execute function post_checked_before_auto();
+
+create function post_approved_before_scheduled() returns trigger
+language plpgsql as $$
+declare
+	saved post;
+begin
+	if tg_table_name = 'post' then
+		select * into saved from post where id = new.id;
+	else
+		select * into saved from post where id = new.post_id;
+	end if;
+	if saved.status in ('scheduled', 'publishing', 'published') and saved.approval_mode = 'explicit_required'
+		and not exists (select from post_review r
+			where r.post_id = saved.id and r.outcome = 'approved'
+				and r.text_version = (select max(version) from post_text where post_id = saved.id)) then
+		raise exception 'the latest post text needs a partner approval'
+			using errcode = 'check_violation', constraint = 'post_approved_before_scheduled';
+	end if;
+	return null;
+end $$;
+
+create constraint trigger post_approved_before_scheduled after insert or update on post
+	deferrable initially deferred for each row when (new.status in ('scheduled', 'publishing') and new.approval_mode = 'explicit_required')
+	execute function post_approved_before_scheduled();
+create constraint trigger post_approved_before_scheduled after insert on post_text
+	deferrable initially deferred for each row execute function post_approved_before_scheduled();
 
 create table measurement (
 	post_id uuid not null,
@@ -3094,6 +3510,71 @@ end $$;
 
 create trigger measurement_after_publishing before insert on measurement
 	for each row execute function measurement_after_publishing();
+
+create table metric_sync (
+	id uuid primary key default gen_random_uuid(),
+	source text not null check (source in ('meta_insights', 'linkedin_chrome')),
+	run_on date not null,
+	started_at timestamptz not null,
+	finished_at timestamptz not null check (finished_at >= started_at),
+	outcome text not null check (outcome in ('ok', 'partial', 'failed', 'needs_sign_in')),
+	posts_read integer not null check (posts_read >= 0),
+	error text check (error ~ '\S'),
+	constraint metric_sync_failed_has_error check (outcome <> 'failed' or error is not null),
+	owner_party_id uuid references party,
+	unique nulls not distinct (source, run_on, owner_party_id)
+);
+
+create table tracked_link (
+	code text primary key check (code ~ '^[a-z0-9]{7}$'),
+	post_id uuid not null references post,
+	destination text not null check (destination ~ '^https://[^[:space:]]+$'),
+	unique (code, post_id)
+);
+
+create table link_click (
+	code text not null references tracked_link,
+	clicked_at timestamptz not null default now(),
+	is_bot boolean not null
+);
+
+create index link_click_code_time on link_click (code, clicked_at);
+
+create table marketing_attribution (
+	party_id uuid primary key references party,
+	post_id uuid not null references post,
+	how text not null check (how in ('tracked_link', 'lead_said', 'partner_judgment')),
+	link_code text,
+	check ((how = 'tracked_link') = (link_code is not null)),
+	constraint marketing_attribution_link_not_for_post foreign key (link_code, post_id)
+		references tracked_link (code, post_id)
+);
+
+create function marketing_attribution_party_found_by_post() returns trigger
+language plpgsql as $$
+begin
+	if not exists (select from party where id = new.party_id and how_found = 'marketing_post' for share) then
+		raise exception 'a marketing attribution names a party found by a marketing post'
+			using errcode = 'check_violation', constraint = 'marketing_attribution_party_found_by_post';
+	end if;
+	return new;
+end $$;
+
+create constraint trigger marketing_attribution_party_found_by_post after insert or update on marketing_attribution
+	deferrable initially deferred for each row execute function marketing_attribution_party_found_by_post();
+
+create table post_handoff (
+	post_id uuid not null,
+	action text not null check (action in ('submit', 'cancel', 'prepare')),
+	text_version smallint not null,
+	external_id text not null check (external_id ~ '\S'),
+	primary key (post_id, action, text_version),
+	foreign key (post_id, text_version) references post_text
+);
+
+create table brand_term (
+	term text primary key check (term ~ '^\S(.*\S)?$' and char_length(term) <= 80)
+);
 
 -- Commissions (walkthrough 4, topic E). Real shares and thresholds are the partners' rows, never in this repo.
 -- A deal's commission, once: what it is expected to bring while open, and the gross the brokerage collects.
@@ -3148,7 +3629,7 @@ create function commission_adds_up() returns trigger
 language plpgsql as $$
 begin
 	perform pg_advisory_xact_lock(hashtextextended('commission ' || new.deal_id, 0));
-	if (select sum(p.amount) > coalesce(min(m.gross), 0)
+	if (select sum(p.amount) > min(m.gross)
 			from commission m join commission_payment p using (deal_id) where m.deal_id = new.deal_id) then
 		raise exception 'payments never add up to more than the gross'
 			using errcode = 'check_violation', constraint = 'commission_payments_within_gross';
@@ -3228,7 +3709,8 @@ users as (
 	left join closed using (deal_id)
 ),
 parts as (
-	select deal_id, party_id, kind, share, 0 as part, id from commission_share
+	select s.deal_id, s.party_id, s.kind, s.share, 0 as part, s.id
+	from commission_share s join users u on u.deal_id = s.deal_id
 	union all
 	select deal_id, owner_user_id, 'closing_user', left_share * closing_share, 1, null from users
 	union all
@@ -3286,10 +3768,45 @@ create table invoice_email (
 create unique index invoice_email_one_application on invoice_email (deal_id, payment_id, email_date)
 	where status in ('applied', 'undone');
 
+create table deal_invoice (
+	id uuid primary key default gen_random_uuid(),
+	deal_id uuid not null references deal,
+	invoiced_on date not null,
+	source_kind text not null check (source_kind in ('imported', 'installment')),
+	source_ref text not null check (source_ref ~ '\S'),
+	payment_id uuid,
+	recorded_at timestamptz not null default now(),
+	unique (source_kind, source_ref),
+	unique (payment_id),
+	foreign key (payment_id, deal_id) references commission_payment (id, deal_id)
+);
+
+create index deal_invoice_deal_day on deal_invoice (deal_id, invoiced_on);
+
+create function check_deal_invoice_payment_day() returns trigger
+language plpgsql as $$
+begin
+	if exists (
+		select from deal_invoice i join commission_payment p on (p.id, p.deal_id) = (i.payment_id, i.deal_id)
+		where i.id = new.id and i.invoiced_on is distinct from p.invoiced_on
+	) then
+		raise exception 'an invoice occurrence keeps its installment invoice day'
+			using errcode = 'check_violation', constraint = 'deal_invoice_payment_day';
+	end if;
+	return null;
+end $$;
+
+do $$ begin
+	execute format('alter function check_deal_invoice_payment_day set search_path = %I, pg_temp', current_schema());
+end $$;
+revoke execute on function check_deal_invoice_payment_day from public;
+
+create constraint trigger deal_invoice_payment_day after insert or update on deal_invoice
+	initially deferred for each row execute function check_deal_invoice_payment_day();
+
 create view deal_invoiced as
 select deal_id, min(invoiced_on) as invoiced_on
-from (select deal_id, invoiced_on from commission_payment where invoiced_on is not null
-	union all select deal_id, invoiced_on from imported_deal_invoiced) dated
+from deal_invoice
 group by deal_id;
 
 -- Keep the reservation in step with isOpenBoardDeal in engine/deals/next-board.ts.
@@ -3345,6 +3862,63 @@ create trigger sync_deal_open_name_on_invoice_removal after delete on commission
 create trigger sync_deal_open_name_on_invoice_change after update of invoiced_on on commission_payment
 	for each row when (old.invoiced_on is distinct from new.invoiced_on) execute function sync_deal_open_name('deal_id');
 
+create function sync_deal_invoice() returns trigger
+language plpgsql security definer as $$
+declare
+	target_deal uuid := case when tg_op = 'DELETE' then old.deal_id else new.deal_id end;
+	imported_id uuid;
+begin
+	-- Source rows can arrive in either order. The deal's existing name row serializes their pairing.
+	perform from deal_open_name where deal_id = target_deal for update;
+	if tg_table_name = 'imported_deal_invoiced' then
+		update deal_invoice set source_kind = 'imported', source_ref = 'imported:' || target_deal
+		where id = (
+			select id from deal_invoice where deal_id = target_deal
+				and invoiced_on = new.invoiced_on and source_kind = 'installment'
+			order by recorded_at, source_ref limit 1
+		);
+		if not found then
+			insert into deal_invoice (deal_id, invoiced_on, source_kind, source_ref)
+			values (target_deal, new.invoiced_on, 'imported', 'imported:' || target_deal);
+		end if;
+		return null;
+	end if;
+
+	if tg_op = 'DELETE' or new.invoiced_on is null then
+		update deal_invoice set payment_id = null where payment_id = old.id and source_kind = 'imported';
+		delete from deal_invoice where payment_id = old.id and source_kind = 'installment';
+		return old;
+	end if;
+
+	update deal_invoice set payment_id = null
+	where payment_id = new.id and source_kind = 'imported' and invoiced_on <> new.invoiced_on;
+	select id into imported_id from deal_invoice where deal_id = target_deal
+		and source_kind = 'imported' and payment_id is null and invoiced_on = new.invoiced_on;
+	if imported_id is not null then
+		delete from deal_invoice where payment_id = new.id and source_kind = 'installment';
+		update deal_invoice set payment_id = new.id where id = imported_id;
+	else
+		insert into deal_invoice (deal_id, invoiced_on, source_kind, source_ref, payment_id)
+		values (target_deal, new.invoiced_on, 'installment', new.id::text, new.id)
+		on conflict (payment_id) do update set invoiced_on = excluded.invoiced_on;
+	end if;
+	return null;
+end $$;
+
+do $$ begin
+	execute format('alter function sync_deal_invoice set search_path = %I, pg_temp', current_schema());
+end $$;
+revoke execute on function sync_deal_invoice from public;
+
+create trigger sync_deal_invoice after insert on imported_deal_invoiced
+	for each row execute function sync_deal_invoice();
+create trigger sync_deal_invoice_on_insert after insert on commission_payment
+	for each row when (new.invoiced_on is not null) execute function sync_deal_invoice();
+create trigger sync_deal_invoice_on_change after update of invoiced_on on commission_payment
+	for each row when (old.invoiced_on is distinct from new.invoiced_on) execute function sync_deal_invoice();
+create trigger sync_deal_invoice_on_delete before delete on commission_payment
+	for each row when (old.invoiced_on is not null) execute function sync_deal_invoice();
+
 create function invoice_name(value text) returns text
 language sql immutable return lower(regexp_replace(btrim(value), '\s+', ' ', 'g'));
 
@@ -3369,7 +3943,6 @@ language sql stable as $$
 		and exists (select from invoice_mailbox where address = evidence.sender)
 		and evidence.occurred_at <= clock_timestamp() and evidence.email_date <= current_date
 		and exists (select from deal_phase_change ph where ph.deal_id = d.id)
-		and not exists (select from deal_invoiced di where di.deal_id = d.id and di.invoiced_on <> evidence.email_date)
 	group by d.id having count(*) = 1
 $$;
 
@@ -3774,7 +4347,24 @@ begin
 	end loop;
 end $$;
 
+alter table social_account
+	add column x_owned_by_partner boolean generated always as (case when platform = 'x' then true end) stored,
+	add constraint social_account_x_personal foreign key (owner_party_id, x_owned_by_partner)
+		references app_user (id, is_account_partner);
 
+alter table post
+	add column x_reply_to text constraint post_x_reply_to_check check (x_reply_to ~ '^[0-9]{1,19}$'),
+	add constraint post_reply_only_on_x check (x_reply_to is null or platform = 'x');
+
+do $$
+declare
+	acting_job text := coalesce(current_setting('engine.job', true), '');
+	acting_user text := coalesce(current_setting('engine.user_id', true), '');
+begin
+	perform set_config('engine.job', 'old_system', true), set_config('engine.user_id', '', true);
+	insert into how_found (slug, label) values ('marketing_post', 'Marketing post') on conflict do nothing;
+	perform set_config('engine.job', acting_job, true), set_config('engine.user_id', acting_user, true);
+end $$;
 
 alter table deal_phase_change add column source_event_id uuid;
 create unique index deal_phase_change_source_event on deal_phase_change (deal_id, source_event_id)
@@ -3887,28 +4477,38 @@ do $$ begin
 end $$;
 revoke execute on function erase_change from public;
 
+-- Select a reading separately for each reported metric, including explicit reasons and missing readings.
+create function post_day_7(as_of timestamptz)
+returns table (id uuid, social_account_id uuid, idea_id uuid, design_template_id uuid, platform text,
+	published_at timestamptz, metric text, value bigint, taken_at timestamptz, not_measured_reason text, source text)
+language sql stable
+begin atomic
+	select p.id, p.social_account_id, p.idea_id, p.design_template_id, p.platform, p.published_at, r.metric,
+		m.value, m.taken_at, m.not_measured_reason, m.source
+	from post p
+	join platform_metric r on r.platform = p.platform and r.reported_since <= p.published_at
+	left join lateral (
+		select m.value, m.taken_at, m.not_measured_reason, m.source
+		from measurement m
+		where m.post_id = p.id and m.metric = r.metric
+			and m.taken_at <= p.published_at + interval '168 hours'
+		order by m.taken_at desc, (m.source = 'entered_by_hand') desc, m.value is null, m.source
+		limit 1
+	) m on true
+	where p.published_at + interval '168 hours' <= as_of;
+end;
+
 create function posts_at_day_7(as_of timestamptz) returns jsonb
 language sql stable
 begin atomic
-	with day_7 as (
-		select distinct on (p.id, r.metric) p.*, r.metric, m.value, m.taken_at
-		from post p
-		join platform_metric r on r.platform = p.platform
-			and r.metric in ('views', 'reactions', 'comments', 'shares', 'saves')
-			and r.reported_since <= p.published_at
-		-- Hours, not days, so the session's time zone cannot move day 7 across a clock change.
-		left join measurement m on m.post_id = p.id and m.metric = r.metric
-			and m.taken_at <= p.published_at + interval '168 hours'
-		where p.published_at + interval '168 hours' <= as_of
-		order by p.id, r.metric, m.taken_at desc, m.value is null, m.source
-	),
-	compared as (
+	with compared as (
 		select id, social_account_id, idea_id, design_template_id, published_at,
 			sum(value) filter (where metric <> 'views') / max(value) filter (where metric = 'views')
 				as engagement_per_view,
 			-- The oldest reading used: under 168 shows the post was judged before day 7.
 			round(extract(epoch from min(taken_at) - published_at) / 3600, 1) as reading_age_hours
-		from day_7
+		from post_day_7(as_of)
+		where metric in ('views', 'reactions', 'comments', 'shares', 'saves')
 		group by id, social_account_id, idea_id, design_template_id, published_at
 		-- A reported metric missing or not measured at day 7 leaves the post out; it never counts as zero.
 		having count(value) = count(*) and max(value) filter (where metric = 'views') > 0
@@ -3926,12 +4526,41 @@ begin atomic
 	)
 	select jsonb_build_object(
 		'accounts', (
-			select coalesce(jsonb_agg(to_jsonb(a) || jsonb_build_object(
+			select coalesce(jsonb_agg(to_jsonb(a) - 'x_owned_by_partner' || jsonb_build_object(
 				'posts', r.posts, 'best', r.best - 'social_account_id', 'worst', r.worst - 'social_account_id'
 			) order by a.platform, a.handle), '[]')
 			from social_account a join ranked r on r.social_account_id = a.id
 		)
 	);
+end;
+
+create function marketing_day_7_averages(as_of timestamptz) returns jsonb
+language sql stable
+begin atomic
+	with compared as (
+		select id, idea_id, design_template_id, platform,
+			sum(value) filter (where metric in ('reactions', 'comments', 'shares', 'saves'))
+				/ max(value) filter (where metric = 'views') as engagement_per_view
+		from post_day_7(as_of)
+		group by id, idea_id, design_template_id, platform
+		having count(value) = count(*) and max(value) filter (where metric = 'views') > 0
+	), by_platform as (
+		select dimension.kind, dimension.id, p.platform, count(*) as posts, sum(engagement_per_view) as engagement
+		from compared p
+		cross join lateral (values ('ideas', p.idea_id), ('templates', p.design_template_id)) dimension(kind, id)
+		where dimension.id is not null
+		group by dimension.kind, dimension.id, p.platform
+	), averages as (
+		select kind, id, sum(posts) as posts, round(sum(engagement) / sum(posts), 4) as engagement_per_view,
+			jsonb_object_agg(platform, posts) as platform_post_counts
+		from by_platform group by kind, id
+	)
+	select jsonb_build_object(
+		'ideas', coalesce(jsonb_agg(to_jsonb(a) - 'kind' - 'id' || jsonb_build_object('idea_id', id) order by id)
+			filter (where kind = 'ideas'), '[]'),
+		'templates', coalesce(jsonb_agg(to_jsonb(a) - 'kind' - 'id' || jsonb_build_object('design_template_id', id) order by id)
+			filter (where kind = 'templates'), '[]')
+	) from averages a;
 end;
 
 -- Imported field events retain their source shape instead of claiming complete native snapshots.
@@ -4319,14 +4948,14 @@ do $$ begin
 		grant select, insert on all tables in schema %1$I to engine', current_schema());
 end $$;
 -- Which metrics and formats a platform offers, and the relationship levels, are schema decisions.
-revoke insert on platform_metric, platform_format, relationship_level, practice_type from engine;
+revoke insert on platform_metric, platform_format, relationship_level, practice_type, brand_term from engine;
 revoke insert on census_county from engine;
 -- Only the owner adds a user or a job, because every change is signed with one.
 revoke insert on app_user, job from engine;
 revoke insert on lead_source_sender from engine;
 -- Only a merge leaves a pointer.
 revoke insert on merged_party from engine;
-revoke insert on deal_open_name from engine;
+revoke insert on deal_open_name, deal_invoice from engine;
 revoke insert on deal_plan_date from engine;
 -- Only a change to a row writes history, so the engine never adds, rewrites or removes it.
 revoke insert on change, imported_change, imported_deal_history from engine;
@@ -4447,7 +5076,12 @@ do $$ begin
 		grant select on all tables in schema %1$I to engine_reader', current_schema());
 end $$;
 
+grant execute on function propose_critical_dates(uuid) to engine;
+
 grant update (observed_at, snapshot) on calendar_agenda to engine;
+grant update (revision, status, starts_at, ends_at, observed_at) on calendar_occurrence to engine;
+
+grant select on metric_sync, post_handoff to engine_reader;
 
 revoke select on deal_client_website from engine_reader;
 grant select (slug, deal_id, client_party_id, disabled_at) on deal_client_website to engine_reader;
@@ -4464,6 +5098,11 @@ create table doc_conversation (
 	created_at timestamptz not null default now(),
 	forked_from_turn_id uuid,
 	forked_from_conversation_id uuid,
+	title text constraint doc_conversation_title check (
+		length(btrim(title)) between 1 and 120 and title = btrim(title)),
+	pinned_at timestamptz,
+	archived_at timestamptz,
+	seen_at timestamptz,
 	unique (id, owner_user_id),
 	constraint doc_conversation_fork_pair check (
 		(forked_from_turn_id is null) = (forked_from_conversation_id is null)
@@ -4492,6 +5131,7 @@ create table doc_turn (
 	claim_state jsonb,
 	answer jsonb check (jsonb_typeof(answer) = 'object'),
 	answered_by text default 'claude' constraint doc_turn_answered_by check (answered_by in ('claude', 'codex', 'grok', 'gemini', 'backup')),
+	answered_at timestamptz,
 	requeued_at timestamptz,
 	confirmation_key uuid unique references save_receipt (idempotency_key) deferrable initially deferred,
 	cancelled_while_waiting boolean not null default false,
@@ -4539,6 +5179,18 @@ create trigger stamp_doc_turn_requeue before update of state on doc_turn
 	for each row when (old.state <> 'queued' and new.state = 'queued')
 	execute function stamp_doc_turn_requeue();
 
+create function stamp_doc_turn_answer() returns trigger language plpgsql as $$
+begin
+	if new.state = 'answered' and (tg_op = 'INSERT' or old.state <> 'answered') then
+		new.answered_at := coalesce(new.answered_at, clock_timestamp());
+	end if;
+	return new;
+end;
+$$;
+revoke all on function stamp_doc_turn_answer() from public;
+create trigger stamp_doc_turn_answer before insert or update of state on doc_turn
+	for each row execute function stamp_doc_turn_answer();
+
 create function check_doc_waiting_question() returns trigger language plpgsql as $$
 begin
 	if old.state <> 'waiting' or new.state <> 'waiting' then
@@ -4567,6 +5219,7 @@ revoke all on doc_conversation, doc_turn from public, engine_reader;
 grant select, insert on doc_conversation, doc_turn to engine;
 -- FOR UPDATE needs UPDATE on one column. Row security keeps the owner fixed.
 grant update (owner_user_id) on doc_conversation to engine;
+grant update (title, pinned_at, archived_at, seen_at) on doc_conversation to engine;
 grant update (state, claim_id, claim_until, claim_state, answer, answered_by, confirmation_key, question, request_hash, cancelled_while_waiting) on doc_turn to engine;
 
 create table doc_chat_share (
@@ -5353,6 +6006,12 @@ create table deal_town_history_agent (
 
 create extension if not exists pg_trgm with schema public;
 
+create index doc_conversation_title_trgm on doc_conversation using gin (title public.gin_trgm_ops);
+create index doc_turn_question_trgm on doc_turn using gin (question public.gin_trgm_ops)
+	where state <> 'cancelled';
+create index doc_turn_answer_text_trgm on doc_turn using gin ((answer ->> 'text') public.gin_trgm_ops)
+	where state <> 'cancelled';
+
 create table knowledge_import_reconciliation (
 	source_key text primary key check (source_key ~ '\S'),
 	source_fingerprint text not null check (source_fingerprint ~ '^[0-9a-f]{64}$'),
@@ -5397,7 +6056,7 @@ create table knowledge_revision (
 		constraint knowledge_revision_gate_on_check check (
 			coalesce(array_ndims(gate_on), 0) <= 1
 			and array_position(gate_on, null) is null
-			and gate_on <@ array['advisory', 'email_draft', 'save_plan', 'deal_save', 'document_draft']::text[]
+			and gate_on <@ array['advisory', 'email_draft', 'save_plan', 'deal_save', 'document_draft', 'marketing_post']::text[]
 		),
 	search_vector tsvector generated always as (
 		setweight(to_tsvector('english', coalesce(title, '')), 'A') ||
@@ -5539,8 +6198,9 @@ create function check_knowledge_measure(item_kind text, r knowledge_revision) re
 language plpgsql as $$
 begin
 	if item_kind not in ('rule_of_thumb', 'market_observation', 'lender_term') then
+		-- A generated lesson may expire so a stale tactic stops guiding posts on its own.
 		if num_nonnulls(r.measure, r.unit, r.amount, r.upper_amount, r.denominator, r.denominator_unit,
-			r.age_band, r.vendor_party_id, r.loan_program, r.expires_on) = 0 then
+			r.age_band, r.vendor_party_id, r.loan_program) = 0 and (r.expires_on is null or item_kind = 'lesson') then
 			return;
 		end if;
 	elsif r.amount is not null and valid_knowledge_amounts(r.measure, r.amount, r.upper_amount, r.denominator)
@@ -5581,6 +6241,9 @@ language plpgsql security definer as $$
 declare
 	partner uuid := knowledge_partner();
 	copying boolean := new.import_key is not null and knowledge_owner_copy();
+	marketing boolean := coalesce(new.import_key like 'marketing:generated:%', false);
+	detector_job boolean := marketing and new.import_key like 'marketing:generated:detector:%'
+		and current_setting('engine.job', true) is not distinct from 'review_close';
 	item knowledge_item;
 	latest integer;
 begin
@@ -5592,7 +6255,7 @@ begin
 		return new;
 	end if;
 	if not found or (item.private_to_user_id is not null and item.private_to_user_id is distinct from partner
-		and not copying) then
+		and not copying and not detector_job) then
 		raise exception 'Knowledge item unavailable' using errcode = 'no_data_found';
 	end if;
 	if cardinality(new.gate_on) > 0 and item.kind <> 'company_rule' then
@@ -5625,6 +6288,15 @@ begin
 	if (new.item_id, new.version, new.import_key) is distinct from (old.item_id, old.version, old.import_key)
 		or old.status not in ('draft', 'proposed') then
 		raise exception 'Knowledge revision is sealed or stale' using errcode = 'check_violation';
+	end if;
+	if old.status = 'proposed' and new.status = 'proposed' and partner is not null
+		and new.import_key like 'marketing:generated:edit:%' and starts_with(new.notes, old.notes || E'\n\n')
+		and to_jsonb(new) - array['notes', 'search_vector', 'approver_is_partner'] =
+			to_jsonb(old) - array['notes', 'search_vector', 'approver_is_partner'] then
+		return new;
+	end if;
+	if marketing and old.status = 'draft' and new.status = 'proposed' and (partner is not null or detector_job) then
+		return new;
 	end if;
 	if old.status = 'proposed' and (new.title, new.notes, new.measure, new.unit, new.amount, new.upper_amount, new.denominator,
 		new.denominator_unit, new.age_band, new.vendor_party_id, new.loan_program, new.expires_on, new.gate_on)
@@ -5670,7 +6342,7 @@ begin
 		raise exception 'Company rule needs a scope' using errcode = 'check_violation';
 	end if;
 	if new.status in ('approved', 'retired') then
-		if item_kind = 'lesson' then
+		if item_kind = 'lesson' and not coalesce(new.import_key like 'marketing:generated:%', false) then
 			raise exception 'Knowledge kind cannot be approved' using errcode = 'check_violation';
 		end if;
 		if not exists (select from knowledge_revision_topic where (item_id, version) = (new.item_id, new.version)) then
@@ -6016,6 +6688,19 @@ create table todo (
 	completion_mode text not null check (completion_mode in ('evidence', 'partner_checked', 'timing_only'))
 );
 
+create table call_purpose (
+	activity_id uuid not null,
+	activity_kind text generated always as ('call') stored,
+	deal_id uuid not null references deal,
+	todo_key text not null references todo,
+	participant_party_ids uuid[] not null check (cardinality(participant_party_ids) >= 1),
+	primary key (activity_id, deal_id, todo_key),
+	foreign key (activity_id, activity_kind) references activity (id, kind)
+);
+
+grant insert on call_purpose to engine;
+grant select on call_purpose to engine_reader;
+
 create table company_document_template (
 	key text primary key check (key ~ '^[a-z][a-z0-9_]*$'),
 	name text not null check (btrim(name) = name and name <> '' and name ~ '\S'),
@@ -6286,10 +6971,15 @@ begin
 		end if;
 	end if;
 	if not exists (
-		select from knowledge_revision where (item_id, version, status) = (parent_id, parent_version, 'draft')
+		select from knowledge_revision where (item_id, version) = (parent_id, parent_version)
+		and (status = 'draft'
+			or status = 'proposed' and import_key like 'marketing:generated:edit:%'
+				and tg_table_name = 'knowledge_source' and tg_op = 'INSERT')
 		and version = (select max(r.version) from knowledge_revision r where r.item_id = parent_id)
 		and (item.private_to_user_id is null or item.private_to_user_id = knowledge_partner()
-			or import_key is not null and knowledge_owner_copy())
+			or import_key is not null and knowledge_owner_copy()
+			or import_key like 'marketing:generated:detector:%'
+				and current_setting('engine.job', true) is not distinct from 'review_close')
 	) then
 		raise exception 'Knowledge draft unavailable' using errcode = 'no_data_found';
 	end if;
@@ -6727,8 +7417,89 @@ grant insert, delete on knowledge_revision_topic to engine;
 grant insert (item_id, version, supersedes_item_id) on knowledge_supersession to engine;
 grant delete on knowledge_source, knowledge_supersession to engine;
 
+create function propose_marketing_lesson(owner_id uuid, lesson_key text, lesson_title text, lesson_notes text, locators text[])
+returns void language plpgsql security definer as $$
+declare
+	partner uuid := knowledge_partner();
+	item_key text := 'marketing:generated:' || lesson_key || ':' || coalesce(owner_id::text, 'shared');
+	item uuid;
+	prior knowledge_revision;
+	proposal integer;
+	-- A performance lesson's tactic goes stale: paid after 60 days, organic after 90, macro or attribution after 180.
+	expires date := knowledge_business_day() + case split_part(lesson_key, ':', 3)
+		when 'paid' then 60 when 'organic' then 90 when 'macro' then 180 end;
+begin
+	if lesson_key = 'edit' then
+		if partner is null or owner_id is distinct from partner or cardinality(locators) <> 1
+			or not exists (
+				select from post_review r
+				where r.outcome = 'edited' and r.changed_by_user_id = partner
+					and locators[1] = 'post:' || r.post_id || '/v' || r.text_version
+			) then
+			raise exception 'Marketing edit lesson requires its partner review' using errcode = 'insufficient_privilege';
+		end if;
+	elsif lesson_key ~ '^detector:[0-9]{4}-[0-9]{2}-[0-9]{2}:[a-f0-9]{64}$' then
+		if current_setting('engine.job', true) is distinct from 'review_close' or cardinality(locators) < 2 then
+			raise exception 'Marketing detector lesson requires the weekly sweep' using errcode = 'insufficient_privilege';
+		end if;
+	elsif lesson_key ~ '^performance:(linkedin|instagram|facebook|x):(paid|organic|macro):[a-f0-9]{64}$' then
+		if partner is null or owner_id is not null or coalesce(cardinality(locators), 0) < 2 then
+			raise exception 'Marketing performance lesson requires a partner and a shared cohort'
+				using errcode = 'insufficient_privilege';
+		end if;
+	else
+		raise exception 'Unknown marketing lesson key' using errcode = 'invalid_parameter_value';
+	end if;
+
+	perform pg_advisory_xact_lock(hashtextextended(item_key, 0));
+	select item_id into item from knowledge_revision where import_key = item_key || ':1';
+	if item is not null then
+		if lesson_key <> 'edit' or exists (
+			select from knowledge_source where item_id = item and locator = any(locators)
+		) then
+			return;
+		end if;
+		select * into prior from knowledge_revision where item_id = item order by version desc limit 1 for update;
+	else
+		insert into knowledge_item (kind, private_to_user_id) values ('lesson', owner_id) returning id into item;
+	end if;
+
+	if prior.status = 'proposed' then
+		update knowledge_revision set notes = notes || E'\n\n' || lesson_notes
+		where (item_id, version) = (item, prior.version);
+		proposal := prior.version;
+	else
+		proposal := coalesce(prior.version, 0) + 1;
+		insert into knowledge_revision (item_id, version, title, notes, import_key, expires_on)
+		values (item, proposal, lesson_title, lesson_notes, item_key || ':' || proposal, expires);
+		insert into knowledge_revision_topic (item_id, version, topic)
+		values (item, proposal, case when owner_id is null then 'marketing_learning' else 'marketing_voice' end);
+	end if;
+	insert into knowledge_source (item_id, version, locator)
+	select item, proposal, locator from unnest(locators) source(locator);
+	if prior.status is distinct from 'proposed' then
+		update knowledge_revision set status = 'proposed' where (item_id, version) = (item, proposal);
+	end if;
+end $$;
+
+do $$ begin
+	execute format(
+		'alter function propose_marketing_lesson(uuid,text,text,text,text[]) set search_path = pg_catalog, %I, pg_temp',
+		current_schema()
+	);
+end $$;
+revoke execute on function propose_marketing_lesson(uuid,text,text,text,text[]) from public;
+grant execute on function propose_marketing_lesson(uuid,text,text,text,text[]) to engine;
+
 create policy knowledge_workflow_seeded on knowledge_item as restrictive for insert to engine with check (kind <> 'workflow');
 create policy knowledge_partner_access on todo for select to engine, engine_reader using (knowledge_partner() is not null);
+create policy call_capture_todo_read on todo for select to engine using (
+	current_setting('engine.job', true) = 'call_capture'
+	and exists (
+		select from app_user
+		where id = nullif(current_setting('engine.user_id', true), '')::uuid and is_account_partner
+	)
+);
 create policy knowledge_partner_access on workflow for select to engine, engine_reader using (knowledge_partner() is not null);
 create policy knowledge_partner_access on practice_stage for select to engine, engine_reader using (knowledge_partner() is not null);
 create policy knowledge_partner_access on knowledge_scope to engine, engine_reader using (
@@ -6945,11 +7716,138 @@ begin atomic
 		and conname = 'workflow_proposal_requires_key' and convalidated);
 end;
 
+create view deal_state as
+with history as (
+	select pc as event, pc.deal_id, pc.phase, pc.happened_at,
+		pc.source_event_id is not null or pc.changed_by_job is not distinct from 'old_system' as imported,
+		lead(pc.phase) over (partition by pc.deal_id order by pc.happened_at desc) as prior_phase
+	from deal_phase_change pc
+), phases as (
+	select deal_id, array_agg(event order by happened_at desc) as events,
+		max(happened_at) filter (where phase = 'closed') as last_closed_at,
+		max(happened_at) filter (where phase is distinct from prior_phase) as entered_at,
+		max(happened_at) filter (where phase is distinct from prior_phase and imported) as imported_entry_at,
+		count(*) = 1 as only_event
+	from history group by deal_id
+)
+select d.id as deal_id, state.phase, state.outcome, state.closed_on, invoice.invoiced_on,
+	case when state.outcome = 'lost' then 'lost'
+		when state.outcome is null and state.closed_on is null and invoice.invoiced_on is null
+			and (state.phase is null or state.phase not in ('closed', 'invoiced', 'dead')) then 'open'
+		else 'closed_won' end as cohort,
+	d.parking_reason is not null as parked,
+	case when basis.overlay or latest.source_event_id is not null or latest.changed_by_job = 'old_system'
+		then 'imported' else 'native' end as phase_source,
+	case when not basis.seeded then (case when basis.overlay then imported.phase_at else p.entered_at end
+		at time zone 'America/Chicago')::date end as phase_entered_on,
+	case when basis.seeded then 'seeded_unknown'
+		when basis.overlay or p.entered_at = p.imported_entry_at then 'imported_history'
+		else 'recorded_move' end as phase_entry_basis,
+	p.events as phase_events
+from deal d
+left join phases p on p.deal_id = d.id
+left join deal_invoiced invoice on invoice.deal_id = d.id
+left join imported_deal_board imported on imported.deal_id = d.id
+cross join lateral (
+	select (p.events[1]).phase as phase, (p.events[1]).happened_at as happened_at,
+		(p.events[1]).changed_at as changed_at, (p.events[1]).changed_by_job as changed_by_job,
+		(p.events[1]).source_event_id as source_event_id
+) latest
+cross join lateral (
+	select imported.phase is not null and imported.phase_at is not distinct from latest.happened_at as overlay,
+		latest.happened_at is null or (p.only_event and latest.changed_by_job is not distinct from 'old_system'
+			and latest.happened_at = latest.changed_at and latest.source_event_id is null) as seeded
+) basis
+cross join lateral (
+	select case when basis.overlay then imported.phase else latest.phase end as phase,
+		case when basis.overlay then imported.outcome when latest.phase = 'dead' then 'lost'
+			when latest.phase in ('closed', 'invoiced') and p.last_closed_at is not null then 'won' end as outcome,
+		case when basis.overlay then imported.closed_on
+			when latest.phase = 'dead' then (latest.happened_at at time zone 'America/Chicago')::date
+			when latest.phase in ('closed', 'invoiced') then (p.last_closed_at at time zone 'America/Chicago')::date
+		end as closed_on
+) state;
+
+grant select on deal_state to engine, engine_reader;
+
+create function deal_step_evidence(wanted_deal uuid)
+returns table (todo_key text, source_kind text, source_id text, occurred_on date, detail text)
+language sql stable security definer
+begin atomic
+	with payments as (
+		select id, amount, received_on from commission_payment where deal_id = wanted_deal
+	), paid as (
+		select p.id, p.received_on, count(*) over () as installment_count
+		from payments p
+		where exists (
+			select from commission c where c.deal_id = wanted_deal and c.gross = (select sum(amount) from payments)
+		) and not exists (
+			select from payments unpaid where received_on is null or not isfinite(received_on)
+		)
+	), leases as (
+		select l.id, l.lease_id, l.executed_on, l.expiration_on, doc.name
+		from current_lease l join document doc on doc.id = l.document_id
+		where l.deal_id = wanted_deal
+	), tours as (
+		select t.id, t.planned_on, t.completed_activity_id from tour_plan t
+		where t.deal_id = wanted_deal and t.cancelled_at is null
+	)
+	select evidence.todo_key, evidence.source_kind, evidence.source_id, evidence.occurred_on, evidence.detail
+	from (
+		select 'executed_lease', 'current_lease', l.id::text, l.executed_on, l.name
+		from leases l where isfinite(l.executed_on)
+		union all
+		select 'expiration_recorded', 'current_lease', l.id::text,
+			(select (min(v.created_at) at time zone 'America/Chicago')::date from lease_version v where v.lease_id = l.lease_id),
+			l.name
+		from leases l where isfinite(l.expiration_on)
+		union all
+		select 'invoice_recorded', 'deal_invoice',
+			case when i.payment_id is not null then i.payment_id::text else i.source_ref end, i.invoiced_on,
+			case i.source_kind when 'imported' then 'Imported invoice date' else 'Installment invoice' end
+		from deal_invoice i where i.deal_id = wanted_deal and isfinite(i.invoiced_on)
+		union all
+		select 'commission_received', 'commission_payment', p.id::text, p.received_on,
+			case when p.installment_count = 1 then 'Commission payment received'
+				else p.installment_count || ' commission payments received' end
+		from paid p
+		union all
+		select 'plan_tour_route', 'tour_plan', t.id::text, t.planned_on, 'Tour route planned'
+		from tours t where exists (select from tour_stop s where s.tour_plan_id = t.id)
+		union all
+		select 'tour_notes', 'tour_activity', a.id::text,
+			(a.happened_at at time zone 'America/Chicago')::date, 'Tour completed'
+		from tours t join activity a on a.id = t.completed_activity_id
+		where exists (select from activity_about ab where ab.activity_id = a.id and ab.deal_id = wanted_deal)
+		union all
+		select case when exists (select from deal_party dp where dp.deal_id = wanted_deal
+				and dp.party_id = i.vendor_id and dp.role = 'lender')
+			then 'introduce_lenders' else 'vendor_introductions' end,
+			'introduction', i.id::text, i.introduced_on, 'Introduction confirmed'
+		from introduction i where i.deal_id = wanted_deal and i.confirmed
+		union all
+		select 'business_terms', 'offer_round', o.id::text,
+			(o.offered_at at time zone 'America/Chicago')::date, 'Accepted offer round'
+		from offer o where o.deal_id = wanted_deal and o.status = 'accepted'
+		union all
+		select cp.todo_key, 'call_report', cp.activity_id::text,
+			(a.happened_at at time zone 'America/Chicago')::date, 'Call with consent and a named purpose'
+		from call_purpose cp join activity a on a.id = cp.activity_id
+		where cp.deal_id = wanted_deal
+			and exists (select from activity_about ab where ab.activity_id = cp.activity_id and ab.deal_id = cp.deal_id)
+	) evidence(todo_key, source_kind, source_id, occurred_on, detail)
+	order by evidence.todo_key, evidence.occurred_on nulls last, evidence.source_kind, evidence.source_id;
+end;
+
+revoke all on function deal_step_evidence(uuid) from public;
+grant execute on function deal_step_evidence(uuid) to engine, engine_reader;
+
 create function workflow_plan_for_deal(wanted_deal uuid) returns jsonb
 language sql stable security definer
 begin atomic
 	select jsonb_build_object(
 		'id', w.id, 'version', r.version, 'selector', w.selector, 'deal_kind', w.deal_kind,
+		'forecast_kind', case when w.selector = 'renewal' then 'renewal' else w.deal_kind end,
 		'state', case when not cutover.active then 'approval_pending'
 			when r.version is not null then 'current'
 			when exists (select from knowledge_revision past where past.item_id = w.id
@@ -6958,18 +7856,34 @@ begin atomic
 		'steps', case when r.version is null then '[]'::jsonb else (select coalesce(jsonb_agg(jsonb_build_object(
 			'todo_key', s.todo_key, 'phase', s.phase, 'position', s.position, 'label', s.label,
 			'completion_mode', todo.completion_mode,
-			'notes', case when knowledge_partner() is not null then step.notes end,
+			'track', s.track,
+			'notes', case when knowledge_partner() is not null then s.notes end,
 			'skipped', p.skip_reason is not null,
 			'skip_reason', case when knowledge_partner() is not null then p.skip_reason end,
 			'finished_on', (p.completed_at at time zone 'America/Chicago')::date,
+			'skip_by', attribution.skip_by,
+			'checked_by', coalesce(checker.slug, attribution.checked_by),
+			'legacy_attestation', p.completed_at is not null and todo.completion_mode = 'evidence' and completion.id is null,
 			'settled', coalesce(p.settled, false))
 			order by array_position(array['pending', 'research', 'site_selection', 'negotiation', 'legal',
 				'due_diligence', 'closing', 'closed'], s.phase), s.position), '[]')
-		from workflow_steps_for_deal(wanted_deal) s
-		join playbook_step step on (step.workflow_id, step.version, step.todo_key) =
-			(s.workflow_id, s.version, s.todo_key)
+		from workflow_steps_for_deal(wanted_deal) selected
+		join playbook_step s on (s.workflow_id, s.version, s.todo_key) =
+			(selected.workflow_id, selected.version, selected.todo_key)
 		join todo on todo.key = s.todo_key
-		left join deal_todo_progress p on (p.deal_id, p.todo_key) = (wanted_deal, s.todo_key)) end
+		left join deal_todo_progress p on (p.deal_id, p.todo_key) = (wanted_deal, s.todo_key)
+		left join playbook_completion completion on knowledge_partner() is not null and
+			(completion.deal_id, completion.todo_key, completion.completed_at) = (p.deal_id, p.todo_key, p.completed_at)
+		left join app_user checker on checker.id = completion.changed_by_user_id
+		left join lateral (
+			select (array_agg(u.slug order by c.id desc) filter (where c.new_value ->> 'skip_reason' = p.skip_reason))[1] as skip_by,
+				(array_agg(coalesce(u.slug, c.changed_by_job) order by c.id desc)
+					filter (where (c.new_value ->> 'completed_at')::timestamptz = p.completed_at))[1] as checked_by
+			from change c left join app_user u on u.id = c.changed_by_user_id
+			where knowledge_partner() is not null and (p.skip_reason is not null or p.completed_at is not null)
+				and c.table_name = 'deal_todo_progress'
+				and c.record = jsonb_build_object('deal_id', p.deal_id, 'todo_key', p.todo_key)
+		) attribution on true) end
 	)
 	from workflow_for_deal(wanted_deal) w
 	cross join (select workflow_calendar_active() as active) cutover
@@ -7623,6 +8537,21 @@ language sql stable as $$
 $$;
 
 do $$
+begin
+	execute format('alter function marketing_attribution_party_found_by_post() set search_path = pg_catalog, %I, pg_temp', current_schema());
+end $$;
+
+revoke execute on function marketing_attribution_party_found_by_post() from public;
+
+alter table idea_scope add foreign key (practice_stage) references practice_stage;
+alter table idea_source add foreign key (item_id) references knowledge_item;
+revoke insert on rotation_rule from engine;
+grant select on rotation_rule to engine_reader;
+grant update (is_approved) on design_template to engine;
+grant execute on function post_rotation_conflicts(uuid) to engine, engine_reader;
+grant execute on function post_latest_quality_checks(uuid) to engine;
+
+do $$
 declare
 	routine regprocedure;
 	actor text := coalesce(current_setting('engine.user_id', true), '');
@@ -7662,7 +8591,8 @@ begin
 		'settle_workflow_proposal()'::regprocedure, 'guard_playbook_override()'::regprocedure,
 		'merge_playbook_overrides(uuid,uuid)'::regprocedure, 'workflow_todo_suppressed(uuid,text)'::regprocedure,
 		'workflow_steps_for_deal(uuid)'::regprocedure, 'workflow_for_deal(uuid)'::regprocedure,
-		'workflow_plan_for_deal(uuid)'::regprocedure, 'workflow_calendar_active()'::regprocedure,
+		'workflow_plan_for_deal(uuid)'::regprocedure, 'deal_step_evidence(uuid)'::regprocedure,
+		'workflow_calendar_active()'::regprocedure,
 		'write_deal_plan_date(uuid,text,date)'::regprocedure] loop
 		execute format('alter function %s set search_path = pg_catalog, %I, pg_temp', routine, current_schema());
 		execute format('revoke execute on function %s from public', routine);
@@ -7676,7 +8606,10 @@ begin
 		('financing', 'Financing'), ('legal_and_due_diligence', 'Legal and due diligence'),
 		('vendor_relationships', 'Vendor relationships'), ('vertical_guide', 'Vertical guide'),
 		('client_education', 'Client education'), ('compliance_and_policy', 'Compliance and policy'),
-		('case_study', 'Case study');
+		('case_study', 'Case study'),
+		('marketing_voice', 'Marketing voice'), ('marketing_playbook', 'Marketing playbook'),
+		('marketing_claims', 'Marketing claims'), ('marketing_visuals', 'Marketing visuals'),
+		('marketing_learning', 'Marketing learning');
 	insert into knowledge_concept (slug, label, definition, kind) values
 		('competing_leverage', 'Competing leverage',
 			'Two or more active property options give negotiating leverage across landlords or sellers.', 'posture'),
@@ -11370,3 +12303,882 @@ create policy doc_ontology_owner on doc_ontology_revision to engine using (
 	exists (select from doc_turn t where t.id = turn_id and t.state = 'answered')
 );
 grant select, insert on doc_ontology_revision to engine;
+
+create table ad (
+	id uuid primary key default gen_random_uuid(),
+	created_at timestamptz not null default now(),
+	created_by_user_id uuid not null references app_user,
+	post_id uuid not null,
+	post_platform text not null default 'facebook' check (post_platform = 'facebook'),
+	name text not null check (name ~ '\S' and length(name) <= 80),
+	status text not null default 'draft'
+		check (status in ('draft', 'approved', 'launching', 'live', 'paused', 'stopped', 'ended', 'failed', 'discarded')),
+	reason text check (reason ~ '\S'),
+	launch_claimed_at timestamptz,
+	launch_claimed_until timestamptz,
+	final_at timestamptz,
+	constraint ad_promotes_facebook_post foreign key (post_id, post_platform) references post (id, platform),
+	constraint ad_stopped_or_failed_says_why check ((status in ('stopped', 'failed')) = (reason is not null)),
+	constraint ad_final_at check ((status in ('stopped', 'ended', 'failed', 'discarded')) = (final_at is not null)),
+	unique (id, post_id)
+);
+
+create table ad_version (
+	ad_id uuid not null,
+	version smallint not null check (version >= 1),
+	previous_version smallint generated always as (nullif(version - 1, 0)) stored,
+	created_at timestamptz not null default now(),
+	created_by_user_id uuid not null references app_user,
+	post_id uuid not null,
+	text_version smallint not null,
+	headline text not null check (headline ~ '^\S(.*\S)?$' and length(headline) <= 40),
+	call_to_action text not null check (call_to_action in ('LEARN_MORE', 'CONTACT_US', 'SIGN_UP')),
+	special_ad_category text not null default 'none'
+		constraint ad_version_special_ad_category check (special_ad_category in ('none', 'housing')),
+	audience jsonb not null check (jsonb_typeof(audience) = 'object'),
+	placements text[] not null check (
+		case when array_ndims(placements) = 1 then
+			cardinality(placements) between 1 and 2
+			and array_position(placements, null) is null
+			and placements <@ array['facebook', 'instagram']
+			and (cardinality(placements) = 1 or placements[array_lower(placements, 1)] <> placements[array_upper(placements, 1)])
+		else false end
+	),
+	starts_at timestamptz not null,
+	ends_at timestamptz not null,
+	daily_cap_cents bigint not null constraint ad_version_daily_cap_floor check (daily_cap_cents >= 1000),
+	lifetime_cap_cents bigint not null constraint ad_version_lifetime_cap_floor check (lifetime_cap_cents >= 10000),
+	constraint ad_version_daily_within_lifetime check (daily_cap_cents <= lifetime_cap_cents),
+	-- The flight is 90 elapsed days, even when a session uses a time zone with daylight saving.
+	constraint ad_version_flight check (ends_at > starts_at and ends_at <= starts_at + interval '2160 hours'),
+	primary key (ad_id, version),
+	foreign key (ad_id, previous_version) references ad_version (ad_id, version),
+	foreign key (ad_id, post_id) references ad (id, post_id),
+	foreign key (post_id, text_version) references post_text (post_id, version)
+);
+
+create table ad_approval (
+	ad_id uuid primary key references ad,
+	version smallint not null,
+	approved_by_user_id uuid not null,
+	by_account_partner boolean generated always as (true) stored,
+	approved_at timestamptz not null default now(),
+	foreign key (ad_id, version) references ad_version (ad_id, version),
+	constraint ad_approval_by_account_partner foreign key (approved_by_user_id, by_account_partner)
+		references app_user (id, is_account_partner)
+);
+
+create table ad_spend_ceiling (
+	month date primary key constraint ad_spend_ceiling_month_start check (month = date_trunc('month', month::timestamp)::date),
+	ceiling_cents bigint not null check (ceiling_cents >= 10000)
+);
+
+create table ad_handoff (
+	ad_id uuid not null references ad,
+	step text not null check (step in ('campaign', 'ad_set', 'image', 'creative', 'ad', 'verified', 'activated', 'archived')),
+	external_id text not null check (external_id ~ '\S'),
+	recorded_at timestamptz not null default now(),
+	primary key (ad_id, step)
+);
+
+create table ad_control (
+	id uuid primary key default gen_random_uuid(),
+	ad_id uuid not null references ad,
+	action text not null check (action in ('pause', 'resume', 'stop')),
+	requested_by_user_id uuid references app_user,
+	guard_reason text check (guard_reason in ('lifetime_cap', 'daily_cap', 'monthly_ceiling', 'meta_disapproved')),
+	requested_at timestamptz not null default now(),
+	outcome text not null default 'pending' check (outcome in ('pending', 'applied', 'refused', 'superseded')),
+	settled_at timestamptz,
+	constraint ad_control_one_asker check (num_nonnulls(requested_by_user_id, guard_reason) = 1),
+	constraint ad_control_settled check ((outcome = 'pending') = (settled_at is null))
+);
+
+create unique index ad_control_one_pending on ad_control (ad_id) where outcome = 'pending';
+
+create table ad_spend_reading (
+	ad_id uuid not null references ad,
+	day date not null,
+	read_at timestamptz not null default now(),
+	spend_cents bigint not null check (spend_cents >= 0),
+	impressions bigint not null check (impressions >= 0),
+	link_clicks bigint not null check (link_clicks >= 0),
+	primary key (ad_id, day, read_at)
+);
+
+alter table tracked_link add column ad_id uuid,
+	add constraint tracked_link_ad_promotes_post foreign key (ad_id, post_id) references ad (id, post_id),
+	add constraint tracked_link_one_per_ad unique (ad_id);
+
+create function ad_status_moves() returns trigger
+language plpgsql as $$
+begin
+	if not (case tg_op
+		when 'INSERT' then new.status = 'draft'
+		else old.status = new.status
+			or old.status = 'draft' and new.status in ('approved', 'discarded')
+			or old.status = 'approved' and new.status in ('launching', 'discarded', 'stopped')
+			or old.status = 'launching' and new.status in ('live', 'failed', 'stopped')
+			or old.status = 'live' and new.status in ('paused', 'stopped', 'ended')
+			or old.status = 'paused' and new.status in ('live', 'stopped', 'ended')
+	end) then
+		raise exception 'ad status cannot move from its previous state'
+			using errcode = 'check_violation', constraint = 'ad_status_moves';
+	end if;
+	return new;
+end $$;
+
+create trigger ad_status_moves before insert or update of status on ad
+	for each row execute function ad_status_moves();
+
+create function ad_never_changes() returns trigger
+language plpgsql as $$
+begin
+	raise exception 'the ad record cannot change'
+		using errcode = 'check_violation', constraint = tg_name;
+end $$;
+
+create trigger ad_final before update or delete on ad
+	for each row when (old.status in ('stopped', 'ended', 'failed', 'discarded'))
+	execute function ad_never_changes();
+create trigger ad_version_never_changes before update or delete on ad_version
+	for each row execute function ad_never_changes();
+create trigger ad_approval_never_changes before update or delete on ad_approval
+	for each row execute function ad_never_changes();
+
+create function ad_version_while_draft() returns trigger
+language plpgsql as $$
+begin
+	perform from ad where id = new.ad_id and status = 'draft' for no key update;
+	if not found then
+		raise exception 'ad versions can only be saved while the ad is a draft'
+			using errcode = 'check_violation', constraint = 'ad_version_while_draft';
+	end if;
+	return new;
+end $$;
+
+create trigger ad_version_while_draft before insert on ad_version
+	for each row execute function ad_version_while_draft();
+
+create function ad_approval_latest_version() returns trigger
+language plpgsql as $$
+begin
+	-- Share the parent lock with version inserts so an edit cannot race the approval.
+	perform from ad where id = new.ad_id for no key update;
+	if new.version is distinct from (select max(version) from ad_version where ad_id = new.ad_id) then
+		raise exception 'only the latest version can be approved'
+			using errcode = 'check_violation', constraint = 'ad_approval_latest_version';
+	end if;
+	return new;
+end $$;
+
+create trigger ad_approval_latest_version before insert on ad_approval
+	for each row execute function ad_approval_latest_version();
+
+create function ad_approval_starts_ahead() returns trigger
+language plpgsql as $$
+begin
+	if exists (select from ad_version where (ad_id, version) = (new.ad_id, new.version) and starts_at <= new.approved_at) then
+		raise exception 'the approved flight must start after approval'
+			using errcode = 'check_violation', constraint = 'ad_approval_starts_ahead';
+	end if;
+	return new;
+end $$;
+
+create trigger ad_approval_starts_ahead before insert on ad_approval
+	for each row execute function ad_approval_starts_ahead();
+
+create function ad_approved_has_approval() returns trigger
+language plpgsql as $$
+declare
+	ad_key uuid;
+	ad_status text;
+	has_approval boolean;
+begin
+	if tg_table_name = 'ad' then
+		ad_key := new.id;
+	else
+		ad_key := new.ad_id;
+	end if;
+	select status into ad_status from ad where id = ad_key;
+	select exists (select from ad_approval where ad_id = ad_key) into has_approval;
+	if (ad_status = 'draft' and has_approval) or
+		(ad_status not in ('draft', 'discarded') and not has_approval) then
+		raise exception 'the ad status and approval must agree'
+			using errcode = 'check_violation', constraint = 'ad_approved_has_approval';
+	end if;
+	return null;
+end $$;
+
+create constraint trigger ad_approved_has_approval after insert or update of status on ad
+	deferrable initially deferred for each row execute function ad_approved_has_approval();
+create constraint trigger ad_approved_has_approval after insert on ad_approval
+	deferrable initially deferred for each row execute function ad_approved_has_approval();
+
+create function ad_month_commitment(first_day date) returns numeric
+language sql stable as $$
+	with bounds as (
+		select (first_day + interval '1 month')::date as next_month
+	)
+	select coalesce((
+		select sum(v.lifetime_cap_cents)
+		from ad a join ad_approval p on p.ad_id = a.id
+		join ad_version v on (v.ad_id, v.version) = (p.ad_id, p.version)
+		where a.status in ('approved', 'launching', 'live', 'paused')
+			and v.starts_at < bounds.next_month::timestamp at time zone 'America/Chicago'
+			and v.ends_at > first_day::timestamp at time zone 'America/Chicago'
+	), 0) + coalesce((
+		select sum(latest.spend_cents)
+		from (
+			select distinct on (r.ad_id, r.day) r.spend_cents
+			from ad_spend_reading r join ad a on a.id = r.ad_id
+			where a.status in ('stopped', 'ended', 'failed')
+				and r.day >= first_day and r.day < bounds.next_month
+			order by r.ad_id, r.day, r.read_at desc
+		) latest
+	), 0)
+	from bounds;
+$$;
+
+create function ad_approval_within_ceiling() returns trigger
+language plpgsql security definer as $$
+declare
+	flight record;
+	flight_month date;
+	ceiling bigint;
+	ceilings bigint[] := '{}';
+	months date[] := '{}';
+	missing text[] := '{}';
+	exceeded text[] := '{}';
+begin
+	select starts_at at time zone 'America/Chicago' as starts_at,
+		ends_at at time zone 'America/Chicago' as ends_at
+	into strict flight from ad_version where (ad_id, version) = (new.ad_id, new.version);
+
+	for flight_month in
+		select m::date
+		from generate_series(date_trunc('month', flight.starts_at),
+			date_trunc('month', flight.ends_at), interval '1 month') m
+		where m < flight.ends_at
+		order by m
+	loop
+		-- Lock in calendar order. Only the trigger owner can take these row locks.
+		select ceiling_cents into ceiling from ad_spend_ceiling where month = flight_month for update;
+		if not found then
+			missing := array_append(missing, to_char(flight_month, 'YYYY-MM'));
+		end if;
+		months := array_append(months, flight_month);
+		ceilings := array_append(ceilings, ceiling);
+	end loop;
+	if cardinality(missing) > 0 then
+		raise exception 'the flight needs a ceiling for every month'
+			using errcode = 'check_violation', constraint = 'ad_approval_needs_ceiling',
+				detail = to_json(missing)::text;
+	end if;
+
+	for i in 1..cardinality(months) loop
+		if ad_month_commitment(months[i]) > ceilings[i] then
+			exceeded := array_append(exceeded, to_char(months[i], 'YYYY-MM'));
+		end if;
+	end loop;
+	if cardinality(exceeded) > 0 then
+		raise exception 'the flight would exceed the monthly ceiling'
+			using errcode = 'check_violation', constraint = 'ad_approval_within_ceiling',
+				detail = to_json(exceeded)::text;
+	end if;
+	return null;
+end $$;
+
+create constraint trigger ad_approval_within_ceiling after insert on ad_approval
+	deferrable initially deferred for each row execute function ad_approval_within_ceiling();
+
+do $$ begin
+	execute format('alter function ad_approval_within_ceiling() set search_path = pg_catalog, %I, pg_temp', current_schema());
+end $$;
+
+revoke execute on function ad_status_moves(), ad_never_changes(), ad_version_while_draft(),
+	ad_approval_latest_version(), ad_approval_starts_ahead(), ad_approved_has_approval(),
+	ad_approval_within_ceiling(), ad_month_commitment(date) from public;
+
+grant execute on function ad_month_commitment(date) to engine, engine_reader;
+grant select on ad, ad_version, ad_approval, ad_handoff, ad_control, ad_spend_reading, ad_spend_ceiling to engine, engine_reader;
+grant insert on ad, ad_version, ad_approval, ad_handoff, ad_control, ad_spend_reading to engine;
+grant update (status, reason, launch_claimed_at, launch_claimed_until, final_at) on ad to engine;
+grant update (outcome, settled_at) on ad_control to engine;
+
+insert into job (slug, label) values ('marketing_inquiry', 'Marketing inquiries');
+
+create table inquiry_offer (
+	slug text primary key check (slug ~ '^[a-z][a-z_]{2,39}$'),
+	label text not null unique check (label ~ '^\S(.*\S)?$' and length(label) <= 60),
+	ask text not null check (ask ~ '^\S(.*\S)?$' and length(ask) <= 400),
+	active boolean not null default true
+);
+
+insert into inquiry_offer (slug, label, ask) values
+	('lease_timeline_audit', 'Lease timeline audit', 'Tell us about your lease and we''ll map every date that matters before your renewal window closes.'),
+	('lease_math_review', 'Lease math review', 'Send us the basics and we''ll check the rent, escalations and pass-throughs in your current lease.'),
+	('own_vs_lease_model', 'Own-versus-lease model', 'Tell us about your practice and we''ll model what owning would cost against renewing your lease.');
+
+alter table tracked_link add column offer text references inquiry_offer,
+	add constraint tracked_link_offer_page
+		check (offer is null or destination ~ ('^https://[^/[:space:]]+/inquire/' || code || '$')),
+	add constraint tracked_link_code_offer unique (code, offer);
+
+create table marketing_inquiry (
+	id uuid primary key,
+	received_at timestamptz not null default now(),
+	link_code text not null,
+	post_id uuid not null,
+	offer text not null,
+	name text not null check (name ~ '^\S(.*\S)?$' and length(name) <= 120),
+	email email_address,
+	phone phone_number,
+	practice_name text check (practice_name ~ '^\S(.*\S)?$' and length(practice_name) <= 120),
+	city text check (city ~ '^\S(.*\S)?$' and length(city) <= 80),
+	timing text check (timing in ('within_12_months', 'one_to_three_years', 'over_three_years', 'not_sure')),
+	note text check (note ~ '\S' and length(note) <= 2000),
+	outcome text not null check (outcome in ('new_lead', 'known_contact', 'needs_review')),
+	party_id uuid references party,
+	constraint marketing_inquiry_reachable check (num_nonnulls(email, phone) >= 1),
+	constraint marketing_inquiry_outcome_names_party check ((outcome = 'needs_review') = (party_id is null)),
+	constraint marketing_inquiry_link_for_post foreign key (link_code, post_id) references tracked_link (code, post_id),
+	constraint marketing_inquiry_link_for_offer foreign key (link_code, offer) references tracked_link (code, offer),
+	heard_about text,
+	sms_opt_in boolean not null default false,
+	sms_opt_in_at timestamptz,
+	sms_opt_in_route text,
+	sms_consent_version text,
+	constraint marketing_inquiry_sms_consent_complete check (
+		(not sms_opt_in and sms_opt_in_at is null and sms_opt_in_route is null and sms_consent_version is null)
+		or (sms_opt_in and sms_opt_in_at is not null and sms_opt_in_route is not null and sms_consent_version is not null)
+	)
+);
+
+create index marketing_inquiry_party_time on marketing_inquiry (party_id, received_at) where party_id is not null;
+create index marketing_inquiry_link_time on marketing_inquiry (link_code, received_at);
+
+create function marketing_inquiry_never_changes() returns trigger
+language plpgsql as $$
+begin
+	if tg_op = 'UPDATE' and new.party_id is distinct from old.party_id
+		and to_jsonb(new) - 'party_id' = to_jsonb(old) - 'party_id'
+		and exists (select from merged_party where id = old.party_id and survivor_id = new.party_id
+			and id = nullif(current_setting('engine.merge', true), '')::uuid and created_at = now()) then
+		return new;
+	end if;
+	raise exception 'only a party merge can repoint a marketing inquiry'
+		using errcode = 'check_violation', constraint = 'marketing_inquiry_never_changes';
+end $$;
+
+create trigger marketing_inquiry_never_changes before update or delete on marketing_inquiry
+	for each row execute function marketing_inquiry_never_changes();
+
+create function marketing_inquiry_new_lead_attributed() returns trigger
+language plpgsql as $$
+begin
+	if new.outcome = 'new_lead' and not exists (
+		select from party p join party_role r on r.party_id = p.id
+		join marketing_attribution a on a.party_id = p.id
+		where p.id = new.party_id and p.how_found = 'marketing_post'
+			and r.role = 'lead' and r.stage = 'new' and r.owner_user_id is null
+			and a.how = 'tracked_link' and a.link_code = new.link_code and a.post_id = new.post_id
+	) or new.outcome = 'known_contact' and exists (
+		-- The audit transaction ID survives updates to the party and inserts inside savepoints.
+		select from change where table_name = 'party' and record = jsonb_build_object('id', new.party_id)
+			and action = 'insert' and saved_in = pg_current_xact_id()
+	) then
+		raise exception 'a new marketing lead needs matching attribution and a known contact must already exist'
+			using errcode = 'check_violation', constraint = 'marketing_inquiry_new_lead_attributed';
+	end if;
+	return null;
+end $$;
+
+create constraint trigger marketing_inquiry_new_lead_attributed after insert on marketing_inquiry
+	deferrable initially deferred for each row when (new.party_id is not null)
+	execute function marketing_inquiry_new_lead_attributed();
+
+create table marketing_inquiry_seen (
+	inquiry_id uuid primary key references marketing_inquiry,
+	seen_by_user_id uuid not null references app_user,
+	seen_at timestamptz not null default now()
+);
+
+do $$ begin
+	execute format('alter function marketing_inquiry_never_changes() set search_path = pg_catalog, %I, pg_temp', current_schema());
+	execute format('alter function marketing_inquiry_new_lead_attributed() set search_path = pg_catalog, %I, pg_temp', current_schema());
+end $$;
+
+revoke execute on function marketing_inquiry_never_changes(), marketing_inquiry_new_lead_attributed() from public;
+grant select on inquiry_offer, marketing_inquiry, marketing_inquiry_seen to engine, engine_reader;
+grant insert on marketing_inquiry, marketing_inquiry_seen to engine;
+grant update (party_id) on marketing_inquiry to engine;
+
+create function marketing_week(owner_user_id uuid, week_start date) returns jsonb
+language sql stable security definer as $$
+	with bounds as (
+		select week_start::timestamp at time zone 'America/Chicago' as starts_at,
+			(week_start + 7)::timestamp at time zone 'America/Chicago' as ends_at,
+			(week_start - 7)::timestamp at time zone 'America/Chicago' as last_week_at,
+			(week_start - 28)::timestamp at time zone 'America/Chicago' as four_weeks_at,
+			now() as as_of
+	), active as (
+		select p.* from post p where status not in ('cancelled', 'failed')
+	), planned as (
+		select p.* from active p cross join bounds b where p.scheduled_at >= b.starts_at and p.scheduled_at < b.ends_at
+	), recent as (
+		select p.* from post p cross join bounds b
+		where p.scheduled_at >= b.four_weeks_at and p.scheduled_at < least(b.as_of, b.ends_at)
+	), last_week as (
+		select p.id, p.social_account_id, p.idea_id, p.design_template_id, p.platform, p.format,
+			p.scheduled_at, p.published_at, p.status, p.reason
+		from post p cross join bounds b where p.scheduled_at >= b.last_week_at and p.scheduled_at < b.starts_at
+	), weekly_readings as (
+		select d.id, jsonb_object_agg(d.metric, jsonb_build_object(
+			'value', d.value, 'not_measured_reason', d.not_measured_reason, 'taken_at', d.taken_at, 'source', d.source
+		)) as readings
+		from bounds b cross join lateral post_day_7(b.as_of) d join last_week p on p.id = d.id
+		group by d.id
+	), template_locks as (
+		select p.id as post_id, p.social_account_id, p.design_template_id, p.scheduled_at,
+			p.scheduled_at - interval '504 hours' as locked_after, p.scheduled_at + interval '504 hours' as locked_until
+		from active p cross join bounds b where p.design_template_id is not null
+			and p.scheduled_at > b.starts_at - interval '504 hours' and p.scheduled_at < b.ends_at + interval '504 hours'
+	), format_locks as (
+		select social_account_id, format from planned group by social_account_id, format having count(*) >= 2
+	), image_locks as (
+		select distinct m.document_id, p.platform from planned p join post_media m on m.post_id = p.id
+		where m.content_type in ('image/jpeg', 'image/png')
+	), idea_locks as (
+		select idea_id, array_agg(distinct platform order by platform) as platforms
+		from planned where idea_id is not null group by idea_id having count(distinct platform) >= 2
+	), hook_locks as (
+		select p.id as post_id, p.social_account_id, p.scheduled_at, i.hook
+		from (
+			select id, social_account_id, scheduled_at, idea_id from planned
+			union all
+			(select distinct on (p.social_account_id) p.id, p.social_account_id, p.scheduled_at, p.idea_id
+				from active p cross join bounds b where p.scheduled_at < b.starts_at
+				order by p.social_account_id, p.scheduled_at desc, p.id desc)
+			union all
+			(select distinct on (p.social_account_id) p.id, p.social_account_id, p.scheduled_at, p.idea_id
+				from active p cross join bounds b where p.scheduled_at >= b.ends_at
+				order by p.social_account_id, p.scheduled_at, p.id)
+		) p left join idea i on i.id = p.idea_id
+	), source_usage as (
+		select s.item_id, s.spike_key, count(*) as posts,
+			count(*) filter (where p.scheduled_at >= b.starts_at and p.scheduled_at < b.ends_at) as week_posts,
+			count(distinct date_trunc('week', p.scheduled_at at time zone 'America/Chicago')) as weeks
+		from active p join idea_source s on s.idea_id = p.idea_id cross join bounds b
+		group by s.item_id, s.spike_key
+	), weekly_targets as (
+		select count(*) as posts,
+			count(*) filter (where t.introduced_on between
+				(p.scheduled_at at time zone 'America/Chicago')::date - 60
+				and (p.scheduled_at at time zone 'America/Chicago')::date) as recent_template_posts,
+			count(*) filter (where i.is_exploration) as exploration_posts
+		from planned p left join design_template t on t.id = p.design_template_id left join idea i on i.id = p.idea_id
+	), covered as (
+		select s.practice_type, s.practice_stage, s.market_id from post p
+		join idea_scope s on s.idea_id = p.idea_id cross join bounds b
+		where p.published_at >= b.four_weeks_at and p.published_at < b.starts_at
+	), visible_knowledge as (
+		select i.id as item_id, i.kind, i.private_to_user_id
+		from knowledge_item i where i.private_to_user_id is null or i.private_to_user_id = owner_user_id
+	), current_revisions as (
+		select distinct on (r.item_id) r.item_id, r.version, r.status, r.expires_on
+		from visible_knowledge k join knowledge_revision r using (item_id)
+		where r.status in ('approved', 'retired') and r.effective_on <= week_start
+		order by r.item_id, r.version desc
+	), live_revisions as (
+		select r.item_id, r.version from current_revisions r
+		where r.status = 'approved' and (r.expires_on is null or r.expires_on > week_start)
+			and exists (select from knowledge_source s where (s.item_id, s.version) = (r.item_id, r.version)
+				and knowledge_source_accessible_to(owner_user_id, s.activity_id, s.document_id, s.deal_id))
+	), marketing_revisions as (
+		select k.*, r.version, r.title, r.notes, r.status, r.changed_at, r.expires_on
+		from visible_knowledge k join knowledge_revision r using (item_id)
+		where exists (
+			select from knowledge_revision_topic t where (t.item_id, t.version) = (r.item_id, r.version)
+			and t.topic in ('marketing_voice', 'marketing_playbook', 'marketing_claims', 'marketing_visuals', 'marketing_learning')
+		)
+	), edits as (
+		select r.post_id, r.text_version, r.changed_at, before.body as before, after.body as after
+		from post_review r
+		join post_text before on (before.post_id, before.version) = (r.post_id, r.text_version - 1)
+		join post_text after on (after.post_id, after.version) = (r.post_id, r.text_version)
+		cross join bounds b
+		where r.outcome = 'edited' and r.changed_by_user_id = owner_user_id
+			and r.changed_at >= b.as_of - interval '672 hours' and r.changed_at <= b.as_of
+	), recurring_findings as (
+		select f.finding, count(distinct q.post_id) as posts
+		from recent p join social_account a on a.id = p.social_account_id
+		join party account_owner on account_owner.id = a.owner_party_id
+		join post_quality_check q on q.post_id = p.id
+		cross join lateral jsonb_array_elements(case jsonb_typeof(q.findings)
+			when 'array' then q.findings else '[]' end) f(finding)
+		where q.check_kind = 'ai_writing_detector' and q.result = 'flagged'
+			and (account_owner.kind = 'company' or a.owner_party_id = owner_user_id)
+		group by f.finding having count(distinct q.post_id) > 1
+	)
+	select jsonb_build_object(
+		'posts', (select coalesce(jsonb_agg(to_jsonb(p) || jsonb_build_object('day_7', d.readings)
+			order by p.scheduled_at, p.id), '[]')
+			from last_week p left join weekly_readings d using (id)),
+		'day_7', posts_at_day_7(b.as_of) || marketing_day_7_averages(b.as_of),
+		'rotation', jsonb_build_object(
+			'locks', (
+				select jsonb_agg(jsonb_build_object('rule_id', r.id, 'description', r.description, 'locked', coalesce(
+					case r.id
+						when 1 then (select jsonb_agg(l order by social_account_id, design_template_id, scheduled_at, post_id) from template_locks l)
+						when 2 then (select jsonb_agg(l order by social_account_id, format) from format_locks l)
+						when 3 then (select jsonb_agg(l order by document_id, platform) from image_locks l)
+						when 4 then (select jsonb_agg(l order by idea_id) from idea_locks l)
+						when 5 then (select jsonb_agg(l order by social_account_id, scheduled_at, post_id) from hook_locks l where hook is not null)
+						when 6 then (select jsonb_agg(l order by item_id, spike_key) from source_usage l where posts >= 3 or week_posts = 2)
+					end, '[]')) order by r.id) from rotation_rule r where r.id <= 6
+			),
+			'fatigued_templates', (select coalesce(jsonb_agg(id order by id), '[]')
+				from (select distinct design_template_id as id from template_locks where scheduled_at < b.starts_at) t),
+			'targets', (
+				select jsonb_build_array(
+					jsonb_build_object('rule_id', 7, 'target', 1, 'posts', recent_template_posts,
+						'met', recent_template_posts >= 1),
+					jsonb_build_object('rule_id', 8, 'target', 0.20, 'posts', exploration_posts, 'total_posts', posts,
+						'actual', round(exploration_posts::numeric / nullif(posts, 0), 4),
+						'met', exploration_posts::numeric / nullif(posts, 0) >= 0.20)
+				) from weekly_targets
+			)
+		),
+		'cold', jsonb_build_object(
+			'practice_types', (select coalesce(jsonb_agg(slug order by slug), '[]') from practice_type t
+				where not exists (select from covered c where c.practice_type = t.slug)),
+			'practice_stages', (select coalesce(jsonb_agg(slug order by slug), '[]') from practice_stage t
+				where not exists (select from covered c where c.practice_stage = t.slug)),
+			'markets', (select coalesce(jsonb_agg(jsonb_build_object('id', id, 'name', name) order by name, id), '[]') from market t
+				where not exists (select from covered c where c.market_id = t.id))
+		),
+		'fuel', (select coalesce(jsonb_agg(r order by r.item_id, r.version), '[]') from marketing_revisions r
+			join live_revisions approved using (item_id, version)
+			where not exists (select from knowledge_supersession s join live_revisions replacement using (item_id, version)
+				where s.supersedes_item_id = r.item_id)
+			and not exists (select from idea_source s where s.item_id = r.item_id)),
+		'lessons', jsonb_build_object(
+			'revisions', (select coalesce(jsonb_agg(r order by r.changed_at desc, r.item_id, r.version), '[]')
+				from marketing_revisions r where r.kind = 'lesson' and r.status in ('proposed', 'approved')
+					and (r.expires_on is null or r.expires_on > knowledge_business_day())
+					and r.changed_at >= b.as_of - interval '672 hours' and r.changed_at <= b.as_of),
+			'edits', (select coalesce(jsonb_agg(e order by e.changed_at desc, e.post_id, e.text_version), '[]') from edits e),
+			'cancellations', (select coalesce(jsonb_agg(jsonb_build_object('post_id', id, 'reason', reason)
+				order by scheduled_at, id), '[]') from recent where status = 'cancelled'),
+			'recurring_detector_findings', (select coalesce(jsonb_agg(f order by f.posts desc, f.finding), '[]')
+				from recurring_findings f)
+		),
+		'demand', jsonb_build_object(
+			'links', (select coalesce(jsonb_agg((to_jsonb(l) - 'offer') || jsonb_build_object('human_clicks', (
+				select count(*) from link_click c where c.code = l.code and not c.is_bot
+					and c.clicked_at >= b.as_of - interval '720 hours' and c.clicked_at <= b.as_of
+			)) order by l.code), '[]') from tracked_link l),
+			'attributions', (select coalesce(jsonb_agg(a order by a.post_id, a.party_id), '[]') from marketing_attribution a),
+			'inquiries', (select coalesce(jsonb_agg(jsonb_build_object(
+				'link_code', i.link_code, 'post_id', i.post_id, 'ad_id', l.ad_id,
+				'outcome', i.outcome, 'received_at', i.received_at
+			) order by i.received_at, i.id), '[]')
+			from marketing_inquiry i join tracked_link l on l.code = i.link_code
+			where i.received_at >= b.starts_at and i.received_at < b.ends_at)
+		),
+		'stale_sources', (
+			select coalesce(jsonb_agg(source order by source), '[]')
+			from (values ('meta_insights'), ('linkedin_chrome')) s(source)
+			where not exists (select from metric_sync m where m.source = s.source and m.outcome in ('ok', 'partial')
+				and (m.owner_party_id is null or (s.source = 'linkedin_chrome' and m.owner_party_id = owner_user_id))
+				and m.finished_at >= b.as_of - interval '48 hours' and m.finished_at <= b.as_of)
+		)
+	) from bounds b
+	where owner_user_id = nullif(current_setting('engine.user_id', true), '')::uuid
+		or current_setting('engine.job', true) = 'intake';
+$$;
+
+do $$ begin
+	execute format('alter function marketing_week(uuid,date) set search_path = pg_catalog, %I, pg_temp', current_schema());
+end $$;
+
+revoke execute on function marketing_week(uuid,date) from public;
+grant execute on function marketing_week(uuid,date) to engine, engine_reader;
+-- Marketing Brain ranks each channel's mature posts from the same day-7 readings.
+grant execute on function post_day_7(timestamptz) to engine_reader;
+
+-- A partner can pause a post or ask for a slide to be redrawn; either keeps it drafted until a partner approves it again.
+alter table post add column paused_at timestamptz,
+	add constraint post_paused_is_drafted check (paused_at is null or status = 'drafted');
+
+create table post_visual_revision (
+	id uuid primary key default gen_random_uuid(),
+	post_id uuid not null,
+	position smallint not null,
+	document_id uuid not null references document,
+	status text not null default 'open' check (status in ('open', 'resolved')),
+	note text check (note ~ '\S'),
+	annotations jsonb not null default '[]'
+		check (jsonb_typeof(annotations) = 'array' and jsonb_array_length(annotations) <= 30),
+	replaced_document_id uuid references document,
+	requested_by_user_id uuid not null references app_user,
+	requested_at timestamptz not null default now(),
+	resolved_at timestamptz,
+	changed_by_user_id uuid references app_user,
+	changed_by_job text references job,
+	changed_for_user_id uuid references app_user,
+	changed_at timestamptz not null,
+	constraint post_visual_revision_says_what check (note is not null or jsonb_array_length(annotations) > 0),
+	constraint post_visual_revision_resolved_at check ((status = 'resolved') = (resolved_at is not null)),
+	constraint post_visual_revision_replacement_resolves check (replaced_document_id is null or status = 'resolved'),
+	constraint post_visual_revision_changed_by_a_user_or_a_job check (num_nonnulls(changed_by_user_id, changed_by_job) = 1
+		and (changed_by_job is not null or changed_for_user_id is null)),
+	foreign key (post_id, position) references post_media
+);
+
+create unique index post_visual_revision_one_open on post_visual_revision (post_id, position) where status = 'open';
+create index post_visual_revision_post_time on post_visual_revision (post_id, requested_at desc);
+
+create trigger stamp_change before insert or update on post_visual_revision
+	for each row execute function stamp_change();
+create trigger record_change after insert or update or delete on post_visual_revision
+	for each row execute function record_change('id');
+
+create function post_visual_revision_holds_post() returns trigger
+language plpgsql as $$
+declare
+	held uuid;
+begin
+	if tg_table_name = 'post' then
+		held := new.id;
+	else
+		held := new.post_id;
+	end if;
+	if exists (select from post p where p.id = held and p.status in ('scheduled', 'publishing', 'published')
+		and exists (select from post_visual_revision r where r.post_id = p.id and r.status = 'open')) then
+		raise exception 'a post with an open visual revision stays drafted'
+			using errcode = 'check_violation', constraint = 'post_visual_revision_holds_post';
+	end if;
+	return null;
+end $$;
+
+create constraint trigger post_visual_revision_holds_post after insert or update on post
+	deferrable initially deferred for each row when (new.status in ('scheduled', 'publishing', 'published'))
+	execute function post_visual_revision_holds_post();
+create constraint trigger post_visual_revision_holds_post after insert or update on post_visual_revision
+	deferrable initially deferred for each row when (new.status = 'open')
+	execute function post_visual_revision_holds_post();
+
+grant update (paused_at, scheduled_at) on post to engine;
+grant update (document_id, content_type) on post_media to engine;
+grant delete on post_handoff to engine;
+grant select, insert, delete on post_visual_revision to engine;
+grant update (document_id, status, note, annotations, replaced_document_id, requested_by_user_id, requested_at, resolved_at)
+	on post_visual_revision to engine;
+grant select on post_visual_revision to engine_reader;
+
+create table territory_radar_run (
+	id uuid primary key default gen_random_uuid(),
+	run_key uuid not null unique,
+	collector_version text not null,
+	started_at timestamptz not null,
+	finished_at timestamptz not null,
+	received_at timestamptz not null default now(),
+	request_hash text not null check (request_hash ~ '^[0-9a-f]{64}$'),
+	items_received integer not null check (items_received between 0 and 2000)
+);
+
+create index territory_radar_run_finished on territory_radar_run (finished_at desc, id desc);
+
+create table territory_radar_source (
+	id text primary key,
+	name text not null,
+	jurisdiction text,
+	adapter text check (adapter in ('civicclerk', 'nwfwmd-json', 'arcgis-rest', 'rss', 'html-index', 'shpda-http')),
+	url text check (url ~ '^https?://'),
+	params jsonb not null default '{}' check (jsonb_typeof(params) = 'object'),
+	corridors text[] not null default '{}' check (
+		corridors <@ array['pensacola', 'santa-rosa', 'okaloosa', 'south-walton', 'bay',
+			'eastern-shore', 'south-baldwin', 'mobile', 'tallahassee', 'dothan']
+	),
+	signal_tier smallint check (signal_tier between 1 and 5),
+	default_confidence text check (default_confidence in ('official', 'reported', 'rumor')),
+	access text not null check (access in ('open', 'gated')),
+	enabled boolean not null,
+	open_alternative text,
+	last_run_id uuid references territory_radar_run (id),
+	last_status text check (last_status in ('ok', 'failed', 'skipped')),
+	last_ok_at timestamptz,
+	last_error_kind text check (last_error_kind in ('blocked', 'timeout', 'shape_changed', 'truncated', 'http_error')),
+	items_last_run integer check (items_last_run >= 0),
+	constraint territory_radar_source_gated_stays_off check (access <> 'gated' or not enabled),
+	constraint territory_radar_source_open_config check (
+		access <> 'open' or (adapter is not null and url is not null and jurisdiction is not null
+			and cardinality(corridors) > 0 and signal_tier is not null and default_confidence is not null)
+	),
+	constraint territory_radar_source_gated_alternative check (access <> 'gated' or open_alternative is not null)
+);
+
+create table territory_radar_item (
+	id uuid primary key default gen_random_uuid(),
+	fingerprint text not null unique check (fingerprint ~ '^[0-9a-f]{64}$'),
+	story_key text not null check (story_key ~ '^[0-9a-f]{64}$'),
+	source_id text not null references territory_radar_source (id),
+	first_run_id uuid not null references territory_radar_run (id),
+	last_run_id uuid not null references territory_radar_run (id),
+	external_id text not null,
+	corridor text not null check (corridor in ('pensacola', 'santa-rosa', 'okaloosa', 'south-walton', 'bay',
+		'eastern-shore', 'south-baldwin', 'mobile', 'tallahassee', 'dothan')),
+	market_id uuid references market (id),
+	jurisdiction text not null,
+	category text not null check (category in ('medical', 'mixed_use', 'restaurant', 'retail', 'hospitality',
+		'multifamily', 'industrial', 'office', 'infrastructure', 'land_sale', 'other')),
+	stage text not null check (stage in ('rumored', 'announced', 'pre_application', 'filed', 'hearing_scheduled',
+		'approved', 'permitted', 'under_construction', 'land_sold', 'withdrawn')),
+	previous_stage text check (previous_stage in ('rumored', 'announced', 'pre_application', 'filed', 'hearing_scheduled',
+		'approved', 'permitted', 'under_construction', 'land_sold', 'withdrawn')),
+	stage_changed_at timestamptz,
+	signal_tier smallint not null check (signal_tier between 1 and 5),
+	confidence text not null check (confidence in ('official', 'reported', 'rumor')),
+	relevance smallint not null check (relevance between 0 and 100),
+	title text not null check (char_length(title) between 1 and 200),
+	summary text not null check (char_length(summary) <= 1000),
+	location_text text check (char_length(location_text) <= 200),
+	source_url text not null check (source_url ~ '^https?://'),
+	source_name text not null,
+	published_at timestamptz,
+	detected_at timestamptz not null,
+	updated_at timestamptz not null,
+	constraint territory_radar_item_stage_change_whole check ((previous_stage is null) = (stage_changed_at is null))
+);
+
+create index territory_radar_item_detected on territory_radar_item (detected_at desc, id desc);
+create index territory_radar_item_changed on territory_radar_item (stage_changed_at) where stage_changed_at is not null;
+create index territory_radar_item_story on territory_radar_item (story_key);
+create index territory_radar_item_title_trgm on territory_radar_item using gin (title public.gin_trgm_ops);
+
+create table territory_radar_snapshot (
+	id uuid primary key default gen_random_uuid(),
+	week_of date not null unique check (extract(isodow from week_of) = 1),
+	composed_at timestamptz not null,
+	latest_run_id uuid references territory_radar_run (id),
+	payload jsonb not null check (jsonb_typeof(payload) = 'object'),
+	item_count integer not null check (item_count >= 0)
+);
+
+create table territory_radar_delivery (
+	snapshot_id uuid not null references territory_radar_snapshot (id),
+	user_id uuid not null,
+	is_account_partner boolean not null generated always as (true) stored,
+	status text not null check (status in ('sending', 'sent', 'failed')),
+	attempts smallint not null check (attempts between 1 and 3),
+	claimed_at timestamptz not null,
+	sent_at timestamptz,
+	failure_kind text,
+	primary key (snapshot_id, user_id),
+	foreign key (user_id, is_account_partner) references app_user (id, is_account_partner),
+	constraint territory_radar_delivery_sent_evidence check ((status = 'sent') = (sent_at is not null)),
+	constraint territory_radar_delivery_failure_evidence check ((status = 'failed') = (failure_kind is not null))
+);
+
+create table territory_radar_partner_state (
+	item_id uuid not null references territory_radar_item (id) on delete cascade,
+	user_id uuid not null,
+	is_account_partner boolean not null generated always as (true) stored,
+	state text not null check (state in ('watching', 'pinned', 'dismissed')),
+	updated_at timestamptz not null,
+	primary key (item_id, user_id),
+	foreign key (user_id, is_account_partner) references app_user (id, is_account_partner)
+);
+
+create index territory_radar_partner_state_user on territory_radar_partner_state (user_id, state, item_id);
+
+insert into job (slug, label) values
+	('territory_radar', 'Territory Radar collector'),
+	('territory_radar_mail', 'Territory Radar Monday email');
+
+grant select on territory_radar_run, territory_radar_source, territory_radar_item,
+	territory_radar_snapshot, territory_radar_delivery, territory_radar_partner_state to engine, engine_reader;
+grant insert on territory_radar_run, territory_radar_item, territory_radar_snapshot,
+	territory_radar_delivery, territory_radar_partner_state to engine;
+grant update (last_run_id, last_status, last_ok_at, last_error_kind, items_last_run)
+	on territory_radar_source to engine;
+grant update (story_key, last_run_id, corridor, market_id, jurisdiction, category, stage,
+	previous_stage, stage_changed_at, signal_tier, confidence, relevance, title, summary,
+	location_text, source_url, source_name, published_at, updated_at) on territory_radar_item to engine;
+grant update (status, attempts, claimed_at, sent_at, failure_kind) on territory_radar_delivery to engine;
+grant update (state, updated_at) on territory_radar_partner_state to engine;
+grant delete on territory_radar_partner_state to engine;
+
+insert into territory_radar_source
+	(id, name, jurisdiction, adapter, url, params, corridors, signal_tier, default_confidence, access, enabled)
+values
+	('civicclerk-pensacolafl', 'City of Pensacola meetings', 'City of Pensacola', 'civicclerk', 'https://pensacolafl.api.civicclerk.com/v1/Events', '{"tenant":"pensacolafl","category_ids":[26,27,28,31,32,35,36,37,38,50,51,56,60,64]}', array['pensacola'], 1, 'official', 'open', true),
+	('civicclerk-escambiacofl', 'Escambia County meetings', 'Escambia County', 'civicclerk', 'https://escambiacofl.api.civicclerk.com/v1/Events', '{"tenant":"escambiacofl","category_ids":[26,32,36,39,41]}', array['pensacola'], 1, 'official', 'open', true),
+	('civicclerk-santarosacofl', 'Santa Rosa County meetings', 'Santa Rosa County', 'civicclerk', 'https://santarosacofl.api.civicclerk.com/v1/Events', '{"tenant":"santarosacofl","category_ids":[26,27,28]}', array['santa-rosa'], 1, 'official', 'open', true),
+	('civicclerk-miltonfl', 'City of Milton meetings', 'City of Milton', 'civicclerk', 'https://miltonfl.api.civicclerk.com/v1/Events', '{"tenant":"miltonfl","category_ids":[24,27,28,30,32]}', array['santa-rosa'], 1, 'official', 'open', true),
+	('civicclerk-crestviewfl', 'City of Crestview meetings', 'City of Crestview', 'civicclerk', 'https://crestviewfl.api.civicclerk.com/v1/Events', '{"tenant":"crestviewfl","category_ids":[24,27,28]}', array['okaloosa'], 1, 'official', 'open', true),
+	('civicclerk-destinfl', 'City of Destin meetings', 'City of Destin', 'civicclerk', 'https://destinfl.api.civicclerk.com/v1/Events', '{"tenant":"destinfl","category_ids":[27,29,34,36,43]}', array['okaloosa'], 1, 'official', 'open', true),
+	('civicclerk-daphneal', 'City of Daphne meetings', 'City of Daphne', 'civicclerk', 'https://daphneal.api.civicclerk.com/v1/Events', '{"tenant":"daphneal","category_ids":[26,32,33]}', array['eastern-shore'], 1, 'official', 'open', true),
+	('civicclerk-fairhopeal', 'City of Fairhope meetings', 'City of Fairhope', 'civicclerk', 'https://fairhopeal.api.civicclerk.com/v1/Events', '{"tenant":"fairhopeal","category_ids":[26,27,28]}', array['eastern-shore'], 1, 'official', 'open', true),
+	('civicclerk-orangebeachal', 'City of Orange Beach meetings', 'City of Orange Beach', 'civicclerk', 'https://orangebeachal.api.civicclerk.com/v1/Events', '{"tenant":"orangebeachal","category_ids":[26,27,30]}', array['south-baldwin'], 1, 'official', 'open', true),
+	('civicclerk-mobileal', 'City of Mobile meetings', 'City of Mobile', 'civicclerk', 'https://mobileal.api.civicclerk.com/v1/Events', '{"tenant":"mobileal","category_ids":[26]}', array['mobile'], 1, 'official', 'open', true),
+	('civicclerk-tallahasseefl', 'Tallahassee-Leon County meetings', 'Tallahassee-Leon County', 'civicclerk', 'https://tallahasseefl.api.civicclerk.com/v1/Events', '{"tenant":"tallahasseefl","category_ids":[28,29,30,33,34]}', array['tallahassee'], 1, 'official', 'open', true),
+	('nwfwmd-notices-of-receipt', 'NWFWMD Notices of Receipt', 'Northwest Florida Water Management District', 'nwfwmd-json', 'https://permitting.sjrwmd.com/restapi-nw/api/custom/search/NWRcptNoticesList/', '{}', array['pensacola', 'santa-rosa', 'okaloosa', 'south-walton', 'bay', 'tallahassee'], 2, 'official', 'open', true),
+	('fdep-erp-nwd', 'FDEP Environmental Resource Permits, NW District', 'Florida Department of Environmental Protection', 'arcgis-rest', 'https://ca.dep.state.fl.us/arcgis/rest/services/OpenData/ERP/MapServer/1/query', '{"layer_url":"https://ca.dep.state.fl.us/arcgis/rest/services/OpenData/ERP/MapServer/1/query","where":"DISTRICT = ''NWD'' AND RECEIVED_DATE >= CURRENT_TIMESTAMP - INTERVAL ''14'' DAY","out_fields":["OBJECTID","APPLICATION_ID","PERMIT_ID","PROJECT_NAME","PERMIT_TYPE","PERMIT_STATUS","STREET_ADDRESS","CITY","ZIP5","RECEIVED_DATE","DOCUMENTS"],"page_size":500,"cap_records":2000}', array['pensacola', 'santa-rosa', 'okaloosa', 'south-walton', 'bay', 'tallahassee'], 2, 'official', 'open', true),
+	('shpda-con-announcements', 'Alabama SHPDA CON announcements and CONRB meetings', 'Alabama State Health Planning and Development Agency', 'shpda-http', 'http://shpda.alabama.gov/Announcements/certificateofneed/conannouncements.aspx', '{}', array['eastern-shore', 'south-baldwin', 'mobile', 'dothan'], 2, 'official', 'open', true),
+	('floridagio-cadastral', 'Florida Statewide Cadastral', 'Florida', 'arcgis-rest', 'https://services9.arcgis.com/Gh9awoU677aKree0/arcgis/rest/services/Florida_Statewide_Cadastral/FeatureServer/0/query', '{"layer_url":"https://services9.arcgis.com/Gh9awoU677aKree0/arcgis/rest/services/Florida_Statewide_Cadastral/FeatureServer/0/query","where":"CO_NO IN (13, 27, 47, 56, 67, 76) AND DOR_UC IN (''0010'', ''0050'', ''0051'', ''0052'', ''0053'', ''0054'', ''0055'', ''0056'', ''0057'', ''0058'', ''0059'', ''0060'', ''0061'', ''0062'', ''0063'', ''0064'', ''0065'', ''0066'', ''0067'', ''0068'', ''0069'') AND SALE_YR1 = EXTRACT(YEAR FROM CURRENT_DATE)","out_fields":["OBJECTID","CO_NO","PARCEL_ID","DOR_UC","SALE_YR1","SALE_MO1","SALE_PRC1","PHY_ADDR1","PHY_CITY","PHY_ZIPCD","LND_SQFOOT"],"page_size":200,"cap_records":1000}', array['pensacola', 'santa-rosa', 'okaloosa', 'south-walton', 'bay', 'tallahassee'], 3, 'official', 'open', true),
+	('rss-ricksblog', 'Rick''s Blog', 'Rick''s Blog', 'rss', 'https://ricksblog.biz/feed/', '{"strip_publisher":false}', array['pensacola', 'santa-rosa'], 4, 'reported', 'open', true),
+	('rss-inweekly', 'Inweekly', 'Inweekly', 'rss', 'https://inweekly.net/feed/', '{"strip_publisher":false}', array['pensacola'], 4, 'reported', 'open', true),
+	('rss-getthecoast', 'Get The Coast', 'Get The Coast', 'rss', 'https://getthecoast.com/feed/', '{"strip_publisher":false}', array['santa-rosa', 'okaloosa', 'south-walton'], 4, 'reported', 'open', true),
+	('rss-northescambia', 'NorthEscambia.com', 'NorthEscambia.com', 'rss', 'https://www.northescambia.com/feed', '{"strip_publisher":false}', array['pensacola'], 4, 'reported', 'open', true),
+	('rss-850business', '850 Business Magazine', '850 Business Magazine', 'rss', 'https://www.850businessmagazine.com/feed/', '{"strip_publisher":false}', array['pensacola', 'santa-rosa', 'okaloosa', 'south-walton', 'bay'], 4, 'reported', 'open', true),
+	('rss-wkrg', 'WKRG', 'WKRG', 'rss', 'https://www.wkrg.com/feed/', '{"strip_publisher":false}', array['mobile', 'eastern-shore', 'south-baldwin'], 4, 'reported', 'open', true),
+	('rss-fox10', 'FOX10', 'FOX10', 'rss', 'https://www.fox10tv.com/arc/outboundfeeds/rss/?outputType=xml', '{"strip_publisher":false}', array['mobile', 'eastern-shore', 'south-baldwin'], 4, 'reported', 'open', true),
+	('rss-alcom-business', 'AL.com business', 'AL.com business', 'rss', 'https://www.al.com/arc/outboundfeeds/rss/category/business/', '{"strip_publisher":false}', array['mobile', 'eastern-shore', 'south-baldwin'], 4, 'reported', 'open', true),
+	('rss-tallahasseereports', 'Tallahassee Reports', 'Tallahassee Reports', 'rss', 'https://www.tallahasseereports.com/feed/', '{"strip_publisher":false}', array['tallahassee'], 4, 'reported', 'open', true),
+	('rss-mobilechamber', 'Mobile Chamber', 'Mobile Chamber', 'rss', 'https://www.mobilechamber.com/feed/', '{"strip_publisher":false}', array['mobile'], 4, 'reported', 'open', true),
+	('rss-naipensacola', 'NAI Pensacola', 'NAI Pensacola', 'rss', 'https://naipensacola.com/feed/', '{"strip_publisher":false}', array['pensacola', 'santa-rosa', 'okaloosa'], 5, 'reported', 'open', true),
+	('gnews-pnj', 'pnj.com via Google News', 'pnj.com', 'rss', 'https://news.google.com/rss/search?q=site:pnj.com+when:30d&hl=en-US&gl=US&ceid=US:en', '{"strip_publisher":true}', array['pensacola', 'santa-rosa'], 4, 'reported', 'open', true),
+	('gnews-nwfdailynews', 'nwfdailynews.com via Google News', 'nwfdailynews.com', 'rss', 'https://news.google.com/rss/search?q=site:nwfdailynews.com+when:30d&hl=en-US&gl=US&ceid=US:en', '{"strip_publisher":true}', array['okaloosa', 'south-walton'], 4, 'reported', 'open', true),
+	('gnews-newsherald', 'newsherald.com via Google News', 'newsherald.com', 'rss', 'https://news.google.com/rss/search?q=site:newsherald.com+when:30d&hl=en-US&gl=US&ceid=US:en', '{"strip_publisher":true}', array['bay'], 4, 'reported', 'open', true),
+	('gnews-destinlog', 'thedestinlog.com via Google News', 'thedestinlog.com', 'rss', 'https://news.google.com/rss/search?q=site:thedestinlog.com+when:30d&hl=en-US&gl=US&ceid=US:en', '{"strip_publisher":true}', array['okaloosa', 'south-walton'], 4, 'reported', 'open', true),
+	('gnews-tallahassee', 'tallahassee.com via Google News', 'tallahassee.com', 'rss', 'https://news.google.com/rss/search?q=site:tallahassee.com+when:30d&hl=en-US&gl=US&ceid=US:en', '{"strip_publisher":true}', array['tallahassee'], 4, 'reported', 'open', true),
+	('gnews-dothaneagle', 'dothaneagle.com via Google News', 'dothaneagle.com', 'rss', 'https://news.google.com/rss/search?q=site:dothaneagle.com+when:30d&hl=en-US&gl=US&ceid=US:en', '{"strip_publisher":true}', array['dothan'], 4, 'reported', 'open', true),
+	('gnews-midbaynews', 'midbaynews.com via Google News', 'midbaynews.com', 'rss', 'https://news.google.com/rss/search?q=site:midbaynews.com+when:30d&hl=en-US&gl=US&ceid=US:en', '{"strip_publisher":true}', array['okaloosa'], 4, 'reported', 'open', true),
+	('gnews-businessalabama', 'businessalabama.com via Google News', 'businessalabama.com', 'rss', 'https://news.google.com/rss/search?q=site:businessalabama.com+when:30d&hl=en-US&gl=US&ceid=US:en', '{"strip_publisher":true}', array['mobile', 'eastern-shore', 'south-baldwin', 'dothan'], 4, 'reported', 'open', true),
+	('gnews-lagniappe', 'lagniappemobile.com via Google News', 'lagniappemobile.com', 'rss', 'https://news.google.com/rss/search?q=site:lagniappemobile.com+when:30d&hl=en-US&gl=US&ceid=US:en', '{"strip_publisher":true}', array['mobile', 'eastern-shore'], 4, 'reported', 'open', true),
+	('gnews-gulfcoastmedia', 'gulfcoastmedia.com via Google News', 'gulfcoastmedia.com', 'rss', 'https://news.google.com/rss/search?q=site:gulfcoastmedia.com+when:30d&hl=en-US&gl=US&ceid=US:en', '{"strip_publisher":true}', array['eastern-shore', 'south-baldwin'], 4, 'reported', 'open', true),
+	('gnews-floridatrend', 'floridatrend.com via Google News', 'floridatrend.com', 'rss', 'https://news.google.com/rss/search?q=site:floridatrend.com+when:30d&hl=en-US&gl=US&ceid=US:en', '{"strip_publisher":true}', array['pensacola', 'santa-rosa', 'okaloosa', 'south-walton', 'bay', 'tallahassee'], 4, 'reported', 'open', true),
+	('gnews-850business', '850businessmagazine.com via Google News', '850businessmagazine.com', 'rss', 'https://news.google.com/rss/search?q=site:850businessmagazine.com+when:30d&hl=en-US&gl=US&ceid=US:en', '{"strip_publisher":true}', array['pensacola', 'santa-rosa', 'okaloosa', 'south-walton', 'bay'], 4, 'reported', 'open', true),
+	('html-okaloosa-iqm2', 'Okaloosa County board calendar', 'Okaloosa County board calendar', 'html-index', 'https://okaloosacountyfl.iqm2.com/Citizens/Calendar.aspx', '{"link_pattern":"(?:Detail_Meeting|FileOpen|MeetingView|\\.pdf(?:[?#]|$))"}', array['okaloosa'], 1, 'official', 'open', true),
+	('html-fwb-iqm2', 'City of Fort Walton Beach meetings', 'City of Fort Walton Beach meetings', 'html-index', 'https://fortwaltonbeachcityfl.iqm2.com/Citizens/Calendar.aspx', '{"link_pattern":"(?:Detail_Meeting|FileOpen|MeetingView|\\.pdf(?:[?#]|$))"}', array['okaloosa'], 1, 'official', 'open', true),
+	('html-niceville-agendas', 'City of Niceville Agenda Center (incl. TRC, Planning Commission)', 'City of Niceville Agenda Center (incl. TRC, Planning Commission)', 'html-index', 'https://www.cityofniceville.org/agendacenter', '{"link_pattern":"(?:/agendacenter/(?:viewfile|data|agendas)|/documentcenter/view/)"}', array['okaloosa'], 1, 'official', 'open', true),
+	('html-okaloosa-growth', 'Okaloosa Growth Management news and development orders', 'Okaloosa Growth Management news and development orders', 'html-index', 'https://myokaloosa.gov/gm/news', '{"link_pattern":"(?:development[-_/ ]orders?|/gm/news/|\\.pdf(?:[?#]|$))"}', array['okaloosa'], 1, 'official', 'open', true),
+	('html-walton-civicweb', 'Walton County meetings (Design Review Board, planning workshops)', 'Walton County meetings (Design Review Board, planning workshops)', 'html-index', 'https://walton.civicweb.net/Portal/MeetingTypeList.aspx', '{"link_pattern":"(?:Meeting(?:TypeList|Information|Schedule)|\\.pdf(?:[?#]|$))"}', array['south-walton'], 1, 'official', 'open', true),
+	('html-gulfshores-agendas', 'City of Gulf Shores Agenda Center', 'City of Gulf Shores Agenda Center', 'html-index', 'https://www.gulfshoresal.gov/AgendaCenter', '{"link_pattern":"(?:/agendacenter/(?:viewfile|data|agendas)|/documentcenter/view/)"}', array['south-baldwin'], 1, 'official', 'open', true),
+	('html-foley-agendas', 'City of Foley boards and council agendas', 'City of Foley boards and council agendas', 'html-index', 'https://cityoffoley.org/city-boards/agenda-and-minutes/', '{"link_pattern":"(?:agenda[^/]*\\.pdf|/city-boards/[^/]+/(?:agenda|meeting))"}', array['south-baldwin'], 1, 'official', 'open', true),
+	('html-baldwin-planning', 'Baldwin County Planning Commission and BOA agendas', 'Baldwin County Planning Commission and BOA agendas', 'html-index', 'https://www.baldwincountyal.gov/services/planning-zoning/meeting-agenda', '{"link_pattern":"(?:agenda|\\.pdf(?:[?#]|$))"}', array['eastern-shore', 'south-baldwin'], 1, 'official', 'open', true),
+	('html-dothan-agendas', 'City of Dothan Agenda Center', 'City of Dothan Agenda Center', 'html-index', 'https://dothan.org/AgendaCenter', '{"link_pattern":"(?:/agendacenter/(?:viewfile|data|agendas)|/documentcenter/view/)"}', array['dothan'], 1, 'official', 'open', true),
+	('html-fdot-d3', 'FDOT District 3 project notices', 'FDOT District 3 project notices', 'html-index', 'https://www.nwflroads.com/', '{"link_pattern":"(?:project(?:s|[-_ ]details?)|\\.pdf(?:[?#]|$))"}', array['pensacola', 'santa-rosa', 'okaloosa', 'south-walton', 'bay', 'tallahassee'], 2, 'official', 'open', true),
+	('html-floridawest', 'FloridaWest EDC', 'FloridaWest EDC', 'html-index', 'https://www.floridawest.org/', '{"link_pattern":"(?:/news/|/press-releases?/|/blog/)"}', array['pensacola'], 4, 'reported', 'open', true),
+	('html-santarosa-edo', 'Santa Rosa EDO', 'Santa Rosa EDO', 'html-index', 'https://www.santarosaedo.com/', '{"link_pattern":"(?:/news/|/press-releases?/|/blog/)"}', array['santa-rosa'], 4, 'reported', 'open', true),
+	('html-oneokaloosa', 'One Okaloosa EDC', 'One Okaloosa EDC', 'html-index', 'https://www.oneokaloosa.org/news', '{"link_pattern":"(?:/news/|/press-releases?/|/blog/)"}', array['okaloosa'], 4, 'reported', 'open', true),
+	('html-bay-edc', 'Bay EDC', 'Bay EDC', 'html-index', 'https://www.bayedc.org/', '{"link_pattern":"(?:/news/|/press-releases?/|/blog/)"}', array['bay'], 4, 'reported', 'open', true),
+	('html-baldwin-eda', 'Baldwin EDA', 'Baldwin EDA', 'html-index', 'https://www.baldwineda.com/', '{"link_pattern":"(?:/news/|/press-releases?/|/blog/)"}', array['eastern-shore', 'south-baldwin'], 4, 'reported', 'open', true),
+	('html-stirling-news', 'Stirling Properties news', 'Stirling Properties news', 'html-index', 'https://www.stirlingprop.com/news', '{"link_pattern":"(?:/news/|/press-releases?/|/blog/)"}', array['pensacola'], 5, 'reported', 'open', true);
+
+insert into territory_radar_source (id, name, open_alternative, access, enabled) values
+	('gated-gannett-articles', 'gannett articles', 'Google News site: feeds above', 'gated', false),
+	('gated-waltonsun-news', 'waltonsun news', 'rss-getthecoast, gnews-destinlog', 'gated', false),
+	('gated-reddit', 'reddit', 'None automated', 'gated', false),
+	('gated-sunbiz-search', 'sunbiz search', 'Sunbiz quarterly bulk files (not in Wave 1, see questions)', 'gated', false),
+	('gated-okaloosa-walton-bay-appraisers', 'okaloosa walton bay appraisers', 'floridagio-cadastral', 'gated', false),
+	('gated-pcb-agendas', 'pcb agendas', 'None found: open gap for Panama City Beach', 'gated', false),
+	('gated-leon-county-drc', 'leon county drc', 'civicclerk-tallahasseefl (joint Planning Commission)', 'gated', false),
+	('gated-legistar-pensacola', 'legistar pensacola', 'civicclerk-pensacolafl (current meetings); Legistar is the 2017–Oct 2023 archive only', 'gated', false),
+	('gated-mid-bay-business-feeds', 'mid bay business feeds', 'gnews-midbaynews, gnews-businessalabama', 'gated', false),
+	('gated-health-system-news', 'health system news', 'Google News site: searches (not in Wave 1)', 'gated', false),
+	('gated-permit-portals', 'permit portals', 'Agendas and state filings above', 'gated', false),
+	('gated-oev-growdothan', 'oev growdothan', 'gnews-tallahassee, gnews-dothaneagle', 'gated', false);

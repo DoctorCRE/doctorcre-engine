@@ -1,7 +1,7 @@
 .deal-activity { display: grid; gap: var(--space-2); min-width: 0; }
 .deal-activity .chip-bar { gap: var(--space-1); margin: 0; }
 .deal-activity .chip {
-  border: 0;
+  border-color: transparent;
   background: transparent;
   color: var(--fg-muted);
   transition: background var(--duration-fast), color var(--duration-fast);
@@ -42,11 +42,6 @@
 .activity-title { font-size: var(--font-size-2); line-height: 1.25; }
 .activity-meta { color: var(--fg-muted); font-size: var(--font-size-1); line-height: 1.25; }
 .activity-empty { margin: 0; }
-@media (min-width: 761px) and (pointer: fine) {
-  /* Scrollbar stays hidden at rest; pipeline.js wires showScrollThumbs for the faint moving thumb. */
-  .activity-list { max-block-size: calc(100dvh - 232px); overflow-y: auto; scrollbar-width: none; }
-  .activity-list::-webkit-scrollbar { display: none; }
-}
 .activity-side { display: grid; gap: var(--space-2); align-content: start; min-width: 0; }
 .activity-open {
   display: grid;
@@ -64,6 +59,7 @@
   transition: background var(--duration-fast);
 }
 @media (hover: hover) { .activity-open:hover { background: var(--surface-2); } }
+#workspace-activity .activity-open:focus-visible { outline-offset: calc(-1 * var(--focus-width)); }
 .activity-open[aria-current="true"] { background: var(--surface-3); }
 .activity-pane { display: grid; gap: var(--space-2); align-content: start; min-width: 0; overflow-wrap: anywhere; }
 .activity-pane-head { display: flex; align-items: center; gap: var(--space-2); }
@@ -77,20 +73,6 @@
 .activity-visited { margin: 0; padding-inline-start: var(--space-4); }
 .activity-pane > .btn-quiet, [data-activity-full] { justify-self: start; margin-inline-start: calc(-1 * var(--space-4)); }
 .activity-close-narrow { display: none; }
-/* The deal's floating Updated time sits over the pane's first row. */
-.deal-activity[data-open] > .activity-pane { margin-block-start: var(--touch); }
-@media (min-width: 761px) {
-  .deal-activity[data-open] { grid-template-columns: minmax(31rem, 2fr) minmax(0, 3fr); column-gap: var(--space-6); align-items: start; }
-}
-@media (min-width: 761px) and (pointer: fine) {
-  .activity-pane { max-block-size: calc(100dvh - 224px); overflow-y: auto; scrollbar-width: none; }
-  .activity-pane::-webkit-scrollbar { display: none; }
-}
-@media (max-width: 760px) {
-  .deal-activity[data-open] > .activity-side { display: none; }
-  .activity-close-wide { display: none; }
-  .activity-close-narrow { display: inline; }
-}
 
 .activity-find { max-block-size: calc(100dvh - 24px); }
 .activity-find > header { position: sticky; inset-block-start: 0; z-index: 1; align-items: center; background: var(--surface-1); }
@@ -113,7 +95,7 @@
   gap: var(--space-2);
   margin-block-start: var(--space-3);
   padding: var(--space-3);
-  border: 1px solid var(--hairline);
+  border: var(--hairline-width) solid var(--activity-edge);
   border-radius: var(--radius-2);
   background: var(--surface-2);
   color: var(--fg);
@@ -123,10 +105,177 @@
 .activity-quote-toolbar blockquote {
   margin: 0;
   padding-inline-start: var(--space-3);
-  border-inline-start: 2px solid var(--accent);
   color: var(--fg);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 .activity-quote-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .activity-quote-actions :is(a, button) { min-height: max(44px, var(--touch)); }
+
+
+/*
+ * A deal's Activity (flows B3). One bar holds the heading, the filters, the note box, Find and the update time; it
+ * never moves when an item opens. The list and an opened item scroll themselves under it.
+ * The page's wrappers flatten into one grid so the bar's pieces and the panes line up on shared seams.
+ */
+#workspace-activity, .activity-find {
+  /* A field, button or mark edge that holds 3:1 against either surface in every theme; the shell's hairline would not. */
+  --activity-edge: color-mix(in srgb, var(--fg-quiet) 75%, var(--surface-1));
+  --activity-ground: var(--ground);
+}
+:is(#workspace-activity, .activity-find) .btn:not(.btn-quiet, .btn-primary) { border-color: var(--activity-edge); }
+#workspace-activity:has(> .deal-activity) { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; }
+#workspace-activity:has(> .deal-activity) > *,
+#workspace-activity > .workspace-tab-heading > *,
+#workspace-activity > .deal-activity > :not(.activity-side),
+#workspace-activity > .deal-activity > .activity-side > * { grid-column: 1 / -1; min-width: 0; margin: 0; }
+#workspace-activity > :is(.workspace-tab-heading, .deal-activity),
+#workspace-activity > .deal-activity > .activity-side { display: contents; }
+#workspace-activity > .workspace-tab-heading > h2 { grid-area: 1 / 1; padding-inline-end: var(--space-3); }
+#workspace-activity > .workspace-tab-heading > [data-activity-find] { grid-area: 1 / 3; }
+#workspace-activity > .workspace-tab-heading > .deal-freshness { grid-area: 1 / 4; }
+#workspace-activity .deal-freshness { white-space: nowrap; }
+#workspace-activity .activity-unavailable { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+#workspace-activity .activity-unavailable > p { margin: 0; }
+
+/* Filters keep one line and slide sideways; a hairline fold marks chips past the row's edge. */
+#workspace-activity .chip-bar { flex-wrap: nowrap; gap: var(--space-1); overflow: auto hidden; overscroll-behavior-x: contain; scrollbar-width: none; container-type: scroll-state; }
+#workspace-activity .chip-bar::-webkit-scrollbar { display: none; }
+#workspace-activity .chip-bar > .chip { flex: none; }
+#workspace-activity .chip-bar::after {
+  content: "";
+  position: sticky;
+  right: 0;
+  z-index: 1;
+  display: none;
+  flex: none;
+  align-self: stretch;
+  width: var(--space-4);
+  margin-inline-start: calc(-1 * var(--space-4));
+  border-inline-end: var(--hairline-width) solid var(--fg-quiet);
+  background: var(--activity-ground);
+}
+@container scroll-state(scrollable: inline-end) {
+  #workspace-activity .chip-bar::after { display: block; }
+}
+/* The chosen filter carries an edge, not only a tint, so it reads as chosen in every theme. */
+#workspace-activity .chip[aria-pressed="true"] { box-shadow: inset 0 0 0 var(--hairline-width) var(--activity-edge); }
+
+/* Two-line rows: what happened, then who and when; the opened row is tinted and marked at its start. */
+#workspace-activity .activity-list :is(section, ol) { margin: 0; }
+#workspace-activity .activity-list h3 { margin: 0; padding: var(--space-2) var(--space-3) var(--space-1); color: var(--fg-muted); font-size: var(--font-size-1); font-weight: var(--font-weight-strong); }
+#workspace-activity .activity-row { min-height: 0; max-height: none; }
+#workspace-activity .activity-open { gap: 2px; padding: var(--space-2) var(--space-3); border-radius: 0; }
+#workspace-activity .activity-open[aria-current="true"] { box-shadow: inset 0 0 0 var(--hairline-width) var(--fg-quiet); }
+#workspace-activity .activity-empty { padding: var(--space-3); color: var(--fg-muted); }
+#workspace-activity .activity-note textarea { field-sizing: content; max-block-size: 6lh; resize: none; }
+:root #recordPanel #workspace-activity .activity-note textarea { border-color: var(--activity-edge); }
+
+/* An opened item reads as one column: its heading and actions, who and when, then the text or conversation. */
+#workspace-activity .activity-pane { align-content: start; gap: var(--space-2); }
+#workspace-activity .activity-pane-head { flex-wrap: wrap; align-items: start; gap: 0 var(--space-2); }
+#workspace-activity .activity-pane-head h3 { flex: 1 1 12rem; padding-block: var(--space-1); line-height: 1.35; }
+#workspace-activity .activity-pane-actions { flex: none; }
+#workspace-activity .activity-pane > .btn-quiet, #workspace-activity [data-activity-full] { align-self: start; justify-self: start; margin-inline-start: 0; }
+#workspace-activity .activity-message:first-child { border-block-start: 0; padding-block-start: 0; }
+
+/*
+ * Computer: Activity is one flush surface under the deal header, like Overview and Plan (owner, 2026-12-04), and
+ * the page never scrolls. An opened item takes the bar's right side, under the note box, Find and the time.
+ */
+@media (min-width: 1024px) {
+  #workspace-activity { --activity-ground: var(--surface-1); }
+  .app-layout-main:has(#workspace-activity:not([hidden]) > .deal-activity) > #recordPanel { display: flex; flex-direction: column; height: 100%; }
+  #recordPanel:has(#workspace-activity:not([hidden]) > .deal-activity) > #panelBody { display: flex; flex-direction: column; flex: 1; min-height: 0; padding-block-end: 0; }
+  #panelBody > #workspace-activity:not([hidden]):has(> .deal-activity) {
+    flex: 1;
+    grid-template: auto auto minmax(0, 1fr) / auto minmax(0, 1fr) minmax(0, 1fr) auto auto;
+    align-items: stretch;
+    min-height: 0;
+    margin: 0;
+    border: var(--hairline-width) solid var(--hairline);
+    border-radius: var(--panel-radius);
+    background: var(--surface-1);
+    overflow: clip;
+  }
+  #workspace-activity > .workspace-tab-heading > h2 { display: flex; align-items: center; min-height: 48px; padding-inline: var(--space-3); }
+  #workspace-activity > .workspace-tab-heading > [data-activity-find] { grid-area: 1 / 4; align-self: center; }
+  #workspace-activity > .workspace-tab-heading > .deal-freshness { grid-area: 1 / 5; padding-inline: var(--space-1) var(--space-2); }
+  #workspace-activity > .deal-activity > .activity-side > .chip-bar { grid-area: 1 / 2; align-items: center; }
+  #workspace-activity > .deal-activity > .activity-side > .activity-note { grid-area: 1 / 3; align-self: center; max-inline-size: none; padding-inline: var(--space-3) var(--space-2); }
+  /* The note box's left edge is the seam the opened item hangs from. */
+  #workspace-activity > .deal-activity > .activity-side > .activity-note { align-self: stretch; align-content: center; padding-block: var(--space-2); border-inline-start: var(--hairline-width) solid var(--hairline); }
+  #workspace-activity > :is(#detailReadStatus, .deal-activity > .activity-side > .activity-unavailable) { grid-row: 2; padding: var(--space-2) var(--space-3); border-block-start: var(--hairline-width) solid var(--hairline); }
+  #workspace-activity > .deal-activity > .activity-side > .activity-list,
+  #workspace-activity > .deal-activity > .activity-pane {
+    grid-row: 3;
+    align-self: stretch;
+    container-type: scroll-state;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    border-block-start: var(--hairline-width) solid var(--hairline);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: none;
+  }
+  #workspace-activity :is(.activity-list, .activity-pane)::-webkit-scrollbar { display: none; }
+  #workspace-activity :is(.activity-list, .activity-pane) > * { flex: none; }
+  #workspace-activity > .deal-activity[data-open] > .activity-side > .activity-list { grid-column: 1 / 3; }
+  #workspace-activity > .deal-activity > .activity-pane { grid-column: 3 / -1; padding: var(--space-2) var(--space-3) var(--space-3); border-inline-start: var(--hairline-width) solid var(--hairline); }
+  /* Each month's heading stays at the top of the list while its rows scroll under it. */
+  #workspace-activity .activity-list h3 { position: sticky; top: 0; z-index: 1; background: var(--surface-1); }
+  @container scroll-state(scrollable: top) {
+    #workspace-activity .activity-list h3 { box-shadow: 0 var(--hairline-width) 0 var(--hairline); }
+  }
+  #workspace-activity .activity-list .activity-row:last-child { border-block-end: 0; }
+  /* A hairline fold marks rows or text hidden below the pane's frame. */
+  #workspace-activity :is(.activity-list, .activity-pane)::after {
+    content: "";
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    display: none;
+    flex: none;
+    height: 0;
+    margin-block-start: auto;
+    border-block-start: var(--hairline-width) solid var(--fg-quiet);
+  }
+  #workspace-activity .activity-pane::after { margin-inline: calc(-1 * var(--space-3)); bottom: calc(-1 * var(--space-3)); }
+  @container scroll-state(scrollable: bottom) {
+    #workspace-activity :is(.activity-list, .activity-pane)::after { display: block; }
+  }
+}
+
+/* Phone and small touch screen: the page scrolls; the bar keeps one line and the filters slide on their own row. */
+@media (width < 1024px) {
+  #workspace-activity:has(> .deal-activity) { column-gap: var(--space-2); }
+  #workspace-activity > .workspace-tab-heading > h2 { min-height: var(--touch); }
+  #workspace-activity > .deal-activity > .activity-side > .chip-bar { grid-row: 2; margin-block-end: var(--space-1); }
+  #workspace-activity > #detailReadStatus { grid-row: 3; }
+  #workspace-activity .activity-list h3 { padding-inline: 0; }
+  #workspace-activity .activity-open { padding-inline: var(--space-1); }
+  /* An opened item takes the screen; Back returns to the list where it was. */
+  #workspace-activity > .deal-activity[data-open] > .activity-side > :is(.chip-bar, .activity-note, .activity-list, .activity-unavailable) { display: none; }
+  .activity-close-wide { display: none; }
+  .activity-close-narrow { display: inline; }
+}
+/* A phone tall enough docks the note box above the bottom menu; the list keeps room so its last row clears it. */
+@media (width < 1024px) and (height > 500px) {
+  #workspace-activity > .deal-activity > .activity-side > .activity-note { position: fixed; inset: auto var(--space-3) calc(var(--layout-bottom, 0px) + var(--space-2)); z-index: 5; max-inline-size: none; padding: var(--space-2); border: var(--hairline-width) solid var(--hairline); border-radius: var(--radius-3); background: var(--surface-1); box-shadow: var(--shadow-overlay); }
+  #workspace-activity > .deal-activity > .activity-side > .activity-list { padding-block-end: calc(var(--touch) + var(--space-6)); }
+}
+/* A turned phone is too short for a pinned header and a docked box: the header scrolls away and the note box sits above the list. */
+@media (width < 1024px) and (height <= 500px) {
+  #recordPanel:has(#workspace-activity:not([hidden])) > .workspace-header { position: static; }
+  #workspace-activity > .deal-activity > .activity-side > .activity-note { max-inline-size: none; margin-block-end: var(--space-2); }
+}
+/* The narrowest phone keeps refresh in the bar; its time stays for screen readers. */
+@media (width < 360px) {
+  #workspace-activity .deal-freshness time { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+@media (hover: none) and (pointer: coarse) and (width < 1024px) {
+  #workspace-activity :is(.chip, .activity-open, .activity-note button, [data-activity-find], .deal-freshness button, .activity-pane .btn) { min-height: 44px; }
+  #workspace-activity .activity-pane a:not(.btn) { display: inline-flex; align-items: center; min-height: 44px; }
+}

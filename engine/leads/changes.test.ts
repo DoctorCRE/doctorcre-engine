@@ -38,7 +38,7 @@ before(async () => {
 			('${link}', 'company', 'Example Practice', 'referral'),
 			('${client}', 'company', 'EXAMPLE PRACTICE', 'referral'),
 			('${unrelatedClient}', 'company', 'Example Other Practice', 'referral');
-		insert into app_user (id, slug) values ('${joe}', 'joe'), ('${dell}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${joe}', 'joe', true), ('${dell}', 'dell', true);
 		insert into party_role (party_id, role, stage) values
 			('${claim}', 'lead', 'new'), ('${stage}', 'lead', 'qualified'),
 			('${outreach}', 'lead', 'outreach_active'), ('${nurture}', 'lead', 'nurture'),

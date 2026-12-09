@@ -65,6 +65,10 @@ export function columnByValue(value) {
   return COLUMNS.find((column) => column.value === value) || null;
 }
 
+export function boardColumnLabel(column) {
+  return column.slug === "pending" ? "Prospects" : column.label;
+}
+
 /** What a person should read for a UI phase value; the value itself if unknown. */
 export function columnLabel(value) {
   return columnByValue(value)?.label || String(value ?? '');
@@ -342,7 +346,9 @@ const PY_FLAT_DICT = new RegExp(`^${PY_DICT}$`);
 function dictSentence(raw) {
   try {
     return noteText(JSON.parse(raw));
-  } catch { /* not JSON; try the Python repr */ }
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) console.warn('Could not read the saved deal note', { name: error?.name });
+  }
   if (!PY_FLAT_DICT.test(raw)) return null;
   for (const key of NOTE_KEYS) {
     const match = new RegExp(`['"]${key}['"]\\s*:\\s*(['"])((?:\\\\.|(?!\\1)[^\\\\])*)\\1`).exec(raw);

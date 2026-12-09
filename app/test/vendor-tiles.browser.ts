@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import test from "node:test";
-import { expect } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import { directoryFixture, vendorRoster } from "./fixtures/vendor-directory.synthetic.mjs";
 import { expectVendorScreen, matchesVendorRequest, openVendors, screenFor } from "./fixtures/vendor-screen.ts";
 
@@ -222,23 +222,30 @@ for (const width of [320, 390])
 
 const marketRoster = vendorRoster({ markets: true });
 
+// The territories wait behind one Territories button; choosing one closes the list.
+async function chooseTerritory(page: Page, name: string, touch = false) {
+  const picker = page.getByRole("button", { name: /^Territories/ });
+  const choice = page.getByRole("group", { name: "Territories" }).getByRole("button", { name, exact: true });
+  await (touch ? picker.tap() : picker.click());
+  await (touch ? choice.tap() : choice.click());
+  await choice.waitFor({ state: "hidden" });
+}
+
 test("territory tiles combine with search and clear in place", async (t) => {
   const { page } = await openVendors(t, marketRoster, { view: banking });
-  const territory = page.getByRole("group", { name: "Territories" });
   const [mobile] = marketRoster.markets;
   assert.ok(mobile);
-  const mobileButton = territory.getByRole("button", { name: "Mobile 1" });
   const bankingScreen = screenFor(marketRoster, { view: banking });
   await expectVendorScreen(page, bankingScreen);
 
-  await mobileButton.click();
+  await chooseTerritory(page, "Mobile 1");
   await expectVendorScreen(page, screenFor(marketRoster, { view: `${banking}&market=${mobile.id}` }));
-  await mobileButton.click();
+  await chooseTerritory(page, "Mobile 1");
   await expectVendorScreen(page, bankingScreen);
 
-  await territory.getByRole("button", { name: "Elsewhere 1" }).click();
+  await chooseTerritory(page, "Elsewhere 1");
   await expectVendorScreen(page, screenFor(marketRoster, { view: `${banking}&market=elsewhere` }));
-  await territory.getByRole("button", { name: "No territory 1" }).click();
+  await chooseTerritory(page, "No territory 1");
   const noTerritory = `${banking}&market=no_territory`;
   await expectVendorScreen(page, screenFor(marketRoster, { view: noTerritory }));
   const find = page.getByPlaceholder("Find in Banking");
@@ -262,11 +269,15 @@ test("territory tiles combine with search and clear in place", async (t) => {
   await page.getByRole("button", { name: "Dell", exact: true }).click();
   const dell = `${all}&owner=dell`;
   await expectVendorScreen(page, screenFor(marketRoster, { view: dell }));
-  await mobileButton.click();
+  await chooseTerritory(page, "Mobile 1");
   const dellMobile = `${dell}&market=${mobile.id}`;
   await expectVendorScreen(page, screenFor(marketRoster, { view: dellMobile }));
   await page.getByRole("button", { name: "People worth meeting" }).click();
-  assert.equal(await page.locator(".app-layout-main").evaluate((main) => getComputedStyle(main).overflowY), "auto");
+  // The territory list's fixed frame lets go: People worth meeting scrolls inside its own frame.
+  assert.equal(
+    await page.locator("#vendor-meetings-results").evaluate((list) => getComputedStyle(list).overflowY),
+    "auto",
+  );
   await expectVendorScreen(page, screenFor(marketRoster, { view: dellMobile, meetings: true }));
 });
 
@@ -278,16 +289,20 @@ for (const [width, height, touch] of [
     const { page } = await openVendors(t, marketRoster, { view: banking, width, height, touch, light: touch });
     const layout = touch ? "phone" : "desktop";
     const expected = screenFor(marketRoster, { view: banking, layout });
+    const picker = page.getByRole("button", { name: /^Territories/ });
     const group = page.getByRole("group", { name: "Territories" });
     await page.evaluate(() => (document.documentElement.dataset.colorAssist = "on"));
     await expectVendorScreen(page, expected);
     if (touch) {
-      assert.ok(await group.evaluate((row) => row.scrollWidth > row.clientWidth));
+      await picker.tap();
       const firstTile = await group.getByRole("button").first().boundingBox();
       assert.ok(firstTile && firstTile.height >= 44);
-      await group.getByRole("button", { name: "No territory 1" }).tap();
+      const list = await group.boundingBox();
+      assert.ok(list && list.x >= 0 && list.x + list.width <= width && list.y + list.height <= height);
+      await page.keyboard.press("Escape");
+      await chooseTerritory(page, "No territory 1", true);
       await expectVendorScreen(page, screenFor(marketRoster, { view: `${banking}&market=no_territory`, layout }));
-      await group.getByRole("button", { name: "All territories 31" }).tap();
+      await chooseTerritory(page, "All territories 31", true);
     } else {
       const region = page.locator("#listRegion");
       const wholeRows = await region.evaluate((list) => {
@@ -298,18 +313,38 @@ for (const [width, height, touch] of [
         }).length;
       });
       assert.ok(wholeRows >= 11, `${wholeRows} whole vendor rows`);
-      const top = await group.boundingBox();
+      const top = await picker.boundingBox();
       await region.evaluate((list) => {
         list.scrollTop = 200;
       });
       assert.ok(await region.evaluate((list) => list.scrollTop > 0));
-      assert.deepEqual(await group.boundingBox(), top);
+      assert.deepEqual(await picker.boundingBox(), top);
     }
     await expectVendorScreen(page, expected);
     await page.screenshot({ path: `${shots}/territories-${width}.png` });
     await expectVendorScreen(page, expected);
   });
 }
+
+for (const width of [320, 360])
+  test(`a long chosen territory keeps Territories and the filters on screen at ${width}px`, async (t) => {
+    const { page } = await openVendors(t, marketRoster, { view: banking, width, height: 844, touch: true });
+    await page.locator(".record-row").first().waitFor();
+    await chooseTerritory(page, "Orange Beach / Gulf Shores 29", true);
+    await page.getByRole("button", { name: "Territories Orange Beach / Gulf Shores 29" }).waitFor();
+    const [picker, filters] = await page.evaluate(() =>
+      ["vendorTerritoryPicker", "tableFilters"].map((id) => {
+        const box = document.getElementById(id)?.getBoundingClientRect();
+        return { left: box?.left ?? -1, right: box?.right ?? Infinity, width: box?.width ?? 0 };
+      }),
+    );
+    for (const [name, box] of [
+      ["Territories", picker],
+      ["filters", filters],
+    ] as const)
+      assert.ok(box && box.left >= 0 && box.right <= width, `${name} stays on screen: ${JSON.stringify(box)}`);
+    assert.ok(filters && filters.width >= width / 2, `the filters keep room to use: ${filters?.width}px`);
+  });
 
 test("territory tiles and market reads stay off before rollout", async (t) => {
   const { page } = await openVendors(t, roster, { view: `${banking}&market=elsewhere` });
@@ -321,7 +356,7 @@ test("Tab through the vendor table scrolls only the list", async (t) => {
   const { page } = await openVendors(t, marketRoster, { view: banking, width: 1280, height: 640 });
   const expected = screenFor(marketRoster, { view: banking });
   await expectVendorScreen(page, expected);
-  const tiles = page.getByRole("group", { name: "Territories" });
+  const tiles = page.getByRole("button", { name: /^Territories/ });
   const headings = page.locator(".list-head");
   const tilesTop = (await tiles.boundingBox())?.y;
   const headingsTop = (await headings.boundingBox())?.y;
@@ -372,48 +407,12 @@ test("a phone vendor card removes the territory and table controls from keyboard
   await expect(first).toBeFocused();
   await quiet.focus();
   await expect(quiet).toBeFocused();
-  await expectVendorScreen(page, screenFor(marketRoster, { view: banking, layout: "phone", reopen: true }));
+  await expectVendorScreen(page, expected);
 });
 
 for (const width of [390, 1440])
-  test(`Vendor views replace names, keep the directory sort and stay with the partner at ${width}px`, async (t) => {
+  test(`Vendor category filters work without a Views button at ${width}px`, async (t) => {
     const { page } = await openVendors(t, roster, { view: banking, width, touch: width === 390 });
-    const origin = new URL(page.url()).origin;
-    const views = page.getByRole("button", { name: "Views", exact: true });
-    const dialog = page.getByRole("dialog", { name: "Views" });
-    for (const { path, name } of [
-      { path: `${banking}&sort=name`, name: "Banking work" },
-      { path: "/vendors?all=true&owner=dell", name: "Dell's vendors" },
-      { path: `${banking}&sort=territory`, name: "Banking work" },
-    ]) {
-      await page.goto(`${origin}${path}`);
-      await views.click();
-      await dialog.getByRole("textbox", { name: "View name" }).fill(name);
-      await dialog.getByRole("button", { name: "Save current view" }).click();
-      await expect(dialog.getByRole("button", { name, exact: true })).toHaveCount(1);
-      await dialog.getByRole("button", { name: "Close views" }).click();
-    }
-    await page.goto(`${origin}/vendors`);
-    await views.click();
-    await dialog.getByRole("button", { name: "Banking work", exact: true }).click();
-    await page.waitForURL((url) => url.searchParams.get("sort") === "territory");
-    assert.equal(new URL(page.url()).searchParams.get("category"), "banker");
-    await views.click();
-    await dialog.getByRole("button", { name: "Dell's vendors", exact: true }).click();
-    await page.waitForURL((url) => url.searchParams.get("owner") === "dell");
-    assert.equal(new URL(page.url()).searchParams.get("all"), "true");
-    await page.evaluate(() => {
-      const key = "doctorcre.list-views.v1:vendors:joe";
-      const entries = JSON.parse(localStorage.getItem(key) ?? "[]");
-      entries.push({ name: "Retired category", filters: "/vendors?all=true&category=retired" });
-      localStorage.setItem(key, JSON.stringify(entries));
-    });
-    await views.click();
-    await dialog.getByRole("button", { name: "Retired category", exact: true }).click();
-    await page.getByText("Some saved filters are unavailable.", { exact: true }).waitFor();
-    assert.equal(new URL(page.url()).searchParams.has("category"), false);
-
-    await page.goto(`${origin}/vendors?actor=dell`);
-    await views.click();
-    await dialog.getByText("No saved views", { exact: true }).waitFor();
+    await page.locator(".record-row").first().waitFor();
+    await expect(page.getByRole("button", { name: "Views", exact: true })).toHaveCount(0);
   });

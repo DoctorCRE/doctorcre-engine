@@ -24,7 +24,8 @@ SENDER = "sender@example.net"
 DRAFT = "00000000-0000-4000-8000-000000000001"
 DEAL = "00000000-0000-4000-8000-000000000002"
 CONFIG = SimpleNamespace(owner="joe", account=ACCOUNT, partner_cc=PARTNER, account_id=1,
-                         timezone=timezone.utc, internal_domain="example.test", attachment_max_bytes=1024)
+                         timezone=timezone.utc, internal_domain="example.test", attachment_max_bytes=1024,
+                         claude=None, model="haiku")
 
 
 class Engine:
@@ -92,19 +93,26 @@ class IntakeTests(unittest.TestCase):
             return Reply(200)
 
         door = Engine(**{"/jobs/leads/sources": {"senders": []},
+                         "/jobs/invoice-emails/senders": {"senders": []},
                          "/jobs/filed-emails?limit=200": {"emails": []},
                          "/jobs/calendar/agenda": replace_agenda})
         prior_high_water = int(NOW.timestamp()) - 60
         state = {"high_water": prior_high_water}
         snapshot = SimpleNamespace(messages=[], sent=[], events=[], attachments=[],
                                    meta={"event_identities": 7, "events_decoded": 0})
-        self.assertFalse(capture(CONFIG, state, lambda: None, door, snapshot, NOW, self.fail))
+        local = []
+        self.assertFalse(capture(CONFIG, state, lambda: None, door, snapshot, NOW, self.fail,
+                                 save_agenda=local.append))
         self.assertEqual(saved, [previous])
+        self.assertEqual(local, [])
         self.assertEqual(state["high_water"], prior_high_water)
 
         snapshot.meta["event_identities"] = 0
-        self.assertTrue(capture(CONFIG, state, lambda: None, door, snapshot, NOW, self.fail))
+        self.assertTrue(capture(CONFIG, state, lambda: None, door, snapshot, NOW, self.fail,
+                                save_agenda=local.append))
         self.assertEqual(saved[-1]["items"], [])
+        self.assertEqual(len(local), 1)
+        self.assertIs(local[0], saved[-1])
         self.assertEqual(state["high_water"], int(NOW.timestamp()))
 
     def test_retried_lead_and_note_keep_the_same_request_and_calendar_replaces(self):
@@ -112,6 +120,7 @@ class IntakeTests(unittest.TestCase):
         failures = [503, 200]
         engine = Engine(**{
             "/jobs/leads/sources": {"senders": [{"address": SENDER}]},
+            "/jobs/invoice-emails/senders": {"senders": []},
             "/jobs/leads/email-intake": lambda _: Reply(failures.pop(0), {"status": "stored"}),
             "/jobs/filed-emails?limit=200": {"emails": [{"activity_id": DRAFT,
                 "happened_at": NOW.isoformat(), "deal_ids": [DEAL],

@@ -41,68 +41,45 @@ export function comingUp(dates: readonly CriticalDate[], today: string): Critica
     .sort((a, b) => a.day.localeCompare(b.day) || a.kind.localeCompare(b.kind) || a.dealName.localeCompare(b.dealName));
 }
 
-/** The Monday that starts the review week holding `today`. */
-export function reviewWeek(today: string) {
-  return addDays(today, -((new Date(Date.parse(today)).getUTCDay() + 6) % 7));
-}
-
-type ReviewGroup = "parked" | "national" | "prospects" | "closed" | "dropped";
-const reviewGroup = (item: Record<string, unknown>): ReviewGroup | null =>
-  "party_id" in item
-    ? item.state === "open"
-      ? "prospects"
-      : "dropped"
-    : item.state !== "open"
-      ? "closed"
-      : item.workspace_kind === "national_account"
-        ? "national"
-        : item.operating_state === "parked"
-          ? "parked"
-          : null;
-
-/** The Monday review's items by what the Deals heading calls them, and how many carry this week's mark. */
-export function reviewCounts(answer: unknown) {
-  if (!record(answer) || !Array.isArray(answer.items) || !answer.items.every(record))
-    throw Error("Monday review unavailable");
-  const counts: Record<ReviewGroup, number> = { parked: 0, national: 0, prospects: 0, closed: 0, dropped: 0 };
-  for (const item of answer.items) {
-    const group = reviewGroup(item);
-    if (group) counts[group]++;
-  }
-  const count = record(answer.open_deals) ? answer.open_deals.count : null;
-  return {
-    ...counts,
-    open: typeof count === "number" && Number.isSafeInteger(count) && count >= 0 ? count : null,
-    reviewed: answer.items.filter((item) => record(item.reviewed)).length,
-    total: answer.items.length,
-  };
-}
-
-type BoardDeal = { id: string; name: unknown; attention?: unknown };
+type BoardDeal = { id: string; name: unknown; attention?: unknown; operating_state?: unknown };
 /** The Deals board's own rules, which Home loads from the board's modules at run time. */
 export type BoardRules = {
   localDeals: (deals: unknown[]) => BoardDeal[];
   groupByColumn: (deals: BoardDeal[]) => {
-    columns: { slug: string; label: string; deals: BoardDeal[] }[];
+    columns: { slug: string; deals: BoardDeal[] }[];
   };
   attentionReason: (deal: BoardDeal) => string | null;
   missingNextStep: (deal: BoardDeal) => boolean;
   dealName: (name: unknown) => string;
 };
 
-/** Local Deals' open deals per phase, those needing attention by name and reason, and how many miss a next step. */
+// The board's phases from Research onward, by the stage the Deal Board counts them under; Prospects are left out.
+const STAGES = {
+  research: "siteSelection",
+  site_selection: "siteSelection",
+  negotiation: "negotiating",
+  legal: "closingSoon",
+  due_diligence: "closingSoon",
+  closing: "closingSoon",
+} as const;
+type Stage = (typeof STAGES)[keyof typeof STAGES];
+const isStaged = (slug: string): slug is keyof typeof STAGES => Object.hasOwn(STAGES, slug);
+
+/** Local Deals needing attention by name and reason, and active non-parked deals from Research onward by stage. */
 export function dealsAtAGlance(board: unknown, rules: BoardRules) {
   if (!record(board) || !Array.isArray(board.deals)) throw Error("Deals unavailable");
   const { columns } = rules.groupByColumn(rules.localDeals(board.deals));
   const open = columns.flatMap((column) => column.deals);
   const attention = open.flatMap((deal) => {
-    const missingNextStep = rules.missingNextStep(deal);
-    const reason = rules.attentionReason(deal) ?? (missingNextStep ? "No next step set." : null);
-    return reason ? [{ id: deal.id, name: rules.dealName(deal.name), reason, missingNextStep }] : [];
+    const reason = rules.attentionReason(deal) ?? (rules.missingNextStep(deal) ? "No next step set." : null);
+    return reason ? [{ id: deal.id, name: rules.dealName(deal.name), reason }] : [];
   });
+  const stages: Record<Stage, number> = { siteSelection: 0, negotiating: 0, closingSoon: 0 };
+  for (const { slug, deals } of columns)
+    if (isStaged(slug))
+      stages[STAGES[slug]] += deals.filter((deal) => (deal.operating_state ?? "active") === "active").length;
   return {
-    phases: columns.map(({ slug, label, deals }) => ({ slug, label, count: deals.length })),
     attention,
-    missingNextStep: attention.filter((deal) => deal.missingNextStep).length,
+    stages: { active: stages.siteSelection + stages.negotiating + stages.closingSoon, ...stages },
   };
 }

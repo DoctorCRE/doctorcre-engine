@@ -85,7 +85,6 @@ test("the Vendors and Clients panel uses the activity adapter and validates exac
   assert.match(js, /findAndCatchUp\(/);
   assert.match(js, /activityState\(/);
   assert.match(js, /activityRequest\(/);
-  assert.match(js, /id="recordActivity"/);
   // V2 (S3a): history rows answer the pointer with a token-timed hairline step
   // and never move; no entrance keyframe and no transform, in either motion mode.
   const css = await read("css/workspace-business.css");

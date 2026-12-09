@@ -147,6 +147,25 @@ test('R6: without a readable tour the page resolves its freshness and shows one 
   }
 });
 
+test('a failed offline Tour cache read reports only its error name and keeps the unavailable state', async t => {
+  const warn = t.mock.method(console, 'warn', () => {});
+  const store = storage();
+  store.getTour = async () => { throw new TypeError('Synthetic cached Tour details'); };
+  const h = await harness(t, {
+    store,
+    api: {
+      capabilities: { voiceNotes: false },
+      session: async () => ({ scope: 'account-A', user_ref: 'account-A' }),
+      tour: async () => { throw new Error('Synthetic outage'); },
+    },
+  });
+  assert.equal(h.doc.querySelector('#tour-day').dataset.state, 'unavailable');
+  assert.equal(h.doc.querySelector('#day-record').disabled, true);
+  assert.deepEqual(warn.mock.calls.map(call => call.arguments), [
+    ['Could not read the saved Tour', { name: 'TypeError' }],
+  ]);
+});
+
 
 test('draft Tour day uses a readable name and links directly to route recovery', async t => {
   const h = await harness(t);

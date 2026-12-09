@@ -2,6 +2,8 @@
 	"$schema": "node_modules/wrangler/config-schema.json",
 	"name": "doctorcre-engine",
 	"main": "engine/worker-entry.ts",
+	"minify": true,
+	"upload_source_maps": true,
 	"compatibility_date": "2026-11-11",
 	"send_metrics": false,
 	"observability": {
@@ -27,7 +29,39 @@
 			"entrypoint": "LiveDoor"
 		}
 	],
+	"secrets": {
+		"required": [
+			"PORTAL_TURNSTILE_SITE_KEY",
+			"PORTAL_TURNSTILE_SECRET",
+			"PORTAL_SESSION_SECRET",
+			"INQUIRY_TURNSTILE_SITE_KEY",
+			"INQUIRY_TURNSTILE_SECRET",
+			"INQUIRY_FORM_SECRET"
+		]
+	},
+	"send_email": [
+		{
+			"name": "PORTAL_MAIL",
+			"allowed_sender_addresses": ["portal@doctorcre.com"]
+		}
+	],
+	"ratelimits": [
+		{
+			"name": "PORTAL_SIGN_IN_LIMIT",
+			"namespace_id": "208401",
+			"simple": { "limit": 10, "period": 60 }
+		},
+		{
+			"name": "INQUIRY_SUBMIT_LIMIT",
+			"namespace_id": "208403",
+			"simple": { "limit": 5, "period": 60 }
+		}
+	],
 	"hyperdrive": [
+		{
+			"binding": "CLIENT_PORTAL_DATABASE",
+			"id": "2e4bb53e464f445d87b113058be06eb9"
+		},
 		{ "binding": "DATABASE", "id": "371e07c33382489c9ffc401a05f2358e" },
 		{
 			"binding": "DATABASE_WRITER",
@@ -38,9 +72,12 @@
 			"id": "9890d06fa69545e1a4a102e2ffa26dea"
 		}
 	],
+	"kv_namespaces": [
+		{ "binding": "SOCIAL_TOKENS", "id": "d5b36e81489243c48e0490cb02fdd395" }
+	],
 	"r2_buckets": [
 		{ "binding": "POST_MEDIA", "bucket_name": "doctorcre-post-media" },
-		{ "binding": "DEAL_DOCUMENTS", "bucket_name": "carr-documents" }
+		{ "binding": "DEAL_DOCUMENTS", "bucket_name": "doctorcre-documents" }
 	],
 	"vars": {
 		"DOC_BACKUP": "false",
@@ -49,12 +86,14 @@
 		"POST_MEDIA_BUCKET": "doctorcre-post-media",
 		"PARTNER_APP_ORIGIN": "https://app.doctorcre.com",
 		"OWN_CLAUDE_RESOURCE": "https://doctorcre-engine.joe-bookout-carr-us.workers.dev/mcp",
-		"CLIENT_WEBSITE_ORIGIN": "https://share.doctorcre.com"
+		"CLIENT_PORTAL_ORIGIN": "https://portal.doctorcre.com",
+		"CLIENT_WEBSITE_ORIGIN": "https://share.doctorcre.com",
+		"MARKETING_INQUIRY_ORIGIN": "https://go.doctorcre.com"
 	},
 	"env": {
 		"staging": {
 			"name": "doctorcre-engine-staging",
-			"triggers": { "crons": ["* * * * *"] },
+			"triggers": { "crons": [] },
 			"version_metadata": { "binding": "CF_VERSION_METADATA" },
 			"durable_objects": {
 				"bindings": [{ "name": "LIVE_CHANNEL", "class_name": "LiveChannel" }]
@@ -67,7 +106,39 @@
 					"entrypoint": "LiveDoor"
 				}
 			],
+			"secrets": {
+				"required": [
+					"PORTAL_TURNSTILE_SITE_KEY",
+					"PORTAL_TURNSTILE_SECRET",
+					"PORTAL_SESSION_SECRET",
+					"INQUIRY_TURNSTILE_SITE_KEY",
+					"INQUIRY_TURNSTILE_SECRET",
+					"INQUIRY_FORM_SECRET"
+				]
+			},
+			"send_email": [
+				{
+					"name": "PORTAL_MAIL",
+					"allowed_sender_addresses": ["portal-staging@doctorcre.com"]
+				}
+			],
+			"ratelimits": [
+				{
+					"name": "PORTAL_SIGN_IN_LIMIT",
+					"namespace_id": "208402",
+					"simple": { "limit": 10, "period": 60 }
+				},
+				{
+					"name": "INQUIRY_SUBMIT_LIMIT",
+					"namespace_id": "208404",
+					"simple": { "limit": 5, "period": 60 }
+				}
+			],
 			"hyperdrive": [
+				{
+					"binding": "CLIENT_PORTAL_DATABASE",
+					"id": "0a0b4385387b4e22965b701321e06f07"
+				},
 				{ "binding": "DATABASE", "id": "2631ca644cbd49ac8ba262b5fbcfc796" },
 				{
 					"binding": "DATABASE_WRITER",
@@ -78,21 +149,30 @@
 					"id": "4edab12684f3448b87ca5290e03dbc9d"
 				}
 			],
+			"kv_namespaces": [
+				{ "binding": "SOCIAL_TOKENS", "id": "59bc67e6983041808c1aae21f32e89fb" }
+			],
 			"r2_buckets": [
 				{
 					"binding": "POST_MEDIA",
 					"bucket_name": "doctorcre-post-media-staging"
 				},
-				{ "binding": "DEAL_DOCUMENTS", "bucket_name": "carr-documents-staging" }
+				{
+					"binding": "DEAL_DOCUMENTS",
+					"bucket_name": "doctorcre-documents-staging"
+				}
 			],
 			"vars": {
 				"ENGINE_ENVIRONMENT": "staging",
+				"PORTAL_MAIL_SENDER": "portal-staging@doctorcre.com",
 				"DOC_BACKUP": "false",
 				"DOC_BACKUP_MODEL": "claude-sonnet-5-5",
 				"POST_MEDIA_BUCKET": "doctorcre-post-media-staging",
 				"PARTNER_APP_ORIGIN": "https://doctorcre-app-staging.joe-bookout-carr-us.workers.dev",
 				"OWN_CLAUDE_RESOURCE": "https://doctorcre-engine-staging.joe-bookout-carr-us.workers.dev/mcp",
-				"CLIENT_WEBSITE_ORIGIN": "https://carr-share-staging.joe-bookout-carr-us.workers.dev"
+				"CLIENT_PORTAL_ORIGIN": "https://portal-staging.doctorcre.com",
+				"CLIENT_WEBSITE_ORIGIN": "https://carr-share-staging.joe-bookout-carr-us.workers.dev",
+				"MARKETING_INQUIRY_ORIGIN": "https://go-staging.doctorcre.com"
 			}
 		}
 	}

@@ -14,6 +14,7 @@ export async function routeLeads(page, {
   getReasons = () => ({ ok: true, contract: 'practice-origination.v1', cards: [], coverage: [], next_cursor: null, outreach_started: false }),
   getDetail = row => detail(row),
   actor = 'example-partner',
+  engineSignIn = false,
   saveLead,
   onRead = () => {},
   onWrite = () => {},
@@ -34,6 +35,7 @@ export async function routeLeads(page, {
 
     const env = {
       APP_ENV: 'fixture',
+      ...(engineSignIn && { PARTNER_SIGN_IN: 'engine' }),
       WORKSPACE_COMMAND_CENTER_READ_ENABLED: 'true',
       PARTNER_APP: {
         async fetch(request) {
@@ -51,6 +53,7 @@ export async function routeLeads(page, {
             return saveLead ? saveLead(change[1], body) : Response.json({ ok: true });
           }
           if (pathname === '/api/engine/deals') return Response.json({ actor, deals: [] });
+          if (pathname === '/api/engine/marketing/inquiries') return Response.json({ inquiries: [] });
           return new Response(null, { status: 404 });
         },
       },

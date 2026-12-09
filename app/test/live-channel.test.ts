@@ -95,6 +95,42 @@ function tab(t: TestContext, random = 0, initiallyHidden = false) {
 const hello = { type: "hello", epoch: "first", seq: 3 };
 const deal = { type: "notice", seq: 5, topic: "deal", id: "synthetic-deal", version: 9 };
 
+test("a live refresh reports failed readers while the other views still refresh", async (t) => {
+  const page = tab(t);
+  const warn = t.mock.method(console, "warn", () => {});
+  const healthy = t.mock.fn();
+  mountLiveRefresh(page.document, ["deal"], () => {
+    throw new TypeError("fixture private response");
+  });
+  mountLiveRefresh(page.document, ["deal"], async () => {
+    throw Object.assign(new Error("fixture private response"), { name: "fixture private name" });
+  });
+  mountLiveRefresh(page.document, ["deal"], async () => {
+    throw new DOMException("fixture cancellation", "AbortError");
+  });
+  mountLiveRefresh(page.document, ["deal"], healthy);
+
+  page.mount();
+  const socket = page.latest();
+  socket.open();
+  socket.receive(hello);
+  await Promise.resolve();
+  assert.equal(healthy.mock.callCount(), 1);
+  assert.deepEqual(
+    warn.mock.calls.map(({ arguments: args }) => args),
+    [
+      ["Could not refresh a live view.", { name: "TypeError" }],
+      ["Could not refresh a live view.", { name: "Error" }],
+    ],
+  );
+  warn.mock.resetCalls();
+  socket.receive("{fixture malformed frame");
+  socket.receive(deal);
+  await Promise.resolve();
+  assert.equal(healthy.mock.callCount(), 2);
+  assert.equal(warn.mock.callCount(), 2);
+});
+
 test("the tab owns one socket, including while its previous socket is closing", (t) => {
   const page = tab(t, 0, true);
   page.mount();
@@ -234,20 +270,78 @@ test("tab topics refresh the views that read their records", (t) => {
   const page = tab(t);
   const examples = [
     ["lead", "home-leads"],
+    ["client", "home-leads"],
+    ["deal", "home-leads"],
+    ["do_not_contact", "home-leads"],
+    ["activity", "home-leads"],
+    ["next_step", "home-leads"],
+    ["deal", "leads"],
+    ["client", "leads"],
+    ["do_not_contact", "leads"],
+    ["activity", "leads"],
+    ["party_company", "leads"],
+    ["party_email", "leads"],
+    ["party_phone", "leads"],
+    ["party_specialty", "leads"],
+    ["specialty", "leads"],
+    ["outside_id", "leads"],
     ["party", "relationships"],
+    ["deal", "relationships"],
+    ["client", "relationships"],
+    ["lead", "relationships"],
+    ["party", "home-meetings"],
+    ["party_company", "home-meetings"],
+    ["party_email", "home-meetings"],
+    ["deal", "home-meetings"],
+    ["commission_payment", "home-meetings"],
+    ["party", "home-inbox"],
+    ["party", "pipeline"],
+    ["client", "pipeline"],
+    ["activity", "pipeline"],
+    ["email", "pipeline"],
+    ["proposal", "pipeline"],
+    ["document", "pipeline"],
+    ["party", "calendar"],
+    ["party_company", "calendar"],
+    ["party_email", "calendar"],
+    ["client", "calendar"],
     ["activity", "contact-reasons"],
     ["next_step", "calendar"],
     ["next_step", "home-deals"],
     ["email", "home-inbox"],
     ["meeting", "home-meetings"],
+    ["calendar_agenda", "calendar"],
     ["calendar_review_dismissal", "home-meetings"],
     ["weekly_review", "home-deals"],
     ["partner_ask", "home-inbox"],
     ["partner_ask", "partner-ask"],
     ["critical_date", "home-coming-up"],
     ["invoice", "invoices"],
+    ["deal", "invoices"],
+    ["deal", "home-coming-up"],
+    ["deal", "home-tours"],
+    ["deal", "calendar"],
+    ["commission_payment", "home-coming-up"],
+    ["commission_payment", "home-tours"],
+    ["commission_payment", "calendar"],
+    ["commission_payment", "home-deals"],
+    ["commission_payment", "search"],
+    ["document", "search"],
+    ["party_specialty", "search"],
+    ["specialty", "search"],
+    ["outside_id", "search"],
+    ["lead", "home-deals"],
+    ["activity", "home-deals"],
+    ["client_brand", "home-deals"],
+    ["client_brand", "search"],
+    ["national_account", "home-deals"],
+    ["national_account", "search"],
+    ["email", "home-deals"],
+    ["critical_date", "home-deals"],
+    ["proposal", "home-deals"],
     ["home_mark", "covered-home"],
     ["user_preference", "calendar"],
+    ["home_mark", "calendar"],
     ["doc_turn", "doc-turn"],
     ["call_report", "call-report"],
     ["phone_transfer", "phone-transfer"],
@@ -261,7 +355,7 @@ test("tab topics refresh the views that read their records", (t) => {
     const read = t.mock.fn();
     const leave = mountLiveRefresh(page.document, [key], read);
     socket.receive({ ...deal, seq: index + 4, topic });
-    assert.equal(read.mock.callCount(), 1, topic);
+    assert.equal(read.mock.callCount(), 1, `${topic} refreshes ${key}`);
     leave();
   }
 });

@@ -1,5 +1,7 @@
 # next.commission_payment
 
+An invoice day creates or links a [deal invoice occurrence](next.deal_invoice.md). A receipt keeps its own day on this installment.
+
 ## Columns
 
 | Name                | Type                     | Default           | Nullable | Children                                    | Parents                               | Comment |
@@ -57,6 +59,9 @@
 | commission_adds_up                     | CREATE CONSTRAINT TRIGGER commission_adds_up AFTER INSERT OR UPDATE ON next.commission_payment DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION commission_adds_up()                                                    |
 | record_change                          | CREATE TRIGGER record_change AFTER INSERT OR DELETE OR UPDATE ON next.commission_payment FOR EACH ROW EXECUTE FUNCTION record_change('id')                                                                                         |
 | stamp_change                           | CREATE TRIGGER stamp_change BEFORE INSERT OR UPDATE ON next.commission_payment FOR EACH ROW EXECUTE FUNCTION stamp_change()                                                                                                        |
+| sync_deal_invoice_on_insert            | CREATE TRIGGER sync_deal_invoice_on_insert AFTER INSERT ON next.commission_payment FOR EACH ROW WHEN ((new.invoiced_on IS NOT NULL)) EXECUTE FUNCTION sync_deal_invoice()                                                          |
+| sync_deal_invoice_on_change            | CREATE TRIGGER sync_deal_invoice_on_change AFTER UPDATE OF invoiced_on ON next.commission_payment FOR EACH ROW WHEN ((old.invoiced_on IS DISTINCT FROM new.invoiced_on)) EXECUTE FUNCTION sync_deal_invoice()                      |
+| sync_deal_invoice_on_delete            | CREATE TRIGGER sync_deal_invoice_on_delete BEFORE DELETE ON next.commission_payment FOR EACH ROW WHEN ((old.invoiced_on IS NOT NULL)) EXECUTE FUNCTION sync_deal_invoice()                                                         |
 | sync_deal_open_name_on_invoice         | CREATE TRIGGER sync_deal_open_name_on_invoice AFTER INSERT ON next.commission_payment FOR EACH ROW WHEN ((new.invoiced_on IS NOT NULL)) EXECUTE FUNCTION sync_deal_open_name('deal_id')                                            |
 | sync_deal_open_name_on_invoice_change  | CREATE TRIGGER sync_deal_open_name_on_invoice_change AFTER UPDATE OF invoiced_on ON next.commission_payment FOR EACH ROW WHEN ((old.invoiced_on IS DISTINCT FROM new.invoiced_on)) EXECUTE FUNCTION sync_deal_open_name('deal_id') |
 | sync_deal_open_name_on_invoice_removal | CREATE TRIGGER sync_deal_open_name_on_invoice_removal AFTER DELETE ON next.commission_payment FOR EACH ROW WHEN ((old.invoiced_on IS NOT NULL)) EXECUTE FUNCTION sync_deal_open_name('deal_id')                                    |

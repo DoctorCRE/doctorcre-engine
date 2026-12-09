@@ -1,12 +1,12 @@
-import { sql, type Transaction } from "kysely";
+import { type NotNull, sql, type Transaction } from "kysely";
 import { z } from "zod";
 import { BusinessRefusal, readNextClient } from "./clients/read.ts";
 import type { JsonObject } from "./database.d.ts";
-import { selectNextDeals } from "./deals/next-board.ts";
 import {
 	nextDealDetailQuery,
 	readNextDealDetail,
 } from "./deals/next-detail.ts";
+import { criticalDatesOf } from "./deals/plan-read.ts";
 import { readBrokerageContext } from "./doc-knowledge-gates.ts";
 import { docChoice } from "./doc-models.ts";
 import type { RecordSkill } from "./doc-skill-results.ts";
@@ -15,6 +15,7 @@ import { readNextLeadDetail } from "./leads/detail.ts";
 import type { DB } from "./next-database.d.ts";
 import { ACTING_USER } from "./next-save.ts";
 import { readOldRecordNames } from "./old-record-names.ts";
+import { selectDealPathState } from "./ontology/connections.ts";
 import { isArguments } from "./save-door.ts";
 import {
 	partySearchDealIds,
@@ -122,6 +123,40 @@ export async function readSavedDealTour(
 			},
 		})),
 	};
+}
+
+export async function readDealDiscrepancies(db: Transaction<DB>, id: string) {
+	const notes = await db
+		.selectFrom("activity_about as link")
+		.innerJoin("activity as a", "a.id", "link.activity_id")
+		.select(["a.id", "a.happened_at", "a.summary"])
+		.where("link.deal_id", "=", id)
+		.where("a.kind", "=", "note")
+		.where("a.summary", "is not", null)
+		.$narrowType<{ summary: NotNull }>()
+		.orderBy("a.happened_at")
+		.orderBy("a.id")
+		.execute();
+	const open: { note: (typeof notes)[number]; topic: string }[] = [];
+	for (const note of notes) {
+		const text = note.summary.trim().toLowerCase().replace(/\s+/g, " ");
+		const discrepancy = /^discrepancy\s*:\s*(.+)$/.exec(text)?.[1];
+		if (discrepancy) {
+			open.push({ note, topic: discrepancy.replace(/\s+differs\b.*$/, "") });
+			continue;
+		}
+		const named = /^settled\s*:\s*(.+)$/.exec(text)?.[1];
+		const topic = named?.replace(/\s+confirmed\b.*$/, "");
+		const bare = /^settled(?:\s*—|$)/.test(text);
+		if (!bare && !topic) continue;
+		const index = open.findLastIndex(
+			(entry) =>
+				entry.note.happened_at !== note.happened_at &&
+				(bare || entry.topic === topic),
+		);
+		if (index !== -1) open.splice(index, 1);
+	}
+	return open.reverse().map(({ note }) => note);
 }
 
 export async function readCatchUpDeal(db: Transaction<DB>, id: string) {
@@ -451,8 +486,8 @@ export async function describeDocMatches(
 	const hints = deals.length
 		? await sql<{ id: string; phase: string | null; owner: string | null }>`
 			select d.id, coalesce(p.label, matches.phase) as phase, owner.name as owner
-			from (${selectNextDeals(db).where("d.id", "in", deals)}) matches
-			join deal d on d.id = matches.id
+			from (${selectDealPathState(db).where("state.deal_id", "in", deals)}) matches
+			join deal d on d.id = matches.deal_id
 			left join phase p on p.slug = matches.phase
 			left join party owner on owner.id = d.owner_user_id
 		`.execute(db)
@@ -496,6 +531,34 @@ async function recordFacts(
 				.where("deal.id", "=", id)
 				.executeTakeFirstOrThrow();
 			const { client_id, client_name, participants } = deal;
+			const critical_dates = await criticalDatesOf(db, sql.val(id))
+				.leftJoin("lease_version as lv", "lv.id", "cd.lease_version_id")
+				.leftJoin("document as source_doc", (join) =>
+					join.on((eb) =>
+						eb(
+							"source_doc.id",
+							"=",
+							eb.fn.coalesce("lv.document_id", "cd.document_id"),
+						),
+					),
+				)
+				.select([
+					"source_doc.id as document_id",
+					"source_doc.name as document_name",
+				])
+				.execute();
+			const workflow_steps = deal.checklist.phases.flatMap(({ items }) =>
+				items.flatMap(({ settlement, evidence_ref }) => {
+					if (!settlement) return [];
+					return [
+						{
+							...settlement,
+							...(settlement.todo_key === "executed_lease" &&
+								settlement.state === "proved_on_day" && { evidence_ref }),
+						},
+					];
+				}),
+			);
 			const requirements =
 				skill === "client_website" || skill === "requirement_email"
 					? await db
@@ -543,6 +606,18 @@ async function recordFacts(
 			return {
 				owner,
 				phase: deal.phase,
+				outcome: deal.outcome,
+				closed_on: deal.closed_on,
+				invoiced_on: deal.invoiced_on,
+				workflow_steps,
+				critical_dates: critical_dates.map(
+					({ document_id, document_name, ...date }) => ({
+						...date,
+						...(document_id && {
+							document: { id: document_id, name: document_name },
+						}),
+					}),
+				),
 				brokerage_context: await readBrokerageContext(db, id),
 				client:
 					client_id !== null && client_name !== null
@@ -551,9 +626,6 @@ async function recordFacts(
 				...(requirements && {
 					requirements,
 					market,
-					critical_dates: deal.critical_dates.map(
-						({ kind, due_on, status }) => ({ kind, due_on, status }),
-					),
 					market_agents: participants
 						.filter(({ role }) => role === "market_agent")
 						.map(({ party_id, name }) => ({ party_id, name })),

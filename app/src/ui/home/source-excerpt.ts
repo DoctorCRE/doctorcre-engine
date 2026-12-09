@@ -5,7 +5,8 @@ export type SourceTextMap = Readonly<{
   ends: readonly number[];
 }>;
 
-const specialTokenPattern = /\uFEFF|&(?:#(?:\d{1,7}|[xX][0-9a-fA-F]{1,6});|[A-Za-z][A-Za-z0-9]{1,31};)/g;
+const entityPattern = /&(?:#(?:\d{1,7}|[xX][0-9a-fA-F]{1,6});|[A-Za-z][A-Za-z0-9]{1,31};)/;
+const specialTokenPattern = new RegExp(`\\uFEFF|${entityPattern.source}`, "g");
 const namedEntities = new Map<string, string>([
   ["&amp;", "&"],
   ["&lt;", "<"],
@@ -15,16 +16,17 @@ const namedEntities = new Map<string, string>([
   ["&nbsp;", "\u00a0"],
 ]);
 
-let sharedDecoder: HTMLTextAreaElement | null = null;
+let sharedDecoder: DOMParser | null = null;
 
 function decodeEntityToken(token: string): string {
-  if (typeof document !== "undefined") {
-    sharedDecoder ??= document.createElement("textarea");
-    sharedDecoder.innerHTML = token;
-    return sharedDecoder.textContent.replaceAll("\uFEFF", "");
-  }
   const named = namedEntities.get(token);
   if (named !== undefined) return named;
+  if (typeof DOMParser !== "undefined" && entityPattern.exec(token)?.[0] === token) {
+    sharedDecoder ??= new DOMParser();
+    // Only a complete entity token reaches the inert document, so the browser supplies its full entity table.
+    const decoded = sharedDecoder.parseFromString(`<textarea>.${token}</textarea>`, "text/html");
+    return decoded.querySelector("textarea")?.textContent.slice(1).replaceAll("\uFEFF", "") ?? token;
+  }
   if (token.startsWith("&#")) {
     const body = token.slice(2, -1);
     const codePoint =

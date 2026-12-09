@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir, readFile } from "node:fs/promises";
 import test, { type TestContext } from "node:test";
-import type { Locator, Page } from "playwright";
+import type { Locator, Page, Request as PlaywrightRequest } from "playwright";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
 import worker from "../src/worker.js";
@@ -16,6 +16,9 @@ const grant = `${share}/example-cedar/?grant=00000000-0000-4000-8000-00000000d17
 const marketId = "00000000-0000-4000-8000-00000000d173";
 const closingMarketId = "00000000-0000-4000-8000-00000000d175";
 const session = { actor: { slug: "joe" }, csrf_token: "synthetic-csrf" };
+const clientPortal = "https://client.example.test";
+const contactId = "00000000-0000-4000-8000-00000000c171";
+const previewGrant = "g".repeat(43);
 
 type PortalOptions = {
   width?: number;
@@ -27,10 +30,12 @@ type PortalOptions = {
   fixture?: boolean;
   closed?: boolean;
   recordedMarket?: boolean;
+  websiteParity?: boolean;
 };
 
 const originalCopy = "Review <space needs>\n  Space per operatory: 100–120 sq ft per operatory\n";
 const updatedCopy = "Review <space needs>\n  Space per operatory: 110–130 sq ft per operatory\n";
+const portalLabel = "<script data-fixture>synthetic</script><b>Example item</b>";
 const staleMeasure = "Asking rent: 22 USD per sq ft per year";
 
 async function openPortal(
@@ -45,11 +50,16 @@ async function openPortal(
     fixture = false,
     closed = false,
     recordedMarket = true,
+    websiteParity = false,
   }: PortalOptions = {},
 ) {
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),
-    env: { PARTNER_APP: { fetch: async () => Response.json(session) }, ENGINE_ROUTING: { get: async () => "on" } },
+    env: {
+      PARTNER_APP: { fetch: async () => Response.json(session) },
+      ENGINE_ROUTING: { get: async () => "on" },
+      CLIENT_PORTAL_ORIGIN: clientPortal,
+    },
   });
   t.after(() => server.close());
   const browser = await chromium.launch();
@@ -60,9 +70,12 @@ async function openPortal(
   await context.route(`${share}/**`, (route) =>
     route.fulfill({ contentType: "text/html", body: "<title>Example client site</title>" }),
   );
+
   const page = await context.newPage();
   await page.clock.setFixedTime(new Date("2026-11-25T17:00:00Z"));
   const grants: string[] = [];
+  const previews: unknown[] = [];
+  const portalPath = `/api/engine/deals/${dealId}/client-portal`;
   const snapshotPath = `/api/engine/deals/${dealId}/playbook-snapshots`;
   const snapshots = new Map<string, { content: string; approved: boolean }>();
   const approvals: string[] = [];
@@ -127,15 +140,102 @@ async function openPortal(
       },
     }),
   };
+  const parityApprovals: unknown[] = [];
   const env = {
     GIT_SHA: "0".repeat(40),
     APP_ENV: "fixture",
     CLIENT_WEBSITE_ORIGIN: share,
+    CLIENT_PORTAL_ORIGIN: clientPortal,
     ENGINE_ROUTING: { get: async () => "on" },
     PARTNER_APP: {
       async fetch(request: Request) {
         const path = new URL(request.url).pathname;
         if (path === "/auth/session") return Response.json(session);
+        if (path === `${portalPath}/sharing/state`)
+          return Response.json({
+            portal_url: `${clientPortal}/deals/${dealId}`,
+            contacts: [
+              {
+                party_id: contactId,
+                name: "Example Contact",
+                emails: [{ id: contactId, address: "contact@example.test" }],
+                email_id: contactId,
+                enrolled: true,
+              },
+            ],
+            releases: [],
+            shareable: [],
+            website_parity_revision: websiteParity ? 2 : null,
+          });
+        if (path === `${portalPath}/requests/list`)
+          return Response.json({
+            contacts: [{ party_id: contactId, name: "Example Contact" }],
+            requests: websiteParity
+              ? [
+                  {
+                    id: contactId,
+                    label: portalLabel,
+                    contact: "Example Contact",
+                    due_on: null,
+                    state: "requested",
+                    review_note: null,
+                    uploads: [],
+                  },
+                ]
+              : [],
+          });
+        if (path === `${portalPath}/tours/list`)
+          return Response.json({
+            contacts: [],
+            tours: [],
+            reactions: websiteParity
+              ? [
+                  {
+                    address: "1 Example Avenue",
+                    property: portalLabel,
+                    contact: null,
+                    reaction: "love",
+                    note: null,
+                    tags: [],
+                  },
+                ]
+              : [],
+          });
+        if (websiteParity && path === `${portalPath}/websites/2`) {
+          if (request.method === "POST") {
+            assert.equal(request.headers.get("x-carr-csrf"), session.csrf_token);
+            parityApprovals.push(await request.json());
+            return Response.json({ href: `/w/${contactId}` });
+          }
+          return Response.json({
+            revision: 2,
+            properties: [
+              {
+                property_id: contactId,
+                name: portalLabel,
+                address: "1 Example Avenue",
+                size_sf: 1200,
+                rate: null,
+                photo_href: null,
+              },
+            ],
+            reactions: [
+              {
+                property_id: contactId,
+                author: null,
+                reaction: "love",
+                note: "Example saved note",
+                tags: [],
+              },
+            ],
+          });
+        }
+        if (path === `${portalPath}/messages/thread`)
+          return Response.json({ visible_to: ["Example Contact"], messages: [] });
+        if (request.method === "POST" && path === `${portalPath}/preview`) {
+          previews.push(await request.json());
+          return Response.json({ grant: previewGrant, exchange: `${clientPortal}/preview/exchange` });
+        }
         if (request.method === "POST" && path === `/api/engine/deals/${dealId}/client-website/open`) {
           grants.push(path);
           return Response.json({ url: grant });
@@ -217,12 +317,14 @@ async function openPortal(
   const mode = fixture ? "fixture" : "live";
   const id = fixture ? "00000000-0000-4000-8000-000000000101" : dealId;
   await page.goto(`${server.origin}/deals?mode=${mode}&deal=${id}`);
-  await page.getByRole("tab", { name: "Client website" }).click();
-  await page.waitForLoadState("networkidle");
+  await page.getByRole("tab", { name: "Client portal" }).click();
+  await page.getByRole("tabpanel", { name: "Client portal", exact: true }).waitFor();
   return {
     page,
     grants,
+    previews,
     approvals,
+    parityApprovals,
     loseWorkflow: () => {
       workflowAvailable = false;
     },
@@ -232,43 +334,64 @@ async function openPortal(
   };
 }
 
-test("the client website tab opens the client's site unlocked and copies the client's link", async (t) => {
-  const { page, grants } = await openPortal(t);
-  const portal = page.getByRole("region", { name: "Website for Example Cedar Dental" });
-  await portal.waitFor();
-  assert.equal(await page.getByText(/portal/i).count(), 0, "the partner view uses client website wording");
-  const preview = portal.getByRole("button", { name: /share\.example\.test\/example-cedar/ });
-  assert.ok(((await preview.boundingBox())?.height ?? 0) >= 200, "the preview link is large");
+test("the client website opens unlocked and the portal copies its link and opens a broker preview", async (t) => {
+  const { page, grants, previews } = await openPortal(t);
+  const website = page.getByRole("region", { name: "Website for Example Cedar Dental" });
+  await website.waitFor();
+  const preview = website.getByRole("button", { name: /share\.example\.test\/example-cedar/ });
+  assert.ok(((await preview.boundingBox())?.height ?? 0) >= 44, "the site line is a full touch target");
+  const [siteTab] = await Promise.all([page.context().waitForEvent("page"), preview.click()]);
+  await siteTab.waitForURL(grant);
+  await siteTab.close();
+  assert.equal(grants.length, 1, "the website open asks the engine for its own one-use grant");
+  assert.equal(await website.locator("iframe").count(), 0, "the share site refuses framing, so nothing frames it");
 
+  const portal = page.getByRole("region", { name: "Client portal" });
   const copy = portal.getByRole("button", { name: "Copy client link" });
-  const openAsClient = portal.getByRole("button", { name: /^Open as client/ });
-  const before = await openAsClient.boundingBox();
+  const viewAs = portal.getByRole("button", { name: /^View as Example Contact/ });
+  await viewAs.waitFor();
+  const before = await viewAs.boundingBox();
   await copy.click();
   await assert.doesNotReject(portal.getByRole("button", { name: "Copied" }).waitFor());
-  assert.deepEqual(await openAsClient.boundingBox(), before, "Copied leaves Open as client in place");
-  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), site, "the copied link is the client's own");
-  await portal.getByRole("button", { name: "Copy client link" }).waitFor({ timeout: 4000 });
+  assert.deepEqual(await viewAs.boundingBox(), before, "Copied leaves View as in place");
+  assert.equal(
+    await page.evaluate(() => navigator.clipboard.readText()),
+    `${clientPortal}/deals/${dealId}`,
+    "the copied link is the portal deep link",
+  );
+  const context = page.context();
+  const exchangeRequest = Promise.withResolvers<PlaywrightRequest>();
+  await context.route(`${clientPortal}/preview/exchange**`, (route) => {
+    exchangeRequest.resolve(route.request());
+    return route.fulfill({ contentType: "text/html", body: "<title>Broker preview</title>" });
+  });
+  const [tab, exchange] = await Promise.all([context.waitForEvent("page"), exchangeRequest.promise, viewAs.click()]);
+  assert.deepEqual(previews, [{ party: contactId }]);
+  assert.equal(exchange.method(), "POST");
+  assert.equal(exchange.url(), `${clientPortal}/preview/exchange`);
+  assert.equal(exchange.postData(), `grant=${previewGrant}`);
+  await tab.waitForURL(`${clientPortal}/preview/exchange`);
+  assert.ok(!tab.url().includes(previewGrant), "no URL carries the grant");
+  await tab.close();
 
-  for (const control of [openAsClient, preview]) {
-    const [tab] = await Promise.all([page.context().waitForEvent("page"), control.click()]);
-    await tab.waitForURL(grant);
-    await tab.close();
-  }
-  assert.equal(grants.length, 2, "each open asks the engine for its own one-use grant");
-  assert.equal(await portal.locator("iframe").count(), 0, "the share site refuses framing, so nothing frames it");
+  await page.route("**/client-portal/sharing/state", (route) =>
+    route.fulfill({ json: { contacts: [{ party_id: contactId, name: "Example Updated Contact", enrolled: true }] } }),
+  );
+  await page.getByRole("button", { name: "Refresh deal", exact: true }).click();
+  await portal.getByRole("button", { name: /^View as Example Updated Contact/ }).waitFor();
 });
 
 test("a deal with no client website says so in one line", async (t) => {
   const { page } = await openPortal(t, { url: null });
-  const panel = page.getByRole("tabpanel", { name: "Client website" });
+  const panel = page.getByRole("tabpanel", { name: "Client portal" });
   await panel.getByText("No client website yet.", { exact: true }).waitFor();
-  assert.equal(await panel.getByRole("button", { name: "Build client website" }).count(), 1);
+  assert.equal(await panel.getByRole("link", { name: "Build client portal" }).count(), 1);
   assert.equal(await panel.getByRole("button", { name: "Open as client" }).count(), 0);
 });
 
 test("a website without a client name uses Client website as its heading", async (t) => {
   const { page } = await openPortal(t, { clientName: null });
-  const panel = page.getByRole("tabpanel", { name: "Client website", exact: true });
+  const panel = page.getByRole("tabpanel", { name: "Client portal", exact: true });
   await panel.getByRole("heading", { name: "Client website", exact: true }).waitFor();
 });
 
@@ -282,14 +405,24 @@ for (const [width, height] of [
       const { page } = await openPortal(t, { width, height, theme });
       const portal = page.getByRole("region", { name: "Website for Example Cedar Dental" });
       await portal.waitFor();
-      for (const name of ["Copy client link", "Open as client", "share.example.test/example-cedar"]) {
-        const bounds = await portal.getByRole("button", { name }).boundingBox();
+      const access = page.getByRole("region", { name: "Client portal" });
+      await access.getByRole("button", { name: /^View as Example Contact/ }).waitFor();
+      for (const control of [
+        access.getByRole("button", { name: "Copy client link" }),
+        access.getByRole("button", { name: /^View as Example Contact/ }),
+        portal.getByRole("button", { name: "share.example.test/example-cedar" }),
+      ]) {
+        const name = (await control.textContent()) ?? "";
+        const bounds = await control.boundingBox();
         assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= width, `${name} fits the width`);
         assert.ok(bounds.y + bounds.height <= height, `${name} is on the first screen`);
       }
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-      const preview = await portal.locator(".deal-client-portal-preview").boundingBox();
-      assert.ok(preview && preview.height >= Math.min(height / 2, 360) - 1, "the preview link is large at every width");
+      const line = portal.locator(".deal-client-portal-preview");
+      const preview = await line.boundingBox();
+      const room = await line.evaluate((node) => node.parentElement?.clientWidth ?? 0);
+      assert.ok(preview && preview.height >= 44, "the site line is a full touch target at every width");
+      assert.ok(preview.width >= room - 2 * 12 - 1, "the site line spans its pane at every width");
       await page.screenshot({ path: `${shots}/dh-C6-site-${width}-${theme}.png` });
       if (width === 1440) {
         const empty = await openPortal(t, { width, height, theme, url: null });
@@ -376,7 +509,7 @@ test("the synthetic deal can prepare, approve and download without an engine", a
   const download = copy.getByRole("button", { name: "Download" });
   assert.deepEqual(await downloadBytes(page, download), Buffer.from(expected));
   await page.reload();
-  await page.getByRole("tab", { name: "Client website" }).click();
+  await page.getByRole("tab", { name: "Client portal" }).click();
   await download.waitFor({ timeout: 4000 });
   assert.deepEqual(await downloadBytes(page, download), Buffer.from(expected));
 });
@@ -390,7 +523,7 @@ test("a fresh portal downloads the saved copy even without a current workflow", 
   const preview = copy.getByLabel("Client copy preview");
   const reopen = async () => {
     await page.reload();
-    await page.getByRole("tab", { name: "Client website" }).click();
+    await page.getByRole("tab", { name: "Client portal" }).click();
     await download.waitFor({ timeout: 4000 });
   };
 
@@ -423,6 +556,8 @@ test("a fresh portal downloads the saved copy even without a current workflow", 
 test("the deal dialog labels stale attached guidance and references beside the dated evidence", async (t) => {
   const { page } = await openPortal(t, { clientCopy: true });
   await page.getByRole("tab", { name: "Overview" }).click();
+  // The Command Center keeps the deal path in Edit details.
+  await page.getByRole("button", { name: "Edit details" }).click();
   await page.getByRole("button", { name: "Review <space needs>" }).click();
   const dialog = page.getByRole("dialog", { name: "Review <space needs>" });
   await dialog.getByText("Workflow references", { exact: true }).click();
@@ -458,3 +593,119 @@ for (const [name, closed, recordedMarket, expectedMarket] of [
     if (closed) await page.getByText(/Example sealed town/).waitFor();
   });
 }
+
+test("the Client portal tab mounts every section and publishes the exact reviewed website", async (t) => {
+  const { page, parityApprovals } = await openPortal(t, { websiteParity: true });
+  await page.getByRole("button", { name: "Copy client link" }).waitFor();
+  await page.getByText("Example Contact · In the portal", { exact: false }).waitFor();
+  await page.getByRole("button", { name: "Request file", exact: true }).waitFor();
+  await page.getByText("No planned tours.", { exact: true }).waitFor();
+  await page.getByLabel("Send client message").waitFor();
+  const review = page.getByRole("region", { name: "Review imported website" });
+  const requestLabel = page.locator("partner-portal-requests article h3");
+  await requestLabel.waitFor();
+  assert.equal(await requestLabel.textContent(), portalLabel);
+  assert.equal(await requestLabel.evaluate((node) => node.childElementCount), 0);
+  const reaction = page.locator("partner-portal-tours ul li");
+  await reaction.waitFor();
+  assert.equal((await reaction.textContent())?.trim(), `${portalLabel} · Earlier website response · Love`);
+  assert.equal(await reaction.evaluate((node) => node.childElementCount), 0);
+  const property = review.getByRole("heading", { name: portalLabel, exact: true });
+  await property.waitFor();
+  assert.equal(await property.evaluate((node) => node.childElementCount), 0);
+  await review.getByText("love · Example saved note", { exact: true }).waitFor();
+  await review.getByRole("button", { name: "Matches", exact: true }).click();
+  await review.getByRole("status").getByText("Website published in the client portal.").waitFor();
+  assert.deepEqual(parityApprovals, [{ decision: "matches" }]);
+});
+
+test("the client portal serves its standalone upload module and posts the selected file", async (t) => {
+  const assets = await appAssetSnapshot();
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const documents = `/deals/${dealId}/documents`;
+  const upload = `/deals/${dealId}/requests/${contactId}/upload`;
+  const uploaded: { body: string; csrf: string | null; extension: string | null }[] = [];
+  const env = {
+    APP_ENV: "fixture",
+    GIT_SHA: "0".repeat(40),
+    CLIENT_PORTAL_ORIGIN: clientPortal,
+    CLIENT_PORTAL: {
+      async fetch(request: Request) {
+        const url = new URL(request.url);
+        if (url.pathname === documents)
+          return Response.json({
+            deal: dealId,
+            preview: false,
+            writable: true,
+            csrf: "synthetic-csrf",
+            viewer: { name: "Example Contact", preview: false, app_origin: null, deals: [] },
+            requests: [
+              {
+                id: contactId,
+                label: "Sample file",
+                due_on: null,
+                requested_by: "Example Broker",
+                state: uploaded.length ? "in_review" : "requested",
+                accepted_types: ["application/pdf"],
+                review_note: null,
+                upload: null,
+              },
+            ],
+            documents: [],
+          });
+        if (url.pathname === upload && request.method === "POST") {
+          uploaded.push({
+            body: await request.text(),
+            csrf: request.headers.get("x-portal-csrf"),
+            extension: url.searchParams.get("extension"),
+          });
+          return Response.json({ state: "in_review", upload_id: contactId }, { status: 201 });
+        }
+        return new Response(null, { status: 404 });
+      },
+    },
+    ASSETS: {
+      async fetch(request: Request) {
+        const path = new URL(request.url).pathname;
+        const asset = assets.get(path === "/portal/deal" ? "/portal/deal.html" : path);
+        return asset
+          ? new Response(new Uint8Array(asset.body), {
+              headers: { "Content-Type": asset.contentType },
+            })
+          : new Response(null, { status: 404 });
+      },
+    },
+  };
+  await page.route(`${clientPortal}/**`, async (route) => {
+    const request = route.request();
+    const body = request.postDataBuffer();
+    const reply = await worker.fetch(
+      new Request(request.url(), {
+        method: request.method(),
+        headers: await request.allHeaders(),
+        ...(body === null ? {} : { body: new Uint8Array(body) }),
+      }),
+      env,
+    );
+    await route.fulfill({
+      status: reply.status,
+      headers: Object.fromEntries(reply.headers),
+      body: Buffer.from(await reply.arrayBuffer()),
+    });
+  });
+  await page.goto(`${clientPortal}${documents}`);
+  await page.getByLabel("Choose file").setInputFiles({
+    name: "example.pdf",
+    mimeType: "application/pdf",
+    buffer: Buffer.from("synthetic PDF bytes"),
+  });
+  await page.getByRole("button", { name: "Upload", exact: true }).click();
+  await page.getByText("In review", { exact: true }).waitFor();
+  assert.equal(
+    await page.getByRole("link", { name: "Download your upload" }).getAttribute("href"),
+    `/files/${contactId}`,
+  );
+  assert.deepEqual(uploaded, [{ body: "synthetic PDF bytes", csrf: "synthetic-csrf", extension: "pdf" }]);
+});

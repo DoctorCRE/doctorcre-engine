@@ -1,14 +1,15 @@
-import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import type { DealStep, ReviewData, ReviewEdits, ReviewNote } from "../../js/live-client.js";
 import { pageScroller } from "../../js/touch-layout.js";
+import { reportAppFailure } from "./failure-report.ts";
 import { FormDate } from "./form-date.tsx";
 import { mondayStepDraft } from "./monday-step-draft";
 import { privateEditorDraft } from "./private-editor-draft";
-import { NoteField, type ProspectClient, ProspectFollowUp, ProspectNote } from "./prospect-saves";
+import { NoteField, ProspectFollowUp, ProspectNote } from "./prospect-saves";
 import { refreshWhileVisible } from "./visible-refresh";
 
-type Stamp = { by: string | null; at: string | null };
-type Note = Stamp & { id: string; summary: string };
+type Stamp = Pick<ReviewNote, "by" | "at">;
 type ReviewItem = {
   kind: "deal" | "prospect";
   id: string;
@@ -19,34 +20,12 @@ type ReviewItem = {
   attention: boolean;
   step: string | null;
   due: string | null;
-  note: Note | null;
+  note: ReviewNote | null;
   reviewed: (Stamp & { id: string | null }) | null;
   seen: number | null;
   reviewVersion: number | null;
   followUps: { owner: string | null; next_step_id: string; change_id: number }[];
 };
-type DealStep = { id: string; change_id?: number | null; description: string; due_on: string | null };
-type DealEdit =
-  | { kind: "note"; text: string }
-  | { kind: "step"; text: string; due: string | null; current: DealStep | null };
-type ReviewEdits = {
-  actor: string;
-  today: string;
-  prospect: ProspectClient;
-  mark: (row: ReviewItem, confirm: boolean) => ReturnType<ProspectClient["saveProspect"]>;
-  step: (id: string) => Promise<DealStep | null>;
-  deal: (row: ReviewItem, edit: DealEdit) => Promise<{ status: string; hint?: string; message?: string } | null>;
-};
-type ReviewData = {
-  read: (signal?: AbortSignal) => Promise<{ review: unknown; canEdit: boolean }>;
-  edits: () => Promise<ReviewEdits>;
-  dealNotes: (id: string, signal: AbortSignal) => Promise<Note[]>;
-  phaseLabel: (phase: string) => string | undefined;
-  dateLabel: (date: string) => string | null;
-  timeLabel: (time: string | null) => string;
-  authorLabel: (author: string | null) => string;
-};
-
 const record = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const text = (value: unknown) => (typeof value === "string" ? value : null);
@@ -54,6 +33,7 @@ const version = (value: unknown) =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
 const stamp = (value: Record<string, unknown>) => ({ by: text(value.by), at: text(value.at) });
 const itemKey = (item: ReviewItem) => `${item.kind}-${item.id}`;
+const stepDueDraft = (id: string) => privateEditorDraft("monday-review-step-due", id);
 
 const statusLabels = {
   closed: "Closed",
@@ -61,6 +41,30 @@ const statusLabels = {
   dropped: "Dropped",
   parked: "Parked",
 };
+
+const reviewStages = [
+  "research",
+  "site_selection",
+  "negotiation",
+  "legal",
+  "due_diligence",
+  "closing",
+  "other",
+  "parked",
+  "pending",
+];
+const stageOrder = new Map(reviewStages.map((value, index) => [value, index]));
+const reviewStageLabels = new Map([
+  ["other", "Other deals"],
+  ["parked", "Parked"],
+  ["pending", "Prospects"],
+]);
+
+function reviewStage(row: ReviewItem) {
+  if (row.kind === "prospect") return "pending";
+  if (row.status === "parked") return "parked";
+  return row.phase && stageOrder.has(row.phase) ? row.phase : "other";
+}
 
 function parseReview(result: unknown): ReviewItem[] {
   if (!record(result) || !Array.isArray(result.items)) throw new Error("Invalid review");
@@ -105,7 +109,7 @@ function parseReview(result: unknown): ReviewItem[] {
   });
 }
 
-function Notes({ notes, data }: { notes: Note[]; data: ReviewData }) {
+function Notes({ notes, data }: { notes: ReviewNote[]; data: ReviewData }) {
   return notes.length ? (
     notes.map((note) => (
       <div key={note.id}>
@@ -122,7 +126,7 @@ function Notes({ notes, data }: { notes: Note[]; data: ReviewData }) {
 
 function DealNotes({ id, data, list, revision }: { id: string; data: ReviewData; list: boolean; revision: number }) {
   const [open, setOpen] = useState(!list);
-  const [notes, setNotes] = useState<Note[] | null>(null);
+  const [notes, setNotes] = useState<ReviewNote[] | null>(null);
   const [failedRead, setFailedRead] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const readVersion = `${revision}:${attempt}`;
@@ -168,19 +172,27 @@ function DealEditor({
   kind: "note" | "step";
 }) {
   const note = kind === "note";
-  const [draft] = useState(() => (note ? null : privateEditorDraft("monday-review-step", row.id)));
-  const [current, setCurrent] = useState<{ step: DealStep | null; text: string } | "unavailable">();
+  const [draft] = useState(() => privateEditorDraft(note ? "monday-review-note" : "monday-review-step", row.id));
+  const [initialNote] = useState(() => (note ? draft.read() : ""));
+  const [dueDraft] = useState(() => (note ? null : stepDueDraft(row.id)));
+  const [current, setCurrent] = useState<{ step: DealStep | null; text: string; due: string } | "unavailable">();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const hint = useId();
   const loaded = typeof current === "object" ? current : null;
   const step = loaded?.step ?? null;
   useEffect(() => {
-    if (!draft || current !== undefined) return;
+    if (!dueDraft || current !== undefined) return;
     let active = true;
     void edits.step(row.id).then(
       (step) => {
-        if (active) setCurrent({ step, text: mondayStepDraft(draft, step).read() ?? step?.description ?? "" });
+        if (!active) return;
+        const savedDue = step?.due_on && step.due_on >= edits.today ? step.due_on : "";
+        setCurrent({
+          step,
+          text: mondayStepDraft(draft, step).read() ?? step?.description ?? "",
+          due: mondayStepDraft(dueDraft, step).read() ?? savedDue,
+        });
       },
       () => {
         if (active) setCurrent("unavailable");
@@ -189,7 +201,7 @@ function DealEditor({
     return () => {
       active = false;
     };
-  }, [current, draft, edits, row.id]);
+  }, [current, draft, dueDraft, edits, row.id]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -202,14 +214,27 @@ function DealEditor({
       setMessage("Next date must be today or later.");
       return;
     }
-    const submittedDraft = draft?.read();
+    const submittedDraft = draft.read();
+    const submittedDue = dueDraft?.read();
     setBusy(true);
-    const result = await edits.deal(row, note ? { kind, text } : { kind, text, due, current: step }).catch(() => null);
+    let result: Awaited<ReturnType<ReviewEdits["deal"]>>;
+    try {
+      result = await edits.deal(row, note ? { kind, text } : { kind, text, due, current: step });
+    } catch {
+      setMessage("Could not confirm the save. Try again with the same text.");
+      setBusy(false);
+      return;
+    }
     if (result?.status === "ok" || result?.status === "conflict") {
-      if (draft) {
+      if (dueDraft) {
         if (draft.read() === submittedDraft) draft.write("");
+        if (dueDraft.read() === submittedDue) dueDraft.write("");
         setCurrent(undefined);
-      } else if (result.status === "ok") form.reset();
+      } else if (result.status === "ok") {
+        if (draft.read() === submittedDraft) draft.write("");
+        const field = form.elements.namedItem("text");
+        if (field instanceof HTMLTextAreaElement) field.value = "";
+      }
       saved();
     }
     setMessage(
@@ -244,7 +269,12 @@ function DealEditor({
       {(note || loaded) && (
         <form className="field" onSubmit={(event) => void submit(event)}>
           {note ? (
-            <NoteField name="text" disabled={busy} />
+            <NoteField
+              name="text"
+              defaultValue={initialNote}
+              disabled={busy}
+              onChange={(event) => draft.write(event.currentTarget.value)}
+            />
           ) : (
             <>
               <label>
@@ -254,9 +284,7 @@ function DealEditor({
                   required
                   disabled={busy}
                   defaultValue={loaded?.text}
-                  onChange={(event) => {
-                    if (draft) mondayStepDraft(draft, step).write(event.currentTarget.value);
-                  }}
+                  onChange={(event) => mondayStepDraft(draft, step).write(event.currentTarget.value)}
                 />
               </label>
               <FormDate
@@ -264,8 +292,11 @@ function DealEditor({
                 label="Due date"
                 min={edits.today}
                 disabled={busy}
-                value={pastDue ? "" : step?.due_on}
+                value={loaded?.due}
                 description={overdue ? hint : undefined}
+                onEdit={(value) => {
+                  if (dueDraft) mondayStepDraft(dueDraft, step).write(value);
+                }}
               />
               {overdue && <small id={hint}>Current next date is overdue.</small>}
               <button className="btn" type="submit" disabled={busy}>
@@ -302,7 +333,9 @@ function ReviewActions({
     const summary = stepSummary.current;
     if (!summary || row.kind !== "deal") return;
     const discardOnClose = () => {
-      if (summary.closest("details")?.open) privateEditorDraft("monday-review-step", row.id).write("");
+      if (!summary.closest("details")?.open) return;
+      privateEditorDraft("monday-review-step", row.id).write("");
+      stepDueDraft(row.id).write("");
     };
     summary.addEventListener("click", discardOnClose);
     return () => summary.removeEventListener("click", discardOnClose);
@@ -463,13 +496,17 @@ function Item({
 
 function Review({ data }: { data: ReviewData }) {
   const [url] = useState(() => new URL(location.href));
-  const [list, setList] = useState(url.searchParams.get("layout") === "list");
+  const [list, setList] = useState(url.searchParams.get("layout") !== "single");
+  const [stage, setStage] = useState(() => {
+    const value = url.searchParams.get("stage");
+    return value && stageOrder.has(value) ? value : null;
+  });
   const [unreviewed, setUnreviewed] = useState(url.searchParams.has("unreviewed"));
   const [selected, setSelected] = useState(url.searchParams.get("item"));
   const [rows, setRows] = useState<ReviewItem[] | "unavailable" | null>(null);
   const mode = url.searchParams.get("mode");
   const [edits, setEdits] = useState<ReviewEdits | null>(null);
-  const partnerEdits = useRef<Promise<ReviewEdits> | null>(null);
+  const partnerEdits = useRef<Promise<ReviewEdits | null> | null>(null);
   const [message, setMessage] = useState("");
   const [revision, setRevision] = useState(0);
   const sequence = useRef(0);
@@ -481,12 +518,13 @@ function Review({ data }: { data: ReviewData }) {
         const { review, canEdit } = await data.read();
         const fresh = parseReview(review);
         if (canEdit) {
-          partnerEdits.current ??= data.edits().catch((error) => {
+          partnerEdits.current ??= data.edits().catch((error: unknown) => {
             partnerEdits.current = null;
-            throw error;
+            reportAppFailure("Could not open Monday review editing.", error);
+            return null;
           });
         }
-        const editing = canEdit ? await partnerEdits.current?.catch(() => null) : null;
+        const editing = canEdit ? await partnerEdits.current : null;
         if (request === sequence.current) {
           setEdits(editing ?? null);
           setRows(fresh);
@@ -510,36 +548,6 @@ function Review({ data }: { data: ReviewData }) {
   useEffect(() => {
     void reload(true);
   }, [reload]);
-  const hasProspects = Array.isArray(rows) && rows.some((row) => row.kind === "prospect");
-  useEffect(() => {
-    if (!hasProspects || !revision) return;
-    return refreshWhileVisible(
-      async (signal) => {
-        const request = sequence.current;
-        try {
-          const { review } = await data.read(signal);
-          const fresh = new Map(
-            parseReview(review)
-              .filter((row) => row.kind === "prospect")
-              .map((row) => [row.id, row]),
-          );
-          if (signal.aborted || request !== sequence.current) return;
-          // Refresh notes without changing the rows, marks or versions a partner is working through.
-          setRows((current) =>
-            Array.isArray(current)
-              ? current.map((row) => {
-                  const incoming = row.kind === "prospect" ? fresh.get(row.id) : undefined;
-                  return incoming ? { ...row, note: incoming.note } : row;
-                })
-              : current,
-          );
-        } catch {
-          // Keep the last notes visible while the next read retries.
-        }
-      },
-      { immediate: false },
-    );
-  }, [data, hasProspects, revision]);
   useEffect(() => {
     if (!Array.isArray(rows) || restored.current) return;
     restored.current = true;
@@ -547,24 +555,76 @@ function Review({ data }: { data: ReviewData }) {
     document.getElementById(history.state?.reviewLink)?.focus({ preventScroll: true });
   }, [rows]);
 
-  const visible = Array.isArray(rows) ? rows.filter((row) => !unreviewed || !row.reviewed) : [];
+  const visible = Array.isArray(rows)
+    ? rows
+        .filter((row) => (!stage || reviewStage(row) === stage) && (!unreviewed || !row.reviewed))
+        .sort((a, b) => (stageOrder.get(reviewStage(a)) ?? 0) - (stageOrder.get(reviewStage(b)) ?? 0))
+    : [];
   const index = Math.max(
     0,
     visible.findIndex((row) => itemKey(row) === selected),
   );
   const item = visible[index];
+  const activeKey = item && itemKey(item);
+  const applyRows = useEffectEvent((fresh: ReviewItem[]) => {
+    setSelected((previous) => previous ?? activeKey ?? null);
+    setRows(fresh);
+  });
+  useEffect(() => {
+    if (!revision) return;
+    return refreshWhileVisible(
+      async (signal) => {
+        const request = sequence.current;
+        try {
+          const { review } = await data.read(signal);
+          if (!signal.aborted && request === sequence.current) applyRows(parseReview(review));
+        } catch (error) {
+          if (!signal.aborted && request === sequence.current) {
+            reportAppFailure("Could not refresh Monday review.", error);
+          }
+        }
+      },
+      { immediate: false, resumeImmediately: true },
+    );
+  }, [data, revision]);
+  useEffect(() => {
+    if (!activeKey) return;
+    function rememberPlace(event: PageTransitionEvent) {
+      if (event.type === "pageshow" && !event.persisted) return;
+      const current = new URL(location.href);
+      if (!current.searchParams.has("item") && activeKey) current.searchParams.set("item", activeKey);
+      history.replaceState({ ...history.state, reviewScroll: pageScroller().scrollTop }, "", current);
+    }
+    window.addEventListener("pagehide", rememberPlace);
+    // eslint-disable-next-line no-restricted-syntax -- Save once before the private session reloads cached Back visits.
+    window.addEventListener("pageshow", rememberPlace, true);
+    return () => {
+      window.removeEventListener("pagehide", rememberPlace);
+      window.removeEventListener("pageshow", rememberPlace, true);
+    };
+  }, [activeKey]);
   function show(nextList: boolean, nextFilter: boolean, nextItem = item) {
     setMessage("");
     setList(nextList);
     setUnreviewed(nextFilter);
     setSelected(nextItem ? itemKey(nextItem) : null);
-    if (nextList) url.searchParams.set("layout", "list");
-    else url.searchParams.delete("layout");
+    const url = new URL(location.href);
+    if (nextList) url.searchParams.delete("layout");
+    else url.searchParams.set("layout", "single");
     if (nextFilter) url.searchParams.set("unreviewed", "1");
     else url.searchParams.delete("unreviewed");
     if (nextItem) url.searchParams.set("item", itemKey(nextItem));
     else url.searchParams.delete("item");
     history.replaceState(history.state, "", url);
+  }
+
+  function filterStage(value: string | null) {
+    setStage(value);
+    setMessage("");
+    const next = new URL(location.href);
+    if (value) next.searchParams.set("stage", value);
+    else next.searchParams.delete("stage");
+    history.replaceState(history.state, "", next);
   }
 
   async function marked(row: ReviewItem, changedByOtherPartner: boolean) {
@@ -580,7 +640,8 @@ function Review({ data }: { data: ReviewData }) {
       list ||
       row.reviewed ||
       !stamp ||
-      current.get("layout") === "list" ||
+      current.get("layout") !== "single" ||
+      current.get("stage") !== stage ||
       (current.has("item") && current.get("item") !== itemKey(row))
     ) {
       setMessage("");
@@ -625,34 +686,60 @@ function Review({ data }: { data: ReviewData }) {
               reviewed
             </label>
           </fieldset>
+          <fieldset className="monday-review-controls monday-review-stages" aria-label="Filter by stage">
+            <button className="chip" type="button" aria-pressed={stage === null} onClick={() => filterStage(null)}>
+              All stages
+            </button>
+            {reviewStages.map((value) => (
+              <button
+                className="chip"
+                type="button"
+                key={value}
+                aria-pressed={stage === value}
+                onClick={() => filterStage(value)}
+              >
+                {reviewStageLabels.get(value) ?? data.phaseLabel(value)}
+              </button>
+            ))}
+          </fieldset>
           <div data-review-items>
             {!item ? (
-              <p>{rows.length ? "Everything is reviewed this week." : "No deals or prospects to review this week."}</p>
+              <p>
+                {stage
+                  ? "No review items match this stage and filter."
+                  : rows.length
+                    ? "Everything is reviewed this week."
+                    : "No deals or prospects to review this week."}
+              </p>
             ) : (
               <>
-                <ol className="monday-review-items">
+                <ol className="monday-review-items" data-layout={list ? "list" : "single"}>
                   {(list ? visible : [item]).map((row) => (
                     <li className="card glass monday-review-item" key={itemKey(row)}>
-                      <Item
-                        key={list ? "list" : "single"}
-                        item={row}
-                        data={data}
-                        list={list}
-                        mode={mode}
-                        revision={revision}
-                      />
-                      {edits && (
-                        <ReviewActions
-                          row={row}
-                          edits={edits}
+                      <div className="monday-review-summary">
+                        <Item
+                          key={list ? "list" : "single"}
+                          item={row}
+                          data={data}
                           list={list}
-                          saved={() => {
-                            void reload();
-                          }}
-                          marked={(item, stale) => {
-                            void marked(item, stale);
-                          }}
+                          mode={mode}
+                          revision={revision}
                         />
+                      </div>
+                      {edits && (
+                        <div className="monday-review-actions">
+                          <ReviewActions
+                            row={row}
+                            edits={edits}
+                            list={list}
+                            saved={() => {
+                              void reload();
+                            }}
+                            marked={(item, stale) => {
+                              void marked(item, stale);
+                            }}
+                          />
+                        </div>
                       )}
                     </li>
                   ))}

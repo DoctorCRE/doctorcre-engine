@@ -1,7 +1,7 @@
 import { newestFirst } from './change-receipts.mjs';
 import { noteText } from './pipeline-model.js';
-import { overdueSince } from './deal-review-model.js';
-import { businessDay } from './business-date.js';
+import { attentionReason, overdueSince } from './deal-review-model.js';
+import { parseTimestamp } from './business-date.js';
 
 export const isEngineDealDetail = detail => Array.isArray(detail?.email_follow_ups);
 
@@ -30,10 +30,13 @@ function historyDeals(rows, owner = 'all', query = '', lost = false) {
     && (!search || [d.name, d.client_name, d.client_ref, d.type, d.closed_on].some(v => String(v || '').toLowerCase().includes(search))))
     .sort((a,b) => String(b.closed_on || '').localeCompare(String(a.closed_on || '')) || String(a.name).localeCompare(String(b.name)));
 }
-export function urgencyOrder(rows, now = Date.now()) {
-  const today = businessDay(new Date(now));
+export function dealsNeedingAttention(deals) {
+  return deals.filter(deal => (deal.operating_state || "active") === "active" && attentionReason(deal));
+}
+
+export function urgencyOrder(rows, today) {
   return [...rows].sort((a,b) => (overdueSince(a, today) || '9999-12-31').localeCompare(overdueSince(b, today) || '9999-12-31')
-    || (Date.parse(a.next_date || '') || Infinity) - (Date.parse(b.next_date || '') || Infinity)
+    || (parseTimestamp(a.next_date || '') || Infinity) - (parseTimestamp(b.next_date || '') || Infinity)
     || String(a.name).localeCompare(String(b.name)));
 }
 export function concise(value, limit = 100) {
@@ -52,7 +55,7 @@ export function automaticMove(deal) {
   const event = deal.phase_change;
   if (!event?.automatic || !event.event_id || !event.prior_phase || !event.evidence_date) return null;
   const day = String(event.evidence_date).slice(0, 10);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isFinite(Date.parse(event.evidence_date))) return null;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isFinite(parseTimestamp(event.evidence_date))) return null;
   if (invoiceClose(deal)) return { day, label: 'Closed automatically: Invoice received' };
   const reason = concise(event.reason || 'phase changed', 50);
   const prefix = /invoice/i.test(reason) && (event.phase === 'closed' || deal.phase === 'Closed')
@@ -116,4 +119,32 @@ export function dealStepVersion(step) {
     return { next_step_id: step.id, change_id: step.change_id };
   }
   return undefined;
+}
+
+export const nextStepKey = deal => `next-step:${deal}`;
+export const dealUpdateKey = (actor, deal) => `deal-update:${actor}:${deal}`;
+
+export function dealNoteArgs(args, seen, pending, nowIso) {
+  return { ...args, seen_change_id: seen, happened_at: pending?.request.happened_at ?? nowIso };
+}
+
+export function prepareNextStep({ detail, actor, args, reviewed }) {
+  const fromEngine = Number.isSafeInteger(args.seen_change_id);
+  const current = detail?.deal;
+  const seen = fromEngine && detail ? dealStepVersion(partnerDealStep(detail, actor)) : undefined;
+  const previous = fromEngine ? dealStepVersion(reviewed?.currentStep) : undefined;
+  if (current?.id !== args.deal || (fromEngine
+    ? !actor || seen === undefined || previous === undefined
+    : !Number.isSafeInteger(current.version) || current.version < 1)) {
+    return { status: 'failed', message: 'The current next step could not be read. Try again before saving it.' };
+  }
+  const changed = fromEngine ? previous?.next_step_id !== seen?.next_step_id || previous?.change_id !== seen?.change_id
+    : !reviewed || noteText(reviewed.next_step) !== noteText(current.next_step) ||
+      (reviewed.next_date || null) !== (current.next_date || null);
+  if (changed) {
+    const message = fromEngine ? 'The next step changed. Review it before saving again.'
+      : `Current next step: ${noteText(current.next_step) || 'None'} (${current.next_date || 'no date'}). Review before retrying.`;
+    return { status: 'conflict', message };
+  }
+  return { status: 'ready', args: fromEngine ? { ...args, seen_current_step: seen } : { ...args, base_version: current.version } };
 }

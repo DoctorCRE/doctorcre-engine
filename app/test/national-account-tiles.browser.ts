@@ -278,3 +278,25 @@ for (const [width, height] of [
       const dell = await page.getByRole("button", { name: "Dell", exact: true }).boundingBox();
       assert.ok(dell && dell.x + dell.width <= width, "the owner chips stay in view beside the trail");
     });
+
+test("Deals keeps the account tiles beside the selected account's board", async (t) => {
+  const server = await startFixtureServer();
+  t.after(() => server.stop());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  await page.goto(`${server.url}/deals?view=national&mode=fixture`);
+  const tiles = page.locator("#accountGrid");
+  const account = tiles.locator("[data-account]").first();
+  const add = tiles.getByRole("button", { name: "Add national account" });
+  await add.waitFor();
+  assert.equal(await page.getByRole("button", { name: "Add national account", exact: true }).count(), 1);
+  const [addBox, accountBox] = await Promise.all([add.boundingBox(), account.boundingBox()]);
+  assert.ok(addBox && accountBox && addBox.x > accountBox.x);
+  await account.click();
+  await page.locator("#accountKanban .account-stage").first().waitFor();
+  assert.equal(await tiles.isVisible(), true);
+  assert.equal(await account.getAttribute("aria-pressed"), "true");
+  await add.click();
+  await page.getByRole("heading", { name: "Add national account", exact: true }).waitFor();
+});

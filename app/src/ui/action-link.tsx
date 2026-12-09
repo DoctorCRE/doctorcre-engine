@@ -5,6 +5,7 @@ import { meetingTime } from "../../js/business-date.js";
 import type { ExactCard } from "./exact-action-card.ts";
 import { parseExactCard } from "./exact-action-card.ts";
 import { ExactActionCardView } from "./exact-action-card-view.tsx";
+import { reportAppFailure } from "./failure-report.ts";
 
 type Request = (
   name: string,
@@ -114,7 +115,10 @@ function parseReply(payload: Record<string, unknown>, ref: string): ReplyDraft |
     const issued = atob(ref.slice(4).replace(/-/g, "+").replace(/_/g, "/"));
     if (issued !== `rd:${c.id}:joe:${c.source_version}` && issued !== `rd:${c.id}:dell:${c.source_version}`)
       return null;
-  } catch {
+  } catch (error) {
+    if (!(error instanceof DOMException && error.name === "InvalidCharacterError")) {
+      reportAppFailure("Could not decode a reply action link.", error);
+    }
     return null;
   }
   return {
@@ -165,7 +169,8 @@ export function parseDraft(payload: unknown, ref: string): Draft | null {
     return null;
   try {
     new Intl.DateTimeFormat("en-US", { timeZone: card.time_zone });
-  } catch {
+  } catch (error) {
+    if (!(error instanceof RangeError)) reportAppFailure("Could not read an action link time zone.", error);
     return null;
   }
   return {

@@ -1,8 +1,8 @@
 # Deploy the DoctorCRE uptime monitor
 
-The `doctorcre-uptime` Worker runs every minute. It checks the App's source commit, provider version ID, and route contract at `/app-release`. It checks the Engine's version at `/health` and does one authenticated, read-only `/jobs/cadence` request with `limit=1`. From 1 to 6 a.m. Chicago time it skips the database read so Neon can suspend. The two public probes continue.
+The `doctorcre-uptime` Worker checks the App's source commit, provider version ID, and route contract at `/app-release` and the Engine's version at `/health` every minute. Outside 01:00–05:59 Chicago time, it makes an authenticated, read-only `/jobs/cadence` request at `:00`, `:15`, `:30`, and `:45`, on the first sample, and every minute while a jobs failure or an incident needs a jobs result. It reports `skipped_cadence_interval` on intervening ticks. During the quiet window it reports `skipped_quiet_window` for the database read so Neon can suspend.
 
-Three failing samples in consecutive monitored minutes open one incident. The Worker saves it in its SQLite-backed Durable Object before posting a failure ping to the existing Healthchecks integration. A complete passing sample starts recovery, and Healthchecks acceptance closes the incident. If delivery fails, the Worker retries on a complete passing sample. A renewed failure keeps the same incident open and clears its recorded recovery time. If Healthchecks accepts a ping but its reply is lost, the Worker can repeat the ping for the same incident. Healthchecks sends notifications on status transitions. [Healthchecks ping API](https://healthchecks.io/docs/http_api/) · [Healthchecks notification settings](https://healthchecks.io/docs/configuring_notifications/)
+Three failing samples in consecutive monitored minutes open one incident. The Worker saves it in its SQLite-backed Durable Object before posting a failure ping to the existing Healthchecks integration. A passing sample starts recovery, and Healthchecks acceptance closes the incident. A jobs failure needs a passing jobs result, and the quiet window defers recovery until that probe resumes. A public-only incident can recover between jobs probes if jobs passed when it opened. If delivery fails, the Worker retries on a passing sample. A renewed failure keeps the same incident open and clears its recorded recovery time. If Healthchecks accepts a ping but its reply is lost, the Worker can repeat the ping for the same incident. Healthchecks sends notifications on status transitions. [Healthchecks ping API](https://healthchecks.io/docs/http_api/) · [Healthchecks notification settings](https://healthchecks.io/docs/configuring_notifications/)
 
 `GET /healthz` returns HTTP 200 for a fresh passing sample with no active incident or pending alert. It returns 503 while starting up, when a sample is at least three minutes old, when configuration or delivery fails, or when a probe or incident is unresolved. The response shows probe outcomes and incident IDs. The Worker keeps the latest 20 closed incidents in the Durable Object.
 
@@ -37,6 +37,30 @@ Three failing samples in consecutive monitored minutes open one incident. The Wo
 5. Independently verify `https://uptime.doctorcre.com/healthz` and a fresh production ping. Verify the authenticated Engine check outside the quiet window. Check provider request counts for the App and Engine probes and confirm the new monitor makes zero requests to CARR. Retain the deployed version and results before removing any old release fields or endpoints.
 6. If verification fails before the replacement opens an incident or sends a production failure ping, redeploy it with `"triggers": { "crons": [] }`. Verify that Cloudflare shows no replacement triggers, wait for propagation, and let any in-flight invocation finish before restoring the old hostname and redeploying the old Worker's minute cron. Once the replacement has an incident or pending alert, reconcile that record and the Healthchecks status before changing which Worker owns delivery.
 
-## Retire edge liveness separately
+## Verify cloud edge liveness before cutover
 
-CARR's `edge-liveness.yml` watches scheduled service freshness through the old backup database role. HTTP uptime coverage alone does not cover those jobs. Record the workflow's last run and any open incident issue. Before retiring it, verify healthy and failing runs on the retained service with its replacement identity and reconcile the old issue, or record the owner-approved sunset. Disable the workflow so its schedule and manual dispatch stop. Remove its access to the old role when the backup and any other retained consumer have moved. Record the final probe result and the disabled state before retiring CARR.
+The [edge liveness workflow](../../.github/workflows/edge-liveness.yml) checks
+the production App release, Engine `/health`, and the share root at 05:10,
+11:10, 17:10, and 23:10 UTC. Set `DOCTORCRE_LIVENESS_ENGINE_ORIGIN` to the
+production Engine HTTPS origin. The `liveness` job uses the `main`-only
+`liveness` GitHub Environment for its secrets
+(`DOCTORCRE_LIVENESS_ACCESS_CLIENT_ID`, `DOCTORCRE_LIVENESS_ACCESS_CLIENT_SECRET`
+and `DOCTORCRE_LIVENESS_HEALTHCHECKS_PING_URL`). Keep
+`DOCTORCRE_EDGE_LIVENESS_ENABLED` a repository-level variable: GitHub evaluates
+the job's `if:` before it loads environment variables, so an environment-level
+value reads empty and silently skips every scheduled run.
+
+To include the read-only cadence probe, set
+`DOCTORCRE_LIVENESS_ENGINE_JOBS_ORIGIN` and the dedicated Access token secrets
+`DOCTORCRE_LIVENESS_ACCESS_CLIENT_ID` and `DOCTORCRE_LIVENESS_ACCESS_CLIENT_SECRET`.
+The probe keeps the 01:00–06:00 Chicago quiet window. For alerts, set
+`DOCTORCRE_LIVENESS_HEALTHCHECKS_PING_URL` to a dedicated Healthchecks UUID URL.
+Configure its schedule in UTC with down and recovery notifications. A probe
+failure or rejected ping fails the workflow.
+
+Use an authorized manual dispatch to verify the probes and exercise alert
+failure, deduplication, and recovery on a rehearsal check. Set
+`DOCTORCRE_EDGE_LIVENESS_ENABLED` to `true` to start scheduled runs. Record
+the outgoing workflow's last result and reconcile its incident and its
+scheduled-service freshness coverage before disabling its triggers and
+retiring its credential. The cadence read checks Engine readiness.

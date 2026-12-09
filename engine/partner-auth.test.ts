@@ -12,12 +12,18 @@ const appOrigin = "https://app.example.test";
 const secret = randomBytes(32).toString("hex");
 const issuedAt = new Date("2030-01-01T00:00:00Z");
 const expiresAt = new Date("2030-01-31T00:00:00Z");
-function identity(id: string, slug: string, display: string) {
-	return { id, slug, display, appUserId: randomUUID() };
+function identity(
+	id: string,
+	slug: string,
+	display: string,
+	accountPartner = true,
+) {
+	return { id, slug, display, appUserId: randomUUID(), accountPartner };
 }
 const first = identity("one", "joe", "Example One");
 const second = identity("two", "dell", "Example Two");
-const other = identity("other", "other", "Example Other");
+const third = identity("three", "sam", "Example Three");
+const other = identity("other", "other", "Example Other", false);
 
 function sessionHeaders(token: string) {
 	const signature = createHmac("sha256", secret).update(token).digest("base64");
@@ -83,7 +89,12 @@ test("partner sessions in PostgreSQL", async (t) => {
 		});
 		await db.query(migration);
 		await db.query(`create role ${role} login in role engine_partner_auth`);
-		for (const { id, appUserId, slug, display } of [first, second, other]) {
+		for (const { id, appUserId, slug, display, accountPartner } of [
+			first,
+			second,
+			third,
+			other,
+		]) {
 			await db.query("begin");
 			await db.query("select set_config('engine.user_id', $1, true)", [
 				appUserId,
@@ -92,10 +103,10 @@ test("partner sessions in PostgreSQL", async (t) => {
 				"insert into next.party (id, kind, name) values ($1, 'person', $2)",
 				[appUserId, display],
 			);
-			await db.query("insert into next.app_user (id, slug) values ($1, $2)", [
-				appUserId,
-				slug,
-			]);
+			await db.query(
+				"insert into next.app_user (id, slug, is_account_partner) values ($1, $2, $3)",
+				[appUserId, slug, accountPartner],
+			);
 			await db.query("commit");
 			await addIdentity(id, appUserId);
 			await db.query(
@@ -559,27 +570,30 @@ test("partner sessions in PostgreSQL", async (t) => {
 				);
 			},
 		);
-		await t.test("resolves both actors and checks origin", async () => {
-			for (const { id, appUserId, slug, display } of [first, second]) {
-				const session = await issue(id);
-				const resolved = await resolve(sessionHeaders(session.token));
-				assert.ok(resolved?.csrfToken);
-				assert.deepEqual(resolved, {
-					id: session.id,
-					appUserId,
-					actor: { slug, display },
-					csrfToken: resolved.csrfToken,
-					googleAuthenticatedAt: issuedAt,
-					expiresAt,
-					lastSeenAt: issuedAt,
-				});
-			}
-			const elsewhere = "https://other.example.test";
-			const session = await issue(first.id, elsewhere);
-			const headers = sessionHeaders(session.token);
-			assert.equal(await resolve(headers), null);
-			assert.equal(await resolve(headers, elsewhere), null);
-		});
+		await t.test(
+			"resolves all flagged partners and checks origin",
+			async () => {
+				for (const { id, appUserId, slug, display } of [first, second, third]) {
+					const session = await issue(id);
+					const resolved = await resolve(sessionHeaders(session.token));
+					assert.ok(resolved?.csrfToken);
+					assert.deepEqual(resolved, {
+						id: session.id,
+						appUserId,
+						actor: { slug, display },
+						csrfToken: resolved.csrfToken,
+						googleAuthenticatedAt: issuedAt,
+						expiresAt,
+						lastSeenAt: issuedAt,
+					});
+				}
+				const elsewhere = "https://other.example.test";
+				const session = await issue(first.id, elsewhere);
+				const headers = sessionHeaders(session.token);
+				assert.equal(await resolve(headers), null);
+				assert.equal(await resolve(headers, elsewhere), null);
+			},
+		);
 
 		await t.test("refuses unknown and ineligible users", async () => {
 			await assert.rejects(addIdentity("unknown", randomUUID()), {

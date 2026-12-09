@@ -41,11 +41,15 @@ test('load failure retries, invalid IDs refuse and 401 expires', async () => {
   const invalid = setup({ read: async () => ({ version: 1, selected: ['unknown'], notes: {} }) }).model; await tick(); assert.equal(invalid.state.kind, 'unavailable'); invalid.dispose();
   const expired = setup({ read: async () => { throw { status: 401 }; } }); await tick(); assert.equal(expired.model.state.kind, 'expired'); assert.equal(expired.gates.length, 1); expired.model.dispose();
 });
-test('single flight, timeout and expiry prevent late private replies', async () => {
+test('single flight, timeout and expiry prevent late private replies', async t => {
   let finish; let writes = 0; let signal;
   const { model } = setup({ save: (request, options) => { writes++; signal = options.signal; return new Promise(resolve => { finish = resolve; }); } });
-  await tick(); model.edit(id, true); const pending = model.save(); await model.save(); assert.equal(writes, 1);
-  await new Promise(resolve => setTimeout(resolve, 40)); await pending; assert.equal(model.state.kind, 'uncertain'); assert.equal(signal.aborted, true);
+  await tick();
+  const deadline = new AbortController();
+  t.mock.method(AbortSignal, 'timeout', () => deadline.signal);
+  model.edit(id, true); const pending = model.save(); await model.save(); assert.equal(writes, 1);
+  deadline.abort(new DOMException('Request timed out', 'TimeoutError'));
+  await pending; assert.equal(model.state.kind, 'uncertain'); assert.equal(signal.aborted, true);
   model.expire(); finish({ version: 5, selected: [id], notes: {} }); await tick(); assert.deepEqual(model.state, { kind: 'expired' }); model.dispose();
 });
 test('sign out clears memory, retries endpoint with same key, gates only after revocation', async () => {

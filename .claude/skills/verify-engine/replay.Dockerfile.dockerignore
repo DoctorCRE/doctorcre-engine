@@ -1,0 +1,5 @@
+*
+!package.json
+!package-lock.json
+!app/package.json
+!app/package-lock.json

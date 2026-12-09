@@ -23,6 +23,8 @@
   --fg: #e3e7ed;
   --fg-muted: #b9c1cc;
   --fg-quiet: #a3acb8;
+  --placeholder: var(--fg-quiet);
+  --field-border: #76808f;
   --scrim: rgba(6, 9, 14, 0.72);
 
   --accent: #f57f29;
@@ -66,21 +68,33 @@
 
   --shadow-overlay: 0 12px 32px rgba(0, 0, 0, 0.38);
   --shadow-raised: 0 1px 2px rgba(0, 0, 0, 0.3);
+
+  /* CIE LAB bivariate cells. Rows encode action share and columns encode volume. */
+  --biv-a1: #222833; --biv-fg-a1: #f3f6fa;
+  --biv-a2: #3d5e80; --biv-fg-a2: #f3f6fa;
+  --biv-a3: #549bd6; --biv-fg-a3: #111419;
+  --biv-b1: #784864; --biv-fg-b1: #f3f6fa;
+  --biv-b2: #8f7d9c; --biv-fg-b2: #111419;
+  --biv-b3: #a0b3d9; --biv-fg-b3: #111419;
+  --biv-c1: #d4669a; --biv-fg-c1: #111419;
+  --biv-c2: #da9bba; --biv-fg-c2: #111419;
+  --biv-c3: #dbccdb; --biv-fg-c3: #111419;
 }
 
 :root[data-theme="light"] {
   color-scheme: light;
 
-  /* Light: a desaturated warm grey; cards one step lighter, never bright white. */
-  --ground: #e6e4df;
-  --surface-1: #eeece8;
-  --surface-2: #f4f2ee;
-  --surface-3: #dbd8d2;
-  --hairline: #d0ccc4;
+  /* Light: a desaturated warm grey; panels step cleanly lighter for tactile separation without glaring pure white. */
+  --ground: #e4e2dc;
+  --surface-1: #f5f4f0;
+  --surface-2: #fbfaf7;
+  --surface-3: #e3e0d9;
+  --hairline: #d2cec5;
   --hairline-strong: #aaa59c;
   --fg: #1e2126;
-  --fg-muted: #474c54;
-  --fg-quiet: #585d65;
+  --fg-muted: #434850;
+  --fg-quiet: #4f545c;
+  --field-border: #7d776d;
   --scrim: rgba(30, 33, 38, 0.42);
 
   --accent: #f57f29;
@@ -120,6 +134,16 @@
 
   --shadow-overlay: 0 12px 32px rgba(40, 36, 30, 0.18);
   --shadow-raised: 0 1px 2px rgba(40, 36, 30, 0.12);
+
+  --biv-a1: #e6e4df; --biv-fg-a1: #1e2126;
+  --biv-a2: #90a5bc; --biv-fg-a2: #1e2126;
+  --biv-a3: #2a6a99; --biv-fg-a3: #ffffff;
+  --biv-b1: #d297ab; --biv-fg-b1: #1e2126;
+  --biv-b2: #816489; --biv-fg-b2: #ffffff;
+  --biv-b3: #2d3668; --biv-fg-b3: #ffffff;
+  --biv-c1: #b5467a; --biv-fg-c1: #ffffff;
+  --biv-c2: #692059; --biv-fg-c2: #ffffff;
+  --biv-c3: #21003a; --biv-fg-c3: #ffffff;
 }
 
 /* Color Assist: status roles move to a colour-blind-safe set (Okabe-Ito);
@@ -135,6 +159,16 @@
   --status-info-ink: #c2d8e9;
   --hairline: #4a5466;
   --hairline-strong: #6a7588;
+
+  --biv-a1: #222833; --biv-fg-a1: #f3f6fa;
+  --biv-a2: #3a6382; --biv-fg-a2: #f3f6fa;
+  --biv-a3: #4ca6dc; --biv-fg-a3: #111419;
+  --biv-b1: #7d5b31; --biv-fg-b1: #f3f6fa;
+  --biv-b2: #908778; --biv-fg-b2: #111419;
+  --biv-b3: #97b6c5; --biv-fg-b3: #111419;
+  --biv-c1: #d9951a; --biv-fg-c1: #111419;
+  --biv-c2: #d5ae6a; --biv-fg-c2: #111419;
+  --biv-c3: #c7c7ad; --biv-fg-c3: #111419;
 }
 :root[data-theme="light"][data-color-assist="on"] {
   --status-ok: #0b6aa6;
@@ -147,7 +181,27 @@
   --status-info-ink: #324b60;
   --hairline: #a9a399;
   --hairline-strong: #7d776d;
+
+  --biv-a1: #e6e4df; --biv-fg-a1: #1e2126;
+  --biv-a2: #8da5c3; --biv-fg-a2: #1e2126;
+  --biv-a3: #0b6aa6; --biv-fg-a3: #ffffff;
+  --biv-b1: #c99e74; --biv-fg-b1: #1e2126;
+  --biv-b2: #786763; --biv-fg-b2: #ffffff;
+  --biv-b3: #223550; --biv-fg-b3: #ffffff;
+  --biv-c1: #9e5d00; --biv-fg-c1: #ffffff;
+  --biv-c2: #52300c; --biv-fg-c2: #ffffff;
+  --biv-c3: #100000; --biv-fg-c3: #ffffff;
 }
+
+[data-biv="a1"] { --biv-fill: var(--biv-a1); --biv-ink: var(--biv-fg-a1); }
+[data-biv="a2"] { --biv-fill: var(--biv-a2); --biv-ink: var(--biv-fg-a2); }
+[data-biv="a3"] { --biv-fill: var(--biv-a3); --biv-ink: var(--biv-fg-a3); }
+[data-biv="b1"] { --biv-fill: var(--biv-b1); --biv-ink: var(--biv-fg-b1); }
+[data-biv="b2"] { --biv-fill: var(--biv-b2); --biv-ink: var(--biv-fg-b2); }
+[data-biv="b3"] { --biv-fill: var(--biv-b3); --biv-ink: var(--biv-fg-b3); }
+[data-biv="c1"] { --biv-fill: var(--biv-c1); --biv-ink: var(--biv-fg-c1); }
+[data-biv="c2"] { --biv-fill: var(--biv-c2); --biv-ink: var(--biv-fg-c2); }
+[data-biv="c3"] { --biv-fill: var(--biv-c3); --biv-ink: var(--biv-fg-c3); }
 
 :root {
   /* Type: one text face plus mono for code; five sizes. Body is 16px on a touch screen, 14px with a mouse or trackpad. */

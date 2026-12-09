@@ -1,3 +1,4 @@
+import { domElements, domChildren as childNodes } from "./navigation.js";
 import { withoutRecordCodes } from "./visual-system.js";
 import { privateSession, sessionFetch } from './private-session.js';
 import { setDocFilters } from './doc-context.js';
@@ -14,12 +15,10 @@ import {
   validSearchRecords, visibleCount, writeSavedViews,
 } from "./search-model.js";
 
+const { el } = domElements();
 const IDLE_REREAD_MS = 300;
 
 const $ = (id) => document.getElementById(id);
-const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({
-  "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
-}[char]));
 
 /** One place holds what the Search tab believes; nothing else keeps a copy. */
 const view = {
@@ -34,26 +33,52 @@ const searchReads = createCurrentRead();
 
 /* -------------------------------------------------------------------- painting */
 
-function rowHtml(row, group) {
+function resultRow(row, group) {
   const isDeal = ["deals", "deals_via_link"].includes(group.id);
-  const title = highlightParts(isDeal ? dealName(row.name) : withoutRecordCodes(row.name), view.query)
-    .map((part) => part.match ? `<mark>${part.text}</mark>` : part.text).join("");
-  const phase = row.phase ?? row.facts?.find(fact => fact.label === "Phase")?.value;
-  const owner = row.owner ?? row.facts?.find(fact => fact.label === "Owner")?.value;
+  const characters = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#39;": "'" };
+  const title = highlightParts(isDeal ? dealName(row.name) : withoutRecordCodes(row.name), view.query).map(
+    ({ match, text }) => {
+      // highlightParts also serves the HTML renderer and returns escaped text.
+      const literal = text.replace(/&(?:amp|lt|gt|quot|#39);/g, (entity) => characters[entity]);
+      return match ? el("mark", null, literal) : literal;
+    },
+  );
+  const phase = row.phase ?? row.facts?.find((fact) => fact.label === "Phase")?.value;
+  const owner = row.owner ?? row.facts?.find((fact) => fact.label === "Owner")?.value;
   const meta = isDeal
-    ? ["Deal", row.ref, phase === "dead" ? "Lost" : (columnBySlug(phase) || columnByValue(phase))?.label, ["joe", "dell"].includes(String(owner).toLowerCase()) && partnerName(owner)]
-    : row.meta || [({ clients: "Client", leads: "Lead", vendors: "Vendor", organizations: "Company", people: "Person" })[group.id],
-      ...((row.facts || []).map(fact => fact.value))];
-  const rowKey = row.id
-    ? [isDeal ? "deal" : "party", row.id]
-    : [group.id, row.refs?.[0] ?? row.link];
+    ? [
+        "Deal",
+        row.ref,
+        phase === "dead" ? "Lost" : (columnBySlug(phase) || columnByValue(phase))?.label,
+        ["joe", "dell"].includes(String(owner).toLowerCase()) && partnerName(owner),
+      ]
+    : row.meta || [
+        { clients: "Client", leads: "Lead", vendors: "Vendor", organizations: "Company", people: "Person" }[
+          group.id
+        ],
+        ...(row.facts || []).map((fact) => fact.value),
+      ];
+  const rowKey = row.id ? [isDeal ? "deal" : "party", row.id] : [group.id, row.refs?.[0] ?? row.link];
   const link = (href, text, key = rowKey) =>
-    `<a href="${escapeHtml(href)}" data-result-key="${escapeHtml(JSON.stringify(key))}">${text}</a>`;
-  return `<li class="search-row">
-    <h3>${row.link ? link(row.link, title) : title}</h3>
-    <p class="search-meta">${meta.filter(Boolean).map(escapeHtml).join(" · ")}</p>
-    ${row.deals?.length ? `<ul class="search-deal-links">${row.deals.map(deal => `<li>${link(deal.link, escapeHtml([dealName(deal.name), deal.ref].filter(Boolean).join(" · ")), [...rowKey, deal.link])}</li>`).join("")}</ul>` : ""}
-  </li>`;
+    el("a", { href: href ?? "", "data-result-key": JSON.stringify(key) ?? "" }, text);
+  return el("li", { class: "search-row" },
+    "\n    ", el("h3", null, row.link ? link(row.link, title) : title),
+    "\n    ", el("p", { class: "search-meta" }, meta.filter(Boolean).join(" · ")),
+    "\n    ",
+    row.deals?.length
+      ? el("ul", { class: "search-deal-links" },
+          row.deals.map((deal) =>
+            el("li", null,
+              link(deal.link, String([dealName(deal.name), deal.ref].filter(Boolean).join(" · ") ?? ""), [
+                ...rowKey,
+                deal.link,
+              ]),
+            ),
+          ),
+        )
+      : "",
+    "\n  ",
+  );
 }
 
 function renderChips(groups) {
@@ -61,7 +86,21 @@ function renderChips(groups) {
   if (!bar) return;
   const focusKey = bar.contains(document.activeElement) ? document.activeElement.dataset.chip : null;
   const chips = scopeChips(groups, view.kinds);
-  bar.innerHTML = chips.map((chip) => `<button class="chip" type="button" data-chip="${escapeHtml(chip.id)}" data-count="${chip.count}" aria-pressed="${chip.selected}">${escapeHtml(chip.label)}</button>`).join("");
+  bar.replaceChildren(
+    ...childNodes(
+      chips.map((chip) =>
+        el("button", {
+            class: "chip",
+            type: "button",
+            "data-chip": chip.id ?? "",
+            "data-count": chip.count,
+            "aria-pressed": chip.selected,
+          },
+          String(chip.label ?? ""),
+        ),
+      ),
+    ),
+  );
   if (focusKey) [...bar.querySelectorAll("[data-chip]")].find(node => node.dataset.chip === focusKey)?.focus();
 }
 
@@ -70,10 +109,12 @@ let recentSearchesObserver = null;
 function syncRecentSearchChipReach() {
   const bar = $("recentSearches");
   if (!bar) return;
+  // A row that slides sideways brings every chip into view, so none is held back.
+  const slides = bar.ownerDocument.defaultView?.getComputedStyle(bar).overflowX !== "hidden";
   const row = bar.getBoundingClientRect();
   for (const chip of bar.querySelectorAll("[data-recent]")) {
     const box = chip.getBoundingClientRect();
-    const fits = box.left >= row.left - 0.5
+    const fits = slides || box.left >= row.left - 0.5
       && box.right <= row.right + 0.5
       && box.top >= row.top - 0.5
       && box.bottom <= row.bottom + 0.5;
@@ -92,15 +133,43 @@ function renderRecentSearches() {
   if (!bar) return;
   const recents = view.recents;
   bar.hidden = recents.length === 0;
-  bar.innerHTML = recents.map((query) => `<button class="chip" type="button" data-recent="${escapeHtml(query)}" title="${escapeHtml(query)}"><span>${escapeHtml(query)}</span></button>`).join("");
+  bar.replaceChildren(
+    ...childNodes(
+      recents.map((query) =>
+        el("button", { class: "chip", type: "button", "data-recent": query ?? "", title: query ?? "" },
+          el("span", null, String(query ?? "")),
+        ),
+      ),
+    ),
+  );
   syncRecentSearchChipReach();
   watchRecentSearchChips(bar);
+}
+
+/** Saved views open from an empty search too; saving one needs a search to save. */
+function showSavedViews() {
+  const typed = Boolean(view.query.trim());
+  document.querySelector('[data-search="views"]').hidden = !typed && !view.views.length;
+  for (const id of ["saveViewName", "saveViewButton"]) $(id).hidden = !typed;
+  $("resetViewsButton").hidden = !view.views.length;
 }
 
 function renderSavedViews() {
   const list = $("savedViewList");
   if (!list) return;
-  list.innerHTML = view.views.map((saved) => `<span class="saved-view"><a class="chip" href="${escapeHtml(searchAddress(saved))}" data-view="${escapeHtml(saved.name)}">${escapeHtml(saved.name)}</a><button class="chip" type="button" data-rename="${escapeHtml(saved.name)}">Rename</button></span>`).join("");
+  showSavedViews();
+  list.replaceChildren(
+    ...childNodes(
+      view.views.map((saved) =>
+        el("span", { class: "saved-view" },
+          el("a", { class: "chip", href: searchAddress(saved) ?? "", "data-view": saved.name ?? "" },
+            String(saved.name ?? ""),
+          ),
+          el("button", { class: "chip", type: "button", "data-rename": saved.name ?? "" }, "Rename"),
+        ),
+      ),
+    ),
+  );
 }
 
 function renderState(phase) {
@@ -108,8 +177,16 @@ function renderState(phase) {
   const copy = SEARCH_STATE_COPY[phase];
   block.hidden = phase === "idle" || phase === "ready";
   block.setAttribute("data-state", phase);
-  block.innerHTML = block.hidden ? "" : `<p>${escapeHtml(copy.title)}</p>${
-    phase === "refused" ? '<a href="/auth/login">Sign in</a>' : ""}`;
+  block.replaceChildren(
+    ...childNodes(
+      block.hidden
+        ? ""
+        : [
+            el("p", null, String(copy.title ?? "")),
+            phase === "refused" ? el("a", { href: "/auth/login" }, "Sign in") : "",
+          ],
+    ),
+  );
   $("searchLive").textContent = block.hidden ? $("searchCount").textContent : copy.title;
 }
 
@@ -118,7 +195,7 @@ function render() {
   const shown = applyScope(groups, view.kinds);
   const phase = view.status === "ready" && !groups.length ? "no_match" : view.status;
   document.querySelector('[data-search="scope"]').hidden = !groups.length;
-  document.querySelector('[data-search="views"]').hidden = !view.query.trim();
+  showSavedViews();
 
   const input = $("searchQuery");
   if (input && input.value !== view.query) input.value = view.query;
@@ -128,10 +205,23 @@ function render() {
     const active = document.activeElement;
     const focusKey = results.contains(active) ? active.dataset.resultKey : null;
     results.setAttribute("aria-busy", String(phase === "loading"));
-    results.innerHTML = shown.map((group) => `<section data-group="${escapeHtml(group.id)}" aria-label="${escapeHtml(group.label)}">
-      <h2 class="search-group-title">${escapeHtml(group.label)} <span>${group.count}</span></h2>
-      <ul>${group.rows.map(row => rowHtml(row, group)).join("")}</ul>
-    </section>`).join("");
+    results.replaceChildren(
+      ...childNodes(
+        shown.map((group) =>
+          el("section", { "data-group": group.id ?? "", "aria-label": group.label ?? "" },
+            "\n      ", el("h2", { class: "search-group-title" },
+              String(group.label ?? ""),
+              " ",
+              el("span", null, group.count),
+            ),
+            "\n      ", el("ul", null,
+              group.rows.map((row) => resultRow(row, group)),
+            ),
+            "\n    ",
+          ),
+        ),
+      ),
+    );
     if (focusKey) {
       [...results.querySelectorAll("[data-result-key]")].find(node => node.dataset.resultKey === focusKey)
         ?.focus({ preventScroll: true });
@@ -150,7 +240,11 @@ function findRelations(query, signal) {
   const params = new URLSearchParams({ ...buildFindArguments(query), contract: SEARCH_RELATIONS_VERSION });
   return readWithDeadline(async (signal) => {
     const response = await sessionFetch(`/api/engine/find?${params}`, { signal });
-    const payload = await response.json().catch(() => null);
+    const payload = await response.json().catch(error => {
+      if (!(error instanceof SyntaxError) && error?.name !== "AbortError")
+        console.warn("Could not read the Search response", { status: response.status });
+      return null;
+    });
     if (!response.ok) throw Object.assign(new Error(`Search response ${response.status}`), { status: response.status, payload });
     return payload;
   }, { signal });
@@ -307,6 +401,8 @@ function wire() {
   $("resetViewsButton")?.addEventListener("click", () => {
     view.views = writeSavedViews(storage, Object.freeze([]), savedViewActor);
     renderSavedViews();
+    // Reset leaves with the last view, so focus moves to where the next one is named.
+    ($("saveViewName")?.hidden ? $("searchQuery") : $("saveViewName"))?.focus();
   });
 
   globalThis.addEventListener?.("popstate", () => restoreFromAddress({ reread: true }));
@@ -314,7 +410,12 @@ function wire() {
 
 /** Reading `localStorage` itself throws when the browser blocks storage. */
 function browserStorage() {
-  try { return globalThis.localStorage || null; } catch { return null; }
+  try { return globalThis.localStorage || null; }
+  catch (error) {
+    if (error?.name !== "SecurityError" && error?.name !== "QuotaExceededError")
+      console.warn("Could not access Search storage", { name: error?.name });
+    return null;
+  }
 }
 
 /**
@@ -338,7 +439,10 @@ export function mountSearch({ client: searchClient, storage: storageImpl } = {})
     view.recents = readRecentSearches(storage, savedViewActor);
     renderSavedViews();
     renderRecentSearches();
-  }).catch(() => {});
+  }).catch(error => {
+    if (!boundary?.revoked && error?.name !== "AbortError" && ![401, 403].includes(error?.status))
+      console.warn("Could not load saved Search preferences", { name: error?.name });
+  });
   globalThis.addEventListener?.('doctorcre-session-invalidated', () => {
     savedViewActor = null; view.views = []; view.recents = []; view.query = ''; view.payload = null; view.status = 'idle';
     searchReads.invalidate(); clearTimeout(idleTimer);
@@ -356,7 +460,7 @@ export function mountSearch({ client: searchClient, storage: storageImpl } = {})
     refresh: ({ signal }) => read({ push: false, signal }),
     shouldRefresh: () => queryIsSendable(view.query),
   });
-  mountAutoRefresh({ document, window: globalThis.window, refresh: liveRefresh.refresh, shouldRefresh: () => Boolean(view.query) });
+  mountAutoRefresh({ document, window: globalThis.window, refresh: liveRefresh.refresh, shouldRefresh: () => Boolean(view.query), periodic: false });
   const address = restoreFromAddress({ reread: false, query: typedQuery || undefined });
   liveRefresh.refresh();
   return { view, address };

@@ -644,11 +644,12 @@ export function setPreferenceArgs(form = {}, view = null) {
     args.clear_quiet_hours = true;
     return { ok: true, args };
   }
+  const fieldMap = { quiet_hours_start: "quiet_from", quiet_hours_end: "quiet_until" };
   for (const field of ["quiet_hours_start", "quiet_hours_end"]) {
     const raw = typeof form[field] === "string" ? form[field].trim() : "";
     if (raw === "") continue;
     const time = toInputTime(raw);
-    if (!time) return { ok: false, message: TIME_REFUSAL };
+    if (!time) return { ok: false, message: TIME_REFUSAL, field: fieldMap[field] };
     args[field] = time;
   }
   return { ok: true, args };
@@ -657,16 +658,26 @@ export function setPreferenceArgs(form = {}, view = null) {
 export const QUIET_PAIR_REFUSAL =
   "Quiet hours need a start and an end that differ, or neither. Nothing was sent.";
 
+function parseQuietRange(from, until) {
+  const quiet_from = from ? toInputTime(from) : null;
+  const quiet_until = until ? toInputTime(until) : null;
+  const badTimes = [...(from && !quiet_from ? ["quiet_from"] : []), ...(until && !quiet_until ? ["quiet_until"] : [])];
+  if (badTimes.length) return { ok: false, message: TIME_REFUSAL, field: badTimes[0], fields: badTimes };
+  if ((quiet_from === null) !== (quiet_until === null)) {
+    const missing = quiet_from === null ? "quiet_from" : "quiet_until";
+    return { ok: false, message: QUIET_PAIR_REFUSAL, field: missing, fields: [missing] };
+  }
+  if (quiet_from && quiet_from === quiet_until)
+    return { ok: false, message: QUIET_PAIR_REFUSAL, field: "quiet_from", fields: ["quiet_from", "quiet_until"] };
+  return { ok: true, quiet_from, quiet_until };
+}
+
 /** The engine save sends all four fields, so blanks mean no quiet hours. */
 export function enginePreferenceArgs(form = {}, view = null) {
   if (!view || !Number.isInteger(view.version)) return { ok: false, message: BASE_VERSION_REFUSAL };
   const typed = (value) => (form.clear_quiet_hours !== true && typeof value === "string" ? value.trim() : "");
-  const [from, until] = [typed(form.quiet_hours_start), typed(form.quiet_hours_end)];
-  const quiet_from = from ? toInputTime(from) : null;
-  const quiet_until = until ? toInputTime(until) : null;
-  if ((from && !quiet_from) || (until && !quiet_until)) return { ok: false, message: TIME_REFUSAL };
-  if ((quiet_from === null) !== (quiet_until === null) || (quiet_from && quiet_from === quiet_until))
-    return { ok: false, message: QUIET_PAIR_REFUSAL };
+  const range = parseQuietRange(typed(form.quiet_hours_start), typed(form.quiet_hours_end));
+  if (!range.ok) return range;
   const sweep_times = view.sweepTimes && (typeof form.sweep_times === "string"
     ? form.sweep_times.split(",").map(time => time.trim())
     : view.sweepTimes);
@@ -675,8 +686,8 @@ export function enginePreferenceArgs(form = {}, view = null) {
     ...(sweep_times && { sweep_times }),
     base_version: view.version,
     time_zone: view.timezone,
-    quiet_from,
-    quiet_until,
+    quiet_from: range.quiet_from,
+    quiet_until: range.quiet_until,
     push_to_device: typeof form.device_opt_in === "boolean" ? form.device_opt_in : view.deviceOptIn,
   } };
 }

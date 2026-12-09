@@ -605,7 +605,14 @@ async function serveChat(mcp: string) {
 				params: {
 					threadId: sessionId,
 					turnId,
-					item: { type: "agentMessage", text: JSON.stringify(answer) },
+					item: {
+						type: "agentMessage",
+						text: settings.fixtureReply
+							? input.correction
+								? settings.fixtureCorrectionReply
+								: settings.fixtureReply
+							: JSON.stringify(answer),
+					},
 				},
 			});
 			emit({
@@ -773,7 +780,7 @@ if (import.meta.main && command === "--version") {
 		);
 		assert.match(
 			mcp ?? "",
-			/enabled_tools=\["find","find_vendors","read_metric","read","attention_summary","mail_priorities","read_document_text","read_attachment","read_mail","read_playbook","read_guidance","search_knowledge","read_knowledge_items","draft_from_template","draft_from_file_template","stage_skill_result","propose_save","validate_answer"(?:,"propose_local_file")?\]/,
+			/enabled_tools=\["find","find_vendors","read_metric","read","attention_summary","mail_priorities","read_document_text","read_attachment","read_mail","read_playbook","read_guidance","search_territory_radar","search_knowledge","read_knowledge_items","draft_from_template","draft_from_file_template","stage_skill_result","propose_save","validate_answer"(?:,"propose_local_file")?\]/,
 		);
 		if (!loopback)
 			assert.equal(process.env.DOC_LINK_CREDENTIAL, "x".repeat(43));

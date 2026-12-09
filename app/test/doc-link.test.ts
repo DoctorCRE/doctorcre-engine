@@ -88,3 +88,24 @@ test("Doc link health drops raw diagnostic fields and rejects malformed metadata
     backend: "codex",
   });
 });
+
+test("Doc link health reports failed reads without disclosing their contents", async (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
+  assert.equal(await readDocLinkStatus(async () => new Response("fixture body", { status: 503 })), null);
+  assert.equal(await readDocLinkStatus(async () => new Response("fixture body")), null);
+  assert.equal(await readDocLinkStatus(async () => new Response(null, { status: 401 })), null);
+  assert.equal(await readDocLinkStatus(async () => new Response(null, { status: 403 })), null);
+  assert.equal(
+    await readDocLinkStatus(async () => {
+      throw new DOMException("fixture cancellation", "AbortError");
+    }),
+    null,
+  );
+  assert.deepEqual(
+    warn.mock.calls.map(({ arguments: args }) => args),
+    [
+      ["Could not read Doc link status.", { status: 503 }],
+      ["Could not read Doc link status.", { name: "SyntaxError" }],
+    ],
+  );
+});

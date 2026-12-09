@@ -1,3 +1,5 @@
+import { decimal, divide, multiply, toNumber } from "./scaled-decimal.ts";
+
 type OfferStatus = "unknown" | "open" | "countered" | "accepted" | "rejected" | "withdrawn" | "superseded";
 
 type SubmarketCondition = "soft" | "balanced" | "tight";
@@ -94,8 +96,8 @@ export type OfferScenarioInputs = {
   readonly commission_rate_pct: number | null;
 };
 
-export type EstimateValue =
-  | { readonly value: number; readonly formula: string }
+export type EstimateValue<T = number> =
+  | { readonly value: T; readonly formula: string }
   | { readonly value: null; readonly missing: readonly string[]; readonly formula: string };
 
 export type EstimateUnit = "currency" | "rate_sf_yr" | "per_sf";
@@ -430,7 +432,7 @@ function compareNumericField(
   if (previous === null && current !== null) return { kind: "added", detail: "Added" };
   if (previous !== null && current === null) return { kind: "cleared", detail: "Not stated" };
   if (previous === current) return { kind: "unchanged" };
-  const delta = Number(((current ?? 0) - (previous ?? 0)).toFixed(4));
+  const delta = toNumber(decimal(current ?? 0) - decimal(previous ?? 0), 4);
   return { kind: "changed", delta, detail: formatSignedDelta(delta, unit) };
 }
 
@@ -577,40 +579,28 @@ export function parseOptionalNumberInput(
   return { ok: true, value: parsed };
 }
 
-function unknownEstimate(missing: readonly string[], formula: string): EstimateValue {
+function unknownEstimate(missing: readonly string[], formula: string): EstimateValue<never> {
   return { value: null, missing, formula };
 }
 
-function steppedRentPerSf(rentPerSfYr: number, termMonths: number, escalationPct: number): number {
-  if (termMonths <= 0) return 0;
-  const fullYears = Math.ceil(termMonths / 12);
-  const rate = escalationPct / 100;
-  return Array.from({ length: fullYears }, (_, yearIndex) => {
-    const startMonth = yearIndex * 12;
-    const monthsInYear = Math.min(12, termMonths - startMonth);
-    const annualRate = rentPerSfYr * (1 + rate) ** yearIndex;
-    return annualRate * (monthsInYear / 12);
-  }).reduce((sum, part) => sum + part, 0);
+function steppedRentPerSf(annualRentDecimal: bigint, termMonths: number, escalationPct: number): bigint {
+  const monthsInYear = decimal(12);
+  const annualFactor = decimal(1) + divide(decimal(escalationPct), decimal(100));
+  const years = Math.ceil(termMonths / 12);
+  let annual = annualRentDecimal;
+  return Array.from({ length: years }, (_, year) => {
+    if (year === years - 1) {
+      const months = decimal(termMonths) - BigInt(year) * monthsInYear;
+      return divide(multiply(annual, months), monthsInYear);
+    }
+    const part = annual;
+    annual = multiply(annual, annualFactor);
+    return part;
+  }).reduce((sum, part) => sum + part, 0n);
 }
 
-function abatedRentPerSf(
-  rentPerSfYr: number,
-  freeRentMonths: number,
-  termMonths: number | null,
-  escalationPct: number | null,
-): number | null {
-  const effectiveFree = termMonths === null ? freeRentMonths : Math.min(freeRentMonths, termMonths);
-  if (effectiveFree <= 0) return 0;
-  if (effectiveFree <= 12) return (rentPerSfYr / 12) * effectiveFree;
-  if (escalationPct === null) return null;
-  const yearsCovered = Math.ceil(effectiveFree / 12);
-  const rate = escalationPct / 100;
-  return Array.from({ length: yearsCovered }, (_, yearIndex) => {
-    const startMonth = yearIndex * 12;
-    const monthsInYear = Math.min(12, effectiveFree - startMonth);
-    const annualRate = rentPerSfYr * (1 + rate) ** yearIndex;
-    return annualRate * (monthsInYear / 12);
-  }).reduce((sum, part) => sum + part, 0);
+function numberEstimate(estimate: EstimateValue<bigint>): EstimateValue {
+  return estimate.value === null ? estimate : { ...estimate, value: toNumber(estimate.value) };
 }
 
 export function computeOfferEstimates(inputs: OfferScenarioInputs): CounterofferEstimates {
@@ -625,16 +615,20 @@ export function computeOfferEstimates(inputs: OfferScenarioInputs): Counteroffer
   const effectiveFormula = "(Scheduled base rent/SF − free rent/SF − TI/SF) ÷ (term months ÷ 12)";
   const commissionFormula = "Net base rent total × commission %";
 
+  const annualRentDecimal = decimal(inputs.rent_per_sf_yr ?? 0);
+  const area = decimal(inputs.square_feet ?? 0);
+  const term = decimal(inputs.term_months ?? 0);
+  const ti = decimal(inputs.ti_per_sf ?? 0);
   const needsEscalation = inputs.term_months !== null && inputs.term_months > 12;
   const scheduledMissing: string[] = [];
   if (inputs.rent_per_sf_yr === null) scheduledMissing.push("base rent");
   if (inputs.term_months === null) scheduledMissing.push("term");
   if (needsEscalation && inputs.escalation_pct === null) scheduledMissing.push("escalation %");
 
-  const scheduledBaseRentPerSf: EstimateValue = scheduledMissing.length
+  const scheduledBaseRentPerSf: EstimateValue<bigint> = scheduledMissing.length
     ? unknownEstimate(scheduledMissing, scheduledFormula)
     : {
-        value: steppedRentPerSf(inputs.rent_per_sf_yr ?? 0, inputs.term_months ?? 0, inputs.escalation_pct ?? 0),
+        value: steppedRentPerSf(annualRentDecimal, inputs.term_months ?? 0, inputs.escalation_pct ?? 0),
         formula: scheduledFormula,
       };
 
@@ -642,19 +636,14 @@ export function computeOfferEstimates(inputs: OfferScenarioInputs): Counteroffer
   if (inputs.rent_per_sf_yr === null) freePerSfMissing.push("base rent");
   if (inputs.free_rent_months === null) freePerSfMissing.push("free rent");
   if ((inputs.free_rent_months ?? 0) > 12 && inputs.escalation_pct === null) freePerSfMissing.push("escalation %");
-  const freePerSfValue =
-    freePerSfMissing.length === 0
-      ? abatedRentPerSf(
-          inputs.rent_per_sf_yr ?? 0,
-          inputs.free_rent_months ?? 0,
-          inputs.term_months,
-          inputs.escalation_pct,
-        )
-      : null;
+  const freeMonths = Math.min(inputs.free_rent_months ?? 0, inputs.term_months ?? Infinity);
+  const freePerSfValue = freePerSfMissing.length
+    ? null
+    : steppedRentPerSf(annualRentDecimal, freeMonths, inputs.escalation_pct ?? 0);
 
-  const scheduledBaseRentTotal: EstimateValue =
+  const scheduledBaseRentTotal: EstimateValue<bigint> =
     scheduledBaseRentPerSf.value !== null && inputs.square_feet !== null
-      ? { value: scheduledBaseRentPerSf.value * inputs.square_feet, formula: scheduledTotalFormula }
+      ? { value: multiply(scheduledBaseRentPerSf.value, area), formula: scheduledTotalFormula }
       : unknownEstimate(
           [
             ...(scheduledBaseRentPerSf.value === null ? scheduledBaseRentPerSf.missing : []),
@@ -663,14 +652,16 @@ export function computeOfferEstimates(inputs: OfferScenarioInputs): Counteroffer
           scheduledTotalFormula,
         );
 
-  const freeRentValue: EstimateValue =
+  const freeRentValue: EstimateValue<bigint> =
     freePerSfValue !== null && inputs.square_feet !== null
-      ? { value: freePerSfValue * inputs.square_feet, formula: freeFormula }
+      ? { value: multiply(freePerSfValue, area), formula: freeFormula }
       : unknownEstimate([...freePerSfMissing, ...(inputs.square_feet === null ? ["square feet"] : [])], freeFormula);
 
-  const netBaseRentTotal: EstimateValue =
-    scheduledBaseRentTotal.value !== null && freeRentValue.value !== null
-      ? { value: scheduledBaseRentTotal.value - freeRentValue.value, formula: netBaseFormula }
+  const { value: scheduledRentDecimal } = scheduledBaseRentTotal;
+  const { value: abatedRentDecimal } = freeRentValue;
+  const netBaseRentTotal: EstimateValue<bigint> =
+    scheduledRentDecimal !== null && abatedRentDecimal !== null
+      ? { value: scheduledRentDecimal - abatedRentDecimal, formula: netBaseFormula }
       : unknownEstimate(
           [
             ...new Set([
@@ -685,14 +676,14 @@ export function computeOfferEstimates(inputs: OfferScenarioInputs): Counteroffer
   if (inputs.nnn_per_sf_yr === null) nnnMissing.push("NNN");
   if (inputs.term_months === null) nnnMissing.push("term");
   if (inputs.square_feet === null) nnnMissing.push("square feet");
-  const nnnTotal: EstimateValue = nnnMissing.length
+  const nnnTotal: EstimateValue<bigint> = nnnMissing.length
     ? unknownEstimate(nnnMissing, nnnFormula)
     : {
-        value: (inputs.nnn_per_sf_yr ?? 0) * ((inputs.term_months ?? 0) / 12) * (inputs.square_feet ?? 0),
+        value: divide(multiply(multiply(decimal(inputs.nnn_per_sf_yr ?? 0), term), area), decimal(12)),
         formula: nnnFormula,
       };
 
-  const totalLeaseValue: EstimateValue =
+  const totalLeaseValue: EstimateValue<bigint> =
     netBaseRentTotal.value !== null && nnnTotal.value !== null
       ? { value: netBaseRentTotal.value + nnnTotal.value, formula: totalLeaseFormula }
       : unknownEstimate(
@@ -708,19 +699,19 @@ export function computeOfferEstimates(inputs: OfferScenarioInputs): Counteroffer
   const tiMissing: string[] = [];
   if (inputs.ti_per_sf === null) tiMissing.push("TI/SF");
   if (inputs.square_feet === null) tiMissing.push("square feet");
-  const tiTotal: EstimateValue = tiMissing.length
+  const tiTotal: EstimateValue<bigint> = tiMissing.length
     ? unknownEstimate(tiMissing, tiFormula)
-    : { value: (inputs.ti_per_sf ?? 0) * (inputs.square_feet ?? 0), formula: tiFormula };
+    : { value: multiply(ti, area), formula: tiFormula };
 
-  const years = inputs.term_months !== null && inputs.term_months > 0 ? inputs.term_months / 12 : null;
-  const averageBaseRentPerSfYr: EstimateValue =
-    scheduledBaseRentPerSf.value !== null && years !== null
-      ? { value: scheduledBaseRentPerSf.value / years, formula: avgRentFormula }
+  const hasTerm = term > 0n;
+  const averageBaseRentPerSfYr: EstimateValue<bigint> =
+    scheduledBaseRentPerSf.value !== null && hasTerm
+      ? { value: divide(multiply(scheduledBaseRentPerSf.value, decimal(12)), term), formula: avgRentFormula }
       : unknownEstimate(
           [
             ...new Set([
               ...(scheduledBaseRentPerSf.value === null ? scheduledBaseRentPerSf.missing : []),
-              ...(years === null ? ["term > 0"] : []),
+              ...(!hasTerm ? ["term > 0"] : []),
             ]),
           ],
           avgRentFormula,
@@ -731,20 +722,23 @@ export function computeOfferEstimates(inputs: OfferScenarioInputs): Counteroffer
       ...(scheduledBaseRentPerSf.value === null ? scheduledBaseRentPerSf.missing : []),
       ...(freePerSfValue === null ? freePerSfMissing : []),
       ...(inputs.ti_per_sf === null ? ["TI/SF"] : []),
-      ...(years === null ? ["term > 0"] : []),
+      ...(!hasTerm ? ["term > 0"] : []),
     ]),
   ];
-  const netEffectiveRentPerSfYr: EstimateValue =
-    effectiveMissing.length === 0 && scheduledBaseRentPerSf.value !== null && freePerSfValue !== null && years !== null
+  const netEffectiveRentPerSfYr: EstimateValue<bigint> =
+    effectiveMissing.length === 0 && scheduledBaseRentPerSf.value !== null && freePerSfValue !== null && hasTerm
       ? {
-          value: (scheduledBaseRentPerSf.value - freePerSfValue - (inputs.ti_per_sf ?? 0)) / years,
+          value: divide(multiply(scheduledBaseRentPerSf.value - freePerSfValue - ti, decimal(12)), term),
           formula: effectiveFormula,
         }
       : unknownEstimate(effectiveMissing, effectiveFormula);
 
-  const estimatedCommission: EstimateValue =
+  const estimatedCommission: EstimateValue<bigint> =
     netBaseRentTotal.value !== null && inputs.commission_rate_pct !== null
-      ? { value: netBaseRentTotal.value * (inputs.commission_rate_pct / 100), formula: commissionFormula }
+      ? {
+          value: divide(multiply(netBaseRentTotal.value, decimal(inputs.commission_rate_pct)), decimal(100)),
+          formula: commissionFormula,
+        }
       : unknownEstimate(
           [
             ...new Set([
@@ -756,16 +750,16 @@ export function computeOfferEstimates(inputs: OfferScenarioInputs): Counteroffer
         );
 
   return {
-    scheduledBaseRentPerSf,
-    scheduledBaseRentTotal,
-    freeRentValue,
-    netBaseRentTotal,
-    nnnTotal,
-    totalLeaseValue,
-    tiTotal,
-    averageBaseRentPerSfYr,
-    netEffectiveRentPerSfYr,
-    estimatedCommission,
+    scheduledBaseRentPerSf: numberEstimate(scheduledBaseRentPerSf),
+    scheduledBaseRentTotal: numberEstimate(scheduledBaseRentTotal),
+    freeRentValue: numberEstimate(freeRentValue),
+    netBaseRentTotal: numberEstimate(netBaseRentTotal),
+    nnnTotal: numberEstimate(nnnTotal),
+    totalLeaseValue: numberEstimate(totalLeaseValue),
+    tiTotal: numberEstimate(tiTotal),
+    averageBaseRentPerSfYr: numberEstimate(averageBaseRentPerSfYr),
+    netEffectiveRentPerSfYr: numberEstimate(netEffectiveRentPerSfYr),
+    estimatedCommission: numberEstimate(estimatedCommission),
   };
 }
 

@@ -200,7 +200,7 @@ export function bindCardQuickMenu(root: HTMLElement, options: QuickMenuOptions):
       const touch = press;
       const pointerType = "pointerType" in event && typeof event.pointerType === "string" ? event.pointerType : null;
       const keyboard = !touch && event.button !== 2 && (pointerType === null || pointerType === "");
-      const allowRowLink = rowLinkFrom(event.target) && (event.button === 2 || keyboard);
+      const allowRowLink = rowLinkFrom(event.target) && (touch !== null || event.button === 2 || keyboard);
       if (!card || (nativeTarget(event.target) && !allowRowLink) || selectedTextIn(card)) return;
       cancelPress();
       // A contextmenu from the context-menu key or Shift+F10 carries no pointer
@@ -249,7 +249,8 @@ export function bindCardQuickMenu(root: HTMLElement, options: QuickMenuOptions):
       touchHold = null;
       if (event.pointerType !== "touch" || !event.isPrimary) return;
       const card = cardFrom(event.target);
-      if (!card || nativeTarget(event.target)) return;
+      // A row-wide title link is the row itself, so a long-press there is the row's.
+      if (!card || (nativeTarget(event.target) && !rowLinkFrom(event.target))) return;
       touchHold = { x: event.clientX, y: event.clientY, card };
       const fire = () => {
         const held = press;

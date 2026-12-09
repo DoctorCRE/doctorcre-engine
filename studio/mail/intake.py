@@ -1,15 +1,19 @@
 from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from hashlib import sha256
 from html import unescape
 import io
+from itertools import islice
 import json
 import re
+import subprocess
 from urllib.parse import parse_qs, unquote, urlencode, urlsplit
 from zipfile import BadZipFile, ZipFile
 
 from .agenda import agenda
 from .engine import JobError
+from .lease_text import pdf_text, structured_text
 from .outlook import ADDRESS, addresses, iso
 from .state import key
 
@@ -17,6 +21,8 @@ from .state import key
 LEAD_LABELS = {"name": "Name", "email": "Email", "phone": "Phone",
                "street_address": "Street Address", "city": "City", "request": "Request"}
 KEEP = 30 * 86400
+MAIL_BATCH_SIZE = 20
+MAIL_WORKERS = 4
 
 
 def message_id(mail):
@@ -125,24 +131,6 @@ def deal_document(data):
     return False
 
 
-def linked_deal(mail, routed):
-    folder_names = set()
-    for path in mail.get("folders", []):
-        parts = path.casefold().split("/")
-        folder_names.update(parts[i + 1] for i, part in enumerate(parts[:-1]) if part == "active deals")
-    if len(folder_names) != 1 or not routed:
-        return None
-    people = [routed["sender"], *routed.get("recipients", [])]
-    clients = {ident for p in people if not p.get("internal")
-               for ident in (p.get("client_party_ids") or
-                             ([p["party_id"]] if p.get("role") == "client" and p.get("party_id") else []))}
-    if len(clients) != 1:
-        return None
-    matches = [row["deal_id"] for row in routed["open_deals"]
-               if row.get("client_party_id") in clients and (row.get("name") or "").casefold() in folder_names]
-    return matches[0] if len(matches) == 1 else None
-
-
 def sent_captures(snapshot, bindings, state):
     by_item, by_message, by_binding = defaultdict(set), defaultdict(set), defaultdict(set)
     captures = {}
@@ -188,6 +176,7 @@ class Intake:
         self.emails = book.setdefault("emails", {})
         self.notes = book.setdefault("notes", {})
         self.files = book.setdefault("files", {})
+        self.extractions = book.setdefault("extractions", {})
 
     def identity(self, *parts):
         return key("engine", self.scope, *parts)
@@ -280,27 +269,75 @@ class Intake:
                 "email": {**request["email"], "sent_capture": sent}}
 
     def send_mail(self, sources):
-        for mid, entry in self.emails.items():
-            request = entry.get("request")
-            if not request or "outcome" in entry:
-                continue
-            if request["kind"] == "lead_source":
-                if sources is None:
+        waiting = ((mid, entry) for mid, entry in self.emails.items()
+                   if entry.get("request") and "outcome" not in entry
+                   and (sources is not None or entry["request"]["kind"] != "lead_source"))
+        with ThreadPoolExecutor(max_workers=MAIL_WORKERS) as pool:
+            while batch := list(islice(waiting, MAIL_BATCH_SIZE)):
+                fallbacks = self.send_mail_batch(pool, batch)
+                if fallbacks:
+                    # The saved request must already point to the activity if its reply is lost.
+                    self.send_mail_batch(pool, fallbacks)
+
+    def send_mail_batch(self, pool, batch):
+        jobs, fallbacks = [], []
+        error = None
+        try:
+            for mid, entry in batch:
+                request = entry["request"]
+                route = "/jobs/activities"
+                if request["kind"] == "lead_source":
+                    route = "/jobs/leads/email-intake"
+                    if not entry.get("send_lead_split"):
+                        request = {**request, "email": {name: value for name, value in request["email"].items()
+                                                        if name not in {"authored", "history"}}}
+                jobs.append((mid, entry, pool.submit(self.door, "POST", route, request)))
+
+            for mid, entry, submitted in jobs:
+                try:
+                    reply = submitted.result()
+                except Exception as raised:
+                    # A sibling request may already have a receipt to save.
+                    if error is None:
+                        error = raised
                     continue
-                lead_request = request
-                if not entry.get("send_lead_split"):
-                    lead_request = {**request, "email": {k: v for k, v in request["email"].items()
-                                                         if k not in {"authored", "history"}}}
-                reply = self.door("POST", "/jobs/leads/email-intake", lead_request)
-                if reply.ok or reply.retry or reply.error == "key_reuse":
+                request = entry["request"]
+                if (request["kind"] == "lead_source"
+                        and not (reply.ok or reply.retry or reply.error == "key_reuse")):
+                    entry["request"] = {"idempotency_key": self.identity(mid, "activity"), "kind": "email",
+                                        "happened_at": request["happened_at"], "email": request["email"]}
+                    fallbacks.append((mid, entry))
+                else:
                     self.answer(entry, reply)
-                    self.save()
-                    continue
-                request = {"idempotency_key": self.identity(mid, "activity"), "kind": "email",
-                           "happened_at": request["happened_at"], "email": request["email"]}
-                entry["request"] = request
-                self.save()
-            self.answer(entry, self.door("POST", "/jobs/activities", request))
+            if error is not None:
+                raise error
+        finally:
+            self.save()
+        return fallbacks
+
+    def invoices(self):
+        reply = self.door("GET", "/jobs/invoice-emails/senders", None)
+        senders = reply.body.get("senders")
+        if not reply.ok or not isinstance(senders, list) or not all(isinstance(s, str) for s in senders):
+            self.failed = True
+            return
+        trusted = {sender.lower() for sender in senders}
+        for mid, entry in self.emails.items():
+            if "invoice" in entry or entry.get("outcome") in {None, "refused"}:
+                continue
+            mail = entry["request"]["email"]
+            if mail["sender"] not in trusted:
+                continue
+            ref = "mail:" + sha256(mid.encode()).hexdigest()
+            subject = re.sub(r"^(?:\s*(?:re|fwd?|aw)\s*:\s*)+", "", mail["subject"], flags=re.I).strip()
+            receipt = self.door("POST", "/jobs/invoice-emails", {
+                "idempotency_key": key("invoice-email", ref), "evidence_ref": ref, "sender": mail["sender"],
+                "deal_name": subject, "occurred_at": entry["request"]["happened_at"],
+            })
+            if receipt.retry:
+                self.failed = True
+                continue
+            entry["invoice"] = "stored" if receipt.ok else "refused"
             self.save()
 
     def links(self):
@@ -332,20 +369,19 @@ class Intake:
             self.state["engine_links_cursor"] = response.body.get("next_cursor")
         self.save()
 
-    def attachments(self, snapshot, load, routing):
+    def upload_attachments(self, snapshot, load):
         messages = {row.get("id"): row for row in snapshot.messages}
+        pdfs = {}
         total, count = 0, 0
         for attachment in snapshot.attachments:
             if count == 50 or total >= 100 * 1024 * 1024:
                 break
             mail = messages[attachment["message_id"]]
             mid = message_id(mail)
-            ident = f"{mid}/{attachment['id']}"
+            attachment_key = str(attachment["id"])
+            ident = f"{mid}/{attachment_key}"
             if (not mid or ident in self.files or self.at - KEEP > (mail.get("sent_unix") or 0)
-                    or not attachment.get("name_verified")):
-                continue
-            deal = linked_deal(mail, routing.get(mid))
-            if not deal or not attachment.get("name"):
+                    or not attachment.get("name_verified") or not attachment.get("name")):
                 continue
             data = load(attachment["path"])
             if not data or len(data) > 25 * 1024 * 1024 or len(data) != attachment["size"] or not deal_document(data):
@@ -357,39 +393,97 @@ class Intake:
             if not reply.ok:
                 self.failed |= reply.retry
                 continue
-            self.files[ident] = {"sent": self.at, "sha256": digest, "name": attachment["name"],
-                                 "message_id": mid, "deal_id": deal}
+            is_pdf = data.startswith(b"%PDF-")
+            if is_pdf:
+                pdfs[ident] = data
+            self.files[ident] = {"sent": mail["sent_unix"], "content_type": "application/pdf" if is_pdf else None,
+                                 "request": {
+                                     "idempotency_key": self.identity("attachment", mid, attachment_key, digest),
+                                     "sha256": digest, "name": attachment["name"], "kind": "other",
+                                     "message_id": mid, "attachment_key": attachment_key, "bytes": len(data),
+                                 }}
             self.save()
+        return pdfs
+
+    def attachments(self, snapshot, load):
+        for ident, row in list(self.files.items()):
+            if row["sent"] < self.at - KEEP or ("outcome" not in row and "request" not in row):
+                del self.files[ident]
+        pdfs = self.upload_attachments(snapshot, load)
         for ident, row in list(self.files.items()):
             if "outcome" in row:
                 continue
-            mid = row.get("message_id")
-            email = self.emails.get(mid or "", {})
-            if email and "outcome" not in email:
-                continue
-            if email.get("outcome") == "refused":
-                mid = None
-            request = {k: row[k] for k in ("sha256", "name", "deal_id")}
-            request.update(kind="other", idempotency_key=self.identity("attachment", mid or "", row["deal_id"], row["sha256"]))
-            if mid:
-                request["message_id"] = mid
-            reply = self.door("POST", "/jobs/attachments", request)
-            if reply.error == "file_not_uploaded":
-                del self.files[ident]
+            if "filed" not in row:
+                request = row["request"]
+                email = self.emails.get(request["message_id"])
+                if email and "outcome" not in email:
+                    continue
+                reply = self.door("POST", "/jobs/attachments", request)
+                if reply.status == 202 and reply.body.get("status") == "waiting_for_link":
+                    continue
+                if reply.error == "file_not_uploaded":
+                    del self.files[ident]
+                    self.failed = True
+                elif reply.ok and reply.body.get("status") == "filed":
+                    row["filed"] = {name: reply.body[name] for name in ("deal_id", "document_id")}
+                else:
+                    self.answer(row, reply)
+                self.save()
+            if "filed" in row and self.read_lease(row, pdfs.get(ident)):
+                row["outcome"] = "filed"
+                del row["filed"]
+                self.save()
+
+    def read_lease(self, row, data):
+        deal, document = (row["filed"][name] for name in ("deal_id", "document_id"))
+        if row["content_type"] != "application/pdf" or document in self.extractions:
+            return True
+        if data is None:
+            # A waiting attachment can outlive the disposable Outlook snapshot that supplied its bytes.
+            downloaded = self.door("GET", f"/jobs/documents/{document}", None)
+            if downloaded.retry:
                 self.failed = True
-            else:
-                self.answer(row, reply)
-            self.save()
+                return False
+            data = downloaded.data
+        request = row["request"]
+        if data is None or sha256(data).hexdigest() != request["sha256"]:
+            return True
+        text = pdf_text(request["name"], data)
+        if text is None:
+            return True
+        path = f"/jobs/deals/{deal}/documents/{document}/extractions"
+        receipt = self.post_extraction(path, document, text)
+        if receipt.retry:
+            self.failed = True
+            return False
+        if not receipt.ok:
+            return True
+        self.extractions[document] = self.at
+        self.save()
+        if (self.config.claude is not None and not receipt.body.get("existing")
+                and (receipt.body.get("candidate") or {}).get("savable") is False):
+            try:
+                structured = structured_text(self.config.claude, self.config.model, text["pages"])
+                self.post_extraction(path, document, structured)
+            except (JobError, OSError, ValueError, subprocess.SubprocessError):
+                print("outlook-intake lease structured extraction failed", flush=True)
+        return True
+
+    def post_extraction(self, path, document, request):
+        ident = self.identity("lease-extraction", document, request["method"], request["text_format_version"],
+                              request["extractor_version"], request["model"] or "")
+        return self.door("POST", path, {**request, "idempotency_key": ident})
 
 
-def capture(config, state, save, door, snapshot, now, attachment, routing=None, bindings=None):
+def capture(config, state, save, door, snapshot, now, attachment, bindings=None, *, save_agenda=None):
     worker = Intake(config, state, save, door, now)
     sources = worker.sources()
     worker.stage(snapshot, sources, bindings if bindings is not None else Counter())
     save()
     worker.send_mail(sources)
+    worker.invoices()
     try:
-        worker.attachments(snapshot, attachment, routing() if callable(routing) else routing or {})
+        worker.attachments(snapshot, attachment)
     except (OSError, JobError):
         worker.failed = True
     worker.links()
@@ -397,14 +491,24 @@ def capture(config, state, save, door, snapshot, now, attachment, routing=None, 
         print("outlook-intake calendar decode produced no events", flush=True)
         worker.failed = True
     else:
-        published = door("PUT", "/jobs/calendar/agenda", agenda(snapshot.events, snapshot.meta, config, now))
-        if not published.ok and published.error != "agenda_superseded":
-            worker.failed = True
+        payload = agenda(snapshot.events, snapshot.meta, config, now)
+        if save_agenda is not None:
+            save_agenda(payload)
+        occurrences = payload["occurrences"]
+        for offset in range(0, max(1, len(occurrences)), 500):
+            batch = payload if len(occurrences) <= 500 else {**payload, "occurrences": occurrences[offset:offset + 500]}
+            published = door("PUT", "/jobs/calendar/agenda", batch)
+            if not published.ok:
+                worker.failed |= published.error != "agenda_superseded"
+                break
     if not worker.failed:
         state["high_water"] = worker.at
-        for entries in (worker.emails, worker.notes, worker.files):
+        for entries in (worker.emails, worker.notes):
             for ident, entry in list(entries.items()):
                 if "outcome" in entry and entry.get("sent", worker.at) < worker.at - KEEP:
                     del entries[ident]
+        for document, extracted in list(worker.extractions.items()):
+            if extracted < worker.at - KEEP:
+                del worker.extractions[document]
     save()
     return not worker.failed

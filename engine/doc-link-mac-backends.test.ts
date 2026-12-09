@@ -9,10 +9,12 @@ import fs, {
 	writeFile,
 } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { after, before, describe, mock, test } from "node:test";
 import { setImmediate } from "node:timers/promises";
+import { z } from "zod";
 import { runDocLink } from "../scripts/doc-link.ts";
 import { backends } from "../scripts/doc-link-backends.ts";
 import { docCatalogReport } from "./doc-models.ts";
@@ -25,15 +27,205 @@ import {
 	engine,
 	firstClaim,
 	judgment,
+	managedSettingsIn,
 	continuityPoll as poll,
 	result,
 	runLink,
+	signedInFixture,
 	status,
 	summaryClaim,
 } from "./test-doc-link.ts";
 
 before(() => mock.timers.enable({ apis: ["setInterval"] }));
 after(() => mock.timers.reset());
+
+const formatAnswer = {
+	kind: "answer",
+	text: "The fixture record is open.",
+	sources: [],
+	proposal: null,
+};
+const rawAnswer = JSON.stringify(formatAnswer);
+const fencedAnswer = `  \`\`\`json\n${rawAnswer}\n\`\`\`\n`;
+const plainAnswer = "Private fixture reply.";
+
+for (const scenario of [
+	{
+		backend: "claude",
+		name: "accepts fenced JSON",
+		reply: fencedAnswer,
+		runs: 1,
+	},
+	{
+		backend: "codex",
+		name: "accepts fenced JSON",
+		reply: fencedAnswer,
+		runs: 1,
+	},
+	{
+		backend: "claude",
+		name: "corrects prose",
+		reply: plainAnswer,
+		runs: 2,
+	},
+	{ backend: "codex", name: "corrects prose", reply: plainAnswer, runs: 2 },
+	{
+		backend: "claude",
+		name: "stops when the correction also returns prose",
+		reply: `${plainAnswer}\n${fencedAnswer}`,
+		runs: 2,
+		fails: true,
+	},
+	{
+		backend: "claude",
+		name: "corrects from the turn input when fresh reports a different session",
+		reply: plainAnswer,
+		runs: 2,
+		mismatchedId: true,
+	},
+	{
+		backend: "claude",
+		name: "shares the correction budget with a 422 refusal",
+		reply: plainAnswer,
+		runs: 2,
+		refused: true,
+	},
+] as const) {
+	test(`Doc link ${scenario.backend} ${scenario.name}`, async (t) => {
+		await using directory = await mkdtempDisposable(
+			join(process.cwd(), ".scratch."),
+		);
+		const { backend } = scenario;
+		const model = join(directory.path, `${backend}.ts`);
+		if (backend === "claude") await copyFile(claude, model);
+		else await symlink(codex, model);
+		const binary = await signedInFixture(backend, model, directory.path);
+		await writeFile(
+			join(directory.path, "user-settings.json"),
+			JSON.stringify({
+				fixtureTrace: true,
+				fixtureReply: scenario.reply,
+				fixtureCorrectionReply: "fails" in scenario ? plainAnswer : rawAnswer,
+				...("mismatchedId" in scenario && {
+					fixtureUnexpectedSession: "wrong-session",
+				}),
+			}),
+		);
+		const log = t.mock.method(console, "error", () => {});
+		const question = "Private fixture question";
+		const completions: unknown[] = [];
+		let claimedTurn = false;
+		let waits = 0;
+		await runDocLink(
+			{
+				engine,
+				credential,
+				default_backend: backend,
+				backends: [{ backend, binary }],
+				codex_home: directory.path,
+			},
+			{
+				managedSettings: managedSettingsIn(join(directory.path, "managed")),
+				now: () => 60_000,
+				wait: async () => {
+					assert.ok(++waits <= 2);
+				},
+				async fetch(url, init) {
+					const request = new Request(url, init);
+					if (request.url.endsWith("/claim")) {
+						if (claimedTurn) return status(401);
+						claimedTurn = true;
+						return Response.json({
+							...z.looseObject({}).parse(await claimed(question).json()),
+							mode: "fresh",
+							working_state: null,
+							stale_refs: [],
+						});
+					}
+					if (request.url.endsWith("/mcp")) {
+						assert.equal(request.headers.get("Doc-Claim-Id"), firstClaim);
+						return Response.json({
+							id: 1,
+							result: { serverInfo: { name: "doctorcre-doc" } },
+						});
+					}
+					assert.ok(request.url.endsWith("/result"));
+					const body = z
+						.looseObject({ kind: z.string() })
+						.parse(await request.json());
+					completions.push(body);
+					if (body.kind === "answered" && "refused" in scenario)
+						return Response.json(
+							{ status: 422, fields: ["visuals.0"] },
+							{ status: 422 },
+						);
+					return status(204);
+				},
+			},
+		);
+		const trace = (await readFile(join(directory.path, "trace.jsonl"), "utf8"))
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line));
+		const invocations = trace.filter((event) => event.args);
+		const inputs = trace
+			.filter((event) => event.input)
+			.map((event) => event.input);
+		assert.equal(invocations.length, scenario.runs);
+		assert.equal(inputs.length, scenario.runs);
+		const sessionId = invocations[0].sessionId;
+		if (scenario.runs === 2) {
+			assert.match(
+				inputs[1].correction.instruction,
+				/return only .*JSON answer object/i,
+			);
+			if ("mismatchedId" in scenario) {
+				assert.ok(invocations[1].args.includes("--no-session-persistence"));
+				assert.ok(!invocations[1].args.includes("--resume"));
+				assert.deepEqual(inputs[1].turn, inputs[0].turn);
+			} else {
+				assert.deepEqual(Object.keys(inputs[1]), ["correction"]);
+				assert.match(
+					inputs[1].correction.instruction,
+					/without repeating tool calls/i,
+				);
+				if (backend === "claude")
+					assert.ok(
+						invocations[1].args.some(
+							(arg: string, index: number, args: string[]) =>
+								arg === "--resume" && args[index + 1] === sessionId,
+						),
+					);
+				else {
+					assert.equal(invocations[1].method, "thread/resume");
+					assert.equal(invocations[1].params.threadId, sessionId);
+				}
+			}
+		}
+		assert.deepEqual(completions, [
+			{ claim_id: firstClaim, kind: "started" },
+			...("fails" in scenario
+				? []
+				: [
+						{
+							claim_id: firstClaim,
+							kind: "answered",
+							answer: formatAnswer,
+							...(!("mismatchedId" in scenario) && {
+								native_session_id: sessionId,
+							}),
+						},
+					]),
+			...("fails" in scenario || "refused" in scenario
+				? [{ claim_id: firstClaim, kind: "failed" }]
+				: []),
+		]);
+		assert.deepEqual(
+			log.mock.calls.map(({ arguments: args }) => args),
+			"fails" in scenario ? [["Doc link claude: invalid_json_output"]] : [],
+		);
+	});
+}
 
 describe("Doc link backend isolation and claims", { concurrency: 4 }, () => {
 	test("Codex never submits a partial turn as an answer", async () => {
@@ -639,5 +831,105 @@ describe("Doc link execution boundaries", { concurrency: 3 }, () => {
 				poll(null, "ready"),
 			],
 		);
+	});
+});
+
+describe("Doc attaches images to a tool-free run", () => {
+	const images = [
+		{ name: "original.png", contentType: "image/png", bytes: [1, 2, 3] },
+		{ name: "annotated.jpg", contentType: "image/jpeg", bytes: [4, 5] },
+	] as const;
+	const prompt = "Fixture redraw instructions";
+	const input = "Fixture redraw context";
+
+	async function invoke(backend: "claude" | "codex", attach: boolean) {
+		await using directory = await mkdtempDisposable(
+			join(tmpdir(), "doc-images-"),
+		);
+		const capture = join(directory.path, "capture.json");
+		const binary = join(directory.path, backend);
+		await writeFile(
+			binary,
+			`#!/usr/bin/env node
+const fs = require("node:fs");
+fs.writeFileSync(${JSON.stringify(capture)}, JSON.stringify({ args: process.argv.slice(2), stdin: fs.readFileSync(0, "utf8") }));
+const answer = ${JSON.stringify(rawAnswer)};
+const events = ${backend === "claude"} ? [{ type: "result", subtype: "success", is_error: false, result: answer }] : [{ type: "thread.started" }, { type: "item.completed", item: { type: "agent_message", text: answer } }, { type: "turn.completed" }];
+for (const event of events) process.stdout.write(JSON.stringify(event) + "\\n");
+`,
+			{ mode: 0o700 },
+		);
+		const attached = await Promise.all(
+			images.map(async ({ name, contentType, bytes }) => {
+				const path = join(directory.path, name);
+				await writeFile(path, Buffer.from(bytes));
+				return { path, contentType };
+			}),
+		);
+		const outcome = await backends[backend].run(binary, 10_000, {
+			allowTools: false,
+			prompt,
+			input,
+			...(attach && { images: attached }),
+		});
+		assert.deepEqual(outcome, { kind: "answered", answer: formatAnswer });
+		const { args, stdin } = z
+			.object({ args: z.array(z.string()), stdin: z.string() })
+			.parse(JSON.parse(await readFile(capture, "utf8")));
+		return { args, stdin, paths: attached.map(({ path }) => path) };
+	}
+
+	test("Claude sends both images before the text as one stream-json message, with tools still off", async () => {
+		const { args, stdin } = await invoke("claude", true);
+		assert.ok(args.includes("-p"));
+		assert.equal(args[args.indexOf("--input-format") + 1], "stream-json");
+		assert.equal(args[args.indexOf("--output-format") + 1], "stream-json");
+		assert.equal(args[args.indexOf("--tools") + 1], "");
+		assert.equal(args[args.indexOf("--system-prompt") + 1], prompt);
+		assert.ok(!args.includes("--allowedTools"));
+		assert.deepEqual(JSON.parse(stdin), {
+			type: "user",
+			message: {
+				role: "user",
+				content: [
+					...images.map(({ contentType, bytes }) => ({
+						type: "image",
+						source: {
+							type: "base64",
+							media_type: contentType,
+							data: Buffer.from(bytes).toString("base64"),
+						},
+					})),
+					{ type: "text", text: input },
+				],
+			},
+			parent_tool_use_id: null,
+		});
+	});
+
+	test("Claude keeps plain text input without images", async () => {
+		const { args, stdin } = await invoke("claude", false);
+		assert.ok(!args.includes("--input-format"));
+		assert.equal(args[args.indexOf("--tools") + 1], "");
+		assert.equal(stdin, input);
+	});
+
+	test("Codex attaches each image before the stdin prompt, with the sandbox and image viewer still off", async () => {
+		const { args, stdin, paths } = await invoke("codex", true);
+		assert.deepEqual(args.slice(-3), [
+			...paths.map((path) => `--image=${path}`),
+			"-",
+		]);
+		assert.equal(args[args.indexOf("--sandbox") + 1], "read-only");
+		assert.equal(args[args.indexOf("view_image") - 1], "--disable");
+		assert.equal(stdin, input);
+	});
+
+	test("Codex keeps its arguments without images", async () => {
+		const { args, stdin } = await invoke("codex", false);
+		assert.equal(args.at(-1), "-");
+		assert.ok(!args.some((arg) => arg.startsWith("--image")));
+		assert.equal(args[args.indexOf("--sandbox") + 1], "read-only");
+		assert.equal(stdin, input);
 	});
 });

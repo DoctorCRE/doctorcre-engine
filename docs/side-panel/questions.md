@@ -22,6 +22,8 @@ Use the existing order and deduplication for the eight rows. Each row shows what
 
 ## SP-Q04 Reopen and status actions
 
+[Issue #2362](https://github.com/DoctorCRE/doctorcre-engine/issues/2362) removed the header backup from Leads and the Clients and Vendors directories. Those screens use the keyboard shortcut.
+
 **Decision.** Approve the Workbench Q09 recommendation for a visible **Reopen last record** backup and existing status actions, or keep a reopen slot across reload or add new status actions?
 
 **Example and recommendation.** Close a client then a vendor beside the same host. The next **Reopen last record** opens the vendor. Put the backup in the host's existing actions when there is a slot for that host and no record is open. Keep one slot in memory for the signed-in partner during the current document visit, scoped to its originating host view. Close and Back from beside to the host can set the slot. Sign-out, reload, or leaving the document clears it. An unavailable reopened record uses the standard unavailable view. Use `Cmd+Shift+T` when the browser delivers it and the app can handle it outside an editor or modal. The visible action also works on a phone. This avoids storing the last record across sessions. [Workbench Q09](../deal-workbench/questions.md#q09-panel-and-shortcut)

@@ -56,7 +56,7 @@ before(async () => {
 			values ('${localClient}', 'company', 'Example Practice', 'referral');
 		insert into party_role (party_id, role) values ('${brand}', 'national_account');
 		insert into national_account (party_id) values ('${brand}');
-		insert into app_user (id, slug) values ('${joeId}', 'joe'), ('${dellId}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${joeId}', 'joe', true), ('${dellId}', 'dell', true);
 		insert into party_role (party_id, role, stage, created_at) values
 			('${oldLead}', 'lead', 'opportunity', '2026-11-01'),
 			('${mondayProspect}', 'lead', 'opportunity', '2026-11-01 12:00Z'),

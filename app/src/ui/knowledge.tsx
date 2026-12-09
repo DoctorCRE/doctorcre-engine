@@ -1,4 +1,13 @@
-import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import {
+  type FormEvent,
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { z } from "zod";
 import { playbookPhases } from "../../../shared/deal-playbook.ts";
@@ -394,10 +403,6 @@ function RevisionView({ revision }: { revision: Revision }) {
   const amount = shownValue(revision);
   return (
     <>
-      <p>
-        {revisionLabel(revision)}
-        {revision.private && " · Private"}
-      </p>
       {revision.notes && <p>{revision.notes}</p>}
       {(revision.measure || amount) && <p>{[words(revision.measure), amount].filter(Boolean).join(" · ")}</p>}
       {dates.length > 0 && (
@@ -538,6 +543,15 @@ function DateFact({ label, date }: { label: string | null | undefined; date: str
   );
 }
 
+function CloseButton({ close, disabled }: { close: () => void; disabled?: boolean }) {
+  return (
+    <button className="btn btn-quiet knowledge-close" type="button" disabled={disabled} onClick={close}>
+      <span className="knowledge-close-wide">Close</span>
+      <span className="knowledge-close-narrow">Back to revisions</span>
+    </button>
+  );
+}
+
 function TownReview({ id, client, close }: { id: string; client: Client; close: () => void }) {
   const [review, setReview] = useState<Read<TownReviewCard>>({ state: "loading" });
   const heading = useRef<HTMLHeadingElement>(null);
@@ -574,17 +588,19 @@ function TownReview({ id, client, close }: { id: string; client: Client; close: 
     if (review.state === "ready") heading.current?.focus();
   }, [review.state]);
   return (
-    <div className="knowledge-detail">
-      <button className="btn" type="button" onClick={close}>
-        Back to Knowledge
-      </button>
-      {review.state === "loading" && <p role="status">Opening town confirmation…</p>}
-      {review.state === "failed" && <p role="status">This town confirmation is unavailable.</p>}
-      {review.state === "ready" && (
-        <>
+    <section className="knowledge-detail" aria-label="Town confirmation">
+      <div className="knowledge-detail-head">
+        <CloseButton close={close} />
+        {review.state === "loading" && <p role="status">Opening town confirmation…</p>}
+        {review.state === "failed" && <p role="status">This town confirmation is unavailable.</p>}
+        {review.state === "ready" && (
           <h2 ref={heading} tabIndex={-1}>
             {review.data.title}
           </h2>
+        )}
+      </div>
+      {review.state === "ready" && (
+        <div className="knowledge-detail-body">
           <p>{review.data.why}</p>
           <dl>
             <dt>Town</dt>
@@ -593,9 +609,26 @@ function TownReview({ id, client, close }: { id: string; client: Client; close: 
             <dd>{review.data.knowledge_review.source_locator}</dd>
             <DateFact label="Due" date={review.data.knowledge_review.due_on} />
           </dl>
-        </>
+        </div>
       )}
-    </div>
+    </section>
+  );
+}
+
+const staleText = (reasons: string[], due: string | null) =>
+  [...reasons.map((reason) => staleLabels[reason] ?? words(reason)), knowledgeDate(due)].filter(Boolean).join(" · ");
+const revisionId = ({ item_id, version }: RevisionKey) => `${item_id}:${version}`;
+
+// A computer shows the list beside an open revision; a phone shows one at a time, so it reads the list only when shown.
+const wideScreen = "(min-width: 1024px)";
+function useWideScreen() {
+  return useSyncExternalStore(
+    (change) => {
+      const query = matchMedia(wideScreen);
+      query.addEventListener("change", change);
+      return () => query.removeEventListener("change", change);
+    },
+    () => matchMedia(wideScreen).matches,
   );
 }
 
@@ -603,6 +636,7 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
   const params = new URLSearchParams(location.search);
   const itemId = params.get("item");
   const version = Number(params.get("version"));
+  const wide = useWideScreen();
   const [confirmation, setConfirmation] = useState(params.get("confirmation"));
   const [catalog, setCatalog] = useState<Revision[]>([]);
   const [filters, setFilters] = useState<Record<string, string>>({});
@@ -618,10 +652,17 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
   const [message, setMessage] = useState<ReactNode>("");
   const [expired, setExpired] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
-  const returnFocus = useRef<HTMLButtonElement>(null);
+  const rows = useRef<HTMLUListElement>(null);
+  const filterButton = useRef<HTMLButtonElement>(null);
+  const returning = useRef<string | null>(null);
+  const views = useRef<HTMLFieldSetElement>(null);
+  // The revision the address names now; a save that lands after another is opened must not reopen its own.
+  const current = useRef(selected && revisionId(selected));
   const revision = detail.state === "ready" ? detail.data : null;
   const editLabel = revision && editAction(revision);
   const openingEditor = editor?.state === "loading" && Boolean(editLabel);
+  const opened = Boolean(selected || confirmation);
+  const listShown = !opened || wide;
 
   useEffect(() => {
     const end = () => setExpired(true);
@@ -630,9 +671,10 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
   }, []);
 
   useEffect(() => {
-    if (selected || confirmation || expired) return;
+    if (!listShown || expired) return;
     let active = true;
-    setList({ state: "loading" });
+    // A refresh keeps the rows on screen until the new read lands.
+    setList((current) => (current.state === "ready" ? current : { state: "loading" }));
     void (stale ? client.getStaleKnowledge() : client.listKnowledge(filters)).then(
       (value) => {
         if (!active) return;
@@ -648,7 +690,7 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
     return () => {
       active = false;
     };
-  }, [client, filters, stale, selected, confirmation, expired]);
+  }, [client, filters, stale, listShown, expired]);
 
   useEffect(() => {
     if (!selected || expired) return;
@@ -689,20 +731,49 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
 
   useEffect(() => {
     if (selected && detail.state === "ready") heading.current?.focus();
-    if (!selected && list.state === "ready") returnFocus.current?.focus();
-  }, [selected, detail.state, list.state]);
+  }, [selected, detail.state]);
+
+  // A revision opened from a link shows its row in the list beside it.
+  const openId = selected && revisionId(selected);
+  useEffect(() => {
+    if (wide && openId && list.state === "ready")
+      rows.current?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: "nearest" });
+  }, [wide, openId, list.state]);
+
+  // Closing a revision returns focus to its row, in clear view on a phone whose list was hidden.
+  useEffect(() => {
+    if (opened || list.state !== "ready" || !returning.current) return;
+    const listed = [...(rows.current?.querySelectorAll<HTMLButtonElement>("[data-revision]") ?? [])];
+    // A view chosen while the revision was open may leave its row out; focus then stays in the list or its view.
+    const row =
+      listed.find((button) => button.dataset.revision === returning.current) ??
+      listed[0] ??
+      views.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]');
+    returning.current = null;
+    row?.focus({ preventScroll: !wide });
+    if (!wide) row?.scrollIntoView({ block: "center" });
+  }, [opened, list.state, wide]);
 
   const update = () => {
     if (selected) {
       setDetail({ state: "loading" });
       setSelected({ ...selected });
-    } else setFilters({ ...filters });
+    }
+    setFilters({ ...filters });
+  };
+  const decided = (key: RevisionKey, label: string) => {
+    setFilters((shown) => ({ ...shown }));
+    if (current.current !== revisionId(key)) return;
+    setMessage(label);
+    setDetail({ state: "loading" });
+    setSelected({ item_id: key.item_id, version: key.version });
   };
   const open = (key: RevisionKey | null) => {
     setEditor(null);
     setMessage("");
     setDetail({ state: "loading" });
     setSelected(key);
+    current.current = key && revisionId(key);
     setConfirmation(null);
     const address = new URL(location.href);
     for (const field of ["item", "version", "edit", "confirmation"]) address.searchParams.delete(field);
@@ -711,6 +782,17 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
       address.searchParams.set("version", String(key.version));
     }
     history.replaceState(history.state, "", address);
+    // A phone swaps the list for the revision, so the revision starts at the top of the page.
+    if (key && !wide) scrollTo({ top: 0 });
+  };
+  const close = () => {
+    returning.current = selected && revisionId(selected);
+    open(null);
+  };
+  const chooseView = (next: boolean) => {
+    setStale(next);
+    if (next) setFiltering(false);
+    if (!wide && opened) open(null);
   };
 
   async function submit(operation: () => Promise<void>, conflictMessage?: () => ReactNode) {
@@ -732,164 +814,48 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
         Your session ended. <a href="/auth/login">Sign in again</a>
       </p>
     );
-  if (confirmation) return <TownReview id={confirmation} client={client} close={() => open(null)} />;
-  if (selected) {
-    const buttons = revision ? actions(revision.status, revision.kind) : [];
-    const editorRevision = editor?.state === "ready" ? editor.data : null;
-    function decide(event: FormEvent<HTMLFormElement>) {
-      event.preventDefault();
-      const submitter = event.nativeEvent instanceof SubmitEvent ? event.nativeEvent.submitter : null;
-      if (!revision || !(submitter instanceof HTMLButtonElement)) return;
-      const decision = buttons.find((action) => action === submitter.value);
-      if (!decision) return;
-      const dates = dated.has(decision)
-        ? formStrings(new FormData(event.currentTarget), ["effective_on", "last_checked_on"])
-        : {};
-      void submit(async () => {
-        await client.decideKnowledge(revision.item_id, revision.version, { decision, ...dates });
-        setMessage(savedLabels[decision]);
-        update();
-      });
-    }
-    return (
-      <div className="knowledge-detail">
-        <button className="btn" type="button" disabled={busy} onClick={() => open(null)}>
-          Back to Knowledge
+
+  const applied = Object.keys(filters).length;
+  const tabSlot = document.getElementById("appTabsSlot");
+  const bar = (
+    <fieldset ref={views} className="knowledge-bar" aria-label="Revision views">
+      <button type="button" aria-pressed={!stale} onClick={() => chooseView(false)}>
+        All revisions
+      </button>
+      <button type="button" aria-pressed={stale} onClick={() => chooseView(true)}>
+        Needs review
+      </button>
+      {!stale && (
+        <button
+          ref={filterButton}
+          type="button"
+          aria-expanded={filtering}
+          onClick={() => {
+            setFiltering(!filtering);
+            if (!wide && opened) open(null);
+          }}
+        >
+          {applied ? `Filter · ${applied}` : "Filter"}
         </button>
-        {detail.state === "loading" && <p role="status">Opening revision…</p>}
-        {detail.state === "failed" && (
-          <p role="status">
-            This revision is unavailable.{" "}
-            <button className="btn" type="button" onClick={update}>
-              Try again
-            </button>
-          </p>
-        )}
-        {revision && (
-          <>
-            <h2 ref={heading} tabIndex={-1}>
-              {(editorRevision ?? revision).title}
-            </h2>
-            <RevisionView revision={editorRevision ?? revision} />
-            {editorRevision ? (
-              <DraftEditor
-                key={editorRevision.version}
-                revision={editorRevision}
-                busy={busy}
-                cancel={() => setEditor(null)}
-                save={(args) =>
-                  void submit(
-                    async () => {
-                      const next = await client.saveKnowledgeDraft(editorRevision.item_id, args);
-                      open(next);
-                      setMessage("Draft saved.");
-                    },
-                    () => {
-                      const address = new URL(location.href);
-                      address.searchParams.set("edit", "1");
-                      return (
-                        <>
-                          This revision changed. <a href={address.href}>Reopen on the latest revision</a>.
-                        </>
-                      );
-                    },
-                  )
-                }
-              />
-            ) : (
-              <>
-                {editLabel && (
-                  <button
-                    className="btn"
-                    type="button"
-                    disabled={busy || openingEditor}
-                    onClick={() => {
-                      setMessage("");
-                      setEditor({ state: "loading" });
-                    }}
-                  >
-                    {editLabel}
-                  </button>
-                )}
-                {buttons.length > 0 && (
-                  <form className="knowledge-form" onSubmit={decide}>
-                    {buttons.some((action) => dated.has(action)) && (
-                      <>
-                        <label>
-                          Effective on
-                          <input name="effective_on" type="date" required defaultValue={today} disabled={busy} />
-                        </label>
-                        <label>
-                          Last checked on
-                          <input name="last_checked_on" type="date" required defaultValue={today} disabled={busy} />
-                        </label>
-                      </>
-                    )}
-                    <div className="knowledge-actions">
-                      {buttons.map((action) => (
-                        <button
-                          className={action === "approve" || action === "submit" ? "btn btn-primary" : "btn"}
-                          key={action}
-                          type="submit"
-                          value={action}
-                          disabled={busy}
-                          formNoValidate={!dated.has(action)}
-                        >
-                          {decisionLabels[action]}
-                        </button>
-                      ))}
-                    </div>
-                  </form>
-                )}
-              </>
-            )}
-          </>
-        )}
-        {openingEditor && <p role="status">Opening editor…</p>}
-        {editor?.state === "failed" && <p role="status">The latest revision is unavailable.</p>}
-        {message && <p role="status">{message}</p>}
-      </div>
-    );
-  }
-  const rows = list.state === "ready" ? list.data.revisions : [];
+      )}
+    </fieldset>
+  );
+
+  const listed = list.state === "ready" ? list.data.revisions : [];
   const towns = list.state === "ready" ? (list.data.town_confirmations ?? []) : [];
   const choices = filtering ? filterChoices(catalog) : null;
   return (
-    <>
-      <div className="knowledge-toolbar">
-        <button className="btn" type="button" aria-pressed={!stale} onClick={() => setStale(false)}>
-          All revisions
-        </button>
-        <button
-          className="btn"
-          type="button"
-          aria-pressed={stale}
-          onClick={() => {
-            setStale(true);
-            setFiltering(false);
-          }}
-        >
-          Needs review
-        </button>
-        {!stale && (
-          <button
-            ref={returnFocus}
-            className="btn"
-            type="button"
-            aria-expanded={filtering}
-            onClick={() => setFiltering(!filtering)}
-          >
-            Filter
-          </button>
-        )}
-      </div>
+    <div className="knowledge-review" data-open={opened ? "" : undefined}>
+      {tabSlot ? createPortal(bar, tabSlot) : bar}
       {!stale && filtering && (
         <form
-          className="knowledge-form"
+          className="knowledge-filters"
+          aria-label="Filter revisions"
           onSubmit={(event) => {
             event.preventDefault();
             setFilters(formStrings(new FormData(event.currentTarget), Object.keys(filterFields)));
             setFiltering(false);
+            filterButton.current?.focus();
           }}
         >
           {Object.entries(filterFields).map(([name, label]) => (
@@ -919,6 +885,7 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
               onClick={() => {
                 setFilters({});
                 setFiltering(false);
+                filterButton.current?.focus();
               }}
             >
               Clear filters
@@ -926,49 +893,239 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
           </div>
         </form>
       )}
-      {list.state === "loading" && <p role="status">Reading Knowledge…</p>}
-      {list.state === "failed" && (
-        <p role="status">
-          Knowledge is unavailable.{" "}
-          <button className="btn" type="button" onClick={update}>
-            Try again
-          </button>
-        </p>
-      )}
-      {list.state === "ready" && !rows.length && !towns.length && (
-        <p>{stale ? "Nothing due for review." : "No matching revisions."}</p>
-      )}
-      <ul className="knowledge-list" aria-label="Revisions">
-        {rows.map((row) => (
-          <li key={`${row.item_id}:${row.version}`}>
-            <button type="button" onClick={() => open(row)}>
-              <strong>{row.title}</strong>
-              <span>{revisionLabel(row)}</span>
-            </button>
-            {stale && (
-              <p>
-                {row.stale_reasons.map((reason) => staleLabels[reason] ?? words(reason)).join(" · ")} ·{" "}
-                {knowledgeDate(row.due_on)}
-              </p>
-            )}
-          </li>
-        ))}
-      </ul>
-      {towns.length > 0 && (
-        <section>
-          <h2>Town confirmations</h2>
-          <ul>
-            {towns.map((town) => (
-              <li key={`${town.property_id}:${town.market_id}`}>
-                {town.city} · {town.source_locator} ·{" "}
-                {town.stale_reasons.map((reason) => staleLabels[reason] ?? words(reason)).join(" · ")} ·{" "}
-                {knowledgeDate(town.due_on)}
+      {listShown && (
+        <div className="knowledge-rows">
+          {list.state === "loading" && <p role="status">Reading Knowledge…</p>}
+          {list.state === "failed" && (
+            <p role="status">
+              Knowledge is unavailable.{" "}
+              <button className="btn" type="button" onClick={update}>
+                Try again
+              </button>
+            </p>
+          )}
+          {list.state === "ready" && !listed.length && !towns.length && (
+            <p>{stale ? "Nothing due for review." : "No matching revisions."}</p>
+          )}
+          <ul ref={rows} className="knowledge-list" aria-label="Revisions">
+            {listed.map((row) => (
+              <li key={revisionId(row)}>
+                <button
+                  type="button"
+                  data-revision={revisionId(row)}
+                  aria-current={openId === revisionId(row) ? "true" : undefined}
+                  onClick={() => open(row)}
+                >
+                  <strong>{row.title}</strong>
+                  <span>{words(row.kind)}</span>
+                  <span>{revisionLabel(row)}</span>
+                  <span>{row.last_checked_on ? `Checked ${knowledgeDate(row.last_checked_on)}` : "Never checked"}</span>
+                  {row.stale_reasons.length > 0 && (
+                    <span className="knowledge-due">{staleText(row.stale_reasons, row.due_on)}</span>
+                  )}
+                </button>
               </li>
             ))}
           </ul>
-        </section>
+          {towns.length > 0 && (
+            <section className="knowledge-towns" aria-labelledby="knowledgeTowns">
+              <h2 id="knowledgeTowns">Town confirmations</h2>
+              <ul>
+                {towns.map((town) => (
+                  <li key={`${town.property_id}:${town.market_id}`}>
+                    <strong>{town.city}</strong>
+                    <span>{town.source_locator}</span>
+                    <span className="knowledge-due">{staleText(town.stale_reasons, town.due_on)}</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+        </div>
       )}
-    </>
+      {confirmation && <TownReview id={confirmation} client={client} close={close} />}
+      {selected && (
+        <RevisionReview
+          {...{ client, today, detail, editor, busy, message, heading, editLabel, openingEditor }}
+          close={close}
+          reload={update}
+          decided={decided}
+          submit={submit}
+          setMessage={setMessage}
+          setEditor={setEditor}
+          open={open}
+        />
+      )}
+    </div>
+  );
+}
+
+function RevisionReview({
+  client,
+  today,
+  detail,
+  editor,
+  busy,
+  message,
+  heading,
+  editLabel,
+  openingEditor,
+  close,
+  reload,
+  decided,
+  submit,
+  setMessage,
+  setEditor,
+  open,
+}: {
+  client: Client;
+  today: string;
+  detail: Read<ExactRevision>;
+  editor: Read<Revision> | null;
+  busy: boolean;
+  message: ReactNode;
+  heading: RefObject<HTMLHeadingElement | null>;
+  editLabel: string | null | undefined;
+  openingEditor: boolean;
+  close: () => void;
+  reload: () => void;
+  decided: (key: RevisionKey, label: string) => void;
+  submit: (operation: () => Promise<void>, conflictMessage?: () => ReactNode) => Promise<void>;
+  setMessage: (message: ReactNode) => void;
+  setEditor: (editor: Read<Revision> | null) => void;
+  open: (key: RevisionKey | null) => void;
+}) {
+  const revision = detail.state === "ready" ? detail.data : null;
+  const buttons = revision ? actions(revision.status, revision.kind) : [];
+  const editorRevision = editor?.state === "ready" ? editor.data : null;
+  const shown = editorRevision ?? revision;
+  function decide(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const submitter = event.nativeEvent instanceof SubmitEvent ? event.nativeEvent.submitter : null;
+    if (!revision || !(submitter instanceof HTMLButtonElement)) return;
+    const decision = buttons.find((action) => action === submitter.value);
+    if (!decision) return;
+    const dates = dated.has(decision)
+      ? formStrings(new FormData(event.currentTarget), ["effective_on", "last_checked_on"])
+      : {};
+    void submit(async () => {
+      await client.decideKnowledge(revision.item_id, revision.version, { decision, ...dates });
+      decided(revision, savedLabels[decision]);
+    });
+  }
+  return (
+    <section className="knowledge-detail" aria-label="Revision review">
+      <div className="knowledge-detail-head">
+        <CloseButton close={close} disabled={busy} />
+        {detail.state === "loading" && <p role="status">Opening revision…</p>}
+        {detail.state === "failed" && (
+          <p role="status">
+            This revision is unavailable.{" "}
+            <button className="btn" type="button" onClick={reload}>
+              Try again
+            </button>
+          </p>
+        )}
+        {shown && (
+          <>
+            <h2 ref={heading} tabIndex={-1}>
+              {shown.title}
+            </h2>
+            <p className="knowledge-meta">
+              {revisionLabel(shown)}
+              {shown.private && " · Private"}
+            </p>
+            {shown.stale_reasons.length > 0 && (
+              <p className="knowledge-due">
+                {shown.last_checked_on ? `Checked ${knowledgeDate(shown.last_checked_on)} · ` : "Never checked · "}
+                {staleText(shown.stale_reasons, shown.due_on)}
+              </p>
+            )}
+          </>
+        )}
+        {revision && !editorRevision && (editLabel || buttons.length > 0) && (
+          <div className="knowledge-decide">
+            {editLabel && (
+              <button
+                className="btn"
+                type="button"
+                disabled={busy || openingEditor}
+                onClick={() => {
+                  setMessage("");
+                  setEditor({ state: "loading" });
+                }}
+              >
+                {editLabel}
+              </button>
+            )}
+            {buttons.length > 0 && (
+              <form className="knowledge-form" onSubmit={decide}>
+                {buttons.some((action) => dated.has(action)) && (
+                  <>
+                    <label>
+                      Effective on
+                      <input name="effective_on" type="date" required defaultValue={today} disabled={busy} />
+                    </label>
+                    <label>
+                      Last checked on
+                      <input name="last_checked_on" type="date" required defaultValue={today} disabled={busy} />
+                    </label>
+                  </>
+                )}
+                <div className="knowledge-actions">
+                  {buttons.map((action) => (
+                    <button
+                      className={action === "approve" || action === "submit" ? "btn btn-primary" : "btn"}
+                      key={action}
+                      type="submit"
+                      value={action}
+                      disabled={busy}
+                      formNoValidate={!dated.has(action)}
+                    >
+                      {decisionLabels[action]}
+                    </button>
+                  ))}
+                </div>
+              </form>
+            )}
+          </div>
+        )}
+        {openingEditor && <p role="status">Opening editor…</p>}
+        {editor?.state === "failed" && <p role="status">The latest revision is unavailable.</p>}
+        {message && <p role="status">{message}</p>}
+      </div>
+      {shown && (
+        <div className="knowledge-detail-body">
+          <RevisionView revision={shown} />
+          {editorRevision && (
+            <DraftEditor
+              key={editorRevision.version}
+              revision={editorRevision}
+              busy={busy}
+              cancel={() => setEditor(null)}
+              save={(args) =>
+                void submit(
+                  async () => {
+                    const next = await client.saveKnowledgeDraft(editorRevision.item_id, args);
+                    open(next);
+                    setMessage("Draft saved.");
+                  },
+                  () => {
+                    const address = new URL(location.href);
+                    address.searchParams.set("edit", "1");
+                    return (
+                      <>
+                        This revision changed. <a href={address.href}>Reopen on the latest revision</a>.
+                      </>
+                    );
+                  },
+                )
+              }
+            />
+          )}
+        </div>
+      )}
+    </section>
   );
 }
 

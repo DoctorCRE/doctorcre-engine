@@ -33,7 +33,7 @@ before(async () => {
 			select id, 'person', 'Example Person', 'referral' from unnest(array[
 				'${joeId}', '${dellId}', '${highlighted}', '${earlier}', '${later}', '${newest}',
 				'${recentlyMoved}', '${oldest}', '${onDeal}', '${qualified}']::uuid[]) as id;
-		insert into app_user (id, slug) values ('${joeId}', 'joe'), ('${dellId}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${joeId}', 'joe', true), ('${dellId}', 'dell', true);
 		insert into role (slug, label) values ('lead', 'Lead'), ('client', 'Client'), ('client_contact', 'Client contact');
 		insert into stage (role, slug, label) values ('lead', 'opportunity', 'Opportunity'), ('lead', 'qualified', 'Qualified');
 		set local engine.job = '';

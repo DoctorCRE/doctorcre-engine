@@ -7,7 +7,6 @@ import {
 	type WorkflowOverride,
 	workflowPlanOf,
 } from "./deals/plan-read.ts";
-import { boardPhase } from "./deals/shared.ts";
 import {
 	accessibleRevisionSources,
 	dealKnowledgeTraits,
@@ -139,15 +138,7 @@ export type GuidancePage = { signature: string; after: RevisionKey };
 export const knowledgeKey = (id: string, version: number) =>
 	`knowledge:${id}:${version}`;
 
-export const phaseOfDeal = sql`
-	select ${boardPhase} as phase
-	from deal d
-	left join lateral (
-		select phase, happened_at from next_partner.deal_phase_change
-		where deal_id = d.id order by happened_at desc limit 1
-	) p on true
-	left join imported_deal_board imported on imported.deal_id = d.id
-	where d.id = traits.deal_id`;
+export const phaseOfDeal = sql`select phase from deal_state where deal_id = traits.deal_id`;
 
 export const matchingDealScope = sql`${matchingKnowledgeTraits()}
 	and (num_nonnulls(s.workflow_id, s.todo_key) = 0 or exists (
@@ -665,7 +656,8 @@ async function exactWorkflow(
 		steps: workflow.steps.map((step) => ({
 			...step,
 			status: progress.get(step.todo_key)?.status,
-			finished_on: progress.get(step.todo_key)?.finished_on ?? step.finished_on,
+			finished_on: progress.get(step.todo_key)?.finished_on ?? null,
+			settlement: progress.get(step.todo_key)?.settlement,
 		})),
 	};
 }

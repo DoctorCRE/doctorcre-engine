@@ -47,7 +47,7 @@ before(async () => {
  ('${id(8)}','example_other_user','human','Example Other User'),
  ('${id(9)}','partner_one','human','Example Old Sponsor');
  insert into party (id,kind,name) values ('${id(1)}','person','Example Human'), ('${id(8)}','person','Example Other User'), ('${id(9)}','person','Example Old Sponsor');
- insert into app_user (id, slug) values ('${id(1)}', 'joe'), ('${id(8)}', 'example_other_user'), ('${id(9)}', 'partner_one');
+ insert into app_user (id, slug, is_account_partner) values ('${id(1)}', 'joe', true), ('${id(8)}', 'example_other_user', default), ('${id(9)}', 'partner_one', default);
  insert into outside_id (source,value,party_id) values ('old_system','${id(1)}','${id(1)}'), ('old_system','${id(8)}','${id(8)}');
  insert into public.contact_state (slug,label,contactable,sort) values ('active','Example active',true,1);
  insert into public.client_type (slug,label) values ('national_account','Example account');
@@ -211,8 +211,8 @@ test("a human owner's mapped person is used even when its id differs from the ac
 	await transaction(
 		`${owner(40)}
  insert into party (id,kind,name) values ('${id(6)}','person','Example mapped person');
- update app_user set slug='former' where id='${id(1)}';
- insert into app_user (id, slug) values ('${id(6)}', 'joe');
+ update app_user set slug='former', is_account_partner = false where id='${id(1)}';
+ insert into app_user (id, slug, is_account_partner) values ('${id(6)}', 'joe', true);
  update outside_id set party_id='${id(6)}' where value='${id(1)}';`,
 		async () => {
 			assert.deepEqual(await run(date(40)), []);

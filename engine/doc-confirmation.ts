@@ -35,7 +35,9 @@ import {
 	fileDocSkillSheet,
 	fileDocTemplateArtifact,
 	publishDocSkillWebsite,
+	readDocSkillBytes,
 	skillEdits,
+	storeDocSkillFile,
 } from "./doc-skill-results.ts";
 import { failureKind } from "./failure.ts";
 import { DocNotices } from "./live/doc-notices.ts";
@@ -179,6 +181,27 @@ export async function confirmDocSave(
 			parsed.idempotency_key.toLowerCase(),
 			parsed.edits,
 		);
+	const [artifact] =
+		isUuid(id) && parsed
+			? await Promise.allSettled([
+					readDocSkillBytes(c.env, id.toLowerCase(), parsed.edits.sha256),
+				])
+			: [];
+	const writer = c.env.DATABASE_WRITER;
+	const stored =
+		artifact &&
+		writer &&
+		isUuid(id) &&
+		parsed &&
+		parsed.edits.kind !== "website_publish"
+			? await storeDocSkillFile(
+					writer.connectionString,
+					c.get("stamp"),
+					artifact,
+					id.toLowerCase(),
+					parsed.edits,
+				)
+			: undefined;
 	const live = new DocNotices(c.env.LIVE_CHANNEL);
 	let combined: Parameters<typeof recordDocDealRefusal>[1] | undefined;
 	const response = await answerNextSave(
@@ -257,12 +280,17 @@ export async function confirmDocSave(
 						turn: turn_id,
 						approval: skill.approval_id,
 					};
-				const result = await fileDocTemplateArtifact(tx, c.env, turn_id, skill);
+				const result = await fileDocTemplateArtifact(
+					tx,
+					artifact ?? fail(409, "target_changed"),
+					stored,
+					turn_id,
+					skill,
+				);
 				await completeDocArtifact(tx, turn_id);
 				if (skill.mode === "both") {
 					const local = await decideLocalFiling(
 						tx,
-						c.env,
 						skill.approval_id,
 						"approve",
 						{
@@ -277,7 +305,13 @@ export async function confirmDocSave(
 				return confirm(result);
 			}
 			if (skill?.kind === "loi_comparison") {
-				const result = await fileDocSkillSheet(tx, c.env, turn_id, skill);
+				const result = await fileDocSkillSheet(
+					tx,
+					artifact ?? fail(409, "target_changed"),
+					stored,
+					turn_id,
+					skill,
+				);
 				await completeDocArtifact(tx, turn_id);
 				return confirm(result);
 			}

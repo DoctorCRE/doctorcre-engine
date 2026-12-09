@@ -9,6 +9,7 @@ import { buildArtifact } from '../scripts/artifact.mjs';
 import { chromium } from './browser-harness.mjs';
 import { profile, screens } from '../scripts/performance-scenarios.mjs';
 import { ownedServer as startFixtureServer } from "./fixture-probe.ts";
+import { homeReminder } from './fixtures/home-reminder.ts';
 
 test('the phone Relationships performance scenario opens the visible connection detail', async t => {
   const outDir=await temporaryDirectory('doctorcre-perf-artifact-');
@@ -107,24 +108,36 @@ test('Home performance card opening survives calendar, month and Chicago DST bou
   for (const now of ['2026-11-05T18:00:00Z', '2026-11-01T04:59:59Z', '2026-11-01T05:00:00Z',
     '2026-11-01T06:59:59Z', '2026-11-01T07:00:00Z', '2026-03-08T07:59:59Z', '2026-03-08T08:00:00Z']) {
     await t.test(now, async () => {
-      const context = await browser.newContext({ viewport: profile.viewport, isMobile: true, hasTouch: true, serviceWorkers: 'block' });
+      const context = await browser.newContext({
+        viewport: profile.viewport, isMobile: true, hasTouch: true, serviceWorkers: 'block', timezoneId: 'America/Chicago',
+      });
       try {
         const page = await context.newPage();
         await seedPerformanceScreen(page, home.id);
+        await page.clock.install({ time: Date.parse(now) });
         await page.clock.setFixedTime(new Date(now));
         await applyPhoneProfile(context, page);
         await page.goto(server.url + home.route, { waitUntil: 'domcontentloaded' });
-        assert.equal(await page.evaluate(() => new Date().toISOString()), new Date(now).toISOString());
+        assert.equal(await page.evaluate(() => Date.now()), Date.parse(now));
         await page.locator(home.ready).first().waitFor();
-        await page.locator(home.tap).first().tap();
-        await page.waitForFunction(home.complete);
+        await page.locator(home.tap).and(page.getByRole('link', { name: homeReminder.title, exact: true })).tap();
+        await page.getByRole('region', { name: `Details for ${homeReminder.title}` }).waitFor();
+        assert.equal(await page.evaluate(home.complete), true);
         assert.equal(await page.locator('.home-inline-review').count(), 1, 'timed opening shows the selected card review');
-        const elapsed = await page.evaluate(async () => {
+        const pending = await page.evaluateHandle(() => {
           const started = performance.now();
-          await new Promise(resolve => setTimeout(() => requestAnimationFrame(resolve), 25));
-          return performance.now() - started;
+          const result = new Promise(resolve => {
+            setTimeout(() => requestAnimationFrame(() => {
+              resolve({ elapsed: performance.now() - started, calendar: Date.now() });
+            }), 25);
+          });
+          return { result };
         });
-        assert.ok(elapsed >= 25, 'calendar pin preserves timers and the monotonic measurement clock');
+        await page.clock.runFor(50);
+        const measurement = await pending.evaluate(({ result }) => result);
+        await pending.dispose();
+        assert.ok(measurement.elapsed >= 25, 'calendar pin preserves timers and the monotonic measurement clock');
+        assert.equal(measurement.calendar, Date.parse(now));
       } finally { await context.close(); }
     });
   }

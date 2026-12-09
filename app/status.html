@@ -28,14 +28,13 @@
   </div>
 
   <main id="main" class="shell">
-    <section class="card glass hero-card" aria-labelledby="pageTitle">
+    <section class="status-section hero-card" aria-labelledby="pageTitle">
       <div data-layout-slot="sidebar" class="hero">
         <div>
-          <p class="eyebrow"><span class="orb" data-state="still" id="statusOrb" aria-hidden="true"></span> Reachable without signing in</p>
-          <h1 id="pageTitle">Status</h1>
+          <h1 id="pageTitle"><span class="orb" data-state="still" id="statusOrb" aria-hidden="true"></span> Status</h1>
         </div>
         <div class="hero-meta">
-          <button class="btn" type="button" data-layout-refresh id="retryRead" aria-label="Refresh" title="Refresh"><span aria-hidden="true">↻</span></button>
+          <button class="btn" type="button" data-layout-refresh id="retryRead" aria-label="Refresh" title="Refresh"><svg class="app-shell-icon app-refresh-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg></button>
         </div>
       </div>
       <p class="headline" id="statusHeadline">Updating…</p>
@@ -44,30 +43,30 @@
 
     <p class="sr-only" id="statusLive" aria-live="polite" role="status">Updating…</p>
 
-    <section class="card glass" data-section="coverage" aria-labelledby="coverageTitle">
-      <div class="card-heading"><div><p class="eyebrow">Coverage</p><h2 id="coverageTitle">Last updated</h2></div></div>
+    <section class="status-section" data-section="coverage" aria-labelledby="coverageTitle">
+      <div class="card-heading"><h2 id="coverageTitle">Last updated</h2></div>
       <div class="chip-bar" id="statusChips" aria-label="Coverage by read">
         <span class="chip-label">Last updated</span>
       </div>
     </section>
 
-    <section class="card glass" data-section="lastKnown" id="lastKnownBlock" aria-labelledby="lastKnownTitle" hidden>
+    <section class="status-section" data-section="lastKnown" id="lastKnownBlock" aria-labelledby="lastKnownTitle" hidden>
       <div class="card-heading">
-        <div><p class="eyebrow">Stored on this device</p><h2 id="lastKnownTitle">Last known</h2></div>
+        <h2 id="lastKnownTitle">Last known</h2>
         <span class="as-of" id="lastKnownAsOf">unknown</span>
       </div>
       <div class="chip-bar" id="lastKnownChips" aria-label="Last known coverage"></div>
       <p class="small">Last known availability</p>
     </section>
 
-    <section class="card glass" data-section="providers" aria-labelledby="providersTitle">
-      <div class="card-heading"><div><p class="eyebrow">Outside this app</p><h2 id="providersTitle">Provider status pages</h2></div></div>
+    <section class="status-section" data-section="providers" aria-labelledby="providersTitle">
+      <div class="card-heading"><h2 id="providersTitle">Provider status pages</h2></div>
       <ul class="link-list" id="providerLinks"></ul>
       <p class="small">Links only. This page never calls them, so an outage here cannot be hidden by one there.</p>
     </section>
 
-    <section class="card glass" data-section="integration_gaps" aria-labelledby="gapsTitle">
-      <div class="card-heading"><div><p class="eyebrow">Scoped evidence</p><h2 id="gapsTitle">Assurance health</h2></div></div>
+    <section class="status-section" data-section="integration_gaps" aria-labelledby="gapsTitle">
+      <div class="card-heading"><h2 id="gapsTitle">Assurance health</h2></div>
       <div id="assuranceScope" class="assurance-scope" role="group" aria-label="Assurance scope">
         <label>Workflow<input id="assuranceWorkflow" type="text" maxlength="255" autocomplete="off" spellcheck="false"></label>
         <label>Version<input id="assuranceVersion" type="number" min="1" step="1" inputmode="numeric"></label>

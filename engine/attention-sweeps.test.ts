@@ -10,7 +10,6 @@ import {
 import { docLinkOwnerTransaction } from "./doc-link.ts";
 import { runMorningDigest } from "./morning-digest.ts";
 import { nextPartnerRead } from "./next-connection.ts";
-import { useFixturePartners } from "./test-copy.ts";
 import { doorTest } from "./test-door.ts";
 
 const partner = { user: "partner_a" };
@@ -22,14 +21,13 @@ async function setup(t: TestContext) {
 		await fx.db.query("rollback");
 		await fx.cleanup();
 	});
-	await useFixturePartners(fx.db);
 	const owner = randomUUID();
 	const other = randomUUID();
 	await fx.db.query(`begin;
 		set local engine.job = 'old_system';
 		insert into party (id, kind, name) values ('${owner}', 'person', 'Example Partner'),
 			('${other}', 'person', 'Other Partner');
-		insert into app_user (id, slug) values ('${owner}', 'partner_a'), ('${other}', 'partner_b');
+		insert into app_user (id, slug, is_account_partner) values ('${owner}', 'partner_a', true), ('${other}', 'partner_b', true);
 		commit;`);
 	const addProposal = async (createdAt: string, assign = true) => {
 		const id = randomUUID();

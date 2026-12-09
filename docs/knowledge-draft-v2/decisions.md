@@ -2,7 +2,7 @@
 
 ## Prior owner ruling
 
-**D-BK-10, 2026-12-01.** “Reserve in-chat `propose_save(kind: "knowledge_draft")` offering both **Save draft for review** and **Approve live now** for immediate v2 ([#1824](https://github.com/DoctorCRE/doctorcre-engine/issues/1824), `BK-18`); do not build it in `#1817`.” [Brokerage knowledge decision log](../brokerage-knowledge/decisions.md)
+**D-BK-10, 2026-12-01.** “Reserve in-chat `propose_save(kind: "knowledge_draft")` offering both **Save draft for review** and **Approve live now** for immediate v2 ([#1824](https://github.com/DoctorCRE/doctorcre-engine/issues/1824), `BK-18`); do not build it in `#1817`.”
 
 ## Settled scope from the design brief
 

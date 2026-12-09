@@ -22,7 +22,7 @@ async function open(t,{holdPipelineBoot=false,width=1440,height=960,hasTouch=fal
     if(url.origin!=='http://localhost') return route.abort();
     // These tests exercise layout and commands. Real WebGL/map rendering has
     // its own Leads browser suite; keep this fixture at the existing map seam.
-    if(url.pathname==='/js/leads-territory-map.js') return route.fulfill({contentType:'text/javascript',body:'export async function mountTerritoryMap(){return {update(){},dispose(){}}}'});
+    if(url.pathname==='/js/leads-territory-map.js') return route.fulfill({contentType:'text/javascript',body:'export async function mountTerritoryMap(){return {update(){},dispose(){}}} export async function renderLeadLocation(){}'});
     if(['/api/system-work/session','/auth/session'].includes(url.pathname)) return route.fulfill({contentType:'application/json',body:JSON.stringify({csrf_token:'synthetic-session',actor:{slug:'joe'}})});
     if(url.pathname==='/pipeline/changes') return route.fulfill({contentType:'application/json',body:JSON.stringify({events:events.slice(Number(url.searchParams.get('cursor')||0)),cursor:String(events.length),presence:[],capture_sessions:[]})});
     if(url.pathname==='/mcp'){
@@ -74,11 +74,35 @@ const captureToday=async(page,name)=>{
 };
 const fits=async(page,label)=>assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,label);
 
+test('live Deals with an enabled change feed reads it on boot and return without an idle clock', async t => {
+  const { page, goto } = await open(t, { clock: true });
+  await page.addInitScript(() => {
+    const fetchOriginal = window.fetch;
+    window.fetch = (input, init) => {
+      if (new URL(input instanceof Request ? input.url : input, location.href).pathname === '/pipeline/changes') {
+        const data = document.documentElement.dataset;
+        data.feedReads = String(Number(data.feedReads ?? '0') + 1);
+      }
+      return fetchOriginal(input, init);
+    };
+  });
+  const initial = page.waitForResponse('**/pipeline/changes*');
+  await goto('/deals?view=board&mode=live');
+  assert.equal((await initial).ok(), true);
+
+  await page.clock.runFor(61_000);
+  assert.equal(await page.locator('html').getAttribute('data-feed-reads'), '1', 'a quiet minute does not read the change feed');
+
+  const resumed = page.waitForResponse('**/pipeline/changes*');
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  assert.equal((await resumed).ok(), true);
+});
+
 test('five regions, rail destinations, Leads filters and per-page sidebar memory',async t=>{
  const{page,goto,errors}=await open(t);
  await goto('/leads');assert.equal(await page.locator('#appLayout').getAttribute('data-sidebar'),'closed');
- assert.deepEqual(await page.locator('.app-shell-navigation > a').evaluateAll(nodes=>nodes.map(n=>n.title)),['Home','Deals','Leads','Calendar','Vendors']);
- assert.equal(await page.locator('#appMainSlot #leadSearch').count(),1);assert.equal(await page.locator('.app-layout-topbar #boardUpdated').count(),1);
+ assert.deepEqual(await page.locator('.app-shell-navigation > a').evaluateAll(nodes=>nodes.map(n=>n.title)),['Home','Deals','Leads','Marketing','Vendors']);
+ assert.equal(await page.locator('#appMainSlot #leadSearch').count(),1);assert.equal(await page.locator('footer.app-freshness #boardUpdated').count(),1);
  await page.locator('#appSidebarToggle').click();await page.locator('#leadSearch').fill('Example 3');assert.equal(await page.locator('.lead-card').count(),1);
  await goto('/deals?view=board');assert.equal(await page.locator('#appLayout').getAttribute('data-sidebar'),'closed');
  await goto('/leads');assert.equal(await page.locator('#appLayout').getAttribute('data-sidebar'),'open');
@@ -177,7 +201,7 @@ for (const status of [401,403]) test(`R1 Lead detail is invalidated on ${status}
  const {page,goto}=await open(t,{clock:true});let denied=false;
  await page.route('**/mcp',route=>denied && route.request().postDataJSON().params.name==='lead-board' ? route.fulfill({status,body:'Denied'}) : route.fallback());
  await goto('/leads?mode=live');await page.locator('.lead-open').first().click();await page.locator('#detailStage').waitFor();
- denied=true;await page.clock.fastForward(61_000);await page.waitForURL('**/public-shell/session-ended.html');
+ denied=true;await returnToTab(page);await page.waitForURL('**/public-shell/session-ended.html');
  assert.equal(await page.locator('#leadDetail').count(),0);
  assert.doesNotMatch(await page.locator('body').textContent(),/Original synthetic entry/);
  denied=false;await goto('/leads?mode=live');await page.locator('.lead-open').first().click();await page.locator('#detailStage').waitFor();assert.match(await page.locator('#detailBody').textContent(),/Original synthetic entry/);
@@ -192,13 +216,14 @@ test('R1 Lead detail clears immediately while resume revalidation is delayed',as
  await page.waitForFunction(()=>document.querySelectorAll('.lead-card').length===0);
  assert.equal(await page.locator('#leadDetail').evaluate(n=>n.open),false);assert.equal(await page.locator('#detailBody').textContent(),'');await requested;release();
 });
-test('R8 page environment capture and freshness feedback stays visible in the status surface',async t=>{
+test('R8 page feedback keeps refresh in the header and freshness in the footer',async t=>{
  const {page,goto}=await open(t);
  for(const width of [1440,390]) {
   await page.setViewportSize({width,height:960});await goto('/deals?mode=fixture');await page.waitForFunction(()=>document.querySelector('#deploymentBadge').dataset.mode==='fixture');
-  assert.equal(await page.locator('#deploymentBadge').isVisible(),true);assert.equal(await page.locator('#syncStatus').isVisible(),true);
+  assert.equal(await page.locator('#deploymentBadge').isVisible(),width>760);
+  assert.equal(await page.getByRole('button',{name:'Refresh',exact:true}).isVisible(),true);
   await page.evaluate(()=>{const n=document.querySelector('#captureStatus');n.hidden=false;n.textContent='Capture active';});assert.equal(await page.locator('#captureStatus').isVisible(),true);
-  assert.match(await page.locator('.dealroom-heading').textContent(), /Updated /);
+  const stamp=page.locator('footer #boardAsOf');await stamp.waitFor();assert.match(await stamp.textContent(),/^Updated /);
   await page.screenshot({animations:'disabled',path:new URL(`out/test-artifacts/w1b/environment-${width}.png`,root).pathname});
  }
 });
@@ -210,20 +235,6 @@ test('R9 Recent changes opens its Deal dialog on phone and restores focus on Esc
  assert.equal(await page.locator('#receiptsOpen').evaluate(n=>n===document.activeElement),true);
 });
 
-test('PR129 #7 closing Lead detail after polling resolves the current card by identity',async t=>{
- const {page,goto}=await open(t,{clock:true});await goto('/leads');
- const selector=`#leadBoard [data-lead-id="${id(1)}"] .lead-open`;
- const card=page.locator(selector);
- await page.locator('#quietFilter:enabled').waitFor();
- await card.focus();
- await page.keyboard.press('Enter');
- await page.locator('#detailStage').waitFor();
- const beforePoll=await card.elementHandle();
- await page.clock.fastForward(61_000);
- await page.waitForFunction(node=>!node.isConnected && document.querySelector('#leadBoard').getAttribute('aria-busy')==='false',beforePoll);
- await page.keyboard.press('Escape');
- await page.waitForFunction(selector=>!document.querySelector('#leadDetail').open && document.activeElement===document.querySelector(selector),selector);
-});
 test('PR129 #9 touch taps open the existing reviewed stage and phase commands',async t=>{
  const {page,goto,writes}=await open(t,{width:390,hasTouch:true});await goto('/leads');await page.locator('.lead-card').first().tap();await page.locator('#detailStage').selectOption('engaged');await page.locator('#stageDialog[open] .stage-proposal').waitFor();assert.deepEqual(writes,[]);await page.locator('#saveStage').tap();await page.locator(`#leadBoard [data-stage="engaged"] [data-lead-id="${id(1)}"]`).waitFor();assert.deepEqual(writes,['update-lead']);
  await goto('/deals?view=board');await page.locator('.kanban-card[data-id="d14"] .card-open').tap();await page.locator('.deal-path button[data-path-phase="site_selection"]').tap();await page.locator('.deal-path-ask').waitFor();
@@ -263,9 +274,9 @@ for(const width of [1440,390]) test(`PR129 #3 sync failure is visibly distinct f
  await page.evaluate(()=>{const n=document.querySelector('#captureStatus');n.hidden=false;n.textContent='Capture: failed';});assert.equal(await page.locator('#captureStatus').isVisible(),true);
 });
 
-for(const width of [1440,390]) test(`PR129 #3 Leads freshness shows above the board at ${width}`,async t=>{
+for(const width of [1440,390]) test(`PR129 #3 Leads freshness shows in a quiet footer below the board at ${width}`,async t=>{
  const {page,goto}=await open(t,{width});await goto('/leads');
- const freshness=page.locator('.app-layout-topbar #boardUpdated');
+ const freshness=page.locator('footer.app-freshness #boardUpdated');
  assert.equal(await freshness.isVisible(),true);
  assert.match(await freshness.textContent(), /^Updated /);
 });
@@ -288,7 +299,7 @@ for (const status of [401,403,503]) test(`Deal detail refresh distinguishes HTTP
  await page.locator('#dealUpdate').fill('Synthetic unsaved draft');
  failure=true;
  await page.evaluate(async()=>{const{state}=await import('/js/pipeline.js');await state.boardSync.refreshBoard({reason:'authorization-regression'});});
- await page.clock.fastForward(61_000);
+ await returnToTab(page);
  if(status===401||status===403){await page.waitForURL('**/public-shell/session-ended.html');assert.equal(await page.locator('#recordPanel').count(),0);assert.doesNotMatch(await page.locator('body').textContent(),/Synthetic unsaved draft|Synthetic protected note/);assert.deepEqual(errors,[]);return;}
  await page.waitForFunction(()=>/unavailable/i.test(document.querySelector('#panelBody [role="status"]')?.textContent));
  assert.ok(failedReads>0,'the detail read returns the actual HTTP failure');
@@ -298,7 +309,7 @@ for (const status of [401,403,503]) test(`Deal detail refresh distinguishes HTTP
   assert.equal(await page.locator('#detailReadStatus').textContent(),'Updates temporarily unavailable');
   assert.equal(await page.evaluate(async()=>(await import('/js/pipeline.js')).state.panelDetail.deal.id),'d14');
  assert.equal(await page.locator('[data-retry-detail]').count(),0);
- failure=false;await page.clock.fastForward(61_000);
+ failure=false;await returnToTab(page);
  await page.locator('.deal-path').waitFor();
  assert.equal(await page.locator('#panelTitle').textContent(),title);
  assert.equal(await page.locator('#dealUpdate').inputValue()==='Synthetic unsaved draft',status===503);

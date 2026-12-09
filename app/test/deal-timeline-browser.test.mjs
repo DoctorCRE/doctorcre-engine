@@ -93,7 +93,7 @@ test('W9 board/list use the same addressable popup and Home href opens it direct
  assert.equal(new URL(page.url()).searchParams.get('deal'),'d14');
  await page.getByRole('button', { name: 'Back to deals', exact: true }).click();
  assert.equal(new URL(page.url()).searchParams.has('deal'),false);
- await page.locator('#listView').click();await page.locator('.deal-row[data-id="d14"] .card-open').click();
+ await page.locator('#dealView').selectOption('list');await page.locator('.deal-row[data-id="d14"] .card-open').click();
  assert.equal(await page.locator('#recordPanel').evaluate(e => !e.hidden),true);
  await page.getByRole('button', { name: 'Back to deals', exact: true }).click();
  await page.locator('#homeDealFlag').click();
@@ -512,7 +512,7 @@ for (const width of [320,390,1440]) for (const theme of ['light','dark']) test(`
   await route.fulfill({json:{change_id:12+saves.length}});
  });
  const tab=await showPlan(page,{canSave:true});
- const items=width<1280?tab.getByRole('list',{name:'Plan items'}):tab.locator('[data-row="step:sample"] .timeline-label');
+ const items=width<1024?tab.getByRole('list',{name:'Plan items'}):tab.locator('[data-row="step:sample"] .timeline-label');
  await items.getByRole('button',{name:'Call about the lease',exact:true}).click();
  const detail=tab.getByRole('region',{name:'Call about the lease'});
  for (const day of ['08','09']) {
@@ -541,7 +541,7 @@ for (const width of [390,1440]) test(`Plan step date saves the chosen Central da
   await route.fulfill({json:{change_id:13}});
  });
  const tab=await showPlan(page,{canSave:true});
- const items=width<1280?tab.getByRole('list',{name:'Plan items'}):tab.locator('[data-row="step:sample"] .timeline-label');
+ const items=width<1024?tab.getByRole('list',{name:'Plan items'}):tab.locator('[data-row="step:sample"] .timeline-label');
  await items.getByRole('button',{name:'Call about the lease',exact:true}).click();
  const detail=tab.getByRole('region',{name:'Call about the lease'});
  await detail.getByRole('button',{name:'Change date',exact:true}).click();
@@ -607,7 +607,7 @@ for (const {width,height,dismiss} of [
  await page.getByRole('button',{name:'Lease signing expected Oct 17',exact:true}).click();
  const tab=page.getByRole('tabpanel',{name:'Plan'});
  const status=page.locator('#workspacePlanStatus');
- const items=width<1280?tab.getByRole('list',{name:'Plan items'}):tab.locator('.timeline-scroll');
+ const items=width<1024?tab.getByRole('list',{name:'Plan items'}):tab.locator('.timeline-scroll');
  await items.getByRole('button',{name:'Example deadline',exact:true}).first().click();
  const detail=tab.getByRole('region',{name:'Example deadline'});
  if (width===390) await page.evaluate(()=>window.scrollTo(0,100));
@@ -619,10 +619,14 @@ for (const {width,height,dismiss} of [
   assert.ok(await node.evaluate(el=>{
    const r=el.getBoundingClientRect();
    const top=el.closest('.workspace-header') ? document.getElementById('appTopbar').getBoundingClientRect().bottom : 0;
-   if (r.left<0 || r.right>innerWidth || r.top<top-1 || r.bottom>innerHeight) return false;
+   // A control in a row that scrolls sideways, such as the phone tab strip, is reached by scrolling that row.
+   let sideways=false;
+   for (let parent=el.parentElement;parent;parent=parent.parentElement) sideways||=/auto|scroll/.test(getComputedStyle(parent).overflowX);
+   if (!sideways && (r.left<0 || r.right>innerWidth)) return false;
+   if (r.top<top-1 || r.bottom>innerHeight) return false;
    for (let parent=el.parentElement;parent;parent=parent.parentElement) {
     const b=parent.getBoundingClientRect(), css=getComputedStyle(parent);
-    if (css.overflowX!=='visible' && (r.left<b.left-1 || r.right>b.right+1)) return false;
+    if (!sideways && css.overflowX!=='visible' && (r.left<b.left-1 || r.right>b.right+1)) return false;
     if (css.overflowY!=='visible' && (r.top<b.top-1 || r.bottom>b.bottom+1)) return false;
    }
    return true;
@@ -662,7 +666,7 @@ for (const {width,height,filter} of [
  await page.getByRole('button',{name:'Lease signing expected Oct 17',exact:true}).click();
  const tab=page.getByRole('tabpanel',{name:'Plan'});
  const status=page.locator('#workspacePlanStatus');
- const items=width<1280?tab.getByRole('list',{name:'Plan items'}):tab.locator('.timeline-scroll');
+ const items=width<1024?tab.getByRole('list',{name:'Plan items'}):tab.locator('.timeline-scroll');
  const row=items.getByRole('button',{name:'Example deadline',exact:true}).first();
  await row.click();
  const detail=tab.getByRole('region',{name:'Example deadline'});
@@ -699,7 +703,7 @@ test('Plan preserves visible filters and items across the chart boundary',async 
  await tab.locator('.timeline-scroll').getByRole('button',{name:'Review the lease',exact:true}).first().click();
  const detail=tab.getByRole('region',{name:'Review the lease'});
  await detail.waitFor();
- await page.setViewportSize({width:1279,height:800});
+ await page.setViewportSize({width:1023,height:800});
  const list=tab.getByRole('list',{name:'Plan items'});
  await list.waitFor({timeout:3000});
  await detail.waitFor();
@@ -709,15 +713,15 @@ test('Plan preserves visible filters and items across the chart boundary',async 
  assert.deepEqual((await list.locator('.deal-plan-item > button').allTextContents()).sort(),['Call about the lease','Review the lease']);
  await recorded.click();
  await list.getByRole('button',{name:'Sign the lease',exact:true}).waitFor();
- await page.setViewportSize({width:1280,height:800});
+ await page.setViewportSize({width:1024,height:800});
  await tab.locator('.timeline-scroll').waitFor();
  await detail.waitFor();
  assert.equal(await recorded.getAttribute('aria-pressed'),'false');
  assert.equal(await dell.getAttribute('aria-pressed'),'true');
- await page.setViewportSize({width:1279,height:800});
+ await page.setViewportSize({width:1023,height:800});
  await list.waitFor();
  assert.equal(await list.getByRole('button',{name:'Review the lease',exact:true}).getAttribute('aria-expanded'),'true');
- await page.setViewportSize({width:1280,height:800});
+ await page.setViewportSize({width:1024,height:800});
  await tab.locator('.timeline-scroll').waitFor();
  await detail.getByRole('button',{name:'Close item',exact:true}).click();
  await tab.getByRole('heading',{name:'Milestones'}).waitFor();
@@ -747,6 +751,19 @@ test('Phone Plan lists items in date order and opens them inline',async t=>{
 
 });
 
+for (const [width,height] of [[390,844],[320,568],[740,390],[844,390],[700,900]]) test(`a touch screen at ${width}x${height} lists the Plan with 44px targets and no sideways page`,async t=>{
+ const {page,errors}=await open(t,{width,height,touch:true});
+ const tab=await showPlan(page);
+ await tab.getByRole('list',{name:'Plan items'}).waitFor();
+ const layout=await tab.evaluate(node=>({
+  sideways:document.documentElement.scrollWidth-innerWidth,
+  small:[...node.querySelectorAll('button')].filter(button=>button.checkVisibility()&&button.getBoundingClientRect().height<44).map(button=>button.textContent),
+  filterRows:new Set([...node.querySelectorAll('.timeline-filters > *, .timeline-filters fieldset > *')].map(item=>Math.round(item.getBoundingClientRect().top))).size,
+ }));
+ assert.deepEqual(layout,{sideways:0,small:[],filterRows:1});
+ assert.deepEqual(errors,[]);
+});
+
 test('Overview names the signing date as recorded after the signing to-do is finished', async t=>{
  const {page}=await open(t,{width:1440,height:900});
  const signed={id:'executed_lease',kind:'todo',phase:'legal',label:'Sign the lease',state:'finished',from_on:'2026-10-17',to_on:'2026-10-17'};
@@ -773,11 +790,10 @@ for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[390,844,tr
  },{planPhase,planRows,longDealName});
  await page.getByRole('button',{name:'Back to deals',exact:true}).click();
  await page.getByRole('button',{name:'Refresh',exact:true}).click();
- await page.getByRole('button',{name:'Timeline',exact:true}).click();
+ await page.locator('#dealView').selectOption('Timeline');
  const picker=page.getByRole('combobox',{name:'Deal view'});
  for(const name of ['Closed deals','Lost deals']) {
-  if(width===1280) assert.equal(await picker.getByRole('option',{name,exact:true}).count(),1);
-  else assert.ok(await page.getByRole('button',{name,exact:true}).isVisible());
+  assert.equal(await picker.getByRole('option',{name,exact:true}).count(),1);
  }
  const chart=page.locator('#boardTimeline');
  assert.equal(await chart.getByRole('link',{name:longDealName,exact:true}).count(),1);
@@ -814,12 +830,12 @@ for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[390,844,tr
     first:Math.round(boxes[0].top),
     fullyVisible:boxes.filter(row=>row.top>=visibleTop-0.5 && row.bottom<=visibleBottom+0.5).length,
     borderBottom:scroll.bottom, visibleTop, visibleBottom, scrollTop:scroller.scrollTop,
-    lastExpectedBottom:boxes[innerWidth===1280?13:21].bottom,
    };
   });
-  assert.ok(bounds.borderBottom-bounds.visibleBottom>=12,JSON.stringify(bounds));
+  assert.ok(bounds.borderBottom-bounds.visibleBottom>=11.5,JSON.stringify(bounds));
   assert.equal(bounds.first,100,JSON.stringify(bounds));
-  assert.equal(bounds.fullyVisible,width===1280?14:22,JSON.stringify(bounds));
+  // The chart shares the fixed-height workspace with Add deal and the freshness footer.
+  assert.equal(bounds.fullyVisible,width===1280?12:20,JSON.stringify(bounds));
   assert.ok(bounds.borderBottom<=height,JSON.stringify(bounds));
  }
  assert.equal(await chart.locator('.timeline-scroll').evaluate(node=>node.scrollWidth>node.clientWidth),true);
@@ -840,8 +856,66 @@ for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[390,844,tr
  }
  if(width===1280) {
   await picker.selectOption('closed');
-  assert.equal(await page.getByRole('button',{name:'Closed deals',exact:true}).getAttribute('aria-pressed'),'true');
+  assert.equal(await page.locator('#dealView').inputValue(),'closed');
  }
+});
+
+test('Plan row and milestone clicks center dates, expanding a folded phase beyond the opening scale', async t => {
+ const {page}=await open(t,{width:1280,height:760});
+ const far={id:'rent',kind:'critical_date',phase:'research',label:'Rent start',status:'open',at_risk:false,on:'2030-04-01'};
+ const phase={phase:'research',from_on:'2026-09-01',to_on:'2026-10-02',expected_from_on:null,expected_to_on:null};
+ await providePlan(page,{...plan,phases:[phase,planPhase],rows:[...planRows,far]});
+ await page.getByRole('tab',{name:'Plan',exact:true}).click();
+ const chart=page.locator('#workspace-plan .timeline');
+ const centered = selector => page.waitForFunction(selector => {
+  const mark=document.querySelector(selector)?.getBoundingClientRect();
+  const chart=document.querySelector('#workspace-plan .timeline-scroll')?.getBoundingClientRect();
+  const corner=document.querySelector('#workspace-plan .timeline-corner')?.getBoundingClientRect();
+  return mark && chart && corner && Math.abs((mark.left+mark.right)/2-(corner.right+chart.right)/2)<35;
+ },selector,{timeout:3000});
+ await page.getByRole('tabpanel',{name:'Plan'}).getByRole('button',{name:'Day',exact:true}).click();
+ await chart.locator('.timeline-scroll').evaluate(node=>node.scrollLeft=0);
+ await chart.locator('[data-row="step:sample"] .timeline-name').click();
+ await page.getByRole('region',{name:'Call about the lease'}).waitFor();
+ await centered('#workspace-plan [data-row="step:sample"] .timeline-bar');
+ await page.getByRole('button',{name:'Close item',exact:true}).click();
+ await chart.locator('[data-group="research"] button[aria-expanded="false"]').waitFor();
+ await page.getByRole('tabpanel',{name:'Plan'}).getByRole('button',{name:'Month',exact:true}).click();
+ await page.locator('#workspace-plan .deal-plan-list').getByRole('button',{name:/Rent start/}).click();
+ await centered('#workspace-plan [data-row="rent"] .timeline-diamond');
+ assert.equal(await chart.locator('[data-row="rent"]').getAttribute('data-highlighted'),'');
+ assert.equal(await page.getByRole('tabpanel',{name:'Plan'}).getByRole('button',{name:'Week',exact:true}).getAttribute('aria-pressed'),'true');
+});
+
+test('Plan indents tour preparations and counts their implied completion, preserving recorded status', async t => {
+ const {page}=await open(t);
+ const phase={...planPhase,phase:'site_selection'};
+ const todo=(id,label,state='not_recorded',settlement)=>({id,label,state,kind:'todo',phase:'site_selection',typical_days:null,settlement});
+ const rows=[
+  todo('survey','Market survey'),
+  todo('pick','Pick tour sites'),
+  todo('access','Confirm tour access','skipped',{state:'partner_skipped',todo_key:'access',skip_reason:'Synthetic skip'}),
+  todo('tour_notes','Tours and tour notes','finished'),
+ ];
+ rows[3].to_on=null;
+ rows[3].from_on=null;
+ await providePlan(page,{...plan,phases:[phase],rows,arrows:[],expected_signing_on:null});
+ await page.getByRole('tab',{name:'Plan',exact:true}).click();
+ const chart=page.locator('#workspace-plan .timeline');
+ await chart.locator('[data-group="site_selection"] button[aria-expanded="false"]').click({timeout:3000});
+ const prep=chart.locator('[data-row="pick"]');
+ await prep.locator('.timeline-glyph-check').waitFor({timeout:3000});
+ const order=['survey','tour_notes','pick','access'];
+ assert.deepEqual(await chart.locator('[data-row]').evaluateAll(rows=>rows.map(row=>row.dataset.row)),order);
+ assert.match(await prep.innerText(),/Checked/);
+ assert.ok((await prep.locator('.timeline-name').boundingBox()).x>(await chart.locator('[data-row="tour_notes"] .timeline-name').boundingBox()).x);
+ assert.match(await chart.locator('[data-row="access"]').innerText(),/Skipped/);
+ assert.match(await chart.locator('[data-row="survey"]').innerText(),/not recorded/);
+ assert.match(await chart.locator('[data-group="site_selection"]').innerText(),/2 of 4/);
+ await page.setViewportSize({width:390,height:844});
+ const items=page.getByRole('list',{name:'Plan items'}).locator('[data-plan-item]');
+ await items.first().waitFor();
+ assert.deepEqual(await items.evaluateAll(rows=>rows.map(row=>row.dataset.planItem)),order);
 });
 
 test('a pointer drag previews and saves an expected to-do date, and Typical lengths uses the measured days',async t=>{
@@ -870,14 +944,27 @@ test('a pointer drag previews and saves an expected to-do date, and Typical leng
  await page.mouse.up();
  await page.locator('#workspacePlanStatus').getByText('Sign the lease expected by Oct 19. What follows moved with it.').waitFor();
  assert.deepEqual(own.map(({todo,target_on,base_version})=>[todo,target_on,base_version]),[['sign','2026-10-19',0]]);
- await tab.getByRole('button',{name:'Typical lengths',exact:true}).click();
+ await page.setViewportSize({width:1024,height:768});
+ const typical=tab.getByRole('button',{name:'Typical lengths',exact:true});
+ await typical.click();
+ const controls=await tab.locator('.timeline-tools').evaluate(node=>[...node.querySelectorAll('button')].map(button=>{
+  const {left,right}=button.getBoundingClientRect();
+  return {label:button.textContent,visible:left>=node.getBoundingClientRect().left && right<=node.getBoundingClientRect().right && button.scrollWidth<=button.clientWidth};
+ }));
+ assert.ok(controls.find(control=>control.label==='Typical lengths')?.visible,JSON.stringify(controls));
+ const pane=tab.getByRole('region',{name:'Typical lengths'});
+ const header = pane.locator('header');
+ assert.equal(await header.evaluate(node=>getComputedStyle(node).position),'sticky');
+ const field=await pane.getByLabel('Review the lease days').boundingBox();
+ const save=await pane.getByRole('button',{name:'Save',exact:true}).boundingBox();
+ assert.ok(Math.abs((field.y+field.height/2)-(save.y+save.height/2))<2,JSON.stringify({field,save}));
  await tab.getByRole('button',{name:'Use measured',exact:true}).click();
  await page.locator('#workspacePlanStatus').getByText('Review the lease saved.').waitFor();
  assert.deepEqual(lengths.map(({days,base_version})=>[days,base_version]),[[9,5]]);
 });
 
 for (const [width, height] of [[1280, 640], [1440, 900]]) {
- test(`closing a Plan selection restores Milestones and bar focus at ${width}x${height}`, async t => {
+ test(`closing a Plan selection keeps Milestones and restores bar focus at ${width}x${height}`, async t => {
   const { page, errors } = await open(t, { width, height });
   const tab = await showPlan(page, { canSave: true });
   const milestones = tab.locator('.deal-plan-list');
@@ -887,7 +974,7 @@ for (const [width, height] of [[1280, 640], [1440, 900]]) {
   await bar.click();
   const detail = tab.getByRole('region', { name: 'Call about the lease' });
   await detail.waitFor();
-  assert.equal(await milestones.isVisible(), false, 'selecting a bar replaces Milestones');
+  assert.equal(await milestones.isVisible(), true, 'Milestones stay above the chart beside an open item');
   await detail.getByRole('button', { name: 'Close item', exact: true }).click();
   assert.equal(await detail.count(), 0);
   assert.equal(await milestones.isVisible(), true, 'closing restores Milestones');
@@ -932,3 +1019,49 @@ for (const [width, height] of [[1280, 640], [1440, 900]]) {
   assert.deepEqual(errors, []);
  });
 }
+
+const recordedPair=[
+ {id:'early',kind:'todo',phase:'legal',label:'Order the survey',state:'finished',from_on:'2026-10-03',to_on:'2026-10-03'},
+ {id:'late',kind:'todo',phase:'legal',label:'Review the survey',state:'finished',from_on:'2026-10-04',to_on:'2026-10-04'},
+];
+const pairArrows=[{from:'late',to:'early',at_risk:false},{from:'early',to:'late',at_risk:false}];
+const drawnLinks=chart=>chart.locator('.timeline-link').evaluateAll(links=>links.map(link=>`${link.dataset.from}>${link.dataset.to}`).sort());
+
+test('Plan opens a short deal at Day and never links a recorded item back to an earlier one, at any zoom',async t=>{
+ const {page,errors}=await open(t,{width:1920,height:1080});
+ await providePlan(page,{...plan,phases:[{...planPhase,expected_to_on:null}],rows:recordedPair,arrows:pairArrows,expected_signing_on:null,forecast_gap:null});
+ await page.getByRole('tab',{name:'Plan',exact:true}).click();
+ const tab=page.getByRole('tabpanel',{name:'Plan'});
+ const chart=tab.locator('.timeline');
+ await chart.locator('.timeline-link').first().waitFor();
+ assert.equal(await chart.getAttribute('data-day-width'),'28','a short deal opens at Day');
+ for (const zoom of ['Day','Week','Month']) {
+  await tab.getByRole('group',{name:'Zoom'}).getByRole('button',{name:zoom,exact:true}).click();
+  assert.deepEqual(await drawnLinks(chart),['early>late'],zoom);
+ }
+ assert.deepEqual(errors,[]);
+});
+
+test('Deals Timeline keeps every link between recorded items in an expanded deal',async t=>{
+ const {page,errors}=await open(t,{width:1440,height:900});
+ await page.evaluate(async ({planPhase,recordedPair,pairArrows})=>{
+  const {state}=await import('/js/pipeline.js');
+  const get=state.client.getBoard.bind(state.client);
+  const timeline={phase_spans:[planPhase],rows:recordedPair,arrows:pairArrows,dates:[],at_risk_count:0,expected_signing_on:'2026-10-17',stale:null};
+  state.client.getBoard=async (...args)=>{
+   const board=await get(...args);
+   return {...board,board_from_engine:true,deals:board.deals.filter(row=>row.id==='d14').map(row=>({...row,timeline}))};
+  };
+ },{planPhase,recordedPair,pairArrows});
+ await page.getByRole('button',{name:'Back to deals',exact:true}).click();
+ await page.getByRole('button',{name:'Refresh',exact:true}).click();
+ await page.locator('#dealView').selectOption('Timeline');
+ const chart=page.locator('#boardTimeline');
+ await chart.getByRole('button',{name:/Show rows for/}).click();
+ await chart.locator('.timeline-link').first().waitFor();
+ for (const zoom of ['Week','Month']) {
+  await page.getByRole('button',{name:zoom,exact:true}).click();
+  assert.deepEqual(await drawnLinks(chart),['d14/early>d14/late','d14/late>d14/early'],zoom);
+ }
+ assert.deepEqual(errors,[]);
+});

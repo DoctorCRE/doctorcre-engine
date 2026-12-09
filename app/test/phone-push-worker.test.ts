@@ -8,7 +8,15 @@ const assets = await uiAssets((path: string) => readFile(new URL(`../${path}`, i
 const workerAsset = assets.get("public-shell/sw.js");
 assert.ok(workerAsset, "bundle emits the service worker");
 const source = workerAsset.toString();
-function worker() {
+function worker({
+  fetchResponse = async (_request: Request, _init: RequestInit) => new Response(null, { status: 204 }),
+  timeout = AbortSignal.timeout,
+  windows = ["https://app.example.test/"],
+}: {
+  fetchResponse?: (request: Request, init: RequestInit) => Promise<Response>;
+  timeout?: (ms: number) => AbortSignal;
+  windows?: string[];
+} = {}) {
   const handlers = new Map<string, (event: object) => void>();
   const shown: { title: string; options: { body: string; data: { destination: string } } }[] = [];
   const opened: string[] = [],
@@ -19,9 +27,10 @@ function worker() {
   const context = {
     URL,
     Response,
-    fetch: async (request: Request) => {
+    AbortSignal: { any: AbortSignal.any, timeout },
+    fetch: async (request: Request, init: RequestInit) => {
       forwarded.push(request);
-      return new Response(null, { status: 204 });
+      return fetchResponse(request, init);
     },
     self: {
       location: { origin: "https://app.example.test" },
@@ -42,20 +51,21 @@ function worker() {
       },
       clients: {
         claim: async () => {},
-        matchAll: async () => [
-          {
-            url: "https://app.example.test/",
+        matchAll: async () =>
+          windows.map((url) => ({
+            url,
             focus: async () => {
-              focused.push("home");
+              focused.push(url === "https://app.example.test/" ? "home" : url);
             },
-          },
-        ],
+          })),
         openWindow: async (url: string) => {
           opened.push(url);
         },
       },
     },
     caches: {
+      match: async (request: Request) =>
+        new URL(request.url).pathname === "/offline.html" ? new Response("Cached sample shell") : undefined,
       keys: async () => ["dealroom-shell-v7", "dealroom-shell-v8"],
       delete: async (name: string) => {
         deleted.push(name);
@@ -114,6 +124,23 @@ test("malformed push and forged notification destination use the safe generic pa
   });
   assert.deepEqual(w.opened, ["https://app.example.test/notifications.html"]);
 });
+test("an Ask Doc answer notice opens its chat, or focuses the window already showing it", async () => {
+  const chat = "00000000-0000-4000-8000-000000000101";
+  const notice = { close() {}, data: { destination: `/doc-chats?chat=${chat}` } };
+  const closed = worker();
+  await closed.event("notificationclick", { notification: notice });
+  assert.deepEqual(closed.opened, [`https://app.example.test/doc-chats?chat=${chat}`]);
+  const open = `https://app.example.test/doc-chats?mode=live&chat=${chat}`;
+  const shown = worker({ windows: ["https://app.example.test/", open] });
+  await shown.event("notificationclick", { notification: notice });
+  assert.deepEqual(shown.focused, [open]);
+  assert.deepEqual(shown.opened, []);
+  const forged = worker();
+  await forged.event("notificationclick", {
+    notification: { close() {}, data: { destination: `/doc-chats?chat=${chat}&next=https://foreign.example` } },
+  });
+  assert.deepEqual(forged.opened, ["https://app.example.test/notifications.html"]);
+});
 test("worker update retires the previous shell cache and session invalidation clears caches", async () => {
   const w = worker();
   await w.event("install", {});
@@ -132,5 +159,51 @@ test("the service worker sends old share submissions and unknown POSTs to the ne
     assert.ok(response instanceof Response);
     assert.equal(response.status, 204);
     assert.equal(w.forwarded.at(-1), request);
+  }
+});
+
+test("MS-4 portal notifications show the fixed upload and message wording", async () => {
+  const w = worker();
+  for (const portal_notice of ["upload", "message"]) {
+    await w.event("push", { data: { json: () => ({ schema_version: "web-push.v1", portal_notice }) } });
+  }
+  assert.deepEqual(
+    w.shown.map(({ options }) => options.body),
+    ["A client uploaded a requested file", "New client portal message"],
+  );
+});
+
+test("the worker cancels stalled network requests and uses the existing offline responses", async () => {
+  for (const path of ["/api/example", "/offline.html"]) {
+    const client = new AbortController();
+    const deadline = new AbortController();
+    const timeouts: number[] = [];
+    let upstream: AbortSignal | null | undefined;
+    const w = worker({
+      timeout(ms) {
+        timeouts.push(ms);
+        return deadline.signal;
+      },
+      async fetchResponse(_request, { signal }) {
+        upstream = signal;
+        assert.ok(signal);
+        return new Promise((_, reject) =>
+          signal.addEventListener("abort", () => reject(signal.reason), { once: true }),
+        );
+      },
+    });
+    const request = new Request("https://app.example.test" + path, { signal: client.signal });
+    const pending = w.event("fetch", { request });
+    const shell = path === "/offline.html";
+    assert.deepEqual(timeouts, [shell ? 10_000 : 60_000]);
+    assert.equal(upstream?.aborted, false);
+    if (shell) deadline.abort();
+    else client.abort();
+    const result = await pending;
+    assert.ok(result instanceof Response);
+    assert.equal(upstream?.aborted, true);
+    assert.equal(result.status, shell ? 200 : 503);
+    if (shell) assert.equal(await result.text(), "Cached sample shell");
+    else assert.equal(result.headers.get("cache-control"), "no-store");
   }
 });

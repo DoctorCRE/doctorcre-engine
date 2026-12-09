@@ -6,14 +6,20 @@ import type { Frame, Page } from "playwright";
 export async function inspectPhoneAccessibility(page: Page, frame: Frame = page.mainFrame(), reverse = false) {
   if (page.context().browser()?.browserType().name() !== "chromium")
     throw Error("Phone accessibility inspection requires Chromium's accessibility tree");
-  await frame.evaluate(async () => {
-    await Promise.all(
+  const animationWaitFailed = await frame.evaluate(async () => {
+    const results = await Promise.allSettled(
       document
         .getAnimations()
         .filter((animation) => animation.effect?.getComputedTiming().iterations !== Infinity)
-        .map((animation) => animation.finished.catch(() => {})),
+        .map((animation) => animation.finished),
     );
+    return results.some((result) => {
+      if (result.status === "fulfilled") return false;
+      const reason: unknown = result.reason;
+      return !(reason instanceof DOMException && reason.name === "AbortError");
+    });
   });
+  if (animationWaitFailed) console.warn("Phone accessibility animation wait failed", "Error");
   const axeSource = await readFile(new URL("../node_modules/axe-core/axe.min.js", import.meta.url), "utf8");
   type TapCandidate = {
     element: Element;
@@ -388,7 +394,8 @@ export async function inspectPhoneAccessibility(page: Page, frame: Frame = page.
                 native: this.matches('a[href],button,input:not([type="hidden"]),select,textarea,summary,[tabindex]:not([tabindex="-1"]),label[for]') ||
                   (this.matches('label') && !!this.querySelector('input:not([type="hidden"]),select,textarea,button')),
                 rendered: this.checkVisibility({ checkVisibilityCSS: true, visibilityProperty: true, contentVisibilityAuto: true }),
-                reactRoot: keys.some(key => key.startsWith('__reactContainer$')),
+                // React dispatches from its roots and from every portal container, which it marks as listening.
+                reactRoot: keys.some(key => key.startsWith('__reactContainer$') || key.startsWith('_reactListening')),
                 reactTarget: props && ['onClick','onPointerDown','onPointerUp','onTouchStart','onTouchEnd'].some(event => typeof this[props][event] === 'function')
               };
             }`,

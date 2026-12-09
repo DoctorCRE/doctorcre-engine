@@ -1,0 +1,38 @@
+%%{init: {"layout": "elk", "flowchart": {"htmlLabels": false}}}%%
+flowchart TD
+	n1(["Partner connects a social account"])
+	n2(["LinkedIn, Meta or X sign-in page"])
+	n3["Sign-in locked away, outside the database"]
+	n4["Accounts tab: connected, and who posts it"]
+	n5(["A post is planned for the week"])
+	n6{{"Is this account posting directly yet?"}}
+	n7["Blotato posts it, exactly as today"]
+	n8["The Engine posts it"]
+	n9["Media uploaded an hour early"]
+	n10{{"Brand and platform checks pass?"}}
+	n11["Sent once, at its minute"]
+	n12(["Published, with the platform's link"])
+	n13(["Failed, with a reason the partner can read"])
+	n1 -->|Clicks Connect| n2
+	n2 -->|Partner allows posting| n3
+	n3 -->|Shows| n4
+	n5 -->|Saved| n6
+	n6 -->|Not yet, or before its switch date| n7
+	n6 -->|From its switch date on| n8
+	n3 -.->|Lets it post| n8
+	n8 -->|Review closes| n9
+	n9 -->|Post time| n10
+	n10 -->|Yes| n11
+	n10 -->|No| n13
+	n11 -->|Platform says yes| n12
+	n11 -->|Platform says no, or no answer| n13
+	class n1,n5,n12,n13 terminal
+	class n7,n8 stage
+	class n3,n4,n9,n11 step
+	class n2 worker
+	class n6,n10 gate
+	classDef stage fill:#dcebf8,stroke:#315675,color:#172939
+	classDef step fill:#edf3f8,stroke:#597187,color:#172939
+	classDef worker fill:#d7f0e8,stroke:#357369,color:#172939
+	classDef gate fill:#fff0c9,stroke:#89641f,color:#172939
+	classDef terminal fill:#f0f0f0,stroke:#666666,color:#172939

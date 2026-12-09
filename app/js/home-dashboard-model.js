@@ -2,7 +2,8 @@ import { visibleLeads } from './leads-model.js';
 import { localDeals, scopedDeals, validDealBoard } from './deal-review-model.js';
 import { validInvoiceTracker } from './invoice-tracker-model.js';
 import { validNetwork } from './relationship-network-model.js';
-import { criticalDateEntries, localToday, toDay } from './calendar-model.js';
+import { isoTimestamp, parseTimestamp } from './business-date.js';
+import { criticalDateEntries, toDay } from './calendar-model.js';
 import { readWithDeadline } from './auto-refresh.mjs';
 import { readHomeCallFollowups } from './home-call-tasks.js';
 
@@ -46,17 +47,17 @@ export function dealSnapshot(board, scope = 'team', agenda) {
 
 export function dealHref(id) { return `/deals?deal=${encodeURIComponent(id)}`; }
 
-export function topNewLeads(payload, { scope = 'team', actor, now = Date.now() } = {}) {
+export function topNewLeads(payload, { scope = 'team', actor, now }) {
   if (!Array.isArray(payload?.leads) || (scope === 'mine' && !actor)) return [];
   return visibleLeads(payload.leads.filter(lead => lead && typeof lead.id === 'string')).map(lead => ({ ...lead, score: typeof lead.score === 'string' && /^-?\d+(?:\.\d+)?$/.test(lead.score) ? Number(lead.score) : lead.score })).filter(lead => typeof lead.score === 'number' && Number.isFinite(lead.score)
-    && Number.isFinite(Date.parse(lead.created_at))
-    && Date.parse(lead.created_at) >= now - 7 * 86_400_000 && Date.parse(lead.created_at) <= now
+    && Number.isFinite(parseTimestamp(lead.created_at))
+    && parseTimestamp(lead.created_at) >= now - 7 * 86_400_000 && parseTimestamp(lead.created_at) <= now
     && (scope !== 'mine' || lead.owner === actor))
-    .sort((a, b) => b.score - a.score || Date.parse(b.created_at) - Date.parse(a.created_at) || a.id.localeCompare(b.id))
+    .sort((a, b) => b.score - a.score || parseTimestamp(b.created_at) - parseTimestamp(a.created_at) || a.id.localeCompare(b.id))
     .slice(0, 3);
 }
 
-export function agendaSnapshot(board, details, { scope = 'team', today = localToday() } = {}) {
+export function agendaSnapshot(board, details, { scope = 'team', today }) {
   const deals = scopedDeals(board, scope);
   if (!deals) return null;
   const entries = [], briefTasks = [], failed = [], undated = [];
@@ -99,7 +100,7 @@ export function readHomeAgenda(client, options) {
   return readHome(client, [], options);
 }
 
-async function readHome(client, feeds, { onUpdate = () => {}, timeoutMs = 10_000, signal } = {}) {
+async function readHome(client, feeds, { now, onUpdate = () => {}, timeoutMs = 10_000, signal }) {
   const result = { board: null, details: new Map(), leads: null, invoices: null, relationships: null, callTasks: null, unauthorized: false, updatedAt: null, loading: true,
     reads: Object.fromEntries(['board', ...feeds.map(([key]) => key)].map(key => [key, { state: 'loading' }])) };
   const publish = () => onUpdate(result);
@@ -108,7 +109,7 @@ async function readHome(client, feeds, { onUpdate = () => {}, timeoutMs = 10_000
       if (signal?.aborted) return;
       const value = await readWithDeadline(read, { timeoutMs, signal });
       if (name === 'invoices' && !validInvoiceTracker(value)) throw Object.assign(new Error('Invoices unavailable'), {code:'invalid_payload'});
-      if (name === 'relationships' && (!validNetwork(value) || Date.parse(value.valid_until) <= Date.now())) throw Object.assign(new Error('Relationships unavailable'), {code:'invalid_payload'});
+      if (name === 'relationships' && (!validNetwork(value) || parseTimestamp(value.valid_until) <= now())) throw Object.assign(new Error('Relationships unavailable'), {code:'invalid_payload'});
       if ((name === 'board' && (!validDealBoard(value) || value.schema_version !== 'home-agenda.v1' || typeof value.actor !== 'string' || !value.actor.trim() || new Set(value.deals.map(deal => deal.id)).size !== value.deals.length)) || (name === 'leads' && !validHomeRows(value, 'leads'))) {
         const error = new Error('Home board unavailable');
         error.code = 'malformed_response';
@@ -119,7 +120,7 @@ async function readHome(client, feeds, { onUpdate = () => {}, timeoutMs = 10_000
       if (name === 'board') {
         for (const deal of scopedDeals(value, 'team') || []) result.details.set(deal.id, deal);
       }
-      result.updatedAt = new Date().toISOString();
+      result.updatedAt = isoTimestamp(now());
     }
     catch (error) { result[name] = null;
       result.reads[name] = { state: 'error', code: error?.code || 'unavailable' };

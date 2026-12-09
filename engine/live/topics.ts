@@ -140,7 +140,7 @@ export const recordTopics: ReadonlyMap<string, RecordTopic> = new Map<
 	],
 	[
 		"calendar_agenda",
-		{ topic: "calendar_agenda", key: "user_id", audience: "user_tabs" },
+		{ topic: "calendar_agenda", key: "user_id", audience: "tabs" },
 	],
 	[
 		"calendar_review_dismissal",
@@ -163,6 +163,7 @@ export const recordTopics: ReadonlyMap<string, RecordTopic> = new Map<
 	["invoice_email", { topic: "invoice", audience: "tabs" }],
 	["party_role", { topic: "party", key: "party_id", audience: "tabs" }],
 	["post_review", { topic: "post", key: "post_id", audience: "tabs" }],
+	["post_visual_revision", { topic: "post", key: "post_id", audience: "tabs" }],
 	[
 		"user_preference",
 		{ topic: "user_preference", key: "user_id", audience: "user_tabs" },

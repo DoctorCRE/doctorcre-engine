@@ -64,6 +64,16 @@ const introductionRead = (tx: Transaction<DB>, id: string) =>
 		.where("i.id", "=", id)
 		.executeTakeFirst();
 
+const introductionRevision = (tx: Transaction<DB>, id: string) =>
+	tx
+		.selectFrom("change")
+		.select(sql<number>`id::float8`.as("change_id"))
+		.where("table_name", "=", "introduction")
+		.where(sql<boolean>`record = jsonb_build_object('id', ${id}::uuid)`)
+		.where(sql<boolean>`saved_in = pg_current_xact_id_if_assigned()`)
+		.orderBy("id", "desc")
+		.executeTakeFirst();
+
 function parseIntroduction(body: JsonObject) {
 	const request = fit(body, NEW_INTRODUCTION, [
 		"idempotency_key",
@@ -169,7 +179,10 @@ async function addIntroduction(
 		})
 		.returning("id")
 		.executeTakeFirstOrThrow();
-	return { ...(await introductionRead(tx, id)) };
+	return {
+		...(await introductionRead(tx, id)),
+		...(await introductionRevision(tx, id)),
+	};
 }
 
 function parseEdit(introduction_id: string, body: JsonObject) {
@@ -207,7 +220,10 @@ async function editIntroduction(
 		})
 		.where("id", "=", introduction_id)
 		.execute();
-	return { ...(await introductionRead(tx, introduction_id)) };
+	return {
+		...(await introductionRead(tx, introduction_id)),
+		...(await introductionRevision(tx, introduction_id)),
+	};
 }
 
 function parseRemove(introduction_id: string, body: JsonObject) {
@@ -238,7 +254,10 @@ async function removeIntroduction(
 		.deleteFrom("introduction")
 		.where("id", "=", introduction_id)
 		.execute();
-	return { introduction_id };
+	return {
+		introduction_id,
+		...(await introductionRevision(tx, introduction_id)),
+	};
 }
 
 export const introductions = new Hono<NextSaveEnv>()

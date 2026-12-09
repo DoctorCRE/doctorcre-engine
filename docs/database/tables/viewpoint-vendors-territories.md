@@ -61,12 +61,27 @@ flowchart LR
   center --- n2
   n3["Market county"]
   center --- n3
-  n4["Property (area)"]
+  n4["Marketing review (area)"]
   center --- n4
-  n5["Territory piece"]
+  n5["Property (area)"]
   center --- n5
-  n6["Users and jobs (area)"]
+  n6["Territory piece"]
   center --- n6
+  n7["Territory Radar (area)"]
+  center --- n7
+```
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Market"]
+  n0["Users and jobs (area)"]
+  center --- n0
 ```
 
 ### Market city
@@ -262,6 +277,7 @@ flowchart LR
 | [deal](next.deal.md) (`market_id`, `market_city`)                                          | [market_city](next.market_city.md) (`market_id`, `city`)                        |
 | [deal_town_history](next.deal_town_history.md) (`market_id`, `city`)                       | [market_city](next.market_city.md) (`market_id`, `city`)                        |
 | [home_mark](next.home_mark.md) (`town_confirmation_id`)                                    | [property_market_city](next.property_market_city.md) (`home_review_id`)         |
+| [idea_scope](next.idea_scope.md) (`market_id`)                                             | [market](next.market.md) (`id`)                                                 |
 | [knowledge_revision](next.knowledge_revision.md) (`vendor_party_id`, `loan_program`)       | [vendor_loan_program](next.vendor_loan_program.md) (`party_id`, `loan_program`) |
 | [knowledge_scope](next.knowledge_scope.md) (`market_id`)                                   | [market](next.market.md) (`id`)                                                 |
 | [knowledge_scope](next.knowledge_scope.md) (`market_id`, `market_city`)                    | [market_city](next.market_city.md) (`market_id`, `city`)                        |
@@ -302,6 +318,7 @@ flowchart LR
 | [territory_piece](next.territory_piece.md) (`changed_by_job`)                              | [job](next.job.md) (`slug`)                                                     |
 | [territory_piece](next.territory_piece.md) (`market_id`)                                   | [market](next.market.md) (`id`)                                                 |
 | [territory_piece](next.territory_piece.md) (`territory_id`)                                | [territory](next.territory.md) (`id`)                                           |
+| [territory_radar_item](next.territory_radar_item.md) (`market_id`)                         | [market](next.market.md) (`id`)                                                 |
 | [vendor_loan_program](next.vendor_loan_program.md) (`changed_by_user_id`)                  | [app_user](next.app_user.md) (`id`)                                             |
 | [vendor_loan_program](next.vendor_loan_program.md) (`changed_for_user_id`)                 | [app_user](next.app_user.md) (`id`)                                             |
 | [vendor_loan_program](next.vendor_loan_program.md) (`changed_by_job`)                      | [job](next.job.md) (`slug`)                                                     |
@@ -316,7 +333,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Clients](viewpoint-clients.md) (1) · [Deals](viewpoint-deals.md) (3) · [Home and calendar](viewpoint-home-calendar.md) (1) · [Knowledge](viewpoint-knowledge.md) (3) · [People](viewpoint-people.md) (2) · [Property](viewpoint-property.md) (2) · [Relationships](viewpoint-relationships.md) (4) · [Users and jobs](viewpoint-users-jobs.md) (39)
+[Clients](viewpoint-clients.md) (1) · [Deals](viewpoint-deals.md) (3) · [Home and calendar](viewpoint-home-calendar.md) (1) · [Knowledge](viewpoint-knowledge.md) (3) · [Marketing review](viewpoint-marketing-review.md) (1) · [People](viewpoint-people.md) (2) · [Property](viewpoint-property.md) (2) · [Relationships](viewpoint-relationships.md) (4) · [Territory Radar](viewpoint-territory-radar.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (39)
 
 ## Tables
 

@@ -1,0 +1,36 @@
+name: Edge liveness
+
+on:
+  schedule:
+    - cron: "10 5,11,17,23 * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: doctorcre-edge-liveness
+  cancel-in-progress: false
+
+jobs:
+  liveness:
+    environment: liveness
+    if: github.event_name == 'workflow_dispatch' || vars.DOCTORCRE_EDGE_LIVENESS_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Check App, Engine and share liveness
+        env:
+          DOCTORCRE_LIVENESS_ENGINE_ORIGIN: ${{ vars.DOCTORCRE_LIVENESS_ENGINE_ORIGIN }}
+          DOCTORCRE_LIVENESS_ENGINE_JOBS_ORIGIN: ${{ vars.DOCTORCRE_LIVENESS_ENGINE_JOBS_ORIGIN }}
+          DOCTORCRE_LIVENESS_ACCESS_CLIENT_ID: ${{ secrets.DOCTORCRE_LIVENESS_ACCESS_CLIENT_ID }}
+          DOCTORCRE_LIVENESS_ACCESS_CLIENT_SECRET: ${{ secrets.DOCTORCRE_LIVENESS_ACCESS_CLIENT_SECRET }}
+          DOCTORCRE_LIVENESS_HEALTHCHECKS_PING_URL: ${{ secrets.DOCTORCRE_LIVENESS_HEALTHCHECKS_PING_URL }}
+        run: node engine/uptime/cloud.ts

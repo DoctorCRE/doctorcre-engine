@@ -28,6 +28,19 @@ import { cheatSheetText, itinerarySheetText, formatTourDate, tourDisplayName, to
     $("#status").textContent = message;
     return ++statusRevision;
   }
+  function reportTourReadFailure(operation, error) {
+    if (state.sessionInvalidated || error?.name === "AbortError" || [401, 403].includes(error?.status)) return;
+    console.warn("Tour read failed", { operation, name: error?.name });
+  }
+  function readTabJson(key) {
+    try {
+      return JSON.parse(sessionStorage.getItem(key) || "null");
+    } catch (error) {
+      if (!(error instanceof SyntaxError) && error?.name !== "SecurityError")
+        reportTourReadFailure("read saved tab state", error);
+      return null;
+    }
+  }
   const text = (value, fallback = "") => typeof value === "string" && value ? value : fallback;
   const digest = (value) => /^sha256:[0-9a-f]{64}$/i.test(value);
   const id = (value) => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
@@ -83,6 +96,7 @@ import { cheatSheetText, itinerarySheetText, formatTourDate, tourDisplayName, to
     if (!response.ok) {
       const error = new Error(payload?.error || "request_failed"); error.status = response.status; error.payload = payload;
       if ([401, 403].includes(response.status)) invalidateTourSession();
+      error.retryAfter = response.headers?.get("retry-after");
       throw error;
     }
     if (typeof payload?.csrf_token === "string") {
@@ -128,15 +142,13 @@ import { cheatSheetText, itinerarySheetText, formatTourDate, tourDisplayName, to
   }
   function restoreOtherWrites() {
     if (sheetPending || tourAction) return;
-    try {
-      const saved = JSON.parse(sessionStorage.getItem(otherWritesKey) || "null");
-      if (saved?.sessionBinding !== sessionBinding) return;
-      sheetPending = saved.sheet || null;
-      if (tourActionReceipts.has(saved.action?.path)) tourAction = saved.action;
-      if (sheetPending) sheetPending.uncertain = true;
-      if (tourAction) tourAction.uncertain = true;
-      if (sheetPending) sheetMessage = "Save outcome unknown after reload. Check outcome replays the retained request.";
-    } catch { /* Invalid tab state cannot authorize a write. */ }
+    const saved = readTabJson(otherWritesKey);
+    if (saved?.sessionBinding !== sessionBinding) return;
+    sheetPending = saved.sheet && typeof saved.sheet === "object" ? saved.sheet : null;
+    if (tourActionReceipts.has(saved.action?.path)) tourAction = saved.action;
+    if (sheetPending) sheetPending.uncertain = true;
+    if (tourAction) tourAction.uncertain = true;
+    if (sheetPending) sheetMessage = "Save outcome unknown after reload. Check outcome replays the retained request.";
   }
   function canRegenerateSheet() {
     return Boolean(state.tour && state.cheatDraftTourId === state.tour.id && sessionBinding &&
@@ -278,7 +290,8 @@ import { cheatSheetText, itinerarySheetText, formatTourDate, tourDisplayName, to
   }
   function readPending() {
     if (readOnly) return null;
-    try { const saved = JSON.parse(sessionStorage.getItem(pendingKey) || "null"); return saved?.sessionBinding === sessionBinding ? saved : null; } catch { return null; }
+    const saved = readTabJson(pendingKey);
+    return saved?.sessionBinding === sessionBinding ? saved : null;
   }
   function persistPending() {
     if (readOnly) return;
@@ -377,6 +390,12 @@ import { cheatSheetText, itinerarySheetText, formatTourDate, tourDisplayName, to
     }
   }
   function knownProperty(propertyId) { const item = state.knownProperties.get(propertyId); return item && (text(item.name) || text(item.address)) ? item : null; }
+  function renderSavedSelection() {
+    const unresolved = state.selectedIds.filter(propertyId => !knownProperty(propertyId)).length;
+    $("#selection-state").textContent = state.tour ? state.cart?.selection_version ?
+      `${state.selectedIds.length} selected · saved${unresolved ? `. Details unavailable for ${unresolved}; remove any that no longer belong.` : ""}` :
+      "No selection saved for this Tour." : "No Tour selected.";
+  }
   function renderSelection() {
     const list = $("#selection-list"); list.replaceChildren();
     state.selectedIds.forEach((propertyId) => {
@@ -395,10 +414,7 @@ import { cheatSheetText, itinerarySheetText, formatTourDate, tourDisplayName, to
     $("#save-selection").disabled = !state.tour || !state.selectionDirty || Boolean(state.selectionSave);
     $("#undo-selection").hidden = !state.undoSelectionIds;
     if (!state.selectionDirty) {
-      const unresolved = state.selectedIds.filter(propertyId => !knownProperty(propertyId)).length;
-      $("#selection-state").textContent = state.tour ? state.cart?.selection_version ?
-        `${state.selectedIds.length} selected · saved${unresolved ? `. Details unavailable for ${unresolved}; remove any that no longer belong.` : ""}` :
-        "No selection saved for this Tour." : "No Tour selected.";
+      renderSavedSelection();
     }
     renderComposerSummary();
   }
@@ -439,6 +455,14 @@ import { cheatSheetText, itinerarySheetText, formatTourDate, tourDisplayName, to
     $("#more-properties").hidden = !state.searchCursor;
     updateTerritory(); renderSelection();
   }
+  function applySearchResults(data, more) {
+    const items = Array.isArray(data.search?.items) ? data.search.items.filter(item => id(item?.property_id)) : [];
+    for (const item of items) if (text(item.name) || text(item.address)) state.knownProperties.set(item.property_id, item);
+    state.searchItems = more ? [...state.searchItems, ...items.filter(item => !state.searchItems.some(old => old.property_id === item.property_id))] : items;
+    state.searchCursor = typeof data.search?.cursor === "string" && data.search.has_more ? data.search.cursor : null;
+    state.searchCompleted = true;
+    renderSearchResults(); $("#search-state").textContent = `${state.searchItems.length} loaded candidate${state.searchItems.length === 1 ? "" : "s"}. Unknown facts stay visible.`;
+  }
   async function searchProperties(more = false) {
     const currentFilters = searchFilters();
     const key = JSON.stringify(currentFilters);
@@ -457,12 +481,7 @@ import { cheatSheetText, itinerarySheetText, formatTourDate, tourDisplayName, to
     try {
       const data = await post("/api/tours/properties/search", filters);
       if (seq !== state.searchSeq) return;
-      const items = Array.isArray(data.search?.items) ? data.search.items.filter(item => id(item?.property_id)) : [];
-      for (const item of items) if (text(item.name) || text(item.address)) state.knownProperties.set(item.property_id, item);
-      state.searchItems = more ? [...state.searchItems, ...items.filter(item => !state.searchItems.some(old => old.property_id === item.property_id))] : items;
-      state.searchCursor = typeof data.search?.cursor === "string" && data.search.has_more ? data.search.cursor : null;
-      state.searchCompleted = true;
-      renderSearchResults(); $("#search-state").textContent = `${state.searchItems.length} loaded candidate${state.searchItems.length === 1 ? "" : "s"}. Unknown facts stay visible.`;
+      applySearchResults(data, more);
     } catch { if (seq === state.searchSeq) $("#search-state").textContent = "Property search is unavailable. Your Tour selection is still here."; }
   }
   async function loadSelectionCart(tourId) {
@@ -482,6 +501,13 @@ import { cheatSheetText, itinerarySheetText, formatTourDate, tourDisplayName, to
       return false;
     }
   }
+  function rememberSelectedProperties(search, missing) {
+    for (const item of Array.isArray(search?.items) ? search.items : []) {
+      if (missing.has(item?.property_id) && id(item.property_id) && (text(item.name) || text(item.address))) {
+        state.knownProperties.set(item.property_id, item); missing.delete(item.property_id);
+      }
+    }
+  }
   async function hydrateSelectedProperties(tourId, propertyIds = state.selectedIds) {
     const seq = ++state.hydrationSeq;
     const missing = new Set(propertyIds.filter(propertyId => !knownProperty(propertyId)));
@@ -494,14 +520,14 @@ import { cheatSheetText, itinerarySheetText, formatTourDate, tourDisplayName, to
       const filters = { ...searchFilters(cursor), query: null, counties: [], property_types: [],
         min_square_feet: null, max_square_feet: null, availability: [], entrance_verified: null,
         public_projection_ready: null, photos_available: null, sort: "updated_desc", cursor, limit: 100 };
-      let search;
-      try { ({ search } = await post("/api/tours/properties/search", filters)); } catch { return; }
-      if (seq !== state.hydrationSeq || state.tour?.id !== tourId) return;
-      for (const item of Array.isArray(search?.items) ? search.items : []) {
-        if (missing.has(item?.property_id) && id(item.property_id) && (text(item.name) || text(item.address))) {
-          state.knownProperties.set(item.property_id, item); missing.delete(item.property_id);
-        }
-      }
+      const result = await post("/api/tours/properties/search", filters).catch(error => {
+        if (seq === state.hydrationSeq && state.tour?.id === tourId)
+          reportTourReadFailure("read selected property details", error);
+        return null;
+      });
+      if (!result || seq !== state.hydrationSeq || state.tour?.id !== tourId) return;
+      const { search } = result;
+      rememberSelectedProperties(search, missing);
       renderSelection();
       const next = search?.has_more && typeof search.cursor === "string" ? search.cursor : null;
       if (!next || next === cursor) return;
@@ -626,6 +652,19 @@ import { cheatSheetText, itinerarySheetText, formatTourDate, tourDisplayName, to
     $("#route-reviewed").checked = false;
   }
   function routeSnapshot(tour) { return JSON.stringify({ routeId: tour.route_version_id, prior: tour.accepted_route_version, routes: tour.routes, stops: tour.stops }); }
+  function describeRouteStopChanges(changes, row, old, name, seq) {
+    if (!old) {
+      changes.push(`${name}: added${row.stop_state !== "active" ? ` · ${row.stop_state}` : ` at ${seq}`}`);
+      return;
+    }
+    if (old.stop_state !== row.stop_state) changes.push(`${name}: ${old.stop_state} → ${row.stop_state}`);
+    if (old.route_sequence !== seq) changes.push(`${name}: order ${old.route_sequence ?? "off route"} → ${seq ?? "off route"}`);
+    if (old.route_label !== (row.stop_state === "active" ? row.route_label : null)) changes.push(`${name}: route label changed`);
+    if (["dwell_minutes", "buffer_minutes", "appointment_start", "appointment_end", "locked_appointment"].some(field => old[field] !== row[field])) changes.push(`${name}: timing changed`);
+  }
+  function describeRouteRemovals(changes, prior) {
+    for (const old of prior) if (!composer.rows.some(row => row.property_id === old.property_id)) changes.push(`${text(old.name, "Saved property")}: removed`);
+  }
   function routeChanges() {
     if (!composer) return [];
     const prior = composer.base?.stops || [], changes = []; let order = 0;
@@ -633,15 +672,9 @@ import { cheatSheetText, itinerarySheetText, formatTourDate, tourDisplayName, to
       const seq = row.stop_state === "active" ? ++order : null;
       const old = prior.find(stop => stop.property_id === row.property_id);
       const name = text(row.name, text(knownProperty(row.property_id)?.name, "Saved property"));
-      if (!old) changes.push(`${name}: added${row.stop_state !== "active" ? ` · ${row.stop_state}` : ` at ${seq}`}`);
-      else {
-        if (old.stop_state !== row.stop_state) changes.push(`${name}: ${old.stop_state} → ${row.stop_state}`);
-        if (old.route_sequence !== seq) changes.push(`${name}: order ${old.route_sequence ?? "off route"} → ${seq ?? "off route"}`);
-        if (old.route_label !== (row.stop_state === "active" ? row.route_label : null)) changes.push(`${name}: route label changed`);
-        if (["dwell_minutes", "buffer_minutes", "appointment_start", "appointment_end", "locked_appointment"].some(field => old[field] !== row[field])) changes.push(`${name}: timing changed`);
-      }
+      describeRouteStopChanges(changes, row, old, name, seq);
     }
-    for (const old of prior) if (!composer.rows.some(row => row.property_id === old.property_id)) changes.push(`${text(old.name, "Saved property")}: removed`);
+    describeRouteRemovals(changes, prior);
     for (const role of ["start", "end"]) if (JSON.stringify(composer.endpointBaseline?.[role]) !== JSON.stringify(endpointValues()[role])) changes.push(`${role === "start" ? "Start" : "End"} endpoint changed`);
     return changes;
   }
@@ -657,6 +690,56 @@ import { cheatSheetText, itinerarySheetText, formatTourDate, tourDisplayName, to
     const rows = reorderFlexibleStops(composer.rows, source, target);
     if (rows === composer.rows) return;
     rememberEdit(); composer.rows = rows; renderComposer();
+  }
+  function composerControlValue(type, control) {
+    if (type === "checkbox") return control.checked;
+    if (type === "number") return control.value === "" ? NaN : Number(control.value);
+    if (type === "datetime-local") return control.value ? new Date(control.value).toISOString() : null;
+    return control.value;
+  }
+  function composerStopField(row, editable, field, title, type) {
+    const label = node("label", title), control = node(type === "select" ? "select" : "input"); control.dataset.field = field;
+    control.setAttribute("aria-label", `${title} for ${text(row.name, "saved property")}`);
+    if (type === "select") for (const value of ["active", "held", "excluded"]) { const option = node("option", value[0].toUpperCase() + value.slice(1)); option.value = value; control.append(option); }
+    else control.type = type;
+    if (type === "checkbox") control.checked = row[field];
+    else control.value = type === "datetime-local" ? localTime(row[field]) : row[field] ?? "";
+    if (type === "number") { control.min = "0"; control.max = "1440"; control.step = "1"; }
+    if (field === "route_label") control.maxLength = 3;
+    const locked = composer.base?.stops.find(old => old.property_id === row.property_id)?.locked_appointment;
+    control.disabled = !editable || (locked && field !== "route_label") || (row.stop_state !== "active" && field === "route_label");
+    // eslint-disable-next-line no-restricted-syntax -- Composer handlers only edit local draft state on input/change; they perform no automatic reads.
+    control.addEventListener(type === "checkbox" || type === "select" ? "change" : "input", () => {
+      if (!editableComposer()) return; rememberEdit();
+      row[field] = composerControlValue(type, control);
+      if (type === "select") renderComposer(); else renderComposerSummary();
+    });
+    label.append(control);
+    return label;
+  }
+  function composerStopControls(item, row, editable, flexible, list) {
+    const controls = node("div", "", "stop-controls");
+    if (item.hasAttribute("data-flexible-stop")) {
+      const handle = node("button", "Drag", "stop-drag-handle"); handle.type = "button"; handle.dataset.stopDrag = "";
+      handle.setAttribute("aria-label", `Drag ${text(row.name, "saved property")} to reorder. Or use Up and Down.`);
+      handle.disabled = !editable || flexible.length < 2; controls.append(handle);
+    }
+    const index = flexible.indexOf(row);
+    for (const [word, delta] of [["Up", -1], ["Down", 1]]) {
+      const target = flexible[index + delta];
+      const button = node("button", word); button.type = "button"; button.disabled = !editable || index < 0 || !target;
+      button.addEventListener("click", () => {
+        if (!editableComposer()) return;
+        const focused = document.activeElement === button;
+        if (target) moveComposerStop(row.property_id, target.property_id);
+        if (focused) {
+          const moved = [...list.children].find(item => item.dataset.propertyId === row.property_id);
+          const actions = [...moved.querySelectorAll(".stop-controls button:not([data-stop-drag])")];
+          (actions.find(action => action.textContent === word && !action.disabled) || actions.find(action => !action.disabled))?.focus();
+        }
+      }); controls.insertBefore(button, controls.querySelector("[data-stop-drag]"));
+    }
+    return controls;
   }
   function renderComposer() {
     stopDrag?.destroy(); stopDrag = null;
@@ -676,47 +759,12 @@ import { cheatSheetText, itinerarySheetText, formatTourDate, tourDisplayName, to
       extra.append(node("summary", "Timing and details"), extraFields);
       const folded = row.stop_state !== "active";
       for (const [field, title, type] of [["route_label", "Route label", "text"], ["stop_state", "Stop state", "select"], ["dwell_minutes", "Dwell minutes", "number"], ["buffer_minutes", "Buffer minutes", "number"], ["appointment_start", "Appointment start", "datetime-local"], ["appointment_end", "Appointment end", "datetime-local"], ["locked_appointment", "Fixed appointment", "checkbox"]]) {
-        const label = node("label", title), control = node(type === "select" ? "select" : "input"); control.dataset.field = field;
-        control.setAttribute("aria-label", `${title} for ${text(row.name, "saved property")}`);
-        if (type === "select") for (const value of ["active", "held", "excluded"]) { const option = node("option", value[0].toUpperCase() + value.slice(1)); option.value = value; control.append(option); }
-        else control.type = type;
-        if (type === "checkbox") control.checked = row[field];
-        else control.value = type === "datetime-local" ? localTime(row[field]) : row[field] ?? "";
-        if (type === "number") { control.min = "0"; control.max = "1440"; control.step = "1"; }
-        if (field === "route_label") control.maxLength = 3;
-        const locked = composer.base?.stops.find(old => old.property_id === row.property_id)?.locked_appointment;
-        control.disabled = !editable || (locked && field !== "route_label") || (row.stop_state !== "active" && field === "route_label");
-        // eslint-disable-next-line no-restricted-syntax -- Composer handlers only edit local draft state on input/change; they perform no automatic reads.
-        control.addEventListener(type === "checkbox" || type === "select" ? "change" : "input", () => {
-          if (!editableComposer()) return; rememberEdit();
-          row[field] = type === "checkbox" ? control.checked : type === "number" ? control.value === "" ? NaN : Number(control.value) : type === "datetime-local" ? control.value ? new Date(control.value).toISOString() : null : control.value;
-          if (type === "select") renderComposer(); else renderComposerSummary();
-        });
-        label.append(control); (folded && field !== "stop_state" ? extraFields : fields).append(label);
+        const label = composerStopField(row, editable, field, title, type);
+        (folded && field !== "stop_state" ? extraFields : fields).append(label);
       }
       item.append(fields);
       if (folded) { extra.append(identity); item.append(extra); }
-      const controls = node("div", "", "stop-controls");
-      if (item.hasAttribute("data-flexible-stop")) {
-        const handle = node("button", "Drag", "stop-drag-handle"); handle.type = "button"; handle.dataset.stopDrag = "";
-        handle.setAttribute("aria-label", `Drag ${text(row.name, "saved property")} to reorder. Or use Up and Down.`);
-        handle.disabled = !editable || flexible.length < 2; controls.append(handle);
-      }
-      const index = flexible.indexOf(row);
-      for (const [word, delta] of [["Up", -1], ["Down", 1]]) {
-        const target = flexible[index + delta];
-        const button = node("button", word); button.type = "button"; button.disabled = !editable || index < 0 || !target;
-        button.addEventListener("click", () => {
-          if (!editableComposer()) return;
-          const focused = document.activeElement === button;
-          if (target) moveComposerStop(row.property_id, target.property_id);
-          if (focused) {
-            const moved = [...list.children].find(item => item.dataset.propertyId === row.property_id);
-            const actions = [...moved.querySelectorAll(".stop-controls button:not([data-stop-drag])")];
-            (actions.find(action => action.textContent === word && !action.disabled) || actions.find(action => !action.disabled))?.focus();
-          }
-        }); controls.insertBefore(button, controls.querySelector("[data-stop-drag]"));
-      }
+      const controls = composerStopControls(item, row, editable, flexible, list);
       item.append(controls); list.append(item);
     });
     if (!composer.rows.length) list.append(node("li", "Add properties from the selection cart."));
@@ -724,15 +772,25 @@ import { cheatSheetText, itinerarySheetText, formatTourDate, tourDisplayName, to
     renderComposerSummary();
     mountPropertyPanel({ tour: { ...state.tour, stops: composer.rows }, request });
   }
-  function renderComposerSummary() {
-    if (!composer) return;
+  function renderComposerChanges() {
     if (!editableComposer()) { stopDrag?.destroy(); stopDrag = null; }
     const changes = $("#route-changes"); changes.replaceChildren();
     for (const change of routeChanges()) changes.append(node("li", change));
     if (!changes.children.length) changes.append(node("li", "No changes from the accepted route."));
-    $("#composer-badge").textContent = composer.phase === "ready" ? composer.dirty ? "Unsaved" : composer.saved ? "Review draft" : state.tour.route_version_state === "accepted" ? "Accepted" : "Draft" : composer.phase;
+  }
+  function renderComposerStatus() {
+    const badge = $("#composer-badge");
+    if (composer.phase !== "ready") badge.textContent = composer.phase;
+    else if (composer.dirty) badge.textContent = "Unsaved";
+    else if (composer.saved) badge.textContent = "Review draft";
+    else badge.textContent = state.tour.route_version_state === "accepted" ? "Accepted" : "Draft";
     $("#composer-badge").dataset.phase = composer.phase;
     $("#composer-state").textContent = (composer.saved && composer.phase === "ready" && !digest(composer.reviewDigest) ? "Route review digest unavailable. Reload after the Tour service is updated before accepting." : composer.message || (composer.saved ? "Draft saved. Review all changes before accepting this route." : "Add cart properties, then set stop order and timing."));
+  }
+  function renderComposerSummary() {
+    if (!composer) return;
+    renderComposerChanges();
+    renderComposerStatus();
     $("#add-cart-stops").disabled = !editableComposer() || !state.selectedIds.length;
     $("#route-endpoint-editor").hidden = !composer.base;
     for (const control of document.querySelectorAll("#route-endpoint-editor input")) control.disabled = !editableComposer();
@@ -760,23 +818,40 @@ import { cheatSheetText, itinerarySheetText, formatTourDate, tourDisplayName, to
     }
     renderComposer();
   }
+  function validatedRouteRows(current) {
+    let sequence = 0; const labels = new Set();
+    const rows = current.rows.map(row => {
+      const active = row.stop_state === "active", label = active ? row.route_label.trim() : null;
+      if (active && (!/^[A-Za-z0-9]{1,3}$/.test(label) || labels.has(label))) throw new Error("Use a unique route label of 1–3 letters or numbers for each active stop.");
+      labels.add(label);
+      if (![row.dwell_minutes, row.buffer_minutes].every(value => Number.isInteger(value) && value >= 0 && value <= 1440)) throw new Error("Dwell and buffer must be whole minutes from 0 to 1440.");
+      if (Boolean(row.appointment_start) !== Boolean(row.appointment_end) || (row.appointment_start && Date.parse(row.appointment_end) < Date.parse(row.appointment_start)) || (row.locked_appointment && !row.appointment_start)) throw new Error("Each appointment needs a start and end; a fixed appointment needs a time window.");
+      if (row.locked_appointment && !active) throw new Error("A fixed appointment must stay active. Reactivate the stop or clear its fixed appointment before saving.");
+      return { ...row, route_sequence: active ? ++sequence : null, route_label: label };
+    });
+    if (!sequence) throw new Error("Keep at least one active stop before saving.");
+    const locked = rows.filter(row => row.locked_appointment && row.stop_state === "active");
+    if (locked.some((row, index) => index > 0 && Date.parse(row.appointment_start) < Date.parse(locked[index - 1].appointment_start))) throw new Error("Stop order must preserve the order of fixed appointments.");
+    return rows;
+  }
+  function appendRouteStopSteps(plan, base, row, assertion) {
+    const stopIndex = plan.steps.length;
+    plan.steps.push({ path: "/api/tours/route-stop", body: { idempotency_key: uuid(), route_version_id: plan.routeId,
+      property_id: row.property_id, route_sequence: row.route_sequence, route_label: row.route_label, stop_state: row.stop_state,
+      appointment_start: row.appointment_start, appointment_end: row.appointment_end, locked_appointment: row.locked_appointment,
+      dwell_minutes: row.dwell_minutes, buffer_minutes: row.buffer_minutes, access_coordinate_status: row.access_coordinate_status || "unknown", assertion_set_digest: assertion }, resultField: "route_stop_id" });
+    const old = base?.stops.find(stop => stop.property_id === row.property_id);
+    const disposition = !old ? "added" : row.stop_state !== "active" ? row.stop_state : old.route_sequence !== row.route_sequence ? "reordered" : "unchanged";
+    plan.steps.push({ path: "/api/tours/route-stop-transition", stopIndex, body: { idempotency_key: uuid(),
+      old_route_version_id: old ? base.id : null, new_route_version_id: plan.routeId, old_route_stop_id: old?.id || null,
+      new_route_stop_id: null, disposition }, resultField: "route_stop_transition_id" });
+  }
+
   async function saveComposer() {
     if (!editableComposer() || !composer.dirty) return;
     const current = composer; current.busy = true; renderComposerSummary();
     try {
-      let sequence = 0; const labels = new Set();
-      const rows = current.rows.map(row => {
-        const active = row.stop_state === "active", label = active ? row.route_label.trim() : null;
-        if (active && (!/^[A-Za-z0-9]{1,3}$/.test(label) || labels.has(label))) throw new Error("Use a unique route label of 1–3 letters or numbers for each active stop.");
-        labels.add(label);
-        if (![row.dwell_minutes, row.buffer_minutes].every(value => Number.isInteger(value) && value >= 0 && value <= 1440)) throw new Error("Dwell and buffer must be whole minutes from 0 to 1440.");
-        if (Boolean(row.appointment_start) !== Boolean(row.appointment_end) || (row.appointment_start && Date.parse(row.appointment_end) < Date.parse(row.appointment_start)) || (row.locked_appointment && !row.appointment_start)) throw new Error("Each appointment needs a start and end; a fixed appointment needs a time window.");
-        if (row.locked_appointment && !active) throw new Error("A fixed appointment must stay active. Reactivate the stop or clear its fixed appointment before saving.");
-        return { ...row, route_sequence: active ? ++sequence : null, route_label: label };
-      });
-      if (!sequence) throw new Error("Keep at least one active stop before saving.");
-      const locked = rows.filter(row => row.locked_appointment && row.stop_state === "active");
-      if (locked.some((row, index) => index > 0 && Date.parse(row.appointment_start) < Date.parse(locked[index - 1].appointment_start))) throw new Error("Stop order must preserve the order of fixed appointments.");
+      const rows = validatedRouteRows(current);
       const base = current.base, latest = state.tour.routes?.[0];
       const plan = { kind: "save", tourId: current.tourId, routeId: base ? null : state.tour.route_version_id, steps: [], index: 0 };
       if (base) plan.steps.push({ path: "/api/tours/route-draft", body: { idempotency_key: uuid(), tour_id: current.tourId,
@@ -786,16 +861,7 @@ import { cheatSheetText, itinerarySheetText, formatTourDate, tourDisplayName, to
       for (const row of rows) {
         // Bind the candidate facts visible to the operator; unknown access remains unknown.
         const assertion = row.assertion_set_digest || await sha256(JSON.stringify({ property_id: row.property_id, candidate: knownProperty(row.property_id) || { name: row.name, address: row.address } }));
-        const stopIndex = plan.steps.length;
-        plan.steps.push({ path: "/api/tours/route-stop", body: { idempotency_key: uuid(), route_version_id: plan.routeId,
-          property_id: row.property_id, route_sequence: row.route_sequence, route_label: row.route_label, stop_state: row.stop_state,
-          appointment_start: row.appointment_start, appointment_end: row.appointment_end, locked_appointment: row.locked_appointment,
-          dwell_minutes: row.dwell_minutes, buffer_minutes: row.buffer_minutes, access_coordinate_status: row.access_coordinate_status || "unknown", assertion_set_digest: assertion }, resultField: "route_stop_id" });
-        const old = base?.stops.find(stop => stop.property_id === row.property_id);
-        const disposition = !old ? "added" : row.stop_state !== "active" ? row.stop_state : old.route_sequence !== row.route_sequence ? "reordered" : "unchanged";
-        plan.steps.push({ path: "/api/tours/route-stop-transition", stopIndex, body: { idempotency_key: uuid(),
-          old_route_version_id: old ? base.id : null, new_route_version_id: plan.routeId, old_route_stop_id: old?.id || null,
-          new_route_stop_id: null, disposition }, resultField: "route_stop_transition_id" });
+        appendRouteStopSteps(plan, base, row, assertion);
       }
       current.rows = rows; current.plan = plan;
       persistPending();
@@ -803,33 +869,52 @@ import { cheatSheetText, itinerarySheetText, formatTourDate, tourDisplayName, to
     } catch (error) { if (error.message === "point_invalid") $("#route-endpoint-editor").open = true; current.message = error.message === "point_invalid" ? "Enter route endpoints with valid coordinates and location sources for this new version." : error.message; }
     finally { current.busy = false; if (composer === current) renderComposer(); }
   }
+  function verifyComposerResult(plan, detail) {
+    if (plan.kind !== "accept" && detail.route_version_id !== plan.routeId) throw new Error("outcome_unknown");
+    if (plan.kind === "accept" ? !detail.routes.some(route => route.id === plan.routeId && route.accepted) :
+      !plan.steps.filter(step => step.path === "/api/tours/route-stop").every(step => detail.stops?.some(stop => stop.id === step.result))) throw new Error("outcome_unknown");
+  }
+  function showComposerResult(current, plan, detail) {
+    if (composer === current) {
+      state.tour = detail;
+      if (plan.kind === "accept") { initComposer(detail); composer.message = "Route accepted. Later edits create a new version."; }
+      else { current.routeId = detail.route_version_id; current.prior = Number(detail.accepted_route_version || 0); current.snapshot = routeSnapshot(detail); current.reviewDigest = detail.routes[0].acceptance_digest || ""; current.rows = routeRows(detail); }
+      $("#route-reviewed").checked = false; renderTour();
+    }
+  }
+
+  function bindComposerStep(plan, step) {
+    if (step.path === "/api/tours/route-stop") step.body.route_version_id = plan.routeId;
+    if (step.path === "/api/tours/route-stop-transition") { step.body.new_route_version_id = plan.routeId; step.body.new_route_stop_id = plan.steps[step.stopIndex].result; }
+  }
+
+  function recordComposerStep(plan, step, data) {
+    if (!id(data[step.resultField])) throw new Error("outcome_unknown");
+    step.result = data[step.resultField];
+    if (step.path === "/api/tours/route-draft") {
+      plan.routeId = step.result;
+      routeEndpoints.set(plan.tourId, { start: step.body.start_point, end: step.body.end_point });
+    }
+  }
+
   async function runComposerPlan(current) {
     const plan = current.plan;
     try {
       // eslint-disable-next-line no-restricted-syntax -- Save advances plan.index once per successful step and will stop at plan.steps.length; failures return to explicit retry.
       for (; plan.index < plan.steps.length; plan.index++) {
         const step = plan.steps[plan.index];
-        if (step.path === "/api/tours/route-stop") step.body.route_version_id = plan.routeId;
-        if (step.path === "/api/tours/route-stop-transition") { step.body.new_route_version_id = plan.routeId; step.body.new_route_stop_id = plan.steps[step.stopIndex].result; }
+        bindComposerStep(plan, step);
         current.message = `Saving draft · ${plan.index + 1} of ${plan.steps.length}`; if (composer === current) renderComposerSummary();
         persistPending();
         const data = await post(step.path, step.body, current.sessionBinding);
-        if (!id(data[step.resultField])) throw new Error("outcome_unknown");
-        step.result = data[step.resultField]; if (step.path === "/api/tours/route-draft") { plan.routeId = step.result; routeEndpoints.set(plan.tourId, { start: step.body.start_point, end: step.body.end_point }); }
+        recordComposerStep(plan, step, data);
       }
       const detail = await composerDetail(plan.tourId);
-      if (plan.kind !== "accept" && detail.route_version_id !== plan.routeId) throw new Error("outcome_unknown");
-      if (plan.kind === "accept" ? !detail.routes.some(route => route.id === plan.routeId && route.accepted) :
-        !plan.steps.filter(step => step.path === "/api/tours/route-stop").every(step => detail.stops?.some(stop => stop.id === step.result))) throw new Error("outcome_unknown");
+      verifyComposerResult(plan, detail);
       current.plan = null; current.phase = "ready"; current.dirty = false; current.saved = plan.kind !== "accept"; current.undo = null;
       persistPending();
       current.message = plan.kind === "accept" ? "Route accepted. Later edits create a new version." : "Draft saved. Review every changed order and exclusion, then accept the route.";
-      if (composer === current) {
-        state.tour = detail;
-        if (plan.kind === "accept") { initComposer(detail); composer.message = "Route accepted. Later edits create a new version."; }
-        else { current.routeId = detail.route_version_id; current.prior = Number(detail.accepted_route_version || 0); current.snapshot = routeSnapshot(detail); current.reviewDigest = detail.routes[0].acceptance_digest || ""; current.rows = routeRows(detail); }
-        $("#route-reviewed").checked = false; renderTour();
-      }
+      showComposerResult(current, plan, detail);
     } catch (error) {
       if (current.sessionBinding !== sessionBinding) { current.plan = null; current.phase = "session-changed"; return; }
       current.phase = error.writeRefusal ? error.status === 409 ? "stale" : "refused" : "unknown";
@@ -878,6 +963,35 @@ import { cheatSheetText, itinerarySheetText, formatTourDate, tourDisplayName, to
     if (readOnly) list.hidden = !$("#accepted-itinerary").hidden || !stops().length;
     else void renderCoordinateReview();
   }
+  function canRestoreLibraryTour(retained) {
+    return !state.tour && !retained?.plan && !createPending;
+  }
+  function isSavedLibraryTour(requestedTour, saved) {
+    return !requestedTour && !dealContext && !state.tour && saved?.scope === sessionBinding &&
+      state.tours.some(tour => tour.id === saved.tour_id);
+  }
+  function renderLoadedLibrary(data, loadingRevision) {
+    libraryReady = true;
+    if (!readOnly) { restoreOtherWrites(); renderTourAction(); }
+    $("#retry-library").hidden = true;
+    if (!createPending && readPending()?.create) { createPending = readPending().create; createPhase = "unknown"; $("#create-tour-panel").open = true; $("#create-tour-state").textContent = "Creation outcome unknown after reload. Reconcile before retrying the retained request."; renderCreate(); }
+    state.tours = Array.isArray(data.tours) ? data.tours.filter((tour) => id(tour?.id) && (!dealContext || tour.deal_id === dealContext)) : [];
+    renderLibrary();
+    if ($("#tour-recovery").hidden) status("Tour library ready.", loadingRevision);
+  }
+
+  function showLibraryFailure(loadingRevision) {
+    const message = "The tour library did not load. Try again.";
+    if (!libraryReady) $("#empty-copy").textContent = message;
+    $("#retry-library").hidden = false;
+    status(message, loadingRevision);
+  }
+  function canRestorePendingLibraryTour(retained) {
+    return canRestoreLibraryTour(retained) && (sheetPending || tourAction);
+  }
+  function canRestoreComposer(retained) {
+    return !composer && retained?.plan && id(retained.tourId);
+  }
   async function loadLibrary() {
     if (state.sessionInvalidated) return;
     const loadingRevision = status("Loading tours…");
@@ -889,33 +1003,21 @@ import { cheatSheetText, itinerarySheetText, formatTourDate, tourDisplayName, to
       if (!Array.isArray(data.tours) || !data.tours.every(tour => id(tour?.id))) throw new Error("read_invalid");
     } catch (error) {
       if (state.sessionInvalidated) throw error;
-      const message = "The tour library did not load. Try again.";
-      if (!libraryReady) $("#empty-copy").textContent = message;
-      $("#retry-library").hidden = false;
-      status(message, loadingRevision);
+      showLibraryFailure(loadingRevision);
       throw error;
     }
-    libraryReady = true;
-    if (!readOnly) { restoreOtherWrites(); renderTourAction(); }
-    $("#retry-library").hidden = true;
-    if (!createPending && readPending()?.create) { createPending = readPending().create; createPhase = "unknown"; $("#create-tour-panel").open = true; $("#create-tour-state").textContent = "Creation outcome unknown after reload. Reconcile before retrying the retained request."; renderCreate(); }
-    state.tours = Array.isArray(data.tours) ? data.tours.filter((tour) => id(tour?.id) && (!dealContext || tour.deal_id === dealContext)) : [];
-    renderLibrary();
-    if ($("#tour-recovery").hidden) status("Tour library ready.", loadingRevision);
+    renderLoadedLibrary(data, loadingRevision);
     const retained = readPending()?.composer;
-    if (!composer && retained?.plan && id(retained.tourId)) {
+    if (canRestoreComposer(retained)) {
       restoredTourId = retained.tourId; renderCreate(); status("An unresolved route request must be reconciled before another Tour can be edited.");
       await loadTour(restoredTourId);
     }
-    if (!state.tour && !retained?.plan && !createPending && (sheetPending || tourAction)) await loadTour(sheetPending?.tourId || tourAction.tourId);
-    if (!state.tour && !retained?.plan && !createPending) {
+    if (canRestorePendingLibraryTour(retained)) await loadTour(sheetPending?.tourId || tourAction.tourId);
+    if (canRestoreLibraryTour(retained)) {
       const requestedTour = new URLSearchParams(window.location.search).get("tour");
       if (id(requestedTour)) await loadTour(requestedTour, { requireComposerDetail: true });
-      let saved = null;
-      try {
-        saved = JSON.parse(sessionStorage.getItem("doctorcre-itinerary-tour-v1") || "null");
-      } catch { /* Invalid tab pointers do not select a Tour. */ }
-      if (!requestedTour && !dealContext && !state.tour && saved?.scope === sessionBinding && state.tours.some(tour => tour.id === saved.tour_id)) {
+      const saved = readTabJson("doctorcre-itinerary-tour-v1");
+      if (isSavedLibraryTour(requestedTour, saved)) {
         try { await loadTour(saved.tour_id, { requireComposerDetail: true }); }
         catch { status("Saved Tour temporarily unavailable."); }
       }
@@ -923,68 +1025,119 @@ import { cheatSheetText, itinerarySheetText, formatTourDate, tourDisplayName, to
     renderCreate();
   }
   let tourLoadSeq = 0;
+  async function readTourDetail(tourId) {
+    const path = `/api/tours/detail?tour_id=${encodeURIComponent(tourId)}`;
+    // eslint-disable-next-line no-restricted-syntax -- Two retries max per Tour detail read while its session is current.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        return await request(path);
+      } catch (error) {
+        const status = error.status;
+        const header = error.retryAfter;
+        // A local request deadline has already used the Tour loading window.
+        if (state.sessionInvalidated || !(status === 408 || status === 429 || status >= 500 ||
+          error instanceof TypeError)) throw error;
+        const retryAfter = /^\d+$/.test(header ?? "") ? Number(header) * 1000 : Math.max(0, Date.parse(header) - Date.now()) || 0;
+        if (retryAfter > 5_000) throw error;
+        const delay = Math.max(retryAfter, 200 * 2 ** attempt * (0.5 + Math.random() * 0.5));
+        await new Promise(resolve => {
+          // eslint-disable-next-line no-restricted-syntax -- Two waits max per Tour detail request, each at most five seconds.
+          window.setTimeout(resolve, delay);
+        });
+      }
+    }
+    return request(path);
+  }
+  function canLoadTour(tourId, keepEditorVisible) {
+    if (state.cheatDirty && state.cheatDraftTourId !== tourId) { status("Save the current sheet before switching Tours."); return false; }
+    if ((sheetPending || sheetConflict || tourAction) && state.tour?.id !== tourId && (sheetPending?.tourId || sheetConflict?.tourId || tourAction?.tourId) !== tourId) { status("Reconcile the current Tour request before switching Tours."); return false; }
+    if ((sheetBusy && !keepEditorVisible) || tourAction?.busy) return false;
+    if (restoredTourId && restoredTourId !== tourId) { status("Reconcile the retained Tour before switching Tours."); return false; }
+    if (navigationBusy || composer?.busy) return false;
+    if (composer?.tourId !== tourId && (composer?.dirty || composer?.plan || composer?.busy)) { status("Save or reconcile the current route before switching Tours."); return false; }
+    return true;
+  }
+  function renderTourLoadFailure(error, reload) {
+    const denied = [401,403].includes(error.status) || error.message === "session_changed";
+    state.tour = null;
+    selectDocRecord(null,null);
+    $("#tour-panel").hidden = true;
+    $("#empty-state").hidden = true;
+    itineraryView?.destroy(); itineraryView = null;
+    $("#accepted-itinerary").hidden = true;
+    if (denied) {
+      ++state.hydrationSeq;
+      state.cart = null; state.selectedIds = [];
+      $("#cheat-content").value = ""; state.cheatDirty = false;
+      // Unanswered writes stay bound to the original session for reconciliation.
+      if (!composer?.plan) composer = null;
+      persistPending();
+    }
+    status(denied ? "Sign in to reload this Tour." : "Tour detail unavailable. Reload this Tour to try again.");
+    const recovery = $("#tour-recovery"); recovery.replaceChildren(); recovery.hidden = false;
+    const control = document.createElement(denied ? "a" : "button");
+    if (denied) { control.href = "/auth/login"; control.dataset.tourSignin = ""; control.textContent = "Sign in"; }
+    else { control.type = "button"; control.dataset.tourRetry = ""; control.textContent = "Retry Tour detail"; control.onclick = reload; }
+    recovery.append(control);
+  }
+  function resetTourSelection(tour, tourId) {
+    ++state.hydrationSeq;
+    if (state.cheatDraftTourId !== tourId) state.cheatDirty = false;
+    state.cheatDraftTourId = tourId;
+    state.selectedIds = []; state.cart = null; state.selectionDirty = false;
+    state.pendingSelection = null; state.undoSelectionIds = null; state.selectionTourId = tourId;
+    if (readOnly) {
+      const accepted = tour.routes?.some(route => route.accepted);
+      $("#internal-cheat-sheet").open = !accepted;
+      $("#property-evidence-panel").open = !accepted;
+    }
+  }
+  function showLoadedTour(tour, tourId) {
+    const changed = composer && composer.snapshot !== routeSnapshot(tour);
+    if (changed && (composer.dirty || composer.plan || composer.busy)) { $("#tour-panel").hidden = false; status("Saved route changed. Save or reconcile the displayed draft before reloading."); return false; }
+    if (state.tour?.id !== tourId) resetTourSelection(tour, tourId);
+    state.tour = tour;
+    notify({ type: 'deal-tour-opened', id: tour.id });
+    selectDocRecord("tour", tour.id);
+    if (!readOnly && (!composer || composer.tourId !== tourId || changed)) initComposer(tour);
+    restoredTourId = "";
+    renderTour(); renderSelection();
+    return true;
+  }
+  function validateLoadedTour(tour, tourId, requireComposerDetail) {
+    if (tour?.id !== tourId || !Array.isArray(tour.stops)) throw new Error("read_invalid");
+    if (!embedded && id(tour.deal_id)) { window.location.replace(workspaceUrl(tour.deal_id, tour.id)); return false; }
+    if (dealContext && tour.deal_id !== dealContext) throw new Error('tour_not_available');
+    if (requireComposerDetail || tour.routes?.length || createPending || restoredTourId) validateDetail(tour, tourId);
+    return true;
+  }
+
+  function finishTourNavigation(tourId) {
+    navigationBusy = false; if (composer) renderComposer(); renderCreate();
+    if (!sheetBusy && state.cheatDirty && state.tour?.id === tourId) $("#cheat-content").dispatchEvent(new Event("input"));
+  }
+
   async function loadTour(tourId, { requireComposerDetail = false, throwOnFailure = false, keepEditorVisible = false } = {}) {
     if (state.sessionInvalidated) return false;
-    if (state.cheatDirty && state.cheatDraftTourId !== tourId) { status("Save the current sheet before switching Tours."); return; }
-    if ((sheetPending || sheetConflict || tourAction) && state.tour?.id !== tourId && (sheetPending?.tourId || sheetConflict?.tourId || tourAction?.tourId) !== tourId) { status("Reconcile the current Tour request before switching Tours."); return; }
-    if ((sheetBusy && !keepEditorVisible) || tourAction?.busy) return;
-    if (restoredTourId && restoredTourId !== tourId) { status("Reconcile the retained Tour before switching Tours."); return; }
-    if (navigationBusy || composer?.busy) return;
-    if (composer?.tourId !== tourId && (composer?.dirty || composer?.plan || composer?.busy)) { status("Save or reconcile the current route before switching Tours."); return; }
+    if (!canLoadTour(tourId, keepEditorVisible)) return;
     navigationBusy = true; if (composer) renderComposer(); renderCreate();
+    const reload = () => void loadTour(tourId, { requireComposerDetail });
     try {
       const seq = ++tourLoadSeq; status("Loading tour…");
       $("#tour-recovery").hidden = true;
       if (!keepEditorVisible) $("#tour-panel").hidden = true;
       $("#empty-state").hidden = true;
-      const tour = await observeDocRead("tourDetail", [tourId], () => request(`/api/tours/detail?tour_id=${encodeURIComponent(tourId)}`));
-      if (tour?.id !== tourId || !Array.isArray(tour.stops)) throw new Error("read_invalid");
-      if (!embedded && id(tour.deal_id)) { window.location.replace(workspaceUrl(tour.deal_id, tour.id)); return; }
-      if (dealContext && tour.deal_id !== dealContext) throw new Error('tour_not_available');
-      if (requireComposerDetail || tour.routes?.length || createPending || restoredTourId) validateDetail(tour, tourId);
+      const tour = await observeDocRead("tourDetail", [tourId], () => readTourDetail(tourId));
+      if (!validateLoadedTour(tour, tourId, requireComposerDetail)) return;
       if (seq !== tourLoadSeq) return;
-      const changed = composer && composer.snapshot !== routeSnapshot(tour);
-      if (changed && (composer.dirty || composer.plan || composer.busy)) { $("#tour-panel").hidden = false; status("Saved route changed. Save or reconcile the displayed draft before reloading."); return; }
-      if (state.tour?.id !== tourId) { ++state.hydrationSeq; if (state.cheatDraftTourId !== tourId) state.cheatDirty = false; state.cheatDraftTourId = tourId; state.selectedIds = []; state.cart = null; state.selectionDirty = false; state.pendingSelection = null; state.undoSelectionIds = null; state.selectionTourId = tourId; }
-      if (readOnly && state.tour?.id !== tourId) {
-        const accepted = tour.routes?.some(route => route.accepted);
-        $("#internal-cheat-sheet").open = !accepted;
-        $("#property-evidence-panel").open = !accepted;
-      }
-      state.tour = tour;
-      notify({ type: 'deal-tour-opened', id: tour.id });
-      selectDocRecord("tour", tour.id);
-      if (!readOnly && (!composer || composer.tourId !== tourId || changed)) initComposer(tour);
-      restoredTourId = "";
-      renderTour(); renderSelection();
+      if (!showLoadedTour(tour, tourId)) return;
     } catch (error) {
       if (state.sessionInvalidated) return false;
-      const denied = [401,403].includes(error.status) || error.message === "session_changed";
-      state.tour = null;
-      selectDocRecord(null,null);
-      $("#tour-panel").hidden = true;
-      $("#empty-state").hidden = true;
-      itineraryView?.destroy(); itineraryView = null;
-      $("#accepted-itinerary").hidden = true;
-      if (denied) {
-        ++state.hydrationSeq;
-        state.cart = null; state.selectedIds = [];
-        $("#cheat-content").value = ""; state.cheatDirty = false;
-        // Unanswered writes stay bound to the original session for reconciliation.
-        if (!composer?.plan) composer = null;
-        persistPending();
-      }
-      status(denied ? "Sign in to reload this Tour." : "Tour detail unavailable. Reload this Tour to try again.");
-      const recovery = $("#tour-recovery"); recovery.replaceChildren(); recovery.hidden = false;
-      const control = document.createElement(denied ? "a" : "button");
-      if (denied) { control.href = "/auth/login"; control.dataset.tourSignin = ""; control.textContent = "Sign in"; }
-      else { control.type = "button"; control.dataset.tourRetry = ""; control.textContent = "Retry Tour detail"; control.onclick = () => void loadTour(tourId,{requireComposerDetail}); }
-      recovery.append(control);
+      renderTourLoadFailure(error, reload);
       if (throwOnFailure) throw error;
       return false;
     } finally {
-      navigationBusy = false; if (composer) renderComposer(); renderCreate();
-      if (!sheetBusy && state.cheatDirty && state.tour?.id === tourId) $("#cheat-content").dispatchEvent(new Event("input"));
+      finishTourNavigation(tourId);
     }
     if (!readOnly) await loadSelectionCart(tourId);
     if (state.tour?.id === tourId) status("Tour ready.");
@@ -1009,14 +1162,7 @@ import { cheatSheetText, itinerarySheetText, formatTourDate, tourDisplayName, to
         const draft = $("#cheat-content").value, baseRevision = state.cheatDirty ? state.cheatDraftRevision : sheetRevision(state.tour);
         const content = { notes: draft, ...(sheetGenerated ? { generated_itinerary: sheetGenerated } : {}) };
         const latest = await request(`/api/tours/detail?tour_id=${encodeURIComponent(tourId)}`);
-        if (latest.id !== tourId || binding !== sessionBinding) throw new Error("session_changed");
-        const revision = sheetRevision(latest);
-        if (revision !== baseRevision) {
-          sheetConflict = { tourId, current: latest }; sheetMessage = "The sheet changed. Review the current revision; your draft is kept."; return;
-        }
-        sheetPending = { tourId, binding, draft, body: { tour_id: tourId, content,
-          expected_revision_number: revision, idempotency_key: uuid() } };
-        persistOtherWrites();
+        if (!prepareSheetSave(tourId, binding, draft, content, baseRevision, latest)) return;
       } else {
         await request(`/api/tours/detail?tour_id=${encodeURIComponent(tourId)}`);
         if (sheetPending?.binding !== sessionBinding || binding !== sessionBinding) throw new Error("session_changed");
@@ -1026,38 +1172,67 @@ import { cheatSheetText, itinerarySheetText, formatTourDate, tourDisplayName, to
       confirmedTourWrite("/api/tours/cheat-sheet/autosave", await post("/api/tours/cheat-sheet/autosave", pending.body, pending.binding));
       confirmed = true;
       if (state.tour?.id !== tourId || sheetPending !== pending) return;
-      sheetPending = null; persistOtherWrites();
-      const revision = pending.body.expected_revision_number + 1;
-      state.tour = { ...state.tour, cheat_sheet: { content: pending.body.content, revision_number: revision } };
-      state.cheatDirty = $("#cheat-content").value !== pending.draft;
-      state.cheatDraftRevision = state.cheatDirty ? revision : null;
+      applySheetReceipt(pending);
       sheetMessage = "Internal cheat sheet save confirmed.";
       sheetReadback = loadTour(tourId, { throwOnFailure:true, keepEditorVisible:true });
       await sheetReadback;
       sheetMessage = "Internal cheat sheet save confirmed."; status(sheetMessage);
     } catch (error) {
-      if (state.sessionInvalidated) return;
-      if (error.message === "session_changed") return;
-      if (confirmed) { sheetMessage = "The save was confirmed. The current sheet could not be refreshed; retry Refresh."; status(sheetMessage); return; }
-      if (error.status === 409) {
-        sheetPending = null; persistOtherWrites(); await currentSheetConflict(tourId);
-      } else if (error.writeRefusal && error.status !== 408 && error.status !== 429 &&
-        !(sheetPending?.uncertain && [401, 403].includes(error.status))) {
-        sheetPending = null; persistOtherWrites(); sheetMessage = "The save was refused. Your draft is kept; review the record before saving.";
-      } else {
-        if (sheetPending) { sheetPending.uncertain = true; persistOtherWrites(); }
-        sheetMessage = sheetPending
-          ? [401, 403].includes(error.status)
-            ? "The earlier save outcome is still unknown. This retry was denied; restore access before checking the retained request."
-            : "Save outcome unknown. Check save outcome replays the retained draft, version and key."
-          : "The current sheet could not be read. Your draft is kept; try saving again.";
-      }
+      const recovery = recoverSheetSave(error, confirmed, tourId);
+      if (recovery) await recovery;
     } finally {
-      sheetReadback = null;
-      sheetBusy = false; if (!state.sessionInvalidated) renderSheetRecovery();
-      if (confirmed && state.cheatDirty && state.tour?.id === tourId && binding === sessionBinding) {
-        $("#cheat-content").dispatchEvent(new Event("input"));
-      }
+      finishSheetSave(confirmed, tourId, binding);
+    }
+  }
+  function prepareSheetSave(tourId, binding, draft, content, baseRevision, latest) {
+    if (latest.id !== tourId || binding !== sessionBinding) throw new Error("session_changed");
+    const revision = sheetRevision(latest);
+    if (revision !== baseRevision) {
+      sheetConflict = { tourId, current: latest }; sheetMessage = "The sheet changed. Review the current revision; your draft is kept."; return false;
+    }
+    sheetPending = { tourId, binding, draft, body: { tour_id: tourId, content,
+      expected_revision_number: revision, idempotency_key: uuid() } };
+    persistOtherWrites();
+    return true;
+  }
+  function recoverSheetSave(error, confirmed, tourId) {
+    if (state.sessionInvalidated || error.message === "session_changed") return;
+    if (confirmed) {
+      sheetMessage = "The save was confirmed. The current sheet could not be refreshed; retry Refresh.";
+      status(sheetMessage);
+      return;
+    }
+    if (error.status === 409) {
+      sheetPending = null; persistOtherWrites();
+      return currentSheetConflict(tourId);
+    }
+    recordSheetSaveFailure(error);
+  }
+  function recordSheetSaveFailure(error) {
+    if (error.writeRefusal && error.status !== 408 && error.status !== 429 &&
+      !(sheetPending?.uncertain && [401, 403].includes(error.status))) {
+      sheetPending = null; persistOtherWrites(); sheetMessage = "The save was refused. Your draft is kept; review the record before saving.";
+    } else {
+      if (sheetPending) { sheetPending.uncertain = true; persistOtherWrites(); }
+      sheetMessage = sheetPending
+        ? [401, 403].includes(error.status)
+          ? "The earlier save outcome is still unknown. This retry was denied; restore access before checking the retained request."
+          : "Save outcome unknown. Check save outcome replays the retained draft, version and key."
+        : "The current sheet could not be read. Your draft is kept; try saving again.";
+    }
+  }
+  function applySheetReceipt(pending) {
+    sheetPending = null; persistOtherWrites();
+    const revision = pending.body.expected_revision_number + 1;
+    state.tour = { ...state.tour, cheat_sheet: { content: pending.body.content, revision_number: revision } };
+    state.cheatDirty = $("#cheat-content").value !== pending.draft;
+    state.cheatDraftRevision = state.cheatDirty ? revision : null;
+  }
+  function finishSheetSave(confirmed, tourId, binding) {
+    sheetReadback = null;
+    sheetBusy = false; if (!state.sessionInvalidated) renderSheetRecovery();
+    if (confirmed && state.cheatDirty && state.tour?.id === tourId && binding === sessionBinding) {
+      $("#cheat-content").dispatchEvent(new Event("input"));
     }
   }
   async function action(work) { try { await work(); } catch { if (!state.sessionInvalidated) status("The request could not be completed."); } }
@@ -1087,7 +1262,8 @@ import { cheatSheetText, itinerarySheetText, formatTourDate, tourDisplayName, to
   $("#route-reviewed").addEventListener("change", renderComposerSummary);
   $("#retry-library").addEventListener("click", async () => {
     $("#retry-library").disabled = true;
-    try { await loadLibrary(); } catch { /* loadLibrary shows its own read failure. */ }
+    try { await loadLibrary(); }
+    catch (error) { reportTourReadFailure("retry library", error); }
     finally { $("#retry-library").disabled = false; }
   });
   $("#reload-composer").addEventListener("click", () => void action(async () => {
@@ -1263,7 +1439,7 @@ import { cheatSheetText, itinerarySheetText, formatTourDate, tourDisplayName, to
     }
   });
   renderCreate();
-  void loadLibrary().catch(() => {});
+  void loadLibrary().catch(error => reportTourReadFailure("open library", error));
   mountAutoRefresh({ document, window, refresh: async () => {
     await loadLibrary();
     const draftOpen = stopDrag?.active() || state.selectionDirty || state.pendingSelection || state.selectionSave || state.cheatDirty || sheetPending || sheetConflict || sheetBusy || tourAction || composer?.dirty || composer?.plan || composer?.busy || navigationBusy;

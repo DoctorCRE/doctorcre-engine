@@ -6,13 +6,6 @@ import type { DB } from "../next-database.d.ts";
 import type { DatabaseEnv } from "../reader.ts";
 import { isUuid } from "../uuid.ts";
 import { selectDealState } from "./next-board.ts";
-import {
-	boardClosedOn,
-	boardInvoicedOn,
-	boardOutcome,
-	boardPhase,
-	openBoardDeal,
-} from "./shared.ts";
 
 const renewalOf = (
 	db: Transaction<DB>,
@@ -32,14 +25,7 @@ const renewalOf = (
 				]),
 			)
 			.$if(scope === "open", (query) =>
-				query.where(
-					openBoardDeal(
-						boardPhase,
-						boardOutcome,
-						boardClosedOn,
-						boardInvoicedOn,
-					),
-				),
+				query.where("state.cohort", "=", "open"),
 			)
 			.orderBy("d.created_at", "desc")
 			.orderBy("d.id", "desc")

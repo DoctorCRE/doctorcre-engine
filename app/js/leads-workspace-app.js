@@ -1,19 +1,20 @@
-import { filedSendOutcomeHtml } from "./ui-send-outcome.generated.js";
+import { dom } from "./ui-dom.generated.js";
+import { filedSendOutcome } from "./ui-send-outcome.generated.js";
 import { formatCalendarDate, partnerName, phoneLabel, withoutRecordCodes } from './visual-system.js';
 import { mountEngineDirectorySelection } from "./ui-directory-selection.generated.js";
-import { mountSavedListViews } from "./ui-saved-list-views.generated.js";
 import { createReopenLastRecord } from "./ui-keyboard-shortcuts.generated.js";
 import { bindCardQuickMenu, dismissCardQuickMenu } from "./ui-card-menu.generated.js";
 import { scrollAtEdge } from './touch-layout.js';
 import { quickAddParty } from "./ui-quick-add.generated.js";
 import { dealsSaveToEngine, resolveDealroomBoot } from "./boot-mode.js";
-import { parseOpportunityTiming, timingMarkup } from './ui-lead-opportunity-timing.generated.js';
+import { parseOpportunityTiming, renderTiming } from './ui-lead-opportunity-timing.generated.js';
 import { parseReachability } from './ui-lead-reachability.generated.js';
 import { mountLeadResearch } from './ui-lead-research.generated.js';
+import { mountLeadInquiries } from './ui-lead-inquiries.generated.js';
 import { mountLeadGuidance } from './ui-lead.generated.js';
 import { createPageBudget } from './read-budget.mjs';
-import { workCard } from './work-card.js';
-import { linkRecordNames } from './ui-record-links.generated.js';
+import { workCardNode } from './work-card.js';
+import { linkedRecordNodes } from './ui-record-links.generated.js';
 import { businessDay, BUSINESS_TIME_ZONE } from './business-date.js';
 import { shortDay, toDay } from './calendar-model.js';
 import { mountPartyStep, repeatMark } from "./ui-step-repeat.generated.js";
@@ -27,7 +28,7 @@ import { mountAutoRefresh, mountLiveRefresh, updatedLabel } from "./auto-refresh
 import { mountLiveRefresh as subscribeLive } from "./ui-live-channel.generated.js";
 import { BOARD_STAGES, FILTER_STAGES, stageLabel, normalizedStage, eligibleLead, leadTitle, leadMarket, marketKey, specialtyKey,
   visibleLeads, marketCounts, quietLeadIndex, quietFollowUp, stageReview, automaticMove, undoReview, leadTimestamp, leadReachability } from "./leads-model.js";
-import { mountTerritoryMap } from "./leads-territory-map.js";
+import { mountTerritoryMap, renderLeadLocation } from "./leads-territory-map.js";
 
 const historyKeys = { correspondence: "id", stage_history: "event_id" };
 const historyKinds = Object.keys(historyKeys);
@@ -36,7 +37,6 @@ const historyTail = (detail, kind) => detail?.[kind].at(-1)?.[historyKeys[kind]]
 const validateLeadWorkspace = value => validateWorkspace(value, parseOpportunityTiming);
 const validateLeadDetail = (value, id) => validateDetail(value, id, parseOpportunityTiming);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const yearIfNeeded = date => businessDay(date).slice(0, 4) !== businessDay().slice(0, 4) ? "numeric" : undefined;
 const shortDate = (value, calendarDate = false) => {
   const day = (calendarDate && toDay(value)) || (Number.isFinite(Date.parse(value)) && businessDay(new Date(value)));
@@ -45,20 +45,42 @@ const shortDate = (value, calendarDate = false) => {
 const stamp = value => Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString("en-US", { timeZone: BUSINESS_TIME_ZONE, month: "short", day: "numeric", year: yearIfNeeded(new Date(value)), hour: "numeric", minute: "2-digit", hour12: true }) : "—";
 const summary = value => String(value || "").split(/\n\s*\n/)[0].slice(0, 230);
 const ownerName = owner => owner ? partnerName(owner) : "Unclaimed";
-const claimButton = lead => !lead.owner && normalizedStage(lead) !== "archived" ? `<button data-claim="${esc(lead.id)}">Claim</button>` : "";
+const claimButton = (el, lead) => !lead.owner && normalizedStage(lead) !== "archived" ? el("button", { "data-claim": lead.id }, "Claim") : "";
+// Opportunity and qualified leads hand off to the Prospects lane's Add deal, the same conversion it runs.
+const turnIntoDealLink = (el, lead) => ["opportunity", "qualified"].includes(normalizedStage(lead)) && UUID.test(lead.party_id ?? "")
+  ? el("a", { "class": "btn", "href": `/deals?${new URLSearchParams({ prospect: lead.party_id, convert: "1" })}` }, "Turn into deal") : "";
 const readOnlyMessage = "Can't edit right now. Refresh to try again.";
-const skeletonCard = '<div class="lead-skeleton" aria-hidden="true"><span class="skeleton-line"></span><span class="skeleton-line"></span><span class="skeleton-line"></span></div>';
-const options = (rows, selected, all) => `<option value="">${all}</option>${rows.map(([key, text]) => `<option value="${esc(key)}"${key === selected ? " selected" : ""}>${esc(text)}</option>`).join("")}`;
+const skeletonCard = el => el("div", { "class": "lead-skeleton", "aria-hidden": "true" },
+  el("span", { "class": "skeleton-line" }),
+  el("span", { "class": "skeleton-line" }),
+  el("span", { "class": "skeleton-line" }),
+);
+const options = (el, rows, selected, all) => [el("option", { "value": "" }, all), rows.map(([key, text]) => el("option", { "value": key, ...(key === selected ? { "selected": "" } : null) }, text))];
 
 export const sharedNotesOn = (doc = document) => dealsSaveToEngine(doc) &&
   doc.documentElement.hasAttribute("data-home-today-from-engine");
 
-export const sharedNoteForm = '<form class="activity-note"><label>Note <textarea name="text" rows="2" maxlength="10000" required></textarea></label> <button class="btn" type="submit">Add note</button><p role="status"></p></form>';
+export const sharedNoteForm = (doc = document) => {
+  const { el } = dom(doc);
+  return el("form", { "class": "activity-note" },
+  el("label", null, "Note ", el("textarea", { "name": "text", "rows": "2", "maxlength": "10000", "required": "" })),
+  " ",
+  el("button", { "class": "btn", "type": "submit" }, "Add note"),
+  el("p", { "role": "status" }),
+  );
+};
 
 export function createSharedNote(target, actor, onSaved) {
   let value = "", typedAt = null, confirmedPrefix = null, attempt = null, saving = false, message = "";
   const forms = new Map();
   const other = actor === "joe" ? "Dell" : actor === "dell" ? "Joe" : null;
+  async function addressedPartner() {
+    const response = await sessionFetch("/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6&cover=other", { signal: AbortSignal.timeout(10_000) });
+    const body = await response.json();
+    if (!response.ok || !UUID.test(body?.cover?.user_id ?? "")) throw Error(`Couldn’t find ${other}. Try again.`);
+    return body.cover.user_id;
+  }
+
   function mount(form) {
     if (!form || form.dataset.sharedNote) return;
     form.dataset.sharedNote = "true";
@@ -142,10 +164,7 @@ export function createSharedNote(target, actor, onSaved) {
         if (attempt?.summary !== summary || attempt.addressed !== addressed)
           attempt = { summary, addressed, key: crypto.randomUUID() };
         if (addressed && !attempt.partner) {
-          const response = await sessionFetch("/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6&cover=other", { signal: AbortSignal.timeout(10_000) });
-          const body = await response.json();
-          if (!response.ok || !UUID.test(body?.cover?.user_id ?? "")) throw Error(`Couldn’t find ${other}. Try again.`);
-          attempt.partner = body.cover.user_id;
+          attempt.partner = await addressedPartner();
         }
         const response = await sessionFetch("/api/engine/activities", {
           method: "POST", headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(10_000),
@@ -181,7 +200,8 @@ export function createSharedNote(target, actor, onSaved) {
   return { mount, preserve, unmount: () => forms.clear() };
 }
 
-export function mountLeadsWorkspace(doc = document, client = createLeadBoardClient(), { mapFactory = mountTerritoryMap } = {}) {
+export function mountLeadsWorkspace(doc = document, client = createLeadBoardClient(), { mapFactory = mountTerritoryMap, locationFactory = renderLeadLocation } = {}) {
+  const { el, fragment } = dom(doc);
   const $ = id => doc.getElementById(id), win = doc.defaultView || globalThis.window;
   const parseLeadRoute = search => {
     const query = new URLSearchParams(search || "");
@@ -290,6 +310,14 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     refresh() { void readDetail(state.detailId, { open: false }); },
   };
   const leadById = id => state.board?.leads.find(lead => lead.id === id && eligibleLead(lead));
+  const inquiries = mountLeadInquiries({
+    trigger: $("showInquiries"),
+    leadDialog: $("leadDetail"),
+    request: sessionFetch,
+    leadId: partyId => state.board?.leads.find(lead => lead.party_id === partyId && eligibleLead(lead))?.id,
+    openLead: (id, trigger) => { void readDetail(id, { trigger, viewMode: "beside", updateUrl: true }); },
+    refreshLeads: () => { void refresh(); },
+  });
   const canEditLead = lead => hasLeadVersion(lead) && hasLeadVersion(leadById(lead.id));
   const reviewComplete = (lead, target, undoEventId) => (undoEventId ? lead.stage : normalizedStage(lead)) === target;
   const reviewAnswer = (actor, id, target, undoEventId) => privateTextDraft(win, actor, "lead-review", id, target, undoEventId);
@@ -320,7 +348,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
 
   function reachOutButton(lead) {
     if (doc.documentElement.dataset.partnerSignIn !== "engine" || !UUID.test(lead.id)) return "";
-    return `<button type="button" data-reach-out="${esc(lead.id)}" aria-disabled="${Boolean(outreach?.pending)}">Reach out</button><span class="outreach-status" role="status">${outreachMessage(lead.id)}</span>`;
+    return [el("button", { "type": "button", "data-reach-out": lead.id, "aria-disabled": Boolean(outreach?.pending) }, "Reach out"), el("span", { "class": "outreach-status", "role": "status" }, outreachMessage(lead.id))];
   }
 
   function paintOutreach() {
@@ -370,21 +398,28 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     && typeof lead.revision === "string" && Boolean(lead.revision) && UUID.test(lead.id);
   function selectionControl(lead) {
     return selectionOn && state.identityReady && canSelectLead(lead)
-      ? `<label class="directory-select"><input type="checkbox" id="select-${esc(lead.id)}" data-select-lead="${esc(lead.id)}" aria-label="Select ${esc(leadTitle(lead))}"></label>` : "";
+      ? el("label", { "class": "directory-select" },
+        el("input", { "type": "checkbox", "id": `select-${lead.id}`, "data-select-lead": lead.id, "aria-label": `Select ${leadTitle(lead)}` }),
+      ) : "";
   }
   function card(lead) {
     const editable = hasLeadVersion(lead);
-    const dragHandle = editable ? '<span class="drag-handle" data-drag-handle aria-hidden="true"></span>' : "";
+    const dragHandle = editable ? el("span", { "class": "drag-handle", "data-drag-handle": "", "aria-hidden": "true" }) : "";
     const badge = lead.new_from_email && emailAcknowledgements.get(lead.id) !== "cleared"
-      ? '<span class="lead-email-badge">New from email</span>' : "";
+      ? el("span", { "class": "lead-email-badge" }, "New from email") : "";
     const outreachAction = reachOutButton(lead);
-    const cardActions = `${selectionControl(lead)}${claimButton(lead)}<button type="button" data-quick-menu="${esc(lead.id)}" aria-label="Quick actions"><span aria-hidden="true">⋯</span></button>`;
-    return workCard({ variant: "tile", className: "lead-card", attributes: `data-lead-id="${esc(lead.id)}" data-selected="${lead.id === state.selectedId}" draggable="${editable}"`,
-      title: `${dragHandle}<button class="lead-open" data-open="${esc(lead.id)}" aria-pressed="${lead.id === state.selectedId}"><span data-lead-name>${esc(leadTitle(lead))}</span></button>`,
-      meta: esc(ownerName(lead.owner)),
+    const nameId = `lead-name-${lead.id}`;
+    const cardActions = [selectionControl(lead), claimButton(el, lead), el("button", { "type": "button", "data-quick-menu": lead.id, "aria-label": "Quick actions", "aria-describedby": nameId },
+      el("span", { "aria-hidden": "true" }, "⋯"),
+    )];
+    return workCardNode(el, { variant: "tile", className: "lead-card", attributes: { "data-lead-id": lead.id, "data-selected": lead.id === state.selectedId, draggable: editable },
+      title: [dragHandle, el("button", { "class": "lead-open", "data-open": lead.id, "aria-pressed": lead.id === state.selectedId },
+        el("span", { "id": nameId, "data-lead-name": "" }, leadTitle(lead)),
+      )],
+      meta: ownerName(lead.owner),
       status: followUp(lead)?.days_overdue > 0 ? "Follow-up late" : "",
-      body: badge + (editable ? "" : `<p>${readOnlyMessage}</p>`),
-      actions: `${outreachAction ? `<div class="lead-card-outreach">${outreachAction}</div>` : ""}<div class="lead-card-tools">${cardActions}</div>` });
+      body: [badge, inquiries.card(lead), editable ? "" : el("p", null, readOnlyMessage)],
+      actions: [outreachAction ? el("div", { "class": "lead-card-outreach" }, outreachAction) : "", el("div", { "class": "lead-card-tools" }, cardActions)] });
   }
   function focusIdentity(node) {
     const container = node?.closest?.("#leadBoard, #detailBody, #marketCounts, #territoryMapFrame");
@@ -401,7 +436,135 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
       .find(node => node.getAttribute(identity.attr) === identity.value && node.dataset.clientId === identity.client);
     (node || $(identity.container === "detailBody" ? "closeDetail" : "refreshBoard")).focus({ preventScroll: true });
   }
-  const emptyStagesNote = count => count ? `<p class="stages-hidden"><span>${state.showEmptyStages ? `Showing ${count} stage${count === 1 ? "" : "s"} with no leads` : `${count} stage${count === 1 ? "" : "s"} hidden`}</span> <button type="button" data-toggle-empty-stages aria-pressed="${state.showEmptyStages}"><span aria-hidden="true">${state.showEmptyStages ? "− " : "+ "}</span>${state.showEmptyStages ? "Hide empty stages" : "Show empty stages"}</button></p>` : "";
+  const emptyStagesNote = count => count ? el("p", { "class": "stages-hidden" },
+    el("span", null,
+      state.showEmptyStages ? `Showing ${count} stage${count === 1 ? "" : "s"} with no leads` : `${count} stage${count === 1 ? "" : "s"} hidden`,
+    ),
+    " ",
+    el("button", { "type": "button", "data-toggle-empty-stages": "", "aria-pressed": state.showEmptyStages },
+      el("span", { "aria-hidden": "true" }, state.showEmptyStages ? "− " : "+ "),
+      state.showEmptyStages ? "Hide empty stages" : "Show empty stages",
+    ),
+  ) : "";
+  function paintBoardStatus(shown) {
+    const loading = !state.board && !state.readFailed;
+    $("leadBoard").toggleAttribute("data-unavailable", !state.board && state.readFailed);
+    const quietUnavailable = state.filters.quiet && !state.quiet?.rows;
+    const resultsReady = state.board && !quietUnavailable;
+    const count = `${shown.length} ${shown.length === 1 ? "lead" : "leads"}`;
+    const quietStatus = $("quietStatus");
+    quietStatus.textContent = state.quiet?.error || (resultsReady && state.filters.quiet
+      ? `Showing ${shown.length} quiet ${shown.length === 1 ? "lead" : "leads"}` : "");
+    quietStatus.hidden = !quietStatus.textContent;
+    $("leadCount").textContent = resultsReady ? count : loading ? "Loading leads…" : "";
+    $("filterSummary").textContent = resultsReady ? `${shown.length} matching ${shown.length === 1 ? "lead" : "leads"}` : "";
+    return { loading, resultsReady };
+  }
+
+  function stageLane(shown, currentStage, key, text) {
+    const rows = shown.filter(lead => normalizedStage(lead) === key), expanded = rows.length > 5 && expandedStages.has(key);
+    return el("section", { "class": "stage-column", "data-expanded": expanded, "data-mobile-current": !currentStage || key === currentStage, ...(rows.length ? null : { "data-empty": "" }), ...(!currentStage && !rows.length && !state.showEmptyStages ? { "data-hide-empty": "true" } : null), "data-stage": key, "aria-label": text },
+        el("h2", { "class": "stage-head" },
+          text,
+          el("span", null, rows.length),
+          rows.length > 5 ? el("button", { "type": "button", "data-expand-stage": key, "aria-expanded": expanded, "aria-controls": `leads-${key}`, "aria-label": expanded ? `Collapse ${text} to 5 leads` : `Show all ${rows.length} ${text} leads` },
+            expanded ? "Collapse" : "Show all",
+          ) : "",
+        ),
+        el("div", { "class": "lead-stack", "id": `leads-${key}` },
+          rows.length ? (expanded ? rows : rows.slice(0, 5)).map(card) : el("p", { class: "stage-empty" }, `No leads in ${text}`),
+        ),
+      );
+  }
+
+  function paintBoardRows(shown, currentStage, { loading, resultsReady }) {
+    if (loading) {
+      $("leadBoard").replaceChildren(fragment([el("span", { "class": "sr-only", "role": "status" }, "Loading leads…"), el("div", { "class": "stage-columns", "aria-hidden": "true" },
+        BOARD_STAGES.map(() => el("section", { "class": "stage-column" },
+            el("div", { "class": "stage-head" }, el("span", { "class": "skeleton-line" })),
+            el("div", { "class": "lead-stack" }, skeletonCard(el), skeletonCard(el)),
+          )),
+      )]));
+    } else if (!resultsReady) {
+      $("leadBoard").replaceChildren();
+    } else if (!shown.length && Object.values(state.filters).some(Boolean)) {
+      $("leadBoard").replaceChildren(fragment(el("div", { "class": "filtered-empty" },
+        el("p", null, "No leads match these filters."),
+        el("button", { "id": "resetFilters" }, "Reset filters"),
+      )));
+      $("resetFilters").addEventListener("click", () => {
+        state.filters = { quiet: false, reachability: "", search: "", owner: "", stage: "", market: "", specialty: "" };
+        $("leadSearch").value = "";
+        render();
+        $("leadSearch").focus({ preventScroll: true });
+      });
+    } else if (!shown.length) {
+      $("leadBoard").replaceChildren(fragment(el("div", { "class": "filtered-empty" },
+        el("p", null, "No active leads are on the board."),
+        el("button", { "id": "refreshEmptyBoard" }, "Refresh leads"),
+      )));
+      $("refreshEmptyBoard").addEventListener("click", () => refresh());
+    } else if (state.filters.stage === "archived") {
+      $("leadBoard").replaceChildren(fragment(el("div", { "class": "filtered-list", "aria-label": stageLabel(state.filters.stage) },
+        shown.map(card),
+      )));
+    } else {
+      $("leadBoard").replaceChildren(fragment([el("div", { "class": "stage-columns" },
+        BOARD_STAGES.map(([key, text]) => stageLane(shown, currentStage, key, text)),
+        emptyStagesNote(currentStage ? 0 : BOARD_STAGES.filter(([key]) => !shown.some(lead => normalizedStage(lead) === key)).length),
+      ), el("button", { "type": "button", "class": "lane-cue", "data-lane-step": "-1", "hidden": "" }, "‹"), el("button", { "type": "button", "class": "lane-cue", "data-lane-step": "1", "hidden": "" })]));
+    }
+  }
+
+  function bindLeadSelection(leads, shown) {
+    if (selectionOn && state.identityReady && state.board) {
+      selection ??= mountEngineDirectorySelection(selectionPanel, { dataset: "leads", request: sessionFetch, refresh: () => void refresh() });
+      selection.bind(shown.flatMap(lead => {
+        const control = $(`select-${lead.id}`);
+        return control ? [{ control, record: { id: lead.id, revision: lead.revision, label: leadTitle(lead) } }] : [];
+      }), leads.filter(lead => !canSelectLead(lead)).map(lead => lead.id));
+      selectionHost.hidden = false;
+    } else {
+      selectionHost.hidden = true;
+      selectionHost.querySelector("dialog[open]")?.close();
+      selection?.bind([]);
+    }
+  }
+
+  function keepVisibleLeadSelected(leads, shown) {
+    quietFilter.setAttribute("aria-pressed", String(state.filters.quiet));
+    quietFilter.disabled = !state.quiet?.rows && !state.filters.quiet;
+    if (!shown.some(lead => lead.id === state.selectedId)) state.selectedId = null;
+    if (state.detailId && leads.some(lead => lead.id === state.detailId) && !shown.some(lead => lead.id === state.detailId)) {
+      clearGuidance(); ++state.detailEpoch; state.detailId = null; state.detail = null; closeDetailSilently();
+    }
+  }
+
+  function paintMarketFilters(cohort, owners, markets, specialties) {
+    const ownerOptions = owners.map(k => [k, ownerName(k)]);
+    $("ownerFilter").replaceChildren(fragment(options(el, [...ownerOptions, ["unclaimed", "Unclaimed"]], state.filters.owner, "All owners")));
+    const groups = marketCounts(cohort, state.filters, state.map?.locate, followUp);
+    $("marketFilter").replaceChildren(fragment(options(el, markets.map(k => [k, k]), state.filters.market, "All markets")));
+    $("specialtyFilter").replaceChildren(fragment(options(el, specialties.map(k => [k, k]), state.filters.specialty, "All specialties")));
+    $("clearMarket").hidden = !state.filters.market;
+    const marketsContent = groups.length
+      ? groups.map(g => el("button", { "data-market": g.key, "aria-pressed": g.key === state.filters.market },
+          el("span", null, g.key), el("b", null, g.count)))
+      : state.board ? [el("p", { class: "empty" }, "No leads in these markets")] : [];
+    $("marketCounts").replaceChildren(...marketsContent);
+    foldMarkets();
+    state.map?.update(groups, state.selectedId);
+  }
+
+  function paintBoardFreshness() {
+    // The time states the snapshot on screen, as Deals does: a failed refresh
+    // that keeps the board keeps its time beside the reconnecting line, and
+    // only a failed read with nothing to show is "Unavailable".
+    $("boardUpdated").textContent = state.board ? updatedLabel(state.board.generated_at, BUSINESS_TIME_ZONE) : state.readFailed ? "Unavailable" : "Updating…";
+    $("boardUpdated").dateTime = state.board?.generated_at || "";
+    $("searchUpdated").textContent = state.board?.last_search_at ? `New-lead search ${stamp(state.board.last_search_at)}` : "";
+  }
+
   function render() {
     dismissCardQuickMenu($("leadBoard"));
     renderedQuiet = state.quiet;
@@ -416,12 +579,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     if (state.board && !markets.includes(state.filters.market)) state.filters.market = "";
     const cohort = state.filters.quiet ? leads.filter(followUp) : leads;
     const shown = visibleLeads(cohort, state.filters);
-    quietFilter.setAttribute("aria-pressed", String(state.filters.quiet));
-    quietFilter.disabled = !state.quiet?.rows && !state.filters.quiet;
-    if (!shown.some(lead => lead.id === state.selectedId)) state.selectedId = null;
-    if (state.detailId && leads.some(lead => lead.id === state.detailId) && !shown.some(lead => lead.id === state.detailId)) {
-      clearGuidance(); ++state.detailEpoch; state.detailId = null; state.detail = null; closeDetailSilently();
-    }
+    keepVisibleLeadSelected(leads, shown);
     paintDetailFollowUp();
     const contactCohort = visibleLeads(cohort, { ...state.filters, reachability: "" });
     const hasReachability = classification => contactCohort.some(lead => leadReachability(lead) === classification);
@@ -432,75 +590,19 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
       setDocFilters(state.filters);
       if (state.board) publishDocRead("getWorkspace", { ...state.board, leads: shown });
     }
-    const loading = !state.board && !state.readFailed;
-    $("leadBoard").toggleAttribute("data-unavailable", !state.board && state.readFailed);
-    const quietUnavailable = state.filters.quiet && !state.quiet?.rows;
-    const resultsReady = state.board && !quietUnavailable;
-    const count = `${shown.length} ${shown.length === 1 ? "lead" : "leads"}`;
-    const quietStatus = $("quietStatus");
-    quietStatus.textContent = state.quiet?.error || (resultsReady && state.filters.quiet
-      ? `Showing ${shown.length} quiet ${shown.length === 1 ? "lead" : "leads"}` : "");
-    quietStatus.hidden = !quietStatus.textContent;
-    $("leadCount").textContent = resultsReady ? count : loading ? "Loading leads…" : "";
-    $("filterSummary").textContent = resultsReady ? `${shown.length} matching ${shown.length === 1 ? "lead" : "leads"}` : "";
-    const ownerOptions = owners.map(k => [k, ownerName(k)]);
-    $("ownerFilter").innerHTML = options([...ownerOptions, ["unclaimed", "Unclaimed"]], state.filters.owner, "All owners");
-    const groups = marketCounts(cohort, state.filters, state.map?.locate);
-    $("marketFilter").innerHTML = options(markets.map(k => [k, k]), state.filters.market, "All markets");
-    $("specialtyFilter").innerHTML = options(specialties.map(k => [k, k]), state.filters.specialty, "All specialties");
-    $("clearMarket").hidden = !state.filters.market;
-    $("marketCounts").innerHTML = groups.map(g => `<button data-market="${esc(g.key)}" aria-pressed="${g.key === state.filters.market}"><span>${esc(g.key)}</span><b>${g.count}</b></button>`).join("") || (state.board ? '<p class="empty">No leads in these markets</p>' : "");
-    foldMarkets();
-    state.map?.update(groups, state.selectedId);
+    const { loading, resultsReady } = paintBoardStatus(shown);
+    paintMarketFilters(cohort, owners, markets, specialties);
     const currentStage = state.filters.stage;
     const stageCount = stage => resultsReady ? ` · ${visibleLeads(cohort, { ...state.filters, stage }).length}` : "";
-    $("stageFilter").innerHTML = options(
+    $("stageFilter").replaceChildren(fragment(options(el,
       FILTER_STAGES.map(([key, label]) => [key, label + stageCount(key)]), currentStage, "All stages" + stageCount("")
-    );
+    )));
     $("territoryMap").setAttribute("aria-busy", String(loading));
-    if (loading) {
-      $("leadBoard").innerHTML = '<span class="sr-only" role="status">Loading leads…</span><div class="stage-columns" aria-hidden="true">' + BOARD_STAGES.map(() => `<section class="stage-column"><div class="stage-head"><span class="skeleton-line"></span></div><div class="lead-stack">${skeletonCard.repeat(2)}</div></section>`).join("") + '</div>';
-    } else if (!resultsReady) {
-      $("leadBoard").replaceChildren();
-    } else if (!shown.length && Object.values(state.filters).some(Boolean)) {
-      $("leadBoard").innerHTML = '<div class="filtered-empty"><p>No leads match these filters.</p><button id="resetFilters">Reset filters</button></div>';
-      $("resetFilters").addEventListener("click", () => {
-        state.filters = { quiet: false, reachability: "", search: "", owner: "", stage: "", market: "", specialty: "" };
-        $("leadSearch").value = "";
-        render();
-        $("leadSearch").focus({ preventScroll: true });
-      });
-    } else if (!shown.length) {
-      $("leadBoard").innerHTML = '<div class="filtered-empty"><p>No active leads are on the board.</p><button id="refreshEmptyBoard">Refresh leads</button></div>';
-      $("refreshEmptyBoard").addEventListener("click", () => refresh());
-    } else if (state.filters.stage === "archived") {
-      $("leadBoard").innerHTML = `<div class="filtered-list" aria-label="${stageLabel(state.filters.stage)}">${shown.map(card).join("") || '<p class="empty">No matching leads</p>'}</div>`;
-    } else {
-      $("leadBoard").innerHTML = `<div class="stage-columns">${BOARD_STAGES.map(([key, text]) => {
-        const rows = shown.filter(lead => normalizedStage(lead) === key), expanded = rows.length > 5 && expandedStages.has(key);
-        return `<section class="stage-column" data-expanded="${expanded}" data-mobile-current="${!currentStage || key === currentStage}"${rows.length ? "" : " data-empty"}${!currentStage && !rows.length && !state.showEmptyStages ? ' data-hide-empty="true"' : ""} data-stage="${key}" aria-label="${text}"><h2 class="stage-head">${text}<span>${rows.length}</span>${rows.length > 5 ? `<button type="button" data-expand-stage="${key}" aria-expanded="${expanded}" aria-controls="leads-${key}" aria-label="${expanded ? `Collapse ${text} to 5 leads` : `Show all ${rows.length} ${text} leads`}">${expanded ? "Collapse" : "Show all"}</button>` : ""}</h2><div class="lead-stack" id="leads-${key}">${(expanded ? rows : rows.slice(0, 5)).map(card).join("") || `<p class="stage-empty">No leads in ${text}</p>`}</div></section>`;
-      }).join("")}${emptyStagesNote(currentStage ? 0 : BOARD_STAGES.filter(([key]) => !shown.some(lead => normalizedStage(lead) === key)).length)}</div><button type="button" class="lane-cue" data-lane-step="-1" hidden>‹</button><button type="button" class="lane-cue" data-lane-step="1" hidden></button>`;
-    }
+    paintBoardRows(shown, currentStage, { loading, resultsReady });
 
-    if (selectionOn && state.identityReady && state.board) {
-      selection ??= mountEngineDirectorySelection(selectionPanel, { dataset: "leads", request: sessionFetch, refresh: () => void refresh() });
-      selection.bind(shown.flatMap(lead => {
-        const control = $(`select-${lead.id}`);
-        return control ? [{ control, record: { id: lead.id, revision: lead.revision, label: leadTitle(lead) } }] : [];
-      }), leads.filter(lead => !canSelectLead(lead)).map(lead => lead.id));
-      selectionHost.hidden = false;
-    } else {
-      selectionHost.hidden = true;
-      selectionHost.querySelector("dialog[open]")?.close();
-      selection?.bind([]);
-    }
+    bindLeadSelection(leads, shown);
 
-    // The time states the snapshot on screen, as Deals does: a failed refresh
-    // that keeps the board keeps its time beside the reconnecting line, and
-    // only a failed read with nothing to show is "Unavailable".
-    $("boardUpdated").textContent = state.board ? updatedLabel(state.board.generated_at, BUSINESS_TIME_ZONE) : state.readFailed ? "Unavailable" : "Updating…";
-    $("boardUpdated").dateTime = state.board?.generated_at || "";
-    $("searchUpdated").textContent = state.board?.last_search_at ? `New-lead search ${stamp(state.board.last_search_at)}` : "";
+    paintBoardFreshness();
     paintWriteControls();
     const columns = $("leadBoard").querySelector(".stage-columns");
     if (columns) columns.scrollLeft = boardScroll;
@@ -518,7 +620,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     const before = boxes.filter(box => box.left < edge.left - 1).length, after = boxes.filter(box => box.right > edge.right + 1).length;
     const handoff = doc.activeElement === back && !before ? ahead : doc.activeElement === ahead && !after ? back : null;
     back.hidden = !before; back.setAttribute("aria-label", `${before} earlier ${stages(before)}`);
-    ahead.hidden = !after; ahead.setAttribute("aria-label", `${after} more ${stages(after)}`); ahead.innerHTML = `${after} more <span aria-hidden="true">›</span>`;
+    ahead.hidden = !after; ahead.setAttribute("aria-label", `${after} more ${stages(after)}`); ahead.replaceChildren(fragment([after, " more ", el("span", { "aria-hidden": "true" }, "›")]));
     columns.style.setProperty("--cue-ahead", `${ahead.offsetWidth}px`);
     for (const [index, lane] of lanes.entries()) {
       lane.toggleAttribute("data-under-back", Boolean(before) && index === before);
@@ -558,15 +660,15 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     const box = $("leadBoardError");
     const pending = state.pending;
     $("leadDetailRecovery").hidden = !($("leadDetail").open && pending && pending.kind !== "stage" && pending.lead.id === state.detailId);
-    const command = state.pending ? 'Confirmation pending <button id="checkPending">Check outcome</button>' : esc(state.commandFeedback);
-    const engagements = engagement.values(state.actor).map(pending => `${esc(leadTitle(state.board?.leads.find(lead => lead.prospect_client_id === pending.request.client_id) || { name: "Prospect" }))}: Confirmation pending <button data-check-engagement="${esc(pending.request.client_id)}"${pending.sending ? " disabled" : ""}>Check outcome</button>`);
+    const command = state.pending ? ["Confirmation pending ", el("button", { "id": "checkPending" }, "Check outcome")] : state.commandFeedback;
+    const engagements = engagement.values(state.actor).map(pending => [leadTitle(state.board?.leads.find(lead => lead.prospect_client_id === pending.request.client_id) || { name: "Prospect" }), ": Confirmation pending ", el("button", { "data-check-engagement": pending.request.client_id, ...(pending.sending ? { "disabled": "" } : null) }, "Check outcome")]);
     const leftOut = state.board?.left_out;
     const leftOutNote = leftOut ? `${leftOut} ${leftOut === 1 ? "lead" : "leads"} couldn't be shown` : "";
     box.hidden = !state.pending && !engagements.length && !state.commandFeedback && !state.connectionFeedback && !leftOut;
-    box.innerHTML = [command, ...engagements, esc(state.connectionFeedback), leftOutNote].filter(Boolean).join(" · ");
-    if (!state.actor && state.connectionFeedback === "Sign-in required") box.insertAdjacentHTML("beforeend", ` · <a href="/auth/login?return_to=${encodeURIComponent(win.location.pathname + win.location.search)}">Sign in</a>`);
+    box.replaceChildren(fragment([command, ...engagements, state.connectionFeedback, leftOutNote].filter(Boolean).flatMap((item, index) => [index ? " · " : "", item])));
+    if (!state.actor && state.connectionFeedback === "Sign-in required") box.append(fragment([" · ", el("a", { "href": `/auth/login?return_to=${encodeURIComponent(win.location.pathname + win.location.search)}` }, "Sign in")]));
     if (state.readFailed && state.connectionFeedback && state.connectionFeedback !== "Sign-in required") {
-      box.insertAdjacentHTML("beforeend", ' <button type="button" id="retryLeadRead">Retry</button>');
+      box.append(fragment([" ", el("button", { "type": "button", "id": "retryLeadRead" }, "Retry")]));
       $("retryLeadRead").addEventListener("click", () => auto.refresh());
     }
     $("checkPending")?.addEventListener("click", executePending);
@@ -583,6 +685,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     }
   }
   function clearPrivateView() {
+    inquiries.clear();
     reopenLastRecord?.clear();
     clearSelection();
     clearPrivateTextDrafts(win, state.actor);
@@ -599,7 +702,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     $("leadSearch").value = ""; $("detailTitle").textContent = ""; $("stageTitle").textContent = "";
     $("stageError").textContent = ""; $("moveAnnouncement").textContent = ""; $("saveStage").disabled = true;
     ++state.detailEpoch; ++state.reviewEpoch; closeDetailSilently(); $("stageDialog").close();
-    $("detailBody").innerHTML = ""; $("stageContext").innerHTML = ""; $("stageQuestions").innerHTML = "";
+    $("detailBody").replaceChildren(); $("stageContext").replaceChildren(); $("stageQuestions").replaceChildren();
     render();
   }
   function authorizationFailure(error) {
@@ -613,6 +716,10 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
   // Resolves false when the read failed for a reason other than sign-in, so
   // background refresh retries soon; a superseded read resolves undefined.
   const sessionDenied = error => ["unauthorized", "not_authenticated"].includes(error?.code) || [401, 403].includes(error?.status);
+  function reportLeadFailure(operation, error) {
+    if (disposed || sessionDenied(error) || error?.name === "AbortError") return;
+    console.warn("Lead operation failed", { operation, name: error?.name });
+  }
   function clearQuiet() {
     ++state.quietEpoch;
     state.quiet = null;
@@ -663,6 +770,105 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
       if (detailEpoch === state.detailEpoch && actor === state.actor) authorizationFailure(error);
     }
   }
+  function reconcilePendingLead(leads) {
+    if (state.pending) {
+      const current = leads.find(l => l.id === state.pending.lead.id);
+      const move = current?.last_stage_move;
+      if ((state.pending.kind === "link" && current?.client_id === state.pending.clientId) ||
+          (state.pending.kind === "stage" && move?.idempotency_key === state.pending.key) ||
+          (state.pending.kind === "claim" && current?.owner === state.pending.actor)) {
+        clearReviewAnswer(state.pending);
+        state.pending = null; state.commandFeedback = null; $("stageDialog").close();
+      }
+    }
+  }
+
+  function restoreStageReview() {
+    const resumeReview = state.resumeReview;
+    state.resumeReview = null;
+    if (resumeReview?.actor === state.actor && !state.pending) {
+      return openReview(resumeReview.id, resumeReview.target, { undoEventId: resumeReview.undoEventId, draft: resumeReview });
+    }
+    if (!resumeReview && state.reviewTarget && $("stageDialog").open && !state.writing && !state.pending) {
+      const { id, target, undoEventId } = state.reviewTarget, current = leadById(id);
+      if (!hasLeadVersion(current) || reviewComplete(current, target, undoEventId)) $("stageDialog").close();
+      else return openReview(id, target, { updating: true, undoEventId });
+    }
+  }
+
+  async function refreshOpenLead(epoch, detailFocus) {
+    const detailEpoch = state.detailEpoch, dialog = $("leadDetail");
+    const history = state.historyRequest;
+    if (history?.epoch === detailEpoch) await history.done;
+    if (epoch !== state.epoch) return;
+    if (detailEpoch === state.detailEpoch && dialog.open) {
+      await readDetail(state.detailId, { open: false });
+      if (dialog.open && detailFocus?.container === "detailBody" && detailFocus.value === state.detailId &&
+          (doc.activeElement === doc.body || doc.activeElement === dialog)) restoreFocus(detailFocus);
+    }
+    await openRequestedLead();
+    return true;
+  }
+
+  function clearMissingLead(leads) {
+    if (leads.some(lead => lead.id === state.detailId)) {
+      state.detail = null; closeDetailSilently();
+      return;
+    }
+    clearGuidance(); state.detail = null; ++state.detailEpoch;
+    $("detailTitle").textContent = "Lead unavailable";
+    $("detailBody").replaceChildren(fragment(el("p", { "class": "empty" }, "Unavailable")));
+  }
+
+  function applyLeadWorkspace(response) {
+    const next = validateLeadWorkspace(response);
+    const leads = next.leads.map(lead => {
+      try { parseReachability(lead.reachability); }
+      catch (error) {
+        if (error?.code !== "invalid_projection") throw error;
+        return { ...lead, reachability: null };
+      }
+      return lead;
+    });
+    state.connectionFeedback = null;
+    state.readFailed = false; state.board = { ...next, leads };
+    void inquiries.refresh();
+    for (const lead of leads) engagement.confirm({ client_id: lead.prospect_client_id,
+      status: lead.prospect_engagement_status, version: lead.prospect_client_version }, state.actor);
+    reconcilePendingLead(leads);
+    render();
+    paintCommandFeedback();
+    return leads;
+  }
+
+  function showLeadRefreshFailure(error) {
+    state.readFailed = true;
+    if (authorizationFailure(error)) return;
+    // A refused verification/read cannot leave the previous private snapshot visible, nor a board read that ran beside it.
+    if (!state.identityReady) { state.board = null; pageDocContext?.clear(); }
+    state.identityReady = false; state.detail = null; state.detailId = null;
+    ++state.detailEpoch; state.trigger = null;
+    clearGuidance(); closeDetailSilently(); $("detailTitle").textContent = ""; $("detailBody").replaceChildren();
+    render();
+    state.connectionFeedback = error.code === "invalid_projection" ? `Leads couldn't be loaded.${state.board ? " Showing the last update." : ""}` : state.board ? "Connection interrupted · Source stale · reconnecting…" : "Connection interrupted · reconnecting…";
+    paintCommandFeedback();
+    return false;
+  }
+
+  function readResumableLead() {
+    const resume = state.resumeDetail;
+    if (resume && (resume.actor !== state.actor || !leadById(resume.id))) state.resumeDetail = null;
+    return state.resumeDetail;
+  }
+
+  function finishLeadRefresh(epoch) {
+    if (epoch === state.epoch) {
+      $("leadBoard").setAttribute("aria-busy", "false");
+      if (state.board && state.identityReady && renderedQuiet !== state.quiet && !state.drag && !touch) render();
+    }
+    paintWriteControls();
+  }
+
   async function refresh() {
     if (disposed) return false;
     const detailFocus = focusIdentity(doc.activeElement);
@@ -673,8 +879,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     paintWriteControls();
     $("leadBoard").setAttribute("aria-busy", "true");
     // The board read rides the same session cookie, so it starts beside the identity check; nothing renders until both agree.
-    const workspace = client.getWorkspace();
-    workspace.catch(() => {});
+    const workspace = client.getWorkspace().then(response => ({ response }), error => ({ error }));
     try {
       const actor = await client.getActor();
       if (epoch !== state.epoch) return;
@@ -682,93 +887,42 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
       if (state.actor && actor !== state.actor) { clearPrivateView(); startQuietRead(epoch); }
       state.actor = actor;
       state.identityReady = true;
-      const response = await observeDocRead("getWorkspace", [], () => workspace);
-      if (epoch !== state.epoch) return;
-      const next = validateLeadWorkspace(response);
-      const leads = next.leads.map(lead => {
-        try { parseReachability(lead.reachability); }
-        catch (error) {
-          if (error?.code !== "invalid_projection") throw error;
-          return { ...lead, reachability: null };
-        }
-        return lead;
+      const response = await observeDocRead("getWorkspace", [], async () => {
+        const result = await workspace;
+        if ("error" in result) throw result.error;
+        return result.response;
       });
-      state.connectionFeedback = null;
-      state.readFailed = false; state.board = { ...next, leads };
-      for (const lead of leads) engagement.confirm({ client_id: lead.prospect_client_id,
-        status: lead.prospect_engagement_status, version: lead.prospect_client_version }, state.actor);
-      if (state.pending) {
-        const current = leads.find(l => l.id === state.pending.lead.id);
-        const move = current?.last_stage_move;
-        if ((state.pending.kind === "link" && current?.client_id === state.pending.clientId) ||
-            (state.pending.kind === "stage" && move?.idempotency_key === state.pending.key) ||
-            (state.pending.kind === "claim" && current?.owner === state.pending.actor)) {
-          clearReviewAnswer(state.pending);
-          state.pending = null; state.commandFeedback = null; $("stageDialog").close();
-        }
-      }
-      render();
-      paintCommandFeedback();
-      const resumeReview = state.resumeReview;
-      state.resumeReview = null;
-      if (resumeReview?.actor === state.actor && !state.pending) {
-        await openReview(resumeReview.id, resumeReview.target, { undoEventId: resumeReview.undoEventId, draft: resumeReview });
-      }
-      if (!resumeReview && state.reviewTarget && $("stageDialog").open && !state.writing && !state.pending) {
-        const { id, target, undoEventId } = state.reviewTarget, current = leadById(id);
-        if (!hasLeadVersion(current) || reviewComplete(current, target, undoEventId)) $("stageDialog").close();
-        else await openReview(id, target, { updating: true, undoEventId });
-      }
-      const resumeDetail = state.resumeDetail;
-      if (resumeDetail && (resumeDetail.actor !== state.actor || !leadById(resumeDetail.id))) state.resumeDetail = null;
+      if (epoch !== state.epoch) return;
+      const leads = applyLeadWorkspace(response);
+      const review = restoreStageReview();
+      if (review) await review;
+      const resumeDetail = readResumableLead();
       if (state.resumeDetail) await readDetail(resumeDetail.id, { intent: resumeDetail });
       else if (state.detailId && $("leadDetail").open) {
-        if (leadById(state.detailId)) {
-          const detailEpoch = state.detailEpoch, dialog = $("leadDetail");
-          const history = state.historyRequest;
-          if (history?.epoch === detailEpoch) await history.done;
-          if (epoch !== state.epoch) return;
-          if (detailEpoch === state.detailEpoch && dialog.open) {
-            await readDetail(state.detailId, { open: false });
-            if (dialog.open && detailFocus?.container === "detailBody" && detailFocus.value === state.detailId &&
-                (doc.activeElement === doc.body || doc.activeElement === dialog)) restoreFocus(detailFocus);
-          }
-        } else if (leads.some(lead => lead.id === state.detailId)) { state.detail = null; closeDetailSilently(); }
-        else { clearGuidance(); state.detail = null; ++state.detailEpoch; $("detailTitle").textContent = "Lead unavailable"; $("detailBody").innerHTML = '<p class="empty">Unavailable</p>'; }
+        if (leadById(state.detailId)) return await refreshOpenLead(epoch, detailFocus);
+        clearMissingLead(leads);
       }
       await openRequestedLead();
       return true;
     } catch (error) {
       if (epoch !== state.epoch) return;
-      state.readFailed = true;
-      if (authorizationFailure(error)) return;
-      // A refused verification/read cannot leave the previous private snapshot visible, nor a board read that ran beside it.
-      if (!state.identityReady) { state.board = null; pageDocContext?.clear(); }
-      state.identityReady = false; state.detail = null; state.detailId = null;
-      ++state.detailEpoch; state.trigger = null;
-      clearGuidance(); closeDetailSilently(); $("detailTitle").textContent = ""; $("detailBody").replaceChildren();
-      render();
-      state.connectionFeedback = error.code === "invalid_projection" ? `Leads couldn't be loaded.${state.board ? " Showing the last update." : ""}` : state.board ? "Connection interrupted · Source stale · reconnecting…" : "Connection interrupted · reconnecting…";
-      paintCommandFeedback();
-      return false;
+      return showLeadRefreshFailure(error);
     } finally {
-      if (epoch === state.epoch) {
-        $("leadBoard").setAttribute("aria-busy", "false");
-        if (state.board && state.identityReady && renderedQuiet !== state.quiet && !state.drag && !touch) render();
-      }
-      paintWriteControls();
+      finishLeadRefresh(epoch);
     }
   }
   function historySummary(detail, kind) {
     const page = detail[`${kind}_page`];
-    if (!page) return '<p>History counts unavailable</p>';
+    if (!page) return el("p", null, "History counts unavailable");
     const count = detail[kind].length;
     const entries = kind === "correspondence" ? "captured entries" : "stage changes";
-    const counts = `<p>Showing ${count} of ${page.total} ${entries}${page.has_more ? ". Newest entries first." : "."}</p>`;
+    const counts = el("p", null, "Showing ", count, " of ", page.total, " ", entries, page.has_more ? ". Newest entries first." : ".");
     if (!page.has_more) return counts;
-    const unavailable = state.historyError?.kind === kind ? '<p role="status">Older entries unavailable. Try again.</p>' : "";
+    const unavailable = state.historyError?.kind === kind ? el("p", { "role": "status" }, "Older entries unavailable. Try again.") : "";
     const label = state.historyRequest?.kind === kind ? "Loading…" : kind === "correspondence" ? "Load older correspondence" : "Load older stage changes";
-    return `${counts}${unavailable}<button type="button" id="load-${kind}" data-load-history="${kind}"${state.historyRequest ? " disabled" : ""}>${label}</button>`;
+    return [counts, unavailable, el("button", { "type": "button", "id": `load-${kind}`, "data-load-history": kind, ...(state.historyRequest ? { "disabled": "" } : null) },
+      label,
+    )];
   }
   function docResults(results) {
     if (!Array.isArray(results)) return "";
@@ -776,8 +930,13 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
       typeof entry.job_id === "string" && /^[0-9a-f-]{36}$/i.test(entry.job_id) &&
       entry.href === `/api/engine/doc/child-jobs/${entry.job_id}`);
     if (!entries.length) return "";
-    return `<section class="detail-panel" aria-label="Doc results"><h3>Doc results</h3><ul class="lead-doc-results">${entries.map(({ job_id, text }) =>
-      `<li><p>${esc(text)}</p><a href="/doc-chats?job=${job_id}">Open in Doc chat</a></li>`).join("")}</ul></section>`;
+    return el("section", { "class": "detail-panel", "aria-label": "Doc results" },
+      el("h3", null, "Doc results"),
+      el("ul", { "class": "lead-doc-results" },
+        entries.map(({ job_id, text }) =>
+      el("li", null, el("p", null, text), el("a", { "href": `/doc-chats?job=${job_id}` }, "Open in Doc chat"))),
+      ),
+    );
   }
 
 
@@ -823,71 +982,127 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
           request: sessionFetch,
         }),
       };
-    }).catch(() => {});
+    }).catch(error => {
+      if (gen !== leadSinceLastVisitGen) return;
+      host.hidden = true;
+      reportLeadFailure("open visit history", error);
+    });
   }
   win.addEventListener("doctorcre-session-invalidated", disposeLeadSinceLastVisit);
-  function paintDetail(detail, intent = null) {
-    const active = doc.activeElement;
-    const focusedEntry = active?.matches("summary") ? active.closest("#detailBody details")?.dataset.entryKey : null;
-    const focusedId = $("detailBody").contains(active) ? active.id : null;
-    const focusedAction = focusIdentity(active);
-    const expanded = new Set(intent?.expanded ?? [...$("detailBody").querySelectorAll("details[open]")].map(node => node.dataset.entryKey));
-    const scroll = intent?.scroll ?? $("leadDetail").scrollTop;
-    $("detailTitle").textContent = leadTitle(detail);
+  function leadContactPanel(detail) {
     const fields = [
-      ["Owner", esc(ownerName(detail.owner_label || detail.owner))],
-      ["Phone", detail.phone && `<a href="tel:${esc(detail.phone)}">${esc(phoneLabel(detail.phone))}</a>`],
-      ["Email", detail.email && `<a href="mailto:${esc(detail.email)}">${esc(detail.email)}</a>`],
-      ["Market", esc(leadMarket(detail))],
-      ["Vertical", esc(detail.specialty || detail.vertical)],
+      ["Owner", ownerName(detail.owner_label || detail.owner)],
+      ["Phone", detail.phone && el("a", { "href": `tel:${detail.phone}` }, phoneLabel(detail.phone))],
+      ["Email", detail.email && el("a", { "href": `mailto:${detail.email}` }, detail.email)],
+      ["Market", leadMarket(detail)],
+      ["Vertical", detail.specialty || detail.vertical],
     ];
+    return el("section", { "class": "detail-panel" },
+  el("h3", null, "Contact"),
+  el("dl", null, fields.filter(([, value]) => value).map(([label, value]) => [el("dt", null, label), el("dd", null, value)])),
+);
+  }
+
+  function leadNotes(detail) {
     const plans = (detail.plans ?? detail.notes ?? "").split(/\n\s*\n/)
       .map(text => withoutRecordCodes(text.replace(/\bT\d+\s+(?:open|closed)\b[.]?/gi, ""))).filter(Boolean);
     const notes = Array.isArray(detail.note_entries) ? detail.note_entries : [];
     // The engine's Plans text is a cleaned copy of the newest note with a summary.
     const latestNote = notes.find(({ summary }) => typeof summary === "string");
     const [plan, ...planDetails] = latestNote ? [] : plans;
-    const addNote = sharedNotesOn(doc) && UUID.test(detail.party_id ?? "");
-    const noteHistory = notes.length ? `<ol class="correspondence lead-notes">${notes.map(note => {
+    const noteHistory = notes.length ? el("ol", { "class": "correspondence lead-notes" },
+      notes.map(note => {
       const linked = detail.id === linkedLeadId && note.id === activityId;
       const text = note === latestNote && plans.length ? plans.join("\n\n") : note.summary;
-      return `<li${linked ? ` id="lead-note-${esc(note.id)}" data-linked-entry tabindex="-1"` : ""}>
-        <time datetime="${esc(note.occurred_at)}">${stamp(note.occurred_at)}</time>${note.author_name ? `<small> · ${esc(note.author_name)}</small>` : ""}
-        <div class="original-entry">${linkRecordNames(text, detail.record_links)}</div></li>`;
-    }).join("")}</ol>` : "";
-    const stepHost = $("detailBody").querySelector("[data-party-step]");
+      return el("li", { ...(linked ? { "id": `lead-note-${note.id}`, "data-linked-entry": "", "tabindex": "-1" } : null) },
+          el("time", { "datetime": note.occurred_at }, stamp(note.occurred_at)),
+          note.author_name ? el("small", null, " · ", note.author_name) : "",
+          "\n        ",
+          el("div", { "class": "original-entry" }, linkedRecordNodes(doc, text, detail.record_links)),
+        );
+    }),
+    ) : "";
+    return { plan, planDetails, noteHistory, notes };
+  }
+
+  function linkedLeadStep(detail) {
     const linkedStep = detail.focused_step;
     const stepOrigin = stepOriginLabel(linkedStep);
     const linkedRepeat = repeatMark(linkedStep?.repeat_cadence);
-    const leaseDate = toDay(detail.est_lease_event);
-    const lastArchive = detail.stage_history.find(entry => entry.stage === "archived");
-    const becameDeal = normalizedStage(detail) === "archived" && lastArchive?.reason === "became a deal in the old system";
-    const move = automaticMove(detail), undo = undoReview(detail);
+    return linkedStep ? el("section", { "class": "detail-panel" },
+      el("h3", null, linkedStep.status === "done" ? "Completed step" : "Next step"),
+      el("p", { "id": "lead-linked-step", "class": "original-entry", "data-linked-entry": "", "tabindex": "-1" },
+        linkedStep.what,
+        stepOrigin ? el("small", null, " · ", stepOrigin) : "",
+        linkedRepeat ? el("small", null, " · ", linkedRepeat) : "",
+      ),
+    ) : "";
+  }
+
+  function leadPlansPanel(detail, plan, planDetails, leaseDate) {
+    return plan || leaseDate ? el("section", { "class": "detail-panel" },
+  el("h3", null, "Plans"),
+  plan ? el("p", null, linkedRecordNodes(doc, plan, detail.record_links)) : "",
+  planDetails.length ? el("details", { "class": "plan-details", "data-entry-key": "plans" },
+    el("summary", null, "More about these plans"),
+    el("div", { "class": "original-entry" }, linkedRecordNodes(doc, planDetails.join("\n\n"), detail.record_links)),
+  ) : "",
+  leaseDate ? el("dl", { "class": "plan-window" },
+    el("dt", null, "Estimated lease date"),
+    el("dd", null, el("time", { "datetime": leaseDate }, shortDate(leaseDate, true))),
+  ) : "",
+) : "";
+  }
+
+  function leadSourceEmail(detail) {
     const source = detail.source_email;
     const sourceExcerpt = source && summary(source.summary?.trim() || source.detail?.trim());
-    const selectedKind = researchSubject === detail.id ? researchKind : '';
-    const selectedAttention = researchSubject === detail.id ? researchAttention : '';
-    clearGuidance();
-    $("detailBody").innerHTML = `<section class="detail-summary">${detail.score == null ? "" : `<div><h3>Lead score</h3><div class="detail-score">${esc(Math.round(Number(detail.score)))}<span>/ 100</span></div></div>`}<label>Stage<select id="detailStage">${FILTER_STAGES.filter(([key]) => key !== "do_not_contact").map(([key,text]) => `<option value="${key}"${normalizedStage(detail) === key ? " selected" : ""}>${text}</option>`).join("")}</select></label></section>
-      ${becameDeal ? '<p class="detail-archive-reason">Became a deal.</p>' : ""}
-      <p id="leadReadOnly" hidden>${readOnlyMessage}</p>
-      ${linkedStep ? `<section class="detail-panel"><h3>${linkedStep.status === "done" ? "Completed step" : "Next step"}</h3><p id="lead-linked-step" class="original-entry" data-linked-entry tabindex="-1">${esc(linkedStep.what)}${stepOrigin ? `<small> · ${esc(stepOrigin)}</small>` : ""}${linkedRepeat ? `<small> · ${linkedRepeat}</small>` : ""}</p></section>` : ""}
-      ${addNote ? '<section class="detail-panel" data-step-slot></section>' : ""}
-      <div class="detail-actions">${reachOutButton(detail)}${claimButton(detail)}
-        ${move ? `<div class="auto-move">Moved automatically: ${esc(move.reason || "stage updated")} ${shortDate(move.evidence_date || move.occurred_at, !!move.evidence_date)}${undo ? `<button data-undo="${esc(detail.id)}">Undo</button>` : ""}</div>` : ""}
-        ${detail.possible_clients.map(match => `<button class="client-hint" data-link="${esc(detail.id)}" data-client-id="${esc(match.client_id)}">Link to client ${esc(match.name)}</button>`).join("")}
-      </div>
-      <div class="detail-overview"><section class="detail-panel"><h3>Contact</h3><dl>${fields.filter(([, value]) => value).map(([label, value]) => `<dt>${label}</dt><dd>${value}</dd>`).join("")}</dl></section>
-      ${plan || leaseDate ? `<section class="detail-panel"><h3>Plans</h3>${plan ? `<p>${linkRecordNames(plan, detail.record_links)}</p>` : ""}${planDetails.length ? `<details class="plan-details" data-entry-key="plans"><summary>More about these plans</summary><div class="original-entry">${linkRecordNames(planDetails.join("\n\n"), detail.record_links)}</div></details>` : ""}${leaseDate ? `<dl class="plan-window"><dt>Estimated lease date</dt><dd><time datetime="${esc(leaseDate)}">${esc(shortDate(leaseDate, true))}</time></dd></dl>` : ""}</section>` : ""}
-      </div>
-      ${source ? `<section class="detail-panel"><h3>Source email</h3><time>${stamp(source.occurred_at)}</time>${sourceExcerpt ? `<p>${esc(sourceExcerpt)}</p>` : ""}${source.detail?.trim() ? `<details data-entry-key="source-email"><summary>Details</summary><div class="original-entry">${esc(source.detail)}</div></details>` : ""}</section>` : ""}
-      ${docResults(detail.doc_results)}
-      ${timingMarkup(detail.opportunity_timing, true, !!leaseDate)}
-      <div id="leadGuidance"></div>
-      <div id="leadResearch"></div>
-      ${addNote || noteHistory ? `<section class="detail-panel"><h3>${notes.length ? "Shared notes" : "Shared note"}</h3>${addNote ? sharedNoteForm : ""}${noteHistory}</section>` : ""}
-      ${!dealsSaveToEngine(doc) && detail.prospect_client_id && detail.prospect_engagement_status === "inactive" ? `<form id="activateProspect"><p>Mark active to return this prospect to the deal board.</p><label>Reason<input name="reason" maxlength="1000" required></label><button type="submit">Mark active</button></form>` : ""}
-      <div class="detail-columns"><section class="detail-panel"><h3>Captured correspondence</h3><p>Other communication may not have been captured.</p>${historySummary(detail, "correspondence")}<ol class="correspondence">${(detail.correspondence || []).map(entry => `<li><time>${stamp(entry.occurred_at)}</time>${entry.kind === "email" ? filedSendOutcomeHtml(entry.send_outcome, entry.id) : ""}<p>${esc(summary(entry.summary))}</p><details data-entry-key="${esc(entry.id)}"><summary>Details</summary><div class="original-entry">${esc(entry.detail || entry.summary)}</div></details></li>`).join("") || '<li class="empty">No captured correspondence</li>'}</ol></section><section class="detail-panel"><h3>Stage history</h3>${historySummary(detail, "stage_history")}<ol class="history">${(detail.stage_history || []).map(entry => `<li><time>${stamp(entry.occurred_at)}</time>${esc(stageLabel(entry.prior_stage))} → ${esc(stageLabel(entry.stage))}${entry.reason ? `<br><small>${esc(summary(entry.reason))}</small>` : ""}</li>`).join("") || '<li class="empty">No stage changes</li>'}</ol></section></div>`;
+    return source ? el("section", { "class": "detail-panel" },
+      el("h3", null, "Source email"),
+      el("time", null, stamp(source.occurred_at)),
+      sourceExcerpt ? el("p", null, sourceExcerpt) : "",
+      source.detail?.trim() ? el("details", { "data-entry-key": "source-email" },
+        el("summary", null, "Details"),
+        el("div", { "class": "original-entry" }, source.detail),
+      ) : "",
+    ) : "";
+  }
+
+  function leadHistoryPanels(detail) {
+    return el("div", { "class": "detail-columns" },
+      el("section", { "class": "detail-panel" },
+        el("h3", null, "Captured correspondence"),
+        el("p", null, "Other communication may not have been captured."),
+        historySummary(detail, "correspondence"),
+        el("ol", { "class": "correspondence" },
+          detail.correspondence?.length ? detail.correspondence.map(entry => el("li", null,
+              el("time", null, stamp(entry.occurred_at)),
+              entry.kind === "email" ? filedSendOutcome(doc, entry.send_outcome, entry.id) : "",
+              el("p", null, summary(entry.summary)),
+              el("details", { "data-entry-key": entry.id },
+                el("summary", null, "Details"),
+                el("div", { "class": "original-entry" }, entry.detail || entry.summary),
+              ),
+            )) : el("li", { "class": "empty" }, "No captured correspondence"),
+        ),
+      ),
+      el("section", { "class": "detail-panel" },
+        el("h3", null, "Stage history"),
+        historySummary(detail, "stage_history"),
+        el("ol", { "class": "history" },
+          detail.stage_history?.length ? detail.stage_history.map(entry => el("li", null,
+              el("time", null, stamp(entry.occurred_at)),
+              stageLabel(entry.prior_stage),
+              " → ",
+              stageLabel(entry.stage),
+              entry.reason ? [el("br", null), el("small", null, summary(entry.reason))] : "",
+            )) : el("li", { "class": "empty" }, "No stage changes"),
+        ),
+      ),
+    );
+  }
+
+  function mountDetailNotes(detail, stepHost) {
     const stepSlot = $("detailBody").querySelector("[data-step-slot]");
     if (stepSlot) {
       if (stepHost?.dataset.partyStep === detail.party_id) stepSlot.replaceWith(stepHost);
@@ -904,11 +1119,9 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
       }
       sharedNote.mount(noteForm);
     }
-    researchSubject = detail.id;
-    researchKind = detail.research?.evidence.some(item => item.kind === selectedKind) ? selectedKind : '';
-    researchAttention = selectedAttention;
-    researchView = mountLeadResearch($("leadResearch"), detail.research, researchKind, kind => { researchKind = kind; }, { attention: researchAttention, onAttention: attention => { researchAttention = attention; } });
-    if (!becameDeal || detail.do_not_contact || detail.suppressed) guidance = mountLeadGuidance($("leadGuidance"), detail);
+  }
+
+  function bindDetailControls(detail) {
     for (const button of $("detailBody").querySelectorAll("[data-load-history]")) button.addEventListener("click", () => loadHistory(button.dataset.loadHistory));
     $("detailStage").addEventListener("change", event => openReview(detail.id, event.target.value));
     $("activateProspect")?.addEventListener("submit", event => {
@@ -916,12 +1129,130 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
       const reason = event.currentTarget.elements.reason.value.trim();
       if (reason) command({kind:"engagement",lead:detail,reason});
     });
+  }
+
+  function mountDetailGuidance(detail, becameDeal, selectedKind, selectedAttention) {
+    researchSubject = detail.id;
+    researchKind = detail.research?.evidence.some(item => item.kind === selectedKind) ? selectedKind : '';
+    researchAttention = selectedAttention;
+    researchView = mountLeadResearch($("leadResearch"), detail.research, researchKind, kind => { researchKind = kind; }, { attention: researchAttention, onAttention: attention => { researchAttention = attention; } });
+    if (!becameDeal || detail.do_not_contact || detail.suppressed) guidance = mountLeadGuidance($("leadGuidance"), detail);
+  }
+
+  function restoreDetailView({ expanded, focusedId, focusedEntry, focusedAction, scroll }) {
     for (const node of $("detailBody").querySelectorAll("details")) node.open = expanded.has(node.dataset.entryKey);
     const focused = focusedId ? $(focusedId) : [...$("detailBody").querySelectorAll("details")]
       .find(node => node.dataset.entryKey === focusedEntry)?.querySelector("summary");
     if (focusedAction?.container === "detailBody") restoreFocus(focusedAction);
     else focused?.focus({ preventScroll: true });
     $("leadDetail").scrollTop = scroll;
+  }
+
+  // Stage, score and the actions available now share one bar at the top of the lead.
+  function leadCommandBar(detail, move, undo) {
+    return el("section", { "class": "detail-summary" },
+      el("label", { "class": "detail-stage" },
+        "Stage",
+        el("select", { "id": "detailStage" },
+          FILTER_STAGES.filter(([key]) => key !== "do_not_contact").map(([key,text]) => el("option", { "value": key, ...(normalizedStage(detail) === key ? { "selected": "" } : null) }, text)),
+        ),
+      ),
+      detail.score == null ? "" : el("div", { "class": "detail-score-box" },
+        el("h3", null, "Lead score"),
+        el("div", { "class": "detail-score" }, Math.round(Number(detail.score)), el("span", null, "/ 100")),
+      ),
+      leadDetailActions(detail, move, undo),
+    );
+  }
+
+  // The location picture is drawn once per lead and market and kept across repaints.
+  let leadLocation = null;
+  function mountLeadLocation(detail) {
+    const slot = $("detailBody").querySelector("[data-lead-location]");
+    const key = [detail.id, detail.city, detail.state].join("|");
+    if (leadLocation?.key === key) { slot.replaceWith(leadLocation.node); return; }
+    leadLocation?.observer?.disconnect();
+    leadLocation = { key, node: slot };
+    const body = slot.querySelector(".lead-location-body");
+    const draw = () => locationFactory(body, detail).catch(() => {
+      body.replaceChildren(fragment(el("p", { "class": "empty" }, "Map unavailable")));
+      if (leadLocation?.node === slot) leadLocation = null;
+    });
+    // The picture reads its map data once half of it is on screen, so a phone that opens a lead to call never pays for it.
+    const Observer = doc.defaultView?.IntersectionObserver;
+    if (!Observer) return void draw();
+    leadLocation.observer = new Observer((entries, observer) => {
+      if (!entries.some(entry => entry.intersectionRatio >= 0.5)) return;
+      observer.disconnect();
+      draw();
+    }, { threshold: 0.5 });
+    leadLocation.observer.observe(body);
+  }
+
+  function leadDetailActions(detail, move, undo) {
+    return el("div", { "class": "detail-actions" },
+      reachOutButton(detail),
+      claimButton(el, detail),
+      turnIntoDealLink(el, detail),
+      move ? el("div", { "class": "auto-move" },
+        "Moved automatically: ",
+        move.reason || "stage updated",
+        " ",
+        shortDate(move.evidence_date || move.occurred_at, !!move.evidence_date),
+        undo ? el("button", { "data-undo": detail.id }, "Undo") : "",
+      ) : "",
+      detail.possible_clients.map(match => el("button", { "class": "client-hint", "data-link": detail.id, "data-client-id": match.client_id }, "Link to client ", match.name)),
+    );
+  }
+
+  function paintDetail(detail, intent = null) {
+    const active = doc.activeElement;
+    const focusedEntry = active?.matches("summary") ? active.closest("#detailBody details")?.dataset.entryKey : null;
+    const focusedId = $("detailBody").contains(active) ? active.id : null;
+    const focusedAction = focusIdentity(active);
+    const expanded = new Set(intent?.expanded ?? [...$("detailBody").querySelectorAll("details[open]")].map(node => node.dataset.entryKey));
+    const scroll = intent?.scroll ?? $("leadDetail").scrollTop;
+    $("detailTitle").textContent = leadTitle(detail);
+    const contact = leadContactPanel(detail);
+    const { plan, planDetails, noteHistory, notes } = leadNotes(detail);
+    const addNote = sharedNotesOn(doc) && UUID.test(detail.party_id ?? "");
+    const stepHost = $("detailBody").querySelector("[data-party-step]");
+    const leaseDate = toDay(detail.est_lease_event);
+    const lastArchive = detail.stage_history.find(entry => entry.stage === "archived");
+    const becameDeal = normalizedStage(detail) === "archived" && lastArchive?.reason === "became a deal in the old system";
+    const move = automaticMove(detail), undo = undoReview(detail);
+    const selectedKind = researchSubject === detail.id ? researchKind : '';
+    const selectedAttention = researchSubject === detail.id ? researchAttention : '';
+    clearGuidance();
+    $("detailBody").replaceChildren(fragment([
+      leadCommandBar(detail, move, undo),
+      becameDeal ? el("p", { "class": "detail-archive-reason" }, "Became a deal.") : "",
+      el("p", { "id": "leadReadOnly", "hidden": "" }, readOnlyMessage),
+      linkedLeadStep(detail),
+      addNote ? el("section", { "class": "detail-panel", "data-step-slot": "" }) : "",
+      el("div", { "class": "detail-overview" },
+        contact,
+        leadPlansPanel(detail, plan, planDetails, leaseDate),
+        el("section", { "class": "detail-panel lead-location", "data-lead-location": "" }, el("h3", null, "Where"), el("div", { "class": "lead-location-body" })),
+      ),
+      leadSourceEmail(detail), docResults(detail.doc_results), renderTiming(doc, detail.opportunity_timing, true, !!leaseDate),
+      el("div", { "id": "leadGuidance" }), el("div", { "id": "leadResearch" }),
+      addNote || noteHistory ? el("section", { "class": "detail-panel" },
+        el("h3", null, notes.length ? "Shared notes" : "Shared note"),
+        addNote ? sharedNoteForm(doc) : "",
+        noteHistory,
+      ) : "",
+      !dealsSaveToEngine(doc) && detail.prospect_client_id && detail.prospect_engagement_status === "inactive" ? el("form", { "id": "activateProspect" },
+        el("p", null, "Mark active to return this prospect to the deal board."),
+        el("label", null, "Reason", el("input", { "name": "reason", "maxlength": "1000", "required": "" })),
+        el("button", { "type": "submit" }, "Mark active"),
+      ) : "",
+      inquiries.detail(detail), leadHistoryPanels(detail)]));
+    mountLeadLocation(detail);
+    mountDetailNotes(detail, stepHost);
+    mountDetailGuidance(detail, becameDeal, selectedKind, selectedAttention);
+    bindDetailControls(detail);
+    restoreDetailView({ expanded, focusedId, focusedEntry, focusedAction, scroll });
     syncLeadSinceLastVisit(detail);
     paintCommandFeedback();
   }
@@ -976,40 +1307,157 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     try {
       const saved = await client.acknowledgeLeadEmail(lead, crypto.randomUUID(), actor);
       if (saved.lead_id === lead.id && emailAcknowledgements.get(lead.id) === attempt) clearEmailBadge(lead.id);
-    } catch {
-      // Keep the badge until a confirmed save or a later read clears it.
+    } catch (error) {
+      if (emailAcknowledgements.get(lead.id) === attempt) reportLeadFailure("acknowledge email", error);
     } finally {
       if (emailAcknowledgements.get(lead.id) === attempt) emailAcknowledgements.delete(lead.id);
     }
   }
-  const COPY_LINK_DONE = "Link copied";
-  const COPY_LINK_FAILED = "Could not copy link. Copy the address from your browser.";
-  let copyLinkTimer = null;
-  function setCopyLinkStatus(text) {
-    if (copyLinkTimer !== null) {
-      clearTimeout(copyLinkTimer);
-      copyLinkTimer = null;
-    }
-    $("copyLeadStatus").textContent = text;
-  }
   const leadLink = id => `${win.location.origin}/leads?lead=${encodeURIComponent(id)}`;
-  async function copyLeadLink() {
-    const id = state.detailId;
-    if (!id) return;
-    setCopyLinkStatus("");
-    const url = leadLink(id);
-    const clipboard = win.navigator?.clipboard;
-    try {
-      if (typeof clipboard?.writeText !== "function") throw new Error("clipboard unavailable");
-      await clipboard.writeText(url);
-    } catch {
-      if (state.detailId === id && $("leadDetail").open) setCopyLinkStatus(COPY_LINK_FAILED);
+
+  function showDetailLoading(id, lead, { intent, viewMode, updateUrl, trigger, savedTrigger, focusStage }) {
+    inquiries.close();
+    const replacingBeside = $("leadDetail").open && detailMode === "beside" && viewMode === "beside";
+    if (updateUrl && (viewMode === "beside" || viewMode === "page")) {
+      setLeadUrl(id, viewMode, { replace: replacingBeside });
+    }
+    clearGuidance();
+    state.resumeDetail = intent;
+    state.selectedId = id;
+    render();
+    selectDocRecord("lead", id);
+    state.detailId = id;
+    state.detail = null;
+    paintDetailFollowUp();
+    state.trigger = savedTrigger ?? focusIdentity(trigger ?? doc.activeElement);
+    $("detailTitle").textContent = lead ? leadTitle(lead) : "Loading record";
+    $("detailBody").replaceChildren(fragment(el("p", { "class": "empty" }, "Updating…")));
+    openDetailDialog(viewMode);
+    if (!focusStage) $("detailTitle").focus({ preventScroll: true });
+    reopenLastRecord?.refresh();
+  }
+
+  function focusLoadedLead(id, actor, email, { open, intent, focusStage }) {
+    const linkedEntry = open && !intent && id === linkedLeadId ? $("detailBody").querySelector("[data-linked-entry]") : null;
+    const emailEntry = email ? $("detailBody").querySelector(`.correspondence details[data-entry-key="${CSS.escape(email)}"]`) : null;
+    // Centered, the linked entry keeps room for the panels above it that are still loading.
+    if (linkedEntry) {
+      linkedEntry.focus({ preventScroll: true });
+      linkedEntry.scrollIntoView({ block: "center" });
+    }
+    if (emailEntry) {
+      emailEntry.open = true;
+      emailEntry.querySelector("summary")?.focus();
+    } else if (!linkedEntry && open && !focusStage) {
+      $("detailTitle").focus({ preventScroll: true });
+    }
+    state.resumeDetail = null;
+    if (focusStage) $("detailStage").focus();
+    if ($("leadDetail").open && state.identityReady) void acknowledgeDrawerEmail(state.detail, actor);
+  }
+
+  function missingLeadHistory(detail, { open, intent, searchOlderEmail, email }) {
+    return historyKinds.find(kind => {
+        if (!detail[`${kind}_page`]?.has_more) return;
+        const tail = intent?.historyTails[kind] ?? historyTail(open ? null : state.detail, kind);
+        const missing = target => target && !detail[kind].some(entry => entry[historyKeys[kind]] === target);
+        return missing(tail) || (kind === "correspondence" && searchOlderEmail && missing(email));
+      });
+  }
+
+  function clearResolvedHistoryError(detail) {
+    const failedKind = state.historyError?.kind;
+    if (failedKind && !detail[`${failedKind}_page`]?.has_more) state.historyError = null;
+  }
+
+  async function restoreAndShowLeadDetail(response, record, { id, open, intent, email, current, stepRead, actor, focusStage }) {
+    let searchOlderEmail = Boolean(email);
+    const budgets = new Map(historyKinds.map(kind => [kind, createPageBudget({ document: doc })]));
+    // eslint-disable-next-line no-restricted-syntax -- Max 100 continuation reads per history kind.
+    for (;;) {
+      if (state.historyRequest) {
+        await state.historyRequest.done;
+        if (!current()) return;
+      }
+      const kind = missingLeadHistory(response.detail, { open, intent, searchOlderEmail, email });
+      if (!kind) break;
+      const remaining = budgets.get(kind)();
+      if (kind === "correspondence" && remaining === 0) searchOlderEmail = false;
+      const older = await client.getLeadDetail(record, { [`${kind}_cursor`]: response.detail[`${kind}_page`].next_cursor });
+      if (!current()) return;
+      if (!older.detail || !eligibleLead(older.detail)) {
+        closeDetailSilently(); state.detail = null;
+        return;
+      }
+      validateLeadDetail(older.detail, id);
+      response.detail = appendHistory(response.detail, older.detail, kind);
+    }
+    clearResolvedHistoryError(response.detail);
+    let detail = response.detail;
+    if (stepRead) {
+      const focusedStep = (await stepRead)?.focused_step;
+      if (!current()) return;
+      detail = withFocusedLeadStep(detail, focusedStep);
+    }
+    showLeadDetail(detail, id, actor, email, { open, intent, focusStage });
+  }
+
+  function showLeadUnavailable(focusStage) {
+    clearGuidance();
+    state.resumeDetail = null;
+    state.detail = null;
+    $("detailTitle").textContent = "Record unavailable";
+    $("detailBody").replaceChildren(fragment(el("p", { "class": "empty", "role": "alert" }, "Record unavailable.")));
+    if (!focusStage) $("detailTitle").focus({ preventScroll: true });
+  }
+
+  function showLeadDetailFailure(error, epoch, focusStage) {
+    if (epoch !== state.detailEpoch) return;
+    if (error?.status === 404 || error?.code === "not_found" || error?.code === "lead_not_found") {
+      showLeadUnavailable(focusStage);
       return;
     }
-    if (state.detailId !== id || !$("leadDetail").open) return;
-    setCopyLinkStatus(COPY_LINK_DONE);
-    // eslint-disable-next-line no-restricted-syntax -- Single 2 s status, cleared on the next copy, lead change or close.
-    copyLinkTimer = setTimeout(() => setCopyLinkStatus(""), 2000);
+    if (authorizationFailure(error)) return;
+    clearGuidance(); state.detail = null;
+    const unreachable = error?.code === "network_error" || error?.code === "read_timeout";
+    $("detailBody").replaceChildren(fragment(el("p", { "class": "empty", "role": "alert" }, unreachable ? "Connection interrupted · reconnecting…" : "Lead details were refused.")));
+  }
+
+  function canShowLeadDetail(detail, id, allowMissing) {
+    return detail && detail.id === id && eligibleLead(detail) && (allowMissing || leadById(id));
+  }
+
+  function readLinkedLeadStep(id, current) {
+    return id === linkedLeadId && stepId
+      ? import("./live-client.js")
+        .then(({ createLiveClient }) => createLiveClient().getRelationshipNetwork({ step: stepId }))
+        .catch(error => {
+          if (current()) reportLeadFailure("read linked step", error);
+          return null;
+        })
+      : null;
+  }
+
+  function clearUnavailableDetail(allowMissing, viewMode, focusStage) {
+    if (allowMissing || viewMode === "beside" || viewMode === "page") {
+      showLeadUnavailable(focusStage);
+      return;
+    }
+    state.resumeDetail = null; closeDetailSilently(); state.detail = null;
+  }
+
+  function showLeadDetail(detail, id, actor, email, { open, intent, focusStage }) {
+    const unchanged = JSON.stringify(state.detail) === JSON.stringify(detail);
+    state.detail = detail;
+    if (!unchanged || !researchView) paintDetail(detail, intent);
+    focusLoadedLead(id, actor, email, { open, intent, focusStage });
+  }
+
+  function withFocusedLeadStep(detail, focusedStep) {
+    if (focusedStep?.id === stepId && focusedStep.party_id === detail.party_id && typeof focusedStep.what === "string") {
+      return { ...detail, focused_step: focusedStep };
+    }
+    return detail;
   }
 
   async function readDetail(id, { open = true, intent = null, resolvedDetail = null, focusStage = false, linkedEmail = null, viewMode = "native", allowMissing = false, updateUrl = false, trigger = null, savedTrigger = null } = {}) {
@@ -1018,116 +1466,56 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     if (open) state.historyError = null;
     if (!state.identityReady || (!lead && !allowMissing)) return;
     if (open && !intent) drawerEmailAttempted = false;
-    const showUnavailable = () => {
-      clearGuidance();
-      state.resumeDetail = null;
-      state.detail = null;
-      $("detailTitle").textContent = "Record unavailable";
-      $("detailBody").innerHTML = '<p class="empty" role="alert">Record unavailable.</p>';
-      if (!focusStage) $("detailTitle").focus({ preventScroll: true });
-    };
     if (open) {
-      const replacingBeside = $("leadDetail").open && detailMode === "beside" && viewMode === "beside";
-      if (updateUrl && (viewMode === "beside" || viewMode === "page")) {
-        setLeadUrl(id, viewMode, { replace: replacingBeside });
-      }
-      setCopyLinkStatus("");
-      clearGuidance();
-      state.resumeDetail = intent;
-      state.selectedId = id;
-      render();
-      selectDocRecord("lead", id);
-      state.detailId = id;
-      state.detail = null;
-      paintDetailFollowUp();
-      state.trigger = savedTrigger ?? focusIdentity(trigger ?? doc.activeElement);
-      $("detailTitle").textContent = lead ? leadTitle(lead) : "Loading record";
-      $("detailBody").innerHTML = '<p class="empty">Updating…</p>';
-      openDetailDialog(viewMode);
-      if (!focusStage) $("detailTitle").focus({ preventScroll: true });
-      reopenLastRecord?.refresh();
+      showDetailLoading(id, lead, { intent, viewMode, updateUrl, trigger, savedTrigger, focusStage });
     }
     const current = () => epoch === state.detailEpoch && actor === state.actor &&
       state.detailId === id && $("leadDetail").open;
-    const stepRead = id === linkedLeadId && stepId
-      ? import("./live-client.js")
-        .then(({ createLiveClient }) => createLiveClient().getRelationshipNetwork({ step: stepId }))
-        .catch(() => null)
-      : null;
+    const stepRead = readLinkedLeadStep(id, current);
     try {
       const response = resolvedDetail ? { detail: resolvedDetail } : await client.getLeadDetail(lead ?? { id });
       if (!current()) return;
-      if (!response.detail || response.detail.id !== id || !eligibleLead(response.detail) || (!allowMissing && !leadById(id))) {
-        if (allowMissing || viewMode === "beside" || viewMode === "page") {
-          showUnavailable();
-          return;
-        }
-        state.resumeDetail = null; closeDetailSilently(); state.detail = null; return;
+      if (!canShowLeadDetail(response.detail, id, allowMissing)) {
+        clearUnavailableDetail(allowMissing, viewMode, focusStage);
+        return;
       }
       validateLeadDetail(response.detail, id);
       if (resolvedDetail) publishDocRead("getLeadDetail", response, [lead ?? { id }]);
       selectDocRecord("lead", id);
       const email = linkedEmail && UUID.test(linkedEmail) ? linkedEmail.toLowerCase() : null;
-      let searchOlderEmail = Boolean(email);
-      const budgets = new Map(historyKinds.map(kind => [kind, createPageBudget({ document: doc })]));
-      // eslint-disable-next-line no-restricted-syntax -- Max 100 continuation reads per history kind.
-      for (;;) {
-        if (state.historyRequest) {
-          await state.historyRequest.done;
-          if (!current()) return;
-        }
-        const kind = historyKinds.find(kind => {
-          if (!response.detail[`${kind}_page`]?.has_more) return false;
-          const tail = intent?.historyTails[kind] ?? historyTail(open ? null : state.detail, kind);
-          const missing = target => target && !response.detail[kind].some(entry => entry[historyKeys[kind]] === target);
-          return missing(tail) || (kind === "correspondence" && searchOlderEmail && missing(email));
-        });
-        if (!kind) break;
-        const remaining = budgets.get(kind)();
-        if (kind === "correspondence" && remaining === 0) searchOlderEmail = false;
-        const older = await client.getLeadDetail(lead ?? { id }, { [`${kind}_cursor`]: response.detail[`${kind}_page`].next_cursor });
-        if (!current()) return;
-        if (!older.detail || !eligibleLead(older.detail)) { closeDetailSilently(); state.detail = null; return; }
-        validateLeadDetail(older.detail, id);
-        response.detail = appendHistory(response.detail, older.detail, kind);
-      }
-      const failedKind = state.historyError?.kind;
-      if (failedKind && !response.detail[`${failedKind}_page`]?.has_more) state.historyError = null;
-      let detail = response.detail;
-      if (stepRead) {
-        const focusedStep = (await stepRead)?.focused_step;
-        if (!current()) return;
-        if (focusedStep?.id === stepId && focusedStep.party_id === detail.party_id && typeof focusedStep.what === "string") {
-          detail = { ...detail, focused_step: focusedStep };
-        }
-      }
-      const unchanged = JSON.stringify(state.detail) === JSON.stringify(detail);
-      state.detail = detail;
-      if (!unchanged || !researchView) paintDetail(detail, intent);
-      const linkedEntry = open && !intent && id === linkedLeadId ? $("detailBody").querySelector("[data-linked-entry]") : null;
-      const emailEntry = email ? $("detailBody").querySelector(`.correspondence details[data-entry-key="${CSS.escape(email)}"]`) : null;
-      if (linkedEntry) linkedEntry.focus();
-      if (emailEntry) {
-        emailEntry.open = true;
-        emailEntry.querySelector("summary")?.focus();
-      } else if (!linkedEntry && open && !focusStage) {
-        $("detailTitle").focus({ preventScroll: true });
-      }
-      state.resumeDetail = null;
-      if (focusStage) $("detailStage").focus();
-      if ($("leadDetail").open && state.identityReady) void acknowledgeDrawerEmail(state.detail, actor);
+      await restoreAndShowLeadDetail(response, lead ?? { id }, { id, open, intent, email, current, stepRead, actor, focusStage });
     } catch (error) {
-      if (epoch !== state.detailEpoch) return;
-      if (error?.status === 404 || error?.code === "not_found" || error?.code === "lead_not_found") {
-        showUnavailable();
-        return;
-      }
-      if (authorizationFailure(error)) return;
-      clearGuidance(); state.detail = null;
-      const unreachable = error?.code === "network_error" || error?.code === "read_timeout";
-      $("detailBody").innerHTML = `<p class="empty" role="alert">${unreachable ? "Connection interrupted · reconnecting…" : "Lead details were refused."}</p>`;
+      showLeadDetailFailure(error, epoch, focusStage);
     }
   }
+  function paintStageReview(draft, detail, review, undo, updating, priorQuestion) {
+    const { actor, id, target, undoEventId } = draft;
+    if (review.question !== priorQuestion) {
+      draft.answer = !updating && review.question ? reviewAnswer(actor, id, target, undoEventId).read() : "";
+    }
+    draft.question = review.question;
+    state.proposal = { lead: detail, target, review, actor, undoEventId };
+    $("stageContext").replaceChildren(fragment([el("div", { "class": "stage-proposal" }, stageLabel(normalizedStage(detail)), " ", el("span", null, "→"), " ", stageLabel(target)), el("ul", { "class": "stage-evidence" },
+      review.evidence.length ? review.evidence.map(entry => el("li", null, el("b", null, summary(entry.summary)), " · ", shortDate(entry.occurred_at))) : el("li", null, "No supporting mail or calendar entry"),
+    )]));
+    if (!updating || review.question !== priorQuestion) {
+      $("stageQuestions").replaceChildren(fragment(review.question ? el("label", null, review.question, el("textarea", { "name": "answer", "required": "", "maxlength": "1000", "autofocus": "" })) : ""));
+      const input = $("stageQuestions").querySelector("textarea");
+      if (input) input.value = draft.answer;
+    }
+    for (const input of $("stageQuestions").querySelectorAll("textarea")) input.disabled = false;
+    $("saveStage").disabled = false; $("saveStage").textContent = undo ? "Restore stage" : target === "archived" ? "Archive lead" : `Confirm ${stageLabel(target)}`;
+    if (!updating || review.question !== priorQuestion) $("stageQuestions").querySelector("textarea")?.focus();
+  }
+
+  function validateReviewLead(detail, id, target, undoEventId) {
+    if (!canEditLead(detail) || detail.id !== id || !eligibleLead(detail) || reviewComplete(detail, target, undoEventId)) { state.proposal = null; $("stageDialog").close(); return; }
+    validateLeadDetail(detail, id);
+    const undo = undoEventId ? undoReview(detail) : null;
+    if (undoEventId && (undo?.stage_review.undo_event_id !== undoEventId || undo.stage !== target)) { $("stageDialog").close(); return; }
+    return { undo };
+  }
+
   async function openReview(id, target, { updating = false, undoEventId = null, draft = null } = {}) {
     const lead = leadById(id);
     if (!hasLeadVersion(lead) || !state.identityReady || state.writing || state.pending || reviewComplete(lead, target, undoEventId) || (!undoEventId && !FILTER_STAGES.some(([key]) => key === target))) return;
@@ -1142,31 +1530,17 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     state.reviewTarget = draft;
     const epoch = ++state.reviewEpoch, actor = state.actor;
     $("stageTitle").textContent = `Doc · ${leadTitle(lead)}`;
-    if (!updating) { $("stageContext").innerHTML = '<p class="empty">Checking correspondence…</p>'; $("stageQuestions").innerHTML = ""; $("stageDialog").showModal(); }
+    if (!updating) { $("stageContext").replaceChildren(fragment(el("p", { "class": "empty" }, "Checking correspondence…"))); $("stageQuestions").replaceChildren(); $("stageDialog").showModal(); }
     $("saveStage").disabled = true; $("stageError").hidden = true;
     try {
       const response = await client.getLeadDetail(lead);
       if (epoch !== state.reviewEpoch || actor !== state.actor || state.reviewTarget !== draft || !$("stageDialog").open) return;
       const detail = response.detail;
-      if (!canEditLead(detail) || detail.id !== id || !eligibleLead(detail) || reviewComplete(detail, target, undoEventId)) { state.proposal = null; $("stageDialog").close(); return; }
-      validateLeadDetail(detail, id);
-      const undo = undoEventId ? undoReview(detail) : null;
-      if (undoEventId && (undo?.stage_review.undo_event_id !== undoEventId || undo.stage !== target)) { $("stageDialog").close(); return; }
+      const checked = validateReviewLead(detail, id, target, undoEventId);
+      if (!checked) return;
+      const { undo } = checked;
       const review = undo ? { evidence: [], question: undo.question, reason: undo.stage_review.reason } : stageReview(detail, target);
-      if (review.question !== priorQuestion) {
-        draft.answer = !updating && review.question ? reviewAnswer(actor, id, target, undoEventId).read() : "";
-      }
-      draft.question = review.question;
-      state.proposal = { lead: detail, target, review, actor, undoEventId };
-      $("stageContext").innerHTML = `<div class="stage-proposal">${esc(stageLabel(normalizedStage(detail)))} <span>→</span> ${esc(stageLabel(target))}</div><ul class="stage-evidence">${review.evidence.map(entry => `<li><b>${esc(summary(entry.summary))}</b> · ${shortDate(entry.occurred_at)}</li>`).join("") || '<li>No supporting mail or calendar entry</li>'}</ul>`;
-      if (!updating || review.question !== priorQuestion) {
-        $("stageQuestions").innerHTML = review.question ? `<label>${esc(review.question)}<textarea name="answer" required maxlength="1000" autofocus></textarea></label>` : "";
-        const input = $("stageQuestions").querySelector("textarea");
-        if (input) input.value = draft.answer;
-      }
-      for (const input of $("stageQuestions").querySelectorAll("textarea")) input.disabled = false;
-      $("saveStage").disabled = false; $("saveStage").textContent = undo ? "Restore stage" : target === "archived" ? "Archive lead" : `Confirm ${stageLabel(target)}`;
-      if (!updating || review.question !== priorQuestion) $("stageQuestions").querySelector("textarea")?.focus();
+      paintStageReview(draft, detail, review, undo, updating, priorQuestion);
     } catch (error) {
       if (epoch !== state.reviewEpoch || authorizationFailure(error)) return;
       $("stageError").textContent = "Correspondence unavailable · reconnecting…"; $("stageError").hidden = false;
@@ -1184,6 +1558,18 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     state.pending = { ...intent, key: win.crypto.randomUUID(), actor: state.actor };
     return executePending();
   }
+  function canChangeEngagement(current, args) {
+    return canEditLead(current) && current.prospect_client_id === args.client_id &&
+      current.prospect_client_version === args.base_version;
+  }
+
+  function showChangedEngagementLead(args) {
+    const form = $("activateProspect");
+    if (form && state.detail?.prospect_client_id === args.client_id) form.elements.reason.value = args.reason;
+    state.commandFeedback = "This prospect changed. Review the current record and your kept reason before confirming again.";
+    paintCommandFeedback();
+  }
+
   async function executeEngagement(args) {
     if (!args || engagement.get(args.client_id, state.actor)?.sending || engagementChecks.has(args.client_id)) return;
     if (!engagement.get(args.client_id, state.actor)) {
@@ -1194,12 +1580,9 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
         const current = (await client.getLeadDetail(lead)).detail;
         validateLeadDetail(current, lead.id);
         if (state.actor !== args.expected_actor) return;
-        if (!canEditLead(current) || current.prospect_client_id !== args.client_id || current.prospect_client_version !== args.base_version) {
+        if (!canChangeEngagement(current, args)) {
           await refresh();
-          const form = $("activateProspect");
-          if (form && state.detail?.prospect_client_id === args.client_id) form.elements.reason.value = args.reason;
-          state.commandFeedback = "This prospect changed. Review the current record and your kept reason before confirming again.";
-          paintCommandFeedback();
+          showChangedEngagementLead(args);
           return;
         }
       } catch (error) {
@@ -1209,6 +1592,10 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
         return;
       } finally { engagementChecks.delete(args.client_id); }
     }
+    return sendEngagement(args);
+  }
+
+  async function sendEngagement(args) {
     const status = engagement.get(args.client_id, state.actor)?.request.status || args.status;
     state.commandFeedback = null;
     const operation = engagement(args, {
@@ -1237,6 +1624,56 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
       await refresh();
     } finally { paintCommandFeedback(); }
   }
+  function showChangedPendingLead() {
+    const message = "This lead changed. Review the current record before confirming again.";
+    state.commandFeedback = message;
+    $("stageError").textContent = message; $("stageError").hidden = false;
+    paintCommandFeedback();
+  }
+
+  function confirmPendingLead(pending, claim) {
+    clearReviewAnswer(pending);
+    if (claim?.lead_id === pending.lead.id && leadById(pending.lead.id)?.new_from_email) clearEmailBadge(pending.lead.id);
+    state.pending = null; state.commandFeedback = null; $("stageDialog").close();
+    $("moveAnnouncement").textContent = pending.kind === "link" ? "Client linked" : pending.kind === "claim" ? "Lead claimed" : pending.review.undo_event_id ? "Stage restored" : `Moved to ${stageLabel(pending.stage)}`;
+  }
+
+  function showLeadWriteFailure(error) {
+    const refusals = {
+      lead_not_claimable: "This lead is no longer available to claim. Reload to see its current status.",
+      lead_not_linkable: "This lead cannot be linked to a client now. Reload to see its current status.",
+      client_not_found: "That client could not be found. Reload and choose an existing client.",
+      client_not_suggested: "That client isn't one of this lead's matches. Reload and pick one of the suggested clients.",
+      account_changed: "Your account changed. Reload Leads before saving again."
+    };
+    const message = error.code === "unknown_outcome" ? "Confirmation pending · checking current stage…" :
+      ["version_conflict", "undo_changed"].includes(error.code) ? "Lead updated" : refusals[error.code] || "Change unavailable";
+    state.commandFeedback = message;
+    $("stageError").textContent = message; $("stageError").hidden = false;
+    paintCommandFeedback();
+  }
+
+  function currentPendingLead(pending, epoch) {
+    return epoch === state.epoch && state.pending === pending;
+  }
+
+  function canSendPendingLead(actor, pending) {
+    return actor && actor === pending.actor;
+  }
+
+  function pendingLeadAccountChanged(actor) {
+    if (!actor) { authorizationFailure({ code: "unauthorized" }); return; }
+    clearPrivateView();
+    state.actor = actor;
+    return refresh();
+  }
+
+  function recoverLeadWrite(error, mutationAttempted) {
+    if (mutationAttempted && error.code !== "unknown_outcome") state.pending = null;
+    showLeadWriteFailure(error);
+    if (error.code !== "unknown_outcome") state.writing = false;
+  }
+
   async function executePending() {
     if (state.writing || !state.pending) return;
     state.writing = true;
@@ -1247,21 +1684,21 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     try {
       const actor = await client.getActor();
       if (epoch !== state.epoch) return;
-      if (!actor) { authorizationFailure({ code: "unauthorized" }); return; }
-      if (actor !== pending.actor) { clearPrivateView(); state.actor = actor; await refresh(); return; }
+      if (!canSendPendingLead(actor, pending)) {
+        const refreshAccount = pendingLeadAccountChanged(actor);
+        if (refreshAccount) await refreshAccount;
+        return;
+      }
       // A review can remain open while a partner edits. Check the exact lead
       // once before sending; an unanswered write keeps its reviewed request.
       if (!pending.attempted) {
         const current = (await client.getLeadDetail(pending.lead)).detail;
-        if (epoch !== state.epoch || state.pending !== pending) return;
+        if (!currentPendingLead(pending, epoch)) return;
         validateLeadDetail(current, pending.lead.id);
         if (current.base_version !== pending.lead.base_version) {
           state.pending = null; state.writing = false;
           await refresh();
-          const message = "This lead changed. Review the current record before confirming again.";
-          state.commandFeedback = message;
-          $("stageError").textContent = message; $("stageError").hidden = false;
-          paintCommandFeedback();
+          showChangedPendingLead();
           return;
         }
         pending.attempted = true;
@@ -1272,28 +1709,12 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
       else if (pending.kind === "claim") claim = await client.claimLead(pending.lead, pending.key, pending.actor);
       else await client.recordStage(pending.lead, pending.stage, pending.review, pending.key, pending.actor);
       if (state.pending !== pending || state.actor !== actor) return;
-      clearReviewAnswer(pending);
-      if (claim?.lead_id === pending.lead.id && leadById(pending.lead.id)?.new_from_email) clearEmailBadge(pending.lead.id);
-      state.pending = null; state.commandFeedback = null; $("stageDialog").close();
-      $("moveAnnouncement").textContent = pending.kind === "link" ? "Client linked" : pending.kind === "claim" ? "Lead claimed" : pending.review.undo_event_id ? "Stage restored" : `Moved to ${stageLabel(pending.stage)}`;
+      confirmPendingLead(pending, claim);
       await refresh();
     } catch (error) {
       if (state.pending !== pending) return;
       if (authorizationFailure(error)) return;
-      if (mutationAttempted && error.code !== "unknown_outcome") state.pending = null;
-      const refusals = {
-        lead_not_claimable: "This lead is no longer available to claim. Reload to see its current status.",
-        lead_not_linkable: "This lead cannot be linked to a client now. Reload to see its current status.",
-        client_not_found: "That client could not be found. Reload and choose an existing client.",
-        client_not_suggested: "That client isn't one of this lead's matches. Reload and pick one of the suggested clients.",
-        account_changed: "Your account changed. Reload Leads before saving again."
-      };
-      const message = error.code === "unknown_outcome" ? "Confirmation pending · checking current stage…" :
-        ["version_conflict", "undo_changed"].includes(error.code) ? "Lead updated" : refusals[error.code] || "Change unavailable";
-      state.commandFeedback = message;
-      $("stageError").textContent = message; $("stageError").hidden = false;
-      paintCommandFeedback();
-      if (error.code !== "unknown_outcome") state.writing = false;
+      recoverLeadWrite(error, mutationAttempted);
       await refresh(); // Read only. An unknown write is never sent again automatically.
       paintCommandFeedback();
     } finally { state.writing = false; paintCommandFeedback(); }
@@ -1311,36 +1732,6 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     canReopen: () => state.identityReady && !state.pending && !state.writing,
     reopen: ({ id, trigger }) => {
       void readDetail(id, { viewMode: "beside", allowMissing: true, updateUrl: true, savedTrigger: trigger });
-    },
-  });
-  mountSavedListViews($("appTabsSlot") || $("refreshBoard").closest(".freshness"), {
-    feedbackAfter: $("leadBoardError"),
-    list: () => "leads",
-    actor: () => state.identityReady && state.board ? state.actor : null,
-    capture: () => new URLSearchParams(state.filters).toString(),
-    apply: (saved) => {
-      const params = new URLSearchParams(saved);
-      const leads = state.board.leads.filter(eligibleLead);
-      const allowed = {
-        reachability: [...new Set(leads.map(leadReachability).filter(Boolean))],
-        owner: ["unclaimed", ...leads.map(lead => lead.owner)],
-        stage: FILTER_STAGES.map(([key]) => key),
-        market: leads.map(marketKey),
-        specialty: leads.map(specialtyKey),
-      };
-      let omitted = false;
-      for (const [key, values] of Object.entries(allowed)) {
-        const value = params.get(key) || "";
-        const available = !value || values.includes(value);
-        state.filters[key] = available ? value : "";
-        omitted ||= !available;
-      }
-      const quiet = params.get("quiet") === "true";
-      state.filters.quiet = quiet && Boolean(state.quiet?.rows);
-      state.filters.search = params.get("search") || "";
-      $("leadSearch").value = state.filters.search;
-      render();
-      return omitted || (quiet && !state.filters.quiet);
     },
   });
   $("reachabilityFilter")?.addEventListener("change", event => { state.filters.reachability = event.target.value; render(); });
@@ -1381,8 +1772,6 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
   doc.fonts?.ready.then(foldMarkets);
   $("refreshBoard").addEventListener("click", () => { refresh(); });
   $("checkDetailPending").addEventListener("click", executePending);
-  $("copyLeadLink").addEventListener("click", () => { void copyLeadLink(); });
-  $("leadDetail").addEventListener("close", () => setCopyLinkStatus(""));
   const closeDetailFromUser = () => {
     if (!$("leadDetail").open) return;
     if (!closingSilently && !closingFromPopstate && parseLeadRoute(win.location.search)) {
@@ -1392,24 +1781,28 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
   };
   $("closeDetail").addEventListener("click", closeDetailFromUser);
   $("closeStage").addEventListener("click", () => $("stageDialog").close());
+  function retireLeadDetail() {
+    const closedId = state.detailId;
+    const closedMode = detailMode;
+    const closedTrigger = state.trigger;
+    detailMode = null;
+    delete $("leadDetail").dataset.view;
+    delete doc.body.dataset.leadView;
+    clearGuidance(); disposeLeadSinceLastVisit(); ++state.detailEpoch; if (state.detailId) state.resumeDetail = null; state.detailId = null; state.detail = null;
+    if (closedId && !closingSilently && closedMode !== "page") {
+      reopenLastRecord?.remember({ id: closedId, trigger: closedTrigger }, "leads");
+    }
+    if (!closingSilently && !closingFromPopstate && parseLeadRoute(win.location.search)) {
+      setLeadUrl(null, null, { replace: true });
+    }
+    closingFromPopstate = false;
+  }
+
   for (const id of ["leadDetail", "stageDialog"]) onDialogClosed($(id), () => {
     if (id === "leadDetail" && switchingDialog) return;
     if (id === "stageDialog") { ++state.reviewEpoch; state.reviewTarget = null; state.proposal = null; }
     else {
-      const closedId = state.detailId;
-      const closedMode = detailMode;
-      const closedTrigger = state.trigger;
-      detailMode = null;
-      delete $("leadDetail").dataset.view;
-      delete doc.body.dataset.leadView;
-      setCopyLinkStatus(""); clearGuidance(); disposeLeadSinceLastVisit(); ++state.detailEpoch; if (state.detailId) state.resumeDetail = null; state.detailId = null; state.detail = null;
-      if (closedId && !closingSilently && closedMode !== "page") {
-        reopenLastRecord?.remember({ id: closedId, trigger: closedTrigger }, "leads");
-      }
-      if (!closingSilently && !closingFromPopstate && parseLeadRoute(win.location.search)) {
-        setLeadUrl(null, null, { replace: true });
-      }
-      closingFromPopstate = false;
+      retireLeadDetail();
     }
     paintCommandFeedback();
     reopenLastRecord?.refresh();
@@ -1459,6 +1852,12 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     command({ kind: "stage", lead: p.lead, stage: p.target, review: p.undoEventId ? undoReview(p.lead, answer).stage_review : { reason: p.review.reason || answer,
       evidence_ids: p.review.evidence.map(entry => entry.id), ...(answer ? { human_quote: answer } : {}) } });
   });
+  function clickLeadAction(action) {
+    if (action.hasAttribute("data-undo")) { const lead = state.detail, review = lead && undoReview(lead); if (review) openReview(lead.id, review.stage, { undoEventId: review.stage_review.undo_event_id }); return; }
+    if (action.hasAttribute("data-link")) { const lead = state.detail; if (lead) command({ kind: "link", lead, clientId: action.dataset.clientId }); return; }
+    if (action.hasAttribute("data-claim")) { const lead = $("leadDetail").contains(action) ? state.detail : leadById(action.dataset.claim); if (lead) command({ kind: "claim", lead }); }
+  }
+
   function clickLead(event) {
     if (event.target.closest(".directory-select")) return;
     const step = event.target.closest("[data-lane-step]"); if (step) { scrollLanes(Number(step.dataset.laneStep)); return; }
@@ -1467,9 +1866,8 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     if (expand) { const key = expand.dataset.expandStage; if (expandedStages.has(key)) expandedStages.delete(key); else expandedStages.add(key); render(); return; }
     const reachOut = event.target.closest("[data-reach-out]");
     if (reachOut) { void openOutreach(reachOut.dataset.reachOut); return; }
-    const undo = event.target.closest("[data-undo]"); if (undo) { const lead = state.detail, review = lead && undoReview(lead); if (review) openReview(lead.id, review.stage, { undoEventId: review.stage_review.undo_event_id }); return; }
-    const link = event.target.closest("[data-link]"); if (link) { const lead = state.detail; if (lead) command({ kind: "link", lead, clientId: link.dataset.clientId }); return; }
-    const claim = event.target.closest("[data-claim]"); if (claim) { const lead = $("leadDetail").contains(claim) ? state.detail : leadById(claim.dataset.claim); if (lead) command({ kind: "claim", lead }); return; }
+    const action = event.target.closest("[data-undo]") || event.target.closest("[data-link]") || event.target.closest("[data-claim]");
+    if (action) { clickLeadAction(action); return; }
     const card = event.target.closest("[data-lead-id]"); if (card && !event.target.closest("[data-drag-handle]")) readDetail(card.dataset.leadId);
   }
   $("detailBody").addEventListener("click", clickLead);
@@ -1498,7 +1896,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
           quickMenuStatus.textContent = "";
           try {
             await win.navigator.clipboard.writeText(leadLink(id));
-            quickMenuStatus.textContent = COPY_LINK_DONE;
+            quickMenuStatus.textContent = "Link copied";
           } catch {
             quickMenuStatus.textContent = "Could not copy link.";
           }
@@ -1575,23 +1973,40 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
   win.addEventListener("pagehide", retireDetail);
   render();
   let disposed = false;
+  // The map loads on its first opening and is kept; later clicks only show or hide it.
+  let territoryLoaded = false;
+  function showTerritoryMap(open) {
+    const button = $("showTerritory");
+    button.setAttribute("aria-expanded", String(open));
+    button.textContent = open ? "Hide territory" : "Show territory";
+    $("territoryMap").hidden = !open;
+  }
   $("showTerritory").addEventListener("click", async () => {
-    if (disposed) return;
     const button = $("showTerritory"), root = $("territoryMap");
+    if (disposed || button.disabled) return;
+    if (territoryLoaded) {
+      const open = root.hidden;
+      showTerritoryMap(open);
+      // A map drawn while hidden has no size, so it measures again on showing.
+      if (open) state.map?.resize();
+      return;
+    }
     button.disabled = true; button.textContent = "Loading territory…";
     button.setAttribute("aria-expanded", "true"); root.hidden = false;
     try {
       const map = await mapFactory(root, readDetail, { describeLead: id => leadTitle(leadById(id) || {}) });
       if (disposed) { map.dispose(); return; }
-      state.map = map; button.hidden = true;
+      state.map = map;
       if (!state.drag && !touch) render();
     } catch {
       if (disposed) return;
-      button.hidden = true;
-      root.innerHTML = '<p class="empty" role="status">Map unavailable. Use the Market filter to find leads.</p>';
+      root.replaceChildren(fragment(el("p", { "class": "empty", "role": "status" }, "Map unavailable. Use the Market filter to find leads.")));
     }
-  }, { once: true });
+    territoryLoaded = true; button.disabled = false;
+    showTerritoryMap(true);
+  });
   function suspendPrivateView() {
+    inquiries.clear();
     emailAcknowledgements.clear();
     outreachKeys.clear(); outreach = null;
     clearQuiet();
@@ -1622,13 +2037,13 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     refresh: async () => { if (shouldRefresh() && await refresh() === false) throw new Error("Lead board read failed"); },
   });
   const auto = mountAutoRefresh({
-    document: doc, window: win, refresh: liveRefresh.refresh, shouldRefresh,
+    document: doc, window: win, refresh: liveRefresh.refresh, shouldRefresh, periodic: false,
     onResume: () => { suspendPrivateView(); liveRefresh.invalidate(); },
   });
   const resume = () => { if (doc.visibilityState === "hidden") { clearQuiet(); clearResearch(); pageDocContext?.clear(); stopTouch(); state.identityReady = false; ++state.epoch; ++state.detailEpoch; ++state.reviewEpoch; render(); } };
   // eslint-disable-next-line no-restricted-syntax -- Hidden-state events only clear lead identity, document context, and drag state; they perform no HTTP reads.
   doc.addEventListener("visibilitychange", resume);
   auto.refresh();
-  return { state, refresh, openReview, readDetail, dispose() { if (disposed) return; disposed = true; invalidatePrivateView(); disposeLeadSinceLastVisit(); reopenLastRecord?.dispose(); unbindQuickMenu(); boardResize?.disconnect(); liveRefresh.dispose(); auto.dispose(); phoneLeads?.removeEventListener("change", onPhoneChange); doc.removeEventListener("keydown", onNonModalEscape); win.removeEventListener("popstate", onPopstate); win.removeEventListener("doctorcre-session-invalidated", disposeLeadSinceLastVisit); win.removeEventListener("doctorcre-session-invalidated", invalidatePrivateView); state.map?.dispose(); win.removeEventListener("pagehide", retireDetail); doc.removeEventListener("visibilitychange", resume); } };
+  return { state, refresh, openReview, readDetail, dispose() { if (disposed) return; disposed = true; invalidatePrivateView(); inquiries.dispose(); disposeLeadSinceLastVisit(); reopenLastRecord?.dispose(); unbindQuickMenu(); boardResize?.disconnect(); liveRefresh.dispose(); auto.dispose(); phoneLeads?.removeEventListener("change", onPhoneChange); doc.removeEventListener("keydown", onNonModalEscape); win.removeEventListener("popstate", onPopstate); win.removeEventListener("doctorcre-session-invalidated", disposeLeadSinceLastVisit); win.removeEventListener("doctorcre-session-invalidated", invalidatePrivateView); state.map?.dispose(); win.removeEventListener("pagehide", retireDetail); doc.removeEventListener("visibilitychange", resume); } };
 }
 if (typeof document !== "undefined" && document.getElementById("leadBoard")) mountLeadsWorkspace();
