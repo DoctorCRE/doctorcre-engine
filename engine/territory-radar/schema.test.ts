@@ -93,9 +93,12 @@ async function radarSchema(db: pg.Client) {
 	};
 }
 
-test("Territory Radar migration commits once, rolls back on repeat, and with the Wave 2 seed matches the fresh schema", async () => {
+test("Territory Radar migration commits once, rolls back on repeat, and with the Wave 2 seed and Triumph proposals update matches the fresh schema", async () => {
 	const migration = await readSchema("add-territory-radar.sql");
 	const wave2 = await readSchema("seed-territory-radar-wave2.sql");
+	const triumph = await readSchema(
+		"update-territory-radar-triumph-proposals.sql",
+	);
 	const schema = pinnedSchema();
 	const template = process.env.TEST_SNAPSHOT;
 	assert.ok(template, "Run npm run check");
@@ -164,9 +167,20 @@ test("Territory Radar migration commits once, rolls back on repeat, and with the
 
 		await prior.db.query(wave2);
 		const seeded = await sourceRows(prior.db);
-		assert.deepEqual(seeded, await sourceRows(fresh.db));
+		const unchanged = ({ id }: { id: string }) =>
+			id !== "html-triumph-gulf-coast";
+		assert.deepEqual(
+			seeded.filter(unchanged),
+			(await sourceRows(fresh.db)).filter(unchanged),
+		);
 		await prior.db.query(wave2);
 		assert.deepEqual(await sourceRows(prior.db), seeded);
+
+		await prior.db.query(triumph);
+		const updated = await sourceRows(prior.db);
+		assert.deepEqual(updated, await sourceRows(fresh.db));
+		await prior.db.query(triumph);
+		assert.deepEqual(await sourceRows(prior.db), updated);
 	} finally {
 		await prior.cleanup();
 	}
@@ -234,7 +248,10 @@ test("the source seed enables 61 sources by adapter and every gated source stays
 		};
 		assert.ok(matches("html-pensacola-dib", "/news/some-story"));
 		assert.ok(!matches("html-pensacola-dib", "/news/p2"));
-		assert.ok(matches("html-triumph-gulf-coast", "/meeting-documents/5817/"));
+		assert.ok(matches("html-triumph-gulf-coast", "/proposal-details/4102/"));
+		assert.ok(
+			!matches("html-triumph-gulf-coast", "/proposals/board-approved-grants/"),
+		);
 		assert.ok(
 			!matches("html-triumph-gulf-coast", "/wp-content/favicon-32x32.png"),
 		);

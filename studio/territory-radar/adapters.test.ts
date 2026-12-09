@@ -399,6 +399,41 @@ test("Index and SHPDA readers emit matching links and SHPDA uses HTTP only", asy
 	);
 });
 
+test("Index reader collapses a page linked twice into one signal with the longer title", async () => {
+	const index = {
+		...sourceDefaults,
+		id: "example-proposals",
+		name: "Example grant proposals",
+		adapter: "html-index",
+		url: "https://records.example.test/proposals/",
+		params: { link_pattern: "/proposal-details/\\d+/?" },
+	} satisfies RadarSource;
+	const { http } = recordedHttp(
+		() =>
+			new Response(`<table>
+				<tr><td><a href="/proposal-details/4102/">321</a></td>
+					<td><a href="/proposal-details/4102/" class="table-appname">Example County School District - Career Training Expansion</a></td></tr>
+				<tr><td><a href="/proposal-details/4103/">322</a></td>
+					<td><a href="/proposal-details/4103/">Example Harbor Marina Upgrade</a></td></tr>
+				<tr><td><a href="/proposal-details/4104/">Example Airport Hangar Project</a></td>
+					<td><a href="/proposal-details/4104/">323</a></td></tr>
+			</table>`),
+	);
+	const { status, signals } = await readHtmlIndexSource(index, http);
+	assert.equal(status, "ok");
+	assert.deepEqual(
+		signals.map(({ external_id, title }) => ({ external_id, title })),
+		[
+			[4102, "Example County School District - Career Training Expansion"],
+			[4103, "Example Harbor Marina Upgrade"],
+			[4104, "Example Airport Hangar Project"],
+		].map(([id, title]) => ({
+			external_id: `https://records.example.test/proposal-details/${id}/`,
+			title: String(title),
+		})),
+	);
+});
+
 test("Collector blocks gated hosts, backs off once on 429, and spaces same-host requests", async () => {
 	const secondFeed = {
 		...feedSource,
