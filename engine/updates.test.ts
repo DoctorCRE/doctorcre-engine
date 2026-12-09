@@ -174,7 +174,7 @@ function versionLookups(node: PlanNode): number[] {
 	return (node.Plans ?? []).flatMap(versionLookups);
 }
 
-test("Updates reads history for the page and the badge runs only the unread count", async (t) => {
+test("Updates reads history once for the page and the badge runs only the unread count", async (t) => {
 	await fixture.db.query(`begin;
 		set local engine.job = 'old_system';
 		insert into home_update (user_id, deal_id, what)
@@ -253,7 +253,7 @@ test("Updates reads history for the page and the badge runs only the unread coun
 	const [feed, ...counts] = plans;
 	assert.ok(feed);
 	assert.equal(feed.Plan["Actual Rows"], 101);
-	assert.deepEqual(versionLookups(feed.Plan), [101, 101]);
+	assert.deepEqual(versionLookups(feed.Plan), [1, 1]);
 	for (const { Plan } of counts) {
 		assert.equal(Plan["Node Type"], "Aggregate");
 		assert.equal(Plan["Actual Rows"], 1);
