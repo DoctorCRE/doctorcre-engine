@@ -254,7 +254,7 @@ test("Vendors side panel defers Since last visit until visible (Q08)", async (t)
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 
-  await page.goto(`${server.origin}/vendors?mode=live`);
+  await page.goto(`${server.origin}/vendors?mode=live&all=true`);
   await expect(page.locator(".record-row").first()).toBeVisible();
   assert.deepEqual(vendorVisitCalls, [], "Hidden Vendors record panel must not fetch or ack visits");
 

@@ -238,17 +238,9 @@ async function selectRecord(page: Page, name: string, width: number) {
 }
 
 async function routeVendorResults(page: Page, roster = vendorRoster()) {
-  await page.route("**/api/v1/business/vendors**", (route) => {
-    const payload = directoryFixture(route.request().url(), { roster });
-    if (Array.isArray(payload.rows)) {
-      for (const row of payload.rows) row.revision = "11";
-    }
-    return route.fulfill({ json: payload });
-  });
-  await page.route("**/api/engine/vendors/selection", (route) => {
-    const intent: Request = route.request().postDataJSON();
-    return route.fulfill({ json: { status: "saved", id: intent.id, revision: "12", undoable: true } });
-  });
+  await page.route("**/api/v1/business/vendors**", (route) =>
+    route.fulfill({ json: directoryFixture(route.request().url(), { roster }) }),
+  );
 }
 
 for (const [width, theme] of [
@@ -523,200 +515,10 @@ for (const [width, theme] of [
     assert.equal(await page.locator("html").getAttribute("data-theme"), theme);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   });
-
-  test(`Mounted Vendors keeps the table usable after 20 results at ${width}px in ${theme}`, async (t) => {
-    const browser = await chromium.launch();
-    t.after(() => browser.close());
-    const page = await browser.newPage({ viewport: { width, height: width === 390 ? 844 : 900 } });
-    await directoryPage(page, theme);
-    await routeLeads(page, { actor: "joe" });
-    await routeVendorResults(page);
-
-    await page.goto("http://localhost/vendors?all=true&sort=name&mode=live");
-    const table = page.locator(".list-region");
-    const tableTop = () =>
-      table.evaluate(
-        (element) =>
-          element.getBoundingClientRect().top + (element.closest(".app-layout-main")?.scrollTop ?? 0) + window.scrollY,
-      );
-    await page.getByText("Demo Partner 01", { exact: true }).waitFor();
-    const initialTop = await tableTop();
-    for (let n = 1; n <= 20; n++) await selectRecord(page, `Demo Partner ${String(n).padStart(2, "0")}`, width);
-    const toggle = page.getByRole("button", { name: "Group selection", exact: true });
-    if (width === 390) await toggle.tap();
-    else await toggle.click();
-    await page.getByLabel("Relationship for selected vendors").selectOption("core");
-    await page.getByRole("button", { name: "Set relationship for selected vendors" }).click();
-    await page
-      .getByRole("dialog", { name: "Review Set relationship" })
-      .getByRole("button", { name: "Set relationship", exact: true })
-      .click();
-
-    const results = page.getByRole("list", { name: "Selection results" });
-    const undo = results.getByRole("button", { name: "Undo", exact: true });
-    await undo.nth(19).waitFor();
-    await page.getByText("0 selected", { exact: true }).waitFor();
-    assert.equal(await undo.count(), 20);
-    if (width === 1440) {
-      assert.equal(await tableTop(), initialTop);
-    } else {
-      await results.focus();
-      await page.keyboard.press("Escape");
-      await expect(toggle).toBeFocused();
-      await expect(results).toBeHidden();
-      const hitTarget = await toggle.boundingBox();
-      assert.ok(hitTarget && hitTarget.height >= 44);
-      await toggle.press("Enter");
-      const button = await undo.last().boundingBox();
-      assert.ok(button && button.height >= 44);
-      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-    }
-    if (width === 390) await undo.last().tap();
-    else await undo.last().click();
-    await results.getByText("Undone", { exact: true }).waitFor();
-  });
-
-  test(`Mounted Vendors reviews paged selections and undoes a ruling at ${width}px in ${theme}`, async (t) => {
-    const browser = await chromium.launch();
-    t.after(() => browser.close());
-    const page = await browser.newPage({ viewport: { width, height: width === 390 ? 844 : 900 } });
-    await directoryPage(page, theme);
-    await routeLeads(page, { actor: "joe" });
-    const roster = vendorRoster();
-    const first = roster.rows[0];
-    assert.ok(first);
-    first.recorded_disposition = "avoid";
-    const prior = {
-      level: first.relationship_level,
-      ruling: first.recorded_disposition,
-      reason: "Example prior reason",
-    };
-    let reason = prior.reason;
-    let revision = "71";
-    await page.route("**/api/v1/business/vendors**", (route) => {
-      const payload = directoryFixture(route.request().url(), { roster });
-      if (Array.isArray(payload.rows)) {
-        for (const row of payload.rows) row.revision = row.id === first.id ? revision : "81";
-      } else if (payload.record && typeof payload.record === "object") {
-        Object.assign(payload.record, { revision, party_id: first.id });
-      }
-      return route.fulfill({ json: payload });
-    });
-    const ordinary: unknown[] = [];
-    await page.route(`**/api/engine/parties/${first.id}`, (route) =>
-      route.fulfill({
-        json: {
-          vendor: {
-            relationship_level: first.relationship_level,
-            disposition: first.recorded_disposition,
-            disposition_reason: reason,
-            is_target: first.is_target,
-          },
-        },
-      }),
-    );
-    await page.route(`**/api/engine/vendors/${first.id}`, (route) => {
-      const { idempotency_key: _key, ...body } = route.request().postDataJSON();
-      ordinary.push(body);
-      first.recorded_disposition = "active";
-      first.relationship_level = 3;
-      reason = "";
-      revision = "74";
-      return route.fulfill({ json: { party_id: first.id } });
-    });
-    const writes: Request[] = [];
-    await page.route("**/api/engine/vendors/selection", async (route) => {
-      assert.equal(await route.request().headerValue("x-carr-csrf"), token);
-      const intent: Request = route.request().postDataJSON();
-      writes.push(intent);
-      if (intent.id !== first.id)
-        return route.fulfill({ json: { status: "refused", message: "Use the vendor card." } });
-      if (intent.revision !== revision)
-        return route.fulfill({ json: { status: "changed", message: "Refresh and review." } });
-      first.recorded_disposition = intent.kind === "undo" ? prior.ruling : "parked";
-      first.relationship_level = prior.level;
-      reason = intent.kind === "undo" ? prior.reason : (intent.action?.reason ?? "");
-      revision = intent.kind === "undo" ? "73" : "72";
-      return route.fulfill({ json: { status: "saved", id: first.id, revision, undoable: intent.kind === "save" } });
-    });
-
-    await page.goto("http://localhost/vendors?all=true&sort=name&mode=live");
-    await selectRecord(page, "Demo Partner 01", width);
-    await page.locator("#scrollSentinel").scrollIntoViewIfNeeded();
-    await selectRecord(page, "Demo Partner 26", width);
-    assert.equal(await page.getByRole("checkbox", { name: "Select Demo Partner 01", exact: true }).isChecked(), true);
-    await page.locator("#searchInput").fill("Demo Partner 01");
-    await page.getByText("1 vendor", { exact: false }).first().waitFor();
-    const toggle = page.getByRole("button", { name: "Group selection", exact: true });
-    await toggle.click();
-    await page.getByLabel("Relationship for selected vendors").selectOption("parked");
-    await page.getByLabel("Reason for selected vendors").fill("Example ruling reason");
-    await page.getByRole("button", { name: "Set relationship for selected vendors" }).click();
-    const review = page.getByRole("dialog", { name: "Review Set relationship" });
-    await review.getByText("1 selected record is hidden").waitFor();
-    assert.deepEqual(
-      await review
-        .getByRole("listitem")
-        .evaluateAll((items) => items.map((item) => [item.dataset.recordId, item.dataset.revision])),
-      [
-        [vendorId(1), "71"],
-        [vendorId(26), "81"],
-      ],
-    );
-    await review.getByRole("button", { name: "Set relationship", exact: true }).click();
-    const result = page.getByRole("list", { name: "Selection results" });
-    const saved = result.getByRole("listitem").filter({ hasText: "Demo Partner 01" });
-    const undo = saved.getByRole("button", { name: "Undo", exact: true });
-    await undo.waitFor();
-    await result.getByText("Refused", { exact: true }).waitFor();
-    await page.getByText("1 selected", { exact: true }).waitFor();
-    assert.equal(first.recorded_disposition, "parked");
-    assert.equal(reason, "Example ruling reason");
-    await page.locator(".row-name").getByText("Demo Partner 01", { exact: true }).waitFor();
-    await page.locator(`[data-record-id="${first.id}"] .row-name[data-relationship="parked"]`).waitFor();
-    await undo.click();
-    await saved.getByText("Undone", { exact: true }).waitFor();
-    const original = writes.find((write) => write.kind === "save" && write.id === first.id);
-    assert.ok(original);
-    assert.deepEqual(original.action, {
-      kind: "set-relationship",
-      relationship: "parked",
-      reason: "Example ruling reason",
-    });
-    const inverse = writes.at(-1);
-    assert.equal(inverse?.revision, "72");
-    assert.equal(inverse?.id, first.id);
-    assert.equal(inverse?.saveKey, original.key);
-    assert.notEqual(inverse?.key, original.key);
-    assert.deepEqual({ level: first.relationship_level, ruling: first.recorded_disposition, reason }, prior);
-    await page.locator(`[data-record-id="${first.id}"] .row-name[data-relationship="avoid"]`).waitFor();
-    await page
-      .getByRole("dialog", { name: "Group selection" })
-      .getByRole("button", { name: "Close", exact: true })
-      .click();
-    await expect(toggle).toBeFocused();
-    await page.locator(`[data-record-id="${first.id}"]`).click();
-    await page.locator("#recordTitle").getByText("Demo Partner 01", { exact: true }).waitFor();
-    await page.locator(".rel-reason").getByText(prior.reason, { exact: true }).waitFor();
-    await page.locator('.rel-button[data-relationship="avoid"]').click();
-    await page.getByRole("button", { name: "Core", exact: true }).click();
-    await page.locator(`[data-record-id="${first.id}"] .row-name[data-relationship="core"]`).waitFor();
-    assert.deepEqual(ordinary, [
-      {
-        ...(prior.level !== 3 && { relationship_level: { from: prior.level, to: 3 } }),
-        disposition: { from: "avoid", to: null },
-        disposition_reason: { from: prior.reason, to: null },
-      },
-    ]);
-    await page.keyboard.press("Escape");
-    await page.locator("#recordPanel").waitFor({ state: "hidden" });
-    assert.equal(await page.locator("html").getAttribute("data-theme"), theme);
-    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-  });
 }
 
 for (const theme of ["light", "dark"] as const) {
-  test(`Banking keeps 11 whole vendor rows with Territories and Filter on one row and 20 results in ${theme}`, async (t) => {
+  test(`Banking keeps 11 whole vendor rows with Territories and Filter on one row in ${theme}`, async (t) => {
     const browser = await chromium.launch();
     t.after(() => browser.close());
     const page = await browser.newPage({ viewport: { width: 1280, height: 640 } });
@@ -773,83 +575,13 @@ for (const theme of ["light", "dark"] as const) {
           .map((button) => button.textContent?.trim()),
       );
     await expect(filters).toHaveCount(2);
-    await selectRecord(page, "Demo Partner 01", 1280);
-    assert.deepEqual(await obscuredFilters(), [], "selecting a vendor keeps every filter clickable");
-    assert.deepEqual(await obscuredFacts(), [], "selecting a vendor keeps all 11 rows readable");
-
-    const toggle = page.getByRole("button", { name: "Group selection", exact: true });
-    const tray = page.getByRole("dialog", { name: "Group selection" });
-    const relationship = tray.getByLabel("Relationship for selected vendors");
-    const submit = tray.getByRole("button", { name: "Set relationship for selected vendors" });
-    const review = page.getByRole("dialog", { name: "Review Set relationship" });
-    await toggle.click();
-    await relationship.selectOption("core");
-    await submit.click();
-    await review.getByRole("button", { name: "Cancel" }).click();
-    await expect(submit).toBeFocused();
-    await submit.click();
-    await review.getByRole("button", { name: "Remove Demo Partner 01" }).click();
-    await review.getByRole("button", { name: "Cancel" }).click({ timeout: 3_000 });
-    await tray.getByRole("button", { name: "Close", exact: true }).click();
-    await expect(toggle).toBeHidden();
-
-    await selectRecord(page, "Demo Partner 01", 1280);
-    for (let n = 3; n <= 39; n += 2) await selectRecord(page, `Demo Partner ${String(n).padStart(2, "0")}`, 1280);
-    await table.evaluate((element) => {
-      element.scrollTop = 0;
-    });
-    assert.deepEqual(await obscuredFilters(), [], "a full selection keeps every filter clickable");
-    assert.deepEqual(await obscuredFacts(), [], "a full selection keeps all 11 rows readable");
-
-    await toggle.press("Space");
-    await relationship.focus();
-    for (const key of ["Shift+Tab", "Tab"]) {
-      for (let n = 0; n < 8; n++) {
-        await page.keyboard.press(key);
-        assert.equal(
-          await tray.evaluate(
-            (dialog) => dialog.contains(document.activeElement) || document.activeElement === document.body,
-          ),
-          true,
-          `${key} keeps focus off the workspace behind Group selection`,
-        );
-      }
-    }
-    await relationship.selectOption("core");
-    await submit.click();
-    await review.getByRole("button", { name: "Set relationship", exact: true }).click();
-
-    const results = page.getByRole("list", { name: "Selection results" });
-    await results.getByRole("button", { name: "Undo", exact: true }).nth(19).waitFor();
-    await page.getByText("0 selected", { exact: true }).waitFor();
-    await table.evaluate((element) => {
-      element.scrollTop = 0;
-    });
-    assert.equal(await wholeRows(), initialRows, "the results tray takes no height from the table");
-    await page.keyboard.press("Escape");
-    await expect(tray).toBeHidden();
-    await expect(toggle).toBeFocused();
-    assert.deepEqual(await obscuredFilters(), [], "Escape restores access to every filter");
-    assert.deepEqual(await obscuredFacts(), [], "Escape reveals all 11 rows' facts");
-    assert.equal(await wholeRows(), initialRows, "collapsing the results takes no height from the table");
-    await toggle.press("Enter");
-    const undo = results.getByRole("button", { name: "Undo", exact: true });
-    await expect(undo).toHaveCount(20);
-    await undo.last().focus();
-    await page.keyboard.press("Enter");
-    await expect(results.getByText("Undone", { exact: true })).toBeVisible();
-    await tray.getByRole("button", { name: "Close", exact: true }).click();
-    await expect(toggle).toBeFocused();
-    assert.deepEqual(await obscuredFilters(), [], "Close restores access to every filter");
-    assert.deepEqual(await obscuredFacts(), [], "Close reveals all 11 rows' facts");
-    await selectRecord(page, "Demo Partner 21", 1280);
-    await expect(tray).toBeHidden();
-    await toggle.click();
-    await expect(tray.getByText("1 selected", { exact: true })).toBeVisible();
+    assert.deepEqual(await obscuredFilters(), [], "every filter is clickable");
+    assert.deepEqual(await obscuredFacts(), [], "all 11 rows are readable");
+    assert.equal(await page.locator('#listRegion input[type="checkbox"]').count(), 0, "vendor rows have no checkboxes");
   });
 }
 
-test("Duplicate-email Open from Clients reaches the live Vendors table with group selection", async (t) => {
+test("Duplicate-email Open from Clients reaches the live Vendors table without row checkboxes", async (t) => {
   const server = await ownedServer();
   t.after(() => server.stop());
   const browser = await chromium.launch();
@@ -892,28 +624,10 @@ test("Duplicate-email Open from Clients reaches the live Vendors table with grou
   await panel.getByRole("heading", { name: "Demo Partner 01" }).waitFor({ timeout: 5_000 });
   // Closing the vendor leaves the Vendors table on All.
   await page.locator("#recordClose").click();
-  await page.waitForURL((url) => url.pathname === "/vendors" && !url.searchParams.has("record"));
-
+  await page.waitForURL(
+    (url) => url.pathname === "/vendors" && url.searchParams.get("all") === "true" && !url.searchParams.has("record"),
+  );
   const rows = page.locator(".record-row");
-  const expectSelectionOnEveryRow = async () => {
-    await expect
-      .poll(() =>
-        rows.evaluateAll((rendered) => ({
-          enoughRows: rendered.length >= 25,
-          invalidRows: rendered.filter((row) => {
-            const checkboxes = row.parentElement?.querySelectorAll('input[type="checkbox"]');
-            const name = row.querySelector(".row-name")?.textContent;
-            return (
-              !name?.startsWith("Demo Partner ") ||
-              checkboxes?.length !== 1 ||
-              checkboxes[0]?.getAttribute("aria-label") !== `Select ${name}`
-            );
-          }).length,
-        })),
-      )
-      .toEqual({ enoughRows: true, invalidRows: 0 });
-  };
-  await expectSelectionOnEveryRow();
-  await page.goto(`${server.url}/vendors?all=true&mode=live`);
-  await expectSelectionOnEveryRow();
+  await expect.poll(() => rows.count()).toBeGreaterThanOrEqual(25);
+  assert.equal(await page.locator('#listRegion input[type="checkbox"]').count(), 0, "vendor rows have no checkboxes");
 });

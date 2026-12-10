@@ -91,16 +91,15 @@ test("a vendor never contacted says No contact yet with no day count", async (t)
   assert.equal(shown, "No contact yet");
 });
 
-test("while a category loads its tab is named, never by its slug", async (t) => {
+test("while a category loads its scope bar names it, never by its slug", async (t) => {
   let release = () => {};
   const held = new Promise<void>((resolve) => {
     release = resolve;
   });
   const page = await openVendors(t, vendorRoster({ banking: "CPA / Financial" }), { held });
-  const tab = page.locator("#directoryTabs .v2-tab", { hasText: "CPA / Financial" });
-  await tab.waitFor();
-  assert.equal(await tab.getAttribute("aria-pressed"), "true");
-  assert.doesNotMatch((await page.locator("#appActionsSlot").textContent()) ?? "", /banker/);
+  const title = page.locator("#vendorScopeTitle", { hasText: "CPA / Financial" });
+  await title.waitFor();
+  assert.doesNotMatch((await page.locator("#vendorScope").textContent()) ?? "", /banker/);
   release();
   await page.locator(".record-row").first().waitFor();
   assert.deepEqual(
@@ -113,15 +112,12 @@ for (const [width, height] of [
   [1280, 640],
   [1440, 900],
 ] as const)
-  test(`Filter counts each relationship in a category, before and after a vendor opens, at ${width}x${height}`, async (t) => {
+  test(`Stage chips count each relationship in a category, before and after a vendor opens, at ${width}x${height}`, async (t) => {
     const page = await openVendors(t, vendorRoster(), { width, height });
     const counts = async () => {
-      await page.locator("#filterButton").click();
-      const items = page.locator("#filterMenu [data-relationship-filter]");
+      const items = page.locator('#vendorScope [data-stage]:not([data-stage=""])');
       await items.first().waitFor();
-      const text = await items.allTextContents();
-      await page.keyboard.press("Escape");
-      return text;
+      return items.allTextContents();
     };
     const before = await counts();
     assert.ok(

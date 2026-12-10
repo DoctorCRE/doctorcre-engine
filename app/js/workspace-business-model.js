@@ -83,7 +83,7 @@ export function defaultQuery(dataset) {
   const base = { dataset, scope: DEFAULT_SCOPE, owner: "all", territory: "", q: "", sort: defaultSort(dataset), page: 1, group: "type" };
   return dataset === "clients"
     ? { ...base, status: "", practice_type: "", not_set: "", national_account: "", tab: "" }
-    : { ...base, category: "", no_category: "", stage: "", disposition: "", quiet: "", relationship: "" };
+    : { ...base, all: "", category: "", no_category: "", stage: "", disposition: "", quiet: "", relationship: "" };
 }
 
 function readSlug(params, key) {
@@ -126,7 +126,7 @@ export function parseViewState(pathname, search) {
     query.disposition = readSlug(params, "disposition");
     query.quiet = params.get("quiet") === "true" ? "true" : "";
     query.no_category = params.get("no_category") === "true" && !query.category ? "true" : "";
-    query.relationship = params.get("relationship") in RELATIONSHIP_WORDS ? params.get("relationship") : "";
+    query.relationship = relationshipChoice(params.get("relationship"));
     const market = params.get("market");
     if (market === "elsewhere" || market === "no_territory" || UUID.test(market ?? "")) query.market = market.toLowerCase();
   }
@@ -134,6 +134,9 @@ export function parseViewState(pathname, search) {
   query.owner = ["joe", "dell"].includes(params.get("owner")) ? params.get("owner") : "all";
   query.territory = dataset === "vendors" ? (params.get("territory") || "").slice(0,80) : "";
   const record = params.get("record") ?? (dataset === "vendors" ? params.get("id") : null);
+  // Vendors open on their category tiles; a record, a search or a filter outside a category reads the All list.
+  if (dataset === "vendors" && !query.category && !query.no_category
+    && (params.get("all") === "true" || record || params.get("beside") || query.q || query.quiet || query.relationship)) query.all = "true";
   if (record && (UUID.test(record) || isLegacyDirectoryRef(dataset, record))) {
     return {
       dataset,
@@ -174,6 +177,8 @@ export function viewHref(query, recordId = null, { recordView = null } = {}) {
   }
   const params = new URLSearchParams(queryPairs(query));
   // Grouped, filtered or tabbed in the browser, so none of these reach the read.
+  // An open record already reads the All list, so its address stays the one partners share.
+  if (query.all && !recordId) params.set("all", "true");
   if (query.relationship) params.set("relationship", query.relationship);
   if (query.market) params.set("market", query.market);
   if (query.group && query.group !== "type") params.set("group", query.group);
@@ -238,7 +243,8 @@ export function recordRequestUrl(dataset, id, { people = false, clientNeeds = fa
 
 export function sameQuery(left, right) {
   if (!left || !right || left.dataset !== right.dataset) return false;
-  const keys = ["scope", "owner", "territory", "q", "sort", "page", ...FILTER_KEYS[left.dataset]];
+  // The tiles and the All list ask the engine for different reads.
+  const keys = ["scope", "owner", "territory", "q", "sort", "page", "all", ...FILTER_KEYS[left.dataset]];
   return keys.every((key) => left[key] === right[key]);
 }
 
@@ -340,10 +346,9 @@ export function filterChips(query, facets = {}) {
     if (query.not_set) chips.push({ key: "not_set", label: "Practice type", value: "Not set", reset: "" });
     if (query.national_account) chips.push({ key: "national_account", label: "Showing", value: "National account locations", reset: "" });
   } else {
-    // A category is a tab, so it needs no chip.
+    // A category is a tile and the stages are chips above the list, so neither needs a chip here.
     if (query.stage) chips.push({ key: "stage", label: "Stage", value: labelFor(facets.stages, query.stage), reset: "" });
     if (query.disposition) chips.push({ key: "disposition", label: "Disposition", value: labelFor(facets.dispositions, query.disposition), reset: "" });
-    if (query.relationship) chips.push({ key: "relationship", label: "Relationship", value: RELATIONSHIP_WORDS[query.relationship], reset: "" });
     if (query.quiet) chips.push({ key: "quiet", label: "Showing", value: "Quiet", reset: "" });
   }
   return chips;
@@ -661,6 +666,39 @@ export const RELATIONSHIP_WORDS = {
   core: "Core", established: "Established", building: "Building", prospective: "Prospective",
   not_rated: "Not rated", parked: "Parked", avoid: "Avoid",
 };
+
+/** The chosen stages as the URL keeps them: known relationships, each once, in screen order. */
+function relationshipChoice(value) {
+  const chosen = new Set((value ?? "").split(","));
+  return Object.keys(RELATIONSHIP_WORDS).filter((key) => chosen.has(key)).join(",");
+}
+
+/** The stages a vendor list shows; none chosen shows every stage. */
+export const chosenRelationships = (query) => query.relationship ? query.relationship.split(",") : [];
+
+/** The stages after one chip is pressed: it joins or leaves the choice, and the empty key clears it. */
+export const toggledRelationship = (query, key) => !key ? ""
+  : relationshipChoice(chosenRelationships(query).includes(key)
+    ? chosenRelationships(query).filter((chosen) => chosen !== key).join(",")
+    : `${query.relationship},${key}`);
+
+/** Whether Vendors shows its category tiles rather than a list. */
+export const showsVendorTiles = (query) => query.dataset === "vendors" && !query.all && !query.category && !query.no_category;
+
+/**
+ * The tiles in reading order: All vendors, each category with vendors in it by name, then No category when any
+ * vendor lacks one. Each keeps its count and its count of each relationship.
+ */
+export function vendorTiles(summary) {
+  const categories = summary.categories.filter((tile) => tile.count > 0)
+    .toSorted((a, b) => a.label.localeCompare(b.label))
+    .map(({ slug, label, count, relationship }) => ({ key: slug, label, count, relationship, place: { category: slug } }));
+  return [
+    { key: "all", label: "All vendors", count: summary.all.count, relationship: summary.all.relationship, place: { all: "true" } },
+    ...categories,
+    ...(summary.no_category.count > 0 ? [{ key: "no_category", label: "No category", count: summary.no_category.count, relationship: summary.no_category.relationship, place: { no_category: "true" } }] : []),
+  ];
+}
 
 /** Whether a list answer holds every vendor it counts, as a category answers. */
 export const holdsWholeList = (payload) => payload.page_count === 1 && payload.rows.length === payload.total;

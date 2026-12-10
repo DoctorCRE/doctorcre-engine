@@ -97,7 +97,7 @@ test("Vendors says Nothing loaded once when its read fails", async (t) => {
       json: { ok: false, error: "temporarily_unavailable", code: "temporarily_unavailable" },
     }),
   );
-  await page.goto(`${server.origin}/vendors`);
+  await page.goto(`${server.origin}/vendors?all=true`);
   await page.getByText("This did not load", { exact: true }).waitFor();
   assert.equal(await page.getByText("Nothing loaded", { exact: true }).count(), 1);
 });
