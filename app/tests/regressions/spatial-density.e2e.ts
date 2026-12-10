@@ -163,12 +163,12 @@ const budgets: Budget[] = [
     prepare: stubChat,
   },
   {
-    id: "B5 Knowledge revisions",
+    id: "B5 Knowledge shelves",
     path: "/knowledge",
-    first: ".knowledge-list li",
-    records: ".knowledge-list li",
+    // The library opens on a handful of shelf tiles that lead to the list, so their share is logged, not floored.
+    first: ".knowledge-tiles li",
+    records: ".knowledge-tiles li",
     firstRecord: contentTop + headingRow,
-    data: 35,
     phoneChrome: 25,
     prepare: seedKnowledge,
   },

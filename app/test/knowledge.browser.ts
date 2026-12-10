@@ -987,3 +987,86 @@ test("lesson drafts and workflow proposals offer only their valid decisions", as
     assert.equal(await page.getByRole("button", { name: invalid, exact: true }).count(), 0, kind);
   }
 });
+
+const shelfRevision = (sequence: number, title: string, kind: string, shelf?: { group: string; part: string }) => ({
+  item_id: clientId(sequence),
+  version: 1,
+  title,
+  kind,
+  status: "approved",
+  current: true,
+  private: false,
+  topics: [{ topic: "deal_workflow" }],
+  sources: [],
+  scopes: [],
+  ...(shelf && { category_group: shelf.group, subcategory: shelf.part }),
+});
+const shelfLibrary = [
+  shelfRevision(950, "Example equipment lender", "lender_term"),
+  shelfRevision(951, "Example dental suite ratio", "rule_of_thumb", { group: "Healthcare", part: "Dental" }),
+  shelfRevision(952, "Example imaging suite ratio", "rule_of_thumb", { group: "Healthcare", part: "Medical" }),
+  shelfRevision(953, "Example metro vacancy note", "market_observation"),
+];
+
+for (const [width, theme] of [
+  [390, "dark"],
+  [1440, "light"],
+] as const) {
+  test(`Knowledge opens on shelves, steps into sections and back, and asks Doc inline at ${width}px in ${theme}`, async (t) => {
+    const { page, origin } = await openApp(t, theme);
+    await page.setViewportSize({ width, height: width < 800 ? 844 : 900 });
+    await page.addInitScript(
+      (revisions) => sessionStorage.setItem("doctorcre.fixture.knowledge", JSON.stringify({ revisions })),
+      shelfLibrary,
+    );
+    await page.goto(`${origin}/knowledge`);
+    const tiles = page.locator(".knowledge-tiles [data-tile]");
+    const names = () => tiles.evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-tile")));
+    await tiles.first().waitFor();
+    // A server shelf wins; a revision without one sits on the shelf its kind belongs to.
+    const [first, ...shelves] = await names();
+    assert.equal(first, "All");
+    assert.deepEqual(shelves.sort(), ["Deal analysis", "Healthcare", "Vendors"]);
+    assert.equal(await page.locator(".knowledge-list [data-revision]").count(), 0);
+
+    await page.getByRole("button", { name: /^Healthcare/ }).click();
+    await page.getByRole("navigation", { name: "Knowledge shelves" }).waitFor();
+    assert.deepEqual(await names(), ["Dental", "Medical"]);
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("data-tile")), "Dental");
+    await page.getByRole("button", { name: /^Dental/ }).click();
+    const rows = page.locator(".knowledge-list [data-revision]");
+    await rows.first().waitFor();
+    assert.deepEqual(await rows.allTextContents().then((texts) => texts.map((text) => text.split("Version")[0])), [
+      "Example dental suite ratio",
+    ]);
+    const crumbs = page.getByRole("navigation", { name: "Knowledge shelves" });
+    assert.equal(await crumbs.locator('[aria-current="page"]').textContent(), "Dental");
+    await crumbs.getByRole("button", { name: "Healthcare", exact: true }).click();
+    await page.waitForFunction(() => document.activeElement?.getAttribute("data-tile") === "Dental");
+    await crumbs.getByRole("button", { name: "Shelves", exact: true }).click();
+    await page.waitForFunction(() => document.activeElement?.getAttribute("data-tile") === "Healthcare");
+
+    // A search reads the whole library as one list, and its field sits whole inside the screen.
+    const search = page.getByRole("searchbox", { name: "Search revisions" });
+    await search.fill("Example");
+    await rows.nth(3).waitFor();
+    assert.equal(await tiles.count(), 0);
+    const field = await search.evaluate((node) => {
+      const box = node.getBoundingClientRect();
+      return { left: box.left, right: box.right, inner: innerWidth, sideways: document.documentElement.scrollWidth };
+    });
+    assert.ok(field.left >= 0 && field.right <= field.inner, `the search field is whole (${JSON.stringify(field)})`);
+    assert.ok(field.sideways <= field.inner, "the page does not scroll sideways");
+
+    await rows.filter({ hasText: "Example metro vacancy note" }).click();
+    const pane = page.locator(".knowledge-detail");
+    await pane.getByRole("heading", { name: "Example metro vacancy note" }).waitFor();
+    assert.equal(await pane.getByRole("button", { name: "Doc", exact: true }).count(), 0);
+    assert.equal(await pane.getByRole("button", { name: "Details", exact: true }).count(), 0);
+    await pane.getByRole("textbox", { name: "Ask Doc" }).fill("What changed since last quarter?");
+    await pane.getByRole("button", { name: "Ask", exact: true }).click();
+    await page.waitForURL(/\/doc-chats#/);
+    const question = new URLSearchParams(new URL(page.url()).hash.slice(1)).get("question");
+    assert.equal(question, 'About "Example metro vacancy note": What changed since last quarter?');
+  });
+}

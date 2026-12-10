@@ -159,6 +159,8 @@ const revisionSchema = z.object({
       }),
     )
     .optional(),
+  category_group: optionalText,
+  subcategory: optionalText,
   steps: z
     .array(
       workflowStepSchema.extend({
@@ -198,6 +200,8 @@ const knowledgeListSchema = z.object({
     )
     .optional(),
 }) satisfies z.ZodType<List>;
+type Listed = z.infer<typeof knowledgeListSchema>;
+type ListedRevision = Listed["revisions"][number];
 type ExactRevision = KnowledgeRevisionDetail["revision"];
 type TownReviewCard = {
   item_id: string;
@@ -550,8 +554,6 @@ function DateFact({ label, date }: { label: string | null | undefined; date: str
   );
 }
 
-type PaneTab = "details" | "doc";
-
 function Glyph({ name }: { name: IconName }) {
   return <span className="knowledge-icon" ref={(node) => node?.replaceChildren(icon(name))} />;
 }
@@ -560,6 +562,7 @@ function Glyph({ name }: { name: IconName }) {
 function ReadingPane({
   phone,
   label,
+  subject,
   closeDisabled,
   close,
   body,
@@ -567,12 +570,12 @@ function ReadingPane({
 }: {
   phone: boolean;
   label: string;
+  subject: string | null;
   closeDisabled?: boolean;
   close: () => void;
   body: ReactNode;
   actions?: ReactNode;
 }) {
-  const [tab, setTab] = useState<PaneTab>("details");
   const sheet = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const node = sheet.current;
@@ -581,33 +584,16 @@ function ReadingPane({
   const parts = (
     <>
       <header className="v2-pane-band">
-        <fieldset className="v2-segmented" aria-label="Revision view">
-          {(["details", "doc"] as const).map((value) => (
-            <button
-              key={value}
-              className="v2-segment"
-              type="button"
-              aria-pressed={tab === value}
-              onClick={() => setTab(value)}
-            >
-              {value === "details" ? "Details" : "Doc"}
-            </button>
-          ))}
-        </fieldset>
+        <span className="knowledge-band-label">{label}</span>
         <button className="v2-btn v2-btn--quiet knowledge-close" type="button" disabled={closeDisabled} onClick={close}>
           Close
         </button>
       </header>
       <div className="v2-pane-body knowledge-detail-body">
-        {tab === "details" ? (
-          body
-        ) : (
-          <p className="knowledge-meta">
-            Doc has no notes on this revision. <a href="/doc-chats">Ask Doc</a>
-          </p>
-        )}
+        {body}
+        <AskDoc subject={subject} />
       </div>
-      {tab === "details" && actions && <footer className="v2-pane-actions knowledge-decide">{actions}</footer>}
+      {actions && <footer className="v2-pane-actions knowledge-decide">{actions}</footer>}
     </>
   );
   return phone ? (
@@ -626,6 +612,46 @@ function ReadingPane({
     <aside className="v2-pane knowledge-detail" aria-label={label}>
       {parts}
     </aside>
+  );
+}
+
+// Ask Doc opens with the question typed under the revision's name, for the partner to send.
+function AskDoc({ subject }: { subject: string | null }) {
+  const field = useId();
+  return (
+    <form
+      className="knowledge-ask"
+      aria-label="Ask Doc"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const input = event.currentTarget.elements.namedItem("question");
+        const question = input instanceof HTMLInputElement ? input.value.trim() : "";
+        if (!question) {
+          if (input instanceof HTMLInputElement) input.focus();
+          return;
+        }
+        const typed = subject ? `About "${subject}": ${question}` : question;
+        location.assign(`/doc-chats#${new URLSearchParams({ question: typed })}`);
+      }}
+    >
+      <label className="knowledge-ask-label" htmlFor={field}>
+        <Glyph name="spark" />
+        Ask Doc
+      </label>
+      <span className="knowledge-ask-row">
+        <input
+          id={field}
+          className="v2-field"
+          name="question"
+          autoComplete="off"
+          maxLength={2000}
+          placeholder={subject ? "Ask about this revision" : "Ask Doc a question"}
+        />
+        <button className="v2-btn v2-btn--secondary" type="submit">
+          Ask
+        </button>
+      </span>
+    </form>
   );
 }
 
@@ -668,6 +694,7 @@ function TownReview({ id, client, close, phone }: { id: string; client: Client; 
     <ReadingPane
       phone={phone}
       label="Town confirmation"
+      subject={review.state === "ready" ? review.data.title : null}
       close={close}
       body={
         <>
@@ -700,10 +727,103 @@ const revisionId = ({ item_id, version }: RevisionKey) => `${item_id}:${version}
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
 // Rows are grouped by kind, in the order the read returned them.
-function groupByKind(revisions: Revision[]) {
-  const groups = new Map<string, Revision[]>();
+function groupByKind(revisions: ListedRevision[]) {
+  const groups = new Map<string, ListedRevision[]>();
   for (const revision of revisions) groups.set(revision.kind, [...(groups.get(revision.kind) ?? []), revision]);
   return [...groups];
+}
+
+// The library opens on shelves. A revision sits on the shelf the server names, else the one its kind belongs to.
+const kindShelves: Record<string, string> = {
+  lender_term: "Vendors",
+  market_observation: "Deal analysis",
+  rule_of_thumb: "Deal analysis",
+  rubric: "Deal analysis",
+  workflow: "Workflows",
+  playbook: "Workflows",
+  procedure: "Workflows",
+  company_rule: "Rules and lessons",
+  doctrine: "Rules and lessons",
+  lesson: "Rules and lessons",
+};
+const everything = "All";
+const townShelf = "Town confirmations";
+const shelfOf = (revision: ListedRevision) =>
+  revision.category_group?.trim() || kindShelves[revision.kind] || words(revision.kind);
+const sectionOf = (revision: ListedRevision) => revision.subcategory?.trim() || words(revision.kind);
+type Tile = { name: string; count: number; due: number; parts: string[] };
+
+function tiles(revisions: ListedRevision[], placeOf: (revision: ListedRevision) => string, partOf = sectionOf) {
+  const shelves = new Map<string, ListedRevision[]>();
+  for (const revision of revisions) {
+    const name = placeOf(revision);
+    shelves.set(name, [...(shelves.get(name) ?? []), revision]);
+  }
+  return [...shelves].map(
+    ([name, rows]): Tile => ({
+      name,
+      count: rows.length,
+      due: rows.filter((row) => row.stale_reasons.length > 0).length,
+      parts: [...new Set(rows.map(partOf))].filter(Boolean),
+    }),
+  );
+}
+
+function TileGrid({ label, entries, choose }: { label: string; entries: Tile[]; choose: (name: string) => void }) {
+  return (
+    <ul className="knowledge-tiles" aria-label={label}>
+      {entries.map((tile) => (
+        <li key={tile.name}>
+          <button
+            className="v2-card knowledge-tile"
+            type="button"
+            data-tile={tile.name}
+            onClick={() => choose(tile.name)}
+          >
+            <span className="knowledge-tile-head">
+              <span className="v2-card-title">{tile.name}</span>
+              <Glyph name="right" />
+            </span>
+            {tile.parts.length > 0 && <span className="knowledge-tile-parts">{tile.parts.join(" · ")}</span>}
+            <span className="knowledge-tile-meta">
+              <span>{plural(tile.count, "item")}</span>
+              {tile.due > 0 && (
+                <span className="v2-tag" data-status="warn">
+                  {tile.due} due
+                </span>
+              )}
+            </span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function Breadcrumb({ trail, go }: { trail: string[]; go: (depth: number) => void }) {
+  return (
+    <nav className="knowledge-crumbs" aria-label="Knowledge shelves">
+      <ol>
+        <li>
+          <button className="v2-btn v2-btn--quiet" type="button" onClick={() => go(0)}>
+            <Glyph name="left" />
+            Shelves
+          </button>
+        </li>
+        {trail.map((name, depth) => (
+          <li key={name}>
+            {depth === trail.length - 1 ? (
+              <span aria-current="page">{name}</span>
+            ) : (
+              <button className="v2-btn v2-btn--quiet" type="button" onClick={() => go(depth + 1)}>
+                {name}
+              </button>
+            )}
+          </li>
+        ))}
+      </ol>
+    </nav>
+  );
 }
 
 function usePhone() {
@@ -729,7 +849,16 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
   const [filtering, setFiltering] = useState(false);
   const [query, setQuery] = useState("");
   const [paneShown, setPaneShown] = useState(true);
-  const [list, setList] = useState<Read<List>>({ state: "loading" });
+  const [list, setList] = useState<Read<Listed>>({ state: "loading" });
+  // The shelf trail: none shows the shelves, then a shelf, then a section on it. The address keeps it; a linked
+  // revision with no shelf opens on All.
+  const [trail, setTrail] = useState<string[]>(() => {
+    const shelf = params.get("shelf");
+    const section = shelf && params.get("section");
+    if (shelf) return section ? [shelf, section] : [shelf];
+    return itemId && version > 0 ? [everything] : [];
+  });
+  const stepped = useRef<{ to: "first" } | { to: "tile"; name: string } | null>(null);
   const [selected, setSelected] = useState<RevisionKey | null>(
     itemId && version > 0 ? { item_id: itemId, version } : null,
   );
@@ -849,6 +978,19 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
     row?.scrollIntoView({ block: "nearest" });
   }, [opened, list.state]);
 
+  useEffect(() => {
+    const step = stepped.current;
+    if (!step || list.state !== "ready") return;
+    stepped.current = null;
+    const target =
+      step.to === "tile"
+        ? [...(rows.current?.querySelectorAll<HTMLElement>("[data-tile]") ?? [])].find(
+            (tile) => tile.dataset.tile === step.name,
+          )
+        : rows.current?.querySelector<HTMLElement>("[data-tile], [data-revision]");
+    target?.focus();
+  });
+
   const update = () => {
     if (selected) {
       setDetail({ state: "loading" });
@@ -910,12 +1052,37 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
 
   const applied = Object.keys(filters).length;
   const needle = query.trim().toLowerCase();
-  const listed = (list.state === "ready" ? list.data.revisions : []).filter(
-    (row) => !needle || row.title.toLowerCase().includes(needle),
+  const read = list.state === "ready" ? list.data.revisions : [];
+  const allTowns = list.state === "ready" ? (list.data.town_confirmations ?? []) : [];
+  // Needs review, a filter or a search reads the whole library as a list; otherwise the shelves lead to it.
+  const browsing = !stale && !applied && !needle;
+  const [shelf, section] = browsing ? trail : [];
+  const shelfRows = !shelf || shelf === everything ? read : read.filter((row) => shelfOf(row) === shelf);
+  const sections = shelf && shelf !== everything && shelf !== townShelf ? tiles(shelfRows, sectionOf, () => "") : [];
+  const showShelves = browsing && !shelf && list.state === "ready";
+  const showSections = browsing && !section && sections.length > 1;
+  const listed = (shelf === townShelf ? [] : shelfRows).filter(
+    (row) => (!needle || row.title.toLowerCase().includes(needle)) && (!section || sectionOf(row) === section),
   );
-  const towns = (list.state === "ready" ? (list.data.town_confirmations ?? []) : []).filter(
+  const towns = (!shelf || shelf === everything || shelf === townShelf ? allTowns : []).filter(
     (town) => !needle || town.city.toLowerCase().includes(needle),
   );
+  const shelves: Tile[] = [
+    { name: everything, count: read.length + allTowns.length, due: 0, parts: [] },
+    ...tiles(read, shelfOf),
+    ...(allTowns.length ? [{ name: townShelf, count: allTowns.length, due: allTowns.length, parts: [] }] : []),
+  ];
+  const step = (next: string[], focus: NonNullable<typeof stepped.current>) => {
+    stepped.current = focus;
+    setTrail(next);
+    const address = new URL(location.href);
+    address.searchParams.delete("shelf");
+    address.searchParams.delete("section");
+    const [shelf, section] = next;
+    if (shelf) address.searchParams.set("shelf", shelf);
+    if (section) address.searchParams.set("section", section);
+    history.replaceState(history.state, "", address);
+  };
   const choices = filtering ? filterChoices(catalog) : null;
   const tabSlot = document.getElementById("appTabsSlot");
   const actionSlot = document.getElementById("appActionsSlot");
@@ -955,7 +1122,9 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
         />
       </span>
       {list.state === "ready" && (
-        <output className="v2-count knowledge-count">{plural(listed.length + towns.length, "item")}</output>
+        <output className="v2-count knowledge-count">
+          {plural(showShelves ? read.length + allTowns.length : listed.length + towns.length, "item")}
+        </output>
       )}
     </fieldset>
   );
@@ -1032,43 +1201,63 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
             </button>
           </p>
         )}
-        {list.state === "ready" && !listed.length && !towns.length && (
-          <p>{stale ? "Nothing due for review." : "No matching revisions."}</p>
+        {browsing && trail.length > 0 && list.state === "ready" && (
+          <Breadcrumb
+            trail={trail}
+            go={(depth) =>
+              step(trail.slice(0, depth), trail[depth] ? { to: "tile", name: trail[depth] } : { to: "first" })
+            }
+          />
         )}
-        {groupByKind(listed).map(([kind, group]) => (
-          <section key={kind} className="knowledge-group" aria-labelledby={`knowledge-group-${kind}`}>
-            <h2 className="knowledge-group-heading" id={`knowledge-group-${kind}`}>
-              {words(kind)} <span className="v2-count">{group.length}</span>
-            </h2>
-            <ul className="knowledge-list">
-              {group.map((row) => (
-                <li key={revisionId(row)}>
-                  <button
-                    className={openId === revisionId(row) ? "v2-row is-selected" : "v2-row"}
-                    type="button"
-                    data-revision={revisionId(row)}
-                    aria-current={openId === revisionId(row) ? "true" : undefined}
-                    onClick={() => open(row)}
-                  >
-                    <span className="v2-row-title">{row.title}</span>
-                    <span className="v2-row-meta">
-                      {row.stale_reasons.length > 0 && (
-                        <span className="v2-tag knowledge-due" data-status="warn">
-                          {staleText(row.stale_reasons, row.due_on)}
+        {showShelves && <TileGrid label="Shelves" entries={shelves} choose={(name) => step([name], { to: "first" })} />}
+        {!showShelves && showSections && shelf && (
+          <TileGrid
+            label={`${shelf} sections`}
+            entries={sections}
+            choose={(name) => step([shelf, name], { to: "first" })}
+          />
+        )}
+        {list.state === "ready" && !showShelves && !showSections && !listed.length && !towns.length && (
+          <p>
+            {stale ? "Nothing due for review." : browsing ? "Nothing on this shelf yet." : "No matching revisions."}
+          </p>
+        )}
+        {!showShelves &&
+          !showSections &&
+          groupByKind(listed).map(([kind, group]) => (
+            <section key={kind} className="knowledge-group" aria-labelledby={`knowledge-group-${kind}`}>
+              <h2 className="knowledge-group-heading" id={`knowledge-group-${kind}`}>
+                {words(kind)} <span className="v2-count">{group.length}</span>
+              </h2>
+              <ul className="knowledge-list">
+                {group.map((row) => (
+                  <li key={revisionId(row)}>
+                    <button
+                      className={openId === revisionId(row) ? "v2-row is-selected" : "v2-row"}
+                      type="button"
+                      data-revision={revisionId(row)}
+                      aria-current={openId === revisionId(row) ? "true" : undefined}
+                      onClick={() => open(row)}
+                    >
+                      <span className="v2-row-title">{row.title}</span>
+                      <span className="v2-row-meta">
+                        {row.stale_reasons.length > 0 && (
+                          <span className="v2-tag knowledge-due" data-status="warn">
+                            {staleText(row.stale_reasons, row.due_on)}
+                          </span>
+                        )}
+                        <span>{revisionLabel(row)}</span>
+                        <span>
+                          {row.last_checked_on ? `Checked ${knowledgeDate(row.last_checked_on)}` : "Never checked"}
                         </span>
-                      )}
-                      <span>{revisionLabel(row)}</span>
-                      <span>
-                        {row.last_checked_on ? `Checked ${knowledgeDate(row.last_checked_on)}` : "Never checked"}
                       </span>
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </section>
-        ))}
-        {towns.length > 0 && (
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ))}
+        {!showShelves && !showSections && towns.length > 0 && (
           <section className="knowledge-group knowledge-towns" aria-labelledby="knowledgeTowns">
             <h2 className="knowledge-group-heading" id="knowledgeTowns">
               Town confirmations <span className="v2-count">{towns.length}</span>
@@ -1179,6 +1368,7 @@ function RevisionReview({
     <ReadingPane
       phone={phone}
       label="Revision review"
+      subject={shown?.title ?? null}
       closeDisabled={busy}
       close={close}
       actions={

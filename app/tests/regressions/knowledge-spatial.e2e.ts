@@ -39,7 +39,8 @@ async function prepare(app: App, browser: Browser) {
   const playbook: JsonValue = withManySteps(JSON.parse(JSON.stringify(examplePlaybook())));
   await stubJson(app, browser, /\/api\/engine\/knowledge\/workflow-playbook/, playbook);
 }
-async function openKnowledge(app: App, browser: Browser, path = "/knowledge") {
+// The library opens on its shelves; the All shelf lists every revision.
+async function openKnowledge(app: App, browser: Browser, path = "/knowledge?shelf=All") {
   await app.open(path);
   await expect(browser.locator(".knowledge-list li").first()).toBeVisible();
   await settled(browser);
@@ -217,7 +218,7 @@ test(
       await held;
       await route.fulfill({ json: { item_id: knowledgeTermId, version: 1, status: "declined" } });
     });
-    await openKnowledge(app, browser, "/knowledge?mode=live");
+    await openKnowledge(app, browser, "/knowledge?mode=live&shelf=All");
     await openRevision(browser, knowledgeTermId);
     await browser.locator(".knowledge-decide button").filter({ hasText: "Decline" }).click();
     await expect(browser.locator(".knowledge-decide button").filter({ hasText: "Decline" })).toBeDisabled();

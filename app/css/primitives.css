@@ -45,6 +45,10 @@ body {
   background-color: var(--pressed);
   color: var(--fg-1);
 }
+/* A press is more than a darker hover: rows, days and segments also take a calm edge that hover never draws. */
+:is(.v2-row, .v2-day, .v2-segment):is(:active, [data-preview-state="active"]):not(:disabled, [aria-disabled="true"], [aria-selected="true"], [aria-pressed="true"], .is-selected) {
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
 :is(.v2-btn, .v2-tab, .v2-segment, .v2-field, .v2-row, .v2-card, .v2-menu-item, :where(.v2-chip) button, .v2-day, .v2-phone-tab):is(:focus-visible, [data-preview-state="focus"]) {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
@@ -94,7 +98,7 @@ body {
   background-color: var(--fill);
 }
 .v2-segment { min-block-size: 24px; border-radius: var(--radius-1); padding-inline: var(--space-2); white-space: nowrap; }
-.v2-segment:is(:hover, [data-preview-state="hover"]) { background: none; }
+.v2-segment:is(:hover, [data-preview-state="hover"]):not(:active, [data-preview-state="active"]) { background: none; }
 .v2-segment:is([aria-pressed="true"], [aria-selected="true"], .is-selected) {
   background-color: var(--bg-thumb);
   box-shadow: inset 0 0 0 1px var(--ring);
@@ -221,7 +225,9 @@ select.v2-field {
 .v2-card-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .v2-card-meta { justify-content: space-between; margin-block-start: var(--space-2); }
 .v2-card:is(:hover, [data-preview-state="hover"]) { box-shadow: inset 0 0 0 1px var(--ring), inset 0 0 0 99px var(--hover); }
-.v2-card:is(:active, [data-preview-state="active"]) { box-shadow: inset 0 0 0 1px var(--ring), inset 0 0 0 99px var(--pressed); }
+.v2-card:is(:active, [data-preview-state="active"]) {
+  box-shadow: inset 0 0 0 1px var(--ring-on-state), inset 0 0 0 99px var(--pressed);
+}
 .v2-card:is(.is-selected, [aria-selected="true"]) {
   box-shadow: inset 0 0 0 1px var(--ring), inset 0 0 0 99px var(--selected);
   --fg-3: var(--fg-2);

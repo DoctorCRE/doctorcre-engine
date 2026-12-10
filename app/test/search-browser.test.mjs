@@ -761,3 +761,54 @@ test('Tab from the search box reaches every recent search and slides each into v
   assert.deepEqual(pass.map(focus => focus.text), recents, 'Tab reaches every recent search, newest first');
   for (const focus of pass) assert.ok(inside(focus.chip, focus.row), `${focus.text} is inside the row when focused`);
 });
+
+test('Every scope pill sits whole beside the count on a computer, runs to the screen edge on a phone, and a match reads as emphasis', async t => {
+  const server = await fixtureServer();
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const [width, height, theme] of [[1440, 900, 'dark'], [1280, 640, 'light'], [390, 844, 'dark']]) {
+    await t.test(`${width}x${height} ${theme}`, async () => {
+      const page = await browser.newPage({ viewport: { width, height }, colorScheme: theme });
+      t.after(() => page.close());
+      await page.addInitScript(theme => localStorage.setItem('doctorcre.visual-preferences', JSON.stringify({ theme })), theme);
+      await page.goto(`${server.origin}/search?mode=fixture&q=a`);
+      await page.locator('#searchChips [data-chip="deals_via_link"]').waitFor();
+      await page.locator('#searchCount').filter({ hasText: /\d+ results/ }).waitFor();
+      const fit = await page.evaluate(() => {
+        const box = node => node.getBoundingClientRect();
+        const strip = document.getElementById('searchChips');
+        const count = box(document.getElementById('searchCount'));
+        const mark = document.querySelector('.search-row mark');
+        const style = getComputedStyle(mark);
+        return {
+          strip: { left: box(strip).left, right: box(strip).right, slides: strip.scrollWidth > strip.clientWidth },
+          chips: [...strip.querySelectorAll('.chip')].map(chip => ({ left: box(chip).left, right: box(chip).right, top: box(chip).top })),
+          count: { left: count.left, top: count.top, bottom: count.bottom },
+          sideways: document.documentElement.scrollWidth - innerWidth,
+          mark: { line: style.textDecorationLine, shadow: style.boxShadow, weight: Number(style.fontWeight) },
+        };
+      });
+      assert.equal(fit.sideways, 0, 'the page does not scroll sideways');
+      if (width >= 1024) {
+        assert.equal(fit.strip.slides, false, `every pill fits (${JSON.stringify(fit.chips)})`);
+        for (const chip of fit.chips) assert.ok(chip.right <= fit.strip.right + 0.5 && chip.right <= fit.count.left, 'a pill never runs under the count');
+      } else {
+        assert.ok(fit.strip.left <= 0.5 && fit.strip.right >= width - 0.5, `the pill row runs edge to edge (${JSON.stringify(fit.strip)})`);
+        assert.ok(fit.chips[0].left >= 16 - 0.5, 'the first pill keeps the 16px gutter');
+      }
+      assert.equal(fit.mark.line, 'none');
+      assert.equal(fit.mark.shadow, 'none', 'a match draws no rule under it');
+      assert.ok(fit.mark.weight >= 600, 'a match is heavier than the name around it');
+      // A keyboard-focused result draws one rounded ring on its row; the shell's own ring never adds a second one.
+      await page.keyboard.press('Tab');
+      const ring = await page.locator('.search-row h3 a').first().evaluate(link => {
+        link.focus();
+        const row = link.closest('.search-row');
+        return { visible: link.matches(':focus-visible'), link: getComputedStyle(link).outlineStyle, row: getComputedStyle(row).outlineStyle, radius: getComputedStyle(row).borderTopLeftRadius };
+      });
+      assert.deepEqual(ring, { visible: true, link: 'none', row: 'solid', radius: ring.radius });
+      assert.notEqual(ring.radius, '0px');
+    });
+  }
+});
