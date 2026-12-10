@@ -9,11 +9,11 @@ import { isPhone, settled, spatialTest, stubJson } from "./spatial.ts";
 
 const test = spatialTest();
 type App = { open(path: string): Promise<void>; baseUrl?: string | undefined };
-type View = "table" | "meetings";
+type View = "tiles" | "meetings";
 const tags = { tags: ["regression", "spatial"], requires: ["browser"], retries: 0 } as const;
 
-// Vendors opens on its grouped table with a tab per category; People worth meeting is the last tab (#2160).
-// On a computer neither the page nor the main region scrolls: the table or the overview scrolls itself.
+// Vendors opens on category tiles with People worth meeting as the second tab (#2603).
+// On a computer neither the page nor the main region scrolls: the tiles or the overview scrolls itself.
 async function openLanding(app: App, browser: Browser, view: View) {
   await stubJson(app, browser, /\/vendors\/summary(\?|$)/, JSON.parse(JSON.stringify(overviewSummary)));
   await browser.route(/\/mcp$/, async (route) => {
@@ -24,7 +24,7 @@ async function openLanding(app: App, browser: Browser, view: View) {
     });
   });
   await app.open("/vendors");
-  await expect(browser.locator("#recordList .record-row").first()).toBeVisible();
+  await expect(browser.locator("#vendorTiles .vendor-tile").first()).toBeVisible();
   if (view === "meetings") {
     await browser.locator('[data-directory-view="meetings"]').click();
     await expect(browser.locator(".vendor-meetings-list > li").first()).toBeVisible();
@@ -32,7 +32,7 @@ async function openLanding(app: App, browser: Browser, view: View) {
   await settled(browser);
 }
 
-const frameOf = { table: "#listRegion", meetings: ".vendor-meetings-host" } as const;
+const frameOf = { tiles: "#vendorTiles", meetings: ".vendor-meetings-host" } as const;
 
 function landingFit(browser: Browser, view: View) {
   return browser.evaluate((frameSelector) => {
@@ -77,7 +77,7 @@ const computerSizes = [
   { width: 1440, height: 900 },
   { width: 1920, height: 1080 },
 ];
-for (const view of ["table", "meetings"] as const)
+for (const view of ["tiles", "meetings"] as const)
   test(`Vendors ${view} fills a computer screen without scrolling`, tags, async ({ app, browser }) => {
     if (await isPhone(browser)) return;
     for (const viewport of computerSizes) {
@@ -90,7 +90,7 @@ for (const view of ["table", "meetings"] as const)
       expect(measured.sideways, report).toBeLessThanOrEqual(0);
       expect(measured.frameSideways, report).toBeLessThanOrEqual(0);
       expect(measured.inside, report).toBe(true);
-      expect(measured.tabs.at(0), report).toBe("All");
+      expect(measured.tabs.at(0), report).toBe("Categories");
       expect(measured.tabs.at(-1), report).toBe("People worth meeting");
       expect(measured.clipped, report).toEqual([]);
       if (view === "meetings") {
@@ -136,7 +136,7 @@ const phoneSizes = [
   { width: 740, height: 390 },
   { width: 844, height: 390 },
 ];
-for (const view of ["table", "meetings"] as const)
+for (const view of ["tiles", "meetings"] as const)
   test(`Vendors ${view} reads on a phone and a small touch screen`, tags, async ({ app, browser }) => {
     if (!(await isPhone(browser))) return;
     const touch = await touchScreen(app);
@@ -194,7 +194,7 @@ async function touchScreen(app: App) {
     async open(view: View, viewport: { width: number; height: number }) {
       await page.setViewportSize(viewport);
       await page.goto(new URL("/vendors", origin).href);
-      await page.locator("#recordList .record-row").first().waitFor();
+      await page.locator("#vendorTiles .vendor-tile").first().waitFor();
       if (view === "meetings") {
         await page.locator('[data-directory-view="meetings"]').click();
         await page.locator(".vendor-meetings-list > li").first().waitFor();
@@ -263,7 +263,7 @@ for (const [theme, assist] of [
     tags,
     async ({ app, browser }) => {
       if (!(await isPhone(browser))) await browser.setViewport({ width: 1280, height: 800 });
-      for (const view of ["table", "meetings"] as const) {
+      for (const view of ["tiles", "meetings"] as const) {
         await openLanding(app, browser, view);
         await browser.evaluate(
           ([theme, assist]) => {

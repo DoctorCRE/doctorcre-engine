@@ -3415,7 +3415,7 @@ for (const [signIn, width] of [
       ["/", page.getByText(filingTitle, { exact: true }).first()],
       ["/deals", page.getByRole("heading", { name: dealName, exact: true })],
       ["/leads", page.getByRole("button", { name: "Dr. Example 1", exact: true })],
-      ["/vendors", page.getByRole("link", { name: /^Demo Partner 01\b/ })],
+      ["/vendors", page.getByRole("link", { name: /^All vendors\b/ })],
       ["/clients", page.getByRole("link", { name: /^Demo Practice 01\b/ })],
       [
         "/calendar?view=list&d=2026-11-24",

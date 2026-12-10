@@ -20,7 +20,16 @@ function answer(url: string) {
   const rows = (payload.rows as Row[]).filter((_, n) => n % 3 === 0);
   // Its list payload always echoes the query object it answered.
   const query = payload.query as object;
-  return { ...payload, query: { ...query, quiet: true }, rows, total: rows.length, page_count: 1 };
+  // A whole answer, as All and a category read, pages its rows by their own count.
+  const whole = payload.page_size === payload.total;
+  return {
+    ...payload,
+    query: { ...query, quiet: true },
+    rows,
+    total: rows.length,
+    page_count: 1,
+    ...(whole && { page_size: Math.max(rows.length, 1) }),
+  };
 }
 
 test("Quiet narrows the same list in place and a second press shows every vendor", async (t) => {

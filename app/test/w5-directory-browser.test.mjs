@@ -99,11 +99,13 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test(`ve
   assert.deepEqual(h.writes, []);
   assert.deepEqual(h.errors, []);
 });
-test('an old market bookmark opens the vendor table, and a vendor from there opens in the pane', async t => {
+test('an old market bookmark opens the vendor tiles, and a vendor from All opens in the pane', async t => {
   const { page } = await open(t);
   await page.goto(`${origin}/vendors?vendorView=market&vendorMarket=example`);
   await page.waitForFunction(() => document.querySelector('#resultsTitle').textContent === 'Vendors');
   assert.equal(new URL(page.url()).search, '');
+  await page.locator('#vendorTiles [data-tile="all"]').click();
+  await page.waitForURL(url => url.searchParams.get('all') === 'true');
   await page.locator('.record-row').first().click();
   await page.getByRole('complementary').locator('#recordTitle').waitFor();
   await page.keyboard.press('Escape');
@@ -120,16 +122,15 @@ test('W5 filters, traversal and autonomous refresh recover without losing search
   await page.waitForFunction(()=>document.querySelectorAll('.record-row').length>=25 && document.querySelector('#resultSummary').textContent.startsWith('62 '));
   assert.equal(await page.locator('[data-column-sort="relationship"]').getAttribute('aria-pressed'),'true');
   await page.evaluate(()=>{document.getElementById('listRegion').scrollTo(0,1e6);scrollTo(0,1e6);});await page.waitForFunction(()=>document.querySelectorAll('.record-row').length>25);const search=await page.locator('#searchInput').boundingBox(),listTop=await page.locator('#listRegion').evaluate(n=>n.getBoundingClientRect().top);assert.ok(search.y+search.height<=listTop,'the band stays above the scrolled table');assert.doesNotMatch(page.url(),/page=/);
-  // Scrolling loads the next page only once the search's first page is the list on screen.
+  // A search in All reads every matching vendor at once, as a category does.
   const searchRead=page.waitForResponse(response=>{const url=new URL(response.url());return url.pathname==='/api/v1/business/vendors' && url.searchParams.get('q')==='Demo' && (url.searchParams.get('page')||'1')==='1';});
   await page.locator('#searchInput').fill('Demo');await page.clock.fastForward(400);await searchRead;
-  await page.waitForFunction(()=>location.search.includes('q=Demo') && document.querySelectorAll('.record-row').length===25 && document.querySelector('#listRegion').getAttribute('aria-busy')==='false');
-  await page.evaluate(()=>{document.getElementById('listRegion').scrollTo(0,1e6);scrollTo(0,1e6);});await page.waitForFunction(()=>document.querySelectorAll('.record-row').length>25);
-  const count=await page.locator('.record-row').count(), held=[], lastPage=String(Math.ceil(count/25));
-  // Keep the final page pending so retained rows cannot masquerade as a settled poll.
+  await page.waitForFunction(()=>location.search.includes('q=Demo') && document.querySelectorAll('.record-row').length===62 && document.querySelector('#listRegion').getAttribute('aria-busy')==='false');
+  const count=await page.locator('.record-row').count(), held=[];
+  // Keep the poll's read pending so retained rows cannot masquerade as a settled poll.
   await page.route('**/api/v1/business/vendors?**',r=>{
     const url=new URL(r.request().url());
-    return url.searchParams.get('q')==='Demo'&&url.searchParams.get('page')===lastPage?held.push(r):r.fallback();
+    return url.searchParams.get('q')==='Demo'?held.push(r):r.fallback();
   });
   await page.clock.fastForward(31000);await settles(()=>assert.equal(held.length,1));
   assert.equal(await page.evaluate(async()=> (await import('/js/doc-context.js')).pageDocContext.snapshot().state),'updating');
@@ -175,11 +176,12 @@ test('W5 Back restores cached query rows while its read is pending',async t=>{
 });
 test('W5 failed continuous page is visible and polling retries without scroll',async t=>{
  const {page}=await open(t);let fail=true,failedPage;
- await page.route('**/api/v1/business/vendors?**',r=>{
+ // Clients page their list; Vendors read a whole list.
+ await page.route('**/api/v1/business/clients?**',r=>{
   if(new URL(r.request().url()).searchParams.get('page')!=='2'||!fail)return r.fallback();
   failedPage=r;
  });
- await page.goto(origin+'/vendors?all=true&mode=live', {waitUntil:'domcontentloaded'});await page.waitForSelector('.record-row');await page.evaluate(()=>{document.getElementById('listRegion').scrollTo(0,1e6);scrollTo(0,1e6);});await settles(()=>assert.ok(failedPage));
+ await page.goto(origin+'/clients?mode=live', {waitUntil:'domcontentloaded'});await page.waitForSelector('.record-row');await page.evaluate(()=>{document.getElementById('listRegion').scrollTo(0,1e6);scrollTo(0,1e6);});await settles(()=>assert.ok(failedPage));
  assert.match(await page.locator('#noticeRegion').innerText(),/Loading more/);
  await failedPage.fulfill({status:503,json:{error:'DEPENDENCY_UNAVAILABLE'}});
  await page.getByText('Could not load more',{exact:true}).waitFor();
