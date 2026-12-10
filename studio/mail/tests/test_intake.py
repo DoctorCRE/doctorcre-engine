@@ -197,6 +197,38 @@ class MailBatchTests(unittest.TestCase):
         self.assertEqual(note["outcome"], "stored")
         self.assertEqual(note["request"]["idempotency_key"], key("engine", CONFIG.owner, CONFIG.account, "links", DRAFT, DEAL))
 
+    def test_invoice_capture_after_activity_about_nothing(self):
+        mail = message("invoice", subject="Invoice 201 - Sample Plaza (Example Tenant)")
+        door = Engine(**{"/jobs/activities": lambda _: Reply(422, {"error": "about_nothing"}),
+                         "/jobs/invoice-emails/senders": {"senders": [SENDER]},
+                         "/jobs/invoice-emails": {}})
+        worker = self.intake({}, door)
+        worker.stage(snapshot(mail), {}, Counter())
+        worker.send_mail({})
+        worker.invoices()
+        row = worker.emails[mail["message_id"]]
+        self.assertEqual(row["outcome"], "about_nothing")
+        self.assertEqual(row["invoice"], "stored")
+        posts = [request for method, path, request in door.calls
+                 if method == "POST" and path == "/jobs/invoice-emails"]
+        self.assertEqual(len(posts), 1)
+        self.assertEqual((posts[0]["deal_name"], posts[0]["client_name"]),
+                         ("Sample Plaza", "Example Tenant"))
+        worker.send_mail({})
+        self.assertEqual(sum(path == "/jobs/activities" for _, path, _ in door.calls), 1)
+
+    def test_invoice_capture_skips_activity_refusal(self):
+        mail = message("invoice", subject="Invoice 201 - Sample Plaza (Example Tenant)")
+        door = Engine(**{"/jobs/activities": lambda _: Reply(400, {"error": "invalid_field_value"}),
+                         "/jobs/invoice-emails/senders": {"senders": [SENDER]},
+                         "/jobs/invoice-emails": {}})
+        worker = self.intake({}, door)
+        worker.stage(snapshot(mail), {}, Counter())
+        worker.send_mail({})
+        worker.invoices()
+        self.assertEqual(worker.emails[mail["message_id"]]["outcome"], "refused")
+        self.assertFalse(any(path == "/jobs/invoice-emails" for _, path, _ in door.calls))
+
     def test_invoice_capture_posts_parsed_deal_evidence(self):
         examples = [
             ("Invoice 101 - Sample Plaza (Example Tenant)",
