@@ -45,6 +45,9 @@ the filed deal. Suggest next_step only for a concrete action the partner owes ap
 replying. Use what for the action and due_on for its date. A reply the partner owes is a
 reply_draft, with body containing a grounded draft for review. Avoid invented claims,
 commitments and responses to notifications. Keep evidence verbatim from the message body.
+Use the fewest possible words in next_step and email_lead what,
+reply_draft body, and cancellation reason. Drop implied filler grammar.
+Keep every concrete fact in scope, including amounts, dates, properties, blockers, and who has the ball.
 Check every entry of open_steps against this email, inbound or sent by the partner. Add a
 reconciliation when the email proves that step is done (resolution done) or no longer
 needed, such as a canceled meeting or superseded plan (resolution cancelled, with reason).

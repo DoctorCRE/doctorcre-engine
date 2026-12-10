@@ -1,6 +1,6 @@
 import unittest
 
-from studio.mail.router import proposed_writes, route
+from studio.mail.router import PROMPT, proposed_writes, route
 
 from test_runtime import ACCOUNT, CONFIG, DEAL, DRAFT, Engine, NOW, PARTNER, SENDER
 
@@ -41,6 +41,15 @@ def kinds(rows):
 
 
 class AdmissionTests(unittest.TestCase):
+    def test_router_asks_for_terse_proposals_and_verbatim_evidence(self):
+        self.assertIn("Use the fewest possible words in next_step and email_lead what,", PROMPT)
+        self.assertIn("reply_draft body, and cancellation reason.", PROMPT)
+        self.assertIn("Drop implied filler grammar.", PROMPT)
+        self.assertIn("Keep every concrete fact", PROMPT)
+        self.assertIn("amounts, dates, properties, blockers, and who has the ball", PROMPT)
+        self.assertIn("Keep evidence verbatim from the message body.", PROMPT)
+        self.assertIn("Quote its evidence verbatim from the subject or body.", PROMPT)
+
     def test_owned_deal_addressed_to_the_partner_earns_a_step_and_reply(self):
         self.assertEqual(kinds(writes(email(deal=DEAL), owned())), ["next_step", "reply-drafts"])
 

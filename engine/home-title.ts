@@ -3,50 +3,49 @@ const statusPrefix =
 	/^(?:(?:NONE|HOLD)(?:\s*[—–:-]\s*|$)|review(?: follow-up| call note)?\s*:\s*)/i;
 const titleCharacters = new Intl.Segmenter("en", { granularity: "grapheme" });
 
-const chooseDeal = (sender: string) =>
-	sender
-		? `Choose the deal for ${sender}'s email`
-		: "Choose the deal for this email";
-const reviewLead = (target: string) =>
-	target ? `Review adding ${target} as a lead` : "Review the possible lead";
-const forTarget = (action: string, target: string) =>
-	target ? `${action} for ${target}` : action;
+const fileEmail = (sender: string) =>
+	sender ? `File ${sender}'s email` : "File email";
+const addLead = (target: string) =>
+	target ? `Add lead — ${target}` : "Possible lead";
 const replyTarget = (sender: string, deal: string) =>
 	`${sender ? ` to ${sender}` : ""}${deal ? ` about ${deal}` : ""}`;
 
 const templates = {
-	next_step: (target) => forTarget("Review the proposed follow-up", target),
-	file_to_deal: chooseDeal,
-	possible_new_deal: chooseDeal,
+	next_step: (target) =>
+		target ? `Follow-up — ${target}` : "Proposed follow-up",
+	file_to_deal: fileEmail,
+	possible_new_deal: fileEmail,
 	phase_move: (target, phase) =>
 		target && phase
-			? `Review moving ${target} to ${phase}`
-			: forTarget("Review the proposed phase change", target),
-	new_lead: reviewLead,
-	email_lead: reviewLead,
+			? `Move ${target} to ${phase}`
+			: target
+				? `Phase change — ${target}`
+				: "Phase change",
+	new_lead: addLead,
+	email_lead: addLead,
 	lead_stage_move: (target, stage) =>
 		target && stage
-			? `Review moving ${target} to ${stage}`
-			: forTarget("Review the proposed lead stage", target),
-	log_call: (target) => forTarget("Review the call note", target),
-	next_step_done: (deal) =>
-		deal
-			? `Check whether the step for ${deal} is done`
-			: "Check whether the step is done",
-	checklist: (deal) => forTarget("Review the checklist item", deal),
+			? `Move ${target} to ${stage}`
+			: target
+				? `Lead stage — ${target}`
+				: "Lead stage",
+	log_call: (target) => (target ? `Call note — ${target}` : "Call note"),
+	next_step_done: (deal) => (deal ? `Step done? ${deal}` : "Step done?"),
+	checklist: (deal) => (deal ? `Checklist — ${deal}` : "Checklist item"),
 	tour_feedback: (deal, property) =>
 		property
-			? `Review tour feedback on ${property}${deal ? ` for ${deal}` : ""}`
-			: forTarget("Review tour feedback", deal),
-	reply_pending: (sender, deal) =>
-		`Review the reply${replyTarget(sender, deal)}`,
+			? `Tour feedback — ${property}${deal ? ` (${deal})` : ""}`
+			: deal
+				? `Tour feedback — ${deal}`
+				: "Tour feedback",
+	reply_pending: (sender, deal) => `Reply${replyTarget(sender, deal)}`,
 	reply_failed: (sender) =>
-		sender ? `Review reply delivery to ${sender}` : "Review reply delivery",
+		sender ? `Reply failed — ${sender}` : "Reply failed",
 	reply_scheduled: (sender, deal) =>
-		`Reply${replyTarget(sender, deal)} is scheduled`,
+		`Scheduled: reply${replyTarget(sender, deal)}`,
 	reply_approved: (sender, deal) =>
-		`Reply${replyTarget(sender, deal)} is sending`,
-	reply_sent: (sender, deal) => `Reply${replyTarget(sender, deal)} was sent`,
+		`Sending: reply${replyTarget(sender, deal)}`,
+	reply_sent: (sender, deal) => `Sent: reply${replyTarget(sender, deal)}`,
 } satisfies Record<string, (target: string, detail: string) => string>;
 
 export function stripHomeTitlePrefixes(text: string) {

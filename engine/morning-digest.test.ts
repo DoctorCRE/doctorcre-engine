@@ -521,14 +521,14 @@ test("G15 formats 0, 1, and multiple same-day contract date warnings per Q24 and
 		formatContractWarningLine([
 			{ kind: "option_notice", deal_name: "Example Clinic", offset_days: 30 },
 		]),
-		"Option notice for Example Clinic is 30 days away",
+		"Option notice — Example Clinic in 30 days",
 	);
 	assert.equal(
 		formatContractWarningLine([
 			{ kind: "option_notice", deal_name: "Example Clinic", offset_days: 30 },
 			{ kind: "loi_expiry", deal_name: "Example Dental", offset_days: 1 },
 		]),
-		"2 contract date warnings due today",
+		"2 contract dates due today",
 	);
 
 	await fx.setPushPreference(fx.partnerA, { pushToDevice: true });
@@ -561,11 +561,11 @@ test("G15 formats 0, 1, and multiple same-day contract date warnings per Q24 and
 	assert.equal(delivered[0]?.counts.contract_warnings_due_today, 1);
 	assert.equal(
 		delivered[0]?.contract_warning_line,
-		"LOI expiry for Example Clinic Lease is 3 days away",
+		"LOI expiry — Example Clinic Lease in 3 days",
 	);
 	assert.ok(
 		delivered[0]?.body.includes(
-			"\nLOI expiry for Example Clinic Lease is 3 days away",
+			"\nLOI expiry — Example Clinic Lease in 3 days",
 		),
 	);
 
@@ -582,11 +582,9 @@ test("G15 formats 0, 1, and multiple same-day contract date warnings per Q24 and
 	assert.equal(delivered[1]?.counts.contract_warnings_due_today, 2);
 	assert.equal(
 		delivered[1]?.contract_warning_line,
-		"2 contract date warnings due today",
+		"2 contract dates due today",
 	);
-	assert.ok(
-		delivered[1]?.body.includes("\n2 contract date warnings due today"),
-	);
+	assert.ok(delivered[1]?.body.includes("\n2 contract dates due today"));
 
 	// Resolved critical date warnings are excluded from the warning line on 2026-11-10.
 	const resolvedDateId = await fx.addConfirmedDate(
@@ -611,7 +609,7 @@ test("G15 formats 0, 1, and multiple same-day contract date warnings per Q24 and
 	assert.equal(delivered[2]?.counts.contract_warnings_due_today, 1);
 	assert.equal(
 		delivered[2]?.contract_warning_line,
-		"LOI expiry for Example Dental Expansion is 1 day away",
+		"LOI expiry — Example Dental Expansion in 1 day",
 	);
 });
 
@@ -648,7 +646,7 @@ test("a deal closed after its warning is created stays out of the morning summar
 	assert.equal(delivered[0]?.counts.contract_warnings_due_today, 1);
 	assert.equal(
 		delivered[0]?.contract_warning_line,
-		"LOI expiry for Example Clinic Lease is 3 days away",
+		"LOI expiry — Example Clinic Lease in 3 days",
 	);
 });
 

@@ -214,18 +214,18 @@ export function homeStepCopy(
 	};
 	const setter = homeDisplayText(evidence.set_by);
 	const set = evidence.source_kind
-		? `Follow-up set from the ${evidence.source_kind}`
+		? `From ${evidence.source_kind}`
 		: setter
-			? `Follow-up set by ${setter}`
-			: `Follow-up set on ${homeDate(evidence.created_at)}`;
+			? `Set by ${setter}`
+			: `Set ${homeDate(evidence.created_at)}`;
 	const contact = homeDisplayText(step.call_contact);
 	const details = step.call_at
 		? homeWhy(
-				`Call${contact ? ` with ${contact}` : ""} on ${homeDate(step.call_at)}`,
+				`Call${contact ? ` — ${contact}` : ""}, ${homeDate(step.call_at)}`,
 				extraEvidence(
 					homeDisplayText(evidence.call_quote) ||
 						homeDisplayText(evidence.call_summary) ||
-						"Call details unavailable",
+						"No call details",
 				),
 				hold,
 			)

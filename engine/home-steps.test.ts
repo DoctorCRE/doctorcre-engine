@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
-import { stepCopy } from "./home-steps.ts";
+import { homeStepCopy, stepCopy } from "./home-steps.ts";
+import { homeTitle, stripHomeTitlePrefixes } from "./home-title.ts";
 import { isArguments } from "./save-door.ts";
 import { doorTest } from "./test-door.ts";
 
@@ -12,6 +13,120 @@ const noNames = new Map();
 const names = new Map([
 	["C-013", { text: "Example Clinic", url: "/relationships?node=party:1" }],
 ]);
+
+test("Home review titles keep the action and its identifying details", () => {
+	for (const [kind, target, detail, title] of [
+		["next_step", "Example Dental", "", "Follow-up — Example Dental"],
+		["file_to_deal", "Pat Example", "", "File Pat Example's email"],
+		["possible_new_deal", "Pat Example", "", "File Pat Example's email"],
+		[
+			"phase_move",
+			"Example Dental",
+			"Negotiating",
+			"Move Example Dental to Negotiating",
+		],
+		["phase_move", "Example Dental", "", "Phase change — Example Dental"],
+		["new_lead", "Example Dental", "", "Add lead — Example Dental"],
+		["email_lead", "Pat Example", "", "Add lead — Pat Example"],
+		[
+			"lead_stage_move",
+			"Example Dental",
+			"Qualified",
+			"Move Example Dental to Qualified",
+		],
+		["lead_stage_move", "Example Dental", "", "Lead stage — Example Dental"],
+		["log_call", "Example Dental", "", "Call note — Example Dental"],
+		["next_step_done", "Example Dental", "", "Step done? Example Dental"],
+		["checklist", "Example Dental", "", "Checklist — Example Dental"],
+		[
+			"tour_feedback",
+			"Example Dental",
+			"Sample Suite",
+			"Tour feedback — Sample Suite (Example Dental)",
+		],
+		["tour_feedback", "", "Sample Suite", "Tour feedback — Sample Suite"],
+		["tour_feedback", "Example Dental", "", "Tour feedback — Example Dental"],
+		[
+			"reply_pending",
+			"Pat Example",
+			"Example Dental",
+			"Reply to Pat Example about Example Dental",
+		],
+		["reply_failed", "Pat Example", "", "Reply failed — Pat Example"],
+		[
+			"reply_scheduled",
+			"Pat Example",
+			"Example Dental",
+			"Scheduled: reply to Pat Example about Example Dental",
+		],
+		[
+			"reply_approved",
+			"Pat Example",
+			"Example Dental",
+			"Sending: reply to Pat Example about Example Dental",
+		],
+		[
+			"reply_sent",
+			"Pat Example",
+			"Example Dental",
+			"Sent: reply to Pat Example about Example Dental",
+		],
+	] as const) {
+		assert.equal(homeTitle(kind, target, detail), title, kind);
+	}
+});
+
+test("Home keeps review titles within 90 characters and strips legacy prefixes", () => {
+	const target = "e\u0301".repeat(78);
+	assert.equal(homeTitle("next_step", target), `Follow-up — ${target}`);
+	assert.equal(homeTitle("next_step", `${target}e`), "Proposed follow-up");
+	assert.equal(homeTitle("file_to_deal", "Pat…"), "File email");
+	assert.equal(homeTitle("possible_new_deal", "Email from Pat"), "File email");
+	assert.equal(
+		homeTitle("phase_move", "Example Dental", target),
+		"Phase change — Example Dental",
+	);
+	assert.equal(
+		stripHomeTitlePrefixes(
+			"HOLD — Review follow-up: JOE DECIDE: Send $250 by Friday",
+		),
+		"Send $250 by Friday",
+	);
+});
+
+test("Home step evidence keeps the source, setter or date, and available call details", () => {
+	const step = {
+		what: "Send $250 to Example Dental by Friday",
+		item_title: null,
+		context_label: null,
+		status: "open",
+		due_on: null,
+		hold_until: null,
+		call_at: null,
+		call_contact: null,
+	};
+	const evidence = {
+		call_quote: null,
+		call_summary: null,
+		created_at: "2026-11-17",
+		set_by: null,
+		source_kind: null,
+		source_evidence: null,
+	};
+	assert.deepEqual(
+		homeStepCopy(step, { ...evidence, source_kind: "email" }, noNames),
+		{ title: step.what, why: "From email." },
+	);
+	assert.equal(
+		homeStepCopy(step, { ...evidence, set_by: "Pat Example" }, noNames).why,
+		"Set by Pat Example.",
+	);
+	assert.equal(homeStepCopy(step, evidence, noNames).why, "Set Nov 17, 2026.");
+	assert.equal(
+		homeStepCopy({ ...step, call_at: "2026-11-17" }, evidence, noNames).why,
+		"Call, Nov 17, 2026. No call details.",
+	);
+});
 
 for (const [scenario, item_title, what, title, instruction = what] of [
 	["a saved title", " Send the plan ", longInstruction, "Send the plan"],

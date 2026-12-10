@@ -562,7 +562,7 @@ test("dashboard shows each copy of a follow-up once and keeps distinct steps apa
 		});
 	assert.partialDeepStrictEqual(cards.get(visitLead), {
 		title: "Follow up on the Nov 3 meeting",
-		why: "Send the site plan. Follow-up set from the meeting. Asked for the site plan.",
+		why: "Send the site plan. From meeting. Asked for the site plan.",
 	});
 	assert.deepEqual(
 		new Set(covers(visitLead)),
@@ -690,7 +690,7 @@ test("copies share a card only in one Home state and on one record whatever thei
 	const [lunchLead] = [deeStep, eveStep].toSorted();
 	assert.partialDeepStrictEqual(card(lunchLead), {
 		title: "Follow up on the Nov 5 meeting",
-		why: "Lunch. Follow-up set from the meeting. Raised in the meeting.",
+		why: "Lunch. From meeting. Raised in the meeting.",
 	});
 	assert.deepEqual(covers(lunchLead), new Set([deeStep, eveStep]));
 	for (const single of [fayStep, gilStep, halStep, ivyStep, plainStep])
@@ -806,7 +806,7 @@ test("A held follow-up explains the saved hold", async () => {
 test("A lease reminder shows its saved title and full instruction", async () => {
 	assert.partialDeepStrictEqual((await inbox()).get(leaseReminder), {
 		title: "Lease event",
-		why: "Lease event — Example Dental, Springfield, est. December 1, 2026. Last window before leverage is gone. Follow-up set on Nov 21, 2026.",
+		why: "Lease event — Example Dental, Springfield, est. December 1, 2026. Last window before leverage is gone. Set Nov 21, 2026.",
 		due_on: "2026-11-19",
 	});
 });
@@ -814,7 +814,7 @@ test("A lease reminder shows its saved title and full instruction", async () => 
 test("A long lease reminder keeps both the event and the saved instruction", async () => {
 	assert.partialDeepStrictEqual((await inbox()).get(pastLeaseReminder), {
 		title: "Lease event",
-		why: "Lease event — Example Dental, Springfield, est. October 1, 2026. The estimated renewal window has passed. Confirm renewal plans. Follow-up set on Nov 21, 2026.",
+		why: "Lease event — Example Dental, Springfield, est. October 1, 2026. The estimated renewal window has passed. Confirm renewal plans. Set Nov 21, 2026.",
 		due_on: "2026-11-19",
 	});
 });
@@ -826,7 +826,7 @@ test("a call follow-up appears once with its call, deal and evidence", async () 
 	assert.partialDeepStrictEqual(item, {
 		item_id: `capture_post_call_action:${followUp}`,
 		title: "Call about suite",
-		why: "Call Dr. Example about the second-floor suite. Call with Dr. Example on Nov 17, 2026. Please send the floor plan.",
+		why: "Call Dr. Example about the second-floor suite. Call — Dr. Example, Nov 17, 2026. Please send the floor plan.",
 		primary_action: "Mark done",
 		kind_label: "Call follow-up",
 		section: "inbox",
@@ -848,7 +848,7 @@ test("a call follow-up appears once with its call, deal and evidence", async () 
 test("a step created by a suggestion keeps the meeting source", async () => {
 	assert.partialDeepStrictEqual((await inbox()).get(proposal), {
 		title: "Check renewal dates on Thursday, Nov 5, 2026",
-		why: "Follow-up set from the meeting. The meeting started at Nov 5, 2026, 7:00 PM.",
+		why: "From meeting. The meeting started at Nov 5, 2026, 7:00 PM.",
 		source_activity: { kind: "meeting", id: meeting },
 	});
 });
@@ -967,7 +967,7 @@ test("Home keeps undated steps and cleans their titles without rewriting saved w
 			[
 				{
 					title: example.title || "Next step",
-					why: "Follow-up set on Nov 17, 2026.",
+					why: "Set Nov 17, 2026.",
 					primary_action: "Mark done",
 					due_on: null,
 					open_url: `/relationships?node=party:${example.party}&step=${example.id}`,
@@ -1068,7 +1068,7 @@ for (const [scenario, what, title] of [
 			assert.ok(card);
 			assert.equal(card.title, title);
 			assert.ok(typeof card.why === "string");
-			const firstWords = title.endsWith("…") ? what : "Follow-up set";
+			const firstWords = title.endsWith("…") ? what : "Set ";
 			assert.ok(card.why.startsWith(firstWords), card.why);
 		} finally {
 			await db.query("rollback");
