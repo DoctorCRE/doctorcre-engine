@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { expect } from "@playwright/test";
 import axe from "axe-core";
+import { animationsSettled } from "./browser-harness.mjs";
 import { coveredReminder, meetingPrep } from "./fixtures/home-meeting-prep.ts";
 import { card, dashboard, group, id, openHome, prepareHomeColumnsArtifact } from "./home-columns-fixture.ts";
 
@@ -73,6 +74,7 @@ for (const [width, height] of [
       const prep = queue.getByRole("button", { name: new RegExp(title) });
       await expect(prep).toContainText("Tomorrow · 10:30 AM");
       await prep.click();
+      await animationsSettled(page);
       const focus = page.getByRole(phone ? "dialog" : "complementary", { name: title });
       await expect(focus.getByRole("heading", { name: title, exact: true })).toBeVisible();
       const openDeal = focus.getByRole("link", { name: "Open deal" });
