@@ -50,6 +50,10 @@ export function leadName(lead) {
 export function leadTitle(lead) {
   return leadName(lead) ?? `${lead.specialty || lead.vertical || "Practice"} ${lead.plan_type || "startup"}${lead.city ? ` in ${lead.city}` : ""}`;
 }
+// Owners read in the partners' order everywhere, as on Deals; anyone else follows by name.
+const PARTNER_ORDER = ["joe", "dell"];
+const partnerRank = owner => PARTNER_ORDER.includes(owner) ? PARTNER_ORDER.indexOf(owner) : PARTNER_ORDER.length;
+export const ownerOrder = owners => [...new Set(owners.filter(Boolean))].sort((a, b) => partnerRank(a) - partnerRank(b) || a.localeCompare(b));
 export const leadMarket = lead => lead.market?.name.trim() || [lead.city, lead.state].filter(Boolean).join(", ");
 export const marketKey = lead => leadMarket(lead) || "Leads without a market";
 export const specialtyKey = lead => lead.specialty?.trim() || lead.vertical?.trim() || "Specialty pending";

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
+import { createRequire } from "node:module";
 import test, { type TestContext } from "node:test";
 import type { Page } from "playwright";
 import { chromium } from "./browser-harness.mjs";
@@ -85,7 +86,7 @@ const firstScreen = (page: Page) =>
 
 const headings = (page: Page) =>
   page
-    .locator(".group-heading h3")
+    .locator(".group-heading h2")
     .evaluateAll((nodes) => nodes.map((node) => node.textContent?.replace(/\s+/g, " ").trim()));
 
 for (const [width, height] of [
@@ -164,7 +165,7 @@ test("Group by Owner and Stage regroup the table and keep the choice in the addr
   const group = page.getByRole("group", { name: "Group by" });
   await group.getByRole("button", { name: "Owner" }).click();
   await page.waitForURL(/group=owner/);
-  await page.waitForFunction(() => document.querySelector(".group-heading h3")?.textContent?.startsWith("Dell"));
+  await page.waitForFunction(() => document.querySelector(".group-heading h2")?.textContent?.startsWith("Dell"));
   assert.deepEqual(
     (await headings(page)).map((text) => text?.replace(/ \d+$/, "")),
     ["Dell", "Joe"],
@@ -173,7 +174,7 @@ test("Group by Owner and Stage regroup the table and keep the choice in the addr
   await group.getByRole("button", { name: "Stage" }).click();
   await page.waitForURL(/group=stage/);
   await page.waitForFunction(() =>
-    /^(Open deal|Past client|No deal yet)/.test(document.querySelector(".group-heading h3")?.textContent ?? ""),
+    /^(Open deal|Past client|No deal yet)/.test(document.querySelector(".group-heading h2")?.textContent ?? ""),
   );
   await group.getByRole("button", { name: "Type" }).click();
   await page.waitForURL((url) => !url.searchParams.has("group"));
@@ -354,4 +355,56 @@ test("Closing anniversaries is a Clients tab, and its old address opens it", asy
   await page.locator("#directoryTabs .v2-tab", { hasText: "All" }).click();
   await page.waitForURL((url) => !url.searchParams.has("tab"));
   await page.locator(".record-row").first().waitFor();
+});
+
+const axeScript = createRequire(import.meta.url).resolve("axe-core/axe.min.js");
+
+/** Axe's heading-order rule over the page, loaded from the page's own origin so its policy allows it. */
+async function headingOrderViolations(page: Page) {
+  await page.route("**/__axe.js", (route) => route.fulfill({ path: axeScript, contentType: "text/javascript" }));
+  await page.addScriptTag({ url: `${new URL(page.url()).origin}/__axe.js` });
+  return page.evaluate(async () => {
+    const axe: unknown = Reflect.get(window, "axe");
+    if (typeof axe !== "object" || axe === null || !("run" in axe) || typeof axe.run !== "function") {
+      throw Error("axe unavailable");
+    }
+    const result: { violations: { id: string }[] } = await axe.run(document, { runOnly: ["heading-order"] });
+    return result.violations.map((violation) => violation.id);
+  });
+}
+
+for (const [path, width, height] of [
+  ["/clients", 1440, 900],
+  ["/clients", 390, 844],
+  ["/vendors", 1440, 900],
+  ["/vendors", 390, 844],
+] as const)
+  test(`${path} group headings follow the page title without skipping a level at ${width}px`, async (t) => {
+    const { page } = await openClients(t, width, height, { path });
+    assert.deepEqual(await headingOrderViolations(page), []);
+  });
+
+test("A vendor row on a phone names its relationship in words beside its shape", async (t) => {
+  const { page } = await openClients(t, 390, 844, { path: "/vendors" });
+  const row = page.locator(".record-row").first();
+  const word = row.locator('[data-fact="Relationship"] .fact-value');
+  assert.equal(await word.isVisible(), true, "the relationship word shows on the phone row");
+  assert.ok((await word.textContent())?.trim(), "the word is not empty");
+  const [name, words] = await Promise.all([row.locator(".row-name").boundingBox(), word.boundingBox()]);
+  assert.ok(name && words && words.y > name.y, "the word reads on the second line, under the name");
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+});
+
+test("The band's segmented controls stay on one line and Group by keeps its label on a phone", async (t) => {
+  const { page } = await openClients(t, 390, 844);
+  const lines = await page
+    .locator(".directory-band .v2-segmented")
+    .evaluateAll((groups) =>
+      groups.map(
+        (group) => new Set([...group.children].map((segment) => Math.round(segment.getBoundingClientRect().top))).size,
+      ),
+    );
+  assert.deepEqual(lines, [1, 1], "Owner and Group by each keep their segments on one line");
+  assert.equal(await page.locator("#groupByLabel").isVisible(), true);
+  assert.equal(await page.locator(".directory-search > .v2-icon").isVisible(), true, "search shows its magnifier");
 });

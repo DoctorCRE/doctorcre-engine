@@ -56,6 +56,7 @@
 
   --shadow: 0 12px 32px rgba(0,0,0,.5), 0 2px 6px rgba(0,0,0,.35);
   --scrim: rgba(4,6,8,.56);
+  --field-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='%23aab1bb' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");  /* a menu field's chevron, in --fg-2 */
 
   /* Compatibility for screens still on the previous layout. */
   --ground: var(--bg-app);
@@ -202,13 +203,15 @@
   --card-edge: var(--line-2);
   --fill: rgba(16,20,28,.05); --hover: rgba(16,20,28,.035);
   --selected: rgba(16,20,28,.05); --pressed: rgba(16,20,28,.08);
-  --accent-ink: #9a440a; --accent-mark: #cc5c0d; --focus: #b4520c;
+  --accent: #c2550a; --accent-hover: #ab4b09; --accent-pressed: #973f06; --on-accent: #ffffff;
+  --accent-ink: #9a440a; --accent-mark: #c2550a; --focus: #b4520c;
   --ok: #2f7a4f; --ok-ink: #24613e; --warn: #946100; --warn-ink: #734b00;
   --danger: #b23a30; --danger-ink: #962f26; --info: #2a6a99; --info-ink: #22587f;
   --hold: #6151a3; --hold-ink: #4f4189;
   --age-0: #747b85; --age-1: #cc655c; --age-2: #bf4f45; --age-3: #b23a30;
   --shadow: 0 12px 32px rgba(16,20,28,.14), 0 2px 6px rgba(16,20,28,.08);
   --scrim: rgba(16,20,28,.32);
+  --field-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='%234a5059' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 
   --data-1: #2a6a99;
   --data-2: #a95a1c;

@@ -2,7 +2,7 @@ import { ensureBrowserAssets } from './browser-assets.ts';
 await ensureBrowserAssets();
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { BOARD_STAGES,FILTER_STAGES,eligibleLead,leadTitle,visibleLeads,marketCounts,stageReview,undoReview } from '../js/leads-model.js';
+import { BOARD_STAGES,FILTER_STAGES,eligibleLead,leadTitle,ownerOrder,visibleLeads,marketCounts,stageReview,undoReview } from '../js/leads-model.js';
 import {marketFeatures,marketLocation,renderLeadLocation} from '../js/leads-territory-map.js';
 import {lead,leads,detail,workspace,id,emptyQuietFollowUps} from './leads-workspace-fixture.mjs';
 import { readFile } from 'node:fs/promises';
@@ -25,6 +25,9 @@ test('market action counts include unclaimed and overdue leads once and carry th
   locations: [{ place, leadIds: [id(1), id(2), id(3)], actionCount: 2 }],
  }]);
  assert.equal(marketFeatures(groups).features[0].properties.actionCount, 2);
+});
+test("owner choices read in the partners' order, as on Deals, with anyone else after them by name", () => {
+ assert.deepEqual(ownerOrder(['dell', 'zoe-example', 'joe', null, 'dell', 'avery-example']), ['joe', 'dell', 'avery-example', 'zoe-example']);
 });
 test('six stages, filter-only archive, exact lifecycle exclusions, suppression everywhere',()=>{
  assert.deepEqual(BOARD_STAGES.map(x=>x[1]),['New','Qualified','Outreach Active','Engaged','Nurture','Opportunity']);

@@ -222,7 +222,7 @@ for (const width of viewports)
       await page.clock.setFixedTime(new Date("2026-07-01T12:27:00Z"));
       await page.goto(updates);
       await page.getByRole("heading", { name: "No updates yet", exact: true }).waitFor({ timeout: 2500 });
-      assert.equal(await page.locator("#feedAsOf").textContent(), "As of 7:27 AM");
+      assert.equal(await page.locator("#feedAsOf").textContent(), "Updated 7:27 AM");
       assert.equal(
         await page.getByRole("heading", { level: 1, name: "Updates", exact: true }).count(),
         1,
@@ -608,11 +608,11 @@ test("Updates groups rows by day, marks unread with a dot and keeps row controls
   assert.deepEqual(await page.locator("#activityList > .day-head").allTextContents(), headings);
   assert.equal(
     await page
-      .getByText(/^As of /)
+      .getByText(/^Updated /)
       .filter({ visible: true })
       .count(),
     1,
-    "one As of for the page",
+    "one Updated line for the page",
   );
 });
 
@@ -1013,7 +1013,7 @@ for (const [width, height] of [
     assert.equal(
       await page
         .locator("main")
-        .getByText(/^As of /)
+        .getByText(/^Updated /)
         .count(),
       0,
     );

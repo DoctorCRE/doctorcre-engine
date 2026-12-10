@@ -934,7 +934,7 @@ function headHtml(dataset) {
 
 // A group's heading stays at the top of the table while its rows scroll under it.
 function groupHtml({ label, rows }) {
-  return el("li", { "class": "group-heading" }, el("h3", null, label, " ", el("span", { "class": "v2-count" }, rows.length)));
+  return el("li", { "class": "group-heading" }, el("h2", null, label, " ", el("span", { "class": "v2-count" }, rows.length)));
 }
 
 // The approved order of the partners' markets, from west to east.
@@ -2398,6 +2398,7 @@ function start() {
   dom.panelMore.replaceChildren(icon("more"));
   dom.panelClose.replaceChildren(icon("close"));
   dom.filterButton.prepend(icon("filter"));
+  dom.search.before(icon("search"));
   wireControls();
   reopenLastRecord = createReopenLastRecord({
     doc: document,

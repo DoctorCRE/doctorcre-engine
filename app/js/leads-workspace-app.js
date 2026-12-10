@@ -27,7 +27,7 @@ import { createLeadBoardClient, hasLeadVersion, validateLeadWorkspace as validat
 import { mountAutoRefresh, mountLiveRefresh, updatedLabel } from "./auto-refresh.mjs";
 import { mountLiveRefresh as subscribeLive } from "./ui-live-channel.generated.js";
 import { BOARD_STAGES, FILTER_STAGES, LANE_STAGES, stageLabel, normalizedStage, eligibleLead, leadTitle, leadMarket, marketKey, specialtyKey,
-  visibleLeads, marketCounts, quietLeadIndex, quietFollowUp, stageReview, automaticMove, undoReview, leadTimestamp, leadReachability } from "./leads-model.js";
+  visibleLeads, marketCounts, quietLeadIndex, quietFollowUp, stageReview, automaticMove, undoReview, leadTimestamp, leadReachability, ownerOrder } from "./leads-model.js";
 import { mountTerritoryMap, renderLeadLocation } from "./leads-territory-map.js";
 
 const historyKeys = { correspondence: "id", stage_history: "event_id" };
@@ -419,6 +419,8 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
   // The v2 tag's markup, built on this page's document so a mounted test document works too.
   const badge = (label, status) => el("span", { "class": "v2-tag lead-badge", "data-status": status ?? null },
     status ? el("span", { "class": "v2-status-glyph", "aria-hidden": "true" }) : "", label);
+  // A state, not an action: an outlined tag that never reads as the filled Claim button.
+  const unclaimedTag = () => el("span", { "class": "v2-tag lead-unclaimed" }, "Unclaimed");
   // One tag at most: a late follow-up outranks a new inquiry, which outranks new mail.
   function leadStatus(lead) {
     if (followUp(lead)?.days_overdue > 0) return badge("Follow-up late", "danger");
@@ -433,7 +435,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
       const name = ownerName(lead.owner);
       return el("span", { "class": "lead-owner" }, el("span", { "class": "v2-avatar", "aria-hidden": "true" }, name.slice(0, 1)), el("span", { "class": "sr-only" }, name));
     }
-    return lane === LANE_STAGES[0][0] && claimButton(el, lead) || badge("Unclaimed");
+    return lane === LANE_STAGES[0][0] && claimButton(el, lead) || unclaimedTag();
   }
   function card(lead, lane) {
     const editable = hasLeadVersion(lead);
@@ -456,7 +458,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
       el("button", { "type": "button", "class": `v2-row lead-open${selected ? " is-selected" : ""}`, "data-open": lead.id, "data-shortcut-open": "", "aria-pressed": selected,
         "aria-labelledby": `lead-name-${lead.id}`, "aria-describedby": `lead-meta-${lead.id}` },
         el("span", { "class": "v2-row-title", "id": `lead-name-${lead.id}`, "data-lead-name": "" }, leadTitle(lead)),
-        el("span", { "class": "v2-row-meta", "id": `lead-meta-${lead.id}` }, lead.owner ? ownerName(lead.owner) : "Unclaimed", leadStatus(lead), source ? el("span", { "class": "lead-source" }, source) : ""),
+        el("span", { "class": "v2-row-meta", "id": `lead-meta-${lead.id}` }, lead.owner ? el("span", { "class": "lead-owner-name" }, ownerName(lead.owner)) : unclaimedTag(), leadStatus(lead), source ? el("span", { "class": "lead-source" }, source) : ""),
       ),
       selectionControl(lead),
       stage === LANE_STAGES[0][0] ? claimButton(el, lead) : "",
@@ -621,7 +623,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     const boardScroll = $("leadBoard").querySelector(".stage-columns")?.scrollLeft || 0;
     const laneScroll = new Map([...$("leadBoard").querySelectorAll(".stage-column[data-stage]")].map(node => [node.dataset.stage, node.scrollTop]));
     const leads = state.board?.leads || [];
-    const owners = [...new Set(leads.filter(eligibleLead).map(l => l.owner).filter(Boolean))].sort();
+    const owners = ownerOrder(leads.filter(eligibleLead).map(l => l.owner));
     const markets = [...new Set(leads.filter(eligibleLead).map(marketKey))].sort();
     const specialties = [...new Set([...leads.filter(eligibleLead).map(specialtyKey), state.filters.specialty].filter(Boolean))].sort();
     if (state.board && state.filters.owner !== "unclaimed" && !owners.includes(state.filters.owner)) state.filters.owner = "";

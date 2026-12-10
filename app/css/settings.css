@@ -2,7 +2,8 @@
  * sections on hairline seams. Each row puts the setting's name and hint on the left and its control on the right. */
 
 body:has(#main.settings) #appMainSlot { overflow: auto; scroll-padding-block: var(--space-4); }
-.settings-panes { display: grid; align-content: start; max-inline-size: 720px; margin-inline: auto; }
+/* The column starts on the title's left edge, the same axis as the band's tabs, as on every other screen. */
+.settings-panes { display: grid; align-content: start; max-inline-size: 720px; }
 .settings-pane { display: grid; align-content: start; min-inline-size: 0; }
 .settings-pane > :empty, .settings-pane:empty { display: none; }
 /* An island that could not load leaves a bare sentence; it keeps the sections' inset. */
@@ -67,6 +68,7 @@ label.setting-row { cursor: pointer; }
   transition: border-color var(--duration-hover) var(--ease-out);
 }
 .settings textarea { padding-block: var(--space-1); }
+.settings select.v2-field { padding-inline-end: var(--space-6); }
 .settings :is(input, textarea)::placeholder { color: var(--fg-3); opacity: 1; }
 .settings :is(input:not([type="checkbox"], [type="radio"]), select, textarea):enabled:hover { border-color: var(--fg-3); }
 .settings :is(input:not([type="checkbox"], [type="radio"]), select, textarea):focus-visible { border-color: var(--focus); outline: 2px solid var(--focus); outline-offset: -1px; }
@@ -161,4 +163,22 @@ label.setting-row { cursor: pointer; }
 }
 @media (max-width: 559px) {
   .pref-summary { flex-basis: 100%; }
+}
+/* On a phone the links outrun the band: its trailing edge fades into the sheet while more wait to the side, and the
+   strip ends in room past the last link, so at the end of the scroll the fade rests on empty band and no name reads
+   as cut. A blurred shadow draws the fade; the sheet allows no gradients. */
+@media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
+  .app-layout-tabs > .settings-nav[data-layout-slot] { padding-inline-end: var(--space-7); }
+  body:has(#main.settings) .app-layout-tabbar { position: relative; }
+  body:has(#main.settings) .app-layout-tabbar::after {
+    content: "";
+    position: absolute;
+    z-index: 1;
+    inset-block: 0;
+    inset-inline-end: var(--space-6);
+    inline-size: 0;
+    box-shadow: 0 0 var(--space-5) var(--space-4) var(--bg-sheet);
+    clip-path: inset(0 calc(0px - var(--space-7)));
+    pointer-events: none;
+  }
 }
