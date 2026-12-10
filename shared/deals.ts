@@ -101,10 +101,19 @@ export type DealNote = {
 	origin?: DealNoteOrigin;
 };
 
+/** Condensed notes for scanning; `thread` keeps every note. */
+export type DealNoteDigest = {
+	text: string;
+	origin: DealNoteOrigin;
+	count: number;
+	latest_at: NullableText;
+	source_note_ids: string[];
+};
+
 export type DealSummaryBrief = {
 	/** One scannable line, at most 140 characters. */
 	headline: string;
-	/** One or two plain partner sentences on where the deal stands. */
+	/** Two or three connected plain sentences on the recent arc and where the deal stands. */
 	narrative: string;
 	waiting_on: { role: string; name: string; reason: string | null } | null;
 	/** At most three open blockers or risks. */
@@ -249,6 +258,7 @@ export type NextDealTimeline = DealTimeline &
 		};
 		stand_summary: NullableText;
 		deal_summary?: DealSummaryBrief | null;
+		note_digests: DealNoteDigest[];
 		correspondence: DealCorrespondence[];
 		events: NextDealChangeEvent[];
 		imported_deal_history: unknown;

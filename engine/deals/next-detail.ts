@@ -44,7 +44,7 @@ import {
 } from "../old-record-names.ts";
 import { asText } from "../reader.ts";
 import { checklistType } from "./checklist.ts";
-import { buildDealSummaryBrief } from "./deal-summary.ts";
+import { buildDealSummaryBrief, noteDigests } from "./deal-summary.ts";
 import { invoiceOf } from "./invoice.ts";
 import {
 	checkInNextStep,
@@ -772,7 +772,6 @@ async function readDealTimeline(
 		today,
 		phase_label,
 		holders: proposal_ball_holders,
-		has_notes: detail.thread.length > 0,
 		signal_times: [
 			...detail.correspondence.map(({ happened_at }) => happened_at),
 			...detail.activities.map(({ occurred_at }) => occurred_at),
@@ -793,6 +792,7 @@ async function readDealTimeline(
 			...viewed,
 			deal_summary,
 			stand_summary: deal_summary?.narrative ?? null,
+			note_digests: noteDigests(timeline.thread),
 		} satisfies NextDealTimeline,
 		holders: proposal_ball_holders,
 	};
