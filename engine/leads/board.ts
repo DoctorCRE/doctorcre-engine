@@ -26,6 +26,7 @@ import {
 	timingEvents,
 } from "./opportunity-timing.ts";
 import { reachability } from "./reachability.ts";
+import { buildLeadSuggestions, centralDay } from "./suggestions.ts";
 import { leadVersions } from "./versions.ts";
 
 const CONTACTABLE_STATES = new Set(["active", "nurture"]);
@@ -207,6 +208,9 @@ export type NextLeadBoardRow = Row<
 	}
 >;
 
+// Suggestions match leads against the strongest recent radar items only.
+const RADAR_LIMIT = 100;
+
 // Several matching markets place a lead nowhere.
 const singleMarket = sql`case when count(*) = 1
 	then jsonb_build_object('id', min(id::text), 'name', min(name)) end`;
@@ -358,8 +362,8 @@ export async function nextLeadWorkspace(
 ) {
 	const board = await leadBoard(rows);
 	if (board.error) return { error: board.error } as const;
-	const { markets } = await db
-		.selectNoFrom(
+	const { markets, radar } = await db
+		.selectNoFrom([
 			jsonArrayFrom(
 				db
 					.selectFrom("market")
@@ -367,7 +371,31 @@ export async function nextLeadWorkspace(
 					.orderBy("name")
 					.orderBy("id"),
 			).as("markets"),
-		)
+			jsonArrayFrom(
+				db
+					.selectFrom("territory_radar_item")
+					.select([
+						"id",
+						"market_id",
+						"corridor",
+						"jurisdiction",
+						"category",
+						"signal_tier",
+						"relevance",
+						"title",
+						"source_url",
+						"published_at",
+						"detected_at",
+					])
+					.where("stage", "<>", "withdrawn")
+					.orderBy(sql`category = 'medical'`, "desc")
+					.orderBy("relevance", "desc")
+					.orderBy("signal_tier")
+					.orderBy("detected_at", "desc")
+					.orderBy("id")
+					.limit(RADAR_LIMIT),
+			).as("radar"),
+		])
 		.executeTakeFirstOrThrow();
 	const counts = Map.groupBy(board.leads, (lead) => lead.market?.id);
 	return {
@@ -376,6 +404,11 @@ export async function nextLeadWorkspace(
 			...market,
 			count: counts.get(market.id)?.length ?? 0,
 		})),
+		suggested_targets: buildLeadSuggestions(
+			board.leads,
+			radar,
+			centralDay(board.generated_at),
+		),
 	} satisfies NextLeadWorkspace;
 }
 
