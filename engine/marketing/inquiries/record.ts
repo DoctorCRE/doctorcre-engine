@@ -4,7 +4,7 @@ import { failureKind } from "../../failure.ts";
 import { nextTransaction } from "../../next-connection.ts";
 import type { DB } from "../../next-database.d.ts";
 import { admitPhonePush } from "../../phone-push/outbox.ts";
-import { type InquiryInput, inquiryInput } from "./input.ts";
+import { type InquiryInput, inquiryInput, isChecklist } from "./input.ts";
 import type { InquiryOffer } from "./page.ts";
 
 type Submission = {
@@ -88,6 +88,7 @@ async function saveInquiry(
 			timing: record.timing ?? null,
 			note: record.note ?? null,
 			heard_about: record.heard_about ?? null,
+			brief_opt_in: isChecklist(link.slug) && record.brief_opt_in !== undefined,
 			sms_opt_in: record.sms_opt_in !== undefined,
 			sms_opt_in_at: record.sms_opt_in ? stamped : null,
 			sms_opt_in_route: record.sms_opt_in ? `/inquire/${code}` : null,

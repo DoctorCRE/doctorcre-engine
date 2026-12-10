@@ -682,6 +682,7 @@ const scorecardHeardAbout = sql`
 
 const scorecardRows = (firstDay: string) => sql<{
 	ceiling_cents: string | null;
+	hub_views: string;
 	paid: Results & { inquiries: InquiryCounts };
 	organic: ConversationResults & {
 		human_clicks: number;
@@ -789,6 +790,9 @@ const scorecardRows = (firstDay: string) => sql<{
 			order by spend_cents desc, a.name, a.id limit 200
 		)
 		select ceiling.ceiling_cents,
+			(select count(*) from inquiry_page_view v
+				where v.link_code is null and not v.is_bot and v.viewed_at >= b.starts_at and v.viewed_at < b.ends_at
+			) as hub_views,
 			jsonb_build_object(
 				'spend_cents', (select coalesce(sum(spend_cents), 0) from spend),
 				'impressions', (select coalesce(sum(impressions), 0) from spend),
@@ -823,13 +827,11 @@ async function readScorecard(db: Transaction<DB>, month: string) {
 		month,
 		ceiling_cents:
 			scorecard.ceiling_cents === null ? null : Number(scorecard.ceiling_cents),
+		hub_views: Number(scorecard.hub_views),
 		paid: withCosts(scorecard.paid),
 		organic: {
 			...scorecard.organic,
-			cost_per_qualified_conversation_cents: conversationCost(
-				0,
-				scorecard.organic.qualified_conversations,
-			),
+			cost_per_qualified_conversation_cents: null,
 		},
 		heard_about: scorecard.heard_about,
 		ads: scorecard.ads.map(

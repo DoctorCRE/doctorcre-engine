@@ -2870,6 +2870,10 @@ test("Scorecard shows paid and organic results for the current Central month bel
   assert.equal(await results.count(), 0, "no ads and no ceiling");
 
   await page.clock.setFixedTime(now);
+  engine.paidScorecard.hub_views = 184;
+  await page.reload();
+  await results.getByLabel("Hub traffic").getByText("184", { exact: true }).waitFor();
+
   engine.paidScorecard.ceiling_cents = 100000;
   await page.reload();
   await results.getByText("No leads yet", { exact: true }).waitFor();
@@ -2881,7 +2885,7 @@ test("Scorecard shows paid and organic results for the current Central month bel
     inquiries: { new_lead: 3, known_contact: 2, needs_review: 1 },
     page_views: 162,
     qualified_conversations: 1,
-    cost_per_qualified_conversation_cents: 0,
+    cost_per_qualified_conversation_cents: null,
   });
   engine.paidScorecard.ads = [
     { ...paidResults, ad_id: id(301), name: "Example workspace ad", status: "live" },
@@ -2901,9 +2905,17 @@ test("Scorecard shows paid and organic results for the current Central month bel
   await results.getByText("$150.00 of $1,000.00", { exact: true }).waitFor();
   await results.getByText("Inquiries: 4 new leads, 1 already known, 0 to review", { exact: true }).waitFor();
   await results.getByText("Inquiries: 3 new leads, 2 already known, 1 to review", { exact: true }).waitFor();
-  for (const number of ["18,200", "240", "190", "4", "$37.50", "210", "3", "135", "$75.00", "162", "$0.00"]) {
+  for (const number of ["18,200", "240", "190", "4", "$37.50", "210", "3", "135", "$75.00", "162"]) {
     await results.getByText(number, { exact: true }).first().waitFor();
   }
+  const organic = results.getByLabel("Organic results");
+  await organic.getByText("—", { exact: true }).waitFor();
+  assert.equal(await organic.evaluate((dl) => getComputedStyle(dl).display), "grid");
+  const [paidBox, organicBox] = await Promise.all([
+    results.getByLabel("Paid results").boundingBox(),
+    organic.boundingBox(),
+  ]);
+  assert.ok(paidBox && organicBox && organicBox.x > paidBox.x);
   const rows = results.getByRole("list", { name: "Ad results" }).getByRole("listitem");
   assert.equal(await rows.count(), 2);
   await rows.filter({ hasText: "Example workspace ad" }).getByText("$37.50", { exact: true }).waitFor();
@@ -2922,6 +2934,9 @@ test("Scorecard shows paid and organic results for the current Central month bel
   engine.paidScorecard.paid.inquiries = { new_lead: 0, known_contact: 0, needs_review: 0 };
   await page.reload();
   await results.getByText("Inquiries: 3 new leads, 2 already known, 1 to review", { exact: true }).waitFor();
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.ok(await noOverflow(page));
+  assert.equal(await organic.evaluate((dl) => getComputedStyle(dl).display), "grid");
 });
 
 for (const theme of ["light", "dark"] as const)

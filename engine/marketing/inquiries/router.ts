@@ -20,7 +20,9 @@ function answer(
 ) {
 	const reading = request.method === "GET" || request.method === "HEAD";
 	if (path === "/")
-		return reading ? showHub(env) : plainPage(404, pageText.notAvailable);
+		return reading
+			? showHub(env, request, ctx)
+			: plainPage(404, pageText.notAvailable);
 	const [, code, thanks] = inquiryPath.exec(path) ?? [];
 	if (!code) return plainPage(404, pageText.notAvailable);
 	if (request.method === "POST" && !thanks)

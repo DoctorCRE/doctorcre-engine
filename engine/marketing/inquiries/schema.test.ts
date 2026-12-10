@@ -339,6 +339,11 @@ test("the inquiry migrations match the fresh catalog and a repeat changes nothin
 		await migrated.query(offers);
 		await migrated.query(offers);
 		await migrated.query(views);
+		await migrated.query(`
+			alter table inquiry_page_view alter column link_code set not null;
+			alter table marketing_inquiry drop column brief_opt_in;
+		`);
+		await migrated.query(views);
 		await migrated.query(views);
 		assert.deepEqual(await catalog(), fresh);
 		assert.deepEqual(
@@ -359,7 +364,7 @@ test("the inquiry migrations match the fresh catalog and a repeat changes nothin
 		assert.deepEqual(
 			(
 				await migrated.query(
-					`select heard_about, sms_opt_in, sms_opt_in_at, sms_opt_in_route,
+					`select heard_about, brief_opt_in, sms_opt_in, sms_opt_in_at, sms_opt_in_route,
 				sms_consent_version from marketing_inquiry where id = $1`,
 					[id(5)],
 				)
@@ -367,6 +372,7 @@ test("the inquiry migrations match the fresh catalog and a repeat changes nothin
 			[
 				{
 					heard_about: null,
+					brief_opt_in: false,
 					sms_opt_in: false,
 					sms_opt_in_at: null,
 					sms_opt_in_route: null,

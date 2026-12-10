@@ -91,10 +91,16 @@ const inquiryCounts = z.object({
 export const paidScorecardSchema = z.object({
   month,
   ceiling_cents: ceiling,
+  hub_views: z.int().nonnegative().optional(),
   paid: results.extend({ inquiries: inquiryCounts.optional() }),
-  organic: results
-    .pick({ human_clicks: true, leads: true })
-    .extend({ ...conversations, inquiries: inquiryCounts.optional() }),
+  organic: results.pick({ human_clicks: true, leads: true }).extend({
+    ...conversations,
+    cost_per_qualified_conversation_cents: money
+      .nullable()
+      .transform(() => null)
+      .optional(),
+    inquiries: inquiryCounts.optional(),
+  }),
   ads: z.array(
     results.extend({
       ad_id: z.string(),

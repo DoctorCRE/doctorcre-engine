@@ -165,7 +165,7 @@ function HeardAbout({ read }: { read: Read<PaidScorecard> }) {
   );
 }
 
-function ConversationNumbers({ results }: { results: PaidScorecard["organic"] }) {
+function ConversationNumbers({ results }: { results: Parameters<typeof conversationFacts>[0] }) {
   return conversationFacts(results).map(({ label, value }) => (
     <Fragment key={label}>
       <dt>{label}</dt>
@@ -215,11 +215,18 @@ function PaidSection({ read, reload }: { read: Read<PaidScorecard>; reload: () =
         </p>
       </section>
     );
-  const { paid, organic, ads, ceiling_cents } = read.data;
+  const { paid, organic, ads, ceiling_cents, hub_views } = read.data;
   const hasInquiries = [paid.inquiries, organic.inquiries].some(
     (totals) => totals && Object.values(totals).some(Boolean),
   );
-  if (!ads.length && ceiling_cents === null && !hasInquiries && !organic.page_views && !organic.qualified_conversations)
+  if (
+    !ads.length &&
+    ceiling_cents === null &&
+    !hasInquiries &&
+    !hub_views &&
+    !organic.page_views &&
+    !organic.qualified_conversations
+  )
     return null;
   const spend =
     ceiling_cents === null
@@ -228,10 +235,19 @@ function PaidSection({ read, reload }: { read: Read<PaidScorecard>; reload: () =
   return (
     <section className="marketing-scroll marketing-score-paid" aria-label="Paid ads this month">
       <h2>Paid ads this month</h2>
-      <div className="marketing-ad-fields">
+      {hub_views !== undefined && (
+        <dl className="v2-pane-facts marketing-facts" aria-label="Hub traffic">
+          <dt>Hub views</dt>
+          <dd>{count.format(hub_views)}</dd>
+        </dl>
+      )}
+      <div
+        className="marketing-ad-fields"
+        style={{ gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 12rem), 1fr))" }}
+      >
         <div>
           <h3>Paid</h3>
-          <dl className="marketing-facts">
+          <dl className="v2-pane-facts marketing-facts" aria-label="Paid results">
             <dt>Spend</dt>
             <dd>{spend}</dd>
             <PaidNumbers results={paid} />
@@ -240,7 +256,7 @@ function PaidSection({ read, reload }: { read: Read<PaidScorecard>; reload: () =
         </div>
         <div>
           <h3>Organic</h3>
-          <dl className="marketing-facts">
+          <dl className="v2-pane-facts marketing-facts" aria-label="Organic results">
             <dt>Human clicks</dt>
             <dd>{count.format(organic.human_clicks)}</dd>
             <dt>Leads</dt>
@@ -257,7 +273,7 @@ function PaidSection({ read, reload }: { read: Read<PaidScorecard>; reload: () =
               <span className="marketing-row-title">
                 {ad.name} · {adBadge({ status: ad.status, pending_control: null }).label}
               </span>
-              <dl className="marketing-facts">
+              <dl className="v2-pane-facts marketing-facts">
                 <dt>Spend</dt>
                 <dd>{dollars(ad.spend_cents)}</dd>
                 <PaidNumbers results={ad} />

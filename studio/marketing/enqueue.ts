@@ -10,6 +10,7 @@ import {
 	copyBlock,
 	facebookHookFindings,
 	linkFindings,
+	platformCtaFindings,
 	type Receipt,
 	receipt,
 	videoLayoutFindings,
@@ -163,6 +164,7 @@ function copyFindings(spec: Spec) {
 		new Set(spec.citations.map(({ source }) => source)),
 		placeholders,
 	);
+	lint.push(...platformCtaFindings(spec.platform, blocks));
 	if (spec.platform === "facebook")
 		lint.push(...facebookHookFindings(spec.text, placeholders));
 	if (spec.platform === "x")

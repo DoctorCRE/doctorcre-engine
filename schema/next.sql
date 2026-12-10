@@ -12805,10 +12805,11 @@ grant update (party_id) on marketing_inquiry to engine;
 
 alter table marketing_inquiry add column practice_type text
 	check (practice_type in ('dental', 'medical', 'veterinary', 'optometry', 'physical_therapy', 'other'));
+alter table marketing_inquiry add column brief_opt_in boolean not null default false;
 
 create table inquiry_page_view (
 	id uuid primary key default gen_random_uuid(),
-	link_code text not null references tracked_link (code),
+	link_code text references tracked_link (code),
 	viewed_at timestamptz not null default now(),
 	is_bot boolean not null default false
 );

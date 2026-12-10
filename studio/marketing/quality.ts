@@ -104,6 +104,20 @@ export function normalizedCopy(text: string) {
 	);
 }
 
+export function platformCtaFindings(
+	platform: string,
+	blocks: readonly { text: string }[],
+) {
+	if (platform !== "linkedin" && platform !== "facebook") return [];
+	return blocks.some(({ text }) =>
+		/\blink\s+in\s+(?:(?:my|our|the)\s+)?bio\b/iu.test(text),
+	)
+		? [
+				"Replace the bio-link call to action with a comment, message, or direct link",
+			]
+		: [];
+}
+
 export function checkBeatOneRedundancy(
 	onScreenText: string,
 	spokenOrCaptionOpener: string,

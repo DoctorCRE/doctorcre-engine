@@ -102,7 +102,7 @@ To `engine`: select on `inquiry_offer`; select and insert on `marketing_inquiry`
 
 ## Inquiry page views
 
-Successful form GETs append a view. Partners use the non-bot views to read the inquiry funnel. Older inquiries can have an empty practice type.
+Successful inquiry form and hub GETs append a view. The hub has no tracked-link code. Partners use the human counts in the monthly Scorecard. Older inquiries can have an empty practice type and default to no quarterly brief consent.
 
 ## What is never stored
 

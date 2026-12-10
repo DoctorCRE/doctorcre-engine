@@ -8,27 +8,30 @@ When `MARKETING_INQUIRY_BROKERAGE` is set, the brokerage name heads the hub, eve
 
 ## Resource hub (public)
 
-`GET /` on the `go` host is the bio link page. Under the brokerage header and the heading "How we can help", it shows one tappable card per offer listed in `MARKETING_HUB_LINKS`, in that order: the offer label above its ask, linking to the offer's inquiry page. The brokerage disclosure sits in the footer when configured. The six live offers are Lease timeline audit, Lease math review, Own-versus-lease model, Site benchmark, Florida rent tax check, and Healthcare lease and site checklist. With no active configured offer the hub answers "This page isn't available."
+`GET /` on the `go` host is the bio link page. Under the heading "How we can help", the configured positioning sentence appears above one tappable card per offer listed in `MARKETING_HUB_LINKS` in that order. Each card shows the offer label above its ask and links to the inquiry page. The brokerage disclosure sits in the footer when configured. The six live offers are Lease timeline audit, Lease math review, Own-versus-lease model, Site benchmark, Florida rent tax check, and Healthcare lease and site checklist. With no active configured offer the hub answers "This page isn't available."
 
 ## Inquiry page (public)
 
-Served on the dedicated `go` host (`MARKETING_INQUIRY_ORIGIN`). The form uses one column with the offer label as its heading and the offer's ask below it. The fields appear in this order.
+Served on the dedicated `go` host (`MARKETING_INQUIRY_ORIGIN`). The form uses one column with the offer label as its heading and the offer's ask below it. The advisory forms show these fields in order.
 
 1. **Your name (required)**
 2. **Email (optional)**
 3. **Phone (optional)**
 4. **Practice name (optional)**
-5. **City (optional)**
-6. **When does your lease end? (optional)** with choices Within 12 months, 1–3 years, More than 3 years, and Not sure.
-7. **Anything we should know? (optional)**
-8. **Where did you first see or hear about us? (optional)** (`heard_about`)
-9. The `sms_opt_in` checkbox starts unchecked. Its label reads "I agree to receive text messages about this inquiry at the phone number I provide. Reply STOP to opt out. (optional)"
+5. **Practice type (optional)**
+6. **City (optional)**
+7. **When does your lease end? (optional)** with choices Within 12 months, 1–3 years, More than 3 years, and Not sure.
+8. **Anything we should know? (optional)**
+9. **Where did you first see or hear about us? (optional)** (`heard_about`)
+10. The `sms_opt_in` checkbox starts unchecked. Its label reads "I agree to receive text messages about this inquiry at the phone number I provide. Reply STOP to opt out. (optional)"
 
-The hint below Email and Phone reads "Enter at least one contact method." The Turnstile widget follows the fields. When `MARKETING_INQUIRY_DISCLOSURE` is set, the brokerage disclosure appears prominently directly above **Send**. The general contact consent line sits below **Send**.
+The checklist asks for name and email and offers optional practice type, city, lease timing and quarterly brief consent. The consent box starts unchecked.
 
-On a phone the form scrolls vertically. Input text is at least 16 pixels to prevent iOS from zooming. Errors appear below the affected fields and in a summary at the top that takes focus. The thanks page says "Thanks. Your advisor will be in touch." and shows the brokerage disclosure when configured. The thanks page omits the submitted values.
+The advisory hint below Email and Phone reads "Enter at least one contact method." The Turnstile widget follows the fields. When `MARKETING_INQUIRY_DISCLOSURE` is set, the brokerage disclosure appears prominently directly above **Send**. The general contact consent line sits below **Send** or **Get the checklist**.
 
-Error pages never name the database, Turnstile or the reason a submission matched. Every accepted submission gets the same thanks page.
+On a phone the form scrolls vertically. Input text is at least 16 pixels to prevent iOS from zooming. Errors appear below the affected fields and in a summary at the top that takes focus. The checklist thanks page offers **Download the checklist (PDF)** when the hosted HTTPS link is configured. The link opens in a new tab and the page tells the visitor an advisor will follow up by email. Thanks pages show the brokerage disclosure when configured. The thanks page omits the submitted values.
+
+Error pages never name the database, Turnstile or the reason a submission matched. Every accepted submission gets the same thanks page for its offer.
 
 ## Leads board
 

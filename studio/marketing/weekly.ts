@@ -18,6 +18,7 @@ import {
 	type geometry,
 	layoutFindings,
 	linkFindings,
+	platformCtaFindings,
 	preparedVideoFindings,
 	type Receipt,
 	receipt,
@@ -579,6 +580,7 @@ function copyChecks({
 	const placeholders = output.links.map(({ placeholder }) => placeholder);
 	const lint = [
 		...writingFindings(blocks, voice, knownSources, placeholders),
+		...platformCtaFindings(planned.platform, blocks),
 		...visualOpeningFindings(planned, output, media.files.length),
 	];
 	const firewall = [...linkFindings(blocks), ...mediaFindings(planned, media)];

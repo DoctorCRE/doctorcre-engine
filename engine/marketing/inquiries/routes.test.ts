@@ -134,6 +134,7 @@ test("partners list unseen inquiries newest first with their source and matches"
 		timing: "one_to_three_years",
 		note: "Renewal is next spring.",
 		heard_about: "A colleague shared it in a group chat.",
+		brief_opt_in: false,
 	});
 	const party = { party_id: prospect, name: "Dr. Example Prospect" };
 	assert.deepEqual(

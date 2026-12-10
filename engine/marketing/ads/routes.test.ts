@@ -617,7 +617,9 @@ function addScorecardInquiries(db: ReturnType<typeof copyTest>["db"]) {
 		from month_fixture cross join (values
 			('paid001', interval '-1 second', false), ('paid001', interval '0 seconds', false),
 			('paid001', interval '1 hour', true), ('paid001', interval '2 hours', false),
-			('organic', interval '1 hour', false), ('organic', interval '1 month', false)
+			('organic', interval '1 hour', false), ('organic', interval '1 month', false),
+			(null, interval '-1 second', false), (null, interval '0 seconds', false),
+			(null, interval '1 hour', true), (null, interval '1 month', false)
 		) views(code, time_shift, is_bot);
 	`);
 }
@@ -806,6 +808,7 @@ test("the board and Scorecard report latest readings, Central month attribution 
 			{
 				month: dates.month,
 				ceiling_cents: 100000,
+				hub_views: 1,
 				paid: {
 					spend_cents: 15001,
 					impressions: 18200,
@@ -823,7 +826,7 @@ test("the board and Scorecard report latest readings, Central month attribution 
 					leads: 3,
 					page_views: 1,
 					qualified_conversations: 1,
-					cost_per_qualified_conversation_cents: 0,
+					cost_per_qualified_conversation_cents: null,
 					inquiries: { ...noInquiries, new_lead: 1, needs_review: 1 },
 				},
 				heard_about: { ...noAnswers, unanswered: 3 },
@@ -875,6 +878,7 @@ test("the board and Scorecard report latest readings, Central month attribution 
 		await answer(await call("/scorecard?month=2001-01", undefined, env), 200, {
 			month: "2001-01",
 			ceiling_cents: null,
+			hub_views: 0,
 			paid: {
 				spend_cents: 0,
 				impressions: 0,

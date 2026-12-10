@@ -28,6 +28,7 @@ export const isChecklist = (offer: string | undefined) =>
 	offer === "lease_checklist";
 export const heardAboutMaxLength = 300;
 export const smsConsentVersion = "v1";
+export const briefOptInValue = "yes";
 
 function canonicalPhone(typed: string) {
 	const digits = typed.replace(/\D/g, "");
@@ -89,6 +90,9 @@ const inquiryFields = z.strictObject({
 	),
 	sms_opt_in: z
 		.literal(smsConsentVersion, "Check the text message consent box again.")
+		.optional(),
+	brief_opt_in: z
+		.literal(briefOptInValue, "Check the brief consent box again.")
 		.optional(),
 });
 

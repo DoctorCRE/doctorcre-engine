@@ -1,6 +1,25 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { videoFrameFindings } from "./quality.ts";
+import { platformCtaFindings, videoFrameFindings } from "./quality.ts";
+
+test("bio-link calls to action are flagged on LinkedIn and Facebook", () => {
+	for (const text of [
+		"Link in my bio",
+		"link in OUR bio",
+		"link in the bio",
+		"Link in bio",
+	]) {
+		for (const platform of ["linkedin", "facebook"])
+			assert.equal(platformCtaFindings(platform, [{ text }]).length, 1);
+		assert.deepEqual(platformCtaFindings("instagram", [{ text }]), []);
+	}
+	assert.deepEqual(
+		platformCtaFindings("linkedin", [
+			{ text: "See the link in the first comment." },
+		]),
+		[],
+	);
+});
 
 const width = 90;
 const height = 160;

@@ -425,7 +425,7 @@ test("R-2 the inquiry page renders the offer form with a sealed form cookie", as
 		"Reply STOP to opt out. (optional)",
 		'name="website"',
 		`<div class="cf-turnstile" data-sitekey="fixture-site-key" data-action="marketing_inquiry" data-cdata="${nonce}">`,
-		'<button type="submit">Send</button>',
+		'<button class="primary" type="submit">Send</button>',
 		pageText.consent,
 		"What happens next</strong> · An advisor responds within one business day. No third-party lists.",
 		"Used only to answer your inquiry.",
@@ -483,7 +483,7 @@ test("the configured disclosure is prominent beside Send and remains on the than
 		} else {
 			assert.ok(
 				body.includes(
-					`<p class="disclosure">${escaped}</p>\n<button type="submit">Send</button>`,
+					`<p class="disclosure">${escaped}</p>\n<button class="primary" type="submit">Send</button>`,
 				),
 			);
 			assert.match(body, /\.disclosure\{[^}]*font-size:1rem;font-weight:600/);
@@ -572,9 +572,12 @@ test("the hub lists the configured active offers in order with the brokerage and
 		MARKETING_HUB_LINKS:
 			" hub0002, aud0001 ,AUD0001,zzzzzzz,, hub0002,toolong12, hub0009,plain01,hub0001 ",
 		MARKETING_INQUIRY_DISCLOSURE: " Licensed <real estate> broker & Co ",
+		MARKETING_HUB_INTRO:
+			" We help healthcare practices compare space & lease terms. ",
 	});
 	const before = await counts();
-	const response = await send("/", {}, hub);
+	const visits = waiter();
+	const response = await send("/", {}, hub, visits);
 	assert.equal(response.status, 200);
 	assert.equal(response.headers.get("cache-control"), "no-store");
 	assert.equal(formCookie(response), undefined);
@@ -585,6 +588,13 @@ test("the hub lists the configured active offers in order with the brokerage and
 		`default-src 'none'; script-src https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; style-src 'nonce-${styleNonce}'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`,
 	);
 	assert.ok(body.includes(`<main>${brokerageHeader}<h1>${pageText.hub}</h1>`));
+	assert.ok(
+		body.includes(
+			`<h1>${pageText.hub}</h1><p class="hub-intro">We help healthcare practices compare space &amp; lease terms.</p>`,
+		),
+	);
+	assert.doesNotMatch(body, /#0f4c5c/);
+	assert.match(body, /\.hub-card:focus-visible[^}]*#163868/);
 	assert.ok(
 		body.includes(
 			'<footer class="disclosure">Licensed &lt;real estate&gt; broker &amp; Co</footer></main>',
@@ -606,17 +616,62 @@ test("the hub lists the configured active offers in order with the brokerage and
 	assert.doesNotMatch(body, /<script|<form/);
 	assert.match(body, /\.hub-card\{[^}]*min-height:44px/);
 	assertBrokerageLargest(body);
-	const head = await send("/", { method: "HEAD" }, hub);
+	const head = await send("/", { method: "HEAD" }, hub, visits);
 	assert.equal(head.status, 200);
 	assert.equal(await head.text(), "");
-	assert.equal((await send("/", { method: "POST" }, hub)).status, 404);
+	assert.equal((await send("/", { method: "POST" }, hub, visits)).status, 404);
+	assert.equal(
+		(
+			await send(
+				"/",
+				{ headers: { "User-Agent": "preview crawler" } },
+				hub,
+				visits,
+			)
+		).status,
+		200,
+	);
 	assert.deepEqual(await counts(), before);
 	const paused = await send(
 		"/",
 		{},
 		brokered({ MARKETING_HUB_LINKS: "hub0009" }),
+		visits,
 	);
 	assert.equal(paused.status, 404);
+	assert.equal(visits.work.length, 2);
+	await Promise.all(visits.work);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select is_bot from inquiry_page_view where link_code is null order by is_bot",
+			)
+		).rows,
+		[{ is_bot: false }, { is_bot: true }],
+	);
+	const broken = new URL(connectionString);
+	broken.pathname = "/missing_hub_view_database";
+	const failed = waiter();
+	assert.equal(
+		(
+			await send(
+				"/",
+				{},
+				brokered({
+					MARKETING_HUB_LINKS: "aud0001",
+					DATABASE_WRITER: { connectionString: broken.href },
+				}),
+				failed,
+			)
+		).status,
+		200,
+	);
+	await Promise.all(failed.work);
+	assert.ok(
+		logged.some((line) =>
+			line.startsWith("Marketing inquiry view not saved: "),
+		),
+	);
 
 	const plain = await (
 		await send("/", {}, { ...env, MARKETING_HUB_LINKS: "aud0001" })
@@ -628,6 +683,7 @@ test("the hub lists the configured active offers in order with the brokerage and
 });
 
 test("the hub is not available without configured active offers or a database", async () => {
+	const visits = waiter();
 	const twelveUnknown = Array.from(
 		{ length: 12 },
 		(_, n) => `zz${String(n).padStart(5, "0")}`,
@@ -655,9 +711,11 @@ test("the hub is not available without configured active offers or a database", 
 		"/",
 		{},
 		brokered({ MARKETING_HUB_LINKS: "aud0001", DATABASE: undefined }),
+		visits,
 	);
 	assert.equal(down.status, 503);
 	assert.ok((await down.text()).includes(shown(pageText.unavailableNow)));
+	assert.equal(visits.work.length, 0);
 	const offHost = await routeInquiry(
 		new Request("https://engine.example.test/"),
 		brokered({ MARKETING_HUB_LINKS: "aud0001" }),
@@ -873,7 +931,26 @@ test("only successful GETs of an inquiry form record a view and classify crawler
 	);
 });
 
-test("a checklist needs email and saves a selected practice type", async () => {
+test("the checklist form asks for five fields and an optional brief opt-in", async () => {
+	const body = await (await send("/inquire/list001")).text();
+	const controls = [
+		...body.matchAll(/<(?:input|select|textarea)\b[^>]*\bname="([^"]+)"/g),
+	]
+		.map(([, name]) => name)
+		.filter((name) => name !== "nonce" && name !== "website");
+	assert.deepEqual(controls, [
+		"name",
+		"email",
+		"practice_type",
+		"city",
+		"timing",
+		"brief_opt_in",
+	]);
+	assert.match(
+		body,
+		/Send me the quarterly healthcare corridor brief \(optional\)/,
+	);
+	assert.match(body, /name="brief_opt_in" type="checkbox" value="yes">/);
 	const form = await openForm("list001");
 	const fields = {
 		name: "Example Prospect",
@@ -881,25 +958,81 @@ test("a checklist needs email and saves a selected practice type", async () => {
 	};
 	const before = await counts();
 	for (const phone of ["", "202-555-0128"]) {
-		const response = await post(form, { ...fields, phone });
+		const response = await post(form, {
+			...fields,
+			phone,
+			brief_opt_in: "yes",
+		});
 		assert.equal(response.status, 400);
 		const body = await response.text();
 		assert.match(body, /Email \(required\)/);
 		assert.match(body, /Add an email address so we can send the checklist\./);
 		assert.match(body, /value="physical_therapy" selected/);
+		assert.match(
+			body,
+			/name="brief_opt_in" type="checkbox" value="yes" checked/,
+		);
 	}
 	assert.deepEqual(await counts(), before);
 	const email = "checklist@example.test";
+	assertThanks(
+		await post(form, { ...fields, email, brief_opt_in: "yes" }),
+		"list001",
+	);
 	assertThanks(await post(form, { ...fields, email }), "list001");
+	const other = await openForm("list001");
+	assertThanks(
+		await post(other, { ...fields, email: "another-checklist@example.test" }),
+		"list001",
+	);
 	assert.deepEqual(
 		(
 			await db.query(
-				"select email, practice_type from marketing_inquiry where email = $1",
-				[email],
+				"select email, practice_type, brief_opt_in from marketing_inquiry where link_code = 'list001' order by email",
 			)
 		).rows,
-		[{ email, practice_type: "physical_therapy" }],
+		[
+			{
+				email: "another-checklist@example.test",
+				practice_type: "physical_therapy",
+				brief_opt_in: false,
+			},
+			{ email, practice_type: "physical_therapy", brief_opt_in: true },
+		],
 	);
+});
+
+test("only the checklist thanks page offers an HTTPS download", async () => {
+	const url = "https://assets.example.test/checklist.pdf?edition=1&lang=en";
+	const configured = brokered({ MARKETING_CHECKLIST_URL: url });
+	const response = await send("/inquire/list001/thanks", {}, configured);
+	assert.equal(response.status, 200);
+	const body = await response.text();
+	assert.match(
+		body,
+		/<a class="primary" href="https:\/\/assets\.example\.test\/checklist\.pdf\?edition=1&amp;lang=en" target="_blank" rel="noopener noreferrer">Download the checklist \(PDF\)<\/a>/,
+	);
+	assert.ok(body.includes("Your advisor will also follow up by email."));
+	assert.doesNotMatch(
+		await (await send("/inquire/aud0001/thanks", {}, configured)).text(),
+		/Download the checklist/,
+	);
+
+	for (const invalid of [
+		undefined,
+		"http://assets.example.test/checklist.pdf",
+		"https:checklist.pdf",
+		"https://",
+		"javascript:void(0)",
+	]) {
+		const fallback = await send(
+			"/inquire/list001/thanks",
+			{},
+			brokered({ MARKETING_CHECKLIST_URL: invalid }),
+		);
+		assert.equal(fallback.status, 200);
+		assert.doesNotMatch(await fallback.text(), /Download the checklist/);
+	}
 });
 
 async function blockedOn(key: string, run: () => Promise<Response>[]) {

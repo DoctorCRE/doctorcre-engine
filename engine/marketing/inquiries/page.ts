@@ -8,6 +8,7 @@ import type { PushConfigBindings } from "../../phone-push/web-push.ts";
 import { isTrackedLinkBot } from "../links.ts";
 import { clearedForm, issueForm } from "./form-cookie.ts";
 import {
+	briefOptInValue,
 	heardAboutMaxLength,
 	type InquiryField,
 	isChecklist,
@@ -15,6 +16,7 @@ import {
 	practiceTypes,
 	smsConsentVersion,
 } from "./input.ts";
+import type { Waiter } from "./submit.ts";
 
 export type InquiryBindings = PushConfigBindings &
 	LivePublishEnv & {
@@ -27,6 +29,8 @@ export type InquiryBindings = PushConfigBindings &
 		MARKETING_INQUIRY_BROKERAGE?: string | undefined;
 		MARKETING_INQUIRY_ADVISOR?: string | undefined;
 		MARKETING_HUB_LINKS?: string | undefined;
+		MARKETING_HUB_INTRO?: string | undefined;
+		MARKETING_CHECKLIST_URL?: string | undefined;
 		DATABASE?: { connectionString: string } | undefined;
 		DATABASE_WRITER?: { connectionString: string } | undefined;
 	};
@@ -58,6 +62,7 @@ export const pageText = {
 	consent: "By sending this you agree to be contacted about your request.",
 	smsConsent:
 		"I agree to receive text messages about this inquiry at the phone number I provide. Reply STOP to opt out. (optional)",
+	briefConsent: "Send me the quarterly healthcare corridor brief (optional)",
 };
 
 const styles = `*{box-sizing:border-box}
@@ -68,9 +73,10 @@ header{margin:0 0 24px}
 .brokerage{margin:0;font-size:1.5rem;line-height:1.25;font-weight:700}
 .advisor{margin:4px 0 0;color:#4a5963;font-size:.9375rem}
 .hub-card{display:block;min-height:44px;margin:0 0 12px;padding:16px;border:1px solid #8a969e;border-radius:8px;background:#fff;color:inherit;text-decoration:none}
-.hub-card:focus-visible{outline:3px solid #0f4c5c;outline-offset:2px}
-.hub-card h2{margin:0 0 4px;color:#0f4c5c;font-size:1.125rem;line-height:1.3}
+.hub-card:focus-visible,.primary:focus-visible{outline:3px solid #163868;outline-offset:2px}
+.hub-card h2{margin:0 0 4px;color:#163868;font-size:1.125rem;line-height:1.3}
 .hub-card p{margin:0}
+.hub-intro{margin:0 0 24px;color:#4a5963}
 .ask{margin:0 0 8px}
 .next{margin:0 0 24px;color:#4a5963;font-size:.9375rem}
 .field{margin:0 0 16px}
@@ -79,16 +85,16 @@ input,select,textarea{width:100%;min-height:44px;padding:10px 12px;font:inherit;
 textarea{min-height:96px;resize:vertical}
 [aria-invalid=true]{border-color:#b3261e}
 .hint{margin:-8px 0 16px;color:#4a5963;font-size:.9375rem}
-.sms-consent{display:flex;align-items:center;gap:12px;min-height:44px;font-size:.9375rem;font-weight:400;cursor:pointer}
-.sms-consent input{flex:none;width:20px;min-height:20px;margin:0;padding:0}
+.check-consent{display:flex;align-items:center;gap:12px;min-height:44px;font-size:.9375rem;font-weight:400;cursor:pointer}
+.check-consent input{flex:none;width:20px;min-height:20px;margin:0;padding:0}
 .error{margin:4px 0 0;color:#b3261e;font-size:.9375rem}
 .summary{border:2px solid #b3261e;border-radius:8px;padding:12px 16px;margin:0 0 24px;background:#fff}
-.summary:focus{outline:3px solid #0f4c5c;outline-offset:2px}
+.summary:focus{outline:3px solid #163868;outline-offset:2px}
 .summary p,.summary ul{margin:0}
 .summary ul{padding-left:20px}
 .trap{position:absolute;left:-10000px;width:1px;height:1px;overflow:hidden}
 .cf-turnstile{margin:0 0 16px;min-height:65px}
-button{width:100%;min-height:48px;border:0;border-radius:8px;background:#0f4c5c;color:#fff;font:inherit;font-weight:700;cursor:pointer}
+.primary{display:grid;place-items:center;width:100%;min-height:48px;padding:10px 12px;border:0;border-radius:8px;background:#163868;color:#fff;font:inherit;font-weight:700;cursor:pointer;text-decoration:none;text-align:center}
 .consent{margin:12px 0 0;color:#4a5963;font-size:.875rem}
 .disclosure{margin:0 0 12px;color:#4a5963;font-size:1rem;font-weight:600}`;
 
@@ -102,6 +108,14 @@ function securityHeaders(styleNonce = randomToken(16)) {
 }
 
 const configured = (value: string | undefined) => value?.trim() || undefined;
+
+function checklistUrl(value: string | undefined) {
+	const url = value?.trim();
+	if (!url || !/^https:\/\//i.test(url)) return;
+	const parsed = URL.parse(url);
+	if (parsed?.protocol === "https:" && !parsed.username && !parsed.password)
+		return parsed.href;
+}
 
 // An advisor is never named without the brokerage, which must be the largest text on the page.
 function brokerageHeader(env: InquiryBindings) {
@@ -159,8 +173,11 @@ function control(name: InquiryField, view: FormView, attributes: Markup) {
 	].filter(Boolean);
 	const described = html`${error ? html` aria-invalid="true"` : ""}${descriptions.length ? html` aria-describedby="${descriptions.join(" ")}"` : ""}`;
 	const value = view.values?.[name] ?? "";
-	if (name === "sms_opt_in")
-		return html`<input id="sms_opt_in" name="sms_opt_in" type="checkbox" value="${smsConsentVersion}"${value === smsConsentVersion ? " checked" : ""}${described}>`;
+	if (name === "sms_opt_in" || name === "brief_opt_in") {
+		const checkedValue =
+			name === "sms_opt_in" ? smsConsentVersion : briefOptInValue;
+		return html`<input id="${name}" name="${name}" type="checkbox" value="${checkedValue}"${value === checkedValue ? " checked" : ""}${described}>`;
+	}
 	if (name === "note")
 		return html`<textarea id="note" name="note" maxlength="2000"${described}>${value}</textarea>`;
 	if (name === "timing" || name === "practice_type")
@@ -181,7 +198,7 @@ function field(
 ) {
 	const error = view.errors?.[name];
 	const input = control(name, view, attributes);
-	return html`<div class="field">${name === "sms_opt_in" ? html`<label class="sms-consent" for="${name}">${input}<span>${label}</span></label>` : html`<label for="${name}">${label}</label>${input}`}${error ? html`<p class="error" id="${name}-error">${error}</p>` : ""}</div>`;
+	return html`<div class="field">${name === "sms_opt_in" || name === "brief_opt_in" ? html`<label class="check-consent" for="${name}">${input}<span>${label}</span></label>` : html`<label for="${name}">${label}</label>${input}`}${error ? html`<p class="error" id="${name}-error">${error}</p>` : ""}</div>`;
 }
 
 function formBody(view: FormView, nonce: string, env: InquiryBindings) {
@@ -195,24 +212,44 @@ function formBody(view: FormView, nonce: string, env: InquiryBindings) {
 	const contactHint = view.offer
 		? "Enter at least one contact method."
 		: "Use email for the checklist. Other requests accept email or phone.";
-	return html`${brokerageHeader(env)}${view.offer ? html`<h1>${view.offer.label}</h1><p class="ask">${view.offer.ask}</p><p class="next"><strong>What happens next</strong> · An advisor responds within one business day. No third-party lists.</p>` : html`<h1>Send your request</h1>`}${summary(view)}<form method="post" action="/inquire/${view.code}" novalidate>
+	const download = checklist && checklistUrl(env.MARKETING_CHECKLIST_URL);
+	const ask = download
+		? "Enter your email to get the checklist."
+		: view.offer?.ask;
+	const next = download
+		? "Download the checklist after submitting. An advisor will follow up by email."
+		: "An advisor responds within one business day. No third-party lists.";
+	const privacy = checklist
+		? "We use your details to answer your inquiry and send the brief if you opt in."
+		: "Used only to answer your inquiry.";
+	return html`${brokerageHeader(env)}${view.offer ? html`<h1>${view.offer.label}</h1><p class="ask">${ask}</p><p class="next"><strong>What happens next</strong> · ${next}</p>` : html`<h1>Send your request</h1>`}${summary(view)}<form method="post" action="/inquire/${view.code}" novalidate>
 ${field("name", "Your name (required)", view, html` type="text" autocomplete="name" maxlength="120" required`)}
 ${field("email", emailLabel, view, html` type="email" autocomplete="email" inputmode="email" maxlength="254"${checklist ? " required" : ""}`)}
+${
+	checklist
+		? ""
+		: html`
 ${field("phone", "Phone (optional)", view, html` type="tel" autocomplete="tel" inputmode="tel"`)}
-${checklist ? "" : html`<p id="contact-hint" class="hint">${contactHint}</p>`}
-${field("practice_name", "Practice name (optional)", view, html` type="text" autocomplete="organization" maxlength="120"`)}
+<p id="contact-hint" class="hint">${contactHint}</p>
+${field("practice_name", "Practice name (optional)", view, html` type="text" autocomplete="organization" maxlength="120"`)}`
+}
 ${field("practice_type", "Practice type (optional)", view)}
 ${field("city", "City (optional)", view, html` type="text" autocomplete="address-level2" maxlength="80"`)}
 ${field("timing", "When does your lease end? (optional)", view)}
+${
+	checklist
+		? field("brief_opt_in", pageText.briefConsent, view)
+		: html`
 ${field("note", "Anything we should know? (optional)", view)}
 ${field("heard_about", "Where did you first see or hear about us? (optional)", view, html` type="text" maxlength="${heardAboutMaxLength}"`)}
-${field("sms_opt_in", pageText.smsConsent, view)}
+${field("sms_opt_in", pageText.smsConsent, view)}`
+}
 <input type="hidden" name="nonce" value="${nonce}">
 <div class="trap" aria-hidden="true"><label for="website">Website</label><input id="website" name="website" type="text" tabindex="-1" autocomplete="off"></div>
 <div class="cf-turnstile" data-sitekey="${env.INQUIRY_TURNSTILE_SITE_KEY}" data-action="marketing_inquiry" data-cdata="${nonce}"></div>
 ${disclosure ? html`<p class="disclosure">${disclosure}</p>` : ""}
-<button type="submit">Send</button>
-<p class="consent">${pageText.consent} Used only to answer your inquiry.</p>
+<button class="primary" type="submit">${checklist ? "Get the checklist" : "Send"}</button>
+<p class="consent">${pageText.consent} ${privacy}</p>
 </form><script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>`;
 }
 
@@ -255,32 +292,39 @@ function readOffer(connectionString: string, code: string) {
 	);
 }
 
+function recordPageView(
+	env: InquiryBindings,
+	request: Request,
+	ctx: Waiter,
+	link_code: string | null,
+) {
+	if (request.method !== "GET") return;
+	const writer = env.DATABASE_WRITER;
+	if (!writer) return;
+	const is_bot = isTrackedLinkBot(request.headers.get("User-Agent"));
+	ctx.waitUntil(
+		nextTransaction(writer.connectionString, "save", (db) =>
+			db
+				.insertInto("inquiry_page_view")
+				.values({ link_code, is_bot })
+				.execute(),
+		).catch((error) => {
+			console.warn("Marketing inquiry view not saved:", failureKind(error));
+		}),
+	);
+}
+
 export async function showForm(
 	env: InquiryBindings,
 	code: string,
 	request: Request,
-	ctx: { waitUntil(work: Promise<unknown>): void },
+	ctx: Waiter,
 ) {
 	if (!env.DATABASE) return plainPage(503, pageText.unavailableNow);
 	const offer = await readOffer(env.DATABASE.connectionString, code);
 	if (!offer) return plainPage(404, pageText.notAvailable);
 	const response = await freshForm(env, { code, offer }, 200);
-	if (request.method === "GET") {
-		const writer = env.DATABASE_WRITER;
-		if (writer) {
-			const is_bot = isTrackedLinkBot(request.headers.get("User-Agent"));
-			ctx.waitUntil(
-				nextTransaction(writer.connectionString, "save", (db) =>
-					db
-						.insertInto("inquiry_page_view")
-						.values({ link_code: code, is_bot })
-						.execute(),
-				).catch((error) => {
-					console.warn("Marketing inquiry view not saved:", failureKind(error));
-				}),
-			);
-		}
-	}
+	recordPageView(env, request, ctx, code);
 	return response;
 }
 
@@ -288,10 +332,15 @@ export async function showThanks(env: InquiryBindings, code: string) {
 	if (!env.DATABASE) return plainPage(503, pageText.unavailableNow);
 	const offer = await readOffer(env.DATABASE.connectionString, code);
 	if (!offer) return plainPage(404, pageText.notAvailable);
+	const download =
+		isChecklist(offer.slug) && checklistUrl(env.MARKETING_CHECKLIST_URL);
+	const next = download
+		? html`<a class="primary" href="${download}" target="_blank" rel="noopener noreferrer">Download the checklist (PDF)</a><p>Your advisor will also follow up by email.</p>`
+		: html`<p>${pageText.thanks}</p>`;
 	return page(
 		200,
 		offer.label,
-		html`${brokerageHeader(env)}<h1>${offer.label}</h1><p>${pageText.thanks}</p>${disclosureFooter(env)}`,
+		html`${brokerageHeader(env)}<h1>${offer.label}</h1>${next}${disclosureFooter(env)}`,
 	);
 }
 
@@ -319,7 +368,11 @@ function readHubOffers(connectionString: string, codes: string[]) {
 	);
 }
 
-export async function showHub(env: InquiryBindings) {
+export async function showHub(
+	env: InquiryBindings,
+	request: Request,
+	ctx: Waiter,
+) {
 	const codes = hubCodes(env.MARKETING_HUB_LINKS);
 	if (!codes.length) return plainPage(404, pageText.notAvailable);
 	if (!env.DATABASE) return plainPage(503, pageText.unavailableNow);
@@ -328,12 +381,15 @@ export async function showHub(env: InquiryBindings) {
 		offers.filter((offer) => offer.code === code),
 	);
 	if (!cards.length) return plainPage(404, pageText.notAvailable);
-	return page(
+	const intro = configured(env.MARKETING_HUB_INTRO);
+	const response = await page(
 		200,
 		pageText.hub,
-		html`${brokerageHeader(env)}<h1>${pageText.hub}</h1>${cards.map(
+		html`${brokerageHeader(env)}<h1>${pageText.hub}</h1>${intro ? html`<p class="hub-intro">${intro}</p>` : ""}${cards.map(
 			({ code, label, ask }) =>
 				html`<a class="hub-card" href="/inquire/${code}"><h2>${label}</h2><p>${ask}</p></a>`,
 		)}${disclosureFooter(env)}`,
 	);
+	recordPageView(env, request, ctx, null);
+	return response;
 }

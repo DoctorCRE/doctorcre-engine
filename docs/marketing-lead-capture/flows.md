@@ -31,7 +31,7 @@ Friday intake and the ad draft accept `{ placeholder, offer }` in place of `{ pl
 
 ## MI-4 The inquiry page
 
-`MarketingInquiry.fetch` routes `GET /inquire/:code` and `GET /inquire/:code/thanks` to `engine/marketing/inquiries/page.ts` and `POST /inquire/:code` to `submit.ts`. The GET reads, in one read-only transaction on `DATABASE`, the link and its active offer, then renders the form from a fixed template with every value HTML-escaped ([contracts](contracts.md#get-inquirecode-mi-4)). It issues a fresh `nonce` (16 random bytes, base64url) and `submission_id` (UUID v4) in the sealed form cookie. After a successful form GET, the Worker schedules a page-view count with bot classification. The response does not wait for that write. It is laid out for a 360-pixel phone first: one column, 16-pixel side gutters, 44-pixel touch targets, native `type="email"`, `type="tel"` and `autocomplete` hints.
+`MarketingInquiry.fetch` routes `GET /inquire/:code` and `GET /inquire/:code/thanks` to `engine/marketing/inquiries/page.ts` and `POST /inquire/:code` to `submit.ts`. The GET reads, in one read-only transaction on `DATABASE`, the link and its active offer, then renders the form from a fixed template with every value HTML-escaped ([contracts](contracts.md#get-inquirecode-mi-4)). It issues a fresh `nonce` (16 random bytes, base64url) and `submission_id` (UUID v4) in the sealed form cookie. After a successful form or hub GET, the Worker schedules a page-view count with bot classification. The response does not wait for that write. It is laid out for a 360-pixel phone first: one column, 16-pixel side gutters, 44-pixel touch targets, native `type="email"`, `type="tel"` and `autocomplete` hints.
 
 ## MI-5 The prospect submits
 
@@ -45,7 +45,7 @@ The gates run in the order in [contracts](contracts.md#post-inquirecode-mi-5-mi-
 
 1. If a `marketing_inquiry` row has `id = submission_id`, return it: a replay writes nothing (D-5).
 2. Read the link with its offer. If it no longer exists or the offer is inactive, return `gone`. (`tracked_link` has no `UPDATE` grant for `engine`; the foreign key on insert still locks the link row automatically.)
-3. Validate the fields against that offer. A checklist needs email. Other offers accept email or phone. Return field errors before creating any record. Stamp writes with the marketing inquiry job.
+3. Validate the fields against that offer. A checklist needs email. Other offers accept email or phone. A checked consent box on the checklist records permission to send the quarterly brief. Return field errors before creating any record. Stamp writes with the marketing inquiry job.
 4. Take `pg_advisory_xact_lock(hashtextextended(<value>, 0))` for the canonical email and the canonical phone that are present, in ascending text order. The email key is the same one email lead promotion takes (`schema/next.sql:2108`), so a promotion and an inquiry for one address wait for each other. Then repeat step 1, so a racing submit of the same form replays instead of matching its own twin.
 5. Find matches: the distinct `party_id`s with `party_email.address = email` or `party_phone.number = phone` (any extension). Names never match (D-6).
 6. By the number of matches:
@@ -58,7 +58,7 @@ Outcomes for MI-5: `recorded` and `replayed` answer `303` to the thanks page; `g
 
 ## MI-7 Thanks
 
-`GET /inquire/:code/thanks` shows the offer label and a plain thank-you. Refreshing it does nothing. Pressing back and sending the same form again replays step 1.
+`GET /inquire/:code/thanks` shows the offer label and a thank-you. A configured checklist PDF opens from the thanks page. The advisor follows up by email. Pressing back and sending the same form again replays step 1.
 
 ## MI-8 Partners see the lead
 
@@ -66,7 +66,7 @@ A `new_lead` appears on the Leads board in **New**, unclaimed, with the offer as
 
 ## MI-9 The Scorecard moves
 
-The `new_lead` row's `marketing_attribution` is the same row a partner would type at the pin, so the Scorecard's organic attributions, the Paid ads month's per-ad leads and cost per lead include it on the next read. The month read also shows inquiry outcomes, human page views and qualified conversations for paid and organic ([contracts](contracts.md#scorecard-reads-mi-9)).
+The `new_lead` row's `marketing_attribution` is the same row a partner would type at the pin, so the Scorecard's organic attributions, the Paid ads month's per-ad leads and cost per lead include it on the next read. The month read also shows inquiry outcomes, human inquiry page views and qualified conversations for paid and organic, plus a separate count of human hub-root views ([contracts](contracts.md#scorecard-reads-mi-9)).
 
 ## MI-10 Partners review inquiries
 
