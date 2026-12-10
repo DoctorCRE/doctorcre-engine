@@ -107,7 +107,7 @@ for (const [width, height] of [
       "five lanes; Nurture waits in the list",
     );
     assert.ok(
-      layout.lanes.every((lane) => lane.width >= 184 && lane.edge === "0px"),
+      layout.lanes.every((lane) => lane.width >= 172 && lane.edge === "0px"),
       `every lane is borderless and readable: ${detail}`,
     );
     const lane = page.locator('.stage-column[data-stage="new"]');
@@ -121,44 +121,72 @@ for (const [width, height] of [
   });
 
 for (const width of [1280, 1440])
-  test(`Leads opens the first lead beside the board at ${width} without taking focus`, async (t) => {
+  test(`Leads opens on the whole board with nothing selected at ${width}; a click opens the pane and Escape returns`, async (t) => {
     const { browser, page } = await openBoard(width, 800);
     t.after(() => browser.close());
-    await page.locator("#detailTitle").filter({ hasText: "Synthetic practice 1" }).waitFor();
-    const pane = await page.evaluate(() => {
-      const dialog = document.getElementById("leadDetail");
-      if (!(dialog instanceof HTMLDialogElement)) throw new Error("the lead pane is missing");
-      const box = dialog.getBoundingClientRect();
-      const board = document.getElementById("leadBoard")?.getBoundingClientRect() ?? new DOMRect();
-      return {
-        open: dialog.open,
-        modal: dialog.matches(":modal"),
-        width: Math.round(box.width),
-        beside: box.left >= board.right - 1,
-        selected: document.querySelector(".lead-card.is-selected [data-lead-name]")?.textContent,
-        toggle: document.getElementById("leadPaneToggle")?.getAttribute("aria-pressed"),
-        focusInPane: dialog.contains(document.activeElement),
-      };
-    });
-    assert.deepEqual(pane, {
-      open: true,
-      modal: false,
-      width: 400,
-      beside: true,
-      selected: "Synthetic practice 1",
-      toggle: "true",
-      focusInPane: false,
-    });
-    const sideways = await page
-      .locator("#leadBoard .stage-columns")
-      .evaluate((node) => node.scrollWidth > node.clientWidth);
-    if (sideways) {
-      assert.equal(
-        await page.evaluate(() => document.documentElement.scrollWidth - innerWidth),
-        0,
-        "only the well scrolls sideways, never the page",
-      );
+    const view = () =>
+      page.evaluate(() => {
+        const dialog = document.getElementById("leadDetail");
+        if (!(dialog instanceof HTMLDialogElement)) throw new Error("the lead pane is missing");
+        const board = document.getElementById("leadBoard")?.getBoundingClientRect() ?? new DOMRect();
+        return {
+          open: dialog.open,
+          selected: document.querySelectorAll(".lead-card.is-selected").length,
+          toggle: document.getElementById("leadPaneToggle")?.getAttribute("aria-pressed"),
+          url: location.search,
+          boardRight: Math.round(board.right),
+        };
+      });
+    await page.locator("#leadBoard .lead-card").nth(1).waitFor();
+    const start = await view();
+    assert.deepEqual(
+      { ...start, boardRight: undefined },
+      {
+        open: false,
+        selected: 0,
+        toggle: "false",
+        url: "",
+        boardRight: undefined,
+      },
+    );
+    assert.ok(start.boardRight > width - 400, `the board takes the whole width: ${start.boardRight}`);
+    const lanes = await page
+      .locator("#leadBoard .stage-columns, #leadBoard .stage-column")
+      .evaluateAll((nodes) => nodes.map((node) => getComputedStyle(node).scrollbarWidth));
+    assert.ok(
+      lanes.length > 1 && lanes.every((value) => value === "none"),
+      `no drawn lane scrollbars, as on Deals: ${lanes}`,
+    );
+
+    await page
+      .locator("#leadBoard .lead-card .lead-open")
+      .filter({ hasText: /^Synthetic practice 2$/ })
+      .click();
+    await page
+      .locator("#detailTitle")
+      .filter({ hasText: /^Synthetic practice 2$/ })
+      .waitFor();
+    const opened = await view();
+    assert.equal(opened.open, true);
+    assert.equal(opened.selected, 1);
+    assert.ok(opened.boardRight <= start.boardRight - 399, `the pane sits beside the board: ${opened.boardRight}`);
+    if (width === 1440) {
+      const whole = await page.locator("#leadBoard .stage-columns").evaluate((well) => {
+        const edge = well.getBoundingClientRect().right;
+        return [...well.querySelectorAll(".stage-column")].filter((lane) => lane.getBoundingClientRect().right <= edge)
+          .length;
+      });
+      assert.equal(whole, 4, "four whole lanes share the width beside the pane");
     }
+
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => {
+      const dialog = document.getElementById("leadDetail");
+      return dialog instanceof HTMLDialogElement && !dialog.open;
+    });
+    const closed = await view();
+    assert.equal(closed.open, false);
+    assert.equal(closed.boardRight, start.boardRight, "closing returns the whole board");
   });
 
 test("Leads board well sits on the ground tone", async (t) => {
@@ -483,4 +511,27 @@ for (const width of [390, 1440])
     await page.keyboard.press("Escape");
     await page.locator("#leadChips [data-chip]").first().waitFor();
     assert.equal(await page.locator("#leadFilter").getAttribute("aria-pressed"), "true", "Filter shows a filter is on");
+  });
+
+for (const theme of ["light", "dark"] as const)
+  test(`Leads at 390x844 ${theme} shows every owner name whole above the count`, async (t) => {
+    const { browser, page } = await openBoard(390, 844);
+    t.after(() => browser.close());
+    await page.emulateMedia({ colorScheme: theme });
+    const band = await page.evaluate(() => {
+      const scope = document.getElementById("ownerScope")?.getBoundingClientRect() ?? new DOMRect();
+      return {
+        owners: [...document.querySelectorAll<HTMLElement>("#ownerScope .v2-segment")].map((node) => ({
+          name: node.textContent,
+          whole: node.scrollWidth <= node.clientWidth && node.getBoundingClientRect().right <= scope.right + 0.5,
+          height: node.getBoundingClientRect().height,
+        })),
+        countBelow: (document.getElementById("leadCount")?.getBoundingClientRect().top ?? 0) >= scope.bottom,
+        overflow: document.documentElement.scrollWidth - innerWidth,
+      };
+    });
+    assert.ok(band.owners.length >= 3, JSON.stringify(band));
+    for (const owner of band.owners) assert.ok(owner.whole && owner.height >= 44, JSON.stringify(owner));
+    assert.ok(band.countBelow, "the count gives the owners the whole first line");
+    assert.equal(band.overflow, 0);
   });

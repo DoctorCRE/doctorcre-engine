@@ -14,7 +14,13 @@
 <script type="module" src="/js/app-shell.js"></script>
 <a class="skip" href="#main">Skip to invoices</a>
 <main id="main" class="invoice-workspace">
-  <h1 data-layout-slot="title">Invoices</h1>
+  <div class="app-section-tabs invoice-title" data-layout-slot="title">
+    <h1>Invoices</h1>
+    <div id="invoiceScope" class="invoice-scope" role="group" aria-label="Accounts" data-phone-slot="tabs">
+      <button class="v2-tab" type="button" data-scope="local" aria-pressed="true">Local</button>
+      <button class="v2-tab" type="button" data-scope="national" aria-pressed="false">National accounts</button>
+    </div>
+  </div>
   <div data-layout-slot="actions" class="invoice-header-actions">
     <div id="invoiceTabs" class="invoice-tabs" role="group" aria-label="Invoice status">
       <button class="v2-tab" type="button" data-status="all" aria-pressed="true">All</button>

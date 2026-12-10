@@ -10,6 +10,8 @@ import {
   focusedNetwork,
   indexConnections,
   escapeHtml,
+  nodeMeta,
+  arrowheadEnds,
 } from "../js/relationship-network-model.js";
 import { escapeText } from "../js/change-receipts.mjs";
 import { createLiveClient } from "../js/live-client.js";
@@ -191,4 +193,24 @@ test("introduction paths retain the known person and recorded connector in order
 test("introduction route labels preserve ordered names as plain text", () => {
   assert.equal(introductionRouteLabel([{ name: 'Source <team> & partners' }, { name: 'Connector' }, { name: 'Destination' }]), 'Source <team> & partners → Connector → Destination');
   assert.equal(introductionRouteLabel([{ name: 'Source' }, { name: 'Destination' }]), 'Source → Destination');
+});
+
+test("a vendor card reads as its type and city, falling back to Vendor and its territory", () => {
+  const vendor = { kind: "vendor", territory: "Demo Coast" };
+  assert.equal(nodeMeta({ ...vendor, vendor_type: "CPA", city: "Demo City" }), "CPA · Demo City");
+  assert.equal(nodeMeta({ ...vendor, vendor_type: "Lender", city: null, territory: null }), "Lender");
+  assert.equal(nodeMeta({ ...vendor, vendor_type: " ", city: "Demo City" }), "Vendor · Demo City");
+  assert.equal(nodeMeta(vendor), "Vendor · Demo Coast");
+  assert.equal(nodeMeta({ kind: "vendor", territory: null }), "Vendor");
+  assert.equal(nodeMeta({ kind: "client", territory: "Demo Coast", vendor_type: "CPA", city: "Demo City" }), "Client · Demo Coast");
+});
+
+test("links landing within a head's height on one record share one arrowhead", () => {
+  assert.deepEqual(arrowheadEnds([
+    { to: "deal:a", x: 100, y: 50 },
+    { to: "deal:a", x: 100, y: 50 },
+    { to: "deal:a", x: 100, y: 60 },
+    { to: "deal:a", x: 100, y: 70 },
+    { to: "deal:b", x: 100, y: 52 },
+  ]), [true, false, false, true, true]);
 });

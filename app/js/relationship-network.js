@@ -16,6 +16,8 @@ import {
 import {
   EDGE_LABELS,
   NODE_LABELS,
+  nodeMeta,
+  arrowheadEnds,
   validNetwork,
   filterNetwork,
   introductionSuggestions,
@@ -200,7 +202,7 @@ function elbowPath(a, b) {
   const points = horizontal
     ? [from, { x: (from.x + to.x) / 2, y: from.y }, { x: (from.x + to.x) / 2, y: to.y }, to]
     : [from, { x: from.x, y: (from.y + to.y) / 2 }, { x: to.x, y: (from.y + to.y) / 2 }, to];
-  return { d: roundedOrthogonalPath(points, 12), mid: { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 } };
+  return { d: roundedOrthogonalPath(points, 12), mid: { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 }, end: to };
 }
 
 function edgeKind(kind) {
@@ -209,19 +211,19 @@ function edgeKind(kind) {
 }
 
 function buildGraphLines({ edges, visiblePositions, elkRoutes, draggedIds, viewNodes, svg }) {
-  // Two kinds of link from one record to another end on the same spot; one arrowhead marks it, never a stacked pair.
-  const tipped = new Set();
-  return edges.flatMap((e, index) => {
-    const a = visiblePositions.get(e.from);
-    const b = visiblePositions.get(e.to);
+  const paths = edges.map((e, index) => {
     const route = !draggedIds.has(e.from) && !draggedIds.has(e.to) ? elkRoutes?.get(`e${index}`) : null;
-    const { d, mid } = route ? { d: roundedOrthogonalPath(route.points, 12), mid: route.mid } : elbowPath(a, b);
+    return route
+      ? { d: roundedOrthogonalPath(route.points, 12), mid: route.mid, end: route.points.at(-1) }
+      : elbowPath(visiblePositions.get(e.from), visiblePositions.get(e.to));
+  });
+  const tipped = arrowheadEnds(paths.map(({ end }, index) => ({ to: edges[index].to, x: end.x, y: end.y })));
+  return edges.flatMap((e, index) => {
+    const { d, mid } = paths[index];
     const label = EDGE_LABELS[e.kind];
     const introducer = e.via && viewNodes.find((node) => node.id === e.via)?.name;
     const ends = { "data-edge-from": e.from, "data-edge-to": e.to, "data-edge-via": e.via || "" };
-    const tip = `${e.from}>${e.to}`;
-    const arrow = tipped.has(tip) ? null : "url(#relationshipArrow)";
-    tipped.add(tip);
+    const arrow = tipped[index] ? "url(#relationshipArrow)" : null;
     const lines = [
       svg("path", { class: "rel-edge-halo", "aria-hidden": "true", d }),
       svg("path", { class: "rel-edge", "data-kind": e.kind, "data-edge": edgeKind(e.kind), ...ends, d, "marker-end": arrow },
@@ -249,7 +251,7 @@ function buildGraphNodes({ nodes, visiblePositions, heights, svg, el }) {
   return nodes.map((n) => {
     const p = visiblePositions.get(n.id);
     const height = heights.get(n.id);
-    const meta = [NODE_LABELS[n.kind], n.territory].filter(Boolean).join(" · ");
+    const meta = nodeMeta(n);
     return svg("g", {
       class: "rel-node",
       "data-node": n.id,

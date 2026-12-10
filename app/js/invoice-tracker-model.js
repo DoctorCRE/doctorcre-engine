@@ -16,6 +16,9 @@ export function invoiceInstallmentVersion(rows, deal) {
   return rows.reduce((version, row) => row.deal_id === deal && row.commission_id && row.base_version > (version ?? 0)
     ? row.base_version : version, null);
 }
+// The Engine's flag decides; until it arrives, the deal's own national-account marks do, as on Deals.
+const nationalAccount = row => typeof row.is_national_account === 'boolean' ? row.is_national_account
+  : row.workspace_kind === 'national_account' || Boolean(row.account_client_id);
 // One projection decides status, invoice age and Home attention. Client-benefit
 // values are deliberately outside this contract, including unknown amounts.
 export function projectInvoices(payload, { today = localToday(), scope = 'team' } = {}) {
@@ -26,7 +29,7 @@ export function projectInvoices(payload, { today = localToday(), scope = 'team' 
     const age = status === 'awaiting' ? null : Math.max(0, Math.floor((Date.parse(status === 'paid' ? row.received_on : today) - Date.parse(invoiceDay)) / DAY));
     const bucket = age === null ? null : age > 90 ? 3 : age > 60 ? 2 : age > 30 ? 1 : 0;
     return { ...row, key: invoiceKey(row), invoiceDay, status, age, bucket,
-      amount: row.gross_amount === null ? null : Number(row.gross_amount),
+      amount: row.gross_amount === null ? null : Number(row.gross_amount), national: nationalAccount(row),
       splitPending: Boolean(row.commission_id) && payload.invoice_status_by_deal?.[row.deal_id]?.allocation === 'pending',
       overdue: status === 'unpaid' && row.due_on !== null && row.due_on < today,
       canMarkPaid: status === 'unpaid' && Boolean(row.commission_id) };

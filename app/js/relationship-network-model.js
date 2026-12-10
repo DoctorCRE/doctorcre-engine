@@ -2,6 +2,13 @@ import { dealName } from "./pipeline-model.js";
 import { readNetworkNodeIds } from "./ui-relationship-shapes.generated.js";
 
 export const NODE_LABELS = { vendor: "Vendor", client: "Client", lead: "Lead", deal: "Deal", contact: "Contact" };
+const placeText = value => typeof value === "string" ? value.trim() : "";
+
+/** A map card's second line: a vendor reads as its type and city, every other record as its kind and territory. */
+export function nodeMeta(node) {
+  if (node.kind !== "vendor") return [NODE_LABELS[node.kind], node.territory].filter(Boolean).join(" · ");
+  return [placeText(node.vendor_type) || NODE_LABELS.vendor, placeText(node.city) || placeText(node.territory)].filter(Boolean).join(" · ");
+}
 
 const NETWORK_SCHEMA = "carr-relationship-network.v1";
 export const EDGE_LABELS = Object.freeze({
@@ -322,4 +329,14 @@ export function shortSummary(text) {
 export function closestFocus({ key, index }, keys) {
   const match = keys.indexOf(key);
   return match < 0 ? Math.min(index, keys.length - 1) : match;
+}
+
+/** Which link ends draw an arrowhead: one per landing spot on a record, so heads within a head's height never stack. */
+export function arrowheadEnds(ends, clearance = 14) {
+  const drawn = [];
+  return ends.map(end => {
+    const crowded = drawn.some(tip => tip.to === end.to && Math.hypot(tip.x - end.x, tip.y - end.y) < clearance);
+    if (!crowded) drawn.push(end);
+    return !crowded;
+  });
 }
