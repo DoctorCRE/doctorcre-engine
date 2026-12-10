@@ -3,9 +3,7 @@ begin;
 set local lock_timeout = '1s';
 set local search_path = next, pg_temp;
 
-alter table doc_email_draft add column if not exists document_ids uuid[] not null default '{}';
-alter table doc_email_draft drop constraint if exists doc_email_draft_document_ids_check;
-alter table doc_email_draft add constraint doc_email_draft_document_ids_check check (
+alter table doc_email_draft add column if not exists document_ids uuid[] not null default '{}' check (
 	cardinality(document_ids) <= 10 and array_position(document_ids, null) is null);
 grant insert (document_ids) on doc_email_draft to engine;
 
