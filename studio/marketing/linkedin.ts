@@ -23,7 +23,11 @@ const pageShape = z.object({
 	values: z.record(z.string(), z.string()),
 });
 type Browser = { load: (url: string) => Promise<z.infer<typeof pageShape>> };
-type Stop = "needs_sign_in" | "page_changed";
+type ChromeStop =
+	| "chrome_js_disabled"
+	| "chrome_timeout"
+	| "chrome_unavailable";
+type Stop = "needs_sign_in" | "page_changed" | ChromeStop;
 type Value =
 	| number
 	| { not_measured_reason: Stop | "no_activity_id" | "not_shown" };
@@ -82,6 +86,41 @@ function pageStop(
 		return "page_changed";
 }
 
+type ChromeFailure = Error & {
+	killed?: boolean;
+	signal?: string | null;
+	code?: unknown;
+	stderr?: unknown;
+};
+
+export function classifyBrowserError(
+	error: unknown,
+): ChromeStop | "page_changed" {
+	if (error instanceof SyntaxError || error instanceof z.ZodError)
+		return "page_changed";
+	if (!(error instanceof Error)) return "chrome_unavailable";
+	const failure: ChromeFailure = error;
+	if (
+		failure.killed === true ||
+		failure.signal === "SIGTERM" ||
+		failure.code === "ETIMEDOUT"
+	)
+		return "chrome_timeout";
+	// execFile's message repeats the whole command line, script text included.
+	const text =
+		typeof failure.stderr === "string" && failure.stderr.trim().length > 0
+			? failure.stderr
+			: failure.message;
+	if (
+		/Allow JavaScript from Apple Events|JavaScript through AppleScript is turned off/i.test(
+			text,
+		)
+	)
+		return "chrome_js_disabled";
+	if (/timed out/i.test(text)) return "chrome_timeout";
+	return "chrome_unavailable";
+}
+
 function metricValue(page: z.infer<typeof pageShape>, metric: Metric): Value {
 	for (const label of labels[metric]) {
 		const text = page.values[label]?.trim();
@@ -108,10 +147,12 @@ export async function collectLinkedIn(
 		throw new Error("LinkedIn due date differs from the requested date");
 
 	async function load(url: string) {
-		const page = await browser.load(url).catch(() => undefined);
-		return page
-			? { page, stop: pageStop(page, url) }
-			: { stop: "page_changed" as const };
+		try {
+			const page = await browser.load(url);
+			return { page, stop: pageStop(page, url) };
+		} catch (error) {
+			return { stop: classifyBrowserError(error) };
+		}
 	}
 
 	let { stop } = await load(sessionPage);
@@ -143,8 +184,8 @@ export async function collectLinkedIn(
 			run_on: runOn,
 			started_at: started.toISOString(),
 			finished_at: now().toISOString(),
-			outcome: stop === "page_changed" ? "failed" : (stop ?? "ok"),
-			error: stop === "page_changed" ? stop : null,
+			outcome: stop === "needs_sign_in" ? stop : stop ? "failed" : "ok",
+			error: stop === "needs_sign_in" ? null : (stop ?? null),
 			readings,
 		}),
 	);
@@ -222,11 +263,23 @@ const appleScript = `on run argv
 	if application "Google Chrome" is not running then error "Chrome is not open"
 	tell application "Google Chrome"
 		if operation is "open" then
-			if not (exists front window) then error "Chrome has no open window"
-			set ownerWindow to front window
-			if mode of ownerWindow is not "normal" then error "Chrome needs a normal window"
-			set collectorTab to make new tab at end of tabs of ownerWindow
-			return (id of ownerWindow as text) & ":" & (id of collectorTab as text)
+			if (count of windows) is 0 then error "Chrome has no open window"
+			set jsDisabled to ""
+			repeat with ownerWindow in windows
+				if mode of ownerWindow is "normal" then
+					set collectorTab to make new tab at end of tabs of ownerWindow with properties {URL:"about:blank"}
+					try
+						tell collectorTab to execute javascript "1"
+						return (id of ownerWindow as text) & ":" & (id of collectorTab as text)
+					on error message
+						close collectorTab
+						if message does not contain "AppleScript is turned off" and message does not contain "Allow JavaScript from Apple Events" then error message
+						set jsDisabled to message
+					end try
+				end if
+			end repeat
+			if jsDisabled is not "" then error jsDisabled
+			error "Chrome needs a normal window"
 		end if
 		set ownerWindow to window id ((item 2 of argv) as integer)
 		set collectorTab to first tab of ownerWindow whose id is ((item 3 of argv) as integer)
@@ -250,7 +303,7 @@ export function chromeBrowser() {
 			await promisify(execFile)(
 				"/usr/bin/osascript",
 				["-e", appleScript, "--", ...args],
-				{ timeout: 20_000 },
+				{ timeout: 30_000 },
 			)
 		).stdout.trim();
 	return {
