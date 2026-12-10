@@ -133,7 +133,7 @@ summary.home-group-heading { cursor: pointer; }
 }
 .home-today-row > summary, .home-tour {
   display: grid;
-  grid-template-columns: 68px minmax(0, 1fr) 16px;
+  grid-template-columns: 58px minmax(0, 1fr) 16px;
   gap: var(--space-1);
   align-items: start;
   list-style: none;
@@ -148,10 +148,11 @@ summary.home-group-heading { cursor: pointer; }
 @media (prefers-reduced-motion: reduce) { .home-today-chevron { transition: none; } }
 .home-event-copy { min-inline-size: 0; }
 .home-event-copy > .v2-row-title { display: block; overflow-wrap: anywhere; padding-inline-end: calc(16px + var(--space-1)); }
-.home-event-copy > .v2-row-meta { flex-wrap: nowrap; }
+.home-event-copy > .v2-row-meta { flex-wrap: nowrap; gap: var(--space-1); }
 .home-event-copy > .v2-row-meta > .v2-tag { flex: none; }
 .home-event-record { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .home-day-rail .home-today-row > summary { padding-block: var(--space-1); }
+.home-today-time { font-size: var(--font-size-small); line-height: calc(var(--font-size-body) * var(--line-height-body)); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .home-today-time, .home-today-row[data-ended] > summary { color: var(--fg-2); }
 .home-today-row > :is(p, a) { margin: var(--space-1) var(--space-3) var(--space-2); }
 .home-now-line {

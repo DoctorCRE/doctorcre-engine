@@ -1407,24 +1407,30 @@ test("on a touch screen every Activity control is a 44px target, listed or opene
       const cap = await filters.evaluate(async (strip) => {
         await document.fonts.ready;
         const style = getComputedStyle(strip, "::after");
-        const edge = strip.getBoundingClientRect().right - parseFloat(style.inlineSize);
-        const clipped = [...strip.querySelectorAll(".chip")].flatMap((chip) => {
-          const text = document.createTreeWalker(chip, NodeFilter.SHOW_TEXT).nextNode();
-          if (!text) throw new Error("Filter chip has no label");
-          const range = document.createRange();
-          range.selectNodeContents(text);
-          const { left, right } = range.getBoundingClientRect();
-          return right <= edge + 0.5 || left >= edge - 0.5 ? [] : [text.textContent];
-        });
+        const box = strip.getBoundingClientRect();
+        const capWidth = parseFloat(style.inlineSize);
         let surface = strip.parentElement;
         while (surface && getComputedStyle(surface).backgroundColor.endsWith(", 0)")) {
           surface = surface.parentElement;
         }
         if (!surface) throw new Error("Activity filter strip has no surface");
-        return { clipped, fill: style.backgroundColor, surface: getComputedStyle(surface).backgroundColor };
+        const x = box.right - capWidth / 2;
+        const y = box.top + box.height / 2;
+        return {
+          fill: style.backgroundColor,
+          surface: getComputedStyle(surface).backgroundColor,
+          hit: document.elementFromPoint(x, y) === strip,
+          x,
+          y,
+        };
       });
-      assert.deepEqual(cap.clipped, []);
       assert.equal(cap.fill, cap.surface);
+      assert.equal(cap.hit, true, "a tap on the cap lands on the filter strip");
+      const pressed = () =>
+        filters.locator(".chip").evaluateAll((chips) => chips.map((chip) => chip.getAttribute("aria-pressed")));
+      const beforeCapTap = await pressed();
+      await page.mouse.click(cap.x, cap.y);
+      assert.deepEqual(await pressed(), beforeCapTap, "tapping the cap does not switch filters");
       await filters.evaluate((strip) => {
         strip.scrollLeft = strip.scrollWidth;
       });

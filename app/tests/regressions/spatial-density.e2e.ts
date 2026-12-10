@@ -116,7 +116,8 @@ const budgets: Budget[] = [
     // The board well's 12px padding, then each lane's label and count (master spec 3.3).
     firstRecord: contentTop + 12 + headingRow,
     data: 25,
-    phoneChrome: 26,
+    // On a phone the wrapped phase-jump strip keeps every phase name whole above the first lane (261px, 30.9% of 844px).
+    phoneChrome: 31,
     prepare: busyBoard,
   },
   {
