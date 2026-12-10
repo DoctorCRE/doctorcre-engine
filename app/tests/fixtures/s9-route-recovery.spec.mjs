@@ -52,7 +52,7 @@ for (const theme of ['light', 'dark']) test(`Leads mobile keeps stage context an
     return board;
   } });
   await page.goto('http://localhost/leads?mode=live');
-  // A phone lists every lead grouped by stage; the stage choice lives in Filter.
+  // A phone lists the active board stages; Nurture stays under Show nurture and the stage choice lives in Filter.
   const rows = page.locator('#leadBoard [data-open]:visible');
   const filter = page.getByRole('button', { name: 'Filter', exact: true });
   const stage = page.getByRole('combobox', { name: 'Stage', exact: true });
@@ -62,9 +62,9 @@ for (const theme of ['light', 'dark']) test(`Leads mobile keeps stage context an
     await page.keyboard.press('Escape');
     await expect(stage).toBeHidden();
   };
-  await expect(rows).toHaveCount(48);
-  await expect(page.locator('#filterSummary')).toHaveText('48 matching leads');
-  await expect(page.locator('#leadCount')).toHaveText('48 leads');
+  await expect(rows).toHaveCount(47);
+  await expect(page.locator('#filterSummary')).toHaveText('47 matching leads');
+  await expect(page.locator('#leadCount')).toHaveText('47 leads');
   await chooseStage('new');
   await expect(rows).toHaveCount(43);
   await expect(page.locator('#leadCount')).toHaveText('43 leads');
