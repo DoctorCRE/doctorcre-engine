@@ -206,7 +206,7 @@ test("phase track marks done, active and upcoming phases from the deal's phase",
   assert.equal(view.currentPhase, "negotiation");
   assert.equal(view.phases[0]?.meta, "Done Nov 6");
   assert.equal(view.phases[2]?.meta, "Day 14 · 1 of 6");
-  assert.equal(view.phases[3]?.meta, "Starts Dec 21");
+  assert.equal(view.phases[3]?.meta, "Est. Dec 21");
   assert.equal(view.phases[4]?.meta, "Not started");
   assert.equal(view.phases[3]?.startsAfter, "Negotiating");
 });
@@ -385,7 +385,7 @@ test("where we stand lists the partners' open steps in short lines, never intern
   );
 });
 
-test("Last note reads the Engine's last note, then its last movement, then the latest touchpoint, in one short line", () => {
+test("Last note reads the Engine's last note, then its last movement, then the latest partner note, in one short line", () => {
   const briefed = (fields: object) =>
     dealCommandCenter(
       input({
@@ -424,7 +424,7 @@ test("critical dates mark due-soon and overdue", () => {
     { id: "date-far", label: "Demo lease expiration", when: "Jun 30, 2030", relative: "In 43 months", urgency: null },
   ]);
   for (const [today, relative, urgency] of [
-    ["2026-12-11", "Yesterday", "overdue"],
+    ["2026-12-11", "1 day overdue", "overdue"],
     ["2026-12-10", "Today", "soon"],
     ["2026-12-03", "In 7 days", "soon"],
     ["2026-12-02", "In 8 days", null],
@@ -438,8 +438,8 @@ test("relative days read naturally", () => {
   assert.deepEqual([0, 1, -1, -4, 12, 200].map(relativeDays), [
     "Today",
     "Tomorrow",
-    "Yesterday",
-    "4 days ago",
+    "1 day overdue",
+    "4 days overdue",
     "In 12 days",
     "In 7 months",
   ]);
@@ -712,6 +712,19 @@ test("touchpoints merge emails, meetings, notes and activity newest first, cappe
     { kind: "email", text: "LOI round two", source: "Email from avery@example.com · Tue, Dec 1" },
     { kind: "note", text: "Client needs six operatories.", source: "Note · Mon, Nov 30" },
   ]);
+  assert.equal(view.stand.lastNote, "Client needs six operatories · Nov 30", "a newer activity or email is not a note");
+});
+
+test("Last note stays empty when a deal only has other kinds of touchpoints", () => {
+  const view = dealCommandCenter(
+    input({
+      correspondence: [
+        { kind: "meeting", activity_id: "m2", happened_at: "2026-12-06T15:00:00Z", title: "Example walk" },
+      ],
+      activities: [{ summary: "Call with the client", occurred_at: "2026-12-07T15:00:00Z" }],
+    }),
+  );
+  assert.equal(view.stand.lastNote, null);
 });
 
 test("an email in both correspondence and activity shows once, as the correspondence tells it", () => {
@@ -930,6 +943,11 @@ test("touchpoints leave out imported and system notes, count them, and keep part
   assert.deepEqual(
     view.touchpoints.map((touch) => `${touch.kind}: ${touch.text}`),
     ["email: LOI round two", "note: Client needs six operatories.", "meeting: Demo tour debrief"],
+  );
+  assert.equal(
+    view.stand.lastNote,
+    "Client needs six operatories · Nov 30",
+    "imported and system notes never stand in",
   );
   assert.equal(view.hiddenNotes, 2);
   assert.equal(dealCommandCenter(input()).hiddenNotes, 0);

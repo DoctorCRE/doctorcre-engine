@@ -152,7 +152,7 @@ export function MoveFocus({
         facts: first.record.facts,
         ...(first.record.openHref && { openHref: first.record.openHref }),
         title: first.move.title,
-        eyebrow: first.move.record ?? "",
+        eyebrow: "",
         renderDetails: (body: HTMLElement) => body.append(details),
       },
       // Details stay in view with Ask Doc under them.

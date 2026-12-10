@@ -249,7 +249,7 @@ async function reviewReel(browser: Browser) {
     video.dispatchEvent(new Event("loadedmetadata"));
     return null;
   }, pane);
-  await browser.locator(`${pane} .marketing-preview > .marketing-actions > .v2-btn[aria-pressed]`).click();
+  await browser.locator(pane).getByRole("button", { name: "Safe zones", exact: true }).click();
   await expect(browser.locator(`${pane} .marketing-safe-zones`)).toBeVisible();
   await browser.locator(`${pane} fieldset[aria-label="Preview"] .v2-segment`).nth(1).click();
   await expect(browser.locator(`${pane} .marketing-fold-more`)).toBeVisible();
@@ -580,6 +580,59 @@ test("Marketing reads as an agenda on a phone and a small touch screen", spatial
       // A wider window with a fine pointer gets the computer layout: compact controls and the week in columns.
       const touch = viewport.width <= 760;
       if (touch) expect(phone.small, report).toEqual([]);
+      if (touch && viewport.width >= 375 && query === "") {
+        const cap = await browser.evaluate(() => {
+          const strip = document.querySelector("#appToolsSlot .marketing-band > .marketing-strip");
+          if (!strip) throw Error("Expected the owner strip");
+          strip.scrollIntoView({ block: "center", behavior: "instant" });
+          const { display, order, pointerEvents, backgroundColor } = getComputedStyle(strip, "::after");
+          let ancestor = strip.parentElement;
+          while (ancestor && getComputedStyle(ancestor).backgroundColor === "rgba(0, 0, 0, 0)") {
+            ancestor = ancestor.parentElement;
+          }
+          if (!ancestor) throw Error("Expected the owner strip to sit on a solid surface");
+          const box = strip.getBoundingClientRect();
+          const y = box.top + box.height / 2;
+          const buttons = [...strip.querySelectorAll("button")].map((button) => button.getBoundingClientRect());
+          let hit = null;
+          for (let x = box.right - 2; x > box.right - 30; x -= 2) {
+            if (!buttons.some((button) => button.left <= x && button.right >= x)) continue;
+            hit = document.elementFromPoint(x, y) === strip;
+            break;
+          }
+          return {
+            slides: strip.scrollWidth > strip.clientWidth,
+            display,
+            order,
+            pointerEvents,
+            hit,
+            backgroundColor,
+            surface: getComputedStyle(ancestor).backgroundColor,
+          };
+        });
+        if (viewport.width === 390) expect(cap.slides, report).toBe(true);
+        expect(cap.display, report).toBe(cap.slides ? "grid" : "none");
+        if (cap.slides) {
+          expect(cap.order, report).toBe("2");
+          expect(cap.hit, report).toBe(true);
+          expect(cap.pointerEvents, report).toBe("auto");
+          expect(cap.backgroundColor, report).toBe(cap.surface);
+          await browser.evaluate(() => {
+            const strip = document.querySelector("#appToolsSlot .marketing-band > .marketing-strip");
+            if (!strip) throw Error("Expected the owner strip");
+            strip.scrollLeft = strip.scrollWidth;
+            return null;
+          });
+          await expect
+            .poll(() =>
+              browser.evaluate(() => {
+                const strip = document.querySelector("#appToolsSlot .marketing-band > .marketing-strip");
+                return strip && getComputedStyle(strip, "::after").display;
+              }),
+            )
+            .toBe("none");
+        }
+      }
       // Week and view, one strip of review, Filter and the partners, and a warning only when a sync broke;
       // a 320px phone has no room for the view switch beside the week.
       if (touch && viewport.width >= 375)

@@ -10,7 +10,7 @@ The sections are App status, General, Notifications, Contract-date warnings, Mor
 
 ## Saving
 
-A section with fields to fill has one Save. It is neutral while nothing has changed and turns orange once something in that section has. After a save it goes back to neutral. A switch or a menu that applies on its own, such as Open on, saves when it changes.
+A section with fields to fill has one Save. It is neutral while nothing has changed and turns orange once something in that section has. After a save it goes back to neutral. A switch or a menu that applies on its own, such as Open on, saves when it changes. Device push is a switch inside Notifications, so it waits for Save preferences, and its hint says so.
 
 ## Single-key shortcuts
 

@@ -16,7 +16,7 @@ Keep the shared relationship, affiliated contacts and the client's work visible 
 
 ## Closing anniversaries
 
-Closing anniversaries is a tab on Clients. Its old address opens this tab. It lists closed-won deals with an anniversary in the next 30 Chicago days as one-line rows with client, deal, date, years and time remaining. Names open their records; missing names are labeled. A phone stacks each anniversary. An empty result gives the next anniversary if known, and a failed read offers retry.
+Closing anniversaries is a tab on Clients. Its old address opens this tab. It lists closed-won deals with an anniversary in the next 30 Chicago days as one-line rows with client, deal, date, years and time remaining. Names open their records; missing names are labeled. On a phone the first line shows the client and how far off the anniversary is. The deal comes next, with the date and years on a line of their own. Both names are underlined full-size links. An empty result gives the next anniversary if known, and a failed read offers retry.
 
 ## The deal diagram
 

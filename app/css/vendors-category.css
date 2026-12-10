@@ -127,7 +127,15 @@ body[data-directory="vendors"] #recordPanel #recordDoc { display: block; }
 
 @media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
   .vendor-tiles:not([hidden]) { overflow: visible; padding: var(--space-3) var(--space-4) var(--space-5); }
+  /* Keep the seventh Clients tile above the phone navigation at 390 × 844 across system font metrics. */
+  body[data-directory="clients"] .vendor-tiles:not([hidden]) { padding-block-start: calc(var(--space-3) - 2px); }
+  body[data-directory="clients"] a.vendor-tile:has(.vendor-tile-mix > li) { gap: var(--space-2); padding: var(--space-3) var(--space-4); }
+  body[data-directory="clients"] .vendor-tile-mix { gap: var(--space-1) var(--space-2); }
   .vendor-tile-grid { grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
+  /* Match links so loading skeletons keep their height. */
+  a.vendor-tile:not(:has(.vendor-tile-mix > li)) { align-content: center; gap: 0; min-block-size: 44px; padding-block: 0; }
+  a.vendor-tile:not(:has(.vendor-tile-mix > li)) :is(.vendor-tile-strip, .vendor-tile-mix) { display: none; }
+  a.vendor-tile:not(:has(.vendor-tile-mix > li)) .vendor-tile-count { color: var(--fg-3); font-size: var(--font-size-body); font-weight: var(--font-weight-regular); line-height: var(--line-height-title); }
   .vendor-scope:not([hidden]) { padding-inline: var(--space-4); }
   .vendor-scope-back, .stage-chip { min-block-size: 44px; }
   /* The chips take their own row and slide sideways edge to edge. */

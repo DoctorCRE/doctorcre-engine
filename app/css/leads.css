@@ -85,7 +85,7 @@
 .lead-card :is([data-claim], .directory-select) { position: relative; z-index: 1; }
 .lead-card [data-claim] { min-block-size: var(--touch); padding-inline: var(--space-2); }
 /* A narrow lane wraps a second tag under the first instead of pushing it past the card's edge. */
-.lead-card .v2-card-meta { flex-wrap: wrap; row-gap: var(--space-1); min-block-size: var(--touch); }
+.lead-card .v2-card-meta { flex-wrap: wrap; row-gap: var(--space-1); }
 .lead-owner { display: inline-flex; align-items: center; }
 .lead-unclaimed { background: none; color: var(--fg-2); outline: 1px dashed var(--ring); outline-offset: -1px; }
 .lead-source { overflow: hidden; margin-block-start: var(--space-1); color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); white-space: nowrap; text-overflow: ellipsis; }

@@ -1402,7 +1402,41 @@ test("on a touch screen every Activity control is a 44px target, listed or opene
       assert.ok(await filters.evaluate((strip) => strip.scrollWidth > strip.clientWidth));
       await page.waitForFunction(() => {
         const strip = document.querySelector("#workspace-activity .activity-side > .chip-bar");
-        return strip && getComputedStyle(strip, "::after").display === "block";
+        return strip && getComputedStyle(strip, "::after").display === "grid";
+      });
+      await page.evaluate(() => document.fonts.ready);
+      const cap = await filters.evaluate((strip) => {
+        const style = getComputedStyle(strip, "::after");
+        const box = strip.getBoundingClientRect();
+        const capWidth = parseFloat(style.inlineSize);
+        let surface = strip.parentElement;
+        while (surface && getComputedStyle(surface).backgroundColor.endsWith(", 0)")) {
+          surface = surface.parentElement;
+        }
+        if (!surface) throw new Error("Activity filter strip has no surface");
+        const x = box.right - capWidth / 2;
+        const y = box.top + box.height / 2;
+        return {
+          fill: style.backgroundColor,
+          surface: getComputedStyle(surface).backgroundColor,
+          hit: document.elementFromPoint(x, y) === strip,
+          x,
+          y,
+        };
+      });
+      assert.equal(cap.fill, cap.surface);
+      assert.equal(cap.hit, true, "a tap on the cap lands on the filter strip");
+      const pressed = () =>
+        filters.locator(".chip").evaluateAll((chips) => chips.map((chip) => chip.getAttribute("aria-pressed")));
+      const beforeCapTap = await pressed();
+      await page.mouse.click(cap.x, cap.y);
+      assert.deepEqual(await pressed(), beforeCapTap, "tapping the cap does not switch filters");
+      await filters.evaluate((strip) => {
+        strip.scrollLeft = strip.scrollWidth;
+      });
+      await page.waitForFunction(() => {
+        const strip = document.querySelector("#workspace-activity .activity-side > .chip-bar");
+        return strip && getComputedStyle(strip, "::after").display === "none";
       });
     }
     await panel.getByRole("button", { name: "Calls and meetings", exact: true }).tap();

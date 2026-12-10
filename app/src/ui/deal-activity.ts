@@ -621,7 +621,7 @@ function importedFolds(document: Document, items: ActivityItem[], options: RowOp
     const mine = items.filter((item) => item.imported && item.filter === filter);
     if (!mine.length) return [];
     const alone = !items.some((item) => !item.imported && item.filter === filter);
-    const label = filter === "notes" ? "Imported & automated notes" : "Imported deal history";
+    const label = filter === "notes" ? "Imported and automated notes" : "Imported deal history";
     return el(
       "details",
       {

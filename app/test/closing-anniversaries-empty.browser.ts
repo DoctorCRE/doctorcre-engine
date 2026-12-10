@@ -108,3 +108,40 @@ test("Closing anniversaries gives names equal room and shows the full date", asy
     assert.equal(await table.getByRole("link", { name }).getAttribute("title"), name);
   }
 });
+
+test("On a phone an anniversary's date sits on its own line outside both full-size links", async (t) => {
+  const rows = [
+    {
+      client_id: "client-1",
+      client_name: "Example Pediatric Dental",
+      deal_id: "deal-1",
+      deal_name: "Example clinic relocation",
+      closed_on: "2020-12-12",
+      anniversary_on: "2026-12-12",
+      days_until: 4,
+      years: 6,
+    },
+  ];
+  const { page, panel } = await openLeases(t, 390, (route) => route.fulfill({ json: rows }));
+  const row = panel.locator("tbody tr").first();
+  await row.waitFor();
+  const [client, deal, date] = await Promise.all(
+    ["td:nth-child(1) a", "td:nth-child(2) a", "td:nth-child(3)"].map((s) => row.locator(s).boundingBox()),
+  );
+  assert.ok(client && deal && date);
+  for (const box of [client, deal]) assert.ok(box.width >= 44 && box.height >= 44, JSON.stringify(box));
+  assert.ok(client.y + client.height <= deal.y + 0.5, "client and deal targets do not overlap");
+  assert.ok(date.y >= deal.y + deal.height - 0.5, "the date starts below the deal link");
+  assert.equal(
+    await page.evaluate(({ x, y }) => Boolean(document.elementFromPoint(x, y)?.closest("a")), {
+      x: date.x + 4,
+      y: date.y + date.height / 2,
+    }),
+    false,
+    "the date is outside both links",
+  );
+  for (const link of await row.getByRole("link").all()) {
+    assert.match(await link.evaluate((a) => getComputedStyle(a).textDecorationLine), /underline/);
+  }
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+});

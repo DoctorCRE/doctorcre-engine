@@ -100,55 +100,99 @@ function manhattanLength(points: readonly RelationshipPoint[]): number {
   }, 0);
 }
 
+const CARD_PADDING = 4;
+const WIDE_PADDING = 8;
+const GUTTER = 12;
+const WIDE_GUTTER = 20;
+// With CARD_PADDING this keeps a leg 8px behind a 10.2px arrowhead.
+const HEAD_REACH = 15;
+const EXIT_SHIFTS = [0, -14, 14, -28, 28];
+const EXIT_INSET = 8;
+
+type Candidate = { points: RelationshipPoint[]; shift: number; gutter: number };
+type CardSide = { axis: Axis; edge: number; outward: 1 | -1 };
+
+function legsClear({ points }: Candidate, box: RelationshipBox, padding: number): boolean {
+  return points.slice(1).every((point, index) => {
+    const prev = points[index];
+    return (
+      !prev ||
+      !(
+        overlaps(prev.x, point.x, box.x - padding, boxEnd(box, "x") + padding) &&
+        overlaps(prev.y, point.y, box.y - padding, boxEnd(box, "y") + padding)
+      )
+    );
+  });
+}
+
+function introducerCandidates(from: RelationshipBox, to: RelationshipPoint): Candidate[] {
+  const sides: CardSide[] = [
+    { axis: "x", edge: boxEnd(from, "x"), outward: 1 },
+    { axis: "x", edge: from.x, outward: -1 },
+    { axis: "y", edge: boxEnd(from, "y"), outward: 1 },
+    { axis: "y", edge: from.y, outward: -1 },
+  ];
+  const exits = sides.filter(({ axis, edge, outward }) => (to[axis] - edge) * outward >= 0);
+  const gutters = exits.length ? [GUTTER, WIDE_GUTTER] : [];
+  const candidates = (exits.length ? EXIT_SHIFTS : [0]).flatMap((by) =>
+    (exits.length ? exits : sides).flatMap(({ axis, edge, outward }): Candidate[] => {
+      const cross = axis === "x" ? "y" : "x";
+      const start = from[cross];
+      const end = boxEnd(from, cross);
+      const mid = (start + end) / 2;
+      const port = by === 0 ? mid : Math.min(end - EXIT_INSET, Math.max(start + EXIT_INSET, mid + by));
+      const shift = Math.abs(port - mid);
+      const point = (along: number, across: number): RelationshipPoint =>
+        axis === "x" ? { x: along, y: across } : { x: across, y: along };
+      const exit = point(edge, port);
+      return [
+        { points: [exit, point(to[axis], port), to], shift, gutter: 0 },
+        ...gutters.map((gutter) => {
+          const lane = edge + outward * gutter;
+          return { points: [exit, point(lane, port), point(lane, to[cross]), to], shift, gutter };
+        }),
+      ];
+    }),
+  );
+  return candidates.sort(
+    (a, b) =>
+      a.shift - b.shift ||
+      a.points.length - b.points.length ||
+      manhattanLength(a.points) - manhattanLength(b.points) ||
+      a.gutter - b.gutter,
+  );
+}
+
 export function introducerRoute(
   from: RelationshipBox,
   to: RelationshipPoint,
   boxes: readonly RelationshipBox[],
+  heads: readonly RelationshipPoint[] = [],
 ): RelationshipPoint[] {
-  const x = from.x + from.w / 2;
-  const y = from.y + from.h / 2;
-  const right = boxEnd(from, "x");
-  const bottom = boxEnd(from, "y");
-  const gutter = 12;
-  const candidates: RelationshipPoint[][] = [];
-  if (to.x >= right) {
-    candidates.push([{ x: right, y }, { x: to.x, y }, to]);
-    candidates.push([{ x: right, y }, { x: right + gutter, y }, { x: right + gutter, y: to.y }, to]);
-  }
-  if (to.x <= from.x) {
-    candidates.push([{ x: from.x, y }, { x: to.x, y }, to]);
-    candidates.push([{ x: from.x, y }, { x: from.x - gutter, y }, { x: from.x - gutter, y: to.y }, to]);
-  }
-  if (to.y >= bottom) {
-    candidates.push([{ x, y: bottom }, { x, y: to.y }, to]);
-    candidates.push([{ x, y: bottom }, { x, y: bottom + gutter }, { x: to.x, y: bottom + gutter }, to]);
-  }
-  if (to.y <= from.y) {
-    candidates.push([{ x, y: from.y }, { x, y: to.y }, to]);
-    candidates.push([{ x, y: from.y }, { x, y: from.y - gutter }, { x: to.x, y: from.y - gutter }, to]);
-  }
-  if (!candidates.length) {
-    candidates.push(
-      [{ x: right, y }, { x: to.x, y }, to],
-      [{ x: from.x, y }, { x: to.x, y }, to],
-      [{ x, y: bottom }, { x, y: to.y }, to],
-      [{ x, y: from.y }, { x, y: to.y }, to],
-    );
-  }
-  const ordered = candidates.sort((a, b) => a.length - b.length || manhattanLength(a) - manhattanLength(b));
-  const padding = 4;
+  const candidates = introducerCandidates(from, to);
   const others = boxes.filter((box) => !sameBox(box, from));
-  const crosses = (a: RelationshipPoint, b: RelationshipPoint, box: RelationshipBox) =>
-    overlaps(a.x, b.x, box.x - padding, boxEnd(box, "x") + padding) &&
-    overlaps(a.y, b.y, box.y - padding, boxEnd(box, "y") + padding);
-  const routeClear = (points: readonly RelationshipPoint[]) =>
-    others.every((box) =>
-      points.slice(1).every((pt, index) => {
-        const prev = points[index];
-        return !prev || !crosses(prev, pt, box);
-      }),
-    );
-  return ordered.find(routeClear) ?? ordered[0] ?? [];
+  const headBoxes = heads.map(({ x, y }) => ({
+    x: x - HEAD_REACH,
+    y: y - HEAD_REACH,
+    w: 2 * HEAD_REACH,
+    h: 2 * HEAD_REACH,
+  }));
+  const clearOfCards = (candidate: Candidate, padding: number) =>
+    others.every((box) => legsClear(candidate, box, padding));
+  const clearOfHeads = (candidate: Candidate) => headBoxes.every((box) => legsClear(candidate, box, CARD_PADDING));
+  const centered = candidates.filter(({ shift, gutter }) => shift === 0 && gutter !== WIDE_GUTTER);
+  const original = centered.find((candidate) => clearOfCards(candidate, CARD_PADDING)) ?? centered[0];
+  if (original && clearOfHeads(original)) return original.points;
+
+  const chosen =
+    candidates.find(
+      (candidate) =>
+        clearOfCards(candidate, candidate.gutter === WIDE_GUTTER ? WIDE_PADDING : CARD_PADDING) &&
+        clearOfHeads(candidate),
+    ) ??
+    candidates.find((candidate) => clearOfCards(candidate, CARD_PADDING)) ??
+    candidates[0];
+  return chosen?.points ?? [];
 }
 
 function moveSegment({ route, a, b }: Segment, axis: Axis, position: number, boxes: readonly RelationshipBox[]): void {

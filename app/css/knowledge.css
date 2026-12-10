@@ -193,14 +193,14 @@ body:has(#main.knowledge) #appActionsSlot { flex: 1; margin-inline-start: var(--
   .knowledge-filters :is(input, select) { box-sizing: border-box; inline-size: 100%; min-inline-size: 0; }
   /* The sheet reaches the navigation however short the list, so no second tone shows under it. */
   body:has(#main.knowledge) #appLayout > #appSheet { min-block-size: calc(100dvh - var(--layout-bottom)); }
-  /* Scope and Filter share the first row; Search takes a whole row under them, so its field is never cut at the edge. */
+  /* Search wraps below Scope and Filter when its row has less than 12rem left. */
   .knowledge-bar { box-sizing: border-box; inline-size: 100%; max-inline-size: 100%; flex-wrap: wrap; gap: 6px; padding: var(--space-1) var(--space-4); }
   .knowledge-bar .v2-segmented { flex: none; }
   .knowledge-bar .v2-segment { padding-inline: var(--space-2); }
   .knowledge-bar > .v2-btn { flex: none; gap: 4px; padding-inline: var(--space-2); }
-  .knowledge-search { flex: 1 1 100%; inline-size: auto; }
+  .knowledge-search { flex: 1 1 12rem; inline-size: auto; }
   .knowledge-rows > :is(.knowledge-tiles, .knowledge-crumbs) { padding-inline: var(--space-3); }
-  .knowledge-count { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
+  .knowledge-count { flex: none; font-size: var(--font-size-small); line-height: var(--line-height-small); }
   .knowledge-tabs .v2-tab { padding-inline: var(--space-2); white-space: nowrap; }
   .knowledge-list .v2-row { min-block-size: 56px; }
   .knowledge-detail .v2-pane-actions .v2-btn { min-block-size: 44px; }

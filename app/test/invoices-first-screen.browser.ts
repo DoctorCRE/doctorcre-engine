@@ -205,6 +205,26 @@ for (const width of [1280, 1440]) {
   }
 }
 
+for (const [width, height] of [
+  [1280, 800],
+  [1440, 900],
+  [390, 844],
+] as const)
+  test(`Invoices names the aging clock beside the owed total at ${width}x${height}`, async (t) => {
+    const { browser, page } = await openInvoices(width, height);
+    t.after(() => browser.close());
+    assert.equal(await page.getByRole("group", { name: "Owed by days open", exact: true }).count(), 1);
+    const caption = await page.locator("#invoiceOwedLabel").evaluate((node) => ({
+      text: node.textContent,
+      height: node.getBoundingClientRect().height,
+      line: parseFloat(getComputedStyle(node).lineHeight),
+    }));
+    assert.equal(caption.text, "Owed by days open");
+    assert.equal(caption.height, caption.line, `the caption keeps one line: ${JSON.stringify(caption)}`);
+    const layout = await measure(page);
+    assert.equal(layout.pageOverflow, 0, JSON.stringify(layout));
+  });
+
 test("Invoices filters with one owner click, a proportional aging strip, and the Filter shortcut", async (t) => {
   const { browser, page } = await openInvoices(1440, 900);
   t.after(() => browser.close());

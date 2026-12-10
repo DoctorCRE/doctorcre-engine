@@ -2462,12 +2462,22 @@ test("A phone chat row shows both its latest message time and its attention mark
   await expect(older.getByText("Needs your attention")).toHaveCount(1);
   await expect(row.getByText("Needs your attention")).toHaveCount(1);
   const fit = await row.evaluate((link) => {
-    const title = link.firstElementChild?.getBoundingClientRect();
+    const name = link.querySelector(".doc-chat__chat-name");
+    const title = name?.getBoundingClientRect();
     const time = link.querySelector("time")?.getBoundingClientRect();
     const row = link.getBoundingClientRect();
-    return title && time && row.height === 44 && title.right <= time.left && time.right <= row.right;
+    return (
+      name &&
+      title &&
+      time &&
+      name.scrollHeight <= name.clientHeight &&
+      row.height >= 44 &&
+      title.right <= time.left &&
+      time.right <= row.right
+    );
   });
-  assert.equal(fit, true, "the title, time and mark fit on a single 44px row");
+  assert.equal(fit, true, "the whole title, time and mark fit in a full-size row");
+  assert.equal((await older.boundingBox())?.height, 44, "a short title still fits in one line");
 });
 
 for (const followUp of [false, true]) {

@@ -478,6 +478,9 @@ body:has(.doc-chat-page) .app-layout-tabbar:has(#docBand > .doc-chat__toolbar > 
   .doc-chat-topbar h1:has(.doc-chat__title) :is(.doc-chat__page, .doc-chat__separator) { display: none; }
   .doc-chat__title { display: block; min-inline-size: 0; color: var(--fg-1); font-size: var(--font-size-body); line-height: 20px; font-weight: var(--font-weight-strong); }
   .doc-chat__title-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: normal; overflow-wrap: anywhere; }
+  .doc-chat__title-text:has(> .doc-chat__title-topic) { display: grid; }
+  :is(.doc-chat__title-lead, .doc-chat__title-topic) { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .doc-chat__title-lead { color: var(--fg-2); font-weight: var(--font-weight-regular); }
   .doc-chat__title-edit { display: grid; align-items: center; min-block-size: var(--touch); max-inline-size: 100%; text-align: start; }
   .doc-chat__toolbar { justify-content: flex-start; }
   /* The band's tools each say what they do beside their icon; a phone keeps their labels short. */
@@ -502,6 +505,7 @@ body:has(.doc-chat-page) .app-layout-tabbar:has(#docBand > .doc-chat__toolbar > 
     transition: transform var(--duration-sheet) var(--ease-out), visibility 0s var(--duration-sheet);
   }
   .doc-chat__chats[data-open] { visibility: visible; pointer-events: auto; transform: none; transition: transform var(--duration-sheet) var(--ease-out); }
+  .doc-chat__chats .doc-chat__chat-name { white-space: normal; overflow-wrap: anywhere; }
   .doc-chat__chats-head { background-color: var(--bg-overlay); }
   .doc-chat__scrim { position: fixed; inset: 0 0 var(--layout-bottom); z-index: var(--z-scrim); display: block; border: 0; background-color: var(--scrim); }
   .doc-chat__mac[data-ready] { display: none; }

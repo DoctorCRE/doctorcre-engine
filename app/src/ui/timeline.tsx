@@ -196,8 +196,8 @@ const visibleTrack = (scroller: HTMLElement | null, corner: HTMLElement | null) 
 
 // Half the widest date label, so a label only touches the Today pill when its text would.
 const DATE_LABEL_HALF = 12;
-const BESIDE_LABELS =
-  '.timeline-bar[data-label-pos="beside"] .timeline-bar-name, .timeline-diamond-label, .timeline-group-date-label';
+const COVERABLE_LABELS =
+  '.timeline-bar[data-label-pos="beside"] .timeline-bar-name, .timeline-diamond-label, .timeline-group-date-label, .timeline-date';
 const CHECK_WIDTH = 12;
 const UNDATED_MIN_WIDTH = 60;
 const UNDATED_TAIL_DAYS = 4;
@@ -252,7 +252,7 @@ function useCoveredLabels(scroller: RefObject<HTMLElement | null>, corner: RefOb
     if (!node) return;
     const edge = (corner.current?.getBoundingClientRect().right ?? 0) + 1;
     const right = node.getBoundingClientRect().left + node.clientWidth;
-    for (const label of node.querySelectorAll<HTMLElement>(BESIDE_LABELS)) {
+    for (const label of node.querySelectorAll<HTMLElement>(COVERABLE_LABELS)) {
       const bounds = label.getBoundingClientRect();
       const textStart = bounds.left + parseFloat(getComputedStyle(label).paddingLeft);
       const foldedDate = label.classList.contains("timeline-group-date-label");
@@ -520,6 +520,7 @@ interface LaidOutRow {
 type GroupDateMark = {
   id: string;
   name: string;
+  when: string;
   title: string;
   center: number;
   tone: Tone;
@@ -675,10 +676,12 @@ function foldedDateMarks(
       signing >= center ? signing - 6 : Infinity,
       (end - start) * px,
     );
+    const when = shortDate(day, yearOf(now));
     return {
       id: row.id,
       name: row.name,
-      title: `${row.name} · ${shortDate(day, yearOf(now))}`,
+      when,
+      title: `${row.name} · ${when}`,
       center,
       tone: rowMeta(row, now).tone,
       state: row.state,
@@ -1357,6 +1360,7 @@ export function Timeline({
               maskId={maskId}
             />
             {laidOutGroups.map(({ group, open, rows, marks }) => {
+              const datesId = marks.length ? `${uid}-dates-${group.id}` : undefined;
               return (
                 <Fragment key={group.id}>
                   <div
@@ -1370,6 +1374,7 @@ export function Timeline({
                           <button
                             type="button"
                             aria-label={`Show rows for ${group.name}`}
+                            aria-describedby={datesId}
                             aria-expanded={open}
                             onClick={() => toggle(group)}
                           >
@@ -1394,6 +1399,7 @@ export function Timeline({
                         className="timeline-label"
                         aria-expanded={open}
                         aria-controls={open ? group.rows.map((row) => rowId(uid, row)).join(" ") : undefined}
+                        aria-describedby={datesId}
                         onClick={() => toggle(group)}
                       >
                         <svg className="timeline-chevron" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
@@ -1406,6 +1412,11 @@ export function Timeline({
                         <span className="timeline-chevron-gap" aria-hidden="true" />
                         <TimelineGroupHeading group={group} />
                       </div>
+                    )}
+                    {datesId && (
+                      <span id={datesId} hidden>
+                        {marks.map((mark) => `${mark.name}, ${mark.when}`).join("; ")}
+                      </span>
                     )}
                     <div className="timeline-track" style={{ width }}>
                       {(group.bars ?? (group.bar ? [group.bar] : [])).map((bar) => (

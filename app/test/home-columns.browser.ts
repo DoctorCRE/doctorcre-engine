@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { expect } from "@playwright/test";
 import type { Locator, Page } from "playwright";
+import { animationsSettled } from "./browser-harness.mjs";
 import {
   card,
   comingUpDates,
@@ -25,6 +26,23 @@ const step = card(12, "Send the revised floor plan");
 const email = reply(13, "File the confirmation email");
 const home = { ...dashboard, reminders: group([overdue, step]), inbox: group([email]), waiting: group([]) };
 
+function phoneLayout(page: Page) {
+  return page.evaluate(() => {
+    const next = document.querySelector(".home-next-meeting");
+    const queue = document.querySelector(".home-queue");
+    const heading = queue?.querySelector(".home-band h2")?.getBoundingClientRect();
+    const filter = queue?.querySelector(".home-band .v2-segmented")?.getBoundingClientRect();
+    const first = queue?.querySelector(".home-move-row")?.getBoundingClientRect();
+    if (!next || !queue || !heading || !filter || !first) throw Error("Missing the phone strip or queue");
+    return {
+      first: first.top,
+      sameRow: Math.abs(heading.top + heading.height / 2 - (filter.top + filter.height / 2)) <= 1,
+      nextFirst: Boolean(next.compareDocumentPosition(queue) & Node.DOCUMENT_POSITION_FOLLOWING),
+      order: getComputedStyle(next).order,
+    };
+  });
+}
+
 for (const [width, height] of [
   [1440, 900],
   [1280, 640],
@@ -32,10 +50,16 @@ for (const [width, height] of [
 ] as const) {
   for (const theme of ["light", "dark"] as const) {
     test(`Home queue, focus, and schedule at ${width} × ${height} in ${theme}`, async (t) => {
-      const page = await openHome(t, width, height, [], comingUpDates, home, undefined, {
+      const tours = width === 1440 ? [{ id: id(40), planned_on: today, deal_name: "Example tour", stop_count: 1 }] : [];
+      const page = await openHome(t, width, height, tours, comingUpDates, home, undefined, {
         theme,
         meetings: [
-          { title: "Morning call", start: "2026-11-25T14:00:00Z", end: "2026-11-25T15:00:00Z" },
+          {
+            title: "Morning call",
+            start: "2026-11-25T14:00:00Z",
+            end: "2026-11-25T15:00:00Z",
+            context_label: "Example Family Practice Co",
+          },
           sampleMeeting,
         ],
       });
@@ -45,14 +69,32 @@ for (const [width, height] of [
       const schedule = page.getByRole("region", { name: "Today's Schedule" });
       await expect(page.getByRole("heading", { name: "Home", exact: true })).toBeVisible();
       await expect(page.locator("#appTopbar time")).toHaveText("Wednesday, Nov 25");
-      await expect(first).toHaveAttribute("aria-pressed", "true");
+      await t.test("The pressed move reflects whether its detail is visible", async () => {
+        await expect(first).toHaveAttribute("aria-pressed", width === 390 ? "false" : "true");
+      });
       await expect(first).toContainText("2 days late");
       await expect(queue.getByRole("checkbox")).toHaveCount(0);
       await expect(queue.getByRole("button", { name: "Mark done", exact: true })).toHaveCount(0);
       if (width === 390) {
-        await expect(page.getByRole("link", { name: /Next Sample site visit/ })).toBeVisible();
+        const next = page.getByRole("link", { name: /^Next 2:00 PM Sample site visit$/ });
+        await expect(next).toBeVisible();
+        await t.test("The Next link has a centered trailing chevron", async () => {
+          const [arrow, strip] = await Promise.all([
+            next.locator(".home-next-chevron").boundingBox({ timeout: 1_000 }),
+            next.boundingBox(),
+          ]);
+          assert.ok(arrow && strip);
+          assert.ok(Math.abs(arrow.x + arrow.width - (width - 16)) <= 0.5, JSON.stringify(arrow));
+          assert.ok(Math.abs(arrow.y + arrow.height / 2 - (strip.y + strip.height / 2)) <= 0.5);
+        });
+        const layout = await phoneLayout(page);
+        assert.ok(layout.first <= 205, JSON.stringify(layout));
+        assert.ok(layout.sameRow);
+        assert.ok(layout.nextFirst);
+        assert.equal(layout.order, "0");
         assert.equal((await first.boundingBox())?.height, 72);
         await first.click();
+        await expect(first).toHaveAttribute("aria-pressed", "true");
         const sheet = page.getByRole("dialog", { name: "Confirm the signed lease" });
         await expect(sheet).toBeVisible();
         await expect(sheet.getByRole("button", { name: "Mark done", exact: true })).toBeVisible();
@@ -62,10 +104,90 @@ for (const [width, height] of [
         assert.ok(((await sheet.getByRole("button", { name: "Snooze" }).boundingBox())?.height ?? 0) >= 44);
         await sheet.getByRole("button", { name: "Close", exact: true }).click();
         await expect(first).toBeFocused();
+        await expect(first).toHaveAttribute("aria-pressed", "false");
       } else {
         await expect(page.getByRole("heading", { name: overdue.title, exact: true })).toBeVisible();
         await expect(schedule.getByText("Ended", { exact: true })).toBeVisible();
         await expect(schedule.getByText("Now 10:00 AM", { exact: true })).toBeVisible();
+        await t.test("The schedule record fits beside its status", async () => {
+          const records = schedule.locator(".home-event-record");
+          await expect(records).toHaveText(["Example Family Practice Co"]);
+          assert.deepEqual(
+            await records.evaluateAll((nodes) =>
+              nodes.filter((node) => node.scrollWidth > node.clientWidth).map((node) => node.textContent),
+            ),
+            [],
+          );
+        });
+        const pane = page.locator(".home-focus-host > .v2-pane");
+        await t.test("The pane combines the due date and timing", async () => {
+          const facts = Object.fromEntries(
+            await pane
+              .locator(".v2-pane-facts dt")
+              .evaluateAll((terms) => terms.map((term) => [term.textContent, term.nextElementSibling?.textContent])),
+          );
+          assert.equal(facts.Date, undefined);
+          assert.equal(facts.Due, "Nov 23, 2026 · 2 days late");
+        });
+        await t.test("The pane eyebrow shows just the category", async () => {
+          const eyebrow = pane.locator(".v2-pane-eyebrow");
+          assert.equal(await eyebrow.textContent(), await eyebrow.locator(".v2-tag").textContent());
+        });
+        const send = pane.getByRole("button", { name: "Send", exact: true });
+        await expect(send).toBeDisabled();
+        const type = await pane.evaluate((el) => {
+          const probe = document.createElement("span");
+          probe.style.cssText = "font-size: var(--font-size-figure); color: var(--fg-2)";
+          el.append(probe);
+          const title = el.querySelector(".v2-pane-title");
+          const row = document.querySelector(".home-move-row .v2-row-title");
+          const send = el.querySelector(".home-ask-doc-box > .v2-btn");
+          if (!title || !row || !send) throw Error("Missing the pane title, a row title, or Send");
+          const result = {
+            title: getComputedStyle(title).fontSize,
+            row: getComputedStyle(row).fontSize,
+            figure: getComputedStyle(probe).fontSize,
+            send: getComputedStyle(send).color,
+            secondary: getComputedStyle(probe).color,
+          };
+          probe.remove();
+          return result;
+        });
+        await t.test("The pane title uses figure typography", () => {
+          assert.equal(type.title, type.figure);
+          assert.ok(parseFloat(type.title) > parseFloat(type.row));
+        });
+        await t.test("Disabled Send uses secondary ink", () => {
+          assert.equal(type.send, type.secondary);
+        });
+        if (width === 1440) {
+          const rail = page.locator(".home-day-rail");
+          const chevrons = schedule.locator(".home-today-row > summary > .home-today-chevron");
+          await expect(chevrons).toHaveCount(2);
+          const tour = schedule.getByRole("link", { name: /Example tour/ });
+          await expect(tour).toBeVisible();
+          await expect(tour.locator(".home-today-chevron")).toHaveCount(0);
+          const chevron = chevrons.first();
+          const angle = () =>
+            chevron.evaluate((el) => {
+              const transform = new DOMMatrix(getComputedStyle(el).transform);
+              return Math.round((Math.atan2(transform.b, transform.a) * 180) / Math.PI);
+            });
+          assert.equal(await angle(), -90);
+          await schedule.locator(".home-today-row > summary").first().click();
+          await animationsSettled(page);
+          assert.equal(await angle(), 0);
+          const [icon, frame, calendar] = await Promise.all([
+            chevron.boundingBox(),
+            rail.boundingBox(),
+            schedule.locator(".home-band .v2-icon").boundingBox(),
+          ]);
+          assert.ok(icon && frame && calendar);
+          assert.ok(Math.abs(icon.x + icon.width - (frame.x + frame.width - 16)) <= 0.5);
+          assert.ok(Math.abs(icon.x + icon.width - (calendar.x + calendar.width)) <= 0.5);
+          await page.emulateMedia({ reducedMotion: "reduce" });
+          await expect(chevron).toHaveCSS("transition-duration", "0s");
+        }
         const sizes = await page.evaluate(() => {
           const bounds = (selector: string) => document.querySelector(selector)?.getBoundingClientRect();
           const main = document.getElementById("appMainSlot");
@@ -98,6 +220,129 @@ for (const [width, height] of [
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
     });
   }
+}
+
+test("Phone Home keeps Your Moves and its filter on one row at 320", async (t) => {
+  const page = await openHome(t, 320, 700, [], comingUpDates, home);
+  const layout = await phoneLayout(page);
+  assert.ok(layout.sameRow, JSON.stringify(layout));
+  assert.ok(layout.first <= 205, JSON.stringify(layout));
+  const filter = page.locator(".home-queue .v2-segmented");
+  const segments = await filter.getByRole("button").all();
+  assert.equal(segments.length, 3);
+  for (const segment of segments) {
+    const box = await segment.boundingBox();
+    assert.ok(box && box.width >= 44 && box.height >= 44, JSON.stringify(box));
+  }
+  assert.ok(await filter.evaluate((el) => el.scrollWidth <= el.clientWidth));
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+});
+
+const shortRailMeetings = [
+  { title: "Example Medical Plaza site walk prep", start: "2026-11-25T14:00:00Z", end: "2026-11-25T14:45:00Z" },
+  { title: "Example Family Practice LOI review", start: "2026-11-25T16:30:00Z", end: "2026-11-25T17:15:00Z" },
+  { title: "Example Dental Group lease markup", start: "2026-11-25T20:00:00Z", end: "2026-11-25T21:00:00Z" },
+  { title: "Example Dermatology buildout check-in", start: "2026-11-25T21:30:00Z", end: "2026-11-25T22:00:00Z" },
+].map((meeting) => ({ ...meeting, context_label: "Example practice" }));
+
+for (const theme of ["light", "dark"] as const) {
+  test(`The short-laptop rail shows every board figure at 1280 × 640 in ${theme}`, async (t) => {
+    const meetings = [...shortRailMeetings];
+    const leadCounts = { schema_version: "lead-counts.v1", hot_leads: 14, engaged: 7, etl_sent: 3 };
+    const page = await openHome(t, 1280, 640, [], comingUpDates, home, leadCounts, { theme, meetings });
+    const rail = page.locator(".home-day-rail");
+    const etlSent = rail.getByRole("link", { name: /ETL Sent/ });
+    const summaries = rail.locator(".home-today-row > summary");
+    const scroll = (locator: Locator) => locator.evaluate((el) => el.scrollHeight - el.clientHeight);
+    const fold = () => rail.evaluate((el) => getComputedStyle(el, "::after").display);
+    const countOffsets = () =>
+      rail.locator(".home-snapshot-count").evaluateAll((counts) =>
+        counts.map((count) => {
+          const label = count.querySelector("span")?.getBoundingClientRect();
+          const number = count.querySelector("strong")?.getBoundingClientRect();
+          if (!label || !number) throw Error("Missing the count or label");
+          return label.top - number.bottom;
+        }),
+      );
+    const expectRailFits = async () => {
+      await expect(summaries).toHaveCount(4);
+      await expect(etlSent).toBeVisible();
+      assert.equal(await scroll(rail), 0);
+      const [link, frame] = await Promise.all([etlSent.boundingBox(), rail.boundingBox()]);
+      assert.ok(link && frame && link.y + link.height <= frame.y + frame.height);
+      assert.equal(await fold(), "none");
+      assert.equal(await scroll(page.locator("#appMainSlot")), 0);
+    };
+    await expectRailFits();
+    const inline = await countOffsets();
+    assert.equal(inline.length, 7);
+    assert.ok(
+      inline.every((offset) => offset < 0),
+      JSON.stringify(inline),
+    );
+    const edges = await rail.locator(".home-snapshot-count").evaluateAll((counts) =>
+      counts.map((count) => ({
+        column: Math.round(count.getBoundingClientRect().x),
+        label: count.querySelector("span")?.getBoundingClientRect().x ?? NaN,
+      })),
+    );
+    const columns = Map.groupBy(edges, ({ column }) => column);
+    assert.equal(columns.size, 2);
+    for (const column of columns.values()) {
+      const xs = column.map(({ label }) => label);
+      assert.ok(Math.max(...xs) - Math.min(...xs) <= 0.5, JSON.stringify(edges));
+    }
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await expectRailFits();
+    await page.setViewportSize({ width: 1280, height: 640 });
+
+    meetings.push(
+      ...shortRailMeetings.map((meeting, index) => ({
+        ...meeting,
+        title: `Example follow-up for practice ${index + 1}`,
+        start: new Date(Date.parse(meeting.start) + 60_000).toISOString(),
+      })),
+    );
+    await page.reload();
+    await expect(summaries).toHaveCount(8);
+    await expect(etlSent).toBeVisible();
+    assert.ok((await scroll(rail)) > 0);
+    const overflow = await rail.evaluate((el) => {
+      const style = getComputedStyle(el, "::after");
+      const probe = document.createElement("span");
+      probe.style.color = "var(--fg-3)";
+      el.append(probe);
+      const result = {
+        display: style.display,
+        height: style.height,
+        color: style.backgroundColor,
+        expectedColor: getComputedStyle(probe).color,
+        scrollbar: getComputedStyle(el).scrollbarWidth,
+      };
+      probe.remove();
+      return result;
+    });
+    assert.equal(overflow.display, "block");
+    assert.equal(overflow.height, "1px");
+    assert.equal(overflow.color, overflow.expectedColor);
+    assert.equal(overflow.scrollbar, "thin");
+    await rail.evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+      return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    });
+    assert.equal(await fold(), "none");
+
+    meetings.splice(shortRailMeetings.length);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.reload();
+    await expectRailFits();
+    const stacked = await countOffsets();
+    assert.equal(stacked.length, 7);
+    assert.ok(
+      stacked.every((offset) => offset >= -1),
+      JSON.stringify(stacked),
+    );
+  });
 }
 
 test("The pinned sidebar tucks the day rail at 1280 × 640", async (t) => {
@@ -186,7 +431,7 @@ for (const [width, height] of [
     });
     page.setDefaultTimeout(5000);
     if (width === 390) {
-      await expect(page.getByRole("link", { name: /Next Tomorrow tour/ })).toBeVisible();
+      await expect(page.getByRole("link", { name: /^Next Tomorrow · 9:00 AM Tomorrow tour$/ })).toBeVisible();
       return;
     }
     const schedule = page.getByRole("region", { name: "Tomorrow's Schedule" });
@@ -405,6 +650,6 @@ test("An empty queue shows one line and the next meeting", async (t) => {
   const page = await openHome(t, 1440, 900, [], [], { ...home, reminders: group([]), inbox: group([]) });
   const focus = page.getByRole("region", { name: "Selected move" });
   await expect(focus.getByText("No open moves", { exact: true })).toHaveCount(1);
-  await expect(focus.getByRole("link", { name: /Next Sample site visit/ })).toBeVisible();
+  await expect(focus.getByRole("link", { name: /^Next 2:00 PM Sample site visit$/ })).toBeVisible();
   await expect(focus.getByRole("button", { name: "Mark done" })).toHaveCount(0);
 });

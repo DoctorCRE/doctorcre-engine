@@ -15,7 +15,7 @@ test("QA-006 changing Organizations scope retains visible keyboard focus", {
     if ((await chip.textContent()) !== "Leads") await chip.tap();
   }
   await expect(browser.locator("#searchCount")).toHaveText(countLabel(leadCount));
-  const organizations = screen.getByRole("button", "Organizations");
+  const organizations = screen.getByRole("button", /^Organizations \d+$/);
   await organizations.focus();
   await organizations.press("Space");
   await expect(browser.locator("#searchCount")).toHaveText(countLabel(leadCount + orgCount));

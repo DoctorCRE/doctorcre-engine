@@ -518,6 +518,9 @@ function moveRecord(move: HomeMove) {
   }
   const item = move.kind === "item" ? move.item : null;
   const dates = move.kind === "date" ? move.date.day : item?.due_on;
+  const when = dates ? cardDate.format(new Date(dates)) : null;
+  // A month-and-day due only repeats the date.
+  const relative = move.due && !when?.startsWith(move.due) ? move.due : null;
   const exact = item && (item.knowledgeReviewUrl ?? recordRoutes.checklist(item) ?? recordRoutes.source(item));
   const dealId = move.kind === "date" ? move.date.dealId : item?.deal_id;
   const openHref = exact ?? (dealId ? `/deals?deal=${encodeURIComponent(dealId)}` : undefined);
@@ -527,8 +530,11 @@ function moveRecord(move: HomeMove) {
   const facts = [
     { label: "Why now", value: why === move.title ? null : why },
     { label: item?.deal_id || move.kind === "date" ? "Deal" : "Record", value: move.record },
-    { label: "Date", value: dates ? cardDate.format(new Date(dates)) : null },
-    { label: "Due", value: move.due, late: move.group === "Overdue" },
+    {
+      label: move.kind === "date" ? "Date" : "Due",
+      value: [when, relative].filter(Boolean).join(" · "),
+      late: move.group === "Overdue",
+    },
   ].flatMap(({ label, value, late }) => (value ? [{ label, value, ...(late && { tone: "danger" as const }) }] : []));
   return {
     facts,
@@ -1301,6 +1307,7 @@ function Inbox({
       ? drawn[tileOf(reviewing)]
       : [];
   const chosenItem = chosenMove?.kind === "item" ? chosenMove.item : null;
+  const paneShown = !phone || sheetOpen;
   useLayoutEffect(() => {
     if (!redesigned || (phone && !sheetOpen) || saving.size) return;
     const item = chosenItem;
@@ -2103,7 +2110,7 @@ function Inbox({
           className="v2-row home-move-row"
           type="button"
           data-shortcut-open=""
-          aria-pressed={chosenMove?.id === move.id}
+          aria-pressed={paneShown && chosenMove?.id === move.id}
           aria-disabled={openingLocked || undefined}
           onClick={(event) => selectMove(move, event.currentTarget, event.detail === 0)}
         >
@@ -2303,6 +2310,14 @@ function Inbox({
       )}
       {redesigned && (
         <div className="home-workspace">
+          <NextMeeting
+            rows={scheduleModalRows}
+            today={scheduleDay}
+            tomorrow={scheduleTomorrow}
+            className="home-next home-next-meeting"
+            unavailable={meetings.isError}
+            pending={meetings.isPending || todayTours.isPending}
+          />
           <section className="home-queue" aria-label="Your Moves">
             <header className="home-band">
               <h2 tabIndex={-1}>Your Moves</h2>
@@ -2374,7 +2389,7 @@ function Inbox({
             </div>
           </section>
           <section className="home-focus" aria-label="Selected move">
-            {chosenMove && (!phone || sheetOpen) ? (
+            {chosenMove && paneShown ? (
               renderMoveFocus(chosenMove)
             ) : (
               <div className="home-focus-empty">

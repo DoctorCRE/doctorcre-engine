@@ -47,8 +47,8 @@
   <div class="invoice-ledger">
     <section class="invoice-list" aria-label="Invoice ledger">
       <div id="invoiceSummary" class="invoice-summary" data-loading>
-        <div id="invoiceTotals"><span>Owed</span><strong id="invoiceOwed"></strong><small id="invoiceUnpaid"></small></div>
-        <div id="invoiceAging" class="invoice-aging" role="group" aria-label="Owed by age"></div>
+        <div id="invoiceTotals"><span id="invoiceOwedLabel">Owed by days open</span><strong id="invoiceOwed"></strong><small id="invoiceUnpaid"></small></div>
+        <div id="invoiceAging" class="invoice-aging" role="group" aria-labelledby="invoiceOwedLabel"></div>
       </div>
       <div id="invoicePhoneTabs"></div>
       <div class="invoice-table">

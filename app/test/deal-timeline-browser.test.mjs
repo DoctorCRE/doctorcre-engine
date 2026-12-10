@@ -786,18 +786,19 @@ test('Overview names the signing date as recorded after the signing to-do is fin
 
 for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[390,844,true]]) test(`Deals Timeline expands one row per open deal at ${width} × ${height}`,async t=>{
  const {page}=await open(t,{width,height,touch,longName:touch});
- await page.evaluate(async ({planPhase,planRows,longDealName})=>{
+ const practiceNames=['Brookside Family Practice Renewal','Meadowbrook Family Practice Expansion','Stonebridge Orthodontics Expansion'];
+ await page.evaluate(async ({planPhase,planRows,longDealName,practiceNames})=>{
   const {state}=await import('/js/pipeline.js');
   const get=state.client.getBoard.bind(state.client);
-  const timeline={phase_spans:[planPhase],rows:planRows,arrows:[],dates:[],at_risk_count:0,expected_signing_on:'2026-10-17',stale:null};
+  const dates=[{kind:'critical_date',id:'loi',phase:null,label:'LOI response deadline',on:'2026-10-20',status:'open',at_risk:false}];
+  const timeline={phase_spans:[planPhase],rows:planRows,arrows:[],dates,at_risk_count:0,expected_signing_on:'2026-10-22',stale:null};
   state.client.getBoard=async (...args)=>{
     const board=await get(...args);
     const rows=board.deals.filter(row=>row.id==='d14').map(row=>({...row,name:longDealName,short_name:null,owner:'dell',timeline}));
-    const practiceNames=['Brookside Family Practice Renewal','Meadowbrook Family Practice Expansion','Stonebridge Orthodontics Expansion'];
     const more=Array.from({length:23},(_,index)=>({...rows[0],id:`sample-${index}`,name:practiceNames[index-20]??`Example deal ${index+1}`,short_name:null,owner:index%2?'joe':'dell'}));
     return {...board,board_from_engine:true,deals:[...rows,...more]};
   };
- },{planPhase,planRows,longDealName});
+ },{planPhase,planRows,longDealName,practiceNames});
  await page.getByRole('button',{name:'Back to deals',exact:true}).click();
  // A phone has no view switcher; a ?view=timeline link opens the Timeline there.
  if(touch) await page.evaluate(async()=>{(await import('/js/pipeline.js')).state.view='timeline';});
@@ -809,8 +810,49 @@ for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[390,844,tr
  assert.equal(await groups.count(),24);
  const practiceLabels=groups.locator('.timeline-name').filter({hasText:/^(Brookside Family Practice Renewal|Meadowbrook Family Practice Expansion|Stonebridge Orthodontics Expansion)$/});
  assert.equal(await practiceLabels.count(),3);
- if(width===1280) assert.deepEqual(await practiceLabels.evaluateAll(nodes=>nodes.filter(node=>node.scrollWidth>node.clientWidth).map(node=>node.textContent)),[]);
+ if(!touch) {
+  assert.deepEqual(await practiceLabels.evaluateAll(nodes=>nodes.filter(node=>node.scrollWidth>node.clientWidth).map(node=>node.textContent)),[]);
+  const milestones=chart.locator('.deal-plan-list li button > span');
+  assert.ok(await milestones.filter({hasText:'LOI response deadline'}).count()>0);
+  assert.deepEqual(await milestones.evaluateAll(nodes=>nodes.filter(node=>node.scrollWidth>node.clientWidth).map(node=>node.textContent)),[]);
+  const count=chart.locator('.deal-plan-count');
+  assert.equal(await count.count(),0);
+  const mine=chart.getByRole('button',{name:/^My deals/});
+  await mine.click();
+  const shown=await groups.count();
+  assert.ok(shown>0 && shown<24);
+  assert.equal(await count.innerText(),`${shown} of 24 open deals`);
+  await mine.click();
+  assert.equal(await groups.count(),24);
+ }
  if(touch) {
+  const footer=await chart.locator('.deal-plan-footer').boundingBox();
+  const nav=await page.locator('.app-phone-navigation').boundingBox();
+  assert.ok(footer.y+footer.height<=nav.y-8,`legend ends ${footer.y+footer.height-nav.y}px below the menu top`);
+  assert.equal(Math.round((await groups.first().boundingBox()).height),88);
+  await t.test('Updated and its refresh target clear the bottom menu',async()=>{
+   const status=await page.locator('#appStatusLine').boundingBox();
+   assert.ok(status.y+status.height<=nav.y,`Updated ends ${status.y+status.height-nav.y}px below the menu top`);
+   const refresh=await page.locator('#appStatusLine :is(.app-status-refresh, #appSyncRefresh):not([hidden])').first().boundingBox();
+   assert.ok(refresh.y+refresh.height<=nav.y,`Refresh target ends ${refresh.y+refresh.height-nav.y}px below the menu top`);
+   assert.ok(await page.evaluate(()=>document.documentElement.scrollHeight<=innerHeight),'the Timeline phone page rests without a sliced footer');
+  });
+  await t.test('a scroll cue shows while later dates lie to the right',async()=>{
+   const scroller=chart.locator('.timeline-scroll');
+   const cue=()=>chart.locator('.timeline-head').evaluate(async node=>{
+    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    const style=getComputedStyle(node,'::after');
+    return {display:style.display,image:style.backgroundImage,events:style.pointerEvents};
+   });
+   await scroller.evaluate(node=>{node.scrollLeft=0;});
+   const span=await scroller.evaluate(node=>node.scrollWidth);
+   assert.deepEqual(await cue(),{display:'grid',image:'none',events:'none'},'a flat cue shows while dates lie to the right');
+   await scroller.evaluate(node=>{node.scrollLeft=node.scrollWidth;});
+   assert.equal((await cue()).display,'none','the cue leaves at the last date');
+   assert.equal(await scroller.evaluate(node=>node.scrollWidth),span,'the cue never widens the chart');
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth),0);
+   await scroller.evaluate(node=>{node.scrollLeft=0;});
+  });
   assert.deepEqual(await practiceLabels.locator('.timeline-name-text').evaluateAll(nodes=>nodes.filter(node=>node.scrollHeight>node.clientHeight+1).map(node=>node.textContent)),[]);
   const primary=chart.getByRole('link',{name:longDealName,exact:true});
   const name=primary.locator('.timeline-name-text');
@@ -820,16 +862,26 @@ for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[390,844,tr
   });
   assert.ok(textHeight.height>textHeight.line && textHeight.height<=3*textHeight.line+0.5);
   assert.ok((await primary.boundingBox()).height>=44);
-  for(const name of ['Example deal 1','Example deal 10']) {
+  for(const name of ['Example deal 1','Example deal 10',...practiceNames]) {
    const link=chart.getByRole('link',{name,exact:true});
-    const layout=await link.evaluate(node=>{
+   const layout=await link.evaluate(node=>{
     const row=node.closest('.timeline-group');
     const label=node.getBoundingClientRect();
+    const nameText=node.querySelector('.timeline-name-text').getBoundingClientRect();
     const phase=row.querySelector('.timeline-when').getBoundingClientRect();
+    const nextName=row.nextElementSibling?.querySelector('.timeline-name-text')?.getBoundingClientRect();
     const bounds=row.getBoundingClientRect();
-    return {clipped:node.scrollWidth>node.clientWidth,labelTop:label.top,labelBottom:label.bottom,phaseTop:phase.top,phaseBottom:phase.bottom,top:bounds.top,bottom:bounds.bottom};
+    return {
+     clipped:node.scrollWidth>node.clientWidth,labelTop:label.top,labelBottom:label.bottom,
+     phaseTop:phase.top,phaseBottom:phase.bottom,top:bounds.top,bottom:bounds.bottom,
+     nameGap:phase.top-nameText.bottom,nextNameGap:nextName ? nextName.top-phase.bottom : null,
+     divider:getComputedStyle(row.querySelector('.timeline-label')).boxShadow,
+    };
    });
    assert.ok(!layout.clipped && layout.top<=layout.labelTop+0.5 && layout.labelBottom<=layout.phaseTop+0.5 && layout.phaseBottom<=layout.bottom+0.5,JSON.stringify(layout));
+   assert.ok(layout.nameGap<=4,`${name} is ${layout.nameGap}px above its phase`);
+   if(layout.nextNameGap!==null) assert.ok(layout.nextNameGap>=8,`${name}'s phase is ${layout.nextNameGap}px from the next name`);
+   assert.ok(layout.divider.includes('0px -1px 0px'),`${name}'s label has no bottom divider`);
   }
  } else {
   await page.locator('#boardTimelineTools').getByRole('button',{name:'Today',exact:true}).waitFor();

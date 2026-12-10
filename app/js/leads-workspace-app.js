@@ -414,36 +414,41 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
       ) : "";
   }
   // The v2 tag's markup, built on this page's document so a mounted test document works too.
-  const badge = (label, status) => el("span", { "class": "v2-tag lead-badge", "data-status": status ?? null },
+  const badge = (label, status, id) => el("span", { "class": "v2-tag lead-badge", "data-status": status ?? null, "id": id ?? null },
     status ? el("span", { "class": "v2-status-glyph", "aria-hidden": "true" }) : "", label);
   // A state, not an action: an outlined tag that never reads as the filled Claim button.
-  const unclaimedTag = () => el("span", { "class": "v2-tag lead-unclaimed" }, "Unclaimed");
+  const unclaimedTag = id => el("span", { "class": "v2-tag lead-unclaimed", "id": id ?? null }, "Unclaimed");
   // One tag at most: a late follow-up outranks a new inquiry, which outranks new mail.
-  function leadStatus(lead) {
-    if (followUp(lead)?.days_overdue > 0) return badge("Follow-up late", "danger");
-    if (lead.new_inquiry === true) return badge("New inquiry", "info");
-    if (lead.new_from_email && emailAcknowledgements.get(lead.id) !== "cleared") return badge("New from email", "info");
+  function leadStatus(lead, id) {
+    if (followUp(lead)?.days_overdue > 0) return badge("Follow-up late", "danger", id);
+    if (lead.new_inquiry === true) return badge("New inquiry", "info", id);
+    if (lead.new_from_email && emailAcknowledgements.get(lead.id) !== "cleared") return badge("New from email", "info", id);
     return "";
   }
   const leadSource = lead => inquiries.card(lead) || [lead.specialty || lead.vertical, leadMarket(lead)].filter(Boolean).join(" · ");
   // The owner's initial, or the lead's one card action: Claim, only while it waits unclaimed in the first lane.
-  function ownerMark(lead, lane) {
+  function ownerMark(lead, lane, id) {
     if (lead.owner) {
       const name = ownerName(lead.owner);
-      return el("span", { "class": "lead-owner" }, el("span", { "class": "v2-avatar", "aria-hidden": "true" }, name.slice(0, 1)), el("span", { "class": "sr-only" }, name));
+      return el("span", { "class": "lead-owner", "id": id ?? null }, el("span", { "class": "v2-avatar", "aria-hidden": "true" }, name.slice(0, 1)), el("span", { "class": "sr-only" }, name));
     }
-    return lane === LANE_STAGES[0][0] && claimButton(el, lead) || unclaimedTag();
+    return lane === LANE_STAGES[0][0] && claimButton(el, lead) || unclaimedTag(id);
   }
   function card(lead, lane) {
     const editable = hasLeadVersion(lead);
     const selected = lead.id === state.selectedId;
     const source = leadSource(lead);
+    const owner = ownerMark(lead, lane, `lead-owner-${lead.id}`);
+    const status = leadStatus(lead, `lead-status-${lead.id}`);
+    const sourceId = `lead-source-${lead.id}`;
+    // Claim has no ID and stays a separate control.
+    const describedBy = [owner.id, status && status.id, source && sourceId].filter(Boolean).join(" ") || null;
     return el("article", { "class": `v2-card lead-card${selected ? " is-selected" : ""}`, "data-lead-id": lead.id, "data-shortcut-card": "", "draggable": editable, "data-status": followUp(lead)?.days_overdue > 0 ? "danger" : null },
       el("h3", { "class": "v2-card-title" },
-        el("button", { "type": "button", "class": "lead-open", "data-open": lead.id, "data-shortcut-open": "", "aria-pressed": selected },
+        el("button", { "type": "button", "class": "lead-open", "data-open": lead.id, "data-shortcut-open": "", "aria-pressed": selected, "aria-describedby": describedBy },
           el("span", { "id": `lead-name-${lead.id}`, "data-lead-name": "" }, leadTitle(lead)))),
-      el("div", { "class": "v2-card-meta" }, ownerMark(lead, lane), selectionControl(lead), leadStatus(lead)),
-      source ? el("p", { "class": "lead-source" }, source) : "",
+      el("div", { "class": "v2-card-meta" }, owner, selectionControl(lead), status),
+      source ? el("p", { "class": "lead-source", "id": sourceId }, source) : "",
       editable ? "" : el("p", { "class": "lead-source" }, readOnlyMessage),
     );
   }

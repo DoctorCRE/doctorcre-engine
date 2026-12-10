@@ -142,6 +142,55 @@ test("an introducer routes through a side gutter when cards block both L-turns",
   assertClear(points, [leftCard, belowCard]);
 });
 
+function assertClearOfHeads(points: Point[], heads: Point[], gap = 8) {
+  const bodies = heads.map(({ x, y }) => ({ x: x - 10.2, y: y - 4.6, w: 10.2, h: 9.2 }));
+  for (const [index, a] of points.slice(0, -1).entries()) {
+    const b = points[index + 1];
+    assert.ok(b);
+    for (const body of bodies)
+      assert.ok(
+        Math.max(a.x, b.x) <= body.x - gap ||
+          Math.min(a.x, b.x) >= body.x + body.w + gap ||
+          Math.max(a.y, b.y) <= body.y - gap ||
+          Math.min(a.y, b.y) >= body.y + body.h + gap,
+        `the route keeps ${gap}px from an arrowhead: ${JSON.stringify({ a, b, body })}`,
+      );
+  }
+}
+
+test("an introducer leaves its card and runs its gutter clear of arrowheads landing beside it", () => {
+  const left = { x: 688, y: 174, w: 176, h: 69 };
+  const via = { x: 955, y: 163, w: 176, h: 69 };
+  const below = { x: 955, y: 256, w: 176, h: 69 };
+  const heads = [
+    { x: 955, y: 201 },
+    { x: 955, y: 284 },
+    { x: 955, y: 297 },
+  ];
+  const to = { x: 738, y: 297 };
+  assert.deepEqual(
+    introducerRoute(via, to, [left, via, below]),
+    route([955, 197.5], [943, 197.5], [943, 297], [738, 297]),
+    "with no arrowheads the route is unchanged",
+  );
+  const points = introducerRoute(via, to, [left, via, below], heads);
+  assert.equal(points[0]?.x, via.x, "it still leaves the card's side");
+  assertClear(points, [left, below]);
+  assertClearOfHeads(points, heads);
+  assert.deepEqual(points, route([955, 224], [935, 224], [935, 297], [738, 297]));
+});
+
+test("a distant arrowhead leaves a crowded introducer route unchanged", () => {
+  const from = { x: 400, y: 0, w: 176, h: 68 };
+  const left = { x: 216, y: 16, w: 176, h: 68 };
+  const below = { x: 400, y: 92, w: 176, h: 68 };
+  const to = { x: 222, y: 92 };
+  assert.deepEqual(
+    introducerRoute(from, to, [from, left, below], [{ x: 576, y: 34 }]),
+    route([400, 34], [222, 34], [222, 92]),
+  );
+});
+
 test("introducer paths clear cards in a twelve-record network", async () => {
   const nodes = Array.from({ length: 12 }, (_, index) => ({ id: String(index) }));
   const edges = Array.from({ length: 8 }, (_, index) => ({

@@ -18,7 +18,7 @@ Mark done advances to the next move after the Engine confirms it and offers Undo
 
 ## Schedule and boards
 
-Today's Schedule shows Central time and marks ended, current, and next meetings. When the Engine advances the agenda, the rail shows Tomorrow's Schedule and the Calendar link opens that day. An ended meeting can require a separate outcome review. Confirmed critical dates in the next 14 days appear in Your Moves. Proposals stay in deal review. [Calendar](calendar.md#critical-dates)
+Today's Schedule shows Central time and marks ended, current, and next meetings. When the Engine advances the agenda, the rail shows Tomorrow's Schedule, the phone Next strip says Tomorrow before the time, and the Calendar link opens that day. An ended meeting can require a separate outcome review. Confirmed critical dates in the next 14 days appear in Your Moves. Proposals stay in deal review. [Calendar](calendar.md#critical-dates)
 
 Deal Board shows Active, Negotiating, Site Selection, and Closing Soon for non-parked Local Deals from Research onward. Lead Board shows Hot Leads, Engaged, and ETL Sent. The Lead Board uses the Opportunity stage as its interim measure for ETL Sent. A failed read shows its own status and keeps any figures already loaded.
 

@@ -250,8 +250,7 @@ const touchDay = new Intl.DateTimeFormat("en-US", {
 export function relativeDays(days: number): string {
   if (days === 0) return "Today";
   if (days === 1) return "Tomorrow";
-  if (days === -1) return "Yesterday";
-  if (days < 0) return `${-days} days ago`;
+  if (days < 0) return `${-days} ${days === -1 ? "day" : "days"} overdue`;
   if (days <= 60) return `In ${days} days`;
   return `In ${Math.round(days / 30.44)} months`;
 }
@@ -404,7 +403,7 @@ function phaseMeta(key: TrackPhase, state: PhaseView["state"], plan: Plan | null
     const day = span?.from_on ? `Day ${daysUntil(today, span.from_on) + 1}` : null;
     return [day, counts].filter(Boolean).join(" · ") || "In progress";
   }
-  return span?.expected_from_on ? `Starts ${dayText(span.expected_from_on, today)}` : "Not started";
+  return span?.expected_from_on ? `Est. ${dayText(span.expected_from_on, today)}` : "Not started";
 }
 
 function phases(input: CommandCenterInput, plan: Plan | null): PhaseView[] {
@@ -691,11 +690,11 @@ function standContext(text: string | null | undefined, hasNextSteps: boolean): s
 }
 
 /** The Engine's brief adds its waiting party, issues and shorthand lines; its waiting party is not repeated as a ball holder. */
-function stand(input: CommandCenterInput, latest: Touch | undefined, holders: string[], hasNextSteps: boolean) {
+function stand(input: CommandCenterInput, note: Touch | undefined, holders: string[], hasNextSteps: boolean) {
   const brief = input.deal_summary ?? input.deal.deal_summary;
   const recorded = shorthand(brief?.last_note) ?? shorthand(brief?.last_movement);
-  const touched = latest ? shorthand(latest.text) : null;
-  const touchedLine = latest && touched ? `${touched} · ${dayText(touchDayKey(latest.at), input.today)}` : null;
+  const noted = note ? shorthand(note.text) : null;
+  const notedLine = note && noted ? `${noted} · ${dayText(touchDayKey(note.at), input.today)}` : null;
   const waiting = brief?.waiting_on?.name.trim()
     ? {
         name: plainText(brief.waiting_on.name, 80),
@@ -706,7 +705,7 @@ function stand(input: CommandCenterInput, latest: Touch | undefined, holders: st
   const ball = holders.filter((holder) => !waiting || nameKey(holder) !== nameKey(waiting.name));
   const updated = brief?.updated_at ? touchDayKey(brief.updated_at) : null;
   return {
-    lastNote: recorded ?? touchedLine,
+    lastNote: recorded ?? notedLine,
     context: standContext(brief?.context_line, hasNextSteps),
     waitingOn: waiting,
     openIssues: (brief?.open_issues ?? [])
@@ -782,7 +781,8 @@ export function dealCommandCenter(input: CommandCenterInput): CommandCenter {
     .filter((step) => step !== null)
     .slice(0, NEXT_STEPS_SHOWN)
     .map(stepLine);
-  const standing = stand(input, touches[0], holders, nextSteps.length > 0);
+  const latestNote = touches.find((touch) => touch.kind === "note");
+  const standing = stand(input, latestNote, holders, nextSteps.length > 0);
   return {
     dealName: input.deal.name,
     phases: phaseViews,

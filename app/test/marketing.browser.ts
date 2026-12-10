@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
 import type { Page, Request, Route } from "playwright";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
@@ -800,7 +801,7 @@ type Layout = { name: string; viewport: { width: number; height: number }; hasTo
 
 async function marketingWorker() {
   const server = await startWorkerFixture({
-    assets: await appAssetSnapshot(),
+    assets: await appAssetSnapshot(undefined, fileURLToPath(new URL("../", import.meta.url))),
     env: {
       PARTNER_SIGN_IN: "engine",
       WORKSPACE_COMMAND_CENTER_READ_ENABLED: "true",
@@ -1482,7 +1483,7 @@ for (const layout of viewports) {
       await panel.evaluate((element) => element.tagName),
       layout.viewport.width >= 1024 ? "ASIDE" : "DIALOG",
     );
-    await panel.getByRole("button", { name: "Next", exact: true }).click();
+    await panel.getByRole("button", { name: "Next slide", exact: true }).click();
     await panel.getByRole("img", { name: "Slide 2 of 3", exact: true }).waitFor();
     await page.keyboard.press("ArrowRight");
     await panel.getByText("Slide 3 of 3", { exact: true }).waitFor();
@@ -1492,7 +1493,7 @@ for (const layout of viewports) {
     await panel.getByText("Slide 3 of 3", { exact: true }).waitFor();
     await panel.getByRole("button", { name: "Show slide 2", exact: true }).click();
     await panel.getByText("Slide 2 of 3", { exact: true }).waitFor();
-    await panel.getByRole("button", { name: "Previous", exact: true }).click();
+    await panel.getByRole("button", { name: "Previous slide", exact: true }).click();
     await panel.getByText("Slide 1 of 3", { exact: true }).waitFor();
 
     const findings = panel.getByText("Combined text tokens 12-48", { exact: true });
@@ -1869,6 +1870,170 @@ test("at 1280x640 the docked pane keeps the page still and the whole week in vie
     "each day keeps 88px",
   );
   assert.equal(await page.locator(".v2-btn--primary:visible").count(), 1, "one orange decision");
+});
+
+test("a carousel's count and arrows show before Approve at 1280×640", async (t) => {
+  const viewport = { width: 1280, height: 640 };
+  for (const theme of ["light", "dark"] as const) {
+    await t.test(theme, async (t) => {
+      const page = await openMarketing(
+        t,
+        { name: "short desktop", viewport, hasTouch: false },
+        controlRoomEngine(),
+        `post=${id(6)}`,
+        [],
+        theme,
+      );
+      const panel = workspace(page);
+      await panel.getByRole("button", { name: "Approve", exact: true }).waitFor();
+      const body = panel.locator(".v2-pane-body");
+      const count = body.getByText("Slide 1 of 3", { exact: true });
+      await count.waitFor();
+      const paneBody = await body.boundingBox();
+      const actions = await panel.locator(".v2-pane-actions").boundingBox();
+      assert.ok(paneBody && actions);
+      assert.equal(await body.evaluate((node) => node.scrollTop), 0);
+      for (const control of [
+        count,
+        body.getByRole("button", { name: "Previous slide", exact: true }),
+        body.getByRole("button", { name: "Next slide", exact: true }),
+      ]) {
+        const bounds = await control.boundingBox({ timeout: 1000 });
+        assert.ok(bounds && bounds.y >= paneBody.y && bounds.y + bounds.height <= actions.y);
+      }
+
+      const slide = body.getByRole("img", { name: "Slide 1 of 3", exact: true });
+      await slide.evaluate(async (img) => {
+        if (!(img instanceof HTMLImageElement)) throw Error("Expected a slide image");
+        await img.decode();
+        await document.fonts.ready;
+      });
+      const bar = await body.locator(".marketing-preview-bar").boundingBox();
+      const image = await slide.boundingBox();
+      assert.ok(bar && image && bar.y < image.y);
+      assert.ok(await noOverflow(page));
+      const captionLines = await body.locator(".marketing-caption").evaluate((caption) => {
+        const text = caption.firstChild;
+        if (!(text instanceof Text)) throw Error("Expected caption text");
+        const range = document.createRange();
+        range.selectNodeContents(text);
+        const lines = new Map<number, number>();
+        for (const { top, bottom } of range.getClientRects()) {
+          lines.set(top, Math.max(lines.get(top) ?? bottom, bottom));
+        }
+        return [...lines.values()].slice(0, 3);
+      });
+      assert.ok(captionLines.length);
+      for (const bottom of captionLines) {
+        assert.ok(bottom <= actions.y, `Caption line ends at ${bottom}, Approve starts at ${actions.y}`);
+      }
+      assert.ok(image.height <= viewport.height - 448 + 0.5);
+      const artwork = await slide.evaluate((img) => {
+        if (!(img instanceof HTMLImageElement)) throw Error("Expected a slide image");
+        return {
+          ratio: img.clientWidth / img.clientHeight,
+          naturalRatio: img.naturalWidth / img.naturalHeight,
+          objectFit: getComputedStyle(img).objectFit,
+        };
+      });
+      assert.ok(Math.abs(artwork.ratio - artwork.naturalRatio) < 0.02);
+      assert.equal(artwork.objectFit, "contain");
+      const thumbnail = await body.getByRole("button", { name: "Show slide 1", exact: true }).boundingBox();
+      assert.ok(thumbnail && thumbnail.x >= image.x + image.width);
+      assert.ok(thumbnail.y >= image.y - 1 && thumbnail.y + thumbnail.height <= actions.y);
+      assert.equal(
+        await body.locator("ol.marketing-thumbs").evaluate((thumbs) => getComputedStyle(thumbs).flexDirection),
+        "column",
+      );
+
+      await body.getByRole("button", { name: "Next slide", exact: true }).press("ArrowRight");
+      await body.getByText("Slide 2 of 3", { exact: true }).waitFor();
+    });
+  }
+});
+
+test("carousel thumbnails stay below the slide at 1280×900", async (t) => {
+  const page = await openMarketing(t, viewports[0], controlRoomEngine(), `post=${id(6)}`);
+  const thumbnails = workspace(page).locator("ol.marketing-thumbs");
+  assert.equal(await thumbnails.evaluate((thumbs) => getComputedStyle(thumbs).flexDirection), "row");
+});
+
+async function pixelAt(page: Page, x: number, y: number) {
+  const png = await page.screenshot({
+    clip: { x: Math.round(x), y: Math.round(y), width: 1, height: 1 },
+    animations: "disabled",
+    caret: "hide",
+  });
+  return page.evaluate(
+    async (bytes) => {
+      const bitmap = await createImageBitmap(new Blob([new Uint8Array(bytes)], { type: "image/png" }));
+      const context = new OffscreenCanvas(1, 1).getContext("2d");
+      if (!context) throw Error("Expected a canvas context");
+      context.drawImage(bitmap, 0, 0);
+      return [...context.getImageData(0, 0, 1, 1).data.slice(0, 3)];
+    },
+    [...png],
+  );
+}
+
+const tokenRgb = (page: Page, token: string) =>
+  page.evaluate((token) => {
+    const probe = document.createElement("i");
+    probe.style.color = `var(${token})`;
+    document.body.append(probe);
+    const color = getComputedStyle(probe).color;
+    probe.remove();
+    return (color.match(/\d+/g) ?? []).slice(0, 3).map(Number);
+  }, token);
+
+const near = (a: number[], b: number[], tolerance = 4) =>
+  a.every((value, i) => Math.abs(value - (b[i] ?? Infinity)) <= tolerance);
+
+for (const viewport of [
+  { width: 1440, height: 900 },
+  { width: 1280, height: 640 },
+])
+  for (const theme of ["light", "dark"] as const)
+    test(`the chosen thumbnail is ringed above its artwork at ${viewport.width}×${viewport.height} ${theme}`, async (t) => {
+      const page = await openMarketing(
+        t,
+        { name: "desktop", viewport, hasTouch: false },
+        controlRoomEngine(),
+        `post=${id(6)}`,
+        [],
+        theme,
+      );
+      const thumb = workspace(page).getByRole("button", { name: "Show slide 1", exact: true });
+      await thumb.locator("img").evaluate(async (img) => {
+        if (!(img instanceof HTMLImageElement)) throw Error("Expected a thumbnail image");
+        await img.decode();
+        await document.fonts.ready;
+      });
+      assert.equal(await thumb.getAttribute("aria-current"), "true");
+      const box = await thumb.boundingBox();
+      assert.ok(box);
+      const ring = await tokenRgb(page, "--ring");
+      const edgePixels: [number, number][] = [
+        [box.x + 1, box.y + box.height / 2],
+        [box.x + box.width - 2, box.y + box.height / 2],
+        [box.x + box.width / 2, box.y + 1],
+      ];
+      for (const [x, y] of edgePixels) assert.ok(near(await pixelAt(page, x, y), ring), `ring pixel at ${x},${y}`);
+      const other = await workspace(page)
+        .getByRole("button", { name: "Show slide 2", exact: true })
+        .evaluate((button) => getComputedStyle(button, "::after").content);
+      assert.equal(other, "none", "only the chosen thumbnail is ringed");
+    });
+
+test("phone day headings line up with their first post tile", async (t) => {
+  const page = await openMarketing(t, viewports[1], controlRoomEngine(), "");
+  const day = calendar(page)
+    .getByRole("region")
+    .filter({ has: page.locator(".marketing-tile") })
+    .first();
+  const heading = day.locator(".marketing-day-heading > span").first();
+  const [text, tile] = await Promise.all([heading.boundingBox(), day.locator(".marketing-tile").first().boundingBox()]);
+  assert.ok(text && tile && Math.abs(text.x - tile.x) <= 0.5, "the weekday starts at the tile's left edge");
 });
 
 for (const viewport of [
@@ -3280,7 +3445,7 @@ test("compare shows v1 and its pins beside the current revision controls", async
   await button("After (v2)").click();
   await after.waitFor();
   assert.equal(await detail(page).locator(".marketing-mark-number").count(), 0);
-  await button("Next").click();
+  await button("Next slide").click();
   await detail(page).getByRole("img", { name: "Slide 2 of 2", exact: true }).waitFor();
   assert.equal(await button("Compare v1 / v2").count(), 0);
 });
