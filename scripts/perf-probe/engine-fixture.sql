@@ -49,7 +49,7 @@ insert into deal_phase_change (deal_id, happened_at, phase)
 	from generate_series(1, 100) n;
 insert into next_step (id, deal_id, what, owner_party_id, due_on, created_at, resolution, done_at)
 	select pg_temp.fixture_id('step', n), pg_temp.fixture_id('deal', 1 + n % 100),
-		'Review example step ' || n, pg_temp.fixture_id('partner', 1 + (n - 1) / 100 % 2), current_date + n % 14,
+		'Review example step ' || n, pg_temp.fixture_id('partner', 1 + (n - 1) / 100 % 2), (now() at time zone 'America/Chicago')::date + n % 14,
 		'2026-01-01'::date + n % 100, case when n > 200 then 'done' end,
 		case when n > 200 then '2026-05-01'::timestamptz end from generate_series(1, 400) n;
 insert into home_update (id, user_id, deal_id, what, created_at)
@@ -77,12 +77,12 @@ insert into proposal (id, kind, activity_id, activity_kind, deal_id, owner_party
 	select pg_temp.fixture_id('proposal', n), 'next_step', pg_temp.fixture_id('activity', n), 'email',
 		pg_temp.fixture_id('deal', 1 + n % 100), pg_temp.fixture_id('partner', 1 + n % 2), 'old_system',
 		'Review the example lease', 'Please review this example lease.',
-		'2026-01-01'::timestamptz + n * interval '30 minutes', current_date + n % 14
+		'2026-01-01'::timestamptz + n * interval '30 minutes', (now() at time zone 'America/Chicago')::date + n % 14
 	from generate_series(1, 100) n;
 set local engine.job = '';
 select set_config('engine.user_id', pg_temp.fixture_id('partner', 1)::text, true);
 insert into critical_date (id, deal_id, kind, due_on, source)
-	select pg_temp.fixture_id('date', n), pg_temp.fixture_id('deal', n), 'loi_expiry', current_date + n % 30,
+	select pg_temp.fixture_id('date', n), pg_temp.fixture_id('deal', n), 'loi_expiry', (now() at time zone 'America/Chicago')::date + n % 30,
 		'Example source'
 	from generate_series(1, 100) n;
 
