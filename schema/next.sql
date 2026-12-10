@@ -13192,3 +13192,5 @@ insert into territory_radar_source (id, name, open_alternative, access, enabled)
 	('gated-health-system-news', 'health system news', 'gnews-baptist-health, gnews-infirmary-health, gnews-usa-health, gnews-ascension-sacred-heart', 'gated', false),
 	('gated-permit-portals', 'permit portals', 'Agendas and state filings above', 'gated', false),
 	('gated-oev-growdothan', 'oev growdothan', 'gnews-tallahassee, gnews-dothaneagle', 'gated', false);
+
+grant update (resolution_event_id) on next_step to engine;
