@@ -6,6 +6,7 @@ from threading import Barrier, Lock, get_ident
 from types import SimpleNamespace
 import unittest
 
+from studio.mail import intake
 from studio.mail.engine import JobError, Reply
 from studio.mail.intake import Intake, LEAD_LABELS, capture
 from studio.mail.state import key, read, save
@@ -22,6 +23,47 @@ def message(mid, **fields):
 
 def snapshot(*messages, attachments=()):
     return SimpleNamespace(messages=messages, sent=[], events=[], meta={}, attachments=attachments)
+
+
+class PaymentReceiptParsingTests(unittest.TestCase):
+    def test_reads_flattened_receipt_with_net_amount_and_split_type(self):
+        body = ("Partner, A payment was received for: Client: Example Clinic - East Location "
+                "Net Amount: $7,790.70 Total Amount Paid: $43,281.65 "
+                "Split Type: Agent Commission Split Paid Status: Paid")
+        self.assertEqual(intake.parse_payment_receipt_email("Payment confirmation", body),
+                         {"deal_or_client_name": "Example Clinic - East Location", "amount": "43281.65"})
+        self.assertEqual(intake.parse_payment_receipt_email("Payment confirmation", body.replace("Net Amount:", "Gross Amount:")),
+                         {"deal_or_client_name": "Example Clinic - East Location", "amount": "43281.65"})
+
+    def test_reads_multiline_and_flattened_outlook_receipts(self):
+        examples = [
+            ("Client: Example Clinic LLC\r\nTotal Amount Paid: $12,150.00\r\nPaid Status: pAiD",
+             "Example Clinic LLC", "12150.00"),
+            ("Payment confirmation Client: Example Dental - Main St Total Amount Paid: $12,150.00 "
+             "Paid Status: Paid Reference: 12345", "Example Dental - Main St", "12150.00"),
+            ("Deal: Example Plaza Invoice Number: 201 Amount Paid: 50 Paid Status: Paid",
+             "Example Plaza", "50"),
+            ("Client:    Deal: Example Plaza Check: 101 Amount Paid: $0.01 Paid Status: Paid",
+             "Example Plaza", "0.01"),
+        ]
+        for body, name, amount in examples:
+            with self.subTest(body=body):
+                self.assertEqual(intake.parse_payment_receipt_email("Payment confirmation", body),
+                                 {"deal_or_client_name": name, "amount": amount})
+
+    def test_requires_paid_status_name_and_positive_decimal(self):
+        for body in (
+            "Client: Example Clinic Amount Paid: 50 Paid Status: Pending",
+            "Client: Example Clinic Amount Paid: 50 Paid Status: Unpaid",
+            "Client: Example Clinic Amount Paid: 50",
+            "Amount Paid: 50 Paid Status: Paid",
+            "Client: Example\0 Clinic Amount Paid: 50 Paid Status: Paid",
+            "Client: Example Clinic Paid Status: Paid",
+            *(f"Client: Example Clinic Amount Paid: {amount} Paid Status: Paid"
+              for amount in ("$0.00", "-1.00", "+1", "1e2", "1.001", "1,00", "1000000000000", "٥")),
+        ):
+            with self.subTest(body=body):
+                self.assertIsNone(intake.parse_payment_receipt_email("Payment confirmation", body))
 
 
 class MailBatchTests(unittest.TestCase):
@@ -291,6 +333,67 @@ class MailBatchTests(unittest.TestCase):
         self.intake(saved, door).invoices()
         self.assertEqual(door.calls, [("GET", "/jobs/invoice-emails/senders", None)])
         self.assertEqual(self.flushes, flushes)
+
+    def test_capture_posts_trusted_receipt_preview_after_activity_about_nothing(self):
+        preview = "Client: Example Clinic Total Amount Paid: $12,150.00 Paid Status: Paid Reference: 12345"
+        sender = "accounting@billing.example.test"
+        trusted = message("paid", sender=sender, body_kind="preview", body=None, preview=preview)
+        untrusted = message("other-paid", sender="unknown@billing.example.test", body=preview)
+        senders = "/jobs/payment-receipt-emails/senders"
+        route = "/jobs/payment-receipt-emails"
+        door = Engine(**{
+            "/jobs/leads/sources": {"senders": []},
+            "/jobs/activities": lambda _: Reply(422, {"error": "about_nothing"}),
+            "/jobs/invoice-emails/senders": {"senders": []},
+            senders: {"senders": [sender.upper()]}, route: {},
+            "/jobs/filed-emails?limit=200": {"emails": []},
+            "/jobs/calendar/agenda": {},
+        })
+        mid = trusted["message_id"]
+        state = {"engine_mail": {"emails": {mid: {
+            "seen": NOW.timestamp() - 7200, "sent": NOW.timestamp(),
+        }}}}
+        copied = snapshot(trusted, untrusted)
+        self.assertTrue(capture(CONFIG, state, lambda: save(self.path, state), door,
+                                copied, NOW, lambda _: None))
+
+        ref = "mail:" + sha256(mid.encode()).hexdigest()
+        emails = read(self.path)["engine_mail"]["emails"]
+        self.assertEqual(emails[mid]["outcome"], "about_nothing")
+        self.assertEqual(emails[untrusted["message_id"]]["outcome"], "about_nothing")
+        self.assertEqual([call for call in door.calls if call[1] in (senders, route)], [
+            ("GET", senders, None),
+            ("POST", route, {
+                "idempotency_key": key("payment-receipt-email", ref), "evidence_ref": ref,
+                "sender": sender, "occurred_at": NOW.isoformat(),
+                "deal_or_client_name": "Example Clinic", "amount": "12150.00",
+            }),
+        ])
+        self.intake(read(self.path), door).payment_receipts()
+        self.assertEqual(sum(path == route for _, path, _ in door.calls), 1)
+
+    def test_payment_receipt_reuses_its_evidence_after_a_temporary_failure(self):
+        sender = "accounting@billing.example.test"
+        paid = message("payment-retry", sender=sender, body="Client: Example Clinic Amount Paid: 50 Paid Status: Paid")
+        route = "/jobs/payment-receipt-emails"
+        replies = iter([Reply(503), Reply(200), Reply(200)])
+        door = Engine(**{
+            "/jobs/activities": {"status": "stored"},
+            f"{route}/senders": {"senders": [sender]}, route: lambda _: next(replies),
+        })
+        worker = self.intake({}, door)
+        worker.stage(snapshot(paid), {}, Counter())
+        worker.send_mail({})
+        worker.payment_receipts()
+        self.assertTrue(worker.failed)
+
+        retried = self.intake(read(self.path), door)
+        retried.payment_receipts()
+        self.assertFalse(retried.failed)
+        self.intake(read(self.path), door).payment_receipts()
+        posts = [body for method, path, body in door.calls if method == "POST" and path == route]
+        self.assertEqual(len(posts), 2)
+        self.assertEqual(posts[0], posts[1])
 
     def test_quoted_replies_repeating_a_listing_link_post_one_link_note(self):
         listing = "https://loopnet.com/example"

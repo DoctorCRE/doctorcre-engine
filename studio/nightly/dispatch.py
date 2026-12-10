@@ -77,11 +77,59 @@ def invoices(engine, refusals: Path | None):
     return dict(counts)
 
 
+def payment_receipts(engine, refusals: Path | None):
+    job = "lead_stage"
+    route = "payment-receipt-emails"
+    status, reply = engine.call(job, "GET", route)
+    if status != 200:
+        raise RequestError(f"HTTP {status}")
+    if not isinstance(reply, dict) or not isinstance(reply.get("receipts"), list):
+        raise ValueError("invalid payment receipt list")
+    counts = Counter(applied=0, attached=0, replayed=0, waiting=0, refused=0)
+    for receipt in reply["receipts"]:
+        receipt_id = str(UUID(receipt["receipt_id"]))
+        target = receipt["target"]
+        if target is None:
+            counts["waiting"] += 1
+            continue
+        refused = refusals / f"payment-receipt-{receipt_id}" if refusals is not None else None
+        if refused is not None and refused.exists():
+            counts["refused"] += 1
+            continue
+        owner = target["for_user"]
+        if not isinstance(owner, str) or not owner:
+            raise ValueError("invalid payment receipt owner")
+        deal = str(UUID(target["deal_id"]))
+        payment = None if target["payment_id"] is None else str(UUID(target["payment_id"]))
+        key = uuid5(NAMESPACE_URL, json.dumps(["apply-payment-receipt-email", receipt_id, deal, payment, owner]))
+        body = {"idempotency_key": str(key), "deal_id": deal, "payment_id": payment}
+        status, answer = engine.call(job, "POST", f"{route}/{receipt_id}/apply", body=body, for_user=owner)
+        if isinstance(answer, dict) and status in (409, 422):
+            if refused is not None and answer.get("error") in {"key_reuse", "database_refused_the_statement"}:
+                refused.touch(mode=0o600)
+            counts["refused"] += 1
+            continue
+        if (status != 200 or not isinstance(answer, dict)
+                or answer.get("receipt_id") != receipt_id or answer.get("deal_id") != deal
+                or answer.get("status") not in ("applied", "attached")
+                or (payment is not None and answer.get("payment_id") != payment)
+                or (payment is None and answer["status"] != "applied")):
+            raise RequestError(f"unexpected payment receipt (HTTP {status})")
+        UUID(answer["payment_id"])
+        if answer["application_id"] is not None:
+            if answer["status"] == "applied":
+                raise ValueError("invalid payment receipt application")
+            UUID(answer["application_id"])
+        counts["replayed" if answer.get("replayed") is True else answer["status"]] += 1
+    return dict(counts)
+
+
 def run(engine: Engine, rules: dict, day: date, refusals: Path | None = None):
     results = {}
     jobs = [(job, sweep, (engine, job, path, counts, day)) for job, path, counts in SWEEPS]
     jobs.extend([("cadence", cadence.run, (engine, rules, day)),
-                 ("invoice_emails", invoices, (engine, refusals))])
+                 ("invoice_emails", invoices, (engine, refusals)),
+                 ("payment_receipt_emails", payment_receipts, (engine, refusals))])
     for job, execute, args in jobs:
         try:
             results[job] = execute(*args)

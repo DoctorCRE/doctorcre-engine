@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 from uuid import NAMESPACE_URL, uuid5
 from zoneinfo import ZoneInfo
 
@@ -59,6 +59,9 @@ class FakeEngine:
         if path == "cadence":
             assert method == "GET" and actor == ("cadence", None)
             return 200, self.cadence_page(query)
+        if path == "payment-receipt-emails":
+            assert method == "GET" and actor == ("lead_stage", None)
+            return 200, {"receipts": []}
         if method == "GET":
             assert path == "invoice-emails" and actor == ("lead_stage", None)
             return 200, {"invoices": [
@@ -131,6 +134,8 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(first["attention_alerts"]["alerted"], 1)
         self.assertEqual(first["cadence"]["created"], 2)
         self.assertEqual(first["invoice_emails"]["applied"], 1)
+        self.assertEqual(first["payment_receipt_emails"],
+                         {"applied": 0, "attached": 0, "replayed": 0, "waiting": 0, "refused": 0})
         self.assertEqual(second["cadence"]["created"], 0)
         self.assertEqual(second["invoice_emails"]["applied"], 0)
         self.assertEqual(len(server.effects), 6)
@@ -213,6 +218,7 @@ class DispatchTests(unittest.TestCase):
                 "elif 'workflow-suggestions' in config: result = {'proposed': 0, 'already_proposed': 0}\n"
                 "elif 'attention-alerts' in config: result = {'alerted': 0, 'unchanged': 0, 'cleared': 0}\n"
                 "elif 'invoice-emails' in config: result = {'invoices': []}\n"
+                "elif 'payment-receipt-emails' in config: result = {'receipts': []}\n"
                 "else: result = {'items': [], 'next_cursor': None}\n"
                 "print(json.dumps(result))\nprint(200, end='')\n"
             )
@@ -230,7 +236,86 @@ class DispatchTests(unittest.TestCase):
             first = subprocess.run(cmd, cwd=root, env=env, capture_output=True, text=True, check=True)
             second = subprocess.run(cmd, cwd=root, env=env, capture_output=True, text=True, check=True)
             self.assertEqual(json.loads(first.stdout.splitlines()[0])["jobs"]["invoice_emails"]["applied"], 0)
+            self.assertEqual(json.loads(first.stdout.splitlines()[0])["jobs"]["payment_receipt_emails"]["applied"], 0)
             self.assertEqual(json.loads(second.stdout)["status"], "already_started")
+
+
+class PaymentReceiptDispatchTests(unittest.TestCase):
+    def test_applies_attaches_and_counts_replayed_receipts(self):
+        deal, payment = uid(5), uid(6)
+        owner = "example-partner"
+        target = {"deal_id": deal, "payment_id": payment, "for_user": owner}
+        receipts = [
+            {"receipt_id": uid(20), "target": {**target, "payment_id": None}},
+            {"receipt_id": uid(21), "target": target},
+            {"receipt_id": uid(22), "target": target},
+            {"receipt_id": uid(23), "target": target},
+            {"receipt_id": uid(24), "target": None},
+        ]
+        applied = {"receipt_id": uid(20), "deal_id": deal, "payment_id": payment,
+                   "status": "applied", "application_id": None}
+        attached = {**applied, "receipt_id": uid(21), "status": "attached"}
+        engine = Mock(spec=transport.Engine)
+        engine.call.side_effect = [
+            (200, {"receipts": receipts}), (200, applied), (200, attached),
+            (200, {**attached, "receipt_id": uid(22), "application_id": uid(20)}),
+            (200, {**applied, "receipt_id": uid(23), "replayed": True}),
+        ]
+        self.assertEqual(dispatch.payment_receipts(engine, None),
+                         {"applied": 1, "attached": 2, "replayed": 1, "waiting": 1, "refused": 0})
+        expected = [call("lead_stage", "GET", "payment-receipt-emails")]
+        for receipt_id, selected in ((uid(20), None), (uid(21), payment),
+                                     (uid(22), payment), (uid(23), payment)):
+            key = uuid5(NAMESPACE_URL, json.dumps(
+                ["apply-payment-receipt-email", receipt_id, deal, selected, owner]))
+            expected.append(call(
+                "lead_stage", "POST", f"payment-receipt-emails/{receipt_id}/apply",
+                body={"idempotency_key": str(key), "deal_id": deal, "payment_id": selected},
+                for_user=owner,
+            ))
+        self.assertEqual(engine.call.call_args_list, expected)
+
+    def test_rejects_an_apply_response_that_does_not_confirm_the_selected_target(self):
+        target = {"deal_id": uid(5), "payment_id": uid(6), "for_user": "example-partner"}
+        receipt = {"receipt_id": uid(20), "target": target}
+        answer = {"receipt_id": uid(20), "deal_id": uid(5), "payment_id": uid(6),
+                  "status": "applied", "application_id": None}
+        for field, value in (("receipt_id", uid(21)), ("deal_id", uid(7)),
+                             ("payment_id", uid(8)), ("status", "captured")):
+            with self.subTest(field=field):
+                engine = Mock(spec=transport.Engine)
+                engine.call.side_effect = [(200, {"receipts": [receipt]}), (200, {**answer, field: value})]
+                with self.assertRaises(transport.RequestError):
+                    dispatch.payment_receipts(engine, None)
+
+    def test_refusals_do_not_collide_with_invoices_or_freeze_a_stale_target(self):
+        deal, payment = uid(5), uid(6)
+        target = {"deal_id": deal, "payment_id": payment, "for_user": "example-partner"}
+        engine = Mock(spec=transport.Engine)
+        receipts = {"receipts": [{"receipt_id": rid, "target": target}
+                                 for rid in (INVOICE, uid(25), uid(26), uid(27))]}
+        corrected = {"receipts": [*receipts["receipts"][:2], {
+            "receipt_id": uid(26), "target": {**target, "payment_id": uid(28)},
+        }, receipts["receipts"][3]]}
+
+        def applied(receipt_id, payment_id):
+            return 200, {"receipt_id": receipt_id, "deal_id": deal, "payment_id": payment_id,
+                         "status": "applied", "application_id": None}
+
+        engine.call.side_effect = [
+            (200, receipts), (409, {"error": "key_reuse"}),
+            (422, {"error": "database_refused_the_statement"}),
+            (422, {"error": "receipt_target_changed"}), applied(uid(27), payment),
+            (200, corrected), applied(uid(26), uid(28)), applied(uid(27), payment),
+        ]
+        with tempfile.TemporaryDirectory(dir=os.environ.get("NIGHTLY_TEST_TMP")) as tmp:
+            refusals = Path(tmp)
+            (refusals / INVOICE).touch()
+            first = dispatch.payment_receipts(engine, refusals)
+            second = dispatch.payment_receipts(engine, refusals)
+            self.assertFalse((refusals / uid(25)).exists())
+        self.assertEqual(first, {"applied": 1, "attached": 0, "replayed": 0, "waiting": 0, "refused": 3})
+        self.assertEqual(second, {"applied": 2, "attached": 0, "replayed": 0, "waiting": 0, "refused": 2})
 
 
 class ScheduleTests(unittest.TestCase):
