@@ -24,7 +24,7 @@ KEEP = 30 * 86400
 MAIL_BATCH_SIZE = 20
 MAIL_WORKERS = 4
 PAYMENT_RECEIPT_LABEL = re.compile(
-    r"(?<!\S)(client|deal|(?:total\s+)?amount\s+paid|paid\s+status|date|property|"
+    r"(?<!\S)(client|deal|(?:total\s+)?amount\s+paid|(?:net|gross)\s+amount|split\s+type|paid\s+status|date|property|"
     r"(?:invoice|check|reference)(?:\s+(?:number|no\.?))?)\s*:", re.I,
 )
 

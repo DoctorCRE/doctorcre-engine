@@ -26,6 +26,15 @@ def snapshot(*messages, attachments=()):
 
 
 class PaymentReceiptParsingTests(unittest.TestCase):
+    def test_reads_flattened_receipt_with_net_amount_and_split_type(self):
+        body = ("Partner, A payment was received for: Client: Example Clinic - East Location "
+                "Net Amount: $7,790.70 Total Amount Paid: $43,281.65 "
+                "Split Type: Agent Commission Split Paid Status: Paid")
+        self.assertEqual(intake.parse_payment_receipt_email("Payment confirmation", body),
+                         {"deal_or_client_name": "Example Clinic - East Location", "amount": "43281.65"})
+        self.assertEqual(intake.parse_payment_receipt_email("Payment confirmation", body.replace("Net Amount:", "Gross Amount:")),
+                         {"deal_or_client_name": "Example Clinic - East Location", "amount": "43281.65"})
+
     def test_reads_multiline_and_flattened_outlook_receipts(self):
         examples = [
             ("Client: Example Clinic LLC\r\nTotal Amount Paid: $12,150.00\r\nPaid Status: pAiD",
