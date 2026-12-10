@@ -216,14 +216,9 @@ function prepSummary(
 		.join(" ");
 }
 
-export async function readMeetingPreps(
-	db: Transaction<DB>,
-	userId: string,
-	meetings: ReturnType<typeof prepMeetings>,
-	matches: DealMatch[],
-	at: string,
-): Promise<MeetingPreps> {
-	const linked = meetings.upcoming.flatMap((meeting) => {
+// The upcoming meetings that each point to exactly one open deal.
+export function linkMeetings(upcoming: Meeting[], matches: DealMatch[]) {
+	return upcoming.flatMap((meeting) => {
 		const deal = linkedDeal(meeting, matches);
 		return deal?.deal_id && deal.deal_name
 			? [
@@ -234,6 +229,16 @@ export async function readMeetingPreps(
 				]
 			: [];
 	});
+}
+
+export async function readMeetingPreps(
+	db: Transaction<DB>,
+	userId: string,
+	linked: ReturnType<typeof linkMeetings>,
+	past: Meeting[],
+	matches: DealMatch[],
+	at: string,
+): Promise<MeetingPreps> {
 	if (!linked.length) return noPreps;
 	const dealIds = [...new Set(linked.map(({ deal }) => deal.deal_id))];
 	const contexts = await readContext(db, userId, dealIds, at);
@@ -260,7 +265,7 @@ export async function readMeetingPreps(
 				title: tour.stops ? `Toured ${tour.stops}` : "Toured",
 				at: tour.at,
 			})),
-			...meetings.past
+			...past
 				.filter((past) => emailsOf(past).some((email) => dealEmails.has(email)))
 				.map((past) => ({
 					kind: "meeting" as const,

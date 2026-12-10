@@ -9,6 +9,7 @@ import { openDealExists, selectOpenDeals } from "./deals/next-read.ts";
 import { failureKind } from "./failure.ts";
 import { readCompletionReviews } from "./home-inbox-reviews-updates.ts";
 import {
+	linkMeetings,
 	meetingId,
 	noPreps,
 	prepMeetings,
@@ -271,13 +272,24 @@ async function readHomeMeetings(
 		...new Set([...section.items, ...window.upcoming].flatMap(emailsOf)),
 	];
 	const matches = await readMeetingMatches(db, addresses);
+	const linked = linkMeetings(window.upcoming, matches);
 	// Prep reads steps and mail too, so its failure leaves the rail standing.
-	const preps = await isolate(
-		db,
-		() => readMeetingPreps(db, userId, window, matches, clock.now_at),
-		noPreps,
-		"meetings",
-	);
+	const preps = linked.length
+		? await isolate(
+				db,
+				() =>
+					readMeetingPreps(
+						db,
+						userId,
+						linked,
+						window.past,
+						matches,
+						clock.now_at,
+					),
+				noPreps,
+				"meetings",
+			)
+		: noPreps;
 	const briefs = new Map(
 		preps.briefs.map((brief) => [brief.meeting_id, brief]),
 	);
@@ -301,7 +313,8 @@ export async function readAgendaPreps(
 	const window = prepMeetings(stored, at);
 	const addresses = [...new Set(window.upcoming.flatMap(emailsOf))];
 	const matches = await readMeetingMatches(db, addresses);
-	return readMeetingPreps(db, userId, window, matches, at);
+	const linked = linkMeetings(window.upcoming, matches);
+	return readMeetingPreps(db, userId, linked, window.past, matches, at);
 }
 
 async function readTodayReminders(

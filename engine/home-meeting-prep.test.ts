@@ -380,7 +380,8 @@ test("a partner with no upcoming deal meeting pays no extra queries", async () =
 			(card) => card.source_id === checkIn,
 		),
 	);
-	await storeAgenda(joe);
+	await db.query(`begin; select set_config('engine.job', 'mail_capture', true);
+		delete from calendar_agenda where user_id = '${joe}'; commit;`);
 	try {
 		assert.deepEqual(pastOnly.counts, (await counts()).counts);
 	} finally {
