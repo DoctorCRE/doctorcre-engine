@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chosenRelationships, echoesQuery, filterChips, holdsWholeList, listRequestUrl, relationshipCounts, relationshipValid, sameQuery, showsVendorTiles, toggledRelationship, validListPayload, validRecordPayload, parseViewState, vendorTiles, viewHref } from '../js/workspace-business-model.js';
+import { chosenRelationships, clientTile, clientTiles, echoesQuery, filterChips, holdsWholeList, isPracticeTile, listRequestUrl, practiceTileAnswer, practiceTileTypes, practiceTypeTile, relationshipCounts, relationshipValid, sameQuery, showsClientTiles, showsVendorTiles, tilesFrom, tilesRequestUrls, toggledRelationship, validListPayload, validRecordPayload, parseViewState, vendorTiles, viewHref } from '../js/workspace-business-model.js';
+import { clientTileGroupOf } from '../../shared/directory.ts';
 import { directoryFixture } from './fixtures/vendor-directory.synthetic.mjs';
 
 test('W5 validates the complete partnership payload and rejects malformed evidence before rendering', () => {
@@ -525,4 +526,124 @@ test("The tiles lead with All vendors, list categories with vendors by name and 
     ],
   );
   assert.equal(vendorTiles({ ...summary, no_category: counts(0) }).at(-1)?.key, "lender", "no empty No category tile");
+});
+
+const clients = (search) => parseViewState("/clients", search)?.query ?? assert.fail("a clients address");
+const mix = (total, open_deal = 0, past_client = 0) => ({ total, open_deal, past_client, no_deal_yet: total - open_deal - past_client });
+
+test("Clients open on their tiles; a tile, All, a search, a stage, a filter or a record opens a list", () => {
+  assert.equal(showsClientTiles(clients("")), true);
+  assert.equal(showsClientTiles(clients("?owner=dell")), true, "the owner scope counts the tiles");
+  for (const search of ["?all=true", "?tile=dental", "?tile=national", "?q=Demo", "?status=active_deal", "?practice_type=Dental", "?not_set=true", "?national_account=any", "?tab=anniversaries"])
+    assert.equal(showsClientTiles(clients(search)), false, search);
+  assert.equal(clients("?tile=Dental").tile, "", "an unknown tile opens the tiles");
+  const opened = parseViewState("/clients", "?record=00000000-0000-4000-8000-000000000001");
+  assert.equal(opened?.query.all, "true", "a record opens over the All list");
+  assert.equal(viewHref(opened.query), "/clients?all=true", "closing it leaves All");
+  assert.equal(viewHref(clients("?status=active_deal")), "/clients?status=active_deal", "a stage needs no all=true");
+  assert.equal(viewHref(clients("?tile=dental&status=past_client")), "/clients?status=past_client&tile=dental", "a stage keeps its tile");
+  assert.equal(sameQuery(clients("?tile=dental"), clients("?tile=medical")), false, "another tile reads again");
+  assert.equal(sameQuery(clients("?all=true"), clients("")), false, "leaving the tiles reads the list");
+  assert.equal(isPracticeTile(clients("?tile=dental")), true);
+  assert.equal(isPracticeTile(clients("?tile=national")), false, "National accounts is one engine read");
+});
+
+test("National accounts reads every account location, and the engine never hears the tile", () => {
+  const national = clients("?tile=national");
+  const asked = new URL(listRequestUrl(national), "http://demo.example").searchParams;
+  assert.equal(asked.get("national_account"), "any");
+  assert.equal(asked.has("tile"), false);
+  assert.equal(new URL(listRequestUrl(clients("?all=true")), "http://demo.example").searchParams.has("all"), false);
+  assert.equal(echoesQuery({ query: { dataset: "clients", q: null, owner: "all", scope: "team", sort: "name", page: 1, page_size: 25, status: null, national_account: "any" } }, national), true);
+  assert.equal(filterChips(national).length, 0, "the scope bar names the tile, so no chip repeats it");
+  const [counted, locations] = tilesRequestUrls(clients("?owner=dell")).map((url) => new URL(url, "http://demo.example").searchParams);
+  assert.equal(counted.get("tiles"), "true");
+  assert.equal(counted.get("owner"), "dell");
+  assert.equal(counted.has("national_account"), false);
+  assert.equal(locations.get("national_account"), "any", "the second read counts national account locations by practice type");
+});
+
+test("A practice type falls in the same tile in the App and the engine", () => {
+  const labels = ["Behavioral health", "Cardiology", "Chiropractic", "Dental", "Dermatology", "Healthcare", "Nephrology", "Occupational therapy",
+    "Optometry", "Oral surgery", "Orthodontics", "Other", "Physical therapy", "Primary care", "Urgent care", "Veterinary", "Wound care",
+    "Med spa", "Functional medicine", "Pediatric dentistry", "Optical", "", "  ", "Example finance"];
+  for (const label of labels) assert.equal(practiceTypeTile(label), clientTileGroupOf(false, label, null), label);
+  assert.equal(practiceTypeTile(null), null);
+});
+
+test("A client row's tile is the engine's, or by the same rule from an older engine", () => {
+  assert.equal(clientTile({ client_tile_group: "wellness", is_national_account: false, vertical: "Dental" }), "wellness");
+  assert.equal(clientTile({ client_tile_group: null, is_national_account: false, vertical: "Dental" }), null, "the engine's blank holds");
+  assert.equal(clientTile({ vertical: "Dermatology" }), "medical");
+  assert.equal(clientTile({ is_national_account: true, vertical: "Dental" }), "national");
+  assert.equal(clientTile({ vertical: null }), null);
+  const list = directoryFixture("http://demo.example/api/v1/business/clients");
+  assert.equal(validListPayload(list, "clients"), true);
+  const legacy = { ...list, rows: list.rows.map(({ is_national_account: _, client_tile_group: __, ...row }) => row) };
+  assert.equal(validListPayload(legacy, "clients"), true, "an engine without the fields still answers a list");
+  for (const patch of [{ client_tile_group: "spa" }, { is_national_account: "yes" }])
+    assert.equal(validListPayload({ ...list, rows: [{ ...list.rows[0], ...patch }] }, "clients"), false, JSON.stringify(patch));
+  const record = directoryFixture(`http://demo.example/api/v1/business/clients/${list.rows[0].id}`);
+  assert.equal(validRecordPayload(record, "clients"), true, "a client record carries its tile");
+});
+
+test("Client tiles lead with All, give each kind of practice less its national account locations, and close with National accounts", () => {
+  const counts = {
+    all: mix(40, 6, 10),
+    national_accounts: { accounts: 2, ...mix(7, 2, 1) },
+    practice_types: [
+      { practice_type: "Dental", ...mix(14, 3, 4) },
+      { practice_type: "Orthodontics", ...mix(2, 0, 1) },
+      { practice_type: "Dermatology", ...mix(5, 1, 1) },
+      { practice_type: "Primary care", ...mix(6, 1, 2) },
+      { practice_type: "Veterinary", ...mix(4, 1, 0) },
+      { practice_type: "Other", ...mix(3) },
+    ],
+    not_set: mix(6),
+    national: {
+      all: mix(7, 2, 1),
+      national_accounts: { accounts: 2, ...mix(7, 2, 1) },
+      practice_types: [{ practice_type: "Dental", ...mix(5, 1, 1) }, { practice_type: "Primary care", ...mix(2, 1, 0) }],
+      not_set: mix(0),
+    },
+  };
+  assert.deepEqual(
+    clientTiles(counts).map(({ key, label, count, mix, place }) => [key, label, count, mix, place]),
+    [
+      ["all", "All", 40, { open_deal: 6, past_client: 10, no_deal_yet: 24 }, { all: "true" }],
+      ["chiropractic", "Chiropractic", 0, { open_deal: 0, past_client: 0, no_deal_yet: 0 }, { tile: "chiropractic" }],
+      ["dental", "Dental", 11, { open_deal: 2, past_client: 4, no_deal_yet: 5 }, { tile: "dental" }],
+      ["medical", "Medical", 9, { open_deal: 1, past_client: 3, no_deal_yet: 5 }, { tile: "medical" }],
+      ["wellness", "Wellness", 0, { open_deal: 0, past_client: 0, no_deal_yet: 0 }, { tile: "wellness" }],
+      ["veterinary", "Veterinary", 4, { open_deal: 1, past_client: 0, no_deal_yet: 3 }, { tile: "veterinary" }],
+      ["optometry", "Optometry", 0, { open_deal: 0, past_client: 0, no_deal_yet: 0 }, { tile: "optometry" }],
+      ["national", "National accounts", 7, { open_deal: 2, past_client: 1, no_deal_yet: 4 }, { tile: "national" }],
+    ],
+  );
+  assert.deepEqual(practiceTileTypes(counts, "dental"), ["Dental", "Orthodontics"]);
+  assert.deepEqual(practiceTileTypes(counts, "wellness"), []);
+});
+
+test("A practice tile answers whole: its clients only, by name, as one list", () => {
+  const base = directoryFixture("http://demo.example/api/v1/business/clients?tiles=true&contract=vendor-directory.v2");
+  const page = (practice_type, n) => directoryFixture(`http://demo.example/api/v1/business/clients?practice_type=${encodeURIComponent(practice_type)}&page=${n}&contract=vendor-directory.v2`);
+  const read = (practice_type) => {
+    const first = page(practice_type, 1);
+    return { ...first, rows: Array.from({ length: first.page_count }, (_, n) => page(practice_type, n + 1).rows).flat() };
+  };
+  const dental = read("Dental");
+  assert.equal(dental.rows.every((row) => row.vertical === "Dental"), true, "the fixture narrows like the engine");
+  const answer = practiceTileAnswer(base, [dental, read("Primary care")], "dental");
+  assert.equal(validListPayload(answer, "clients"), true);
+  assert.equal(holdsWholeList(answer), true);
+  assert.equal(answer.rows.some((row) => row.is_national_account), false, "national account locations have their own tile");
+  assert.equal(answer.rows.every((row) => row.client_tile_group === "dental"), true);
+  assert.deepEqual(answer.rows.map((row) => row.name), answer.rows.map((row) => row.name).toSorted((a, b) => a.localeCompare(b)));
+  const empty = practiceTileAnswer(base, [], "wellness");
+  assert.equal(validListPayload(empty, "clients"), true, "an empty tile is still a list");
+  assert.equal(empty.total, 0);
+  const counted = tilesFrom("clients", base, directoryFixture("http://demo.example/api/v1/business/clients?tiles=true&national_account=any&contract=vendor-directory.v2"));
+  const tile = clientTiles(counted).find(({ key }) => key === "dental");
+  assert.equal(tile?.count, answer.total, "the tile counts what it lists");
+  assert.equal(tilesFrom("clients", base, { ...base, tiles: undefined }), null, "both counts or none");
 });

@@ -6,7 +6,11 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { z } from "zod";
 import { intakeClient } from "./intake.ts";
-import { collectLinkedIn, linkedInSnapshot } from "./linkedin.ts";
+import {
+	classifyBrowserError,
+	collectLinkedIn,
+	linkedInSnapshot,
+} from "./linkedin.ts";
 import {
 	checkBeatOneRedundancy,
 	facebookHookFindings,
@@ -82,7 +86,10 @@ const changed = {
 	values: {},
 };
 
-async function linkedInRun(posts: unknown[], ...pages: (typeof session)[]) {
+async function linkedInRun(
+	posts: unknown[],
+	...pages: (typeof session | Error)[]
+) {
 	const loads: string[] = [];
 	const submissions: ReturnType<typeof body>[] = [];
 	const fetcher: typeof fetch = async (input, request) => {
@@ -108,6 +115,7 @@ async function linkedInRun(posts: unknown[], ...pages: (typeof session)[]) {
 				loads.push(url);
 				const page = pages.shift();
 				assert.ok(page, "Unexpected page load");
+				if (page instanceof Error) throw page;
 				return page;
 			},
 		},
@@ -198,6 +206,120 @@ for (const [label, page] of Object.entries({
 		]);
 	});
 }
+
+const osascriptFailure = (detail: object) =>
+	Object.assign(
+		new Error(
+			'Command failed: osascript -e if message does not contain "AppleScript is turned off" and message does not contain "Allow JavaScript from Apple Events" then error message',
+		),
+		detail,
+	);
+const jsDisabled = osascriptFailure({
+	code: 1,
+	stderr:
+		"execution error: Google Chrome got an error: Executing JavaScript through AppleScript is turned off. To turn it on, from the menu bar, go to View > Developer > Allow JavaScript from Apple Events. (12)",
+});
+const timedOut = osascriptFailure({
+	killed: true,
+	signal: "SIGTERM",
+	code: null,
+	stderr: "",
+});
+const notRunning = osascriptFailure({
+	code: 1,
+	stderr: "execution error: Chrome is not open (-2700)",
+});
+
+test("browser failures name what went wrong in Chrome", () => {
+	assert.equal(classifyBrowserError(jsDisabled), "chrome_js_disabled");
+	assert.equal(
+		classifyBrowserError(
+			Object.assign(
+				new Error("Executing JavaScript through AppleScript is turned off."),
+				{ stderr: " " },
+			),
+		),
+		"chrome_js_disabled",
+	);
+	assert.equal(
+		classifyBrowserError(
+			new Error(
+				"Turn on View > Developer > Allow JavaScript from Apple Events",
+			),
+		),
+		"chrome_js_disabled",
+	);
+	assert.equal(classifyBrowserError(timedOut), "chrome_timeout");
+	for (const timeout of [
+		{ killed: true },
+		{ signal: "SIGTERM" },
+		{ code: "ETIMEDOUT" },
+		{ stderr: "execution error: AppleEvent timed out. (-1712)" },
+	])
+		assert.equal(
+			classifyBrowserError(Object.assign(new Error("Command failed"), timeout)),
+			"chrome_timeout",
+		);
+	assert.equal(classifyBrowserError(notRunning), "chrome_unavailable");
+	assert.equal(
+		classifyBrowserError(new Error("Chrome needs a normal window")),
+		"chrome_unavailable",
+	);
+	assert.equal(
+		classifyBrowserError("osascript vanished"),
+		"chrome_unavailable",
+	);
+	assert.equal(
+		classifyBrowserError(new SyntaxError("Unexpected token")),
+		"page_changed",
+	);
+});
+
+for (const [stop, failure] of Object.entries({
+	chrome_js_disabled: jsDisabled,
+	chrome_timeout: timedOut,
+	chrome_unavailable: notRunning,
+	page_changed: new SyntaxError("Unexpected end of JSON input"),
+})) {
+	test(`LinkedIn reports ${stop} when Chrome fails at the session check`, async () => {
+		const empty = await linkedInRun([], failure);
+		assert.equal(empty.submission?.outcome, "failed");
+		assert.equal(empty.submission?.error, stop);
+		assert.deepEqual(empty.submission?.readings, []);
+
+		const { loads, submission } = await linkedInRun(due, failure);
+		assert.deepEqual(loads, [feed]);
+		assert.equal(submission?.outcome, "failed");
+		assert.equal(submission?.error, stop);
+		assert.deepEqual(
+			reported(submission),
+			due.map(({ post_id }) => ({ post_id, metrics: absent(stop) })),
+		);
+	});
+
+	test(`LinkedIn keeps earlier readings when Chrome reports ${stop} mid-run`, async () => {
+		const { loads, submission } = await linkedInRun(
+			due,
+			session,
+			postSummary,
+			failure,
+		);
+		assert.deepEqual(loads, [feed, analytics(1), analytics(2)]);
+		assert.equal(submission?.outcome, "failed");
+		assert.equal(submission?.error, stop);
+		assert.deepEqual(reported(submission), [
+			{ post_id: id(1), metrics: observed },
+			{ post_id: id(2), metrics: absent(stop) },
+			{ post_id: id(3), metrics: absent(stop) },
+		]);
+	});
+}
+
+test("a changed session page fails as page_changed with no due posts", async () => {
+	const { submission } = await linkedInRun([], { ...session, signedIn: false });
+	assert.equal(submission?.outcome, "failed");
+	assert.equal(submission?.error, "page_changed");
+});
 
 test("LinkedIn stops at the session check before loading any analytics pages", async () => {
 	const { loads, submission } = await linkedInRun(due, signedOut);

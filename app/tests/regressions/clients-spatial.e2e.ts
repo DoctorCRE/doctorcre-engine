@@ -11,8 +11,9 @@ const test = spatialTest();
 type App = { open(path: string): Promise<void>; baseUrl?: string | undefined };
 type Read = ClientsState | "failed" | "loading";
 const tags = { tags: ["regression", "spatial"], requires: ["browser"], retries: 0 } as const;
-const LIST = "/clients";
-const CARD = `${LIST}?record=${richClientId}`;
+const TILES = "/clients";
+const LIST = "/clients?all=true";
+const CARD = `/clients?record=${richClientId}`;
 
 /** How the stubbed engine answers one Clients request in a state; a loading read is held until the test lets it go. */
 function answer(url: string, state: Read) {
@@ -139,6 +140,100 @@ test(
       }
     }
     stub.release();
+  },
+);
+
+const tilesReady: Record<Read, string> = {
+  heavy: "#vendorTiles a[data-tile]",
+  typical: "#vendorTiles a[data-tile]",
+  sparse: "#vendorTiles a[data-tile]",
+  empty: "#vendorTiles a[data-tile]",
+  failed: '#vendorTiles [role="alert"]',
+  loading: '#vendorTiles [aria-busy="true"]',
+};
+
+/** How the category tiles sit on the sheet: no page or sideways scroll, each tile whole and apart from the next. */
+function tilesFit(browser: Browser) {
+  return browser.evaluate(() => {
+    const sheet = document.getElementById("appSheet")?.getBoundingClientRect();
+    const slot = document.getElementById("appMainSlot");
+    const boxes = [...document.querySelectorAll("#vendorTiles a[data-tile]")].map((tile) =>
+      tile.getBoundingClientRect(),
+    );
+    const apart = boxes.every((box, n) =>
+      boxes
+        .slice(n + 1)
+        .every(
+          (next) =>
+            box.right <= next.left || next.right <= box.left || box.bottom <= next.top || next.bottom <= box.top,
+        ),
+    );
+    return {
+      page: document.documentElement.scrollHeight - innerHeight,
+      sideways: document.documentElement.scrollWidth - innerWidth,
+      region: slot ? slot.scrollHeight - slot.clientHeight : 0,
+      outside: boxes.filter((box) => !sheet || box.left < sheet.left || box.right > sheet.right).length,
+      apart,
+      clipped: [...document.querySelectorAll("#vendorTiles .vendor-tile-name, #directoryTabs .v2-tab")]
+        .filter((node) => node.checkVisibility() && node.scrollWidth > node.clientWidth + 1)
+        .map((node) => node.textContent?.trim()),
+      alert: document.querySelector('#vendorTiles [role="alert"] .empty-title')?.textContent ?? null,
+    };
+  });
+}
+
+test(
+  "#2633 Clients opens on category tiles that fit a computer screen in every state",
+  tags,
+  async ({ app, browser }) => {
+    if (await isPhone(browser)) return;
+    const stub = await stubClients(app, browser);
+    for (const viewport of computerSizes) {
+      await browser.setViewport(viewport);
+      for (const state of states) {
+        stub.release();
+        stub.state = state;
+        await app.open(TILES);
+        await expect(browser.locator(tilesReady[state]).first()).toBeVisible();
+        await settled(browser);
+        const fit = await tilesFit(browser);
+        const report = `${state} ${viewport.width}x${viewport.height}: ${JSON.stringify(fit)}`;
+        expect(fit.page, report).toBeLessThanOrEqual(0);
+        expect(fit.region, report).toBeLessThanOrEqual(0);
+        expect(fit.sideways, report).toBeLessThanOrEqual(0);
+        expect(fit.outside, report).toBe(0);
+        expect(fit.apart, report).toBe(true);
+        expect(fit.clipped, report).toEqual([]);
+        if (state === "failed") expect(fit.alert, report).toBe("This did not load");
+      }
+    }
+    stub.release();
+  },
+);
+
+test(
+  "#2633 a tile opens its list under a scope bar, and the bar leads back to the tiles",
+  tags,
+  async ({ app, browser }) => {
+    if (await isPhone(browser)) return;
+    const stub = await stubClients(app, browser);
+    await browser.setViewport({ width: 1280, height: 800 });
+    stub.state = "heavy";
+    await app.open(TILES);
+    await browser.locator('#vendorTiles a[data-tile="national"]').click();
+    await expect(browser.locator("#recordList .record-row").first()).toBeVisible();
+    expect(await browser.evaluate(() => new URL(location.href).searchParams.get("tile"))).toBe("national");
+    expect(await browser.locator("#vendorScopeTitle").textContent()).toMatch(/^National accounts\s*\d+$/);
+    const fit = await clientsFit(browser);
+    expect(fit.page, JSON.stringify(fit)).toBeLessThanOrEqual(0);
+    expect(fit.sideways, JSON.stringify(fit)).toBeLessThanOrEqual(0);
+    await browser.locator("#vendorScope [data-tiles-back]").click();
+    await expect(browser.locator('#vendorTiles a[data-tile="national"]')).toBeVisible();
+    expect(
+      await browser.evaluate(() =>
+        document.activeElement instanceof HTMLElement ? (document.activeElement.dataset.tile ?? null) : null,
+      ),
+    ).toBe("national");
   },
 );
 
@@ -358,6 +453,7 @@ function reach(roots: string) {
 }
 
 const ON_PAGE = "#listRegion :is(a[href], button), #appToolsSlot :is(button, input), #directoryPhoneTabs button";
+const ON_TILES = "#vendorTiles a[data-tile], #appToolsSlot :is(button, input), #directoryPhoneTabs button";
 const IN_SHEET = "#recordSheet :is(a[href], button, input, summary, select, textarea)";
 const touchSizes = [
   { width: 320, height: 568 },
@@ -413,6 +509,38 @@ test(
           sideways: document.documentElement.scrollWidth - innerWidth,
         }));
         expect(back, `back ${size}`).toEqual({ record: null, focused: `row-${richClientId}`, sideways: 0 });
+      }
+    } finally {
+      await close();
+    }
+  },
+);
+
+test(
+  "#2633 Client tiles stack on a phone or touch screen and every tile takes a tap",
+  tags,
+  async ({ app, browser }) => {
+    if (!(await isPhone(browser))) return;
+    const { page, origin, close } = await touchScreen(app);
+    try {
+      for (const viewport of touchSizes) {
+        const size = `${viewport.width}x${viewport.height}`;
+        await page.setViewportSize(viewport);
+        await page.goto(`${origin}${TILES}`);
+        await page.locator("#vendorTiles a[data-tile]").first().waitFor();
+        const tiles = await page.evaluate(reach, ON_TILES);
+        const report = `tiles ${size}: ${JSON.stringify(tiles)}`;
+        expect(tiles.sideways, report).toBeLessThanOrEqual(0);
+        expect(tiles.measured, report).toBeGreaterThan(8);
+        expect(tiles.small, report).toEqual([]);
+        expect(tiles.covered, report).toEqual([]);
+        await page.locator('#vendorTiles a[data-tile="all"]').tap();
+        await page.locator("#recordList .record-row").first().waitFor();
+        const back = page.locator("#vendorScope [data-tiles-back]");
+        const box = await back.boundingBox();
+        expect(box && box.height >= 44, `back ${size}: ${JSON.stringify(box)}`).toBe(true);
+        await back.tap();
+        await page.locator("#vendorTiles a[data-tile]").first().waitFor();
       }
     } finally {
       await close();

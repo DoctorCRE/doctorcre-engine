@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
+import { clientTileGroupOf } from "../../shared/directory.ts";
 import { doorTest } from "../test-door.ts";
-import { clientTileGroupOf } from "./read.ts";
 
 const { db, setup, cleanup, request } = doorTest();
 const joe = randomUUID();

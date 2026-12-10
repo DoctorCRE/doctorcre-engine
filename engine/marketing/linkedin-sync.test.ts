@@ -193,6 +193,46 @@ test("a sign-in stop writes six reasons and leaves the post due for catch-up", a
 	assert.equal(catchUp?.checkpoint, "day_7");
 });
 
+for (const [day, stop] of [
+	["2027-01-22", "chrome_js_disabled"],
+	["2027-01-23", "chrome_unavailable"],
+	["2027-01-24", "chrome_timeout"],
+] as const) {
+	test(`a ${stop} failure saves the run and six reasons`, async () => {
+		const takenAt = `${day}T12:30:00Z`;
+		const response = await submit({
+			run_on: day,
+			started_at: takenAt,
+			finished_at: takenAt,
+			outcome: "failed",
+			error: stop,
+			readings: [
+				{
+					post_id: id(14),
+					taken_at: takenAt,
+					metrics: Object.fromEntries(
+						Object.keys(metrics).map((metric) => [
+							metric,
+							{ not_measured_reason: stop },
+						]),
+					),
+				},
+			],
+		});
+		assert.equal(response.status, 201);
+		const { rows: runs } = await db.query(
+			"select outcome, error, posts_read from metric_sync where source = 'linkedin_chrome' and run_on = $1",
+			[day],
+		);
+		assert.deepEqual(runs, [{ outcome: "failed", error: stop, posts_read: 0 }]);
+		const { rows } = await db.query(
+			"select distinct not_measured_reason from measurement where post_id = $1 and taken_at = $2",
+			[id(14), takenAt],
+		);
+		assert.deepEqual(rows, [{ not_measured_reason: stop }]);
+	});
+}
+
 test("invalid LinkedIn runs leave both the sync log and readings untouched", async () => {
 	const runOn = "2027-01-15";
 	const takenAt = `${runOn}T12:30:00Z`;
@@ -272,6 +312,26 @@ test("invalid LinkedIn runs leave both the sync log and readings untouched", asy
 				],
 			},
 		],
+		...(
+			["chrome_js_disabled", "chrome_unavailable", "chrome_timeout"] as const
+		).map(
+			(stop) =>
+				[
+					422,
+					"outcome_mismatch",
+					{
+						readings: [
+							{
+								...good,
+								metrics: {
+									...metrics,
+									views: { not_measured_reason: stop },
+								},
+							},
+						],
+					},
+				] as const,
+		),
 		[
 			422,
 			"measurement_after_publishing",

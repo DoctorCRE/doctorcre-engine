@@ -195,6 +195,22 @@ test("B06-4 the account counts arrive as strings and are narrowed to numbers, wi
   assert.equal(broken[0].counts[3].text, "15", "one unreadable count does not take the readable ones down with it");
 });
 
+test("the Engine's integer account counts are shown as counts, and only safe whole numbers are", () => {
+  const zero = countValue(0);
+  assert.deepEqual({ ...zero }, { value: 0, text: "0", known: true });
+  assert.deepEqual({ ...countValue(15) }, { value: 15, text: "15", known: true });
+  assert.deepEqual({ ...countValue(-0) }, { value: 0, text: "0", known: true });
+  const [row] = accountRows([{
+    account_name: "Example Network 9",
+    open_deals: 4, attention_deals: 1, overdue_deals: 0, stale_deals: 2, parked_deals: 1,
+  }]);
+  assert.deepEqual(row.counts.map((count) => count.text), ["4", "1", "0", "2", "1"]);
+  assert.deepEqual(row.counts.map((count) => count.value), [4, 1, 0, 2, 1]);
+  for (const notACount of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, 9007199254740993]) {
+    assert.deepEqual({ ...countValue(notACount) }, { value: null, text: "unknown", known: false }, `${notACount} is not a count`);
+  }
+});
+
 /* ------------------------------------------------------------------------ B06-5 */
 
 test("B06-5 a missing date is counted as missing and never rendered as a zero or an age", () => {
