@@ -408,16 +408,17 @@ dialog.marketing-sheet { grid-template-rows: minmax(0, 1fr); }
   #appToolsSlot .marketing-band > .marketing-strip {
     display: flex; flex: 1 1 100%; flex-wrap: nowrap; order: 1; gap: var(--space-1);
     overflow: auto hidden; scrollbar-width: none; overscroll-behavior-x: contain;
-    margin-inline-end: calc(-1 * var(--space-4)); padding-inline-end: var(--space-4);
+    margin-inline-end: calc(-1 * var(--space-4)); padding-inline-end: 0;
   }
   #appToolsSlot .marketing-band > .marketing-strip > * { flex: none; }
   .marketing-strip > .marketing-scope { display: contents; }
   /* Review and Filter lead the strip; the partner pills follow them. */
   .marketing-scope > .v2-segment { order: 1; }
+  .marketing-scope > .v2-segment:last-child { margin-inline-end: var(--space-4); }
   #appToolsSlot .marketing-band > .marketing-strip { container-type: scroll-state; scroll-padding-inline-end: var(--space-6); }
   #appToolsSlot .marketing-band > .marketing-strip::after {
     content: "›" / ""; position: sticky; inset-inline-end: 0; z-index: 1; display: none; order: 2; flex: none; align-self: stretch;
-    place-items: center; inline-size: var(--space-5); margin-inline-start: calc(-1 * (var(--space-5) + var(--space-1)));
+    place-items: center; inline-size: var(--space-6); margin-inline-start: calc(-1 * (var(--space-6) + var(--space-1)));
     background-color: var(--bg-sheet); color: var(--fg-3); font-size: var(--font-size-body); pointer-events: none;
   }
   @container scroll-state(scrollable: inline-end) {

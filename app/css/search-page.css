@@ -24,12 +24,13 @@
 :is(#searchChips, #recentSearches, #savedViewList) { display: flex; flex-wrap: nowrap; gap: var(--space-1); min-inline-size: 0; overflow: auto hidden; overscroll-behavior-x: contain; scrollbar-width: none; padding: 2px; }
 :is(#searchChips, #recentSearches, #savedViewList)::-webkit-scrollbar { display: none; }
 /* The band keeps one height whether or not the pills show. A row too long for its room slides a whole pill at a time. */
-#searchChips { padding-block: 0; scroll-snap-type: x proximity; scroll-padding-inline: 2px var(--space-6); container-type: scroll-state; }
+#searchChips { padding-block: 0; padding-inline-end: 0; scroll-snap-type: x proximity; scroll-padding-inline: 2px var(--space-6); container-type: scroll-state; }
 #searchChips .chip { scroll-snap-align: start; }
+#searchChips .chip:last-child { margin-inline-end: 2px; }
 /* Cancel the flex gap and cap width so the scroll range stays the same as the cap appears or disappears. */
 #searchChips::after {
   content: "›" / ""; position: sticky; inset-inline-end: 0; z-index: 1; display: none; flex: none; align-self: stretch;
-  place-items: center; inline-size: var(--space-5); margin-inline-start: calc(-1 * (var(--space-5) + var(--space-1)));
+  place-items: center; inline-size: var(--space-6); margin-inline-start: calc(-1 * (var(--space-6) + var(--space-1)));
   background-color: var(--bg-sheet); color: var(--fg-3); font-size: var(--font-size-body); pointer-events: none;
 }
 @container scroll-state(scrollable: inline-end) {
@@ -153,7 +154,8 @@
   .search-toolbar { flex-wrap: wrap; padding: var(--space-2) var(--space-4); }
   #searchForm { flex: 1 1 0; order: 0; }
   #searchCount { order: 1; padding-inline-start: 0; }
-  #searchChips { order: 2; flex: 1 1 100%; margin-inline: calc(-1 * var(--space-4)); padding-inline: var(--space-2); scroll-padding-inline: var(--space-2) var(--space-6); font-size: var(--font-size-small); }
+  #searchChips { order: 2; flex: 1 1 100%; margin-inline: calc(-1 * var(--space-4)); padding-inline: var(--space-2) 0; scroll-padding-inline: var(--space-2) var(--space-6); font-size: var(--font-size-small); }
+  #searchChips .chip:last-child { margin-inline-end: var(--space-2); }
   .search-results { overflow: visible; padding-inline: var(--space-1); }
   .search-body, .search-body[data-pane] { grid-template-columns: minmax(0, 1fr); }
   .search-row { min-block-size: 56px; }
