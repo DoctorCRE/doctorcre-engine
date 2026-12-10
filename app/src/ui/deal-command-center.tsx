@@ -116,22 +116,26 @@ function useDismiss(open: boolean, setOpen: (open: boolean) => void) {
 
 function Track({
   phases,
+  current,
   selected,
   choose,
   showAll,
 }: {
   phases: PhaseView[];
+  current: TrackPhase;
   selected: TrackPhase;
   choose(key: TrackPhase): void;
   showAll(key: TrackPhase): void;
 }) {
+  const first = Math.max(0, phases.findIndex((phase) => phase.key === current) - 1);
   return (
     <div className="dcc-track" role="tablist" aria-label="Phases">
-      {phases.map((phase) => (
+      {phases.map((phase, index) => (
         <button
           key={phase.key}
           className="dcc-phase"
           data-state={phase.state}
+          data-far={(index < first || index > first + 3) && phase.key !== selected ? "" : undefined}
           type="button"
           role="tab"
           aria-selected={phase.key === selected}
@@ -880,7 +884,13 @@ function CommandCenterView({ input, ports }: { input: CommandCenterInput; ports:
       <div className="dcc-body">
         <section className="dcc-col dcc-plan" aria-label="Deal plan">
           <CriticalDates dates={view.stand.dates} />
-          <Track phases={view.phases} selected={selected} choose={setSelected} showAll={setDrawer} />
+          <Track
+            phases={view.phases}
+            current={view.currentPhase}
+            selected={selected}
+            choose={setSelected}
+            showAll={setDrawer}
+          />
           <Stand view={view} ports={ports} />
           {view.completedStep && <CompletedStep step={view.completedStep} />}
           {phase && <Playbook key={phase.key} phase={phase} ports={ports} canSave={view.canSave} showAll={setDrawer} />}

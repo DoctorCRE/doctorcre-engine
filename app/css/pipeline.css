@@ -126,8 +126,10 @@ body.has-app-layout .pipeline-layout { display: flex; flex: 1; align-items: stre
   #addDealOpen { min-block-size: 44px; }
   /* The phone header keeps Refresh and Recent changes; the sample-data badge shows on wider screens. */
   #deploymentBadge { display: none; }
-  .deals-phase-jump { display: flex; align-items: center; gap: 0; min-block-size: 44px; padding-inline: var(--space-2); overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; box-shadow: inset 0 -1px 0 var(--line-1); background-color: var(--bg-sheet); }
-  .deals-phase-jump .v2-tab { flex: none; gap: 6px; min-block-size: 44px; padding-inline: var(--space-2); color: var(--fg-2); }
+  /* Phase names start on the 16px gutter (12px strip + 4px tab inset) and wrap so every phase reads whole.
+     The phase last jumped to, or the first, is marked; its rule separates the strip from the first lane heading. */
+  .deals-phase-jump { display: flex; flex-wrap: wrap; align-items: center; gap: 0; min-block-size: 44px; padding-inline: var(--space-3) var(--space-1); box-shadow: inset 0 -1px 0 var(--line-1); background-color: var(--bg-sheet); }
+  .deals-phase-jump .v2-tab { flex: none; gap: var(--space-1); min-block-size: 32px; padding-inline: var(--space-1); color: var(--fg-2); }
   .deals-phase-jump .v2-tab:focus-visible { outline-offset: -2px; }
   .deals-phase-jump .v2-tab[aria-current] { color: var(--fg-1); font-weight: var(--font-weight-strong); }
   .kanban > .kanban-column > .v2-lane-heading { position: sticky; inset-block-start: var(--topbar-height); z-index: 1; min-block-size: 36px; padding-inline: var(--space-4); background-color: var(--bg-sheet); color: var(--fg-2); font-size: var(--font-size-small); }
@@ -580,7 +582,7 @@ body.workspace-open #appLayout > #appSheet:has(> .app-layout-tabbar .board-toolb
   .workspace-facts dd, .workspace-facts .workspace-client dd { font-size: var(--font-size-small); line-height: inherit; }
   /* A long client name may take two lines; its link is already a full touch target tall. */
   .workspace-facts .workspace-client dd { white-space: normal; overflow-wrap: anywhere; }
-  #workspaceTabs { flex-wrap: nowrap; max-inline-size: 100%; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
+  #workspaceTabs { flex-wrap: nowrap; max-inline-size: none; margin-inline-start: calc(-1 * var(--space-3)); padding-inline-start: var(--space-3); scroll-padding-inline-start: var(--space-3); overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
 }
 @media (hover: none) and (pointer: coarse) and (max-width: 1023px) {
   .workspace-facts a { display: inline-flex; align-items: center; min-height: max(44px, var(--touch)); }

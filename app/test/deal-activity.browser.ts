@@ -1402,7 +1402,35 @@ test("on a touch screen every Activity control is a 44px target, listed or opene
       assert.ok(await filters.evaluate((strip) => strip.scrollWidth > strip.clientWidth));
       await page.waitForFunction(() => {
         const strip = document.querySelector("#workspace-activity .activity-side > .chip-bar");
-        return strip && getComputedStyle(strip, "::after").display === "block";
+        return strip && getComputedStyle(strip, "::after").display === "grid";
+      });
+      const cap = await filters.evaluate(async (strip) => {
+        await document.fonts.ready;
+        const style = getComputedStyle(strip, "::after");
+        const edge = strip.getBoundingClientRect().right - parseFloat(style.inlineSize);
+        const clipped = [...strip.querySelectorAll(".chip")].flatMap((chip) => {
+          const text = document.createTreeWalker(chip, NodeFilter.SHOW_TEXT).nextNode();
+          if (!text) throw new Error("Filter chip has no label");
+          const range = document.createRange();
+          range.selectNodeContents(text);
+          const { left, right } = range.getBoundingClientRect();
+          return right <= edge + 0.5 || left >= edge - 0.5 ? [] : [text.textContent];
+        });
+        let surface = strip.parentElement;
+        while (surface && getComputedStyle(surface).backgroundColor.endsWith(", 0)")) {
+          surface = surface.parentElement;
+        }
+        if (!surface) throw new Error("Activity filter strip has no surface");
+        return { clipped, fill: style.backgroundColor, surface: getComputedStyle(surface).backgroundColor };
+      });
+      assert.deepEqual(cap.clipped, []);
+      assert.equal(cap.fill, cap.surface);
+      await filters.evaluate((strip) => {
+        strip.scrollLeft = strip.scrollWidth;
+      });
+      await page.waitForFunction(() => {
+        const strip = document.querySelector("#workspace-activity .activity-side > .chip-bar");
+        return strip && getComputedStyle(strip, "::after").display === "none";
       });
     }
     await panel.getByRole("button", { name: "Calls and meetings", exact: true }).tap();

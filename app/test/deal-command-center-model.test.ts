@@ -206,7 +206,7 @@ test("phase track marks done, active and upcoming phases from the deal's phase",
   assert.equal(view.currentPhase, "negotiation");
   assert.equal(view.phases[0]?.meta, "Done Nov 6");
   assert.equal(view.phases[2]?.meta, "Day 14 · 1 of 6");
-  assert.equal(view.phases[3]?.meta, "Starts Dec 21");
+  assert.equal(view.phases[3]?.meta, "Est. Dec 21");
   assert.equal(view.phases[4]?.meta, "Not started");
   assert.equal(view.phases[3]?.startsAfter, "Negotiating");
 });

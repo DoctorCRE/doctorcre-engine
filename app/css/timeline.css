@@ -137,10 +137,6 @@
 @media (max-width: 1300px) { .timeline { --list: 252px; } }
 @media (min-width: 1024px) {
   .deal-plan[data-board] .timeline { --list: 344px; }
-}
-@media (min-width: 1024px) and (max-width: 1300px) {
-  .deal-plan[data-board] { grid-template-columns: 200px minmax(0, 1fr); }
-  .deal-plan[data-board] .timeline { --list: 360px; }
   .deal-plan[data-board] .timeline-group .timeline-label {
     grid-template-columns: 16px minmax(0, 1fr) 20px;
     grid-template-rows: 18px 14px; align-content: center;
@@ -150,7 +146,7 @@
   .deal-plan[data-board] .timeline-group .timeline-when { line-height: 14px; }
   .deal-plan[data-board] .timeline-group .timeline-owner { grid-column: 3; grid-row: 1 / -1; }
 }
-@media (max-width: 760px), (min-width: 1024px) and (max-width: 1300px) {
+@media (max-width: 760px), (min-width: 1024px) {
   .deal-plan[data-board] .timeline-group .timeline-label { display: grid; }
   .deal-plan[data-board] .timeline-group-title { display: contents; }
   .deal-plan[data-board] .timeline-group-title > .timeline-name { grid-row: 1; }
@@ -212,6 +208,9 @@
 .deal-plan-list small { color: var(--fg-3); white-space: nowrap; }
 .deal-plan-list span > small { display: block; overflow: hidden; text-overflow: ellipsis; }
 .deal-plan-list button i { width: 8px; height: 8px; flex: none; transform: rotate(45deg); border-radius: var(--radius-1); background: var(--phase-closing); }
+.deal-plan[data-board] .deal-plan-list button { align-items: baseline; }
+.deal-plan[data-board] .deal-plan-list button > i { align-self: flex-start; margin-block-start: 6px; }
+.deal-plan[data-board] .deal-plan-list button > span { white-space: normal; overflow-wrap: break-word; }
 .deal-plan-gap { margin: 0; padding: var(--space-1) var(--space-2); overflow-wrap: anywhere; }
 .deal-plan-list p, .deal-plan-footer, .deal-plan-gap { color: var(--fg-3); font-size: var(--font-size-small); }
 .app-layout-main .deal-plan-footer { display: flex; align-items: center; gap: 12px; min-height: 30px; padding: 0 12px; }
@@ -324,7 +323,8 @@
   #boardTimelineTools .timeline-zoom button { min-block-size: var(--touch); }
 }
 @media (max-width: 760px) {
-  #boardTimeline:not([hidden]) { height: max(320px, calc(100dvh - var(--layout-bottom, 56px) - 208px)); }
+  /* The toolbar takes 208px. Reserve another 24px so the legend clears the bottom menu. */
+  #boardTimeline:not([hidden]) { height: max(320px, calc(100dvh - var(--layout-bottom, 56px) - 232px)); }
 }
 #workspace-plan .timeline :is(.timeline-name, .timeline-label, .timeline-bar, .timeline-date-mark) { min-height: 0; min-width: 0; }
 

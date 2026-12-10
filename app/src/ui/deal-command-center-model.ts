@@ -403,7 +403,7 @@ function phaseMeta(key: TrackPhase, state: PhaseView["state"], plan: Plan | null
     const day = span?.from_on ? `Day ${daysUntil(today, span.from_on) + 1}` : null;
     return [day, counts].filter(Boolean).join(" · ") || "In progress";
   }
-  return span?.expected_from_on ? `Starts ${dayText(span.expected_from_on, today)}` : "Not started";
+  return span?.expected_from_on ? `Est. ${dayText(span.expected_from_on, today)}` : "Not started";
 }
 
 function phases(input: CommandCenterInput, plan: Plan | null): PhaseView[] {

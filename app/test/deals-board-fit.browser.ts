@@ -53,7 +53,7 @@ const accounts = Array.from({ length: 9 }, (_, n) => ({
   parked_deals: n % 2,
 }));
 
-async function openBoard(page: Page, view: "board" | "list" | "national" = "board") {
+async function openBoard(page: Page, view: "board" | "list" | "national" = "board", board = { deals, prospects }) {
   const session = { actor: { slug: "joe" }, csrf_token: "synthetic-joe" };
   const env = {
     GIT_SHA: "0".repeat(40),
@@ -64,11 +64,11 @@ async function openBoard(page: Page, view: "board" | "list" | "national" = "boar
         const path = new URL(request.url).pathname;
         if (path === "/auth/session") return Response.json(session);
         return path.endsWith("/prospects")
-          ? Response.json({ count: prospects.length, prospects })
+          ? Response.json({ count: board.prospects.length, prospects: board.prospects })
           : Response.json({
               schema_version: "local-deals-board.v2",
               actor: "joe",
-              deals,
+              deals: board.deals,
               closed_deals: [],
               lost_deals: [],
               accounts,
@@ -295,6 +295,41 @@ test("narrow computer screens slide the board sideways before a lane heading or 
         { clippedHeadings: [], overflowingPills: 0, page: 0, pageSideways: 0, main: 0 },
         JSON.stringify(fit),
       );
+    });
+});
+
+test("the phone phase strip fits seven phases in two rows", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const board = { deals: deals.slice(0, 16), prospects: [] };
+  for (const theme of ["light", "dark"] as const)
+    await t.test(theme, async (t) => {
+      const context = await browser.newContext({
+        viewport: { width: 390, height: 844 },
+        hasTouch: true,
+        isMobile: true,
+      });
+      t.after(() => context.close());
+      await context.addInitScript((theme) => localStorage.setItem("dealroom-theme", theme), theme);
+      const page = await context.newPage();
+      const server = await openBoard(page, "board", board);
+      t.after(() => server.close());
+      const tabs = page.locator(".deals-phase-jump [data-jump-phase]:not([hidden])");
+      const layout = await tabs.evaluateAll(async (tabs) => {
+        await document.fonts.ready;
+        const boxes = tabs.map((tab) => tab.getBoundingClientRect());
+        return {
+          rows: new Set(boxes.map((box) => Math.round(box.top))).size,
+          fullSize: boxes.every((box) => box.width >= 44 && box.height >= 44),
+          labelLeft: tabs[0]?.querySelector("span")?.getBoundingClientRect().left,
+          count: boxes.length,
+        };
+      });
+      assert.equal(layout.count, 7);
+      assert.equal(layout.rows, 2);
+      assert.ok(layout.fullSize);
+      assert.ok(layout.labelLeft !== undefined && Math.abs(layout.labelLeft - 16) <= 0.5);
+      assert.ok((await sidewaysFit(page)).page);
     });
 });
 

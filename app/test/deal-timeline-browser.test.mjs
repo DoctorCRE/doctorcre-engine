@@ -790,7 +790,8 @@ for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[390,844,tr
  await page.evaluate(async ({planPhase,planRows,longDealName,practiceNames})=>{
   const {state}=await import('/js/pipeline.js');
   const get=state.client.getBoard.bind(state.client);
-  const timeline={phase_spans:[planPhase],rows:planRows,arrows:[],dates:[],at_risk_count:0,expected_signing_on:'2026-10-17',stale:null};
+  const dates=[{kind:'critical_date',id:'loi',phase:null,label:'LOI response deadline',on:'2026-10-20',status:'open',at_risk:false}];
+  const timeline={phase_spans:[planPhase],rows:planRows,arrows:[],dates,at_risk_count:0,expected_signing_on:'2026-10-22',stale:null};
   state.client.getBoard=async (...args)=>{
     const board=await get(...args);
     const rows=board.deals.filter(row=>row.id==='d14').map(row=>({...row,name:longDealName,short_name:null,owner:'dell',timeline}));
@@ -809,8 +810,26 @@ for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[390,844,tr
  assert.equal(await groups.count(),24);
  const practiceLabels=groups.locator('.timeline-name').filter({hasText:/^(Brookside Family Practice Renewal|Meadowbrook Family Practice Expansion|Stonebridge Orthodontics Expansion)$/});
  assert.equal(await practiceLabels.count(),3);
- if(width===1280) assert.deepEqual(await practiceLabels.evaluateAll(nodes=>nodes.filter(node=>node.scrollWidth>node.clientWidth).map(node=>node.textContent)),[]);
+ if(!touch) {
+  assert.deepEqual(await practiceLabels.evaluateAll(nodes=>nodes.filter(node=>node.scrollWidth>node.clientWidth).map(node=>node.textContent)),[]);
+  const milestones=chart.locator('.deal-plan-list li button > span');
+  assert.ok(await milestones.filter({hasText:'LOI response deadline'}).count()>0);
+  assert.deepEqual(await milestones.evaluateAll(nodes=>nodes.filter(node=>node.scrollWidth>node.clientWidth).map(node=>node.textContent)),[]);
+  const count=chart.locator('.deal-plan-count');
+  assert.equal(await count.count(),0);
+  const mine=chart.getByRole('button',{name:/^My deals/});
+  await mine.click();
+  const shown=await groups.count();
+  assert.ok(shown>0 && shown<24);
+  assert.equal(await count.innerText(),`${shown} of 24 open deals`);
+  await mine.click();
+  assert.equal(await groups.count(),24);
+ }
  if(touch) {
+  const footer=await chart.locator('.deal-plan-footer').boundingBox();
+  const nav=await page.locator('.app-phone-navigation').boundingBox();
+  assert.ok(footer.y+footer.height<=nav.y-8,`legend ends ${footer.y+footer.height-nav.y}px below the menu top`);
+  assert.equal(Math.round((await groups.first().boundingBox()).height),88);
   assert.deepEqual(await practiceLabels.locator('.timeline-name-text').evaluateAll(nodes=>nodes.filter(node=>node.scrollHeight>node.clientHeight+1).map(node=>node.textContent)),[]);
   const primary=chart.getByRole('link',{name:longDealName,exact:true});
   const name=primary.locator('.timeline-name-text');

@@ -245,14 +245,15 @@
   #workspace-activity > .workspace-tab-heading > h2 { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   #workspace-activity > .deal-activity > .activity-side > .chip-bar {
     grid-area: 1 / 1 / 2 / 3; flex-wrap: nowrap; overflow: auto hidden; scrollbar-width: none; overscroll-behavior-x: contain;
-    scroll-snap-type: x proximity; scroll-padding-inline: var(--space-1); container-type: scroll-state;
+    scroll-snap-type: x proximity; scroll-padding-inline: var(--space-1) var(--space-5); container-type: scroll-state;
   }
   #workspace-activity > .deal-activity > .activity-side > .chip-bar::after {
-    content: ""; position: sticky; inset-inline-end: 0; z-index: 1; display: none; flex: none; align-self: stretch;
-    inline-size: 0; margin-inline-start: -1px; border-inline-end: 1px solid var(--fg-3);
+    content: "›" / ""; position: sticky; inset-inline-end: 0; z-index: 1; display: none; flex: none; align-self: stretch;
+    place-items: center; inline-size: var(--space-5); margin-inline-start: calc(-1 * var(--space-5));
+    background-color: var(--bg-sheet); color: var(--fg-3); font-size: var(--font-size-body);
   }
   @container scroll-state(scrollable: inline-end) {
-    #workspace-activity > .deal-activity > .activity-side > .chip-bar::after { display: block; }
+    #workspace-activity > .deal-activity > .activity-side > .chip-bar::after { display: grid; }
   }
   #workspace-activity .chip-bar::-webkit-scrollbar { display: none; }
   #workspace-activity .chip-bar > .chip { padding-inline: 6px; scroll-snap-align: start; }

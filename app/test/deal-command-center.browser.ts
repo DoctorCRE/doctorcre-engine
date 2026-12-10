@@ -18,6 +18,7 @@ const diligenceDeal = id(0xd401);
 const bareDeal = id(0xd402);
 const todoDeal = id(0xd403);
 const workflowDeal = id(0xd404);
+const negotiatingDeal = id(0xd405);
 const stepId = id(0xa400);
 
 const todo = (key: string, phase: string, label: string, state: "finished" | "current" | "expected", n: number) =>
@@ -259,6 +260,80 @@ function detail(dealId: string, phase: "site_selection" | "due_diligence") {
   };
 }
 
+function negotiating() {
+  const read = detail(negotiatingDeal, "site_selection");
+  const next_actions = [
+    {
+      ...read.next_actions[0],
+      id: id(0xa401),
+      owner: "joe",
+      description: "Send the counter on Building A to the landlord's broker",
+      display_instruction: "Hold rent at $31.50 and ask for a third free month in place of more build-out.",
+      due_on: "2026-12-04",
+    },
+    {
+      ...read.next_actions[0],
+      id: id(0xa402),
+      owner: "dell",
+      description: "Confirm the build-out scope with the general contractor",
+      display_instruction: undefined,
+      due_on: "2026-12-11",
+    },
+    {
+      ...read.next_actions[0],
+      id: id(0xa403),
+      owner: "joe",
+      description: "Review the attorney's comments on the lease draft",
+      display_instruction: undefined,
+      due_on: "2026-12-16",
+    },
+  ].map((action) => ({ ...action, display_title: action.description }));
+  return {
+    ...read,
+    phase: "negotiation",
+    name: "Example Pediatric Dentistry Relocation",
+    vitals: {
+      target_size_min_sf: 3200,
+      target_size_max_sf: 3800,
+      target_move_in_on: "2027-05-01",
+      estimated_fee: 48500,
+    },
+    deal_summary: {
+      waiting_on: { role: "Landlord's broker", name: "Example Elena Agent", reason: "Answer on the free-rent counter" },
+      open_issues: ["Counter on Building A is past due", "Build-out scope needs the contractor's sign-off"],
+      updated_at: "2026-12-06T15:00:00Z",
+    },
+    next_actions,
+    plan: {
+      ...read.plan,
+      phases: [
+        { phase: "research", from_on: "2026-10-06", to_on: "2026-10-24" },
+        { phase: "site_selection", from_on: "2026-10-24", to_on: "2026-11-21" },
+        { phase: "negotiation", from_on: "2026-11-21", to_on: null },
+        { phase: "legal", expected_from_on: "2026-12-23" },
+      ],
+      rows: [
+        ...phaseTodos(
+          "negotiation",
+          ["Example letter of intent", "Example counter reviewed", "Example final terms"],
+          1,
+        ),
+        ...next_actions.map((action) => ({
+          kind: "step",
+          id: `step:${action.id}`,
+          phase: "negotiation",
+          owner: action.owner,
+          from_on: "2026-12-01",
+          to_on: action.due_on,
+          state: "open",
+          done_on: null,
+        })),
+        ...read.plan.rows.filter((row) => row.kind === "critical_date"),
+      ],
+    },
+  };
+}
+
 /** A deal led by a workflow to-do, with no partner step; `workflow` makes that to-do's card openable. */
 function todoLed(dealId: string, workflow: boolean) {
   const read = detail(dealId, "due_diligence");
@@ -331,6 +406,7 @@ async function openDeal(
     [bareDeal, bare],
     [todoDeal, () => todoLed(todoDeal, false)],
     [workflowDeal, () => todoLed(workflowDeal, true)],
+    [negotiatingDeal, negotiating],
   ]);
   const env = {
     GIT_SHA: "0".repeat(40),
@@ -572,6 +648,45 @@ test("the deal header's tabs, facts and signing date never overlap, with all six
       });
 });
 
+test("the open step's actions fit above the pane edge on a short laptop", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const [width, height, theme] of [
+    [1280, 640, "dark"],
+    [1280, 640, "light"],
+    [1440, 900, "dark"],
+  ] as const)
+    await t.test(`${width}x${height} ${theme}`, async (t) => {
+      const { page, errors } = await openDeal(t, browser, negotiatingDeal, { width, height, theme });
+      const plan = page.locator(".dcc-col.dcc-plan");
+      const active = plan.locator('.dcc-step[data-state="active"]');
+      const bottom = await plan.evaluate((column) => column.getBoundingClientRect().bottom);
+      assert.equal(await plan.evaluate((column) => column.scrollTop), 0);
+      for (const name of ["Draft email", "Log update", "Mark done"]) {
+        const action = active.getByRole("button", { name, exact: true });
+        const actionBottom = await action.evaluate((button) => button.getBoundingClientRect().bottom);
+        assert.ok(actionBottom <= bottom, `${name} ends ${actionBottom - bottom}px below the pane`);
+      }
+      const titleTop = await active.locator(".dcc-strong").evaluate((title) => title.getBoundingClientRect().top);
+      const dueTop = await active.locator(".dcc-due").evaluate((due) => due.getBoundingClientRect().top);
+      assert.ok(Math.abs(titleTop - dueTop) <= 4, "the owner and due date share the title row");
+      if (width === 1440) {
+        const nextMove = await active.locator(".dcc-next dd").evaluate((text) => ({
+          rects: text.getClientRects().length,
+          height: text.scrollHeight,
+          line: parseFloat(getComputedStyle(text).lineHeight),
+        }));
+        assert.equal(nextMove.rects, 1);
+        assert.ok(nextMove.height <= nextMove.line * 1.5);
+      }
+      const forecast = page.getByRole("tab", { name: /^Legal/ }).locator(".dcc-phase-meta");
+      await expect(forecast).toHaveText("Est. Dec 23");
+      assert.ok(await forecast.evaluate((text) => text.scrollWidth <= text.clientWidth));
+      assert.deepEqual(await overflow(page, { columns: false }), { vertical: 0, horizontal: 0 });
+      assert.deepEqual(errors, []);
+    });
+});
+
 test("on a phone the Command Center stacks in one column with no sideways scroll", async (t) => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
@@ -599,6 +714,27 @@ test("on a phone the Command Center stacks in one column with no sideways scroll
       await page.screenshot({ path: `${shots}/phone-${theme}.png`, fullPage: true });
       assert.deepEqual(errors, []);
     });
+  await t.test("Negotiating phase path", async (t) => {
+    const { page, errors } = await openDeal(t, browser, negotiatingDeal, { width: 390, height: 844, touch: true });
+    const phases = page.getByRole("tablist", { name: "Phases" });
+    await expect(phases.getByRole("tab").locator(".dcc-phase-name")).toHaveText([
+      "Site Selection",
+      "Negotiating",
+      "Legal",
+      "Due Diligence",
+    ]);
+    await phases.getByRole("tab", { name: /^Negotiating/ }).tap();
+    const sheet = page.getByRole("dialog", { name: "Playbook steps" });
+    await expect(sheet.getByRole("heading", { name: /^Research/ })).toBeVisible();
+    await sheet.getByRole("button", { name: "Close", exact: true }).tap();
+    assert.equal((await overflow(page)).horizontal, 0);
+    const record = page.locator("#recordPanel");
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      assert.ok(await record.evaluate((panel) => panel.scrollWidth <= panel.clientWidth), `${width}px record panel`);
+    }
+    assert.deepEqual(errors, []);
+  });
 });
 
 test("a read without plan, people or offers still shows a calm Command Center", async (t) => {
