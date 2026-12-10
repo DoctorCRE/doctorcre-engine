@@ -1,6 +1,8 @@
-import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
+import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type CSSProperties, type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
+import { z } from "zod";
 import {
   type AskDocSkill,
   type CommandCenter,
@@ -13,7 +15,8 @@ import {
   type StepView,
   type TrackPhase,
 } from "./deal-command-center-model.ts";
-import { docQuestionDraft } from "./device-text.ts";
+import { deviceTextDraft, docQuestionDraft } from "./device-text.ts";
+import { DocMarkdown, sourceLinks } from "./doc-markdown.tsx";
 
 /** Types a question into Ask Doc's composer under the deal, for the partner to send. */
 export function writeDealQuestion(actor: string, dealId: string, question: string) {
@@ -29,7 +32,8 @@ export type CommandCenterPorts = {
   reviewSuggestions(): void;
   /** Present only where call review is available. */
   reviewCalls?: () => void;
-  askDoc(prompt: string, skill?: AskDocSkill): void;
+  /** A skill opens Ask Doc itself; any other question opens Doc beside the deal, sent at once only when `send` is set. */
+  askDoc(prompt: string, options?: { skill?: AskDocSkill; send?: boolean }): void;
   addNote(): void;
   parkDeal(): void;
   openProperty(propertyId: string): void;
@@ -110,10 +114,12 @@ function Track({
   phases,
   selected,
   choose,
+  showAll,
 }: {
   phases: PhaseView[];
   selected: TrackPhase;
   choose(key: TrackPhase): void;
+  showAll(key: TrackPhase): void;
 }) {
   return (
     <div className="dcc-track" role="tablist" aria-label="Phases">
@@ -127,7 +133,8 @@ function Track({
           aria-selected={phase.key === selected}
           aria-controls="dcc-playbook"
           style={phaseStyle(phase.key)}
-          onClick={() => choose(phase.key)}
+          title={phase.key === selected ? `Show every ${phase.name} step` : undefined}
+          onClick={() => (phase.key === selected ? showAll(phase.key) : choose(phase.key))}
         >
           <span className="dcc-phase-bar" />
           <span className="dcc-phase-name">{phase.name}</span>
@@ -146,7 +153,8 @@ function Track({
 }
 
 function Stand({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts }) {
-  const { headline, summary, waitingOn, openIssues, updated, vitals, ballInCourt, dates, suggested } = view.stand;
+  const { nextSteps, lastNote, context, waitingOn, openIssues, updated, vitals, ballInCourt, dates, suggested } =
+    view.stand;
   const waitingText = waitingOn && [waitingOn.role, waitingOn.reason].filter(Boolean).join(" · ");
   return (
     <section className="dcc-panel dcc-stand" aria-labelledby="dcc-stand-heading">
@@ -171,14 +179,32 @@ function Stand({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts
             Edit details
           </button>
         </div>
-        {headline && (
-          <p className="dcc-headline" title={headline}>
-            {headline}
-          </p>
-        )}
-        <p className="dcc-summary" data-brief={headline ? "" : undefined} title={summary}>
-          {summary}
-        </p>
+        <dl className="dcc-lines">
+          <div>
+            <dt>Next steps</dt>
+            <dd>
+              {nextSteps.length ? (
+                <ul>
+                  {nextSteps.map((line) => (
+                    <li key={line}>{line}</li>
+                  ))}
+                </ul>
+              ) : (
+                <span className="dcc-quiet">No open step recorded</span>
+              )}
+            </dd>
+          </div>
+          <div>
+            <dt>Last note</dt>
+            <dd title={lastNote ?? undefined}>{lastNote ?? <span className="dcc-quiet">Nothing recorded yet</span>}</dd>
+          </div>
+          {context && (
+            <div>
+              <dt>Context</dt>
+              <dd title={context}>{context}</dd>
+            </div>
+          )}
+        </dl>
         {openIssues.length > 0 && (
           <ul className="dcc-issues" aria-label="Open issues">
             {openIssues.map((issue) => (
@@ -192,18 +218,23 @@ function Stand({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts
           {waitingOn && (
             <span className="dcc-court" title={waitingText ? `${waitingOn.name} · ${waitingText}` : waitingOn.name}>
               <Icon name="clock" />
-              Waiting on · <b>{waitingOn.name}</b>
+              Waiting on <b>{waitingOn.name}</b>
               {waitingText && <span className="dcc-court-why"> · {waitingText}</span>}
             </span>
           )}
           {ballInCourt && (
             <span className="dcc-court">
               <Icon name="clock" />
-              Ball in court · <b>{ballInCourt}</b>
+              Ball with <b>{ballInCourt}</b>
             </span>
           )}
           {suggested > 0 && (
-            <button className="dcc-court dcc-suggested" type="button" onClick={ports.reviewSuggestions}>
+            <button
+              className="dcc-court dcc-suggested"
+              type="button"
+              aria-haspopup="dialog"
+              onClick={ports.reviewSuggestions}
+            >
               <Icon name="spark" />
               Review {plural(suggested, "suggested step")}
             </button>
@@ -321,7 +352,17 @@ function Skipped({ steps }: { steps: StepView[] }) {
   );
 }
 
-function Playbook({ phase, ports, canSave }: { phase: PhaseView; ports: CommandCenterPorts; canSave: boolean }) {
+function Playbook({
+  phase,
+  ports,
+  canSave,
+  showAll,
+}: {
+  phase: PhaseView;
+  ports: CommandCenterPorts;
+  canSave: boolean;
+  showAll(key: TrackPhase): void;
+}) {
   const [showDone, setShowDone] = useState(false);
   const back = useRef<HTMLButtonElement>(null);
   const listing = showDone && phase.done.length > 0;
@@ -357,7 +398,7 @@ function Playbook({ phase, ports, canSave }: { phase: PhaseView; ports: CommandC
             </li>
           ))}
         </ul>
-        {phase.more > 0 && <p className="dcc-later">+{plural(phase.more, "more step")} in this phase</p>}
+        {phase.more > 0 && <MoreSteps phase={phase} showAll={showAll} />}
         {!phase.active && !phase.upcoming.length && <p className="dcc-empty">No steps recorded for this phase yet.</p>}
       </>
     );
@@ -390,7 +431,7 @@ function Playbook({ phase, ports, canSave }: { phase: PhaseView; ports: CommandC
             </li>
           ))}
         </ul>
-        {phase.more > 0 && <p className="dcc-later">+{plural(phase.more, "more step")} later</p>}
+        {phase.more > 0 && <MoreSteps phase={phase} showAll={showAll} />}
         {!latest && !phase.active && !phase.upcoming.length && (
           <p className="dcc-empty">No steps recorded for this phase.</p>
         )}
@@ -406,7 +447,12 @@ function Playbook({ phase, ports, canSave }: { phase: PhaseView; ports: CommandC
       style={phaseStyle(phase.key)}
     >
       <div className="dcc-panel-head">
-        <h2 id="dcc-playbook-heading">{phase.name} playbook</h2>
+        <h2 id="dcc-playbook-heading">
+          <button className="dcc-head-button" type="button" aria-haspopup="dialog" onClick={() => showAll(phase.key)}>
+            {phase.name} playbook
+            <Icon name="chevron" />
+          </button>
+        </h2>
         {phase.total > 0 && (
           <span className="dcc-caption">
             {phase.done.length} of {phase.total} done
@@ -425,6 +471,93 @@ function Playbook({ phase, ports, canSave }: { phase: PhaseView; ports: CommandC
       {body}
       {!listing && <Skipped steps={phase.skipped} />}
     </section>
+  );
+}
+
+function MoreSteps({ phase, showAll }: { phase: PhaseView; showAll(key: TrackPhase): void }) {
+  return (
+    <button className="dcc-later" type="button" aria-haspopup="dialog" onClick={() => showAll(phase.key)}>
+      +{plural(phase.more, "more step")}
+    </button>
+  );
+}
+
+function DrawerStep({ step, state }: { step: StepView; state: "done" | "active" | "open" | "skipped" }) {
+  const note =
+    state === "done"
+      ? step.proof
+      : state === "skipped"
+        ? step.skipReason
+        : [step.owner, step.due].filter(Boolean).join(" · ");
+  return (
+    <li
+      className="dcc-step"
+      data-state={state === "active" || state === "done" ? state : undefined}
+      data-skipped={state === "skipped" || undefined}
+    >
+      {state === "done" ? <StepMark /> : <span className="dcc-mark" />}
+      <span className="dcc-step-title" title={step.title}>
+        {step.title}
+        {state === "skipped" && <span className="sr-only"> (not needed)</span>}
+      </span>
+      <span className="dcc-due" data-overdue={(state !== "done" && step.overdue) || undefined}>
+        {note}
+      </span>
+    </li>
+  );
+}
+
+/** Every phase's steps in one scrolling sheet, so the Overview itself never has to scroll to show them. */
+function StepsDrawer({ phases, focus, close }: { phases: PhaseView[]; focus: TrackPhase | null; close(): void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const sheet = dialog.current;
+    if (!sheet || focus === null) return;
+    if (!sheet.open) sheet.showModal();
+    sheet.querySelector(`[data-phase="${focus}"]`)?.scrollIntoView({ block: "start" });
+  }, [focus]);
+  return (
+    <dialog ref={dialog} className="dcc-drawer" aria-labelledby="dcc-drawer-heading" onClose={close}>
+      <header className="dcc-drawer-head">
+        <h2 id="dcc-drawer-heading">Playbook steps</h2>
+        <button className="btn btn-quiet" type="button" onClick={() => dialog.current?.close()}>
+          Close
+        </button>
+      </header>
+      <div className="dcc-drawer-body">
+        {focus !== null &&
+          phases.map((phase) => (
+            <section
+              key={phase.key}
+              className="dcc-drawer-phase"
+              data-phase={phase.key}
+              aria-labelledby={`dcc-drawer-${phase.key}`}
+              style={phaseStyle(phase.key)}
+            >
+              <h3 id={`dcc-drawer-${phase.key}`}>
+                {phase.name}
+                <span className="dcc-caption">{phase.meta}</span>
+              </h3>
+              {phase.total + phase.skipped.length > 0 ? (
+                <ul className="dcc-steps">
+                  {phase.done.map((step) => (
+                    <DrawerStep key={step.id} step={step} state="done" />
+                  ))}
+                  {phase.active && <DrawerStep step={phase.active} state="active" />}
+                  {phase.open.map((step) => (
+                    <DrawerStep key={step.id} step={step} state="open" />
+                  ))}
+                  {phase.skipped.map((step) => (
+                    <DrawerStep key={step.id} step={step} state="skipped" />
+                  ))}
+                </ul>
+              ) : (
+                <p className="dcc-empty">No steps recorded for this phase.</p>
+              )}
+            </section>
+          ))}
+      </div>
+    </dialog>
   );
 }
 
@@ -456,7 +589,7 @@ function EmptyTabs({ view, ports }: { view: CommandCenter; ports: CommandCenterP
 }
 
 function Properties({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts }) {
-  const { cards, more, summary, canCompare } = view.properties;
+  const { cards, summary, canCompare } = view.properties;
   // With nothing linked, the panel is one line so the plan keeps the room.
   if (!cards.length)
     return (
@@ -472,12 +605,7 @@ function Properties({ view, ports }: { view: CommandCenter; ports: CommandCenter
     <section className="dcc-panel" aria-labelledby="dcc-properties-heading">
       <div className="dcc-panel-head">
         <h2 id="dcc-properties-heading">Properties and offers</h2>
-        {summary && (
-          <span className="dcc-caption">
-            {summary}
-            {more > 0 && ` · ${more} not shown`}
-          </span>
-        )}
+        {summary && <span className="dcc-caption">{summary}</span>}
         <EmptyTabs view={view} ports={ports} />
         {canCompare && (
           <button className="dcc-link" type="button" onClick={ports.compareOffers}>
@@ -533,13 +661,25 @@ function ContactRow({ contact }: { contact: ContactView }) {
       </div>
       <div className="dcc-ways">
         {contact.phone && (
-          <a className="dcc-way" href={`tel:${contact.phone}`}>
+          <a
+            className="dcc-way"
+            href={`tel:${contact.phone}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label={`Call ${contact.name} (opens your phone app)`}
+          >
             <Icon name="phone" />
             Call
           </a>
         )}
         {contact.email && (
-          <a className="dcc-way" href={`mailto:${contact.email}`}>
+          <a
+            className="dcc-way"
+            href={`mailto:${contact.email}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label={`Email ${contact.name} (opens your mail app)`}
+          >
             <Icon name="mail" />
             Email
           </a>
@@ -552,8 +692,8 @@ function ContactRow({ contact }: { contact: ContactView }) {
 function Contacts({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts }) {
   const { shown, rest } = view.contacts;
   const [open, setOpen] = useState(false);
-  const wrap = useDismiss(open, setOpen);
   const total = shown.length + rest.length;
+  const people = open ? [...shown, ...rest] : shown;
   return (
     <section className={total ? "dcc-panel" : "dcc-panel dcc-compact"} aria-labelledby="dcc-contacts-heading">
       <div className="dcc-panel-head">
@@ -569,32 +709,57 @@ function Contacts({ view, ports }: { view: CommandCenter; ports: CommandCenterPo
           Add
         </button>
       </div>
-      {shown.length > 0 && (
-        <ul className="dcc-contacts">
-          {shown.map((contact) => (
+      {people.length > 0 && (
+        <ul className="dcc-contacts" id="dcc-contact-list">
+          {people.map((contact) => (
             <ContactRow key={`${contact.name}|${contact.role}`} contact={contact} />
           ))}
         </ul>
       )}
       {rest.length > 0 && (
-        <div className="dcc-popover-wrap" ref={wrap}>
-          <button
-            className="dcc-more"
-            type="button"
-            aria-expanded={open}
-            aria-controls="dcc-more-contacts"
-            onClick={() => setOpen(!open)}
-          >
-            +{rest.length} more
-          </button>
-          <ul className="dcc-popover dcc-contacts" id="dcc-more-contacts" hidden={!open}>
-            {rest.map((contact) => (
-              <ContactRow key={`${contact.name}|${contact.role}`} contact={contact} />
-            ))}
-          </ul>
-        </div>
+        <button
+          className="dcc-more"
+          type="button"
+          aria-expanded={open}
+          aria-controls="dcc-contact-list"
+          onClick={() => setOpen(!open)}
+        >
+          {open ? "Show fewer" : `+${rest.length} more`}
+        </button>
       )}
     </section>
+  );
+}
+
+/** Ask Doc in place: a question that fits the deal waits typed in, and asking opens Doc beside the deal. */
+function AskDocBox({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const question = draft ?? view.askPrompt;
+  const ask = (event: FormEvent) => {
+    event.preventDefault();
+    const text = question.trim();
+    if (!text) return;
+    ports.askDoc(text, { send: true });
+    setDraft(null);
+  };
+  return (
+    <form className="dcc-ask" onSubmit={ask}>
+      <label htmlFor="dcc-ask-question">Ask Doc about this deal</label>
+      <div className="dcc-ask-row">
+        <input
+          id="dcc-ask-question"
+          type="text"
+          value={question}
+          maxLength={2000}
+          autoComplete="off"
+          onChange={(event) => setDraft(event.target.value)}
+        />
+        <button className="btn btn-primary" type="submit" disabled={!question.trim()}>
+          <Icon name="spark" />
+          Ask
+        </button>
+      </div>
+    </form>
   );
 }
 
@@ -608,8 +773,14 @@ function Rail({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts 
   return (
     <aside className="dcc-col" aria-label="Deal context">
       <section className="dcc-panel dcc-quick" aria-label="Quick actions">
+        <AskDocBox view={view} ports={ports} />
         {view.askDoc.map(({ label, prompt, skill }) =>
-          chip("spark", label, () => ports.askDoc(prompt, skill), `Ask Doc about ${view.dealName}: ${prompt}`),
+          chip(
+            "spark",
+            label,
+            () => ports.askDoc(prompt, skill ? { skill } : undefined),
+            `Ask Doc about ${view.dealName}: ${prompt}`,
+          ),
         )}
         {chip("mail", "Draft email", () => ports.draftEmail(null))}
         {chip("note", "Add note", ports.addNote)}
@@ -662,19 +833,21 @@ function CommandCenterView({ input, ports }: { input: CommandCenterInput; ports:
     setShownFor(view.currentPhase);
     setSelected(view.currentPhase);
   }
+  const [drawer, setDrawer] = useState<TrackPhase | null>(null);
   const phase = view.phases.find((entry) => entry.key === selected) ?? view.phases[0];
   return (
     <div className="dcc">
       <div className="dcc-body">
         <section className="dcc-col" aria-label="Deal plan">
-          <Track phases={view.phases} selected={selected} choose={setSelected} />
+          <Track phases={view.phases} selected={selected} choose={setSelected} showAll={setDrawer} />
           <Stand view={view} ports={ports} />
           {view.completedStep && <CompletedStep step={view.completedStep} />}
-          {phase && <Playbook key={phase.key} phase={phase} ports={ports} canSave={view.canSave} />}
+          {phase && <Playbook key={phase.key} phase={phase} ports={ports} canSave={view.canSave} showAll={setDrawer} />}
           <Properties view={view} ports={ports} />
         </section>
         <Rail view={view} ports={ports} />
       </div>
+      <StepsDrawer phases={view.phases} focus={drawer} close={() => setDrawer(null)} />
     </div>
   );
 }
@@ -687,6 +860,290 @@ export function mountDealCommandCenter(host: HTMLElement, ports: CommandCenterPo
     },
     dispose() {
       root.unmount();
+    },
+  };
+}
+
+const docApi = "/api/engine/doc";
+
+/** The page's signed-in fetch, its partner, and whether Ask Doc links keep the live mode. */
+export type DealDocPorts = {
+  request(path: string, init?: RequestInit): Promise<Response>;
+  actor(): string | null;
+  live: boolean;
+  onClose(): void;
+};
+export type DealDocAsk = { deal: { id: string; name: string }; question: string; send: boolean; key: number };
+
+const turn = z.object({
+  id: z.string(),
+  question: z.string(),
+  state: z.enum(["queued", "working", "waiting", "failed", "answered", "cancelled"]),
+  answer: z
+    .object({
+      text: z.string().nullable(),
+      sources: z.array(z.object({ href: z.string().nullable().catch(null) })).catch([]),
+      proposal: z.unknown().optional(),
+    })
+    .loose()
+    .nullable()
+    .catch(null),
+  confirmation: z.unknown().optional(),
+  email_draft: z.unknown().optional(),
+  approval: z.unknown().optional(),
+  progress: z.object({ text: z.string() }).loose().nullish(),
+  failure_reason: z.string().nullish(),
+  waiting_reason: z.string().nullish(),
+});
+type Turn = z.infer<typeof turn>;
+const conversation = z.object({ turns: z.array(turn) });
+const sent = z.object({ conversation_id: z.string(), turn });
+
+class ChatGone extends Error {}
+
+async function docJson<T>(ports: DealDocPorts, path: string, schema: z.ZodType<T>, init?: RequestInit): Promise<T> {
+  const response = await ports.request(docApi + path, init);
+  if (response.status === 404) throw new ChatGone();
+  if (!response.ok) throw Error(`Doc request failed (${response.status})`);
+  return schema.parse(await response.json());
+}
+
+const working = (turns: readonly Turn[]) => turns.some(({ state }) => state === "queued" || state === "working");
+/** The deal's open Doc chat on this device, so asking again continues it. */
+const dealChat = (actor: string, deal: string) => deviceTextDraft(actor, "deal-doc-chat", deal);
+
+function fullHref(deal: string, chat: string | null, live: boolean) {
+  const query = new URLSearchParams(chat ? { id: chat } : { deal });
+  if (live) query.set("mode", "live");
+  return `/doc-chats?${query}`;
+}
+
+/** Whether Doc left something only the full Ask Doc screen can finish, such as a proposal or a draft to review. */
+const needsFullScreen = (entry: Turn) =>
+  Boolean(entry.answer?.proposal || entry.confirmation || entry.email_draft || entry.approval);
+
+function turnStatus(entry: Turn) {
+  if (entry.state === "failed") return entry.failure_reason || "Doc couldn’t answer. Ask again.";
+  if (entry.state === "cancelled") return "Stopped.";
+  if (entry.state === "waiting") return entry.waiting_reason || "Doc is waiting. Open Ask Doc to continue.";
+  return entry.progress?.text || "Doc is working…";
+}
+
+function TurnView({ entry, href }: { entry: Turn; href: string }) {
+  const text = entry.answer?.text?.trim();
+  return (
+    <li className="ddp-turn" data-state={entry.state}>
+      <p className="ddp-question">{entry.question}</p>
+      {entry.state === "answered" ? (
+        <div className="ddp-answer">
+          {text ? (
+            <DocMarkdown text={text} allowedExternalUrls={sourceLinks(entry.answer?.sources ?? [])} />
+          ) : (
+            <p>Doc answered without text.</p>
+          )}
+          {needsFullScreen(entry) && (
+            <a className="ddp-finish" href={href}>
+              Review in Ask Doc
+            </a>
+          )}
+        </div>
+      ) : (
+        <p className="ddp-status" role="status">
+          {turnStatus(entry)}
+        </p>
+      )}
+    </li>
+  );
+}
+
+function DealDocPanel({ ask, ports }: { ask: DealDocAsk; ports: DealDocPorts }) {
+  const { deal } = ask;
+  const actor = ports.actor() ?? "";
+  const [chat, setChat] = useState(() => dealChat(actor, deal.id).read() || null);
+  const [draft, setDraft] = useState("");
+  const [sending, setSending] = useState(false);
+  const [problem, setProblem] = useState("");
+  const box = useRef<HTMLTextAreaElement>(null);
+  const list = useRef<HTMLOListElement>(null);
+  const queries = useQueryClient();
+  const remember = (id: string | null) => {
+    dealChat(actor, deal.id).write(id ?? "");
+    setChat(id);
+  };
+  const read = useQuery({
+    queryKey: ["deal-doc-chat", chat],
+    enabled: chat !== null,
+    queryFn: async ({ signal }) => {
+      try {
+        return (await docJson(ports, `/conversations/${encodeURIComponent(chat ?? "")}`, conversation, { signal }))
+          .turns;
+      } catch (error) {
+        if (error instanceof ChatGone) remember(null);
+        throw error;
+      }
+    },
+    // eslint-disable-next-line no-restricted-syntax -- Reads the one open chat every two seconds only while Doc is still answering; Query clears it on close.
+    refetchInterval: (query) => (working(query.state.data ?? []) ? 2000 : false),
+  });
+  const turns = chat ? (read.data ?? []) : [];
+  const href = fullHref(deal.id, chat, ports.live);
+
+  async function send(question: string) {
+    const text = question.trim();
+    if (!text || sending) return;
+    setSending(true);
+    setProblem("");
+    try {
+      const body = {
+        idempotency_key: crypto.randomUUID(),
+        question: text,
+        context: { kind: "deal", id: deal.id },
+        ...(chat && { conversation_id: chat }),
+      };
+      const result = await docJson(ports, "/turns", sent, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      setDraft("");
+      queries.setQueryData(["deal-doc-chat", result.conversation_id], (rows: Turn[] | undefined) => [
+        ...(result.conversation_id === chat ? (rows ?? turns) : []),
+        result.turn,
+      ]);
+      remember(result.conversation_id);
+    } catch {
+      setDraft(text);
+      setProblem("Doc couldn’t take that question. Try again, or open Ask Doc.");
+    } finally {
+      setSending(false);
+    }
+  }
+
+  // A new ask from the deal page either sends at once or waits typed in the box; each ask runs once, by its number.
+  const handled = useRef(0);
+  useEffect(() => {
+    if (handled.current === ask.key) return;
+    handled.current = ask.key;
+    if (ask.send) void send(ask.question);
+    else {
+      setDraft(ask.question);
+      box.current?.focus();
+    }
+  });
+
+  // A new turn, not a reread of the same ones, brings the newest into view.
+  const count = turns.length;
+  useEffect(() => {
+    if (count) list.current?.lastElementChild?.scrollIntoView({ block: "end" });
+  }, [count]);
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    void send(draft);
+  };
+  // The full screen opens with whatever is typed here still typed in.
+  const popOut = () => {
+    if (actor && draft.trim()) docQuestionDraft(actor, chat ?? deal.id).write(draft);
+  };
+
+  return (
+    <>
+      <header className="ddp-head">
+        <div>
+          <h2 id="dealDocPanelTitle">Ask Doc</h2>
+          <p className="ddp-deal">About {deal.name}</p>
+        </div>
+        <div className="ddp-tools">
+          {chat && (
+            <button className="btn btn-quiet" type="button" onClick={() => remember(null)}>
+              New chat
+            </button>
+          )}
+          <a className="btn btn-quiet" href={href} onClick={popOut}>
+            Open full Ask Doc
+          </a>
+          <button className="btn btn-quiet" type="button" onClick={ports.onClose}>
+            Close
+          </button>
+        </div>
+      </header>
+      <div className="ddp-body">
+        {turns.length > 0 ? (
+          <ol className="ddp-turns" ref={list} aria-label="This chat">
+            {turns.map((entry) => (
+              <TurnView key={entry.id} entry={entry} href={href} />
+            ))}
+          </ol>
+        ) : read.isFetching ? (
+          <p className="ddp-note" role="status">
+            Opening your chat about this deal…
+          </p>
+        ) : read.isError && chat ? (
+          <p className="ddp-note" role="status">
+            Couldn’t open the last chat. Ask again or open Ask Doc.
+          </p>
+        ) : (
+          <p className="ddp-note">Ask about this deal. Doc reads its steps, offers, notes and email.</p>
+        )}
+      </div>
+      <form className="ddp-composer" onSubmit={submit}>
+        <label htmlFor="dealDocQuestion">Question for Doc about this deal</label>
+        <textarea
+          id="dealDocQuestion"
+          ref={box}
+          rows={2}
+          maxLength={10000}
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              void send(draft);
+            }
+          }}
+        />
+        {problem && (
+          <p className="ddp-problem" role="alert">
+            {problem}
+          </p>
+        )}
+        <button className="btn btn-primary" type="submit" disabled={sending || !draft.trim()}>
+          {sending ? "Asking…" : "Ask"}
+        </button>
+      </form>
+    </>
+  );
+}
+
+/** Doc beside the deal: the page stays put while the partner asks, and the full Ask Doc screen is one link away. */
+export function mountDealDocPanel(host: HTMLElement, ports: DealDocPorts) {
+  const root = createRoot(host);
+  const queries = new QueryClient({
+    defaultOptions: {
+      queries: {
+        gcTime: 0,
+        // eslint-disable-next-line no-restricted-syntax -- The panel's own two-second read while Doc answers is its only automatic read; Query retries are off.
+        retry: false,
+        refetchOnWindowFocus: false,
+      },
+    },
+  });
+  let asked = 0;
+  return {
+    open(deal: DealDocAsk["deal"], question: string, send: boolean) {
+      asked += 1;
+      const ask = { deal, question, send, key: asked };
+      flushSync(() =>
+        root.render(
+          <QueryClientProvider client={queries}>
+            <DealDocPanel key={deal.id} ask={ask} ports={ports} />
+          </QueryClientProvider>,
+        ),
+      );
+    },
+    dispose() {
+      root.unmount();
+      queries.clear();
     },
   };
 }

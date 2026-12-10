@@ -1,6 +1,6 @@
 /*
- * A deal's Client portal tab (flows B3). The Client portal bar switches Portal view and Client view, copies the link and
- * opens a preview per contact. In Portal view one pane publishes the site and who sees what, the other holds the
+ * A deal's Client portal tab (flows B3). The Client portal bar switches Manage and Client view, copies the link and
+ * opens a preview per contact. In Manage one pane publishes the site and who sees what, the other holds the
  * client's requests, tours and messages; Client view shows the portal as the client reads it.
  */
 #workspace-client-portal {
@@ -70,7 +70,7 @@ deal-client-portal-access > .deal-client-portal { display: flex; flex-wrap: wrap
 }
 deal-client-portal-access > .deal-client-portal > :is(.deal-client-portal-none, [role="status"]) { flex: 1 1 14rem; min-width: 0; padding-inline: var(--space-1); }
 
-/* Portal view and Client view are one pair of quiet toggles; the chosen view is filled. */
+/* Manage and Client view are one pair of quiet toggles; the chosen view is filled. */
 .deal-client-portal-views { display: flex; gap: var(--space-1); padding: 2px; border-radius: var(--radius-2); background: var(--bg-raised); }
 #workspace-client-portal .deal-client-portal-views > .btn { min-height: calc(var(--touch) - 4px); padding-inline: var(--space-3); border: 0; color: var(--fg-2); }
 #workspace-client-portal .deal-client-portal-views > .btn[aria-pressed="true"] { background: var(--bg-sheet); box-shadow: inset 0 0 0 1px var(--portal-edge); color: var(--fg-1); font-weight: var(--font-weight-strong); }
@@ -106,6 +106,30 @@ deal-client-portal-access > .deal-client-portal > :is(.deal-client-portal-none, 
 }
 .deal-client-portal-preview > span[aria-hidden] { flex: none; color: var(--fg-2); }
 @media (hover: hover) { .deal-client-portal-preview:hover { background: var(--bg-raised); } }
+/* The website card: a drawn browser window with the client's name, then the address and Open website. */
+.deal-client-portal > button.deal-client-portal-site { justify-content: flex-start; align-items: stretch; gap: var(--space-4); padding: var(--space-2); border-color: var(--card-edge); border-radius: var(--radius-3); }
+.deal-client-portal-site-shot { display: grid; grid-template-rows: auto minmax(0, 1fr); flex: none; width: clamp(8.5rem, 34%, 12rem); aspect-ratio: 16 / 10; overflow: hidden; border-radius: var(--radius-2); background: var(--bg-app); box-shadow: inset 0 0 0 1px var(--card-edge); }
+.deal-client-portal-site-bar { display: flex; align-items: center; gap: 3px; min-width: 0; padding: 4px 6px; border-block-end: 1px solid var(--line-1); background: var(--bg-raised); }
+.deal-client-portal-site-bar > i { flex: none; width: 5px; height: 5px; border-radius: var(--radius-round); background: var(--line-2); }
+.deal-client-portal-site-bar > span { flex: 1; height: 7px; margin-inline-start: 4px; border-radius: var(--radius-round); background: var(--bg-sheet); }
+.deal-client-portal-site-page { display: grid; align-content: start; gap: 5px; min-width: 0; padding: 10px 10px 0; background: var(--bg-sheet); }
+.deal-client-portal-site-heading { width: 64%; height: 7px; border-radius: var(--radius-round); background: var(--accent-ink); }
+.deal-client-portal-site-line { height: 3px; border-radius: var(--radius-round); background: var(--line-2); }
+.deal-client-portal-site-short { width: 62%; }
+.deal-client-portal-site-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; margin-block-start: 3px; }
+.deal-client-portal-site-tiles > i { aspect-ratio: 4 / 3; border-radius: var(--radius-1); background: var(--bg-raised); box-shadow: inset 0 0 0 1px var(--line-1); }
+.deal-client-portal-site-text { display: grid; align-content: center; gap: 2px; min-width: 0; }
+.deal-client-portal-site-title { font-size: var(--font-size-body); font-weight: var(--font-weight-strong); }
+.deal-client-portal-site-host { overflow: hidden; color: var(--fg-2); font-size: var(--font-size-small); font-weight: var(--font-weight-regular); white-space: nowrap; text-overflow: ellipsis; }
+.deal-client-portal-site-open { margin-block-start: var(--space-1); color: var(--accent-ink); font-size: var(--font-size-small); }
+@media (hover: hover) { .deal-client-portal-site:hover .deal-client-portal-site-shot { box-shadow: inset 0 0 0 1px var(--ring); } }
+/* What is shared with the client: files as picture cards with their names under them, other items as rows. */
+.deal-client-portal > .deal-doc-views { justify-self: end; }
+.deal-client-portal-files[data-document-view="grid"] { grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr)); padding: 0; }
+.deal-client-portal-files h4 { margin: 0; }
+.deal-client-portal-files[data-document-view="list"] > li { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2); padding-block: var(--space-2); border-block-end: 1px solid var(--line-1); }
+.deal-client-portal-files[data-document-view="list"] > li:last-child { border-block-end: 0; }
+.deal-client-portal-files[data-document-view="list"] h4 { flex: 1 1 12rem; font-weight: var(--font-weight-regular); }
 
 /* People, shared items and messages are rows on hairlines. */
 .deal-client-portal-list { display: grid; padding: 0; list-style: none; }
@@ -282,6 +306,7 @@ deal-client-portal-website-parity .btn { justify-self: start; }
 }
 /* Phone: the tab strip names the client's website, so the bar's heading is for screen readers; the bar's controls wrap. */
 @media (max-width: 650px) {
+  .deal-client-portal-site-shot { width: 6.5rem; }
   .deal-client-portal-line > h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   /* The view toggle keeps the first line beside the refresh; Copy client link and View as slide sideways on the next. */
   .deal-client-portal-line { flex-wrap: wrap; padding-block: 0; overflow: visible; }
