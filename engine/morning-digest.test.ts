@@ -521,7 +521,7 @@ test("G15 formats 0, 1, and multiple same-day contract date warnings per Q24 and
 		formatContractWarningLine([
 			{ kind: "option_notice", deal_name: "Example Clinic", offset_days: 30 },
 		]),
-		"Option notice for Example Clinic is 30 days away",
+		"Option notice — Example Clinic in 30 days",
 	);
 	assert.equal(
 		formatContractWarningLine([
@@ -561,11 +561,11 @@ test("G15 formats 0, 1, and multiple same-day contract date warnings per Q24 and
 	assert.equal(delivered[0]?.counts.contract_warnings_due_today, 1);
 	assert.equal(
 		delivered[0]?.contract_warning_line,
-		"LOI expiry for Example Clinic Lease is 3 days away",
+		"LOI expiry — Example Clinic Lease in 3 days",
 	);
 	assert.ok(
 		delivered[0]?.body.includes(
-			"\nLOI expiry for Example Clinic Lease is 3 days away",
+			"\nLOI expiry — Example Clinic Lease in 3 days",
 		),
 	);
 
@@ -611,7 +611,7 @@ test("G15 formats 0, 1, and multiple same-day contract date warnings per Q24 and
 	assert.equal(delivered[2]?.counts.contract_warnings_due_today, 1);
 	assert.equal(
 		delivered[2]?.contract_warning_line,
-		"LOI expiry for Example Dental Expansion is 1 day away",
+		"LOI expiry — Example Dental Expansion in 1 day",
 	);
 });
 
@@ -648,7 +648,7 @@ test("a deal closed after its warning is created stays out of the morning summar
 	assert.equal(delivered[0]?.counts.contract_warnings_due_today, 1);
 	assert.equal(
 		delivered[0]?.contract_warning_line,
-		"LOI expiry for Example Clinic Lease is 3 days away",
+		"LOI expiry — Example Clinic Lease in 3 days",
 	);
 });
 

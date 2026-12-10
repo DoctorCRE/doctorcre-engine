@@ -513,7 +513,7 @@ test("Home shows only its partner's active drafts and one per known conversation
 		{
 			item_id: `reply_draft:${id(21)}`,
 			source_version: "1",
-			title: "Review the reply to Pat Example about Example Dental",
+			title: "Reply to Pat Example about Example Dental",
 			why: "Pat Example asked for tour times at Cedar Suite.",
 			primary_action: "Review reply",
 			open_url: `/deals?deal=${deal}`,
@@ -546,7 +546,7 @@ test("Home explains a failed reply without changing its recorded delivery code",
 		(await inbox()).find((card) => card.reply_draft_id === id(26)),
 		{
 			source_state: "failed",
-			title: "Review reply delivery to shared@example.test",
+			title: "Reply failed — shared@example.test",
 			why: "An attachment could not be found.",
 			primary_action: "Review delivery",
 			failure_reason: "attachment_missing",
@@ -759,7 +759,7 @@ test("Home groups pending suggestions from each email conversation or call and k
 		{
 			source_type: "capture_session",
 			kind_label: "Call",
-			title: "Review the proposed follow-up for Example Dental",
+			title: "Follow-up — Example Dental",
 			why: "Call with Known Contact on Jan 2, 2026. Send a budget. 2 decisions to review.",
 			primary_action: "Review suggestions",
 			merged_source_ids: [id(34), id(33)],
@@ -800,7 +800,7 @@ test("Home names the deal and proposed phase even when the meeting proposal has 
 	assert.partialDeepStrictEqual(
 		(await inbox("partner_a")).find((card) => card.proposal_id === proposal),
 		{
-			title: "Review moving Example Dental to Negotiating",
+			title: "Move Example Dental to Negotiating",
 			why: "Meeting on Jan 3, 2026. We received the LOI. Proposed: Move Example Dental to Negotiating.",
 			primary_action: "Review suggestions",
 			open_url: `/deals?deal=${deal}`,
@@ -842,7 +842,7 @@ for (const decision of ["accept", "dismiss"]) {
 		assert.partialDeepStrictEqual(await findCards(), [
 			{
 				item_id: `suggestion:${proposalId}`,
-				title: "Review adding New Example as a lead",
+				title: "Add lead — New Example",
 				source_type: "email_proposal",
 				section: "inbox",
 				source_activity: null,
@@ -1088,7 +1088,7 @@ for (const match of [
 			);
 			assert.equal(cards.length, 2);
 			assert.partialDeepStrictEqual(standalone, {
-				title: "Review adding New Sender as a lead",
+				title: "Add lead — New Sender",
 				source_activity: null,
 				suggestions: [
 					{ id: lead.proposal_id, kind: "email_lead", activity_id: null },
@@ -1143,7 +1143,7 @@ for (const match of [
 				assert.partialDeepStrictEqual(await relevantCards(), [
 					{
 						proposal_id: lead.proposal_id,
-						title: "Review adding New Sender as a lead",
+						title: "Add lead — New Sender",
 						why: "Email from New Sender received on Jan 8, 2026. Asked about leasing a suite. Review the possible lead.",
 						source_activity: null,
 					},
@@ -1603,7 +1603,7 @@ test("Home shows one pending call log with the proposal to decide", async () => 
 	assert.partialDeepStrictEqual(cards, [
 		{
 			item_id: `suggestion:${proposal.proposal_id}`,
-			title: "Review the call note for Example Dental",
+			title: "Call note — Example Dental",
 			why: "Call on Jan 6, 2026. Let's review the example plan. Proposed: Agreed to review the example plan.",
 			primary_action: "Review suggestions",
 			proposal_id: proposal.proposal_id,
@@ -1704,7 +1704,7 @@ test("Home uses recorded sender names and matches an unambiguous address", async
 		(card) => card.proposal_id === otherFiling,
 	);
 	assert.partialDeepStrictEqual(filing, {
-		title: "Choose the deal for Pat Example's email",
+		title: "File Pat Example's email",
 		why: "Pat Example asked for tour times at Cedar Suite. Please file this. Suggested deal is Example Second Orthodontics.",
 		primary_action: "Choose deal",
 	});
@@ -1751,7 +1751,7 @@ test("Home uses the shortest saved request before signatures and quoted headers"
 		(card) => card.reply_draft_id === id(22),
 	);
 	assert.partialDeepStrictEqual(draft, {
-		title: "Review the reply to Known Contact",
+		title: "Reply to Known Contact",
 		why: "Please send the plan.",
 		primary_action: "Review reply",
 	});
@@ -1761,7 +1761,7 @@ test("Home omits callback numbers from titles built from saved proposal evidence
 	const card = (await inbox("partner_b")).find(
 		(card) => card.proposal_id === filingWithPhone,
 	);
-	assert.equal(card?.title, "Choose the deal for Pat Example's email");
+	assert.equal(card?.title, "File Pat Example's email");
 });
 
 test("Home supplies the exact sender and subject for unfiled deal choices", async () => {
@@ -1788,7 +1788,7 @@ test("Home keeps a confirmed tour date from the saved excerpt without a summary"
 		(card) => card.reply_draft_id === tourReply,
 	);
 	assert.partialDeepStrictEqual(card, {
-		title: "Review the reply to Known Contact",
+		title: "Reply to Known Contact",
 		why: "November 8 works for the tour.",
 	});
 });
@@ -1796,7 +1796,7 @@ test("Home keeps a confirmed tour date from the saved excerpt without a summary"
 test("Home explains a proposed follow-up when the email summary is unavailable", async () => {
 	const step = (await inbox()).find((card) => card.proposal_id === id(32));
 	assert.partialDeepStrictEqual(step, {
-		title: "Review the proposed follow-up for Example Dental",
+		title: "Follow-up — Example Dental",
 		why: "Email from Known Contact received on Jan 3, 2026. Proposed follow-up: Check the drawing.",
 		primary_action: "Review follow-up",
 	});
@@ -1821,7 +1821,7 @@ test("a proposed follow-up keeps copied sender wording in the evidence", async (
 				(card) => card.proposal_id === proposal,
 			);
 			assert.partialDeepStrictEqual(step, {
-				title: "Review the proposed follow-up for Example Dental",
+				title: "Follow-up — Example Dental",
 				why: `Email from Known Contact received on Jan 3, 2026. Proposed follow-up: ${wording}.`,
 			});
 		}
@@ -1844,7 +1844,7 @@ test("Home names the proposed phase, lead and lead stage for email decisions", a
 		assert.partialDeepStrictEqual(
 			cards.find((card) => card.proposal_id === id(63)),
 			{
-				title: "Review moving Example Dental to Negotiating",
+				title: "Move Example Dental to Negotiating",
 				why: "Email from Pat Example received on Jan 4, 2026. The LOI arrived. Proposed phase is Negotiating. 2 decisions to review.",
 				primary_action: "Review phase change",
 			},
@@ -1852,14 +1852,14 @@ test("Home names the proposed phase, lead and lead stage for email decisions", a
 		assert.partialDeepStrictEqual(
 			cards.find((card) => card.proposal_id === id(64)),
 			{
-				title: "Review adding Known Contact as a lead",
+				title: "Add lead — Known Contact",
 				primary_action: "Review lead",
 			},
 		);
 		assert.partialDeepStrictEqual(
 			cards.find((card) => card.proposal_id === id(65)),
 			{
-				title: "Review moving Example Partner to Qualified",
+				title: "Move Example Partner to Qualified",
 				why: "Email from Pat Example received on Jan 6, 2026. Confirmed their plans. Proposed lead stage is Qualified.",
 				primary_action: "Review lead stage",
 			},
@@ -2271,7 +2271,7 @@ test("Home falls back to suggestions and keeps delivery feedback on their card",
 	});
 	assert.partialDeepStrictEqual(await thread(), {
 		item_id: `reply_draft:${draft}`,
-		title: "Review the reply to Pat Example about Example Dental",
+		title: "Reply to Pat Example about Example Dental",
 		why: "Pat Example asked for tour times at Cedar Suite.",
 		primary_action: "Review reply",
 		due_on: "2026-01-09",
@@ -2290,7 +2290,7 @@ test("Home falls back to suggestions and keeps delivery feedback on their card",
 	assert.partialDeepStrictEqual(await unkeyed(), {
 		item_id: `suggestion:${id(62)}`,
 		kind_label: "Suggestion",
-		title: "Choose the deal for Pat Example's email",
+		title: "File Pat Example's email",
 		primary_action: "Choose deal",
 	});
 	const setDraft = (job: string, change: string) =>
@@ -2307,7 +2307,7 @@ test("Home falls back to suggestions and keeps delivery feedback on their card",
 	assert.equal(afterCard?.card_id, beforeCard.card_id);
 	assert.partialDeepStrictEqual(await thread(), {
 		item_id: `suggestion:${id(60)}`,
-		title: "Review the proposed follow-up for Example Dental",
+		title: "Follow-up — Example Dental",
 		why: "Sam Example requested the floor plan before the tour. Proposed follow-up: Send the plan. 3 decisions to review.",
 		primary_action: "Review follow-up",
 		due_on: "2026-01-09",
@@ -2360,7 +2360,7 @@ test("Home falls back to suggestions and keeps delivery feedback on their card",
 		(card) => card.card_id === beforeCard.card_id,
 	);
 	assert.partialDeepStrictEqual(filing, {
-		title: "Choose the deal for Pat Example's email",
+		title: "File Pat Example's email",
 		why: "Pat Example asked for tour times at Cedar Suite. Review the suite. 2 decisions to review.",
 		primary_action: "Choose deal",
 	});
@@ -2486,7 +2486,7 @@ test("Home shows the fixed time for a waiting reply and returns it to review aft
 	assert.partialDeepStrictEqual(waiting, {
 		scheduled_for,
 		primary_action: "Review reply",
-		title: "Reply to sender@example.test about Example Dental is scheduled",
+		title: "Scheduled: reply to sender@example.test about Example Dental",
 		waiting_reason: "Scheduled to send",
 		send_outcome: { outcome: "pending" },
 	});

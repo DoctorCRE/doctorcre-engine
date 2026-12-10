@@ -69,6 +69,29 @@ async function revokeMailbox({ db, owner }: Fixture, activity: string) {
 	);
 }
 
+test("a follow-up requests a terse subject and body with concrete facts and a verbatim quote", async (t) => {
+	const { db, deal, owner, sweep, tick } = await fixture(t);
+	await quietEmail(db, deal, owner, "Example lease follow-up");
+	await sweep();
+	const fetch = t.mock.method(
+		globalThis,
+		"fetch",
+		async (_input: RequestInfo | URL, _init?: RequestInit) => openAiReply(),
+	);
+	await tick();
+	assert.equal(fetch.mock.callCount(), 1);
+	const request = fetch.mock.calls[0]?.arguments[1]?.body;
+	assert.ok(typeof request === "string");
+	const { messages } = JSON.parse(request);
+	const prompt = messages.find(
+		(message: { role: string }) => message.role === "system",
+	)?.content;
+	assert.match(prompt, /Use the fewest possible words in subject and body/);
+	assert.match(prompt, /Drop implied filler grammar/);
+	assert.match(prompt, /property, dates, amounts, and the specific ask/);
+	assert.match(prompt, /Quote the supplied subject or body verbatim/);
+});
+
 test("a follow-up rate limit delays later ticks without pausing the prepaid project", async (t) => {
 	const { db, deal, owner, sweep, tick, state } = await fixture(t);
 	const mail = await quietEmail(db, deal, owner, "Example retry");

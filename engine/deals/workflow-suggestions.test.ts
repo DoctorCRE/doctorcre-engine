@@ -39,7 +39,7 @@ const job = { job: "workflow_suggestions" };
 const run = (key = randomUUID()) => save(job, path, { idempotency_key: key });
 const what = "RFP / LOI versions and submission";
 const counters = "Live terms comparison and counters";
-const evidence = `From the checklist · ${what} is next in Negotiating`;
+const evidence = "Checklist · next in Negotiating";
 
 before(async () => {
 	await setup();

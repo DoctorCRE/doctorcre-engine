@@ -85,7 +85,7 @@ async function checkCompletionReview(callFollowUp: boolean) {
 	assert.deepEqual(duplicates, []);
 	assert.partialDeepStrictEqual(card, {
 		item_id,
-		title: `Check whether the step for ${dealName} is done`,
+		title: `Step done? ${dealName}`,
 		why: "I received the survey. Send the survey.",
 		primary_action: "Review completion",
 		context_label: dealName,
@@ -170,7 +170,7 @@ async function checkCompletionReview(callFollowUp: boolean) {
 	if (callFollowUp) {
 		assert.partialDeepStrictEqual(dismissed, {
 			title: "Send the survey",
-			why: "Call on Feb 4, 2001.",
+			why: "Call, Feb 4, 2001.",
 			open_url: `/calls?session=${call}`,
 		});
 	}
@@ -305,7 +305,7 @@ test("updates respect recipient, read time, snoozes and mark revisions", async (
 	assert.partialDeepStrictEqual(card, {
 		item_id: `notification:${update}`,
 		kind_label: "Update",
-		title: "Review the checklist item for Example Survey",
+		title: "Checklist — Example Survey",
 		why: "Review the survey.",
 		primary_action: "Open checklist item",
 		context_label: "Example Survey",
@@ -344,7 +344,7 @@ test("updates respect recipient, read time, snoozes and mark revisions", async (
 		commit;`);
 	const [revised] = await cards(alex, deal);
 	assert.partialDeepStrictEqual(revised, {
-		title: "Review the checklist item for Example Survey",
+		title: "Checklist — Example Survey",
 		why: "Review the revised survey.",
 		section: "inbox",
 	});
@@ -376,7 +376,7 @@ test("a checklist reminder uses the decision title when its item is a status lab
 		(item) => item.source_id === update,
 	);
 	assert.partialDeepStrictEqual(card, {
-		title: `Review the checklist item for ${dealName}`,
+		title: `Checklist — ${dealName}`,
 		why: "Follow-up set for Morgan.",
 	});
 });
@@ -450,15 +450,15 @@ test("tour comment and shortlist changes retain their saved property context", a
 	const examples = await cards(alex, deal);
 	assert.partialDeepStrictEqual(examples, [
 		{
-			title: "Review tour feedback on Cedar Suite for Example Dental Tour",
+			title: "Tour feedback — Cedar Suite (Example Dental Tour)",
 			why: "Example Dental removed Cedar Suite from the shortlist. Recorded Nov 19, 2026.",
 		},
 		{
-			title: "Review tour feedback on Cedar Suite for Example Dental Tour",
+			title: "Tour feedback — Cedar Suite (Example Dental Tour)",
 			why: "Example Dental added Cedar Suite to the shortlist. Recorded Nov 18, 2026.",
 		},
 		{
-			title: "Review tour feedback on Cedar Suite for Example Dental Tour",
+			title: "Tour feedback — Cedar Suite (Example Dental Tour)",
 			why: "Needs a larger waiting area. Good parking. Recorded Nov 17, 2026.",
 		},
 	]);

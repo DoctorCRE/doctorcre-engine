@@ -63,7 +63,7 @@ async function propose(db: Transaction<DB>) {
 			deal_id: deal.id,
 			what: step.label,
 			todo_key: step.todo,
-			evidence: `From the checklist · ${step.label} is next in ${step.phaseLabel}`,
+			evidence: `Checklist · next in ${step.phaseLabel}`,
 			today: deal.today,
 			days: deal.lengths[step.todo] ?? null,
 		});

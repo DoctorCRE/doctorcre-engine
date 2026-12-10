@@ -29,6 +29,33 @@ before(async () => {
 });
 after(cleanup);
 
+for (const kind of ["email_summary", "email_filing"] as const) {
+	test(`${kind} asks for terse facts and verbatim quotes`, () => {
+		const claim = {
+			claim_id: id(5),
+			claim_until: "2026-11-02T15:05:00Z",
+			activity_id: id(6),
+			subject: "Signed lease",
+			body,
+		};
+		const { prompt } = judgmentTask(
+			kind === "email_filing"
+				? { ...claim, kind, destinations: [{ kind: "deal", id: id(4) }] }
+				: { ...claim, kind },
+		);
+		assert.match(
+			prompt,
+			kind === "email_filing"
+				? /Use the fewest possible words in each filed fact's text/
+				: /Use the fewest possible words in summary and action_title/,
+		);
+		assert.match(prompt, /Drop implied filler grammar/);
+		assert.match(prompt, /Keep every concrete fact/);
+		assert.match(prompt, /amounts, dates, properties, blockers/);
+		assert.match(prompt, /Copy each quote exactly from its subject or body/);
+	});
+}
+
 async function asJob(job: string, user: string, statements: string[]) {
 	await db.query("begin");
 	try {

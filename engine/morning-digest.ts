@@ -48,7 +48,7 @@ export function formatContractWarningLine(
 	if (warnings.length === 0) return null;
 	const [only] = warnings;
 	if (warnings.length === 1 && only) {
-		return `${warningKindLabel(only.kind)} for ${only.deal_name} is ${only.offset_days} ${only.offset_days === 1 ? "day" : "days"} away`;
+		return `${warningKindLabel(only.kind)} — ${only.deal_name} in ${only.offset_days} ${only.offset_days === 1 ? "day" : "days"}`;
 	}
 	return `${warnings.length} contract date warnings due today`;
 }

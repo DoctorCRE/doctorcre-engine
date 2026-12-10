@@ -410,10 +410,7 @@ test("deal follow-ups use the leading Home decision when the source email is uns
 		(item) =>
 			isArguments(item.source_activity) && item.source_activity.id === id(21),
 	);
-	assert.equal(
-		card?.title,
-		"Review the proposed follow-up for Example second lease",
-	);
+	assert.equal(card?.title, "Follow-up — Example second lease");
 	for (const target of [dealId, otherDealId]) {
 		const page = await detail(casey, target);
 		assert.ok(
@@ -855,7 +852,7 @@ test("an unsummarized filing uses the sender address in the Home and deal titles
 		(item) =>
 			isArguments(item.source_activity) && item.source_activity.id === id(62),
 	);
-	assert.equal(card?.title, "Choose the deal for pat@example.test's email");
+	assert.equal(card?.title, "File pat@example.test's email");
 	const page = await detail(alex, otherDealId);
 	assert.ok("email_follow_ups" in page && Array.isArray(page.email_follow_ups));
 	assert.deepEqual(
