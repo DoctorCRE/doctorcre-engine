@@ -120,6 +120,7 @@ for (const [width, height] of [
     const map = page.locator('#networkCanvas svg[data-layout="layered"]');
     const name = map.locator(".rel-node-name").first();
     await name.waitFor();
+    assert.equal(await page.locator("#appToolsSlot #networkZoom").isVisible(), true);
     const renderedSize = await name.evaluate((node) => {
       const group = node.closest<SVGGElement>(".rel-node");
       return parseFloat(getComputedStyle(node).fontSize) * (group?.getScreenCTM()?.a ?? 0);
@@ -310,13 +311,26 @@ test("Relationships stays usable on a phone", async (t) => {
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   await page.locator("#networkDetailClose").click();
   await sheet.waitFor({ state: "detached" });
-  await page.getByRole("tab", { name: "Network" }).click();
-  await page.locator("#networkCanvas .rel-node").first().waitFor();
-  assert.equal(
-    await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
-    true,
-    "the phone map never scrolls sideways",
-  );
+  for (const name of ["Network", "Deal Teams"]) {
+    await page.getByRole("tab", { name }).click();
+    const canvas = page.locator("#networkCanvas");
+    await canvas.locator(".rel-node").first().waitFor();
+    const zoom = page.getByRole("group", { name: "Zoom" });
+    assert.ok(await zoom.isVisible(), `zoom shows on ${name}`);
+    for (const control of ["Zoom out", "Fit", "Zoom in"]) {
+      const target = await zoom.getByRole("button", { name: control, exact: true }).boundingBox();
+      assert.ok(target && target.width >= 44 && target.height >= 44, `${control} is a 44px target`);
+    }
+    const [controls, drawing] = await Promise.all([zoom.boundingBox(), canvas.boundingBox()]);
+    assert.ok(controls && drawing);
+    assert.ok(controls.x >= 0 && controls.x + controls.width <= 390, "zoom sits whole on screen");
+    assert.ok(controls.y + controls.height <= drawing.y + 0.5, "zoom sits above the map, over no card");
+    await zoom.getByRole("button", { name: "Zoom in" }).click();
+    assert.match((await page.locator("#networkScene").getAttribute("transform")) ?? "", /scale\(1\.2\)/);
+    await zoom.getByRole("button", { name: "Fit" }).click();
+    await canvas.locator('svg[data-fitted="true"]').waitFor();
+    assert.equal((await pageScrolls(page)).sideways, false, "the phone map never scrolls sideways");
+  }
 });
 
 test("the keyboard moves through the views and rows without the map", async (t) => {

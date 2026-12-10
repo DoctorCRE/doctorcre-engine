@@ -249,7 +249,10 @@ body.relationships-page > dialog.introduction-review {
   .rel-pane-host { display: contents; }
   .rel-map { margin: var(--space-2) 0; border-radius: 0; }
   .rel-canvas { padding: var(--space-2); }
-  .rel-map { grid-template: auto auto auto / minmax(0, 1fr); }
+  .rel-map { grid-template: repeat(4, auto) / minmax(0, 1fr); }
+  .rel-map > #networkZoom { display: flex; justify-self: end; gap: 2px; padding: var(--space-1) var(--space-1) 0; }
+  .rel-map > #networkZoom[hidden] { display: none; }
+  .rel-map > #networkZoom .v2-btn { min-inline-size: 44px; min-block-size: 44px; }
   .rel-more { justify-self: start; }
   .rel-table { padding-inline: 0; }
   .rel-row.v2-row, .rel-intro.v2-row { grid-template-columns: repeat(3, auto) minmax(0, 1fr); justify-content: start; row-gap: 2px; }

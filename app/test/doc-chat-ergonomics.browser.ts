@@ -706,6 +706,36 @@ test("a phone chat topic shows two lines within the top bar", async (t) => {
   assert.ok((await heading.getByRole("button", { name: title }).boundingBox())?.height === 44);
 });
 
+test("a phone keeps a shared-name chat's topic in view and the drawer shows whole names", async (t) => {
+  const title = "Example Pediatric Dentistry relocation · lease comparison and opening costs";
+  const { page } = await docPage(t, { mobile: true, title });
+  const heading = page.locator(".doc-chat__title");
+  await expect(heading.getByRole("button", { name: title })).toBeVisible();
+  assert.ok(await heading.locator(".doc-chat__title-topic").isVisible(), "the topic has its own visible line");
+  const [lead, topic, text] = await Promise.all(
+    [".doc-chat__title-lead", ".doc-chat__title-topic", ".doc-chat__title-text"].map((s) =>
+      heading.locator(s).boundingBox(),
+    ),
+  );
+  assert.ok(lead && topic && text);
+  assert.ok(
+    topic.y >= lead.y + lead.height - 0.5 && Math.abs(topic.x - lead.x) <= 0.5,
+    "the topic takes the second line",
+  );
+  assert.ok(text.height <= 41, "no taller than two lines");
+  await page.getByRole("button", { name: "Recent chats" }).click();
+  await page.locator("#docChats[data-open]").waitFor();
+  const fit = await page
+    .locator("#docChats .doc-chat__chat-name")
+    .first()
+    .evaluate((node) => ({
+      wide: node.scrollWidth - node.clientWidth,
+      tall: node.scrollHeight - node.clientHeight,
+    }));
+  assert.deepEqual(fit, { wide: 0, tall: 0 }, "the drawer shows the whole name");
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+});
+
 for (const theme of ["light", "dark"] as const) {
   for (const mobile of [false, true]) {
     test(`Ask Doc ergonomics fit the ${mobile ? "phone" : "computer"} screen in ${theme} theme`, async (t) => {

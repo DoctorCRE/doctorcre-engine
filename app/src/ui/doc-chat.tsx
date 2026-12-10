@@ -5216,6 +5216,17 @@ function LeadJobs({
   );
 }
 
+function TitleText({ title }: { title: string }) {
+  const cut = title.lastIndexOf(" · ");
+  if (cut < 1 || cut + 3 >= title.length) return <span className="doc-chat__title-text">{title}</span>;
+  return (
+    <span className="doc-chat__title-text">
+      <span className="doc-chat__title-lead">{title.slice(0, cut + 3)}</span>
+      <span className="doc-chat__title-topic">{title.slice(cut + 3)}</span>
+    </span>
+  );
+}
+
 function DocChat() {
   const [id, setId] = useState(initialId);
   const [recent, setRecent] = useState<Conversation[]>([]);
@@ -7336,10 +7347,10 @@ function DocChat() {
                 title="Rename chat"
                 onClick={() => setRenamingTitle(true)}
               >
-                <span className="doc-chat__title-text">{chatTitle}</span>
+                <TitleText title={chatTitle} />
               </button>
             ) : (
-              <span className="doc-chat__title-text">{chatTitle}</span>
+              <TitleText title={chatTitle} />
             )}
           </span>,
           topbarTitle,

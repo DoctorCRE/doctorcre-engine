@@ -261,7 +261,7 @@ for (const theme of ["light", "dark"] as const) {
       assert.equal(await row.count(), 1);
       let sheet = await openSheet(title);
       await sheet.getByText(`Last checked November 19, 2026 · ${reason}`, { exact: true }).waitFor();
-      await sheet.getByText("Nov 24, 2026", { exact: true }).waitFor();
+      await sheet.getByText(/^Nov 24, 2026(?: · |$)/).waitFor();
       assert.equal(await sheet.getByRole("button", { name: /done/i }).count(), 0);
       assert.ok(await page.locator("body").evaluate((body) => body.scrollWidth <= innerWidth));
       await sheet.getByRole("link", { name: "Open record", exact: true }).click();
@@ -996,6 +996,7 @@ const shelfRevision = (sequence: number, title: string, kind: string, shelf?: { 
   status: "approved",
   current: true,
   private: false,
+  stale_reasons: [],
   topics: [{ topic: "deal_workflow" }],
   sources: [],
   scopes: [],
@@ -1021,6 +1022,22 @@ for (const [width, theme] of [
     );
     await page.goto(`${origin}/knowledge`);
     const tiles = page.locator(".knowledge-tiles [data-tile]");
+    const rows = page.locator(".knowledge-list [data-revision]");
+    const search = page.getByRole("searchbox", { name: "Search revisions" });
+    const count = page.locator(".knowledge-count");
+    const assertCountBesideSearch = async () => {
+      assert.match((await count.textContent()) ?? "", /^\d+ items?$/);
+      const [shown, input] = await Promise.all([count.boundingBox(), search.boundingBox()]);
+      assert.ok(shown && input && shown.width > 20 && shown.height >= 12, `the count shows (${JSON.stringify(shown)})`);
+      assert.ok(
+        Math.abs(shown.y + shown.height / 2 - (input.y + input.height / 2)) <= 2,
+        "the count shares the search row",
+      );
+      assert.ok(
+        shown.x >= input.x + input.width && shown.x + shown.width <= width,
+        "the count sits whole after the field",
+      );
+    };
     const names = () => tiles.evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-tile")));
     await tiles.first().waitFor();
     // A server shelf wins; a revision without one sits on the shelf its kind belongs to.
@@ -1039,14 +1056,28 @@ for (const [width, theme] of [
       const firstRow = positions.filter(({ tile }) => tile === positions[0]?.tile).map(({ meta }) => meta);
       assert.ok(firstRow.length > 1 && Math.max(...firstRow) - Math.min(...firstRow) <= 0.5);
     }
-    assert.equal(await page.locator(".knowledge-list [data-revision]").count(), 0);
+    assert.equal(await rows.count(), 0);
+
+    if (width === 390) {
+      await assertCountBesideSearch();
+      await page.getByRole("button", { name: "Needs review" }).click();
+      await rows.first().waitFor();
+      await assertCountBesideSearch();
+      await page.getByRole("button", { name: "All revisions" }).click();
+      await page.getByRole("button", { name: "Filter", exact: true }).click();
+      await page.getByLabel("Kind", { exact: true }).fill("lender_term");
+      await page.getByRole("button", { name: "Apply filters", exact: true }).click();
+      await rows.first().waitFor();
+      await assertCountBesideSearch();
+      await page.getByRole("button", { name: "Filter · 1", exact: true }).click();
+      await page.getByRole("button", { name: "Clear filters", exact: true }).click();
+    }
 
     await page.getByRole("button", { name: /^Healthcare/ }).click();
     await page.getByRole("navigation", { name: "Knowledge shelves" }).waitFor();
     assert.deepEqual(await names(), ["Dental", "Medical"]);
     assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("data-tile")), "Dental");
     await page.getByRole("button", { name: /^Dental/ }).click();
-    const rows = page.locator(".knowledge-list [data-revision]");
     await rows.first().waitFor();
     assert.deepEqual(await rows.allTextContents().then((texts) => texts.map((text) => text.split("Version")[0])), [
       "Example dental suite ratio",
@@ -1059,9 +1090,9 @@ for (const [width, theme] of [
     await page.waitForFunction(() => document.activeElement?.getAttribute("data-tile") === "Healthcare");
 
     // A search reads the whole library as one list, and its field sits whole inside the screen.
-    const search = page.getByRole("searchbox", { name: "Search revisions" });
     await search.fill("Example");
     await rows.nth(3).waitFor();
+    await assertCountBesideSearch();
     assert.equal(await tiles.count(), 0);
     const field = await search.evaluate((node) => {
       const box = node.getBoundingClientRect();

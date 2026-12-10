@@ -268,6 +268,7 @@ function buildGraphLines({ edges, visiblePositions, elkRoutes, draggedIds, viewN
   const boxes = new Map([...visiblePositions].map(([id, p]) => [id, { ...p, w: NODE_WIDTH, h: cardHeight }]));
   const obstacles = [...boxes.values()];
   const tipped = arrowheadEnds(routes.map(({ points }, index) => ({ to: edges[index].to, ...points.at(-1) })));
+  const heads = routes.flatMap(({ points }, index) => (tipped[index] ? [points.at(-1)] : []));
   const drawn = edges.map((e, index) => {
     const { points, mid } = routes[index];
     const d = roundedOrthogonalPath(tipped[index] ? stopShort(points, ARROW_REACH) : points, 12);
@@ -281,7 +282,7 @@ function buildGraphLines({ edges, visiblePositions, elkRoutes, draggedIds, viewN
     ];
     const via = e.via && boxes.get(e.via);
     if (via) {
-      const d = roundedOrthogonalPath(introducerRoute(via, mid, obstacles), 8);
+      const d = roundedOrthogonalPath(introducerRoute(via, mid, obstacles, heads), 8);
       lines.push(svg("path", { class: "rel-edge", "data-edge": "introducer", ...ends, d },
         svg("title", null, "Introducer")));
     }
@@ -854,12 +855,16 @@ export function mountRelationshipNetwork({
   }, { signal: localEvents.signal });
   /** A phone header has no room beside the shell's search and account, so the views take the band's first line, above Owner and Filter. */
   const placeViews = () => (phone.matches && $("appTabsSlot") || $("networkPaneToggle").parentElement).prepend($("networkViews"));
+  const placeZoom = () =>
+    phone.matches ? $("networkCanvas").before($("networkZoom")) : $("networkChips").after($("networkZoom"));
   phone.addEventListener("change", () => {
     detail.close();
     placeViews();
+    placeZoom();
     render();
   }, { signal: localEvents.signal });
   placeViews();
+  placeZoom();
   const applyFilters = () => {
     if (disposed) return;
     if (snapshot && focus && !filterNetwork(snapshot, currentFilters).nodes.some((n) => n.id === focus)) {
