@@ -50,6 +50,9 @@ fieldset:is(.v2-segmented, .marketing-stepper) { min-inline-size: 0; margin: 0; 
 /* A tight band trades the full warning for its short words; only a band too narrow even for those keeps the glyph alone. */
 .marketing-band-short, .marketing-band.is-glyph .marketing-band-short { display: none; }
 .marketing-band.is-tight:not(.is-glyph) .marketing-band-short { display: inline; white-space: nowrap; }
+/* A compact band spaces its controls closer so the partner buttons and the warning's words keep their room. */
+#appToolsSlot > .marketing-band.is-compact { gap: var(--space-1); }
+.marketing-band.is-compact .v2-segment { padding-inline: var(--space-1); }
 .marketing-menu-label { margin: 0; padding: var(--space-2) var(--space-2) var(--space-1); color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); }
 #marketingStatus { display: flex; gap: var(--space-3); margin-inline-start: auto; }
 

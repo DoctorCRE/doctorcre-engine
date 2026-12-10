@@ -536,13 +536,15 @@ export function useMedia(query: string) {
 
 const portal = (host: HTMLElement | null, node: ReactNode) => host && createPortal(node, host);
 
-/** Shortens the warning's words when the band's controls at full size need more room, and drops to its glyph only when even those do not fit. */
+/** Each step the band takes, in order, while its controls at full size need more room than it has. */
+const bandSteps = ["is-tight", "is-compact", "is-glyph"] as const;
+
+/** Shortens the warning's words, then tightens the spacing, and drops the warning to its glyph only when neither is enough. */
 function fitBand(band: HTMLElement) {
   const scope = band.querySelector(".marketing-scope");
   const over = () => band.scrollWidth - band.clientWidth + (scope ? scope.scrollWidth - scope.clientWidth : 0) > 0;
-  band.classList.remove("is-tight", "is-glyph");
-  if (over()) band.classList.add("is-tight");
-  if (over()) band.classList.add("is-glyph");
+  band.classList.remove(...bandSteps);
+  for (const step of bandSteps) if (over()) band.classList.add(step);
 }
 
 /** An explicit non-Mine partner in the address waits for the partner list before its accounts show. */
@@ -1027,7 +1029,7 @@ function Marketing({ hosts }: { hosts: Record<"header" | "tabs" | "band" | "stat
     observer.observe(host);
     return () => {
       observer.disconnect();
-      host.classList.remove("is-tight", "is-glyph");
+      host.classList.remove(...bandSteps);
     };
   });
 

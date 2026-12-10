@@ -128,21 +128,24 @@ for (const [state, query, opens] of computerStates)
 test("Marketing band shortens the warning before it drops to the glyph", spatial, async ({ app, browser }) => {
   if (await isPhone(browser)) return;
   await stubMarketing(app, browser);
-  await browser.setViewport({ width: 1560, height: 900 });
+  // Too narrow for the full warning with any system font, so the band shows the short words, spaced closer if it must.
+  await browser.setViewport({ width: 1540, height: 900 });
   await openMarketing(app, browser, "");
   await settled(browser);
   const band = await browser.evaluate(() => {
     const host = document.getElementById("marketingBand");
     const short = host?.querySelector(".marketing-band-short");
     return {
-      classes: host?.className ?? null,
+      tight: host?.classList.contains("is-tight") ?? false,
+      glyph: host?.classList.contains("is-glyph") ?? true,
       short: short?.checkVisibility() ? short.textContent : null,
       title: host?.querySelector(".marketing-warning")?.getAttribute("title") ?? null,
       sideways: host ? host.scrollWidth - host.clientWidth : null,
     };
   });
   expect(band, JSON.stringify(band)).toEqual({
-    classes: "marketing-band is-tight",
+    tight: true,
+    glyph: false,
     short: "Sync needs sign-in",
     title: "LinkedIn sync needs sign-in",
     sideways: 0,
