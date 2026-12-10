@@ -6,6 +6,8 @@ Home collects the moves, decisions, and meetings that need a partner's attention
 
 Home uses one sheet with a queue, reading pane, and day rail. The queue combines email, steps, dates, meeting reviews, and partner asks. All, Email, Steps, and Dates filter it in one click. Overdue, Today, and This week group the work. Waiting starts collapsed and shows held, snoozed, and still-running work when expanded.
 
+Home and Today leave out steps on parked deals and steps opened or due before a deal closed or died; the Deal Page still lists them. A step added after closing, such as a commission follow-up, still appears. An email that only copies the partner on mail addressed to someone else gets a summary but no move.
+
 A row shows the instruction, category, record, and due date when known. The first available move is selected on arrival. The Details tab shows the move's context, authorized evidence, and available decisions. Doc lets the partner submit a question scoped to the linked record. The open link goes to the source record or exact review.
 
 Mark done advances to the next move after the Engine confirms it and offers Undo when the change supports reversal. Snooze retains the underlying work and returns it at the chosen time. Drop collects a reason. Related copies of the same responsibility can share one decision while keeping their individual sources. A saved determination, a version conflict, and uncertainty about the outcome each have their own visible result.

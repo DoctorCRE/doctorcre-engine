@@ -56,7 +56,7 @@ before(async () => {
 		insert into deal (id, name, owner_user_id) values ('${id(7)}', 'Example Dental, Springfield', '${id(1)}'),
 			('${id(8)}', 'Other Clinic, Austin', '${id(2)}'), ('${id(9)}', 'Closed Clinic', '${id(1)}');
 		insert into deal_party (deal_id, party_id, role) values ('${id(7)}', '${id(3)}', 'client'), ('${id(9)}', '${id(3)}', 'client');
-		insert into deal_phase_change (deal_id, happened_at, phase, reason) values ('${id(9)}', now(), 'dead', 'Client withdrew');
+		insert into deal_phase_change (deal_id, happened_at, phase, reason) values ('${id(9)}', now() - interval '10 days', 'dead', 'Client withdrew');
 		insert into property (id, address) values ('${id(10)}', '100 Example Way');
 		insert into deal_property (deal_id, property_id) values ('${id(7)}', '${id(10)}');
 		insert into activity (id, kind, happened_at, from_party_id, summary) values ('${id(11)}', 'call', now() - interval '1 day', '${id(4)}', 'Discussed lease.');

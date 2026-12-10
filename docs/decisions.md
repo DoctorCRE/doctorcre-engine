@@ -60,6 +60,10 @@
 
 **Home email cleanup requires evidence.** Separate authored wording from quoted conversation without rewriting either. Preserve the captured message when a boundary cannot be determined confidently.
 
+**Earn the right to be on Home.** Nothing reaches a partner's Home by default. Before admitting an extracted step or inbox item, try every disproof against the database and mail history. Disproofs include a copy on mail addressed to others, a partner-led broadcast, no open deal of that partner's for the account or contact, an ended or parked deal, a later email, document or meeting showing the work done or replaced, and a duplicate of an open step. Every mail intake run re-checks open Home items and settles proven done or canceled work with a link to its proof. The Deal Page still lists a deal's unfinished steps. (#2588)
+
+**Synthesize and connect dots; do not itemize.** On deal cards, status briefs and touchpoints, connect related emails, notes, offers and calls into one 2-to-3-line status. It says what happened and where the deal stands. Raw notes and emails stay in the activity or evidence drawer instead of separate entries a partner must piece together.
+
 **210. Deal and vendor calls are shared business.** Both partners can see business calls and meetings. The recorder keeps the call follow-up. Mailbox ownership continues to govern mail bodies and sending. [Call read policy migration](../schema/remove-call-privacy.sql)
 
 **165. An automatic phase move needs its source and receipt.** Use the exact triggering activity to explain the move and keep the previous phase for Undo. A partner accepting a suggestion owns that decision. Undo depends on the exact move still being current. An invoice date is separate evidence and can make a historical closing require a different correction.

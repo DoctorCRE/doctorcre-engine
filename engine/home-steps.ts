@@ -288,6 +288,20 @@ export const homeDayAt = (now = sql`now()`) =>
 	sql<string>`(${now} at time zone 'America/Chicago')::date`;
 export const homeDay = homeDayAt();
 
+// Home admits no work left over from before a deal closed or died, nor any on a parked deal; the
+// Deal Page still lists it. Uncorrelated so it hashes once per read instead of probing per step.
+export const stepOnHeldDeal = sql<boolean>`s.id in (
+	select held.id from next_step held
+	join deal d on d.id = held.deal_id
+	left join lateral (
+		select pc.phase, pc.happened_at from deal_phase_change pc
+		where pc.deal_id = d.id order by pc.happened_at desc limit 1
+	) latest on true
+	where held.status = 'open' and (d.parked_at is not null
+		or (latest.phase in ('closed', 'dead') and (held.created_at <= latest.happened_at
+			or held.due_on <= (latest.happened_at at time zone 'America/Chicago')::date)))
+)`;
+
 export const datedPartnerSteps = (now = sql`now()`) => sql`
 	from next_step s
 	join app_user u on u.id = s.owner_party_id and u.is_account_partner

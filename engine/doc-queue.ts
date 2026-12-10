@@ -42,7 +42,11 @@ import {
 	newDocEmailResult,
 	saveDocEmailResult,
 } from "./doc-email.ts";
-import type { judgmentClaimSchema } from "./doc-judgment-prompt.ts";
+import {
+	addressedToOthers,
+	type judgmentClaimSchema,
+	type MailRecipients,
+} from "./doc-judgment-prompt.ts";
 import { withoutKnowledgeDraftContext } from "./doc-knowledge-draft.ts";
 import {
 	type DocWorkKind,
@@ -678,13 +682,28 @@ type JudgmentInput = {
 	subject: string;
 	body: string;
 	destinations: z.infer<typeof filingDestination>[];
+	recipients: MailRecipients;
 };
 
 const judgmentInput = sql`j.kind, j.activity_id, e.subject, e.body,
 	coalesce((select jsonb_agg(jsonb_build_object(
 		'kind', case when deal_id is null then 'vendor' else 'deal' end,
 		'id', coalesce(deal_id, vendor_id)
-	) order by position) from doc_judgment_destination where job_id = j.id), '[]') as destinations`;
+	) order by position) from doc_judgment_destination where job_id = j.id), '[]') as destinations,
+	(select jsonb_build_object(
+		'partner_cc_only', coalesce(bool_or(r.partner) filter (where r.kind = 'cc'), false)
+			and not coalesce(bool_or(r.partner) filter (where r.kind = 'to'), false),
+		'to_count', count(*) filter (where r.kind = 'to'),
+		'sender_is_other_partner', exists (
+			select from party_email pe join app_user u on u.id = pe.party_id
+			where pe.address = e.sender and u.is_account_partner and u.id <> j.owner_user_id
+		)
+	) from (
+		select er.kind, exists (
+			select from party_email pe where pe.party_id = j.owner_user_id and pe.address = er.address
+		) as partner
+		from email_recipient er where er.activity_id = j.activity_id
+	) r) as recipients`;
 
 const mail = ["email_summary", "email_filing"] satisfies JudgmentKind[];
 // Optional jobs require a capable Mac on the partner's plan. Keep suffixes in their established order.
@@ -1016,7 +1035,7 @@ async function claimWork(
 			where j.id = ${candidate.id} and j.owner_user_id = ${owner}
 		`.execute(tx);
 		if (!job) continue;
-		const { kind, destinations, activity_id, subject, body } = job;
+		const { kind, destinations, recipients, activity_id, subject, body } = job;
 		const payload =
 			kind === "introduction"
 				? await introductionMail(tx, activity_id).then(
@@ -1024,7 +1043,9 @@ async function claimWork(
 					)
 				: kind === "email_filing"
 					? { kind, destinations }
-					: { kind };
+					: kind === "email_summary"
+						? { kind, recipients }
+						: { kind };
 		const valid =
 			payload &&
 			subject !== null &&
@@ -1155,7 +1176,10 @@ async function validateJudgment(
 	}
 	if (work.kind === "email_summary") {
 		const result = summaryResult.safeParse(outcome).data;
-		return result && quotesEmail(result.quote) ? result : undefined;
+		if (!result || !quotesEmail(result.quote)) return undefined;
+		return addressedToOthers(work.recipients)
+			? { ...result, action_title: null }
+			: result;
 	}
 	const result = filingResult.safeParse(outcome).data;
 	if (

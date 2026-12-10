@@ -50,6 +50,7 @@ import {
 	type StepItem,
 	stepItemFields,
 	stepItemId,
+	stepOnHeldDeal,
 	stepOpenUrl,
 	stepTargetFields,
 } from "./home-steps.ts";
@@ -444,7 +445,7 @@ async function readCoveredBundle(
 			join next_step s on s.owner_party_id = t.user_id
 			where ${ordinarySharedStep}
 				${cover.stepId ? sql`and s.id = ${cover.stepId}` : sql``}
-				and s.status = 'open'
+				and s.status = 'open' and not ${stepOnHeldDeal}
 		),
 		${stepHistoryCtes(cover)}
 		select
@@ -678,6 +679,7 @@ async function readInboxSnapshot(
 				and m.item_kind = case when s.call_activity_id is null then 'next_step' else 'call_follow_up' end
 			where s.owner_party_id = ${userId}::uuid
 				and m.disposition is distinct from 'dropped'
+				and not ${stepOnHeldDeal}
 				and (s.status = 'open' ${
 					dashboard
 						? sql``
