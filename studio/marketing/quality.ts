@@ -382,6 +382,7 @@ export function layoutFindings(
 
 type VideoSample = "Opening" | "Midpoint" | "Closing";
 
+// Prepared 9:16 video pixel checks enforce platform Reels/Shorts overlay margins (top 14%, bottom 20%, right 15%), which are intentionally wider than verticalSafeZone used for HTML-rendered slide copy.
 export function videoFrameFindings(
 	sample: VideoSample,
 	luma: Uint8Array,

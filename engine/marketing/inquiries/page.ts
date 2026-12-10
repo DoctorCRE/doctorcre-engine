@@ -50,6 +50,7 @@ export type FieldTexts = Partial<Record<InquiryField, string>>;
 export type FormView = {
 	code: string;
 	offer?: InquiryOffer;
+	checklist?: boolean;
 	values?: FieldTexts;
 	errors?: FieldTexts;
 	notice?: string;
@@ -294,12 +295,12 @@ function formBody(
 	{ branding, description, download }: PublicHead & { download: boolean },
 ) {
 	const disclosure = configured(env.MARKETING_INQUIRY_DISCLOSURE);
-	const checklist = isChecklist(view.offer?.slug);
-	const emailLabel = view.offer
-		? checklist
-			? "Email (required)"
-			: "Email (optional)"
-		: "Email";
+	const checklist = Boolean(view.checklist || isChecklist(view.offer?.slug));
+	const emailLabel = checklist
+		? "Email (required)"
+		: view.offer
+			? "Email (optional)"
+			: "Email";
 	const contactHint = view.offer
 		? "Enter at least one contact method."
 		: "Use email for the checklist. Other requests accept email or phone.";
@@ -326,7 +327,7 @@ ${field("timing", "When does your lease end? (optional)", view)}
 ${checklist ? "" : field("note", "Anything we should know? (optional)", view)}
 ${field("heard_about", "Where did you first see or hear about us? (optional)", view, html` type="text" maxlength="${heardAboutMaxLength}"`)}
 ${checklist ? field("brief_opt_in", pageText.briefConsent, view) : field("sms_opt_in", pageText.smsConsent, view)}
-<input type="hidden" name="nonce" value="${nonce}">
+<input type="hidden" name="nonce" value="${nonce}">${view.offer || checklist ? html`\n<input type="hidden" name="offer" value="${view.offer?.slug ?? "lease_checklist"}">` : ""}
 <div class="trap" aria-hidden="true"><label for="website">Website</label><input id="website" name="website" type="text" tabindex="-1" autocomplete="off"></div>
 <div class="cf-turnstile" data-sitekey="${env.INQUIRY_TURNSTILE_SITE_KEY}" data-action="marketing_inquiry" data-cdata="${nonce}"></div>
 ${disclosure ? html`<p class="disclosure">${disclosure}</p>` : ""}
@@ -344,7 +345,7 @@ export function refillForm(
 	cookie?: string,
 ) {
 	const download =
-		isChecklist(view.offer?.slug) &&
+		Boolean(view.checklist || isChecklist(view.offer?.slug)) &&
 		Boolean(httpsUrl(env.MARKETING_CHECKLIST_URL));
 	const head = {
 		branding: pageBranding(env),
@@ -365,7 +366,11 @@ export async function freshForm(
 	view: FormView,
 	status: number,
 ) {
-	const { form, cookie } = await issueForm(env.INQUIRY_FORM_SECRET, view.code);
+	const { form, cookie } = await issueForm(
+		env.INQUIRY_FORM_SECRET,
+		view.code,
+		view.offer,
+	);
 	return refillForm(env, view, form.nonce, status, cookie);
 }
 

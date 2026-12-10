@@ -5,7 +5,7 @@ import { wakePhonePush } from "../../doc-skill-push.ts";
 import { failureKind } from "../../failure.ts";
 import { phonePushConfig } from "../../phone-push/web-push.ts";
 import { type InquiryForm, openForm } from "./form-cookie.ts";
-import type { InquiryField } from "./input.ts";
+import { briefOptInValue, type InquiryField, isChecklist } from "./input.ts";
 import {
 	type FieldTexts,
 	freshForm,
@@ -32,7 +32,27 @@ const fields = [
 	"sms_opt_in",
 	"brief_opt_in",
 ] as const satisfies readonly InquiryField[];
-const controls = new Set(["nonce", "website", "cf-turnstile-response"]);
+const controls = new Set([
+	"nonce",
+	"offer",
+	"website",
+	"cf-turnstile-response",
+]);
+
+function postedView(posted: Posted, sealed?: InquiryForm) {
+	const offer = sealed?.offer;
+	const postedOffer = posted.form?.get("offer");
+	const checklist =
+		isChecklist(offer?.slug) ||
+		isChecklist(typeof postedOffer === "string" ? postedOffer : undefined) ||
+		posted.values.brief_opt_in === briefOptInValue;
+	return {
+		code: posted.code,
+		values: posted.values,
+		...(offer ? { offer } : {}),
+		...(checklist ? { checklist: true } : {}),
+	};
+}
 
 type Posted = {
 	code: string;
@@ -127,7 +147,7 @@ async function save(
 	posted: Posted,
 	sealed: InquiryForm,
 ) {
-	const view = { code: posted.code, values: posted.values };
+	const view = postedView(posted, sealed);
 	const writer = env.DATABASE_WRITER;
 	const push = writer ? await partnerPush(env) : null;
 	const outcome = writer
@@ -180,7 +200,7 @@ export async function submitInquiry(
 	const form = await readForm(request);
 	const posted: Posted = { code, ip, form, values: typedValues(form) };
 	const sealed = await openForm(request, env.INQUIRY_FORM_SECRET);
-	const view = { code, values: posted.values };
+	const view = postedView(posted, sealed);
 	if (!sealed || sealed.code !== code || sealed.nonce !== form?.get("nonce"))
 		return freshForm(env, { ...view, notice: pageText.expired }, 422);
 	if (!(await isPerson(env, posted, sealed, siteverify)))

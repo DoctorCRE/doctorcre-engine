@@ -47,7 +47,7 @@ The gates run in the order in [contracts](contracts.md#post-inquirecode-mi-5-mi-
 
 1. If a `marketing_inquiry` row has `id = submission_id`, return it: a replay writes nothing (D-5).
 2. Read the link with its offer. If it no longer exists or the offer is inactive, return `gone`. (`tracked_link` has no `UPDATE` grant for `engine`; the foreign key on insert still locks the link row automatically.)
-3. Validate the fields against that offer. A checklist needs email and accepts an optional phone and self-reported source. Other offers accept email or phone. A checked consent box on the checklist records permission to send the quarterly brief. Return field errors before creating any record. Stamp writes with the marketing inquiry job.
+3. Validate the fields against that offer. A checklist requires name and email and accepts optional phone, practice type, city, lease timing, self-reported source, and a quarterly brief consent checkbox. Other offers accept email or phone. Return field errors before creating any record. Stamp writes with the marketing inquiry job.
 4. Take `pg_advisory_xact_lock(hashtextextended(<value>, 0))` for the canonical email and the canonical phone that are present, in ascending text order. The email key is the same one email lead promotion takes (`schema/next.sql:2108`), so a promotion and an inquiry for one address wait for each other. Then repeat step 1, so a racing submit of the same form replays instead of matching its own twin.
 5. Find matches: the distinct `party_id`s with `party_email.address = email` or `party_phone.number = phone` (any extension). Names never match (D-6).
 6. By the number of matches:

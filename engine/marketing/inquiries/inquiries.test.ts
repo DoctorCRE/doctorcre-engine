@@ -1386,7 +1386,9 @@ test("the checklist collects optional phone and attribution while requiring emai
 		...body.matchAll(/<(?:input|select|textarea)\b[^>]*\bname="([^"]+)"/g),
 	]
 		.map(([, name]) => name)
-		.filter((name) => name !== "nonce" && name !== "website");
+		.filter(
+			(name) => name !== "nonce" && name !== "offer" && name !== "website",
+		);
 	assert.deepEqual(controls, [
 		"name",
 		"email",
@@ -1471,6 +1473,70 @@ test("the checklist collects optional phone and attribution while requiring emai
 				brief_opt_in: true,
 			},
 		],
+	);
+});
+
+test("checklist pre-save errors preserve the checklist form and brief opt-in", async () => {
+	const form = await openForm("list001");
+	const values = {
+		name: "Example Prospect",
+		email: "retry-checklist@example.test",
+		offer: "lease_checklist",
+		brief_opt_in: "yes",
+	};
+	const expired = await post({ ...form, cookie: "" }, values);
+	assert.equal(expired.status, 422);
+	const expiredBody = await expired.text();
+	assert.match(expiredBody, /Email \(required\)/);
+	assert.match(expiredBody, /Get the checklist/);
+	assert.match(
+		expiredBody,
+		/name="brief_opt_in" type="checkbox" value="yes" checked/,
+	);
+	assert.doesNotMatch(expiredBody, /name="sms_opt_in"/);
+	assert.match(expiredBody, /name="offer" value="lease_checklist"/);
+
+	const challengeFailed = await post(form, values, {
+		token: `fail:${form.nonce}`,
+	});
+	assert.equal(challengeFailed.status, 422);
+	const challengeBody = await challengeFailed.text();
+	assert.match(challengeBody, /<h1>Healthcare lease and site checklist<\/h1>/);
+	assert.match(
+		challengeBody,
+		/name="brief_opt_in" type="checkbox" value="yes" checked/,
+	);
+	assert.doesNotMatch(challengeBody, /name="sms_opt_in"/);
+
+	const notSaved = await post(form, values, {
+		env: { ...env, DATABASE_WRITER: undefined },
+	});
+	assert.equal(notSaved.status, 503);
+	const notSavedBody = await notSaved.text();
+	assert.match(notSavedBody, /<h1>Healthcare lease and site checklist<\/h1>/);
+	assert.match(
+		notSavedBody,
+		/name="brief_opt_in" type="checkbox" value="yes" checked/,
+	);
+	assert.doesNotMatch(notSavedBody, /name="sms_opt_in"/);
+
+	const refreshedCookie = expired.headers.get("set-cookie")?.split(";")[0];
+	const refreshedNonce = /name="nonce" value="([^"]+)"/.exec(expiredBody)?.[1];
+	assert.ok(refreshedCookie && refreshedNonce);
+	assertThanks(
+		await post(
+			{ code: "list001", cookie: refreshedCookie, nonce: refreshedNonce },
+			values,
+		),
+		"list001",
+	);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select brief_opt_in from marketing_inquiry where email = 'retry-checklist@example.test'",
+			)
+		).rows,
+		[{ brief_opt_in: true }],
 	);
 });
 
