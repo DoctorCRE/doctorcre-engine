@@ -683,6 +683,11 @@ test("the open step's actions fit above the pane edge on a short laptop", async 
         const actionBottom = await action.evaluate((button) => button.getBoundingClientRect().bottom);
         assert.ok(actionBottom <= bottom, `${name} ends ${actionBottom - bottom}px below the pane`);
       }
+      await expect(page.locator(".dcc button.btn-primary:visible")).toHaveText("Draft email");
+      const research = page.getByRole("tab", { name: /^Research/ });
+      await page.keyboard.press("Tab");
+      await research.focus();
+      await expect(research).toHaveCSS("outline-offset", "-2px");
       const titleTop = await active.locator(".dcc-strong").evaluate((title) => title.getBoundingClientRect().top);
       const dueTop = await active.locator(".dcc-due").evaluate((due) => due.getBoundingClientRect().top);
       assert.ok(Math.abs(titleTop - dueTop) <= 4, "the owner and due date share the title row");
@@ -695,6 +700,21 @@ test("the open step's actions fit above the pane edge on a short laptop", async 
         assert.equal(nextMove.rects, 1);
         assert.ok(nextMove.height <= nextMove.line * 1.5);
       }
+      const phaseMeta = page.locator('.dcc-phase[data-state="active"] > .dcc-phase-meta');
+      await expect(phaseMeta).toHaveText(/Day \d+ · \d+ of \d+ done/);
+      assert.ok(await phaseMeta.evaluate((text) => text.scrollWidth <= text.clientWidth), "current phase reads whole");
+
+      const innerEdges = await page
+        .locator('aside[aria-label="Deal context"] :is(.dcc-ask, .dcc-panel-head)')
+        .evaluateAll((nodes) =>
+          nodes.map((node) => {
+            const { left, right } = node.getBoundingClientRect();
+            return { left, right };
+          }),
+        );
+      assert.equal(innerEdges.length, 3);
+      assert.deepEqual(innerEdges, Array(3).fill(innerEdges[0]));
+
       const forecast = page.getByRole("tab", { name: /^Legal/ }).locator(".dcc-phase-meta");
       await expect(forecast).toHaveText("Est. Dec 23");
       assert.ok(await forecast.evaluate((text) => text.scrollWidth <= text.clientWidth));
@@ -787,6 +807,10 @@ test("on a phone the Command Center stacks in one column with no sideways scroll
       const dates = await page.getByRole("region", { name: "Critical dates" }).boundingBox();
       const track = await page.getByRole("tablist", { name: "Phases" }).boundingBox();
       assert.ok(dates && track && dates.y < track.y, "critical dates come before the phase path");
+      const heading = await page.getByRole("heading", { name: "Where we stand" }).boundingBox();
+      const edit = await page.getByRole("button", { name: "Edit details" }).boundingBox();
+      assert.ok(heading && edit && heading.y >= edit.y && heading.y + heading.height <= edit.y + edit.height);
+      assert.ok(heading.x + heading.width <= edit.x);
       const nextMove = page.locator(".dcc-step[data-state=active] .dcc-next dd");
       assert.ok(await nextMove.evaluate((text) => text.scrollWidth <= text.clientWidth));
       assert.equal((await overflow(page)).horizontal, 0);
@@ -962,7 +986,7 @@ test("Where we stand is labelled shorthand with no phase paragraph and no visit 
   const stand = page.getByRole("region", { name: "Where we stand" });
   await expect(stand.locator("dt")).toHaveText(["Next steps", "Last note"]);
   await expect(stand.locator(".dcc-lines dd").first()).toHaveText(
-    "Review the example landlord counter · Joe · due Dec 9",
+    "Review the example landlord counter · Due soon, Joe · due Dec 9",
   );
   await expect(stand.locator(".dcc-lines dd").nth(1)).toHaveText("Example client wants six rooms · Nov 30");
   assert.ok((await stand.locator(".dcc-lines dd").nth(1).textContent())?.includes("Nov\u00A030"));
@@ -984,7 +1008,7 @@ test("Where we stand is labelled shorthand with no phase paragraph and no visit 
   await page.mouse.move(0, 0);
   await page.mouse.up();
   const who = stand.locator(".dcc-next-who");
-  await expect(who.first()).toHaveText("Joe · due Dec 9");
+  await expect(who.first()).toHaveText("Due soon, Joe · due Dec 9");
   assert.deepEqual(
     await who.evaluateAll((nodes) => nodes.filter((node) => node.scrollWidth > node.clientWidth).length),
     0,
@@ -1144,7 +1168,7 @@ test("the Ask Doc box sends its question to Doc beside the deal, and the deal pa
       const box = page.getByRole("textbox", { name: "Ask Doc about this deal" });
       await expect(box).toHaveValue("Which offer is strongest for the client, and what should I counter?");
       const question =
-        "Example step to send the draft offer to the landlord is overdue. What is the fastest way to get it done?";
+        '"Example step to send the draft offer to the landlord" is overdue. What is the fastest way to get it done?';
       await box.fill(question);
       await box.blur();
       const size = await box.evaluate((node) => ({

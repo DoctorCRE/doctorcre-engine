@@ -360,11 +360,19 @@ export function usesLegacyRelationScope(kinds) {
 
 export function displaySearchGroups(payload, kinds = []) {
   if (payload?.schema_version !== "search.v1") {
-    return groupSearchResults(payload).flatMap(group => {
+    const groups = groupSearchResults(payload);
+    const dealsShown = !kinds.length || kinds.includes("deals");
+    const dealKey = row => row.id ?? [row.name, ...row.facts.map(fact => fact.value)].join("|");
+    const keysFor = id => (groups.find(group => group.id === id)?.rows ?? []).map(dealKey);
+    const listed = new Set(dealsShown ? keysFor("deals") : []);
+    const linked = new Set(dealsShown ? keysFor("deals_via_link") : []);
+    return groups.flatMap(group => {
       const relationNames = legacyRelationNames[group.id];
       if (relationNames && !kinds.includes(group.id)) return [];
-      const rows = group.rows.filter(row => !row.retired && !row.allRetired).map(row => ({
+      const rows = group.rows.filter(row => !row.retired && !row.allRetired
+        && (group.id !== "deals_via_link" || !listed.has(dealKey(row)))).map(row => ({
         ...row,
+        ...(group.id === "deals" && linked.has(dealKey(row)) && { scopes: ["deals", "deals_via_link"] }),
         ...(group.id === "leads" && row.refs[0] && { link: recordLink("leads", "lead", row.refs[0]) }),
         ...(group.id === "organizations" && { link: recordLink("relationships", "q", row.name) }),
       }));
@@ -409,9 +417,15 @@ export function displaySearchGroups(payload, kinds = []) {
 export function scopeChips(groups, kinds = []) {
   const chosen = new Set((Array.isArray(kinds) ? kinds : []).filter((id) => isScope(id)));
   const counts = new Map();
+  const linkedDeals = new Set();
   for (const group of groups) for (const row of group.rows) {
-    for (const id of row.scopes || [group.id]) counts.set(id, (counts.get(id) || 0) + 1);
+    for (const id of row.scopes || [group.id]) {
+      const shown = id !== "deals_via_link" || group.id === id;
+      counts.set(id, (counts.get(id) || 0) + Number(shown));
+    }
+    for (const deal of row.deals ?? []) linkedDeals.add(deal.link);
   }
+  if (linkedDeals.size) counts.set("deals_via_link", linkedDeals.size);
   return SEARCH_GROUPS.filter(group => counts.has(group.id)).map(({ id, label }) => ({
     id, label, count: counts.get(id), selected: chosen.size === 0 || chosen.has(id),
   }));

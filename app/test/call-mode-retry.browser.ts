@@ -38,12 +38,8 @@ test("Shell Retry declares its button owner and reconnects from text, decoration
     await page.goto(`${server.origin}/retry-test`);
     await page.waitForFunction(() => typeof document.getElementById("callModeRetry")?.onclick === "function");
     const retry = page.locator("#callModeRetry");
-    assert.equal(await page.locator("#callModeAvailability").textContent(), "Call recorder not connected");
+    assert.equal(await page.locator("#callModeAvailability").textContent(), "Not connected");
     assert.equal(probes, 0, "Mounting does not contact the recorder");
-    if (activation === "decoration")
-      await retry.evaluate((node) => {
-        node.innerHTML = "<span>Retry</span>";
-      });
     await page.locator("#selfAvatar").click();
     for (const reverse of [false, false, true]) {
       const audit = await inspectPhoneAccessibility(page, page.mainFrame(), reverse);
@@ -55,7 +51,7 @@ test("Shell Retry declares its button owner and reconnects from text, decoration
     if (activation === "keyboard") {
       await retry.focus();
       await page.keyboard.press("Enter");
-    } else await (activation === "decoration" ? retry.locator("span") : retry).tap();
+    } else await (activation === "decoration" ? retry.locator("svg") : retry).tap();
     await page.waitForFunction(() => !document.getElementById("callModeButton")?.hidden);
     assert.equal(probes, 1, "Retry probes once and reveals Call Mode");
     assert.equal(await retry.isHidden(), true);

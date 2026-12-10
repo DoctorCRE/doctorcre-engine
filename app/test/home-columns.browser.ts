@@ -60,7 +60,7 @@ for (const [width, height] of [
             end: "2026-11-25T15:00:00Z",
             context_label: "Example Family Practice Co",
           },
-          sampleMeeting,
+          { ...sampleMeeting, context_label: "sample site visit" },
         ],
       });
       page.setDefaultTimeout(5000);
@@ -97,6 +97,8 @@ for (const [width, height] of [
         await expect(first).toHaveAttribute("aria-pressed", "true");
         const sheet = page.getByRole("dialog", { name: "Confirm the signed lease" });
         await expect(sheet).toBeVisible();
+        await expect(sheet.locator(".home-focus-context")).toHaveText(overdue.context_label);
+        await expect(sheet.locator(".v2-pane-facts").getByText("Deal", { exact: true })).toHaveCount(0);
         await expect(sheet.getByRole("button", { name: "Mark done", exact: true })).toBeVisible();
         await sheet.evaluate((el) =>
           Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished.catch(() => null))),
@@ -127,7 +129,9 @@ for (const [width, height] of [
               .evaluateAll((terms) => terms.map((term) => [term.textContent, term.nextElementSibling?.textContent])),
           );
           assert.equal(facts.Date, undefined);
-          assert.equal(facts.Due, "Nov 23, 2026 · 2 days late");
+          assert.equal(facts.Deal, undefined);
+          await expect(pane.locator(".home-focus-context")).toHaveText(overdue.context_label);
+          assert.equal(facts.Due, "Nov 23 · 2 days late");
         });
         await t.test("The pane eyebrow shows just the category", async () => {
           const eyebrow = pane.locator(".v2-pane-eyebrow");
@@ -281,10 +285,22 @@ for (const theme of ["light", "dark"] as const) {
       JSON.stringify(inline),
     );
     const edges = await rail.locator(".home-snapshot-count").evaluateAll((counts) =>
-      counts.map((count) => ({
-        column: Math.round(count.getBoundingClientRect().x),
-        label: count.querySelector("span")?.getBoundingClientRect().x ?? NaN,
-      })),
+      counts.map((count) => {
+        const range = document.createRange();
+        const number = count.querySelector("strong");
+        if (!number) throw Error("Missing the count");
+        range.selectNodeContents(number);
+        const label = count.querySelector("span")?.getBoundingClientRect().x ?? NaN;
+        return {
+          column: Math.round(count.getBoundingClientRect().x),
+          label,
+          gap: label - range.getBoundingClientRect().right,
+        };
+      }),
+    );
+    assert.ok(
+      edges.every(({ gap }) => Math.abs(gap - 8) <= 0.5),
+      JSON.stringify(edges),
     );
     const columns = Map.groupBy(edges, ({ column }) => column);
     assert.equal(columns.size, 2);
@@ -328,9 +344,8 @@ for (const theme of ["light", "dark"] as const) {
     assert.equal(overflow.scrollbar, "thin");
     await rail.evaluate((el) => {
       el.scrollTop = el.scrollHeight;
-      return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     });
-    assert.equal(await fold(), "none");
+    await expect.poll(fold).toBe("none");
 
     meetings.splice(shortRailMeetings.length);
     await page.setViewportSize({ width: 1440, height: 900 });

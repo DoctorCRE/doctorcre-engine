@@ -1,15 +1,15 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
-import { chromium } from "./browser-harness.mjs";
+import { animationsSettled, chromium } from "./browser-harness.mjs";
 import { ownedServer } from "./fixture-probe.ts";
 import { directoryFixture } from "./fixtures/vendor-directory.synthetic.mjs";
 
-async function openApp(t: TestContext, colorScheme: "light" | "dark" = "light") {
+async function openApp(t: TestContext, colorScheme: "light" | "dark" = "light", width = 390) {
   const server = await ownedServer();
   t.after(() => server.stop());
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, colorScheme });
+  const page = await browser.newPage({ viewport: { width, height: width < 800 ? 844 : 900 }, colorScheme });
   page.setDefaultTimeout(4500);
   await page.addInitScript((theme) => {
     localStorage.setItem("doctorcre.visual-preferences", JSON.stringify({ theme, walkthroughSeen: { joe: true } }));
@@ -46,14 +46,14 @@ for (const theme of ["light", "dark"] as const) {
     await document.waitFor({ timeout: 4000 });
     assert.equal(await document.getAttribute("href"), filedTermPath);
     assert.equal(await sources.getByRole("link").count(), 1);
-    assert.ok(
-      await page
-        .getByRole("button", { name: "Publish", exact: true })
-        .evaluate((node) => node.getBoundingClientRect().height >= 44),
-    );
+    const publish = page.getByRole("button", { name: "Publish", exact: true });
+    await publish.waitFor();
+    await animationsSettled(page);
+    const height = await publish.evaluate((node) => node.getBoundingClientRect().height);
+    assert.ok(height >= 44, `Publish is ${height}px tall`);
     await page.getByLabel("Effective on").fill("2026-11-20");
     await page.getByLabel("Last checked on").fill("2026-11-20");
-    await page.getByRole("button", { name: "Publish", exact: true }).click();
+    await publish.click();
     await page.getByText("Published.", { exact: true }).waitFor();
     assert.ok(await page.locator("body").evaluate((node) => node.scrollWidth <= innerWidth));
     await page.getByRole("link", { name: "Open vendor" }).click();
@@ -261,7 +261,7 @@ for (const theme of ["light", "dark"] as const) {
       assert.equal(await row.count(), 1);
       let sheet = await openSheet(title);
       await sheet.getByText(`Last checked November 19, 2026 · ${reason}`, { exact: true }).waitFor();
-      await sheet.getByText(/^Nov 24, 2026(?: · |$)/).waitFor();
+      await sheet.getByText(/^Nov 24(?: · |$)/).waitFor();
       assert.equal(await sheet.getByRole("button", { name: /done/i }).count(), 0);
       assert.ok(await page.locator("body").evaluate((body) => body.scrollWidth <= innerWidth));
       await sheet.getByRole("link", { name: "Open record", exact: true }).click();
@@ -1002,8 +1002,41 @@ const shelfRevision = (sequence: number, title: string, kind: string, shelf?: { 
   scopes: [],
   ...(shelf && { category_group: shelf.group, subcategory: shelf.part }),
 });
+test("Needs review labels today's deadline and retains the year on older dates", async (t) => {
+  const { page, origin } = await openApp(t);
+  await page.clock.setFixedTime(new Date("2026-12-10T18:00:00Z"));
+  await page.addInitScript(
+    (revisions) => sessionStorage.setItem("doctorcre.fixture.knowledge", JSON.stringify({ revisions })),
+    [
+      {
+        ...shelfRevision(960, "Example overdue review", "lender_term"),
+        due_on: "2025-12-10",
+        stale_reasons: ["review_due"],
+      },
+      {
+        ...shelfRevision(961, "Example review today", "lender_term"),
+        due_on: "2026-12-10",
+        stale_reasons: ["review_due"],
+      },
+    ],
+  );
+  await page.goto(`${origin}/knowledge`);
+  const due = page.getByRole("region", { name: "Needs review 2" });
+  await due.getByRole("button", { name: /^Example review today/ }).waitFor();
+  assert.deepEqual(await due.locator(".v2-tag").allTextContents(), ["Overdue · Dec 10, 2025", "Due today"]);
+});
+
 const shelfLibrary = [
-  { ...shelfRevision(950, "Example equipment lender", "lender_term"), stale_reasons: ["review_due"] },
+  {
+    ...shelfRevision(950, "Example equipment lender", "lender_term"),
+    due_on: "2026-12-05",
+    stale_reasons: ["review_due"],
+  },
+  {
+    ...shelfRevision(954, "Example equipment lease terms", "lender_term"),
+    due_on: "2026-12-02",
+    stale_reasons: ["review_due"],
+  },
   shelfRevision(951, "Example dental suite ratio", "rule_of_thumb", { group: "Healthcare", part: "Dental" }),
   shelfRevision(952, "Example imaging suite ratio", "rule_of_thumb", { group: "Healthcare", part: "Medical" }),
   shelfRevision(953, "Example metro vacancy note", "market_observation"),
@@ -1014,15 +1047,15 @@ for (const [width, theme] of [
   [1440, "light"],
 ] as const) {
   test(`Knowledge opens on shelves, steps into sections and back, and asks Doc inline at ${width}px in ${theme}`, async (t) => {
-    const { page, origin } = await openApp(t, theme);
-    await page.setViewportSize({ width, height: width < 800 ? 844 : 900 });
+    const { page, origin } = await openApp(t, theme, width);
+    await page.clock.setFixedTime(new Date("2026-12-10T18:00:00Z"));
     await page.addInitScript(
       (revisions) => sessionStorage.setItem("doctorcre.fixture.knowledge", JSON.stringify({ revisions })),
       shelfLibrary,
     );
     await page.goto(`${origin}/knowledge`);
     const tiles = page.locator(".knowledge-tiles [data-tile]");
-    const rows = page.locator(".knowledge-list [data-revision]");
+    const rows = page.locator(".knowledge-group:not(.knowledge-due) .knowledge-list [data-revision]");
     const search = page.getByRole("searchbox", { name: "Search revisions" });
     const count = page.locator(".knowledge-count");
     const assertCountBesideSearch = async () => {
@@ -1045,8 +1078,11 @@ for (const [width, theme] of [
     assert.equal(first, "All");
     assert.deepEqual(shelves.sort(), ["Deal analysis", "Healthcare", "Vendors"]);
     if (width === 1440) {
+      const scope = await page.getByRole("group", { name: "Scope" }).boundingBox();
+      const field = await search.boundingBox();
+      assert.ok(scope && field && scope.height === 28 && field.height === 28, JSON.stringify({ scope, field }));
       const meta = tiles.locator(".knowledge-tile-meta");
-      await meta.getByText("1 due").first().waitFor();
+      await meta.getByText("2 due").first().waitFor();
       const positions = await meta.evaluateAll((nodes) =>
         nodes.map((node) => ({
           tile: node.closest(".knowledge-tile")?.getBoundingClientRect().top,
@@ -1057,8 +1093,27 @@ for (const [width, theme] of [
       assert.ok(firstRow.length > 1 && Math.max(...firstRow) - Math.min(...firstRow) <= 0.5);
     }
     assert.equal(await rows.count(), 0);
+    const due = page.getByRole("region", { name: "Needs review 2" });
+    await due.getByRole("button", { name: /^Example equipment lender/ }).waitFor();
+    assert.deepEqual(await due.locator(".v2-row-title").allTextContents(), [
+      "Example equipment lease terms",
+      "Example equipment lender",
+    ]);
+    assert.deepEqual(await due.locator(".v2-tag").allTextContents(), ["Overdue · Dec 2", "Overdue · Dec 5"]);
 
     if (width === 390) {
+      const [one, two, three] = await tiles.evaluateAll((nodes) =>
+        nodes.map((node) => ({ x: node.getBoundingClientRect().x, y: node.getBoundingClientRect().y })),
+      );
+      assert.ok(one && two && three && one.y === two.y && one.x < two.x && one.x === three.x && one.y < three.y);
+      const dueHeading = await due.getByRole("heading", { name: "Needs review 2" }).boundingBox();
+      const nav = await page.locator(".app-phone-navigation").boundingBox();
+      assert.ok(
+        dueHeading && nav && dueHeading.y + dueHeading.height <= nav.y,
+        "Needs review clears the bottom navigation",
+      );
+      const overdue = await due.locator(".v2-tag").first().boundingBox();
+      assert.ok(overdue && overdue.y + overdue.height <= nav.y, "the first overdue badge clears the bottom navigation");
       await assertCountBesideSearch();
       await page.getByRole("button", { name: "Needs review" }).click();
       await rows.first().waitFor();

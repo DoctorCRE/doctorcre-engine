@@ -604,12 +604,13 @@ function activityRow(document: Document, item: ActivityItem, { selected, open, t
       "button",
       {
         type: "button",
-        class: "activity-open",
+        class: "activity-open v2-row--list",
         "data-activity-open": targets.has(callNoteOpener(item.key)) ? callNoteOpener(item.key) : item.key,
         "aria-current": item.key === open ? "true" : null,
       },
       el("span", { class: "activity-title" }, item.title),
       activityMeta(document, el, item),
+      el("span", { class: "v2-row-next", "aria-hidden": "true" }),
     ),
   );
 }
@@ -756,7 +757,7 @@ function activityNoteForm(el: ElementBuilder, { note, canNote = true }: Pick<Act
       { id: "activityNote", name: "text", rows: 1, maxlength: 10000, placeholder: "Add a note", disabled },
       note,
     ),
-    el("button", { class: "btn", type: "submit", disabled }, "Add internal note"),
+    el("button", { class: "btn", type: "submit", disabled }, "Add note"),
     el("p", { id: "activityNoteStatus", role: "status" }),
   );
 }

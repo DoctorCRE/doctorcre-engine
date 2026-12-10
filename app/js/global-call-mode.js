@@ -21,8 +21,8 @@ export async function mountGlobalCallMode(root = document) {
     const eligible = state === "available";
     button.hidden = !eligible;
     availability.hidden = eligible;
-    availability.textContent = state === "unknown" ? "Call recorder not connected" : state === "checking" ? "Checking the call recorder…" : "Call recorder offline";
-    retry.hidden = eligible || state === "checking";
+    availability.textContent = state === "unknown" ? "Not connected" : state === "checking" ? "Checking…" : "Offline";
+    retry.hidden = eligible;
     retry.disabled = state === "checking";
     return true;
   };

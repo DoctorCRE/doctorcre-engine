@@ -38,15 +38,17 @@
 #appToolsSlot:has(> .marketing-band) { flex: 1; }
 #appToolsSlot > .marketing-band { flex: 1; flex-wrap: nowrap; gap: var(--space-2); }
 fieldset:is(.v2-segmented, .marketing-stepper) { min-inline-size: 0; margin: 0; border: 0; }
+#appToolsSlot .marketing-stepper > button:first-of-type { margin-inline-start: -6px; }
 .marketing-stepper { display: flex; padding: 0; flex: none; align-items: center; gap: 2px; }
 .marketing-week-label { min-inline-size: 104px; text-align: center; font-weight: var(--font-weight-medium); white-space: nowrap; }
 .marketing-scope { flex: 0 1 auto; min-inline-size: 0; overflow-x: auto; scrollbar-width: none; }
 .marketing-band :is(.v2-btn, .v2-chip, fieldset:not(.marketing-scope)), .marketing-scope > .v2-segment { flex: none; white-space: nowrap; }
-.marketing-warning { flex: none; margin-inline-start: auto; }
+.marketing-warning { flex: none; min-block-size: 28px; margin-inline-start: auto; }
 /* The strip groups the partner view and the queue tools so a phone can scroll them as one row; the id outranks the shell's slot rule. */
 #appToolsSlot .marketing-band > .marketing-strip { display: contents; }
 /* A band too narrow for every label keeps the warning's glyph; its words stay for screen readers and the tooltip. */
-.marketing-band.is-tight .marketing-band-label { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.marketing-band.is-glyph .marketing-band-label,
+.marketing-band.is-tight .marketing-warning:has(.marketing-band-short) .marketing-band-label { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* A tight band trades the full warning for its short words; only a band too narrow even for those keeps the glyph alone. */
 .marketing-band-short, .marketing-band.is-glyph .marketing-band-short { display: none; }
 .marketing-band.is-tight:not(.is-glyph) .marketing-band-short { display: inline; white-space: nowrap; }
@@ -54,7 +56,8 @@ fieldset:is(.v2-segmented, .marketing-stepper) { min-inline-size: 0; margin: 0; 
 #appToolsSlot > .marketing-band.is-compact { gap: var(--space-1); }
 .marketing-band.is-compact .v2-segment { padding-inline: var(--space-1); }
 .marketing-menu-label { margin: 0; padding: var(--space-2) var(--space-2) var(--space-1); color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); }
-#marketingStatus { display: flex; gap: var(--space-3); margin-inline-start: auto; }
+#marketingStatus { display: flex; gap: var(--space-2); margin-inline-start: auto; }
+#marketingStatus > span + span::before { content: "·" / ""; margin-inline-end: var(--space-2); }
 
 /* Content fills the sheet; each tab scrolls inside itself, so the page never does on a computer. */
 .app-layout-main:has(> #main.marketing) { display: flex; flex-direction: column; padding: 0; }
@@ -63,12 +66,12 @@ fieldset:is(.v2-segmented, .marketing-stepper) { min-inline-size: 0; margin: 0; 
 
 /* Queue: the week and the docked review pane scroll independently. */
 .marketing-queue { display: grid; flex: 1; grid-template-columns: minmax(0, 1fr) var(--pane-width, 400px); min-block-size: 0; }
-.marketing-week-scroll { min-block-size: 0; min-inline-size: 0; overflow: auto; padding: var(--space-3) var(--space-2); }
+.marketing-week-scroll { min-block-size: 0; min-inline-size: 0; overflow: auto; padding: 0 var(--space-2) var(--space-3) calc(var(--space-5) - 6px); }
 /* Every day shares the width, so a 1280px screen holds the whole week; only a narrower one scrolls it. */
 .marketing-week {
   display: grid;
   grid-template-columns: repeat(7, minmax(88px, 1fr));
-  gap: var(--space-2) 4px;
+  gap: var(--space-2) 6px;
   min-block-size: 100%;
   box-sizing: border-box;
   padding: 0 2px var(--space-1);
@@ -77,8 +80,8 @@ fieldset:is(.v2-segmented, .marketing-stepper) { min-inline-size: 0; margin: 0; 
 }
 .marketing-day-column { display: flex; flex-direction: column; gap: var(--space-2); min-inline-size: 0; container-type: inline-size; }
 .marketing-day-column ul { display: grid; gap: var(--space-2); }
-/* A tile scrolled into view stops below its sticky day heading, which sticks inside the frame's top padding. */
-.marketing-tile { scroll-margin-block-start: calc(var(--space-3) + 40px + var(--space-2)); }
+/* A tile scrolled into view stops below its sticky day heading. */
+.marketing-tile { scroll-margin-block-start: calc(40px + var(--space-2)); }
 .marketing-day-heading {
   position: sticky;
   inset-block-start: 0;
@@ -97,7 +100,7 @@ fieldset:is(.v2-segmented, .marketing-stepper) { min-inline-size: 0; margin: 0; 
 [aria-current="date"] .marketing-date { background-color: var(--accent-mark); color: var(--on-accent); }
 .marketing-empty { padding-inline: var(--space-1); color: var(--fg-3); font-size: var(--font-size-small); }
 .marketing-tile { display: grid; gap: var(--space-2); }
-.marketing-tile.v2-card { padding: var(--space-1); }
+.marketing-tile.v2-card { padding: var(--space-2); }
 .marketing-tile .v2-card-meta { margin: 0; }
 .marketing-tile-words { display: none; }
 /* The time moves under the channel whole, never split or cut; a long status wraps inside its tag. */
@@ -107,14 +110,14 @@ fieldset:is(.v2-segmented, .marketing-stepper) { min-inline-size: 0; margin: 0; 
  * words stand without the shape; only a day too narrow even for that wraps the words inside the tag. */
 .marketing-tile .v2-tag { max-inline-size: 100%; overflow-wrap: normal; white-space: nowrap; }
 @container (max-width: 127px) {
-  .marketing-tile.v2-card { padding-inline: 3px; }
+  .marketing-tile.v2-card { padding-inline: var(--space-1); }
   .marketing-tile .v2-tag { gap: 3px; padding-inline: 3px; font-size: 11px; letter-spacing: -0.01em; }
   .marketing-tile .v2-tag > .v2-status-glyph { inline-size: 6px; block-size: 6px; }
 }
 @container (max-width: 91px) { .marketing-tile .v2-tag { white-space: normal; } }
 /* A narrow day keeps two lines of a text post's words, so none is cut through the middle. */
 @container (max-width: 160px) { .marketing-tile .marketing-thumb-words { -webkit-line-clamp: 2; } }
-.marketing-thumb { display: block; box-sizing: border-box; inline-size: 100%; aspect-ratio: 5 / 4; border-radius: var(--radius-1); object-fit: cover; background-color: var(--fill); }
+.marketing-thumb { display: block; box-sizing: border-box; inline-size: 100%; block-size: auto; aspect-ratio: 5 / 4; border-radius: var(--radius-1); object-fit: cover; background-color: var(--fill); }
 .marketing-thumb.is-text { display: flex; flex-direction: column; justify-content: space-between; gap: var(--space-1); padding: var(--space-2); overflow: hidden; }
 .marketing-thumb-words {
   display: -webkit-box;
@@ -135,6 +138,9 @@ fieldset:is(.v2-segmented, .marketing-stepper) { min-inline-size: 0; margin: 0; 
 .marketing-row > .marketing-thumb { grid-row: 1 / span 3; inline-size: 48px; }
 /* A 48px face is too small to read, so its words stay for screen readers and the fill shows only the format. */
 .marketing-thumb.is-text { position: relative; }
+.marketing-thumb.is-video { display: grid; place-items: center; }
+.marketing-thumb.is-video .v2-icon { inline-size: 20px; block-size: 20px; color: var(--fg-2); }
+.marketing-tile .marketing-image-caption { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .marketing-row .marketing-thumb.is-text { justify-content: flex-end; padding: var(--space-1); }
 .marketing-row .marketing-thumb-words { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
 .marketing-row-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: var(--fg-2); }
@@ -146,6 +152,7 @@ fieldset:is(.v2-segmented, .marketing-stepper) { min-inline-size: 0; margin: 0; 
 body:has(.marketing-dock) .toast.v2-toast { right: calc(var(--pane-width, 400px) + var(--space-5)); }
 .marketing-detail:focus { outline: none; }
 .marketing-detail .v2-pane-title { margin-block: var(--space-1) var(--space-2); }
+.marketing-detail > .v2-pane-body:has(+ .v2-pane-actions) { margin-block-end: var(--space-3); padding-block-end: var(--space-3); }
 .marketing-pane-status { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-block-end: var(--space-4); color: var(--fg-2); }
 .marketing-section { margin-block-start: var(--space-5); }
 .marketing-preview { display: grid; gap: var(--space-3); padding: var(--space-3); border-radius: var(--radius-2); background-color: var(--bg-raised); box-shadow: inset 0 0 0 1px var(--line-1); }
@@ -176,7 +183,15 @@ body:has(.marketing-dock) .toast.v2-toast { right: calc(var(--pane-width, 400px)
 .marketing-preview-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); min-inline-size: 0; }
 .marketing-slider { display: flex; align-items: center; gap: var(--space-1); margin-inline-start: auto; }
 .marketing-slide-count { min-inline-size: 9ch; color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); font-variant-numeric: tabular-nums; text-align: center; white-space: nowrap; }
-.marketing-thumbs { display: flex; gap: var(--space-1); overflow-x: auto; padding: 2px; }
+.marketing-thumbs { display: flex; gap: var(--space-1); overflow-x: auto; padding: 2px; container-type: scroll-state; }
+:is(.marketing-thumbs, .marketing-tabs)::after {
+  content: "›" / ""; position: sticky; inset-inline-end: 0; z-index: 1; display: none; flex: none; align-self: stretch;
+  place-items: center; inline-size: var(--space-5); margin-inline-start: calc(-1 * (var(--space-5) + var(--space-1)));
+  background-color: var(--bg-sheet); color: var(--fg-3); font-size: var(--font-size-body);
+}
+@container scroll-state(scrollable: inline-end) {
+  :is(.marketing-thumbs, .marketing-tabs)::after { display: grid; }
+}
 .marketing-thumbs button {
   position: relative;
   display: grid;
@@ -197,7 +212,7 @@ body:has(.marketing-dock) .toast.v2-toast { right: calc(var(--pane-width, 400px)
   box-shadow: inset 0 0 0 2px var(--ring), inset 0 0 0 3px var(--bg-raised);
 }
 .marketing-thumbs button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
-.marketing-thumbs img { inline-size: 100%; block-size: 100%; object-fit: cover; }
+.marketing-thumbs img { inline-size: 100%; block-size: 100%; object-fit: contain; background-color: var(--bg-raised); }
 .marketing-image-button { display: block; max-inline-size: 100%; padding: 0; border: 0; border-radius: var(--radius-1); background: none; cursor: zoom-in; }
 .marketing-revision-banner { display: grid; gap: var(--space-2); margin-block-end: var(--space-4); padding: var(--space-3); border-radius: var(--radius-2); background-color: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger-ink); }
 .marketing-revision-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
@@ -221,6 +236,15 @@ body:has(.marketing-dock) .toast.v2-toast { right: calc(var(--pane-width, 400px)
   .marketing-dock .marketing-thumbs {
     flex-direction: column; align-self: start; box-sizing: border-box;
     max-block-size: var(--marketing-media); overflow: hidden auto; scrollbar-width: thin;
+  }
+  .marketing-dock .marketing-thumbs::after {
+    content: "⌄" / ""; inset-inline-end: auto; inset-block-end: 0;
+    inline-size: auto; block-size: var(--space-5); margin-inline-start: 0;
+    margin-block-start: calc(-1 * (var(--space-5) + var(--space-1)));
+    pointer-events: none;
+  }
+  @container scroll-state(scrollable: block-end) {
+    .marketing-dock .marketing-thumbs::after { display: grid; }
   }
 }
 
@@ -407,18 +431,18 @@ dialog.marketing-sheet { grid-template-rows: minmax(0, 1fr); }
   /* The tabs share one row, the week and its view share the next, and Review, Filter and the partner pills scroll on the third. */
   #appSheet:has(.marketing-band) .app-layout-tabbar { font-size: var(--font-size-small); line-height: var(--line-height-small); }
   #appSheet:has(.marketing-band) :is(.app-layout-tabs, .app-layout-tools) { overflow: visible; }
-  .marketing-tabs { display: flex; flex: 1 1 100%; gap: 0; padding-inline: 0; overflow-x: auto; scrollbar-width: none; }
-  .marketing-tabs > .v2-tab { flex: 1 0 auto; padding-inline: var(--space-1); }
+  .marketing-tabs { display: flex; flex: 1 1 100%; gap: var(--space-1); padding-inline: 0; overflow-x: auto; scrollbar-width: none; container-type: scroll-state; scroll-padding-inline-end: var(--space-5); }
+  .marketing-tabs > .v2-tab { flex: 1 0 auto; padding-inline: var(--space-3); }
   .marketing-week-label { min-inline-size: 0; padding-inline: var(--space-1); }
   #appToolsSlot .marketing-band > .marketing-strip {
     display: flex; flex: 1 1 100%; flex-wrap: nowrap; order: 1; gap: var(--space-1);
     overflow: auto hidden; scrollbar-width: none; overscroll-behavior-x: contain;
-    margin-inline-end: calc(-1 * var(--space-4)); padding-inline-end: 0;
+    margin-inline-end: calc(-1 * var(--space-4)); padding-inline-end: 0; scroll-snap-type: x proximity;
   }
-  #appToolsSlot .marketing-band > .marketing-strip > * { flex: none; }
+  #appToolsSlot .marketing-band > .marketing-strip > * { flex: none; scroll-snap-align: start; }
   .marketing-strip > .marketing-scope { display: contents; }
   /* Review and Filter lead the strip; the partner pills follow them. */
-  .marketing-scope > .v2-segment { order: 1; }
+  .marketing-scope > .v2-segment { order: 1; scroll-snap-align: start; }
   .marketing-scope > .v2-segment:last-child { margin-inline-end: var(--space-4); }
   #appToolsSlot .marketing-band > .marketing-strip { container-type: scroll-state; scroll-padding-inline-end: var(--space-6); }
   /* The cap takes the tap itself, so a pill half under it is never chosen by accident; a swipe still slides the strip. */
@@ -441,7 +465,7 @@ dialog.marketing-sheet { grid-template-rows: minmax(0, 1fr); }
   #appToolsSlot .marketing-band > .marketing-warning .marketing-band-label { position: static; inline-size: auto; block-size: auto; overflow: visible; clip-path: none; }
   #appToolsSlot .marketing-band > .marketing-warning .marketing-band-short { display: none; }
   #marketingStatus { margin-inline-start: 0; }
-  .app-layout-main:has(> #main.marketing) { padding: var(--space-3) var(--space-4); }
+  .app-layout-main:has(> #main.marketing) { padding: var(--space-2) var(--space-4); }
   .marketing-week-scroll { overflow: visible; padding: 0; }
   .marketing-week { grid-template-columns: minmax(0, 1fr); gap: var(--space-4); padding: 0; background: none; }
   .marketing-day-heading { position: static; min-block-size: 32px; background: none; }
@@ -452,10 +476,10 @@ dialog.marketing-sheet { grid-template-rows: minmax(0, 1fr); }
   .marketing-tile .marketing-thumb.is-text { justify-content: flex-end; padding: var(--space-1); }
   .marketing-tile .marketing-thumb-words { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
   .marketing-tile .v2-card-meta { justify-content: flex-start; }
-  .marketing-tile.v2-card:has(> .marketing-tile-words) { align-items: start; row-gap: 2px; }
-  .marketing-tile:has(> .marketing-tile-words) > .marketing-thumb { grid-row: 1 / -1; }
-  .marketing-tile-words { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); overflow-wrap: anywhere; }
-  .marketing-tile:has(> .marketing-tile-words) .v2-card-meta { margin-block-start: var(--space-1); }
+  .marketing-tile.v2-card { align-items: start; row-gap: 2px; }
+  .marketing-tile > .marketing-thumb { grid-row: 1 / -1; }
+  .marketing-tile :is(.marketing-tile-words, .marketing-image-caption) { position: static; display: block; grid-column: 2; inline-size: auto; block-size: auto; margin: 0; overflow: hidden; clip: auto; clip-path: none; color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); text-overflow: ellipsis; white-space: nowrap; }
+  .marketing-tile .v2-card-meta { margin-block-start: var(--space-1); }
   .marketing-scroll, .marketing-scorecard { overflow: visible; padding: var(--space-3) 0; }
   .marketing-toolbar { padding-inline: 0; }
   .marketing-notice { margin-inline: 0; }

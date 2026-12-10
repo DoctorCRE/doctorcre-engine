@@ -142,6 +142,17 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
             );
           }),
         );
+        const singleLabels = page.locator("#calGrid .cal-chips:has(> :only-child) .cal-chip-label");
+        assert.ok((await singleLabels.count()) > 0);
+        assert.ok(
+          await singleLabels.evaluateAll((nodes) =>
+            nodes.every((node) => getComputedStyle(node).webkitLineClamp === "2"),
+          ),
+        );
+        const outside = page.locator('.cal-day[data-out-month="true"]').first();
+        const inside = page.locator('.cal-day[data-out-month="false"]:not([aria-selected="true"])').first();
+        const surface = (cell: typeof outside) => cell.evaluate((node) => getComputedStyle(node).backgroundColor);
+        assert.notEqual(await surface(outside), await surface(inside));
         assert.deepEqual(await pageFits(page), { width: true, height: true });
       });
     }
@@ -165,7 +176,8 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
       const ratio = await chosen.evaluate((button) => {
         const cell = button.closest(".cal-day");
         const context = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d");
-        if (!cell || !context) throw Error("Expected a day cell and canvas context");
+        const neighbor = cell?.previousElementSibling;
+        if (!cell || !neighbor || !context) throw Error("Expected adjacent day cells and a canvas context");
         const paint = (...colors: string[]) => {
           for (const color of colors) {
             context.fillStyle = color;
@@ -177,12 +189,16 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
           });
           return 0.2126 * r + 0.7152 * g + 0.0722 * b;
         };
-        const ground = getComputedStyle(cell).backgroundColor;
-        const [base, selected] = [paint(ground), paint(ground, getComputedStyle(button).backgroundColor)];
+        const ground = getComputedStyle(neighbor).backgroundColor;
+        const [base, selected] = [
+          paint(ground),
+          paint(ground, getComputedStyle(cell).backgroundColor, getComputedStyle(button).backgroundColor),
+        ];
         return (Math.max(base, selected) + 0.05) / (Math.min(base, selected) + 0.05);
       });
       assert.ok(ratio >= 1.05, `chosen-day lift is ${ratio.toFixed(3)}:1`);
       assert.equal(await chosen.evaluate((button) => getComputedStyle(button).backgroundImage), "none");
+      assert.equal(await cellOf(page, "2026-12-22").evaluate((cell) => getComputedStyle(cell).outlineWidth), "1px");
     });
 
   await t.test("a day is chosen with a ring, read in full in the pane, and today wears the orange circle", async () => {
@@ -212,6 +228,7 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
       await expect(pane.getByRole("button", { name: "Add critical date" })).toBeVisible();
       await expect(pane.getByRole("group", { name: "Record view" })).toHaveCount(0);
       const ask = pane.getByRole("form", { name: "Ask Doc" });
+      await expect(ask.getByRole("button", { name: "Prep me for Tuesday's meetings" })).toBeVisible();
       const [details, askBox] = await Promise.all([pane.locator(".v2-pane-body").boundingBox(), ask.boundingBox()]);
       assert.ok(details && askBox && askBox.y >= details.y + details.height - 1, "Ask Doc sits under the day");
       const [addDate, composer] = await Promise.all([
@@ -352,7 +369,16 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
             theme,
           );
           await openCalendar(page, server, "/calendar?d=2026-12-03");
-          await expect(page.locator("#calViewSwitch [data-view='list']")).toHaveAttribute("aria-pressed", "true");
+          const list = page.locator("#calViewSwitch [data-view='list']");
+          await expect(list).toHaveAttribute("aria-pressed", "true");
+          const [selected, tools] = await Promise.all([
+            list.boundingBox(),
+            page.locator("#appToolsSlot").boundingBox(),
+          ]);
+          assert.ok(
+            selected && tools && selected.y >= tools.y && selected.y + selected.height <= tools.y + tools.height,
+            JSON.stringify({ selected, tools }),
+          );
           const strip = page.locator("#calStrip .cal-strip-day");
           await expect(strip).toHaveCount(7);
           for (const box of await strip.evaluateAll((days) => days.map((day) => day.getBoundingClientRect())))
@@ -448,7 +474,7 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
           await expect(sheet.getByRole("group", { name: "Record view" })).toHaveCount(0);
           const ask = sheet.getByRole("form", { name: "Ask Doc" });
           for (const target of [
-            ask.getByRole("button", { name: "Prep me for this meeting." }),
+            ask.getByRole("button", { name: "Prep me for this meeting" }),
             ask.getByRole("textbox", { name: "Ask Doc" }),
             ask.getByRole("button", { name: "Send", exact: true }),
           ]) {
@@ -466,12 +492,12 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
             route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Ask Doc</title>" }),
           );
           await meeting.click();
-          await ask.getByRole("button", { name: "Prep me for this meeting." }).click();
+          await ask.getByRole("button", { name: "Prep me for this meeting" }).click();
           await ask.getByRole("button", { name: "Send", exact: true }).click();
           await expect(page).toHaveURL(/\/doc-chats#question=/);
           const asked = new URLSearchParams(new URL(page.url()).hash.slice(1)).get("question") ?? "";
           assert.match(asked, /^Example architect review · Thu, Dec 3, 2026/);
-          assert.match(asked, /\n\nPrep me for this meeting\.$/);
+          assert.match(asked, /\n\nPrep me for this meeting$/);
         } finally {
           await context.close();
         }

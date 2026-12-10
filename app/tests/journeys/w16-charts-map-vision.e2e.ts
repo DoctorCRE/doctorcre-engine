@@ -80,8 +80,8 @@ test("W16 the territory map pins every lead market on the Gulf Coast", async ({ 
   const mobileLabel = "Mobile, AL: 1 leads · 1 need action";
   const mobileMarker = `.market-marker[aria-label="${mobileLabel}"]`;
   await expect(browser.locator(`${mobileMarker} b`)).toHaveText("1");
-  // A computer's board keeps the Pensacola Nurture lead out of its lanes, and the pins count the board.
-  const pensacola = (await browser.evaluate(() => innerWidth <= 760)) ? 12 : 11;
+  // The board keeps the Pensacola Nurture lead under Show nurture on both desktop and phone, and the pins count the board.
+  const pensacola = 11;
   const coastalMarker = browser.locator(".market-marker").filter({ hasText: String(pensacola + 1) });
   await expect(coastalMarker).toHaveCount(1);
   await expect(coastalMarker).toHaveAttribute("aria-label", new RegExp(`Pensacola, FL: ${pensacola}`));

@@ -306,7 +306,9 @@ test("Recalling an earlier question keeps the unsent draft for a reload", async 
 
 test("Selecting answer text offers Ask about this and quotes it without sending", async (t) => {
   const { page, asks, errors } = await docPage(t, {});
-  const reply = turn(page, "Summarize the example lease.").locator(".doc-chat__reply");
+  const reply = turn(page, "Summarize the example lease.").getByText("The example lease runs ten years.", {
+    exact: true,
+  });
   const box = await reply.boundingBox();
   assert.ok(box);
   await page.mouse.move(box.x + 1, box.y + 4);
@@ -365,6 +367,19 @@ test("A phone selection in an answer offers the quote chip inside the screen", a
   assert.ok(chipBox && chipBox.x >= 0 && chipBox.x + chipBox.width <= 390 && chipBox.height >= 44);
   await chip.tap();
   await expect(page.getByLabel("Question for Doc")).toHaveValue("> Two example deals are open.\n\n");
+});
+
+test("opening a chat with a tall latest turn keeps its answer above the composer", async (t) => {
+  const question = "What happened with the example lease?";
+  const answer = Array(65).fill("Example lease review detail.").join("\n");
+  const { page } = await docPage(t, { turns: () => [...baseTurns, answered(3, question, answer)] });
+  const pane = await page.locator(".doc-chat__scroll").boundingBox();
+  const latest = await turn(page, question).boundingBox();
+  assert.ok(pane && latest && latest.height > pane.height);
+  assert.ok(
+    latest.y + latest.height <= pane.y + pane.height + 1 && latest.y + latest.height > pane.y,
+    "the tall latest turn stays anchored above the composer",
+  );
 });
 
 test("Jump to latest shows while an answer arrives off screen and after it lands unseen", async (t) => {
@@ -566,7 +581,9 @@ test("A hidden-tab read still running when the tab shows again is cancelled", as
 test("Typing or pasting outside a field lands in the composer and page shortcuts work", async (t) => {
   const { page } = await docPage(t, {});
   const composer = page.getByLabel("Question for Doc");
-  const answer = turn(page, "Summarize the example lease.").locator(".doc-chat__reply");
+  const answer = turn(page, "Summarize the example lease.").getByText("The example lease runs ten years.", {
+    exact: true,
+  });
   await answer.click();
   await expect(composer).not.toBeFocused();
   await page.keyboard.press("/");
@@ -598,7 +615,9 @@ test("Typing or pasting outside a field lands in the composer and page shortcuts
 
 test("The shell's g then d goes to Deals instead of typing into the composer", async (t) => {
   const { page } = await docPage(t, {});
-  await turn(page, "Summarize the example lease.").locator(".doc-chat__reply").click();
+  await turn(page, "Summarize the example lease.")
+    .getByText("The example lease runs ten years.", { exact: true })
+    .click();
   await page.keyboard.press("g");
   await page.keyboard.press("d");
   await expect(page).toHaveURL(/\/deals$/);
@@ -719,8 +738,8 @@ test("a phone keeps a shared-name chat's topic in view and the drawer shows whol
   );
   assert.ok(lead && topic && text);
   assert.ok(
-    topic.y >= lead.y + lead.height - 0.5 && Math.abs(topic.x - lead.x) <= 0.5,
-    "the topic takes the second line",
+    lead.y >= topic.y + topic.height - 0.5 && Math.abs(lead.x - topic.x) <= 0.5,
+    "the topic takes the first line",
   );
   assert.ok(text.height <= 41, "no taller than two lines");
   await page.getByRole("button", { name: "Recent chats" }).click();

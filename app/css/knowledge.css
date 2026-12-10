@@ -79,14 +79,17 @@ body:has(#knowledgeReview[hidden]) :is(.knowledge-bar, .knowledge-pane-toggle) {
 .knowledge-tabs, .knowledge-bar { display: flex; align-items: center; gap: var(--space-2); min-inline-size: 0; }
 .knowledge-tabs { flex: none; gap: var(--space-1); }
 :is(.knowledge-bar, .knowledge-detail fieldset.v2-segmented, .knowledge-bar fieldset.v2-segmented) { min-inline-size: 0; margin: 0; border: 0; }
+#appToolsSlot:has(> .knowledge-bar), .knowledge-bar { flex: 1; }
 .knowledge-bar { padding: 0; }
+.knowledge-bar fieldset.v2-segmented { padding-block: 0; }
+.knowledge-bar .v2-segment { min-block-size: var(--touch); }
 .knowledge-search { position: relative; display: flex; align-items: center; inline-size: 12rem; min-inline-size: 0; }
 .knowledge-search .v2-icon { position: absolute; inset-inline-start: var(--space-2); color: var(--fg-3); pointer-events: none; }
 .knowledge-search > .v2-field { inline-size: 100%; padding-inline-start: calc(var(--space-2) + 22px); }
 /* The view tabs follow the title on the left, as on every other screen; the pane toggle keeps the trailing edge. */
-body:has(#main.knowledge) #appActionsSlot { flex: 1; margin-inline-start: var(--space-3); }
+body:has(#main.knowledge) #appActionsSlot { flex: 1; margin: 0; }
 .knowledge-pane-toggle { margin-inline-start: auto; }
-.knowledge-count { white-space: nowrap; }
+.knowledge-count { margin-inline-start: auto; white-space: nowrap; }
 .knowledge-icon { display: contents; }
 #main.knowledge { display: flex; flex-direction: column; block-size: 100%; color: var(--fg-1); }
 #main.knowledge > #knowledgeReview:not([hidden]) { display: flex; flex: 1; flex-direction: column; min-block-size: 0; }
@@ -132,15 +135,16 @@ body:has(#main.knowledge) #appActionsSlot { flex: 1; margin-inline-start: var(--
 .knowledge-list .v2-row:focus-visible { outline-offset: -2px; }
 .knowledge-list .v2-row-title { display: block; overflow-wrap: anywhere; }
 .knowledge-list .v2-row-meta { flex-wrap: wrap; column-gap: var(--space-3); }
-.knowledge-due { inline-size: fit-content; margin: 0; }
+.v2-tag.knowledge-due { inline-size: fit-content; margin: 0; }
+.knowledge-group.knowledge-due { padding-block-start: var(--space-2); }
 
 /* Shelves: the library opens on tiles, a shelf with several sections opens on theirs, and a trail leads back. */
-.knowledge-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); gap: var(--space-2); margin: 0; padding: var(--space-2) 0 var(--space-4); list-style: none; }
+.knowledge-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); grid-auto-rows: 1fr; gap: var(--space-2); margin: 0; padding: var(--space-2) 0 var(--space-4); list-style: none; }
 /* A column, so the count sits on every tile's foot whether or not the tile names its sections. */
 .knowledge-tile { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: var(--space-1); box-sizing: border-box; block-size: 100%; min-block-size: 96px; padding: var(--space-3); text-align: start; }
 .knowledge-tile-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); color: var(--fg-3); }
 .knowledge-tile-head .v2-card-title { color: var(--fg-1); }
-.knowledge-tile-parts { color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); }
+.knowledge-tile-parts { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); }
 .knowledge-tile-meta { display: flex; min-block-size: calc(20px + var(--space-1)); flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-block-start: auto; padding-block-start: var(--space-1); color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); }
 .knowledge-crumbs ol { display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--space-1); margin: 0; padding: var(--space-1) 0; list-style: none; }
 .knowledge-crumbs li { display: flex; align-items: center; gap: var(--space-1); min-inline-size: 0; color: var(--fg-3); }
@@ -205,6 +209,12 @@ body:has(#main.knowledge) #appActionsSlot { flex: 1; margin-inline-start: var(--
   .knowledge-list .v2-row { min-block-size: 56px; }
   .knowledge-detail .v2-pane-actions .v2-btn { min-block-size: 44px; }
   #main.knowledge .playbook-lanes { grid-template-columns: repeat(8, minmax(11rem, 1fr)); min-inline-size: calc(8 * 11rem + 2 * var(--space-4)); }
+}
+
+@media (max-width: 760px) {
+  .knowledge-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: auto; padding-block-end: var(--space-1); }
+  .knowledge-tile { min-block-size: 0; padding: var(--space-2); }
+  .knowledge-group.knowledge-due { padding-block-start: 0; }
 }
 
 /* A touch screen gives every link on the page, a step's template among them, a whole fingertip. */

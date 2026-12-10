@@ -197,7 +197,7 @@ const visibleTrack = (scroller: HTMLElement | null, corner: HTMLElement | null) 
 // Half the widest date label, so a label only touches the Today pill when its text would.
 const DATE_LABEL_HALF = 12;
 const COVERABLE_LABELS =
-  '.timeline-bar[data-label-pos="beside"] .timeline-bar-name, .timeline-diamond-label, .timeline-group-date-label, .timeline-date';
+  '.timeline-bar[data-label-pos="beside"] .timeline-bar-name, .timeline-diamond-label, .timeline-group-date-label, .timeline-date, .timeline-month > span';
 const CHECK_WIDTH = 12;
 const UNDATED_MIN_WIDTH = 60;
 const UNDATED_TAIL_DAYS = 4;
@@ -253,15 +253,26 @@ function useCoveredLabels(scroller: RefObject<HTMLElement | null>, corner: RefOb
     const edge = (corner.current?.getBoundingClientRect().right ?? 0) + 1;
     const right = node.getBoundingClientRect().left + node.clientWidth;
     for (const label of node.querySelectorAll<HTMLElement>(COVERABLE_LABELS)) {
+      const { monthWidth } = label.dataset;
+      if (monthWidth) {
+        const fits = label.getBoundingClientRect().left + Number(monthWidth) <= right - 2;
+        label.toggleAttribute("data-compact", !fits);
+      }
       const bounds = label.getBoundingClientRect();
       const textStart = bounds.left + parseFloat(getComputedStyle(label).paddingLeft);
+      const monthSpan = label.matches(".timeline-month > span");
       const foldedDate = label.classList.contains("timeline-group-date-label");
       const signing = foldedDate ? label.closest(".timeline-track")?.querySelector(".timeline-group-signing") : null;
       const overlapsSigning = [...(signing?.children ?? [])].some((part) => {
         const box = part.getBoundingClientRect();
         return !part.hasAttribute("data-covered") && bounds.left < box.right + 2 && bounds.right > box.left - 2;
       });
-      if (textStart < edge || (foldedDate && bounds.right > right) || overlapsSigning) label.dataset.covered = "";
+      if (
+        monthSpan
+          ? bounds.right > right - 2
+          : textStart < edge || (foldedDate && bounds.right > right) || overlapsSigning
+      )
+        label.dataset.covered = "";
       else delete label.dataset.covered;
     }
   }, [scroller, corner]);
@@ -419,7 +430,7 @@ interface RowMeta {
   lateDays: number;
 }
 
-const dateTone = (row: TimelineDate, now: number): Tone =>
+export const dateTone = (row: Pick<TimelineDate, "atRisk" | "day" | "state">, now: number): Tone =>
   row.atRisk ? "late" : row.state !== "expected" && isNearDay(dayOf(row.day), now) ? "soon" : "default";
 
 // Lateness and tone are worked out here once per row, for both its list label and its mark.
@@ -753,7 +764,7 @@ function RowMark({ box, hovered, tipId, onEnter, onLeave, onOpen }: MarkProps) {
           className="timeline-diamond"
           data-mark={`date-${row.state}`}
           data-state={row.state}
-          data-at-risk={row.atRisk ? "" : undefined}
+          data-tone={optTone(meta.tone)}
           aria-hidden="true"
         />
         <span className="timeline-diamond-label">
@@ -1070,12 +1081,16 @@ function TimelineGroupHeading({ group }: { group: TimelineGroup }) {
             <span className="timeline-name-text">{group.name}</span>
           </span>
         )}
-        {group.attention && (
-          <span className="timeline-attention" role="img" aria-label={group.attention} title={group.attention} />
-        )}
-        {group.done && <CheckIcon size={14} className="timeline-glyph-check" />}
       </span>
-      {group.count && <span className="timeline-when">{group.count}</span>}
+      {(group.count || group.attention || group.done) && (
+        <span className="timeline-group-meta">
+          {group.count && <span className="timeline-when">{group.count}</span>}
+          {group.attention && (
+            <span className="timeline-attention" role="img" aria-label={group.attention} title={group.attention} />
+          )}
+          {group.done && <CheckIcon size={14} className="timeline-glyph-check" />}
+        </span>
+      )}
       {group.owner && (
         <span className="timeline-owner" role="img" aria-label={group.owner}>
           {group.owner[0]}
@@ -1281,8 +1296,8 @@ export function Timeline({
       </fieldset>
       <button type="button" onClick={() => setView({ zoom, middle: null })}>
         <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
-          <circle cx="12" cy="12" r="8" />
-          <path d="M12 2v4M12 18v4M2 12h4M18 12h4" />
+          <rect x="3" y="4" width="18" height="18" rx="2" />
+          <path d="M8 2v4M16 2v4M3 10h18" />
         </svg>
         Today
       </button>
@@ -1310,15 +1325,21 @@ export function Timeline({
               {cornerLabel && <span className="deal-plan-count">{cornerLabel}</span>}
             </div>
             <div className="timeline-dates" style={{ width }} aria-hidden="true">
-              {months.map((m, i) => (
-                <div
-                  key={m.day}
-                  className="timeline-month"
-                  style={{ left: x(m.day), width: x(months[i + 1]?.day ?? dayOf(to)) - x(m.day) }}
-                >
-                  <span>{m.label}</span>
-                </div>
-              ))}
+              {months.map((month, index) => {
+                const left = x(month.day);
+                const room = x(months[index + 1]?.day ?? dayOf(to)) - left;
+                const word = month.label.split(" ")[0] ?? month.label;
+                const label = measure(month.label) + 6 <= room ? month.label : measure(word) + 6 <= room ? word : null;
+                return (
+                  <div key={month.day} className="timeline-month" style={{ left, width: room }}>
+                    {label && (
+                      <span data-month-short={month.compact} data-month-width={measure(label) + 6}>
+                        {label}
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
               {days.map(
                 (d) =>
                   !pillCovers(d.day) && (
@@ -1433,7 +1454,7 @@ export function Timeline({
                             data-state={group.signing.recorded ? "confirmed" : "expected"}
                           />
                           <span className="timeline-signing-date">
-                            {group.signing.recorded ? "" : "exp. "}
+                            {group.signing.recorded ? "" : "Est. "}
                             {shortDate(dayOf(group.signing.day), yearOf(now))}
                           </span>
                         </span>
@@ -1528,7 +1549,7 @@ export function Timeline({
                     style={{
                       left: `calc(var(--list) + ${prior.spec.left}px)`,
                       width: prior.spec.width,
-                      top: previewBox.rowTop + 6,
+                      top: `calc(${previewBox.rowTop}px + (var(--row) - 22px) / 2)`,
                     }}
                   />
                 )}

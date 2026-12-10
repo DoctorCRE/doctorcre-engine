@@ -1032,7 +1032,7 @@ for (const width of [1440, 390]) {
       const visibleStep = plan.locator('.dcc-step', { hasText: description });
       await visibleStep.waitFor();
       assert.equal(await visibleStep.count(), 1);
-      assert.equal(await visibleStep.locator('.dcc-due').innerText(), due);
+      assert.equal((await visibleStep.locator('.dcc-due').innerText()).replace(/\s+/g, ' '), due);
     }
     assert.equal(await page.locator('#workspacePhaseMove').count(), 0, 'automatic moves stay off the deal page');
     await page.getByRole('button', { name: 'Edit details' }).click();

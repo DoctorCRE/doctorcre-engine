@@ -174,10 +174,12 @@ function Stand({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts
     <section className="dcc-panel dcc-stand" aria-labelledby="dcc-stand-heading">
       <div>
         <div className="dcc-stand-head">
-          <h2 id="dcc-stand-heading" className="dcc-caption">
-            Where we stand
-          </h2>
+          <h2 id="dcc-stand-heading">Where we stand</h2>
           {updated && <span className="dcc-caption dcc-fresh">{updated}</span>}
+          <button className="dcc-link" type="button" aria-haspopup="dialog" onClick={ports.editDeal}>
+            <Icon name="edit" />
+            Edit details
+          </button>
           {vitals.length > 0 && (
             <dl className="dcc-vitals">
               {vitals.map((vital) => (
@@ -188,10 +190,6 @@ function Stand({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts
               ))}
             </dl>
           )}
-          <button className="dcc-link" type="button" aria-haspopup="dialog" onClick={ports.editDeal}>
-            <Icon name="edit" />
-            Edit details
-          </button>
         </div>
         <dl className="dcc-lines">
           <div>
@@ -207,7 +205,12 @@ function Stand({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts
                       {step.who && (
                         <>
                           <span className="sr-only"> · </span>
-                          <span className="dcc-next-who" data-overdue={step.overdue || undefined}>
+                          <span
+                            className="dcc-next-who"
+                            data-soon={(step.soon && !step.overdue) || undefined}
+                            data-overdue={step.overdue || undefined}
+                          >
+                            {step.soon && !step.overdue && <span className="sr-only">Due soon, </span>}
                             {step.overdue && <span className="sr-only">Overdue, </span>}
                             {step.who}
                           </span>
@@ -247,8 +250,10 @@ function Stand({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts
           {waitingOn && (
             <span className="dcc-court" title={waitingText ? `${waitingOn.name} · ${waitingText}` : waitingOn.name}>
               <Icon name="clock" />
-              Waiting on <b>{waitingOn.name}</b>
-              {waitingText && <span className="dcc-court-why"> · {waitingText}</span>}
+              <span className="dcc-court-copy">
+                Waiting on <b>{waitingOn.name}</b>
+                {waitingText && <span className="dcc-court-why"> ·&nbsp;{waitingText}</span>}
+              </span>
             </span>
           )}
           {ballInCourt && (
@@ -344,14 +349,19 @@ function focusTarget({ target }: StepView) {
 function Due({ step }: { step: StepView }) {
   const text = [step.owner, step.due].filter(Boolean).join(" · ");
   return text || step.repeat ? (
-    <span className="dcc-due" data-soon={step.dueSoon || undefined} data-overdue={step.overdue || undefined}>
+    <span
+      className="dcc-due"
+      data-soon={(step.dueSoon && !step.overdue) || undefined}
+      data-overdue={step.overdue || undefined}
+    >
+      {step.dueSoon && !step.overdue && <span className="sr-only">Due soon, </span>}
       {text}
       {text && step.repeat && " · "}
       {step.repeat && <span>{step.repeat}</span>}
       {step.overdue && (
         <>
           {" "}
-          <span className="dcc-overdue">Overdue</span>
+          <span className="sr-only">Overdue</span>
         </>
       )}
     </span>
@@ -801,7 +811,7 @@ function AskDocBox({ view, ports }: { view: CommandCenter; ports: CommandCenterP
             event.currentTarget.form?.requestSubmit();
           }}
         />
-        <button className="btn btn-primary" type="submit" disabled={!question.trim()}>
+        <button className="btn" type="submit" disabled={!question.trim()}>
           <Icon name="spark" />
           Ask
         </button>
@@ -829,7 +839,7 @@ function Rail({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts 
             `Ask Doc about ${view.dealName}: ${prompt}`,
           ),
         )}
-        {chip("mail", "Draft email", () => ports.draftEmail(null))}
+        {chip("mail", "New email draft", () => ports.draftEmail(null))}
         {chip("note", "Add note", ports.addNote)}
         {view.canPark && chip("pause", "Park deal", ports.parkDeal)}
       </section>
@@ -872,8 +882,9 @@ function Rail({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts 
 }
 
 function CommandCenterView({ input, ports }: { input: CommandCenterInput; ports: CommandCenterPorts }) {
-  const view = dealCommandCenter(input);
-  const [selected, setSelected] = useState<TrackPhase>(view.openPhase);
+  const [selectedPhase, setSelected] = useState<TrackPhase>();
+  const view = dealCommandCenter(input, selectedPhase);
+  const selected = selectedPhase ?? view.openPhase;
   const [shownFor, setShownFor] = useState(view.currentPhase);
   // A live phase move opens the deal's new phase.
   if (shownFor !== view.currentPhase) {

@@ -80,6 +80,9 @@ function MeetingLine({ row: { meeting }, now, isNext }: { row: MeetingRow; now: 
   const names = meetingAttendees(meeting);
   const deal = meetingDealHref(meeting);
   const matches = meetingMatches(meeting);
+  const repeats =
+    text(meeting.context_label) &&
+    meeting.title.trimStart().toLowerCase().startsWith(meeting.context_label.trim().toLowerCase());
   const past = ended(meeting, now);
   const current = !past && meeting.all_day !== true && Date.parse(meeting.start) <= now;
   const status = past ? "Ended" : current ? "Now" : isNext ? upcomingLabel(meeting.start, now) : null;
@@ -92,7 +95,9 @@ function MeetingLine({ row: { meeting }, now, isNext }: { row: MeetingRow; now: 
         <span className="home-event-copy">
           <span className="v2-row-title">{meeting.title}</span>
           <span className="v2-row-meta">
-            {text(meeting.context_label) && <span className="home-event-record">{meeting.context_label}</span>}
+            {!repeats && text(meeting.context_label) && (
+              <span className="home-event-record">{meeting.context_label}</span>
+            )}
             {status && (
               <span className="v2-tag" data-status={current ? "ok" : undefined}>
                 {status}

@@ -26,6 +26,14 @@ function render(text: string, allowedExternalUrls: ReadonlySet<string> = new Set
     .body;
 }
 
+test("consecutive plain text lines each render as a paragraph", () => {
+  const body = render("First paragraph\nSecond paragraph\n\nThird paragraph");
+  assert.deepEqual(
+    Array.from(body.querySelectorAll("p"), (paragraph) => paragraph.textContent),
+    ["First paragraph", "Second paragraph", "Third paragraph"],
+  );
+});
+
 test("light Markdown renders headings, paragraphs, emphasis, code and lists", () => {
   const text = [
     "# Summary",
@@ -106,7 +114,10 @@ test("external links missing from this turn's sources stay literal text", () => 
   ].join("\n");
   for (const body of [render(text, allowed), render(text)]) {
     assert.equal(body.querySelectorAll("a").length, 0);
-    assert.equal(body.textContent, text);
+    assert.deepEqual(
+      Array.from(body.querySelectorAll("p"), (paragraph) => paragraph.textContent),
+      text.split("\n"),
+    );
   }
   assert.equal(markdownPlainText(text, allowed), text);
 });
@@ -119,7 +130,10 @@ test("HTML tags and rejected links stay literal text", () => {
   ].join("\n");
   const body = render(text);
   assert.equal(body.querySelectorAll("script, img, a").length, 0);
-  assert.equal(body.textContent, text);
+  assert.deepEqual(
+    Array.from(body.querySelectorAll("p"), (paragraph) => paragraph.textContent),
+    text.split("\n"),
+  );
 });
 
 test("pipe tables keep their own block between Markdown prose", () => {

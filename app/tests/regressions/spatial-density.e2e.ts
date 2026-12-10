@@ -616,6 +616,9 @@ test("B3 Deal Overview reads top to bottom on a phone", {
       sideways: document.documentElement.scrollWidth - innerWidth,
       tabRows: rows("#workspaceTabs > .workspace-tab:not([hidden])"),
       factRows: rows("#workspaceFacts dd"),
+      standGap:
+        (document.querySelector(".dcc-stand h2")?.getBoundingClientRect().top ?? 0) -
+        Math.max(...[...document.querySelectorAll(".dcc-phase")].map((node) => node.getBoundingClientRect().bottom)),
       ordered: tops.every((top, index) => index === 0 || top > (tops[index - 1] ?? 0)),
       adds: [...document.querySelectorAll("button, a")].filter(
         (node) => node.checkVisibility() && /^(\+|Add|Quick add)$/.test(node.getAttribute("aria-label") ?? ""),
@@ -627,6 +630,8 @@ test("B3 Deal Overview reads top to bottom on a phone", {
   // Tabs keep one line and scroll sideways; the six facts wrap into at most three lines of two, so none is cut off.
   expect(phone.tabRows, report).toBe(1);
   expect(phone.factRows, report).toBeLessThanOrEqual(3);
+  expect(phone.standGap, report).toBeGreaterThanOrEqual(20);
+  expect(phone.standGap, report).toBeLessThanOrEqual(24);
   expect(phone.ordered, report).toBe(true);
   expect(phone.adds, report).toBeLessThanOrEqual(1);
 });
@@ -1696,7 +1701,7 @@ function activityFit(browser: Browser) {
       const box = node?.getBoundingClientRect();
       return box ? [box.x, box.y, box.width, box.height].map(Math.round) : null;
     };
-    const bar = ["h2", ".chip-bar", ".activity-note", "[data-activity-find]", ".deal-freshness"].map(
+    const bar = [".chip-bar", ".activity-note", "[data-activity-find]", ".deal-freshness"].map(
       (selector) => root?.querySelector(selector) ?? null,
     );
     const list = root?.querySelector(".activity-list");
@@ -1735,7 +1740,11 @@ function activityFit(browser: Browser) {
       selected: root?.querySelectorAll('.activity-open[aria-current="true"]').length ?? 0,
       clipped: [...(root?.querySelectorAll(".chip, button, h2, .activity-pane h3") ?? [])]
         .filter(
-          (node) => node.checkVisibility() && !node.closest(".chip-bar") && node.scrollWidth > node.clientWidth + 1,
+          (node) =>
+            node.checkVisibility() &&
+            node.clientWidth > 1 &&
+            !node.closest(".chip-bar") &&
+            node.scrollWidth > node.clientWidth + 1,
         )
         .map((node) => node.textContent?.trim()),
     };

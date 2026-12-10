@@ -520,7 +520,9 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
   }
   const listView = () => state.view === "list" || Boolean(state.filters.stage) || Boolean(phoneLeads?.matches);
   // The board's five lanes leave Nurture to List and the Stage filter, so the board counts only what it shows.
-  const viewLeads = shown => listView() ? shown : shown.filter(lead => LANE_STAGES.some(([key]) => key === normalizedStage(lead)));
+  const viewLeads = shown => (state.view === "list" || state.filters.stage)
+    ? shown
+    : shown.filter(lead => LANE_STAGES.some(([key]) => key === normalizedStage(lead)));
 
   function paintBoardRows(shown, { loading, resultsReady }) {
     const board = $("leadBoard");
@@ -1203,10 +1205,11 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
   let leadLocation = null;
   function mountLeadLocation(detail) {
     const slot = $("detailBody").querySelector("[data-lead-location]");
-    const key = [detail.id, detail.city, detail.state].join("|");
-    if (leadLocation?.key === key) { slot.replaceWith(leadLocation.node); return; }
+    const key = [detail.id, detail.city, detail.state, detail.market?.name].join("|");
+    if (slot && leadLocation?.key === key) { slot.replaceWith(leadLocation.node); return; }
     leadLocation?.observer?.disconnect();
-    leadLocation = { key, node: slot };
+    leadLocation = slot ? { key, node: slot } : null;
+    if (!slot) return;
     const body = slot.querySelector(".lead-location-body");
     const draw = () => locationFactory(body, detail).catch(() => {
       body.replaceChildren(fragment(el("p", { "class": "empty" }, "Map unavailable")));
@@ -1279,7 +1282,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
       el("div", { "class": "detail-overview" },
         contact,
         leadPlansPanel(detail, plan, planDetails, leaseDate),
-        el("section", { "class": "detail-panel lead-location", "data-lead-location": "" }, el("h3", null, "Where"), el("div", { "class": "lead-location-body" })),
+        leadMarket(detail) ? el("section", { "class": "detail-panel lead-location", "data-lead-location": "" }, el("h3", null, "Where"), el("div", { "class": "lead-location-body" })) : "",
       ),
       leadSourceEmail(detail), renderTiming(doc, detail.opportunity_timing, true, !!leaseDate),
       el("div", { "id": "leadGuidance" }), el("div", { "id": "leadResearch" }),
@@ -1795,15 +1798,17 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
   function foldMarkets() {
     const strip = $("marketCounts"), more = $("moreMarkets");
     const open = more.getAttribute("aria-expanded") === "true";
-    const bottom = strip.getBoundingClientRect().bottom;
+    const bounds = strip.getBoundingClientRect();
     const chips = [...strip.querySelectorAll("[data-market]")];
     for (const chip of chips) {
-      chip.inert = !open && chip.getBoundingClientRect().top >= bottom;
+      chip.inert = !open && chip.getBoundingClientRect().top >= bounds.bottom;
       // The native tip, as Calendar's chips use, names a truncated market in full.
       const name = chip.firstElementChild;
       chip.title = name.scrollWidth > name.clientWidth ? chip.dataset.market : "";
     }
     const folded = chips.filter(chip => chip.inert).length;
+    const lastVisible = chips.findLast(chip => !chip.inert);
+    more.style.setProperty("--market-remainder", lastVisible ? `${bounds.right - lastVisible.getBoundingClientRect().right}px` : "0px");
     more.hidden = !open && !folded;
     more.textContent = open ? "Fewer" : `+${folded}`;
     if (open || folded) more.setAttribute("aria-label", open ? "Show fewer markets" : `Show ${folded} more markets`);

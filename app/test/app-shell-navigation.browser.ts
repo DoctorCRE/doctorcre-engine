@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createQaServer } from "../scripts/qa-fixture-server.mjs";
-import { chromium } from "./browser-harness.mjs";
+import { animationsSettled, chromium } from "./browser-harness.mjs";
 
 const desktopDestinations = [
   "Home",
@@ -81,12 +81,27 @@ test("the fixture shell carries the same navigation and account actions across l
         const account = page.getByRole("button", { name: /account and settings/i });
         await account.click();
         const menu = page.locator("#accountMenu");
+        if (width === 1280) {
+          await animationsSettled(page);
+          const [anchor, popup] = await Promise.all([account.boundingBox(), menu.boundingBox()]);
+          assert.ok(anchor && popup);
+          assert.equal(popup.x, anchor.x);
+          assert.equal(popup.width, Math.max(248, anchor.width));
+          assert.deepEqual(
+            await menu
+              .locator(".v2-menu-item:visible")
+              .evaluateAll((items) =>
+                items.filter((item) => item.scrollWidth > item.clientWidth).map((item) => item.textContent),
+              ),
+            [],
+          );
+        }
         await menu.getByRole("button", { name: "Color assist" }).click();
         assert.equal(await page.locator("html").getAttribute("data-color-assist"), "on");
         await menu.getByRole("button", { name: "Dark mode" }).click();
         assert.equal(await page.locator("html").getAttribute("data-theme"), theme === "dark" ? "light" : "dark");
         assert.equal(await menu.locator("#callModeButton svg").count(), 1);
-        assert.equal(await menu.locator("#accountWorkspaceControls").count(), 1);
+        assert.equal(await menu.locator("#accountWorkspaceControls").getAttribute("aria-label"), "Coverage");
         assert.equal(await menu.getByRole("link", { name: "Status" }).isVisible(), true);
         await page.keyboard.press("Escape");
         assert.equal(await menu.isVisible(), false);

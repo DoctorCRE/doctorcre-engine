@@ -1210,6 +1210,7 @@ function renderList() {
 const tilesPlace = () => ({ ...defaultQuery(view.dataset), scope: view.query.scope, owner: view.query.owner, group: view.query.group });
 const stageOrder = Object.keys(RELATIONSHIP_WORDS);
 const clientStages = Object.keys(CLIENT_STAGE_WORDS);
+const clientStagePlurals = { open_deal: "Open deals", past_client: "Past clients", no_deal_yet: "No deal yet" };
 
 // A client stage's mark, drawn like a vendor's relationship mark so each word matches its strip segment by shape too.
 const CLIENT_STAGE_MARKS = {
@@ -1230,7 +1231,7 @@ function tileMixHtml(tile) {
       parts.map((key) => el("span", { [kind]: key, "data-share": counts[key] }))),
     el("ul", { "class": "vendor-tile-mix", "aria-label": "By stage" }, parts.map((key) =>
       el("li", { [kind]: key }, vendors ? relationshipShape(key) : clientStageShape(key), el("span", { "class": "vendor-tile-n" }, counts[key]), " ",
-        vendors ? RELATIONSHIP_WORDS[key] : CLIENT_STAGE_WORDS[key]))),
+        vendors ? RELATIONSHIP_WORDS[key] : (counts[key] === 1 ? CLIENT_STAGE_WORDS : clientStagePlurals)[key]))),
   ];
 }
 
@@ -1265,7 +1266,8 @@ function renderTiles() {
       el("span", { "class": "vendor-tile-head" },
         el("h2", { "class": "vendor-tile-name" }, tile.label),
         el("span", { "class": "vendor-tile-count" }, tile.count)),
-      tileMixHtml(tile))))));
+      tileMixHtml(tile),
+      !vendors && tile.count === 0 ? el("span", { "class": "vendor-tile-empty" }, "No clients yet") : null)))));
   if (sameChildren(dom.vendorTiles, content)) return;
   dom.vendorTiles.replaceChildren(content);
   for (const share of dom.vendorTiles.querySelectorAll("[data-share]")) share.style.setProperty("--share", share.dataset.share);

@@ -660,7 +660,7 @@ function QueueTools({
   return (
     <>
       <button
-        className="v2-btn v2-btn--quiet marketing-quick"
+        className="v2-btn v2-btn--ghost"
         type="button"
         aria-pressed={queueFocus === "review"}
         onClick={() => setQueueFocus(queueFocus === "review" ? "all" : "review")}
@@ -699,6 +699,28 @@ function QueueTools({
         </span>
       )}
     </>
+  );
+}
+
+function MarketingWarningButton({
+  warning,
+  onOpen,
+}: {
+  warning: { label: string; short: string };
+  onOpen: () => void;
+}) {
+  return (
+    <button className="v2-btn v2-btn--ghost marketing-warning" type="button" title={warning.label} onClick={onOpen}>
+      <span className="v2-tag" data-status="warn">
+        <span className="v2-status-glyph" aria-hidden="true" />
+        <span className="marketing-band-label">{warning.label}</span>
+        {warning.short !== warning.label && (
+          <span className="marketing-band-short" aria-hidden="true">
+            {warning.short}
+          </span>
+        )}
+      </span>
+    </button>
   );
 }
 
@@ -833,7 +855,7 @@ function Marketing({ hosts }: { hosts: Record<"header" | "tabs" | "band" | "stat
     </div>
   );
   const newPost = (
-    <a className="v2-btn v2-btn--secondary marketing-new" href="/doc-chats">
+    <a className="v2-btn v2-btn--secondary marketing-new" data-primary-add="" href="/doc-chats">
       {glyph("M5 12h14M12 5v14")}
       New post
     </a>
@@ -893,22 +915,7 @@ function Marketing({ hosts }: { hosts: Record<"header" | "tabs" | "band" | "stat
           />
         )}
       </div>
-      {warning !== null && (
-        <button
-          className="v2-btn v2-btn--ghost marketing-warning"
-          type="button"
-          title={warning.label}
-          onClick={() => choose("accounts")}
-        >
-          <span className="v2-tag" data-status="warn">
-            <span className="v2-status-glyph" aria-hidden="true" />
-            <span className="marketing-band-label">{warning.label}</span>
-            <span className="marketing-band-short" aria-hidden="true">
-              {warning.short}
-            </span>
-          </span>
-        </button>
-      )}
+      {warning !== null && <MarketingWarningButton warning={warning} onOpen={() => choose("accounts")} />}
     </>
   );
 

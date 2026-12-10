@@ -18,7 +18,6 @@
 .invoice-header-actions { gap: var(--space-3); }
 .invoice-tabs { min-inline-size: 0; }
 .invoice-tabs button { white-space: nowrap; }
-.invoices-page #appTopbar:has(.invoice-header-actions) { gap: var(--space-5); }
 .invoices-page #appActionsSlot:has(.invoice-header-actions) { flex: 1; margin: 0; }
 .invoice-header-actions { flex: 1; }
 #invoicePaneToggle { margin-inline-start: auto; }
@@ -153,11 +152,15 @@
 }
 @media (min-width: 761px) {
   .invoices-page #appToolsSlot > .invoice-controls { gap: var(--space-3); }
-  .invoice-header-actions > .invoice-tabs { gap: 2px; padding: 2px; border-radius: var(--radius-2); background-color: var(--fill); }
-  .invoice-header-actions > .invoice-tabs > .v2-tab { min-block-size: 24px; border-radius: var(--radius-1); }
-  .invoice-header-actions > .invoice-tabs > .v2-tab[aria-pressed="true"] { background-color: var(--bg-thumb); }
+  .invoice-header-actions > .invoice-tabs > .v2-tab { min-block-size: 24px; }
 }
+.invoice-tabs { gap: 2px; padding: 2px; border-radius: var(--radius-2); background-color: var(--fill); }
+.invoice-tabs > .v2-tab { border-radius: var(--radius-1); }
+.invoice-tabs > .v2-tab[aria-pressed="true"] { background-color: var(--bg-thumb); }
 @media (min-width: 761px) and (pointer: fine), (min-width: 1024px) {
+  .invoices-page:has(#invoicePaneHost > #invoiceDetail.v2-pane:not(.v2-sheet)) #invoiceCount {
+    margin-inline-end: calc(var(--space-5) - var(--space-4) + 400px);
+  }
   .invoice-summary { align-items: end; }
   #invoiceTotals { align-content: end; padding-block-end: var(--space-1); }
   #invoiceOwed { font-size: 28px; letter-spacing: var(--tracking-figure); }
@@ -165,6 +168,12 @@
   .invoice-age-bar { block-size: 6px; }
   .invoice-age strong { grid-row: 2; font-size: var(--font-size-body); line-height: 20px; font-weight: var(--font-weight-strong); font-variant-numeric: tabular-nums; }
   .invoice-age-label { grid-row: 3; }
+}
+.invoices-page .v2-tag[data-status="hold"] .v2-status-glyph {
+  border-radius: var(--radius-round);
+  background: none;
+  box-shadow: inset 0 0 0 1.5px var(--tag-mark);
+  clip-path: none;
 }
 /* A colour pill, never a shape the table's status tags use. */
 .invoice-age-glyph { flex: none; inline-size: 12px; block-size: 6px; border-radius: var(--radius-1); background-color: var(--bucket-color); }
@@ -240,6 +249,11 @@
 /* A computer reserves the arrival pane's column in the first paint; the script hides it only when no invoice opens. */
 #invoicePaneHost:empty:not([hidden]) { inline-size: 400px; border-inline-start: 1px solid var(--line-1); }
 @media (max-width: 1279px) { #invoicePaneHost:empty { display: none; } }
+@media (min-width: 1280px) {
+  .invoices-page:has(#invoicePaneHost:empty:not([hidden])) #invoiceCount {
+    margin-inline-end: calc(var(--space-5) - var(--space-4) + 400px);
+  }
+}
 #invoiceDetail.v2-pane {
   block-size: 100%;
   inline-size: 400px;
@@ -285,6 +299,7 @@
   .invoice-row .v2-row-title { grid-row: 1; grid-column: 1; }
   .invoice-row .invoice-sub { grid-row: 2; grid-column: 1; }
   .row-money { grid-row: 1; grid-column: 2; }
+  .invoice-row :is(.v2-row-title, .row-money) { align-self: first baseline; }
   .row-date, .row-age { display: none; }
   .invoice-sub-date, .invoice-sub-age { display: inline; }
   .invoice-state { grid-row: 2; grid-column: 2; justify-self: end; }
@@ -298,10 +313,8 @@
   }
   .invoices-page #appStatusLine { padding-block-end: var(--space-2); }
   .invoices-page #appShell .app-shell-tools { flex-direction: row; }
-  .invoice-tabs { gap: 2px; }
   /* The status tabs belong under the summary on a phone; until the script moves them they would widen the header past the screen. */
   .invoice-header-actions > .invoice-tabs { display: none; }
-  .invoices-page #appTopbar:has(.invoice-header-actions) { gap: var(--space-2); }
   .invoices-page #appSheet .app-layout-tabbar { flex-wrap: wrap; row-gap: 0; min-block-size: 44px; padding-inline: var(--space-4); }
   /* Local and National accounts take their own line, so the owner and count keep the full width below. */
   .invoices-page #appTabsSlot { flex-basis: 100%; }
@@ -331,7 +344,7 @@
   #appToolsSlot #invoiceSearch { inline-size: 100%; max-inline-size: none; block-size: 44px; }
   #invoiceOwner .v2-segment, .invoice-tabs .v2-tab, #invoiceFilter, #clearInvoiceFilters { min-block-size: 44px; padding-inline: var(--space-2); }
   /* The selected tab's ring stays clear of the hairlines above and below it. */
-  #invoicePhoneTabs { padding: 2px var(--space-4) var(--space-1); border-block-end: 1px solid var(--line-1); }
+  #invoicePhoneTabs { padding: 2px var(--space-4); border-block-end: 1px solid var(--line-1); }
   .invoice-workspace { block-size: auto; }
   .invoice-ledger { display: block; }
   .invoice-table { overflow: visible; padding-inline: var(--space-1); }

@@ -13,7 +13,8 @@ for(const width of [1440,390]) test(`Leads rendered board, map and wide popup fi
  const before=reads;board.leads[0].doctor_name='Dr. Example Updated';await returnToTab(page);await leads.filter({hasText:'Dr. Example Updated'}).first().waitFor();assert.ok(reads>before);assert.equal(writes.length,0,'refresh never writes');
  assert.equal(await leads.first().evaluate(e=>getComputedStyle(e).animationName),'none');
  if(process.env.W3_SCREENSHOT_DIR){await mkdir(process.env.W3_SCREENSHOT_DIR,{recursive:true});await page.screenshot({path:`${process.env.W3_SCREENSHOT_DIR}/leads-${width}.png`,fullPage:true});}
- const cluster=page.getByRole('button',{name:/Zoom to markets/});assert.equal(await cluster.innerText(),width===1440?'12':'13','the map counts the leads the board or list shows');
+ const cluster=page.getByRole('button',{name:/Zoom to markets/});assert.equal(await cluster.innerText(),'12','the nearby markets cluster excludes Nurture on both screens');
+ assert.equal(await page.getByRole('button',{name:'1 in Nurture',exact:true}).isVisible(),true);
  const gulfBreeze=page.getByRole('button',{name:'Gulf Breeze, FL: 1 leads · 1 need action',exact:true});
  await cluster.click();await gulfBreeze.click();
  await page.locator('#closeDetail').click();

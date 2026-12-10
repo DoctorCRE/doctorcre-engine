@@ -16,7 +16,7 @@ Typing or pasting outside a field goes into the composer, and `/` focuses it. In
 
 ## On a phone
 
-One column: the chats open as a drawer from the top bar, and the composer sits above the bottom menu. The heading keeps the topic after a long shared client or deal name on its own line, and the drawer shows every chat's whole name. Keep chat and record context reachable without losing a drafted question. Preserve the draft when the partner leaves the composer to inspect a record or resumes the current chat.
+One column: the chats open as a drawer from the top bar, and the composer sits above the bottom menu. The heading shows the topic first and the shared client or deal name below it, and the drawer shows every chat's whole name. Keep chat and record context reachable without losing a drafted question. Preserve the draft when the partner leaves the composer to inspect a record or resumes the current chat.
 
 Lead jobs fold to one line above the composer, with how many need an answer, so the conversation keeps the screen; the partner opens them when needed, and opened they never cover the toolbar or the last strip of the conversation. On a touch screen a dense chart slides sideways so each bar stays a full tap target. On a turned phone the composer's tools share the text's line. ⌘/Ctrl+Shift+S opens and closes the chats drawer.
 

@@ -47,6 +47,7 @@
 }
 .home-band h2, .home-snapshot h2 {
   margin: 0;
+  color: var(--fg-1);
   font-size: var(--font-size-body);
   font-weight: var(--font-weight-medium);
 }
@@ -65,6 +66,16 @@
 .home-next-chevron { flex: none; color: var(--fg-3); transform: rotate(-90deg); }
 .home-focus-empty > p { margin: var(--space-4) var(--space-5); color: var(--fg-2); }
 .home-focus-host .v2-pane-band { block-size: 40px; box-sizing: border-box; }
+.home-focus-host .v2-pane-band--controls > .home-focus-context {
+  margin-inline: 0 auto;
+  min-inline-size: 0;
+  overflow: hidden;
+  color: var(--fg-3);
+  font-size: var(--font-size-small);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.home-focus-host .v2-pane-band a.v2-btn { color: var(--fg-2); }
 .home-focus-host .v2-pane-eyebrow { display: flex; align-items: center; gap: var(--space-2); color: var(--fg-2); }
 .home-focus-host .v2-pane-title { margin-block-start: var(--space-2); }
 .home-focus-host > .v2-pane .v2-pane-title { font-size: var(--font-size-figure); line-height: var(--line-height-figure); letter-spacing: var(--tracking-figure); }
@@ -86,6 +97,7 @@ summary.home-group-heading { cursor: pointer; }
 /* Selection paints on the press and the next move's details replace the last in the same frame, so stepping through moves never blanks the pane. */
 .home-move-row { min-block-size: 56px; transition: none; }
 .home-move-row .v2-row-title {
+  text-wrap: pretty;
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -133,7 +145,7 @@ summary.home-group-heading { cursor: pointer; }
 }
 .home-today-row > summary, .home-tour {
   display: grid;
-  grid-template-columns: 58px minmax(0, 1fr) 16px;
+  grid-template-columns: 62px minmax(0, 1fr) 16px;
   gap: var(--space-1);
   align-items: start;
   list-style: none;
@@ -147,7 +159,7 @@ summary.home-group-heading { cursor: pointer; }
 .home-today-row[open] > summary > .home-today-chevron { transform: none; }
 @media (prefers-reduced-motion: reduce) { .home-today-chevron { transition: none; } }
 .home-event-copy { min-inline-size: 0; }
-.home-event-copy > .v2-row-title { display: block; overflow-wrap: anywhere; padding-inline-end: calc(16px + var(--space-1)); }
+.home-event-copy > .v2-row-title { display: block; text-wrap: pretty; overflow-wrap: anywhere; padding-inline-end: calc(16px + var(--space-3)); }
 .home-event-copy > .v2-row-meta { flex-wrap: nowrap; gap: var(--space-1); }
 .home-event-copy > .v2-row-meta > .v2-tag { flex: none; }
 .home-event-record { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -167,9 +179,10 @@ summary.home-group-heading { cursor: pointer; }
 .home-now-dot { inline-size: 8px; block-size: 8px; border-radius: var(--radius-round); background: var(--accent-mark); }
 .home-board-figures { padding: 0 var(--space-1) var(--space-2); }
 .home-snapshot { padding-block: var(--space-1); }
-.home-snapshot h2 .v2-btn { inline-size: 100%; justify-content: space-between; gap: 6px; padding-inline: var(--space-3); }
-/* Deal Board and Lead Board share one two-column grid, so every figure in the rail starts on one of the same two edges. */
+.home-snapshot h2 .v2-btn { color: var(--fg-1); font-weight: inherit; inline-size: 100%; justify-content: space-between; gap: 6px; padding-inline: var(--space-3); }
+/* Three figures fit on one line when the rail has room to show the full labels. */
 .home-snapshot-counts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-1) var(--space-3); padding-inline: var(--space-3); }
+.home-snapshot-counts:has(> .home-snapshot-count:nth-child(3):last-child) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .home-snapshot-count { margin-inline: calc(0px - var(--space-1)); padding: 0 var(--space-1) var(--space-1); color: var(--fg-2); text-align: start; }
 .home-snapshot-count strong { display: block; color: var(--fg-1); font-size: var(--font-size-figure); line-height: var(--line-height-figure); font-weight: var(--font-weight-strong); font-variant-numeric: tabular-nums; }
 .home-snapshot :is(.home-snapshot-count span, .home-read-message) { font-size: var(--font-size-small); line-height: var(--line-height-small); }
@@ -242,8 +255,9 @@ summary.home-group-heading { cursor: pointer; }
 }
 
 @media (min-width: 761px) and (max-height: 760px) {
-  .home-day-rail .home-snapshot-count { display: flex; align-items: baseline; gap: var(--space-1); }
-  .home-day-rail .home-snapshot-count strong { flex: none; min-inline-size: 2ch; }
+  .home-snapshot-counts:has(> .home-snapshot-count:nth-child(3):last-child) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .home-day-rail .home-snapshot-count { display: flex; align-items: baseline; gap: var(--space-2); }
+  .home-day-rail .home-snapshot-count strong { flex: none; min-inline-size: 2ch; text-align: end; }
   .home-day-rail .home-board-figures { padding-block-end: 0; }
 }
 
@@ -289,8 +303,8 @@ summary.home-group-heading { cursor: pointer; }
   .home-next > span { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .home-next time { flex: none; color: var(--fg-1); }
   .home-queue, .home-focus { border-inline-end: 0; }
-  .home-queue .home-band { flex-wrap: wrap; gap: var(--space-1) var(--space-2); min-block-size: 0; padding: var(--space-1) var(--space-4); }
-  .home-queue .home-band .v2-segmented { display: flex; max-inline-size: 100%; overflow-x: auto; scrollbar-width: none; padding-block: 0; }
+  .home-queue .home-band { flex-wrap: wrap; gap: var(--space-1) var(--space-2); min-block-size: 0; padding: 2px var(--space-4); }
+  .home-queue .home-band .v2-segmented { display: flex; max-inline-size: 100%; overflow-x: auto; scrollbar-width: none; }
   .home-queue .home-band .v2-segment:focus-visible { outline-offset: -2px; }
   .home-queue .v2-segment { min-block-size: 44px; }
   .home-move-list { overflow: visible; padding-inline: var(--space-1); }
@@ -301,9 +315,11 @@ summary.home-group-heading { cursor: pointer; }
   summary.home-group-heading { align-content: center; min-block-size: 44px; }
   .home-focus-empty, .home-schedule { display: none; }
   .home-workspace .home-day-rail { display: block; }
+  .home-board-figures > .home-snapshot:first-of-type::before { inset-inline: calc(-1 * var(--space-1)); }
   .home-focus-host > dialog.v2-sheet { inline-size: 100%; max-inline-size: none; max-block-size: calc(100dvh - 48px); }
   .home-focus-host .v2-pane-band { min-block-size: 44px; block-size: auto; }
   .home-focus-host .v2-pane-band :is(button, a) { min-block-size: 44px; }
+  .home-focus-host .v2-pane-band--controls > .home-focus-context { align-self: center; }
   .home-focus-host .v2-pane-actions :is(button, a), .home-snapshot h2 a { min-block-size: 44px; }
 }
 

@@ -6,7 +6,7 @@ import { markSaveWhenChanged } from "./settings-save.ts";
 
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object";
 const messages: Record<PushState["kind"], string> = {
-  off: "Phone notifications are off on this device.",
+  off: "Notifications aren't enabled on this device.",
   unsupported: "Phone notifications need a supported browser. On iPhone or iPad, open the installed Home Screen app.",
   denied: "Notifications are blocked. Change this app’s notification permission in your phone or browser settings.",
   pending: "Waiting for permission and server confirmation…",
@@ -19,13 +19,24 @@ const messages: Record<PushState["kind"], string> = {
 };
 function notice(element: Element, text: string) {
   const card = document.createElement("section");
-  card.className = "card";
-  card.setAttribute("aria-label", "Phone notifications");
-  const title = document.createElement("h2");
-  title.textContent = "Phone alerts";
-  const line = document.createElement("p");
+  card.className = "settings-group";
+  card.setAttribute("aria-labelledby", "phoneAlertsTitle");
+  const heading = document.createElement("h2");
+  heading.id = "phoneAlertsTitle";
+  heading.textContent = "Phone alerts";
+  const title = document.createElement("span");
+  title.className = "setting-name";
+  title.textContent = "Browser notifications";
+  const line = document.createElement("span");
+  line.className = "setting-hint";
   line.textContent = text;
-  card.append(title, line);
+  const row = document.createElement("div");
+  row.className = "setting-row";
+  const copy = document.createElement("div");
+  copy.className = "setting-text";
+  copy.append(title, line);
+  row.append(copy);
+  card.append(heading, row);
   element.replaceChildren(card);
 }
 export function mountPhonePush(element: Element, options: Parameters<typeof createPhonePush>[0]) {
@@ -41,25 +52,35 @@ export function mountPhonePush(element: Element, options: Parameters<typeof crea
     const busy = ["pending", "revoking", "retired", "unsupported"].includes(state.kind);
     const disabling = ["enabled", "revoking", "revoke-unknown", "local-cleanup"].includes(state.kind);
     root.render(
-      <section aria-label="Phone notifications" className="card">
-        <h2>Phone alerts</h2>
-        <p role="status" aria-live="polite">
-          {messages[state.kind]}
-        </p>
-        <button
-          type="button"
-          className="v2-btn v2-btn--secondary"
-          disabled={busy}
-          onClick={() => void (disabling ? model.disable() : model.enable())}
-        >
-          {state.kind === "unknown" || state.kind === "revoke-unknown"
-            ? "Check outcome"
-            : state.kind === "local-cleanup"
-              ? "Retry browser cleanup"
-              : disabling
-                ? "Disable phone notifications"
-                : "Enable phone notifications"}
-        </button>
+      <section aria-labelledby="phoneAlertsTitle" className="settings-group">
+        <h2 id="phoneAlertsTitle">Phone alerts</h2>
+        <div className="setting-row">
+          <div className="setting-text">
+            <span className="setting-name">Browser notifications</span>
+            <span className="setting-hint" role="status" aria-live="polite">
+              {messages[state.kind]}
+            </span>
+            {state.kind === "off" && (
+              <span className="setting-hint">
+                Allow notifications in this browser. Turn on Device push above and save to receive alerts.
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            className="v2-btn v2-btn--secondary"
+            disabled={busy}
+            onClick={() => void (disabling ? model.disable() : model.enable())}
+          >
+            {state.kind === "unknown" || state.kind === "revoke-unknown"
+              ? "Check outcome"
+              : state.kind === "local-cleanup"
+                ? "Retry browser cleanup"
+                : disabling
+                  ? "Disable phone notifications"
+                  : "Enable phone notifications"}
+          </button>
+        </div>
       </section>,
     );
   }

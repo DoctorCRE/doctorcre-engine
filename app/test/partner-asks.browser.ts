@@ -217,7 +217,7 @@ for (const width of [390, 1440]) {
         const note = page.getByRole("textbox", { name: "Note", exact: true });
         // The pane footer's Add note only moves focus to this form.
         const saveNote = page.locator("form", { has: note }).getByRole("button", {
-          name: kind === "deal" ? "Add internal note" : "Add note",
+          name: "Add note",
           exact: true,
         });
         await expect(note).toBeEnabled();

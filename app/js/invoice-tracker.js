@@ -290,7 +290,6 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     detail.querySelector('.v2-pane-title').textContent = amount;
     detail.setAttribute('aria-label', row.name);
     detail.querySelector('.v2-pane-eyebrow').textContent = row.name;
-    field('invoiceDealName').textContent = row.name;
     const open = detail.querySelector('#invoiceOpenDeal');
     open.hidden = !dealAvailable(row.deal_id);
     if (open.hidden) open.removeAttribute('href');

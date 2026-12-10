@@ -84,7 +84,7 @@ async function accountItem(page, label) {
 async function connectRecorder(page) {
   await page.locator('#callModeRetry').waitFor({ state: 'attached' });
   assert.equal(await page.locator('#callModeButton').evaluate(node => node.hidden), true);
-  assert.equal(await page.locator('#callModeAvailability').textContent(), 'Call recorder not connected');
+  assert.equal(await page.locator('#callModeAvailability').textContent(), 'Not connected');
   await page.evaluate(async () => (await (await import('/js/global-call-mode.js')).mountGlobalCallMode(document)).checkEligibility());
   await page.waitForFunction(() => !document.getElementById('callModeButton').hidden);
 }
@@ -340,6 +340,13 @@ test('an open Deal detail updates automatically without closing its popup', asyn
 
 test('PR182 account portal preserves immediate forward and return keyboard paths', async t => {
   const { page } = await open(t);
+  await page.locator('#selfAvatar').click();
+  const theme = page.locator('#accountMenu [data-pref="theme"]');
+  assert.deepEqual(await theme.evaluate(node => ({
+    keyboardFocus: node.matches(':focus-visible'),
+    ring: getComputedStyle(node).boxShadow,
+  })), { keyboardFocus: false, ring: 'none' });
+  await page.locator('#selfAvatar').click();
   await page.locator('#selfAvatar').focus();
   await page.keyboard.press('Enter');
   await page.keyboard.press('Tab');

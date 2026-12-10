@@ -116,7 +116,7 @@ for (const width of [390, 1440]) for (const transition of ['idle', 'stop', 'stop
       const eligible = await page.evaluate(() => window.recorder.checkEligibility());
       if (transition === 'disconnect' || transition === 'cors') {
         assert.equal(eligible, false);
-        assert.equal(await page.locator('#callModeAvailability').textContent(), 'Call recorder offline');
+        assert.equal(await page.locator('#callModeAvailability').textContent(), 'Offline');
       }
     }
     await page.waitForFunction(() => !document.querySelector('#callModeButton.recording'));

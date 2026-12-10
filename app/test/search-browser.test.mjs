@@ -49,6 +49,7 @@ test('S2 saved search stays under the keyboard while its results update', async 
       }, { theme, key: scopedViewsKey, name });
       await page.route('**/api/**', route => route.fulfill({ json: {} }));
       await page.goto(`${server.origin}/search?mode=fixture&q=Demo`);
+      await page.locator('.app-shell-search[aria-current="page"]').waitFor();
       const title = await page.getByRole('heading', { level: 1, name: 'Search' }).boundingBox();
       assert.ok(title.y < (await page.getByRole('searchbox', { name: 'Name, email or domain' }).boundingBox()).y);
       const saved = page.getByRole('link', { name, exact: true });
@@ -894,8 +895,8 @@ test('Every scope pill sits whole beside the count on a computer, slides to the 
       await selected.waitFor({ state: 'attached' });
       assert.match(await selected.evaluate(row => getComputedStyle(row).boxShadow), /inset/);
       assert.deepEqual(await selected.evaluate(row => [row, row.nextElementSibling].map(
-        neighbor => getComputedStyle(neighbor, '::before').opacity,
-      )), ['0', '0']);
+        neighbor => getComputedStyle(neighbor, '::before').backgroundColor.endsWith(', 0)'),
+      )), [true, true]);
     });
   }
 });

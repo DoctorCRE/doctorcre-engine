@@ -241,8 +241,8 @@ for (const [width, height] of [
         assert.ok(optometry && nav && optometry.bottom <= nav.y, `Optometry clears the phone navigation: ${report}`);
       } else {
         assert.ok(
-          shape.every((tile) => tile.strip),
-          `a computer keeps every strip: ${report}`,
+          shape.every((tile) => tile.strip === !tile.empty && tile.mix === !tile.empty),
+          `a computer shows the strip and mix only for populated tiles: ${report}`,
         );
         const rows = Map.groupBy(shape, (tile) => Math.round(tile.top));
         for (const row of rows.values())

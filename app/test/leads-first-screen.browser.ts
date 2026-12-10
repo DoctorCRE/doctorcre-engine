@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir, readFile } from "node:fs/promises";
 import test from "node:test";
+import { expect } from "@playwright/test";
 import type { Page } from "playwright";
 import { chromium } from "./browser-harness.mjs";
 import { routeLeads } from "./leads-browser-fixture.mjs";
@@ -66,9 +67,10 @@ const screen = (page: Page) =>
       pageScroll: document.documentElement.scrollHeight - innerHeight,
       mainScroll: main.scrollHeight - main.clientHeight,
       board: { top: board.top, bottom: board.bottom, height: board.height },
-      bandTops: ["#leadView", "#ownerScope", "#quietFilter", "#leadSearch", "#leadFilter"].map((selector) =>
-        Math.round(box(selector).top),
-      ),
+      bandCenters: ["#leadView", "#ownerScope", "#quietFilter", "#leadSearch", "#leadFilter"].map((selector) => {
+        const { top, height } = box(selector);
+        return Math.round(top + height / 2);
+      }),
       columns: { left: columns.left, right: columns.right },
       lanes: [...document.querySelectorAll<HTMLElement>("#leadBoard .stage-column")]
         .map((node) => ({
@@ -95,7 +97,7 @@ for (const [width, height] of [
     const detail = JSON.stringify(layout);
     assert.equal(layout.pageScroll, 0, detail);
     assert.ok(layout.mainScroll <= 0, `the main region does not scroll: ${detail}`);
-    assert.equal(new Set(layout.bandTops).size, 1, `the band holds one row: ${detail}`);
+    assert.equal(new Set(layout.bandCenters).size, 1, `the band holds one row: ${detail}`);
     assert.ok(layout.board.top <= 140, `the board starts near the top: ${detail}`);
     assert.ok(
       layout.board.bottom <= height && layout.board.height >= height / 2,
@@ -127,6 +129,9 @@ test("Leads at 1280x640 keeps control height only for Claim. Owner and tag rows 
     [...document.querySelectorAll("#leadBoard .lead-card")].map((card) => ({
       claim: card.querySelector("[data-claim]") !== null,
       meta: card.querySelector(".v2-card-meta")?.getBoundingClientRect().height,
+      folded: getComputedStyle(card).display === "grid",
+      sourceTop: card.querySelector(".lead-source[id]")?.getBoundingClientRect().top,
+      metaTop: card.querySelector(".v2-card-meta")?.getBoundingClientRect().top,
       title: card.querySelector(".v2-card-title")?.getBoundingClientRect().height ?? 0,
       height: card.getBoundingClientRect().height,
     })),
@@ -134,7 +139,9 @@ test("Leads at 1280x640 keeps control height only for Claim. Owner and tag rows 
   assert.ok(cards.some((card) => card.claim) && cards.some((card) => !card.claim), JSON.stringify(cards));
   for (const card of cards) {
     assert.equal(card.meta, card.claim ? 28 : 20, JSON.stringify(card));
-    assert.equal(card.height, card.title + (card.claim ? 72 : 64), JSON.stringify(card));
+    assert.equal(card.height, card.title + (card.claim ? 72 : card.folded ? 44 : 64), JSON.stringify(card));
+    if (card.folded && card.sourceTop !== undefined && card.metaTop !== undefined)
+      assert.ok(Math.abs(card.sourceTop - card.metaTop) <= 4, JSON.stringify(card));
   }
 });
 
@@ -195,6 +202,13 @@ for (const width of [1280, 1440])
           .length;
       });
       assert.equal(whole, 4, "four whole lanes share the width beside the pane");
+      const well = page.locator("#leadBoard .stage-columns");
+      const cue = () => well.evaluate((node) => getComputedStyle(node, "::after").display);
+      await expect.poll(cue).toBe("grid");
+      await well.evaluate((node) => {
+        node.scrollLeft = node.scrollWidth;
+      });
+      await expect.poll(cue).toBe("none");
     }
 
     await page.keyboard.press("Escape");
@@ -354,6 +368,14 @@ test("Leads becomes a grouped list with large targets at 390x844", async (t) => 
   const quiet = await page.locator("#quietFilter").boundingBox();
   const count = await page.locator("#leadCount").boundingBox();
   assert.ok(quiet && count && quiet.x + quiet.width + 24 <= count.x, "the quiet filter has room beside the count");
+  const [search, filter, inquiries] = await Promise.all(
+    ["#leadSearch", "#leadFilter", "#showInquiries"].map((selector) => page.locator(selector).boundingBox()),
+  );
+  assert.ok(search && filter && inquiries);
+  assert.ok(search.width >= 140 && search.x >= 8, "Search has at least 140px inside the gutter");
+  assert.equal(search.y, filter.y, "Search and Filter share a row");
+  assert.equal(search.y, inquiries.y, "Inquiries shares the search row");
+  assert.ok(quiet.y >= search.y + search.height && inquiries.x + inquiries.width <= 382);
   await page.locator("#leadBoard .lead-row .lead-open").first().click();
   const sheet = await page.locator("#leadDetail").evaluate((dialog) => ({
     modal: dialog.matches(":modal"),

@@ -1676,7 +1676,7 @@ test("a phone reveals the partner from the address within the switcher strip", a
   );
 });
 
-test("a phone agenda shows two opening lines for posts without an image", async (t) => {
+test("a phone agenda shows one opening line with or without an image", async (t) => {
   const engine = controlRoomEngine();
   const page = await openMarketing(t, viewports[1], engine, "");
   const tile = calendar(page).locator(`[data-post-card="${id(7)}"]`);
@@ -1685,13 +1685,19 @@ test("a phone agenda shows two opening lines for posts without an image", async 
   assert.equal(await words.isVisible(), true);
   assert.match((await words.textContent()) ?? "", /^Example post 7/);
   assert.equal(
-    await words.evaluate((node) => node.clientHeight <= 2 * parseFloat(getComputedStyle(node).lineHeight) + 1),
+    await words.evaluate((node) => node.clientHeight <= parseFloat(getComputedStyle(node).lineHeight) + 1),
     true,
   );
   const image = calendar(page).locator(`[data-post-card="${id(6)}"]`);
   await image.locator("img.marketing-thumb").waitFor();
   await image.waitFor();
   assert.equal(await image.locator(".marketing-tile-words").count(), 0);
+  const imageCaption = image.locator(".marketing-image-caption");
+  assert.match((await imageCaption.textContent()) ?? "", /^Example post 6/);
+  assert.equal(
+    await imageCaption.evaluate((node) => getComputedStyle(node).clipPath === "none" && node.clientHeight > 1),
+    true,
+  );
 });
 
 test("unusable address values are rewritten once and the partner switcher stays while a week loads", async (t) => {
@@ -1805,7 +1811,7 @@ test("a late answer for another week never replaces the week on screen", async (
   next.release();
   await settled;
   await nextFrames(page);
-  await band(page).getByText("Nov 30–Dec 6", { exact: true }).waitFor();
+  await band(page).getByText("Nov 30 – Dec 6", { exact: true }).waitFor();
   await card(page, /Example post 6 for/).waitFor();
   await reviewFilter(page).getByText("2 need approval", { exact: true }).waitFor();
 });
@@ -1959,6 +1965,31 @@ test("carousel thumbnails stay below the slide at 1280×900", async (t) => {
   const page = await openMarketing(t, viewports[0], controlRoomEngine(), `post=${id(6)}`);
   const thumbnails = workspace(page).locator("ol.marketing-thumbs");
   assert.equal(await thumbnails.evaluate((thumbs) => getComputedStyle(thumbs).flexDirection), "row");
+  const fits = await thumbnails
+    .locator("img")
+    .evaluateAll((images) => images.map((image) => getComputedStyle(image).objectFit));
+  assert.ok(fits.length > 0 && fits.every((fit) => fit === "contain"));
+});
+
+test("the short desktop thumbnail rail cues more slides until the end", async (t) => {
+  const engine = controlRoomEngine();
+  const carousel = engine.posts.find((entry) => entry.id === id(6));
+  if (!carousel) throw Error("Missing fixture carousel");
+  carousel.media = [21, 22, 23, 24, 25].map((sequence, index) => media(sequence, index + 1));
+  const viewport = { width: 1280, height: 640 };
+  const page = await openMarketing(t, { name: "short desktop", viewport, hasTouch: false }, engine, `post=${id(6)}`);
+  const rail = workspace(page).locator(".marketing-thumbs");
+  await rail.getByRole("button", { name: "Show slide 5" }).waitFor();
+  const cue = (display: string) =>
+    page.waitForFunction((expected) => {
+      const thumbs = document.querySelector(".marketing-thumbs");
+      return thumbs && getComputedStyle(thumbs, "::after").display === expected;
+    }, display);
+  await cue("grid");
+  await rail.evaluate((node) => {
+    node.scrollTop = node.scrollHeight;
+  });
+  await cue("none");
 });
 
 async function pixelAt(page: Page, x: number, y: number) {
@@ -2462,6 +2493,9 @@ for (const layout of viewports)
     const engine = freshEngine();
     engine.posts = [reelPost(4)];
     const page = await openMarketing(t, layout, engine);
+    await queueRow(page, /Example Reel 4/)
+      .locator(".marketing-thumb.is-video svg")
+      .waitFor();
     await queueRow(page, /Example Reel 4/).click();
     const video = detail(page).locator("video[controls][playsinline]");
     await video.waitFor({ state: "attached" });
@@ -3523,6 +3557,10 @@ for (const theme of ["light", "dark"] as const)
       ];
       const page = await openMarketing(t, layout, engine, "view=list", [], theme);
       await reviewFilter(page).waitFor();
+      if (layout.hasTouch) {
+        await page.getByRole("link", { name: "New post" }).waitFor();
+        assert.equal(await page.locator(".app-shell-tools .quick-add-trigger:visible").count(), 0);
+      }
       const list = page.getByRole("navigation", { name: "Posts" });
       // A drafted post and a scheduled post whose latest text nobody approved both need approval.
       const needsApproval = list.getByText("Needs approval", { exact: true });

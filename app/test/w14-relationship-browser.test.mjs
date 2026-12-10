@@ -717,7 +717,9 @@ test("H05 dates identify the recorded relationship without inventing a meeting",
   const detail = page.locator(`${PANE} .rel-detail`);
   await detail.waitFor();
   const dates = detail.locator("time");
-  assert.deepEqual(await dates.allTextContents(), ["Referred · Oct 1, 2026", "Can introduce · Oct 1, 2026"]);
+  const meta = detail.locator('[aria-labelledby="relationshipConnections"] .v2-row-meta');
+  assert.deepEqual(await meta.allTextContents(), ["Client · Referred", "Vendor · Can introduce"]);
+  assert.deepEqual(await dates.allTextContents(), ["Oct 1, 2026", "Oct 1, 2026"]);
   assert.deepEqual(await dates.evaluateAll(nodes => nodes.map(node => node.dateTime)), ["2026-10-01T15:00:00Z", "2026-10-01T15:00:00Z"]);
   assert.doesNotMatch(await detail.innerText(), /Met on|Employer/);
   assert.deepEqual(errors, []);

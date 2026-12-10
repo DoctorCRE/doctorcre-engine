@@ -37,16 +37,19 @@ body[data-directory-tab="tiles"] #recordPaneToggle { visibility: hidden; }
 a.vendor-tile:hover { box-shadow: inset 0 0 0 1px var(--ring), inset 0 0 0 99px var(--hover); }
 a.vendor-tile:active { box-shadow: inset 0 0 0 1px var(--ring), inset 0 0 0 99px var(--pressed); }
 a.vendor-tile:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.vendor-tile-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); min-inline-size: 0; }
+.vendor-tile-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); min-inline-size: 0; min-block-size: 32px; }
 .vendor-tile-name { margin: 0; min-inline-size: 0; font-size: var(--font-size-body); font-weight: var(--font-weight-strong); line-height: var(--line-height-title); overflow-wrap: anywhere; }
 .vendor-tile-count { flex: none; font-size: var(--font-size-figure); font-weight: var(--font-weight-strong); line-height: var(--line-height-figure); letter-spacing: var(--tracking-figure); font-variant-numeric: tabular-nums; }
+.vendor-tile-empty { color: var(--fg-3); font-size: var(--font-size-small); }
 [data-tile="all"] .vendor-tile-count { color: var(--accent-ink); }
-/* Neighbouring stages that share a status colour split it on a tile, so each segment and its word's mark read apart:
-   Established takes Core's green washed into the card, and Not rated the quietest ink beside Parked's. */
+a.vendor-tile:not(:has(.vendor-tile-mix > li)) :is(.vendor-tile-strip, .vendor-tile-mix) { display: none; }
+a.vendor-tile:not(:has(.vendor-tile-mix > li)) .vendor-tile-count { color: var(--fg-3); font-size: var(--font-size-body); font-weight: var(--font-weight-regular); line-height: var(--line-height-title); }
 .vendor-tile [data-relationship="established"] { --rel: color-mix(in oklab, var(--ok) 65%, var(--bg-raised)); }
-.vendor-tile [data-relationship="not_rated"] { --rel: var(--fg-4); }
-.vendor-tile-strip { display: flex; gap: 1px; block-size: 6px; overflow: hidden; border-radius: var(--radius-round); background-color: var(--fill); }
-.vendor-tile-strip > span { flex: var(--share, 1) 1 0; min-inline-size: 4px; background-color: var(--rel); }
+:root:not([data-theme="light"]) .vendor-tile [data-relationship="established"] { --rel: color-mix(in oklab, var(--ok) 58%, var(--bg-raised)); }
+.vendor-tile [data-relationship="not_rated"] { --rel: var(--fg-3); }
+.vendor-tile-strip { display: flex; gap: 2px; block-size: 6px; overflow: visible; background-color: transparent; }
+.vendor-tile-strip > span { flex: var(--share, 1) 1 0; min-inline-size: 4px; border-radius: var(--radius-round); background-color: var(--rel); }
+.vendor-tile-strip > :is([data-client-stage="no_deal_yet"], [data-relationship="not_rated"]) { box-sizing: border-box; background-color: transparent; border: 1px dashed var(--rel); }
 .vendor-tile-mix { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); margin: 0; padding: 0; list-style: none; color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); }
 .vendor-tile-mix > li { display: inline-flex; align-items: center; gap: var(--space-1); white-space: nowrap; }
 .vendor-tile-n { color: var(--fg-1); font-weight: var(--font-weight-medium); font-variant-numeric: tabular-nums; }
@@ -132,10 +135,10 @@ body[data-directory="vendors"] #recordPanel #recordDoc { display: block; }
   body[data-directory="clients"] a.vendor-tile:has(.vendor-tile-mix > li) { gap: var(--space-2); padding: var(--space-3) var(--space-4); }
   body[data-directory="clients"] .vendor-tile-mix { gap: var(--space-1) var(--space-2); }
   .vendor-tile-grid { grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
+  .vendor-tile-head { min-block-size: 0; }
+  .vendor-tile-empty { display: none; }
   /* Match links so loading skeletons keep their height. */
   a.vendor-tile:not(:has(.vendor-tile-mix > li)) { align-content: center; gap: 0; min-block-size: 44px; padding-block: 0; }
-  a.vendor-tile:not(:has(.vendor-tile-mix > li)) :is(.vendor-tile-strip, .vendor-tile-mix) { display: none; }
-  a.vendor-tile:not(:has(.vendor-tile-mix > li)) .vendor-tile-count { color: var(--fg-3); font-size: var(--font-size-body); font-weight: var(--font-weight-regular); line-height: var(--line-height-title); }
   .vendor-scope:not([hidden]) { padding-inline: var(--space-4); }
   .vendor-scope-back, .stage-chip { min-block-size: 44px; }
   /* The chips take their own row and slide sideways edge to edge. */

@@ -137,6 +137,20 @@ for (const [width, height] of [
     assert.ok(well && well.y <= 112, `the map starts near the top, not at ${well?.y}px`);
     assert.ok(well && well.y + well.height <= height, "the map ends on screen");
     assert.ok((await bottom(page, "#networkLegend")) <= height, "the legend sits on screen");
+    await map.locator(".rel-node-card").first().click();
+    const selectedName = map.locator(".is-selected .rel-node-name");
+    await selectedName.waitFor();
+    const selectedSize = await selectedName.evaluate((node) => {
+      const group = node.closest<SVGGElement>(".rel-node");
+      return parseFloat(getComputedStyle(node).fontSize) * (group?.getScreenCTM()?.a ?? 0);
+    });
+    assert.ok(selectedSize >= 12.5, `selected map labels render at ${selectedSize}px`);
+    const selectedCard = await map.locator(".is-selected .rel-node-card").boundingBox();
+    const canvas = await page.locator("#networkCanvas").boundingBox();
+    assert.ok(selectedCard && canvas && selectedCard.x >= canvas.x && selectedCard.y >= canvas.y);
+    assert.ok(selectedCard.x + selectedCard.width <= canvas.x + canvas.width);
+    assert.ok(selectedCard.y + selectedCard.height <= canvas.y + canvas.height);
+    await page.keyboard.press("Escape");
     await page.locator("#networkFilter").click();
     const clipped = await page.evaluate(() => {
       const ruler = document.createElement("canvas").getContext("2d");
@@ -272,6 +286,48 @@ test("Relationships starts with connected records and still opens isolated recor
   assert.equal(await more.isHidden(), true);
 });
 
+test("the docked map fits the selected neighborhood with readable labels", async (t) => {
+  const hub = "party:demo-lender";
+  const page = await openRelationships(t, 1280, 640, 0, "", (network) => {
+    const [edge] = network.edges;
+    if (!edge) throw Error("Missing fixture edge");
+    const leaves = ["party:demo-client", "party:demo-lead", "party:demo-build", "party:demo-therapy"];
+    return {
+      ...network,
+      edges: [
+        ...leaves.map((from, index) => ({ ...edge, id: `demo-hub-${index}`, from, to: hub, via: null })),
+        { ...edge, id: "demo-neighbor-link", from: "party:demo-client", to: "party:demo-lead", via: null },
+      ],
+      referrals: [],
+      suggestions: [],
+    };
+  });
+  const map = page.locator('#networkCanvas svg[data-layout="layered"]');
+  await map.locator(`[data-node="${hub}"] > .rel-node-card`).click();
+  const near = map.locator(".is-near > .rel-node-card");
+  await near.first().waitFor();
+  const cards = await near.evaluateAll((nodes) => {
+    const frame = document.getElementById("networkCanvas")?.getBoundingClientRect();
+    if (!frame) throw Error("Missing canvas");
+    return nodes.map((node) => {
+      const { left, right, top, bottom, width } = node.getBoundingClientRect();
+      return {
+        left: left - frame.left,
+        right: frame.right - right,
+        top: top - frame.top,
+        bottom: frame.bottom - bottom,
+        scale: width / Number(node.getAttribute("width")),
+      };
+    });
+  });
+  assert.equal(cards.length, 5);
+  assert.ok(
+    cards.every(({ left, right, top, bottom, scale }) => Math.min(left, right, top, bottom) >= 8 && scale >= 0.779),
+    JSON.stringify(cards),
+  );
+  assert.ok(Math.abs(Math.min(...cards.map(({ left }) => left)) - Math.min(...cards.map(({ right }) => right))) <= 2);
+});
+
 test("Relationships stays usable on a phone", async (t) => {
   const page = await openRelationships(t, 390, 844);
   await page.screenshot({ path: `${shots}/relationships-390.png` });
@@ -369,6 +425,25 @@ test("vendor cards on the map read as their type and city; clients stay Client",
     (await page.locator('#networkCanvas [data-node="party:demo-lender"]').getAttribute("aria-label")) ?? "",
     /, Lender · Demo City$/,
   );
+  await page.locator("#networkZoomIn").click();
+  const lender = page.locator('#networkCanvas [data-node="party:demo-lender"]');
+  await lender.click();
+  await page.locator("#networkDetail").waitFor();
+  assert.equal(await page.locator("#networkDetail .v2-pane-eyebrow").textContent(), "Lender");
+  await page.waitForFunction(() => {
+    const canvas = document.getElementById("networkCanvas");
+    const selected = canvas?.querySelector(".rel-node.is-selected");
+    if (!canvas || !selected) return false;
+    const frame = canvas.getBoundingClientRect();
+    const card = selected.getBoundingClientRect();
+    return (
+      Math.abs((card.left + card.right - frame.left - frame.right) / 2) < 1 &&
+      [...canvas.querySelectorAll(".rel-node")].every((node) => {
+        const box = node.getBoundingClientRect();
+        return box.left >= frame.left && box.right <= frame.right && box.top >= frame.top && box.bottom <= frame.bottom;
+      })
+    );
+  });
 });
 
 test("selecting a record whose arrowhead merged still highlights its own arrowhead", async (t) => {

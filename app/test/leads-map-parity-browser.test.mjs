@@ -285,7 +285,7 @@ for (const width of [1440, 390]) test(`market counts, map markers and board IDs 
   await page.getByRole('button', { name: 'Show territory', exact: true }).click();
   await page.locator('.market-marker').first().waitFor();
   const canvas = await page.locator('#territoryMap canvas').elementHandle();
-  // The list holds every stage, Nurture included, so it is the view the matrix compares.
+  // The computer List includes Nurture. The phone shows the board cohort until a stage is chosen.
   if (width > 760) await page.locator('[data-lead-view="list"]').click();
   const results = await page.evaluate(cases => {
     const $ = id => document.getElementById(id);
@@ -311,7 +311,11 @@ for (const width of [1440, 390]) test(`market counts, map markers and board IDs 
     });
   }, cases);
   for (let n = 0; n < cases.length; n++) {
-    const result = results[n], expected = cases[n].expected, context = JSON.stringify(cases[n]);
+    const filters = cases[n];
+    const result = results[n], context = JSON.stringify(filters);
+    const expected = width <= 760 && !filters.stage
+      ? filters.expected.filter(value => value !== id(5) && value !== id(8))
+      : filters.expected;
     assert.deepEqual(result.list, expected, `visible list ${context}`);
     const knownLocations = [1,2,3,5,6,8,16].map(id);
     assert.deepEqual(result.located, expected.filter(value => knownLocations.includes(value)), context);

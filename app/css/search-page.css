@@ -13,9 +13,8 @@
 .search-toolbar { display: flex; align-items: center; gap: var(--space-2); min-block-size: 40px; min-inline-size: 0; padding: 2px var(--space-4) 2px var(--space-5); border-block-end: 1px solid var(--line-1); }
 .search-toolbar > * { min-inline-size: 0; }
 /* The box gives up width before the pills do, so on a computer every pill sits whole beside it. */
-#searchForm { position: relative; display: flex; flex: 0 1000 26rem; gap: var(--space-2); min-inline-size: 15rem; }
-#searchForm::before { content: ""; position: absolute; inset-inline-start: var(--space-2); inset-block-start: 50%; inline-size: 16px; block-size: 16px; translate: 0 -50%; background-color: var(--fg-3); pointer-events: none; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M16 10a6 6 0 1 1-12 0 6 6 0 0 1 12 0zm-1.5 4.5L21 21'/%3E%3C/svg%3E") center / contain no-repeat; }
-#searchQuery { flex: 1; min-inline-size: 0; padding-inline-start: calc(var(--space-2) + 16px + 6px); }
+#searchForm { display: flex; flex: 0 1000 26rem; gap: var(--space-2); min-inline-size: 15rem; }
+#searchQuery { flex: 1; min-inline-size: 0; padding-inline-start: var(--space-2); }
 #searchQuery::-webkit-search-cancel-button { cursor: pointer; }
 #searchCount { flex: none; margin-inline-start: auto; padding-inline-start: var(--space-2); color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); white-space: nowrap; font-variant-numeric: tabular-nums; }
 #searchCount:empty { display: none; }
@@ -57,7 +56,9 @@
 #searchChips .chip[aria-pressed="true"] { background-color: var(--selected); box-shadow: inset 0 0 0 1px var(--ring); color: var(--fg-1); }
 #searchChips .chip[aria-pressed="false"] { color: var(--fg-3); }
 /* Every type on means no filter yet, so the pills rest quiet and the ring marks only a type someone chose. */
-#searchChips:not(:has(.chip[aria-pressed="false"])) .chip:not(:hover, :active, :focus-visible) { background-color: transparent; box-shadow: none; color: var(--fg-2); }
+#searchChips:not(:has(.chip[aria-pressed="false"])) .chip:not(:hover, :active, :focus-visible) { background-color: transparent; box-shadow: none; }
+#searchChips:not(:has(.chip[aria-pressed="false"])) .chip:not([data-count="0"], :hover, :active, :focus-visible) { color: var(--fg-2); }
+#searchChips .chip[data-count="0"]:not(:hover, :active, :focus-visible) { color: var(--fg-3); }
 #recentSearches { padding-inline: var(--space-4) var(--space-4); }
 #recentSearches .chip { max-inline-size: 24ch; }
 #recentSearches .chip span { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -86,7 +87,7 @@
   margin: 0;
   padding-inline: var(--space-3);
   background-color: var(--bg-sheet);
-  color: var(--fg-2);
+  color: var(--fg-1);
   font-size: var(--font-size-small);
   line-height: var(--line-height-small);
   font-weight: var(--font-weight-medium);
@@ -94,11 +95,13 @@
 .search-group-title span { color: var(--fg-3); font-weight: var(--font-weight-regular); font-variant-numeric: tabular-nums; }
 
 /* A row is a v2 row: the name on line one, what it is on line two. The name covers the row, so a click anywhere selects. */
-.search-row { position: relative; display: grid; align-content: center; min-block-size: 52px; min-inline-size: 0; padding: var(--space-2) var(--space-3); border-radius: var(--radius-2); transition: background-color var(--duration-hover) var(--ease-out), box-shadow var(--duration-hover) var(--ease-out); }
-/* A straight seam inside the text column; the rounded ring belongs only to a row that lights up. */
-.search-row + .search-row::before { content: ""; position: absolute; inset-block-start: 0; inset-inline: var(--space-3); block-size: 1px; background-color: var(--line-1); pointer-events: none; transition: opacity var(--duration-hover) var(--ease-out); }
+.search-row { position: relative; display: grid; grid-template-columns: 16px minmax(0, 1fr); column-gap: var(--space-3); align-content: center; min-block-size: 52px; min-inline-size: 0; padding: var(--space-2) var(--space-3); border-radius: var(--radius-2); transition: background-color var(--duration-hover) var(--ease-out), box-shadow var(--duration-hover) var(--ease-out); }
+.search-row > :is(h3, .search-meta, .search-deal-links) { grid-column: 2; }
+.search-row > .search-row-icon { grid-area: 1 / 1; align-self: center; color: var(--fg-3); }
+
+.search-row + .search-row::before { content: ""; position: absolute; inset-block-start: 0; inset-inline: var(--space-3); block-size: 1px; background-color: var(--line-1); pointer-events: none; transition: background-color var(--duration-hover) var(--ease-out); }
 .search-row:is(:hover, [data-selected="true"], :has(h3 a:focus-visible))::before,
-.search-row:is(:hover, [data-selected="true"], :has(h3 a:focus-visible)) + .search-row::before { opacity: 0; }
+.search-row:is(:hover, [data-selected="true"], :has(h3 a:focus-visible)) + .search-row::before { background-color: transparent; }
 .search-row:hover { background-color: var(--hover); }
 .search-row:active { background-color: var(--pressed); }
 .search-row[data-selected="true"] { background-color: var(--selected); box-shadow: inset 0 0 0 1px var(--ring); }

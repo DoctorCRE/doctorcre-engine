@@ -101,7 +101,7 @@ test("Closing anniversaries gives names equal room and shows the full date", asy
       clipped: date ? date.scrollWidth > date.clientWidth : true,
     };
   });
-  assert.ok(sizes.client / sizes.table > 0.3);
+  assert.ok(sizes.client / sizes.table > 0.3, JSON.stringify(sizes));
   assert.ok(Math.abs(sizes.client - sizes.deal) <= 1);
   assert.equal(sizes.clipped, false);
   for (const name of [row.client_name, row.deal_name]) {
@@ -141,7 +141,7 @@ test("On a phone an anniversary's date sits on its own line outside both full-si
     "the date is outside both links",
   );
   for (const link of await row.getByRole("link").all()) {
-    assert.match(await link.evaluate((a) => getComputedStyle(a).textDecorationLine), /underline/);
+    assert.equal(await link.evaluate((a) => getComputedStyle(a).textDecorationLine), "none");
   }
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
 });

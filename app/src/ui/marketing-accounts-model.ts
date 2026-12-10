@@ -94,7 +94,8 @@ export function connectionWarning<
   const broken = brokenConnections({ accounts, now }).length;
   if (broken)
     return { label: `${broken} ${broken === 1 ? "account needs" : "accounts need"} sign-in`, short: "Sign-in needed" };
-  if (syncNotice === "needs_sign_in") return { label: "LinkedIn sync needs sign-in", short: "Sync needs sign-in" };
+  if (syncNotice === "needs_sign_in")
+    return { label: "LinkedIn sync needs sign-in", short: "LinkedIn sync needs sign-in" };
   if (syncNotice === "page_changed") return { label: "LinkedIn sync stopped", short: "Sync stopped" };
   return stale.length ? { label: "Numbers stopped syncing", short: "Sync stopped" } : null;
 }

@@ -187,6 +187,7 @@ export function ArchivedToggle({ view, onView }: { view: ChatView; onView: (view
       aria-pressed={view.archived}
       onClick={() => onView({ ...view, archived: !view.archived })}
     >
+      <Icon path={icons.archive} />
       Archived
     </button>
   );

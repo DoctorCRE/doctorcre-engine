@@ -286,7 +286,7 @@ export function createCallMode(deps) {
       toolbarButton.classList.toggle('recording', recording);
       const elapsed = recording ? elapsedTime(state.callMode.started_at, now) : '';
       paint(toolbarButton, element('span', { 'aria-hidden': 'true' }, recording ? '●' : '☎'),
-        ...(recording ? [` ${elapsed}`] : []));
+        'Call recorder', element('span', { class: 'app-shell-recorder-status' }, recording ? `Recording ${elapsed}` : 'Connected'));
       toolbarButton.setAttribute('aria-label', recording ? `Call Mode recording ${elapsed}` : 'Call mode');
     }
   }
@@ -297,8 +297,8 @@ export function createCallMode(deps) {
     const availability = $('#callModeAvailability');
     if (availability) {
       availability.hidden = eligible;
-      availability.textContent = state.eligibility === 'unknown' ? 'Call recorder not connected'
-        : state.eligibility === 'checking' ? 'Checking the call recorder…' : 'Call recorder offline';
+      availability.textContent = state.eligibility === 'unknown' ? 'Not connected'
+        : state.eligibility === 'checking' ? 'Checking…' : 'Offline';
     }
     for (const id of ['callModeButton', 'callModeStandalone']) {
       const element = $(`#${id}`);

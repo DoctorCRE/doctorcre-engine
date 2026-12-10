@@ -493,51 +493,61 @@ function quietRecord({ quiet, due, group }: Extract<HomeMove, { kind: "quiet" }>
   return { facts, openHref: quiet.open_url };
 }
 
-function moveRecord(move: HomeMove) {
-  if (move.kind === "quiet") return quietRecord(move);
-  if (move.kind === "prep") {
-    const { prep } = move;
-    const start = formatClock(new Date(prep.start_at));
-    const end = formatClock(new Date(prep.end_at));
-    const attendees = prep.attendees
-      .map(({ name, email, role }) => `${name ?? email}${role === "organizer" ? " (organizer)" : ""}`)
-      .join(", ");
-    const facts = [
-      { label: "Meeting", value: `${prep.day_label} · ${start}–${end}` },
-      { label: "Location", value: prep.location },
-      { label: "Deal", value: prep.deal_name },
-      { label: "Client", value: prep.client_name },
-      { label: "Phase", value: prep.phase },
-      { label: "Attendees", value: attendees },
-    ].flatMap(({ label, value }) => (value ? [{ label, value }] : []));
-    return {
-      facts,
-      openHref: `/deals?deal=${encodeURIComponent(prep.deal_id)}`,
-      docScope: { kind: "deal" as const, id: prep.deal_id },
-    };
-  }
+function moveDay(date: string, today: string) {
+  return (date.slice(0, 4) === today.slice(0, 4) ? thisYearDate : cardDate).format(new Date(date));
+}
+
+function prepRecord(prep: Extract<HomeMove, { kind: "prep" }>["prep"], headerRecord: string | null) {
+  const start = formatClock(new Date(prep.start_at));
+  const end = formatClock(new Date(prep.end_at));
+  const attendees = prep.attendees
+    .map(({ name, email, role }) => `${name ?? email}${role === "organizer" ? " (organizer)" : ""}`)
+    .join(", ");
+  const facts = [
+    { label: "Meeting", value: `${prep.day_label} · ${start}–${end}` },
+    { label: "Location", value: prep.location },
+    { label: "Deal", value: prep.deal_name === headerRecord ? null : prep.deal_name },
+    { label: "Client", value: prep.client_name },
+    { label: "Phase", value: prep.phase },
+    { label: "Attendees", value: attendees },
+  ].flatMap(({ label, value }) => (value ? [{ label, value }] : []));
+  return {
+    facts,
+    openHref: `/deals?deal=${encodeURIComponent(prep.deal_id)}`,
+    docScope: { kind: "deal" as const, id: prep.deal_id },
+  };
+}
+
+function moveFacts(move: Exclude<HomeMove, { kind: "quiet" | "prep" }>, today: string, headerRecord: string | null) {
   const item = move.kind === "item" ? move.item : null;
   const dates = move.kind === "date" ? move.date.day : item?.due_on;
-  const when = dates ? cardDate.format(new Date(dates)) : null;
+  const when = dates ? moveDay(dates, today) : null;
   // A month-and-day due only repeats the date.
   const relative = move.due && !when?.startsWith(move.due) ? move.due : null;
-  const exact = item && (item.knowledgeReviewUrl ?? recordRoutes.checklist(item) ?? recordRoutes.source(item));
-  const dealId = move.kind === "date" ? move.date.dealId : item?.deal_id;
-  const openHref = exact ?? (dealId ? `/deals?deal=${encodeURIComponent(dealId)}` : undefined);
   const why =
     item &&
     (snoozeLabel(item) || holdLabel(item) || item.waiting_reason || draftCardStatus(item) || item.presentation?.why);
-  const facts = [
+  const dealFact = item?.deal_id || move.kind === "date";
+  return [
     { label: "Why now", value: why === move.title ? null : why },
-    { label: item?.deal_id || move.kind === "date" ? "Deal" : "Record", value: move.record },
+    { label: dealFact ? "Deal" : "Record", value: dealFact && move.record === headerRecord ? null : move.record },
     {
       label: move.kind === "date" ? "Date" : "Due",
       value: [when, relative].filter(Boolean).join(" · "),
       late: move.group === "Overdue",
     },
   ].flatMap(({ label, value, late }) => (value ? [{ label, value, ...(late && { tone: "danger" as const }) }] : []));
+}
+
+function moveRecord(move: HomeMove, today: string, headerRecord: string | null) {
+  if (move.kind === "quiet") return quietRecord(move);
+  if (move.kind === "prep") return prepRecord(move.prep, headerRecord);
+  const item = move.kind === "item" ? move.item : null;
+  const exact = item && (item.knowledgeReviewUrl ?? recordRoutes.checklist(item) ?? recordRoutes.source(item));
+  const dealId = move.kind === "date" ? move.date.dealId : item?.deal_id;
+  const openHref = exact ?? (dealId ? `/deals?deal=${encodeURIComponent(dealId)}` : undefined);
   return {
-    facts,
+    facts: moveFacts(move, today, headerRecord),
     ...(openHref && { openHref }),
     ...(dealId && { docScope: { kind: "deal" as const, id: dealId } }),
   };
@@ -2103,7 +2113,9 @@ function Inbox({
       }
     }
   }
+  const stepsOnly = filteredMoves.every((move) => move.category === "Step");
   function renderMove(move: HomeMove) {
+    const due = move.group === "Today" ? move.due?.replace(/^Today(?: · )?/, "") || null : move.due;
     return (
       <div key={move.id} data-inbox-row={move.kind === "item" ? move.item.item_id : move.id} data-shortcut-card="">
         <button
@@ -2116,13 +2128,13 @@ function Inbox({
         >
           <span className="v2-row-title">{keepWordsWhole(move.title)}</span>
           <span className="v2-row-meta">
-            <span className="v2-tag" data-status={move.status}>
-              {move.category}
-            </span>
-            {move.record && <span className="home-move-record">{move.record}</span>}
-            {move.due && (
-              <span className={move.group === "Overdue" ? "home-move-due urgent" : "home-move-due"}>{move.due}</span>
+            {!(stepsOnly && move.category === "Step") && (
+              <span className="v2-tag" data-status={move.status}>
+                {move.category}
+              </span>
             )}
+            {move.record && <span className="home-move-record">{move.record}</span>}
+            {due && <span className={move.group === "Overdue" ? "home-move-due urgent" : "home-move-due"}>{due}</span>}
           </span>
         </button>
       </div>
@@ -2130,7 +2142,7 @@ function Inbox({
   }
   function renderMoveFocus(move: HomeMove) {
     const item = move.kind === "item" ? move.item : null;
-    const record = moveRecord(move);
+    const record = moveRecord(move, today, move.record);
     const activeItem = item && reviewing && cardKey(item) === cardKey(reviewing) ? item : null;
     return (
       <MoveFocus
