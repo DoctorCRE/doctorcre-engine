@@ -61,7 +61,7 @@ All five decisions were approved by the owner with Q1 updated to a dedicated `go
 
 ## System boundaries
 
-- **Engine Worker and `next` database.** One migration (`schema/add-marketing-inquiries.sql`), one entrypoint (`MarketingInquiry`), one partner router (`marketingInquiries`), one origin var (`MARKETING_INQUIRY_ORIGIN`), one rate-limit binding (`INQUIRY_SUBMIT_LIMIT`) and three secrets.
+- **Engine Worker and `next` database.** The [inquiry schema](schema.md), entrypoint (`MarketingInquiry`), partner router (`marketingInquiries`), origin var (`MARKETING_INQUIRY_ORIGIN`), rate-limit binding (`INQUIRY_SUBMIT_LIMIT`) and three secrets.
 - **App Worker.** Dedicated `go` custom domain (`go.doctorcre.com` / `go-staging.doctorcre.com`), one service binding (`MARKETING_INQUIRY`), and one host branch in `app/src/worker.js`. One Leads pane, one card marker, one drawer section and one Scorecard line.
 - **Cloudflare Turnstile.** Reached only from the submit, outside any database transaction, with a 5-second timeout.
 

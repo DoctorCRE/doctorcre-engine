@@ -239,6 +239,7 @@ describe("channel rankings", () => {
 
 describe("paid funnel", () => {
 	const healthy: PaidFunnelMetrics = {
+		format: "video",
 		hours_running: 96,
 		impressions: 10_000,
 		cold_freq_7d: 1,
@@ -268,7 +269,7 @@ describe("paid funnel", () => {
 			},
 			primary_flag: "healthy_or_winner",
 			saturation_flags: [],
-			action: "Change nothing; keep spending or scale.",
+			action: "No funnel change is indicated by the measured stages.",
 		});
 	});
 
@@ -347,8 +348,32 @@ describe("paid funnel", () => {
 		);
 	});
 
-	test("stage 6 fixes the landing page once 50 page views arrive", () => {
-		assert.equal(flag({ submits: 3, qualified_calls: 3 }), "fix_landing_page");
+	test("photo ads and videos without playback data skip unmeasured video stages", () => {
+		for (const format of ["photo", "single_image", "carousel"]) {
+			const result = diagnosePaidFunnel({
+				...healthy,
+				format,
+				plays_3s: 0,
+				thruplays_15s: 0,
+			});
+			assert.equal(result.primary_flag, "healthy_or_winner");
+			assert.equal(result.ratios.thumbstop_rate, null);
+		}
+		assert.equal(
+			flag({ plays_3s: null, thruplays_15s: null }),
+			"healthy_or_winner",
+		);
+	});
+
+	test("stage 6 requires enough views and a clear landing-page shortfall", () => {
+		assert.equal(
+			flag({ outbound_clicks: 85, landing_page_views: 61, submits: 2 }),
+			"healthy_or_winner",
+		);
+		assert.equal(
+			flag({ outbound_clicks: 850, landing_page_views: 610, submits: 20 }),
+			"fix_landing_page",
+		);
 		assert.equal(
 			flag({
 				outbound_clicks: 60,

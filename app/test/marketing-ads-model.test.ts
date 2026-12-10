@@ -59,7 +59,7 @@ test("paid ads money parses, formats, and scales whole cents up to the wire limi
 
 test("approval restates the audience, placements, Central flight and hard caps", () => {
   assert.deepEqual(approvalLines({ version, now }), [
-    "People aged 30–65 within 25 miles of Harbor City, interested in Dentistry",
+    "People aged 30–65+ within 25 miles of Harbor City, interested in Dentistry",
     "Facebook and Instagram feeds",
     "Mon Jan 11, 8:00 AM to Mon Jan 25, 8:00 AM Central, 14 days",
     "At most $50.00 a day and $500.00 in total",
@@ -74,7 +74,7 @@ test("approval restates the audience, placements, Central flight and hard caps",
     ends_at: "2027-07-12T19:00:00Z",
   };
   assert.deepEqual(approvalLines({ version: housing, now }).slice(0, 4), [
-    "People aged 18–65 within 25 miles of Harbor City",
+    "People aged 18–65+ within 25 miles of Harbor City",
     "Housing special ad category",
     "Facebook feeds",
     "Mon Jul 12, 8:00 AM to Mon Jul 12, 2:00 PM Central, 6 hours",
@@ -132,18 +132,34 @@ test("paid ad badges and reasons describe recorded and pending states", () => {
 
 test("the paid dashboard summary formats the month's funnel without dividing by zero", () => {
   assert.deepEqual(
-    summarizePaidDashboard({ spend_cents: 15000, impressions: 18200, link_clicks: 240, leads: 4 }).map(
-      ({ label, value }) => `${label} ${value}`,
-    ),
-    ["Spend $150.00", "Impressions 18,200", "Link clicks 240", "CTR 1.32%", "Leads 4", "Cost per lead $37.50"],
+    summarizePaidDashboard({
+      spend_cents: 15000,
+      impressions: 18200,
+      link_clicks: 240,
+      leads: 4,
+      page_views: 135,
+      qualified_conversations: 2,
+      cost_per_qualified_conversation_cents: 7500,
+    }).map(({ label, value }) => `${label} ${value}`),
+    [
+      "Spend $150.00",
+      "Impressions 18,200",
+      "Link clicks 240",
+      "CTR 1.32%",
+      "Leads 4",
+      "Cost per lead $37.50",
+      "Page views 135",
+      "Qualified conversations 2",
+      "Cost per qualified conversation $75.00",
+    ],
   );
   assert.deepEqual(
     summarizePaidDashboard({ spend_cents: 0, impressions: 0, link_clicks: 0, leads: 0 }).map(({ value }) => value),
-    ["$0.00", "0", "0", "—", "0", "—"],
+    ["$0.00", "0", "0", "—", "0", "—", "—", "—", "—"],
   );
   assert.deepEqual(
     summarizePaidDashboard(null).map(({ value }) => value),
-    ["—", "—", "—", "—", "—", "—"],
+    ["—", "—", "—", "—", "—", "—", "—", "—", "—"],
   );
   assert.equal(clickRate(7, 0), "—");
   assert.equal(clickRate(1, 3), "33.33%");

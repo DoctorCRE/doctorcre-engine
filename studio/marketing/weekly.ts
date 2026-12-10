@@ -18,6 +18,8 @@ import {
 	type geometry,
 	layoutFindings,
 	linkFindings,
+	platformCtaFindings,
+	preparedVideoFindings,
 	type Receipt,
 	receipt,
 	score,
@@ -398,6 +400,7 @@ type Adapters = {
 	imageDetect: (
 		file: MediaFile,
 	) => Promise<{ score: number; threshold: number }>;
+	videoLayout?: (bytes: Uint8Array) => Promise<string[]>;
 	critic: (media: Media) => Promise<z.infer<typeof assessment>>;
 };
 
@@ -478,7 +481,22 @@ async function checkVisuals(
 		generated ? 32 : 25,
 		preparedSlides,
 	);
-	const checks = [receipt("visual_layout", attempt, "studio/dom", layout)];
+	const videos = media.files.filter(
+		({ contentType }) => contentType === "video/mp4",
+	);
+	const videoLayout = await Promise.all(
+		videos.map(({ bytes }) =>
+			(adapters.videoLayout ?? preparedVideoFindings)(bytes),
+		),
+	);
+	const checks = [
+		receipt(
+			"visual_layout",
+			attempt,
+			videos.length ? "studio/ffmpeg" : "studio/dom",
+			[...layout, ...videoLayout.flat()],
+		),
+	];
 	const remote = media.files.filter(
 		(file) =>
 			file.origin === "external" && file.contentType.startsWith("image/"),
@@ -565,6 +583,7 @@ function copyChecks({
 	const placeholders = output.links.map(({ placeholder }) => placeholder);
 	const lint = [
 		...writingFindings(blocks, voice, knownSources, placeholders),
+		...platformCtaFindings(planned.platform, blocks),
 		...visualOpeningFindings(planned, output, media.files.length),
 	];
 	const firewall = [...linkFindings(blocks), ...mediaFindings(planned, media)];

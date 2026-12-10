@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import { words } from "./knowledge-values.tsx";
 import {
   type ChannelRanking,
@@ -9,7 +10,7 @@ import {
   type Read,
   type Week,
 } from "./marketing.tsx";
-import { adBadge, capMeter, dollars, type PaidScorecard } from "./marketing-ads-model.ts";
+import { adBadge, capMeter, conversationFacts, dollars, type PaidScorecard } from "./marketing-ads-model.ts";
 import { BadgeView } from "./marketing-review.tsx";
 import { channelBlocks } from "./marketing-scorecard-model.ts";
 import type { PartnerView } from "./marketing-view.ts";
@@ -164,6 +165,15 @@ function HeardAbout({ read }: { read: Read<PaidScorecard> }) {
   );
 }
 
+function ConversationNumbers({ results }: { results: Parameters<typeof conversationFacts>[0] }) {
+  return conversationFacts(results).map(({ label, value }) => (
+    <Fragment key={label}>
+      <dt>{label}</dt>
+      <dd>{value}</dd>
+    </Fragment>
+  ));
+}
+
 function PaidNumbers({ results }: { results: PaidScorecard["paid"] }) {
   return (
     <>
@@ -177,6 +187,7 @@ function PaidNumbers({ results }: { results: PaidScorecard["paid"] }) {
       <dd>{count.format(results.leads)}</dd>
       <dt>Cost per lead</dt>
       <dd>{costPerLead(results.cost_per_lead_cents)}</dd>
+      <ConversationNumbers results={results} />
     </>
   );
 }
@@ -204,11 +215,19 @@ function PaidSection({ read, reload }: { read: Read<PaidScorecard>; reload: () =
         </p>
       </section>
     );
-  const { paid, organic, ads, ceiling_cents } = read.data;
+  const { paid, organic, ads, ceiling_cents, hub_views } = read.data;
   const hasInquiries = [paid.inquiries, organic.inquiries].some(
     (totals) => totals && Object.values(totals).some(Boolean),
   );
-  if (!ads.length && ceiling_cents === null && !hasInquiries) return null;
+  if (
+    !ads.length &&
+    ceiling_cents === null &&
+    !hasInquiries &&
+    !hub_views &&
+    !organic.page_views &&
+    !organic.qualified_conversations
+  )
+    return null;
   const spend =
     ceiling_cents === null
       ? `${dollars(paid.spend_cents)} · No ceiling set`
@@ -216,10 +235,13 @@ function PaidSection({ read, reload }: { read: Read<PaidScorecard>; reload: () =
   return (
     <section className="marketing-scroll marketing-score-paid" aria-label="Paid ads this month">
       <h2>Paid ads this month</h2>
-      <div className="marketing-ad-fields">
+      <div
+        className="marketing-ad-fields"
+        style={{ gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 12rem), 1fr))" }}
+      >
         <div>
           <h3>Paid</h3>
-          <dl className="marketing-facts">
+          <dl className="v2-pane-facts marketing-facts" aria-label="Paid results">
             <dt>Spend</dt>
             <dd>{spend}</dd>
             <PaidNumbers results={paid} />
@@ -228,11 +250,18 @@ function PaidSection({ read, reload }: { read: Read<PaidScorecard>; reload: () =
         </div>
         <div>
           <h3>Organic</h3>
-          <dl className="marketing-facts">
+          <dl className="v2-pane-facts marketing-facts" aria-label="Organic results">
+            {hub_views !== undefined && (
+              <>
+                <dt>Hub views</dt>
+                <dd>{count.format(hub_views)}</dd>
+              </>
+            )}
             <dt>Human clicks</dt>
             <dd>{count.format(organic.human_clicks)}</dd>
             <dt>Leads</dt>
             <dd>{count.format(organic.leads)}</dd>
+            <ConversationNumbers results={organic} />
           </dl>
           {organic.inquiries && <InquiryTotals results={organic.inquiries} />}
         </div>
@@ -244,7 +273,7 @@ function PaidSection({ read, reload }: { read: Read<PaidScorecard>; reload: () =
               <span className="marketing-row-title">
                 {ad.name} · {adBadge({ status: ad.status, pending_control: null }).label}
               </span>
-              <dl className="marketing-facts">
+              <dl className="v2-pane-facts marketing-facts">
                 <dt>Spend</dt>
                 <dd>{dollars(ad.spend_cents)}</dd>
                 <PaidNumbers results={ad} />

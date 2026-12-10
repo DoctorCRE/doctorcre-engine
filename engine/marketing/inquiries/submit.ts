@@ -5,7 +5,7 @@ import { wakePhonePush } from "../../doc-skill-push.ts";
 import { failureKind } from "../../failure.ts";
 import { phonePushConfig } from "../../phone-push/web-push.ts";
 import { type InquiryForm, openForm } from "./form-cookie.ts";
-import { type InquiryField, inquiryInput } from "./input.ts";
+import { briefOptInValue, type InquiryField, isChecklist } from "./input.ts";
 import {
 	type FieldTexts,
 	freshForm,
@@ -24,13 +24,35 @@ const fields = [
 	"email",
 	"phone",
 	"practice_name",
+	"practice_type",
 	"city",
 	"timing",
 	"note",
 	"heard_about",
 	"sms_opt_in",
+	"brief_opt_in",
 ] as const satisfies readonly InquiryField[];
-const controls = new Set(["nonce", "website", "cf-turnstile-response"]);
+const controls = new Set([
+	"nonce",
+	"offer",
+	"website",
+	"cf-turnstile-response",
+]);
+
+function postedView(posted: Posted, sealed?: InquiryForm) {
+	const offer = sealed?.code === posted.code ? sealed.offer : undefined;
+	const postedOffer = posted.form?.get("offer");
+	const checklist =
+		isChecklist(offer?.slug) ||
+		isChecklist(typeof postedOffer === "string" ? postedOffer : undefined) ||
+		posted.values.brief_opt_in === briefOptInValue;
+	return {
+		code: posted.code,
+		values: posted.values,
+		...(offer ? { offer } : {}),
+		...(checklist ? { checklist: true } : {}),
+	};
+}
 
 type Posted = {
 	code: string;
@@ -125,34 +147,32 @@ async function save(
 	posted: Posted,
 	sealed: InquiryForm,
 ) {
-	const view = { code: posted.code, values: posted.values };
-	const parsed = inquiryInput.safeParse(
-		formFields(posted.form ?? new FormData()),
-	);
-	if (!parsed.success)
-		return refillForm(
-			env,
-			{
-				...view,
-				notice: pageText.fixFields,
-				errors: fieldErrors(parsed.error),
-			},
-			sealed.nonce,
-			400,
-		);
+	const view = postedView(posted, sealed);
 	const writer = env.DATABASE_WRITER;
 	const push = writer ? await partnerPush(env) : null;
 	const outcome = writer
 		? await recordInquiry(
 				writer.connectionString,
 				{
-					...parsed.data,
+					input: formFields(posted.form ?? new FormData()),
 					submission_id: sealed.submission_id,
 					code: posted.code,
 				},
 				push,
 			)
 		: "failed";
+	if (typeof outcome === "object")
+		return refillForm(
+			env,
+			{
+				...view,
+				offer: outcome.offer,
+				notice: pageText.fixFields,
+				errors: fieldErrors(outcome.error),
+			},
+			sealed.nonce,
+			400,
+		);
 	if (outcome === "recorded" && push) wakeAfterCommit(env, ctx, push.now);
 	if (outcome === "gone") return plainPage(404, pageText.notAvailable);
 	if (outcome === "failed")
@@ -180,7 +200,7 @@ export async function submitInquiry(
 	const form = await readForm(request);
 	const posted: Posted = { code, ip, form, values: typedValues(form) };
 	const sealed = await openForm(request, env.INQUIRY_FORM_SECRET);
-	const view = { code, values: posted.values };
+	const view = postedView(posted, sealed);
 	if (!sealed || sealed.code !== code || sealed.nonce !== form?.get("nonce"))
 		return freshForm(env, { ...view, notice: pageText.expired }, 422);
 	if (!(await isPerson(env, posted, sealed, siteverify)))

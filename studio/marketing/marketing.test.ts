@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempDisposableSync, writeFileSync } from "node:fs";
+import { mkdtempDisposableSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -2452,11 +2452,13 @@ for (const scenario of [
 	test(`weekly drafting retries: ${scenario.finding}`, async () => {
 		const { intake, submissions } = draftingIntake();
 		const revised: string[] = [];
+		const bytes = new Uint8Array([1]);
 		await weeklyContent(
 			intake,
 			{ ...weeklyPlan, slots: [scenario.planned] },
 			{
 				...cleanAdapters,
+				videoLayout: async () => [],
 				doc: async ({ previous }) => {
 					if (previous) revised.push(...previous.findings);
 					return {
@@ -2469,7 +2471,7 @@ for (const scenario of [
 				render: async (_slot, draft) => ({
 					files: draft.slides.map((_, index) => ({
 						name: `example-${index}`,
-						bytes: new Uint8Array([1]),
+						bytes,
 						contentType: scenario.contentType,
 						origin: "local",
 					})),

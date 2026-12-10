@@ -126,6 +126,9 @@ export async function mintPostLinks(
 const previewOrCrawler =
 	/bot|crawler|spider|slurp|facebookexternalhit|facebookcatalog|meta-external|preview|whatsapp/i;
 
+export const isTrackedLinkBot = (userAgent: string | null | undefined) =>
+	previewOrCrawler.test(userAgent ?? "");
+
 export const trackedLinkRedirects = new Hono<WriterEnv>().get(
 	"/go/:code",
 	async (c) => {
@@ -134,7 +137,7 @@ export const trackedLinkRedirects = new Hono<WriterEnv>().get(
 		if (!codePattern.test(code)) return notFound();
 		const writer = c.env.DATABASE_WRITER;
 		if (!writer) return c.json(DATABASE_UNAVAILABLE, 503);
-		const isBot = previewOrCrawler.test(c.req.header("User-Agent") ?? "");
+		const isBot = isTrackedLinkBot(c.req.header("User-Agent"));
 		const destination = await nextTransaction(
 			writer.connectionString,
 			"save",

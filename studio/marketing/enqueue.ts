@@ -10,8 +10,10 @@ import {
 	copyBlock,
 	facebookHookFindings,
 	linkFindings,
+	platformCtaFindings,
 	type Receipt,
 	receipt,
+	videoLayoutFindings,
 	voiceRule,
 	writingFindings,
 	xQualityFindings,
@@ -162,6 +164,7 @@ function copyFindings(spec: Spec) {
 		new Set(spec.citations.map(({ source }) => source)),
 		placeholders,
 	);
+	lint.push(...platformCtaFindings(spec.platform, blocks));
 	if (spec.platform === "facebook")
 		lint.push(...facebookHookFindings(spec.text, placeholders));
 	if (spec.platform === "x")
@@ -192,15 +195,31 @@ function copyFindings(spec: Spec) {
 	return { lint, firewall };
 }
 
-async function preflight(spec: Spec) {
+async function preflight(
+	spec: Spec,
+	videoLayout: (path: string) => Promise<string[]> = videoLayoutFindings,
+) {
 	const { lint, firewall } = copyFindings(spec);
 	const media = await inspectMedia(spec);
 	firewall.push(...media.findings);
+	const video = media.files.find(
+		({ contentType }) => contentType === "video/mp4",
+	);
 	return {
 		files: media.files,
 		checks: [
 			receipt("writing_lint", 1, provider, lint),
 			receipt("compliance_firewall", 1, provider, firewall),
+			...(video && !firewall.length
+				? [
+						receipt(
+							"visual_layout",
+							1,
+							"studio/ffmpeg",
+							await videoLayout(video.path),
+						),
+					]
+				: []),
 		],
 	};
 }
@@ -226,7 +245,10 @@ type Result =
 export async function enqueuePost(
 	intake: Intake,
 	input: unknown,
-	options: { dryRun?: boolean } = {},
+	options: {
+		dryRun?: boolean;
+		videoLayout?: (path: string) => Promise<string[]>;
+	} = {},
 ): Promise<Result> {
 	const parsed = enqueueRequest.safeParse(input);
 	if (!parsed.success)
@@ -237,7 +259,7 @@ export async function enqueuePost(
 			),
 		};
 	const spec = parsed.data;
-	const { files, checks } = await preflight(spec);
+	const { files, checks } = await preflight(spec, options.videoLayout);
 	const findings = checks.flatMap((check) => check.findings);
 	if (findings.length) return { status: "refused", findings };
 	const postId =

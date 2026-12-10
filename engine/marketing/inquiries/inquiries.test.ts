@@ -2,6 +2,11 @@ import assert from "node:assert/strict";
 import { createECDH } from "node:crypto";
 import { after, before, mock, test } from "node:test";
 import { Hono } from "hono";
+import {
+	memoryBucket,
+	samplePdf,
+	samplePng,
+} from "../../client-portal/uploads.test-support.ts";
 import type { WriterEnv } from "../../save.ts";
 import { readSchema } from "../../test-copy.ts";
 import { doorTest } from "../../test-door.ts";
@@ -37,11 +42,11 @@ const secrets = new Set<string>([
 	"fixture-turnstile-secret",
 ]);
 const logged: string[] = [];
-const leakFree = () => {
+function leakFree(): void {
 	const text = logged.join("\n");
 	for (const value of secrets)
 		assert.ok(!text.includes(value), `log carries ${value}`);
-};
+}
 
 let databaseReads = 0;
 type Database = { connectionString: string } | undefined;
@@ -280,6 +285,8 @@ before(async () => {
 		values ('${companyPost}', '${company}', 'linkedin', 'text', '2025-01-03', 'published', '2025-01-03', '203');
 		insert into tracked_link (code, post_id, destination, offer)
 		values ('co00001', '${companyPost}', '${origin}/inquire/co00001', 'lease_timeline_audit');
+		insert into tracked_link (code, post_id, destination, offer)
+		values ('list001', '${companyPost}', '${origin}/inquire/list001', 'lease_checklist');
 		commit;
 	`);
 	await db.query(await readSchema("partner-auth.sql"));
@@ -313,7 +320,7 @@ after(async () => {
 });
 
 test("the form input keeps only canonical contact details", () => {
-	const parsed = inquiryInput.parse({
+	const parsed = inquiryInput().parse({
 		name: "  Dr. Example Prospect ",
 		email: " Prospect@Example.TEST ",
 		phone: "1 (202) 555-0143",
@@ -334,11 +341,11 @@ test("the form input keeps only canonical contact details", () => {
 		heard_about: "A colleague forwarded the link.",
 	});
 	assert.equal(
-		inquiryInput.parse({ ...prospect, heard_about: "  " }).heard_about,
+		inquiryInput().parse({ ...prospect, heard_about: "  " }).heard_about,
 		undefined,
 	);
 	assert.equal(
-		inquiryInput.parse({ ...prospect, heard_about: "a".repeat(300) })
+		inquiryInput().parse({ ...prospect, heard_about: "a".repeat(300) })
 			.heard_about?.length,
 		300,
 	);
@@ -362,7 +369,7 @@ test("the form input keeps only canonical contact details", () => {
 			undefined,
 		],
 	] as const) {
-		const result = inquiryInput.safeParse(form);
+		const result = inquiryInput().safeParse(form);
 		assert.equal(result.success, false, JSON.stringify(form));
 		const issue = result.error?.issues[0];
 		if (path) assert.equal(issue?.path[0], path);
@@ -383,6 +390,157 @@ test("R-1 an offer link redirects to its inquiry page and records the click", as
 	assert.deepEqual((await db.query("select code from link_click")).rows, [
 		{ code: "aud0001" },
 	]);
+});
+
+test("public assets serve only the prefixed R2 object with matching GET and HEAD headers", async () => {
+	const { bucket, calls } = memoryBucket();
+	const fixed = { ...env, DATABASE: undefined, POST_MEDIA: bucket };
+	const head = mock.method(bucket, "head");
+	const objects = [
+		["checklist.pdf", "application/pdf", samplePdf()],
+		["preview.png", "image/png", samplePng],
+		["portrait.jpg", "image/jpeg", Buffer.from("example image")],
+		["portrait.jpeg", "image/jpeg", Buffer.from("example image")],
+		["preview.webp", "image/webp", Buffer.from("example image")],
+	] as const;
+	for (const [name, type, bytes] of objects) {
+		const key = `public-inquiry-assets/${name}`;
+		await bucket.put(key, bytes, {
+			httpMetadata: { contentType: "text/plain" },
+		});
+		const path = `/assets/${name}`;
+		const headers = {
+			"cache-control": "public, max-age=3600",
+			"content-disposition": "inline",
+			"content-type": type,
+			"referrer-policy": "no-referrer",
+			"x-content-type-options": "nosniff",
+		};
+		const response = await send(path, {}, fixed);
+		assert.equal(response.status, 200);
+		assert.deepEqual(Object.fromEntries(response.headers), headers);
+		assert.deepEqual(Buffer.from(await response.arrayBuffer()), bytes);
+		const reads = calls.reads;
+		const metadata = await send(path, { method: "HEAD" }, fixed);
+		assert.equal(metadata.status, response.status);
+		assert.deepEqual(Object.fromEntries(metadata.headers), headers);
+		assert.equal(metadata.body, null);
+		assert.equal(calls.reads, reads);
+	}
+	assert.equal(calls.reads, objects.length);
+	assert.deepEqual(
+		head.mock.calls.map(({ arguments: [key] }) => key),
+		objects.map(([name]) => `public-inquiry-assets/${name}`),
+	);
+});
+
+test("public assets refuse invalid names, write methods, missing objects and an unbound bucket", async () => {
+	const { bucket, calls } = memoryBucket();
+	const fixed = { ...env, DATABASE: undefined, POST_MEDIA: bucket };
+	await bucket.put("outside.pdf", samplePdf());
+	for (const path of [
+		"/assets/../outside.pdf",
+		"/assets/..%2Foutside.pdf",
+		"/assets/nested/preview.png",
+		"/assets/preview..png",
+		"/assets/Preview.png",
+		"/assets/preview.svg",
+		"/assets/preview.png/extra",
+		`/assets/${"x".repeat(65)}.png`,
+	]) {
+		assert.equal((await send(path, {}, fixed)).status, 404, path);
+	}
+	assert.equal(
+		(await send("/assets/outside.pdf", { method: "POST" }, fixed)).status,
+		404,
+	);
+	assert.equal(calls.reads, 0);
+	const missing = await send("/assets/outside.pdf", {}, fixed);
+	assert.equal(missing.status, 404);
+	assert.ok((await missing.text()).includes(shown(pageText.notAvailable)));
+	const missingHead = await send(
+		"/assets/outside.pdf",
+		{ method: "HEAD" },
+		fixed,
+	);
+	assert.equal(missingHead.status, 404);
+	assert.equal(missingHead.body, null);
+	assert.equal(
+		(await send("/assets/outside.pdf", {}, { ...env, DATABASE: undefined }))
+			.status,
+		404,
+	);
+});
+
+test("corridor pages serve the prefixed HTML with matching GET and HEAD headers", async () => {
+	const { bucket, calls } = memoryBucket();
+	const key = "public-inquiry-assets/corridors/example-corridor.html";
+	const body = "<!doctype html><title>Example corridor</title>";
+	await bucket.put(key, Buffer.from(body), {
+		httpMetadata: { contentType: "text/plain" },
+	});
+	const get = mock.method(bucket, "get");
+	const head = mock.method(bucket, "head");
+	const bindings = { ...env, DATABASE: undefined, POST_MEDIA: bucket };
+	const path = "/corridors/example-corridor";
+	const headers = {
+		"cache-control": "public, max-age=3600",
+		"content-security-policy":
+			"default-src 'none'; style-src 'unsafe-inline'; img-src 'self' https:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+		"content-type": "text/html; charset=utf-8",
+		"referrer-policy": "no-referrer",
+		"x-content-type-options": "nosniff",
+	};
+	const response = await send(path, {}, bindings);
+	assert.equal(response.status, 200);
+	assert.deepEqual(Object.fromEntries(response.headers), headers);
+	assert.equal(await response.text(), body);
+	const metadata = await send(path, { method: "HEAD" }, bindings);
+	assert.equal(metadata.status, 200);
+	assert.deepEqual(Object.fromEntries(metadata.headers), headers);
+	assert.equal(metadata.body, null);
+	assert.equal(calls.reads, 1);
+	assert.deepEqual(
+		get.mock.calls.map(({ arguments: [key] }) => key),
+		[key],
+	);
+	assert.deepEqual(
+		head.mock.calls.map(({ arguments: [key] }) => key),
+		[key],
+	);
+});
+
+test("corridor pages refuse invalid paths, writes, missing objects and an unbound bucket", async () => {
+	const { bucket, calls } = memoryBucket();
+	const unbound = { ...env, DATABASE: undefined };
+	const bindings = { ...unbound, POST_MEDIA: bucket };
+	const path = "/corridors/example-corridor";
+	await bucket.put(
+		"corridors/example-corridor.html",
+		Buffer.from("Private object"),
+	);
+	for (const invalid of [
+		"/corridors/../example-corridor",
+		"/corridors/..%2Fexample-corridor",
+		"/corridors/example.corridor",
+		"/corridors/nested/example-corridor",
+		"/corridors/Example-Corridor",
+		`${path}/`,
+		`${path}-`,
+		`/corridors/${"x".repeat(65)}`,
+	]) {
+		assert.equal((await send(invalid, {}, bindings)).status, 404, invalid);
+	}
+	assert.equal((await send(path, { method: "POST" }, bindings)).status, 404);
+	assert.equal(calls.reads, 0);
+	for (const target of [bindings, unbound]) {
+		const missing = await send(path, {}, target);
+		assert.equal(missing.status, 404);
+		assert.ok((await missing.text()).includes(shown(pageText.notAvailable)));
+		const metadata = await send(path, { method: "HEAD" }, target);
+		assert.equal(metadata.status, 404);
+		assert.equal(metadata.body, null);
+	}
 });
 
 test("R-2 the inquiry page renders the offer form with a sealed form cookie", async () => {
@@ -411,6 +569,8 @@ test("R-2 the inquiry page renders the offer form with a sealed form cookie", as
 		'<label for="email">Email (optional)</label>',
 		'<label for="phone">Phone (optional)</label>',
 		'<label for="practice_name">Practice name (optional)</label>',
+		'<label for="practice_type">Practice type (optional)</label>',
+		'<option value="medical">Medical / Physician</option>',
 		'<label for="city">City (optional)</label>',
 		'<label for="timing">When does your lease end? (optional)</label>',
 		'<label for="note">Anything we should know? (optional)</label>',
@@ -421,12 +581,17 @@ test("R-2 the inquiry page renders the offer form with a sealed form cookie", as
 		"Reply STOP to opt out. (optional)",
 		'name="website"',
 		`<div class="cf-turnstile" data-sitekey="fixture-site-key" data-action="marketing_inquiry" data-cdata="${nonce}">`,
-		'<button type="submit">Send</button>',
+		'<button class="primary" type="submit">Send</button>',
 		pageText.consent,
+		"What happens next</strong> · An advisor responds within one business day. No third-party lists.",
+		"Used only to answer your inquiry.",
 		'action="/inquire/aud0001"',
 	])
 		assert.ok(body.includes(text), text);
-	assert.doesNotMatch(body, /<a\b|<nav\b/);
+	assert.deepEqual(body.match(/<a\b.*?<\/a>/g), [
+		'<a href="/privacy">Privacy notice</a>',
+	]);
+	assert.doesNotMatch(body, /<nav\b/);
 	const head = await send("/inquire/aud0001", { method: "HEAD" });
 	assert.equal(head.status, 200);
 	assert.equal(await head.text(), "");
@@ -472,12 +637,14 @@ test("the configured disclosure is prominent beside Send and remains on the than
 			"Example Brokerage LLC, Licensed Real Estate Broker &lt;script&gt;alert(1)&lt;/script&gt; &amp; Co";
 		if (path.endsWith("/thanks")) {
 			assert.ok(
-				body.includes(`<footer class="disclosure">${escaped}</footer></main>`),
+				body.includes(
+					`<footer><p class="disclosure">${escaped}</p></footer></main>`,
+				),
 			);
 		} else {
 			assert.ok(
 				body.includes(
-					`<p class="disclosure">${escaped}</p>\n<button type="submit">Send</button>`,
+					`<p class="disclosure">${escaped}</p>\n<button class="primary" type="submit">Send</button>`,
 				),
 			);
 			assert.match(body, /\.disclosure\{[^}]*font-size:1rem;font-weight:600/);
@@ -508,10 +675,15 @@ const brokered = (extra: Partial<InquiryBindings> = {}): InquiryBindings => ({
 const brokerageHeader =
 	'<header><p class="brokerage">Example Commercial Brokerage &lt;b&gt;&amp; Co&lt;/b&gt;</p><p class="advisor">Avery Morgan, Advisor &lt;i&gt;</p></header>';
 
-// State advertising rules: the brokerage name is at least as large as any other text.
 function assertBrokerageLargest(body: string) {
 	const style = /<style[^>]*>([^<]*)<\/style>/.exec(body)?.[1] ?? "";
-	assert.match(style, /\.brokerage\{[^}]*font-size:1\.5rem/);
+	const brokerage = /\.brokerage\{[^}]*font-size:([\d.]+)rem/.exec(style)?.[1];
+	const heading = /^h1\{[^}]*font-size:([\d.]+)rem/m.exec(style)?.[1];
+	assert.equal(brokerage, "1.5");
+	assert.ok(
+		Number(brokerage) > Number(heading),
+		"The wordmark is larger than h1",
+	);
 	for (const [rule, size, unit] of style.matchAll(
 		/[^}]*font-size:([\d.]+)(rem|px)/g,
 	))
@@ -566,9 +738,12 @@ test("the hub lists the configured active offers in order with the brokerage and
 		MARKETING_HUB_LINKS:
 			" hub0002, aud0001 ,AUD0001,zzzzzzz,, hub0002,toolong12, hub0009,plain01,hub0001 ",
 		MARKETING_INQUIRY_DISCLOSURE: " Licensed <real estate> broker & Co ",
+		MARKETING_HUB_INTRO:
+			" We help healthcare practices compare space & lease terms. ",
 	});
 	const before = await counts();
-	const response = await send("/", {}, hub);
+	const visits = waiter();
+	const response = await send("/", {}, hub, visits);
 	assert.equal(response.status, 200);
 	assert.equal(response.headers.get("cache-control"), "no-store");
 	assert.equal(formCookie(response), undefined);
@@ -581,7 +756,14 @@ test("the hub lists the configured active offers in order with the brokerage and
 	assert.ok(body.includes(`<main>${brokerageHeader}<h1>${pageText.hub}</h1>`));
 	assert.ok(
 		body.includes(
-			'<footer class="disclosure">Licensed &lt;real estate&gt; broker &amp; Co</footer></main>',
+			`<h1>${pageText.hub}</h1><p class="hub-intro">We help healthcare practices compare space &amp; lease terms.</p>`,
+		),
+	);
+	assert.doesNotMatch(body, /#0f4c5c/);
+	assert.match(body, /\.hub-card:focus-visible[^}]*#163868/);
+	assert.ok(
+		body.includes(
+			'<footer><p class="disclosure">Licensed &lt;real estate&gt; broker &amp; Co</p><a href="/privacy">Privacy notice</a></footer></main>',
 		),
 	);
 	assert.deepEqual(
@@ -597,20 +779,74 @@ test("the hub lists the configured active offers in order with the brokerage and
 		],
 	);
 	assert.ok(body.includes("we&#39;ll compare your site and rent"));
-	assert.doesNotMatch(body, /<script|<form/);
+	assert.match(body, /<\/a><section class="hub-partners"/);
+	assert.match(
+		body,
+		/For healthcare CPAs, attorneys, lenders &amp; practice advisors/,
+	);
+	assert.match(
+		body,
+		/<a href="\/inquire\/hub0001">Request a site benchmark<\/a>/,
+	);
+	assert.doesNotMatch(body, /<script(?! type="application\/ld\+json">)|<form/);
 	assert.match(body, /\.hub-card\{[^}]*min-height:44px/);
 	assertBrokerageLargest(body);
-	const head = await send("/", { method: "HEAD" }, hub);
+	const head = await send("/", { method: "HEAD" }, hub, visits);
 	assert.equal(head.status, 200);
 	assert.equal(await head.text(), "");
-	assert.equal((await send("/", { method: "POST" }, hub)).status, 404);
+	assert.equal((await send("/", { method: "POST" }, hub, visits)).status, 404);
+	assert.equal(
+		(
+			await send(
+				"/",
+				{ headers: { "User-Agent": "preview crawler" } },
+				hub,
+				visits,
+			)
+		).status,
+		200,
+	);
 	assert.deepEqual(await counts(), before);
 	const paused = await send(
 		"/",
 		{},
 		brokered({ MARKETING_HUB_LINKS: "hub0009" }),
+		visits,
 	);
 	assert.equal(paused.status, 404);
+	assert.equal(visits.work.length, 2);
+	await Promise.all(visits.work);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select is_bot from inquiry_page_view where link_code is null order by is_bot",
+			)
+		).rows,
+		[{ is_bot: false }, { is_bot: true }],
+	);
+	const broken = new URL(connectionString);
+	broken.pathname = "/missing_hub_view_database";
+	const failed = waiter();
+	assert.equal(
+		(
+			await send(
+				"/",
+				{},
+				brokered({
+					MARKETING_HUB_LINKS: "aud0001",
+					DATABASE_WRITER: { connectionString: broken.href },
+				}),
+				failed,
+			)
+		).status,
+		200,
+	);
+	await Promise.all(failed.work);
+	assert.ok(
+		logged.some((line) =>
+			line.startsWith("Marketing inquiry view not saved: "),
+		),
+	);
 
 	const plain = await (
 		await send("/", {}, { ...env, MARKETING_HUB_LINKS: "aud0001" })
@@ -621,7 +857,282 @@ test("the hub lists the configured active offers in order with the brokerage and
 	);
 });
 
+test("the public privacy notice uses the brokerage header, disclosure and advisor contact", async () => {
+	const bindings = brokered({
+		DATABASE: undefined,
+		DATABASE_WRITER: undefined,
+		MARKETING_INQUIRY_BROKERAGE: "Demo Brokerage",
+		MARKETING_INQUIRY_ADVISOR: "Demo Advisor",
+		MARKETING_ADVISOR_NOTE: "Demo credentials",
+		MARKETING_INQUIRY_CONTACT: "advisor@example.com",
+		MARKETING_INQUIRY_DISCLOSURE: "Demo disclosure",
+	});
+	const views = waiter();
+	const response = await send("/privacy", {}, bindings, views);
+	assert.equal(response.status, 200);
+	assert.equal(formCookie(response), undefined);
+	const body = await response.text();
+	for (const text of [
+		"<title>Demo Brokerage · Privacy &amp; Inquiry Data Notice</title>",
+		'<p class="brokerage">Demo Brokerage</p>',
+		'<p class="advisor">Demo Advisor</p>',
+		'<p class="advisor-note">Demo credentials</p>',
+		'<p class="advisor-contact" id="advisor-contact">advisor@example.com</p>',
+		"<h1>Privacy &amp; Inquiry Data Notice</h1>",
+		"answer your request",
+		"quarterly brief if you opt in",
+		"never sell your inquiry details or share them with third-party lists",
+		"no ad tracking pixels",
+		"request deletion or opt out",
+		'<a href="#advisor-contact">contact your advisor</a>',
+		'<footer><p class="disclosure">Demo disclosure</p></footer>',
+	])
+		assert.ok(body.includes(text), text);
+	assertBrokerageLargest(body);
+	assert.doesNotMatch(body, /<form\b|challenges\.cloudflare\.com\/turnstile/);
+	const head = await send("/privacy", { method: "HEAD" }, bindings, views);
+	assert.equal(head.status, 200);
+	assert.equal(head.body, null);
+	assert.equal(
+		head.headers.get("content-type"),
+		response.headers.get("content-type"),
+	);
+	assert.equal(views.work.length, 0);
+	assert.equal(
+		(await send("/privacy", { method: "POST" }, bindings)).status,
+		404,
+	);
+
+	const neutral = await (
+		await send("/privacy", {}, { ...env, DATABASE: undefined })
+	).text();
+	assert.match(neutral, /<title>Privacy &amp; Inquiry Data Notice<\/title>/);
+	assert.match(
+		neutral,
+		/Use the contact details in your inquiry correspondence/,
+	);
+	assert.doesNotMatch(neutral, /href="#advisor-contact"/);
+});
+
+test("the hub uses dedicated referral links by offer and falls back to the corresponding cards", async () => {
+	await db.query(`begin; set local engine.job = 'intake';
+		insert into tracked_link (code, post_id, destination, offer) values
+			('demo001', '${organicPost}', '${origin}/inquire/demo001', 'lease_math_review'),
+			('demo002', '${organicPost}', '${origin}/inquire/demo002', 'site_benchmark'),
+			('demo101', '${organicPost}', '${origin}/inquire/demo101', 'lease_math_review'),
+			('demo102', '${organicPost}', '${origin}/inquire/demo102', 'site_benchmark'); commit;`);
+	for (const [codes, leaseMath, site] of [
+		[" demo102, demo101, demo102 ", "demo101", "demo102"],
+		["absent1,demo102", "demo001", "demo102"],
+		["DEMO101,toolong12,aud0001,plain01", "demo001", "demo002"],
+		[undefined, "demo001", "demo002"],
+	] as const) {
+		const response = await send(
+			"/",
+			{},
+			brokered({
+				DATABASE_WRITER: undefined,
+				MARKETING_HUB_LINKS: "demo001,demo002",
+				MARKETING_HUB_PARTNER_LINKS: codes,
+			}),
+		);
+		assert.equal(response.status, 200, codes);
+		const body = await response.text();
+		assert.deepEqual(
+			[
+				...body.matchAll(/class="hub-card" href="\/inquire\/([a-z0-9]{7})"/g),
+			].map(([, code]) => code),
+			["demo001", "demo002"],
+			codes,
+		);
+		const referral =
+			/<section class="hub-partners"[^>]*>(.*?)<\/section>/s.exec(body)?.[1] ??
+			"";
+		const links = [
+			...referral.matchAll(
+				/<a href="\/inquire\/([a-z0-9]{7})">(Request a [^<]+)<\/a>/g,
+			),
+		];
+		assert.equal(links.length, 2, codes);
+		assert.deepEqual(
+			Object.fromEntries(links.map(([, code, label]) => [label, code])),
+			{
+				"Request a lease math review": leaseMath,
+				"Request a site benchmark": site,
+			},
+			codes,
+		);
+	}
+});
+
+test("public metadata uses the branded title and publishes safely escaped structured data", async () => {
+	const brokerage = "Demo Brokerage </script><script>example()</script>";
+	const intro = "Demo advice for leases & sites </script>";
+	const ogImage = "https://assets.example.test/share.png?format=png&size=large";
+	const bindings = brokered({
+		MARKETING_INQUIRY_BROKERAGE: brokerage,
+		MARKETING_HUB_LINKS: "aud0001",
+		MARKETING_HUB_INTRO: intro,
+		MARKETING_OG_IMAGE_URL: ogImage,
+	});
+	for (const [path, title, description] of [
+		["/", "Healthcare Real Estate Resource Hub", intro],
+		[
+			"/inquire/aud0001",
+			"Lease timeline audit",
+			"Tell us about your lease and we'll map every date that matters before your renewal window closes.",
+		],
+		[
+			"/inquire/aud0001/thanks",
+			"Lease timeline audit",
+			"Tell us about your lease and we'll map every date that matters before your renewal window closes.",
+		],
+	] as const) {
+		const response = await send(path, {}, bindings);
+		assert.equal(response.status, 200);
+		const body = await response.text();
+		const escapedName =
+			"Demo Brokerage &lt;/script&gt;&lt;script&gt;example()&lt;/script&gt;";
+		const escapedDescription = shown(
+			description
+				.replaceAll("&", "&amp;")
+				.replaceAll("<", "&lt;")
+				.replaceAll(">", "&gt;"),
+		);
+		assert.ok(body.includes(`<title>${escapedName} · ${title}</title>`), path);
+		assert.ok(
+			body.includes(
+				`<meta name="description" content="${escapedDescription}">`,
+			),
+			path,
+		);
+		assert.ok(
+			body.includes(
+				`<meta property="og:title" content="${escapedName} · ${title}">`,
+			),
+			path,
+		);
+		assert.ok(
+			body.includes(
+				`<meta property="og:description" content="${escapedDescription}">`,
+			),
+			path,
+		);
+		assert.ok(
+			body.includes('<meta property="og:type" content="website">'),
+			path,
+		);
+		assert.ok(
+			body.includes(
+				'<meta property="og:image" content="https://assets.example.test/share.png?format=png&amp;size=large">',
+			),
+			path,
+		);
+		const data = /<script type="application\/ld\+json">([^<]+)<\/script>/.exec(
+			body,
+		)?.[1];
+		assert.ok(data, path);
+		assert.deepEqual(JSON.parse(data), {
+			"@context": "https://schema.org",
+			"@type": "RealEstateAgent",
+			name: brokerage,
+			description,
+			...(path === "/" ? { url: origin, "@id": `${origin}/#brokerage` } : {}),
+		});
+		assert.doesNotMatch(body, /<script>example\(\)<\/script>/);
+	}
+	const neutral = await (
+		await send("/", {}, { ...env, MARKETING_HUB_LINKS: "aud0001" })
+	).text();
+	assert.match(neutral, /<title>How we can help<\/title>/);
+	assert.match(
+		neutral,
+		/<meta name="description" content="Explore lease and site resources for healthcare practices\.">/,
+	);
+	assert.doesNotMatch(neutral, /application\/ld\+json|og:image/);
+	const insecureOrigin = origin.replace("https:", "http:");
+	const insecure = await routeInquiry(
+		new Request(insecureOrigin),
+		{ ...bindings, MARKETING_INQUIRY_ORIGIN: insecureOrigin },
+		ctx,
+	);
+	assert.equal(insecure.status, 200);
+	const insecurePage = await insecure.text();
+	assert.match(insecurePage, /application\/ld\+json/);
+	assert.doesNotMatch(insecurePage, /"(?:url|@id)":/);
+});
+
+test("configured advisor details and partner copy stay adjacent and escaped", async () => {
+	const bindings = brokered({
+		MARKETING_INQUIRY_BROKERAGE: "Demo Brokerage",
+		MARKETING_INQUIRY_ADVISOR: 'Demo Advisor "Example"',
+		MARKETING_ADVISOR_NOTE: "Credentials & <territory>",
+		MARKETING_INQUIRY_CONTACT: "advisor@example.com <direct>",
+		MARKETING_ADVISOR_PHOTO_URL:
+			"https://portraits.example.test:8443/advisor.jpg",
+		MARKETING_HUB_LINKS: "aud0001",
+		MARKETING_HUB_PARTNER_NOTE: "Request a review & bring your <questions>.",
+	});
+	for (const path of ["/", "/inquire/aud0001", "/inquire/aud0001/thanks"]) {
+		const response = await send(path, {}, bindings);
+		const body = await response.text();
+		const header = /<header>(.*?)<\/header>/.exec(body)?.[1] ?? "";
+		assert.match(
+			header,
+			/<img class="advisor-photo" src="https:\/\/portraits\.example\.test:8443\/advisor\.jpg" alt="Demo Advisor &quot;Example&quot;" width="56" height="56" loading="eager">/,
+		);
+		assert.match(
+			header,
+			/<p class="brokerage">Demo Brokerage<\/p><p class="advisor">Demo Advisor &quot;Example&quot;<\/p><p class="advisor-note">Credentials &amp; &lt;territory&gt;<\/p><p class="advisor-contact" id="advisor-contact">advisor@example\.com &lt;direct&gt;<\/p>/,
+		);
+		assert.match(
+			response.headers.get("content-security-policy") ?? "",
+			/; img-src https:\/\/portraits\.example\.test:8443;/,
+		);
+		assertBrokerageLargest(body);
+	}
+	const hub = await (await send("/", {}, bindings)).text();
+	assert.match(hub, /Request a review &amp; bring your &lt;questions&gt;\./);
+	assert.match(hub, /href="#advisor-contact">Contact the advisor<\/a>/);
+
+	for (const invalid of [
+		"javascript:void(0)",
+		"http://assets.example.test/avatar.jpg",
+		"https://",
+		"https://user:pass@assets.example.test/avatar.jpg",
+		"https://assets.example.test;img-src/avatar.jpg",
+	]) {
+		const response = await send(
+			"/inquire/aud0001",
+			{},
+			{
+				...bindings,
+				MARKETING_ADVISOR_PHOTO_URL: invalid,
+				MARKETING_OG_IMAGE_URL: invalid,
+			},
+		);
+		assert.equal(response.status, 200);
+		assert.doesNotMatch(
+			response.headers.get("content-security-policy") ?? "",
+			/img-src/,
+		);
+		assert.doesNotMatch(await response.text(), /<img\b|og:image/);
+	}
+	const neutral = await (
+		await send(
+			"/inquire/aud0001",
+			{},
+			{ ...bindings, MARKETING_INQUIRY_BROKERAGE: undefined },
+		)
+	).text();
+	assert.doesNotMatch(
+		neutral,
+		/Demo Advisor|advisor@example\.com|class="advisor-note"|<img\b|application\/ld\+json/,
+	);
+});
+
 test("the hub is not available without configured active offers or a database", async () => {
+	const visits = waiter();
 	const twelveUnknown = Array.from(
 		{ length: 12 },
 		(_, n) => `zz${String(n).padStart(5, "0")}`,
@@ -649,9 +1160,11 @@ test("the hub is not available without configured active offers or a database", 
 		"/",
 		{},
 		brokered({ MARKETING_HUB_LINKS: "aud0001", DATABASE: undefined }),
+		visits,
 	);
 	assert.equal(down.status, 503);
 	assert.ok((await down.text()).includes(shown(pageText.unavailableNow)));
+	assert.equal(visits.work.length, 0);
 	const offHost = await routeInquiry(
 		new Request("https://engine.example.test/"),
 		brokered({ MARKETING_HUB_LINKS: "aud0001" }),
@@ -817,6 +1330,268 @@ test("R-19 the paid month counts inquiries by outcome without moving the ad's le
 		known_contact: 0,
 		needs_review: 0,
 	});
+});
+
+test("only successful GETs of an inquiry form record a view and classify crawlers", async () => {
+	const page = "/inquire/list001";
+	const pending = waiter();
+	for (const [path, init, status] of [
+		[page, {}, 200],
+		[page, { headers: { "User-Agent": "facebookexternalhit" } }, 200],
+		[page, { method: "HEAD" }, 200],
+		[`${page}/thanks`, {}, 200],
+		["/inquire/miss001", {}, 404],
+	] as const) {
+		assert.equal((await send(path, init, env, pending)).status, status);
+	}
+	assert.equal(pending.work.length, 2);
+	await Promise.all(pending.work);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select is_bot from inquiry_page_view where link_code = 'list001' order by is_bot",
+			)
+		).rows,
+		[{ is_bot: false }, { is_bot: true }],
+	);
+
+	const missing = waiter();
+	assert.equal(
+		(await send(page, {}, { ...env, DATABASE: undefined }, missing)).status,
+		503,
+	);
+	assert.equal(missing.work.length, 0);
+	const broken = new URL(connectionString);
+	broken.pathname = "/missing_inquiry_view_database";
+	const failed = waiter();
+	const response = await send(
+		page,
+		{},
+		{ ...env, DATABASE_WRITER: { connectionString: broken.href } },
+		failed,
+	);
+	assert.equal(response.status, 200);
+	assert.match(await response.text(), /Email \(required\)/);
+	await Promise.all(failed.work);
+	assert.ok(
+		logged.some((line) =>
+			line.startsWith("Marketing inquiry view not saved: "),
+		),
+	);
+});
+
+test("the checklist collects optional phone and attribution while requiring email", async () => {
+	const body = await (await send("/inquire/list001")).text();
+	const controls = [
+		...body.matchAll(/<(?:input|select|textarea)\b[^>]*\bname="([^"]+)"/g),
+	]
+		.map(([, name]) => name)
+		.filter(
+			(name) => name !== "nonce" && name !== "offer" && name !== "website",
+		);
+	assert.deepEqual(controls, [
+		"name",
+		"email",
+		"phone",
+		"practice_type",
+		"city",
+		"timing",
+		"heard_about",
+		"brief_opt_in",
+	]);
+	assert.match(
+		body,
+		/<label for="phone">Phone \(optional\)<\/label><input[^>]*type="tel" autocomplete="tel"/,
+	);
+	assert.match(body, /Where did you first see or hear about us\? \(optional\)/);
+	assert.match(body, /<a href="\/privacy">Privacy notice<\/a>/);
+	assert.doesNotMatch(body, /name="(?:phone|heard_about)"[^>]*\brequired\b/);
+	assert.match(
+		body,
+		/Send me the quarterly healthcare corridor brief \(optional\)/,
+	);
+	assert.match(body, /name="brief_opt_in" type="checkbox" value="yes">/);
+	const form = await openForm("list001");
+	const fields = {
+		name: "Example Prospect",
+		practice_type: "physical_therapy",
+	};
+	const before = await counts();
+	for (const phone of ["", "202-555-0128"]) {
+		const response = await post(form, {
+			...fields,
+			phone,
+			brief_opt_in: "yes",
+		});
+		assert.equal(response.status, 400);
+		const body = await response.text();
+		assert.match(body, /Email \(required\)/);
+		assert.match(body, /Add an email address so we can send the checklist\./);
+		assert.match(body, /value="physical_therapy" selected/);
+		assert.match(
+			body,
+			/name="brief_opt_in" type="checkbox" value="yes" checked/,
+		);
+	}
+	assert.deepEqual(await counts(), before);
+	const email = "checklist@example.test";
+	assertThanks(
+		await post(form, {
+			...fields,
+			email,
+			phone: "(202) 555-0128",
+			heard_about: "  A demo newsletter  ",
+			brief_opt_in: "yes",
+		}),
+		"list001",
+	);
+	assertThanks(await post(form, { ...fields, email }), "list001");
+	const other = await openForm("list001");
+	assertThanks(
+		await post(other, { ...fields, email: "another-checklist@example.test" }),
+		"list001",
+	);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select email, phone, heard_about, practice_type, brief_opt_in from marketing_inquiry where link_code = 'list001' order by email",
+			)
+		).rows,
+		[
+			{
+				email: "another-checklist@example.test",
+				phone: null,
+				heard_about: null,
+				practice_type: "physical_therapy",
+				brief_opt_in: false,
+			},
+			{
+				email,
+				phone: "+12025550128",
+				heard_about: "A demo newsletter",
+				practice_type: "physical_therapy",
+				brief_opt_in: true,
+			},
+		],
+	);
+});
+
+test("checklist pre-save errors preserve the checklist form and brief opt-in", async () => {
+	const form = await openForm("list001");
+	const values = {
+		name: "Example Prospect",
+		email: "retry-checklist@example.test",
+		offer: "lease_checklist",
+		brief_opt_in: "yes",
+	};
+	const expired = await post({ ...form, cookie: "" }, values);
+	assert.equal(expired.status, 422);
+	const expiredBody = await expired.text();
+	assert.match(expiredBody, /Email \(required\)/);
+	assert.match(expiredBody, /Get the checklist/);
+	assert.match(
+		expiredBody,
+		/name="brief_opt_in" type="checkbox" value="yes" checked/,
+	);
+	assert.doesNotMatch(expiredBody, /name="sms_opt_in"/);
+	assert.match(expiredBody, /name="offer" value="lease_checklist"/);
+
+	const challengeFailed = await post(form, values, {
+		token: `fail:${form.nonce}`,
+	});
+	assert.equal(challengeFailed.status, 422);
+	const challengeBody = await challengeFailed.text();
+	assert.match(challengeBody, /<h1>Healthcare lease and site checklist<\/h1>/);
+	assert.match(
+		challengeBody,
+		/name="brief_opt_in" type="checkbox" value="yes" checked/,
+	);
+	assert.doesNotMatch(challengeBody, /name="sms_opt_in"/);
+
+	const notSaved = await post(form, values, {
+		env: { ...env, DATABASE_WRITER: undefined },
+	});
+	assert.equal(notSaved.status, 503);
+	const notSavedBody = await notSaved.text();
+	assert.match(notSavedBody, /<h1>Healthcare lease and site checklist<\/h1>/);
+	assert.match(
+		notSavedBody,
+		/name="brief_opt_in" type="checkbox" value="yes" checked/,
+	);
+	assert.doesNotMatch(notSavedBody, /name="sms_opt_in"/);
+
+	const refreshedCookie = expired.headers.get("set-cookie")?.split(";")[0];
+	const refreshedNonce = /name="nonce" value="([^"]+)"/.exec(expiredBody)?.[1];
+	assert.ok(refreshedCookie && refreshedNonce);
+	assertThanks(
+		await post(
+			{ code: "list001", cookie: refreshedCookie, nonce: refreshedNonce },
+			values,
+		),
+		"list001",
+	);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select brief_opt_in from marketing_inquiry where email = 'retry-checklist@example.test'",
+			)
+		).rows,
+		[{ brief_opt_in: true }],
+	);
+});
+
+test("only the checklist thanks page offers an HTTPS download", async () => {
+	const url = "https://assets.example.test/checklist.pdf?edition=1&lang=en";
+	const configured = brokered({
+		MARKETING_CHECKLIST_URL: url,
+		MARKETING_HUB_LINKS: "list001",
+	});
+	const ask =
+		"Enter your email to download the pre-signing lease and site checklist immediately.";
+	const hub = await (await send("/", {}, configured)).text();
+	assert.match(
+		hub,
+		/href="\/inquire\/list001"><h2>Healthcare lease and site checklist<\/h2>/,
+	);
+	assert.ok(hub.includes(`<p>${ask}</p>`));
+	const form = await (await send("/inquire/list001", {}, configured)).text();
+	assert.ok(form.includes(`<p class="ask">${ask}</p>`));
+	const response = await send("/inquire/list001/thanks", {}, configured);
+	assert.equal(response.status, 200);
+	const body = await response.text();
+	assert.ok(body.includes(`<meta name="description" content="${ask}">`));
+	assert.match(
+		body,
+		/<a class="primary" href="https:\/\/assets\.example\.test\/checklist\.pdf\?edition=1&amp;lang=en" target="_blank" rel="noopener noreferrer">Download the checklist \(PDF\)<\/a>/,
+	);
+	assert.ok(body.includes("Your advisor will also follow up by email."));
+	assert.doesNotMatch(
+		await (await send("/inquire/aud0001/thanks", {}, configured)).text(),
+		/Download the checklist/,
+	);
+
+	for (const invalid of [
+		undefined,
+		"http://assets.example.test/checklist.pdf",
+		"https:checklist.pdf",
+		"https://",
+		"javascript:void(0)",
+	]) {
+		const fallback = await send(
+			"/inquire/list001/thanks",
+			{},
+			brokered({ MARKETING_CHECKLIST_URL: invalid }),
+		);
+		assert.equal(fallback.status, 200);
+		assert.doesNotMatch(await fallback.text(), /Download the checklist/);
+	}
+	const emailHub = await (
+		await send("/", {}, { ...configured, MARKETING_CHECKLIST_URL: undefined })
+	).text();
+	assert.match(
+		emailHub,
+		/we&#39;ll email the pre-signing lease and site checklist/,
+	);
 });
 
 async function blockedOn(key: string, run: () => Promise<Response>[]) {

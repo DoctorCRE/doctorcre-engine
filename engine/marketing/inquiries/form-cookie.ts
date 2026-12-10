@@ -11,10 +11,16 @@ const formSeconds = 1800;
 const audience = "inquiry_form";
 
 const nonceShape = /^[A-Za-z0-9_-]{22}$/;
+const sealedOffer = z.object({
+	slug: z.string(),
+	label: z.string(),
+	ask: z.string(),
+});
 const sealed = z.object({
 	nonce: z.string().regex(nonceShape),
 	submission_id: z.uuid({ version: "v4" }),
 	code: z.string(),
+	offer: sealedOffer.optional(),
 });
 export type InquiryForm = z.infer<typeof sealed>;
 
@@ -26,11 +32,16 @@ const sealKey = async (secret: string) =>
 		),
 	);
 
-export async function issueForm(secret: string, code: string) {
+export async function issueForm(
+	secret: string,
+	code: string,
+	offer?: InquiryForm["offer"],
+) {
 	const form: InquiryForm = {
 		nonce: randomToken(16),
 		submission_id: crypto.randomUUID(),
 		code,
+		...(offer ? { offer } : {}),
 	};
 	const value = await new EncryptJWT(form)
 		.setProtectedHeader({ alg: "dir", enc: "A256GCM" })

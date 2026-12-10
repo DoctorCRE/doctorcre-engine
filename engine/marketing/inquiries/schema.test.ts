@@ -234,7 +234,7 @@ test("the writer and reader have only the drawn inquiry grants", async () => {
 	const { rows } = await db.query<{ grantee: string; privileges: string[] }>(`
 		select grantee, array_agg(table_name || ':' || privilege_type order by table_name, privilege_type) as privileges
 		from information_schema.table_privileges where table_schema = 'next'
-			and table_name in ('inquiry_offer', 'marketing_inquiry', 'marketing_inquiry_seen')
+			and table_name in ('inquiry_offer', 'inquiry_page_view', 'marketing_inquiry', 'marketing_inquiry_seen')
 			and grantee in ('engine', 'engine_reader', 'PUBLIC')
 		group by grantee order by grantee
 	`);
@@ -243,6 +243,8 @@ test("the writer and reader have only the drawn inquiry grants", async () => {
 			grantee: "engine",
 			privileges: [
 				"inquiry_offer:SELECT",
+				"inquiry_page_view:INSERT",
+				"inquiry_page_view:SELECT",
 				"marketing_inquiry:INSERT",
 				"marketing_inquiry:SELECT",
 				"marketing_inquiry_seen:INSERT",
@@ -253,6 +255,7 @@ test("the writer and reader have only the drawn inquiry grants", async () => {
 			grantee: "engine_reader",
 			privileges: [
 				"inquiry_offer:SELECT",
+				"inquiry_page_view:SELECT",
 				"marketing_inquiry:SELECT",
 				"marketing_inquiry_seen:SELECT",
 			],
@@ -281,12 +284,13 @@ test("the inquiry migrations match the fresh catalog and a repeat changes nothin
 	const migration = await readSchema("add-marketing-inquiries.sql");
 	const conversion = await readSchema("add-marketing-inquiry-conversion.sql");
 	const offers = await readSchema("add-marketing-inquiry-offers.sql");
+	const views = await readSchema("add-marketing-inquiry-views.sql");
 	const catalog = async () =>
 		(
 			await migrated.query(`
 			with tables as (
 				select * from pg_class where relnamespace = 'next'::regnamespace
-					and relname in ('inquiry_offer', 'tracked_link', 'marketing_inquiry', 'marketing_inquiry_seen')
+					and relname in ('inquiry_offer', 'inquiry_page_view', 'tracked_link', 'marketing_inquiry', 'marketing_inquiry_seen')
 			)
 			select
 				array(select relname || ':' || coalesce(relacl::text, '') from tables order by relname) as tables,
@@ -314,7 +318,7 @@ test("the inquiry migrations match the fresh catalog and a repeat changes nothin
 		await setup();
 		const fresh = await catalog();
 		await migrated.query(`
-			drop table marketing_inquiry_seen, marketing_inquiry;
+			drop table inquiry_page_view, marketing_inquiry_seen, marketing_inquiry;
 			drop function marketing_inquiry_never_changes(), marketing_inquiry_new_lead_attributed();
 			alter table tracked_link drop column offer;
 			drop table inquiry_offer;
@@ -334,6 +338,13 @@ test("the inquiry migrations match the fresh catalog and a repeat changes nothin
 		await migrated.query(await readSchema("add-performance-lesson-expiry.sql"));
 		await migrated.query(offers);
 		await migrated.query(offers);
+		await migrated.query(views);
+		await migrated.query(`
+			alter table inquiry_page_view alter column link_code set not null;
+			alter table marketing_inquiry drop column brief_opt_in;
+		`);
+		await migrated.query(views);
+		await migrated.query(views);
 		assert.deepEqual(await catalog(), fresh);
 		assert.deepEqual(
 			(
@@ -353,7 +364,7 @@ test("the inquiry migrations match the fresh catalog and a repeat changes nothin
 		assert.deepEqual(
 			(
 				await migrated.query(
-					`select heard_about, sms_opt_in, sms_opt_in_at, sms_opt_in_route,
+					`select heard_about, brief_opt_in, sms_opt_in, sms_opt_in_at, sms_opt_in_route,
 				sms_consent_version from marketing_inquiry where id = $1`,
 					[id(5)],
 				)
@@ -361,6 +372,7 @@ test("the inquiry migrations match the fresh catalog and a repeat changes nothin
 			[
 				{
 					heard_about: null,
+					brief_opt_in: false,
 					sms_opt_in: false,
 					sms_opt_in_at: null,
 					sms_opt_in_route: null,

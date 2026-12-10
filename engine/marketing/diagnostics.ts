@@ -157,14 +157,15 @@ export function rollingChannelRankings(readings: Reading[], now: Date) {
 }
 
 export type PaidFunnelMetrics = {
+	format: string;
 	hours_running: number;
 	impressions: number;
 	cold_freq_7d: number | null;
 	cold_freq_30d: number | null;
 	warm_freq_7d: number | null;
 	warm_freq_30d: number | null;
-	plays_3s: number;
-	thruplays_15s: number;
+	plays_3s: number | null;
+	thruplays_15s: number | null;
 	outbound_clicks: number;
 	landing_page_views: number;
 	submits: number;
@@ -182,18 +183,26 @@ const funnelActions = {
 	fix_handoff: "Change only the click-to-page handoff and page load.",
 	fix_landing_page: "Change only the landing page.",
 	fix_crm_quality: "Change only the targeting or qualifying questions.",
-	healthy_or_winner: "Change nothing; keep spending or scale.",
+	healthy_or_winner: "No funnel change is indicated by the measured stages.",
 } as const;
 type FunnelFlag = keyof typeof funnelActions;
 
-const ratio = (numerator: number, denominator: number) =>
-	denominator > 0 ? numerator / denominator : null;
+const ratio = (numerator: number | null, denominator: number | null) =>
+	numerator !== null && denominator !== null && denominator > 0
+		? numerator / denominator
+		: null;
 
 function funnelRatios(metrics: PaidFunnelMetrics) {
 	return {
-		thumbstop_rate: ratio(metrics.plays_3s, metrics.impressions),
+		thumbstop_rate:
+			metrics.format === "video"
+				? ratio(metrics.plays_3s, metrics.impressions)
+				: null,
 		// Hold is judged among viewers who stopped, never against impressions.
-		conditional_hold_rate: ratio(metrics.thruplays_15s, metrics.plays_3s),
+		conditional_hold_rate:
+			metrics.format === "video"
+				? ratio(metrics.thruplays_15s, metrics.plays_3s)
+				: null,
 		outbound_ctr: ratio(metrics.outbound_clicks, metrics.impressions),
 		lpv_rate: ratio(metrics.landing_page_views, metrics.outbound_clicks),
 		landing_cvr: ratio(metrics.submits, metrics.landing_page_views),
@@ -246,8 +255,10 @@ const funnelStages: readonly [
 	],
 	[
 		"fix_landing_page",
-		({ metrics, ratios }) =>
-			metrics.landing_page_views >= 50 && below(ratios.landing_cvr, 0.05),
+		({ metrics: { landing_page_views, submits } }) =>
+			landing_page_views >= 50 &&
+			// A low conversion rate needs evidence of a high non-submit rate.
+			wilsonLowerBound(landing_page_views - submits, landing_page_views) > 0.95,
 	],
 	[
 		"fix_crm_quality",

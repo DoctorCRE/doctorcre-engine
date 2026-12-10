@@ -68,16 +68,18 @@ flowchart LR
   center["Tracked link"]
   n0["Inquiry offer"]
   center --- n0
-  n1["Link click"]
+  n1["Inquiry page view"]
   center --- n1
-  n2["Marketing attribution"]
+  n2["Link click"]
   center --- n2
-  n3["Marketing inquiry"]
+  n3["Marketing attribution"]
   center --- n3
-  n4["Marketing posts (area)"]
+  n4["Marketing inquiry"]
   center --- n4
-  n5["Paid ads (area)"]
+  n5["Marketing posts (area)"]
   center --- n5
+  n6["Paid ads (area)"]
+  center --- n6
 ```
 
 ### Link click
@@ -298,6 +300,7 @@ flowchart LR
 | [idea_scope](next.idea_scope.md) (`practice_type`)                              | [practice_type](next.practice_type.md) (`slug`)                   |
 | [idea_source](next.idea_source.md) (`idea_id`)                                  | [idea](next.idea.md) (`id`)                                       |
 | [idea_source](next.idea_source.md) (`item_id`)                                  | [knowledge_item](next.knowledge_item.md) (`id`)                   |
+| [inquiry_page_view](next.inquiry_page_view.md) (`link_code`)                    | [tracked_link](next.tracked_link.md) (`code`)                     |
 | [link_click](next.link_click.md) (`code`)                                       | [tracked_link](next.tracked_link.md) (`code`)                     |
 | [marketing_attribution](next.marketing_attribution.md) (`party_id`)             | [party](next.party.md) (`id`)                                     |
 | [marketing_attribution](next.marketing_attribution.md) (`post_id`)              | [post](next.post.md) (`id`)                                       |
@@ -345,6 +348,7 @@ Numbers count foreign keys between the two areas.
 - [Metric sync](next.metric_sync.md)
 - [Tracked link](next.tracked_link.md)
 - [Link click](next.link_click.md)
+- [Inquiry page view](next.inquiry_page_view.md)
 - [Marketing attribution](next.marketing_attribution.md)
 - [Inquiry offer](next.inquiry_offer.md)
 - [Marketing inquiry](next.marketing_inquiry.md)
