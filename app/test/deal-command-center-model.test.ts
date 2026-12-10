@@ -806,6 +806,40 @@ test("Where we stand takes the Engine brief's waiting party, three issues, its d
   assert.equal(view.stand.ballInCourt, "Example Landlord", "the waiting party is not named twice");
 });
 
+test("Where we stand drops a leading Next segment from context_line when Next steps already shows open steps", () => {
+  const withOtherContext = dealCommandCenter(
+    input({
+      deal_summary: {
+        ...brief,
+        context_line: "Next: Review counter, due Dec 9 · 2 active offers",
+      },
+    }),
+  );
+  assert.equal(withOtherContext.stand.context, "2 active offers");
+
+  const nextOnly = dealCommandCenter(
+    input({
+      deal_summary: {
+        ...brief,
+        context_line: "Next: Review counter, due Dec 9",
+      },
+    }),
+  );
+  assert.equal(nextOnly.stand.context, null);
+
+  const noSteps = dealCommandCenter(
+    input({
+      plan: null,
+      next_actions: [],
+      deal_summary: {
+        ...brief,
+        context_line: "Next: Review counter, due Dec 9",
+      },
+    }),
+  );
+  assert.equal(noSteps.stand.context, "Next: Review counter, due Dec 9");
+});
+
 test("the brief may sit on the deal, and a deal without one names every ball holder", () => {
   const nested = dealCommandCenter(input({ deal: { ...input().deal, deal_summary: { ...brief, waiting_on: null } } }));
   assert.equal(nested.stand.lastNote, "Landlord holds the rate if the build-out drops");

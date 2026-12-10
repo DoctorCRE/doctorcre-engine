@@ -668,8 +668,19 @@ function stepLine(step: StepView) {
   return [step.title, step.owner, step.due].filter(Boolean).join(" · ");
 }
 
+/** Drop any Engine "Next: …" segment when Next steps already lists open steps so Overview never repeats the same step. */
+function standContext(text: string | null | undefined, hasNextSteps: boolean): string | null {
+  const line = shorthand(text);
+  if (!line || !hasNextSteps) return line;
+  const parts = line
+    .split(/\s*·\s*/)
+    .map((part) => part.trim())
+    .filter((part) => part && !/^next\s*:/i.test(part));
+  return parts.length ? parts.join(" · ") : null;
+}
+
 /** The Engine's brief adds its waiting party, issues and shorthand lines; its waiting party is not repeated as a ball holder. */
-function stand(input: CommandCenterInput, latest: Touch | undefined, holders: string[]) {
+function stand(input: CommandCenterInput, latest: Touch | undefined, holders: string[], hasNextSteps: boolean) {
   const brief = input.deal_summary ?? input.deal.deal_summary;
   const recorded = shorthand(brief?.last_note) ?? shorthand(brief?.last_movement);
   const touched = latest ? shorthand(latest.text) : null;
@@ -685,7 +696,7 @@ function stand(input: CommandCenterInput, latest: Touch | undefined, holders: st
   const updated = brief?.updated_at ? touchDayKey(brief.updated_at) : null;
   return {
     lastNote: recorded ?? touchedLine,
-    context: shorthand(brief?.context_line),
+    context: standContext(brief?.context_line, hasNextSteps),
     waitingOn: waiting,
     openIssues: (brief?.open_issues ?? [])
       .map((issue) => plainText(issue, 80))
@@ -759,7 +770,7 @@ export function dealCommandCenter(input: CommandCenterInput): CommandCenter {
     .filter((step) => step !== null)
     .slice(0, NEXT_STEPS_SHOWN)
     .map(stepLine);
-  const standing = stand(input, touches[0], holders);
+  const standing = stand(input, touches[0], holders, nextSteps.length > 0);
   return {
     dealName: input.deal.name,
     phases: phaseViews,
