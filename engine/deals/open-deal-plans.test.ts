@@ -157,16 +157,25 @@ after(async () => {
 	await cleanup();
 });
 
+// Meeting prep reads only the linked deals' activity, which activity_about_by_deal serves at scale.
+const linkedDealsOnly = (node: Parameters<typeof planNodes>[0]) =>
+	node["Relation Name"] === "activity_about" &&
+	[node["Index Cond"], node.Filter].some((cond) =>
+		cond?.startsWith("(deal_id = ANY ("),
+	);
+
 function assertNoHeavyScans(
 	label: string,
 	plans: Parameters<typeof planNodes>[0][],
 	maxPhaseLoops: number,
+	allowed: (node: Parameters<typeof planNodes>[0]) => boolean = () => false,
 ) {
 	const tables = new Set<string>();
 	const phaseLoops: number[] = [];
 	for (const plan of plans) {
 		for (const node of planNodes(plan)) {
-			if (node["Relation Name"]) tables.add(node["Relation Name"]);
+			if (node["Relation Name"] && !allowed(node))
+				tables.add(node["Relation Name"]);
 			if (
 				node["Node Type"] === "Limit" &&
 				[...planNodes(node)].some(
@@ -313,7 +322,7 @@ test("Home Today and Calendar meetings/tours avoid full board scans and preserve
 		(tx) => readHomeToday(tx, joe, "all", now),
 		explainSelect,
 	);
-	assertNoHeavyScans("Home Today", todayRun.plans, 8);
+	assertNoHeavyScans("Home Today", todayRun.plans, 8, linkedDealsOnly);
 	assert.ok("reminders" in todayRun.result);
 	const upcoming = new Map(
 		todayRun.result.reminders.upcoming.map((item) => [item.id, item]),

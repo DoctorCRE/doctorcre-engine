@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
-import type { HomeToday } from "../shared/home.ts";
+import type { CoveredByMeeting, HomeToday } from "../shared/home.ts";
 import { answerNextRead, checkFields, Refusal, refuse } from "./answer.ts";
 import { type Meeting, meetingsFromSnapshot } from "./calendar/meetings.ts";
 import { readStoredAgenda } from "./calendar/next-agenda.ts";
@@ -44,7 +44,9 @@ type Clock = Record<
 	string
 > & { is_partner: boolean | null; partners: { slug: string; name: string }[] };
 type Match = Record<"email" | "party_name", string> &
-	Record<"deal_id" | "deal_name" | "client_name", string | null>;
+	Record<"deal_id" | "deal_name" | "client_name", string | null> & {
+		parked: boolean | null;
+	};
 type StepRow = Parameters<typeof stepCopy>[0] &
 	HomeStepTarget &
 	Record<"id" | "due_on" | "owner", string> &
@@ -117,7 +119,7 @@ export async function readMeetingMatches(
 			join.onRef("c.deal_id", "=", "d.id").on("c.role", "=", "client"),
 		)
 		.leftJoin("party as cp", "cp.id", "c.party_id")
-		.select(["d.id", "d.name", "cp.name as client_name"]);
+		.select(["d.id", "d.name", "cp.name as client_name", "state.parked"]);
 	return (
 		await sql<Match>`
 			with matched as (
@@ -133,7 +135,7 @@ export async function readMeetingMatches(
 				select s.email, s.party_name, s.direct, dp.deal_id
 				from scope s left join deal_party dp on dp.party_id = s.party_id
 			), open_deals as (${openDeals})
-			select distinct l.email, l.party_name, o.id as deal_id, o.name as deal_name, o.client_name, l.direct
+			select distinct l.email, l.party_name, o.id as deal_id, o.name as deal_name, o.client_name, o.parked, l.direct
 			from links l left join open_deals o on o.id = l.deal_id
 			order by o.name nulls last, o.id nulls last, l.direct desc, l.party_name
 		`.execute(db)
@@ -223,7 +225,8 @@ export async function readMeetings(
 	return meetingsShown(stored, section, attachMatches(section.items, matches));
 }
 
-// The rail shows tomorrow once it is past 5 PM Central and today's last meeting has ended.
+// The rail turns to tomorrow once it is past 5 PM Central and today's last meeting has ended.
+// Items keep today's meetings too, so a reader filtering by today still sees them.
 function agendaDay(meetings: Meeting[], clock: Clock) {
 	const ends = meetings
 		.filter((meeting) => !meeting.all_day)
@@ -259,11 +262,7 @@ async function readHomeMeetings(
 			? todaySection
 			: agendaSection(
 					stored,
-					{
-						...today,
-						from_at: clock.tomorrow_start,
-						until_at: clock.day_after_start,
-					},
+					{ ...today, until_at: clock.day_after_start },
 					true,
 				);
 	if (!section) return unavailable(unreadable);
@@ -322,7 +321,7 @@ async function readTodayReminders(
 	userId: string,
 	{ today, now_at }: Clock,
 	owner: string,
-	covered: ReadonlySet<string>,
+	covered: ReadonlyMap<string, CoveredByMeeting>,
 ) {
 	const requestDay = sql<string>`${today}::date`;
 	const reminders = sql`
@@ -341,9 +340,7 @@ async function readTodayReminders(
 		where not call_follow_up or is_viewer or call_id is not null
 		order by due_on::date, not call_follow_up, id
 	`.execute(db);
-	const shown = rows.filter(
-		(r) => homeStepShown(r) && !(r.is_viewer && covered.has(r.id)),
-	);
+	const shown = rows.filter(homeStepShown);
 	const viewerSteps = shown.filter((r) => r.is_viewer).map((r) => r.id);
 	const reviews = viewerSteps.length
 		? await readCompletionReviews(db, viewerSteps)
@@ -355,6 +352,7 @@ async function readTodayReminders(
 	const list = shown.map((r) => {
 		const review = reviews?.get(r.id);
 		const { title, instruction } = stepCopy(r, names);
+		const coveredBy = covered.get(r.id);
 		return {
 			id: r.id,
 			kind: r.call_follow_up ? ("call_follow_up" as const) : ("step" as const),
@@ -367,6 +365,7 @@ async function readTodayReminders(
 			owner: r.owner,
 			deal_id: r.deal_id,
 			...(r.deal_ended && { deal_ended: true as const }),
+			...(coveredBy && { covered_by_meeting: coveredBy }),
 			home_item_id: r.is_viewer ? stepItemId(r) : null,
 			open_url: stepOpenUrl(r),
 		};

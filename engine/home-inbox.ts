@@ -760,9 +760,7 @@ async function readInboxSnapshot(
 			? await readAgendaPreps(db, userId, bundle.agenda, now)
 			: noPreps;
 	const eligibleSteps = dashboard
-		? rows.filter(
-				(step) => homeStepEligible(step, today) && !preps.covered.has(step.id),
-			)
+		? rows.filter((step) => homeStepEligible(step, today))
 		: rows;
 	const openStepIds = new Set(
 		eligibleSteps
@@ -790,6 +788,9 @@ async function readInboxSnapshot(
 			const review = reviews.get(step.id);
 			const card = stepCard(copies, names, review ? "inbox" : "reminders");
 			const waiting = dashboard && (step.hold_until || step.waiting_reason);
+			const [coveredBy] = copies.flatMap(
+				(copy) => preps.covered.get(copy.id) ?? [],
+			);
 			const visible =
 				review && !step.snoozed_until && !waiting
 					? completionReviewCard(review, card)
@@ -799,6 +800,7 @@ async function readInboxSnapshot(
 				waiting_reason: homeDisplayText(step.waiting_reason) || null,
 				late_target:
 					!step.hold_until && ["deal", "vendor"].includes(homeStepTarget(step)),
+				...(coveredBy && { covered_by_meeting: coveredBy }),
 			};
 		},
 	);

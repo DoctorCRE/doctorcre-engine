@@ -13,9 +13,11 @@ const joe = id(1);
 const dell = id(2);
 const deal = id(7);
 const quietDeal = id(8);
+const parkedDeal = id(9);
 const checkIn = id(21);
 const quietStep = id(22);
 const callFollowUp = id(23);
+const parkedStep = id(24);
 const listingNote =
 	"Links from matched email\nlisting: https://loopnet.com/example";
 
@@ -111,11 +113,15 @@ before(async () => {
 			('${id(6)}', 'person', 'Sam Shared', null);
 		insert into app_user (id, slug, is_account_partner) values ('${joe}', 'joe', true), ('${dell}', 'dell', true);
 		insert into party_email (party_id, address, label) values ('${id(4)}', 'pat.contact@example.test', 'work'),
-			('${id(6)}', 'sam.shared@example.test', 'work');
+			('${id(6)}', 'sam.shared@example.test', 'work'), ('${joe}', 'partner@example.test', 'work');
 		insert into party_company (person_id, company_id) values ('${id(4)}', '${id(3)}');
 		insert into party_role (party_id, role, stage) values ('${id(3)}', 'client', null), ('${id(5)}', 'client', null);
 		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Dental, Springfield', '${joe}'),
 			('${quietDeal}', 'Quiet Clinic, Austin', '${joe}');
+		select set_config('engine.user_id', '${joe}', true);
+		insert into deal (id, name, owner_user_id, parking_reason) values
+			('${parkedDeal}', 'Example Dental, Shelbyville', '${joe}', 'client_paused');
+		insert into deal_party (deal_id, party_id, role) values ('${parkedDeal}', '${id(3)}', 'client');
 		insert into party_role (party_id, role, stage) values ('${id(6)}', 'vendor', null);
 		insert into deal_party (deal_id, party_id, role) values ('${deal}', '${id(3)}', 'client'), ('${quietDeal}', '${id(5)}', 'client'),
 			('${deal}', '${id(6)}', 'vendor'), ('${quietDeal}', '${id(6)}', 'vendor');
@@ -144,7 +150,8 @@ before(async () => {
 		insert into next_step (id, deal_id, owner_party_id, what, due_on, call_activity_id, call_evidence_quote) values
 			('${checkIn}', '${deal}', '${joe}', 'Check in with Pat Contact', '2026-01-10', null, null),
 			('${quietStep}', '${quietDeal}', '${joe}', 'Send the Quiet Clinic comps', '2026-01-10', null, null),
-			('${callFollowUp}', '${deal}', '${joe}', 'Send the exam room count', '2026-01-11', '${id(45)}', 'Two exam rooms.');
+			('${callFollowUp}', '${deal}', '${joe}', 'Send the exam room count', '2026-01-11', '${id(45)}', 'Two exam rooms.'),
+			('${parkedStep}', '${parkedDeal}', '${joe}', 'Revisit the paused Shelbyville search', '2026-01-10', null, null);
 		commit;`);
 	await storeAgenda(joe, intro, morning, visit, shared);
 	await storeAgenda(dell, dellVisit);
@@ -177,10 +184,35 @@ async function inbox(viewer: string, at: string) {
 }
 
 const afternoon = central("13", "15:00");
+const centralDay = (at: string) =>
+	new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(
+		new Date(at),
+	);
+const coveredByVisit = {
+	key: visit.key,
+	title: visit.title,
+	start: visit.start,
+	end: visit.end,
+};
+const asOldStep = (change: string) =>
+	db.query(
+		`begin; select set_config('engine.job', 'old_system', true); ${change}; commit;`,
+	);
 
 test("the meetings rail rolls to tomorrow at 5 PM Central or after the last meeting ends", async (t) => {
 	const rail = async (at: string) => {
 		const { meetings } = (await today(joe, at)).body;
+		const onDay = (day: string) =>
+			meetings.items
+				.filter((item) => centralDay(item.start) === day)
+				.map((item) => item.title);
+		// Today's app filters by today and the rollover app by agenda_date; both must see their day.
+		assert.deepEqual(
+			[...onDay("2026-01-13"), ...onDay(meetings.agenda_date)].filter(
+				(title, i, all) => all.indexOf(title) === i,
+			),
+			meetings.items.map((item) => item.title),
+		);
 		return {
 			day: meetings.agenda_day,
 			date: meetings.agenda_date,
@@ -198,7 +230,7 @@ test("the meetings rail rolls to tomorrow at 5 PM Central or after the last meet
 		assert.deepEqual(await rail(central("13", "17:30")), {
 			day: "tomorrow",
 			date: "2026-01-14",
-			titles: [visit.title],
+			titles: [morning.title, visit.title],
 		});
 	});
 	await storeAgenda(joe, intro, morning, evening, visit, shared);
@@ -216,23 +248,37 @@ test("the meetings rail rolls to tomorrow at 5 PM Central or after the last meet
 			assert.deepEqual(await rail(central("13", "18:35")), {
 				day: "tomorrow",
 				date: "2026-01-14",
-				titles: [visit.title],
+				titles: [morning.title, evening.title, visit.title],
 			});
 		},
 	);
 });
 
-test("an overdue check-in covered by tomorrow's meeting leaves Your Moves and joins the meeting prep", async () => {
+test("an overdue check-in covered by tomorrow's meeting stays in Your Moves tagged with the meeting and joins the prep", async () => {
 	const [{ body: home }, { body: day }] = await Promise.all([
 		inbox(joe, afternoon),
 		today(joe, afternoon),
 	]);
-	const moves = home.reminders.items.map((card) => card.source_id);
-	assert.ok(!moves.includes(checkIn));
-	assert.ok(moves.includes(quietStep) && moves.includes(callFollowUp));
-	const late = day.reminders.late.map((item) => item.id);
-	assert.ok(!late.includes(checkIn));
-	assert.ok(late.includes(quietStep) && late.includes(callFollowUp));
+	const coveredBy = (items: { covered_by_meeting?: unknown }[]) =>
+		items.map((item) => item.covered_by_meeting ?? null);
+	const moves = new Map(
+		home.reminders.items.map((card) => [card.source_id, card]),
+	);
+	assert.deepEqual(
+		coveredBy(
+			[checkIn, quietStep, callFollowUp].map((step) => moves.get(step) ?? {}),
+		),
+		[coveredByVisit, null, null],
+	);
+	assert.ok(moves.has(quietStep) && moves.has(callFollowUp));
+	const late = new Map(day.reminders.late.map((item) => [item.id, item]));
+	assert.ok(late.has(quietStep) && late.has(callFollowUp));
+	assert.deepEqual(
+		coveredBy(
+			[checkIn, quietStep, callFollowUp].map((step) => late.get(step) ?? {}),
+		),
+		[coveredByVisit, null, null],
+	);
 	assert.deepEqual(
 		home.meeting_preps?.map((prep) => prep.talking_points),
 		[
@@ -262,6 +308,9 @@ test("a step due after the meeting is not a talking point", async () => {
 		assert.deepEqual(
 			body.meeting_preps?.map((prep) => prep.talking_points),
 			[[]],
+		);
+		assert.ok(
+			body.reminders.items.every((card) => !("covered_by_meeting" in card)),
 		);
 	} finally {
 		await due("2026-01-10");
@@ -386,5 +435,117 @@ test("a partner with no upcoming deal meeting pays no extra queries", async () =
 		assert.deepEqual(pastOnly.counts, (await counts()).counts);
 	} finally {
 		await storeAgenda(joe, intro, morning, visit, shared);
+	}
+});
+
+test("a parked deal neither blocks nor joins a meeting prep", async (t) => {
+	await t.test("an active and a parked deal prep the active deal", async () => {
+		const { body } = await inbox(joe, afternoon);
+		assert.deepEqual(
+			body.meeting_preps?.map((prep) => [
+				prep.deal_id,
+				prep.talking_points.map((p) => p.step_id),
+			]),
+			[[deal, [checkIn]]],
+		);
+		assert.ok(!JSON.stringify(body.meeting_preps).includes("Shelbyville"));
+	});
+	const park = (reason: string) =>
+		asOldStep(`select set_config('engine.user_id', '${joe}', true);
+			update deal set parking_reason = ${reason} where id = '${deal}'`);
+	await park("'client_paused'");
+	t.after(() => park("null"));
+	await t.test(
+		"a contact whose only open deal is parked gets no prep",
+		async () => {
+			const [{ body: home }, { body: day }] = await Promise.all([
+				inbox(joe, afternoon),
+				today(joe, afternoon),
+			]);
+			// Sam's vendor meeting now points only at Quiet Clinic; Pat's visit preps nothing.
+			assert.deepEqual(
+				home.meeting_preps?.map((prep) => [
+					prep.meeting_id,
+					prep.talking_points.map((point) => point.step_id),
+				]),
+				[[shared.key, [quietStep]]],
+			);
+			assert.deepEqual(
+				home.reminders.items.flatMap((card) =>
+					"covered_by_meeting" in card ? [card.source_id] : [],
+				),
+				[quietStep],
+			);
+			assert.deepEqual(
+				day.reminders.late.flatMap((item) =>
+					"covered_by_meeting" in item ? [item.id] : [],
+				),
+				[quietStep],
+			);
+		},
+	);
+});
+
+test("an inbound invite names the external organizer, not the viewing partner", async () => {
+	const pat = { name: "Pat Contact", email: "pat.contact@example.test" };
+	const inbound = {
+		...visit,
+		organizer: pat,
+		attendees: [
+			{ name: "Example Partner", email: "partner@example.test" },
+			pat,
+		],
+	};
+	await storeAgenda(joe, intro, morning, inbound, shared);
+	try {
+		const { body } = await inbox(joe, afternoon);
+		const [prep] = body.meeting_preps ?? [];
+		assert.ok(prep);
+		assert.deepEqual(prep.attendees, [
+			{ ...pat, role: "organizer" },
+			{
+				name: "Example Partner",
+				email: "partner@example.test",
+				role: "attendee",
+			},
+		]);
+		assert.ok(prep.summary.includes(" with Pat Contact on "), prep.summary);
+		assert.ok(!prep.summary.includes("Example Partner"), prep.summary);
+	} finally {
+		await storeAgenda(joe, intro, morning, visit, shared);
+	}
+});
+
+test("the prep summary keeps titled names and street abbreviations and never doubles a period", async () => {
+	const summary = (text: string) =>
+		asOldStep(
+			`update email_summary set text = '${text}' where activity_id = '${id(40)}'`,
+		);
+	await summary(
+		"Dr. Pat Contact asked for the 100 Main St. Suite 200 plan. Then lunch.",
+	);
+	await asOldStep(
+		`update next_step set what = 'Check in with Pat Contact.' where id = '${checkIn}'`,
+	);
+	try {
+		const { body } = await inbox(joe, afternoon);
+		const [prep] = body.meeting_preps ?? [];
+		assert.ok(prep);
+		assert.ok(
+			prep.summary.includes(
+				"email, Dr. Pat Contact asked for the 100 Main St. Suite 200 plan;",
+			),
+			prep.summary,
+		);
+		assert.ok(
+			prep.summary.endsWith("Bring up: Check in with Pat Contact."),
+			prep.summary,
+		);
+		assert.ok(!prep.summary.includes(".."), prep.summary);
+	} finally {
+		await summary("Pat Contact asked for the suite floor plan.");
+		await asOldStep(
+			`update next_step set what = 'Check in with Pat Contact' where id = '${checkIn}'`,
+		);
 	}
 });

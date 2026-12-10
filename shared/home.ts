@@ -74,6 +74,14 @@ export type MeetingPrepBrief = {
 	talking_points: { step_id: string; what: string; due_on: string }[];
 };
 
+// The upcoming meeting whose prep brief carries this step as a talking point.
+export type CoveredByMeeting = {
+	key: string | null;
+	title: string;
+	start: string;
+	end: string;
+};
+
 type HomeAgendaDay = {
 	agenda_day: "today" | "tomorrow";
 	agenda_date: string;

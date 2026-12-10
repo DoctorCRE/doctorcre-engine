@@ -1,14 +1,20 @@
 import { sql, type Transaction } from "kysely";
-import type { MeetingPrepBrief } from "../shared/home.ts";
+import type { CoveredByMeeting, MeetingPrepBrief } from "../shared/home.ts";
 import { type Meeting, meetingsFromSnapshot } from "./calendar/meetings.ts";
-import { datedPartnerSteps, homeDisplayText } from "./home-steps.ts";
+import {
+	datedPartnerSteps,
+	homeDisplayText,
+	stepOnHeldDeal,
+} from "./home-steps.ts";
 import type { DB } from "./next-database.d.ts";
 
 const DAY_MS = 86_400_000;
 const SHOWN = 3;
 
 type DealMatch = Record<"email", string> &
-	Record<"deal_id" | "deal_name" | "client_name", string | null>;
+	Record<"deal_id" | "deal_name" | "client_name", string | null> & {
+		parked: boolean | null;
+	};
 type Context = {
 	deal_id: string;
 	phase: string | null;
@@ -20,10 +26,10 @@ type Context = {
 };
 type MeetingPreps = {
 	briefs: MeetingPrepBrief[];
-	covered: ReadonlySet<string>;
+	covered: ReadonlyMap<string, CoveredByMeeting>;
 };
 
-export const noPreps: MeetingPreps = { briefs: [], covered: new Set() };
+export const noPreps: MeetingPreps = { briefs: [], covered: new Map() };
 
 const centralDate = new Intl.DateTimeFormat("en-CA", {
 	timeZone: "America/Chicago",
@@ -69,12 +75,14 @@ export function prepMeetings(snapshot: unknown, at: string) {
 	};
 }
 
-// A meeting preps one deal only when its attendees point to exactly one open deal.
+// A meeting preps one deal only when its attendees point to exactly one active deal.
 function linkedDeal(meeting: Meeting, matches: DealMatch[]) {
 	const emails = new Set(emailsOf(meeting));
 	const deals = new Map(
 		matches.flatMap((row) =>
-			emails.has(row.email) && row.deal_id ? [[row.deal_id, row]] : [],
+			emails.has(row.email) && row.deal_id && !row.parked
+				? [[row.deal_id, row]]
+				: [],
 		),
 	);
 	const [only, ...others] = deals.values();
@@ -89,7 +97,7 @@ async function readContext(
 ) {
 	const ids = sql`${dealIds}::uuid[]`;
 	const now = sql`${at}::timestamptz`;
-	const { rows } = await sql<Context>`
+	const { rows } = await sql<Context & { viewer_emails: string[] }>`
 		with picked as (select unnest(${ids}) as deal_id),
 		tours as (
 			select t.deal_id, t.planned_on,
@@ -134,12 +142,13 @@ async function readContext(
 			select s.id, s.deal_id, s.what, s.due_on
 			${datedPartnerSteps(now)}
 				and s.owner_party_id = ${userId}::uuid and s.call_activity_id is null
-				and s.deal_id = any(${ids})
+				and s.deal_id = any(${ids}) and not ${stepOnHeldDeal}
 		)
 		select picked.deal_id, ph.label as phase,
 			coalesce(t.items, '[]') as tours, coalesce(m.items, '[]') as emails,
 			coalesce(n.items, '[]') as notes, coalesce(p.items, '[]') as properties,
-			coalesce(s.items, '[]') as steps
+			coalesce(s.items, '[]') as steps,
+			array(select pe.address::text from party_email pe where pe.party_id = ${userId}::uuid) as viewer_emails
 		from picked
 		left join deal_state state on state.deal_id = picked.deal_id and state.deal_id = any(${ids})
 		left join phase ph on ph.slug = state.phase
@@ -172,11 +181,19 @@ async function readContext(
 			from steps group by deal_id
 		) s on s.deal_id = picked.deal_id
 	`.execute(db);
-	return new Map(rows.map((row) => [row.deal_id, row]));
+	return {
+		contexts: new Map(rows.map((row) => [row.deal_id, row])),
+		viewer: new Set(rows[0]?.viewer_emails.map(lower)),
+	};
 }
 
+const lower = (email: string) => email.toLowerCase();
 const firstSentence = (text: string) =>
-	(text.trim().split(/(?<=[.!?])\s/)[0] ?? "").replace(/[.!?]+$/, "");
+	(
+		text
+			.trim()
+			.split(/(?<=[.!?])(?<!\b(?:Dr|Mrs?|Ms|St|Ste|Mt|Ft|Jr|Sr)\.)\s/)[0] ?? ""
+	).replace(/[.!?]+$/, "");
 
 function daySaid(start: string, today: string) {
 	const day = dayOf(start);
@@ -190,9 +207,10 @@ function prepSummary(
 	brief: Omit<MeetingPrepBrief, "summary">,
 	phrase: string,
 	tours: Context["tours"],
+	viewer: ReadonlySet<string>,
 ) {
 	const guests = brief.attendees
-		.filter((person) => person.role === "attendee" && person.name)
+		.filter((person) => person.name && !viewer.has(lower(person.email)))
 		.map((person) => person.name);
 	const phase = brief.phase ? ` (${brief.phase})` : "";
 	const opening = `${brief.subject} is ${phrase} at ${centralTime.format(new Date(brief.start_at))}${
@@ -210,7 +228,9 @@ function prepSummary(
 	const recent = touches.length
 		? `Recent: ${touches.join("; ")}.`
 		: "No tours, emails or calls on this deal in the last two weeks.";
-	const points = brief.talking_points.map((point) => point.what);
+	const points = brief.talking_points.map((point) =>
+		point.what.replace(/\.+$/, ""),
+	);
 	return [opening, recent, points.length && `Bring up: ${points.join("; ")}.`]
 		.filter(Boolean)
 		.join(" ");
@@ -241,16 +261,21 @@ export async function readMeetingPreps(
 ): Promise<MeetingPreps> {
 	if (!linked.length) return noPreps;
 	const dealIds = [...new Set(linked.map(({ deal }) => deal.deal_id))];
-	const contexts = await readContext(db, userId, dealIds, at);
+	const { contexts, viewer } = await readContext(db, userId, dealIds, at);
 	const today = dayOf(at);
-	const covered = new Set<string>();
+	const covered = new Map<string, CoveredByMeeting>();
 	const briefs = linked.map(({ meeting, deal }) => {
 		const context = contexts.get(deal.deal_id);
 		const meetingDay = dayOf(meeting.start);
 		const talking_points = (context?.steps ?? [])
 			.filter((step) => step.due_on <= meetingDay && !covered.has(step.step_id))
 			.map(({ step_id, what, due_on }) => {
-				covered.add(step_id);
+				covered.set(step_id, {
+					key: meeting.key ?? null,
+					title: meeting.title,
+					start: meeting.start,
+					end: meeting.end,
+				});
 				return { step_id, what: homeDisplayText(what), due_on };
 			});
 		const dealEmails = new Set(
@@ -273,17 +298,12 @@ export async function readMeetingPreps(
 					at: past.start,
 				})),
 		].sort((a, b) => b.at.localeCompare(a.at));
-		const people = new Map(
-			[
-				{ ...meeting.organizer, role: "organizer" as const },
-				...meeting.attendees.map((person) => ({
-					...person,
-					role: "attendee" as const,
-				})),
-			].flatMap(({ name, email, role }) =>
-				email ? [[email, { name, email, role }]] : [],
-			),
-		);
+		const people = new Map<string, MeetingPrepBrief["attendees"][number]>();
+		for (const [{ name, email }, role] of [
+			[meeting.organizer, "organizer"] as const,
+			...meeting.attendees.map((person) => [person, "attendee"] as const),
+		])
+			if (email && !people.has(email)) people.set(email, { name, email, role });
 		const { label, phrase } = daySaid(meeting.start, today);
 		const brief = {
 			meeting_id: meetingId(meeting),
@@ -303,7 +323,7 @@ export async function readMeetingPreps(
 			properties: context?.properties ?? [],
 			talking_points,
 		};
-		return { ...brief, summary: prepSummary(brief, phrase, tours) };
+		return { ...brief, summary: prepSummary(brief, phrase, tours, viewer) };
 	});
 	return { briefs, covered };
 }

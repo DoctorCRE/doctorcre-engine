@@ -605,7 +605,12 @@ test("meeting matches scan deals in one pass however many are open", async () =>
 			() => true,
 		);
 		const email = "dr.example@example.test";
-		const unmatched = { deal_id: null, deal_name: null, client_name: null };
+		const unmatched = {
+			deal_id: null,
+			deal_name: null,
+			client_name: null,
+			parked: null,
+		};
 		assert.deepEqual(run.result, [
 			{
 				email,
@@ -613,6 +618,7 @@ test("meeting matches scan deals in one pass however many are open", async () =>
 				deal_id: id(7),
 				deal_name: "Example Dental, Springfield",
 				client_name: "Example Dental",
+				parked: false,
 				direct: false,
 			},
 			{ email, party_name: "Dr. Example", ...unmatched, direct: true },
