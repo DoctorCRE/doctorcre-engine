@@ -308,7 +308,7 @@ test("a prospect's open step waits on Research and leads Where we stand", () => 
   assert.deepEqual(view.phases[0]?.active?.target, { kind: "step", id: "step-open" });
   assert.equal(view.phases[0]?.active?.title, "Demo intro call");
   assert.deepEqual(view.phases[0]?.upcoming, []);
-  assert.match(view.stand.summary, /next is Demo intro call \(Dell\)/);
+  assert.deepEqual(view.stand.nextSteps, ["Demo intro call · Dell"]);
 });
 
 test("a role recorded before its party was named leaves the contacts as they are", () => {
@@ -364,39 +364,45 @@ test("skipped template steps fold out with their reason and proved steps show th
   assert.equal(view.phases[1]?.total, 1);
 });
 
-test("where we stand is built from recorded facts and never shows internal ids", () => {
+test("where we stand lists the partners' open steps in short lines, never internal ids or the phase", () => {
   const view = dealCommandCenter(input());
-  assert.equal(view.stand.summary, "Negotiating: next is Review the landlord counter on (Joe, due Dec 9).");
-  assert.doesNotMatch(view.stand.summary, /Proposal|[0-9a-f]{8}-/i);
+  assert.deepEqual(view.stand.nextSteps, ["Review the landlord counter on · Joe · due Dec 9"]);
+  assert.doesNotMatch(view.stand.nextSteps.join(" "), /Proposal|[0-9a-f]{8}-|phase|Negotiating/i);
+  assert.equal(view.stand.lastNote, null);
+  assert.equal(view.stand.context, null);
   assert.equal(view.stand.ballInCourt, null);
   const quiet = dealCommandCenter(input({ plan: null, next_actions: [] }));
-  assert.equal(quiet.stand.summary, "Negotiating: no open step is recorded.");
+  assert.deepEqual(quiet.stand.nextSteps, []);
+  const workflow = dealCommandCenter(
+    input({ next_actions: [], plan: { ...plan, rows: plan.rows.filter((row) => row.kind !== "step") } }),
+  );
+  assert.deepEqual(workflow.stand.nextSteps, ["Demo LOI submission · exp. Dec 9"], "the lead step stands in");
 });
 
-test("where we stand adds the leading offer, or else the latest touchpoint", () => {
-  const offered = dealCommandCenter(
-    input({
-      properties: [{ id: "p1", name: "Suite 200", address: "100 Example Way" }],
-      offers: [
-        {
-          id: "o1",
-          property_id: "p1",
-          round: 2,
-          status: "countered",
-          offered_at: "2026-12-01T15:00:00Z",
-          rent_per_sf_yr: 34,
-          term_months: 120,
-          ti_per_sf: 55,
-          free_rent_months: 3,
-        },
-      ],
-    }),
+test("Last note reads the Engine's last note, then its last movement, then the latest touchpoint, in one short line", () => {
+  const briefed = (fields: object) =>
+    dealCommandCenter(
+      input({
+        deal_summary: { waiting_on: null, open_issues: [], updated_at: "2026-12-06T15:00:00Z", ...fields },
+        thread: [{ text: "Client wants street signage.", created_at: "2026-12-04T16:00:00Z" }],
+      }),
+    ).stand;
+  assert.equal(
+    briefed({ last_note: "The deal is in the Negotiating phase with 2 open next steps. Lunch planned for Dec 12." })
+      .lastNote,
+    "Lunch planned for Dec 12",
   );
-  assert.match(offered.stand.summary, / Leading option is Suite 200 \(Round 2 · countered · Dec 1\)\.$/);
-  const touched = dealCommandCenter(
-    input({ thread: [{ text: `Client wants street signage. ${proposal}`, created_at: "2026-12-04T16:00:00Z" }] }),
+  assert.equal(
+    briefed({ last_note: " ", last_movement: `Site walk completed Dec 4. ${proposal}` }).lastNote,
+    "Site walk completed Dec 4",
   );
-  assert.match(touched.stand.summary, / Latest: Client wants street signage\.$/);
+  assert.equal(briefed({}).lastNote, "Client wants street signage · Dec 4");
+  assert.equal(briefed({ context_line: "  " }).context, null);
+  assert.equal(briefed({ context_line: "Client wants to open by March." }).context, "Client wants to open by March");
+  const long = briefed({
+    last_note: `Landlord agreed to hold the rent. ${"They also asked for a longer term and more build-out money. ".repeat(3)}`,
+  }).lastNote;
+  assert.equal(long, "Landlord agreed to hold the rent", "a long note keeps its first sentence");
 });
 
 test("ball in court names each distinct holder", () => {
@@ -424,7 +430,7 @@ test("relative days read naturally", () => {
   ]);
 });
 
-test("property cards rank accepted and active offers first and cap at three", () => {
+test("property cards rank accepted and active offers first and show every property", () => {
   const view = dealCommandCenter(
     input({
       properties: [
@@ -476,15 +482,31 @@ test("property cards rank accepted and active offers first and cap at three", ()
       "Suite 200 | active | Round 2 · open | $34.00",
       "200 Sample Ave | listed | No offer yet | null",
       "Suite 400 | listed | No offer yet | null",
+      "Suite 310 | passed | Round 1 · rejected | $29.50",
     ],
   );
   assert.deepEqual(view.properties.cards[0]?.terms, [["Term", "18 mo"]]);
   assert.equal(view.properties.cards[0]?.place, "100 Example Way");
   assert.equal(view.properties.cards[1]?.place, null);
-  assert.equal(view.properties.more, 1);
   assert.equal(view.properties.summary, "4 properties · 1 active offer");
   assert.equal(view.properties.canCompare, true);
   assert.equal(view.askDoc[0]?.label, "Compare LOIs");
+});
+
+test("within an offer state the Engine's property order stands", () => {
+  const view = dealCommandCenter(
+    input({
+      properties: [
+        { id: "p4", name: "Suite 400", address: "400 Demo Blvd" },
+        { id: "p2", name: null, address: "200 Sample Ave" },
+        { id: "p1", name: "Suite 200", address: "100 Example Way" },
+      ],
+    }),
+  );
+  assert.deepEqual(
+    view.properties.cards.map((card) => card.name),
+    ["Suite 400", "200 Sample Ave", "Suite 200"],
+  );
 });
 
 test("two offer rounds on one property can be compared", () => {
@@ -533,10 +555,9 @@ test("a toured property says when it was toured", () => {
   );
 });
 
-test("Where we stand reads the recorded summary and the deal's size, move-in and fee when the read has them", () => {
+test("Where we stand shows the deal's size, move-in and fee when the read has them", () => {
   const view = dealCommandCenter(
     input({
-      stand_summary: "The deal is in the Negotiating phase. The record shows 1 open offer.",
       vitals: {
         target_size_min_sf: 2400,
         target_size_max_sf: 3200,
@@ -545,14 +566,12 @@ test("Where we stand reads the recorded summary and the deal's size, move-in and
       },
     }),
   );
-  assert.equal(view.stand.summary, "The deal is in the Negotiating phase. The record shows 1 open offer.");
   assert.deepEqual(view.stand.vitals, [
     { label: "Target", value: "2,400–3,200 SF" },
     { label: "Move-in", value: "Mar 1, 2027" },
     { label: "Est. fee", value: "$18,250" },
   ]);
   const older = dealCommandCenter(input());
-  assert.match(older.stand.summary, /^Negotiating: next is/);
   assert.deepEqual(older.stand.vitals, []);
   const partial = dealCommandCenter(
     input({
@@ -591,7 +610,7 @@ test("offer terms format TI, whole-year terms and no free rent", () => {
 
 test("no properties gives an empty list and a next-move Ask Doc chip", () => {
   const view = dealCommandCenter(input());
-  assert.deepEqual(view.properties, { cards: [], more: 0, summary: "", canCompare: false });
+  assert.deepEqual(view.properties, { cards: [], summary: "", canCompare: false });
   assert.deepEqual(
     view.askDoc.map((chip) => chip.label),
     ["Next move", "Call prep", "Update portal"],
@@ -714,7 +733,7 @@ test("plain text strips ids, tidies spacing and shortens long text", () => {
   assert.equal(plainText(null), "");
 });
 
-test("the live client's Deal Detail keeps the client channels, summary, vitals and tours in the Command Center", async () => {
+test("the live client's Deal Detail keeps the client channels, vitals and tours in the Command Center", async () => {
   const { createLiveClient } = await import("../js/" + "live-client.js");
   const wire = {
     schema_version: "deal-timeline.v1",
@@ -749,7 +768,6 @@ test("the live client's Deal Detail keeps the client channels, summary, vitals a
     view.contacts.shown.map((contact) => `${contact.name} | ${contact.phone} | ${contact.email}`),
     ["Demo Dental Group | +15555550100 | office@example.com"],
   );
-  assert.equal(view.stand.summary, read.stand_summary);
   assert.deepEqual(view.stand.vitals, [
     { label: "Target", value: "2,400–3,200 SF" },
     { label: "Move-in", value: "Mar 1, 2027" },
@@ -762,24 +780,22 @@ test("the live client's Deal Detail keeps the client channels, summary, vitals a
 });
 
 const brief = {
-  headline: "Counter is with the landlord; rent held.",
-  narrative: `The landlord holds the rate if the build-out drops. ${proposal} stays open.`,
   waiting_on: { role: "Landlord rep", name: "Sample Avery Agent", reason: "Revised build-out counter" },
   open_issues: ["Second free month", " ", "Parking ratio", "Signage rights", "Fourth issue"],
   updated_at: "2026-12-06T15:00:00Z",
-  source: "synthesized" as const,
+  last_note: `Landlord holds the rate if the build-out drops. ${proposal}`,
+  context_line: "Client wants to open by March.",
 };
 
-test("Where we stand leads with the Engine's brief: headline, narrative, waiting party, three issues and its day", () => {
+test("Where we stand takes the Engine brief's waiting party, three issues, its day and its short lines", () => {
   const view = dealCommandCenter(
     input({
       deal_summary: brief,
-      stand_summary: "An older summary.",
       proposal_ball_holders: [{ display_name: "sample avery agent" }, { display_name: "Example Landlord" }],
     }),
   );
-  assert.equal(view.stand.headline, "Counter is with the landlord; rent held.");
-  assert.equal(view.stand.summary, "The landlord holds the rate if the build-out drops. stays open.");
+  assert.equal(view.stand.lastNote, "Landlord holds the rate if the build-out drops");
+  assert.equal(view.stand.context, "Client wants to open by March");
   assert.deepEqual(view.stand.waitingOn, {
     name: "Sample Avery Agent",
     role: "Landlord rep",
@@ -790,22 +806,70 @@ test("Where we stand leads with the Engine's brief: headline, narrative, waiting
   assert.equal(view.stand.ballInCourt, "Example Landlord", "the waiting party is not named twice");
 });
 
-test("the brief may sit on the deal, and an empty brief falls back to the recorded summary", () => {
-  const nested = dealCommandCenter(input({ deal: { ...input().deal, deal_summary: { ...brief, waiting_on: null } } }));
-  assert.equal(nested.stand.headline, brief.headline);
-  assert.equal(nested.stand.waitingOn, null);
-  const empty = dealCommandCenter(
+test("Where we stand drops a leading Next segment from context_line when Next steps already shows open steps", () => {
+  const withOtherContext = dealCommandCenter(
     input({
-      deal_summary: { ...brief, headline: " ", narrative: "" },
-      stand_summary: "The recorded summary.",
-      proposal_ball_holders: [{ display_name: "Sample Avery Agent" }],
+      deal_summary: {
+        ...brief,
+        context_line: "Next: Review counter, due Dec 9 · 2 active offers",
+      },
     }),
   );
-  assert.deepEqual(
-    [empty.stand.headline, empty.stand.summary, empty.stand.waitingOn, empty.stand.openIssues, empty.stand.updated],
-    [null, "The recorded summary.", null, [], null],
+  assert.equal(withOtherContext.stand.context, "2 active offers");
+
+  const nextOnly = dealCommandCenter(
+    input({
+      deal_summary: {
+        ...brief,
+        context_line: "Next: Review counter, due Dec 9",
+      },
+    }),
   );
-  assert.equal(empty.stand.ballInCourt, "Sample Avery Agent");
+  assert.equal(nextOnly.stand.context, null);
+
+  const noSteps = dealCommandCenter(
+    input({
+      plan: null,
+      next_actions: [],
+      deal_summary: {
+        ...brief,
+        context_line: "Next: Review counter, due Dec 9",
+      },
+    }),
+  );
+  assert.equal(noSteps.stand.context, "Next: Review counter, due Dec 9");
+});
+
+test("the brief may sit on the deal, and a deal without one names every ball holder", () => {
+  const nested = dealCommandCenter(input({ deal: { ...input().deal, deal_summary: { ...brief, waiting_on: null } } }));
+  assert.equal(nested.stand.lastNote, "Landlord holds the rate if the build-out drops");
+  assert.equal(nested.stand.waitingOn, null);
+  const none = dealCommandCenter(input({ proposal_ball_holders: [{ display_name: "Sample Avery Agent" }] }));
+  assert.deepEqual(
+    [none.stand.lastNote, none.stand.context, none.stand.waitingOn, none.stand.openIssues, none.stand.updated],
+    [null, null, null, [], null],
+  );
+  assert.equal(none.stand.ballInCourt, "Sample Avery Agent");
+});
+
+test("the Ask Doc box suggests a question from where the deal stands", () => {
+  const late = input({
+    next_actions: [{ id: "step-demo", display_title: "Send the counter", status: "open" }],
+    plan: { ...plan, rows: plan.rows.map((row) => (row.kind === "step" ? { ...row, to_on: "2026-12-01" } : row)) },
+  });
+  assert.equal(
+    dealCommandCenter(late).askPrompt,
+    "Send the counter is overdue. What is the fastest way to get it done?",
+  );
+  assert.equal(
+    dealCommandCenter(input({ deal_summary: brief })).askPrompt,
+    "How should I follow up with Sample Avery Agent?",
+  );
+  assert.equal(dealCommandCenter(input()).askPrompt, "What do I need to finish Review the landlord counter on?");
+  assert.equal(
+    dealCommandCenter(input({ plan: null, next_actions: [] })).askPrompt,
+    "What should I do next on this deal?",
+  );
 });
 
 test("a step past its due day is overdue on an open deal, not today or on a closed deal", () => {

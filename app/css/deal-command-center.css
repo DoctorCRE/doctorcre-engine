@@ -14,7 +14,7 @@
 
 .dcc-body { display: grid; flex: 1; grid-template-columns: minmax(0, 65fr) minmax(0, 35fr); gap: var(--space-3); min-height: 0; }
 /* A laptop shorter than the design scrolls a column inside itself rather than cutting off its last panel. */
-.dcc-col { display: flex; flex-direction: column; gap: var(--space-2); min-height: 0; overflow: hidden auto; scrollbar-width: thin; }
+.dcc-col { display: flex; flex-direction: column; gap: var(--space-2); min-height: 0; padding-block-end: var(--space-1); overflow: hidden auto; scrollbar-width: thin; }
 .dcc-col > * { flex: none; }
 .dcc-panel { padding: 10px var(--space-4); border-radius: var(--radius-3); background: var(--bg-sheet); }
 .dcc-panel-head { display: flex; align-items: baseline; gap: var(--space-3); margin-block-end: var(--space-2); }
@@ -45,11 +45,14 @@
 .dcc-vitals > div { display: flex; gap: 4px; white-space: nowrap; }
 .dcc-vitals dt { color: var(--fg-3); }
 .dcc-vitals dd { margin: 0; font-weight: var(--font-weight-strong); font-variant-numeric: tabular-nums; }
-/* Long record text stays within its rows so the screen never grows; the full text shows on hover. */
-.dcc-stand p { display: -webkit-box; overflow: hidden; line-height: 1.45; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-/* The Engine's brief leads with one bold line, then up to three lines of narrative. */
-.dcc-stand p.dcc-headline { font-size: var(--font-size-title); font-weight: var(--font-weight-strong); line-height: 1.35; -webkit-line-clamp: 1; }
-.dcc-stand p.dcc-summary[data-brief] { color: var(--fg-2); -webkit-line-clamp: 3; }
+/* Labelled shorthand lines; each stays on one line so the screen never grows, and the full text shows on hover. */
+.dcc-lines { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px var(--space-3); margin: 2px 0 0; line-height: 1.4; }
+.dcc-lines > div { display: contents; }
+.dcc-lines dt { color: var(--fg-3); font-size: var(--font-size-small); line-height: 1.6; white-space: nowrap; }
+.dcc-lines dd { min-width: 0; margin: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.dcc-lines ul { margin: 0; padding: 0; list-style: none; }
+.dcc-lines li { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.dcc-lines li:first-child { font-weight: var(--font-weight-strong); }
 .dcc-issues { display: flex; flex-wrap: wrap; gap: 4px 6px; margin: 6px 0 0; padding: 0; list-style: none; }
 .dcc-issues li { max-width: 100%; overflow: hidden; padding: 1px var(--space-2); border-radius: var(--radius-round); background: color-mix(in srgb, var(--warn-ink) 12%, var(--bg-sheet)); color: var(--warn-ink); font-size: var(--font-size-small); font-weight: var(--font-weight-strong); line-height: var(--line-height-small); white-space: nowrap; text-overflow: ellipsis; }
 /* Waiting on, ball in court and suggestions share one line; the waiting reason gives way first. */
@@ -98,7 +101,28 @@
 .dcc-next dd { overflow: hidden; margin: 0; white-space: nowrap; text-overflow: ellipsis; }
 .dcc-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-block-start: var(--space-2); }
 .dcc-actions .btn { padding-inline: var(--space-3); }
-.dcc-later { padding: 3px var(--space-2) 0 40px; color: var(--fg-3); font-size: var(--font-size-small); }
+.dcc-later { display: block; margin: 0; padding: 3px var(--space-2) 0 40px; border: 0; background: none; color: var(--fg-2); font: inherit; font-size: var(--font-size-small); font-weight: var(--font-weight-strong); cursor: pointer; }
+@media (hover: hover) { .dcc-later:hover { color: var(--fg-1); text-decoration: underline; } }
+/* The playbook heading opens every phase's steps. */
+.dcc-head-button { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.dcc-head-button .dcc-icon { width: 12px; height: 12px; color: var(--fg-3); }
+@media (hover: hover) { .dcc-head-button:hover .dcc-icon { color: var(--fg-1); } }
+
+/* All playbook steps: a sheet on the right that scrolls inside itself, starting under the top bar. */
+.dcc-drawer { position: fixed; inset: var(--space-6) var(--space-3) var(--space-3) auto; box-sizing: border-box; width: min(520px, calc(100vw - 24px)); max-width: none; height: auto; max-height: none; margin: 0; padding: 0; border: 1px solid var(--line-2); border-radius: var(--radius-3); background: var(--bg-overlay); color: var(--fg-1); box-shadow: var(--shadow); }
+.dcc-drawer[open] { display: flex; flex-direction: column; }
+.dcc-drawer::backdrop { background: var(--scrim); }
+.dcc-drawer-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-3) var(--space-4); border-block-end: 1px solid var(--line-1); }
+.dcc-drawer-head h2 { margin: 0; font-size: var(--font-size-title); }
+.dcc-drawer-body { flex: 1; min-height: 0; padding: var(--space-2) var(--space-4) var(--space-4); overflow-y: auto; overscroll-behavior: contain; }
+.dcc-drawer-phase { padding-block: var(--space-2); scroll-margin-block-start: var(--space-2); }
+.dcc-drawer-phase + .dcc-drawer-phase { border-block-start: 1px solid var(--line-1); }
+.dcc-drawer-phase h3 { display: flex; align-items: baseline; gap: var(--space-2); margin: 0 0 4px; color: var(--dcc-phase); font-size: var(--font-size-body); }
+.dcc-drawer-phase h3 .dcc-caption { font-weight: var(--font-weight-regular); }
+.dcc-drawer .dcc-step { grid-template-columns: 20px minmax(0, 1fr) auto; }
+.dcc-drawer .dcc-step[data-state="active"] { align-items: center; }
+.dcc-drawer .dcc-step[data-skipped] .dcc-step-title { color: var(--fg-3); text-decoration: line-through; }
+.dcc-drawer .dcc-due { max-width: 14em; overflow: hidden; text-overflow: ellipsis; }
 .dcc-starts { padding: 0 var(--space-2) 6px; }
 
 .dcc-completed { padding-block: 4px; }
@@ -111,12 +135,19 @@
 .dcc-popover[hidden] { display: none; }
 .dcc-skipped li { display: flex; justify-content: space-between; gap: var(--space-3); padding: 3px 0; color: var(--fg-3); font-size: var(--font-size-small); }
 
-.dcc-offers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-2); }
+/* Every property shows; a fourth or fifth narrows the row before any wraps to a second. */
+.dcc-offers { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: var(--space-2); }
+.dcc-offers:where(:not(:has(> :nth-child(4)))) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .dcc-offer { display: flex; flex-direction: column; gap: 4px; padding: var(--space-2) var(--space-3); border: 0; border-radius: var(--radius-2); background: var(--bg-raised); color: inherit; font: inherit; text-align: start; cursor: pointer; }
 .dcc-offer:disabled { cursor: default; }
 @media (hover: hover) { .dcc-offer:not(:disabled):hover { background: var(--bg-overlay); } }
 .dcc-offer[data-tag="active"], .dcc-offer[data-tag="accepted"] { outline: 1px solid var(--line-2); }
-.dcc-offer-top { display: flex; align-items: baseline; gap: var(--space-2); overflow: hidden; white-space: nowrap; }
+.dcc-offer-top { display: flex; align-items: baseline; gap: var(--space-2); min-width: 0; overflow: hidden; white-space: nowrap; }
+.dcc-offer-top > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.dcc-offer-top > .dcc-strong { flex: 0 1 auto; }
+.dcc-offer-top > .dcc-caption { flex: 1 1 0; }
+.dcc-offer { min-width: 0; }
+.dcc-offer:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .dcc-toured { color: var(--fg-3); font-weight: var(--font-weight-regular); }
 .dcc-tag { color: var(--fg-2); font-size: var(--font-size-small); font-weight: var(--font-weight-strong); }
 .dcc-offer:is([data-tag="active"], [data-tag="accepted"]) .dcc-tag { color: var(--info-ink); }
@@ -134,7 +165,13 @@
 .dcc-terms { display: flex; flex-wrap: wrap; gap: 1px var(--space-3); font-size: var(--font-size-small); font-variant-numeric: tabular-nums; }
 
 .dcc-quick { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; padding: var(--space-2); }
-.dcc-chip { display: inline-flex; align-items: center; gap: 6px; height: 30px; overflow: hidden; padding: 0 10px; border: 0; border-radius: var(--radius-2); background: var(--bg-raised); color: var(--fg-1); font: inherit; font-size: var(--font-size-small); font-weight: var(--font-weight-strong); white-space: nowrap; text-overflow: ellipsis; cursor: pointer; }
+.dcc-ask { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; min-width: 0; }
+.dcc-ask label { padding-inline: 2px; color: var(--fg-2); font-size: var(--font-size-small); font-weight: var(--font-weight-strong); }
+.dcc-ask-row { display: flex; gap: 6px; min-width: 0; }
+.dcc-ask input { flex: 1 1 0; width: 0; min-width: 0; height: 32px; box-sizing: border-box; padding: 0 10px; border: 1px solid var(--ring); border-radius: var(--radius-2); background: var(--bg-raised); color: var(--fg-1); font: inherit; text-overflow: ellipsis; }
+.dcc-ask input:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.dcc-ask .btn { display: inline-flex; align-items: center; gap: 6px; height: 32px; min-height: 0; padding-inline: var(--space-3); }
+.dcc-chip { display: inline-flex; align-items: center; gap: 6px; height: 30px; overflow: hidden; padding: 0 10px; border: 0; border-radius: var(--radius-2); background: var(--bg-raised); box-shadow: inset 0 0 0 1px var(--card-edge); color: var(--fg-1); font: inherit; font-size: var(--font-size-small); font-weight: var(--font-weight-strong); white-space: nowrap; text-overflow: ellipsis; cursor: pointer; }
 @media (hover: hover) { .dcc-chip:hover { background: var(--bg-overlay); } }
 .dcc-chip .dcc-icon { color: var(--fg-2); }
 .dcc-contacts, .dcc-touch { margin: 0; padding: 0; list-style: none; }
@@ -165,11 +202,10 @@
 
 /* The Engine Overview: status lines, then the Command Center filling what is left of the screen. */
 #workspace-overview:has(> .deal-command-center) > * { margin-block: 0; }
-#workspace-overview:has(> .deal-command-center) > #dealSinceLastVisit:not(:empty) { margin-block-end: var(--space-2); }
 /* Held invoices show only while an email holds one, or while their status speaks. */
 #workspace-overview > #dealHeldInvoices:not(:has(> div > *, > [role="status"]:not([hidden]))) { display: none; }
 #workspace-overview > #dealHeldInvoices { margin-block-end: var(--space-2); }
-#workspace-overview:has(> .deal-command-center) > :is(#detailReadStatus, #detailStepStatus, [data-detail-read="step-undo"], [data-detail-read="invoice-close"], .deal-parked-line, #dealSinceLastVisit, #dealHeldInvoices):empty { display: none; }
+#workspace-overview:has(> .deal-command-center) > :is(#detailReadStatus, #detailStepStatus, [data-detail-read="step-undo"], [data-detail-read="invoice-close"], .deal-parked-line, #dealHeldInvoices):empty { display: none; }
 #workspace-overview:has(> .deal-command-center) > [data-detail-read="step-undo"]:not(:empty) { display: flex; align-items: center; gap: var(--space-2); margin-block-end: var(--space-2); }
 #workspace-overview:has(> .deal-command-center) > :is(#detailReadStatus, #detailStepStatus, [data-detail-read="invoice-close"], .deal-parked-line):not(:empty) { margin-block-end: var(--space-2); }
 .deal-overview-dialog { width: min(720px, calc(100vw - 24px)); }
@@ -178,6 +214,12 @@
 .deal-overview-dialog .dialog-body { grid-template-columns: minmax(0, 1fr); gap: var(--space-3); padding: var(--space-3) var(--space-4) var(--space-4); }
 .deal-overview-dialog .dialog-body > :empty { display: none; }
 .deal-overview-dialog .deal-suggestion { padding-inline: 0; }
+/* Suggested steps open as a sheet on the right, under the top bar, beside the deal they change. */
+.deal-overview-dialog:has([data-detail-read="suggested"]) { position: fixed; inset: var(--space-6) var(--space-3) var(--space-3) auto; width: min(560px, calc(100vw - 24px)); max-height: none; margin: 0; }
+.deal-overview-dialog:has([data-detail-read="suggested"])[open] { display: flex; flex-direction: column; }
+.deal-overview-dialog:has([data-detail-read="suggested"]) > article { display: flex; flex: 1; flex-direction: column; min-height: 0; max-height: none; overflow: hidden; }
+.deal-overview-dialog:has([data-detail-read="suggested"]) .dialog-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.deal-overview-dialog:has([data-detail-read="suggested"]) .deal-suggestion-buttons { justify-content: flex-start; }
 @media (min-width: 901px) and (not ((hover: none) and (pointer: coarse) and (max-width: 1023px))) {
   .app-layout-main:has(#workspace-overview:not([hidden]) > .deal-command-center) { scrollbar-width: none; }
   .app-layout-main:has(#workspace-overview:not([hidden]) > .deal-command-center) > #recordPanel { display: flex; flex-direction: column; height: 100%; }
@@ -186,11 +228,59 @@
   #workspace-overview > .deal-command-center { flex: 1; min-height: 0; }
 }
 
+/* Doc beside the deal: the deal page gives up the right edge, so neither covers the other. */
+:root { --deal-doc-width: clamp(340px, 30vw, 440px); }
+html[data-deal-doc-panel] .app-layout { padding-inline-end: calc(var(--deal-doc-width) + var(--space-3)); }
+.deal-doc-panel { position: fixed; z-index: var(--z-popover); inset: var(--space-2) var(--space-2) var(--space-2) auto; box-sizing: border-box; display: flex; flex-direction: column; width: var(--deal-doc-width); border-radius: var(--radius-3); background: var(--bg-sheet); box-shadow: inset 0 0 0 1px var(--line-1); color: var(--fg-1); }
+.deal-doc-panel[hidden] { display: none; }
+.ddp-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-2); padding: var(--space-3) var(--space-3) var(--space-2) var(--space-4); border-block-end: 1px solid var(--line-1); }
+.ddp-head h2 { margin: 0; font-size: var(--font-size-title); }
+.ddp-deal { margin: 2px 0 0; overflow: hidden; color: var(--fg-2); font-size: var(--font-size-small); white-space: nowrap; text-overflow: ellipsis; }
+.ddp-head > div:first-child { min-width: 0; }
+.ddp-tools { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 2px; }
+.ddp-tools .btn { padding-inline: var(--space-2); }
+.ddp-body { flex: 1; min-height: 0; padding: var(--space-3) var(--space-4); overflow-y: auto; overscroll-behavior: contain; }
+.ddp-note { margin: 0; color: var(--fg-2); }
+.ddp-turns { display: grid; gap: var(--space-4); margin: 0; padding: 0; list-style: none; }
+.ddp-turn { display: grid; gap: var(--space-2); }
+.ddp-question { justify-self: end; max-width: 90%; margin: 0; padding: var(--space-2) var(--space-3); border-radius: var(--radius-3); background: var(--bg-raised); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ddp-answer { display: grid; gap: var(--space-2); line-height: 1.5; overflow-wrap: anywhere; }
+.ddp-answer :is(p, ul, ol, h1, h2, h3) { margin: 0; }
+.ddp-answer :is(h1, h2, h3) { font-size: var(--font-size-body); }
+.ddp-answer :is(ul, ol) { padding-inline-start: var(--space-5); }
+.ddp-answer a { color: var(--accent-ink); }
+.ddp-finish { justify-self: start; font-weight: var(--font-weight-strong); }
+.ddp-status { margin: 0; color: var(--fg-2); font-size: var(--font-size-small); }
+.ddp-turn[data-state="failed"] .ddp-status { color: var(--danger-ink); }
+.ddp-composer { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: var(--space-2); padding: var(--space-3) var(--space-4) var(--space-4); border-block-start: 1px solid var(--line-1); }
+.ddp-composer label { grid-column: 1 / -1; color: var(--fg-2); font-size: var(--font-size-small); font-weight: var(--font-weight-strong); }
+.ddp-composer textarea { box-sizing: border-box; width: 100%; min-height: 44px; padding: var(--space-2) var(--space-3); border: 1px solid var(--ring); border-radius: var(--radius-2); background: var(--bg-raised); color: var(--fg-1); font: inherit; resize: vertical; }
+.ddp-composer textarea:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.ddp-problem { grid-column: 1 / -1; margin: 0; color: var(--danger-ink); font-size: var(--font-size-small); }
+/* The Command Center narrows beside Doc; a narrow pane stacks its columns and scrolls inside itself. */
+.dcc { container: dcc / inline-size; }
+@media (min-width: 901px) {
+  @container dcc (max-width: 860px) {
+    .dcc-body { grid-template-columns: minmax(0, 1fr); grid-auto-rows: max-content; overflow: hidden auto; scrollbar-width: thin; }
+    .dcc-col { min-height: auto; overflow: visible; }
+    .dcc-track { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .dcc-offers { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+}
+@media (max-width: 900px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
+  html[data-deal-doc-panel] .app-layout { padding-inline-end: 0; }
+  .deal-doc-panel { z-index: var(--z-sheet); inset: 0 0 var(--layout-bottom, 0px); width: auto; border-radius: 0; }
+}
+@media (pointer: coarse) {
+  .ddp-tools .btn, .ddp-composer .btn, .ddp-finish { min-block-size: 44px; }
+  .ddp-finish { display: inline-flex; align-items: center; }
+}
+
 @media (max-width: 900px) {
   .dcc { height: auto; }
   .dcc-body { grid-template-columns: minmax(0, 1fr); }
   .dcc-col { overflow: visible; }
-  .dcc-track { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .dcc-track { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .dcc-stand { grid-template-columns: minmax(0, 1fr); }
   .dcc-stand-head { flex-wrap: wrap; align-items: center; gap: 4px var(--space-3); }
   .dcc-stand-head > h2 { flex: none; white-space: nowrap; }
@@ -210,9 +300,12 @@
   .dcc-stand-meta { flex-wrap: wrap; }
   .dcc-court { overflow: hidden; }
   .dcc-next dd { white-space: normal; }
+  .dcc-lines dd, .dcc-lines li { white-space: normal; }
+  :is(.dcc-drawer, .deal-overview-dialog:has([data-detail-read="suggested"])) { inset: auto 0 0; width: 100%; max-height: calc(100dvh - var(--space-6)); border-radius: var(--radius-3) var(--radius-3) 0 0; }
 }
 @media (pointer: coarse) {
   .dcc-who > a { box-sizing: border-box; min-inline-size: 44px; min-block-size: 44px; padding-block: 11px; }
+  .dcc-ask input, .dcc-ask .btn, .dcc-chip, .dcc-more, .dcc-later, .dcc-link, .dcc-head-button, .dcc-drawer-head .btn { min-block-size: 44px; }
   .dcc-way { justify-content: center; min-inline-size: 44px; min-block-size: 44px; height: auto; }
 }
 @media (prefers-reduced-motion: reduce) { .dcc * { transition: none !important; } }

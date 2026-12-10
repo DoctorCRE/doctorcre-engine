@@ -1,6 +1,7 @@
 import { createRef, useEffect, useId, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
+import { type DocumentView, fileKind } from "./deal-client-portal.ts";
 import {
   type ClauseEmailDraftReceipt,
   createDealClauseCommentsClient,
@@ -890,6 +891,24 @@ function parsePage(value: unknown): Page {
   return { documents, next: typeof value.next_cursor === "string" ? value.next_cursor : null };
 }
 
+/** The drawn page a document card shows, marked with the file's type; the same picture as the filed files on Documents. */
+function DocumentThumb({ name }: { name: string }) {
+  const { kind, label } = fileKind(name);
+  return (
+    <span className="deal-doc-thumb" data-kind={kind} aria-hidden="true">
+      <span className="deal-doc-page">
+        <span className="deal-doc-type">{label}</span>
+        <span className="deal-doc-lines">
+          <i />
+          <i />
+          <i />
+          <i />
+        </span>
+      </span>
+    </span>
+  );
+}
+
 export function mountDealDocuments(
   element: Element,
   {
@@ -914,7 +933,8 @@ export function mountDealDocuments(
   let opened: Document | null = null;
   let openedButton: HTMLButtonElement | null = null;
   let search = "",
-    selection: TypeSelection = { kind: "all" };
+    selection: TypeSelection = { kind: "all" },
+    documentView: DocumentView = "grid";
   let searchInput: HTMLInputElement | null = null;
   function clearSelection() {
     search = "";
@@ -1060,10 +1080,30 @@ export function mountDealDocuments(
             )}
             {state.kind === "ready" && !state.page.documents.length && <p>No documents filed for this deal.</p>}
           </div>
+          {page && page.documents.length > 0 && (
+            <fieldset className="deal-doc-views">
+              <legend className="sr-only">Show documents as</legend>
+              {(["grid", "list"] as const).map((view) => (
+                <button
+                  key={view}
+                  className="btn btn-quiet"
+                  type="button"
+                  aria-pressed={documentView === view}
+                  onClick={() => {
+                    documentView = view;
+                    render();
+                  }}
+                >
+                  {view === "grid" ? "Grid" : "List"}
+                </button>
+              ))}
+            </fieldset>
+          )}
           {page && (
-            <ul className="deal-document-list">
+            <ul className="deal-document-list" data-document-view={documentView}>
               {matches.map((doc) => (
                 <li key={doc.id} data-document-id={doc.id} data-content-hash={doc.content_hash}>
+                  <DocumentThumb name={doc.display_name} />
                   <h3>{doc.display_name}</h3>
                   <p>
                     {doc.document_type || "Document"} · Stored{" "}

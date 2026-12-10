@@ -376,8 +376,8 @@ async function headingOrderViolations(page: Page) {
 for (const [path, width, height] of [
   ["/clients", 1440, 900],
   ["/clients", 390, 844],
-  ["/vendors", 1440, 900],
-  ["/vendors", 390, 844],
+  ["/vendors?all=true", 1440, 900],
+  ["/vendors?all=true", 390, 844],
 ] as const)
   test(`${path} group headings follow the page title without skipping a level at ${width}px`, async (t) => {
     const { page } = await openClients(t, width, height, { path });
@@ -385,7 +385,7 @@ for (const [path, width, height] of [
   });
 
 test("A vendor row on a phone names its relationship in words beside its shape", async (t) => {
-  const { page } = await openClients(t, 390, 844, { path: "/vendors" });
+  const { page } = await openClients(t, 390, 844, { path: "/vendors?all=true" });
   const row = page.locator(".record-row").first();
   const word = row.locator('[data-fact="Relationship"] .fact-value');
   assert.equal(await word.isVisible(), true, "the relationship word shows on the phone row");

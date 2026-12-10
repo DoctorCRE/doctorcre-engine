@@ -422,7 +422,7 @@ for (const [width, height] of [
       assert.equal(await page.getByText("Email follow-ups", { exact: true }).count(), 0, "no Email follow-ups heading");
       const suggestion = dialog.getByRole("listitem", { name: "Ask the landlord whether rent can start in March" });
       await suggestion.getByText("From Morgan's email, Tue, Nov 24 · For Dell · Due", { exact: false }).waitFor();
-      assert.deepEqual(await suggestion.getByRole("button").allTextContents(), ["Accept", "Edit", "Dismiss"]);
+      assert.deepEqual(await suggestion.getByRole("button").allTextContents(), ["Add step", "Edit", "Dismiss"]);
       const mail = suggestion.locator(".deal-suggestion-email");
       assert.deepEqual(await mail.locator("p").allTextContents(), [
         "From Morgan · Tue, Nov 24, 9:12 AM",
@@ -437,12 +437,16 @@ for (const [width, height] of [
       );
       const filing = dialog.getByRole("listitem", { name: "File Morgan's email" });
       assert.equal(await filing.locator(".deal-suggestion-email").count(), 0, "an email shows once");
-      assert.deepEqual(await filing.getByRole("button").allTextContents(), ["Accept", "Dismiss"], "only a step edits");
+      assert.deepEqual(
+        await filing.getByRole("button").allTextContents(),
+        ["File to this deal", "Dismiss"],
+        "only a step edits",
+      );
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       assert.ok(overflow <= 0, "no sideways page scroll");
     });
 
-test("Edit changes a suggestion's wording and date before Accept, and Mark done ends a step", async (t) => {
+test("Edit changes a suggestion's wording and date before Add step, and Mark done ends a step", async (t) => {
   const { page, dialog, writes } = await openDeal(t, { width: 1440, height: 772 }, "dark");
   const suggestion = dialog.getByRole("listitem", { name: "Ask the landlord whether rent can start in March" });
   assert.equal(await suggestion.getByLabel("Next step").isVisible(), false, "wording shows only after Edit");
@@ -452,7 +456,7 @@ test("Edit changes a suggestion's wording and date before Accept, and Mark done 
   assert.equal(await quickDates.count(), 1);
   await quickDates.getByRole("button", { name: "Next Monday" }).click();
   await suggestion.getByText("Monday, November 30, 2026", { exact: true }).waitFor();
-  await suggestion.getByRole("button", { name: "Accept" }).click();
+  await suggestion.getByRole("button", { name: "Add step" }).click();
   await suggestion.waitFor({ state: "detached" });
   await dialog.getByRole("listitem", { name: "File Morgan's email" }).getByRole("button", { name: "Dismiss" }).click();
   await dialog.getByText("No suggested steps.", { exact: true }).waitFor();
@@ -497,14 +501,14 @@ for (const [width, height] of [
     );
     assert.deepEqual(await titleBox(), before, "the title stays put");
     assert.deepEqual(await suggestion.locator(".deal-suggestion-buttons").getByRole("button").allTextContents(), [
-      "Accept",
+      "Add step",
       "Cancel",
       "Dismiss",
     ]);
     await wording.fill("Something else");
     await suggestion.getByRole("button", { name: "Cancel" }).click();
     assert.equal(await wording.isVisible(), false, "Cancel closes the editor");
-    assert.deepEqual(await suggestion.getByRole("button").allTextContents(), ["Accept", "Edit", "Dismiss"]);
+    assert.deepEqual(await suggestion.getByRole("button").allTextContents(), ["Add step", "Edit", "Dismiss"]);
     await suggestion.getByRole("button", { name: "Edit" }).click();
     assert.equal(
       await wording.inputValue(),
@@ -626,7 +630,7 @@ for (const [action, width] of [
     assert.equal(await filing.count(), 1);
     await suggestion.getByText(workflow.evidence, { exact: false }).waitFor();
     await suggestion.getByText("Due Thu, Dec 3, 2026", { exact: false }).waitFor();
-    assert.deepEqual(await suggestion.getByRole("button").allTextContents(), ["Accept", "Edit", "Dismiss"]);
+    assert.deepEqual(await suggestion.getByRole("button").allTextContents(), ["Add step", "Edit", "Dismiss"]);
 
     if (action === "edit and accept") {
       await suggestion.getByRole("button", { name: "Edit" }).click();
@@ -642,7 +646,7 @@ for (const [action, width] of [
       assert.deepEqual(writes, [], "editing alone does not save");
     }
 
-    await suggestion.getByRole("button", { name: action === "dismiss" ? "Dismiss" : "Accept" }).click();
+    await suggestion.getByRole("button", { name: action === "dismiss" ? "Dismiss" : "Add step" }).click();
     await suggestion.waitFor({ state: "detached" });
     assert.equal(await filing.count(), 1, "the email suggestion remains");
     assert.deepEqual(writes, [
@@ -702,7 +706,7 @@ test("separate email decisions with matching step wording keep their sources and
   assert.match((await morgan.textContent()) ?? "", /From Morgan's email, Tue, Nov 24.*Due Fri, Nov 27, 2026/);
   assert.match((await taylor.textContent()) ?? "", /From Taylor's email, Wed, Nov 25.*Due Fri, Dec 4, 2026/);
   await taylor.getByText("I attached the revised offer for your review.", { exact: true }).waitFor();
-  assert.deepEqual(await taylor.getByRole("button").allTextContents(), ["Accept", "Edit", "Dismiss"]);
+  assert.deepEqual(await taylor.getByRole("button").allTextContents(), ["Add step", "Edit", "Dismiss"]);
   await taylor.getByRole("button", { name: "Dismiss" }).click();
   await taylor.waitFor({ state: "detached" });
   assert.equal(await morgan.count(), 1);
@@ -846,6 +850,6 @@ test("An exact release link opens an authorized workflow proposal without a Home
   await page.goto(new URL(exact, page.url()).href);
   await page
     .getByRole("listitem", { name: workflow.what })
-    .getByRole("button", { name: "Accept" })
+    .getByRole("button", { name: "Add step" })
     .waitFor({ timeout: 5000 });
 });

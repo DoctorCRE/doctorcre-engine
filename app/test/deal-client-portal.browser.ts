@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir, readFile } from "node:fs/promises";
 import test, { type TestContext } from "node:test";
+import { expect } from "@playwright/test";
 import type { Locator, Page, Request as PlaywrightRequest } from "playwright";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
@@ -379,6 +380,65 @@ test("the client website opens unlocked and the portal copies its link and opens
   );
   await page.getByRole("button", { name: "Refresh deal", exact: true }).click();
   await portal.getByRole("button", { name: /^View as Example Updated Contact/ }).waitFor();
+});
+
+test("the portal shows its website as a preview card, Manage beside Client view, and shared files as picture cards", async (t) => {
+  for (const [width, height, theme] of [
+    [1440, 772, "dark"],
+    [1280, 640, "light"],
+    [390, 844, "light"],
+  ] as const)
+    await t.test(`${width} ${theme}`, async (t) => {
+      const { page } = await openPortal(t, { width, height, theme });
+      const website = page.getByRole("region", { name: "Website for Example Cedar Dental" });
+      const card = website.getByRole("button", {
+        name: "Open website share.example.test/example-cedar (opens in a new tab)",
+      });
+      await expect(card.locator(".deal-client-portal-site-shot")).toBeVisible();
+      await expect(card).toContainText("Example Cedar Dental website");
+      const views = page.getByRole("group", { name: "Manage the portal or see the client view" });
+      await expect(views.getByRole("button")).toHaveText(["Manage", "Client view"]);
+      await expect(views.getByRole("button", { name: "Manage" })).toHaveAttribute("aria-pressed", "true");
+
+      await views.getByRole("button", { name: "Client view" }).click();
+      const client = page.getByRole("region", { name: "Client view" });
+      await expect(client.getByText("Nothing shared yet.", { exact: true })).toBeVisible();
+
+      const file = "00000000-0000-4000-8000-00000000f171";
+      await page.route("**/client-portal/sharing/state", (route) =>
+        route.fulfill({
+          json: {
+            portal_url: `${clientPortal}/deals/${dealId}`,
+            contacts: [],
+            releases: [
+              { id: "r1", kind: "document_version", subject_id: file },
+              { id: "r2", kind: "critical_date", subject_id: "d1" },
+            ],
+            shareable: [
+              { kind: "document_version", subject_id: file, label: "Example floor plan.pdf", due_on: null },
+              { kind: "critical_date", subject_id: "d1", label: "Example lease signing", due_on: "2026-12-15" },
+              { kind: "next_step", subject_id: "s1", label: "Example private step", due_on: null },
+            ],
+          },
+        }),
+      );
+      await views.getByRole("button", { name: "Manage" }).click();
+      await views.getByRole("button", { name: "Client view" }).click();
+      const files = client.locator('[data-document-list="portal-shared"]');
+      await expect(files).toHaveAttribute("data-document-view", "grid");
+      await expect(files.locator(".deal-doc-thumb[data-kind='pdf']")).toBeVisible();
+      await expect(files.getByRole("link", { name: "Example floor plan.pdf" })).toHaveAttribute(
+        "href",
+        `/api/engine/documents/${file}`,
+      );
+      await expect(client.getByText("Date: Example lease signing · 2026-12-15")).toBeVisible();
+      await expect(client.getByText("Example private step")).toHaveCount(0);
+      await page.screenshot({ path: `${shots}/portal-shared-${width}-${theme}.png` });
+      await client.getByRole("group", { name: "Show documents as" }).getByRole("button", { name: "List" }).click();
+      await expect(files).toHaveAttribute("data-document-view", "list");
+      await expect(files.locator(".deal-doc-thumb")).toBeHidden();
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    });
 });
 
 test("a deal with no client website says so in one line", async (t) => {

@@ -21,8 +21,12 @@ function directoryRead(url, state, viewer, namespace) {
   const match=url.pathname.match(/^\/api\/v1\/business\/(clients|vendors)(?:\/([^/]+))?$/);
   if(!match)return null;
   const [,dataset,id]=match;
+  if(dataset==='vendors'&&id==='summary')return json(directoryFixture(url.href));
   const fixtureUrl=new URL(`/api/v1/business/${dataset}`,url);
-  const all=state.variant==='empty'?[]:Array.from({length:3},(_,i)=>directoryFixture(`${fixtureUrl}?page=${i+1}`).rows).flat();
+  // Like the engine, a vendor category or a markets read answers every vendor in one page.
+  const whole=dataset==='vendors'&&!id&&['category','no_category','markets'].some(key=>url.searchParams.get(key));
+  if(whole)fixtureUrl.searchParams.set('markets','true');
+  const all=state.variant==='empty'?[]:Array.from({length:3},(_,i)=>directoryFixture(`${fixtureUrl}${whole?'&':'?'}page=${i+1}`).rows).flat();
   if(id) {
     if(!all.some(row=>row.id===id))return json({error:'record_not_found'},404);
     const payload=directoryFixture(url.href);
@@ -42,8 +46,9 @@ function directoryRead(url, state, viewer, namespace) {
   const sortField=query.sort==='recent'?'updated_at':query.sort.startsWith('last_deal')?'last_deal_at':query.sort;
   const descending=query.sort==='recent'||query.sort==='last_deal_desc';
   rows.sort((a,b)=>(descending?-1:1)*String(a[sortField]||'').localeCompare(String(b[sortField]||''))||a.name.localeCompare(b.name));
-  payload.viewer=viewer;payload.total=rows.length;payload.page_count=Math.max(1,Math.ceil(rows.length/PAGE_SIZE));payload.out_of_range=query.page>payload.page_count;
-  payload.rows=rows.slice((query.page-1)*PAGE_SIZE,query.page*PAGE_SIZE).map(row=>({...row,owned_by_viewer:row.owner_label.toLowerCase()===viewer}));
+  const size=whole?Math.max(rows.length,1):PAGE_SIZE;
+  payload.viewer=viewer;payload.total=rows.length;payload.page_size=size;payload.page_count=Math.max(1,Math.ceil(rows.length/size));payload.out_of_range=query.page>payload.page_count;
+  payload.rows=rows.slice((query.page-1)*size,query.page*size).map(row=>({...row,owned_by_viewer:row.owner_label.toLowerCase()===viewer}));
   payload.facets=dataset==='clients'?{statuses:[{slug:'active',label:'Active'}],types:[{slug:'practice',label:'Practice'}]}:{categories:[{slug:'banker',label:'Banking'},{slug:'architect',label:'Architecture'}],stages:[{slug:'warm',label:'Warm'}],dispositions:[{slug:'active',label:'Active'}],territories:[{slug:'Demo North',label:'Demo North'},{slug:'Demo South',label:'Demo South'}]};
   payload.source.correlation_id=`synthetic-${namespace}-${dataset}`;
   return json(payload);

@@ -1130,7 +1130,7 @@ for (const width of [1440, 390]) {
     let renamed: string | null = null;
     let denyStatus: number | null = null;
     let detailReads = 0;
-    const page = await open(t, "/vendors", {
+    const page = await open(t, "/vendors?all=true", {
       width,
       before: async (page) => {
         await useMacShortcuts(page);
@@ -1194,7 +1194,7 @@ for (const width of [1440, 390]) {
     await page.getByRole("button", { name: "People worth meeting", exact: true }).click();
     assert.equal(await reopenBtn.count(), 0, "hidden on another host view");
     assert.equal(await dispatchReopenShortcut(page), false, "suppressed on another host view");
-    await page.getByRole("group", { name: "Views" }).getByRole("button", { name: "All", exact: true }).click();
+    await page.getByRole("group", { name: "Views" }).getByRole("button", { name: "Categories", exact: true }).click();
 
     // Fresh read on keyboard reopen: shows updated live data and moves focus to title.
     renamed = "Renamed Synthetic Vendor B";
