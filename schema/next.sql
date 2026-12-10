@@ -3920,7 +3920,8 @@ create trigger sync_deal_invoice_on_delete before delete on commission_payment
 	for each row when (old.invoiced_on is not null) execute function sync_deal_invoice();
 
 create function invoice_name(value text) returns text
-language sql immutable return lower(regexp_replace(btrim(value), '\s+', ' ', 'g'));
+language sql immutable
+return lower(translate(regexp_replace(btrim(value), '\s+', ' ', 'g'), U&'\2010\2011\2012\2013\2014\2015\2212', '-------'));
 
 create function invoice_email_target(evidence invoice_email)
 returns table (deal_id uuid, payment_id uuid)

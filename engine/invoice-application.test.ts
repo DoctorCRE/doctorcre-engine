@@ -47,9 +47,12 @@ async function addInvoice(
 	);
 }
 
-async function fixture(phase: "closing" | "closed" = "closing") {
+async function fixture(
+	phase: "closing" | "closed" = "closing",
+	names = { deal: "Example Deal", invoice: "example deal" },
+) {
 	const [deal, payment, invoice] = [randomUUID(), randomUUID(), randomUUID()];
-	const name = `Example Deal ${deal}`;
+	const name = `${names.deal} ${deal}`;
 	await db.query("begin; select set_config('engine.job', 'old_system', true)");
 	await db.query(
 		"insert into deal (id, name, owner_user_id) values ($1, $2, $3)",
@@ -70,7 +73,7 @@ async function fixture(phase: "closing" | "closed" = "closing") {
 		"insert into commission_payment (id, deal_id, amount) values ($1, $2, 1000)",
 		[payment, deal],
 	);
-	await addInvoice(invoice, name.toLowerCase());
+	await addInvoice(invoice, `${names.invoice} ${deal}`);
 	await db.query("commit");
 	return { deal, payment, invoice, name };
 }
@@ -343,6 +346,39 @@ test("an invoice applied by a partner has no automatic phase receipt", async () 
 		phase: "closed",
 		phase_change: null,
 	});
+});
+
+test("a partner finds and applies a held invoice across deal name dash variants", async () => {
+	const { deal, payment, invoice } = await fixture("closing", {
+		deal: "Example–Deal",
+		invoice: "example-deal",
+	});
+	const path = `deals/${deal}/held-invoices`;
+	const held: unknown = await readDeals(path);
+	assert.partialDeepStrictEqual(held, { invoices: [{ invoice_id: invoice }] });
+	assert.ok(isArguments(held) && Array.isArray(held.payments));
+	const selected = held.payments.find(
+		(row: unknown) => isArguments(row) && row.payment_id === payment,
+	);
+	assert.ok(isArguments(selected) && isChangeId(selected.base_version));
+	const [status, receipt] = await save(user, `${path}/${invoice}/apply`, {
+		...key(),
+		payment_id: payment,
+		base_version: selected.base_version,
+	});
+	assert.equal(status, 200);
+	assert.partialDeepStrictEqual(receipt, {
+		invoice_id: invoice,
+		deal_id: deal,
+		payment_id: payment,
+		status: "applied",
+	});
+	assert.partialDeepStrictEqual(await records(deal, payment), {
+		invoiced_on: invoiceDate,
+	});
+	const remaining: unknown = await readDeals(path);
+	assert.ok(isArguments(remaining));
+	assert.deepEqual(remaining.invoices, []);
 });
 
 test("an invoice for an already closed deal has no automatic phase receipt", async () => {
