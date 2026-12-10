@@ -110,7 +110,7 @@
 .rel-arrow { fill: var(--fg-3); }
 .rel-arrow-active { fill: var(--fg-2); }
 .rel-edge.is-active { stroke: var(--fg-2); }
-.rel-edge.is-active[marker-end] { marker-end: url(#relationshipArrowActive); }
+.rel-edge.is-active:not([data-edge="introducer"]) { marker-end: url(#relationshipArrowActive); }
 /* With a record selected, everything not linked to it steps back. */
 .rel-canvas svg[data-focused] .rel-node:not(.is-near) { opacity: .25; }
 .rel-canvas svg[data-focused] :is(.rel-edge, .rel-edge-halo):not(.is-active) { opacity: .25; }

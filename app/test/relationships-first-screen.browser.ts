@@ -334,3 +334,50 @@ test("vendor cards on the map read as their type and city; clients stay Client",
     /, Lender · Demo City$/,
   );
 });
+
+test("selecting a record whose arrowhead merged still highlights its own arrowhead", async (t) => {
+  const page = await openRelationships(t, 1440, 900, 0, "", (network) => {
+    const [template] = network.edges;
+    if (!template) throw Error("the fixture has no edges");
+    network.edges = [
+      ...network.edges,
+      { ...template, id: "demo-merged-arrow-1", from: "party:demo-build", to: "party:demo-lead", kind: "referred" },
+      {
+        ...template,
+        id: "demo-merged-arrow-2",
+        from: "party:demo-build",
+        to: "party:demo-lead",
+        kind: "can_introduce",
+      },
+      { ...template, id: "demo-merged-arrow-3", from: "party:demo-build", to: "party:demo-lead", kind: "introduced" },
+    ];
+    return network;
+  });
+  await page.locator('#networkCanvas [data-node="party:demo-build"]').waitFor();
+  await page.locator('#networkCanvas [data-node="party:demo-build"]').click();
+  await page.locator('#networkCanvas [data-node="party:demo-build"].is-selected').waitFor();
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll<SVGPathElement>("#networkCanvas path.rel-edge.is-active")].some(
+      (path) => path.dataset.edge !== "introducer" && !path.hasAttribute("marker-end"),
+    ),
+  );
+  const marker = await page.evaluate(() => {
+    const actives = [...document.querySelectorAll<SVGPathElement>("#networkCanvas path.rel-edge.is-active")];
+    const merged = actives.find((path) => path.dataset.edge !== "introducer" && !path.hasAttribute("marker-end"));
+    const intro = document.querySelector<SVGPathElement>(
+      '#networkCanvas path.rel-edge.is-active[data-edge="introducer"]',
+    );
+    return {
+      activeCount: actives.length,
+      found: Boolean(merged),
+      activeMarker: merged ? getComputedStyle(merged).getPropertyValue("marker-end") : "",
+      introMarker: intro ? getComputedStyle(intro).getPropertyValue("marker-end") : "none",
+    };
+  });
+  assert.match(
+    marker.activeMarker,
+    /relationshipArrowActive/,
+    `selected merged link restores active arrowhead (${JSON.stringify(marker)})`,
+  );
+  assert.equal(marker.introMarker, "none", "introducer link stays without an arrowhead");
+});
