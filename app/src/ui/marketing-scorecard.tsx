@@ -235,12 +235,6 @@ function PaidSection({ read, reload }: { read: Read<PaidScorecard>; reload: () =
   return (
     <section className="marketing-scroll marketing-score-paid" aria-label="Paid ads this month">
       <h2>Paid ads this month</h2>
-      {hub_views !== undefined && (
-        <dl className="v2-pane-facts marketing-facts" aria-label="Hub traffic">
-          <dt>Hub views</dt>
-          <dd>{count.format(hub_views)}</dd>
-        </dl>
-      )}
       <div
         className="marketing-ad-fields"
         style={{ gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 12rem), 1fr))" }}
@@ -257,6 +251,12 @@ function PaidSection({ read, reload }: { read: Read<PaidScorecard>; reload: () =
         <div>
           <h3>Organic</h3>
           <dl className="v2-pane-facts marketing-facts" aria-label="Organic results">
+            {hub_views !== undefined && (
+              <>
+                <dt>Hub views</dt>
+                <dd>{count.format(hub_views)}</dd>
+              </>
+            )}
             <dt>Human clicks</dt>
             <dd>{count.format(organic.human_clicks)}</dd>
             <dt>Leads</dt>

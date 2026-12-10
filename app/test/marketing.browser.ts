@@ -2860,6 +2860,8 @@ test("Scorecard shows paid and organic results for the current Central month bel
   await page.clock.setFixedTime(new Date("2027-01-01T03:00:00Z"));
   const openScorecard = () => page.getByRole("tab", { name: "Scorecard", exact: true }).click();
   const results = page.getByRole("region", { name: "Paid ads this month" });
+  const paid = results.getByLabel("Paid results");
+  const organic = results.getByLabel("Organic results");
   const lastWeek = page.getByRole("region", { name: "Last week" });
   await Promise.all([
     page.waitForResponse((response) => response.url().includes(`${adsPath}/scorecard`)),
@@ -2872,7 +2874,9 @@ test("Scorecard shows paid and organic results for the current Central month bel
   await page.clock.setFixedTime(now);
   engine.paidScorecard.hub_views = 184;
   await page.reload();
-  await results.getByLabel("Hub traffic").getByText("184", { exact: true }).waitFor();
+  await organic.getByText("184", { exact: true }).waitFor();
+  assert.deepEqual((await organic.locator("dt").allTextContents()).slice(0, 2), ["Hub views", "Human clicks"]);
+  assert.equal(await paid.getByText("Hub views", { exact: true }).count(), 0);
 
   engine.paidScorecard.ceiling_cents = 100000;
   await page.reload();
@@ -2908,13 +2912,9 @@ test("Scorecard shows paid and organic results for the current Central month bel
   for (const number of ["18,200", "240", "190", "4", "$37.50", "210", "3", "135", "$75.00", "162"]) {
     await results.getByText(number, { exact: true }).first().waitFor();
   }
-  const organic = results.getByLabel("Organic results");
   await organic.getByText("—", { exact: true }).waitFor();
   assert.equal(await organic.evaluate((dl) => getComputedStyle(dl).display), "grid");
-  const [paidBox, organicBox] = await Promise.all([
-    results.getByLabel("Paid results").boundingBox(),
-    organic.boundingBox(),
-  ]);
+  const [paidBox, organicBox] = await Promise.all([paid.boundingBox(), organic.boundingBox()]);
   assert.ok(paidBox && organicBox && organicBox.x > paidBox.x);
   const rows = results.getByRole("list", { name: "Ad results" }).getByRole("listitem");
   assert.equal(await rows.count(), 2);
