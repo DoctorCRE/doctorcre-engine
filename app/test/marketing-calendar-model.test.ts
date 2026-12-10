@@ -6,6 +6,7 @@ import {
   calendarDays,
   captionDiff,
   firstWaiting,
+  postFocus,
   resolveQueueView,
   weekRange,
 } from "../src/ui/marketing-calendar-model.ts";
@@ -98,6 +99,20 @@ test("the week stepper names the week's first and last day, with both months whe
   assert.equal(weekRange("2026-12-07"), "Dec 7–13");
   assert.equal(weekRange("2026-11-30"), "Nov 30–Dec 6");
   assert.equal(weekRange("2026-12-28"), "Dec 28–Jan 3");
+});
+
+test("each live post has exactly one of three statuses, and a scheduled post without approval still needs it", () => {
+  const paused = "2026-12-08T08:00:00Z";
+  const cases: [Parameters<typeof postFocus>[0], ReturnType<typeof postFocus>][] = [
+    [{ status: "drafted" }, "review"],
+    [{ status: "scheduled", approved_latest: false }, "review"],
+    [{ status: "scheduled", approved_latest: true, paused_at: paused }, "review"],
+    [{ status: "scheduled", approved_latest: true }, "approved"],
+    [{ status: "published", approved_latest: true }, "published"],
+    [{ status: "cancelled", paused_at: paused }, undefined],
+    [{ status: "failed" }, undefined],
+  ];
+  for (const [post, focus] of cases) assert.equal(postFocus(post), focus, JSON.stringify(post));
 });
 
 test("arrival selects the earliest drafted post the reader may approve, never a held or read-only one", () => {

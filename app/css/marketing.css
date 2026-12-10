@@ -229,8 +229,19 @@ dialog.marketing-sheet { grid-template-rows: minmax(0, 1fr); }
 .marketing-template-frame iframe { position: absolute; inset-block-start: 0; inset-inline-start: 0; inline-size: 1080px; block-size: 1350px; border: 0; transform-origin: 0 0; pointer-events: none; }
 .marketing-template-tile { display: grid; place-items: center; color: var(--fg-2); font-size: var(--font-size-small); }
 
-.marketing-scorecard { display: grid; flex: 1; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); align-content: start; gap: var(--space-5); min-block-size: 0; overflow: auto; padding: var(--space-4) var(--space-5); }
-.marketing-scorecard > .marketing-scroll { overflow: visible; padding: 0; }
+/* Scorecard: the week's numbers and the channel rankings span the width; the rest pair up in wide columns. */
+.marketing-scorecard { display: grid; flex: 1; grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr)); align-content: start; gap: var(--space-6) var(--space-5); min-block-size: 0; overflow: auto; padding: var(--space-4) var(--space-5); }
+/* Each section keeps its full height, so a short window scrolls the Scorecard instead of squeezing a row until its list runs into the next section; long words wrap inside it. */
+.marketing-scorecard > .marketing-scroll { min-block-size: auto; min-inline-size: 0; overflow: visible; padding: 0; overflow-wrap: anywhere; }
+.marketing-scorecard > :is(.marketing-score-week, .marketing-score-channels) { grid-column: 1 / -1; }
+.marketing-rows > li { min-inline-size: 0; overflow-wrap: anywhere; }
+.marketing-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 176px), 1fr)); gap: var(--space-3) var(--space-5); }
+.marketing-stats dt { color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); }
+.marketing-stats dd { margin: 0; font-weight: var(--font-weight-medium); }
+.marketing-score-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: var(--space-4) var(--space-5); }
+.marketing-score-grid > article { min-inline-size: 0; }
+.marketing-score-cold details > summary { min-block-size: 28px; color: var(--fg-2); cursor: pointer; }
+.marketing-score-cold details > p { padding-block: var(--space-1) var(--space-2); }
 .marketing-scorecard h2, .marketing-brain h2 { margin-block-end: var(--space-2); font-size: var(--font-size-body); font-weight: var(--font-weight-medium); }
 .marketing-share { display: block; block-size: 4px; border-radius: var(--radius-round); background-color: var(--fill); overflow: hidden; }
 .marketing-share > span { display: block; block-size: 100%; background-color: var(--data-1); }

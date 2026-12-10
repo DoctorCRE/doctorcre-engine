@@ -37,7 +37,14 @@ const phoneSizes = [
   { width: 844, height: 390 },
 ];
 
-async function stubMarketing(app: App, browser: Browser) {
+async function stubMarketing(
+  app: App,
+  browser: Browser,
+  {
+    queue = marketingQueue,
+    brief = marketingBrief,
+  }: { queue?: typeof marketingQueue; brief?: typeof marketingBrief } = {},
+) {
   const origin = new URL(app.baseUrl ?? "").origin;
   await browser.route(new RegExp(`^${origin}/api/engine/marketing/`), (route) => {
     const url = new URL(route.request.url);
@@ -46,11 +53,11 @@ async function stubMarketing(app: App, browser: Browser) {
       return route.fulfill({
         json:
           url.searchParams.get("week") === marketingWeek
-            ? marketingQueue
-            : { ...marketingQueue, week_start: url.searchParams.get("week"), posts: [], linkedin_day_7: [] },
+            ? queue
+            : { ...queue, week_start: url.searchParams.get("week"), posts: [], linkedin_day_7: [] },
       });
     if (path === marketingPaths.syncs) return route.fulfill({ json: marketingSyncs });
-    if (path === marketingPaths.week) return route.fulfill({ json: marketingBrief });
+    if (path === marketingPaths.week) return route.fulfill({ json: brief });
     if (path === marketingPaths.brain) return route.fulfill({ json: marketingBrain });
     if (path === marketingPaths.templates) return route.fulfill({ json: marketingTemplates });
     if (path === marketingPaths.scorecard) return route.fulfill({ json: marketingScorecard });
@@ -117,6 +124,93 @@ for (const [state, query, opens] of computerStates)
       await expect(browser.locator('[aria-label="Week summary"]')).toBeVisible();
     }
   });
+
+/** A busy month: an X account with a long handle and two dozen audiences without a post. */
+const busyQueue = {
+  ...marketingQueue,
+  accounts: [
+    ...marketingQueue.accounts,
+    ...marketingQueue.accounts.slice(0, 1).map((account) => ({
+      ...account,
+      id: "00000000-0000-4000-8000-000000000917",
+      platform: "x",
+      handle: "demo-avery-x-account-with-a-very-long-handle-for-wrapping",
+    })),
+  ],
+};
+const busyBrief = {
+  ...marketingBrief,
+  cold: {
+    practice_types: Array.from({ length: 10 }, (_, index) => `demo_practice_type_${index + 1}`),
+    practice_stages: Array.from({ length: 5 }, (_, index) => `demo_stage_${index + 1}`),
+    markets: Array.from({ length: 10 }, (_, index) => ({
+      id: `00000000-0000-4000-8000-0000000009${String(60 + index)}`,
+      name: `Demo Market ${index + 1}`,
+    })),
+  },
+};
+
+test("Marketing Scorecard sections never overlap or spill into each other", spatial, async ({ app, browser }) => {
+  await stubMarketing(app, browser, { queue: busyQueue, brief: busyBrief });
+  const sizes = (await isPhone(browser))
+    ? [{ width: 390, height: 844 }]
+    : [
+        { width: 1280, height: 640 },
+        { width: 1440, height: 900 },
+        { width: 1920, height: 1080 },
+      ];
+  for (const viewport of sizes) {
+    await browser.setViewport(viewport);
+    await openMarketing(app, browser, "tab=scorecard");
+    await expect(browser.locator('.marketing-scorecard [aria-label="Cold audiences"]')).toBeVisible();
+    for (const summary of await browser.locator(".marketing-score-cold summary").all()) await summary.click();
+    await settled(browser);
+    const layout = await browser.evaluate(() => {
+      const sections = [...document.querySelectorAll(".marketing-scorecard > section")];
+      const boxes = sections.map((node) => ({
+        name: node.getAttribute("aria-label"),
+        box: node.getBoundingClientRect(),
+      }));
+      const overlaps = boxes.flatMap((a, index) =>
+        boxes
+          .slice(index + 1)
+          .filter(
+            (b) =>
+              a.box.left < b.box.right - 1 &&
+              b.box.left < a.box.right - 1 &&
+              a.box.top < b.box.bottom - 1 &&
+              b.box.top < a.box.bottom - 1,
+          )
+          .map((b) => `${a.name} × ${b.name}`),
+      );
+      const spills = boxes.flatMap(({ name, box }, index) =>
+        [...(sections[index]?.querySelectorAll("*") ?? [])]
+          .filter((node) => node.checkVisibility())
+          .map((node) => node.getBoundingClientRect())
+          .filter(
+            (rect) =>
+              rect.width > 0 &&
+              (rect.left < box.left - 1 ||
+                rect.right > box.right + 1 ||
+                rect.top < box.top - 1 ||
+                rect.bottom > box.bottom + 1),
+          )
+          .map(() => name),
+      );
+      return {
+        overlaps,
+        spills: [...new Set(spills)],
+        sideways: document.documentElement.scrollWidth - innerWidth,
+        sections: boxes.map(({ name }) => name),
+      };
+    });
+    const report = `Scorecard ${viewport.width}x${viewport.height}: ${JSON.stringify(layout)}`;
+    expect(layout.sections.slice(0, 2), report).toEqual(["Last week", "Channel rankings"]);
+    expect(layout.overlaps, report).toEqual([]);
+    expect(layout.spills, report).toEqual([]);
+    expect(layout.sideways, report).toBeLessThanOrEqual(0);
+  }
+});
 
 /** Gives the stubbed Reel its 9:16 shape, then turns on Safe zones and the Feed preview. */
 async function reviewReel(browser: Browser) {

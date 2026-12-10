@@ -3,16 +3,20 @@ import type { QueuePost } from "./marketing.tsx";
 
 export type QueueView = { mode: "calendar"; canonical: null } | { mode: "list"; canonical: "list" };
 export type DiffRun = { kind: "same" | "added" | "removed"; text: string };
-export type QueueFocus = "all" | "review" | "held" | "approved";
+export type QueueFocus = "all" | "review" | "approved" | "published";
 type QueueState = { status: string } & Partial<Pick<QueuePost, "paused_at" | "approved_latest" | "visual_revisions">>;
 
 export const openRevisions = (post: QueueState) =>
   post.visual_revisions?.filter(({ status }) => status === "open") ?? [];
 
+/** A paused post or one with an open image revision cannot go live until a partner acts on it. */
+export const isHeld = (post: QueueState) => Boolean(openRevisions(post).length || post.paused_at);
+
+/** Each live post falls in exactly one status: it needs approval, it is approved to go live, or it went live. */
 export function postFocus(post: QueueState): Exclude<QueueFocus, "all"> | undefined {
-  if (openRevisions(post).length || post.paused_at) return "held";
-  if (post.status === "drafted") return "review";
-  if (post.status === "scheduled" && post.approved_latest) return "approved";
+  if (post.status === "published") return "published";
+  if (post.status !== "drafted" && post.status !== "scheduled") return;
+  return post.status === "scheduled" && post.approved_latest && !isHeld(post) ? "approved" : "review";
 }
 
 type Timed = Pick<QueuePost, "id" | "scheduled_at">;
@@ -20,9 +24,11 @@ type Timed = Pick<QueuePost, "id" | "scheduled_at">;
 export const byScheduledTime = (a: Timed, b: Timed) =>
   Date.parse(a.scheduled_at) - Date.parse(b.scheduled_at) || a.id.localeCompare(b.id);
 
-/** The earliest post its reader may approve that still waits for review. */
+/** The earliest post its reader may approve now; a held post waits on its revision or resume first. */
 export function firstWaiting<T extends QueueState & Timed & Pick<QueuePost, "can_review">>(posts: T[]): T | undefined {
-  return posts.filter((post) => post.can_review && postFocus(post) === "review").sort(byScheduledTime)[0];
+  return posts
+    .filter((post) => post.can_review && postFocus(post) === "review" && !isHeld(post))
+    .sort(byScheduledTime)[0];
 }
 
 const monthDay = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" });

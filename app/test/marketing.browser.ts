@@ -507,6 +507,7 @@ function freshEngine(): Engine {
         scheduled_at: "2026-12-04T18:00:00+00:00",
         approval_mode: "explicit_required",
         approval_reasons: ["video"],
+        approved_latest: true,
         text: { version: 2, body: "Example approved video caption." },
       }),
       post(3, {
@@ -893,7 +894,7 @@ const paneButtons = (page: Page) =>
     .getByRole("button")
     .evaluateAll((buttons) => buttons.map((button) => button.textContent?.trim() || button.getAttribute("aria-label")));
 const band = (page: Page) => page.getByRole("group", { name: "Marketing controls" });
-const reviewFilter = (page: Page) => band(page).getByRole("button", { name: /^\d+ needs? review$/ });
+const reviewFilter = (page: Page) => band(page).getByRole("button", { name: /^\d+ needs? approval$/ });
 const toast = (page: Page) => page.locator("#toast");
 async function filterBy(page: Page, name: string) {
   await band(page).getByRole("button", { name: "Filter", exact: true }).click();
@@ -905,7 +906,7 @@ for (const layout of viewports) {
     const engine = freshEngine();
     const page = await openMarketing(t, layout, engine);
     await queueRow(page, /Example post 1 for/).click();
-    await detail(page).getByText("Needs review", { exact: true }).waitFor();
+    await detail(page).getByText("Needs approval", { exact: true }).waitFor();
     const preview = detail(page).getByRole("img", { name: "Slide 1", exact: true });
     await preview.waitFor();
     assert.equal(await preview.getAttribute("src"), previewPath);
@@ -934,7 +935,7 @@ for (const layout of viewports) {
 
     // Undo saves the same words as a new, unapproved version and brings the post back.
     await toast(page).getByRole("button", { name: "Undo", exact: true }).click();
-    await detail(page).getByText("Needs review", { exact: true }).waitFor();
+    await detail(page).getByText("Needs approval", { exact: true }).waitFor();
     assert.equal(param(page, "post"), id(1));
     assert.equal(engine.writes[1]?.path, `/api/engine/marketing/posts/${id(1)}/text`);
     assert.deepEqual(
@@ -988,11 +989,11 @@ for (const layout of viewports) {
     const engine = freshEngine();
     const page = await openMarketing(t, layout, engine);
     await queueRow(page, /Instagram/).click();
-    await detail(page).getByText("Scheduled", { exact: true }).waitFor();
+    await detail(page).getByText("Approved", { exact: true }).waitFor();
     await detail(page).getByRole("button", { name: "Edit", exact: true }).click();
     await detail(page).getByLabel("Caption").fill("Example approved video caption, shorter.");
     await detail(page).getByRole("button", { name: "Save draft", exact: true }).click();
-    await detail(page).getByText("Needs review", { exact: true }).waitFor();
+    await detail(page).getByText("Needs approval", { exact: true }).waitFor();
     assert.deepEqual(
       { ...engine.writes[0]?.body, idempotency_key: "key" },
       { idempotency_key: "key", base_version: 2, body: "Example approved video caption, shorter." },
@@ -1058,7 +1059,7 @@ for (const layout of viewports) {
     const page = await openMarketing(t, layout, engine);
     const switcher = page.getByRole("group", { name: "Partner view" });
     const choose = (name: string) => switcher.getByRole("button", { name, exact: true }).click();
-    const tab = (name: string) => page.getByRole("tab", { name, exact: true }).click();
+    const tab = (name: string) => openView(page, name);
     await queueRow(page, /Example post 1 for/).click();
     await detail(page).getByRole("button", { name: "Approve", exact: true }).waitFor();
     await page.keyboard.press("Escape");
@@ -1197,9 +1198,9 @@ for (const layout of viewports) {
     engine.socialAccounts = engine.socialAccounts.filter(({ connection }) => connection.state !== "expired");
     const page = await openMarketing(t, layout, engine);
     await band(page).getByText("LinkedIn sync stopped", { exact: true }).waitFor();
-    await page.getByRole("tab", { name: "LinkedIn day 7", exact: true }).click();
+    await openView(page, "LinkedIn day 7");
     await page
-      .getByText("LinkedIn's page changed, so the Chrome sync stopped (page changed).", { exact: true })
+      .getByText("LinkedIn changed its layout, so the LinkedIn stats pull stopped (page changed).", { exact: true })
       .waitFor();
   });
 
@@ -1209,9 +1210,12 @@ for (const layout of viewports) {
     const page = await openMarketing(t, layout, engine, "tab=scorecard");
     await page.getByText("1 of 2 published posts", { exact: true }).waitFor();
     await page.getByText("Photo set", { exact: true }).waitFor();
-    await page.getByText("Orthodontics, Startup, Harbor City", { exact: true }).waitFor();
+    const cold = page.getByRole("region", { name: "Cold audiences" });
+    await cold.getByText("3 audiences had no post in the last four weeks.", { exact: true }).waitFor();
+    await cold.getByText("Markets (1)", { exact: true }).click();
+    await cold.getByText("Harbor City", { exact: true }).waitFor();
     assert.equal(await page.getByRole("region", { name: "Proposed lessons" }).count(), 0, "lessons left Scorecard");
-    await page.getByRole("tab", { name: "Brain & voice", exact: true }).click();
+    await openView(page, "Brain & voice");
     const proposal = page.getByRole("listitem", { name: lesson.title });
     await proposal.getByRole("button", { name: "Approve", exact: true }).click();
     await page.getByText("Approved.", { exact: true }).waitFor();
@@ -1298,7 +1302,7 @@ const lowContrast = (page: Page) =>
 function controlRoomEngine() {
   const engine = freshEngine();
   engine.posts.push(
-    post(5, { social_account_id: id(99), account_handle: "example-company", owner: company }),
+    post(5, { social_account_id: id(99), account_handle: "example-company", owner: company, approved_latest: true }),
     post(6, {
       status: "drafted",
       approval_mode: "explicit_required",
@@ -1336,6 +1340,7 @@ function controlRoomEngine() {
       social_account_id: id(100),
       account_handle: "example-instagram-a",
       scheduled_at: "2026-12-05T15:00:00+00:00",
+      approved_latest: true,
       media: [{ position: 1, document_id: id(12), media_type: "application/pdf", filename: "example-guide.pdf" }],
     }),
   );
@@ -1354,7 +1359,7 @@ for (const layout of viewports) {
     const engine = controlRoomEngine();
     const page = await openMarketing(t, layout, engine, "");
     const docked = layout.viewport.width >= 1024;
-    await reviewFilter(page).getByText("2 need review", { exact: true }).waitFor();
+    await reviewFilter(page).getByText("2 need approval", { exact: true }).waitFor();
     await band(page).getByText("1 account needs sign-in", { exact: true }).waitFor();
     assert.equal(await page.getByRole("region", { name: "Your status" }).count(), 0, "no KPI band");
     if (docked) {
@@ -1371,7 +1376,7 @@ for (const layout of viewports) {
       await workspace(page).waitFor({ state: "detached" });
     } else assert.equal(param(page, "post"), null, "a phone opens on the agenda");
     const week = docked ? summary(page) : page.getByRole("region", { name: "Week summary" });
-    await week.getByText("2 posts wait for review", { exact: true }).waitFor();
+    await week.getByText("2 posts need approval", { exact: true }).waitFor();
     await week.getByText("3 of 3", { exact: true }).waitFor();
     await week.getByText("Current", { exact: true }).waitFor();
     await week.getByRole("button", { name: "Thu 9:00 AM · LinkedIn · example-company", exact: true }).click();
@@ -1381,7 +1386,7 @@ for (const layout of viewports) {
     await workspace(page).waitFor({ state: "detached" });
 
     await reviewFilter(page).click();
-    await band(page).getByRole("button", { name: "2 need review", exact: true, pressed: true }).waitFor();
+    await band(page).getByRole("button", { name: "2 need approval", exact: true, pressed: true }).waitFor();
     await card(page, /Example post 6 for/).waitFor();
     assert.equal(await card(page, /Example post [257] for/).count(), 0);
     await reviewFilter(page).click();
@@ -1389,7 +1394,7 @@ for (const layout of viewports) {
 
     await partnerButton(page, ownerB.name).click();
     await band(page).getByText("LinkedIn sync needs sign-in", { exact: true }).waitFor();
-    await page.getByRole("tab", { name: "LinkedIn day 7", exact: true }).click();
+    await openView(page, "LinkedIn day 7");
     await page
       .getByText(`${ownerB.name}'s LinkedIn sync needs a sign-in on the office Mac.`, { exact: true })
       .waitFor();
@@ -1397,14 +1402,16 @@ for (const layout of viewports) {
     await partnerButton(page, ownerC.name).click();
     await band(page).getByText("LinkedIn sync stopped", { exact: true }).waitFor();
     await page
-      .getByText(`LinkedIn's page changed, so ${ownerC.name}'s Chrome sync stopped (page changed).`, { exact: true })
+      .getByText(`LinkedIn changed its layout, so ${ownerC.name}'s LinkedIn stats pull stopped (page changed).`, {
+        exact: true,
+      })
       .waitFor();
     await partnerButton(page, "Mine").click();
     await page.getByText("LinkedIn Chrome sync: Today", { exact: true }).waitFor();
     assert.equal(
       await page
         .getByRole("status")
-        .filter({ hasText: /sign-in on the office Mac|page changed/ })
+        .filter({ hasText: /sign-in on the office Mac|changed its layout/ })
         .count(),
       0,
     );
@@ -1425,8 +1432,8 @@ for (const layout of viewports) {
     await row(ownerA).getByText("(you)").waitFor();
     await row(ownerA).getByText("Current", { exact: true }).waitFor();
     await row(ownerA).getByText("2 measured · 0 missing · best 4.2%", { exact: true }).waitFor();
-    await row(ownerB).getByText("Needs sign-in", { exact: true }).waitFor();
-    await row(ownerC).getByText("Page changed", { exact: true }).waitFor();
+    await row(ownerB).getByText("Needs sign-in on office Mac", { exact: true }).waitFor();
+    await row(ownerC).getByText("LinkedIn layout changed", { exact: true }).waitFor();
     await row(company).getByText("Shared account", { exact: true }).waitFor();
     await row(company).getByText("Thu 9:00 AM", { exact: true }).waitFor();
     await snapshot.getByText("Meta sync: Today", { exact: true }).waitFor();
@@ -1595,7 +1602,7 @@ for (const layout of viewports) {
     await averages.getByText("Template · 3.9% · LinkedIn 2 · Instagram 1", { exact: true }).waitFor();
     assert.equal(await page.getByText(/Earlier idea|Earlier template/).count(), 0);
 
-    await page.getByRole("tab", { name: "Brain & voice", exact: true }).click();
+    await openView(page, "Brain & voice");
     for (const [section, row] of [
       ["Claims we can make", brain.knowledge[0]],
       ["Playbook", brain.knowledge[1]],
@@ -1689,7 +1696,7 @@ for (const width of [1440, 1280, 390])
       await page.getByRole("tab", { name: "Campaign Book", exact: true }).click();
       await page.getByRole("list", { name: "Campaign Book designs" }).waitFor();
       await checkpoint("templates");
-      await page.getByRole("tab", { name: "Brain & voice", exact: true }).click();
+      await openView(page, "Brain & voice");
       await page.getByRole("region", { name: "Your voice" }).waitFor();
       await checkpoint("shared brain");
       await partnerButton(page, "Mine").click();
@@ -1747,7 +1754,7 @@ test("a late answer for another week never replaces the week on screen", async (
   await nextFrames(page);
   await band(page).getByText("Nov 30–Dec 6", { exact: true }).waitFor();
   await card(page, /Example post 6 for/).waitFor();
-  await reviewFilter(page).getByText("2 need review", { exact: true }).waitFor();
+  await reviewFilter(page).getByText("2 need approval", { exact: true }).waitFor();
 });
 
 for (const layout of viewports)
@@ -1756,14 +1763,14 @@ for (const layout of viewports)
     const page = await openMarketing(t, layout, engine, "view=list");
     await queueRow(page, /Example post 1 for/).waitFor();
     if (layout.viewport.width >= 1024) {
-      await workspace(page).getByText("Needs review", { exact: true }).waitFor();
+      await workspace(page).getByText("Needs approval", { exact: true }).waitFor();
       assert.equal(param(page, "post"), id(6), "the first post waiting for review is selected on arrival");
       await page.keyboard.press("Escape");
       await workspace(page).waitFor({ state: "detached" });
     } else assert.equal(await workspace(page).count(), 0, "a phone opens nothing until a row is chosen");
 
     await reviewFilter(page).click();
-    await band(page).getByRole("button", { name: "2 need review", exact: true, pressed: true }).waitFor();
+    await band(page).getByRole("button", { name: "2 need approval", exact: true, pressed: true }).waitFor();
     assert.equal(await queueRow(page, /Example post 5 for/).count(), 0);
     await reviewFilter(page).click();
     await queueRow(page, /Example post 5 for/).click();
@@ -1775,7 +1782,7 @@ for (const layout of viewports)
     await queueRow(page, /Example post 1 for/).click();
     assert.equal(param(page, "post"), id(1));
     const panel = workspace(page);
-    await panel.getByText("Needs review", { exact: true }).waitFor();
+    await panel.getByText("Needs approval", { exact: true }).waitFor();
     assert.equal(
       await panel.evaluate((element) => element.tagName),
       layout.viewport.width >= 1024 ? "ASIDE" : "DIALOG",
@@ -1829,12 +1836,12 @@ test("a company post is read only in its owner view and reviewable in Mine", asy
   );
   const page = await openMarketing(t, viewports[0], engine, `partner=${company.id}&post=${id(8)}`);
   const panel = workspace(page);
-  await panel.getByText("Needs review", { exact: true }).waitFor();
+  await panel.getByText("Needs approval", { exact: true }).waitFor();
   assert.deepEqual(await paneButtons(page), ["Details", "Doc", "Close", "Full", "Feed"]);
   await queueRow(page, /Example post 5 for/)
     .or(card(page, /Example post 5 for/))
     .click();
-  await panel.getByText("Scheduled", { exact: true }).waitFor();
+  await panel.getByText("Approved", { exact: true }).waitFor();
   assert.deepEqual(await paneButtons(page), ["Details", "Doc", "Close", "Full", "Feed"]);
 
   await partnerButton(page, "Mine").click();
@@ -2379,7 +2386,7 @@ for (const viewport of [
     await workspace(page).getByRole("button", { name: "Edit", exact: true }).click();
     await expectTargets("edit form");
     await workspace(page).getByRole("button", { name: "Close", exact: true }).click();
-    await page.getByRole("tab", { name: "LinkedIn day 7", exact: true }).click();
+    await openView(page, "LinkedIn day 7");
     await page
       .getByRole("form", { name: /Day-7 numbers/ })
       .first()
@@ -2389,7 +2396,7 @@ for (const viewport of [
     await page.getByRole("tab", { name: "Campaign Book", exact: true }).click();
     await page.getByRole("list", { name: "Campaign Book designs" }).waitFor();
     await expectTargets("Templates");
-    await page.getByRole("tab", { name: "Brain & voice", exact: true }).click();
+    await openView(page, "Brain & voice");
     await page.getByRole("button", { name: "Add rule", exact: true }).click();
     await page.getByRole("form", { name: "Add rule" }).waitFor();
     await expectTargets("Add rule");
@@ -2402,6 +2409,17 @@ for (const viewport of [
 
 const paidTab = (page: Page) => page.getByRole("tab", { name: "Paid ads", exact: true });
 const adCard = (page: Page, name: string) => page.getByRole("article", { name, exact: true });
+/** Brain & voice and LinkedIn day 7 open from Accounts; every other view is a tab. */
+async function openView(page: Page, name: string) {
+  const tool = new Map([
+    ["LinkedIn day 7", "LinkedIn day-7 entries"],
+    ["Brain & voice", "Brain & voice"],
+  ]).get(name);
+  if (!tool) return page.getByRole("tab", { name, exact: true }).click();
+  await page.getByRole("tab", { name: "Accounts", exact: true }).click();
+  await page.getByRole("region", { name: "Tools and voice" }).getByRole("button", { name: tool, exact: true }).click();
+}
+
 const button = (scope: Pick<Page, "getByRole">, name: string) => scope.getByRole("button", { name, exact: true });
 
 function adWrite(engine: Engine, index: number, path: string, expected: object) {
@@ -2421,7 +2439,7 @@ test("Paid ads reads on first open, keeps its address and shares the same list a
   await page.getByRole("list", { name: "Social accounts" }).waitFor();
   assert.deepEqual(engine.paidReads, []);
   const tabs = await page.getByRole("tablist", { name: "Marketing views" }).getByRole("tab").allTextContents();
-  assert.deepEqual(tabs.slice(-2), ["Accounts", "Paid ads"]);
+  assert.deepEqual(tabs, ["Queue", "Scorecard", "Paid ads", "Campaign Book", "Accounts"]);
   await paidTab(page).click();
   const card = adCard(page, "Example workspace campaign");
   await card.getByText("Running", { exact: true }).waitFor();
@@ -2664,7 +2682,7 @@ test("Paid ads applies access and pending-control rules, and confirms each stop 
   await adCard(page, draft.name).getByText("Draft", { exact: true }).waitFor();
 });
 
-test("Scorecard shows paid and organic results for the current Central month beside Last week", async (t) => {
+test("Scorecard shows paid and organic results for the current Central month below Last week", async (t) => {
   const engine = freshEngine();
   const page = await openMarketing(t, viewports[0], engine, "tab=accounts");
   await page.getByRole("list", { name: "Social accounts" }).waitFor();
@@ -2715,7 +2733,8 @@ test("Scorecard shows paid and organic results for the current Central month bes
   await rows.filter({ hasText: "Example second ad" }).getByText("No leads yet", { exact: true }).waitFor();
   const left = await lastWeek.boundingBox();
   const right = await results.boundingBox();
-  assert.ok(left && right && left.y === right.y && right.x > left.x);
+  // Last week spans the top as one row of numbers, so every other section starts below it.
+  assert.ok(left && right && right.y >= left.y + left.height && left.width >= right.width);
 
   engine.paidScorecard.ceiling_cents = null;
   await page.reload();
@@ -2826,7 +2845,7 @@ test("pause and resume use the selected post, and schedule presets save in Centr
     post(3, { scheduled_at: "2026-12-03T14:30:00Z" }),
   ];
   const page = await openMarketing(t, viewports[0], engine);
-  await reviewFilter(page).getByText("1 needs review", { exact: true }).waitFor();
+  await reviewFilter(page).getByText("2 need approval", { exact: true }).waitFor();
   await detail(page)
     .getByText(/Example post 2 for/)
     .waitFor();
@@ -2849,7 +2868,7 @@ test("pause and resume use the selected post, and schedule presets save in Centr
   assert.equal(param(page, "post"), id(2));
   assert.equal(engine.writes[0]?.body.paused, true);
   assert.equal(engine.posts[0]?.status, "drafted");
-  await filterBy(page, "Revisions & paused");
+  await filterBy(page, "Needs approval");
   await queueRow(page, /Example post 1 for/).click();
   assert.ok(await detail(page).getByRole("button", { name: "Approve", exact: true }).isDisabled());
   await detail(page).getByRole("button", { name: "Edit", exact: true }).click();
@@ -2969,7 +2988,7 @@ test("the image annotator saves normalized pins, boxes and paths, then dismisses
   near(box.height, 0.35);
   assert.ok(path.points.length >= 3);
   assert.equal(path.comment, "Follow this margin.");
-  await filterBy(page, "Revisions & paused");
+  await filterBy(page, "Needs approval");
   const row = queueRow(page, /Example post 1 for/);
   await row.getByText("Image revision", { exact: true }).waitFor();
   await row.click();
@@ -3066,15 +3085,18 @@ for (const theme of ["light", "dark"] as const)
       const page = await openMarketing(t, layout, engine, "view=list", [], theme);
       await reviewFilter(page).waitFor();
       const list = page.getByRole("navigation", { name: "Posts" });
-      await list.getByText("Needs review", { exact: true }).waitFor();
+      // A drafted post and a scheduled post whose latest text nobody approved both need approval.
+      const needsApproval = list.getByText("Needs approval", { exact: true });
+      await needsApproval.nth(1).waitFor();
+      assert.deepEqual(await needsApproval.evaluateAll((tags) => tags.map((tag) => tag.getAttribute("data-status"))), [
+        "warn",
+        "warn",
+      ]);
       await list.getByText("Paused", { exact: true }).waitFor();
       await list.getByText("Image revision", { exact: true }).waitFor();
       const approved = list.getByText("Approved", { exact: true });
       await approved.waitFor();
       assert.equal(await approved.getAttribute("data-status"), "ok");
-      const scheduled = list.getByText("Scheduled", { exact: true });
-      await scheduled.waitFor();
-      assert.equal(await scheduled.getAttribute("data-status"), "info");
       const thumb = await queueRow(page, /Example post 1 for/)
         .locator(".marketing-thumb")
         .boundingBox();
@@ -3084,16 +3106,16 @@ for (const theme of ["light", "dark"] as const)
       assert.deepEqual(await lowContrast(page), []);
 
       await filterBy(page, "Instagram");
-      await filterBy(page, "Revisions & paused");
+      await filterBy(page, "Needs approval");
       await queueRow(page, /Example post 4 for/).waitFor();
       assert.equal(await list.getByRole("button").count(), 1);
       await band(page).getByRole("button", { name: "Remove Instagram filter", exact: true }).click();
-      await list.getByRole("button").nth(1).waitFor();
-      assert.equal(await list.getByRole("button").count(), 2);
+      await list.getByRole("button").nth(3).waitFor();
+      assert.equal(await list.getByRole("button").count(), 4);
       await filterBy(page, "Approved");
       assert.equal(await list.getByRole("button").count(), 1);
       await reviewFilter(page).click();
-      assert.equal(await list.getByRole("button").count(), 1);
+      assert.equal(await list.getByRole("button").count(), 4);
 
       await page.getByRole("button", { name: "Calendar", exact: true }).click();
       await reviewFilter(page).click();
@@ -3281,9 +3303,12 @@ for (const layout of viewports)
     await reachRead(page);
     await page.getByRole("tab", { name: "Accounts", exact: true }).click();
     await accountList(page).waitFor();
-    await syncsRegion(page).getByText("Your LinkedIn sync", { exact: true }).waitFor();
+    await syncsRegion(page).getByText("Your LinkedIn stats", { exact: true }).waitFor();
+    await syncsRegion(page)
+      .getByText("Automatic stats pulls that keep Scorecard numbers current.", { exact: true })
+      .waitFor();
     assert.equal(await bandWarning(page).count(), 0, "healthy shows nothing");
-    assert.equal(await syncsRegion(page).getByText("No run in 48 hours").count(), 0);
+    assert.equal(await syncsRegion(page).getByText("No stats pulled in 48 hours").count(), 0);
 
     engine.brief.stale_sources = ["linkedin_chrome"];
     await page.goto(page.url().replace("tab=accounts", "tab=queue"));
@@ -3296,13 +3321,13 @@ for (const layout of viewports)
     assert.equal(param(page, "tab"), "accounts");
     const rows = syncsRegion(page).getByRole("listitem");
     const row = (name: string) => rows.filter({ has: page.getByText(name, { exact: true }) });
-    await row("Meta sync").getByText("Current", { exact: true }).waitFor();
-    assert.equal(await row("Meta sync").getByText("No run in 48 hours").count(), 0);
-    await row("Office Mac LinkedIn sync").getByText("No run yet", { exact: true }).waitFor();
-    await row("Office Mac LinkedIn sync").getByText("No run in 48 hours", { exact: true }).waitFor();
-    await row("Your LinkedIn sync").getByText("Current", { exact: true }).waitFor();
-    await row("Your LinkedIn sync").getByText("Ran Today", { exact: true }).waitFor();
-    await row("Your LinkedIn sync").getByText("No run in 48 hours", { exact: true }).waitFor();
+    await row("Meta stats").getByText("Current", { exact: true }).waitFor();
+    assert.equal(await row("Meta stats").getByText("No stats pulled in 48 hours").count(), 0);
+    await row("Office LinkedIn stats").getByText("No stats pulled yet", { exact: true }).waitFor();
+    await row("Office LinkedIn stats").getByText("No stats pulled in 48 hours", { exact: true }).waitFor();
+    await row("Your LinkedIn stats").getByText("Current", { exact: true }).waitFor();
+    await row("Your LinkedIn stats").getByText("Last pulled today", { exact: true }).waitFor();
+    await row("Your LinkedIn stats").getByText("No stats pulled in 48 hours", { exact: true }).waitFor();
     assert.equal(await rows.count(), 3, "Mine lists the office syncs and the partner's own");
     const scroll = page.locator("#marketing-panel .marketing-scroll");
     assert.equal(await scroll.count(), 1, "Syncs and the accounts share one scroll box, not a split");
@@ -3328,13 +3353,14 @@ test("Accounts lists every partner's LinkedIn sync for All partners", async (t) 
   const rows = syncsRegion(page).getByRole("listitem");
   await rows.nth(4).waitFor();
   assert.deepEqual(await rows.locator(".marketing-row-title").allTextContents(), [
-    "Meta sync",
-    "Office Mac LinkedIn sync",
-    "Your LinkedIn sync",
-    `${ownerB.name}'s LinkedIn sync`,
-    `${ownerC.name}'s LinkedIn sync`,
+    "Meta stats",
+    "Office LinkedIn stats",
+    "Your LinkedIn stats",
+    `${ownerB.name}'s LinkedIn stats`,
+    `${ownerC.name}'s LinkedIn stats`,
   ]);
-  await rows.nth(3).getByText("Needs sign-in", { exact: true }).waitFor();
-  await rows.nth(3).getByText("Ran Tue, Dec 1", { exact: true }).waitFor();
-  await rows.nth(4).getByText("Page changed", { exact: true }).waitFor();
+  await rows.nth(0).getByText("Pulls Instagram and Facebook reach, clicks and saves", { exact: true }).waitFor();
+  await rows.nth(3).getByText("Needs sign-in on office Mac", { exact: true }).waitFor();
+  await rows.nth(3).getByText("Last pulled Tue, Dec 1", { exact: true }).waitFor();
+  await rows.nth(4).getByText("LinkedIn layout changed", { exact: true }).waitFor();
 });

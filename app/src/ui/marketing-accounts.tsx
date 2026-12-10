@@ -10,7 +10,7 @@ import {
   type Sync,
 } from "./marketing.tsx";
 import { centralDate, connectionBadge, publisherLine } from "./marketing-accounts-model.ts";
-import { syncBadges } from "./marketing-header.tsx";
+import { syncBadge } from "./marketing-header.tsx";
 import { BadgeView } from "./marketing-review.tsx";
 import { type PartnerView, syncFor } from "./marketing-view.ts";
 
@@ -76,6 +76,13 @@ function Actions({
 
 type SyncRow = { label: string; source: Sync["source"]; sync: Sync | null };
 
+const lastPulled = (day: string) => `Last pulled ${day === "Today" ? "today" : day}`;
+
+const pulls: Record<Sync["source"], string> = {
+  meta_insights: "Pulls Instagram and Facebook reach, clicks and saves",
+  linkedin_chrome: "Pulls 7-day views and clicks from LinkedIn in Chrome on the office Mac",
+};
+
 /** The office's Meta and LinkedIn syncs, then the LinkedIn sync of each partner in view. */
 function syncRows(syncs: Sync[], partners: MarketingPartner[], view: PartnerView): SyncRow[] {
   const people = partners.filter(
@@ -84,14 +91,14 @@ function syncRows(syncs: Sync[], partners: MarketingPartner[], view: PartnerView
       (view.kind === "all" || (view.kind === "owner" ? partner.id === view.id : partner.is_self)),
   );
   return [
-    { label: "Meta sync", source: "meta_insights", sync: syncFor({ syncs, source: "meta_insights", ownerId: null }) },
+    { label: "Meta stats", source: "meta_insights", sync: syncFor({ syncs, source: "meta_insights", ownerId: null }) },
     {
-      label: "Office Mac LinkedIn sync",
+      label: "Office LinkedIn stats",
       source: "linkedin_chrome",
       sync: syncFor({ syncs, source: "linkedin_chrome", ownerId: null }),
     },
     ...people.map((partner) => ({
-      label: partner.is_self ? "Your LinkedIn sync" : `${partner.name}'s LinkedIn sync`,
+      label: partner.is_self ? "Your LinkedIn stats" : `${partner.name}'s LinkedIn stats`,
       source: "linkedin_chrome" as const,
       sync: syncFor({ syncs, source: "linkedin_chrome", ownerId: partner.id }),
     })),
@@ -115,18 +122,37 @@ function Syncs({
   return (
     <section aria-label="Syncs">
       <h2>Syncs</h2>
+      <p className="marketing-muted">Automatic stats pulls that keep Scorecard numbers current.</p>
       <ul className="marketing-rows">
         {syncRows(read.data, partners, view).map(({ label, source, sync }) => (
           <li key={label}>
             <span className="marketing-row-title">{label}</span>
+            <span className="marketing-muted">{pulls[source]}</span>
             <span className="marketing-badges">
-              <BadgeView badge={syncBadges[sync?.outcome ?? "no_run"] ?? { tone: "quiet", label: "No run yet" }} />
-              {stale.includes(source) && <BadgeView badge={{ tone: "warn", label: "No run in 48 hours" }} />}
-              {sync && <span className="marketing-muted">Ran {dateLabel(sync.run_on, today)}</span>}
+              <BadgeView badge={syncBadge(source, sync?.outcome)} />
+              {stale.includes(source) && <BadgeView badge={{ tone: "warn", label: "No stats pulled in 48 hours" }} />}
+              {sync && <span className="marketing-muted">{lastPulled(dateLabel(sync.run_on, today))}</span>}
             </span>
           </li>
         ))}
       </ul>
+    </section>
+  );
+}
+
+/** The two rarely needed views that left the tab bar: the voice guide and the hand entry for LinkedIn numbers. */
+function Tools({ open }: { open: (tool: "brain" | "linkedin") => void }) {
+  return (
+    <section className="marketing-section" aria-label="Tools and voice">
+      <h2>Tools &amp; voice</h2>
+      <div className="marketing-actions">
+        <button className="v2-btn v2-btn--secondary" type="button" onClick={() => open("brain")}>
+          Brain &amp; voice
+        </button>
+        <button className="v2-btn v2-btn--secondary" type="button" onClick={() => open("linkedin")}>
+          LinkedIn day-7 entries
+        </button>
+      </div>
     </section>
   );
 }
@@ -143,6 +169,7 @@ export function Accounts({
   setNotice,
   api,
   reload,
+  openTool,
 }: {
   read: Read<SocialAccount[]>;
   syncs: Read<Sync[]>;
@@ -155,6 +182,7 @@ export function Accounts({
   setNotice: (notice: string | null) => void;
   api: Api;
   reload: () => Promise<unknown>;
+  openTool: (tool: "brain" | "linkedin") => void;
 }) {
   const disconnect = async (account: SocialAccount) => {
     const saved = await api.save(accountPath(account, "disconnect"), {});
@@ -172,6 +200,7 @@ export function Accounts({
       <div className="marketing-scroll">
         <Syncs read={syncs} stale={stale} partners={partners} view={view} today={api.today} />
         <AccountList read={read} mine={mine} now={now} disconnect={disconnect} reload={reload} />
+        <Tools open={openTool} />
       </div>
     </>
   );
