@@ -28,7 +28,6 @@
 .cal-count { color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); white-space: nowrap; }
 #calPaneToggle { margin-inline-start: auto; }
 #calNewMeeting { white-space: nowrap; }
-#calToday .v2-icon { display: none; }
 .cal-filters:empty { display: none; }
 #calFilter { white-space: nowrap; }
 .v2-popover:has(> .cal-filter-menu) { inline-size: max-content; }
@@ -90,12 +89,14 @@
 .cal-day + .cal-day { border-inline-start: 1px solid var(--line-1); }
 /*
  * Three grounds tell days apart in either theme: the shown month on the raised card colour, the months either side
- * recessed a step below the sheet in quieter ink, and the chosen day lifted to the overlay colour inside its ring.
+ * recessed a step below the sheet in quieter ink, and the chosen day lifted a step inside its ring: the overlay
+ * colour on dark, the selected tint on light, where overlay and card are both white.
  */
-.cal-grid { --cal-out-month: var(--bg-app); --cal-out-month-ink: var(--fg-3); }
+.cal-grid { --cal-out-month: var(--bg-app); --cal-out-month-ink: var(--fg-3); --cal-chosen: var(--bg-overlay); }
+:root[data-theme="light"] .cal-grid { --cal-chosen: var(--selected); }
 .cal-day[data-out-month="false"] { background-color: var(--bg-raised); }
 .cal-day[data-out-month="true"] { padding: 4px 6px; background-color: var(--cal-out-month); }
-.cal-day-open.v2-day.is-selected { background-color: var(--bg-overlay); }
+.cal-day-open.v2-day.is-selected { background-color: var(--cal-chosen); }
 .cal-day-open.v2-day {
   --cal-chip: 20px;
   line-height: var(--line-height-small);
@@ -259,9 +260,7 @@
   .cal-count, #calNewMeeting, .cal-filter-label, .calendar-page #appToolsSlot :is(#calOwner, #calFilters) { display: none; }
   .cal-period { font-size: var(--font-size-small); line-height: var(--line-height-small); }
   .calendar-page #appToolsSlot > .cal-band { gap: var(--space-1); }
-  .calendar-page #appToolsSlot :is(#calFilter, #calToday) { inline-size: 44px; min-inline-size: 44px; padding-inline: 0; }
-  #calToday .v2-icon { display: block; }
-  .cal-today-label { display: none; }
+  .calendar-page #appToolsSlot :is(#calFilter, #calToday) { inline-size: 44px; min-inline-size: 44px; padding-inline: 0; font-size: var(--font-size-small); line-height: var(--line-height-small); }
   #calViewSwitch .v2-segment { padding-inline: 2px; font-size: var(--font-size-small); line-height: var(--line-height-small); }
   .calendar-page #appToolsSlot .cal-stepper { gap: 0; }
   .cal-state { position: static; padding: var(--space-4); }

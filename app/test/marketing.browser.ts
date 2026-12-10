@@ -1958,6 +1958,73 @@ test("carousel thumbnails stay below the slide at 1280×900", async (t) => {
   assert.equal(await thumbnails.evaluate((thumbs) => getComputedStyle(thumbs).flexDirection), "row");
 });
 
+async function pixelAt(page: Page, x: number, y: number) {
+  const png = await page.screenshot({
+    clip: { x: Math.round(x), y: Math.round(y), width: 1, height: 1 },
+    animations: "disabled",
+    caret: "hide",
+  });
+  return page.evaluate(
+    async (bytes) => {
+      const bitmap = await createImageBitmap(new Blob([new Uint8Array(bytes)], { type: "image/png" }));
+      const context = new OffscreenCanvas(1, 1).getContext("2d");
+      if (!context) throw Error("Expected a canvas context");
+      context.drawImage(bitmap, 0, 0);
+      return [...context.getImageData(0, 0, 1, 1).data.slice(0, 3)];
+    },
+    [...png],
+  );
+}
+
+const tokenRgb = (page: Page, token: string) =>
+  page.evaluate((token) => {
+    const probe = document.createElement("i");
+    probe.style.color = `var(${token})`;
+    document.body.append(probe);
+    const color = getComputedStyle(probe).color;
+    probe.remove();
+    return (color.match(/\d+/g) ?? []).slice(0, 3).map(Number);
+  }, token);
+
+const near = (a: number[], b: number[], tolerance = 4) =>
+  a.every((value, i) => Math.abs(value - (b[i] ?? Infinity)) <= tolerance);
+
+for (const viewport of [
+  { width: 1440, height: 900 },
+  { width: 1280, height: 640 },
+])
+  for (const theme of ["light", "dark"] as const)
+    test(`the chosen thumbnail is ringed above its artwork at ${viewport.width}×${viewport.height} ${theme}`, async (t) => {
+      const page = await openMarketing(
+        t,
+        { name: "desktop", viewport, hasTouch: false },
+        controlRoomEngine(),
+        `post=${id(6)}`,
+        [],
+        theme,
+      );
+      const thumb = workspace(page).getByRole("button", { name: "Show slide 1", exact: true });
+      await thumb.locator("img").evaluate(async (img) => {
+        if (!(img instanceof HTMLImageElement)) throw Error("Expected a thumbnail image");
+        await img.decode();
+        await document.fonts.ready;
+      });
+      assert.equal(await thumb.getAttribute("aria-current"), "true");
+      const box = await thumb.boundingBox();
+      assert.ok(box);
+      const ring = await tokenRgb(page, "--ring");
+      const edgePixels: [number, number][] = [
+        [box.x + 1, box.y + box.height / 2],
+        [box.x + box.width - 2, box.y + box.height / 2],
+        [box.x + box.width / 2, box.y + 1],
+      ];
+      for (const [x, y] of edgePixels) assert.ok(near(await pixelAt(page, x, y), ring), `ring pixel at ${x},${y}`);
+      const other = await workspace(page)
+        .getByRole("button", { name: "Show slide 2", exact: true })
+        .evaluate((button) => getComputedStyle(button, "::after").content);
+      assert.equal(other, "none", "only the chosen thumbnail is ringed");
+    });
+
 test("phone day headings line up with their first post tile", async (t) => {
   const page = await openMarketing(t, viewports[1], controlRoomEngine(), "");
   const day = calendar(page)

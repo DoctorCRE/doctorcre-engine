@@ -480,7 +480,7 @@ test("the Calendar stylesheet keeps the v2 craft rules: flat colour, full rings,
   assert.match(css, /\.cal-day-num\[data-today="true"\] \{ background-color: var\(--accent-mark\); color: var\(--on-accent\); \}/, "today is in the orange circle, in the ink made for it");
   assert.match(css, /\.cal-grid \{ --cal-out-month: var\(--bg-app\);/, "days from the months either side recede onto the ground colour");
   assert.match(css, /\.cal-day\[data-out-month="true"\] \{[^}]*background-color: var\(--cal-out-month\)/, "days from the months either side recede");
-  assert.match(css, /\.cal-day-open\.v2-day\.is-selected \{ background-color: var\(--bg-overlay\); \}/, "the chosen day lifts above the month instead of sharing the recessed fill");
+  assert.match(css, /\.cal-day-open\.v2-day\.is-selected \{ background-color: var\(--cal-chosen\); \}/, "the chosen day uses its theme's selection fill");
   assert.doesNotMatch(css, /:hover/, "nothing appears on hover");
 });
 

@@ -147,6 +147,44 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
     }
   });
 
+  for (const theme of ["light", "dark"] as const)
+    await t.test(`the chosen day is lifted a step from its neighbours (${theme})`, async (t) => {
+      const page = await browser.newPage({
+        viewport: { width: 1440, height: 900 },
+        colorScheme: theme,
+        reducedMotion: "reduce",
+      });
+      t.after(() => page.close());
+      await page.addInitScript(
+        (theme) => localStorage.setItem("doctorcre.visual-preferences", JSON.stringify({ theme })),
+        theme,
+      );
+      await openCalendar(page, server, "/calendar?view=month&d=2026-12-03&day=2026-12-22");
+      const chosen = cellOf(page, "2026-12-22").locator(".cal-day-open");
+      await expect(chosen).toHaveClass(/is-selected/);
+      const ratio = await chosen.evaluate((button) => {
+        const cell = button.closest(".cal-day");
+        const context = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d");
+        if (!cell || !context) throw Error("Expected a day cell and canvas context");
+        const paint = (...colors: string[]) => {
+          for (const color of colors) {
+            context.fillStyle = color;
+            context.fillRect(0, 0, 1, 1);
+          }
+          const [r = 0, g = 0, b = 0] = Array.from(context.getImageData(0, 0, 1, 1).data.slice(0, 3), (value) => {
+            const channel = value / 255;
+            return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+          });
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        };
+        const ground = getComputedStyle(cell).backgroundColor;
+        const [base, selected] = [paint(ground), paint(ground, getComputedStyle(button).backgroundColor)];
+        return (Math.max(base, selected) + 0.05) / (Math.min(base, selected) + 0.05);
+      });
+      assert.ok(ratio >= 1.05, `chosen-day lift is ${ratio.toFixed(3)}:1`);
+      assert.equal(await chosen.evaluate((button) => getComputedStyle(button).backgroundImage), "none");
+    });
+
   await t.test("a day is chosen with a ring, read in full in the pane, and today wears the orange circle", async () => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
     try {
@@ -320,6 +358,26 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
           for (const box of await strip.evaluateAll((days) => days.map((day) => day.getBoundingClientRect())))
             assert.ok(box.width >= 44 && box.height >= 44, `a strip day is a 44px target: ${JSON.stringify(box)}`);
           await expect(page.locator('#calStrip .cal-day-num[data-today="true"]')).toHaveText("3");
+
+          const today = page.locator("#calToday");
+          await expect(today).toHaveText("Today");
+          await expect(today).toHaveAccessibleName("Today");
+          assert.equal(await today.locator(".v2-icon").count(), 0, "Today uses a visible word");
+          const todayFit = await today.evaluate((button) => {
+            const range = document.createRange();
+            range.selectNodeContents(button);
+            const text = range.getBoundingClientRect();
+            const box = button.getBoundingClientRect();
+            return {
+              width: box.width,
+              height: box.height,
+              inside: text.width > 0 && text.left >= box.left && text.right <= box.right,
+              size: getComputedStyle(button).fontSize,
+            };
+          });
+          assert.equal(todayFit.width, 44);
+          assert.ok(todayFit.height >= 44 && todayFit.inside, JSON.stringify(todayFit));
+          assert.equal(todayFit.size, "13px");
 
           const longTitle = page.locator(".cal-agenda-row", {
             hasText: "Example lender call about the harbor refinance",

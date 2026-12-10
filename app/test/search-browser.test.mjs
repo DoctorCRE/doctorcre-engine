@@ -8,6 +8,27 @@ import { detail, emptyQuietFollowUps, leads, workspace } from './leads-workspace
 import { SAVED_VIEWS_KEY } from '../js/search-model.js';
 const scopedViewsKey = `${SAVED_VIEWS_KEY}:joe`;
 
+async function pixelAt(page, x, y) {
+  const png = await page.screenshot({ clip: { x: Math.round(x), y: Math.round(y), width: 1, height: 1 }, animations: 'disabled', caret: 'hide' });
+  return page.evaluate(async bytes => {
+    const bitmap = await createImageBitmap(new Blob([new Uint8Array(bytes)], { type: 'image/png' }));
+    const context = new OffscreenCanvas(1, 1).getContext('2d');
+    context.drawImage(bitmap, 0, 0);
+    return [...context.getImageData(0, 0, 1, 1).data.slice(0, 3)];
+  }, [...png]);
+}
+
+const tokenRgb = (page, token) => page.evaluate(token => {
+  const probe = document.createElement('i');
+  probe.style.color = `var(${token})`;
+  document.body.append(probe);
+  const color = getComputedStyle(probe).color;
+  probe.remove();
+  return color.match(/\d+/g).slice(0, 3).map(Number);
+}, token);
+
+const near = (a, b, tolerance = 4) => a.every((value, i) => Math.abs(value - b[i]) <= tolerance);
+
 test('S2 saved search stays under the keyboard while its results update', async t => {
   const server = await fixtureServer();
   t.after(() => server.close());
@@ -834,6 +855,24 @@ test('Every scope pill sits whole beside the count on a computer, slides to the 
             return { display, backgroundColor, surface: ancestor && getComputedStyle(ancestor).backgroundColor };
           });
           assert.deepEqual(cap, { display: 'grid', backgroundColor: cap.surface, surface: cap.surface });
+          const probe = await strip.evaluate(strip => {
+            const box = strip.getBoundingClientRect();
+            const y = box.top + box.height / 2;
+            for (let x = box.right - 2; x > box.right - 30; x -= 2) {
+              const under = [...strip.querySelectorAll('.chip')].find(chip => {
+                const bounds = chip.getBoundingClientRect();
+                return bounds.left <= x && bounds.right >= x;
+              });
+              if (under) return { x, y, hit: document.elementFromPoint(x, y) === strip };
+            }
+            return null;
+          });
+          assert.ok(probe, 'a pill sits partly under the cap');
+          assert.equal(probe.hit, true, 'a tap on the cap lands on the row');
+          const pressed = () => strip.locator('.chip').evaluateAll(chips => chips.map(chip => chip.getAttribute('aria-pressed')));
+          const before = await pressed();
+          await page.mouse.click(probe.x, probe.y);
+          assert.deepEqual(await pressed(), before, 'no pill changes');
           await strip.evaluate(strip => { strip.scrollLeft = strip.scrollWidth; });
           await page.waitForFunction(() => getComputedStyle(document.querySelector('#searchChips'), '::after').display === 'none');
         } else {
@@ -895,6 +934,23 @@ test('Singleton groups leave room for seven results at 1280×640', async t => {
       assert.ok(fit.allFit);
       assert.ok(fit.sticky);
       assert.equal(fit.scrollTop, 0);
+      const fold = await results.evaluate(results => {
+        const { display, backgroundImage } = getComputedStyle(results, '::after');
+        const height = results.scrollHeight;
+        const override = document.createElement('style');
+        override.textContent = '.search-results::after { display: none !important; }';
+        document.head.append(override);
+        const without = results.scrollHeight;
+        override.remove();
+        const box = results.getBoundingClientRect();
+        return { display, backgroundImage, height, without, x: box.left + 40, y: box.bottom - 1 };
+      });
+      assert.equal(fold.display, 'block', 'more results below show the fold hairline');
+      assert.equal(fold.backgroundImage, 'none');
+      assert.equal(fold.height, fold.without, 'the hairline adds no scroll height');
+      assert.ok(near(await pixelAt(page, fold.x, fold.y), await tokenRgb(page, '--fg-3')), 'the hairline sits on the list frame’s last pixel row');
+      await results.evaluate(results => { results.scrollTop = results.scrollHeight; });
+      await page.waitForFunction(() => getComputedStyle(document.querySelector('#searchResults'), '::after').display === 'none');
     });
   }
 });

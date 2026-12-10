@@ -95,7 +95,7 @@ test("Opening page settings work at desktop and phone widths", async (t) => {
       await devicePush.waitFor();
       assert.equal(
         await page.locator("#deviceOptInHint").textContent(),
-        "Send a device push when something is addressed to me · Applies when you save preferences",
+        "Pushes anything addressed to me · Waits for Save preferences",
       );
       assert.equal(await devicePush.getAttribute("aria-describedby"), "deviceOptInHint");
       assert.equal(await openingPage.getAttribute("aria-describedby"), "openingPageHint");
@@ -186,6 +186,47 @@ test("Opening page settings work at desktop and phone widths", async (t) => {
       await page.getByRole("heading", { name: "Fixture sign in required" }).waitFor();
     });
   }
+});
+
+test("Save preferences sits above the phone navigation at 390×844", async (t) => {
+  const server = await startSettingsFixture();
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+
+  for (const theme of ["light", "dark"] as const)
+    await t.test(theme, async (t) => {
+      const context = await browser.newContext({
+        viewport: { width: 390, height: 844 },
+        isMobile: true,
+        hasTouch: true,
+        colorScheme: theme,
+      });
+      t.after(() => context.close());
+      const page = await context.newPage();
+      await page.addInitScript(
+        (theme) => localStorage.setItem("doctorcre.visual-preferences", JSON.stringify({ theme })),
+        theme,
+      );
+      await signIn(page, server.origin, `settings-save-phone-${theme}`, "joe");
+      await page.goto(`${server.origin}/settings`);
+      await page.locator("#prefForm:not([hidden])").waitFor();
+      await page.evaluate(() => document.fonts.ready);
+      const lines = (id: string) =>
+        page
+          .locator(id)
+          .evaluate((hint) =>
+            Math.round(hint.getBoundingClientRect().height / parseFloat(getComputedStyle(hint).lineHeight)),
+          );
+      assert.equal(await lines("#deviceOptInHint"), 2, "Device push hint uses two lines");
+      assert.equal(await lines("#quietHoursHint"), 1, "Quiet hours hint uses one line");
+      const save = await page.getByRole("button", { name: "Save preferences" }).boundingBox();
+      const nav = await page.getByRole("navigation", { name: "Phone navigation" }).boundingBox();
+      assert.ok(save && nav);
+      const bottom = save.y + save.height;
+      assert.ok(bottom <= nav.y, `Save ends at ${bottom}, the nav starts at ${nav.y}`);
+      t.diagnostic(`Save ends at ${bottom}px, the nav starts at ${nav.y}px.`);
+    });
 });
 
 test("Engine Settings shows Sign-ins alongside the opening-page preference", async (t) => {

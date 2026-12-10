@@ -574,7 +574,6 @@ function wire() {
   $("calPrev").append(icon("left"));
   $("calNext").append(icon("right"));
   $("calPaneToggle").append(icon("pane"));
-  $("calToday").prepend(icon("calendar"));
   $("calFilter").prepend(icon("filter"));
   $("calRefresh").append(icon("refresh"));
   $("calNewMeeting").prepend(icon("plus"));

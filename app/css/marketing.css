@@ -178,6 +178,7 @@ body:has(.marketing-dock) .toast.v2-toast { right: calc(var(--pane-width, 400px)
 .marketing-slide-count { min-inline-size: 9ch; color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); font-variant-numeric: tabular-nums; text-align: center; white-space: nowrap; }
 .marketing-thumbs { display: flex; gap: var(--space-1); overflow-x: auto; padding: 2px; }
 .marketing-thumbs button {
+  position: relative;
   display: grid;
   place-items: center;
   flex: none;
@@ -190,7 +191,11 @@ body:has(.marketing-dock) .toast.v2-toast { right: calc(var(--pane-width, 400px)
   background-color: var(--fill);
   cursor: pointer;
 }
-.marketing-thumbs button[aria-current="true"] { box-shadow: inset 0 0 0 2px var(--ring); }
+/* The ring is drawn over the artwork, with a keyline of the preview's surface so it reads on any slide. */
+.marketing-thumbs button[aria-current="true"]::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  box-shadow: inset 0 0 0 2px var(--ring), inset 0 0 0 3px var(--bg-raised);
+}
 .marketing-thumbs button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .marketing-thumbs img { inline-size: 100%; block-size: 100%; object-fit: cover; }
 .marketing-image-button { display: block; max-inline-size: 100%; padding: 0; border: 0; border-radius: var(--radius-1); background: none; cursor: zoom-in; }
@@ -416,10 +421,11 @@ dialog.marketing-sheet { grid-template-rows: minmax(0, 1fr); }
   .marketing-scope > .v2-segment { order: 1; }
   .marketing-scope > .v2-segment:last-child { margin-inline-end: var(--space-4); }
   #appToolsSlot .marketing-band > .marketing-strip { container-type: scroll-state; scroll-padding-inline-end: var(--space-6); }
+  /* The cap takes the tap itself, so a pill half under it is never chosen by accident; a swipe still slides the strip. */
   #appToolsSlot .marketing-band > .marketing-strip::after {
     content: "›" / ""; position: sticky; inset-inline-end: 0; z-index: 1; display: none; order: 2; flex: none; align-self: stretch;
     place-items: center; inline-size: var(--space-6); margin-inline-start: calc(-1 * (var(--space-6) + var(--space-1)));
-    background-color: var(--bg-sheet); color: var(--fg-3); font-size: var(--font-size-body); pointer-events: none;
+    background-color: var(--bg-sheet); color: var(--fg-3); font-size: var(--font-size-body);
   }
   @container scroll-state(scrollable: inline-end) {
     #appToolsSlot .marketing-band > .marketing-strip::after { display: grid; }
