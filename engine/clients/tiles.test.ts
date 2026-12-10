@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { doorTest } from "../test-door.ts";
+import { clientTileGroupOf } from "./read.ts";
 
 const { db, setup, cleanup, request } = doorTest();
 const joe = randomUUID();
@@ -115,6 +116,8 @@ const read = async (query: string) => {
 			id: string;
 			recorded_status: string;
 			active_deals?: { id: string; name: string }[];
+			is_national_account: boolean;
+			client_tile_group: string | null;
 		}[];
 		tiles: Tiles;
 	};
@@ -292,4 +295,91 @@ test("The old-table read refuses No deal yet", async () => {
 	assert.partialDeepStrictEqual(await response.json(), {
 		detail: { parameter: "status", reason: "unsupported" },
 	});
+});
+
+test("A practice type falls in one client tile group", () => {
+	const groups = {
+		chiropractic: ["Chiropractic", "Chiro"],
+		dental: [
+			"Dental",
+			"General dentist",
+			"Orthodontics",
+			"Endodontics",
+			"Periodontics",
+			"Prosthodontics",
+			"Pediatric dentistry",
+			"Oral surgery",
+		],
+		veterinary: ["Veterinary", "Vet"],
+		optometry: ["Optometry", "Optical"],
+		wellness: ["Wellness", "Med spa", "Medspa", "Aesthetics", "IV therapy"],
+		medical: [
+			"Dermatology",
+			"Primary care",
+			"Family medicine",
+			"Internal medicine",
+			"Physical therapy",
+			"Occupational therapy",
+			"Wound care",
+			"Urgent care",
+			"Cardiology",
+			"Orthopedics",
+			"Podiatry",
+			"ENT",
+			"Behavioral health",
+			"Mental health",
+			"Pediatrics",
+			"OB/GYN",
+			"Ophthalmology",
+			"Nephrology",
+			"Medical",
+			"Healthcare",
+			"Clinic",
+			"Physician",
+		],
+	};
+	for (const [group, verticals] of Object.entries(groups))
+		for (const vertical of verticals)
+			assert.equal(clientTileGroupOf(false, vertical, null), group, vertical);
+	for (const vertical of [null, "", "  ", "Other", "Example finance"])
+		assert.equal(clientTileGroupOf(false, vertical, null), null);
+});
+
+test("A national account outranks its practice type, and a blank type falls back to specialty", () => {
+	assert.equal(clientTileGroupOf(true, "Dental", null), "national");
+	assert.equal(clientTileGroupOf(true, null, null), "national");
+	assert.equal(clientTileGroupOf(false, null, "Chiropractic"), "chiropractic");
+	assert.equal(clientTileGroupOf(false, " ", "Dermatology"), "medical");
+	assert.equal(clientTileGroupOf(false, "Other", "Dermatology"), null);
+});
+
+test("Each client row and drawer carries its national account flag and tile group", async () => {
+	const { rows } = await read("");
+	const groupOf = (id: string) => {
+		const row = rows.find((row) => row.id === id);
+		assert.ok(row);
+		return [row.is_national_account, row.client_tile_group];
+	};
+	assert.deepEqual(groupOf(open), [true, "national"]);
+	assert.deepEqual(groupOf(vet), [true, "national"]);
+	assert.deepEqual(groupOf(dental), [false, "dental"]);
+	assert.deepEqual(groupOf(unset), [false, null]);
+	assert.deepEqual(groupOf(other), [false, null]);
+	assert.deepEqual(groupOf(nonHealthcare), [false, null]);
+	for (const [id, flag, group] of [
+		[open, true, "national"],
+		[dental, false, "dental"],
+		[unset, false, null],
+	] as const) {
+		const response = await request(
+			{ user: "joe" },
+			`clients/${id}`,
+			{ method: "GET" },
+			{ DIRECTORY_READ_SCHEMA: "next" },
+		);
+		assert.equal(response.status, 200, await response.clone().text());
+		assert.partialDeepStrictEqual(await response.json(), {
+			record: { is_national_account: flag, client_tile_group: group },
+		});
+	}
 });

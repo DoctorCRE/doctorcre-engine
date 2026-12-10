@@ -178,6 +178,12 @@ test("Clients opens a location saved through Deals and shows the next owner of a
 			id: copiedRow.id,
 			recorded_client_type: "national_account",
 			recorded_client_type_label: "National account",
+			is_national_account: true,
+			client_tile_group: "national",
+		});
+		const drawer = await get(`clients/${copiedRow.id}`);
+		assert.partialDeepStrictEqual(await drawer.json(), {
+			record: { is_national_account: true, client_tile_group: "national" },
 		});
 		assert.deepEqual(
 			facets.types.find(({ slug }) => slug === "national_account"),
@@ -194,4 +200,39 @@ test("Clients opens a location saved through Deals and shows the next owner of a
 		assert.equal(record.phone, "+12025550101 x45");
 		assert.equal(record.cell, "+12025550102");
 	});
+});
+
+test("A client with no practice type groups by its specialty in the list and drawer", async () => {
+	const doctor = randomUUID();
+	await db.query(`begin; select set_config('engine.job', 'old_system', true);
+		insert into specialty values ('example_chiro', 'Chiropractic');
+		insert into party (id, kind, name, how_found) values
+			('${doctor}', 'person', 'Example Specialty Doctor', 'national_account');
+		insert into party_role (party_id, role) values ('${doctor}', 'client');
+		insert into party_specialty (person_id, specialty) values ('${doctor}', 'example_chiro');
+		insert into client (party_id, owner_user_id) values ('${doctor}', '${joe}');
+		commit;`);
+	const bindings = { DIRECTORY_READ_SCHEMA: "next" };
+	const grouped = {
+		is_national_account: false,
+		client_tile_group: "chiropractic",
+	};
+	const list = await request(
+		caller,
+		"clients?q=Example+Specialty+Doctor",
+		{ method: "GET" },
+		bindings,
+	);
+	assert.equal(list.status, 200, await list.clone().text());
+	const { rows }: { rows: object[] } = await list.json();
+	assert.equal(rows.length, 1);
+	assert.partialDeepStrictEqual(rows[0], grouped);
+	assert.equal("specialty" in (rows[0] ?? {}), false);
+	const drawer = await request(
+		caller,
+		`clients/${doctor}`,
+		{ method: "GET" },
+		bindings,
+	);
+	assert.partialDeepStrictEqual(await drawer.json(), { record: grouped });
 });

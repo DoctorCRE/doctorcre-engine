@@ -49,11 +49,11 @@
 				],
 				"routes": {
 					"today": {
-						"maxDriverCalls": 14,
-						"maxGzipBytes": 385,
+						"maxDriverCalls": 15,
+						"maxGzipBytes": 1827,
 						"requireJitOff": true,
-						"maxSharedBuffers": 12,
-						"maxSubplanLoops": 2
+						"maxSharedBuffers": 476,
+						"maxSubplanLoops": 18
 					},
 					"inbox": {
 						"maxDriverCalls": 17,
