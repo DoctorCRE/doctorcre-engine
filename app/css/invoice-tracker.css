@@ -3,6 +3,13 @@
 .invoices-page #appToolsSlot { flex: 1; overflow: visible; padding: 0; }
 .invoices-page #appToolsSlot > .invoice-controls { flex: 1; flex-wrap: nowrap; }
 
+/* Local and National accounts sit beside the title, as on Deals; a phone moves them to the tab bar. */
+.invoice-title { gap: var(--space-4); }
+.invoice-title > h1 { flex: none; font-size: var(--font-size-title); line-height: var(--line-height-title); }
+.invoice-scope { display: flex; align-items: center; gap: var(--space-1); }
+.invoice-scope .v2-tab { flex: none; min-block-size: var(--touch); padding-inline: var(--space-2); font-size: var(--font-size-body); white-space: nowrap; }
+.invoice-scope .v2-tab:not([aria-pressed="true"]) { color: var(--fg-2); }
+
 .invoice-header-actions, .invoice-tabs {
   display: flex;
   align-items: center;
@@ -279,11 +286,13 @@
   /* The status tabs belong under the summary on a phone; until the script moves them they would widen the header past the screen. */
   .invoice-header-actions > .invoice-tabs { display: none; }
   .invoices-page #appTopbar:has(.invoice-header-actions) { gap: var(--space-2); }
-  .invoices-page #appSheet .app-layout-tabbar { min-block-size: 44px; padding-inline: var(--space-4); }
+  .invoices-page #appSheet .app-layout-tabbar { flex-wrap: wrap; row-gap: 0; min-block-size: 44px; padding-inline: var(--space-4); }
+  /* Local and National accounts take their own line, so the owner and count keep the full width below. */
+  .invoices-page #appTabsSlot { flex-basis: 100%; }
   #invoicePaneToggle { display: none; }
   /* Its icon lines up with Home's 44px refresh box; the label then starts at the same x. */
   .invoices-page #appStatusLine #appSyncRefresh:not([hidden]) { min-block-size: 44px; padding-inline-start: 10px; }
-  .invoices-page #appToolsSlot { max-block-size: none; }
+  .invoices-page #appToolsSlot { flex-basis: 100%; max-block-size: none; }
   /* Owner and count on the first line; search and Filter on the second. */
   .invoices-page #appToolsSlot > .invoice-controls {
     display: grid;

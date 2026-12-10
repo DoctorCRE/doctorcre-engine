@@ -47,7 +47,16 @@ function crowdedNetwork(now: string, more: number) {
   return network;
 }
 
-async function openRelationships(t: TestContext, width: number, height: number, more = 240, view = "") {
+type Network = ReturnType<typeof crowdedNetwork>;
+
+async function openRelationships(
+  t: TestContext,
+  width: number,
+  height: number,
+  more = 240,
+  view = "",
+  shape = (network: Network) => network,
+) {
   const server = await ownedServer();
   t.after(() => server.stop());
   const browser = await chromium.launch();
@@ -58,7 +67,7 @@ async function openRelationships(t: TestContext, width: number, height: number, 
   t.after(() => assert.deepEqual(errors, [], "the page raised no errors"));
   await page.route("https://**", (route) => route.abort());
   await page.route("**/api/v1/business/relationships**", async (route) =>
-    route.fulfill({ json: crowdedNetwork(await page.evaluate(() => new Date().toISOString()), more) }),
+    route.fulfill({ json: shape(crowdedNetwork(await page.evaluate(() => new Date().toISOString()), more)) }),
   );
   await page.route(/\/(api\/system-work\/session|auth\/session)$/, (route) =>
     route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic-session" } }),
@@ -305,5 +314,23 @@ test("the keyboard moves through the views and rows without the map", async (t) 
   assert.equal(
     await page.locator("#relationshipTitle").textContent(),
     await rows.nth(1).locator(".rel-row-name").textContent(),
+  );
+});
+
+test("vendor cards on the map read as their type and city; clients stay Client", async (t) => {
+  const page = await openRelationships(t, 1440, 900, 0, "", (network) => {
+    network.nodes = network.nodes.map((node) =>
+      node.id === "party:demo-lender" ? { ...node, vendor_type: "Lender", city: "Demo City" } : node,
+    );
+    return network;
+  });
+  const meta = (id: string) => page.locator(`#networkCanvas [data-node="${id}"] .rel-node-meta`).textContent();
+  await page.locator('#networkCanvas [data-node="party:demo-lender"]').waitFor();
+  assert.equal(await meta("party:demo-lender"), "Lender · Demo City");
+  assert.equal(await meta("party:demo-build"), "Vendor · Demo Coast", "a vendor without a type keeps the kind");
+  assert.equal(await meta("party:demo-client"), "Client · Demo Coast");
+  assert.match(
+    (await page.locator('#networkCanvas [data-node="party:demo-lender"]').getAttribute("aria-label")) ?? "",
+    /, Lender · Demo City$/,
   );
 });

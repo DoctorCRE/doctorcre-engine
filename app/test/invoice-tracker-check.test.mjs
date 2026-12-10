@@ -121,3 +121,19 @@ test('split pending is shown only for an installment with a pending Engine alloc
  delete data.invoice_status_by_deal;
  assert.equal(projectInvoices(data, { today }).some(row => row.splitPending), false);
 });
+
+test('the Engine national-account flag decides the scope, else the deal marks Deals uses', () => {
+  const data = payload();
+  const [first] = data.entries;
+  data.entries = [
+    { ...first, deal_id: 'scope-flag', is_national_account: true },
+    { ...first, deal_id: 'scope-flag-off', is_national_account: false, workspace_kind: 'national_account' },
+    { ...first, deal_id: 'scope-workspace', workspace_kind: 'national_account' },
+    { ...first, deal_id: 'scope-account', account_client_id: 'synthetic-account' },
+    { ...first, deal_id: 'scope-local' },
+  ].map((row, i) => ({ ...row, commission_id: `00000000-0000-4000-8000-00000000000${i}` }));
+  const national = Object.fromEntries(projectInvoices(data, { today }).map(row => [row.deal_id, row.national]));
+  assert.deepEqual(national, {
+    'scope-flag': true, 'scope-flag-off': false, 'scope-workspace': true, 'scope-account': true, 'scope-local': false,
+  });
+});

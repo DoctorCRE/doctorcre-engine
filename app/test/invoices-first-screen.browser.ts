@@ -17,7 +17,7 @@ const daysAgo = (days: number) => new Date(Date.parse(today) - days * 86_400_000
 
 // Enough unpaid invoices in every age range that the table must scroll inside itself.
 // With partial amounts, one invoice in each age range has no recorded amount.
-function longTracker(partial: boolean) {
+function longTracker(partial: boolean, national: boolean) {
   const tracker = invoiceTrackerFixture(today);
   const template = tracker.entries[0];
   assert.ok(template);
@@ -34,6 +34,7 @@ function longTracker(partial: boolean) {
       invoiced_on: daysAgo(age),
       commission_invoiced_on: daysAgo(age),
       due_on: daysAgo(age - 30),
+      ...(national && n % 4 === 0 ? { is_national_account: true } : {}),
     });
   }
   return tracker;
@@ -41,13 +42,13 @@ function longTracker(partial: boolean) {
 
 let assets: ReturnType<typeof appAssetSnapshot> | undefined;
 
-async function openInvoices(width: number, height: number, { partial = false } = {}) {
+async function openInvoices(width: number, height: number, { partial = false, national = false, path = "" } = {}) {
   assets ??= appAssetSnapshot(undefined, fileURLToPath(new URL("../", import.meta.url)));
   const snapshot = await assets;
   const browser = await chromium.launch({ args: [...CHROMIUM_SAFETY_ARGS] });
   const page = await browser.newPage({ viewport: { width, height }, timezoneId: "UTC", reducedMotion: "reduce" });
   await page.clock.install({ time: new Date(`${today}T17:00:00Z`) });
-  const tracker = longTracker(partial);
+  const tracker = longTracker(partial, national);
   const env = {
     APP_ENV: "fixture",
     GIT_SHA: "",
@@ -87,8 +88,8 @@ async function openInvoices(width: number, height: number, { partial = false } =
       body: Buffer.from(await response.arrayBuffer()),
     });
   });
-  await page.goto("http://localhost/invoices?mode=live");
-  await page.locator("[data-invoice]").first().waitFor();
+  await page.goto(`http://localhost/invoices?mode=live${path}`);
+  await page.locator('#invoiceRows[aria-busy="false"]').waitFor();
   return { browser, page };
 }
 
@@ -247,3 +248,54 @@ test("Invoices at 390x844 puts a two-by-two aging grid above the tabs and opens 
     true,
   );
 });
+
+test("Invoices separates Local and National accounts beside the title, as on Deals", async (t) => {
+  const { browser, page } = await openInvoices(1440, 900, { national: true });
+  t.after(() => browser.close());
+  const rows = page.locator("[data-invoice]");
+  const local = page.locator('#invoiceScope [data-scope="local"]');
+  const national = page.locator('#invoiceScope [data-scope="national"]');
+  assert.equal(await local.getAttribute("aria-pressed"), "true", "Local is the default, as on Deals");
+  assert.equal(await page.locator("#appTopbar #invoiceScope").count(), 1);
+  const names = () =>
+    rows.evaluateAll((nodes) => nodes.map((node) => node.querySelector(".v2-row-title")?.textContent));
+  const localNames = await names();
+  for (const n of [4, 8, 12, 16, 20, 24]) assert.ok(!localNames.includes(`Synthetic Practice ${n}`));
+  const localOwed = await page.locator("#invoiceOwed").textContent();
+  await national.click();
+  assert.equal(await national.getAttribute("aria-pressed"), "true");
+  assert.deepEqual((await names()).toSorted(), [4, 8, 12, 16, 20, 24].map((n) => `Synthetic Practice ${n}`).toSorted());
+  assert.notEqual(await page.locator("#invoiceOwed").textContent(), localOwed, "the totals follow the scope");
+  assert.match(page.url(), /[?&]view=national\b/);
+  await local.click();
+  assert.deepEqual(await names(), localNames);
+  assert.doesNotMatch(page.url(), /view=national/);
+});
+
+test("Invoices with no national accounts says so plainly", async (t) => {
+  const { browser, page } = await openInvoices(1440, 900, { path: "&view=national" });
+  t.after(() => browser.close());
+  assert.equal(await page.locator('#invoiceScope [data-scope="national"]').getAttribute("aria-pressed"), "true");
+  assert.equal(await page.locator("#invoiceRows").textContent(), "No national account invoices yet");
+});
+
+for (const theme of ["light", "dark"] as const)
+  test(`Invoices at 390x844 ${theme} keeps Local and National accounts reachable in the tab bar`, async (t) => {
+    const { browser, page } = await openInvoices(390, 844, { national: true });
+    t.after(() => browser.close());
+    await page.emulateMedia({ colorScheme: theme });
+    const tabs = await page.locator("#invoiceScope .v2-tab").evaluateAll((nodes) =>
+      nodes.map((node) => {
+        const box = node.getBoundingClientRect();
+        return { height: box.height, left: box.left, right: box.right, inBar: Boolean(node.closest("#appTabsSlot")) };
+      }),
+    );
+    assert.equal(tabs.length, 2);
+    for (const tab of tabs) {
+      assert.ok(tab.inBar, "a phone moves the scope into the tab bar");
+      assert.ok(tab.height >= 44 && tab.left >= 0 && tab.right <= 390, JSON.stringify(tab));
+    }
+    assert.equal((await measure(page)).pageOverflow, 0);
+    await page.locator('#invoiceScope [data-scope="national"]').click();
+    assert.equal(await page.locator("[data-invoice]").count(), 6);
+  });

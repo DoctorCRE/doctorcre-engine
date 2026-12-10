@@ -2,7 +2,7 @@
 
 The ledger keeps closed deals visible while they await an invoice. A dash marks a missing value. An amount of zero appears as $0.00. Recorded installments show **Split pending** until both the gross commission and the owner's ladder are available.
 
-Use the status tabs, owner scope, or search to narrow the ledger. Select a segment in the unboxed **Owed** summary to filter unpaid invoices by age. Select it again or remove its chip to restore the other ages. The four ranges match Deals. The footer's **Updated** time refreshes the ledger. If the refresh fails, the last known rows stay visible with an explanation.
+**Local** and **National accounts** beside the title split the ledger as on Deals; Local is the default, and the totals follow the choice. Use the status tabs, owner scope, or search to narrow the ledger. Select a segment in the unboxed **Owed** summary to filter unpaid invoices by age. Select it again or remove its chip to restore the other ages. The four ranges match Deals. The footer's **Updated** time refreshes the ledger. If the refresh fails, the last known rows stay visible with an explanation.
 
 On a computer the column names stay put as the ledger scrolls. Selecting a row opens the **Details** and **Doc** reading pane beside the ledger. On a phone, the aging buttons use a two-by-two grid and selecting a row opens the reading pane as a bottom sheet. The payment history shows invoice sent and payment received as separate events.
 

@@ -558,7 +558,7 @@ test('Malformed source email leaves the drawer and Claim available', async t => 
 test('A failed drawer read does not acknowledge and a 503 retries only on reopening', async t => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  // Below 1280px nothing opens on arrival, so the first read is the partner's own click.
+  // Nothing opens on arrival, so the first read is the partner's own click.
   const page = await browser.newPage({ viewport: { width: 1024, height: 768 } });
   const emailLead = lead(1, { new_from_email: true });
   let detailReads = 0;
