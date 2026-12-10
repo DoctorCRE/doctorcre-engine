@@ -113,7 +113,11 @@ import { mondayReviewReads } from "./monday-review/read.ts";
 import { morningDigestJobs } from "./morning-digest.ts";
 import { jobStamp, type NextSaveEnv, userStamp } from "./next-door.ts";
 import { nextStep } from "./next-step.ts";
-import { automaticStepUndo, nextSteps } from "./next-steps.ts";
+import {
+	automaticStepUndo,
+	nextSteps,
+	stepReconciliation,
+} from "./next-steps.ts";
 import { ontologyReads } from "./ontology/routes.ts";
 import {
 	claudeApp,
@@ -425,6 +429,7 @@ app.route("/jobs", callContextJobs);
 app.route("/jobs", callCaptureJobs);
 app.route("/jobs", invoiceJobs);
 app.route("/jobs", nextSteps);
+app.route("/jobs", stepReconciliation);
 app.route("/jobs", proposalJobs);
 app.route("/jobs", leadEmailIntake);
 app.route("/jobs", leadSourceSenders);

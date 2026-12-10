@@ -131,6 +131,10 @@ const HINTS = {
 		"Open the vendor on the deal to see who brought them in.",
 	unknown_job: "Name a job the engine knows in the Engine-Job header.",
 	step_ended: "The step was ended elsewhere; count it as closed.",
+	settling_email_not_found: "Name an email in this partner's mailbox.",
+	settling_email_before_step: "Name an email sent after the step began.",
+	evidence_not_in_email:
+		"Quote the evidence exactly from the email's subject or body.",
 	agenda_too_large: "Trim the agenda to at most 262144 JSON characters.",
 	agenda_superseded: "Drop this older agenda observation.",
 	review_not_found: "Choose a review in your current agenda.",

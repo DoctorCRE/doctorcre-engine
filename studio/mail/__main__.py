@@ -124,7 +124,8 @@ def run_router(config, door):
         bind(home / "binding.json", config)
         state = read(config.router_state, {})
         return route(config, state, lambda: save(config.router_state, state), door,
-                     lambda mail, deals, today: classify(config.claude, config.model, mail, deals, today), now())
+                     lambda mail, deals, steps, today: classify(config.claude, config.model, mail, deals, steps, today),
+                     now())
 
 
 def policy(config, draft, door, run=subprocess.run):
