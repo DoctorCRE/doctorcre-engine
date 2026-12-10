@@ -115,9 +115,31 @@ const nextAction = (
 		tx,
 	);
 
-const touch = (tx: Reader, n: number, at: string, kind = "call") =>
+const touch = (
+	tx: Reader,
+	n: number,
+	at: string,
+	kind = "call",
+	summary: string | null = "Example touch",
+) =>
 	sql`with contact as (insert into activity (kind, happened_at, summary) values
-		(${kind}, ${at}, 'Example touch') returning id)
+		(${kind}, ${at}, ${summary}) returning id)
+		insert into activity_about (activity_id, party_id) select id, ${uuid(n)} from contact`.execute(
+		tx,
+	);
+
+const email = (
+	tx: Reader,
+	n: number,
+	at: string,
+	summary: string | null,
+	subject: string,
+) =>
+	sql`with contact as (insert into activity (kind, happened_at, summary) values
+		('email', ${at}, ${summary}) returning id),
+		mail as (insert into email (activity_id, message_id, sender, subject, body)
+			select id, '<' || id || '@example.test>', 'client@example.test', ${subject}, 'Example body'
+			from contact)
 		insert into activity_about (activity_id, party_id) select id, ${uuid(n)} from contact`.execute(
 		tx,
 	);
@@ -173,6 +195,8 @@ test("an answer has the old keys, key order, nulls and formats", () =>
 					due_on: "2020-03-31",
 					owner: null,
 					days_overdue: await daysSince(tx, "2020-03-31"),
+					last_contact_kind: null,
+					last_contact_summary: null,
 				},
 				{
 					subject_type: "lead",
@@ -190,12 +214,74 @@ test("an answer has the old keys, key order, nulls and formats", () =>
 					due_on: "2026-02-16",
 					owner: "joe",
 					days_overdue: await daysSince(tx, "2026-02-16"),
+					last_contact_kind: "call",
+					last_contact_summary: "Example touch",
 				},
 			],
 			sent: false,
 			tasks_created: false,
 		};
 		assert.equal(JSON.stringify(quiet), JSON.stringify(expected));
+	}));
+
+test("each row names its latest email, call or meeting and what it said", () =>
+	withRollback(async (tx) => {
+		await seed(tx);
+		await lead(tx, 10);
+		await touch(tx, 10, "2026-01-01T12:00:00Z", "call", "An older call");
+		await touch(
+			tx,
+			10,
+			"2026-01-02T12:00:00Z",
+			"meeting",
+			"Toured  the\n\tsuite. ",
+		);
+		await lead(tx, 11);
+		await touch(
+			tx,
+			11,
+			"2026-01-02T12:00:00Z",
+			"call",
+			"Asked for the floor plan.",
+		);
+		await touch(tx, 11, "2026-01-03T12:00:00Z", "note", "A later note");
+		await lead(tx, 12);
+		await email(
+			tx,
+			12,
+			"2026-01-02T12:00:00Z",
+			"Sent the lease draft.",
+			"Lease draft",
+		);
+		await lead(tx, 13);
+		await email(
+			tx,
+			13,
+			"2026-01-02T12:00:00Z",
+			" \n ",
+			"Lease  timing\nquestion",
+		);
+		await lead(tx, 14);
+		await touch(tx, 14, "2026-01-02T12:00:00Z", "call", null);
+		await lead(tx, 15);
+		await touch(tx, 15, "2026-01-02T12:00:00Z", "call", "x".repeat(200));
+		await vendor(tx, 16);
+		const quiet = await read(tx);
+		const contacts = new Map(
+			quiet.proposals.map((p) => [
+				p.subject_id,
+				[p.last_contact_kind, p.last_contact_summary],
+			]),
+		);
+		assert.deepEqual(Object.fromEntries(contacts), {
+			[uuid(10)]: ["meeting", "Toured the suite."],
+			[uuid(11)]: ["call", "Asked for the floor plan."],
+			[uuid(12)]: ["email", "Sent the lease draft."],
+			[uuid(13)]: ["email", "Lease timing question"],
+			[uuid(14)]: ["call", null],
+			[uuid(15)]: ["call", "x".repeat(160)],
+			[uuid(16)]: [null, null],
+		});
 	}));
 
 test("leads count only in open stages when contact is allowed", () =>
