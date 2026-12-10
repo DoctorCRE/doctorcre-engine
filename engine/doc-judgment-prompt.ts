@@ -12,8 +12,24 @@ const mailClaim = z.object({
 	run_with: docChoice.optional(),
 });
 
+const mailRecipients = z.strictObject({
+	partner_cc_only: z.boolean(),
+	to_count: z.number().int().nonnegative(),
+	sender_is_other_partner: z.boolean(),
+});
+export type MailRecipients = z.infer<typeof mailRecipients>;
+
+// A partner copied on mail addressed to others is watching, not asked to act.
+export const addressedToOthers = ({
+	partner_cc_only,
+	to_count,
+}: MailRecipients) => partner_cc_only && to_count > 0;
+
 export const judgmentClaimSchema = z.discriminatedUnion("kind", [
-	mailClaim.extend({ kind: z.literal("email_summary") }),
+	mailClaim.extend({
+		kind: z.literal("email_summary"),
+		recipients: mailRecipients.optional(),
+	}),
 	mailClaim.extend({ kind: z.literal("email_split") }),
 	mailClaim.extend({
 		kind: z.literal("introduction"),
@@ -39,6 +55,7 @@ Use only facts supported by the email. Copy each quote exactly from its subject 
 const prompts = {
 	email_summary: `${evidence}
 Summarize what happened in 300 characters or fewer. If the partner has a clear action to take, give it a plain-language title in 90 characters or fewer. Otherwise use null for action_title.
+The recipients field says where the partner sits on the email. Use null for action_title when partner_cc_only is true, or when another partner sent it to a group (sender_is_other_partner with to_count above 1): that mail asks someone else to act.
 Return {"summary":"...","action_title":null,"quote":"..."}.`,
 	email_filing: `${evidence}
 Extract relevant facts for the destinations supplied in the JSON. Copy each destination's kind and id exactly. File only facts you can attribute to a listed destination. Use at most one deal and only relevant vendors. If the evidence conflicts or no facts can be assigned confidently, return {"facts":[]}.
@@ -58,6 +75,8 @@ export function judgmentTask(claim: JudgmentClaim) {
 			? { subject, body, destinations: claim.destinations }
 			: claim.kind === "introduction"
 				? { subject, body, ...claim.context }
-				: { subject, body };
+				: claim.kind === "email_summary"
+					? { subject, body, recipients: claim.recipients }
+					: { subject, body };
 	return { input: JSON.stringify(input), prompt: prompts[claim.kind] };
 }

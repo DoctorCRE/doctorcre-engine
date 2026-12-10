@@ -288,6 +288,23 @@ export const homeDayAt = (now = sql`now()`) =>
 	sql<string>`(${now} at time zone 'America/Chicago')::date`;
 export const homeDay = homeDayAt();
 
+// Home admits no work left over from before a deal ended, nor any on a parked deal; the Deal Page
+// still lists it. A deal ends at its closing, not its later invoice, so commission follow-ups stay.
+// Uncorrelated so it hashes once per read instead of probing per step.
+export const stepOnHeldDeal = sql<boolean>`s.id in (
+	select held.id from next_step held
+	join deal_state state on state.deal_id = held.deal_id
+	cross join lateral (
+		select coalesce(max(e.happened_at) filter (where e.phase in ('closed', 'dead')),
+			max(e.happened_at) filter (where e.phase = 'invoiced')) as at
+		from unnest(state.phase_events) e
+	) ended
+	where held.status = 'open' and (state.parked or state.cohort <> 'open' and (
+		held.due_on <= coalesce(state.closed_on, (ended.at at time zone 'America/Chicago')::date, state.invoiced_on)
+		or held.created_at <= coalesce(ended.at,
+			(coalesce(state.closed_on, state.invoiced_on) + 1)::timestamp at time zone 'America/Chicago', 'infinity')))
+)`;
+
 export const datedPartnerSteps = (now = sql`now()`) => sql`
 	from next_step s
 	join app_user u on u.id = s.owner_party_id and u.is_account_partner
