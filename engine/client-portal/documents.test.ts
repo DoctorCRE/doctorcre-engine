@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import test from "node:test";
-import { laneCFixture } from "./uploads.test-support.ts";
+import { routePortal } from "./router.ts";
+import { cookieNames, randomToken, tokenDigest } from "./session.ts";
+import { laneCFixture, sampleJpeg } from "./uploads.test-support.ts";
 
 type Listing = {
 	requests: { id: string; label: string }[];
@@ -140,6 +143,55 @@ test("shared documents offer a thumbnail only for raster images", async (t) => {
 		[String(released.get("Example plan.png"))]: file("Example plan.png"),
 		[String(released.get("Example logo.svg"))]: null,
 	});
+});
+
+test("a partner preview offers thumbnails it can open inside the preview", async (t) => {
+	const f = await laneCFixture(t);
+	const preview = randomToken(32);
+	const [photo, release] = [randomUUID(), randomUUID()];
+	await f.db.query(`
+		begin; set local engine.job = 'old_system';
+		insert into document (id, deal_id, kind, name, r2_key, r2_bucket, content_type, bytes, sha256)
+			values ('${photo}', '${f.deal}', 'other', 'Example suite.jpg', 'example/suite', 'deal_documents',
+				'image/jpeg', ${sampleJpeg.length}, repeat('b', 64));
+		insert into portal_release (id, deal_id, kind, subject_id, released_by)
+			values ('${release}', '${f.deal}', 'document_version', '${photo}', '${f.owner}');
+		insert into doctorcre_auth."user" (id, partner_user_id, name, email, "emailVerified", "createdAt", "updatedAt")
+			values ('fixture-preview-user', '${f.owner}', 'Example broker', 'broker@example.test', true, now(), now());
+		insert into doctorcre_auth.account (id, "userId", "providerId", "accountId", "createdAt", "updatedAt")
+			values ('fixture-preview-account', 'fixture-preview-user', 'google', 'fixture-google-preview', now(), now());
+		insert into doctorcre_auth.session (id, "userId", token, origin, "csrfToken", "googleAuthenticatedAt",
+			"createdAt", "updatedAt", "expiresAt")
+			values ('fixture-preview-session', 'fixture-preview-user', gen_random_uuid(), 'https://app.example.test',
+				gen_random_uuid(), now(), now(), now(), now() + interval '30 minutes');
+		insert into portal_session (digest, kind, party_id, deal_id, partner_user_id, partner_session_ref, expires_at)
+			values ('${await tokenDigest(preview)}', 'preview', '${f.member}', '${f.deal}', '${f.owner}', 'fixture-preview-session', now() + interval '30 minutes');
+		commit;
+	`);
+	f.r2.objects.set("example/suite", { data: sampleJpeg, mime: "image/jpeg" });
+	const { env } = await f.context("/", {});
+	const open = (path: string) =>
+		routePortal(
+			new Request(`${env.CLIENT_PORTAL_ORIGIN}${path}`, {
+				headers: { Cookie: `${cookieNames.preview}=${preview}` },
+			}),
+			env,
+			() => {},
+		);
+
+	const { documents } = await (
+		await open(`/preview/deals/${f.deal}/documents`)
+	).json<{
+		documents: { release_id: string; thumbnail_url: string | null }[];
+	}>();
+	const thumbnail = documents.find(
+		(document) => document.release_id === release,
+	)?.thumbnail_url;
+	assert.equal(thumbnail, `/preview/files/${release}`);
+	const image = await open(String(thumbnail));
+	assert.equal(image.status, 200);
+	assert.equal(image.headers.get("content-type"), "image/jpeg");
+	assert.deepEqual(Buffer.from(await image.arrayBuffer()), sampleJpeg);
 });
 
 test("DC-2 and DC-7 show the addressed contact only their own request beside shared versions", async (t) => {
