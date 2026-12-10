@@ -257,7 +257,7 @@ test("holds a receipt after the first of two equal installments is marked paid o
 test("applies one unpaid installment, rejects stale selection, and attaches a manually paid receipt", async () => {
 	await allowSender();
 	const deal_id = await deal("Example To Be Paid");
-	const alreadyPaid = await payment(deal_id, emailDate);
+	const alreadyPaid = await payment(deal_id, "2020-03-31");
 	const payment_id = await payment(deal_id);
 	const id = await capture(
 		request("Example To Be Paid", { amount: "000127.42" }),
@@ -313,7 +313,9 @@ test("applies one unpaid installment, rejects stale selection, and attaches a ma
 	);
 
 	const dup = await capture(request("Example To Be Paid"));
-	assert.partialDeepStrictEqual(await listed(dup), { target: null });
+	assert.partialDeepStrictEqual(await listed(dup), {
+		target: { deal_id, payment_id, for_user: "alex" },
+	});
 	const manualDeal = await deal("Example Manually Paid");
 	const manualPayment = await payment(manualDeal, emailDate);
 	const manual = await capture(request("Example Manually Paid"));

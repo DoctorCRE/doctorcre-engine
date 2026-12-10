@@ -67,16 +67,13 @@ language sql stable as $$
 	),
 	matched_deal as (
 		select (array_agg(id))[1] as id from deal_candidates where priority = 1 having count(*) = 1
-	),
-	payment_candidates as (
-		select p.deal_id, p.id, rank() over (order by (p.received_on is null) desc) as priority
-		from matched_deal d join commission_payment p on p.deal_id = d.id
-		where p.amount = evidence.amount
-			and (p.received_on = evidence.email_date
-				or (p.received_on is null and p.invoiced_on <= evidence.email_date))
 	)
-	select p.deal_id, (array_agg(p.id))[1] from payment_candidates p
-	where p.priority = 1 group by p.deal_id having count(*) = 1
+	select d.id, (array_agg(p.id))[1] from matched_deal d
+	join commission_payment p on p.deal_id = d.id
+	where p.invoiced_on is not null and p.invoiced_on <= evidence.email_date
+		and p.amount = evidence.amount
+		and (p.received_on is null or p.received_on = evidence.email_date)
+	group by d.id having count(*) = 1
 	union all
 	select d.id, null::uuid from matched_deal d
 	where not exists (select from commission_payment p where p.deal_id = d.id)
