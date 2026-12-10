@@ -22,6 +22,7 @@ type InvoiceTrackerEntry = {
 	received_on: string | null;
 	due_on: string | null;
 	as_of: string | null;
+	is_national_account?: boolean;
 };
 
 export type InvoiceTracker = {

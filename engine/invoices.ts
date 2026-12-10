@@ -40,6 +40,9 @@ export async function readInvoiceTracker(db: Reader, partner: string) {
 			asText(q.ref("received_on")).as("received_on"),
 			asText(q.ref("due_on")).as("due_on"),
 			asText(sql`current_date`).as("as_of"),
+			sql<boolean>`lane is not distinct from 'national'`.as(
+				"is_national_account",
+			),
 		])
 		.orderBy("name")
 		.orderBy("commission_invoiced_on", (o) => o.asc().nullsLast())
@@ -77,14 +80,12 @@ function nextInvoiceEntries(db: Transaction<DB>) {
 			"p.amount as gross_amount",
 			eb
 				.case()
-				.when(
-					eb.and([eb("p.id", "is not", null), eb("i.invoiced_on", "is", null)]),
-				)
-				.then("expected")
 				.when("p.received_on", "is not", null)
 				.then("received")
 				.when("i.invoiced_on", "is not", null)
 				.then("invoiced")
+				.when("p.id", "is not", null)
+				.then("expected")
 				.end()
 				.as("status"),
 			sql<number | null>`(select max(ch.id)::float8 from change ch
@@ -95,6 +96,7 @@ function nextInvoiceEntries(db: Transaction<DB>) {
 			asText(eb.ref("p.received_on")).as("received_on"),
 			asText(eb.ref("p.due_on")).as("due_on"),
 			asText(sql`current_date`).as("as_of"),
+			sql<boolean>`d.account_client_id is not null`.as("is_national_account"),
 		]);
 }
 
