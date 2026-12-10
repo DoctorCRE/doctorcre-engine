@@ -80,13 +80,17 @@ body {
 .v2-btn--icon { inline-size: var(--touch); padding-inline: 0; }
 .v2-icon { flex: none; display: block; }
 
-:is(.v2-btn:not(.v2-btn--primary), .v2-tab, .v2-row, .v2-day, .v2-phone-tab):is([aria-selected="true"], [aria-pressed="true"], .is-selected),
-.v2-tab:is([aria-current="true"], [aria-current="page"]) {
+:is(.v2-btn:not(.v2-btn--primary), .v2-row, .v2-day, .v2-phone-tab):is([aria-selected="true"], [aria-pressed="true"], .is-selected),
+.v2-tab:is([aria-selected="true"], [aria-pressed="true"], .is-selected, [aria-current="true"], [aria-current="page"]) {
   background-color: var(--selected);
   box-shadow: inset 0 0 0 1px var(--ring);
   color: var(--fg-1);
   --fg-3: var(--fg-2);
   --ring: var(--ring-on-state);
+}
+
+.v2-tab:is([aria-selected="true"], [aria-pressed="true"], .is-selected, [aria-current="true"], [aria-current="page"]) {
+  background-color: var(--tab-selected);
 }
 
 .v2-segmented {
@@ -224,7 +228,7 @@ select.v2-field {
 }
 .v2-card-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .v2-card-meta { justify-content: space-between; margin-block-start: var(--space-2); }
-.v2-card:is(:hover, [data-preview-state="hover"]) { box-shadow: inset 0 0 0 1px var(--ring), inset 0 0 0 99px var(--hover); }
+.v2-card:is(:hover, [data-preview-state="hover"]) { box-shadow: inset 0 0 0 1px var(--ring), inset 0 0 0 99px var(--card-hover); }
 .v2-card:is(:active, [data-preview-state="active"]) {
   box-shadow: inset 0 0 0 1px var(--ring-on-state), inset 0 0 0 99px var(--pressed);
 }
@@ -374,3 +378,10 @@ dialog.v2-sheet {
   .v2-spinner { animation: none; }
   .v2-btn--primary:active { transform: none; }
 }
+
+/* A phone list row: one tap target, a hairline between rows, details joined by "·", an optional trailing ›. */
+.v2-row--list { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--space-2); align-items: center; border-radius: 0; padding-inline: var(--space-4); }
+.v2-row--list + .v2-row--list { border-block-start: 1px solid var(--line-1); }
+.v2-row--list > :not(.v2-row-next) { grid-column: 1; }
+.v2-row--list .v2-row-meta > * + *::before { content: "·" / ""; margin-inline-end: 6px; color: var(--fg-3); }
+.v2-row-next { grid-area: 1 / 2 / span 2; color: var(--fg-3); }

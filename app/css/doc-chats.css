@@ -468,9 +468,6 @@ body:has(.doc-chat-page) .app-layout-tabbar:has(#docBand > .doc-chat__toolbar > 
   .doc-chat__time-full { display: none; }
   .doc-chat__time-short { display: inline; }
   .doc-chat__chats-toggle, .doc-chat__topbar-new { display: inline-grid; }
-  /* New chat is this page's one add, so the shell's + steps aside as it does on the phone's Deals list. */
-  body:has(.doc-chat-page) .app-shell-tools .quick-add-trigger { display: none; }
-  body:has(.doc-chat-page) .app-layout-topbar { padding-inline-end: 92px; }
   body:has(.doc-chat-page) .app-layout-tabbar:has(#docBand > .doc-chat__toolbar > :is(.doc-chat__icon, .v2-btn--icon):first-child) { padding-inline-start: var(--space-4); }
   .app-layout-topbar #docTopbar { flex: 1 1 auto; min-inline-size: 0; margin: 0; }
   .doc-chat__topbar-new { margin-inline-start: auto; }

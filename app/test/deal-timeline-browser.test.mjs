@@ -465,7 +465,7 @@ test('live reflow includes filtered-out successors and moves the signing date an
  await tab.getByRole('button',{name:'Change date for Lease terms'}).press('ArrowLeft');
  assert.deepEqual(
   [await signing.innerText(),(await milestone.innerText()).replace(/\s+/g,' '),await width('legal'),await left('closing')],
-  ['exp. Oct 30','Lease signing exp. Oct 30',legal-dayWidth,closing-dayWidth],
+  ['Est. Oct 30','Lease signing est. Oct 30',legal-dayWidth,closing-dayWidth],
  );
 });
 
@@ -751,7 +751,7 @@ test('Phone Plan lists items in date order and opens them inline',async t=>{
  await list.getByRole('button',{name:'Sign the lease',exact:true}).tap();
  const detail=list.getByRole('region',{name:'Sign the lease'});
  await detail.waitFor();
- assert.match(await detail.innerText(),/exp\. Oct 17/);
+ assert.match(await detail.innerText(),/Est\. Oct 17/);
  assert.equal(await tab.locator('.timeline').count(),0);
  assert.deepEqual(errors,[]);
  await page.setViewportSize({width:1280,height:844});
@@ -790,7 +790,7 @@ for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[390,844,tr
  await page.evaluate(async ({planPhase,planRows,longDealName,practiceNames})=>{
   const {state}=await import('/js/pipeline.js');
   const get=state.client.getBoard.bind(state.client);
-  const dates=[{kind:'critical_date',id:'loi',phase:null,label:'LOI response deadline',on:'2026-10-20',status:'open',at_risk:false}];
+  const dates=[{kind:'critical_date',id:'loi',phase:null,label:'LOI response deadline',on:'2026-10-10',status:'open',at_risk:false}];
   const timeline={phase_spans:[planPhase],rows:planRows,arrows:[],dates,at_risk_count:0,expected_signing_on:'2026-10-22',stale:null};
   state.client.getBoard=async (...args)=>{
     const board=await get(...args);
@@ -814,6 +814,9 @@ for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[390,844,tr
   assert.deepEqual(await practiceLabels.evaluateAll(nodes=>nodes.filter(node=>node.scrollWidth>node.clientWidth).map(node=>node.textContent)),[]);
   const milestones=chart.locator('.deal-plan-list li button > span');
   assert.ok(await milestones.filter({hasText:'LOI response deadline'}).count()>0);
+  assert.equal(await chart.locator('.deal-plan-list li button:has-text("LOI response deadline") i').first().getAttribute('data-tone'),'soon');
+  assert.equal(await chart.locator('.deal-plan-legend').getByText('Due within 7 days').isVisible(),true);
+  assert.equal(Math.round((await groups.first().boundingBox()).height),40);
   assert.deepEqual(await milestones.evaluateAll(nodes=>nodes.filter(node=>node.scrollWidth>node.clientWidth).map(node=>node.textContent)),[]);
   const count=chart.locator('.deal-plan-count');
   assert.equal(await count.count(),0);
@@ -904,7 +907,7 @@ for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[390,844,tr
   assert.ok(bounds.borderBottom-bounds.visibleBottom>=11.5,JSON.stringify(bounds));
   assert.equal(bounds.first,148,JSON.stringify(bounds));
   // The chart shares the fixed-height workspace with Add deal and the freshness footer.
-  assert.equal(bounds.fullyVisible,width===1280?12:19,JSON.stringify(bounds));
+  assert.equal(bounds.fullyVisible,width===1280?10:16,JSON.stringify(bounds));
   assert.ok(bounds.borderBottom<=height,JSON.stringify(bounds));
  }
  assert.equal(await chart.locator('.timeline-scroll').evaluate(node=>node.scrollWidth>node.clientWidth),true);

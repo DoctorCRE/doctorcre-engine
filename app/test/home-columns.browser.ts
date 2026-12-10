@@ -60,7 +60,7 @@ for (const [width, height] of [
             end: "2026-11-25T15:00:00Z",
             context_label: "Example Family Practice Co",
           },
-          sampleMeeting,
+          { ...sampleMeeting, context_label: "sample site visit" },
         ],
       });
       page.setDefaultTimeout(5000);
@@ -127,7 +127,7 @@ for (const [width, height] of [
               .evaluateAll((terms) => terms.map((term) => [term.textContent, term.nextElementSibling?.textContent])),
           );
           assert.equal(facts.Date, undefined);
-          assert.equal(facts.Due, "Nov 23, 2026 · 2 days late");
+          assert.equal(facts.Due, "Nov 23 · 2 days late");
         });
         await t.test("The pane eyebrow shows just the category", async () => {
           const eyebrow = pane.locator(".v2-pane-eyebrow");

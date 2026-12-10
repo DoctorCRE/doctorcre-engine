@@ -493,7 +493,11 @@ function quietRecord({ quiet, due, group }: Extract<HomeMove, { kind: "quiet" }>
   return { facts, openHref: quiet.open_url };
 }
 
-function moveRecord(move: HomeMove) {
+function moveDay(date: string, today: string) {
+  return (date.slice(0, 4) === today.slice(0, 4) ? thisYearDate : cardDate).format(new Date(date));
+}
+
+function moveRecord(move: HomeMove, today: string) {
   if (move.kind === "quiet") return quietRecord(move);
   if (move.kind === "prep") {
     const { prep } = move;
@@ -518,7 +522,7 @@ function moveRecord(move: HomeMove) {
   }
   const item = move.kind === "item" ? move.item : null;
   const dates = move.kind === "date" ? move.date.day : item?.due_on;
-  const when = dates ? cardDate.format(new Date(dates)) : null;
+  const when = dates ? moveDay(dates, today) : null;
   // A month-and-day due only repeats the date.
   const relative = move.due && !when?.startsWith(move.due) ? move.due : null;
   const exact = item && (item.knowledgeReviewUrl ?? recordRoutes.checklist(item) ?? recordRoutes.source(item));
@@ -2103,7 +2107,9 @@ function Inbox({
       }
     }
   }
+  const stepsOnly = filteredMoves.every((move) => move.category === "Step");
   function renderMove(move: HomeMove) {
+    const due = move.group === "Today" ? move.due?.replace(/^Today(?: · )?/, "") || null : move.due;
     return (
       <div key={move.id} data-inbox-row={move.kind === "item" ? move.item.item_id : move.id} data-shortcut-card="">
         <button
@@ -2116,13 +2122,13 @@ function Inbox({
         >
           <span className="v2-row-title">{keepWordsWhole(move.title)}</span>
           <span className="v2-row-meta">
-            <span className="v2-tag" data-status={move.status}>
-              {move.category}
-            </span>
-            {move.record && <span className="home-move-record">{move.record}</span>}
-            {move.due && (
-              <span className={move.group === "Overdue" ? "home-move-due urgent" : "home-move-due"}>{move.due}</span>
+            {!(stepsOnly && move.category === "Step") && (
+              <span className="v2-tag" data-status={move.status}>
+                {move.category}
+              </span>
             )}
+            {move.record && <span className="home-move-record">{move.record}</span>}
+            {due && <span className={move.group === "Overdue" ? "home-move-due urgent" : "home-move-due"}>{due}</span>}
           </span>
         </button>
       </div>
@@ -2130,7 +2136,7 @@ function Inbox({
   }
   function renderMoveFocus(move: HomeMove) {
     const item = move.kind === "item" ? move.item : null;
-    const record = moveRecord(move);
+    const record = moveRecord(move, today);
     const activeItem = item && reviewing && cardKey(item) === cardKey(reviewing) ? item : null;
     return (
       <MoveFocus

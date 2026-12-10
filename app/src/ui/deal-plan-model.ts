@@ -293,7 +293,7 @@ export function chartRow(
       start: row.from_on,
       end: row.expected_to_on ?? today,
       progress: row.day && row.typical_days ? `day ${row.day} of ${row.typical_days}` : undefined,
-      when: todoCaption(row.settlement, row.expected_to_on ? `exp. ${dayText(row.expected_to_on, today)}` : undefined),
+      when: todoCaption(row.settlement, row.expected_to_on ? `Est. ${dayText(row.expected_to_on, today)}` : undefined),
       atRisk: risk.has(row.id),
     };
   }
@@ -303,7 +303,7 @@ export function chartRow(
       state: "expected",
       start: row.expected_from_on ?? row.expected_to_on,
       end: row.expected_to_on,
-      when: todoCaption(row.settlement, `exp. ${dayText(row.expected_to_on, today)}`),
+      when: todoCaption(row.settlement, `Est. ${dayText(row.expected_to_on, today)}`),
       length: row.typical_days ? `${row.typical_days}d` : undefined,
       atRisk: risk.has(row.id),
     };

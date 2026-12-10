@@ -419,7 +419,7 @@ interface RowMeta {
   lateDays: number;
 }
 
-const dateTone = (row: TimelineDate, now: number): Tone =>
+export const dateTone = (row: Pick<TimelineDate, "atRisk" | "day" | "state">, now: number): Tone =>
   row.atRisk ? "late" : row.state !== "expected" && isNearDay(dayOf(row.day), now) ? "soon" : "default";
 
 // Lateness and tone are worked out here once per row, for both its list label and its mark.
@@ -1281,8 +1281,8 @@ export function Timeline({
       </fieldset>
       <button type="button" onClick={() => setView({ zoom, middle: null })}>
         <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
-          <circle cx="12" cy="12" r="8" />
-          <path d="M12 2v4M12 18v4M2 12h4M18 12h4" />
+          <rect x="3" y="4" width="18" height="18" rx="2" />
+          <path d="M8 2v4M16 2v4M3 10h18" />
         </svg>
         Today
       </button>
@@ -1310,15 +1310,17 @@ export function Timeline({
               {cornerLabel && <span className="deal-plan-count">{cornerLabel}</span>}
             </div>
             <div className="timeline-dates" style={{ width }} aria-hidden="true">
-              {months.map((m, i) => (
-                <div
-                  key={m.day}
-                  className="timeline-month"
-                  style={{ left: x(m.day), width: x(months[i + 1]?.day ?? dayOf(to)) - x(m.day) }}
-                >
-                  <span>{m.label}</span>
-                </div>
-              ))}
+              {months.map((month, index) => {
+                const left = x(month.day);
+                const room = x(months[index + 1]?.day ?? dayOf(to)) - left;
+                const word = month.label.split(" ")[0] ?? month.label;
+                const label = measure(month.label) + 6 <= room ? month.label : measure(word) + 6 <= room ? word : null;
+                return (
+                  <div key={month.day} className="timeline-month" style={{ left, width: room }}>
+                    {label && <span>{label}</span>}
+                  </div>
+                );
+              })}
               {days.map(
                 (d) =>
                   !pillCovers(d.day) && (
@@ -1433,7 +1435,7 @@ export function Timeline({
                             data-state={group.signing.recorded ? "confirmed" : "expected"}
                           />
                           <span className="timeline-signing-date">
-                            {group.signing.recorded ? "" : "exp. "}
+                            {group.signing.recorded ? "" : "est. "}
                             {shortDate(dayOf(group.signing.day), yearOf(now))}
                           </span>
                         </span>
@@ -1528,7 +1530,7 @@ export function Timeline({
                     style={{
                       left: `calc(var(--list) + ${prior.spec.left}px)`,
                       width: prior.spec.width,
-                      top: previewBox.rowTop + 6,
+                      top: `calc(${previewBox.rowTop}px + (var(--row) - 22px) / 2)`,
                     }}
                   />
                 )}

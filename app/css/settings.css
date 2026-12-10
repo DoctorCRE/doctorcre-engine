@@ -17,7 +17,6 @@ body:has(#main.settings) #appMainSlot { overflow: auto; scroll-padding-block: va
 
 /* The jump links sit on the title's row, as every screen's tabs do, listing only the sections this sign-in shows; the
  * row below the title is not drawn. A sign-in with more links than fit slides them sideways. */
-#appTopbar:has(.settings-nav) { gap: var(--space-5); }
 @media (min-width: 761px) and (pointer: fine), (min-width: 1024px) {
   #appTopbar:has(.settings-nav) { padding-inline-start: max(var(--space-5), calc((100% - var(--settings-column-width)) / 2)); }
 }

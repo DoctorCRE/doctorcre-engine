@@ -205,7 +205,7 @@ test("phase track marks done, active and upcoming phases from the deal's phase",
   );
   assert.equal(view.currentPhase, "negotiation");
   assert.equal(view.phases[0]?.meta, "Done Nov 6");
-  assert.equal(view.phases[2]?.meta, "Day 14 · 1 of 6");
+  assert.equal(view.phases[2]?.meta, "Day 14 · 1 of 6 done");
   assert.equal(view.phases[3]?.meta, "Est. Dec 21");
   assert.equal(view.phases[4]?.meta, "Not started");
   assert.equal(view.phases[3]?.startsAfter, "Negotiating");
@@ -238,7 +238,7 @@ test("the active phase leads with the open next step and its real owner, due dat
   });
   assert.deepEqual(
     negotiation.upcoming.map((step) => `${step.title} | ${step.due}`),
-    ["Demo LOI submission | exp. Dec 9", "Demo client sign-off | exp. Dec 15"],
+    ["Demo LOI submission | est. Dec 9", "Demo client sign-off | est. Dec 15"],
   );
   assert.equal(negotiation.more, 2);
   assert.deepEqual(
@@ -308,7 +308,7 @@ test("a prospect's open step waits on Research and leads Where we stand", () => 
   assert.deepEqual(view.phases[0]?.active?.target, { kind: "step", id: "step-open" });
   assert.equal(view.phases[0]?.active?.title, "Demo intro call");
   assert.deepEqual(view.phases[0]?.upcoming, []);
-  assert.deepEqual(view.stand.nextSteps, [{ title: "Demo intro call", who: "Dell", overdue: false }]);
+  assert.deepEqual(view.stand.nextSteps, [{ title: "Demo intro call", who: "Dell", overdue: false, soon: false }]);
 });
 
 test("a role recorded before its party was named leaves the contacts as they are", () => {
@@ -367,7 +367,7 @@ test("skipped template steps fold out with their reason and proved steps show th
 test("where we stand lists the partners' open steps in short lines, never internal ids or the phase", () => {
   const view = dealCommandCenter(input());
   assert.deepEqual(view.stand.nextSteps, [
-    { title: "Review the landlord counter on", who: "Joe · due Dec 9", overdue: false },
+    { title: "Review the landlord counter on", who: "Joe · due Dec 9", overdue: false, soon: true },
   ]);
   assert.doesNotMatch(JSON.stringify(view.stand.nextSteps), /Proposal|[0-9a-f]{8}-|phase|Negotiating/i);
   assert.equal(view.stand.lastNote, null);
@@ -380,9 +380,26 @@ test("where we stand lists the partners' open steps in short lines, never intern
   );
   assert.deepEqual(
     workflow.stand.nextSteps,
-    [{ title: "Demo LOI submission", who: "exp. Dec 9", overdue: false }],
+    [{ title: "Demo LOI submission", who: "est. Dec 9", overdue: false, soon: true }],
     "the lead step stands in",
   );
+});
+
+test("Where we stand lists other open steps before repeating the Playbook's lead", () => {
+  const scenario = input({
+    plan: null,
+    next_actions: Array.from({ length: 4 }, (_, index) => ({
+      id: `step-${index}`,
+      description: `Example follow-up ${index + 1}`,
+      due_on: index === 3 ? "2026-12-02" : "2026-12-08",
+      status: "open",
+    })),
+  });
+  const view = dealCommandCenter(scenario);
+  assert.deepEqual(view.stand.nextSteps, [
+    { title: "Example follow-up 4", who: "due Dec 2", overdue: true, soon: false },
+  ]);
+  assert.equal(dealCommandCenter(scenario, "research").stand.nextSteps[0]?.title, "Example follow-up 1");
 });
 
 test("Last note reads the Engine's last note, then its last movement, then the latest partner note, in one short line", () => {
@@ -713,6 +730,33 @@ test("touchpoints merge emails, meetings, notes and activity newest first, cappe
     { kind: "note", text: "Client needs six operatories.", source: "Note · Mon, Nov 30" },
   ]);
   assert.equal(view.stand.lastNote, "Client needs six operatories · Nov 30", "a newer activity or email is not a note");
+});
+
+test("Communication fills its three places after skipping the top note shown in Where we stand", () => {
+  const note = { text: "Example revised terms arrived.", created_at: "2026-12-07T15:00:00Z" };
+  const scenario = input({
+    thread: [note],
+    activities: Array.from({ length: 3 }, (_, index) => ({
+      summary: `Example activity ${index + 1}`,
+      occurred_at: `2026-12-0${6 - index}T15:00:00Z`,
+    })),
+  });
+  const view = dealCommandCenter(scenario);
+  assert.equal(view.stand.lastNote, "Example revised terms arrived · Dec 7");
+  assert.deepEqual(
+    view.touchpoints.map(({ text }) => text),
+    ["Example activity 1", "Example activity 2", "Example activity 3"],
+  );
+  const recorded = dealCommandCenter({
+    ...scenario,
+    deal_summary: {
+      waiting_on: null,
+      open_issues: [],
+      last_note: "Example recorded summary",
+      updated_at: note.created_at,
+    },
+  });
+  assert.equal(recorded.touchpoints[0]?.text, note.text);
 });
 
 test("Last note stays empty when a deal only has other kinds of touchpoints", () => {

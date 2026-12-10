@@ -13,7 +13,6 @@
 .calendar-page #appToolsSlot .cal-band > div { flex: none; flex-wrap: nowrap; }
 .calendar-page #appToolsSlot :is(.cal-stepper, .v2-segmented) { gap: 2px; }
 .calendar-page #appActionsSlot:has(.cal-header) { flex: 1; margin: 0; }
-.calendar-page #appTopbar:has(.cal-header) { gap: var(--space-3); }
 /* The shell's ring for buttons in the layout outranks the primitives' inset ring, which rows and days need to stay whole. */
 .calendar-page :is(.v2-row, .v2-day):focus-visible { outline-offset: -2px; }
 

@@ -5,13 +5,12 @@
  */
 .directory-page #appMainSlot { display: flex; flex-direction: column; padding: 0; overflow: hidden; scroll-padding: 0; }
 .directory-page #appTabsSlot:empty { display: none; }
-.directory-page #appTopbar:has(.directory-header) { gap: var(--space-5); }
 .directory-page #appActionsSlot:has(.directory-header) { flex: 1; margin: 0; }
 .directory-page #appToolsSlot { flex: 1; overflow: visible; padding: 0; }
 
 /* Header: title, tabs, then the pane toggle and a quiet Add at the trailing edge. */
 .directory-header { display: flex; flex: 1; align-items: center; gap: var(--space-3); min-inline-size: 0; }
-.directory-tabs { display: flex; align-items: center; gap: var(--space-1); min-inline-size: 0; overflow-x: auto; scrollbar-width: none; padding: 2px; }
+.directory-tabs { display: flex; align-items: center; gap: var(--space-1); min-inline-size: 0; overflow-x: auto; scrollbar-width: none; padding: 2px 0; }
 .directory-tabs .v2-tab { flex: none; white-space: nowrap; }
 #recordPaneToggle { margin-inline-start: auto; }
 #addRecord { flex: none; white-space: nowrap; }

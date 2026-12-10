@@ -27,6 +27,7 @@ import {
 import { reportAppFailure } from "./failure-report.ts";
 import { FormDate } from "./form-date.tsx";
 import {
+  dateTone,
   RowGlyph,
   Timeline,
   type TimelineGroup,
@@ -58,6 +59,7 @@ type Milestone = {
   label: string;
   deal?: string;
   expected?: boolean;
+  tone?: ReturnType<typeof dateTone>;
 };
 type Inputs = { today: string; viewer: string; request: typeof fetch; reload: () => Promise<unknown> } & (
   | {
@@ -412,6 +414,14 @@ function PlanScreen(props: Inputs) {
             day: date.on,
             label: date.label,
             deal: name,
+            tone: dateTone(
+              {
+                atRisk: date.at_risk,
+                day: date.on,
+                state: date.status === "proposed" ? "proposed" : "confirmed",
+              },
+              dayOf(today),
+            ),
           });
         }
       if (signing)
@@ -935,6 +945,7 @@ function PlanScreen(props: Inputs) {
     <span className="deal-plan-legend">
       <span>Recorded</span>
       <span>Expected</span>
+      {board && <span data-key="soon">Due within 7 days</span>}
     </span>
   );
   const notice = props.mode === "plan" ? forecastGapNotice(props.plan) : "";
@@ -965,13 +976,13 @@ function PlanScreen(props: Inputs) {
                   onClick={() => setReveal({ ...item, ...(board ? {} : { fit: "milestone" }) })}
                   aria-pressed={reveal?.group === item.group && reveal.row === item.row && reveal.day === item.day}
                 >
-                  <i aria-hidden="true" />
+                  <i data-tone={item.tone} aria-hidden="true" />
                   <span>
                     {item.label}
                     {item.deal && <small>{item.deal}</small>}
                   </span>
                   <small>
-                    {item.expected ? "exp. " : ""}
+                    {item.expected ? "est. " : ""}
                     {dayText(item.day, today)}
                   </small>
                 </button>

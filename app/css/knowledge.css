@@ -84,7 +84,7 @@ body:has(#knowledgeReview[hidden]) :is(.knowledge-bar, .knowledge-pane-toggle) {
 .knowledge-search .v2-icon { position: absolute; inset-inline-start: var(--space-2); color: var(--fg-3); pointer-events: none; }
 .knowledge-search > .v2-field { inline-size: 100%; padding-inline-start: calc(var(--space-2) + 22px); }
 /* The view tabs follow the title on the left, as on every other screen; the pane toggle keeps the trailing edge. */
-body:has(#main.knowledge) #appActionsSlot { flex: 1; margin-inline-start: var(--space-3); }
+body:has(#main.knowledge) #appActionsSlot { flex: 1; margin: 0; }
 .knowledge-pane-toggle { margin-inline-start: auto; }
 .knowledge-count { white-space: nowrap; }
 .knowledge-icon { display: contents; }

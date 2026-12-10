@@ -65,6 +65,16 @@
 .home-next-chevron { flex: none; color: var(--fg-3); transform: rotate(-90deg); }
 .home-focus-empty > p { margin: var(--space-4) var(--space-5); color: var(--fg-2); }
 .home-focus-host .v2-pane-band { block-size: 40px; box-sizing: border-box; }
+.home-focus-host .v2-pane-band--controls > .home-focus-context {
+  margin-inline: 0 auto;
+  min-inline-size: 0;
+  overflow: hidden;
+  color: var(--fg-3);
+  font-size: var(--font-size-small);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.home-focus-host .v2-pane-band a.v2-btn { color: var(--fg-2); }
 .home-focus-host .v2-pane-eyebrow { display: flex; align-items: center; gap: var(--space-2); color: var(--fg-2); }
 .home-focus-host .v2-pane-title { margin-block-start: var(--space-2); }
 .home-focus-host > .v2-pane .v2-pane-title { font-size: var(--font-size-figure); line-height: var(--line-height-figure); letter-spacing: var(--tracking-figure); }
@@ -133,7 +143,7 @@ summary.home-group-heading { cursor: pointer; }
 }
 .home-today-row > summary, .home-tour {
   display: grid;
-  grid-template-columns: 58px minmax(0, 1fr) 16px;
+  grid-template-columns: 62px minmax(0, 1fr) 16px;
   gap: var(--space-1);
   align-items: start;
   list-style: none;
@@ -168,8 +178,9 @@ summary.home-group-heading { cursor: pointer; }
 .home-board-figures { padding: 0 var(--space-1) var(--space-2); }
 .home-snapshot { padding-block: var(--space-1); }
 .home-snapshot h2 .v2-btn { inline-size: 100%; justify-content: space-between; gap: 6px; padding-inline: var(--space-3); }
-/* Deal Board and Lead Board share one two-column grid, so every figure in the rail starts on one of the same two edges. */
+/* Three figures fit on one line when the rail has room to show the full labels. */
 .home-snapshot-counts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-1) var(--space-3); padding-inline: var(--space-3); }
+.home-snapshot-counts:has(> .home-snapshot-count:nth-child(3):last-child) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .home-snapshot-count { margin-inline: calc(0px - var(--space-1)); padding: 0 var(--space-1) var(--space-1); color: var(--fg-2); text-align: start; }
 .home-snapshot-count strong { display: block; color: var(--fg-1); font-size: var(--font-size-figure); line-height: var(--line-height-figure); font-weight: var(--font-weight-strong); font-variant-numeric: tabular-nums; }
 .home-snapshot :is(.home-snapshot-count span, .home-read-message) { font-size: var(--font-size-small); line-height: var(--line-height-small); }
@@ -242,6 +253,7 @@ summary.home-group-heading { cursor: pointer; }
 }
 
 @media (min-width: 761px) and (max-height: 760px) {
+  .home-snapshot-counts:has(> .home-snapshot-count:nth-child(3):last-child) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .home-day-rail .home-snapshot-count { display: flex; align-items: baseline; gap: var(--space-1); }
   .home-day-rail .home-snapshot-count strong { flex: none; min-inline-size: 2ch; }
   .home-day-rail .home-board-figures { padding-block-end: 0; }
@@ -289,8 +301,8 @@ summary.home-group-heading { cursor: pointer; }
   .home-next > span { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .home-next time { flex: none; color: var(--fg-1); }
   .home-queue, .home-focus { border-inline-end: 0; }
-  .home-queue .home-band { flex-wrap: wrap; gap: var(--space-1) var(--space-2); min-block-size: 0; padding: var(--space-1) var(--space-4); }
-  .home-queue .home-band .v2-segmented { display: flex; max-inline-size: 100%; overflow-x: auto; scrollbar-width: none; padding-block: 0; }
+  .home-queue .home-band { flex-wrap: wrap; gap: var(--space-1) var(--space-2); min-block-size: 0; padding: 2px var(--space-4); }
+  .home-queue .home-band .v2-segmented { display: flex; max-inline-size: 100%; overflow-x: auto; scrollbar-width: none; }
   .home-queue .home-band .v2-segment:focus-visible { outline-offset: -2px; }
   .home-queue .v2-segment { min-block-size: 44px; }
   .home-move-list { overflow: visible; padding-inline: var(--space-1); }

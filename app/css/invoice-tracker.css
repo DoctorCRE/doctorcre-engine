@@ -18,7 +18,6 @@
 .invoice-header-actions { gap: var(--space-3); }
 .invoice-tabs { min-inline-size: 0; }
 .invoice-tabs button { white-space: nowrap; }
-.invoices-page #appTopbar:has(.invoice-header-actions) { gap: var(--space-5); }
 .invoices-page #appActionsSlot:has(.invoice-header-actions) { flex: 1; margin: 0; }
 .invoice-header-actions { flex: 1; }
 #invoicePaneToggle { margin-inline-start: auto; }
@@ -301,7 +300,6 @@
   .invoice-tabs { gap: 2px; }
   /* The status tabs belong under the summary on a phone; until the script moves them they would widen the header past the screen. */
   .invoice-header-actions > .invoice-tabs { display: none; }
-  .invoices-page #appTopbar:has(.invoice-header-actions) { gap: var(--space-2); }
   .invoices-page #appSheet .app-layout-tabbar { flex-wrap: wrap; row-gap: 0; min-block-size: 44px; padding-inline: var(--space-4); }
   /* Local and National accounts take their own line, so the owner and count keep the full width below. */
   .invoices-page #appTabsSlot { flex-basis: 100%; }

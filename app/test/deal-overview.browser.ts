@@ -335,7 +335,7 @@ for (const width of [390, 1440]) {
         (response) =>
           new URL(response.url()).pathname === "/api/engine/activities" && response.request().method() === "POST",
       );
-      await page.getByRole("button", { name: "Add internal note", exact: true }).click();
+      await page.getByRole("button", { name: "Add note", exact: true }).click();
       await saved;
       assert.deepEqual(writes.at(-1), ["/api/engine/activities", revised]);
       assert.equal(displayed, revised);
@@ -618,8 +618,9 @@ for (const [width, height] of laptops)
       await page.getByRole("tab", { name: tab }).click();
       const title = page.getByRole("tabpanel").getByRole("heading", { name: heading, exact: true });
       assert.equal(await title.evaluate((title) => getComputedStyle(title).fontSize), body, `${heading} is body size`);
-      const [a, b] = [await box(title), await box(refresh)];
-      assert.ok(Math.abs(a.y + a.height / 2 - (b.y + b.height / 2)) <= 1, `Refresh shares ${heading}'s row`);
+      const bar = tab === "Activity" ? page.getByRole("group", { name: "Activity filter" }) : title;
+      const [a, b] = [await box(bar), await box(refresh)];
+      assert.ok(a.y <= b.y + b.height / 2 && a.y + a.height >= b.y + b.height / 2, `Refresh shares ${heading}'s row`);
       assert.equal(
         await page.getByRole("region", { name: "Critical dates" }).isVisible(),
         false,
@@ -778,7 +779,8 @@ for (const [width, height] of laptops)
     await note.press("Enter");
     await expect.poll(() => writes.at(-1)).toEqual(["/api/engine/activities", "Example landlord called back"]);
     await closeNoteBox(page);
-    await touches.first().filter({ hasText: "Example landlord called back" }).waitFor();
+    await expect(overview.locator(".dcc-lines")).toContainText("Example landlord called back");
+    assert.equal(await touches.filter({ hasText: "Example landlord called back" }).count(), 0);
 
     await overview.getByRole("button", { name: "All activity" }).click();
     assert.equal(
@@ -1107,6 +1109,45 @@ for (const height of [599, 640])
     }
   });
 
+test("an expanded sidebar leaves the deal facts and signing date readable at 1440px", async (t) => {
+  const { page } = await openDeal(
+    t,
+    1440,
+    900,
+    [{ id: pastTour.id, planned_on: "2026-12-03" }],
+    fourDates(),
+    {
+      client_name: "Example Maple Grove Specialist Center",
+      market: "Example Northwest Central Market",
+      plan: signingPlan,
+    },
+    { theme: "light" },
+  );
+  const tabs = page.getByRole("tablist", { name: "Deal workspace tabs" });
+  await expect(tabs.getByRole("tab")).toHaveCount(6);
+  const fill = await tabs.evaluate((node) => {
+    const probe = document.createElement("span");
+    probe.style.backgroundColor = "var(--bg-raised)";
+    node.append(probe);
+    const color = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    return color;
+  });
+  await expect(tabs.getByRole("tab", { selected: true })).toHaveCSS("background-color", fill);
+  const signing = page.getByRole("button", { name: "Lease signing expected Dec 5" });
+  await expect(signing).toBeVisible();
+  assert.equal(
+    await page.locator("html").evaluate((node) => getComputedStyle(node).getPropertyValue("--layout-rail").trim()),
+    "232px",
+  );
+  const clipped = await page
+    .locator("#workspaceFacts dd, #workspaceSigning button")
+    .evaluateAll((nodes) =>
+      nodes.filter((node) => node.scrollWidth > node.clientWidth + 1).map((node) => node.textContent),
+    );
+  assert.deepEqual(clipped, []);
+});
+
 test("a short laptop screen keeps the Command Center on one screen, its columns scrolling inside", async (t) => {
   const { page } = await openDeal(t, 1280, 599, [], fourDates(), { ...sideFacts, checklist: longChecklist });
   await page.screenshot({ path: `${shots}/command-center-1280x599.png` });
@@ -1199,7 +1240,7 @@ for (const [width, height] of [
       assert.equal(await note.evaluate((el) => el === document.activeElement), true);
       await note.fill("Copied from the example file");
       await note.press("Enter");
-      await page.getByText("Copied from the example file", { exact: true }).locator("visible=true").waitFor();
+      await expect(page.locator(".dcc-lines")).toContainText("Copied from the example file");
       assert.deepEqual(noteTargets, [{ kind: "deal", id: dealId }]);
     });
   }
@@ -1427,6 +1468,14 @@ for (const [width, height] of [
       tabBox.x >= stripBox.x - 1 && tabBox.x + tabBox.width <= stripBox.x + stripBox.width + 1,
       `the open tab shows whole without scrolling the strip: ${JSON.stringify({ tabBox, stripBox })}`,
     );
+    const cue = (end: boolean) =>
+      strip.evaluate(async (node, end) => {
+        node.scrollLeft = end ? node.scrollWidth : 0;
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        return getComputedStyle(node, "::after").display;
+      }, end);
+    assert.equal(await cue(false), "grid", "the cue points to more tabs");
+    assert.equal(await cue(true), "none", "the cue leaves when the strip reaches the end");
   });
 
 // A touch phone, upright or turned, wraps the deal facts into short lines; a long client name wraps inside its fact.

@@ -563,6 +563,17 @@ test("a month's name stays at the left of the dates while the month is in view",
   assert.ok(Math.abs(name.x - (view.x + list.width)) < 1, `the name sits at ${name.x}, beside the list column`);
 });
 
+test("a partial final month shows only the part of its label that fits", async (t) => {
+  const { page } = await open(t);
+  const lastMonth = page.locator(".timeline-month").last();
+  const zoom = page.getByRole("group", { name: "Zoom" });
+  await zoom.getByRole("button", { name: "Month", exact: true }).click();
+  assert.equal(await lastMonth.textContent(), "");
+  await zoom.getByRole("button", { name: "Week", exact: true }).click();
+  assert.equal(await lastMonth.textContent(), "April");
+  assert.ok(await lastMonth.evaluate((month) => month.scrollWidth <= month.clientWidth));
+});
+
 test("the chart is a labelled region, its dates are hidden from screen readers but still told, and groups say what they control", async (t) => {
   const { page } = await open(t);
   const region = page.getByRole("region", { name: "Timeline" });
@@ -1426,17 +1437,17 @@ for (const [width, height] of [
 
       await save("2027-06-15");
       await status.getByText("Move-in expected by Jun 15, 2027.", { exact: true }).waitFor();
-      await moveIn.getByText("exp. Jun 15, 2027", { exact: true }).waitFor();
+      await moveIn.getByText("Est. Jun 15, 2027", { exact: true }).waitFor();
       await status.getByRole("button", { name: "Undo", exact: true }).click();
-      await moveIn.getByText("exp. Jun 15, 2027", { exact: true }).waitFor({ state: "hidden" });
+      await moveIn.getByText("Est. Jun 15, 2027", { exact: true }).waitFor({ state: "hidden" });
       await edit.waitFor();
 
       await save("2027-06-15");
-      await moveIn.getByText("exp. Jun 15, 2027", { exact: true }).waitFor();
+      await moveIn.getByText("Est. Jun 15, 2027", { exact: true }).waitFor();
       await save("2027-06-14");
-      await moveIn.getByText("exp. Jun 14, 2027", { exact: true }).waitFor();
+      await moveIn.getByText("Est. Jun 14, 2027", { exact: true }).waitFor();
       await status.getByRole("button", { name: "Undo", exact: true }).click();
-      await moveIn.getByText("exp. Jun 15, 2027", { exact: true }).waitFor();
+      await moveIn.getByText("Est. Jun 15, 2027", { exact: true }).waitFor();
       assert.deepEqual(writes, [
         { todo: "move_in", target_on: "2027-06-15", base_version: 17 },
         { todo: "move_in", target_on: null, base_version: 18 },

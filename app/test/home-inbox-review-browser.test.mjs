@@ -235,7 +235,8 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
     const title = `${task.title} (${reader})`;
     const row = rowFor(title);
     assert.equal(await row.count(), 1);
-    assert.equal(await row.getByText('Today', { exact: true }).count(), 1);
+    assert.equal(await row.getByText('Today', { exact: true }).count(), 0);
+    assert.equal(await row.locator('.home-move-due').count(), 0);
     await select(row);
     await detail.getByRole('heading', { name: title, exact: true }).waitFor();
     assert.deepEqual(await actions().allTextContents(), ['Mark done', 'Snooze', 'Drop']);
@@ -1033,6 +1034,21 @@ test('late automatic Home walkthrough preserves an open account menu', async t =
   assert.equal(await page.locator('[data-walkthrough]').count(), 0);
 });
 
+
+test('Home drops the Step chip only when the chosen filter shows steps alone', async t => {
+  const { page, open, state } = await dashboard(t, 1440, 'light');
+  state.items = [step(1, 'Send the example plan'), mailCard];
+  await open('/?mode=live');
+  const moves = page.getByRole('region', { name: 'Your Moves', exact: true });
+  const row = moves.locator('.home-move-row', { hasText: 'Send the example plan' });
+  const category = row.getByText('Step', { exact: true });
+  await category.waitFor();
+  await moves.getByRole('button', { name: /^Tasks\b/ }).click();
+  await category.waitFor({ state: 'detached' });
+  assert.equal(await row.isVisible(), true);
+  await moves.getByRole('button', { name: /^All\b/ }).click();
+  await category.waitFor();
+});
 
 test('Home uses reported lateness', async t => {
   const { page, open, state } = await dashboard(t, 390, 'light', 'UTC');

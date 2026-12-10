@@ -33,7 +33,8 @@
 
 .dcc-track { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--space-1); padding: 6px; border-radius: var(--radius-3); background: var(--bg-sheet); }
 .dcc-phase { display: flex; flex-direction: column; gap: 4px; padding: 6px var(--space-3); border: 0; border-radius: var(--radius-2); background: none; color: var(--fg-1); font: inherit; text-align: start; cursor: pointer; transition: background-color var(--duration-hover) var(--ease-out); }
-.dcc-phase:hover { background: var(--hover); }
+.dcc-phase:hover { background: var(--hover); box-shadow: inset 0 0 0 1px var(--line-2); }
+:is(.dcc-offer, .dcc-phase):is(:hover, :active) { --fg-3: var(--fg-2); }
 .dcc-phase:active { background: var(--pressed); box-shadow: inset 0 0 0 1px var(--ring); }
 .dcc-phase[aria-selected="true"] { background: var(--selected); box-shadow: inset 0 0 0 1px var(--ring); --fg-3: var(--fg-2); }
 /* The deal's own phase is tinted and outlined in its phase colour, so it reads at a glance in either theme. */
@@ -87,16 +88,34 @@
 .dcc-lines dd { min-width: 0; margin: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .dcc-lines ul { margin: 0; padding: 0; list-style: none; }
 .dcc-lines li { display: flex; align-items: first baseline; gap: var(--space-3); min-width: 0; }
-.dcc-next-title { flex: 0 1 auto; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: break-word; }
-.dcc-lines li:first-child .dcc-next-title { font-weight: var(--font-weight-strong); }
+.dcc-next-title { flex: 0 1 auto; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: break-word; text-wrap: pretty; }
+.dcc-lines li:first-child .dcc-next-title { font-weight: var(--font-weight-medium); }
 .dcc-next-who { flex: none; margin-inline-start: auto; color: var(--fg-2); font-size: var(--font-size-small); white-space: nowrap; }
-.dcc-next-who[data-overdue] { display: inline-flex; align-items: center; gap: 6px; color: var(--danger-ink); font-weight: var(--font-weight-strong); }
-.dcc-next-who[data-overdue]::before { content: ""; flex: none; inline-size: 8px; block-size: 8px; background-color: var(--danger); clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); }
+.dcc-next-who:is([data-soon], [data-overdue]) { display: inline-flex; align-items: center; gap: 6px; }
+:is(.dcc-next-who, .dcc-due)[data-soon] {
+  --tag-mark: var(--warn);
+  --status-shape: polygon(50% 0, 100% 100%, 0 100%);
+  color: var(--warn-ink);
+  font-weight: var(--font-weight-strong);
+}
+:is(.dcc-next-who, .dcc-due)[data-overdue] {
+  --tag-mark: var(--danger);
+  --status-shape: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+  color: var(--danger-ink);
+  font-weight: var(--font-weight-strong);
+}
+:is(.dcc-next-who, .dcc-due):is([data-soon], [data-overdue])::before {
+  content: "";
+  flex: none;
+  inline-size: 8px;
+  block-size: 8px;
+  background-color: var(--tag-mark);
+  clip-path: var(--status-shape);
+}
 /* A note or context line takes a second line before it loses its end. */
 .dcc-lines dd:not(:has(ul)) { display: -webkit-box; white-space: normal; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .dcc-issues { display: flex; flex-wrap: wrap; gap: 4px 6px; margin: 6px 0 0; padding: 0; list-style: none; }
 .dcc-issues li { max-width: 100%; overflow: hidden; padding: 1px var(--space-2); border-radius: var(--radius-round); background: color-mix(in srgb, var(--warn-ink) 12%, var(--bg-sheet)); color: var(--warn-ink); font-size: var(--font-size-small); font-weight: var(--font-weight-strong); line-height: var(--line-height-small); white-space: nowrap; text-overflow: ellipsis; }
-/* A missed date reads in the same tone as the step's Overdue tag below it. */
 .dcc-issues li[data-overdue] { background: color-mix(in srgb, var(--danger) 16%, var(--bg-sheet)); color: var(--danger-ink); }
 /* Waiting on, ball in court and suggestions share one line; the waiting reason gives way first. */
 .dcc-stand-meta { display: flex; align-items: center; gap: 6px var(--space-2); min-width: 0; margin-block-start: 6px; }
@@ -104,8 +123,9 @@
 .dcc-stand-meta > * { flex: none; }
 .dcc-stand-meta > .dcc-court:first-child { flex: 0 1 auto; }
 .dcc-fresh { white-space: nowrap; }
-.dcc-court { display: inline-flex; align-items: center; gap: var(--space-2); max-width: 100%; min-width: 0; padding: 3px 10px 3px 8px; border-radius: var(--radius-round); background: var(--bg-raised); color: var(--fg-2); font-size: var(--font-size-small); white-space: nowrap; }
-.dcc-court b, .dcc-court .dcc-icon { color: var(--hold-ink); }
+.dcc-court { display: inline-flex; align-items: center; gap: var(--space-2); max-width: 100%; min-width: 0; padding: 3px 10px 3px 8px; border-radius: var(--radius-round); background: var(--fill); box-shadow: inset 0 0 0 1px var(--line-2); color: var(--fg-2); font-size: var(--font-size-small); white-space: nowrap; }
+.dcc-court b { color: var(--fg-1); }
+.dcc-court .dcc-icon { color: var(--hold-ink); }
 .dcc-court-why { min-width: 0; overflow: hidden; color: var(--fg-3); text-overflow: ellipsis; }
 .dcc-dates { display: grid; gap: 6px; }
 .dcc-date { min-width: 0; inline-size: 9.5rem; padding: 5px var(--space-3); border-radius: var(--radius-2); background: var(--bg-raised); line-height: 1.3; box-shadow: inset 0 0 0 1px var(--card-edge); }
@@ -139,14 +159,11 @@
 .dcc-step-summary .dcc-step-title { display: inline-flex; align-items: center; gap: 6px; color: var(--fg-2); font-weight: var(--font-weight-strong); }
 .dcc-step-summary .dcc-step-title .dcc-icon { width: 12px; height: 12px; color: var(--fg-3); }
 .dcc-latest, .dcc-due { color: var(--fg-3); font-size: var(--font-size-small); white-space: nowrap; text-align: end; }
-.dcc-due[data-soon] { color: var(--warn-ink); font-weight: var(--font-weight-strong); }
-/* A missed due day reads as urgent beside its step: a red Overdue tag, the day kept on one line. */
-.dcc-due[data-overdue] { color: var(--danger-ink); }
-.dcc-overdue { display: inline-flex; align-items: center; margin-inline-start: 6px; padding: 0 var(--space-2); border-radius: var(--radius-round); background: color-mix(in srgb, var(--danger) 16%, var(--bg-sheet)); color: var(--danger-ink); font-weight: var(--font-weight-strong); line-height: var(--line-height-small); }
+.dcc-due { display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; }
 .dcc-proof { display: inline-flex; align-items: center; height: 22px; padding: 0 10px; border-radius: var(--radius-round); background: var(--bg-raised); color: var(--fg-2); font-size: var(--font-size-small); white-space: nowrap; }
 .dcc-next { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px var(--space-3); margin: 4px 0 0; }
 .dcc-next dt { padding-block-start: 1px; color: var(--fg-3); font-size: var(--font-size-small); }
-.dcc-next dd { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin: 0; white-space: normal; overflow-wrap: break-word; }
+.dcc-next dd { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin: 0; white-space: normal; overflow-wrap: break-word; text-wrap: pretty; }
 .dcc-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-block-start: var(--space-2); }
 .dcc-actions .btn { padding-inline: var(--space-3); }
 .dcc-later { display: block; margin: 0; padding: 3px var(--space-2) 0 40px; border: 0; background: none; color: var(--fg-2); font: inherit; font-size: var(--font-size-small); font-weight: var(--font-weight-strong); cursor: pointer; }
@@ -190,8 +207,8 @@
 .dcc-offer { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: var(--space-2) var(--space-3); border: 0; border-radius: var(--radius-2); background: var(--bg-raised); box-shadow: inset 0 0 0 1px var(--card-edge); color: inherit; font: inherit; text-align: start; cursor: pointer; }
 .dcc-offer:disabled { cursor: default; }
 .dcc-offer[data-tag="active"], .dcc-offer[data-tag="accepted"] { box-shadow: inset 0 0 0 1px var(--line-2); }
-@media (hover: hover) { .dcc-offer:not(:disabled):hover { background: color-mix(in srgb, var(--fg-1) 6%, var(--bg-raised)); box-shadow: inset 0 0 0 1px var(--line-2); } }
-.dcc-offer:not(:disabled):active { background: color-mix(in srgb, var(--fg-1) 12%, var(--bg-raised)); box-shadow: inset 0 0 0 1px var(--ring); }
+@media (hover: hover) { .dcc-offer:not(:disabled):hover { background: var(--bg-raised); box-shadow: inset 0 0 0 1px var(--ring), inset 0 0 0 99px var(--card-hover); } }
+.dcc-offer:not(:disabled):active { box-shadow: inset 0 0 0 1px var(--ring-on-state), inset 0 0 0 99px var(--pressed); }
 .dcc-offer-top { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; column-gap: var(--space-2); min-width: 0; }
 .dcc-offer-top > .dcc-strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .dcc-offer-top > .dcc-big { grid-column: 2; grid-row: 1; white-space: nowrap; }
@@ -327,7 +344,6 @@ html[data-deal-doc-panel] .app-layout { padding-inline-end: calc(var(--deal-doc-
 }
 
 @media (min-width: 901px) and (max-height: 760px) {
-  .dcc-next-title { -webkit-line-clamp: 1; }
   .dcc-track { padding: var(--space-1); }
   .dcc-phase { padding-block: var(--space-1); }
   .dcc .dcc-playbook > .dcc-panel-head { margin-block-end: var(--space-1); }
@@ -336,7 +352,10 @@ html[data-deal-doc-panel] .app-layout { padding-inline-end: calc(var(--deal-doc-
   .dcc { height: auto; }
   .dcc-body { grid-template-columns: minmax(0, 1fr); }
   .dcc-col { overflow: visible; }
-  .dcc-track { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  :is(.dcc-panel, .dcc-track) { padding-inline: 0; }
+  .dcc-track { grid-template-columns: repeat(2, minmax(0, 1fr)); padding-block-end: 0; }
+  .dcc-stand { padding-block-start: 0; }
+  .dcc-stand h2.dcc-caption { font-size: var(--font-size-body); color: var(--fg-1); font-weight: var(--font-weight-strong); }
   .dcc-phase[data-far] { display: none; }
   .dcc-stand-head { flex-wrap: wrap; align-items: center; gap: 4px var(--space-3); }
   .dcc-stand-head > h2 { flex: none; white-space: nowrap; }
@@ -352,7 +371,7 @@ html[data-deal-doc-panel] .app-layout { padding-inline-end: calc(var(--deal-doc-
   .dcc-empty-tabs { flex: 1 1 100%; flex-wrap: wrap; margin-inline-start: 0; }
   :is(.dcc-link, .dcc-back) { white-space: nowrap; }
   .dcc-step[data-state="active"] { grid-template-columns: 20px minmax(0, 1fr); }
-  .dcc-step[data-state="active"] > .dcc-due { grid-column: 2; text-align: start; }
+  .dcc-step[data-state="active"] > .dcc-due { grid-column: 2; justify-content: flex-start; text-align: start; }
   .dcc-next { grid-template-columns: minmax(0, 1fr); }
   /* A phone scrolls, so long text reads in full. */
   .dcc-stand p { display: block; }

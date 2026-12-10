@@ -168,8 +168,7 @@ type PropertyCard = {
 export type ContactView = ReturnType<typeof dealPeople>[number];
 type TouchpointView = { kind: "email" | "meeting" | "note" | "activity"; text: string; source: string };
 type WaitingView = { name: string; role: string; reason: string | null };
-type NextStepLine = { title: string; who: string | null; overdue: boolean };
-/** An issue that names a missed date reads in the same urgent tone as the step's Overdue tag. */
+type NextStepLine = { title: string; who: string | null; overdue: boolean; soon: boolean };
 type IssueView = { text: string; overdue: boolean };
 export type AskDocSkill = "compare_lois" | "client_website";
 type AskDocChip = { label: string; prompt: string; skill?: AskDocSkill };
@@ -324,7 +323,7 @@ function classifyTodo(row: TodoRow, today: string, ended: boolean): Classified {
     current: row.state === "current",
     view: {
       ...base,
-      due: due ? `exp. ${dayText(due, today)}` : null,
+      due: due ? `est. ${dayText(due, today)}` : null,
       ...dueFlags(due, today, ended),
     },
   };
@@ -438,7 +437,7 @@ function phases(input: CommandCenterInput, plan: Plan | null): PhaseView[] {
     const shown =
       focused < UPCOMING_SHOWN ? rest.slice(0, UPCOMING_SHOWN) : [...rest.slice(0, UPCOMING_SHOWN - 1), rest[focused]];
     const total = done.length + open.length;
-    const counts = total ? `${done.length} of ${total}` : "";
+    const counts = total ? `${done.length} of ${total} done` : "";
     return {
       key,
       name: PHASES[key],
@@ -673,7 +672,12 @@ function shorthand(text: string | null | undefined): string | null {
 }
 
 function stepLine(step: StepView): NextStepLine {
-  return { title: step.title, who: [step.owner, step.due].filter(Boolean).join(" · ") || null, overdue: step.overdue };
+  return {
+    title: step.title,
+    who: [step.owner, step.due].filter(Boolean).join(" · ") || null,
+    overdue: step.overdue,
+    soon: step.dueSoon && !step.overdue,
+  };
 }
 
 const OVERDUE_ISSUE = /\b(?:past due|overdue)\b/i;
@@ -706,6 +710,7 @@ function stand(input: CommandCenterInput, note: Touch | undefined, holders: stri
   const updated = brief?.updated_at ? touchDayKey(brief.updated_at) : null;
   return {
     lastNote: recorded ?? notedLine,
+    noteFromTouch: !recorded && Boolean(notedLine),
     context: standContext(brief?.context_line, hasNextSteps),
     waitingOn: waiting,
     openIssues: (brief?.open_issues ?? [])
@@ -755,10 +760,12 @@ function completedStep(input: CommandCenterInput): StepView | null {
   };
 }
 
-export function dealCommandCenter(input: CommandCenterInput): CommandCenter {
+export function dealCommandCenter(input: CommandCenterInput, selectedPhase?: TrackPhase): CommandCenter {
   const plan = input.plan ?? null;
   const phaseViews = phases(input, plan);
   const currentPhase = shownPhase(input.deal.phase);
+  const openPhase = focusPhase(phaseViews, input.focus_step) ?? currentPhase;
+  const playbook = phaseViews.find((phase) => phase.key === (selectedPhase ?? openPhase));
   // Before or after the tracked phases, the open step still waits on the phase the deal opens on.
   const opening = phaseViews.find((phase) => phase.key === currentPhase);
   const active =
@@ -768,27 +775,30 @@ export function dealCommandCenter(input: CommandCenterInput): CommandCenter {
     null;
   const properties = propertyCards(input);
   const touches = touchpoints(input);
-  const recent = touches.slice(0, TOUCHPOINTS_SHOWN).map(({ at: _, ...entry }) => entry);
   const hiddenNotes = (input.thread ?? []).filter(quietNote).length;
   const holders = [
     ...new Set((input.proposal_ball_holders ?? []).map((holder) => holder.display_name.trim()).filter(Boolean)),
   ];
-  // The partners' own open steps, which the playbook rows below do not repeat; the lead step stands in for none.
+  // Keep the lead step when everything actionable is already visible in the Playbook.
   const partnerSteps = phaseViews.flatMap((phase) =>
     [phase.active, ...phase.open].filter((step) => step?.target?.kind === "step"),
   );
-  const nextSteps = (partnerSteps.length ? partnerSteps : [active])
+  const shown = new Set([playbook?.active?.id, ...(playbook?.upcoming.map((step) => step.id) ?? [])]);
+  const others = partnerSteps.filter((step) => step !== null && !shown.has(step.id));
+  const nextSteps = (others.length ? others : [active])
     .filter((step) => step !== null)
     .slice(0, NEXT_STEPS_SHOWN)
     .map(stepLine);
   const latestNote = touches.find((touch) => touch.kind === "note");
-  const standing = stand(input, latestNote, holders, nextSteps.length > 0);
+  const { noteFromTouch, ...standing } = stand(input, latestNote, holders, nextSteps.length > 0);
+  const start = noteFromTouch && touches[0] === latestNote ? 1 : 0;
+  const recent = touches.slice(start, start + TOUCHPOINTS_SHOWN).map(({ at: _, ...entry }) => entry);
   return {
     dealName: input.deal.name,
     phases: phaseViews,
     completedStep: completedStep(input),
     currentPhase,
-    openPhase: focusPhase(phaseViews, input.focus_step) ?? currentPhase,
+    openPhase,
     stand: {
       ...standing,
       nextSteps,

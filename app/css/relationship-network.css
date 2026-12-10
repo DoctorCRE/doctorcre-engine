@@ -17,7 +17,7 @@
 
 /* Header: the four views, then the pane toggle at the trailing edge. */
 .rel-header { display: flex; flex: 1; align-items: center; gap: var(--space-3); min-inline-size: 0; }
-.rel-views { display: flex; align-items: center; gap: 2px; padding: 2px; }
+.rel-views { display: flex; align-items: center; gap: 2px; padding: 2px 0; }
 .rel-views .v2-tab { flex: none; white-space: nowrap; }
 #networkPaneToggle { margin-inline-start: auto; }
 

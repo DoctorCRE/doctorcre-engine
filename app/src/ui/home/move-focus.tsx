@@ -2,6 +2,7 @@ import { useMutation } from "@tanstack/react-query";
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { type DocLinkRequest, type DocRecordScope, submitScopedDocQuestion } from "../doc-link.ts";
+import { icon } from "../primitives/icons.ts";
 import { pane, paneFacts, type RecordDetail, sheet } from "../primitives/pane.ts";
 import { tag } from "../primitives/tag.ts";
 import { askDocHref, askDocSuggestion } from "./ask-doc.ts";
@@ -164,7 +165,10 @@ export function MoveFocus({
     const eyebrow = surface.querySelector(".v2-pane-eyebrow");
     eyebrow?.prepend(tag(first.move.category, first.move.status));
     const open = surface.querySelector<HTMLAnchorElement>(".v2-pane-band a");
-    if (open) open.textContent = scopeFrom(first.record.openHref)?.kind === "deal" ? "Open deal" : "Open record";
+    if (open) {
+      const label = scopeFrom(first.record.openHref)?.kind === "deal" ? "Open deal" : "Open record";
+      open.replaceChildren(label, icon("arrow-up-right"));
+    }
     const closeButton = surface.querySelector('[aria-label="Close"]');
     surface.querySelector(".v2-pane-actions")?.append(footer);
     if (surface instanceof HTMLDialogElement) {
@@ -196,6 +200,14 @@ export function MoveFocus({
   useLayoutEffect(() => {
     const surface = surfaceRef.current;
     const title = surface?.querySelector(".v2-pane-title");
+    const band = surface?.querySelector(".v2-pane-band--controls");
+    const context = band?.querySelector(".home-focus-context");
+    if (band && !phone && move.record) {
+      const label = context ?? document.createElement("span");
+      label.className = "home-focus-context";
+      label.textContent = move.record;
+      if (!context) band.prepend(label);
+    } else context?.remove();
     const key = JSON.stringify([move.title, move.category, move.status, record.facts]);
     if (!surface || !title || key === shown.current) return;
     shown.current = key;
@@ -207,7 +219,7 @@ export function MoveFocus({
     if (current && next.childElementCount) current.replaceWith(next);
     else if (current) current.remove();
     else if (next.childElementCount) title.after(next);
-  }, [move.title, move.category, move.status, record.facts]);
+  }, [phone, move.title, move.category, move.record, move.status, record.facts]);
 
   const scope = record.docScope ?? scopeFrom(record.openHref);
   return (

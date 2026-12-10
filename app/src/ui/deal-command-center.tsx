@@ -207,7 +207,12 @@ function Stand({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts
                       {step.who && (
                         <>
                           <span className="sr-only"> · </span>
-                          <span className="dcc-next-who" data-overdue={step.overdue || undefined}>
+                          <span
+                            className="dcc-next-who"
+                            data-soon={(step.soon && !step.overdue) || undefined}
+                            data-overdue={step.overdue || undefined}
+                          >
+                            {step.soon && !step.overdue && <span className="sr-only">Due soon, </span>}
                             {step.overdue && <span className="sr-only">Overdue, </span>}
                             {step.who}
                           </span>
@@ -344,14 +349,19 @@ function focusTarget({ target }: StepView) {
 function Due({ step }: { step: StepView }) {
   const text = [step.owner, step.due].filter(Boolean).join(" · ");
   return text || step.repeat ? (
-    <span className="dcc-due" data-soon={step.dueSoon || undefined} data-overdue={step.overdue || undefined}>
+    <span
+      className="dcc-due"
+      data-soon={(step.dueSoon && !step.overdue) || undefined}
+      data-overdue={step.overdue || undefined}
+    >
+      {step.dueSoon && !step.overdue && <span className="sr-only">Due soon, </span>}
       {text}
       {text && step.repeat && " · "}
       {step.repeat && <span>{step.repeat}</span>}
       {step.overdue && (
         <>
           {" "}
-          <span className="dcc-overdue">Overdue</span>
+          <span className="sr-only">Overdue</span>
         </>
       )}
     </span>
@@ -872,8 +882,9 @@ function Rail({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts 
 }
 
 function CommandCenterView({ input, ports }: { input: CommandCenterInput; ports: CommandCenterPorts }) {
-  const view = dealCommandCenter(input);
-  const [selected, setSelected] = useState<TrackPhase>(view.openPhase);
+  const [selectedPhase, setSelected] = useState<TrackPhase>();
+  const view = dealCommandCenter(input, selectedPhase);
+  const selected = selectedPhase ?? view.openPhase;
   const [shownFor, setShownFor] = useState(view.currentPhase);
   // A live phase move opens the deal's new phase.
   if (shownFor !== view.currentPhase) {
