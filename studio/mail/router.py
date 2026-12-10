@@ -155,7 +155,7 @@ def relevant_steps(mail, open_deals, open_steps):
 
 
 def settlements(mail, steps, open_steps, rows):
-    event, subject, text = mail["activity_id"], mail.get("subject") or "", mail.get("body") or ""
+    subject, text = mail.get("subject") or "", mail.get("body") or ""
     chosen = {}
     title = CANCELED_MEETING.match(subject)
     meetings = [s for s in open_steps if title and (not mail.get("deal_id") or s.get("deal_id") == mail["deal_id"])
@@ -175,9 +175,7 @@ def settlements(mail, steps, open_steps, rows):
                 or resolution == "cancelled" and not reason):
             continue
         chosen[step] = {"resolution": resolution, "evidence": evidence[:2000], **({"reason": reason} if reason else {})}
-    for step, settled in chosen.items():
-        yield f"/jobs/next-steps/{step}/reconcile", {
-            "idempotency_key": key("studio-mail-router", event, "reconcile", step), "activity_id": event, **settled}
+    return chosen
 
 
 def proposed_writes(config, mail, open_deals, today, output, *, open_steps=(), inherited=False, recheck=False):
@@ -185,10 +183,12 @@ def proposed_writes(config, mail, open_deals, today, output, *, open_steps=(), i
     outgoing = mail.get("outgoing")
     deal, party = mail.get("deal_id"), contact(mail).get("party_id")
     steps = relevant_steps(mail, open_deals, open_steps)
-    settled = list(settlements(mail, steps, open_steps, output.get("reconciliations", [])))
-    yield from settled
+    settled = settlements(mail, steps, open_steps, output.get("reconciliations", []))
+    for step, settlement in settled.items():
+        yield f"/jobs/next-steps/{step}/reconcile", {
+            "idempotency_key": key("studio-mail-router", event, "reconcile", step), "activity_id": event, **settlement}
     # A kind Home refuses counts as already proposed.
-    seen = home_refusals(config, mail, open_deals, open_steps, {path.split("/")[3] for path, _ in settled})
+    seen = home_refusals(config, mail, open_deals, open_steps, settled)
     for item in output["proposals"]:
         kind = item.get("kind")
         evidence, confidence = item.get("evidence"), item.get("confidence")
