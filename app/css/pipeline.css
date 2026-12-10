@@ -577,8 +577,7 @@ body.workspace-open #appLayout > #appSheet:has(> .app-layout-tabbar .board-toolb
   body.workspace-open .app-layout-main { padding-inline: var(--space-4); }
   .deal-workspace #panelBody { padding-block-start: var(--space-3); }
   .workspace-open .deal-crumb { gap: var(--space-1); }
-  #panelClose { position: relative; min-width: 24px; justify-content: flex-start; }
-  #panelClose::after { content: ""; position: absolute; inset-block: -10px; inset-inline: calc(-1 * var(--space-4)) calc(-1 * var(--space-1)); }
+  #panelClose { min-width: var(--touch); justify-content: center; margin-inline: calc(-1 * var(--space-4)) calc(-1 * var(--space-2)); }
   .workspace-facts { gap: 0 var(--space-2); inline-size: auto; padding-block: 0; font-size: var(--font-size-small); line-height: 1.3; }
   .workspace-facts dd, .workspace-facts .workspace-client dd { font-size: var(--font-size-small); line-height: inherit; }
   /* A long client name may take two lines; its link is already a full touch target tall. */

@@ -197,7 +197,7 @@ const visibleTrack = (scroller: HTMLElement | null, corner: HTMLElement | null) 
 // Half the widest date label, so a label only touches the Today pill when its text would.
 const DATE_LABEL_HALF = 12;
 const COVERABLE_LABELS =
-  '.timeline-bar[data-label-pos="beside"] .timeline-bar-name, .timeline-diamond-label, .timeline-group-date-label, .timeline-date';
+  '.timeline-bar[data-label-pos="beside"] .timeline-bar-name, .timeline-diamond-label, .timeline-group-date-label, .timeline-date, .timeline-month > span';
 const CHECK_WIDTH = 12;
 const UNDATED_MIN_WIDTH = 60;
 const UNDATED_TAIL_DAYS = 4;
@@ -255,13 +255,15 @@ function useCoveredLabels(scroller: RefObject<HTMLElement | null>, corner: RefOb
     for (const label of node.querySelectorAll<HTMLElement>(COVERABLE_LABELS)) {
       const bounds = label.getBoundingClientRect();
       const textStart = bounds.left + parseFloat(getComputedStyle(label).paddingLeft);
+      const monthSpan = label.matches(".timeline-month > span");
       const foldedDate = label.classList.contains("timeline-group-date-label");
       const signing = foldedDate ? label.closest(".timeline-track")?.querySelector(".timeline-group-signing") : null;
       const overlapsSigning = [...(signing?.children ?? [])].some((part) => {
         const box = part.getBoundingClientRect();
         return !part.hasAttribute("data-covered") && bounds.left < box.right + 2 && bounds.right > box.left - 2;
       });
-      if (textStart < edge || (foldedDate && bounds.right > right) || overlapsSigning) label.dataset.covered = "";
+      if (monthSpan ? bounds.right > right - 2 : textStart < edge || (foldedDate && bounds.right > right) || overlapsSigning)
+        label.dataset.covered = "";
       else delete label.dataset.covered;
     }
   }, [scroller, corner]);

@@ -962,7 +962,7 @@ test("Where we stand is labelled shorthand with no phase paragraph and no visit 
   const stand = page.getByRole("region", { name: "Where we stand" });
   await expect(stand.locator("dt")).toHaveText(["Next steps", "Last note"]);
   await expect(stand.locator(".dcc-lines dd").first()).toHaveText(
-    "Review the example landlord counter · Joe · due Dec 9",
+    "Review the example landlord counter · Due soon, Joe · due Dec 9",
   );
   await expect(stand.locator(".dcc-lines dd").nth(1)).toHaveText("Example client wants six rooms · Nov 30");
   assert.ok((await stand.locator(".dcc-lines dd").nth(1).textContent())?.includes("Nov\u00A030"));
@@ -984,7 +984,7 @@ test("Where we stand is labelled shorthand with no phase paragraph and no visit 
   await page.mouse.move(0, 0);
   await page.mouse.up();
   const who = stand.locator(".dcc-next-who");
-  await expect(who.first()).toHaveText("Joe · due Dec 9");
+  await expect(who.first()).toHaveText("Due soon, Joe · due Dec 9");
   assert.deepEqual(
     await who.evaluateAll((nodes) => nodes.filter((node) => node.scrollWidth > node.clientWidth).length),
     0,

@@ -32,7 +32,7 @@
 .dcc-panel-head > :last-child:is(button) { margin-inline-start: auto; }
 
 .dcc-track { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--space-1); padding: 6px; border-radius: var(--radius-3); background: var(--bg-sheet); }
-.dcc-phase { display: flex; flex-direction: column; gap: 4px; padding: 6px var(--space-3); border: 0; border-radius: var(--radius-2); background: none; color: var(--fg-1); font: inherit; text-align: start; cursor: pointer; transition: background-color var(--duration-hover) var(--ease-out); }
+.dcc-phase { display: flex; flex-direction: column; gap: 4px; padding: 6px var(--space-2); border: 0; border-radius: var(--radius-2); background: none; color: var(--fg-1); font: inherit; text-align: start; cursor: pointer; transition: background-color var(--duration-hover) var(--ease-out); }
 .dcc-phase:hover { background: var(--hover); box-shadow: inset 0 0 0 1px var(--line-2); }
 :is(.dcc-offer, .dcc-phase):is(:hover, :active) { --fg-3: var(--fg-2); }
 .dcc-phase:active { background: var(--pressed); box-shadow: inset 0 0 0 1px var(--ring); }
