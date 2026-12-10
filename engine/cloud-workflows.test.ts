@@ -353,19 +353,24 @@ test("every job downstream of queued guards against transitive skip on pull requ
 	const needsMap = new Map<string, string[]>();
 	const ifMap = new Map<string, string>();
 	for (const [, name, body] of jobBlocks) {
-		const inline = body.match(/^ {4}needs:\s*\[([^\]]+)\]/m);
-		const single = body.match(/^ {4}needs:\s*([a-z][a-z0-9-]*)\s*$/m);
-		const list = body.match(/^ {4}needs:\n((?: {6}-\s+[a-z][a-z0-9-]*\n)+)/m);
+		if (!name || body === undefined) continue;
+		const inline = body.match(/^ {4}needs:\s*\[([^\]]+)\]/m)?.[1];
+		const single = body.match(/^ {4}needs:\s*([a-z][a-z0-9-]*)\s*$/m)?.[1];
+		const list = body.match(
+			/^ {4}needs:\n((?: {6}-\s+[a-z][a-z0-9-]*\n)+)/m,
+		)?.[1];
 		const deps = inline
-			? inline[1].split(",").map((item) => item.trim())
+			? inline.split(",").map((item) => item.trim())
 			: single
-				? [single[1]]
+				? [single]
 				: list
-					? [...list[1].matchAll(/-\s+([a-z][a-z0-9-]*)/g)].map((m) => m[1])
+					? [...list.matchAll(/-\s+([a-z][a-z0-9-]*)/g)].flatMap((m) =>
+							m[1] ? [m[1]] : [],
+						)
 					: [];
 		needsMap.set(name, deps);
-		const cond = body.match(/^ {4}if:\s*(.+)$/m);
-		if (cond) ifMap.set(name, cond[1].trim());
+		const cond = body.match(/^ {4}if:\s*(.+)$/m)?.[1];
+		if (cond) ifMap.set(name, cond.trim());
 	}
 	const downstream = new Set<string>();
 	let changed = true;
