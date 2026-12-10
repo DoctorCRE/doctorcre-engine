@@ -2224,19 +2224,20 @@ function wireControls() {
     if ("tabCategories" in tab.dataset) navigate(viewHref(tilesPlace()));
   });
   // A tile opens its list with focus on the list's name; Categories goes back with focus on the tile it left.
-  const followLink = (event, link) => {
-    if (!link || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return false;
-    event.preventDefault();
-    navigate(link.getAttribute("href"));
-    return true;
-  };
   dom.vendorTiles.addEventListener("click", (event) => {
     if (event.target.closest("[data-retry='tiles']")) return void loadPlaceCounts(`${view.dataset}:${view.query.owner}`);
-    if (followLink(event, event.target.closest("a[data-tile]"))) focusWithoutScrolling(dom.vendorScope.querySelector("#vendorScopeTitle"));
+    const link = event.target.closest("a[data-tile]");
+    if (!link || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    navigate(link.getAttribute("href"));
+    focusWithoutScrolling(dom.vendorScope.querySelector("#vendorScopeTitle"));
   });
   dom.vendorScope.addEventListener("click", (event) => {
     const left = view.query.category || (view.query.no_category ? "no_category" : "all");
-    if (followLink(event, event.target.closest("a[data-tiles-back]"))) {
+    const back = event.target.closest("a[data-tiles-back]");
+    if (back && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+      event.preventDefault();
+      navigate(back.getAttribute("href"));
       return focusWithoutScrolling(dom.vendorTiles.querySelector(`[data-tile="${CSS.escape(left)}"]`) ?? dom.summary);
     }
     const stage = event.target.closest("[data-stage]")?.dataset.stage;
