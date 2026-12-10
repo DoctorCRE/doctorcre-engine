@@ -831,9 +831,11 @@ const RULED_OUT =
 const IN_PLAY =
 	/\b(?:second (?:visit|tour|look)|tour(?:ed|ing)?|visit(?:ed)?|site walk|proposals?|floor ?plans?|lease (?:review|draft)|LOI|letter of intent|counter(?:ed)?|interested|shortlist(?:ed)?)\b/i;
 const PIECES = /[.;!?\n]+/;
+const CLAUSE_BREAK = /,|\b(?:but|while|whereas)\b/i;
 const STANDING_RANK = { live: 0, quiet: 1, ruled_out: 2 } as const;
 
 type Verdict = { at: number; live: boolean };
+type Clause = { at: string | null; text: string };
 
 /**
  * Orders a deal's properties so those still in play lead and those passed on,
@@ -861,8 +863,9 @@ export function rankDealProperties<P extends RankedProperty>(
 			text: summary,
 		})),
 	];
-	const ranked = properties.map((property) => {
-		const verdicts = propertyVerdicts(property, evidence, mentions);
+	const clauses = propertyClauses(properties, mentions);
+	const ranked = properties.map((property, index) => {
+		const verdicts = propertyVerdicts(property, evidence, clauses[index] ?? []);
 		const latest = verdicts.reduce<Verdict | null>(
 			(best, next) =>
 				!best || next.at > best.at || (next.at === best.at && !next.live)
@@ -886,18 +889,68 @@ export function rankDealProperties<P extends RankedProperty>(
 		.map(({ property }) => property);
 }
 
+const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+function nameMatcher({ name, address }: RankedProperty) {
+	const names = [name, address.split(",")[0]]
+		.map((entry) => entry?.trim() ?? "")
+		.filter((entry) => entry.length >= 4)
+		.map(escaped);
+	return names.length
+		? new RegExp(`(?<![a-z0-9])(?:${names.join("|")})(?![a-z0-9])`, "gi")
+		: null;
+}
+
+// Each property gets its own part of a sentence: a comma or "but" between
+// two property mentions ends the first one's clause, while the commas after
+// a lone address ("100 Example Way, Austin, TX") do not.
+function propertyClauses(
+	properties: RankedProperty[],
+	mentions: Mention[],
+): Clause[][] {
+	const matchers = properties.map(nameMatcher);
+	const clauses = properties.map((): Clause[] => []);
+	for (const { at, text } of mentions)
+		for (const piece of (text ?? "").split(PIECES)) {
+			const hits = matchers
+				.flatMap((matcher, owner) =>
+					matcher
+						? [...piece.matchAll(matcher)].map((hit) => ({
+								owner,
+								start: hit.index,
+								end: hit.index + hit[0].length,
+							}))
+						: [],
+				)
+				.sort((a, b) => a.start - b.start);
+			let from = 0;
+			let owners = new Set<number>();
+			hits.forEach((hit, index) => {
+				owners.add(hit.owner);
+				const next = hits[index + 1];
+				const gap = next
+					? piece.slice(hit.end, next.start).search(CLAUSE_BREAK)
+					: -1;
+				if (next && gap < 0) return;
+				const to = next ? hit.end + gap : piece.length;
+				for (const owner of owners)
+					clauses[owner]?.push({ at, text: piece.slice(from, to) });
+				from = to;
+				owners = new Set();
+			});
+		}
+	return clauses;
+}
+
 function propertyVerdicts(
 	property: RankedProperty,
 	{ offers, correspondence }: PropertyEvidence,
-	mentions: Mention[],
+	clauses: Clause[],
 ): Verdict[] {
 	const verdict = (time: string | null, live: boolean) => {
 		const at = time ? Date.parse(time) : Number.NaN;
 		return Number.isNaN(at) ? [] : [{ at, live }];
 	};
-	const names = [property.name, property.address.split(",")[0]]
-		.map((name) => name?.trim().toLowerCase() ?? "")
-		.filter((name) => name.length >= 4);
 	return [
 		...verdict(property.toured_at, true),
 		...offers.flatMap(({ property_id, status, offered_at }) =>
@@ -915,23 +968,15 @@ function propertyVerdicts(
 				? verdict(entry.happened_at, true)
 				: [],
 		),
-		...mentions.flatMap(({ at, text }) =>
-			(text ?? "")
-				.split(PIECES)
-				.filter((piece) =>
-					names.some((name) => piece.toLowerCase().includes(name)),
-				)
-				.flatMap((piece) =>
-					RULED_OUT.test(piece)
-						? verdict(at, false)
-						: IN_PLAY.test(piece)
-							? verdict(at, true)
-							: [],
-				),
+		...clauses.flatMap(({ at, text }) =>
+			RULED_OUT.test(text)
+				? verdict(at, false)
+				: IN_PLAY.test(text)
+					? verdict(at, true)
+					: [],
 		),
 	];
 }
-
 const dealCorrespondenceActivityIds = (deal: Expression<string>) => sql<{
 	activity_id: string;
 }>`(

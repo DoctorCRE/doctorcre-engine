@@ -1759,3 +1759,79 @@ test("a property passed on and toured in the same note counts as passed", () => 
 		[other.id, annex.id],
 	);
 });
+
+test("passing on one property does not rule out the one chosen in the same sentence", () => {
+	const annex = rankProperty(1, "Example Annex", "100 Example Way");
+	const plaza = rankProperty(2, "Example Plaza", "200 Example Way");
+	const quietOne = rankProperty(3, "Example Quiet", "300 Example Way");
+	const ranked = rankDealProperties([annex, plaza, quietOne], {
+		...noEvidence,
+		thread: [
+			{
+				text: "Client passed on Example Annex, moving forward with LOI on Example Plaza.",
+				created_at: "2026-11-05T15:00:00Z",
+			},
+		],
+	});
+	assert.deepEqual(
+		ranked.map(({ name }) => name),
+		["Example Plaza", "Example Quiet", "Example Annex"],
+	);
+	const reversed = rankDealProperties([annex, plaza, quietOne], {
+		...noEvidence,
+		thread: [
+			{
+				text: "Client toured Example Plaza but passed on Example Annex.",
+				created_at: "2026-11-05T15:00:00Z",
+			},
+		],
+	});
+	assert.deepEqual(
+		reversed.map(({ name }) => name),
+		["Example Plaza", "Example Quiet", "Example Annex"],
+	);
+});
+
+test("a property name matches only as whole words", () => {
+	const short = rankProperty(1, null, "100 Main St, Austin, TX");
+	const long = rankProperty(2, null, "1100 Main St, Austin, TX");
+	const oak = rankProperty(3, null, "500 Oak Ave, Austin, TX");
+	const park = rankProperty(4, "Park", "700 Example Way");
+	const ranked = rankDealProperties([long, short, oak, park], {
+		...noEvidence,
+		thread: [
+			{ text: "Passed on 1100 Main St", created_at: "2026-11-06T15:00:00Z" },
+			{
+				text: "Client declined the parking garage",
+				created_at: "2026-11-05T15:00:00Z",
+			},
+		],
+	});
+	assert.deepEqual(
+		ranked.map(({ address }) => address),
+		[
+			"100 Main St, Austin, TX",
+			"500 Oak Ave, Austin, TX",
+			"700 Example Way",
+			"1100 Main St, Austin, TX",
+		],
+	);
+});
+
+test("a full address with its city and state still reads as ruled out", () => {
+	const leased = rankProperty(1, null, "100 Example Way, Austin, TX");
+	const other = rankProperty(2, null, "200 Example Way, Austin, TX");
+	const ranked = rankDealProperties([leased, other], {
+		...noEvidence,
+		thread: [
+			{
+				text: "100 Example Way, Austin, TX was leased elsewhere",
+				created_at: "2026-11-05T15:00:00Z",
+			},
+		],
+	});
+	assert.deepEqual(
+		ranked.map(({ id }) => id),
+		[other.id, leased.id],
+	);
+});

@@ -86,32 +86,45 @@ function shortDay(day: string, today: string) {
 const dueLabel = (kind: Text, day: string, today: string) =>
 	`${criticalDateLabel(kind)} ${day < today ? "was due" : "due"} ${shortDay(day, today)}`;
 
+// A month spelled out or cut short, never a word like "Maybe"; a day
+// followed by a rate ("Apr 6%") or a ratio followed by a unit ("3/4 mile")
+// is not a date.
 const MENTIONED_DAY =
-	/\b(?:(\d{4})-(\d{2})-(\d{2})|(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?|(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?)\b/i;
+	/\b(?:(\d{4})-(\d{2})-(\d{2})|(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?|(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?(?!\s*(?:mi(?:les?)?|acres?|in(?:ch(?:es)?)?|f(?:ee|oo)?t|sf|sq|square|yards?|blocks?|of)\b))\b(?![.,]?\d|\s*%)/gi;
 const YEAR_ROLL_DAYS = 60;
 
 const isoDay = (year: number, month: number, date: number) =>
 	`${year}-${String(month).padStart(2, "0")}-${String(date).padStart(2, "0")}`;
 
+const realDay = (year: number, month: number, date: number) =>
+	month >= 1 &&
+	month <= 12 &&
+	date >= 1 &&
+	date <= new Date(Date.UTC(year, month, 0)).getUTCDate();
+
 // A day named without a year belongs to the year the text was written,
 // or the next one when it would fall well before that writing.
-function mentionedDay(text: string, written: string) {
-	const found = MENTIONED_DAY.exec(text);
-	if (!found) return null;
-	const [, isoYear, isoMonth, isoDate, name, nameDate, nameYear] = found;
-	if (isoYear) return `${isoYear}-${isoMonth}-${isoDate}`;
-	const month = name
-		? MONTHS.findIndex((entry) => entry.toLowerCase() === name.toLowerCase()) +
-			1
-		: Number(found[7]);
-	const date = Number(name ? nameDate : found[8]);
-	const stated = nameYear ?? found[9];
-	if (stated) return isoDay(Number(stated), month, date);
-	const year = Number(written.slice(0, 4));
-	const day = isoDay(year, month, date);
-	return daysUntil(written.slice(0, 10), day) < -YEAR_ROLL_DAYS
-		? isoDay(year + 1, month, date)
-		: day;
+function mentionedDays(text: string, written: string) {
+	return [...text.matchAll(MENTIONED_DAY)].flatMap((found) => {
+		const [, isoYear, isoMonth, isoDate, name, nameDate, nameYear] = found;
+		const month = isoYear
+			? Number(isoMonth)
+			: name
+				? MONTHS.findIndex(
+						(entry) => entry.toLowerCase() === name.slice(0, 3).toLowerCase(),
+					) + 1
+				: Number(found[7]);
+		const date = Number(isoYear ? isoDate : name ? nameDate : found[8]);
+		const stated = isoYear ?? nameYear ?? found[9];
+		const writtenYear = Number(written.slice(0, 4));
+		const year = stated
+			? Number(stated)
+			: daysUntil(written.slice(0, 10), isoDay(writtenYear, month, date)) <
+					-YEAR_ROLL_DAYS
+				? writtenYear + 1
+				: writtenYear;
+		return realDay(year, month, date) ? [isoDay(year, month, date)] : [];
+	});
 }
 
 const PAST_VERB: Record<string, string> = {
@@ -143,11 +156,11 @@ const PAST_TENSE: [RegExp, typeof pastVerb][] = [
 	[/\bupcoming /gi, () => ""],
 ];
 
-// Text written before an event keeps its plans; once the event's day has
+// Text written before an event keeps its plans; once every day it names has
 // passed, the same plan reads as done.
 function settled(text: string, written: Text, today: string) {
-	const day = mentionedDay(text, written ?? today);
-	if (!day || day >= today) return text;
+	const days = mentionedDays(text, written ?? today);
+	if (!days.length || days.some((day) => day >= today)) return text;
 	return PAST_TENSE.reduce(
 		(line, [pattern, replacement]) => line.replace(pattern, replacement),
 		text,
@@ -427,7 +440,7 @@ function lastNote({
 		return `${line || "Meeting"} ${day < today ? "held" : "planned for"} ${on}`;
 	if (!line) return `Call (${on})`;
 	const text = line.charAt(0).toUpperCase() + line.slice(1);
-	return mentionedDay(line, latest.at) ? text : `${text} (${on})`;
+	return mentionedDays(line, latest.at).length ? text : `${text} (${on})`;
 }
 
 function waitingOn(facts: DealSummaryFacts): DealSummaryBrief["waiting_on"] {

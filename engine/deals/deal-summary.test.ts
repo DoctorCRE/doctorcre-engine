@@ -701,3 +701,49 @@ test("a day named without a year rolls into the next year when written late in t
 	});
 	assert.equal(brief?.last_note, "Lunch planned for Jan 5");
 });
+
+test("a plan with any day still ahead keeps its future wording", () => {
+	const brief = buildDealSummaryBrief({
+		...quiet,
+		today: "2026-12-09",
+		thread: [
+			note(
+				"tour",
+				"2026-12-05T15:00:00Z",
+				"Following our Dec 4 call, client confirmed they will attend the tour scheduled for Dec 15.",
+				"partner",
+			),
+		],
+	});
+	assert.equal(
+		brief?.last_note,
+		"Following our Dec 4 call, client confirmed they will attend the tour scheduled for Dec 15",
+	);
+});
+
+test("a slash date names a real day and settles once it passes", () => {
+	const brief = buildDealSummaryBrief({
+		...quiet,
+		today: "2026-12-09",
+		thread: [
+			note("walk", "2026-12-01T15:00:00Z", "Site walk scheduled for 12/4"),
+		],
+	});
+	assert.equal(brief?.last_note, "Site walk held 12/4");
+});
+
+test("counts, rates, ratios and round-the-clock hours are not dates", () => {
+	for (const text of [
+		"Maybe 2 suites fit; client will tour Friday",
+		"APR 6% quote received; meeting scheduled for Friday",
+		"Space is 3/4 mile north; client will tour Friday",
+		"Client needs 24/7 access",
+	]) {
+		const brief = buildDealSummaryBrief({
+			...quiet,
+			today: "2026-12-09",
+			thread: [note("n", "2026-06-12T15:00:00Z", text, "partner")],
+		});
+		assert.equal(brief?.last_note, `${text} (Jun 12)`);
+	}
+});
