@@ -207,6 +207,346 @@ test("authorized routing preserves a handoff and hides inaccessible sources", as
 	);
 });
 
+const routeMail = {
+	both: id(101),
+	a: id(102),
+	b: id(103),
+	none: id(104),
+	deleted: id(105),
+};
+const routeMeeting = { byA: id(111), forB: id(112), byOutsider: id(113) };
+const routeNote = id(121);
+const routeStep = { a: id(131), b: id(132), done: id(133) };
+const routeBalls = { a, b, outsider, none: null };
+
+type RouteSource = {
+	label: string;
+	kind: string;
+	activity?: [string, string];
+	lead?: {
+		status: string;
+		source: string;
+		user: string;
+		message: string;
+	};
+	step?: string;
+	proposedBy?: string;
+	changedFor?: string | null;
+	status?: string;
+};
+
+const sqlValue = (value: string | null | undefined) =>
+	value == null ? "null" : `'${value}'`;
+
+const partnerName = (user: string | null) =>
+	user === a ? "a" : user === b ? "b" : "nobody";
+
+function routeSources(): RouteSource[] {
+	const mailJobs: [string, string][] = [
+		["mail_capture", a],
+		["old_system", a],
+		["old_system", b],
+	];
+	const mail = Object.entries(routeMail).flatMap(([key, activity]) =>
+		mailJobs.map(([proposedBy, changedFor]) => ({
+			label: `email ${key} by ${proposedBy} for ${partnerName(changedFor)}`,
+			kind: "file_to_deal",
+			activity: [activity, "email"] as [string, string],
+			proposedBy,
+			changedFor,
+		})),
+	);
+	const meetings = Object.entries(routeMeeting).flatMap(([key, activity]) =>
+		[null, a, b].map((changedFor) => ({
+			label: `meeting ${key} for ${partnerName(changedFor)}`,
+			kind: "next_step",
+			activity: [activity, "meeting"] as [string, string],
+			changedFor,
+		})),
+	);
+	const steps = Object.entries(routeStep).map(([key, step]) => ({
+		label: `step ${key} note`,
+		kind: "next_step_done",
+		activity: [routeNote, "note"] as [string, string],
+		step,
+	}));
+	const leadStates: [string, string, string, string, string][] = [
+		["lead a in mailbox a", "unreviewed", "outlook-intake", a, "a"],
+		["lead a in mailbox b", "unreviewed", "outlook-intake", a, "b"],
+		["lead a without mail", "unreviewed", "outlook-intake", a, "missing"],
+		["lead b in both mailboxes", "unreviewed", "outlook-intake", b, "both"],
+		["lead a declined", "declined", "outlook-intake", a, "missing"],
+		["lead a from another source", "unreviewed", "other-intake", a, "missing"],
+	];
+	const leads = leadStates.map(([label, status, source, user, message]) => ({
+		label,
+		kind: "email_lead",
+		lead: { status, source, user, message },
+	}));
+	return [
+		...mail,
+		...meetings,
+		...steps,
+		...leads,
+		{ label: "call", kind: "log_call", activity: [call, "call"] },
+		{
+			label: "step b meeting forB",
+			kind: "next_step_done",
+			activity: [routeMeeting.forB, "meeting"],
+			step: routeStep.b,
+		},
+		{
+			label: "dismissed email both",
+			kind: "file_to_deal",
+			activity: [routeMail.both, "email"],
+			status: "dismissed",
+		},
+	];
+}
+
+function routeProposalSql(sources: RouteSource[], copies = 1) {
+	const proposals: string[] = [];
+	const candidates: string[] = [];
+	let n = 0;
+	for (let copy = 0; copy < copies; copy++)
+		for (const source of sources)
+			for (const [ballName, ball] of Object.entries(routeBalls)) {
+				const proposalId = id(10_000 + ++n);
+				const candidate = source.lead && id(50_000 + n);
+				const label = `${source.label} / ball ${ballName}${copy ? ` / copy ${copy}` : ""}`;
+				if (source.lead)
+					candidates.push(`('${candidate}', '${source.lead.source}', 'route-${n}',
+						jsonb_build_object('message_id', '<route-${source.lead.message}@example.test>'), 'Example lead',
+						'Example qualification', '${source.lead.status}',
+						${source.lead.status === "declined" ? "'Example reason'" : "null"}, 'mail_capture', '${source.lead.user}', '${window}')`);
+				const decided = source.status === "dismissed";
+				proposals.push(`('${proposalId}', '${source.kind}', ${sqlValue(source.activity?.[0])},
+					${sqlValue(source.activity?.[1])}, ${sqlValue(candidate)}, ${source.lead ? "null" : `'${id(30_000 + n)}'`},
+					${sqlValue(source.step)}, ${source.step ? `'${window}'` : "null"},
+					${source.kind === "next_step" || source.kind === "log_call" ? "'Example step'" : "null"},
+					'${label}', '${source.proposedBy ?? "old_system"}', 'old_system', ${sqlValue(source.changedFor)}, '${window}',
+					${sqlValue(ball)}, '${source.status ?? "pending"}', ${decided ? `'${a}', '${window}'` : "null, null"})`);
+			}
+	return `
+		${
+			candidates.length
+				? `insert into candidate (id, source, source_key, source_row, name, qualification, status, reason,
+			changed_by_job, changed_for_user_id, changed_at) values ${candidates.join(",\n")};`
+				: ""
+		}
+		insert into proposal (id, kind, activity_id, activity_kind, candidate_id, deal_id, next_step_id, step_seen_at, what,
+			evidence, proposed_by_job, changed_by_job, changed_for_user_id, changed_at, ball_user_id, status,
+			decided_by_user_id, decided_at) values ${proposals.join(",\n")};`;
+}
+
+// Replica mode skips routing triggers and foreign keys, so each proposal keeps the exact holder and source state written here.
+async function routingStates(t: TestContext, copies = 1) {
+	await fixture(t);
+	const mailboxes: [string, string[]][] = [
+		[routeMail.both, [a, b]],
+		[routeMail.a, [a]],
+		[routeMail.b, [b]],
+		[routeMail.none, []],
+		[routeMail.deleted, []],
+	];
+	await db.query(`
+		set local session_replication_role = replica;
+		insert into activity (id, kind, happened_at, changed_at, changed_by_user_id, changed_by_job, changed_for_user_id) values
+			${Object.values(routeMail)
+				.map(
+					(mail) =>
+						`('${mail}', 'email', '${window}', '${window}', null, 'mail_capture', null)`,
+				)
+				.join(", ")},
+			('${routeMeeting.byA}', 'meeting', '${window}', '${window}', '${a}', null, null),
+			('${routeMeeting.forB}', 'meeting', '${window}', '${window}', null, 'old_system', '${b}'),
+			('${routeMeeting.byOutsider}', 'meeting', '${window}', '${window}', '${outsider}', null, null),
+			('${routeNote}', 'note', '${window}', '${window}', '${a}', null, null);
+		insert into email (activity_id, message_id, sender, subject, body, changed_at, changed_by_job) values
+			${Object.entries(routeMail)
+				.map(
+					([key, mail]) =>
+						`('${mail}', '<route-${key}@example.test>', 'sender@example.test', 'Example subject', 'Example body', '${window}', 'mail_capture')`,
+				)
+				.join(", ")};
+		insert into email_mailbox (activity_id, user_id, changed_at, changed_by_job) values
+			${mailboxes
+				.flatMap(([mail, users]) =>
+					users.map(
+						(user) => `('${mail}', '${user}', '${window}', 'mail_capture')`,
+					),
+				)
+				.join(", ")};
+		insert into change (table_name, record, action, changed_at, changed_by_job)
+		values ('email_mailbox', jsonb_build_object('activity_id', '${routeMail.deleted}', 'user_id', '${a}'), 'delete', '${window}', 'mail_capture');
+		insert into next_step (id, deal_id, what, resolution, owner_party_id, changed_at, changed_by_job) values
+			('${routeStep.a}', '${deal}', 'Example step', null, '${a}', '${window}', 'old_system'),
+			('${routeStep.b}', '${deal}', 'Example step', null, '${b}', '${window}', 'old_system'),
+			('${routeStep.done}', '${deal}', 'Example step', 'done', '${a}', '${window}', 'old_system');
+		${routeProposalSql(routeSources(), copies)}
+		set local session_replication_role = origin;
+	`);
+}
+
+const referenceRoutes = `select p.id as proposal_id, p.deal_id, p.ball_user_id, p.routing_revision
+	from proposal p
+	where p.status = 'pending' and proposal_partner_can_route(p, knowledge_partner())
+		and proposal_partner_can_route(p, p.ball_user_id)`;
+
+async function routedLabels(routes: string) {
+	return (
+		await rows(`select p.evidence, r.* from (${routes}) r join proposal p on p.id = r.proposal_id
+			order by p.evidence`)
+	).map(({ evidence, ...route }) => ({ evidence, ...route }));
+}
+
+async function viewAs(user: string | null, job = "") {
+	await db.query(
+		"select set_config('engine.user_id', $1, true), set_config('engine.job', $2, true)",
+		[user ?? "", job],
+	);
+}
+
+test("routes match both partners' route checks across every source, step and handoff branch", async (t) => {
+	await routingStates(t);
+	const viewers: [string, string | null, string][] = [
+		["a", a, ""],
+		["b", b, ""],
+		["outsider", outsider, ""],
+		["nobody", null, ""],
+		["a in a job", a, "mail_capture"],
+	];
+	const routed: Record<string, string[]> = {};
+	for (const [name, user, job] of viewers) {
+		await viewAs(user, job);
+		const actual = await routedLabels(
+			"select * from attention_proposal_routes()",
+		);
+		assert.deepEqual(actual, await routedLabels(referenceRoutes), name);
+		routed[name] = actual.map(({ evidence }) => evidence);
+	}
+	assert.deepEqual(routed, {
+		a: [
+			"call / ball a",
+			"call / ball b",
+			"email a by mail_capture for a / ball a",
+			"email a by old_system for a / ball a",
+			"email a by old_system for b / ball a",
+			"email both by mail_capture for a / ball a",
+			"email both by mail_capture for a / ball b",
+			"email both by old_system for a / ball a",
+			"email both by old_system for a / ball b",
+			"email both by old_system for b / ball a",
+			"email both by old_system for b / ball b",
+			"email none by old_system for a / ball a",
+			"Example evidence",
+			"lead a in mailbox a / ball a",
+			"lead a without mail / ball a",
+			"meeting byA for a / ball a",
+			"meeting byA for b / ball a",
+			"meeting byA for b / ball b",
+			"meeting byA for nobody / ball a",
+			"meeting byOutsider for a / ball a",
+			"meeting forB for a / ball a",
+			"meeting forB for a / ball b",
+			"step a note / ball a",
+		],
+		b: [
+			"call / ball a",
+			"call / ball b",
+			"email b by mail_capture for a / ball b",
+			"email b by old_system for a / ball b",
+			"email b by old_system for b / ball b",
+			"email both by mail_capture for a / ball a",
+			"email both by mail_capture for a / ball b",
+			"email both by old_system for a / ball a",
+			"email both by old_system for a / ball b",
+			"email both by old_system for b / ball a",
+			"email both by old_system for b / ball b",
+			"email none by old_system for b / ball b",
+			"Example evidence",
+			"lead b in both mailboxes / ball b",
+			"meeting byA for b / ball a",
+			"meeting byA for b / ball b",
+			"meeting byOutsider for b / ball b",
+			"meeting forB for a / ball a",
+			"meeting forB for a / ball b",
+			"meeting forB for b / ball b",
+			"meeting forB for nobody / ball b",
+			"step b meeting forB / ball b",
+			"step b note / ball b",
+		],
+		outsider: [],
+		nobody: [],
+		"a in a job": [],
+	});
+});
+
+test("routes the populated Home inbox with a tenth of the reference buffer reads", async (t) => {
+	await routingStates(t, 4);
+	await db.query(
+		"analyze app_user, proposal, candidate, email, email_mailbox, change, activity, next_step",
+	);
+	await viewAs(a);
+	const sharedBuffers = async (sql: string) => {
+		// The first call plans the function bodies, and those catalog reads would swamp the routing reads.
+		await db.query(sql);
+		const [plan] =
+			(
+				await db.query<{ "QUERY PLAN": [{ Plan: Record<string, number> }] }>(
+					`explain (analyze, buffers, format json) ${sql}`,
+				)
+			).rows[0]?.["QUERY PLAN"] ?? [];
+		assert.ok(plan);
+		return (
+			(plan.Plan["Shared Hit Blocks"] ?? 0) +
+			(plan.Plan["Shared Read Blocks"] ?? 0)
+		);
+	};
+	const reference = await sharedBuffers(referenceRoutes);
+	const routes = await sharedBuffers(
+		"select * from attention_proposal_routes()",
+	);
+	assert.ok(routes * 10 <= reference, `${routes} of ${reference} buffers`);
+});
+
+test("the route speedup migration reapplies with its definer settings and grants", async () => {
+	const [next, attention, migration] = await Promise.all([
+		readSchema("next.sql"),
+		readSchema("add-attention-os.sql"),
+		readSchema("optimize-attention-proposal-routes.sql"),
+	]);
+	const routes = (sql: string) => {
+		const start = sql.indexOf(
+			"create or replace function attention_proposal_routes()",
+		);
+		assert.ok(start >= 0);
+		return sql.slice(start, sql.indexOf("\n$$;\n", start));
+	};
+	assert.equal(routes(attention), routes(next));
+	assert.equal(routes(migration), routes(next));
+	const definition = `select p.prosecdef, p.proconfig, p.prosrc,
+		has_function_privilege('engine', p.oid, 'execute') as engine,
+		has_function_privilege('engine_reader', p.oid, 'execute') as engine_reader,
+		has_function_privilege('public', p.oid, 'execute') as public
+		from pg_proc p where p.oid = 'attention_proposal_routes()'::regprocedure`;
+	const [before] = await rows(definition);
+	await db.query(migration);
+	await db.query(migration);
+	assert.deepEqual(await rows(definition), [before]);
+	assert.deepEqual(
+		{ ...before, prosrc: undefined },
+		{
+			prosecdef: true,
+			proconfig: ["search_path=pg_catalog, next, pg_temp"],
+			prosrc: undefined,
+			engine: true,
+			engine_reader: true,
+			public: false,
+		},
+	);
+});
+
 test("a handoff needs a matching ask and preserves the resolved ask on the return handoff", async (t) => {
 	await fixture(t);
 	await db.query("set local role engine");

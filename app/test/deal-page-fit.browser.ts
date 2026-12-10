@@ -264,3 +264,32 @@ test("a sparse deal keeps its Updates heading at the top of the pane while the u
   assert.equal(probe.scrolled, 90, "the expanded updates scroll the pane");
   assert.ok(probe.headingTop >= probe.paneTop - 1, `the heading stays in the pane: ${JSON.stringify(probe)}`);
 });
+
+test("a 36-character deal name steps down on a phone instead of clipping a third line", async (t) => {
+  const server = await startWorkerFixture({
+    assets: await appAssetSnapshot(),
+    env: { APP_ENV: "fixture", PARTNER_APP: { fetch: async () => new Response("synthetic") } },
+  });
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true });
+  await page.goto(`${server.origin}/deals?mode=fixture&deal=d14`);
+  await page.locator("#panelTitle").waitFor({ state: "visible" });
+  const fit = await page.evaluate(() => {
+    const title = document.getElementById("panelTitle");
+    if (!title) return null;
+    title.textContent = "Example Oral Surgery Partners Office";
+    window.dispatchEvent(new Event("resize"));
+    return {
+      isLong: title.hasAttribute("data-long"),
+      scrollHeight: title.scrollHeight,
+      clientHeight: title.clientHeight,
+    };
+  });
+  assert.ok(fit?.isLong, `expected data-long on 36-char wrapping phone title: ${JSON.stringify(fit)}`);
+  assert.ok(
+    (fit?.scrollHeight ?? 999) <= (fit?.clientHeight ?? 0) + 1,
+    `phone title clipped vertically: ${JSON.stringify(fit)}`,
+  );
+});

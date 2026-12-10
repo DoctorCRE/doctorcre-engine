@@ -230,6 +230,7 @@ test("the active phase leads with the open next step and its real owner, due dat
     owner: "Joe",
     due: "due Dec 9",
     dueSoon: true,
+    overdue: false,
     repeat: null,
     proof: null,
     nextMove: "Call the landlord's broker and hold the rate.",
@@ -758,4 +759,95 @@ test("the live client's Deal Detail keeps the client channels, summary, vitals a
     view.properties.cards.map((card) => card.toured),
     ["Toured Dec 3"],
   );
+});
+
+const brief = {
+  headline: "Counter is with the landlord; rent held.",
+  narrative: `The landlord holds the rate if the build-out drops. ${proposal} stays open.`,
+  waiting_on: { role: "Landlord rep", name: "Sample Avery Agent", reason: "Revised build-out counter" },
+  open_issues: ["Second free month", " ", "Parking ratio", "Signage rights", "Fourth issue"],
+  updated_at: "2026-12-06T15:00:00Z",
+  source: "synthesized" as const,
+};
+
+test("Where we stand leads with the Engine's brief: headline, narrative, waiting party, three issues and its day", () => {
+  const view = dealCommandCenter(
+    input({
+      deal_summary: brief,
+      stand_summary: "An older summary.",
+      proposal_ball_holders: [{ display_name: "sample avery agent" }, { display_name: "Example Landlord" }],
+    }),
+  );
+  assert.equal(view.stand.headline, "Counter is with the landlord; rent held.");
+  assert.equal(view.stand.summary, "The landlord holds the rate if the build-out drops. stays open.");
+  assert.deepEqual(view.stand.waitingOn, {
+    name: "Sample Avery Agent",
+    role: "Landlord rep",
+    reason: "Revised build-out counter",
+  });
+  assert.deepEqual(view.stand.openIssues, ["Second free month", "Parking ratio", "Signage rights"]);
+  assert.equal(view.stand.updated, "Updated Dec 6");
+  assert.equal(view.stand.ballInCourt, "Example Landlord", "the waiting party is not named twice");
+});
+
+test("the brief may sit on the deal, and an empty brief falls back to the recorded summary", () => {
+  const nested = dealCommandCenter(input({ deal: { ...input().deal, deal_summary: { ...brief, waiting_on: null } } }));
+  assert.equal(nested.stand.headline, brief.headline);
+  assert.equal(nested.stand.waitingOn, null);
+  const empty = dealCommandCenter(
+    input({
+      deal_summary: { ...brief, headline: " ", narrative: "" },
+      stand_summary: "The recorded summary.",
+      proposal_ball_holders: [{ display_name: "Sample Avery Agent" }],
+    }),
+  );
+  assert.deepEqual(
+    [empty.stand.headline, empty.stand.summary, empty.stand.waitingOn, empty.stand.openIssues, empty.stand.updated],
+    [null, "The recorded summary.", null, [], null],
+  );
+  assert.equal(empty.stand.ballInCourt, "Sample Avery Agent");
+});
+
+test("a step past its due day is overdue on an open deal, not today or on a closed deal", () => {
+  const due = (due_on: string, phase: string | null = "negotiation") =>
+    dealCommandCenter(
+      input({
+        deal: { ...input().deal, phase },
+        plan: null,
+        next_actions: [{ id: "late", description: "Send the demo LOI", status: "open", due_on }],
+      }),
+    ).phases[phase === "closed" ? 5 : 2];
+  assert.partialDeepStrictEqual(due("2026-12-01")?.active, { due: "due Dec 1", overdue: true, dueSoon: true });
+  assert.partialDeepStrictEqual(due(today)?.active, { overdue: false, dueSoon: true });
+  assert.partialDeepStrictEqual(due("2026-12-01", "closed")?.upcoming[0], { overdue: false, dueSoon: false });
+});
+
+test("touchpoints leave out imported and system notes, count them, and keep partner notes and email", () => {
+  const view = dealCommandCenter(
+    input({
+      correspondence: [
+        {
+          kind: "email",
+          activity_id: "e1",
+          happened_at: "2026-12-01T15:00:00Z",
+          sender: null,
+          sender_name: "Sample Avery Agent",
+          subject: "LOI round two",
+          summary: null,
+        },
+        { kind: "meeting", activity_id: "m1", happened_at: "2026-11-20T15:00:00Z", title: "Demo tour debrief" },
+      ],
+      thread: [
+        { text: "Imported fragment from the old system.", created_at: "2026-12-06T15:00:00Z", origin: "ai_import" },
+        { text: "Reminder generated.", created_at: "2026-12-05T15:00:00Z", origin: "system" },
+        { text: "Client needs six operatories.", created_at: "2026-11-30T15:00:00Z", origin: "partner" },
+      ],
+    }),
+  );
+  assert.deepEqual(
+    view.touchpoints.map((touch) => `${touch.kind}: ${touch.text}`),
+    ["email: LOI round two", "note: Client needs six operatories.", "meeting: Demo tour debrief"],
+  );
+  assert.equal(view.hiddenNotes, 2);
+  assert.equal(dealCommandCenter(input()).hiddenNotes, 0);
 });

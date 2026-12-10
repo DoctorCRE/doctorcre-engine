@@ -1023,7 +1023,7 @@ for (const width of [1440, 390]) {
     }
     await page.getByRole('button', { name: deal.name, exact: true }).click();
     const plan = page.getByRole('region', { name: 'Deal plan' });
-    for (const [description, due] of [[ownerStep.description, 'Dell · due Nov 18'], [otherStep.description, 'Joe · due Nov 15']]) {
+    for (const [description, due] of [[ownerStep.description, 'Dell · due Nov 18 Overdue'], [otherStep.description, 'Joe · due Nov 15 Overdue']]) {
       const visibleStep = plan.locator('.dcc-step', { hasText: description });
       await visibleStep.waitFor();
       assert.equal(await visibleStep.count(), 1);

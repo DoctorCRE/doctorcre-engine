@@ -68,6 +68,14 @@ type DirectoryRow = DirectoryIdentity & {
 	owned_by_viewer: boolean | null;
 	updated_at: string | null;
 };
+export type ClientTileGroup =
+	| "chiropractic"
+	| "dental"
+	| "medical"
+	| "wellness"
+	| "veterinary"
+	| "optometry"
+	| "national";
 export type ClientDirectoryRow = DirectoryRow & {
 	recorded_status: string | null;
 	recorded_status_label: string | null;
@@ -79,6 +87,8 @@ export type ClientDirectoryRow = DirectoryRow & {
 	deal_type?: string | null;
 	last_deal_at?: string | null;
 	active_deals?: DirectoryIdentity[];
+	is_national_account?: boolean;
+	client_tile_group?: ClientTileGroup | null;
 };
 export type VendorDirectoryRow = DirectoryRow & {
 	recorded_category: string | null;

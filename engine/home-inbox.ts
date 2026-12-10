@@ -36,6 +36,7 @@ import {
 	readPartnerAsks,
 } from "./home-inbox-reviews-updates.ts";
 import { isKnowledgeReviewKind, readHomeKnowledge } from "./home-knowledge.ts";
+import { noPreps } from "./home-meeting-prep.ts";
 import {
 	type HomeStep,
 	type HomeStepTarget,
@@ -54,6 +55,7 @@ import {
 	stepOpenUrl,
 	stepTargetFields,
 } from "./home-steps.ts";
+import { readAgendaPreps } from "./home-today.ts";
 import type { DB } from "./next-database.d.ts";
 import { ordinarySharedStep, repeatUndoEligible } from "./next-steps.ts";
 import { type OldRecordNames, readOldRecordNames } from "./old-record-names.ts";
@@ -668,6 +670,7 @@ async function readInboxSnapshot(
 		completion_reviews: CompletionReview[];
 		draft_deliveries: DraftDelivery[];
 		attention: ReleasedAttentionItem[];
+		agenda: unknown;
 	}>`
 		with visible_steps as materialized (
 			select s.*,
@@ -743,10 +746,19 @@ async function readInboxSnapshot(
 				view === "home-inbox.v6"
 					? sql`coalesce((select jsonb_agg(a) from (${releasedAttentionRows(db, userId, now)}) a), '[]'::jsonb)`
 					: sql`'[]'::jsonb`
-			} as attention
+			} as attention,
+			${
+				view === "home-inbox.v6"
+					? sql`(select a.snapshot from calendar_agenda a where a.user_id = ${userId}::uuid)`
+					: sql`null`
+			} as agenda
 	`.execute(db);
 	const today = bundle?.today ?? "";
 	const rows = bundle?.steps ?? [];
+	const preps =
+		view === "home-inbox.v6" && bundle?.agenda
+			? await readAgendaPreps(db, userId, bundle.agenda, now)
+			: noPreps;
 	const eligibleSteps = dashboard
 		? rows.filter((step) => homeStepEligible(step, today))
 		: rows;
@@ -776,6 +788,9 @@ async function readInboxSnapshot(
 			const review = reviews.get(step.id);
 			const card = stepCard(copies, names, review ? "inbox" : "reminders");
 			const waiting = dashboard && (step.hold_until || step.waiting_reason);
+			const [coveredBy] = copies.flatMap(
+				(copy) => preps.covered.get(copy.id) ?? [],
+			);
 			const visible =
 				review && !step.snoozed_until && !waiting
 					? completionReviewCard(review, card)
@@ -785,6 +800,7 @@ async function readInboxSnapshot(
 				waiting_reason: homeDisplayText(step.waiting_reason) || null,
 				late_target:
 					!step.hold_until && ["deal", "vendor"].includes(homeStepTarget(step)),
+				...(coveredBy && { covered_by_meeting: coveredBy }),
 			};
 		},
 	);
@@ -877,14 +893,14 @@ async function readInboxSnapshot(
 			b.activity_at.localeCompare(a.activity_at) ||
 			a.item_id.localeCompare(b.item_id),
 	);
-	return { items, attention, today, stepRows: rows };
+	return { items, attention, today, stepRows: rows, preps: preps.briefs };
 }
 
 export async function readHomeInbox(
 	...args: Parameters<typeof readInboxSnapshot>
 ) {
 	const [, , view] = args;
-	const { items, attention, today, stepRows } = await readInboxSnapshot(
+	const { items, attention, today, stepRows, preps } = await readInboxSnapshot(
 		...args,
 	);
 	const contract = {
@@ -907,6 +923,7 @@ export async function readHomeInbox(
 			...contract,
 			schema_version: view,
 			attention_sweep: attentionSweepCard(attention),
+			meeting_preps: preps,
 			reminders: group(open.filter((card) => card.tile === "reminders")),
 			inbox: group(open.filter((card) => card.tile === "inbox")),
 			waiting,

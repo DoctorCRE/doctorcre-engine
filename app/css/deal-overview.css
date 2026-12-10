@@ -10,6 +10,16 @@
 .deal-invoice-marks dd { margin: 0; }
 .deal-invoice .deal-invoice-allocation { margin-block-start: var(--space-1); color: var(--warn-ink); font-size: var(--font-size-small); }
 .deal-overview-details .deal-park-line { margin-top: 0; }
+/* The next action starts level with the other pane's heading; its due day never breaks across lines. */
+.deal-overview-grid .deal-current-action { margin-block-start: 0; }
+.deal-current-action time { white-space: nowrap; }
+.deal-current-action[data-overdue] > span:first-child { display: inline-flex; align-items: center; padding: 0 var(--space-2); border-radius: var(--radius-round); background: color-mix(in srgb, var(--danger) 16%, transparent); color: var(--danger-ink); font-size: var(--font-size-small); font-weight: var(--font-weight-strong); line-height: var(--line-height-small); }
+/* The owner choice and Park deal share one line, the button level with the field. */
+.deal-overview-grid .detail-actions { align-items: flex-end; gap: var(--space-3); margin: 0; }
+.deal-overview-grid .detail-actions > .detail-controls { grid-template-columns: minmax(0, 14rem); margin: 0; }
+.deal-overview-grid .detail-controls label { gap: var(--space-1); }
+.deal-overview-grid .detail-controls select { min-height: max(var(--touch), 32px); padding-inline: var(--space-2); border-radius: var(--radius-2); background: var(--bg-raised); cursor: pointer; }
+.deal-overview-grid .detail-actions .park-control { min-height: max(var(--touch), 32px); }
 /* A field's edge holds 3:1 against its pane in every theme; the shell's hairline would not. */
 :root #recordPanel :is(.deal-overview-grid, #addDatePanel) :is(input:not([type="checkbox"], [type="radio"]), select, textarea) { border-color: color-mix(in srgb, var(--fg-3) 75%, var(--bg-sheet)); }
 /* The note and update boxes start one line tall and grow with what is typed. */
@@ -48,16 +58,17 @@
   #workspace-overview:has(> .deal-overview-grid) .critical-dates-empty { min-height: var(--touch); padding-inline: var(--space-3); }
   /* Phases are segments of the path; only the current phase is tinted. */
   #workspace-overview .deal-path-tile:not([data-place="current"]) { background: transparent; }
+  /* Two balanced columns: the work pane, then the deal's details over its updates, so no column stands empty. */
   #workspace-overview > .deal-overview-grid {
     grid-row: 7;
-    grid-template: minmax(0, 1fr) / minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr);
+    grid-template: minmax(0, 1fr) minmax(0, 1fr) / minmax(0, 1.5fr) minmax(0, 1fr);
     gap: 1px;
     align-items: stretch;
     background: var(--line-1);
   }
-  .deal-overview-primary { grid-area: 1 / 1; }
+  .deal-overview-primary { grid-area: 1 / 1 / 3 / 2; }
   .deal-overview-details { grid-area: 1 / 2; }
-  .deal-overview-side { grid-area: 1 / 3; }
+  .deal-overview-side { grid-area: 2 / 2; }
   /* Each pane scrolls its own content and is the containing block for its sr-only labels, so it never grows #appMainSlot. */
   .deal-overview-grid > * {
     container-type: scroll-state;
@@ -65,7 +76,7 @@
     display: flex;
     flex-direction: column;
     gap: 0;
-    padding-block-end: var(--space-2);
+    padding-block: var(--space-2);
     background: var(--bg-sheet);
     overflow-y: auto;
     overscroll-behavior: contain;
@@ -83,7 +94,6 @@
   .deal-overview-grid > * > :is(.deal-opening-snapshot, div:has(> :is(.deal-side-tile, .deal-overview-note))) { padding-inline: 0; }
   /* Earlier phases stay off the path unless one holds the to-do a link opened. */
   #workspace-overview .deal-path > .deal-path-fold:not(:last-child):not(:has(> details[open])) { display: none; }
-  .deal-overview-grid > * > :first-child:not(:has(> :is(h2, header), > * > :is(h2, header))) { padding-block-start: var(--space-2); }
   /* A section heading stays at the top of its pane while that section's rows scroll under it. */
   .deal-overview-grid :is(.deal-side-tile > h2, .deal-updates > h3) { position: sticky; top: 0; z-index: 1; background: var(--bg-sheet); }
   /* Keyboard focus scrolls clear of the tallest pinned heading: a control's height and its padding. */
@@ -114,12 +124,6 @@
 }
 @media (pointer: coarse) and (width < 1024px) {
   #workspace-overview .critical-date h3 .date-open { min-block-size: var(--touch); }
-}
-/* A narrow computer keeps the work pane whole on the left; details and context share the right. */
-@media (min-width: 761px) and (not ((hover: none) and (pointer: coarse) and (max-width: 1023px))) and (max-width: 1099px) {
-  #workspace-overview > .deal-overview-grid { grid-template: minmax(0, 1fr) minmax(0, 1fr) / minmax(0, 1.2fr) minmax(0, 1fr); }
-  .deal-overview-primary { grid-area: 1 / 1 / 3 / 2; }
-  .deal-overview-side { grid-area: 2 / 2; }
 }
 
 .app-layout-main:has(#workspace-overview:not([hidden]) > .deal-overview-grid) { scrollbar-width: none; }

@@ -11,7 +11,7 @@ import {
   type Sync,
   type Week,
 } from "./marketing.tsx";
-import { postFocus } from "./marketing-calendar-model.ts";
+import { postFocus, type QueueFocus } from "./marketing-calendar-model.ts";
 import { type Badge, BadgeView } from "./marketing-review.tsx";
 import {
   mineStatus,
@@ -22,13 +22,22 @@ import {
   teamSnapshot,
 } from "./marketing-view.ts";
 
-export const syncBadges: Record<string, Badge> = {
-  ok: { tone: "ok", label: "Current" },
-  partial: { tone: "warn", label: "Partial" },
-  needs_sign_in: { tone: "warn", label: "Needs sign-in" },
-  failed: { tone: "danger", label: "Page changed" },
-  no_run: { tone: "quiet", label: "No run yet" },
-};
+/** What a stats pull's last run means for the partner, in the words of the source it pulls from. */
+export function syncBadge(source: Sync["source"], outcome: string | undefined): Badge {
+  const linkedin = source === "linkedin_chrome";
+  switch (outcome) {
+    case "ok":
+      return { tone: "ok", label: "Current" };
+    case "partial":
+      return { tone: "warn", label: "Some stats missing" };
+    case "needs_sign_in":
+      return { tone: "warn", label: linkedin ? "Needs sign-in on office Mac" : "Needs Meta sign-in" };
+    case "failed":
+      return { tone: "danger", label: linkedin ? "LinkedIn layout changed" : "Stats pull failed" };
+    default:
+      return { tone: "quiet", label: "No stats pulled yet" };
+  }
+}
 const ranOn = (day: string, today: string) => (day === today ? "Ran today" : `Ran ${dateLabel(day, today)}`);
 const when = (instant: string) => `${centralWeekday(instant)} ${centralTime(instant)}`;
 
@@ -60,12 +69,12 @@ export function SyncNotice({
         ? owner
           ? `${owner.name}'s LinkedIn sync needs a sign-in on the office Mac.`
           : "Sign in to LinkedIn in Chrome on the office Mac so your day-7 numbers keep syncing."
-        : `LinkedIn's page changed, so ${owner ? `${owner.name}'s` : "the"} Chrome sync stopped (${words(sync?.error).toLowerCase()}).`}
+        : `LinkedIn changed its layout, so ${owner ? `${owner.name}'s` : "the"} LinkedIn stats pull stopped (${words(sync?.error).toLowerCase()}).`}
     </p>
   );
 }
 
-/** The pane when no post waits for review: the week's counts, the next automatic post and the LinkedIn sync. */
+/** The pane when no post is open: the week's three status counts, the next automatic post and the LinkedIn sync. */
 export function WeekSummary({
   queue,
   partners,
@@ -82,29 +91,31 @@ export function WeekSummary({
   onPost: (id: string) => void;
 }) {
   const status = mineStatus({ posts: queue.posts, accounts: queue.accounts, now: new Date().toISOString() });
-  const count = (state: string) => queue.posts.filter((post) => post.status === state).length;
-  const approved = queue.posts.filter((post) => postFocus(post) === "approved").length;
+  const count = (focus: QueueFocus) => queue.posts.filter((post) => postFocus(post) === focus).length;
+  const [needsApproval, approved, published] = [count("review"), count("approved"), count("published")];
   const next = status.next_auto_publish;
   const ownerId = view.kind === "owner" ? view.id : (partners.find((partner) => partner.is_self)?.id ?? null);
   const sync =
     syncs.state === "ready" && ownerId ? syncFor({ syncs: syncs.data, source: "linkedin_chrome", ownerId }) : null;
-  const syncBadge = syncs.state === "ready" ? (syncBadges[sync?.outcome ?? "no_run"] ?? syncBadges.no_run) : undefined;
+  const linkedinBadge = syncs.state === "ready" ? syncBadge("linkedin_chrome", sync?.outcome) : undefined;
   return (
     <section className="v2-pane marketing-summary" aria-label="This week">
       <div className="v2-pane-body">
         <p className="v2-pane-eyebrow">This week</p>
         <h2 className="v2-pane-title">
-          {status.awaiting_approval === 0
-            ? "Nothing waits for review"
-            : `${status.awaiting_approval} ${status.awaiting_approval === 1 ? "post waits" : "posts wait"} for review`}
+          {needsApproval > 0
+            ? `${needsApproval} ${needsApproval === 1 ? "post needs" : "posts need"} approval`
+            : approved + published > 0
+              ? "All posts approved"
+              : "No posts need approval"}
         </h2>
         <dl className="v2-pane-facts marketing-facts">
+          <dt>Needs approval</dt>
+          <dd>{needsApproval}</dd>
           <dt>Approved</dt>
           <dd>{approved}</dd>
-          <dt>Scheduled</dt>
-          <dd>{count("scheduled")}</dd>
           <dt>Published</dt>
-          <dd>{count("published")}</dd>
+          <dd>{published}</dd>
           <dt>Accounts posting</dt>
           <dd>
             {status.accounts_with_posts} of {status.accounts_total}
@@ -124,7 +135,7 @@ export function WeekSummary({
             <>
               <dt>LinkedIn sync</dt>
               <dd className="marketing-badges">
-                {syncBadge ? <BadgeView badge={syncBadge} /> : "Checking"}
+                {linkedinBadge ? <BadgeView badge={linkedinBadge} /> : "Checking"}
                 {sync && <span className="marketing-muted">{ranOn(sync.run_on, today)}</span>}
               </dd>
             </>
@@ -155,8 +166,8 @@ export function TeamSnapshot({
   const office = syncFor({ syncs, source: "linkedin_chrome", ownerId: null });
   const columns = [
     "Owner",
-    "Awaiting approval",
-    "Scheduled",
+    "Needs approval",
+    "Approved",
     "Published",
     "Next auto-publish",
     "Accounts posting",
@@ -185,10 +196,10 @@ export function TeamSnapshot({
           </thead>
           <tbody>
             {rows.map((row) => {
-              const badge = row.linkedin_sync === null ? null : (syncBadges[row.linkedin_sync] ?? syncBadges.no_run);
+              const badge = row.linkedin_sync === null ? null : syncBadge("linkedin_chrome", row.linkedin_sync);
               const cells = [
                 String(row.awaiting_approval),
-                String(row.scheduled),
+                String(row.approved),
                 String(row.published),
                 row.next_auto_publish_at ? when(row.next_auto_publish_at) : "Nothing scheduled",
                 `${row.accounts_with_posts} of ${row.accounts_total}`,

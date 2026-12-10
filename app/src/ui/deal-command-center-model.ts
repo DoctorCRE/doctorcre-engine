@@ -20,7 +20,21 @@ type DealFacts = {
     estimated_fee: number | null;
   };
   stand_summary?: string | null;
+  deal_summary?: DealSummaryBrief | null;
 };
+
+/** The Engine's short status brief for a deal; older reads omit it and the Command Center writes its own summary. */
+type DealSummaryBrief = {
+  headline: string;
+  narrative: string;
+  waiting_on: { role: string; name: string; reason: string | null } | null;
+  open_issues: string[];
+  updated_at: string;
+  source: "synthesized" | "partner" | "fallback";
+};
+
+/** Who wrote a deal note: a partner, an import of old AI notes, or the system itself. */
+type NoteOrigin = "partner" | "ai_import" | "system";
 
 /**
  * The Deal Detail read fields the Command Center shows; every one is optional so an older read still renders.
@@ -72,7 +86,7 @@ export type CommandCenterInput = DealFacts & {
       }
     | { kind: "meeting"; activity_id: string; happened_at: string; title: string | null }
   )[];
-  thread?: readonly { text: string | null; created_at: string | null }[];
+  thread?: readonly { text: string | null; created_at: string | null; origin?: NoteOrigin | null }[];
   activities?: readonly { id?: string | null; summary: string | null; occurred_at: string | null }[];
   properties?: readonly {
     id: string;
@@ -111,6 +125,8 @@ export type StepView = {
   owner: string | null;
   due: string | null;
   dueSoon: boolean;
+  /** Its due day has passed while it is still open. */
+  overdue: boolean;
   /** "Repeats · Every week" for a repeating step. */
   repeat: string | null;
   proof: string | null;
@@ -144,6 +160,7 @@ type PropertyCard = {
 };
 export type ContactView = ReturnType<typeof dealPeople>[number];
 type TouchpointView = { kind: "email" | "meeting" | "note" | "activity"; text: string; source: string };
+type WaitingView = { name: string; role: string; reason: string | null };
 export type AskDocSkill = "compare_lois" | "client_website";
 type AskDocChip = { label: string; prompt: string; skill?: AskDocSkill };
 export type CommandCenter = {
@@ -155,7 +172,13 @@ export type CommandCenter = {
   /** The phase tab the deal opens on: the focused step's phase, else the current phase. */
   openPhase: TrackPhase;
   stand: {
+    /** The Engine brief's one line; null when the deal has no brief and the summary leads. */
+    headline: string | null;
     summary: string;
+    waitingOn: WaitingView | null;
+    openIssues: string[];
+    /** "Updated Dec 6" for the Engine brief. */
+    updated: string | null;
     vitals: VitalView[];
     ballInCourt: string | null;
     dates: CriticalDateView[];
@@ -167,6 +190,8 @@ export type CommandCenter = {
   emptyTabs: readonly EmptyTab[];
   contacts: { shown: ContactView[]; rest: ContactView[] };
   touchpoints: TouchpointView[];
+  /** Imported and system notes left out of the touchpoints; Activity still lists them. */
+  hiddenNotes: number;
   askDoc: AskDocChip[];
 };
 
@@ -177,6 +202,7 @@ const TOUCHPOINTS_SHOWN = 3;
 const DATES_SHOWN = 2;
 const SOON_DAYS = 7;
 const DUE_SOON_DAYS = 3;
+const ISSUES_SHOWN = 3;
 
 const capitalized = (text: string) => text.charAt(0).toUpperCase() + text.slice(1).replaceAll("_", " ");
 const personName = (slug: string | null | undefined) => (slug ? (partner(slug) ?? capitalized(slug)) : null);
@@ -251,7 +277,13 @@ function todoProof(row: TodoRow, today: string): string | null {
   return chart.when ?? "Done";
 }
 
-function classifyTodo(row: TodoRow, today: string): Classified {
+function dueFlags(due: string | null, today: string, ended = false) {
+  if (ended) return { dueSoon: false, overdue: false };
+  const days = due === null ? null : daysUntil(due, today);
+  return { dueSoon: days !== null && days <= DUE_SOON_DAYS, overdue: days !== null && days < 0 };
+}
+
+function classifyTodo(row: TodoRow, today: string, ended: boolean): Classified {
   const phase = isTrackPhase(row.phase) ? row.phase : null;
   const base: StepView = {
     id: row.id,
@@ -260,6 +292,7 @@ function classifyTodo(row: TodoRow, today: string): Classified {
     owner: null,
     due: null,
     dueSoon: false,
+    overdue: false,
     repeat: null,
     proof: null,
     nextMove: null,
@@ -278,7 +311,7 @@ function classifyTodo(row: TodoRow, today: string): Classified {
     view: {
       ...base,
       due: due ? `exp. ${dayText(due, today)}` : null,
-      dueSoon: due !== null && daysUntil(due, today) <= DUE_SOON_DAYS,
+      ...dueFlags(due, today, ended),
     },
   };
 }
@@ -288,6 +321,7 @@ function classifyStep(
   current: TrackPhase,
   input: CommandCenterInput,
   titles: Map<string, string>,
+  ended: boolean,
 ): Classified {
   const phase = isTrackPhase(row.phase) ? row.phase : current;
   const id = stepId(row.id);
@@ -299,6 +333,7 @@ function classifyStep(
     owner: personName(row.owner),
     due: null,
     dueSoon: false,
+    overdue: false,
     repeat: repeatMark(action?.repeat_cadence) || null,
     proof: null,
     nextMove: plainText(action?.display_instruction) || null,
@@ -320,7 +355,7 @@ function classifyStep(
     view: {
       ...view,
       due: row.to_on ? `due ${dayText(row.to_on, input.today)}` : null,
-      dueSoon: row.to_on !== null && daysUntil(row.to_on, input.today) <= DUE_SOON_DAYS,
+      ...dueFlags(row.to_on, input.today, ended),
     },
   };
 }
@@ -366,10 +401,11 @@ function phases(input: CommandCenterInput, plan: Plan | null): PhaseView[] {
       return step.id && title ? [[step.id, title]] : [];
     }),
   );
+  const ended = input.deal.phase === "closed";
   const planRows = plan?.rows ?? [];
   const rows = [...planRows, ...unplannedSteps(input, planRows)].flatMap((row): Classified[] => {
-    if (row.kind === "todo") return [classifyTodo(row, input.today)];
-    if (row.kind === "step") return [classifyStep(row, current, input, titles)];
+    if (row.kind === "todo") return [classifyTodo(row, input.today, ended)];
+    if (row.kind === "step") return [classifyStep(row, current, input, titles, ended)];
     return [];
   });
   return TRACK.map((key, position) => {
@@ -566,10 +602,16 @@ function freshActivities(input: CommandCenterInput) {
   });
 }
 
+/** Imported AI notes and system notes are noise on Overview; Activity keeps them under their own fold. */
+const quietNote = (note: NonNullable<CommandCenterInput["thread"]>[number]) =>
+  note.origin === "ai_import" || note.origin === "system";
+
 function touchpoints(input: CommandCenterInput): Touch[] {
   return [
     ...(input.correspondence ?? []).map(correspondenceTouch),
-    ...(input.thread ?? []).map((note) => recordTouch("note", note.text, note.created_at)),
+    ...(input.thread ?? [])
+      .filter((note) => !quietNote(note))
+      .map((note) => recordTouch("note", note.text, note.created_at)),
     ...freshActivities(input).map((activity) => recordTouch("activity", activity.summary, activity.occurred_at)),
   ]
     .filter((touch): touch is Touch => touch !== null)
@@ -613,6 +655,38 @@ function vitals(input: CommandCenterInput): VitalView[] {
   ].filter((vital) => vital !== null);
 }
 
+const nameKey = (name: string) => name.trim().toLowerCase();
+
+/** The Engine's brief leads when it says anything; its waiting party is not repeated as a ball holder. */
+function stand(input: CommandCenterInput, fallback: () => string, holders: string[]) {
+  const brief = input.deal_summary ?? input.deal.deal_summary;
+  const headline = plainText(brief?.headline, 140);
+  const narrative = plainText(brief?.narrative, 400);
+  const waiting = brief?.waiting_on?.name.trim()
+    ? {
+        name: plainText(brief.waiting_on.name, 80),
+        role: plainText(brief.waiting_on.role, 60),
+        reason: plainText(brief.waiting_on.reason, 120) || null,
+      }
+    : null;
+  const ball = holders.filter((holder) => !waiting || nameKey(holder) !== nameKey(waiting.name));
+  const updated = brief?.updated_at ? touchDayKey(brief.updated_at) : null;
+  const briefed = Boolean(brief && (headline || narrative));
+  return {
+    headline: briefed ? headline || null : null,
+    summary: (briefed ? narrative : plainText(input.stand_summary ?? input.deal.stand_summary, 400)) || fallback(),
+    waitingOn: briefed ? waiting : null,
+    openIssues: briefed
+      ? (brief?.open_issues ?? [])
+          .map((issue) => plainText(issue, 80))
+          .filter(Boolean)
+          .slice(0, ISSUES_SHOWN)
+      : [],
+    updated: briefed && updated ? `Updated ${dayText(updated, input.today)}` : null,
+    ballInCourt: (briefed ? ball : holders).join(", ") || null,
+  };
+}
+
 /** The phase holding the step a Home link focuses, when that step is open on the plan. */
 function focusPhase(phaseViews: PhaseView[], step: string | null | undefined) {
   if (!step) return null;
@@ -633,6 +707,7 @@ function completedStep(input: CommandCenterInput): StepView | null {
     owner: personName(step.owner),
     due: null,
     dueSoon: false,
+    overdue: false,
     repeat: null,
     proof: "Done",
     nextMove: null,
@@ -655,6 +730,7 @@ export function dealCommandCenter(input: CommandCenterInput): CommandCenter {
   const recent = touchpoints(input)
     .slice(0, TOUCHPOINTS_SHOWN)
     .map(({ at: _, ...entry }) => entry);
+  const hiddenNotes = (input.thread ?? []).filter(quietNote).length;
   const stage = stageName(input.deal.phase) ?? "Stage not recorded";
   const holders = [
     ...new Set((input.proposal_ball_holders ?? []).map((holder) => holder.display_name.trim()).filter(Boolean)),
@@ -667,10 +743,8 @@ export function dealCommandCenter(input: CommandCenterInput): CommandCenter {
     currentPhase,
     openPhase: focusPhase(phaseViews, input.focus_step) ?? currentPhase,
     stand: {
-      summary:
-        plainText(input.stand_summary ?? input.deal.stand_summary, 400) || summary(stage, active, leading, recent[0]),
+      ...stand(input, () => summary(stage, active, leading, recent[0]), holders),
       vitals: vitals(input),
-      ballInCourt: holders.length ? holders.join(", ") : null,
       dates: criticalDates(plan, input.today),
       suggested: input.suggested ?? 0,
     },
@@ -680,6 +754,7 @@ export function dealCommandCenter(input: CommandCenterInput): CommandCenter {
     properties,
     contacts: contacts(input),
     touchpoints: recent,
+    hiddenNotes,
     askDoc: [
       properties.canCompare
         ? { label: "Compare LOIs", prompt: "Compare the LOIs on this deal.", skill: "compare_lois" }

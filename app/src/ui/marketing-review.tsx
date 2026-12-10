@@ -77,9 +77,9 @@ export function statusBadge(post: QueuePost): Badge {
   if (post.paused_at) return { tone: "hold", label: "Paused" };
   switch (post.status) {
     case "drafted":
-      return { tone: "warn", label: "Needs review" };
+      return { tone: "warn", label: "Needs approval" };
     case "scheduled":
-      return post.approved_latest ? { tone: "ok", label: "Approved" } : { tone: "info", label: "Scheduled" };
+      return post.approved_latest ? { tone: "ok", label: "Approved" } : { tone: "warn", label: "Needs approval" };
     case "publishing":
       return { tone: "info", label: "Publishing" };
     case "published":

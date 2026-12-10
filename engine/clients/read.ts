@@ -4,6 +4,7 @@ import {
 	type ClientDirectoryRecord,
 	type ClientDirectoryRow,
 	type ClientQuery,
+	type ClientTileGroup,
 	type Contract,
 	type Dataset,
 	DIRECTORY_CONTRACTS,
@@ -495,6 +496,17 @@ const clientRefsOf = (db: Transaction<NextDB>, clientIds: ClientIds) =>
 		.groupBy("party_id")
 		.having(sql<boolean>`count(*) = 1`);
 
+const specialtiesOf = (db: Transaction<NextDB>, clientIds: ClientIds) =>
+	db
+		.selectFrom("party_specialty as ps")
+		.innerJoin("specialty as s", "s.slug", "ps.specialty")
+		.select([
+			"ps.person_id",
+			sql<string>`string_agg(s.label, ', ' order by s.label)`.as("specialty"),
+		])
+		.where("ps.person_id", "in", clientIds)
+		.groupBy("ps.person_id");
+
 // Null, not false, when the record has an owner and the viewer has no app_user row.
 const nextOwnedByViewer = (owner: Column, viewer: string) =>
 	sql<
@@ -604,6 +616,9 @@ const nextClientRows = (
 			.coalesce("account_type.label", "ct.label")
 			.as("recorded_client_type_label"),
 		"v.vertical",
+		eb("client.party_id", "in", nationalAccountParties(db))
+			.$castTo<boolean>()
+			.as("is_national_account"),
 		clientLastDealAt(db).as("last_deal_at"),
 		sql<null>`null`.as("deal_type"),
 		"owner.name as owner_label",
@@ -626,6 +641,57 @@ const currentAccountLocations = (db: Transaction<NextDB>) =>
 		.where(
 			sql<boolean>`daterange(b.started_on, b.ended_on) @> ${chicagoToday}`,
 		);
+
+const nationalAccountParties = (db: Transaction<NextDB>) =>
+	db
+		.selectFrom("party_role")
+		.select("party_id")
+		.where("role", "=", "national_account")
+		.union(
+			currentAccountLocations(db)
+				.clearSelect()
+				.select("b.location_id as party_id"),
+		);
+
+// Checked in order, so a pediatric dentist is dental and functional medicine is wellness.
+const TILE_GROUPS: [ClientTileGroup, RegExp][] = [
+	["chiropractic", /\bchiro/],
+	["dental", /\bdent|orthodont|endodont|periodont|prosthodont|oral surgery/],
+	["veterinary", /\bvet/],
+	["optometry", /\boptometr|\boptical/],
+	[
+		"wellness",
+		/wellness|med ?spa|aesthetic|longevity|functional|iv therapy|fitness/,
+	],
+	[
+		"medical",
+		/medic|health|clinic|physician|dermatolog|primary care|therapy|wound|urgent care|cardiolog|orthop|podiatr|\bent\b|pediatric|ob\/?gyn|ophthalmolog|nephrolog/,
+	],
+];
+
+export function clientTileGroupOf(
+	isNationalAccount: boolean,
+	vertical: string | null,
+	specialty: string | null,
+): ClientTileGroup | null {
+	if (isNationalAccount) return "national";
+	const practice = (vertical?.trim() || specialty?.trim() || "").toLowerCase();
+	return TILE_GROUPS.find(([, pattern]) => pattern.test(practice))?.[0] ?? null;
+}
+
+const withTileGroup = <
+	Row extends { is_national_account: boolean; vertical: string | null },
+>(
+	row: Row,
+	specialty: string | null,
+) => ({
+	...row,
+	client_tile_group: clientTileGroupOf(
+		row.is_national_account,
+		row.vertical,
+		specialty,
+	),
+});
 
 type ClientFilters = Pick<
 	ClientQuery,
@@ -967,6 +1033,11 @@ export async function readNextClientList(
 					"old_ref.party_id",
 					"m.id",
 				)
+				.leftJoin(
+					specialtiesOf(db, idsOf("page")).as("specialties"),
+					"specialties.person_id",
+					"m.id",
+				)
 				.select((rowEb) => [
 					"m.id",
 					rowEb.fn.coalesce("old_ref.ref", sql<string>`m.id::text`).as("ref"),
@@ -985,6 +1056,10 @@ export async function readNextClientList(
 					"m.recorded_client_type",
 					"m.recorded_client_type_label",
 					"m.vertical",
+					"specialties.specialty",
+					rowEb("m.id", "in", nationalAccountParties(db))
+						.$castTo<boolean>()
+						.as("is_national_account"),
 					"m.last_deal_at",
 					sql<null>`null`.as("deal_type"),
 					"m.owner_label",
@@ -1044,7 +1119,11 @@ export async function readNextClientList(
 		result.total,
 		{
 			rows: result.rows.map(
-				(row) => shaped(row, query.contract) satisfies ClientDirectoryRow,
+				({ specialty, ...row }) =>
+					shaped(
+						withTileGroup(row, specialty),
+						query.contract,
+					) satisfies ClientDirectoryRow,
 			),
 			facets: { statuses: nextStatuses, types: result.types },
 			...("tile_types" in result &&
@@ -1145,7 +1224,7 @@ export async function readNextClient(
 		viewer,
 		shaped(
 			{
-				...record,
+				...withTileGroup(record, record.specialty),
 				id: requestedUuid ?? record.id,
 				party_id: record.id,
 				notes: record.notes && nameOldRecords(record.notes, names),

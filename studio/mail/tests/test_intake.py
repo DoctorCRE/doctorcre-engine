@@ -196,3 +196,17 @@ class MailBatchTests(unittest.TestCase):
         note = saved["engine_mail"]["notes"][f"{DRAFT}|{DEAL}"]
         self.assertEqual(note["outcome"], "stored")
         self.assertEqual(note["request"]["idempotency_key"], key("engine", CONFIG.owner, CONFIG.account, "links", DRAFT, DEAL))
+
+    def test_quoted_replies_repeating_a_listing_link_post_one_link_note(self):
+        listing = "https://loopnet.com/example"
+        brochure = "https://drive.google.com/file/example"
+        filed = [{"activity_id": f"00000000-0000-4000-8000-00000000001{n}", "deal_ids": [DEAL],
+                  "happened_at": NOW.isoformat(), "body": body}
+                 for n, body in enumerate([f"See {listing}", f"Thanks\n> See {listing}",
+                                           f"Thanks\n> See {listing}", f"Brochure {brochure}\n> See {listing}"])]
+        door = Engine(**{"/jobs/filed-emails?limit=200": {"emails": filed},
+                         "/jobs/activities": {"status": "stored"}})
+        self.intake({}, door).links()
+        notes = [body["summary"] for _, path, body in door.calls if path == "/jobs/activities"]
+        self.assertEqual(notes, [f"Links from matched email\nlisting: {listing}",
+                                 f"Links from matched email\ndocument: {brochure}"])

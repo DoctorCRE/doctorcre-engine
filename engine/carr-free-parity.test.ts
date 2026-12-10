@@ -53,13 +53,14 @@ const [
 	fixtureId(15),
 ] as const;
 const date = "2026-01-05";
-const calendarNow = new Date();
 const calendarDay = new Intl.DateTimeFormat("en-CA", {
 	timeZone: "America/Chicago",
 	year: "numeric",
 	month: "2-digit",
 	day: "2-digit",
-}).format(calendarNow);
+}).format(new Date());
+// A Central morning, before the noon meeting and the 5 PM rollover of Today's rail.
+const calendarNow = new Date(`${calendarDay}T15:00:00Z`);
 const meeting = {
 	key: "0123456789abcdef",
 	title: "Example lease meeting",

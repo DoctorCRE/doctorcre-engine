@@ -7,6 +7,7 @@ import type {
   NextDealChangeEvent,
   NextDealTimeline,
 } from "../../../shared/deals.ts";
+import { disclosureChevron } from "./deal-path.ts";
 import { type Child as DomChild, dom } from "./dom.ts";
 import { buildDocQuoteHref, type EmailQuoteSelection, extractEmailQuote } from "./home/email-quote.ts";
 import type { EmailThread } from "./home/email-thread.ts";
@@ -88,6 +89,8 @@ type ActivityItem = {
   callId?: string | undefined;
   noteId?: string | undefined;
   callText?: string | undefined;
+  /** An imported AI note, a system note or old imported history: listed under its own fold. */
+  imported?: boolean;
   day: string;
   caption: string;
 };
@@ -96,7 +99,16 @@ type ItemFacts = Pick<ActivityItem, "id" | "filter" | "who" | "title"> &
   Partial<
     Pick<
       ActivityItem,
-      "summary" | "text" | "email" | "sendOutcome" | "properties" | "activity" | "callId" | "noteId" | "callText"
+      | "summary"
+      | "text"
+      | "email"
+      | "sendOutcome"
+      | "properties"
+      | "activity"
+      | "callId"
+      | "noteId"
+      | "callText"
+      | "imported"
     >
   > & {
     when: unknown;
@@ -154,7 +166,8 @@ const activityOf = (id: unknown) => (typeof id === "string" && id ? { activity: 
 type WireFields<T> = { [K in T extends unknown ? keyof T : never]?: unknown };
 type ActivityDetail = WireFields<Omit<NextDealTimeline, "events"> & { history: NextDealTimeline["events"] }>;
 type NoteLink = { activity_id?: unknown; call_id?: unknown };
-type ActivityNote = WireFields<DealNote> & NoteLink & { at?: unknown; recorded_at?: unknown };
+type ActivityNote = WireFields<DealNote> & NoteLink & { at?: unknown; recorded_at?: unknown; origin?: unknown };
+const QUIET_ORIGINS = new Set<unknown>(["ai_import", "system"]);
 type ActivityEntry = WireFields<DealActivity> &
   NoteLink & { detail?: unknown; notes?: unknown; sender_name?: unknown; sender?: unknown; note_id?: unknown };
 type ActivityCorrespondence = WireFields<DealCorrespondence> & { note_id?: unknown };
@@ -293,6 +306,7 @@ export function activityItems(
         title: ports.noteText(note.text),
         ...activityOf(note.id),
         callId: text(note.activity_id) ?? text(note.call_id) ?? undefined,
+        ...(QUIET_ORIGINS.has(note.origin) && { imported: true }),
       },
       now,
       ports,
@@ -469,6 +483,7 @@ export function activityItems(
         who: event.actor,
         title: body || [event.action, ...facts].filter(Boolean).join(" · "),
         text: body || [event.action, ...facts].filter(Boolean).join("\n"),
+        imported: true,
       },
       now,
       ports,
@@ -571,53 +586,78 @@ function activityMeta(document: Document, el: ElementBuilder, item: ActivityItem
   );
 }
 
-function activityRows(
-  document: Document,
-  items: ActivityItem[],
-  {
-    now,
-    ports,
-    selected,
-    open,
-    targets,
-  }: {
-    now: Date;
-    ports: ActivityPorts;
-    selected: string;
-    open: string | null;
-    targets: ReadonlyMap<string, string>;
-  },
-) {
+type RowOptions = {
+  now: Date;
+  ports: ActivityPorts;
+  selected: string;
+  open: string | null;
+  targets: ReadonlyMap<string, string>;
+};
+
+function activityRow(document: Document, item: ActivityItem, { selected, open, targets }: RowOptions) {
   const { el } = dom(document);
-  const visible = (item: ActivityItem) => item.filter === selected;
-  return groups(items, now, ports).map((group) =>
+  return el(
+    "li",
+    { class: "activity-row", "data-activity-kind": item.filter, hidden: item.filter === selected ? null : "" },
     el(
-      "section",
-      { "data-activity-group": "", hidden: group.items.some(visible) ? null : "" },
-      el("h3", null, group.label),
+      "button",
+      {
+        type: "button",
+        class: "activity-open",
+        "data-activity-open": targets.has(callNoteOpener(item.key)) ? callNoteOpener(item.key) : item.key,
+        "aria-current": item.key === open ? "true" : null,
+      },
+      el("span", { class: "activity-title" }, item.title),
+      activityMeta(document, el, item),
+    ),
+  );
+}
+
+/** Imported and automated rows wait under one fold per filter, open only when they are all that filter has. */
+function importedFolds(document: Document, items: ActivityItem[], options: RowOptions) {
+  const { el } = dom(document);
+  return FILTERS.flatMap(([filter]) => {
+    const mine = items.filter((item) => item.imported && item.filter === filter);
+    if (!mine.length) return [];
+    const alone = !items.some((item) => !item.imported && item.filter === filter);
+    const label = filter === "notes" ? "Imported & automated notes" : "Imported deal history";
+    return el(
+      "details",
+      {
+        class: "activity-imported",
+        "data-activity-kind": filter,
+        hidden: filter === options.selected ? null : "",
+        open: alone || mine.some((item) => item.key === options.open) ? "" : null,
+      },
+      el("summary", null, disclosureChevron(document), `${label} (${mine.length})`),
       el(
         "ol",
         null,
-        group.items.map((item) =>
-          el(
-            "li",
-            { class: "activity-row", "data-activity-kind": item.filter, hidden: visible(item) ? null : "" },
-            el(
-              "button",
-              {
-                type: "button",
-                class: "activity-open",
-                "data-activity-open": targets.has(callNoteOpener(item.key)) ? callNoteOpener(item.key) : item.key,
-                "aria-current": item.key === open ? "true" : null,
-              },
-              el("span", { class: "activity-title" }, item.title),
-              activityMeta(document, el, item),
-            ),
-          ),
+        mine.map((item) => activityRow(document, item, options)),
+      ),
+    );
+  });
+}
+
+function activityRows(document: Document, items: ActivityItem[], options: RowOptions) {
+  const { el } = dom(document);
+  const visible = (item: ActivityItem) => item.filter === options.selected;
+  const native = items.filter((item) => !item.imported);
+  return [
+    ...groups(native, options.now, options.ports).map((group) =>
+      el(
+        "section",
+        { "data-activity-group": "", hidden: group.items.some(visible) ? null : "" },
+        el("h3", null, group.label),
+        el(
+          "ol",
+          null,
+          group.items.map((item) => activityRow(document, item, options)),
         ),
       ),
     ),
-  );
+    ...importedFolds(document, items, options),
+  ];
 }
 
 function activityEmptyLine(

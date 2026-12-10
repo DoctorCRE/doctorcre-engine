@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
-import type { HomeToday } from "../shared/home.ts";
+import type { CoveredByMeeting, HomeToday } from "../shared/home.ts";
 import { answerNextRead, checkFields, Refusal, refuse } from "./answer.ts";
 import { type Meeting, meetingsFromSnapshot } from "./calendar/meetings.ts";
 import { readStoredAgenda } from "./calendar/next-agenda.ts";
@@ -8,6 +8,13 @@ import { PARTNERS } from "./clients/read.ts";
 import { openDealExists, selectOpenDeals } from "./deals/next-read.ts";
 import { failureKind } from "./failure.ts";
 import { readCompletionReviews } from "./home-inbox-reviews-updates.ts";
+import {
+	linkMeetings,
+	meetingId,
+	noPreps,
+	prepMeetings,
+	readMeetingPreps,
+} from "./home-meeting-prep.ts";
 import {
 	datedPartnerSteps,
 	type HomeStepTarget,
@@ -26,11 +33,20 @@ import type { DatabaseEnv } from "./reader.ts";
 import { isArguments } from "./save-door.ts";
 
 type Clock = Record<
-	"today" | "today_start" | "tomorrow_start" | "now_at" | "viewer",
+	| "today"
+	| "tomorrow"
+	| "today_start"
+	| "tomorrow_start"
+	| "day_after_start"
+	| "evening_at"
+	| "now_at"
+	| "viewer",
 	string
 > & { is_partner: boolean | null; partners: { slug: string; name: string }[] };
 type Match = Record<"email" | "party_name", string> &
-	Record<"deal_id" | "deal_name" | "client_name", string | null>;
+	Record<"deal_id" | "deal_name" | "client_name", string | null> & {
+		parked: boolean | null;
+	};
 type StepRow = Parameters<typeof stepCopy>[0] &
 	HomeStepTarget &
 	Record<"id" | "due_on" | "owner", string> &
@@ -103,7 +119,7 @@ export async function readMeetingMatches(
 			join.onRef("c.deal_id", "=", "d.id").on("c.role", "=", "client"),
 		)
 		.leftJoin("party as cp", "cp.id", "c.party_id")
-		.select(["d.id", "d.name", "cp.name as client_name"]);
+		.select(["d.id", "d.name", "cp.name as client_name", "state.parked"]);
 	return (
 		await sql<Match>`
 			with matched as (
@@ -119,7 +135,7 @@ export async function readMeetingMatches(
 				select s.email, s.party_name, s.direct, dp.deal_id
 				from scope s left join deal_party dp on dp.party_id = s.party_id
 			), open_deals as (${openDeals})
-			select distinct l.email, l.party_name, o.id as deal_id, o.name as deal_name, o.client_name, l.direct
+			select distinct l.email, l.party_name, o.id as deal_id, o.name as deal_name, o.client_name, o.parked, l.direct
 			from links l left join open_deals o on o.id = l.deal_id
 			order by o.name nulls last, o.id nulls last, l.direct desc, l.party_name
 		`.execute(db)
@@ -157,27 +173,23 @@ export function attachMatches(items: Meeting[], matches: Match[]) {
 	});
 }
 
-// One partner's stored Outlook occurrences that overlap [from_at, until_at).
-export async function readMeetings(
-	db: Transaction<DB>,
-	userId: string,
-	clock: Record<"today" | "now_at" | "from_at" | "until_at", string>,
-	reviews: boolean,
-) {
-	const stored = await readStoredAgenda(db, userId);
-	if (stored === null)
-		return noMeetings("No calendar snapshot has been synced from Outlook yet.");
+type Window = Record<"today" | "now_at" | "from_at" | "until_at", string>;
+
+function agendaSection(stored: unknown, clock: Window, reviews: boolean) {
 	const section = meetingsFromSnapshot(stored, new Date(clock.now_at), {
 		fromMs: Date.parse(clock.from_at),
 		untilMs: Date.parse(clock.until_at),
 		handledReviewKeys: handledReviewKeys(stored),
 		reviews,
 	});
-	if (!section || section.state === "unavailable")
-		return noMeetings("Outlook calendar data could not be read.");
-	const addresses = [...new Set(section.items.flatMap(emailsOf))];
-	const matches = await readMeetingMatches(db, addresses);
-	const items = attachMatches(section.items, matches);
+	return section?.state === "unavailable" ? null : section;
+}
+
+function meetingsShown<Item>(
+	stored: unknown,
+	section: NonNullable<ReturnType<typeof agendaSection>>,
+	items: Item[],
+) {
 	const warnings = isArguments(stored) ? stored.warnings : undefined;
 	return {
 		state: section.state,
@@ -194,11 +206,122 @@ export async function readMeetings(
 	};
 }
 
+const noSnapshot = "No calendar snapshot has been synced from Outlook yet.";
+const unreadable = "Outlook calendar data could not be read.";
+
+// One partner's stored Outlook occurrences that overlap [from_at, until_at).
+export async function readMeetings(
+	db: Transaction<DB>,
+	userId: string,
+	clock: Window,
+	reviews: boolean,
+) {
+	const stored = await readStoredAgenda(db, userId);
+	if (stored === null) return noMeetings(noSnapshot);
+	const section = agendaSection(stored, clock, reviews);
+	if (!section) return noMeetings(unreadable);
+	const addresses = [...new Set(section.items.flatMap(emailsOf))];
+	const matches = await readMeetingMatches(db, addresses);
+	return meetingsShown(stored, section, attachMatches(section.items, matches));
+}
+
+// The rail turns to tomorrow once it is past 5 PM Central and today's last meeting has ended.
+// Items keep today's meetings too, so a reader filtering by today still sees them.
+function agendaDay(meetings: Meeting[], clock: Clock) {
+	const ends = meetings
+		.filter((meeting) => !meeting.all_day)
+		.map((meeting) => Date.parse(meeting.end));
+	const rolloverAt = Math.max(Date.parse(clock.evening_at), ...ends);
+	return Date.parse(clock.now_at) >= rolloverAt
+		? ({ agenda_day: "tomorrow", agenda_date: clock.tomorrow } as const)
+		: ({ agenda_day: "today", agenda_date: clock.today } as const);
+}
+
+// Today's rail and the viewer's meeting preps share one agenda read and one match.
+async function readHomeMeetings(
+	db: Transaction<DB>,
+	userId: string,
+	clock: Clock,
+) {
+	const stored = await readStoredAgenda(db, userId);
+	const today = {
+		...clock,
+		from_at: clock.today_start,
+		until_at: clock.tomorrow_start,
+	};
+	const todaySection =
+		stored === null ? null : agendaSection(stored, today, true);
+	const day = agendaDay(todaySection?.items ?? [], clock);
+	const unavailable = (reason: string) => ({
+		meetings: { ...noMeetings(reason), ...day },
+		preps: noPreps,
+	});
+	if (stored === null) return unavailable(noSnapshot);
+	const section =
+		day.agenda_day === "today"
+			? todaySection
+			: agendaSection(
+					stored,
+					{ ...today, until_at: clock.day_after_start },
+					true,
+				);
+	if (!section) return unavailable(unreadable);
+	const window = prepMeetings(stored, clock.now_at);
+	const addresses = [
+		...new Set([...section.items, ...window.upcoming].flatMap(emailsOf)),
+	];
+	const matches = await readMeetingMatches(db, addresses);
+	const linked = linkMeetings(window.upcoming, matches);
+	// Prep reads steps and mail too, so its failure leaves the rail standing.
+	const preps = linked.length
+		? await isolate(
+				db,
+				() =>
+					readMeetingPreps(
+						db,
+						userId,
+						linked,
+						window.past,
+						matches,
+						clock.now_at,
+					),
+				noPreps,
+				"meetings",
+			)
+		: noPreps;
+	const briefs = new Map(
+		preps.briefs.map((brief) => [brief.meeting_id, brief]),
+	);
+	const items = attachMatches(section.items, matches).map((item) => ({
+		...item,
+		prep: briefs.get(meetingId(item)) ?? null,
+	}));
+	return {
+		meetings: { ...meetingsShown(stored, section, items), ...day },
+		preps,
+	};
+}
+
+// Inbox reads the agenda in its own snapshot query, so it only matches and preps here.
+export async function readAgendaPreps(
+	db: Transaction<DB>,
+	userId: string,
+	stored: unknown,
+	at: string,
+) {
+	const window = prepMeetings(stored, at);
+	const addresses = [...new Set(window.upcoming.flatMap(emailsOf))];
+	const matches = await readMeetingMatches(db, addresses);
+	const linked = linkMeetings(window.upcoming, matches);
+	return readMeetingPreps(db, userId, linked, window.past, matches, at);
+}
+
 async function readTodayReminders(
 	db: Transaction<DB>,
 	userId: string,
 	{ today, now_at }: Clock,
 	owner: string,
+	covered: ReadonlyMap<string, CoveredByMeeting>,
 ) {
 	const requestDay = sql<string>`${today}::date`;
 	const reminders = sql`
@@ -229,6 +352,7 @@ async function readTodayReminders(
 	const list = shown.map((r) => {
 		const review = reviews?.get(r.id);
 		const { title, instruction } = stepCopy(r, names);
+		const coveredBy = covered.get(r.id);
 		return {
 			id: r.id,
 			kind: r.call_follow_up ? ("call_follow_up" as const) : ("step" as const),
@@ -241,6 +365,7 @@ async function readTodayReminders(
 			owner: r.owner,
 			deal_id: r.deal_id,
 			...(r.deal_ended && { deal_ended: true as const }),
+			...(coveredBy && { covered_by_meeting: coveredBy }),
 			home_item_id: r.is_viewer ? stepItemId(r) : null,
 			open_url: stepOpenUrl(r),
 		};
@@ -261,9 +386,11 @@ export async function readHomeToday(
 ) {
 	const [clock] = (
 		await sql<Clock>`
-			select central.day::text as today,
+			select central.day::text as today, (central.day + 1)::text as tomorrow,
 				(central.day::timestamp at time zone 'America/Chicago') as today_start,
 				((central.day + 1)::timestamp at time zone 'America/Chicago') as tomorrow_start,
+				((central.day + 2)::timestamp at time zone 'America/Chicago') as day_after_start,
+				((central.day + time '17:00') at time zone 'America/Chicago') as evening_at,
 				request_time.now_at, u.slug as viewer, u.is_account_partner as is_partner,
 				coalesce((select jsonb_agg(jsonb_build_object('slug', au.slug, 'name', p.name) order by au.slug)
 					from app_user au join party p on p.id = au.id where au.is_account_partner), '[]') as partners
@@ -274,25 +401,22 @@ export async function readHomeToday(
 		`.execute(db)
 	).rows;
 	if (!clock?.is_partner) return new Refusal(403, "AUTHORIZATION_REFUSED");
-	const meetings = await isolate(
+	const { meetings, preps } = await isolate(
 		db,
-		() =>
-			readMeetings(
-				db,
-				userId,
-				{
-					...clock,
-					from_at: clock.today_start,
-					until_at: clock.tomorrow_start,
-				},
-				true,
-			),
-		noMeetings("Today's meetings could not be loaded."),
+		() => readHomeMeetings(db, userId, clock),
+		{
+			meetings: {
+				...noMeetings("Today's meetings could not be loaded."),
+				agenda_day: "today" as const,
+				agenda_date: clock.today,
+			},
+			preps: noPreps,
+		},
 		"meetings",
 	);
 	const reminders = await isolate(
 		db,
-		() => readTodayReminders(db, userId, clock, owner),
+		() => readTodayReminders(db, userId, clock, owner, preps.covered),
 		{
 			state: "unavailable" as const,
 			reason: "Today's reminders could not be loaded.",

@@ -1,14 +1,21 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  type Ad,
   type AdVersion,
   adBadge,
+  adFilters,
   approvalLines,
   capMeter,
   centsFromDollars,
+  clickRate,
+  costPer,
   dollars,
+  matchesAdFilter,
   metaDailyBudget,
   reasonWords,
+  recentMonths,
+  summarizePaidDashboard,
 } from "../src/ui/marketing-ads-model.ts";
 
 const version: AdVersion = {
@@ -121,4 +128,59 @@ test("paid ad badges and reasons describe recorded and pending states", () => {
       "",
     ],
   );
+});
+
+test("the paid dashboard summary formats the month's funnel without dividing by zero", () => {
+  assert.deepEqual(
+    summarizePaidDashboard({ spend_cents: 15000, impressions: 18200, link_clicks: 240, leads: 4 }).map(
+      ({ label, value }) => `${label} ${value}`,
+    ),
+    ["Spend $150.00", "Impressions 18,200", "Link clicks 240", "CTR 1.32%", "Leads 4", "Cost per lead $37.50"],
+  );
+  assert.deepEqual(
+    summarizePaidDashboard({ spend_cents: 0, impressions: 0, link_clicks: 0, leads: 0 }).map(({ value }) => value),
+    ["$0.00", "0", "0", "—", "0", "—"],
+  );
+  assert.deepEqual(
+    summarizePaidDashboard(null).map(({ value }) => value),
+    ["—", "—", "—", "—", "—", "—"],
+  );
+  assert.equal(clickRate(7, 0), "—");
+  assert.equal(clickRate(1, 3), "33.33%");
+  assert.equal(costPer(1000, 0), "—");
+  assert.equal(costPer(1000, 3), "$3.33");
+  assert.deepEqual(capMeter({ spent_cents: 0, cap_cents: 0 }), { percent: 0, label: "$0.00 of $0.00" });
+  assert.equal(capMeter({ spent_cents: 1, cap_cents: 0 }).percent, 100);
+});
+
+test("the status filter groups ads the way the dashboard names them", () => {
+  const statuses: Ad["status"][] = [
+    "draft",
+    "approved",
+    "launching",
+    "live",
+    "paused",
+    "stopped",
+    "ended",
+    "failed",
+    "discarded",
+  ];
+  const shown = (filter: (typeof adFilters)[number]["value"], canApprove: boolean) =>
+    statuses.filter((status) => matchesAdFilter({ status }, filter, canApprove));
+  assert.deepEqual(
+    adFilters.map(({ label }) => label),
+    ["All", "Live", "Needs approval", "Draft", "Paused / Stopped"],
+  );
+  assert.deepEqual(shown("all", true), statuses);
+  assert.deepEqual(shown("live", true), ["approved", "launching", "live"]);
+  assert.deepEqual(shown("approval", true), ["draft"]);
+  assert.deepEqual(shown("approval", false), [], "only a partner who can approve has drafts waiting on approval");
+  assert.deepEqual(shown("draft", false), ["draft"]);
+  assert.deepEqual(shown("halted", true), ["paused", "stopped", "ended", "failed", "discarded"]);
+});
+
+test("the month picker lists the current month first and crosses year ends", () => {
+  assert.deepEqual(recentMonths("2027-02", 4), ["2027-02", "2027-01", "2026-12", "2026-11"]);
+  assert.equal(recentMonths("2026-12").length, 12);
+  assert.equal(recentMonths("2026-12").at(-1), "2026-01");
 });
