@@ -110,6 +110,15 @@ class ReconciliationTests(unittest.TestCase):
         self.assertEqual(rows[0][1], {"idempotency_key": rows[0][1]["idempotency_key"], "activity_id": DRAFT,
                                       "resolution": "done", "evidence": sent})
 
+    def test_a_completion_drops_the_model_reason_and_a_cancellation_keeps_it(self):
+        steps = [{"id": STEP, "deal_id": DEAL, "party_id": None, "what": "Send the example floor plan"}]
+        row = {"next_step_id": STEP, "evidence": BODY, "confidence": .9, "reason": "The plan was sent."}
+        for resolution, reason in (("done", {}), ("cancelled", {"reason": "The plan was sent."})):
+            rows = writes(email(deal=DEAL), owned(), steps, proposals=(),
+                          reconciliations=[{**row, "resolution": resolution}])
+            self.assertEqual(rows[0][1], {"idempotency_key": rows[0][1]["idempotency_key"], "activity_id": DRAFT,
+                                          "resolution": resolution, "evidence": BODY, **reason})
+
     def test_route_passes_relevant_steps_and_posts_reconciliations_before_proposals(self):
         steps = [{"id": STEP, "deal_id": DEAL, "party_id": None, "what": "Send the example floor plan"},
                  {"id": CLIENT, "deal_id": None, "party_id": COMPANY, "what": "Send the company survey"},

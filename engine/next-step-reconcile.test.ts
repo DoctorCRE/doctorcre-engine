@@ -187,6 +187,11 @@ test("a reconciliation cancels a step from a quoted email once and records the e
 		done_at: null,
 		changed_by_job: "mail_capture",
 	});
+	const { rows } = await db.query(
+		"select from next_step where id = $1 and resolved_at is not null",
+		[OWN_STEP],
+	);
+	assert.equal(rows.length, 1);
 	assert.partialDeepStrictEqual(await reconcile(OWN_STEP, {}), [
 		200,
 		{ next_step_id: OWN_STEP, status: "cancelled", already_resolved: true },
@@ -211,4 +216,69 @@ test("a reconciliation completes a step at the email's time from body evidence",
 		[CANCELED],
 	);
 	assert.equal(settled?.done_at, email?.happened_at);
+});
+
+test("an email-completed deal step records one change, shows on Home and can be undone", async () => {
+	const [deal, once, repeating] = [id(40), id(41), id(42)];
+	await db.query(`begin; select set_config('engine.job', 'old_system', true);
+ insert into deal (id, name, owner_user_id) values ('${deal}', 'Settled Example', '${ALEX}');
+ insert into next_step (id, what, owner_party_id, deal_id, due_on, created_at, repeat_cadence) values
+  ('${once}', 'Send the example tour notes', '${ALEX}', '${deal}', '2026-12-03', now() - interval '1 day', null);
+ commit;`);
+	const partner = { user: "alex" };
+	const settle = async (stepId: string) => {
+		const [status, body] = await reconcile(stepId, {
+			resolution: "done",
+			evidence: SUBJECT,
+			reason: undefined,
+		});
+		assert.equal(status, 200, JSON.stringify(body));
+		const { rows } = await db.query<{ id: string; new_value: object }>(
+			`select id, new_value from change where table_name = 'next_step'
+			 and record = jsonb_build_object('id', $1::uuid) and action = 'update'`,
+			[stepId],
+		);
+		assert.equal(rows.length, 1, JSON.stringify(rows));
+		assert.partialDeepStrictEqual(rows[0]?.new_value, {
+			resolution: "done",
+			resolution_event_id: CANCELED,
+		});
+		const [, home] = await save(partner, "home/held-steps", {}, "GET");
+		const shown = (
+			home.automatic_resolutions as { next_step_id: string }[]
+		).find((s) => s.next_step_id === stepId);
+		assert.ok(shown, JSON.stringify(home));
+		return Number(rows[0]?.id);
+	};
+	const undo = (stepId: string, change_id: number) =>
+		save(partner, `next-steps/${stepId}/undo-automatic-resolution`, {
+			idempotency_key: randomUUID(),
+			change_id,
+		});
+	const [undone] = await undo(once, await settle(once));
+	assert.equal(undone, 200);
+	assert.equal((await step(once))?.status, "open");
+	await db.query(`begin; select set_config('engine.job', 'old_system', true);
+ update next_step set resolution = 'cancelled', resolution_reason = 'Replaced', resolved_at = now() where id = '${once}';
+ insert into next_step (id, what, owner_party_id, deal_id, due_on, created_at, repeat_cadence) values
+  ('${repeating}', 'Check in on the example tour', '${ALEX}', '${deal}', '2026-12-03', now() - interval '1 day', 'every_week');
+ commit;`);
+	const [undoneRepeat, receipt] = await undo(
+		repeating,
+		await settle(repeating),
+	);
+	assert.equal(undoneRepeat, 200, JSON.stringify(receipt));
+	assert.equal((await step(repeating))?.status, "open");
+});
+
+test("a completion from an email refuses a cancellation reason", async () => {
+	const [status, body] = await reconcile(OLD_STEP, {
+		resolution: "done",
+		evidence: SUBJECT,
+	});
+	assert.deepEqual(
+		[status, body.error, body.fields],
+		[400, "invalid_field_value", ["reason"]],
+	);
+	assert.equal((await step(OLD_STEP))?.status, "open");
 });

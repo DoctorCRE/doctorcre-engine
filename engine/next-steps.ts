@@ -1338,15 +1338,12 @@ export const stepReconciliation = new Hono<NextSaveEnv>().post(
 				"activity_id",
 				"evidence",
 			]);
-			if (
-				!(request instanceof Refusal) &&
-				request.resolution === "cancelled" &&
-				request.reason === undefined
-			)
+			if (request instanceof Refusal) return request;
+			if (request.resolution === "cancelled" && request.reason === undefined)
 				return new Refusal(400, "missing_required", { fields: ["reason"] });
-			return request instanceof Refusal
-				? request
-				: { ...request, activity_id: request.activity_id.toLowerCase() };
+			if (request.resolution === "done" && request.reason !== undefined)
+				return new Refusal(400, "invalid_field_value", { fields: ["reason"] });
+			return { ...request, activity_id: request.activity_id.toLowerCase() };
 		},
 		reconcileStep,
 	),

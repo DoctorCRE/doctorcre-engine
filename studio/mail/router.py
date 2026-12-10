@@ -174,7 +174,8 @@ def settlements(mail, steps, open_steps, rows):
                 or type(confidence) not in {int, float} or not 0.8 <= confidence <= 1
                 or resolution == "cancelled" and not reason):
             continue
-        chosen[step] = {"resolution": resolution, "evidence": evidence[:2000], **({"reason": reason} if reason else {})}
+        chosen[step] = {"resolution": resolution, "evidence": evidence[:2000],
+                        **({"reason": reason} if resolution == "cancelled" else {})}
     return chosen
 
 
