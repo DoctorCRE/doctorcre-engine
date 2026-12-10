@@ -19,7 +19,8 @@ async function openClients(
   t.after(() => server.stop());
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width, height } });
+  const phone = width === 390;
+  const page = await browser.newPage({ viewport: { width, height }, hasTouch: phone, isMobile: phone });
   await page.addInitScript((saved) => localStorage.setItem("dealroom-theme", saved), theme);
   await page.clock.install({ time: new Date("2026-10-01T18:00:00Z") });
   const reads: URL[] = [];
@@ -204,6 +205,53 @@ for (const [width, height] of [
       assert.ok(fit.shortest >= 44, "each tile is a full touch target");
       if (width === 390) assert.equal(fit.columns, 1, "a phone stacks the tiles");
       else assert.ok(fit.columns > 1, "a computer lays the tiles side by side");
+
+      const shape = await tiles(page).evaluateAll((links) =>
+        links.map((tile) => {
+          const name = tile.querySelector(".vendor-tile-name")?.getBoundingClientRect();
+          const count = tile.querySelector(".vendor-tile-count");
+          const box = tile.getBoundingClientRect();
+          return {
+            key: tile.getAttribute("data-tile"),
+            empty: count?.textContent === "0",
+            top: box.top,
+            bottom: box.bottom,
+            height: box.height,
+            strip: tile.querySelector(".vendor-tile-strip")?.checkVisibility() ?? false,
+            mix: tile.querySelector(".vendor-tile-mix")?.checkVisibility() ?? false,
+            oneLine: name && count && Math.abs(name.bottom - count.getBoundingClientRect().bottom) <= 1,
+          };
+        }),
+      );
+      const report = JSON.stringify(shape);
+      if (width === 390) {
+        for (const tile of shape.filter((tile) => tile.empty)) {
+          assert.equal(tile.height, 44, report);
+          assert.equal(tile.strip, false, report);
+          assert.equal(tile.mix, false, report);
+          assert.ok(tile.oneLine, report);
+        }
+        for (const tile of shape.filter((tile) => !tile.empty)) assert.ok(tile.strip && tile.height > 44, report);
+        const dental = shape.find((tile) => tile.key === "dental");
+        const chiropractic = shape.find((tile) => tile.key === "chiropractic");
+        assert.ok(dental && chiropractic, report);
+        assert.equal(Math.round(dental.top - chiropractic.bottom), 8, `one gap below Chiropractic: ${report}`);
+        const optometry = shape.find((tile) => tile.key === "optometry");
+        const nav = await page.getByRole("navigation", { name: "Phone navigation" }).boundingBox();
+        assert.ok(optometry && nav && optometry.bottom <= nav.y, `Optometry clears the phone navigation: ${report}`);
+      } else {
+        assert.ok(
+          shape.every((tile) => tile.strip),
+          `a computer keeps every strip: ${report}`,
+        );
+        const rows = Map.groupBy(shape, (tile) => Math.round(tile.top));
+        for (const row of rows.values())
+          assert.equal(
+            new Set(row.map((tile) => Math.round(tile.height))).size,
+            1,
+            `each row keeps one height: ${report}`,
+          );
+      }
       await page.locator('#vendorTiles [data-tile="dental"]').click();
       await page.locator(".record-row").first().waitFor();
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth <= 0), true);

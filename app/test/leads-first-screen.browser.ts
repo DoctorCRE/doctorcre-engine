@@ -120,6 +120,24 @@ for (const [width, height] of [
     assert.ok((await screen(page)).mainScroll <= 0, "expanding a lane does not scroll the page");
   });
 
+test("Leads at 1280x640 keeps control height only for Claim. Owner and tag rows take the 20px line", async (t) => {
+  const { browser, page } = await openBoard(1280, 640);
+  t.after(() => browser.close());
+  const cards = await page.evaluate(() =>
+    [...document.querySelectorAll("#leadBoard .lead-card")].map((card) => ({
+      claim: card.querySelector("[data-claim]") !== null,
+      meta: card.querySelector(".v2-card-meta")?.getBoundingClientRect().height,
+      title: card.querySelector(".v2-card-title")?.getBoundingClientRect().height ?? 0,
+      height: card.getBoundingClientRect().height,
+    })),
+  );
+  assert.ok(cards.some((card) => card.claim) && cards.some((card) => !card.claim), JSON.stringify(cards));
+  for (const card of cards) {
+    assert.equal(card.meta, card.claim ? 28 : 20, JSON.stringify(card));
+    assert.equal(card.height, card.title + (card.claim ? 72 : 64), JSON.stringify(card));
+  }
+});
+
 for (const width of [1280, 1440])
   test(`Leads opens on the whole board with nothing selected at ${width}; a click opens the pane and Escape returns`, async (t) => {
     const { browser, page } = await openBoard(width, 800);
