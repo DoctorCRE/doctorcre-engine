@@ -4,7 +4,7 @@ What partners and prospects see. The build adds **Leads from marketing** to the 
 
 ## Brokerage header (public)
 
-When `MARKETING_INQUIRY_BROKERAGE` is set, the brokerage name heads the hub, every inquiry form and every thanks page, as large as the page heading (1.5rem, bold). A configured advisor appears underneath with optional credentials and a rounded 56-pixel portrait. The optional direct contact line sits in the same header. [Public page metadata](contracts.md#public-page-metadata) uses the same brokerage name.
+When `MARKETING_INQUIRY_BROKERAGE` is set, the brokerage name heads the hub, inquiry forms, thanks pages and privacy notice. It is bold and larger than the page heading. A configured advisor appears underneath with optional credentials and a rounded 56-pixel portrait. The optional direct contact line sits in the same header. [Public page metadata](contracts.md#public-page-metadata) uses the same brokerage name.
 
 ## Resource hub (public)
 

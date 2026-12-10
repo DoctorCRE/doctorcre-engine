@@ -675,10 +675,15 @@ const brokered = (extra: Partial<InquiryBindings> = {}): InquiryBindings => ({
 const brokerageHeader =
 	'<header><p class="brokerage">Example Commercial Brokerage &lt;b&gt;&amp; Co&lt;/b&gt;</p><p class="advisor">Avery Morgan, Advisor &lt;i&gt;</p></header>';
 
-// State advertising rules: the brokerage name is at least as large as any other text.
 function assertBrokerageLargest(body: string) {
 	const style = /<style[^>]*>([^<]*)<\/style>/.exec(body)?.[1] ?? "";
-	assert.match(style, /\.brokerage\{[^}]*font-size:1\.5rem/);
+	const brokerage = /\.brokerage\{[^}]*font-size:([\d.]+)rem/.exec(style)?.[1];
+	const heading = /^h1\{[^}]*font-size:([\d.]+)rem/m.exec(style)?.[1];
+	assert.equal(brokerage, "1.5");
+	assert.ok(
+		Number(brokerage) > Number(heading),
+		"The wordmark is larger than h1",
+	);
 	for (const [rule, size, unit] of style.matchAll(
 		/[^}]*font-size:([\d.]+)(rem|px)/g,
 	))
@@ -883,6 +888,7 @@ test("the public privacy notice uses the brokerage header, disclosure and adviso
 		'<footer><p class="disclosure">Demo disclosure</p></footer>',
 	])
 		assert.ok(body.includes(text), text);
+	assertBrokerageLargest(body);
 	assert.doesNotMatch(body, /<form\b|challenges\.cloudflare\.com\/turnstile/);
 	const head = await send("/privacy", { method: "HEAD" }, bindings, views);
 	assert.equal(head.status, 200);
@@ -906,6 +912,57 @@ test("the public privacy notice uses the brokerage header, disclosure and adviso
 		/Use the contact details in your inquiry correspondence/,
 	);
 	assert.doesNotMatch(neutral, /href="#advisor-contact"/);
+});
+
+test("the hub uses dedicated referral links by offer and falls back to the corresponding cards", async () => {
+	await db.query(`begin; set local engine.job = 'intake';
+		insert into tracked_link (code, post_id, destination, offer) values
+			('demo001', '${organicPost}', '${origin}/inquire/demo001', 'lease_math_review'),
+			('demo002', '${organicPost}', '${origin}/inquire/demo002', 'site_benchmark'),
+			('demo101', '${organicPost}', '${origin}/inquire/demo101', 'lease_math_review'),
+			('demo102', '${organicPost}', '${origin}/inquire/demo102', 'site_benchmark'); commit;`);
+	for (const [codes, leaseMath, site] of [
+		[" demo102, demo101, demo102 ", "demo101", "demo102"],
+		["absent1,demo102", "demo001", "demo102"],
+		["DEMO101,toolong12,aud0001,plain01", "demo001", "demo002"],
+		[undefined, "demo001", "demo002"],
+	] as const) {
+		const response = await send(
+			"/",
+			{},
+			brokered({
+				DATABASE_WRITER: undefined,
+				MARKETING_HUB_LINKS: "demo001,demo002",
+				MARKETING_HUB_PARTNER_LINKS: codes,
+			}),
+		);
+		assert.equal(response.status, 200, codes);
+		const body = await response.text();
+		assert.deepEqual(
+			[
+				...body.matchAll(/class="hub-card" href="\/inquire\/([a-z0-9]{7})"/g),
+			].map(([, code]) => code),
+			["demo001", "demo002"],
+			codes,
+		);
+		const referral =
+			/<section class="hub-partners"[^>]*>(.*?)<\/section>/s.exec(body)?.[1] ??
+			"";
+		const links = [
+			...referral.matchAll(
+				/<a href="\/inquire\/([a-z0-9]{7})">(Request a [^<]+)<\/a>/g,
+			),
+		];
+		assert.equal(links.length, 2, codes);
+		assert.deepEqual(
+			Object.fromEntries(links.map(([, code, label]) => [label, code])),
+			{
+				"Request a lease math review": leaseMath,
+				"Request a site benchmark": site,
+			},
+			codes,
+		);
+	}
 });
 
 test("public metadata uses the branded title and publishes safely escaped structured data", async () => {

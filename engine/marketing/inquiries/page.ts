@@ -33,6 +33,7 @@ export type InquiryBindings = PushConfigBindings &
 		MARKETING_ADVISOR_PHOTO_URL?: string | undefined;
 		MARKETING_OG_IMAGE_URL?: string | undefined;
 		MARKETING_HUB_LINKS?: string | undefined;
+		MARKETING_HUB_PARTNER_LINKS?: string | undefined;
 		MARKETING_HUB_INTRO?: string | undefined;
 		MARKETING_HUB_PARTNER_NOTE?: string | undefined;
 		MARKETING_CHECKLIST_URL?: string | undefined;
@@ -78,7 +79,7 @@ export const pageText = {
 const styles = `*{box-sizing:border-box}
 body{margin:0;background:#f7f5f0;color:#1d2a33;font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
 main{max-width:30rem;margin:0 auto;padding:24px 16px 40px}
-h1{font-size:1.5rem;line-height:1.25;margin:0 0 8px}
+h1{font-size:1.375rem;line-height:1.25;margin:0 0 8px}
 header{margin:0 0 24px}
 header:has(.advisor-photo){display:grid;grid-template-columns:56px minmax(0,1fr);gap:12px;align-items:start}
 .brokerage{margin:0;font-size:1.5rem;line-height:1.25;font-weight:700}
@@ -473,25 +474,30 @@ function readHubOffers(connectionString: string, codes: string[]) {
 			.select(["l.code", "o.slug", "o.label", "o.ask"])
 			.where("l.code", "in", codes)
 			.where("o.active", "=", true)
-			.limit(hubLimit)
+			.limit(codes.length)
 			.execute(),
 	);
 }
 
 function partnerCallout(
-	cards: readonly (InquiryOffer & { code: string })[],
+	offers: readonly (InquiryOffer & { code: string })[],
 	note: string | undefined,
 	contact: string | undefined,
 ) {
-	const reviews = cards.filter(
-		({ slug }) => slug === "lease_math_review" || slug === "site_benchmark",
-	);
+	const reviews = new Map<string, string>();
+	for (const { slug, code } of offers) {
+		if (
+			(slug === "lease_math_review" || slug === "site_benchmark") &&
+			!reviews.has(slug)
+		)
+			reviews.set(slug, code);
+	}
 	const intro =
 		note ??
-		(reviews.length
+		(reviews.size
 			? "Request a client-ready lease math review or site benchmark."
 			: "Use the offer cards above to request a client-ready review.");
-	return html`<section class="hub-partners" aria-labelledby="hub-partners"><h2 id="hub-partners">For healthcare CPAs, attorneys, lenders &amp; practice advisors</h2><p>${intro}</p>${reviews.length || contact ? html`<div class="partner-links">${reviews.map(({ code, slug }) => html`<a href="/inquire/${code}">${slug === "lease_math_review" ? "Request a lease math review" : "Request a site benchmark"}</a>`)}${contact ? html`<a href="#advisor-contact">Contact the advisor</a>` : ""}</div>` : ""}</section>`;
+	return html`<section class="hub-partners" aria-labelledby="hub-partners"><h2 id="hub-partners">For healthcare CPAs, attorneys, lenders &amp; practice advisors</h2><p>${intro}</p>${reviews.size || contact ? html`<div class="partner-links">${Array.from(reviews, ([slug, code]) => html`<a href="/inquire/${code}">${slug === "lease_math_review" ? "Request a lease math review" : "Request a site benchmark"}</a>`)}${contact ? html`<a href="#advisor-contact">Contact the advisor</a>` : ""}</div>` : ""}</section>`;
 }
 
 export async function showHub(
@@ -502,11 +508,16 @@ export async function showHub(
 	const codes = hubCodes(env.MARKETING_HUB_LINKS);
 	if (!codes.length) return plainPage(404, pageText.notAvailable);
 	if (!env.DATABASE) return plainPage(503, pageText.unavailableNow);
-	const offers = await readHubOffers(env.DATABASE.connectionString, codes);
-	const cards = codes.flatMap((code) =>
-		offers.filter((offer) => offer.code === code),
-	);
+	const partnerCodes = hubCodes(env.MARKETING_HUB_PARTNER_LINKS);
+	const offers = await readHubOffers(env.DATABASE.connectionString, [
+		...new Set([...codes, ...partnerCodes]),
+	]);
+	const offersByCode = new Map(offers.map((offer) => [offer.code, offer]));
+	const orderedOffers = (codes: string[]) =>
+		codes.flatMap((code) => offersByCode.get(code) ?? []);
+	const cards = orderedOffers(codes);
 	if (!cards.length) return plainPage(404, pageText.notAvailable);
+	const partnerOffers = [...orderedOffers(partnerCodes), ...cards];
 	const intro = configured(env.MARKETING_HUB_INTRO);
 	const branding = pageBranding(env);
 	const hasDownload = Boolean(httpsUrl(env.MARKETING_CHECKLIST_URL));
@@ -516,7 +527,7 @@ export async function showHub(
 		html`${brokerageHeader(branding)}<h1>${pageText.hub}</h1>${intro ? html`<p class="hub-intro">${intro}</p>` : ""}${cards.map(
 			(card) =>
 				html`<a class="hub-card" href="/inquire/${card.code}"><h2>${card.label}</h2><p>${offerAsk(card, hasDownload)}</p></a>`,
-		)}${partnerCallout(cards, configured(env.MARKETING_HUB_PARTNER_NOTE), branding.contact)}${disclosureFooter(env, privacyLink)}`,
+		)}${partnerCallout(partnerOffers, configured(env.MARKETING_HUB_PARTNER_NOTE), branding.contact)}${disclosureFooter(env, privacyLink)}`,
 		{
 			head: {
 				branding,
