@@ -271,6 +271,7 @@ export type NextDealTimeline = DealTimeline &
 			name: string;
 			actor: NullableText;
 			prepared_at: NullableText;
+			thumbnail_url?: string | null;
 		}[];
 		email_follow_ups: { kind: string; proposal_id: NullableText }[];
 	};
@@ -374,6 +375,18 @@ export type MarketDealRequest = DealOpeningRequest & {
 
 export type DealParty = { deal_id: string; party_id: string; role: string };
 export type DealPartyRequest = DealSaveRequest & Omit<DealParty, "deal_id">;
+
+// SVG can carry script, so only raster images get an inline thumbnail.
+const THUMBNAIL_TYPES = new Set([
+	"image/jpeg",
+	"image/png",
+	"image/webp",
+	"image/avif",
+	"image/gif",
+]);
+
+export const hasThumbnail = (contentType: string | null) =>
+	THUMBNAIL_TYPES.has(contentType?.split(";")[0]?.trim().toLowerCase() ?? "");
 
 export const CRITICAL_DATE_RESOLUTIONS = ["done", "dropped", "passed"] as const;
 export type CriticalDateAddRequest = DealSaveRequest & {
