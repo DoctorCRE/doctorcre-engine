@@ -58,7 +58,11 @@ async function deal(name: string) {
 	return id;
 }
 
-async function payment(dealId: string, paidOn: string | null = null) {
+async function payment(
+	dealId: string,
+	paidOn: string | null = null,
+	paymentAmount = amount,
+) {
 	await db.query(
 		"insert into commission (deal_id) values ($1) on conflict do nothing",
 		[dealId],
@@ -67,7 +71,7 @@ async function payment(dealId: string, paidOn: string | null = null) {
 	await db.query(
 		`insert into commission_payment (id, deal_id, amount, invoiced_on, received_on)
 		 values ($1, $2, $3, $4, $5)`,
-		[id, dealId, amount, invoicedOn, paidOn],
+		[id, dealId, paymentAmount, invoicedOn, paidOn],
 	);
 	return id;
 }
@@ -217,6 +221,37 @@ test("leaves ambiguous, untrusted, future, wrong-amount and pre-invoice receipts
 		const [status, body] = await apply(id, selection(match, matchPayment));
 		assert.deepEqual([status, body.error], [422, "receipt_needs_review"]);
 	}
+});
+
+test("holds a receipt after the first of two equal installments is marked paid on the receipt date", async () => {
+	await allowSender();
+	const name = "Example Two Halves";
+	const dealId = await deal(name);
+	const splitAmount = "5000.00";
+	const first = await payment(dealId, null, splitAmount);
+	const second = await payment(dealId, null, splitAmount);
+	const id = await capture(request(name, { amount: splitAmount }));
+	assert.partialDeepStrictEqual(await listed(id), { target: null });
+	await db.query(
+		"update commission_payment set received_on = $1 where id = $2",
+		[emailDate, first],
+	);
+
+	const receipt = await listed(id);
+	const [status, body] = await apply(id, selection(dealId, second));
+	const { rows } = await db.query(
+		"select received_on from commission_payment where id = $1",
+		[second],
+	);
+	assert.partialDeepStrictEqual(
+		{ receipt, status, error: body.error, rows },
+		{
+			receipt: { target: null },
+			status: 422,
+			error: "receipt_needs_review",
+			rows: [{ received_on: null }],
+		},
+	);
 });
 
 test("applies one unpaid installment, rejects stale selection, and attaches a manually paid receipt", async () => {
