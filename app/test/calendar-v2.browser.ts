@@ -123,12 +123,9 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
         "href",
         /^\/deals\?deal=/,
       );
-      await expect(pane.getByRole("link", { name: "New meeting" })).toHaveAttribute(
-        "href",
-        /startdt=2026-12-22T09%3A00%3A00/,
-      );
       await expect(pane.getByRole("button", { name: "Add critical date" })).toBeVisible();
-      await expect(page.locator("#calNewMeeting")).toHaveAttribute("href", /startdt=2026-12-22/);
+      await expect(page.getByRole("link", { name: "New meeting" })).toHaveCount(1);
+      await expect(page.locator("#calNewMeeting")).toHaveAttribute("href", /startdt=2026-12-22T09%3A00%3A00/);
 
       await page.keyboard.press("ArrowRight");
       await expect(page).toHaveURL(/day=2026-12-23/);

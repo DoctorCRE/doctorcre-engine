@@ -198,7 +198,7 @@ test("B4 Ask Doc keeps long questions, open cards and lead jobs inside a compute
       }, index);
       fits[name] = await docFit(browser);
     }
-    await browser.locator(".doc-chat__job-queue .v2-btn").first().click();
+    await browser.locator(".doc-chat__job-queue .v2-btn--secondary").first().click();
     await expect(browser.locator(".doc-chat__job-detail")).toBeVisible();
     fits["open job"] = await docFit(browser);
     // A long question grows the box a few lines at most, never the page.
@@ -415,7 +415,7 @@ for (const [theme, assist] of [
       });
       await expect(browser.locator(".doc-chat__chats[data-open]")).toHaveCount(0);
     }
-    await browser.locator(".doc-chat__job-queue .v2-btn").first().click();
+    await browser.locator(".doc-chat__job-queue .v2-btn--secondary").first().click();
     await expect(browser.locator(".doc-chat__job-detail textarea")).toBeVisible();
     await browser.locator(".doc-chat__job-detail textarea").fill("Example answer for the sample lead");
     // An emptied subject shows its placeholder.

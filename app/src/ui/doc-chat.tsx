@@ -5101,7 +5101,7 @@ function LeadJobs({
                   <span>{[label, city].filter(Boolean).join(" · ")}</span>
                   <button
                     type="button"
-                    className="v2-btn v2-btn--secondary"
+                    className="v2-btn v2-btn--quiet"
                     aria-label={`Remove ${label}`}
                     disabled={busy}
                     onClick={() => setLeads((rows) => rows.filter((row) => row.ref.id !== ref.id))}
@@ -5123,7 +5123,7 @@ function LeadJobs({
             </button>
             <button
               type="submit"
-              className="v2-btn v2-btn--secondary"
+              className="v2-btn v2-btn--primary"
               disabled={busy || !leads.length || !validQuestion(prompt)}
             >
               Queue lead jobs
@@ -5143,7 +5143,7 @@ function LeadJobs({
         <section className="doc-chat__job-detail" aria-label={`Job #${opened.queue_position}`}>
           <div className="doc-chat__job-heading">
             <h3>Job #{opened.queue_position}</h3>
-            <button className="v2-btn v2-btn--secondary" type="button" onClick={() => setSelected(undefined)}>
+            <button className="v2-btn v2-btn--quiet" type="button" onClick={() => setSelected(undefined)}>
               Close job
             </button>
           </div>
@@ -5173,7 +5173,7 @@ function LeadJobs({
               </div>
               <p>{job.prompt}</p>
               <div className="doc-chat__job-actions">
-                <a className="doc-chat__action" href={`/leads?lead=${job.lead_id}`}>
+                <a className="v2-btn v2-btn--quiet" href={`/leads?lead=${job.lead_id}`}>
                   Open lead
                 </a>
                 {(job.question || job.result) && (
@@ -6475,7 +6475,7 @@ function DocChat() {
                         aria-keyshortcuts={shortcutKeys("F")}
                         onClick={openFind}
                       >
-                        <Icon path={icons.find} />
+                        <Icon path={icons.findInChat} />
                       </button>
                     )}
                     {contextShown && (
@@ -6514,21 +6514,25 @@ function DocChat() {
                       <>
                         {childParent && (
                           <button
-                            className="v2-btn v2-btn--quiet"
+                            className="v2-btn v2-btn--quiet doc-chat__band-action"
                             type="button"
+                            title={addingJobsFor ? "Close lead job form" : "Add lead jobs"}
                             aria-expanded={!!addingJobsFor}
                             onClick={() => setAddingJobsFor(addingJobsFor ? undefined : childParent)}
                           >
-                            {addingJobsFor ? "Close lead job form" : "Add lead jobs"}
+                            <Icon path={addingJobsFor ? icons.remove : icons.addJobs} />
+                            <span>{addingJobsFor ? "Close lead job form" : "Add lead jobs"}</span>
                           </button>
                         )}
                         <button
-                          className="v2-btn v2-btn--quiet"
+                          className="v2-btn v2-btn--quiet doc-chat__band-action"
                           type="button"
+                          title="Share read-only copy"
                           aria-haspopup="dialog"
                           onClick={() => setSharing(true)}
                         >
-                          Share read-only copy
+                          <Icon path={icons.share} />
+                          <span>Share read-only copy</span>
                         </button>
                       </>
                     )}

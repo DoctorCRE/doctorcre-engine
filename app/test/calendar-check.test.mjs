@@ -448,6 +448,7 @@ test("the Calendar page carries the shared shell, an accessible grid and an agen
   assert.match(html, /id="calUndated"/, "undated rows have a place, so missing is not shown as empty");
   assert.match(html, /id="calPaneHost"/, "the chosen day reads in the docked pane");
   assert.match(html, /class="v2-btn v2-btn--secondary" id="calNewMeeting"/, "New meeting is the quiet neutral button, never orange");
+  assert.match(html, /data-owner="both" aria-pressed="true">All</, "the combined partner scope reads All, as on every other list");
   assert.doesNotMatch(html, /v2-btn--primary/);
   assert.match(html, /<script type="module" src="\/js\/calendar\.js"><\/script>/);
   assert.doesNotMatch(html, /<p class="(?:intro|lede|description)"/);
@@ -468,7 +469,8 @@ test("the Calendar stylesheet keeps the v2 craft rules: flat colour, full rings,
   }
   assert.match(css, /\.cal-chip\[data-proposed="true"\] \{[^}]*outline: 1px dashed var\(--ring\)/, "a proposal has a dashed full outline");
   assert.match(css, /\.cal-chip\[data-kind="date"\] \{[^}]*var\(--warn\) 14%[^}]*color: var\(--warn-ink\)/, "a critical date is on the warning tint");
-  assert.match(css, /\.cal-day-num\[data-today="true"\] \{[^}]*background-color: var\(--accent-mark\)/, "today is in the orange circle");
+  assert.match(css, /\.cal-day-num\[data-today="true"\] \{ background-color: var\(--accent-mark\); color: var\(--on-accent\); \}/, "today is in the orange circle, in the ink made for it");
+  assert.match(css, /\.cal-day\[data-out-month="true"\] \{[^}]*background-color: var\(--bg-app\)/, "days from the months either side recede");
   assert.doesNotMatch(css, /:hover/, "nothing appears on hover");
 });
 

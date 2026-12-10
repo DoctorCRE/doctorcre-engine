@@ -12,7 +12,7 @@ A computer opens on Month and a phone on List unless the address names a view.
 
 **Month** fills the screen without page scroll. A day shows its date, today in the orange circle, then up to three events and an `N more` line. An event is its title with a type mark: critical dates on the warning tint, proposals in a dashed outline, past meetings and tours in secondary text. **Week** shows the same seven days as an agenda without an hour grid.
 
-Clicking a day chooses it and the reading pane beside the grid lists every event on it, each linking its record. The pane's actions are **New meeting** on that day and **Add critical date**, which opens Quick Add to choose the deal. Arrow keys move the chosen day. Narrower than 1024px the day opens as a bottom sheet instead.
+Clicking a day chooses it and the reading pane beside the grid lists every event on it, each linking its record. The docked pane offers **Add critical date**, which opens Quick Add to choose the deal, leaving **New meeting** to the header button that follows the chosen day; on a phone the bottom sheet includes **New meeting** as well because the header hides it there. Arrow keys move the chosen day. Narrower than 1024px the day opens as a bottom sheet instead.
 
 **List** is a week strip of seven dates over that week's agenda, grouped by day: the time, the title, the record and a `Critical date` tag where it applies. Tapping an event opens its details in a bottom sheet. On a phone the Filter menu also holds the owner scope, and on screens narrower than 360px it holds Month, Week and List too. Month and Week read as rows by day.
 
