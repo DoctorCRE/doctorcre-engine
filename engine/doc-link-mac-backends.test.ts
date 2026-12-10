@@ -378,7 +378,7 @@ describe("Doc link backend isolation and claims", { concurrency: 4 }, () => {
 	}
 });
 
-test("Codex Doc refuses unsafe homes before spawning any app-server", async (t) => {
+test("Codex Doc uses the normal home for chat and refuses unsafe homes for mail", async (t) => {
 	await using directory = await mkdtempDisposable(
 		join(process.cwd(), ".scratch."),
 	);
@@ -416,7 +416,7 @@ process.exit(spawnSync(${JSON.stringify(codex)}, process.argv.slice(2), { stdio:
 		else process.env.CODEX_HOME = previousCodex;
 	});
 	t.mock.method(console, "error", () => {});
-	for (const [home, ready] of [
+	for (const [home, mailReady] of [
 		[undefined, false],
 		[personal, false],
 		[alias, false],
@@ -427,6 +427,7 @@ process.exit(spawnSync(${JSON.stringify(codex)}, process.argv.slice(2), { stdio:
 	] as const) {
 		await writeFile(trace, "");
 		const readiness: (string | null)[] = [];
+		const mailReadiness: (string | null)[] = [];
 		await runDocLink(
 			{
 				engine,
@@ -439,23 +440,32 @@ process.exit(spawnSync(${JSON.stringify(codex)}, process.argv.slice(2), { stdio:
 				now: () => 60_000,
 				wait: async () => assert.fail("Expected one poll"),
 				fetch: async (_url, init) => {
-					readiness.push(new Headers(init?.headers).get("Doc-Link-Readiness"));
+					const headers = new Headers(init?.headers);
+					readiness.push(headers.get("Doc-Link-Readiness"));
+					mailReadiness.push(
+						JSON.parse(headers.get("Doc-Link-Work-Readiness") ?? "null")
+							?.mail ?? null,
+					);
 					return status(401);
 				},
 			},
 		);
-		assert.deepEqual(readiness, [ready ? "ready" : null], home ?? "unset");
+		assert.deepEqual(readiness, ["ready"], home ?? "unset");
+		assert.deepEqual(
+			mailReadiness,
+			[mailReady ? "ready" : null],
+			home ?? "unset",
+		);
 		const launches = (await readFile(trace, "utf8"))
 			.trim()
 			.split("\n")
-			.filter(Boolean);
-		if (ready) {
-			assert.ok(launches.length);
-			assert.deepEqual(
-				[...new Set(launches.map((line) => JSON.parse(line)))],
-				[selected],
-			);
-		} else assert.deepEqual(launches, [], home ?? "unset");
+			.filter(Boolean)
+			.map((line) => JSON.parse(line));
+		assert.deepEqual(
+			[...new Set(launches)].sort(),
+			(mailReady ? [personal, selected] : [personal]).sort(),
+			home ?? "unset",
+		);
 	}
 });
 
@@ -587,9 +597,10 @@ for (const {
 					stderr: string,
 				) => void,
 			) => {
+				const stdin = new PassThrough();
 				const stdout = new PassThrough();
 				const child = Object.assign(new childProcess.ChildProcess(), {
-					stdin: new PassThrough(),
+					stdin,
 					stdout,
 				});
 				const secret = `Authorization: Bearer ${credential} api_key=example-private-token`;
@@ -642,9 +653,8 @@ for (const {
 						return;
 					}
 					if (args[0] === "app-server") {
-						const result = args.some((arg) =>
-							arg.startsWith("model_catalog_json="),
-						)
+						const requestText = String(stdin.read() ?? "");
+						const result = requestText.includes('"model/list"')
 							? { data: [] }
 							: {
 									requiresOpenaiAuth: true,
@@ -932,4 +942,66 @@ for (const event of events) process.stdout.write(JSON.stringify(event) + "\\n");
 		assert.equal(args[args.indexOf("--sandbox") + 1], "read-only");
 		assert.equal(stdin, input);
 	});
+});
+
+test("Isolated Codex substitutes the verified catalog model while interactive Codex passes the chosen model", async () => {
+	await using directory = await mkdtempDisposable(
+		join(tmpdir(), "doc-codex-model-"),
+	);
+	const capture = join(directory.path, "capture.json");
+	const binary = join(directory.path, "codex");
+	await writeFile(
+		binary,
+		`#!/usr/bin/env node
+const fs = require("node:fs");
+fs.writeFileSync(${JSON.stringify(capture)}, JSON.stringify({ args: process.argv.slice(2) }));
+const answer = ${JSON.stringify(rawAnswer)};
+for (const event of [
+	{ type: "thread.started" },
+	{ type: "item.completed", item: { type: "agent_message", text: answer } },
+	{ type: "turn.completed" },
+]) process.stdout.write(JSON.stringify(event) + "\\n");
+`,
+		{ mode: 0o700 },
+	);
+	const customModel = "example-custom-codex";
+
+	const isolatedOutcome = await backends.codex.run(binary, 10_000, {
+		allowTools: false,
+		prompt: "Isolated prompt",
+		input: "Isolated input",
+		model: customModel,
+		codexHome: directory.path,
+	});
+	assert.deepEqual(isolatedOutcome, { kind: "answered", answer: formatAnswer });
+	const isolatedArgs = z
+		.object({ args: z.array(z.string()) })
+		.parse(JSON.parse(await readFile(capture, "utf8"))).args;
+	assert.equal(
+		isolatedArgs[isolatedArgs.indexOf("--model") + 1],
+		"gpt-6.2-sol",
+	);
+	assert.ok(isolatedArgs.some((arg) => arg.startsWith("model_catalog_json=")));
+
+	const interactiveOutcome = await backends.codex.run(binary, 10_000, {
+		allowTools: true,
+		prompt: "Interactive prompt",
+		input: "Interactive input",
+		model: customModel,
+		codexHome: directory.path,
+	});
+	assert.deepEqual(interactiveOutcome, {
+		kind: "answered",
+		answer: formatAnswer,
+	});
+	const interactiveArgs = z
+		.object({ args: z.array(z.string()) })
+		.parse(JSON.parse(await readFile(capture, "utf8"))).args;
+	assert.equal(
+		interactiveArgs[interactiveArgs.indexOf("--model") + 1],
+		customModel,
+	);
+	assert.ok(
+		!interactiveArgs.some((arg) => arg.startsWith("model_catalog_json=")),
+	);
 });

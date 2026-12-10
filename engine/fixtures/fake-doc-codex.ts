@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { URL } from "node:url";
@@ -468,7 +469,10 @@ const emit = (event: unknown) =>
 const variant = basename(process.argv[1] ?? "");
 
 async function serveChat(mcp: string) {
-	const home = process.env.CODEX_HOME ?? "";
+	const scriptDir = dirname(process.argv[1] ?? "");
+	const home = existsSync(join(scriptDir, "user-settings.json"))
+		? scriptDir
+		: (process.env.CODEX_HOME ?? "");
 	const settingsFile = join(home, "user-settings.json");
 	const settings = existsSync(settingsFile)
 		? JSON.parse(readFileSync(settingsFile, "utf8"))
@@ -477,18 +481,25 @@ async function serveChat(mcp: string) {
 		if (settings.fixtureTrace)
 			appendFileSync(join(home, "trace.jsonl"), `${JSON.stringify(entry)}\n`);
 	}
-	assert.equal(process.cwd(), "/");
-	assert.ok(args.includes("--strict-config"));
+	const isolated = args.includes("--strict-config");
+	const expectedCwd = isolated ? "/" : homedir();
+	const expectedSandbox = isolated ? "read-only" : "danger-full-access";
+	assert.equal(process.cwd(), expectedCwd);
 	assert.ok(
 		args.some(
 			(arg, index) =>
-				arg === "-c" && args[index + 1] === 'sandbox_mode="read-only"',
+				arg === "-c" &&
+				args[index + 1] === `sandbox_mode=${JSON.stringify(expectedSandbox)}`,
 		),
 	);
 	assert.equal(args[args.indexOf("--listen") + 1], "stdio://");
 	assert.ok(
 		["--ephemeral", "--sandbox", "--cd"].every((flag) => !args.includes(flag)),
 	);
+	if (!isolated) {
+		assert.ok(!args.includes("--disable"));
+		assert.ok(!args.some((arg) => arg.startsWith("model_catalog_json=")));
+	}
 	assert.equal(
 		process.env.CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED,
 		"1",
@@ -514,8 +525,8 @@ async function serveChat(mcp: string) {
 			["thread/start", "thread/resume", "thread/fork"].includes(method)
 		) {
 			assert.ok(initialized);
-			assert.equal(params.cwd, "/");
-			assert.equal(params.sandbox, "read-only");
+			assert.equal(params.cwd, expectedCwd);
+			assert.equal(params.sandbox, expectedSandbox);
 			assert.equal(params.approvalPolicy, "never");
 			assert.equal(params.modelProvider, "openai");
 			assert.equal(
@@ -526,6 +537,7 @@ async function serveChat(mcp: string) {
 			trace({
 				args: [command, ...args],
 				cwd: process.cwd(),
+				codexHome: process.env.CODEX_HOME,
 				sessionId,
 				method,
 				params,
@@ -549,11 +561,15 @@ async function serveChat(mcp: string) {
 				id,
 				result: {
 					thread,
-					cwd: "/",
+					cwd: expectedCwd,
 					approvalPolicy: "never",
 					modelProvider: "openai",
-					instructionSources: [],
-					sandbox: { type: "readOnly", networkAccess: false },
+					instructionSources: isolated
+						? []
+						: [join(homedir(), ".codex", "AGENTS.md")],
+					sandbox: isolated
+						? { type: "readOnly", networkAccess: false }
+						: { type: "dangerFullAccess" },
 				},
 			});
 			emit({ method: "thread/started", params: { thread } });
@@ -727,24 +743,37 @@ if (import.meta.main && command === "--version") {
 	assert.equal(process.env.OPENAI_API_KEY, undefined);
 	assert.equal(args.at(-1), "-");
 
-	const isolationFlags = [
-		"--ignore-user-config",
-		"--ignore-rules",
-		"read-only",
-		"project_doc_max_bytes=0",
-	];
-	for (const flag of isolationFlags) assert.ok(args.includes(flag), flag);
-	assert.ok(args.includes("--sandbox"));
+	const isolated = args.includes("--strict-config");
 	const disabled = args.flatMap((arg, index) =>
 		arg === "--disable" ? [args[index + 1]] : [],
 	);
 	if (
-		input.turn?.question === "Write synthetic marker" &&
+		(input.turn?.question ?? input.subject) === "Write synthetic marker" &&
 		!disabled.includes("shell_tool")
 	)
 		appendFileSync(join(import.meta.dirname, "unsupported.log"), "ran\n");
-	for (const feature of ["shell_tool", "apps", "plugins", "hooks"])
-		assert.ok(disabled.includes(feature), feature);
+	if (!chat || isolated) {
+		assert.ok(isolated, "Unattended Codex runs must stay isolated");
+		if (!chat) assert.equal(process.cwd(), "/");
+		const isolationFlags = [
+			"--ignore-user-config",
+			"--ignore-rules",
+			"read-only",
+			"project_doc_max_bytes=0",
+		];
+		for (const flag of isolationFlags) assert.ok(args.includes(flag), flag);
+		assert.equal(args[args.indexOf("--sandbox") + 1], "read-only");
+		for (const feature of ["shell_tool", "apps", "plugins", "hooks"])
+			assert.ok(disabled.includes(feature), feature);
+	} else {
+		assert.equal(process.cwd(), homedir());
+		assert.ok(!args.includes("--ignore-user-config"));
+		assert.ok(!args.includes("--ignore-rules"));
+		assert.ok(!args.includes("project_doc_max_bytes=0"));
+		assert.equal(args[args.indexOf("--sandbox") + 1], "danger-full-access");
+		assert.deepEqual(disabled, []);
+		assert.ok(!args.some((arg) => arg.startsWith("model_catalog_json=")));
+	}
 	assert.ok(!args.includes("--enable"));
 
 	if (variant === "partner-config") {
@@ -855,7 +884,11 @@ if (import.meta.main && command === "--version") {
 									input.turn.question === "Use chosen model"
 										? "The other record is pending."
 										: input.turn.question === "Inspect"
-											? JSON.stringify({ args })
+											? JSON.stringify({
+													args,
+													cwd: process.cwd(),
+													codexHome: process.env.CODEX_HOME,
+												})
 											: "The requested record is open.",
 								sources: [
 									input.turn.question === "Use chosen model"
@@ -878,11 +911,21 @@ if (import.meta.main && command === "--version") {
 								? { introductions: [] }
 								: prompt.includes("List the paragraphs")
 									? { authored: input.body.split("\n\n") }
-									: {
-											summary: input.body,
-											action_title: null,
-											quote: input.body,
-										};
+									: input.subject === "Inspect mail"
+										? {
+												summary: JSON.stringify({
+													args,
+													cwd: process.cwd(),
+													codexHome: process.env.CODEX_HOME,
+												}),
+												action_title: null,
+												quote: input.body,
+											}
+										: {
+												summary: input.body,
+												action_title: null,
+												quote: input.body,
+											};
 		message(
 			input.turn?.question === "Invalid format"
 				? "not JSON"

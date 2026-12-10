@@ -242,12 +242,15 @@ for (const backend of ["claude", "codex"] as const) {
 				assert.ok(final);
 				for (const invocation of invocations) {
 					const { args, cwd } = invocation;
-					assert.ok(
-						args.includes("--strict-config") ||
-							args.includes("--strict-mcp-config"),
-					);
+					assert.equal(cwd, homedir());
 					if (backend === "claude") {
-						assert.equal(cwd, homedir());
+						assert.ok(!args.includes("--strict-mcp-config"));
+						assert.ok(!args.includes("--tools"));
+						assert.ok(!args.includes("--allowedTools"));
+						assert.equal(
+							args[args.indexOf("--permission-mode") + 1],
+							"bypassPermissions",
+						);
 						assert.equal(
 							JSON.parse(args[args.indexOf("--mcp-config") + 1]).mcpServers.doc
 								.headers["Doc-Claim-Id"],
@@ -258,17 +261,25 @@ for (const backend of ["claude", "codex"] as const) {
 							"ephemeral" in scenario,
 						);
 					} else {
-						assert.equal(cwd, "/");
 						assert.equal(args[0], "app-server");
+						assert.ok(!args.includes("--strict-config"));
+						assert.ok(!args.includes("--disable"));
+						assert.ok(
+							args.some(
+								(arg: string, index: number) =>
+									arg === "-c" &&
+									args[index + 1] === 'sandbox_mode="danger-full-access"',
+							),
+						);
 						assert.ok(
 							args.some((arg: string) =>
 								arg.includes(`"Doc-Claim-Id"="${firstClaim}"`),
 							),
 						);
 						assert.deepEqual(invocation.params, {
-							cwd: "/",
+							cwd: homedir(),
 							approvalPolicy: "never",
-							sandbox: "read-only",
+							sandbox: "danger-full-access",
 							modelProvider: "openai",
 							model: "example-codex",
 							...(invocation.method === "thread/start"
