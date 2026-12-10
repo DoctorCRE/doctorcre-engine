@@ -88,3 +88,37 @@
 .home-scheduled-status button {
   min-height: max(44px, var(--touch));
 }
+
+.home-meeting-prep {
+  display: grid;
+  gap: var(--space-4);
+  min-inline-size: 0;
+  margin-block-start: var(--space-4);
+  color: var(--fg-1);
+  overflow-wrap: anywhere;
+}
+.home-meeting-prep :is(h3, p, ul) { margin: 0; }
+.home-meeting-prep .home-prep-summary {
+  padding: var(--space-3);
+  border-radius: var(--radius-2);
+  background: var(--bg-raised);
+}
+.home-meeting-prep h3 { font-size: var(--font-size-body); }
+.home-meeting-prep ul {
+  padding: 0;
+  list-style: none;
+}
+.home-meeting-prep li {
+  display: grid;
+  gap: var(--space-1);
+  padding-block: var(--space-2);
+  border-block-end: 1px solid var(--line-1);
+}
+.home-meeting-prep :is(time, .home-prep-meta) {
+  color: var(--fg-2);
+  font-size: var(--font-size-small);
+  line-height: var(--line-height-small);
+}
+.v2-sheet:has(.home-meeting-prep) .home-ask-doc :is(button, a, input) {
+  min-block-size: max(44px, var(--touch));
+}

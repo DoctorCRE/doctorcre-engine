@@ -1,4 +1,6 @@
-import type { HomeQuietFollowUp } from "../../../../shared/home.ts";
+import type { HomeQuietFollowUp, MeetingPrepBrief } from "../../../../shared/home.ts";
+import { centralToday } from "../central-time.ts";
+import { formatClock } from "../primitives/formatters.ts";
 import type { Status } from "../primitives/tag.ts";
 import { isEmailItem, queueTagForItem } from "./bento.ts";
 import type { CriticalDate } from "./deal-tiles.ts";
@@ -12,6 +14,7 @@ type MoveSource =
   | { kind: "item"; item: InboxItem }
   | { kind: "date"; date: CriticalDate }
   | { kind: "meeting"; meeting: MeetingRead["reviews"][number] }
+  | { kind: "prep"; prep: MeetingPrepBrief }
   | { kind: "quiet"; quiet: HomeQuietFollowUp };
 
 export type HomeMove = MoveSource & {
@@ -54,8 +57,10 @@ export function queueMoves(
   quiet: readonly HomeQuietFollowUp[],
   today: string,
   partner: string,
+  preps: readonly MeetingPrepBrief[] = [],
 ): HomeMove[] {
-  const items = [...tiles.reminders, ...tiles.inbox, ...tiles.waiting].map((item): HomeMove => {
+  const reminders = tiles.reminders.filter((item) => !item.covered_by_meeting);
+  const items = [...reminders, ...tiles.inbox, ...tiles.waiting].map((item): HomeMove => {
     const tile = tileOf(item);
     const waiting = tile === "waiting";
     // Only a reminder is late, and only by the days the engine reports.
@@ -118,6 +123,21 @@ export function queueMoves(
       due: "Today",
     }),
   );
+  const prepMoves = preps.map((prep): HomeMove => {
+    const start = new Date(prep.start_at);
+    return {
+      kind: "prep",
+      prep,
+      id: `prep:${prep.meeting_id}:${prep.deal_id}`,
+      title: /^prep\b/i.test(prep.subject.trimStart()) ? prep.subject : `Prep for ${prep.subject}`,
+      record: prep.deal_name,
+      category: "Prep",
+      status: "info",
+      filter: "tasks",
+      group: prep.day_label.toLowerCase() === "today" || centralToday(start) <= today ? "Today" : "This week",
+      due: `${prep.day_label} · ${formatClock(start)}`,
+    };
+  });
   const quietMoves = quiet.map((contact): HomeMove => {
     const group = itemGroup(false, contact.days_overdue, contact.due_on, today);
     return {
@@ -134,7 +154,16 @@ export function queueMoves(
     };
   });
   const moves = [...items, ...meetingMoves, ...dateMoves, ...quietMoves];
-  return moveGroups.flatMap((group) => moves.filter((move) => move.group === group));
+  return moveGroups.flatMap((group) => {
+    const queued = moves.filter((move) => move.group === group);
+    const preparations = prepMoves.filter((move) => move.group === group);
+    if (!preparations.length) return queued;
+    return [
+      ...preparations,
+      ...queued.filter((move) => move.kind === "meeting"),
+      ...queued.filter((move) => move.kind !== "meeting"),
+    ];
+  });
 }
 
 export function moveMatches(move: HomeMove, filter: MoveFilter) {

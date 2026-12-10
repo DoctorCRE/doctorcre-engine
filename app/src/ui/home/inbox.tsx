@@ -1,7 +1,9 @@
 import type {
+  CoveredByMeeting,
   HomeInbox,
   HomeMarkReceipt,
   HomeQuietFollowUp,
+  MeetingPrepBrief,
   ProposalDecisionReceipt,
   ReplyDraftReceipt,
 } from "../../../../shared/home.ts";
@@ -80,6 +82,7 @@ export type InboxItem = BaseItem &
     waiting_reason?: string;
     returns_at?: string;
     dashboard_tile?: HomeTileName;
+    covered_by_meeting?: CoveredByMeeting;
     presentation?: { why: string; primaryAction: PrimaryAction };
     filingEmail?: true;
     knowledgeReviewUrl?: string;
@@ -261,6 +264,7 @@ export type DashboardSnapshot = Readonly<{
   engine_marks: true;
   items: InboxItem[];
   quiet_follow_ups: readonly HomeQuietFollowUp[];
+  meeting_preps: readonly MeetingPrepBrief[];
 }>;
 export type InboxSnapshot = Snapshot | DashboardSnapshot;
 type Readback = () => Promise<InboxSnapshot>;
@@ -471,6 +475,7 @@ export function parseItem(value: unknown, v3 = false, v4 = false, engineMarks = 
     filingEmail: _filingEmail,
     knowledgeReviewUrl: _knowledgeReviewUrl,
     checklist: _checklist,
+    covered_by_meeting: _coveredByMeeting,
     ...fields
   } = value;
   const covers = task && engineMarks ? parseCovers(value.covers, legacy.item_id) : undefined;
@@ -753,9 +758,26 @@ export function askConflictStep(value: unknown) {
   return object(value) && value.error === "open_step_exists" && uuid(value.next_step_id) ? value.next_step_id : null;
 }
 
-export function parseEngineDashboardCard(item: unknown, capabilities: Record<string, unknown>) {
-  const card = parseInboxCard(item, { settlement: true, completion: true, waiting: true }, true, capabilities);
-  if (!object(item)) return card;
+function coveringMeeting(value: unknown): CoveredByMeeting | undefined {
+  if (!object(value)) return undefined;
+  const { key, title, start, end } = value;
+  if (
+    (key === null || typeof key === "string") &&
+    text(title) &&
+    title.trim() &&
+    text(start) &&
+    start.trim() &&
+    text(end) &&
+    end.trim()
+  )
+    return { key, title, start, end };
+}
+
+export function parseEngineDashboardCard(item: unknown, capabilities: Record<string, unknown>): InboxItem {
+  const parsed = parseInboxCard(item, { settlement: true, completion: true, waiting: true }, true, capabilities);
+  if (!object(item)) return parsed;
+  const covered_by_meeting = coveringMeeting(item.covered_by_meeting);
+  const card = covered_by_meeting ? { ...parsed, covered_by_meeting } : parsed;
   if (item.kind === "partner_ask") return { ...card, partnerAsk: parsePartnerAsk(item.partner_ask, card.item_id) };
   const url = knowledgeReviewUrl(card, item.knowledge_review);
   const checklist = card.action_id !== null ? stepChecklist(item) : null;

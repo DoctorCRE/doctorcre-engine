@@ -1,7 +1,7 @@
 import { Component, type ReactNode, useState, useSyncExternalStore } from "react";
 import { pageScroller } from "../../../js/touch-layout.js";
-import { draftDelivery, draftReference } from "./engine-review";
-import type { HomeTileName, InboxItem } from "./inbox";
+import { draftDelivery, draftReference } from "./engine-review.ts";
+import type { HomeTileName, InboxItem } from "./inbox.tsx";
 
 const dayFormat = new Intl.DateTimeFormat("en-CA", {
   timeZone: "America/Chicago",
@@ -98,7 +98,8 @@ export function dashboardCards(items: readonly InboxItem[], today = day(new Date
       const due = !item.action_id || !item.due_on || item.due_on <= today;
       if (item.section === "inbox" ? !due : !waitingSections.includes(item.section)) continue;
     }
-    tiles[tileOf(item)].push(item);
+    const tile = tileOf(item);
+    if (tile !== "reminders" || !item.covered_by_meeting) tiles[tile].push(item);
   }
   return tiles;
 }
