@@ -19,7 +19,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 import {
-  CALENDAR_VIEWS, addDays, addMonths, calendarHref, calendarPhase,
+  CALENDAR_VIEWS, addDays, addMonths, calendarHref, calendarPhase, chipLines,
   criticalDateEntries, daysBetween, entriesByDay, entryWhen, isPast, localToday, monthGrid,
   ownerNames, parseCalendarState, readCalendar, readMeetings, recordsFor, settleOpenDay, shownEntries, stepAnchor, toDay, UNDATED, weekStrip,
 } from "../js/calendar-model.js";
@@ -29,6 +29,15 @@ const ROOT = new URL("../", import.meta.url);
 const read = (path) => readFile(new URL(path, ROOT), "utf8");
 
 /* ------------------------------------------------------------ date arithmetic */
+
+test("calendar chips share the room under a day number", () => {
+  for (const [count, room, line, lines] of [
+    [1, 124, 16, 4], [2, 124, 16, 3], [3, 124, 16, 2], [5, 124, 16, 1],
+    [2, 102, 16, 3], [2, 101, 16, 2],
+  ]) {
+    assert.equal(chipLines(count, room, line), lines);
+  }
+});
 
 test("toDay accepts a calendar date and node-pg's midnight timestamp, and refuses anything it would have to guess", () => {
   assert.equal(toDay("2026-09-30"), "2026-09-30");
@@ -419,7 +428,6 @@ test("the Calendar is a routed, shipped read-only surface", async () => {
   }
   assert.match(js, /resolveDealroomBoot/, "live or fixture is decided by the reviewed boot rule, never by the page");
   assert.doesNotMatch(model, /fixture-client|createFixtureClient|board-seed/, "the model has no fixture branch");
-  assert.match(js, /mountNotificationBadge\(/);
   assert.match(js, /history\.(pushState|replaceState)/, "the address carries the view");
 });
 
@@ -470,7 +478,9 @@ test("the Calendar stylesheet keeps the v2 craft rules: flat colour, full rings,
   assert.match(css, /\.cal-chip\[data-proposed="true"\] \{[^}]*outline: 1px dashed var\(--ring\)/, "a proposal has a dashed full outline");
   assert.match(css, /\.cal-chip\[data-kind="date"\] \{[^}]*var\(--warn\) 14%[^}]*color: var\(--warn-ink\)/, "a critical date is on the warning tint");
   assert.match(css, /\.cal-day-num\[data-today="true"\] \{ background-color: var\(--accent-mark\); color: var\(--on-accent\); \}/, "today is in the orange circle, in the ink made for it");
-  assert.match(css, /\.cal-day\[data-out-month="true"\] \{[^}]*background-color: var\(--bg-app\)/, "days from the months either side recede");
+  assert.match(css, /\.cal-grid \{ --cal-out-month: var\(--bg-app\);/, "days from the months either side recede onto the ground colour");
+  assert.match(css, /\.cal-day\[data-out-month="true"\] \{[^}]*background-color: var\(--cal-out-month\)/, "days from the months either side recede");
+  assert.match(css, /\.cal-day-open\.v2-day\.is-selected \{ background-color: var\(--cal-chosen\); \}/, "the chosen day uses its theme's selection fill");
   assert.doesNotMatch(css, /:hover/, "nothing appears on hover");
 });
 

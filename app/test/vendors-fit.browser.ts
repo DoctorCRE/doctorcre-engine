@@ -63,7 +63,7 @@ async function openVendors(t: TestContext, width: number, height: number, today?
       json: { jsonrpc: "2.0", id: request.id, result: { content: [{ type: "text", text: JSON.stringify(payload) }] } },
     });
   });
-  await page.goto(`${server.url}/vendors`);
+  await page.goto(`${server.url}/vendors?all=true`);
   await page.locator(".record-row").first().waitFor();
   return page;
 }
@@ -74,7 +74,11 @@ const firstScreen = (page: Page) =>
     return {
       pageScrolls: document.documentElement.scrollHeight > innerHeight,
       sideways: document.documentElement.scrollWidth > innerWidth,
-      listTop: Math.round(document.querySelector("#recordList")?.getBoundingClientRect().top ?? 0),
+      // The toolbar's height: a list's scope bar (Categories, its name and the stage chips) is part of the list.
+      listTop: Math.round(
+        (document.querySelector("#recordList")?.getBoundingClientRect().top ?? 0) -
+          (document.querySelector("#vendorScope")?.getBoundingClientRect().height ?? 0),
+      ),
       wholeRows: rows.filter((row) => row.top >= 0 && row.bottom <= innerHeight).length,
     };
   });
@@ -306,6 +310,6 @@ test("People worth meeting is a tab beside the list", async (t) => {
   const panel = await meetings.boundingBox();
   assert.ok(panel && panel.y <= 128, `the panel starts under the header and band, not at ${panel?.y}px`);
   await page.screenshot({ path: `${shots}/meetings-1280.png` });
-  await page.locator(".v2-tab", { hasText: /^All$/ }).click();
-  await page.locator(".record-row").first().waitFor();
+  await page.locator(".v2-tab", { hasText: /^Categories$/ }).click();
+  await page.locator('#vendorTiles [data-tile="all"]').waitFor();
 });

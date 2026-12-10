@@ -223,9 +223,6 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
   const activityId = !stepId && activity && UUID.test(activity) ? activity.toLowerCase() : null;
   let linkedLeadId = null;
   const phoneLeads = win.matchMedia?.(TOUCH_LAYOUT) ?? null;
-  // A computer opens the first lead beside the board once; closing the pane keeps it closed.
-  const wideLeads = win.matchMedia?.("(min-width: 1280px)") ?? null;
-  let arrivalHandled = Boolean(initialRoute);
   let detailMode = null;
   let switchingDialog = false;
   let closingSilently = false;
@@ -417,51 +414,58 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
       ) : "";
   }
   // The v2 tag's markup, built on this page's document so a mounted test document works too.
-  const badge = (label, status) => el("span", { "class": "v2-tag lead-badge", "data-status": status ?? null },
+  const badge = (label, status, id) => el("span", { "class": "v2-tag lead-badge", "data-status": status ?? null, "id": id ?? null },
     status ? el("span", { "class": "v2-status-glyph", "aria-hidden": "true" }) : "", label);
   // A state, not an action: an outlined tag that never reads as the filled Claim button.
-  const unclaimedTag = () => el("span", { "class": "v2-tag lead-unclaimed" }, "Unclaimed");
+  const unclaimedTag = id => el("span", { "class": "v2-tag lead-unclaimed", "id": id ?? null }, "Unclaimed");
   // One tag at most: a late follow-up outranks a new inquiry, which outranks new mail.
-  function leadStatus(lead) {
-    if (followUp(lead)?.days_overdue > 0) return badge("Follow-up late", "danger");
-    if (lead.new_inquiry === true) return badge("New inquiry", "info");
-    if (lead.new_from_email && emailAcknowledgements.get(lead.id) !== "cleared") return badge("New from email", "info");
+  function leadStatus(lead, id) {
+    if (followUp(lead)?.days_overdue > 0) return badge("Follow-up late", "danger", id);
+    if (lead.new_inquiry === true) return badge("New inquiry", "info", id);
+    if (lead.new_from_email && emailAcknowledgements.get(lead.id) !== "cleared") return badge("New from email", "info", id);
     return "";
   }
   const leadSource = lead => inquiries.card(lead) || [lead.specialty || lead.vertical, leadMarket(lead)].filter(Boolean).join(" · ");
   // The owner's initial, or the lead's one card action: Claim, only while it waits unclaimed in the first lane.
-  function ownerMark(lead, lane) {
+  function ownerMark(lead, lane, id) {
     if (lead.owner) {
       const name = ownerName(lead.owner);
-      return el("span", { "class": "lead-owner" }, el("span", { "class": "v2-avatar", "aria-hidden": "true" }, name.slice(0, 1)), el("span", { "class": "sr-only" }, name));
+      return el("span", { "class": "lead-owner", "id": id ?? null }, el("span", { "class": "v2-avatar", "aria-hidden": "true" }, name.slice(0, 1)), el("span", { "class": "sr-only" }, name));
     }
-    return lane === LANE_STAGES[0][0] && claimButton(el, lead) || unclaimedTag();
+    return lane === LANE_STAGES[0][0] && claimButton(el, lead) || unclaimedTag(id);
   }
   function card(lead, lane) {
     const editable = hasLeadVersion(lead);
     const selected = lead.id === state.selectedId;
     const source = leadSource(lead);
+    const owner = ownerMark(lead, lane, `lead-owner-${lead.id}`);
+    const status = leadStatus(lead, `lead-status-${lead.id}`);
+    const sourceId = `lead-source-${lead.id}`;
+    // Claim has no ID and stays a separate control.
+    const describedBy = [owner.id, status && status.id, source && sourceId].filter(Boolean).join(" ") || null;
     return el("article", { "class": `v2-card lead-card${selected ? " is-selected" : ""}`, "data-lead-id": lead.id, "data-shortcut-card": "", "draggable": editable, "data-status": followUp(lead)?.days_overdue > 0 ? "danger" : null },
       el("h3", { "class": "v2-card-title" },
-        el("button", { "type": "button", "class": "lead-open", "data-open": lead.id, "data-shortcut-open": "", "aria-pressed": selected },
+        el("button", { "type": "button", "class": "lead-open", "data-open": lead.id, "data-shortcut-open": "", "aria-pressed": selected, "aria-describedby": describedBy },
           el("span", { "id": `lead-name-${lead.id}`, "data-lead-name": "" }, leadTitle(lead)))),
-      el("div", { "class": "v2-card-meta" }, ownerMark(lead, lane), selectionControl(lead), leadStatus(lead)),
-      source ? el("p", { "class": "lead-source" }, source) : "",
+      el("div", { "class": "v2-card-meta" }, owner, selectionControl(lead), status),
+      source ? el("p", { "class": "lead-source", "id": sourceId }, source) : "",
       editable ? "" : el("p", { "class": "lead-source" }, readOnlyMessage),
     );
   }
   // A phone, List and a chosen stage show one grouped list; each row opens the lead, and Claim stays beside it.
+  // As on a card, an unclaimed lead shows Claim or the Unclaimed tag, never both.
   function row(lead, stage) {
     const selected = lead.id === state.selectedId;
     const source = leadSource(lead);
+    const claim = stage === LANE_STAGES[0][0] ? claimButton(el, lead) : "";
     return el("li", { "class": "lead-row", "data-lead-id": lead.id, "data-shortcut-card": "" },
       el("button", { "type": "button", "class": `v2-row lead-open${selected ? " is-selected" : ""}`, "data-open": lead.id, "data-shortcut-open": "", "aria-pressed": selected,
         "aria-labelledby": `lead-name-${lead.id}`, "aria-describedby": `lead-meta-${lead.id}` },
         el("span", { "class": "v2-row-title", "id": `lead-name-${lead.id}`, "data-lead-name": "" }, leadTitle(lead)),
-        el("span", { "class": "v2-row-meta", "id": `lead-meta-${lead.id}` }, lead.owner ? el("span", { "class": "lead-owner-name" }, ownerName(lead.owner)) : unclaimedTag(), leadStatus(lead), source ? el("span", { "class": "lead-source" }, source) : ""),
+        el("span", { "class": "v2-row-meta", "id": `lead-meta-${lead.id}` }, lead.owner ? el("span", { "class": "lead-owner-name" }, ownerName(lead.owner)) : claim ? "" : unclaimedTag(), leadStatus(lead), source ? el("span", { "class": "lead-source" }, source) : ""),
       ),
       selectionControl(lead),
-      stage === LANE_STAGES[0][0] ? claimButton(el, lead) : "",
+      claim,
     );
   }
   function focusIdentity(node) {
@@ -665,12 +669,6 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     if (columns) columns.scrollLeft = boardScroll;
     for (const node of $("leadBoard").querySelectorAll(".stage-column[data-stage]")) node.scrollTop = laneScroll.get(node.dataset.stage) || 0;
     if (focused?.container) restoreFocus(focused);
-    openArrivalLead(shown);
-  }
-  function openArrivalLead(shown) {
-    if (arrivalHandled || !state.identityReady || !state.board || !shown.length || $("leadDetail").open) return;
-    arrivalHandled = true;
-    if (wideLeads?.matches && !phoneLeads?.matches) void readDetail(shown[0].id, { viewMode: "beside", arrival: true });
   }
   function paintWriteControls() {
     const disabled = !state.identityReady || state.writing || Boolean(state.pending);
@@ -1365,7 +1363,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
   }
   const leadLink = id => `${win.location.origin}/leads?lead=${encodeURIComponent(id)}`;
 
-  function showDetailLoading(id, lead, { intent, viewMode, updateUrl, trigger, savedTrigger, focusStage, arrival }) {
+  function showDetailLoading(id, lead, { intent, viewMode, updateUrl, trigger, savedTrigger, focusStage }) {
     inquiries.close();
     const replacingBeside = $("leadDetail").open && detailMode === "beside" && viewMode === "beside";
     if (updateUrl && (viewMode === "beside" || viewMode === "page")) {
@@ -1390,11 +1388,11 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     paintPaneDoc(null);
     openDetailDialog(viewMode);
     $("leadPaneToggle").setAttribute("aria-pressed", "true");
-    if (!focusStage && !arrival) $("detailTitle").focus({ preventScroll: true });
+    if (!focusStage) $("detailTitle").focus({ preventScroll: true });
     reopenLastRecord?.refresh();
   }
 
-  function focusLoadedLead(id, actor, email, { open, intent, focusStage, arrival }) {
+  function focusLoadedLead(id, actor, email, { open, intent, focusStage }) {
     const linkedEntry = open && !intent && id === linkedLeadId ? $("detailBody").querySelector("[data-linked-entry]") : null;
     const emailEntry = email ? $("detailBody").querySelector(`.correspondence details[data-entry-key="${CSS.escape(email)}"]`) : null;
     // Centered, the linked entry keeps room for the panels above it that are still loading.
@@ -1405,13 +1403,12 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     if (emailEntry) {
       emailEntry.open = true;
       emailEntry.querySelector("summary")?.focus();
-    } else if (!linkedEntry && open && !focusStage && !arrival) {
+    } else if (!linkedEntry && open && !focusStage) {
       $("detailTitle").focus({ preventScroll: true });
     }
     state.resumeDetail = null;
     if (focusStage) $("detailStage").focus();
-    // The lead a computer opens on arrival was not chosen, so its new-mail mark stays until a partner opens it.
-    if ($("leadDetail").open && state.identityReady && state.arrivalId !== id) void acknowledgeDrawerEmail(state.detail, actor);
+    if ($("leadDetail").open && state.identityReady) void acknowledgeDrawerEmail(state.detail, actor);
   }
 
   function missingLeadHistory(detail, { open, intent, searchOlderEmail, email }) {
@@ -1428,7 +1425,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     if (failedKind && !detail[`${failedKind}_page`]?.has_more) state.historyError = null;
   }
 
-  async function restoreAndShowLeadDetail(response, record, { id, open, intent, email, current, stepRead, actor, focusStage, arrival }) {
+  async function restoreAndShowLeadDetail(response, record, { id, open, intent, email, current, stepRead, actor, focusStage }) {
     let searchOlderEmail = Boolean(email);
     const budgets = new Map(historyKinds.map(kind => [kind, createPageBudget({ document: doc })]));
     // eslint-disable-next-line no-restricted-syntax -- Max 100 continuation reads per history kind.
@@ -1457,7 +1454,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
       if (!current()) return;
       detail = withFocusedLeadStep(detail, focusedStep);
     }
-    showLeadDetail(detail, id, actor, email, { open, intent, focusStage, arrival });
+    showLeadDetail(detail, id, actor, email, { open, intent, focusStage });
   }
 
   function showLeadUnavailable(focusStage) {
@@ -1504,11 +1501,11 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     state.resumeDetail = null; closeDetailSilently(); state.detail = null;
   }
 
-  function showLeadDetail(detail, id, actor, email, { open, intent, focusStage, arrival }) {
+  function showLeadDetail(detail, id, actor, email, { open, intent, focusStage }) {
     const unchanged = JSON.stringify(state.detail) === JSON.stringify(detail);
     state.detail = detail;
     if (!unchanged || !researchView) paintDetail(detail, intent);
-    focusLoadedLead(id, actor, email, { open, intent, focusStage, arrival });
+    focusLoadedLead(id, actor, email, { open, intent, focusStage });
   }
 
   function withFocusedLeadStep(detail, focusedStep) {
@@ -1518,15 +1515,14 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     return detail;
   }
 
-  async function readDetail(id, { open = true, intent = null, resolvedDetail = null, focusStage = false, linkedEmail = null, viewMode = "native", allowMissing = false, updateUrl = false, trigger = null, savedTrigger = null, arrival = false } = {}) {
+  async function readDetail(id, { open = true, intent = null, resolvedDetail = null, focusStage = false, linkedEmail = null, viewMode = "native", allowMissing = false, updateUrl = false, trigger = null, savedTrigger = null } = {}) {
     const lead = leadById(id), epoch = ++state.detailEpoch, actor = state.actor;
     state.historyRequest = null;
     if (open) state.historyError = null;
     if (!state.identityReady || (!lead && !allowMissing)) return;
     if (open && !intent) drawerEmailAttempted = false;
-    if (open) state.arrivalId = arrival ? id : null;
     if (open) {
-      showDetailLoading(id, lead, { intent, viewMode, updateUrl, trigger, savedTrigger, focusStage, arrival });
+      showDetailLoading(id, lead, { intent, viewMode, updateUrl, trigger, savedTrigger, focusStage });
     }
     const current = () => epoch === state.detailEpoch && actor === state.actor &&
       state.detailId === id && $("leadDetail").open;
@@ -1542,7 +1538,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
       if (resolvedDetail) publishDocRead("getLeadDetail", response, [lead ?? { id }]);
       selectDocRecord("lead", id);
       const email = linkedEmail && UUID.test(linkedEmail) ? linkedEmail.toLowerCase() : null;
-      await restoreAndShowLeadDetail(response, lead ?? { id }, { id, open, intent, email, current, stepRead, actor, focusStage, arrival });
+      await restoreAndShowLeadDetail(response, lead ?? { id }, { id, open, intent, email, current, stepRead, actor, focusStage });
     } catch (error) {
       showLeadDetailFailure(error, epoch, focusStage);
     }

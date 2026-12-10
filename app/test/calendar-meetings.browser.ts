@@ -175,7 +175,7 @@ test("Calendar shows both partners' meetings and tours on their Central day with
           const panel = page.locator("#dayPanelBody");
           await expect(panel.locator(".cal-day-entry h3")).toHaveText(["Lease review", "Site walk", "LOI expiry"]);
           const review = panel.locator(".cal-day-entry").filter({ hasText: "Lease review" });
-          await expect(review.locator(".v2-row-meta")).toHaveText("MeetingJoe");
+          await expect(review.locator(".v2-row-meta")).toHaveText("Meeting · Joe");
           await expect(review.locator(".cal-agenda-time")).toHaveText("9:00 AM");
           await expect(review.locator(".cal-entry-for")).toHaveText("Example lease");
           await expect(review.getByRole("link", { name: "Example lease" })).toHaveAttribute(
@@ -184,7 +184,7 @@ test("Calendar shows both partners' meetings and tours on their Central day with
           );
           const walk = panel.locator(".cal-day-entry").filter({ hasText: "Site walk" });
           await expect(walk.locator(".cal-agenda-time")).toHaveText("2:30 PM");
-          await expect(walk.locator(".v2-row-meta")).toHaveText("MeetingDell");
+          await expect(walk.locator(".v2-row-meta")).toHaveText("Meeting · Dell");
           await expect(panel.locator(".cal-day-entry").filter({ hasText: "LOI expiry" }).locator(".v2-tag")).toHaveText(
             "Critical date",
           );
@@ -202,7 +202,7 @@ test("Calendar shows both partners' meetings and tours on their Central day with
           await closeOnPhone();
           await openDay("2026-10-23");
           await expect(panel.locator(".cal-day-entry h3")).toHaveText(["3 stops"]);
-          await expect(panel.locator(".cal-day-entry .v2-row-meta")).toHaveText("TourDell");
+          await expect(panel.locator(".cal-day-entry .v2-row-meta")).toHaveText("Tour · Dell");
           await expect(panel.getByRole("link", { name: "Example expansion" })).toHaveAttribute(
             "href",
             "/deals?deal=qa-deal-2",
@@ -430,7 +430,7 @@ test("A meeting both partners attend shows once, sync notes stay quiet, and Refr
   const joint = panel.locator(".cal-day-entry").filter({ hasText: "Joint call" });
   await expect(joint).toHaveCount(1);
   await expect(joint.locator(".cal-agenda-time")).toHaveText("11:00 AM");
-  await expect(joint.locator(".v2-row-meta")).toHaveText("MeetingDell and Joe");
+  await expect(joint.locator(".v2-row-meta")).toHaveText("Meeting · Dell and Joe");
   await expect(joint.locator(".cal-entry-for")).toHaveText("Deals Example lease, Example expansion");
   await expect(joint.getByRole("link", { name: "Example lease" })).toHaveAttribute("href", "/deals?deal=qa-deal-1");
   await expect(joint.getByRole("link", { name: "Example expansion" })).toHaveAttribute("href", "/deals?deal=qa-deal-2");

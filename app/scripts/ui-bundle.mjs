@@ -41,7 +41,6 @@ export const UI_ENTRIES = {
   'ui-own-claude': 'own-claude',
   'ui-own-claude-consent': 'own-claude-consent',
   'ui-own-claude-review': 'own-claude-review',
-  'ui-updates-side-panel': 'updates-side-panel',
   'ui-calendar-side-panel': 'calendar-side-panel',
   'ui-action-session-return': 'action-session-return',
   'ui-watches': 'watches/control',

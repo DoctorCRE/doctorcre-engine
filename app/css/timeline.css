@@ -29,6 +29,7 @@
 
 .timeline-head { position: sticky; top: 0; z-index: 5; height: var(--head); flex: none; display: flex; background: var(--bg-sheet); }
 .timeline-corner { position: sticky; left: 0; z-index: 1; width: var(--list); flex: none; display: flex; align-items: center; background: var(--bg-sheet); }
+.timeline :is(.timeline-corner, .timeline-list-fill) { box-shadow: inset -1px 0 0 var(--line-1); }
 .timeline-dates { position: relative; flex: none; }
 /* A month's name stays at the left of the dates for as long as the month is in view. */
 .timeline-month { position: absolute; top: 2px; height: 18px; }
@@ -43,11 +44,13 @@
 .timeline-now { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--accent); z-index: 1; }
 
 .timeline-row { position: relative; height: var(--row); flex: none; display: flex; box-shadow: inset 0 -1px 0 var(--line-1); }
-.timeline .timeline-label { position: sticky; left: 0; z-index: 4; width: var(--list); flex: none; display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-3) 0 32px; background: var(--bg-sheet); text-align: left; min-width: 0; transition: background var(--duration-hover); }
+.timeline .timeline-label { position: sticky; left: 0; z-index: 4; width: var(--list); flex: none; display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-3) 0 32px; background: var(--bg-sheet); box-shadow: inset -1px 0 0 var(--line-1), inset 0 -1px 0 var(--line-1); text-align: left; min-width: 0; transition: background var(--duration-hover); }
 .timeline .timeline-group .timeline-label { padding-left: var(--space-2); gap: var(--space-1); font-weight: var(--font-weight-medium); }
 .timeline-label-static { cursor: default; }
-.timeline-row:hover :is(.timeline-label, .timeline-track) { box-shadow: inset 0 0 0 99px var(--hover); }
-.timeline-row[data-highlighted] :is(.timeline-label, .timeline-track) { box-shadow: inset 0 0 0 99px var(--selected); }
+.timeline-row:hover .timeline-label { box-shadow: inset -1px 0 0 var(--line-1), inset 0 -1px 0 var(--line-1), inset 0 0 0 99px var(--hover); }
+.timeline-row:hover .timeline-track { box-shadow: inset 0 0 0 99px var(--hover); }
+.timeline-row[data-highlighted] .timeline-label { box-shadow: inset -1px 0 0 var(--line-1), inset 0 -1px 0 var(--line-1), inset 0 0 0 99px var(--selected); }
+.timeline-row[data-highlighted] .timeline-track { box-shadow: inset 0 0 0 99px var(--selected); }
 .timeline-row[data-parent] .timeline-label { padding-inline-start: 48px; }
 .timeline-row[data-parent] .timeline-label::before { content: ""; position: absolute; inset-inline-start: 33px; top: 0; width: 10px; height: 50%; border-inline-start: 1px solid var(--line-2); border-block-end: 1px solid var(--line-2); }
 .timeline-track { position: relative; flex: none; transition: background var(--duration-hover); }
@@ -55,6 +58,7 @@
 
 .timeline-group-title { display: flex; align-items: center; gap: var(--space-1); flex: 1; min-width: 0; }
 .timeline-group-title .timeline-name { flex: 0 1 auto; }
+.deal-plan[data-board] .timeline-group-title .timeline-attention { margin-inline-start: auto; }
 .timeline-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .timeline-row[data-quiet] .timeline-name { color: var(--fg-3); }
 .timeline-when { font-size: var(--font-size-small); font-weight: var(--font-weight-regular); color: var(--fg-3); white-space: nowrap; }
@@ -93,7 +97,7 @@
 .timeline-bar-meta svg { color: var(--fg-1); stroke-width: 2.4; }
 .timeline-bar[data-label-pos="beside"] .timeline-bar-name { position: absolute; left: 100%; padding-left: var(--space-4); padding-right: 0; overflow: visible; color: var(--fg-2); text-shadow: 0 0 2px var(--bg-sheet), 0 0 5px var(--bg-sheet); }
 
-.timeline-bar-name[data-covered], .timeline-diamond-label[data-covered] { visibility: hidden; }
+.timeline-bar-name[data-covered], .timeline-diamond-label[data-covered], .timeline-signing-date[data-covered], .timeline-group-date-label[data-covered], .timeline-date[data-covered] { visibility: hidden; }
 
 .timeline-bar[data-mark="todo-done"], .timeline-bar[data-mark="todo-stale"] { background: color-mix(in oklab, var(--tone) 46%, var(--bg-sheet)); box-shadow: none; }
 .timeline-bar[data-mark="todo-expected"] { background: color-mix(in oklab, var(--tone) 8%, var(--bg-sheet)); box-shadow: none; outline: 1px dashed color-mix(in oklab, var(--tone) 62%, var(--bg-sheet)); outline-offset: -1px; }
@@ -131,6 +135,31 @@
 .timeline-tip-line[data-tone="soon"] { color: var(--warn-ink); }
 
 @media (max-width: 1300px) { .timeline { --list: 252px; } }
+@media (min-width: 1024px) {
+  /* Wide enough on desktop for long practice names to stay whole across system font metrics. */
+  .deal-plan[data-board] .timeline { --list: 368px; }
+  .deal-plan[data-board] .timeline-group .timeline-label {
+    grid-template-columns: 16px minmax(0, 1fr) 20px;
+    grid-template-rows: 18px 14px; align-content: start;
+  }
+  .deal-plan[data-board] .timeline-group .timeline-label > :first-child { grid-column: 1; grid-row: 1 / -1; }
+  .deal-plan[data-board] .timeline-group-title > .timeline-name { grid-column: 2; line-height: 18px; }
+  .deal-plan[data-board] .timeline-group .timeline-when { line-height: 14px; }
+  .deal-plan[data-board] .timeline-group .timeline-owner { grid-column: 3; grid-row: 1 / -1; }
+}
+@media (max-width: 760px), (min-width: 1024px) {
+  .deal-plan[data-board] .timeline-group .timeline-label { display: grid; }
+  .deal-plan[data-board] .timeline-group-title { display: contents; }
+  .deal-plan[data-board] .timeline-group-title > .timeline-name { grid-row: 1; }
+  .deal-plan[data-board] .timeline-group :is(.timeline-attention, .timeline-glyph-check) {
+    grid-column: 2; grid-row: 2; align-self: center; justify-self: start; margin-inline-start: 0;
+  }
+  .deal-plan[data-board] .timeline-group .timeline-label:has(.timeline-attention) .timeline-when { padding-inline-start: 10px; }
+  .deal-plan[data-board] .timeline-group .timeline-label:has(.timeline-glyph-check) .timeline-when { padding-inline-start: 18px; }
+  .deal-plan[data-board] .timeline-group .timeline-when {
+    grid-column: 2; grid-row: 2; align-self: center; overflow: hidden; text-overflow: ellipsis;
+  }
+}
 @media (max-width: 760px) {
   .timeline { --list: 164px; --row: 40px; }
   .timeline .timeline-label { padding-left: var(--space-2); gap: var(--space-1); }
@@ -180,12 +209,16 @@
 .deal-plan-list small { color: var(--fg-3); white-space: nowrap; }
 .deal-plan-list span > small { display: block; overflow: hidden; text-overflow: ellipsis; }
 .deal-plan-list button i { width: 8px; height: 8px; flex: none; transform: rotate(45deg); border-radius: var(--radius-1); background: var(--phase-closing); }
+.deal-plan[data-board] .deal-plan-list button { align-items: baseline; }
+.deal-plan[data-board] .deal-plan-list button > i { align-self: flex-start; margin-block-start: 6px; }
+.deal-plan[data-board] .deal-plan-list button > span { white-space: normal; overflow-wrap: break-word; }
 .deal-plan-gap { margin: 0; padding: var(--space-1) var(--space-2); overflow-wrap: anywhere; }
 .deal-plan-list p, .deal-plan-footer, .deal-plan-gap { color: var(--fg-3); font-size: var(--font-size-small); }
 .app-layout-main .deal-plan-footer { display: flex; align-items: center; gap: 12px; min-height: 30px; padding: 0 12px; }
 .deal-plan-legend { display: contents; }
-.deal-plan-legend > span::before { display: inline-block; content: ""; margin-right: 5px; width: 20px; height: 8px; border-radius: var(--radius-1); background: var(--fg-3); }
-.deal-plan-legend > span + span::before { border: 1px dashed var(--fg-3); background: transparent; }
+.deal-plan-legend > span::before { display: inline-block; box-sizing: border-box; content: ""; margin-right: 5px; width: 20px; height: 8px; border-radius: var(--radius-1); background: var(--fg-2); }
+.deal-plan-legend > span + span::before { border: 1.5px dashed var(--fg-2); background: color-mix(in oklab, var(--fg-2) 14%, var(--bg-sheet)); }
+.deal-plan[data-board] .deal-plan-legend > span::before { border-radius: 0; }
 .deal-plan-details { min-width: 0; padding: var(--space-3); background: var(--bg-overlay); border: 1px solid var(--line-2); border-radius: var(--radius-3); }
 .deal-plan-details > button:first-child { float: right; }
 .deal-plan[data-board] > .deal-plan-details { position: absolute; z-index: 8; top: 48px; right: 0; width: min(310px, 100%); }
@@ -207,12 +240,27 @@
 .timeline-attention { flex: none; width: 6px; height: 6px; border-radius: var(--radius-round); background: var(--warn-ink); }
 .timeline-group [aria-expanded="true"] .timeline-chevron { transform: rotate(90deg); }
 .timeline-group-signing { position: absolute; z-index: 3; inset-block: 0; display: flex; align-items: center; gap: 5px; transform: translateX(-4px); white-space: nowrap; color: var(--fg-2); font-size: var(--font-size-small); }
-.deal-plan[data-board] .timeline-group .timeline-phase-bar { height: 8px; top: calc(var(--row) / 2 - 4px); border-radius: 0; }
-.deal-plan[data-board] .timeline-phase-spent { border-radius: 0; }
+.timeline-group-signing[data-flip] { flex-direction: row-reverse; transform: translateX(calc(-100% + 5px)); }
+/* Keep the measured width stable when the date changes sides. */
+.timeline-signing-date { padding-inline: 4px; }
+.timeline-group-signing:not([data-flip]) .timeline-signing-date { margin-inline: -4px; }
+.timeline-group-signing[data-flip] .timeline-signing-date { border-radius: var(--radius-1); background: var(--bg-sheet); }
+.timeline-group-date { position: absolute; z-index: 3; inset-block: 0; display: flex; align-items: center; gap: 4px; transform: translateX(-4.5px); white-space: nowrap; pointer-events: auto; }
+.timeline-group-date > .timeline-glyph-diamond { --tone: var(--fg-1); box-shadow: 0 0 0 2px var(--bg-sheet); }
+.timeline-group-date > .timeline-glyph-diamond[data-state="proposed"] { background-color: var(--bg-sheet); box-shadow: 0 0 0 2px var(--bg-sheet), inset 0 0 0 1.5px var(--tone); }
+.timeline-group-date > .timeline-glyph-diamond[data-state="expected"] { background-color: var(--bg-sheet); }
+.timeline-group-date > .timeline-glyph-diamond[data-tone="soon"] { --tone: var(--warn); }
+.timeline-group-date > .timeline-glyph-diamond[data-tone="late"] { --tone: var(--danger); }
+.timeline-group-date-label { padding-inline: 3px; border-radius: var(--radius-1); background: var(--bg-sheet); color: var(--fg-1); font-size: var(--font-size-small); line-height: var(--line-height-small); }
+.deal-plan[data-board] .timeline-group [data-phase] { --mark: color-mix(in oklab, var(--tone) 80%, var(--fg-1)); }
+.deal-plan[data-board] .timeline-group .timeline-phase-bar {
+  height: 8px; top: calc(var(--row) / 2 - 4px); border-radius: 0;
+  background: color-mix(in oklab, var(--tone) 14%, var(--bg-sheet)); border: 1.5px dashed var(--mark);
+}
+.deal-plan[data-board] .timeline-group .timeline-phase-spent { inset-block: -1.5px; left: -1.5px; border-radius: 0; background: var(--mark); }
 @media (max-width: 760px) {
   .deal-plan[data-board] { grid-template-columns: minmax(0, 1fr); }
   .deal-plan[data-board] .deal-plan-list { display: none; }
-  .deal-plan[data-board] .deal-plan-chart .timeline { --list: 164px; }
   .timeline-filters button, .timeline-tools button { padding-inline: 7px; }
 }
 .timeline-grip { position: absolute; z-index: 4; top: 5px; width: 20px; height: 24px; border-radius: var(--radius-2); cursor: ew-resize; touch-action: none; opacity: 0; }
@@ -250,13 +298,34 @@
   .board-toolbar:not(:has(#boardTimelineTools:not([hidden]))) { justify-content: flex-start; gap: var(--space-1); }
   .board-toolbar:has(#boardTimelineTools:not([hidden])) { flex-wrap: wrap; justify-content: flex-start; gap: var(--space-1); }
   #boardTimelineTools .timeline-tools { flex-wrap: wrap; justify-content: flex-start; }
+  /* The chart's tools take their own row after owner, Filter and display, so display never wraps alone. */
+  .board-toolbar:has(#boardTimelineTools:not([hidden])) > #boardTimelineTools { order: 4; flex-basis: 100%; }
   .pipeline-layout { margin-top: 0; }
 }
-#boardTimelineTools .timeline-tools { height: auto; gap: 3px; padding-inline: 0; }
+#boardTimelineTools .timeline-tools { height: auto; gap: var(--space-2); padding-inline: 0; }
 #boardTimelineTools .timeline-tools svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; }
-#boardTimelineTools :is(.timeline-tools button, select) { padding-inline: 6px; }
+#boardTimelineTools .timeline-tools button { padding-inline: 6px; }
+/* Sort is a hairline menu field with the app's own chevron; Week and Month sit in one segmented control. */
+#boardTimelineTools .timeline-filters select {
+  appearance: none;
+  min-block-size: var(--touch);
+  padding-inline: var(--space-2) var(--space-6);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-2);
+  background: var(--bg-raised) var(--field-chevron) no-repeat right var(--space-2) center / 16px;
+  color: var(--fg-1);
+  cursor: pointer;
+}
+#boardTimelineTools .timeline-filters select:hover { border-color: var(--fg-3); }
+#boardTimelineTools .timeline-zoom { gap: 2px; padding: 2px; border-radius: var(--radius-2); background-color: var(--fill); }
+#boardTimelineTools .timeline-zoom button { height: auto; min-block-size: calc(var(--touch) - 4px); border-radius: var(--radius-1); }
+#boardTimelineTools .timeline-zoom [aria-pressed="true"] { background-color: var(--bg-thumb); }
+@media (max-width: 760px), (pointer: coarse) {
+  #boardTimelineTools .timeline-zoom button { min-block-size: var(--touch); }
+}
 @media (max-width: 760px) {
-  #boardTimeline:not([hidden]) { height: max(320px, calc(100dvh - var(--layout-bottom, 56px) - 208px)); }
+  /* The toolbar takes 208px. Leave room for the legend, the 12px page inset and the 44px refresh target above the bottom menu. */
+  #boardTimeline:not([hidden]) { height: max(320px, calc(100dvh - var(--layout-bottom, 56px) - 256px)); }
 }
 #workspace-plan .timeline :is(.timeline-name, .timeline-label, .timeline-bar, .timeline-date-mark) { min-height: 0; min-width: 0; }
 
@@ -274,20 +343,35 @@
 }
 @media (max-width: 760px) {
   #appTopbar #addDealOpen { padding-inline: var(--space-2); }
-  .deal-plan[data-board] .timeline { --list: 184px; --row: 56px; }
+  .deal-plan[data-board] .timeline { --list: 212px; --row: 88px; }
   .deal-plan[data-board] .timeline-group .timeline-label {
-    display: grid; grid-template-columns: 40px minmax(0, 1fr) 18px;
-    grid-template-rows: minmax(0, 1fr) 18px; column-gap: 4px; row-gap: 0; padding-inline: 6px;
+    grid-template-columns: 44px minmax(0, 1fr) 18px;
+    grid-template-rows: auto 18px; align-content: center;
+    column-gap: 4px; row-gap: 2px; padding-inline: 4px 6px;
   }
   .deal-plan[data-board] .timeline-group .timeline-label > :first-child {
-    grid-row: 1 / -1; grid-column: 1; min-width: 0; min-height: 0; place-self: stretch; display: grid; place-items: center;
+    grid-row: 1 / -1; grid-column: 1; min-width: 44px; min-height: 44px; place-self: stretch; display: grid; place-items: center;
   }
-  .deal-plan[data-board] .timeline-group-title { grid-column: 2 / -1; grid-row: 1; align-self: end; }
-  .deal-plan[data-board] .timeline-group-title .timeline-name { min-height: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; line-height: 1.2; }
-  .deal-plan[data-board] .timeline-group .timeline-when {
-    grid-column: 2; grid-row: 2; align-self: start; overflow: hidden; text-overflow: ellipsis;
+  .deal-plan[data-board] .timeline-group-title > .timeline-name {
+    grid-column: 2 / -1; display: flex; flex-direction: column; justify-content: flex-end; min-height: 44px;
+    padding-block: 0; white-space: normal; overflow: visible;
   }
-  .deal-plan[data-board] .timeline-group .timeline-owner { grid-column: 3; grid-row: 2; width: 16px; height: 16px; align-self: start; }
+  .deal-plan[data-board] .timeline-group-title .timeline-name-text {
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3;
+    max-block-size: 3.6em; overflow: hidden; line-height: 1.2; overflow-wrap: break-word; word-break: normal; hyphens: manual;
+  }
+  .deal-plan[data-board] .timeline-group .timeline-when { line-height: 18px; }
+  .deal-plan[data-board] .timeline-group .timeline-owner { grid-column: 3; grid-row: 2; width: 16px; height: 16px; }
+  /* The negative margin keeps the pinned chevron within the chart's existing scroll range. */
+  .deal-plan[data-board] .timeline-head::after {
+    content: "›" / ""; position: sticky; inset-inline-end: 0; z-index: 1; display: none; flex: none; align-self: stretch;
+    place-items: center; inline-size: var(--space-6); margin-inline-start: calc(-1 * var(--space-6));
+    background-color: var(--bg-sheet); box-shadow: inset 1px 0 0 var(--line-1);
+    color: var(--fg-3); font-size: var(--font-size-body); pointer-events: none;
+  }
+  @container scroll-state(scrollable: inline-end) {
+    .deal-plan[data-board] .timeline-head::after { display: grid; }
+  }
 }
 
 /*
@@ -369,15 +453,13 @@
   #workspace-plan :is(.timeline-filters, .deal-plan > .deal-plan-list)::after { display: block; }
 }
 #workspace-plan .timeline-search { inline-size: 8rem; }
-/* The list column and the time scale meet the bars at hairline seams. */
-#workspace-plan .timeline :is(.timeline-corner, .timeline-label, .timeline-list-fill) { box-shadow: inset calc(-1 * 1px) 0 0 var(--line-1); }
 /* A bar's name stays readable beside the list column while the bar runs on under it. */
 #workspace-plan .timeline-bar[data-label-pos="inside"] .timeline-bar-name { position: sticky; left: var(--list); flex: 0 1 auto; margin-inline-end: auto; text-overflow: ellipsis; }
 /* A name beside a short bar stops at a readable length; the item's pane and the hover note give it whole. */
 #workspace-plan .timeline-bar[data-label-pos="beside"] .timeline-bar-name { max-inline-size: 22rem; overflow: hidden; text-overflow: ellipsis; }
 /* A hairline fold marks rows below the chart's frame; the date header separates once rows pass under it. */
-#workspace-plan .timeline-scroll { container-type: scroll-state; scroll-padding-block-start: var(--head); }
-#workspace-plan .timeline-scroll::after {
+.timeline-scroll { container-type: scroll-state; scroll-padding-block-start: var(--head); }
+.timeline-scroll::after {
   content: "";
   position: sticky;
   left: 0;
@@ -389,10 +471,10 @@
   border-block-start: 1px solid var(--fg-3);
 }
 @container scroll-state(scrollable: bottom) {
-  #workspace-plan .timeline-scroll::after { display: block; }
+  .timeline-scroll::after { display: block; }
 }
 @container scroll-state(scrollable: top) {
-  #workspace-plan .timeline-head { box-shadow: 0 1px 0 var(--line-1); }
+  .timeline-head { box-shadow: 0 1px 0 var(--line-1); }
 }
 /*
  * A deal's Plan marks hold 3:1 against the chart in every theme (WCAG 1.4.11): each bar keeps a soft phase fill for

@@ -61,17 +61,17 @@ fieldset:is(.v2-segmented, .marketing-stepper) { min-inline-size: 0; margin: 0; 
 #main.marketing, #main.marketing > #marketing, .marketing-panel { display: flex; flex: 1; flex-direction: column; min-block-size: 0; }
 .marketing-scroll { flex: 1; min-block-size: 0; overflow: auto; padding: var(--space-4) var(--space-5); }
 
-/* Queue: the week in a well, then the docked 432px pane. */
+/* Queue: the week and the docked review pane scroll independently. */
 .marketing-queue { display: grid; flex: 1; grid-template-columns: minmax(0, 1fr) var(--pane-width, 400px); min-block-size: 0; }
-.marketing-week-scroll { min-block-size: 0; min-inline-size: 0; overflow: auto; padding: var(--space-3); }
+.marketing-week-scroll { min-block-size: 0; min-inline-size: 0; overflow: auto; padding: var(--space-3) var(--space-2); }
 /* Every day shares the width, so a 1280px screen holds the whole week; only a narrower one scrolls it. */
 .marketing-week {
   display: grid;
   grid-template-columns: repeat(7, minmax(88px, 1fr));
-  gap: var(--space-2);
+  gap: var(--space-2) 4px;
   min-block-size: 100%;
   box-sizing: border-box;
-  padding: 0 var(--space-1) var(--space-1);
+  padding: 0 2px var(--space-1);
   border-radius: var(--radius-3);
   background-color: var(--bg-app);
 }
@@ -99,12 +99,19 @@ fieldset:is(.v2-segmented, .marketing-stepper) { min-inline-size: 0; margin: 0; 
 .marketing-tile { display: grid; gap: var(--space-2); }
 .marketing-tile.v2-card { padding: var(--space-1); }
 .marketing-tile .v2-card-meta { margin: 0; }
+.marketing-tile-words { display: none; }
 /* The time moves under the channel whole, never split or cut; a long status wraps inside its tag. */
 .marketing-tile-title.v2-card-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-1); }
 .marketing-time { flex: none; color: var(--fg-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.marketing-tile .v2-tag { max-inline-size: 100%; overflow-wrap: normal; white-space: normal; }
-/* A day wide enough for the whole status keeps it on one line, so tiles in a row stay the same height. */
-@container (min-width: 128px) { .marketing-tile .v2-tag { white-space: nowrap; } }
+/* A status keeps one line, so tiles in a row stay the same height. A narrow day sets it a size smaller and lets its
+ * words stand without the shape; only a day too narrow even for that wraps the words inside the tag. */
+.marketing-tile .v2-tag { max-inline-size: 100%; overflow-wrap: normal; white-space: nowrap; }
+@container (max-width: 127px) {
+  .marketing-tile.v2-card { padding-inline: 3px; }
+  .marketing-tile .v2-tag { gap: 3px; padding-inline: 3px; font-size: 11px; letter-spacing: -0.01em; }
+  .marketing-tile .v2-tag > .v2-status-glyph { inline-size: 6px; block-size: 6px; }
+}
+@container (max-width: 91px) { .marketing-tile .v2-tag { white-space: normal; } }
 /* A narrow day keeps two lines of a text post's words, so none is cut through the middle. */
 @container (max-width: 160px) { .marketing-tile .marketing-thumb-words { -webkit-line-clamp: 2; } }
 .marketing-thumb { display: block; box-sizing: border-box; inline-size: 100%; aspect-ratio: 5 / 4; border-radius: var(--radius-1); object-fit: cover; background-color: var(--fill); }
@@ -166,9 +173,12 @@ body:has(.marketing-dock) .toast.v2-toast { right: calc(var(--pane-width, 400px)
 /* vertical-rl turns this box's logical axes, so physical sides and width place it. */
 .marketing-safe-zones > [data-zone="side"] { top: 14%; right: 0; bottom: 20%; width: 15%; writing-mode: vertical-rl; }
 .marketing-fold-more { color: var(--fg-3); }
-.marketing-slider { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.marketing-preview-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); min-inline-size: 0; }
+.marketing-slider { display: flex; align-items: center; gap: var(--space-1); margin-inline-start: auto; }
+.marketing-slide-count { min-inline-size: 9ch; color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); font-variant-numeric: tabular-nums; text-align: center; white-space: nowrap; }
 .marketing-thumbs { display: flex; gap: var(--space-1); overflow-x: auto; padding: 2px; }
 .marketing-thumbs button {
+  position: relative;
   display: grid;
   place-items: center;
   flex: none;
@@ -181,7 +191,11 @@ body:has(.marketing-dock) .toast.v2-toast { right: calc(var(--pane-width, 400px)
   background-color: var(--fill);
   cursor: pointer;
 }
-.marketing-thumbs button[aria-current="true"] { box-shadow: inset 0 0 0 2px var(--ring); }
+/* The ring is drawn over the artwork, with a keyline of the preview's surface so it reads on any slide. */
+.marketing-thumbs button[aria-current="true"]::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  box-shadow: inset 0 0 0 2px var(--ring), inset 0 0 0 3px var(--bg-raised);
+}
 .marketing-thumbs button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .marketing-thumbs img { inline-size: 100%; block-size: 100%; object-fit: cover; }
 .marketing-image-button { display: block; max-inline-size: 100%; padding: 0; border: 0; border-radius: var(--radius-1); background: none; cursor: zoom-in; }
@@ -195,6 +209,20 @@ body:has(.marketing-dock) .toast.v2-toast { right: calc(var(--pane-width, 400px)
 .marketing-compare { justify-content: center; }
 .marketing-compare-notes { display: grid; gap: var(--space-1); }
 .marketing-detail .v2-pane-actions .v2-btn--primary { order: -1; }
+
+/* Leave room for the heading, preview controls, three caption lines and the pinned actions. */
+@media (min-width: 1024px) and (max-height: 760px) {
+  .marketing-dock { --marketing-media: max(160px, 100vh - 448px); }
+  .marketing-dock .marketing-slide img { max-block-size: var(--marketing-media); }
+  .marketing-dock .marketing-slide iframe, .marketing-dock .marketing-video video { block-size: var(--marketing-media); }
+  .marketing-dock .marketing-switcher { grid-template-columns: minmax(0, 1fr) auto; }
+  .marketing-dock .marketing-switcher > :not(.marketing-slide, .marketing-thumbs) { grid-column: 1 / -1; }
+  .marketing-dock .marketing-switcher > .marketing-slide { justify-items: start; }
+  .marketing-dock .marketing-thumbs {
+    flex-direction: column; align-self: start; box-sizing: border-box;
+    max-block-size: var(--marketing-media); overflow: hidden auto; scrollbar-width: thin;
+  }
+}
 
 /* The week summary when nothing waits, and the team table that holds one card per owner. */
 .marketing-summary { block-size: 100%; }
@@ -375,49 +403,64 @@ dialog.marketing-sheet { grid-template-rows: minmax(0, 1fr); }
   #appLayout > #appSheet:has(.marketing-band) { min-block-size: calc(100dvh - var(--layout-bottom)); grid-template-rows: 52px auto minmax(0, 1fr) 32px; }
   #appSheet:has(.marketing-band) .app-layout-tabbar { flex-wrap: wrap; padding-block: var(--space-1); }
   #appSheet:has(.marketing-band) :is(.app-layout-tabs, .app-layout-tools) { flex: 1 1 100%; max-block-size: none; }
-  #appToolsSlot > .marketing-band { flex-wrap: wrap; row-gap: var(--space-1); }
-  /* The tabs and the strip scroll edge to edge, so a word is only ever cut by the screen's edge, never inside the frame. */
+  #appToolsSlot > .marketing-band { flex-wrap: wrap; gap: var(--space-1) var(--space-2); }
+  /* The tabs share one row, the week and its view share the next, and Review, Filter and the partner pills scroll on the third. */
+  #appSheet:has(.marketing-band) .app-layout-tabbar { font-size: var(--font-size-small); line-height: var(--line-height-small); }
   #appSheet:has(.marketing-band) :is(.app-layout-tabs, .app-layout-tools) { overflow: visible; }
-  .marketing-tabs, #appToolsSlot .marketing-band > .marketing-strip {
-    display: flex;
-    flex-wrap: nowrap;
-    flex: 1 1 100%;
-    gap: var(--space-2);
-    margin-inline: calc(-1 * var(--space-4));
-    padding: 0 var(--space-4);
-    overflow-x: auto;
-    overscroll-behavior-x: contain;
-    scroll-padding-inline: var(--space-4);
-    scroll-snap-type: x proximity;
-    scrollbar-width: none;
+  .marketing-tabs { display: flex; flex: 1 1 100%; gap: 0; padding-inline: 0; overflow-x: auto; scrollbar-width: none; }
+  .marketing-tabs > .v2-tab { flex: 1 0 auto; padding-inline: var(--space-1); }
+  .marketing-week-label { min-inline-size: 0; padding-inline: var(--space-1); }
+  #appToolsSlot .marketing-band > .marketing-strip {
+    display: flex; flex: 1 1 100%; flex-wrap: nowrap; order: 1; gap: var(--space-1);
+    overflow: auto hidden; scrollbar-width: none; overscroll-behavior-x: contain;
+    margin-inline-end: calc(-1 * var(--space-4)); padding-inline-end: 0;
   }
-  .marketing-tabs { gap: 2px; }
-  .marketing-tabs > .v2-tab, .marketing-strip > * { flex: none; scroll-snap-align: start; }
+  #appToolsSlot .marketing-band > .marketing-strip > * { flex: none; }
+  .marketing-strip > .marketing-scope { display: contents; }
   /* Review and Filter lead the strip; the partner pills follow them. */
-  .marketing-strip > .marketing-scope { order: 1; overflow: visible; }
-  .marketing-views { margin-inline-start: auto; }
+  .marketing-scope > .v2-segment { order: 1; }
+  .marketing-scope > .v2-segment:last-child { margin-inline-end: var(--space-4); }
+  #appToolsSlot .marketing-band > .marketing-strip { container-type: scroll-state; scroll-padding-inline-end: var(--space-6); }
+  /* The cap takes the tap itself, so a pill half under it is never chosen by accident; a swipe still slides the strip. */
+  #appToolsSlot .marketing-band > .marketing-strip::after {
+    content: "›" / ""; position: sticky; inset-inline-end: 0; z-index: 1; display: none; order: 2; flex: none; align-self: stretch;
+    place-items: center; inline-size: var(--space-6); margin-inline-start: calc(-1 * (var(--space-6) + var(--space-1)));
+    background-color: var(--bg-sheet); color: var(--fg-3); font-size: var(--font-size-body);
+  }
+  @container scroll-state(scrollable: inline-end) {
+    #appToolsSlot .marketing-band > .marketing-strip::after { display: grid; }
+  }
+  .marketing-band .marketing-band-label { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   /* The page scrolls here, so a control scrolled into view stops above the bottom menu. */
   html:has(#main.marketing) { scroll-padding-block-end: calc(var(--layout-bottom) + var(--space-2)); }
   /* The phone layout also applies to a narrow window with a fine pointer, so every target keeps 44px. */
   #appSheet:has(.marketing-band) { --touch: 44px; }
   .marketing-new, .marketing-tabs .v2-tab { min-block-size: 44px; }
   .marketing-band :is(.v2-btn, .v2-segment) { min-block-size: 44px; min-inline-size: 44px; }
-  .marketing-warning { order: 1; margin-inline-start: 0; }
+  #appToolsSlot .marketing-band > .marketing-warning { order: 2; flex: 1 1 100%; justify-content: flex-start; margin-inline-start: 0; min-block-size: 44px; }
+  #appToolsSlot .marketing-band > .marketing-warning .marketing-band-label { position: static; inline-size: auto; block-size: auto; overflow: visible; clip-path: none; }
+  #appToolsSlot .marketing-band > .marketing-warning .marketing-band-short { display: none; }
   #marketingStatus { margin-inline-start: 0; }
   .app-layout-main:has(> #main.marketing) { padding: var(--space-3) var(--space-4); }
   .marketing-week-scroll { overflow: visible; padding: 0; }
   .marketing-week { grid-template-columns: minmax(0, 1fr); gap: var(--space-4); padding: 0; background: none; }
   .marketing-day-heading { position: static; min-block-size: 32px; background: none; }
+  .marketing-day-heading, .marketing-empty { padding-inline: 0; }
   .marketing-tile.v2-card { grid-template-columns: 48px minmax(0, 1fr); align-items: center; column-gap: var(--space-3); min-block-size: 64px; padding: var(--space-2); }
   .marketing-tile > .marketing-thumb { grid-row: 1 / span 3; inline-size: 48px; }
   .marketing-tile > :not(.marketing-thumb, .sr-only) { grid-column: 2; }
   .marketing-tile .marketing-thumb.is-text { justify-content: flex-end; padding: var(--space-1); }
   .marketing-tile .marketing-thumb-words { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
   .marketing-tile .v2-card-meta { justify-content: flex-start; }
+  .marketing-tile.v2-card:has(> .marketing-tile-words) { align-items: start; row-gap: 2px; }
+  .marketing-tile:has(> .marketing-tile-words) > .marketing-thumb { grid-row: 1 / -1; }
+  .marketing-tile-words { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); overflow-wrap: anywhere; }
+  .marketing-tile:has(> .marketing-tile-words) .v2-card-meta { margin-block-start: var(--space-1); }
   .marketing-scroll, .marketing-scorecard { overflow: visible; padding: var(--space-3) 0; }
   .marketing-toolbar { padding-inline: 0; }
   .marketing-notice { margin-inline: 0; }
   .marketing-sheet .v2-pane-actions .v2-btn { min-block-size: 44px; }
+  .marketing-slider .v2-btn--icon { min-inline-size: 44px; }
   .marketing .v2-segment { min-inline-size: 44px; }
   .marketing :is(button, input, select, summary, a.v2-btn) { min-block-size: 44px; }
   .marketing :is(.marketing-thumbs button) { min-inline-size: 44px; }

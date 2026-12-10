@@ -140,6 +140,216 @@ test("the network refuses more than 5000 people and deals or 20000 links", () =>
 		);
 });
 
+test("legacy vendor nodes name their recorded vendor category", () =>
+	withRollback(async (tx) => {
+		await sql.raw(SEED).execute(tx);
+		await sql
+			.raw(`
+			insert into vendor_category (slug, label, sort) values ('lender', 'Lender', 1);
+			update vendor set category = 'example-unlisted' where id = '${id(203)}';
+		`)
+			.execute(tx);
+		const { nodes } = projectNetwork(await readNetwork(tx), NOW);
+		const types = Object.fromEntries(
+			nodes.map((node) => [node.name, node.vendor_type]),
+		);
+		assert.deepEqual(types, {
+			"Example A": "Lender",
+			"Example B": undefined,
+			"Example C": undefined,
+			"Example D": undefined,
+			"Example Deal 1": undefined,
+			"Example Deal 2": undefined,
+			"Example Deal 3": undefined,
+			"Example Deal 4": undefined,
+			"Example E": undefined,
+			"Example F": undefined,
+			"Example G": undefined,
+		});
+	}));
+
+test("duplicate connections draw one edge and keep distinct ones", () => {
+	const node = (id: string) => ({
+		id,
+		record_id: id,
+		name: id,
+		kind: "contact" as const,
+		territory: null,
+		verticals: [],
+		owner: null,
+		summary: null,
+		contact_state: "active",
+	});
+	const edge = (
+		id: string,
+		from: string,
+		to: string,
+		kind: string,
+		note: string | null,
+		when: string | null,
+		via: string | null = null,
+	) => ({
+		id,
+		from,
+		to,
+		via,
+		kind,
+		when,
+		summary: note,
+		detail: note,
+	});
+	const edges = [
+		edge(
+			"link:3",
+			"party:b",
+			"party:a",
+			"knows",
+			"Met at a later event",
+			"2026-01-03",
+		),
+		edge(
+			"link:1",
+			"party:a",
+			"party:b",
+			"knows",
+			"Met at an event",
+			"2026-01-01",
+		),
+		edge("link:2", "party:a", "party:b", "knows", null, null),
+		edge(
+			"introduction:2",
+			"party:a",
+			"party:c",
+			"introduced",
+			"Second note",
+			"2026-01-02",
+		),
+		edge(
+			"introduction:1",
+			"party:a",
+			"party:c",
+			"introduced",
+			"First note",
+			"2026-01-01",
+		),
+		edge(
+			"link:4",
+			"party:a",
+			"party:c",
+			"introduced",
+			"First note",
+			"2026-01-04",
+		),
+		edge(
+			"link:5",
+			"party:c",
+			"party:a",
+			"introduced",
+			"Other way",
+			"2026-01-05",
+		),
+		edge(
+			"link:6",
+			"party:b",
+			"party:c",
+			"can_introduce",
+			"Knows C",
+			"2026-01-01",
+		),
+		edge(
+			"link:7",
+			"party:b",
+			"party:c",
+			"can_introduce",
+			"Knows C well",
+			"2026-01-02",
+		),
+		edge(
+			"link:8",
+			"party:b",
+			"party:c",
+			"can_introduce",
+			"Through A",
+			"2026-01-03",
+			"party:a",
+		),
+		edge(
+			"deal-credit:a:d:referred",
+			"party:a",
+			"deal:d",
+			"referred",
+			"referred",
+			null,
+		),
+		edge(
+			"deal-credit:a:d:worked",
+			"party:a",
+			"deal:d",
+			"worked",
+			"Lender",
+			null,
+		),
+	];
+	const projected = projectNetwork(
+		{
+			nodes: ["party:a", "party:b", "party:c"].map(node),
+			edges,
+			referrals: [],
+		},
+		NOW,
+	);
+	const merged = (row: ReturnType<typeof edge>, detail: string) => ({
+		...row,
+		detail,
+	});
+	assert.deepEqual(projected.edges, [
+		merged(
+			edge(
+				"link:1",
+				"party:a",
+				"party:b",
+				"knows",
+				"Met at a later event",
+				"2026-01-03",
+			),
+			"Met at a later event\nMet at an event",
+		),
+		merged(
+			edge(
+				"introduction:1",
+				"party:a",
+				"party:c",
+				"introduced",
+				"Second note",
+				"2026-01-04",
+			),
+			"First note\nSecond note",
+		),
+		edges[6],
+		merged(
+			edge(
+				"link:6",
+				"party:b",
+				"party:c",
+				"can_introduce",
+				"Knows C well",
+				"2026-01-02",
+			),
+			"Knows C\nKnows C well",
+		),
+		edges[9],
+		edges[10],
+		edges[11],
+	]);
+	assert.deepEqual(
+		projected.suggestions.map(({ id, reason, detail }) => [id, reason, detail]),
+		[
+			["link:8", "Through A", "Through A"],
+			["link:6", "Knows C well", "Knows C\nKnows C well"],
+		],
+	);
+});
+
 const unread = "postgres://made-up@127.0.0.1:1/none";
 const get = async (
 	search: string,
@@ -300,7 +510,8 @@ test("the switched graph shows current owners and opens Home steps and notes", a
 			('old_system', '${id(401)}', '${lead}');
 		insert into party_role (party_id, role) values ('${copied}', 'client'),
 			('${vendor}', 'vendor'), ('${newClient}', 'client'), ('${blankVendor}', 'vendor'),
-			('${unconnectedVendor}', 'vendor'), ('${unconnectedClient}', 'client');
+			('${unconnectedVendor}', 'vendor'), ('${unconnectedClient}', 'client'),
+			('${vendor}', 'lender'), ('${vendor}', 'contractor');
 		insert into party_role (party_id, role, stage) values ('${lead}', 'lead', 'new'),
 			('${unconnectedLead}', 'lead', 'new');
 		insert into client (party_id, owner_user_id) values ('${copied}', '${introducer}');
@@ -336,6 +547,7 @@ test("the switched graph shows current owners and opens Home steps and notes", a
 			('${blankVendor}', '${lead}', 'can_introduce', 'Invalid source', null);
 		insert into party_link (party_id, other_party_id, kind, started_on, ended_on) values
 			('${linkFrom}', '${linkTo}', 'knows', current_date, current_date + 1),
+			('${linkTo}', '${linkFrom}', 'knows', current_date, null),
 			('${ended}', '${vendor}', 'knows', current_date - 1, current_date),
 			('${future}', '${vendor}', 'knows', current_date + 1, null),
 			('${invalidConnection}', '${blankVendor}', 'knows', null, null);
@@ -507,6 +719,24 @@ test("the switched graph shows current owners and opens Home steps and notes", a
 			null,
 		);
 	});
+	await t.test("vendor nodes name their first vendor category", () => {
+		assert.equal(node(`party:${vendor}`)?.vendor_type, "Contractor");
+		assert.equal(node(`party:${unconnectedVendor}`)?.vendor_type, null);
+		assert.equal(node(`party:${newClient}`)?.vendor_type, null);
+		assert.equal(node(`deal:${deal}`)?.vendor_type, undefined);
+	});
+	await t.test("duplicate links and introductions draw one edge", () => {
+		const between = (kind: string, a: string, b: string) =>
+			linksByKind(kind).filter(
+				(row) =>
+					[row.from, row.to].sort().join() ===
+					[`party:${a}`, `party:${b}`].sort().join(),
+			);
+		assert.equal(between("knows", linkFrom, linkTo).length, 1);
+		assert.partialDeepStrictEqual(between("introduced", vendor, copied), [
+			{ from: `party:${vendor}`, detail: "First referral\nInvalid deal" },
+		]);
+	});
 	await t.test(
 		"deal credits appear once per kind with all their details",
 		() => {
@@ -541,7 +771,7 @@ test("the switched graph shows current owners and opens Home steps and notes", a
 			const [plan] = plans;
 			assert.ok(plan);
 			assert.equal(result.nodes.length, nodes.length);
-			assert.equal(result.edges.length, edges.length);
+			assert.equal(projectNetwork(result, NOW).edges.length, edges.length);
 			assert.equal(result.referrals.length, referrals.length);
 			const repeatedLookups = [...planNodes(plan)].filter((node) => {
 				if (node["Node Type"] !== "Limit" || node["Actual Loops"] <= 1)

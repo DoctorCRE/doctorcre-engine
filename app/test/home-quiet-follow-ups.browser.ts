@@ -1,0 +1,205 @@
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import test, { after, before } from "node:test";
+import { buildArtifact } from "../scripts/artifact.mjs";
+import { temporaryDirectory } from "../scripts/temp-directory.mjs";
+import { chromium } from "./browser-harness.mjs";
+import { ownedFixtureServer } from "./fixture-probe.ts";
+
+let server: Awaited<ReturnType<typeof ownedFixtureServer>>;
+before(async () => {
+  const outDir = temporaryDirectory("home-quiet-follow-ups-");
+  await buildArtifact({ root: process.cwd(), outDir });
+  server = await ownedFixtureServer({ root: join(outDir, "site") });
+});
+after(() => server?.close());
+
+const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const step = {
+  item_id: `next_action:${id(1)}`,
+  card_id: `next_action:${id(1)}`,
+  source_type: "next_action",
+  source_id: id(1),
+  source_version: "1",
+  base_version: "1:0:inbox",
+  source_state: "needs_attention",
+  title: "Send the sample floor plan",
+  why: "The sample practice asked for it",
+  primary_action: "Mark done",
+  activity_at: "2026-11-24T15:00:00.000Z",
+  completed_at: null,
+  due_on: null,
+  hold_until: null,
+  snoozed_until: null,
+  disposition: "inbox",
+  section: "inbox",
+  unseen: false,
+  context_label: "Example Dental",
+  open_url: `/deals?deal=${id(99)}&focus=next-step&step=${id(1)}`,
+  deal_id: id(99),
+  kind_label: "Task",
+  action_id: id(1),
+  action_version: 1,
+  merged_source_ids: [id(1)],
+  waiting_version: 0,
+  waiting_on: null,
+  source_activity: null,
+  undo_completion: false,
+  returns_at: null,
+  waiting_reason: null,
+  days_late: null,
+  late_label: null,
+  tile: "reminders",
+};
+const email = {
+  ...step,
+  item_id: `suggestion:${id(2)}`,
+  card_id: `suggestion:${id(2)}`,
+  source_type: "email_proposal",
+  source_id: id(2),
+  title: "Send your reply to the sample practice",
+  action_id: null,
+  action_version: null,
+  deal_id: null,
+  open_url: null,
+  kind_label: "Suggestion",
+  primary_action: "Review suggestions",
+  tile: "inbox",
+  merged_source_ids: [id(2)],
+};
+const quiet = {
+  subject_type: "lead",
+  subject_id: id(3),
+  party_id: id(4),
+  name: "Demo Coastal Ortho",
+  owner: "joe",
+  last_contact_on: "2026-09-14",
+  last_contact_kind: "call",
+  last_contact_summary: "Talked through a second location",
+  days_overdue: 12,
+  due_on: "2026-11-13",
+  open_url: `/leads?lead=${id(3)}`,
+};
+const title = "You should follow up with Demo Coastal Ortho, it's been a while";
+
+async function openHome(browser: Awaited<ReturnType<typeof chromium.launch>>, width = 1440) {
+  const context = await browser.newContext({ viewport: { width, height: 900 }, timezoneId: "America/Chicago" });
+  const page = await context.newPage();
+  await page.clock.setFixedTime(new Date("2026-11-25T16:00:00Z"));
+  await page.addInitScript(() =>
+    localStorage.setItem("doctorcre.visual-preferences", JSON.stringify({ walkthroughSeen: { joe: true } })),
+  );
+  await page.route("**/auth/session", (route) =>
+    route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic" } }),
+  );
+  await page.route(
+    (url) => url.pathname === "/" && url.searchParams.get("mode") === "live",
+    async (route) => {
+      const response = await route.fetch();
+      const body = (await response.text()).replace("<html ", "<html data-home-today-from-engine ");
+      await route.fulfill({ response, body });
+    },
+  );
+  await page.route("**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6", (route) =>
+    route.fulfill({
+      json: {
+        ok: true,
+        schema_version: "home-inbox.v6",
+        home_mark_drop: true,
+        home_proposal_drop: true,
+        reminders: { count: 1, items: [step] },
+        inbox: { count: 1, items: [email] },
+        waiting: { count: 0, items: [] },
+        // The second row points off the App, so Home leaves it out.
+        quiet_follow_ups: [
+          quiet,
+          { ...quiet, subject_id: id(5), name: "Demo Offsite", open_url: "//elsewhere.example" },
+        ],
+      },
+    }),
+  );
+  await page.route("**/api/engine/home/today", (route) =>
+    route.fulfill({
+      json: {
+        ok: true,
+        schema_version: "home-today.v1",
+        today: "2026-11-25",
+        viewer: null,
+        meetings: { state: "ready", items: [] },
+      },
+    }),
+  );
+  await page.route("**/api/engine/weekly-reviews?week_of=2026-11-23", (route) =>
+    route.fulfill({ json: { items: [] } }),
+  );
+  await page.route("**/api/engine/calendar/critical-dates", (route) =>
+    route.fulfill({ json: { schema_version: "calendar-critical-dates.v1", critical_dates: [] } }),
+  );
+  await page.route("**/mcp", async (route) => {
+    const call = route.request().postDataJSON();
+    const payload =
+      call.params.name === "deal-room-board"
+        ? { board_from_engine: true, deals: [] }
+        : { schema_version: "lead-workspace.v1", generated_at: "2026-11-25T15:00:00Z", leads: [] };
+    await route.fulfill({
+      json: { jsonrpc: "2.0", id: call.id, result: { content: [{ type: "text", text: JSON.stringify(payload) }] } },
+    });
+  });
+  await page.goto(`${server.origin}/?mode=live`);
+  const region = page.getByRole("region", { name: "Your Moves", exact: true });
+  await region.waitFor();
+  await region.getByRole("button", { name: title }).waitFor();
+  return { page, region };
+}
+
+test("Home filters moves by All, Email and Tasks, and a quiet lead is a task", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const { page, region } = await openHome(browser);
+  const filters = region.getByRole("group", { name: "Filter Your Moves" }).getByRole("button");
+  assert.deepEqual(
+    (await filters.allTextContents()).map((text) => text.replace(/\s*\d+$/, "").trim()),
+    ["All", "Email", "Tasks"],
+  );
+  assert.equal(await region.getByRole("button", { name: /Demo Offsite/ }).count(), 0, "a malformed row stays out");
+  const rows = region.locator(".home-move-row .v2-row-title");
+  assert.equal(await rows.count(), 3);
+
+  await filters.filter({ hasText: "Tasks" }).click();
+  assert.deepEqual(await rows.allTextContents(), [
+    "You should follow up with Demo Coastal Ortho, it's been a while",
+    "Send the sample floor plan",
+  ]);
+  await filters.filter({ hasText: "Email" }).click();
+  assert.deepEqual(await rows.allTextContents(), ["Send your reply to the sample practice"]);
+  assert.equal(await page.locator('#appShellNavigation a[href="/updates"]').count(), 0, "Updates left the sidebar");
+});
+
+test("a quiet lead's pane shows the last contact, Open record in its header, and a written check-in for Doc", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const { page, region } = await openHome(browser);
+  await region.getByRole("button", { name: title }).click();
+  const pane = page.locator(".home-focus-host .v2-pane");
+  await pane.getByRole("heading", { name: title }).waitFor();
+  const facts = Object.fromEntries(
+    await pane
+      .locator(".v2-pane-facts dt")
+      .evaluateAll((terms) => terms.map((term) => [term.textContent, term.nextElementSibling?.textContent])),
+  );
+  assert.equal(facts["Last contact"], "Sep 14, 2026 · Call");
+  assert.equal(facts.Summary, "Talked through a second location");
+  assert.equal(facts.Due, "12 days late");
+
+  const band = pane.locator(".v2-pane-band");
+  assert.equal(await band.locator(".v2-segmented").count(), 0, "no Details and Doc switch beside inline Ask Doc");
+  const open = band.getByRole("link", { name: "Open record" });
+  assert.equal(await open.getAttribute("href"), quiet.open_url);
+  const [bandBox, openBox] = await Promise.all([band.boundingBox(), open.boundingBox()]);
+  assert.ok(bandBox && openBox);
+  assert.ok(
+    bandBox.x + bandBox.width - (openBox.x + openBox.width) <= 24,
+    "the only header control sits at the trailing edge",
+  );
+  assert.equal(await pane.getByRole("textbox", { name: "Ask Doc" }).inputValue(), "Want me to check in with an email?");
+});

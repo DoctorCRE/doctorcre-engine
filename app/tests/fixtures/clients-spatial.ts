@@ -51,7 +51,11 @@ export function clientsRead(url: string, state: ClientsState): string {
   const payload = directoryFixture(url) as unknown as Listing;
   // A card read and the typical directory answer as the synthetic directory does.
   if (state === "typical" || !payload.rows) return JSON.stringify(payload);
-  if (payload.tiles) payload.tiles = TILES[state];
+  // The second tiles read counts national account locations alone; here none share a practice type.
+  if (payload.tiles)
+    payload.tiles = new URL(url).searchParams.has("national_account")
+      ? { ...TILES[state], practice_types: [] }
+      : TILES[state];
   if (state === "heavy")
     for (const [n, row] of payload.rows.entries())
       if (n % 7 === 3) row.name = `${row.name} Family and Cosmetic Dentistry of the Emerald Coast`;

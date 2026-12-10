@@ -26,7 +26,8 @@ export interface RecordDetail {
   doc?: { render?: (body: HTMLElement) => void; proposal?: DocProposal };
   actions?: { primary?: RecordAction; secondary?: readonly RecordAction[] };
 }
-type PaneOptions = { record: RecordDetail; tab?: PaneTab; onClose(): void };
+/** A pane whose caller keeps Ask Doc under the details sets `docTab: false` and drops the Details and Doc switch. */
+type PaneOptions = { record: RecordDetail; tab?: PaneTab; docTab?: boolean; onClose(): void };
 
 function el<T extends keyof HTMLElementTagNameMap>(tag: T, attributes: { class: string }, text?: string) {
   const node = document.createElement(tag);
@@ -103,7 +104,7 @@ function renderDetails(record: RecordDetail) {
   return body;
 }
 
-function populatePane(container: HTMLElement, { record, tab = "details", onClose }: PaneOptions) {
+function populatePane(container: HTMLElement, { record, tab = "details", docTab = true, onClose }: PaneOptions) {
   const band = el("header", { class: "v2-pane-band" });
   const body = el("div", { class: "v2-pane-body" });
   const actions = el("footer", { class: "v2-pane-actions" });
@@ -125,17 +126,19 @@ function populatePane(container: HTMLElement, { record, tab = "details", onClose
     }
     body.scrollTop = 0;
   };
-  band.append(
-    segmented<PaneTab>({
-      label: "Record view",
-      options: [
-        { value: "details", label: "Details" },
-        { value: "doc", label: "Doc" },
-      ],
-      value: tab,
-      onChange: show,
-    }),
-  );
+  if (docTab)
+    band.append(
+      segmented<PaneTab>({
+        label: "Record view",
+        options: [
+          { value: "details", label: "Details" },
+          { value: "doc", label: "Doc" },
+        ],
+        value: tab,
+        onChange: show,
+      }),
+    );
+  else band.classList.add("v2-pane-band--controls");
   if (record.openHref) {
     const open = el("a", { class: "v2-btn v2-btn--quiet" }, "Open");
     open.href = record.openHref;
@@ -152,7 +155,7 @@ function populatePane(container: HTMLElement, { record, tab = "details", onClose
   }
   container.setAttribute("aria-label", record.title);
   container.replaceChildren(band, body, actions);
-  show(tab);
+  show(docTab ? tab : "details");
 }
 
 export function pane(options: PaneOptions): HTMLElement {

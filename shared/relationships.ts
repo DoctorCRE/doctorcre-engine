@@ -19,6 +19,7 @@ export type RelationshipNode = {
 	city?: string | null;
 	company_name?: string | null;
 	outcome?: string | null;
+	vendor_type?: string | null;
 };
 
 export type RelationshipEdge = {

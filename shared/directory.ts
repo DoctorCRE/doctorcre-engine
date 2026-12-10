@@ -68,6 +68,39 @@ type DirectoryRow = DirectoryIdentity & {
 	owned_by_viewer: boolean | null;
 	updated_at: string | null;
 };
+export type ClientTileGroup =
+	| "chiropractic"
+	| "dental"
+	| "medical"
+	| "wellness"
+	| "veterinary"
+	| "optometry"
+	| "national";
+// Checked in order, so a pediatric dentist is dental and functional medicine is wellness.
+const TILE_GROUPS: [ClientTileGroup, RegExp][] = [
+	["chiropractic", /\bchiro/],
+	["dental", /\bdent|orthodont|endodont|periodont|prosthodont|oral surgery/],
+	["veterinary", /\bvet/],
+	["optometry", /\boptometr|\boptical/],
+	[
+		"wellness",
+		/wellness|med ?spa|aesthetic|longevity|functional|iv therapy|fitness/,
+	],
+	[
+		"medical",
+		/medic|health|clinic|physician|dermatolog|primary care|therapy|wound|urgent care|cardiolog|orthop|podiatr|\bent\b|pediatric|ob\/?gyn|ophthalmolog|nephrolog/,
+	],
+];
+
+export function clientTileGroupOf(
+	isNationalAccount: boolean,
+	vertical: string | null,
+	specialty: string | null,
+): ClientTileGroup | null {
+	if (isNationalAccount) return "national";
+	const practice = (vertical?.trim() || specialty?.trim() || "").toLowerCase();
+	return TILE_GROUPS.find(([, pattern]) => pattern.test(practice))?.[0] ?? null;
+}
 export type ClientDirectoryRow = DirectoryRow & {
 	recorded_status: string | null;
 	recorded_status_label: string | null;
@@ -79,6 +112,8 @@ export type ClientDirectoryRow = DirectoryRow & {
 	deal_type?: string | null;
 	last_deal_at?: string | null;
 	active_deals?: DirectoryIdentity[];
+	is_national_account?: boolean;
+	client_tile_group?: ClientTileGroup | null;
 };
 export type VendorDirectoryRow = DirectoryRow & {
 	recorded_category: string | null;

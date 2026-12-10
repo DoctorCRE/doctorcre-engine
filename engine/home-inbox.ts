@@ -5,6 +5,7 @@ import type {
 	HomeDashboard,
 	HomeDashboardCard,
 	HomeInbox,
+	HomeQuietFollowUp,
 } from "../shared/home.ts";
 import {
 	answerNextRead,
@@ -56,6 +57,7 @@ import {
 	stepTargetFields,
 } from "./home-steps.ts";
 import { readAgendaPreps } from "./home-today.ts";
+import { partnerQuietFollowUps } from "./leads/quiet-follow-ups.ts";
 import type { DB } from "./next-database.d.ts";
 import { ordinarySharedStep, repeatUndoEligible } from "./next-steps.ts";
 import { type OldRecordNames, readOldRecordNames } from "./old-record-names.ts";
@@ -63,6 +65,7 @@ import type { DatabaseEnv } from "./reader.ts";
 import { isUuid } from "./request-shape.ts";
 
 const LIMIT = 1000;
+const QUIET_LIMIT = 10;
 
 interface Step extends HomeStep, HomeStepTarget {
 	id: string;
@@ -652,6 +655,11 @@ async function readHomeMailCards(
 	});
 }
 
+const quietFollowUpsColumn = (view: HomeView, userId: string) =>
+	view === "home-inbox.v6"
+		? sql`(${partnerQuietFollowUps(userId, QUIET_LIMIT)})`
+		: sql`'[]'::jsonb`;
+
 async function readInboxSnapshot(
 	db: Transaction<DB>,
 	userId: string,
@@ -671,6 +679,7 @@ async function readInboxSnapshot(
 		draft_deliveries: DraftDelivery[];
 		attention: ReleasedAttentionItem[];
 		agenda: unknown;
+		quiet_follow_ups: Omit<HomeQuietFollowUp, "open_url">[];
 	}>`
 		with visible_steps as materialized (
 			select s.*,
@@ -751,7 +760,8 @@ async function readInboxSnapshot(
 				view === "home-inbox.v6"
 					? sql`(select a.snapshot from calendar_agenda a where a.user_id = ${userId}::uuid)`
 					: sql`null`
-			} as agenda
+			} as agenda,
+			${quietFollowUpsColumn(view, userId)} as quiet_follow_ups
 	`.execute(db);
 	const today = bundle?.today ?? "";
 	const rows = bundle?.steps ?? [];
@@ -893,16 +903,32 @@ async function readInboxSnapshot(
 			b.activity_at.localeCompare(a.activity_at) ||
 			a.item_id.localeCompare(b.item_id),
 	);
-	return { items, attention, today, stepRows: rows, preps: preps.briefs };
+	return {
+		items,
+		attention,
+		today,
+		stepRows: rows,
+		preps: preps.briefs,
+		quiet: (bundle?.quiet_follow_ups ?? []).map(quietFollowUp),
+	};
 }
+
+const quietFollowUp = (
+	row: Omit<HomeQuietFollowUp, "open_url">,
+): HomeQuietFollowUp => ({
+	...row,
+	open_url:
+		row.subject_type === "lead"
+			? `/leads?lead=${encodeURIComponent(row.subject_id)}`
+			: `/relationships?node=party:${encodeURIComponent(row.party_id)}`,
+});
 
 export async function readHomeInbox(
 	...args: Parameters<typeof readInboxSnapshot>
 ) {
 	const [, , view] = args;
-	const { items, attention, today, stepRows, preps } = await readInboxSnapshot(
-		...args,
-	);
+	const { items, attention, today, stepRows, preps, quiet } =
+		await readInboxSnapshot(...args);
 	const contract = {
 		ok: true,
 		home_mark_drop: true,
@@ -924,6 +950,7 @@ export async function readHomeInbox(
 			schema_version: view,
 			attention_sweep: attentionSweepCard(attention),
 			meeting_preps: preps,
+			quiet_follow_ups: quiet,
 			reminders: group(open.filter((card) => card.tile === "reminders")),
 			inbox: group(open.filter((card) => card.tile === "inbox")),
 			waiting,

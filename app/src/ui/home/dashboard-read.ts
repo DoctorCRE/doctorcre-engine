@@ -1,4 +1,4 @@
-import type { HomeCardGroup, HomeDashboardCard } from "../../../../shared/home.ts";
+import type { HomeCardGroup, HomeDashboardCard, HomeQuietFollowUp, MeetingPrepBrief } from "../../../../shared/home.ts";
 import { reportAppFailure } from "../failure-report.ts";
 import { saveStepItemProgress } from "../step-item-progress.ts";
 import {
@@ -15,7 +15,7 @@ import {
   parseAskReceipt,
   parseCoveredCard,
   parseEngineDashboardCard,
-} from "./inbox";
+} from "./inbox.tsx";
 
 const dashboardTiles: readonly HomeTileName[] = ["reminders", "inbox", "waiting"];
 type DashboardCard = Record<string, unknown> & HomeDashboardCard;
@@ -76,11 +76,114 @@ export async function readDashboardGroups(signal: AbortSignal, cover?: "other") 
     ...answer,
     cover: answer.cover,
     attention_sweep: cover ? undefined : answer.attention_sweep,
+    quiet_follow_ups: answer.quiet_follow_ups,
+    meeting_preps: answer.meeting_preps,
     reminders,
     inbox,
     waiting,
   };
 }
+
+const dayPattern = /^\d{4}-\d{2}-\d{2}$/;
+const contactKinds = ["meeting", "call", "email"] as const;
+const text = (value: unknown): value is string => typeof value === "string" && Boolean(value.trim());
+const textOrNull = (value: unknown): value is string | null => value === null || text(value);
+const day = (value: unknown): value is string => typeof value === "string" && dayPattern.test(value);
+
+/** A quiet lead or vendor from the Engine, or null when the row is malformed. An unknown contact kind reads as none. */
+function quietFollowUp(row: unknown): HomeQuietFollowUp | null {
+  if (
+    !object(row) ||
+    (row.subject_type !== "lead" && row.subject_type !== "vendor") ||
+    !text(row.subject_id) ||
+    !text(row.party_id) ||
+    !text(row.name) ||
+    !textOrNull(row.owner) ||
+    !(row.last_contact_on === null || day(row.last_contact_on)) ||
+    !textOrNull(row.last_contact_summary) ||
+    typeof row.days_overdue !== "number" ||
+    !Number.isSafeInteger(row.days_overdue) ||
+    !day(row.due_on) ||
+    typeof row.open_url !== "string" ||
+    !/^\/(?!\/)/.test(row.open_url)
+  )
+    return null;
+  return {
+    subject_type: row.subject_type,
+    subject_id: row.subject_id,
+    party_id: row.party_id,
+    name: row.name,
+    owner: row.owner,
+    last_contact_on: row.last_contact_on,
+    last_contact_kind: contactKinds.find((kind) => kind === row.last_contact_kind) ?? null,
+    last_contact_summary: row.last_contact_summary,
+    days_overdue: row.days_overdue,
+    due_on: row.due_on,
+    open_url: row.open_url,
+  };
+}
+
+/** Quiet leads and vendors arrive on the same read; an older Engine omits them, and a malformed row is left out. */
+const quietFollowUps = (rows: unknown) => (Array.isArray(rows) ? rows.flatMap((row) => quietFollowUp(row) ?? []) : []);
+
+const instant = (value: unknown): value is string =>
+  typeof value === "string" &&
+  /^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:?\d{2})$/.test(value) &&
+  Number.isFinite(Date.parse(value));
+
+function calendarDay(value: unknown): value is string {
+  if (!day(value)) return false;
+  const at = Date.parse(value);
+  return Number.isFinite(at) && new Date(at).toISOString().slice(0, 10) === value;
+}
+
+const allRows = (rows: unknown, valid: (row: Record<string, unknown>) => boolean) =>
+  Array.isArray(rows) && rows.every((row: unknown) => object(row) && valid(row));
+
+function isMeetingPrep(row: unknown): row is MeetingPrepBrief {
+  return (
+    object(row) &&
+    text(row.meeting_id) &&
+    text(row.subject) &&
+    instant(row.start_at) &&
+    instant(row.end_at) &&
+    Date.parse(row.end_at) >= Date.parse(row.start_at) &&
+    textOrNull(row.location) &&
+    text(row.day_label) &&
+    allRows(
+      row.attendees,
+      ({ name, email, role }) => textOrNull(name) && text(email) && (role === "organizer" || role === "attendee"),
+    ) &&
+    text(row.deal_id) &&
+    text(row.deal_name) &&
+    textOrNull(row.phase) &&
+    textOrNull(row.client_name) &&
+    text(row.summary) &&
+    allRows(
+      row.recent_events,
+      ({ kind, title, at }) =>
+        text(title) && (kind === "tour" ? calendarDay(at) || instant(at) : kind === "meeting" && instant(at)),
+    ) &&
+    allRows(
+      row.recent_emails,
+      ({ activity_id, subject, at, summary }) =>
+        text(activity_id) && typeof subject === "string" && instant(at) && textOrNull(summary),
+    ) &&
+    allRows(
+      row.recent_notes,
+      ({ activity_id, kind, at, text: note }) =>
+        text(activity_id) && (kind === "note" || kind === "call") && instant(at) && text(note),
+    ) &&
+    allRows(
+      row.properties,
+      ({ property_id, address, name }) =>
+        text(property_id) && typeof address === "string" && textOrNull(name) && (text(address) || text(name)),
+    ) &&
+    allRows(row.talking_points, ({ step_id, what, due_on }) => text(step_id) && text(what) && calendarDay(due_on))
+  );
+}
+
+const meetingPreps = (rows: unknown): MeetingPrepBrief[] => (Array.isArray(rows) ? rows.filter(isMeetingPrep) : []);
 
 export async function readDashboard(signal: AbortSignal): Promise<DashboardSnapshot> {
   const [groups, automatic] = await Promise.all([
@@ -96,7 +199,13 @@ export async function readDashboard(signal: AbortSignal): Promise<DashboardSnaps
       return { ...parsed, dashboard_tile: tile };
     }),
   );
-  return { grouped: true, engine_marks: true, items: [...items, ...automatic] };
+  return {
+    grouped: true,
+    engine_marks: true,
+    items: [...items, ...automatic],
+    quiet_follow_ups: quietFollowUps(groups.quiet_follow_ups),
+    meeting_preps: meetingPreps(groups.meeting_preps),
+  };
 }
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;

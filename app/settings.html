@@ -13,7 +13,6 @@
   <link rel="stylesheet" href="/css/tokens.css">
   <link rel="stylesheet" href="/css/primitives.css">
   <link rel="stylesheet" href="/css/system.css">
-  <link rel="stylesheet" href="/css/notifications.css">
   <link rel="stylesheet" href="/css/app-shell.css">
   <link rel="stylesheet" href="/css/settings.css">
   <link rel="stylesheet" href="/css/date-reminder-settings.css">
@@ -24,7 +23,7 @@
 
   <main id="main" class="shell settings">
     <h1 data-layout-slot="title">Settings</h1>
-    <nav class="settings-nav" aria-label="Settings sections" data-layout-slot="tabs">
+    <nav class="settings-nav" aria-label="Settings sections" data-layout-slot="actions">
       <a class="v2-tab" href="#app-status">App status</a>
       <a class="v2-tab" href="#openOn">General</a>
       <a class="v2-tab" href="#quietHoursBlock">Notifications</a>
@@ -73,11 +72,11 @@
           </div>
           <form class="pref-form" id="prefForm" novalidate hidden>
             <label class="setting-row" for="deviceOptIn">
-              <span class="setting-text"><span class="setting-name" id="deviceOptInName">Device push</span><span class="setting-hint" id="deviceOptInHint">Send a device push when something is addressed to me</span></span>
+              <span class="setting-text"><span class="setting-name" id="deviceOptInName">Device push</span><span class="setting-hint" id="deviceOptInHint">Pushes anything addressed to me · Waits for Save preferences</span></span>
               <input id="deviceOptIn" class="setting-switch" type="checkbox" role="switch" aria-labelledby="deviceOptInName" aria-describedby="deviceOptInHint">
             </label>
             <div class="setting-row" role="group" aria-labelledby="quietHoursName">
-              <span class="setting-text"><span class="setting-name" id="quietHoursName">Quiet hours</span><span class="setting-hint" id="quietHoursHint">Device pushes wait until quiet hours end · e.g. 10:00 PM to 7:00 AM</span></span>
+              <span class="setting-text"><span class="setting-name" id="quietHoursName">Quiet hours</span><span class="setting-hint" id="quietHoursHint">Pushes wait until they end · e.g. 10:00 PM to 7:00 AM</span></span>
               <span class="quiet-range">
                 <label class="sr-only" for="quietStart">Quiet hours start</label><input class="v2-field" id="quietStart" type="text" autocomplete="off" placeholder="Not set" aria-describedby="quietHoursHint">
                 <span aria-hidden="true">to</span>

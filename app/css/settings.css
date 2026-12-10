@@ -1,21 +1,33 @@
 /* Settings: the v2 skeleton. The band holds jump links to each section; the sheet holds one calm 720px column of
  * sections on hairline seams. Each row puts the setting's name and hint on the left and its control on the right. */
 
+.caption { margin: 0; color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); }
+.btn { min-block-size: var(--touch); }
+.state-block[data-state="ready"] { display: none; }
+.mono { font-family: var(--font-mono); overflow-wrap: anywhere; }
+
+body:has(#main.settings) { --settings-column-width: 720px; }
 body:has(#main.settings) #appMainSlot { overflow: auto; scroll-padding-block: var(--space-4); }
-/* The column starts on the title's left edge, the same axis as the band's tabs, as on every other screen. */
-.settings-panes { display: grid; align-content: start; max-inline-size: 720px; }
+.settings-panes { display: grid; align-content: start; inline-size: 100%; max-inline-size: var(--settings-column-width); margin-inline: auto; }
 .settings-pane { display: grid; align-content: start; min-inline-size: 0; }
 .settings-pane > :empty, .settings-pane:empty { display: none; }
 /* An island that could not load leaves a bare sentence; it keeps the sections' inset. */
 :is(.settings-pane, #dateReminderSettings):not(:empty, :has(> *)) { padding-block: var(--space-4); color: var(--fg-2); }
 #dateReminderSettings:not(:empty) { display: grid; }
 
-/* The band: one row of jump links that slides sideways, listing only the sections this sign-in shows. */
-/* The band keeps the links' full width so it scrolls to the last one, with room for its focus ring at either end. */
-.app-layout-tabs > .settings-nav[data-layout-slot] { display: flex; flex: none; gap: var(--space-1); min-inline-size: max-content; padding-inline: 2px; }
+/* The jump links sit on the title's row, as every screen's tabs do, listing only the sections this sign-in shows; the
+ * row below the title is not drawn. A sign-in with more links than fit slides them sideways. */
+#appTopbar:has(.settings-nav) { gap: var(--space-5); }
+@media (min-width: 761px) and (pointer: fine), (min-width: 1024px) {
+  #appTopbar:has(.settings-nav) { padding-inline-start: max(var(--space-5), calc((100% - var(--settings-column-width)) / 2)); }
+}
+#appActionsSlot:has(> .settings-nav) { flex: 1; margin: 0; }
+#appSheet:has(.settings-nav) > .app-layout-tabbar { display: none; }
+#appLayout > #appSheet:has(.settings-nav) { grid-template-rows: var(--topbar-height) minmax(0, 1fr) 24px; }
+.settings-nav[data-layout-slot] { display: flex; flex: 1; align-items: center; gap: var(--space-1); min-inline-size: 0; overflow-x: auto; scrollbar-width: none; padding: 2px; }
 .settings-nav .v2-tab { flex: none; white-space: nowrap; scroll-margin-inline: var(--space-1); }
-/* The band scrolls sideways and clips, so each link draws its ring inside its own edge; this outranks the shell's outside ring. */
-.app-layout-tabs > .settings-nav .v2-tab:focus-visible { outline-offset: -2px; }
+/* The links slide sideways and clip, so each draws its ring inside its own edge; this outranks the shell's outside ring. */
+#appActionsSlot > .settings-nav .v2-tab:focus-visible { outline-offset: -2px; }
 body:has(#dateReminderSettings:empty) .settings-nav a[href="#dateReminderSettings"],
 body:has(#signIns:empty) .settings-nav a[href="#signIns"],
 body:has(#claudeConnections:empty) .settings-nav a[href="#claudeConnections"],
@@ -49,6 +61,7 @@ body:not(:has(#docApprovals)) .settings-nav a[href="#docApprovals"] { display: n
 
 .setting-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-5); min-block-size: 44px; padding: var(--space-2) 0; }
 .setting-row + .setting-row { border-block-start: 1px solid var(--line-1); }
+#openOn > .setting-row ~ .setting-row { border-block-start: 1px solid var(--line-1); }
 label.setting-row { cursor: pointer; }
 .setting-text { display: grid; gap: 2px; flex: 1 1 12rem; min-inline-size: 0; }
 .setting-name { color: var(--fg-1); font-weight: var(--font-weight-medium); }
@@ -77,46 +90,59 @@ label.setting-row { cursor: pointer; }
 .settings :is(input, select, textarea):disabled { border-color: var(--line-2); background-color: transparent; color: var(--fg-4); }
 .settings [aria-invalid="true"] { border-color: var(--danger); }
 
-/* A switch: neutral when off, primary text colour when on. The orange stays with the decision button. */
+/* A switch: neutral when off, primary text colour when on. The orange stays with the decision button. The control is
+ * the tap target; its track is drawn inside it, so a touch screen gets a 44px target around a switch of the same shape. */
 .setting-switch {
   --switch-width: 36px;
   --switch-height: 20px;
   --thumb: 14px;
+  --reach-inline: 0px;
+  --reach-block: 0px;
   appearance: none;
   position: relative;
   flex: none;
   box-sizing: border-box;
-  inline-size: var(--switch-width);
-  min-inline-size: var(--switch-width);
-  block-size: var(--switch-height);
-  min-block-size: var(--switch-height);
+  inline-size: calc(var(--switch-width) + 2 * var(--reach-inline));
+  min-inline-size: calc(var(--switch-width) + 2 * var(--reach-inline));
+  block-size: calc(var(--switch-height) + 2 * var(--reach-block));
+  min-block-size: calc(var(--switch-height) + 2 * var(--reach-block));
   margin: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.setting-switch::before {
+  content: "";
+  position: absolute;
+  inset: var(--reach-block) var(--reach-inline);
+  box-sizing: border-box;
   border: 1px solid var(--ring);
   border-radius: var(--radius-round);
   background-color: var(--fill);
-  cursor: pointer;
   transition: background-color var(--duration-hover) var(--ease-out), border-color var(--duration-hover) var(--ease-out);
 }
-/* A touch screen gets the full 44px target around a drawn 28px switch. */
 @media (pointer: coarse) {
-  .setting-switch { --switch-width: 52px; --switch-height: 32px; --thumb: 24px; margin-block: 6px; }
-  .setting-switch::before { content: ""; position: absolute; inset: -7px 0; }
+  .setting-switch { --switch-width: 38px; --switch-height: 22px; --thumb: 16px; --reach-inline: 3px; --reach-block: 11px; }
 }
 .setting-switch::after {
   content: "";
   position: absolute;
-  inset-block-start: calc((var(--switch-height) - 2px - var(--thumb)) / 2);
-  inset-inline-start: calc((var(--switch-height) - 2px - var(--thumb)) / 2);
+  inset-block-start: calc(var(--reach-block) + (var(--switch-height) - var(--thumb)) / 2);
+  inset-inline-start: calc(var(--reach-inline) + (var(--switch-height) - var(--thumb)) / 2);
   inline-size: var(--thumb);
   block-size: var(--thumb);
   border-radius: var(--radius-round);
   background-color: var(--fg-2);
   transition: transform var(--duration-hover) var(--ease-out);
 }
-.setting-switch:checked { border-color: var(--fg-1); background-color: var(--fg-1); }
+.setting-switch:checked::before { border-color: var(--fg-1); background-color: var(--fg-1); }
 .setting-switch:checked::after { background-color: var(--bg-sheet); transform: translateX(calc(var(--switch-width) - var(--switch-height))); }
-.setting-switch:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.setting-switch:disabled { border-color: var(--line-2); cursor: default; }
+.setting-switch:active::before { border-color: var(--ring-on-state); }
+/* The ring follows the drawn track, not the wider tap target around it. */
+.setting-switch:focus-visible { outline: none; }
+.setting-switch:focus-visible::before { outline: 2px solid var(--focus); outline-offset: 2px; }
+.setting-switch:disabled { cursor: default; }
+.setting-switch:disabled::before { border-color: var(--line-2); }
 .setting-switch:disabled::after { background-color: var(--fg-4); }
 
 .quiet-range { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--fg-2); font-size: var(--font-size-small); }
@@ -164,21 +190,19 @@ label.setting-row { cursor: pointer; }
 @media (max-width: 559px) {
   .pref-summary { flex-basis: 100%; }
 }
-/* On a phone the links outrun the band: its trailing edge fades into the sheet while more wait to the side, and the
-   strip ends in room past the last link, so at the end of the scroll the fade rests on empty band and no name reads
-   as cut. A blurred shadow draws the fade; the sheet allows no gradients. */
+/* On a phone the title keeps its 52px line beside the pinned search and account buttons, and the links take a full line
+   under it at the small size, so the four usual sections fit 390px whole; more slide a whole link at a time. */
 @media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
-  .app-layout-tabs > .settings-nav[data-layout-slot] { padding-inline-end: var(--space-7); }
-  body:has(#main.settings) .app-layout-tabbar { position: relative; }
-  body:has(#main.settings) .app-layout-tabbar::after {
-    content: "";
-    position: absolute;
-    z-index: 1;
-    inset-block: 0;
-    inset-inline-end: var(--space-6);
-    inline-size: 0;
-    box-shadow: 0 0 var(--space-5) var(--space-4) var(--bg-sheet);
-    clip-path: inset(0 calc(0px - var(--space-7)));
-    pointer-events: none;
+  #appLayout > #appSheet:has(.settings-nav) { grid-template-rows: auto minmax(0, 1fr) 24px; }
+  #appTopbar:has(.settings-nav) { flex-wrap: wrap; row-gap: 0; padding-block-end: var(--space-1); }
+  #appTopbar:has(.settings-nav) > .app-layout-title { line-height: var(--mobile-topbar-height); }
+  .app-layout-main:has(> #main.settings) { padding-inline: var(--space-4); }
+  /* The links' line runs under the pinned buttons too, so it takes the reserved room back as width. */
+  #appActionsSlot:has(> .settings-nav) {
+    flex-basis: calc(100% + var(--topbar-reserve) - var(--space-4));
+    margin-inline-end: calc(var(--space-4) - var(--topbar-reserve));
   }
+  .settings-nav[data-layout-slot] { gap: 0; padding-inline: 0; scroll-snap-type: x proximity; font-size: var(--font-size-small); line-height: var(--line-height-small); }
+  .settings-nav .v2-tab { padding-inline: var(--space-2); scroll-snap-align: start; }
+  html:has(#main.settings) { scroll-padding-block-start: calc(var(--mobile-topbar-height) + var(--touch) + var(--space-2)); }
 }

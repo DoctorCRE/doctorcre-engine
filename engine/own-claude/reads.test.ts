@@ -22,6 +22,8 @@ const privateMail = id(8);
 const meeting = id(9);
 const absentEmail = id(10);
 const emptyBody = id(11);
+const contact = id(12);
+const listingAgent = id(13);
 const mcpResult = z.object({
 	result: z.object({
 		structuredContent: z.record(z.string(), z.unknown()),
@@ -45,20 +47,33 @@ test("Own Claude serves the signed-in read projections and exact filed text in b
 		insert into party (id, kind, name) values
 			('${joe}', 'person', 'Example Joe'), ('${dell}', 'person', 'Example Dell'),
 			('${client}', 'company', 'Example Cedar'),
+			('${contact}', 'person', 'Example Willow'), ('${listingAgent}', 'person', 'Example Alder'),
 			('${id(22)}', 'company', 'Example closed');
 		insert into app_user (id, slug, is_account_partner) values ('${joe}', 'joe', true), ('${dell}', 'dell', true);
-		insert into role (slug, label) values ('client', 'Client');
+		insert into role (slug, label) values ('client', 'Client'),
+			('client_contact', 'Client contact'), ('listing_agent', 'Listing agent'), ('market_agent', 'Market agent');
 		insert into how_found (slug, label) values ('referral', 'Referral');
 		update party set how_found = 'referral' where id = '${client}';
 		insert into party_role (party_id, role) values ('${client}', 'client');
 		insert into client (party_id) values ('${client}');
 		insert into party_email (party_id, address, label) values ('${client}', 'cedar@example.test', 'work');
+		insert into party_email (party_id, address, label, is_primary) values
+			('${contact}', 'willow@example.test', 'work', true), ('${contact}', 'aaa@example.test', 'personal', false),
+			('${listingAgent}', 'alt-alder@example.test', 'personal', false),
+			('${listingAgent}', 'alder@example.test', 'work', false);
+		insert into party_phone (party_id, number, label, is_primary) values
+			('${contact}', '+14045550131', 'work', true), ('${contact}', '+14045550100', 'home', false),
+			('${listingAgent}', '+14045550192', 'home', false),
+			('${listingAgent}', '+14045550132', 'work', false);
 		insert into deal (id, name, owner_user_id) values
 			('${deal}', 'Example Cedar Suite', '${joe}'),
 			('${id(21)}', 'Linked office', '${dell}'),
 			('${id(22)}', 'Example closed', '${joe}'),
 			('${id(23)}', 'Example lost', '${joe}');
 		insert into deal_party (deal_id, party_id, role) select id, '${client}', 'client' from deal;
+		insert into deal_party (deal_id, party_id, role) values
+			('${deal}', '${listingAgent}', 'listing_agent'), ('${deal}', '${contact}', 'client_contact'),
+			('${deal}', '${dell}', 'market_agent');
 		insert into phase (slug, label) values ('research', 'Research'), ('closed', 'Closed') on conflict do nothing;
 		insert into deal_phase_change (deal_id, phase, happened_at) values ('${deal}', 'closed', '2026-01-01'), ('${id(22)}', 'closed', '2026-01-01'), ('${id(21)}', 'research', '2026-01-01');
 		insert into imported_deal_board (deal_id, phase, outcome) values ('${id(23)}', 'research', 'lost');
@@ -304,6 +319,30 @@ test("Own Claude serves the signed-in read projections and exact filed text in b
 				);
 			}
 			const detail = await invoke("get_deal", { deal_id: deal });
+			assert.deepEqual(detail.client, { id: client, name: "Example Cedar" });
+			assert.deepEqual(detail.participants, [
+				{
+					id: contact,
+					role: "client_contact",
+					name: "Example Willow",
+					email: "willow@example.test",
+					phone: "+14045550131",
+				},
+				{
+					id: listingAgent,
+					role: "listing_agent",
+					name: "Example Alder",
+					email: "alder@example.test",
+					phone: "+14045550132",
+				},
+				{
+					id: dell,
+					role: "market_agent",
+					name: "Example Dell",
+					email: null,
+					phone: null,
+				},
+			]);
 			assert.partialDeepStrictEqual(detail.current_step, { id: id(31) });
 			z.object({ version: z.number().positive() }).parse(detail.current_step);
 			assert.ok(Array.isArray(detail.critical_dates));

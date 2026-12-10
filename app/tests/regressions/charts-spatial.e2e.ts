@@ -175,32 +175,6 @@ for (const [theme, assist] of [
     await expect(browser.locator('#chartMarket [aria-pressed="true"]')).toBeVisible();
     await settled(browser);
     const market = await chartsContrast(browser);
-    // Keyboard focus on the open page tab draws the focus ring, not the tab's own edge.
-    await browser.locator('.page-views a:not([aria-current="page"])').focus();
-    await browser.keyboard.press("Tab");
-    await settled(browser);
-    const tab = await browser.evaluate(() => {
-      const focused = document.activeElement;
-      const style = focused && getComputedStyle(focused);
-      const ring = getComputedStyle(document.documentElement);
-      return {
-        current: focused?.getAttribute("aria-current") ?? null,
-        visible: focused?.matches(":focus-visible") ?? false,
-        style: style?.outlineStyle ?? "",
-        width: style?.outlineWidth ?? "",
-        expectedWidth: ring.getPropertyValue("--focus-width").trim(),
-        edgeColor: focused ? getComputedStyle(focused, "::after").borderTopColor : "",
-        ringColor: style?.outlineColor ?? "",
-      };
-    });
-    expect(tab, JSON.stringify(tab)).toMatchObject({
-      current: "page",
-      visible: true,
-      style: "solid",
-      width: tab.expectedWidth,
-    });
-    expect(tab.ringColor).not.toEqual(tab.edgeColor);
-    const focusedTab = await chartsContrast(browser);
     if (!(await isPhone(browser))) {
       await browser.setViewport({ width: 1024, height: 768 });
       await app.open(chartsPath);
@@ -251,9 +225,9 @@ for (const [theme, assist] of [
     );
     await settled(browser);
     const failed = await chartsContrast(browser);
-    const text = [...sliced.text, ...market.text, ...focusedTab.text, ...failed.text];
-    const marks = [...sliced.marks, ...market.marks, ...focusedTab.marks, ...failed.marks];
-    const measured = [...sliced.measured, ...market.measured, ...focusedTab.measured, ...failed.measured];
+    const text = [...sliced.text, ...market.text, ...failed.text];
+    const marks = [...sliced.marks, ...market.marks, ...failed.marks];
+    const measured = [...sliced.measured, ...market.measured, ...failed.measured];
     expect(text, "text under 4.5:1").toEqual([]);
     expect(marks, "bars, edges, chosen marks, fold cues and focus under 3:1").toEqual([]);
     // Below 480px the bar column gives way to the counts, so only a wider screen draws bars.
@@ -266,7 +240,6 @@ for (const [theme, assist] of [
         "field edge",
         "chosen market",
         "focus ring",
-        "page tab",
         "refresh edge",
       ]),
     );
@@ -506,7 +479,7 @@ function chartsPhone(browser: Browser) {
     // The surface's own controls are full 44px targets both ways below a computer's width; the shell's are under a finger.
     const controls = [
       ...document.querySelectorAll(
-        `.charts-surface :is(button, a, summary, input, select)${coarse ? ", .page-views a, #appTopbar :is(a, button), .app-layout-bottom :is(a, button)" : ""}`,
+        `.charts-surface :is(button, a, summary, input, select)${coarse ? ", #appTopbar :is(a, button), .app-layout-bottom :is(a, button)" : ""}`,
       ),
     ].filter(visible);
     const scroll = document.querySelector(".charts-fit .chart-scroll");
@@ -564,7 +537,7 @@ function chartsContrast(browser: Browser) {
       return ((high ?? 0) + 0.05) / ((low ?? 0) + 0.05);
     };
     const shadowColor = (value: string) => value.match(/rgba?\([^)]*\)/)?.[0] ?? "transparent";
-    const roots = [document.querySelector(".charts-surface"), document.querySelector(".page-views")];
+    const roots = [document.querySelector(".charts-surface")];
     const text = roots
       .flatMap((root) => [...(root?.querySelectorAll("*") ?? [])])
       .filter(
@@ -624,8 +597,6 @@ function chartsContrast(browser: Browser) {
         getComputedStyle(focused).outlineColor,
         focused.id === "chartCoverage" ? focused : undefined,
       );
-    const tab = document.querySelector('.page-views a[aria-current="page"]');
-    if (tab) edge("page tab", tab, getComputedStyle(tab, "::after"));
     return { text, marks, measured: [...new Set(measured)] };
   });
 }

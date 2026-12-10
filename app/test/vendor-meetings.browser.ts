@@ -339,13 +339,13 @@ test("possible meetings show Central times and a short partial-calendar warning"
     assert.equal(await section.getByText(note, { exact: true }).count(), 0);
 });
 
-test("the All tab restores the table and People worth meeting keeps its search", async (t) => {
+test("the Categories tab restores the tiles and People worth meeting keeps its search", async (t) => {
   const { page, section } = await setup(t, 390);
   const search = section.getByRole("searchbox");
   await search.fill("Ada");
   await section.getByText("A verified office is needed", { exact: true }).waitFor();
-  await page.locator(".v2-tab", { hasText: /^All$/ }).click();
-  await page.locator(".record-row").first().waitFor();
+  await page.locator(".v2-tab", { hasText: /^Categories$/ }).click();
+  await page.locator('#vendorTiles [data-tile="all"]').waitFor();
   assert.equal(await section.isVisible(), false);
   await page.getByRole("button", { name: "People worth meeting", exact: true }).focus();
   await page.keyboard.press("Enter");

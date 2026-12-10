@@ -51,6 +51,14 @@ export function dom(document: Document) {
   };
 }
 
+export function revealHorizontalChild(bar: HTMLElement, child: HTMLElement | null, gap = 0): void {
+  if (!child || bar.scrollWidth <= bar.clientWidth) return;
+  const frame = bar.getBoundingClientRect();
+  const box = child.getBoundingClientRect();
+  if (box.left < frame.left) bar.scrollLeft -= frame.left - box.left + gap;
+  else if (box.right > frame.right) bar.scrollLeft += box.right - frame.right + gap;
+}
+
 export function sameChildren(left: ParentNode, right: ParentNode): boolean {
   const children = Array.from(right.childNodes);
   const templates = left.querySelectorAll("template");

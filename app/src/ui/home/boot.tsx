@@ -1,6 +1,4 @@
-import type { UpdatesCount } from "../../../../shared/updates.ts";
 import type { DocLinkRequest } from "../doc-link";
-import { reportAppFailure } from "../failure-report.ts";
 import { createDraftEdits, type ReviewDraftStore } from "./draft-edits.ts";
 import type { StepOwnerRead } from "./engine-review.ts";
 import { fixtureInboxRpc } from "./fixture.tsx";
@@ -48,12 +46,6 @@ export async function bootInbox(host: HTMLElement) {
     let stepOwners: StepOwnerRead | undefined;
     let reviewDraftStore: ReviewDraftStore | undefined;
     let docLinkRequest: DocLinkRequest | undefined;
-    let badgeClient:
-      | {
-          updatesCount(): Promise<{ unread_count: number }>;
-        }
-      | undefined;
-    let isSessionRevoked = () => false;
     const boot = resolveDealroomBoot(location);
     let actor: "joe" | "dell" | null = null;
     if (boot.mode === "fixture") actor = boot.options?.selfActor === "dell" ? "dell" : "joe";
@@ -64,7 +56,6 @@ export async function bootInbox(host: HTMLElement) {
       ]);
       const session = privateSession();
       const verified = await session.verify();
-      isSessionRevoked = () => Boolean(session.revoked);
       const slug: unknown = verified?.actor?.slug;
       actor = slug === "joe" || slug === "dell" ? slug : null;
       stepOwners = {
@@ -98,36 +89,6 @@ export async function bootInbox(host: HTMLElement) {
         }
         return result.payload;
       };
-      if (!session.revoked) {
-        badgeClient = {
-          async updatesCount() {
-            const response = await session.fetch("/api/engine/updates/count", {
-              headers: { accept: "application/json" },
-              signal: AbortSignal.timeout(10_000),
-            });
-            if (!response.ok) throw Error("Updates count unavailable.");
-            const payload: unknown = await response.json();
-            if (
-              !payload ||
-              typeof payload !== "object" ||
-              !("unread_count" in payload) ||
-              typeof payload.unread_count !== "number" ||
-              !Number.isSafeInteger(payload.unread_count) ||
-              payload.unread_count < 0
-            )
-              throw Error("Invalid update count.");
-            return { unread_count: payload.unread_count } satisfies UpdatesCount;
-          },
-        };
-      }
-    }
-    if (location.pathname === "/" && badgeClient && !isSessionRevoked()) {
-      await sibling("./app-shell.js");
-      void sibling("./shell.js")
-        .then(({ mountNotificationBadge }) => (!isSessionRevoked() ? mountNotificationBadge(badgeClient) : undefined))
-        .catch((error: unknown) => {
-          if (!isSessionRevoked()) reportAppFailure("Could not mount the Home notification badge.", error);
-        });
     }
     const drafts = createDraftEdits(reviewDraftStore);
     mountInbox(host, createInboxClient(rpc, drafts.clearFilingReasons, stepOwners), docLinkRequest, drafts, actor);

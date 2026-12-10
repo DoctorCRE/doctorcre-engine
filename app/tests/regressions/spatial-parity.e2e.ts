@@ -10,7 +10,7 @@ const screens = [
   { path: "/deals", ready: ".kanban-card" },
   { path: "/deals?deal=d14", ready: ".deal-path" },
   { path: `/doc-chats?mode=live&id=${chat.id}`, ready: ".doc-chat__turns > li" },
-  { path: "/knowledge", ready: ".knowledge-list li" },
+  { path: "/knowledge?shelf=All", ready: ".knowledge-list li" },
 ];
 // v2 statuses: tags, counts, a move's due text and a finished phase's check. Knowledge's revision status
 // ("Version 1 · Current") is a plain span, the first on each row's meta line.

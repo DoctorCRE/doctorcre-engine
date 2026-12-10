@@ -1,3 +1,4 @@
+import { documentThumb, documentView, documentViewToggle, websiteCard } from "../deal-client-portal.ts";
 import { directionsLinks, sharedFileHref, uploadHref } from "./links.ts";
 import { portalElement as el, requestStatus } from "./requests.ts";
 import { defineSection, fields, list, portalRequest, readSharing, type SharingState, text } from "./sharing.ts";
@@ -27,6 +28,42 @@ const note = (message: string) => el("p", { class: "deal-client-portal-none" }, 
 const rows = (items: HTMLElement[]) => el("ul", { class: "deal-client-portal-list" }, ...items);
 const column = (...sections: HTMLElement[]) => el("div", { class: "deal-client-portal-column" }, ...sections);
 const unavailable = (what: string) => note(`Couldn’t load ${what}. Refresh the deal to try again.`);
+const DOCUMENTS = "portal-shared";
+
+/** Shared files as picture cards with their names under them, the way the client sees them; other shared items stay rows. */
+function sharedNodes(deal: string, shared: SharingState["shareable"]): HTMLElement[] {
+  const files = shared.filter(({ kind, subject }) => sharedFileHref(deal, kind, subject));
+  const rest = shared.filter((item) => !files.includes(item));
+  const card = ({ kind, subject, label, due }: (typeof shared)[number]) => {
+    const href = sharedFileHref(deal, kind, subject) ?? "";
+    return el(
+      "li",
+      {},
+      documentThumb(document, label, null),
+      el("h4", {}, el("a", { href }, label)),
+      el("p", { class: "deal-client-portal-none" }, `${sharedKinds[kind] ?? "File"}${due ? ` · ${due}` : ""}`),
+    );
+  };
+  const row = ({ kind, label, due }: (typeof shared)[number]) =>
+    el("li", {}, el("span", {}, `${sharedKinds[kind] ?? "Item"}: ${label}${due ? ` · ${due}` : ""}`));
+  return [
+    ...(files.length
+      ? [
+          documentViewToggle(document, DOCUMENTS),
+          el(
+            "ul",
+            {
+              class: "deal-document-list deal-client-portal-files",
+              "data-document-list": DOCUMENTS,
+              "data-document-view": documentView(DOCUMENTS),
+            },
+            ...files.map(card),
+          ),
+        ]
+      : []),
+    ...(rest.length ? [rows(rest.map(row))] : []),
+  ];
+}
 /** The client's portal as the client reads it: the website, what was shared, requested files, tours and messages. */
 export function clientViewNodes(view: ClientViewState) {
   const { deal, website, sharing, requests, tours, messages } = view;
@@ -34,15 +71,7 @@ export function clientViewNodes(view: ClientViewState) {
   const shared = sharing?.shareable.filter((item) =>
     sharing.releases.some((release) => release.kind === item.kind && release.subject === item.subject),
   );
-  const site = website
-    ? el(
-        "button",
-        { class: "deal-client-portal-preview", type: "button", "data-open-client-website": website.deal },
-        el("span", {}, website.url.replace(/^https:\/\//i, "").replace(/\/$/, "")),
-        el("span", { "aria-hidden": "true" }, "↗"),
-        el("span", { class: "sr-only" }, " (opens in a new tab)"),
-      )
-    : note("No website yet.");
+  const site = website ? websiteCard(document, website.deal, website.url, "") : note("No website yet.");
   return [
     el(
       "p",
@@ -58,17 +87,11 @@ export function clientViewNodes(view: ClientViewState) {
       section(
         "client-view-shared",
         "Shared with you",
-        !shared
-          ? unavailable("what is shared")
+        ...(!shared
+          ? [unavailable("what is shared")]
           : shared.length
-            ? rows(
-                shared.map(({ kind, subject, label, due }) => {
-                  const name = `${sharedKinds[kind] ?? "Item"}: ${label}${due ? ` · ${due}` : ""}`;
-                  const href = sharedFileHref(deal, kind, subject);
-                  return el("li", {}, href ? el("a", { href }, name) : el("span", {}, name));
-                }),
-              )
-            : note("Nothing shared yet."),
+            ? sharedNodes(deal, shared)
+            : [note("Nothing shared yet.")]),
       ),
     ),
     column(

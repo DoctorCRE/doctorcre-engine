@@ -198,6 +198,40 @@ export type NextLeadWorkspace = LeadWorkspace<
 	LeadBoardEntry & NextLeadWorkspaceRow
 > & {
 	market_counts: (LeadMarket & { count: number })[];
+	suggested_targets: LeadTargetSuggestion[];
+};
+
+export type LeadTargetReasonKind =
+	| "new_inquiry"
+	| "new_from_email"
+	| "overdue_next_step"
+	| "upcoming_lease_window"
+	| "territory_radar_signal"
+	| "quiet_active_lead";
+
+export type LeadTargetRadarSignal = {
+	item_id: string;
+	title: string;
+	category: string;
+	corridor: string;
+	source_url: string | null;
+	published_at: string | null;
+};
+
+export type LeadTargetSuggestion = {
+	lead_id: string;
+	party_id: string;
+	name: string;
+	practice_name: string | null;
+	specialty: string | null;
+	city: string | null;
+	market: string | null;
+	stage: string;
+	stage_label: string | null;
+	owner: string | null;
+	reason_kind: LeadTargetReasonKind;
+	reason_summary: string;
+	radar_signal: LeadTargetRadarSignal | null;
 };
 
 export type LeadCorrespondenceCursor = { occurred_at: string; id: string };
@@ -336,7 +370,11 @@ export type QuietFollowUp = {
 	due_on: string;
 	owner: string | null;
 	days_overdue: number;
+	last_contact_kind?: QuietContactKind | null;
+	last_contact_summary?: string | null;
 };
+
+export type QuietContactKind = "email" | "call" | "meeting";
 
 export type QuietFollowUps = {
 	schema_version: typeof QUIET_FOLLOW_UPS_VERSION;

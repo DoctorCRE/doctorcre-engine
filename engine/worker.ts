@@ -139,6 +139,7 @@ import {
 	requirePartnerSession,
 } from "./partner-session.ts";
 import { partySearch } from "./party-search.ts";
+import { paymentReceiptEvidence } from "./payment-receipt-evidence.ts";
 import {
 	type PhonePushBindings,
 	phonePushRoutes,
@@ -446,6 +447,7 @@ app.route("/jobs", leaseSaves);
 app.route("/jobs", replyJobs);
 app.route("/jobs", mailContactPolicy);
 app.route("/jobs", invoiceEvidence);
+app.route("/jobs", paymentReceiptEvidence);
 app.route("/jobs", signInFixtures);
 
 export default app;

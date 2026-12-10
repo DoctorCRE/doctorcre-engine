@@ -267,6 +267,8 @@ viewpoints:
       - next.deal_invoice
       - next.invoice_email
       - next.invoice_mailbox
+      - next.payment_receipt_email
+      - next.payment_receipt_mailbox
   - id: marketing-posts
     name: Marketing posts
     desc: Tables in this area and their foreign keys, including links to other areas.

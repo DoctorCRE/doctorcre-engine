@@ -8,13 +8,13 @@ Keep stage, source, ownership and reachability distinct. A stage says where work
 
 The header holds the pane toggle and a neutral **Add lead**, which opens the Prospects Add deal flow. The band below holds **Board** or **List**, the owner scope, **Needs attention** for leads past their follow-up, search, **Filter** for market, specialty, stage and contact evidence, a chip for each chosen filter, the count and **Inquiries**.
 
-On a computer the page never scrolls (owner, 2026-12-04). The board is a well holding five lanes: New, Qualified, Outreach active, Engaged and Opportunity. Each lane scrolls its own cards and shows five before **Show all**. A card shows the practice name, the owner's initial or an **Unclaimed** tag, at most one tag (a late follow-up, a new inquiry or new mail) and one line of source. An unclaimed lead in New keeps a **Claim** button on its card; it is the only action a card ever carries. Nurture leads stay out of the lanes; the status line counts them and opens them as a list. **List**, a chosen stage and a phone show one list grouped by stage.
+On a computer the page never scrolls (owner, 2026-12-04). The board is a well holding five lanes: New, Qualified, Outreach active, Engaged and Opportunity. Each lane scrolls its own cards without a drawn scrollbar, as on Deals, and shows five before **Show all**. Four lanes keep their width beside the open pane. A card shows the practice name, the owner's initial or an **Unclaimed** tag, at most one tag (a late follow-up, a new inquiry or new mail) and one line of source. An unclaimed lead in New keeps a **Claim** button on its card; it is the only action a card ever carries. Nurture leads stay out of the lanes; the status line counts them and opens them as a list. **List**, a chosen stage and a phone show one list grouped by stage.
 
 Territory docks under the board. Market chips filter the board, and **Show territory** opens the map.
 
 ## Reading pane
 
-Selecting a lead opens the **Details** and **Doc** pane beside the board. A computer at least 1280px wide opens the first lead there on arrival without marking its mail read, and closing the pane keeps it closed. **Open** shows the lead as a page. On a phone the pane is a bottom sheet with the same parts.
+Leads opens on the whole board with no lead selected unless a link names one. Selecting a lead opens the **Details** and **Doc** pane beside the board; closing it, or Escape, returns the whole board. **Open** shows the lead as a page. On a phone the pane is a bottom sheet with the same parts.
 
 Show the exact lead, recent evidence, any step and the decision available now. Stage and score lead the details. **Where** marks the lead's market on a still picture of the territory, at market-area precision, from the App's own map data. Claiming assigns responsibility. A converted or suppressed lead keeps its history. On a conflict, return the partner to the current selected lead and its actual state.
 

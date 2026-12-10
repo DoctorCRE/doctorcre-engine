@@ -1,4 +1,4 @@
-import { dom, sameChildren } from "./ui-dom.generated.js";
+import { dom, revealHorizontalChild, sameChildren } from "./ui-dom.generated.js";
 import { repeatDateMessage, repeatOptionNodes, writeStep } from "./ui-step-repeat.generated.js";
 import { createSharedNote, sharedNotesOn } from './leads-workspace-app.js';
 import { quickAddDeals, stepUnavailable, takeQuickAdd } from './ui-quick-add.generated.js';
@@ -11,7 +11,7 @@ import { createDayStore } from '../tours/day-store.js';
 import { emailConversation, redactEmailAddresses, suggestionEmail } from './ui-deal-suggestion-email.generated.js';
 import { createMcpRequests } from './mcp-requests.mjs';
 import { dealPath, disclosureChevron, pathQuestion } from './ui-deal-path.generated.js';
-import { clientPortalNodes, copyClientLink, mountClientCopy } from './ui-deal-client-portal.generated.js';
+import { clientPortalNodes, copyClientLink, documentThumb, documentView, documentViewToggle, mountClientCopy } from './ui-deal-client-portal.generated.js';
 import { workCardNode } from './work-card.js';
 import { bindCardQuickMenu } from './ui-card-menu.generated.js';
 import { cardDueLabel, cardPill } from './ui-card-due.generated.js';
@@ -28,7 +28,7 @@ import { submitOnEnter } from './ui-keyboard-input.generated.js';
 import { foldEmailBody } from './ui-email-fold.generated.js';
 import { mountActivityEmailQuote, openActivityFind, renderDealActivity, renderOverviewNoteForm, showActivityFilter } from './ui-deal-activity.generated.js';
 import { filedSendOutcome } from './ui-send-outcome.generated.js';
-import { mountDealCommandCenter, writeDealQuestion } from './ui-deal-command-center.generated.js';
+import { mountDealCommandCenter, mountDealDocPanel, writeDealQuestion } from './ui-deal-command-center.generated.js';
 import { dealInvoiceSection, dealProposalHolders, hasPendingProposalAsk, invoiceStarted, mountDealDate, mountDealSkills, mountHeldInvoices } from './ui-deal-overview-side.generated.js';
 import { dealVendorNodes } from './deal-vendors.js';
 import { openEngineClientWebsite, clientPortalLink } from './client-portal-link.js';
@@ -810,7 +810,8 @@ function boardControlsState() {
     owners: OWNER_FILTERS,
     owner: state.filter,
     view: state.view,
-    timelineEnabled: state.boardFromEngine,
+    // A timeline link still names its view, so the switcher always shows the view on screen.
+    timelineEnabled: state.boardFromEngine || state.view === 'timeline',
     attention: state.attention,
     attentionCount: state.boardRead ? dealsNeedingAttention(filteredDeals()).length : 0,
     filters: [...state.filters],
@@ -1130,6 +1131,7 @@ function applyBoardSnapshot(board, { ticket }) {
     state.panelDetail = null;
     dealPlan?.dispose(); dealPlan = null;
     disposeOverviewPanels();
+    closeDealDocPanel();
     disposeActivityAttribution();
     disposePanelCallReview();
     disposePanelEmailFollowups();
@@ -2009,6 +2011,7 @@ function refusePanelDetail(error) {
   state.panelDetail = null;
   closeWorkflowTodo?.(); closeWorkflowTodo = null;
   disposeOverviewPanels();
+  closeDealDocPanel();
   dealDocumentsPanel?.dispose(); dealDocumentsPanel = null;
   dealToursPanel?.dispose(); dealToursPanel = null;
   bindDraftActor(null);
@@ -2283,28 +2286,22 @@ function workspaceFacts(detail) {
   const recordedMarket = fromEngine && national ? nationalMarketLabel(d.market) : d.market;
   const market = (marketId === d.market_id && recordedMarket) || (d.closing_market_id ? 'Closing market' : '');
   return [
-    client && (fromEngine || client !== dealTitle(d))
+    // A deal named for its client says the name once, in its title; the client stays one click away in Deal contacts.
+    client && !dealTitle(d).toLowerCase().includes(client.toLowerCase())
       ? { label: 'Client', value: client, href: fromEngine && d.client_id ? `/clients?record=${encodeURIComponent(d.client_id)}` : '' } : null,
-    { label: 'Phase', value: `${phase}${parked ? ' · Parked' : ''}`, slvField: 'phase' },
-    { label: 'Owner', value: actorName(d.owner) || 'Unassigned', slvField: 'owner_user_id' },
-    ...(fromEngine ? dealTypeFacts(d, dealTypeLabel).map(fact => ({
-      ...fact,
-      slvField: fact.label === 'Deal kind' ? 'kind' : fact.label === 'Deal reason' ? 'reason' : undefined,
-    })) : []),
-    fromEngine && (market || marketId) ? { label: 'Market', value: market || 'Market knowledge', slvField: 'market_id',
+    { label: 'Phase', value: `${phase}${parked ? ' · Parked' : ''}`, tag: 'phase' },
+    { label: 'Owner', value: actorName(d.owner) || 'Unassigned', tag: 'owner' },
+    ...(fromEngine ? dealTypeFacts(d, dealTypeLabel) : []),
+    fromEngine && (market || marketId) ? { label: 'Market', value: market || 'Market knowledge',
       href: marketId ? `/api/engine/markets/${encodeURIComponent(marketId)}/knowledge?deal_id=${encodeURIComponent(d.id)}` : '' } : null,
   ].filter(Boolean);
 }
 function renderWorkspaceFacts(detail) {
   const host = $('workspaceFacts');
   const markup = el("dl", { "class": "workspace-facts" },
-    workspaceFacts(detail).map(({ label, value, href, note, slvField }) => {
+    workspaceFacts(detail).map(({ label, value, href, note, tag }) => {
     const text = note ? `${value} · ${note}` : value;
-    return el("div", {
-      "data-slv-field": slvField,
-      ...(slvField && slvHighlightedFields.has(slvField) ? { "data-since-last-visit-changed": "" } : null),
-      class: label === "Client" ? "workspace-client" : null,
-    },
+    return el("div", { class: label === "Client" ? "workspace-client" : null, "data-fact-tag": tag },
         el("dt", null, label),
         el("dd", { "title": text }, href ? el("a", { "href": href, "data-detail-focus": `workspace-fact:${label}` }, text) : text),
       );
@@ -2386,7 +2383,6 @@ function selectWorkspaceTab(id) {
   placeFreshness(id);
   // Leaving a tab that is known to be empty folds it back into its Overview row.
   foldEmptyTabs();
-  dealSinceLastVisitPanel?.setVisible(!$('recordPanel').hidden && id === 'overview');
   if (id === 'overview') {
     void heldInvoicePanel?.refresh();
     refreshDealInstallments();
@@ -2446,8 +2442,7 @@ function workspaceEventsHtml(detail, nextItem) {
   ), events.length ? '' : el("p", null, "No dated events recorded.")];
 }
 let dealToursPanel, dealDocumentsPanel, heldInvoicePanel, dealInstallmentPanel;
-let checklistPanel, dealSkillsPanel, dealSinceLastVisitPanel;
-let slvHighlightedFields = new Set();
+let checklistPanel, dealSkillsPanel;
 function refreshDealInstallments() {
   if (state.panelDetail?.invoice?.payments?.length) void dealInstallmentPanel?.refresh();
 }
@@ -2539,6 +2534,7 @@ function showOverviewDialog(dialog) {
 }
 // Ask Doc opens with the request typed under the deal, so nothing is sent until the partner presses Enter.
 function askDocAboutDeal(prompt, skill) {
+  closeDealDocPanel();
   const deal = state.panelDeal;
   if (!deal) return;
   if (state.selfActor) writeDealQuestion(state.selfActor, deal, prompt);
@@ -2546,6 +2542,41 @@ function askDocAboutDeal(prompt, skill) {
   if (skill) params.set('skill', skill);
   if (new URLSearchParams(location.search).get('mode') === 'live') params.set('mode', 'live');
   location.assign(`/doc-chats?${params}`);
+}
+// Doc opens beside the deal so the partner never leaves it; a skill still needs the full Ask Doc screen.
+let dealDocPanel = null;
+const dealDocHost = () => document.getElementById('dealDocPanel');
+function closeDealDocPanel({ focus = false } = {}) {
+  const host = dealDocHost();
+  if (!host || host.hidden) return;
+  host.hidden = true;
+  delete document.documentElement.dataset.dealDocPanel;
+  if (focus) $('dealCommandCenter')?.querySelector('#dcc-ask-question')?.focus();
+}
+function openDealDocPanel(prompt, send) {
+  const deal = state.panelDetail?.deal;
+  if (!deal) return;
+  let host = dealDocHost();
+  if (!host) {
+    host = document.createElement('aside');
+    host.id = 'dealDocPanel';
+    host.className = 'deal-doc-panel';
+    host.setAttribute('aria-labelledby', 'dealDocPanelTitle');
+    host.hidden = true;
+    host.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && !event.defaultPrevented) closeDealDocPanel({ focus: true });
+    });
+    document.body.append(host);
+  }
+  dealDocPanel ??= mountDealDocPanel(host, {
+    request: sessionFetch,
+    actor: () => state.selfActor,
+    live: new URLSearchParams(location.search).get('mode') === 'live',
+    onClose: () => closeDealDocPanel({ focus: true }),
+  });
+  host.hidden = false;
+  document.documentElement.dataset.dealDocPanel = '';
+  dealDocPanel.open({ id: deal.id, name: dealTitle(deal) }, prompt, send);
 }
 function openWorkspaceTab(id) {
   selectWorkspaceTab(id);
@@ -2565,7 +2596,7 @@ function commandCenterPorts(engineMode) {
       if (isWorkflowTodo(state.panelDetail, target.id)) return void showWorkflowTodo(target.id, focusedOpener());
       openWorkspaceTab('plan');
     },
-    askDoc: (prompt, skill) => askDocAboutDeal(prompt, skill),
+    askDoc: (prompt, { skill, send = false } = {}) => skill ? askDocAboutDeal(prompt, skill) : openDealDocPanel(prompt, send),
     parkDeal() {
       const revive = $('panelBody').querySelector('[data-detail-read="parked"] [data-revive]');
       if (revive) return revive.focus();
@@ -2598,7 +2629,6 @@ function disposeOverviewPanels() {
   dealInstallmentPanel?.dispose(); dealInstallmentPanel = null;
   checklistPanel?.dispose(); checklistPanel = null;
   dealSkillsPanel?.dispose(); dealSkillsPanel = null;
-  dealSinceLastVisitPanel?.dispose(); dealSinceLastVisitPanel = null;
 }
 const focusedChecklistItem = dealId => {
   const params = new URL(location.href).searchParams;
@@ -2623,10 +2653,7 @@ function mountChecklist(detail) {
 // A phone's sideways tab strip shows the open tab; scrollIntoView would also move the page.
 function revealSelectedTab() {
   const strip = $('workspaceTabs');
-  const tab = strip.querySelector('[aria-selected="true"]');
-  if (!tab) return;
-  const [box, edge] = [tab.getBoundingClientRect(), strip.getBoundingClientRect()];
-  strip.scrollLeft += Math.min(0, box.left - edge.left) + Math.max(0, box.right - edge.right);
+  revealHorizontalChild(strip, strip.querySelector('[aria-selected="true"]'));
 }
 // A phone's path opens on the current phase; scrollIntoView would also move the page.
 // A phone's path scrolls; it opens on the finished phase before the current one, so both read whole.
@@ -2696,11 +2723,14 @@ function undoInvoiceClose() {
   });
 }
 
+// Filed files show as picture cards by default; List keeps the compact rows.
 function filedDocumentsHtml(documents) {
-  return documents.length ? el("ul", { "class": "deal-document-list" },
+  const scope = 'deal-documents';
+  return documents.length ? el("ul", { "class": "deal-document-list", "data-document-list": scope, "data-document-view": documentView(scope) },
     documents.map(file => {
     const version = `Version ${file.version}`;
     return el("li", null,
+        documentThumb(document, file.name, file.thumbnail_url),
         el("h3", null,
           el("a", { "href": `/api/engine/documents/${encodeURIComponent(file.id)}`, "aria-label": `${file.name}, ${version}`, "data-detail-focus": `file-${file.id}` },
             file.name,
@@ -3078,6 +3108,8 @@ async function handoffProposal(button) {
   }
 }
 
+// The accept button names what accepting does.
+const suggestionAction = kind => kind === 'file_to_deal' ? 'File to this deal' : kind === 'phase_move' ? 'Move phase' : 'Add step';
 function suggestionHtml(row, today, canDecide, showEmail, holder, idPrefix = "suggestion") {
   const workflow = row.kind === 'workflow_step';
   const email = row.email || {};
@@ -3097,7 +3129,7 @@ function suggestionHtml(row, today, canDecide, showEmail, holder, idPrefix = "su
   const id = row.proposal_id;
   const actions = canDecide ? el("form", { "class": "deal-suggestion-actions", "data-suggestion-decision": id },
     el("div", { "class": "deal-suggestion-buttons" },
-      el("button", { "class": "btn", "type": "submit", "value": "accept", "data-detail-focus": `accept-${id}` }, "Accept"),
+      el("button", { "class": "btn", "type": "submit", "value": "accept", "data-detail-focus": `accept-${id}` }, suggestionAction(row.kind)),
       "\n        ",
       step ? [el("button", { "class": "btn btn-quiet", "type": "button", "data-edit-suggestion": "", "data-detail-focus": `edit-${id}` }, "Edit"), el("button", { "class": "btn btn-quiet", "type": "button", "data-cancel-edit": "", "data-detail-focus": `cancel-${id}`, "hidden": "" },
         "Cancel",
@@ -3366,7 +3398,7 @@ function workspaceHtml(detail, engineMode = privateSession()?.engineSignIn) {
   );
   const ownerHtml = el("div", { "data-detail-read": "board-controls", "data-available": controlsAvailable },
     controlsAvailable ? el("div", { "class": "detail-actions" },
-      el("div", { "class": "detail-controls", "data-slv-field": "owner_user_id" },
+      el("div", { "class": "detail-controls" },
         el("label", null,
           "Owner",
           el("select", { "id": "detailOwner" },
@@ -3413,18 +3445,17 @@ function workspaceHtml(detail, engineMode = privateSession()?.engineSignIn) {
     ),
   ];
   // The Command Center fills the Engine Overview; what it does not show waits in dialogs its buttons open.
-  const pathHtml = el("div", { "data-detail-read": "path", "data-slv-field": "phase" },
+  const pathHtml = el("div", { "data-detail-read": "path" },
     dealPath(document, { phases: COLUMNS, current: columnByValue(d.phase)?.slug ?? null, checklist: detail.checklist, showTodos: fromEngine, today, canMove: controlsAvailable && !parked, focusedItem: focusedChecklistItem(d.id) }),
   );
   const commandOverview = () => el("section", { "id": "workspace-overview", "role": "tabpanel", "aria-labelledby": "tab-overview" },
     el("p", { "id": "detailReadStatus", "role": "status" }),
     el("p", { "id": "detailStepStatus", "role": "status" }),
     el("div", { "data-detail-read": "step-undo" }, repeatUndoHtml(detail)),
-    el("div", { "class": "deal-parked-line notice", "data-tone": "hold", "data-detail-read": "parked", "data-slv-field": "operating_state" },
+    el("div", { "class": "deal-parked-line notice", "data-tone": "hold", "data-detail-read": "parked" },
       parked ? [parkingSummary, controlsAvailable ? el("button", { "type": "button", "class": "btn", "data-revive": d.id }, "Revive") : ''] : '',
     ),
     el("div", { "data-detail-read": "invoice-close" }, invoiceCloseNodes(el, d, state.nextDealSaves)),
-    engineMode ? el("div", { "id": "dealSinceLastVisit" }) : '',
     engineMode ? el("div", { "id": "dealHeldInvoices" }) : '',
     el("div", { "id": "dealCommandCenter", "class": "deal-command-center" }),
     overviewDialogHtml("dealDetailsDialog", "Deal details",
@@ -3482,7 +3513,7 @@ function workspaceHtml(detail, engineMode = privateSession()?.engineSignIn) {
       ),
     ),
   ), el("section", { "id": "workspace-documents", "role": "tabpanel", "aria-labelledby": "tab-documents", "hidden": "" },
-    fromEngine ? [el("div", { "class": "workspace-tab-heading" }, el("h2", null, "Documents")), el("div", { "data-detail-read": "filed-documents" }, filedDocumentsHtml(detail.documents)), detail.next_deal_saves ? el("div", { "id": "deal-document-upload" }) : '', el("div", { "id": "dealOfferRounds" })] : '',
+    fromEngine ? [el("div", { "class": "workspace-tab-heading" }, el("h2", null, "Documents"), documentViewToggle(document, 'deal-documents')), el("div", { "data-detail-read": "filed-documents" }, filedDocumentsHtml(detail.documents)), detail.next_deal_saves ? el("div", { "id": "deal-document-upload" }) : '', el("div", { "id": "dealOfferRounds" })] : '',
   ), el("section", { "id": "workspace-client-portal", "role": "tabpanel", "aria-labelledby": "tab-client-portal", "hidden": "" },
     fromEngine ? [el("div", { "data-detail-read": "client-website" }, templateNode(clientPortalNodes(document, { deal: d.id, url: d.client_portal_url, clientName: d.client_name }))), engineMode ? el("div", { "id": "dealPortalWebsiteSkill" }) : '', el("div", { "id": "deal-client-copy" })] : '',
   ), el("section", { "id": "workspace-tours", "role": "tabpanel", "aria-labelledby": "tab-tours", "hidden": "" },
@@ -3491,7 +3522,10 @@ function workspaceHtml(detail, engineMode = privateSession()?.engineSignIn) {
   ), el("section", { "id": "workspace-plan", "role": "tabpanel", "aria-labelledby": "tab-plan", "hidden": "" }), el("section", { "id": "workspace-activity", "role": "tabpanel", "aria-labelledby": "tab-activity", "hidden": "" },
     fromEngine ? [el("div", { "class": "workspace-tab-heading" },
       el("h2", null, "Activity"),
-      el("button", { "class": "btn btn-quiet", "type": "button", "data-activity-find": "" }, "Find in Activity"),
+      el("button", { class: "btn btn-quiet", type: "button", "data-activity-find": "", "aria-label": "Find in Activity", title: "Find in Activity" },
+        svg("svg", { class: "app-shell-icon", viewBox: "0 0 24 24", "aria-hidden": "true" },
+          svg("path", { d: "M16 10a6 6 0 1 1-12 0 6 6 0 0 1 12 0zm-1.5 4.5L21 21" })),
+        el("span", { class: "activity-find-label" }, "Find in Activity")),
     ), activityPanel(detail, planTours)] : [el("div", { "data-detail-read": "events" }, workspaceEventsHtml(detail, nextItem)), dealTimelineNodes(el, detail), "\n      ", el("h2", null, "Correspondence & notes"), el("details", { "id": "panelEvidenceSection" }, el("summary", null, "Threads & meetings"), el("div", { "id": "panelEvidence" })), el("div", { "data-detail-read": "notes" }, workspaceNotesHtml(detail))],
   )];
 }
@@ -3666,10 +3700,7 @@ function showActivityItem(key) {
 function showChosenFilter(chips) {
   if (!chips?.checkVisibility()) return;
   chips.scrollLeft = activityChipScroll;
-  const chosen = chips.querySelector('.chip[aria-pressed="true"]')?.getBoundingClientRect();
-  const { left, right } = chips.getBoundingClientRect();
-  if (chosen && chosen.left < left) chips.scrollLeft -= left - chosen.left;
-  else if (chosen && chosen.right > right) chips.scrollLeft += chosen.right - right;
+  revealHorizontalChild(chips, chips.querySelector('.chip[aria-pressed="true"]'));
 }
 // A phone's page scrolls under the pinned top bar and deal header, so an item it opens starts just below them.
 function revealOpenedItem(pane) {
@@ -4026,33 +4057,6 @@ function paintPanel(detail) {
     };
     dealSkillsPanel = mountDealSkills(websiteSkills, { dealId: detail.deal.id, actor: () => state.selfActor }, () => Boolean(state.panelDetail?.deal.client_portal_url), docRequest);
   }
-  const sinceLastVisitHost = $('dealSinceLastVisit');
-  if (sinceLastVisitHost && isEngineDealDetail(detail) && engineMode && session) {
-    let retired = false, mounted, visible = !$('recordPanel').hidden && (pendingWorkspaceTab ?? workspaceTab) === 'overview';
-    const highlightFields = fields => {
-      slvHighlightedFields = new Set(fields);
-      for (const node of $('recordPanel')?.querySelectorAll('[data-slv-field]') ?? []) {
-        node.toggleAttribute('data-since-last-visit-changed', slvHighlightedFields.has(node.dataset.slvField));
-      }
-    };
-    dealSinceLastVisitPanel = {
-      setVisible(next) { visible = next; mounted?.setVisible(next); },
-      dispose() { retired = true; mounted?.dispose(); mounted = null; highlightFields([]); },
-    };
-    void import('./ui-since-last-visit.generated.js').then(({ mountSinceLastVisit }) => {
-      if (retired || session.revoked) return;
-      mounted = mountSinceLastVisit(sinceLastVisitHost, {
-        recordKind: 'deal',
-        recordId: detail.deal.id,
-        mode: 'overview',
-        visible,
-        request: sessionFetch,
-        onHighlightFields: highlightFields,
-      });
-    }).catch(error => {
-      if (!retired && !session.revoked) reportDealFailure('open visit history', error);
-    });
-  }
   loadSuggestionEmails(detail);
   readProposalAsks(detail);
   mountActivityPane(detail);
@@ -4257,6 +4261,7 @@ async function openWorkspace(dealId, trigger, { fromHistory = false } = {}) {
   if (!fromHistory && dealToursPanel && !await dealToursPanel.confirmLeave()) return;
   dealPlan?.dispose(); dealPlan = null;
   disposeOverviewPanels();
+  if (dealId !== state.panelDeal) closeDealDocPanel();
   dealDocumentsPanel?.dispose(); dealDocumentsPanel = null;
   dealToursPanel?.dispose(); dealToursPanel = null;
   closeFiledDocumentText();
@@ -4371,6 +4376,7 @@ async function closeWorkspace({ fromHistory = false } = {}) {
   if (!fromHistory && dealToursPanel && !await dealToursPanel.confirmLeave()) return;
   dealPlan?.dispose(); dealPlan = null;
   disposeOverviewPanels();
+  closeDealDocPanel();
   dealDocumentsPanel?.dispose(); dealDocumentsPanel = null;
   dealToursPanel?.dispose(); dealToursPanel = null;
   if (!fromHistory && history.state?.doctorcreDealWorkspace) { history.back(); return; }
@@ -5069,6 +5075,8 @@ async function boot() {
     quickAddDeals.forms = undefined;
     closeActivityFind?.();
     disposeOverviewPanels();
+    closeDealDocPanel();
+    dealDocPanel?.dispose(); dealDocPanel = null;
   }, { once: true });
   state.client = resolved.mode === 'live' ? createLiveClient() : await (await import("./fixture-client.js")).createFixtureClient(resolved.options);
   mountDock();

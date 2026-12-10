@@ -185,6 +185,8 @@ async function dragLender(page) {
 }
 
 const PANE = "#networkDetail";
+// The fixture's people with a person-to-person link; deals and deal-only links stay off the Network.
+const PEOPLE_ON_MAP = 4;
 const nodeIds = (page, scope) => page.locator(`${scope} [data-node]`).evaluateAll(nodes => nodes.map(node => node.dataset.node));
 /** Filter opens a menu; its fields exist only while it is open. */
 async function filters(page) {
@@ -206,12 +208,12 @@ for (const width of [1440, 390])
     await page.goto("http://localhost/relationships?mode=live");
     await page.waitForSelector(width === 390 ? "#networkNodes [data-node]" : "#networkCanvas .rel-node");
     const title = await page.getByRole("heading", { level: 1, name: "Relationships" }).boundingBox();
-    const tab = await page.getByRole("tab", { name: "Map" }).boundingBox();
+    const tab = await page.getByRole("tab", { name: "Network" }).boundingBox();
     assert.ok(title.y + title.height <= tab.y || title.x + title.width <= tab.x, "Relationships title reads before the views");
     assert.equal(await page.locator("#appLayout").count(), 1);
     assert.equal(await page.locator("#appActionsSlot #networkViews").count(), width === 390 ? 0 : 1, "a computer keeps the views in the header");
     assert.equal(await page.locator("#appToolsSlot #networkCentre").count(), 1, "Centered on leads the band");
-    assert.equal(await page.getByRole("tab", { name: width === 390 ? "List" : "Map" }).getAttribute("aria-selected"), "true");
+    assert.equal(await page.getByRole("tab", { name: width === 390 ? "List" : "Network" }).getAttribute("aria-selected"), "true");
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     await page.screenshot({ path: `out/test-artifacts/w14/network-${width}.png`, animations: "disabled" });
     const lender = page.locator(width === 390 ? '#networkNodes [data-node="party:demo-lender"]' : '#networkCanvas [data-node="party:demo-lender"]');
@@ -400,7 +402,7 @@ test("W14 malformed data, zoom fit and measured reduced motion", async (t) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   assert.equal(await animated(), 0);
   assert.equal(await page.locator(".rel-node-card").first().evaluate((n) => getComputedStyle(n).transitionDuration), "0s");
-  assert.equal(await page.locator(".rel-node").count(), 8);
+  assert.equal(await page.locator(".rel-node").count(), PEOPLE_ON_MAP);
   assert.deepEqual(h.errors, []);
 });
 
@@ -425,7 +427,7 @@ test("R2 relationship URL filters survive boot and intentional reset survives ta
   await page.waitForSelector(".rel-node");
   await filters(page);
   assert.equal(await page.locator("#networkTerritory").inputValue(), "");
-  assert.equal(await page.locator(".rel-node").count(), 8);
+  assert.equal(await page.locator(".rel-node").count(), PEOPLE_ON_MAP);
   assert.deepEqual(h.errors, []);
 });
 
@@ -585,7 +587,7 @@ test("R7 malformed optional field is rejected without poisoning retained snapsho
   await page.setViewportSize({ width: 1000, height: 900 });
   await page.locator("#networkZoomIn").click();
   assert.deepEqual(h.errors, []);
-  assert.equal(await page.locator(".rel-node").count(), 8);
+  assert.equal(await page.locator(".rel-node").count(), PEOPLE_ON_MAP);
   assert.equal(await page.locator("#networkUpdated").isVisible(), true);
 });
 
@@ -806,12 +808,15 @@ test("Centered on finds any record and puts it at the centre of the map", async 
   await page.goto("http://localhost/relationships?mode=live");
   await page.waitForSelector(".rel-node");
   await page.locator("#networkCentre").click();
+  // Deals belong to Deal Teams, so the Network's centre offers people only.
   await page.locator("#networkCentreSearch").fill("Therapy Search");
+  assert.equal(await page.locator(".rel-centre-menu [data-centre]").count(), 0);
+  await page.locator("#networkCentreSearch").fill("Healthcare Lending");
   await page.keyboard.press("Enter");
-  assert.equal(await page.locator("#networkCentreName").innerText(), "Demo Therapy Search");
-  assert.equal(new URL(page.url()).searchParams.get("node"), "deal:demo-lost");
-  assert.equal(await page.locator("#networkCanvas .rel-node.is-selected").getAttribute("data-node"), "deal:demo-lost");
-  assert.equal(await page.locator("#relationshipTitle").innerText(), "Demo Therapy Search");
+  assert.equal(await page.locator("#networkCentreName").innerText(), "Demo Healthcare Lending");
+  assert.equal(new URL(page.url()).searchParams.get("node"), "party:demo-lender");
+  assert.equal(await page.locator("#networkCanvas .rel-node.is-selected").getAttribute("data-node"), "party:demo-lender");
+  assert.equal(await page.locator("#relationshipTitle").innerText(), "Demo Healthcare Lending");
   assert.equal(await page.locator("#networkCentre").evaluate(node => node === document.activeElement), true);
   await page.locator("#networkCentre").click();
   await page.locator('[data-centre=""]').click();

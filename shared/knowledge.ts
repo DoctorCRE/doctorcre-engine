@@ -26,7 +26,7 @@ type KnowledgeValue = {
 	last_checked_on?: string | null | undefined;
 };
 
-type KnowledgeRevision = KnowledgeRevisionKey &
+export type KnowledgeRevision = KnowledgeRevisionKey &
 	KnowledgeValue & {
 		title: string;
 		kind: string;
@@ -40,6 +40,8 @@ type KnowledgeRevision = KnowledgeRevisionKey &
 		private: boolean;
 		due_on: string | null;
 		stale_reasons: string[];
+		category_group?: string | null | undefined;
+		subcategory?: string | null | undefined;
 		notes?: string | null | undefined;
 		measure?: string | null | undefined;
 		age_band?: string | null | undefined;

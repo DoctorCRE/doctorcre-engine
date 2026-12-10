@@ -140,6 +140,17 @@ const turnClaim = z
 				value_label: z.string(),
 			}),
 		),
+		standing_guidance: z
+			.array(
+				z.object({
+					item_id: z.uuid(),
+					version: z.number().int().positive(),
+					kind: z.string(),
+					title: z.string(),
+					notes: z.string(),
+				}),
+			)
+			.optional(),
 		turn: z.object({
 			question: z.string(),
 			context: z.json().nullable(),
@@ -168,6 +179,9 @@ function chatInput(claim: z.infer<typeof turnClaim>, cold = false) {
 	const current = {
 		turn: claim.turn,
 		preferences: claim.preference_details,
+		...(claim.standing_guidance?.length && {
+			standing_guidance: claim.standing_guidance,
+		}),
 	};
 	if (!claim.mode) return { ...current, history: claim.history };
 	if (claim.mode === "fresh")

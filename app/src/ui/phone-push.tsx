@@ -6,16 +6,16 @@ import { markSaveWhenChanged } from "./settings-save.ts";
 
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object";
 const messages: Record<PushState["kind"], string> = {
-  off: "Phone notifications are off on this installation.",
+  off: "Phone notifications are off on this device.",
   unsupported: "Phone notifications need a supported browser. On iPhone or iPad, open the installed Home Screen app.",
   denied: "Notifications are blocked. Change this app’s notification permission in your phone or browser settings.",
   pending: "Waiting for permission and server confirmation…",
   unknown: "Registration is unconfirmed. Check the outcome before trying another registration.",
-  enabled: "Phone notifications are enabled on this installation. Phone delivery has not been verified.",
-  revoking: "Turning off this installation on the server…",
+  enabled: "Phone notifications are enabled on this device. Phone delivery has not been verified.",
+  revoking: "Turning off this device on the server…",
   "revoke-unknown": "Revocation is unconfirmed. Check the outcome. The browser subscription is retained.",
   "local-cleanup": "Server registration is revoked. Browser cleanup needs another attempt.",
-  retired: "Session ended. Sign in again to manage this installation.",
+  retired: "Session ended. Sign in again to manage this device.",
 };
 function notice(element: Element, text: string) {
   const card = document.createElement("section");
@@ -80,7 +80,7 @@ async function start(element: Element) {
   const retire = () => {
     lifetime.abort();
     if (view) view.retire();
-    else notice(element, "Session ended. Sign in again to manage this installation.");
+    else notice(element, "Session ended. Sign in again to manage this device.");
   };
   addEventListener("doctorcre-offline-session-revoked", retire);
   addEventListener("storage", (event) => {

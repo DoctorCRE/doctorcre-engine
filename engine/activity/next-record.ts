@@ -471,7 +471,12 @@ export async function recordEmail(
 		}
 	}
 	const links = autoFile && stored ? [] : about;
-	if (!stored && !links.length && !(await keepUnfiledDocSentCopy(tx, email)))
+	if (
+		!stored &&
+		!links.length &&
+		!(await keepUnfiledDocSentCopy(tx, email)) &&
+		!(await keepUnfiledTrustedAccountingMail(tx, sender))
+	)
 		throw new UnfiledEmail(unmatched, link);
 	const [from, another] = owners.filter((owner) => owner.address === sender);
 	const from_party_id =
@@ -585,6 +590,29 @@ async function keepUnfiledDocSentCopy(
 		.limit(1)
 		.executeTakeFirst();
 	return candidate !== undefined;
+}
+
+async function keepUnfiledTrustedAccountingMail(
+	tx: Transaction<DB>,
+	sender: string,
+): Promise<boolean> {
+	const { trusted } = await tx
+		.selectNoFrom(({ exists, or, selectFrom }) =>
+			or([
+				exists(
+					selectFrom("invoice_mailbox")
+						.select("address")
+						.where("address", "=", sender),
+				),
+				exists(
+					selectFrom("payment_receipt_mailbox")
+						.select("address")
+						.where("address", "=", sender),
+				),
+			]).as("trusted"),
+		)
+		.executeTakeFirstOrThrow();
+	return Boolean(trusted);
 }
 
 async function recordSentCapture(

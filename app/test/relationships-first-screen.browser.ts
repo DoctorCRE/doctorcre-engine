@@ -47,7 +47,16 @@ function crowdedNetwork(now: string, more: number) {
   return network;
 }
 
-async function openRelationships(t: TestContext, width: number, height: number, more = 240, view = "") {
+type Network = ReturnType<typeof crowdedNetwork>;
+
+async function openRelationships(
+  t: TestContext,
+  width: number,
+  height: number,
+  more = 240,
+  view = "",
+  shape = (network: Network) => network,
+) {
   const server = await ownedServer();
   t.after(() => server.stop());
   const browser = await chromium.launch();
@@ -55,10 +64,14 @@ async function openRelationships(t: TestContext, width: number, height: number, 
   const page = await browser.newPage({ viewport: { width, height }, reducedMotion: "reduce" });
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
+  page.on("console", (message) => {
+    if (["warning", "error"].includes(message.type()) && /\belk\b|elkjs/i.test(message.text()))
+      errors.push(message.text());
+  });
   t.after(() => assert.deepEqual(errors, [], "the page raised no errors"));
   await page.route("https://**", (route) => route.abort());
   await page.route("**/api/v1/business/relationships**", async (route) =>
-    route.fulfill({ json: crowdedNetwork(await page.evaluate(() => new Date().toISOString()), more) }),
+    route.fulfill({ json: shape(crowdedNetwork(await page.evaluate(() => new Date().toISOString()), more)) }),
   );
   await page.route(/\/(api\/system-work\/session|auth\/session)$/, (route) =>
     route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic-session" } }),
@@ -104,7 +117,20 @@ for (const [width, height] of [
 ] as const)
   test(`Relationships fits one screen at ${width}x${height} and each view scrolls inside itself`, async (t) => {
     const page = await openRelationships(t, width, height);
-    await page.locator("#networkCanvas .rel-node").first().waitFor();
+    const map = page.locator('#networkCanvas svg[data-layout="layered"]');
+    const name = map.locator(".rel-node-name").first();
+    await name.waitFor();
+    assert.equal(await page.locator("#appToolsSlot #networkZoom").isVisible(), true);
+    const renderedSize = await name.evaluate((node) => {
+      const group = node.closest<SVGGElement>(".rel-node");
+      return parseFloat(getComputedStyle(node).fontSize) * (group?.getScreenCTM()?.a ?? 0);
+    });
+    assert.ok(renderedSize >= 12.5, `map labels render at ${renderedSize}px`);
+    const strokes = await map
+      .locator(".rel-edge")
+      .evaluateAll((edges) => edges.map((edge) => getComputedStyle(edge).vectorEffect));
+    assert.ok(strokes.length > 0 && strokes.every((stroke) => stroke === "non-scaling-stroke"));
+    assert.equal(await page.locator('#networkLegend [data-edge="introducer"]').count(), 1);
     await page.screenshot({ path: `${shots}/relationships-${width}.png` });
     assert.deepEqual(await pageScrolls(page), { down: false, sideways: false }, "the page itself never scrolls");
     const well = await page.locator(".rel-map").boundingBox();
@@ -216,19 +242,15 @@ test("Relationships starts with connected records and still opens isolated recor
   assert.equal(Math.max(...all.map((row) => row.connections)), 4);
   assert.equal(all.find((row) => row.connections === 4)?.id, "party:demo-client");
   assert.equal(all.find((row) => row.id === isolated)?.connections, 0);
-  assert.equal(await nodes.count(), 8);
-  assert.equal(await nodes.first().getAttribute("data-node"), "party:demo-lender");
-  assert.equal(await canvas.locator('path.rel-edge:not([data-edge="introducer"])').count(), 9);
-  assert.deepEqual((await nodes.evaluateAll((rows) => rows.map((row) => row.getAttribute("data-node")))).slice(-2), [
-    "party:demo-therapy",
-    "deal:demo-lost",
+  // The Network is people only: deals, and a record whose only link is a deal, stay on Deal Teams.
+  assert.deepEqual((await nodes.evaluateAll((rows) => rows.map((row) => row.getAttribute("data-node")))).sort(), [
+    "party:demo-build",
+    "party:demo-client",
+    "party:demo-lead",
+    "party:demo-lender",
   ]);
-  const edge = canvas.locator('path.rel-edge[data-edge-from="party:demo-therapy"][data-edge-to="deal:demo-lost"]');
-  assert.ok(
-    await edge.evaluate((path) => path instanceof SVGPathElement && path.getTotalLength() <= 80),
-    "the second cluster's records sit next to each other with a short link",
-  );
-  assert.equal(await summary.textContent(), "Showing 8 connected records · 9 relationships");
+  assert.equal(await canvas.locator('path.rel-edge:not([data-edge="introducer"])').count(), 3);
+  assert.equal(await summary.textContent(), "Showing 4 connected records · 3 relationships");
   assert.equal(await more.isHidden(), true);
   await page.locator("#listTab").click();
   const opener = page.locator(`#networkNodes [data-node="${isolated}"]`);
@@ -267,12 +289,20 @@ test("Relationships stays usable on a phone", async (t) => {
   for (const group of listed)
     assert.equal(group.heading.match(/\d+$/)?.[0], String(group.rows.length), `${group.heading} counts its rows`);
   const small = await page.evaluate(() =>
-    [...document.querySelectorAll<HTMLElement>("#appTopbar button, #appToolsSlot button, .rel-phone-views button")]
+    [...document.querySelectorAll<HTMLElement>("#appTopbar button, #appToolsSlot button, #appTabsSlot button")]
       .filter((node) => node.getClientRects().length)
       .map((node) => [node.id || node.textContent?.trim(), node.getBoundingClientRect().height] as const)
       .filter(([, h]) => h < 44),
   );
   assert.deepEqual(small, [], "every header, band and view control is a 44px touch target");
+  const [views, filter] = await Promise.all([
+    page.getByRole("tablist", { name: "Relationship views" }).boundingBox(),
+    page.locator("#networkFilter").boundingBox(),
+  ]);
+  assert.ok(
+    views && filter && views.y + views.height <= filter.y + 1,
+    "the views sit above Owner and Filter, as on Deals",
+  );
   await page.locator('#networkNodes [data-node="party:demo-lender"]').click();
   const sheet = page.locator("dialog#networkDetail[open]");
   await sheet.waitFor();
@@ -281,19 +311,34 @@ test("Relationships stays usable on a phone", async (t) => {
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   await page.locator("#networkDetailClose").click();
   await sheet.waitFor({ state: "detached" });
-  await page.getByRole("tab", { name: "Map" }).click();
-  await page.locator("#networkCanvas .rel-node").first().waitFor();
-  assert.equal(
-    await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
-    true,
-    "the phone map never scrolls sideways",
-  );
+  for (const name of ["Network", "Deal Teams"]) {
+    await page.getByRole("tab", { name }).click();
+    const canvas = page.locator("#networkCanvas");
+    await canvas.locator(".rel-node").first().waitFor();
+    const zoom = page.getByRole("group", { name: "Zoom" });
+    assert.ok(await zoom.isVisible(), `zoom shows on ${name}`);
+    for (const control of ["Zoom out", "Fit", "Zoom in"]) {
+      const target = await zoom.getByRole("button", { name: control, exact: true }).boundingBox();
+      assert.ok(target && target.width >= 44 && target.height >= 44, `${control} is a 44px target`);
+    }
+    const [controls, drawing] = await Promise.all([zoom.boundingBox(), canvas.boundingBox()]);
+    assert.ok(controls && drawing);
+    assert.ok(controls.x >= 0 && controls.x + controls.width <= 390, "zoom sits whole on screen");
+    assert.ok(controls.y + controls.height <= drawing.y + 0.5, "zoom sits above the map, over no card");
+    await zoom.getByRole("button", { name: "Zoom in" }).click();
+    assert.match((await page.locator("#networkScene").getAttribute("transform")) ?? "", /scale\(1\.2\)/);
+    await zoom.getByRole("button", { name: "Fit" }).click();
+    await canvas.locator('svg[data-fitted="true"]').waitFor();
+    assert.equal((await pageScrolls(page)).sideways, false, "the phone map never scrolls sideways");
+  }
 });
 
 test("the keyboard moves through the views and rows without the map", async (t) => {
   const page = await openRelationships(t, 1440, 900, 0);
-  const map = page.getByRole("tab", { name: "Map" });
+  const map = page.getByRole("tab", { name: "Network" });
   await map.focus();
+  await page.keyboard.press("ArrowRight");
+  assert.equal(new URL(page.url()).searchParams.get("view"), "teams");
   await page.keyboard.press("ArrowRight");
   assert.equal(await page.getByRole("tab", { name: "List" }).evaluate((tab) => tab === document.activeElement), true);
   assert.equal(new URL(page.url()).searchParams.get("view"), "list");
@@ -306,4 +351,94 @@ test("the keyboard moves through the views and rows without the map", async (t) 
     await page.locator("#relationshipTitle").textContent(),
     await rows.nth(1).locator(".rel-row-name").textContent(),
   );
+});
+
+test("vendor cards on the map read as their type and city; clients stay Client", async (t) => {
+  const page = await openRelationships(t, 1440, 900, 0, "", (network) => {
+    network.nodes = network.nodes.map((node) =>
+      node.id === "party:demo-lender" ? { ...node, vendor_type: "Lender", city: "Demo City" } : node,
+    );
+    return network;
+  });
+  const meta = (id: string) => page.locator(`#networkCanvas [data-node="${id}"] .rel-node-meta`).textContent();
+  await page.locator('#networkCanvas [data-node="party:demo-lender"]').waitFor();
+  assert.equal(await meta("party:demo-lender"), "Lender · Demo City");
+  assert.equal(await meta("party:demo-build"), "Vendor · Demo Coast", "a vendor without a type keeps the kind");
+  assert.equal(await meta("party:demo-client"), "Client · Demo Coast");
+  assert.match(
+    (await page.locator('#networkCanvas [data-node="party:demo-lender"]').getAttribute("aria-label")) ?? "",
+    /, Lender · Demo City$/,
+  );
+});
+
+test("selecting a record whose arrowhead merged still highlights its own arrowhead", async (t) => {
+  const page = await openRelationships(t, 1440, 900, 0, "", (network) => {
+    const [template] = network.edges;
+    if (!template) throw Error("the fixture has no edges");
+    network.edges = [
+      ...network.edges,
+      { ...template, id: "demo-merged-arrow-1", from: "party:demo-build", to: "party:demo-lead", kind: "referred" },
+      {
+        ...template,
+        id: "demo-merged-arrow-2",
+        from: "party:demo-build",
+        to: "party:demo-lead",
+        kind: "can_introduce",
+      },
+      { ...template, id: "demo-merged-arrow-3", from: "party:demo-build", to: "party:demo-lead", kind: "introduced" },
+    ];
+    return network;
+  });
+  await page.locator('#networkCanvas [data-node="party:demo-build"]').waitFor();
+  await page.locator('#networkCanvas [data-node="party:demo-build"]').click();
+  await page.locator('#networkCanvas [data-node="party:demo-build"].is-selected').waitFor();
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll<SVGPathElement>("#networkCanvas path.rel-edge.is-active")].some(
+      (path) => path.dataset.edge !== "introducer" && !path.hasAttribute("marker-end"),
+    ),
+  );
+  const marker = await page.evaluate(() => {
+    const actives = [...document.querySelectorAll<SVGPathElement>("#networkCanvas path.rel-edge.is-active")];
+    const merged = actives.find((path) => path.dataset.edge !== "introducer" && !path.hasAttribute("marker-end"));
+    const intro = document.querySelector<SVGPathElement>(
+      '#networkCanvas path.rel-edge.is-active[data-edge="introducer"]',
+    );
+    return {
+      activeCount: actives.length,
+      found: Boolean(merged),
+      activeMarker: merged ? getComputedStyle(merged).getPropertyValue("marker-end") : "",
+      introMarker: intro ? getComputedStyle(intro).getPropertyValue("marker-end") : "none",
+    };
+  });
+  assert.match(
+    marker.activeMarker,
+    /relationshipArrowActive/,
+    `selected merged link restores active arrowhead (${JSON.stringify(marker)})`,
+  );
+  assert.equal(marker.introMarker, "none", "introducer link stays without an arrowhead");
+});
+
+test("an introducer path leaves the card at a side and keeps its tooltip", async (t) => {
+  const via = "party:demo-build";
+  const page = await openRelationships(t, 1440, 900, 0, "", (network) => ({
+    ...network,
+    edges: network.edges.map((edge) => (edge.id === "demo-client-referral" ? { ...edge, via } : edge)),
+  }));
+  const path = page.locator('svg[data-layout="layered"] [data-edge="introducer"]');
+  await path.waitFor();
+  const start = await path.evaluate((node, via) => {
+    if (!(node instanceof SVGPathElement)) throw Error("The map needs an introducer path");
+    const card = node.ownerSVGElement?.querySelector(`[data-node="${via}"]`);
+    const rect = card?.querySelector(".rel-node-card");
+    if (!(card instanceof SVGGElement) || !(rect instanceof SVGRectElement)) {
+      throw Error("The map needs an introducer path and card");
+    }
+    const matrix = card.transform.baseVal.getItem(0).matrix;
+    const { x, y } = node.getPointAtLength(0);
+    const dx = x - matrix.e;
+    const dy = y - matrix.f;
+    return Math.min(dx, dy, Math.abs(rect.width.baseVal.value + 1 - dx), Math.abs(rect.height.baseVal.value + 1 - dy));
+  }, via);
+  assert.ok(start >= 0 && start <= 1, `the link starts on a card edge: ${start}`);
+  assert.equal(await path.locator("title").textContent(), "Introducer");
 });

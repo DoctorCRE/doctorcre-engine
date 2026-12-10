@@ -86,6 +86,33 @@ before(async () => {
 		insert into lease (deal_id, party_id, property_id) values ('${id(16)}', '${id(7)}', '${id(17)}');
 		commit;
 	`);
+	await db.query(`
+		begin; set local engine.job = 'old_system';
+		insert into market (id, name) values ('${id(20)}', 'Example Invoiced Market');
+		insert into market_county (market_id, county_fips) values ('${id(20)}', '29001');
+		insert into deal (id, name, kind, market_id, owner_user_id)
+			select v.id::uuid, v.name, 'lease', '${id(20)}', u.id
+			from app_user u cross join (values
+				('${id(21)}', 'Example Invoiced Win'),
+				('${id(22)}', 'Example Phase-Dated Win'),
+				('${id(23)}', 'Example Undated Win'),
+				('${id(24)}', 'Example Future Invoiced Win')
+			) v(id, name) where u.slug = 'fit-partner';
+		insert into deal_party (deal_id, party_id, role)
+			select v.id::uuid, '${id(6)}', 'client'
+			from (values ('${id(21)}'), ('${id(22)}'), ('${id(23)}'), ('${id(24)}')) v(id);
+		insert into deal_phase_change (deal_id, happened_at, phase, changed_by_job, changed_at)
+			values ('${id(22)}', '2025-09-20 15:00Z', 'closed', 'old_system', '2025-09-21 15:00Z');
+		insert into imported_deal_board (deal_id, city, phase, outcome, closed_on, phase_at) values
+			('${id(21)}', 'Example Invoiced Market', 'closed', 'won', null, null),
+			('${id(22)}', 'Example Invoiced Market', 'closed', 'won', null, '2025-09-20 15:00Z'),
+			('${id(23)}', 'Example Invoiced Market', 'closed', 'won', null, null),
+			('${id(24)}', 'Example Invoiced Market', 'closed', 'won', null, null);
+		insert into deal_invoice (deal_id, invoiced_on, source_kind, source_ref) values
+			('${id(21)}', '2025-10-15', 'imported', 'imported:${id(21)}'),
+			('${id(24)}', (now() at time zone 'America/Chicago')::date + 2, 'imported', 'imported:${id(24)}');
+		commit;
+	`);
 });
 after(cleanup);
 
@@ -133,6 +160,37 @@ const newWin = profile(
 	"Example New Win",
 );
 
+const datedWithoutCloseDate = {
+	...profile(
+		["Example Optometry", "Example Invoiced Market", "MO"],
+		id(22),
+		"Example Phase-Dated Win",
+		"2025-09-20",
+	),
+	won_deals: 2,
+	evidence: [
+		{
+			deal_id: id(22),
+			closed_on: "2025-09-20",
+			deal_name: "Example Phase-Dated Win",
+		},
+		{
+			deal_id: id(21),
+			closed_on: "2025-10-15",
+			deal_name: "Example Invoiced Win",
+		},
+	],
+};
+
+test("Client Fit dates a win without a close date by its invoice, then by when it entered closed", async () => {
+	const response = await get("?city=Example%20Invoiced%20Market");
+	assert.equal(response.status, 200);
+	assert.deepEqual(
+		await response.json(),
+		clientFitAnswer([datedWithoutCloseDate]),
+	);
+});
+
 test("Client Fit keeps the five copied groups and counts the newly recorded wins", async () => {
 	const { rows: copied } = await db.query<{
 		id: string;
@@ -147,6 +205,7 @@ test("Client Fit keeps the five copied groups and counts the newly recorded wins
 	assert.deepEqual(
 		await response.json(),
 		clientFitAnswer([
+			datedWithoutCloseDate,
 			...copied.map(({ id, name, city }) =>
 				profile(["Dental", city, "IL"], id, name, "2024-06-01"),
 			),

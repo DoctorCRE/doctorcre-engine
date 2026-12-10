@@ -321,7 +321,6 @@
     "test/tours-search-cart.test.mjs": 5358,
     "test/ui-copy-lint.test.mjs": 1459,
     "test/ui-host.test.mjs": 4726,
-    "test/updates-destinations.browser.ts": 68999,
     "test/v1-residual-browser.test.mjs": 5070,
     "test/v2-accessibility-walk.browser.ts": 19448,
     "test/v2-phone-accessibility.browser.ts": 165856,

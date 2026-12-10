@@ -9,7 +9,7 @@ import { dealsSaveToEngine, resolveDealroomBoot } from "./boot-mode.js";
 import { mountAutoRefresh } from "./auto-refresh.mjs";
 import { mountNavigation } from "./navigation.js";
 import { mountLiveChannel } from "./ui-live-channel.generated.js";
-import { mountVersionReload } from "./ui-new-version.generated.js";
+import { mountNewVersionNotice } from "./ui-new-version.generated.js";
 import { mountScrollMotion } from "./ui-scroll-motion.generated.js";
 
 function mountShellQuickAdd(root, pathname) {
@@ -187,7 +187,7 @@ export function mountAppShell(root = document, pathname = globalThis.location?.p
     : Promise.resolve();
   mountAccount(root, host, pathname, ready);
   mountAppLayout(root, host, pathname);
-  mountVersionReload(root);
+  mountNewVersionNotice(root);
   root.getElementById("accountWorkspaceControls").hidden = false;
   host.querySelector("[data-shell-add-placeholder]").replaceWith(plus);
   if (pathname === '/settings') mountSingleKeySetting(root);
@@ -218,30 +218,6 @@ function mountAccount(root, host, pathname, ready) {
     panel.querySelector("#accountWorkspace").textContent = title;
     const workspace = root.getElementById("viewerWorkspace");
     if (workspace) workspace.textContent = title;
-    panel.querySelector("#accountProfile").onclick = () => {
-      const dialog = root.createElement("dialog");
-      dialog.className = "app-shell-profile";
-      const header = root.createElement("header");
-      const title = root.createElement("h2");
-      title.textContent = "Profile";
-      const button = root.createElement("button");
-      button.type = "button";
-      button.setAttribute("aria-label", "Close profile");
-      button.textContent = "×";
-      header.append(title, button);
-      const person = root.createElement("div");
-      person.className = "app-shell-profile-identity";
-      const initial = root.createElement("span");
-      initial.textContent = identity.initial;
-      const name = root.createElement("h3");
-      name.textContent = identity.name;
-      person.append(initial, name);
-      dialog.append(header, person);
-      root.body.append(dialog);
-      button.onclick = () => dialog.close();
-      dialog.addEventListener("close", () => { dialog.remove(); avatar.focus(); });
-      close(); dialog.showModal();
-    };
   };
   const close = () => { panel.hidden = true; avatar.setAttribute("aria-expanded", "false"); };
   avatar.onclick = () => { panel.hidden = !panel.hidden; avatar.setAttribute("aria-expanded", String(!panel.hidden)); };

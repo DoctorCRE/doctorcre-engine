@@ -663,7 +663,7 @@ test('imported and system notes fold under one closed disclosure while partner n
   assert.ok(feed.includes('Client wants six rooms'));
   assert.equal(feed.some(title => /Imported call fragment|Reminder generated/.test(title)), false);
   const [notes, history] = element.querySelectorAll('details.activity-imported');
-  assert.equal(notes.querySelector('summary').textContent, 'Imported & automated notes (2)');
+  assert.equal(notes.querySelector('summary').textContent, 'Imported and automated notes (2)');
   assert.ok(notes.querySelector('summary svg.disclosure-chevron'), 'a drawn chevron, not a text triangle');
   assert.equal(notes.open, false, 'closed while partner notes fill the feed');
   assert.equal(notes.hidden, false);

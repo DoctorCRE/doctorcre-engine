@@ -4,19 +4,19 @@ An invoice day creates or links a [deal invoice occurrence](next.deal_invoice.md
 
 ## Columns
 
-| Name                | Type                     | Default           | Nullable | Children                                    | Parents                               | Comment |
-| ------------------- | ------------------------ | ----------------- | -------- | ------------------------------------------- | ------------------------------------- | ------- |
-| amount              | numeric(14,2)            |                   | false    |                                             |                                       |         |
-| changed_at          | timestamp with time zone |                   | false    |                                             |                                       |         |
-| changed_by_job      | text                     |                   | true     |                                             | [next.job](next.job.md)               |         |
-| changed_by_user_id  | uuid                     |                   | true     |                                             | [next.app_user](next.app_user.md)     |         |
-| changed_for_user_id | uuid                     |                   | true     |                                             | [next.app_user](next.app_user.md)     |         |
-| created_at          | timestamp with time zone | now()             | false    |                                             |                                       |         |
-| deal_id             | uuid                     |                   | false    | [next.invoice_email](next.invoice_email.md) | [next.commission](next.commission.md) |         |
-| due_on              | date                     |                   | true     |                                             |                                       |         |
-| id                  | uuid                     | gen_random_uuid() | false    | [next.invoice_email](next.invoice_email.md) |                                       |         |
-| invoiced_on         | date                     |                   | true     |                                             |                                       |         |
-| received_on         | date                     |                   | true     |                                             |                                       |         |
+| Name                | Type                     | Default           | Nullable | Children                                                                                                | Parents                               | Comment |
+| ------------------- | ------------------------ | ----------------- | -------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------- | ------- |
+| amount              | numeric(14,2)            |                   | false    |                                                                                                         |                                       |         |
+| changed_at          | timestamp with time zone |                   | false    |                                                                                                         |                                       |         |
+| changed_by_job      | text                     |                   | true     |                                                                                                         | [next.job](next.job.md)               |         |
+| changed_by_user_id  | uuid                     |                   | true     |                                                                                                         | [next.app_user](next.app_user.md)     |         |
+| changed_for_user_id | uuid                     |                   | true     |                                                                                                         | [next.app_user](next.app_user.md)     |         |
+| created_at          | timestamp with time zone | now()             | false    |                                                                                                         |                                       |         |
+| deal_id             | uuid                     |                   | false    | [next.invoice_email](next.invoice_email.md) [next.payment_receipt_email](next.payment_receipt_email.md) | [next.commission](next.commission.md) |         |
+| due_on              | date                     |                   | true     |                                                                                                         |                                       |         |
+| id                  | uuid                     | gen_random_uuid() | false    | [next.invoice_email](next.invoice_email.md) [next.payment_receipt_email](next.payment_receipt_email.md) |                                       |         |
+| invoiced_on         | date                     |                   | true     |                                                                                                         |                                       |         |
+| received_on         | date                     |                   | true     |                                                                                                         |                                       |         |
 
 ## Viewpoints
 

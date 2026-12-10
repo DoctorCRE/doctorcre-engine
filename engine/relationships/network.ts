@@ -32,7 +32,7 @@ const network = sql<Snapshot>`(with live as (
 			when l.id is not null then 'lead' else 'contact' end as kind,
 		coalesce(v.territory, p.city) as territory,
 		coalesce(v.verticals, array_remove(array[coalesce(c.vertical, l.segment)], null)) as verticals,
-		a.slug as owner, coalesce(v.offers, c.notes, l.notes) as summary,
+		a.slug as owner, coalesce(v.offers, c.notes, l.notes) as summary, vc.label as vendor_type,
 		p.contact_state, p.contact_state_until,
 		exists (select from lead x where x.party_id = p.id
 				and (x.suppressed or x.stage = 'do_not_contact'))
@@ -45,6 +45,7 @@ const network = sql<Snapshot>`(with live as (
 		order by x.id limit 1) c on true
 	left join lateral (select * from lead x where x.party_id = p.id order by x.id limit 1) l on true
 	left join actor a on a.id = coalesce(v.owner_id, c.owner_id, l.owner_id)
+	left join vendor_category vc on vc.slug = coalesce(v.category_slug, v.category)
 	where p.merged_into is null and p.deleted_at is null
 ), links as (
 	select l.* from party_link l
@@ -63,7 +64,9 @@ const network = sql<Snapshot>`(with live as (
 	select jsonb_build_object('id', 'party:' || p.id, 'record_id', p.record_id, 'ref', p.ref,
 		'name', p.name, 'kind', p.kind, 'territory', p.territory, 'verticals', p.verticals,
 		'owner', p.owner, 'summary', p.summary, 'contact_state', p.contact_state,
-		'contact_state_until', p.contact_state_until, 'restricted', p.restricted) as item
+		'contact_state_until', p.contact_state_until, 'restricted', p.restricted)
+		-- The old answer has no vendor_type key, so only a known category adds one.
+		|| case when p.vendor_type is null then '{}' else jsonb_build_object('vendor_type', p.vendor_type) end as item
 		from live p where p.kind <> 'contact'
 		or exists (select from links l where p.id in (l.from_party, l.to_party, l.via_party))
 	union all
@@ -110,6 +113,45 @@ const held = (node: RelationshipNode, today: string) =>
 const samePair = (a: RelationshipEdge, b: RelationshipEdge) =>
 	(a.from === b.from && a.to === b.to) || (a.from === b.to && a.to === b.from);
 
+const SYMMETRIC = new Set(["knows", "works_with"]);
+
+const connection = ({ kind, from, to, via }: RelationshipEdge) =>
+	JSON.stringify(
+		SYMMETRIC.has(kind) && to < from
+			? [kind, via, to, from]
+			: [kind, via, from, to],
+	);
+
+const noted = (values: (string | null)[]) =>
+	[
+		...new Set(
+			values.filter((value): value is string => Boolean(value?.trim())),
+		),
+	].sort();
+
+// Rows recording the same connection draw one line: the lowest id, the newest
+// date, the longest summary and every distinct note.
+function merge(group: RelationshipEdge[]): RelationshipEdge[] {
+	const [first, ...rest] = group.toSorted((a, b) => (a.id < b.id ? -1 : 1));
+	if (!first || rest.length === 0) return group;
+	const dates = group.flatMap(({ when }) => (when ? [when] : [])).sort();
+	const [summary] = noted(group.map((row) => row.summary)).toSorted(
+		(a, b) => b.length - a.length,
+	);
+	const details = noted(group.map((row) => row.detail));
+	return [
+		{
+			...first,
+			when: dates.at(-1) ?? null,
+			summary: summary ?? first.summary,
+			detail: details.length ? details.join("\n") : null,
+		},
+	];
+}
+
+const mergeEdges = (edges: RelationshipEdge[]) =>
+	[...Map.groupBy(edges, connection).values()].flatMap(merge);
+
 // An introduction worth offering: a noted `can_introduce` link between two
 // people neither held nor already introduced, through a broker not held.
 export function projectNetwork(
@@ -121,11 +163,12 @@ export function projectNetwork(
 	const observed_at = observedAt.toISOString();
 	const today = observed_at.slice(0, 10);
 	const nodes = new Map(snapshot.nodes.map((node) => [node.id, node]));
+	const edges = mergeEdges(snapshot.edges);
 	const free = (id: string) => {
 		const node = nodes.get(id);
 		return node !== undefined && !held(node, today);
 	};
-	const suggestions = snapshot.edges
+	const suggestions = edges
 		.filter(
 			(edge) =>
 				edge.kind === "can_introduce" &&
@@ -133,7 +176,7 @@ export function projectNetwork(
 				free(edge.from) &&
 				free(edge.to) &&
 				(edge.via === null || free(edge.via)) &&
-				!snapshot.edges.some(
+				!edges.some(
 					(other) => INTRODUCED.includes(other.kind) && samePair(edge, other),
 				),
 		)
@@ -156,6 +199,7 @@ export function projectNetwork(
 		observed_at,
 		valid_until: new Date(observedAt.valueOf() + VALID_FOR_MS).toISOString(),
 		...snapshot,
+		edges,
 		referrals: snapshot.referrals.map((row) => ({
 			...row,
 			win_rate: row.won + row.lost ? row.won / (row.won + row.lost) : null,

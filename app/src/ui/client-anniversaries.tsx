@@ -316,12 +316,18 @@ function Panel({ load, fromEngine, cutover, win, dispose }: PanelProps) {
                     {rows.map(({ row: r, key }) => (
                       <tr key={key}>
                         <td>
-                          <a href={`/clients?record=${encodeURIComponent(r.client_id)}`}>
+                          <a
+                            href={`/clients?record=${encodeURIComponent(r.client_id)}`}
+                            title={r.client_name.trim() || undefined}
+                          >
                             {r.client_name.trim() ? r.client_name : "Unnamed client"}
                           </a>
                         </td>
                         <td>
-                          <a href={`/deals?deal=${encodeURIComponent(r.deal_id)}`}>
+                          <a
+                            href={`/deals?deal=${encodeURIComponent(r.deal_id)}`}
+                            title={r.deal_name.trim() || undefined}
+                          >
                             {r.deal_name.trim() ? r.deal_name : "Unnamed deal"}
                           </a>
                         </td>

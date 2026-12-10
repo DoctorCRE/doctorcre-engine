@@ -123,19 +123,6 @@
     "coverage": "implemented"
   },
   {
-    "number": 11,
-    "title": "Doc request notifications link to a route the app lacks",
-    "work_request": "WR-000620",
-    "steps": "Open an existing completed Doc request notification by ID. Activate its answer link, verify the authorized answer route loads the same request's stored result, then reload without a missing-route screen.",
-    "prs": [
-      "https://github.com/DoctorCRE/carr-system/pull/2917",
-      "https://github.com/jbookout/doctorcre-app/pull/637"
-    ],
-    "spec": "11-WR-000620.spec.ts",
-    "coverage": "partial-then-skip",
-    "skip_reason": "Answer rendering does not independently expose the original notification request ID."
-  },
-  {
     "number": 12,
     "title": "inbox reopen action",
     "work_request": "unit:inbox-reopen-action",

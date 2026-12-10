@@ -9,6 +9,7 @@ import type { DB } from "../next-database.d.ts";
 import {
 	chicagoDay,
 	copiedLeadIdentity,
+	lastContactSummary,
 	lastRecordedContacts,
 	openPartySteps,
 	vendorIsQuiet,
@@ -81,6 +82,23 @@ export const dueQuietSubjects = (
 	)
 	select * from due where due_on <= ${today}`;
 
+// Summaries are looked up after the limit, so only shown rows pay for them.
+export const partnerQuietFollowUps = (userId: string, limit: number) =>
+	sql`select coalesce(jsonb_agg(to_jsonb(q) order by q.due_on, q.subject_type, q.subject_id), '[]'::jsonb)
+	from (
+		select d.*, contact.last_contact_kind, contact.last_contact_summary
+		from (
+			select d.subject_type, d.subject_id, d.party_id, d.name, d.owner,
+				to_char(d.last_contact_on, 'YYYY-MM-DD') as last_contact_on,
+				${today} - d.due_on as days_overdue, to_char(d.due_on, 'YYYY-MM-DD') as due_on
+			from (${dueQuietSubjects(DEFAULT_CADENCE, null)}) d
+			where d.owner_id = ${userId}::uuid
+			order by d.due_on, d.subject_type, d.subject_id
+			limit ${limit}
+		) d
+		left join lateral (${lastContactSummary(sql.ref("d.party_id"))}) contact on true
+	) q`;
+
 export async function readQuietFollowUps(
 	db: Transaction<DB>,
 	cadence: QuietFollowUpCadence,
@@ -93,8 +111,9 @@ export async function readQuietFollowUps(
 		to_char(d.last_contact_on, 'YYYY-MM-DD') as last_contact_on,
 		d.next_action_date, d.client_id, d.interval_days,
 		to_char(d.due_on, 'YYYY-MM-DD') as due_on, d.owner,
-		${today} - d.due_on as days_overdue
+		${today} - d.due_on as days_overdue, contact.last_contact_kind, contact.last_contact_summary
 	from (${dueQuietSubjects(cadence, ownerSlug)}) d
+	left join lateral (${lastContactSummary(sql.ref("d.party_id"))}) contact on true
 	order by d.due_on, d.subject_type, d.subject_id
 		limit ${LIMIT + 1}`.execute(db);
 	if (rows.length > LIMIT) return { error: "limit_exceeded" } as const;

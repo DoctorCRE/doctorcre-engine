@@ -261,7 +261,7 @@ for (const theme of ["light", "dark"] as const) {
       assert.equal(await row.count(), 1);
       let sheet = await openSheet(title);
       await sheet.getByText(`Last checked November 19, 2026 · ${reason}`, { exact: true }).waitFor();
-      await sheet.getByText("Nov 24, 2026", { exact: true }).waitFor();
+      await sheet.getByText(/^Nov 24, 2026(?: · |$)/).waitFor();
       assert.equal(await sheet.getByRole("button", { name: /done/i }).count(), 0);
       assert.ok(await page.locator("body").evaluate((body) => body.scrollWidth <= innerWidth));
       await sheet.getByRole("link", { name: "Open record", exact: true }).click();
@@ -987,3 +987,129 @@ test("lesson drafts and workflow proposals offer only their valid decisions", as
     assert.equal(await page.getByRole("button", { name: invalid, exact: true }).count(), 0, kind);
   }
 });
+
+const shelfRevision = (sequence: number, title: string, kind: string, shelf?: { group: string; part: string }) => ({
+  item_id: clientId(sequence),
+  version: 1,
+  title,
+  kind,
+  status: "approved",
+  current: true,
+  private: false,
+  stale_reasons: [],
+  topics: [{ topic: "deal_workflow" }],
+  sources: [],
+  scopes: [],
+  ...(shelf && { category_group: shelf.group, subcategory: shelf.part }),
+});
+const shelfLibrary = [
+  { ...shelfRevision(950, "Example equipment lender", "lender_term"), stale_reasons: ["review_due"] },
+  shelfRevision(951, "Example dental suite ratio", "rule_of_thumb", { group: "Healthcare", part: "Dental" }),
+  shelfRevision(952, "Example imaging suite ratio", "rule_of_thumb", { group: "Healthcare", part: "Medical" }),
+  shelfRevision(953, "Example metro vacancy note", "market_observation"),
+];
+
+for (const [width, theme] of [
+  [390, "dark"],
+  [1440, "light"],
+] as const) {
+  test(`Knowledge opens on shelves, steps into sections and back, and asks Doc inline at ${width}px in ${theme}`, async (t) => {
+    const { page, origin } = await openApp(t, theme);
+    await page.setViewportSize({ width, height: width < 800 ? 844 : 900 });
+    await page.addInitScript(
+      (revisions) => sessionStorage.setItem("doctorcre.fixture.knowledge", JSON.stringify({ revisions })),
+      shelfLibrary,
+    );
+    await page.goto(`${origin}/knowledge`);
+    const tiles = page.locator(".knowledge-tiles [data-tile]");
+    const rows = page.locator(".knowledge-list [data-revision]");
+    const search = page.getByRole("searchbox", { name: "Search revisions" });
+    const count = page.locator(".knowledge-count");
+    const assertCountBesideSearch = async () => {
+      assert.match((await count.textContent()) ?? "", /^\d+ items?$/);
+      const [shown, input] = await Promise.all([count.boundingBox(), search.boundingBox()]);
+      assert.ok(shown && input && shown.width > 20 && shown.height >= 12, `the count shows (${JSON.stringify(shown)})`);
+      assert.ok(
+        Math.abs(shown.y + shown.height / 2 - (input.y + input.height / 2)) <= 2,
+        "the count shares the search row",
+      );
+      assert.ok(
+        shown.x >= input.x + input.width && shown.x + shown.width <= width,
+        "the count sits whole after the field",
+      );
+    };
+    const names = () => tiles.evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-tile")));
+    await tiles.first().waitFor();
+    // A server shelf wins; a revision without one sits on the shelf its kind belongs to.
+    const [first, ...shelves] = await names();
+    assert.equal(first, "All");
+    assert.deepEqual(shelves.sort(), ["Deal analysis", "Healthcare", "Vendors"]);
+    if (width === 1440) {
+      const meta = tiles.locator(".knowledge-tile-meta");
+      await meta.getByText("1 due").first().waitFor();
+      const positions = await meta.evaluateAll((nodes) =>
+        nodes.map((node) => ({
+          tile: node.closest(".knowledge-tile")?.getBoundingClientRect().top,
+          meta: node.getBoundingClientRect().top,
+        })),
+      );
+      const firstRow = positions.filter(({ tile }) => tile === positions[0]?.tile).map(({ meta }) => meta);
+      assert.ok(firstRow.length > 1 && Math.max(...firstRow) - Math.min(...firstRow) <= 0.5);
+    }
+    assert.equal(await rows.count(), 0);
+
+    if (width === 390) {
+      await assertCountBesideSearch();
+      await page.getByRole("button", { name: "Needs review" }).click();
+      await rows.first().waitFor();
+      await assertCountBesideSearch();
+      await page.getByRole("button", { name: "All revisions" }).click();
+      await page.getByRole("button", { name: "Filter", exact: true }).click();
+      await page.getByLabel("Kind", { exact: true }).fill("lender_term");
+      await page.getByRole("button", { name: "Apply filters", exact: true }).click();
+      await rows.first().waitFor();
+      await assertCountBesideSearch();
+      await page.getByRole("button", { name: "Filter · 1", exact: true }).click();
+      await page.getByRole("button", { name: "Clear filters", exact: true }).click();
+    }
+
+    await page.getByRole("button", { name: /^Healthcare/ }).click();
+    await page.getByRole("navigation", { name: "Knowledge shelves" }).waitFor();
+    assert.deepEqual(await names(), ["Dental", "Medical"]);
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("data-tile")), "Dental");
+    await page.getByRole("button", { name: /^Dental/ }).click();
+    await rows.first().waitFor();
+    assert.deepEqual(await rows.allTextContents().then((texts) => texts.map((text) => text.split("Version")[0])), [
+      "Example dental suite ratio",
+    ]);
+    const crumbs = page.getByRole("navigation", { name: "Knowledge shelves" });
+    assert.equal(await crumbs.locator('[aria-current="page"]').textContent(), "Dental");
+    await crumbs.getByRole("button", { name: "Healthcare", exact: true }).click();
+    await page.waitForFunction(() => document.activeElement?.getAttribute("data-tile") === "Dental");
+    await crumbs.getByRole("button", { name: "Shelves", exact: true }).click();
+    await page.waitForFunction(() => document.activeElement?.getAttribute("data-tile") === "Healthcare");
+
+    // A search reads the whole library as one list, and its field sits whole inside the screen.
+    await search.fill("Example");
+    await rows.nth(3).waitFor();
+    await assertCountBesideSearch();
+    assert.equal(await tiles.count(), 0);
+    const field = await search.evaluate((node) => {
+      const box = node.getBoundingClientRect();
+      return { left: box.left, right: box.right, inner: innerWidth, sideways: document.documentElement.scrollWidth };
+    });
+    assert.ok(field.left >= 0 && field.right <= field.inner, `the search field is whole (${JSON.stringify(field)})`);
+    assert.ok(field.sideways <= field.inner, "the page does not scroll sideways");
+
+    await rows.filter({ hasText: "Example metro vacancy note" }).click();
+    const pane = page.locator(".knowledge-detail");
+    await pane.getByRole("heading", { name: "Example metro vacancy note" }).waitFor();
+    assert.equal(await pane.getByRole("button", { name: "Doc", exact: true }).count(), 0);
+    assert.equal(await pane.getByRole("button", { name: "Details", exact: true }).count(), 0);
+    await pane.getByRole("textbox", { name: "Ask Doc" }).fill("What changed since last quarter?");
+    await pane.getByRole("button", { name: "Ask", exact: true }).click();
+    await page.waitForURL(/\/doc-chats#/);
+    const question = new URLSearchParams(new URL(page.url()).hash.slice(1)).get("question");
+    assert.equal(question, 'About "Example metro vacancy note": What changed since last quarter?');
+  });
+}

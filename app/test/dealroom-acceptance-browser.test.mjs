@@ -199,7 +199,11 @@ for (const width of [1440, 390]) {
       }
       await capture(card(row), row.outcome);
       await openDetail(row);
-      if (row === won) await caption(fact(detail.locator('#workspaceFacts'), 'Client'), won.name).waitFor({ timeout: 5000 });
+      // A deal named for its client says the name once, in its title, not again as a Client fact.
+      if (row === won) {
+        await caption(fact(tabRowFacts, 'Deal reason'), 'Renewal · Lease not recorded').waitFor({ timeout: 5000 });
+        assert.equal(await detail.locator('#workspaceFacts').getByText('Client', { exact: true }).count(), 0);
+      }
       await caption(fact(tabRowFacts, 'Deal reason'), 'Renewal · Lease not recorded').waitFor({ timeout: 5000 });
       await caption(fact(tabRowFacts, 'Deal kind'), expectedType).waitFor();
       // The Command Center keeps the deal's facts and items in Edit details.
@@ -560,7 +564,7 @@ for (const [actor, readsOn, savesOn] of [['joe', true, true], ['dell', true, tru
         await planCard.getByLabel('Next step', { exact: true }).fill('Send the revised plan');
         const dueDate = planCard.getByLabel('Due date', { exact: true });
         await dueDate.fill(actor === 'joe' ? '2026-11-21' : '');
-        await planCard.getByRole('button', { name: 'Accept', exact: true }).click();
+        await planCard.getByRole('button', { name: 'Add step', exact: true }).click();
         await planCard.waitFor({ state: 'detached' });
         await letterCard.getByRole('button', { name: 'Dismiss', exact: true }).click();
         await letterCard.waitFor({ state: 'detached' });
@@ -570,7 +574,8 @@ for (const [actor, readsOn, savesOn] of [['joe', true, true], ['dell', true, tru
         ]);
         for (const refusal of refusals) {
           const card = suggested.getByRole('listitem').filter({ hasText: refusal.title });
-          await card.getByRole('button', { name: 'Accept', exact: true }).click();
+          const accept = { next_step: 'Add step', file_to_deal: 'File to this deal', phase_move: 'Move phase' }[refusal.kind];
+          await card.getByRole('button', { name: accept, exact: true }).click();
           const receipt = page.locator('#receiptDock .receipt').filter({ hasText: refusal.hint });
           await receipt.waitFor();
           assert.equal(await receipt.getByRole('button', { name: 'Try again' }).count(), 0);
@@ -1349,8 +1354,8 @@ for (const width of [1440, 390]) {
     await page.screenshot({ path: join(evidence, `national-closed-${width}.png`) });
     await view.getByRole('button', { name: undated.name, exact: true }).click();
     await page.locator('#panelTitle').getByText(undated.name, { exact: true }).waitFor();
-    const client = page.locator('#workspaceFacts').getByText('Client', { exact: true }).locator('..');
-    await client.getByText(undated.name, { exact: true }).waitFor({ timeout: 5000 });
+    await page.locator('#workspaceFacts').getByText('Owner', { exact: true }).waitFor({ timeout: 5000 });
+    assert.equal(await page.locator('#workspaceFacts').getByText('Client', { exact: true }).count(), 0, 'a client named like its deal shows once, in the title');
     await page.locator('.workspace-header').screenshot({ path: join(evidence, `same-name-client-${width}.png`) });
     await page.getByRole('button', { name: 'Back to deals', exact: true }).click();
     await view.getByText('2 closed deals', { exact: true }).waitFor({ timeout: 5000 });

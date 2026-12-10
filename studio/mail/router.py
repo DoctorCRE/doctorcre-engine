@@ -111,6 +111,7 @@ def thread_predecessor(mail, open_deals):
 
 CANCELED_MEETING = re.compile(r"^\s*cancell?ed\s*:\s*(\S.*?)\s*$", re.I)
 REPLY_ACTION = re.compile(r"^\s*(?:reply|respond)\b", re.I)
+DASHES = str.maketrans(dict.fromkeys("\u2010\u2011\u2012\u2013\u2014\u2015\u2212", "-"))
 
 
 def contact(mail):
@@ -147,11 +148,36 @@ def home_refusals(config, mail, open_deals, open_steps, settled):
     return {"next_step"} if refused else set()
 
 
+def normalized_phrase(text):
+    return " ".join((text or "").translate(DASHES).casefold().split())
+
+
+def step_name_matches_mail(step, open_deals, mail_text):
+    names = []
+    if step.get("deal_id") not in open_deals:
+        deal_name = normalized_phrase(step.get("deal_name"))
+        if deal_name:
+            names.append(deal_name)
+            _, separator, suffix = deal_name.rpartition(" - ")
+            if separator and len(suffix.replace(" ", "")) >= 4:
+                names.append(suffix)
+    if step.get("party_id"):
+        party_name = normalized_phrase(step.get("party_name"))
+        if len(party_name.replace(" ", "")) >= 4:
+            names.append(party_name)
+    for name in names:
+        pattern = rf"(?<![^\W_]){re.escape(name)}(?![^\W_])"
+        if any(re.search(pattern, text) for text in mail_text):
+            return True
+    return False
+
+
 def relevant_steps(mail, open_deals, open_steps):
     deal, parties = mail.get("deal_id"), contact_parties(mail)
+    mail_text = tuple(normalized_phrase(mail.get(field)) for field in ("subject", "body"))
     return [s for s in open_steps if s.get("deal_id") and (s["deal_id"] == deal or parties
                                                           & set(open_deals.get(s["deal_id"], {}).get("party_ids", [])))
-            or s.get("party_id") in parties]
+            or s.get("party_id") in parties or step_name_matches_mail(s, open_deals, mail_text)]
 
 
 def settlements(mail, steps, open_steps, rows):

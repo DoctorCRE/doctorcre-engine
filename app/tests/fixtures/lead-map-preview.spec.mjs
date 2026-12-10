@@ -10,9 +10,9 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) {
     await page.goto('http://localhost/leads');
     await page.getByRole('button', { name: 'Show territory', exact: true }).click();
     const marker = page.locator('.market-marker');
-    // A computer opens the first lead beside the board on arrival; hover only previews and never changes the pane.
+    // Leads opens on the full board with nothing pre-selected; hover only previews and never opens the pane.
     const paneLead = () => page.locator('#leadDetail').evaluate(pane => pane.open ? pane.querySelector('#detailTitle').textContent : null);
-    await expect.poll(paneLead).toBe(width > 760 ? 'Dr. Example 1' : null);
+    await expect.poll(paneLead).toBe(null);
     const shown = await paneLead();
     await marker.hover();
     const preview = page.getByRole('tooltip');

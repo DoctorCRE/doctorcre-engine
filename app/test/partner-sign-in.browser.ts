@@ -971,7 +971,10 @@ test("Home and the old Updates link load on the engine session and handle expiry
   });
   for (const [path, reads] of [
     ["/?mode=live", ["/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6", "/api/engine/home/today"]],
-    ["/notifications?mode=live", ["/api/engine/updates", "/api/engine/updates/changes", "/api/engine/preferences"]],
+    [
+      "/notifications?mode=live",
+      ["/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6", "/api/engine/home/today"],
+    ],
   ] as const) {
     const pending = reads.map((read) =>
       page.waitForResponse((response) => response.url() === server.origin + read && response.ok()),
@@ -982,11 +985,11 @@ test("Home and the old Updates link load on the engine session and handle expiry
     assert.doesNotMatch((await first.request().allHeaders()).cookie ?? "", /__Host-dealroom_(?:session|oauth)=/);
     for (const read of reads) assert.equal(partnerReads.get(read), cookieName + "=first", read);
   }
-  assert.equal(new URL(page.url()).pathname, "/updates");
+  assert.equal(new URL(page.url()).pathname, "/");
   assert.deepEqual(legacyReads, []);
   assert.equal(carrChecks(), 0);
 
-  expireOn("/api/engine/updates");
+  expireOn("/api/engine/home/inbox");
   await page.goto(server.origin + "/updates?mode=live");
   await page.waitForURL("**/public-shell/session-ended.html");
   await page.getByRole("heading", { name: "Session ended" }).waitFor();
@@ -2490,7 +2493,10 @@ for (const width of [390, 1440]) {
     const { context, server } = await app(t, { width, switchDay: true });
     const page = await context.newPage();
     await page.goto(server.origin + "/clients");
-    await page.getByRole("link", { name: /^Demo Practice 01\b/ }).waitFor({ timeout: 5000 });
+    await page
+      .locator("#vendorTiles")
+      .getByRole("link", { name: /^All\s+[1-9]/ })
+      .waitFor({ timeout: 5000 });
     assert.deepEqual(await page.getByRole("heading", { level: 1 }).allTextContents(), ["Clients"]);
   });
 }
@@ -3415,8 +3421,8 @@ for (const [signIn, width] of [
       ["/", page.getByText(filingTitle, { exact: true }).first()],
       ["/deals", page.getByRole("heading", { name: dealName, exact: true })],
       ["/leads", page.getByRole("button", { name: "Dr. Example 1", exact: true })],
-      ["/vendors", page.getByRole("link", { name: /^Demo Partner 01\b/ })],
-      ["/clients", page.getByRole("link", { name: /^Demo Practice 01\b/ })],
+      ["/vendors", page.getByRole("link", { name: /^All vendors\b/ })],
+      ["/clients", page.locator("#vendorTiles").getByRole("link", { name: /^All\s+[1-9]/ })],
       [
         "/calendar?view=list&d=2026-11-24",
         page.locator(".cal-agenda-record").getByText(dealName, { exact: false }).first(),

@@ -125,7 +125,7 @@ for(const width of [390,1440])for(const theme of ['light','dark'])test(`kind res
   assert.equal(await page.locator(rows).count(),recording.nodes.length);
   await closeMenu(page);
   await page.locator('#mapTab').click();
-  assert.equal(await page.getByRole('tab',{name:'Map'}).getAttribute('aria-selected'),'true');
+  assert.equal(await page.getByRole('tab',{name:'Network'}).getAttribute('aria-selected'),'true');
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   await mkdir(new URL('out/test-artifacts/network-kind-focus/',root),{recursive:true});
   await page.screenshot({path:`out/test-artifacts/network-kind-focus/${width}-${theme}.png`,fullPage:true});

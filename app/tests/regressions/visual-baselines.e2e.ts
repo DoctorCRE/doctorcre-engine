@@ -7,7 +7,8 @@ const screens: Screen[] = [
   { name: "home", path: "/", ready: ".home-move-row" },
   { name: "deals", path: "/deals", ready: ".kanban-card" },
   { name: "deal-overview", path: "/deals?deal=d14", ready: ".deal-path" },
-  { name: "clients", path: "/clients", ready: ".record-row" },
+  // Clients opens on its category tiles.
+  { name: "clients", path: "/clients", ready: "#vendorTiles a[data-tile]" },
   // A computer opens on Month and a phone on List's agenda.
   { name: "calendar", path: "/calendar", ready: ".cal-chip, .cal-agenda-row" },
 ];

@@ -58,11 +58,16 @@ test("a deal page puts the deal in the top bar and the full tab row beside its f
             .evaluateAll((tabs) =>
               tabs.map((tab) => tab.getBoundingClientRect()).map(({ top, height }) => [Math.round(top), height]),
             );
-          // On a phone the tabs keep one line and scroll sideways (docs/screens/deals.md).
           assert.equal(new Set(boxes.map(([top]) => top)).size, 1, "the tabs keep one row");
           assert.equal(new Set(boxes.map(([, height]) => height)).size, 1, "every tab name reads on one line");
-          assert.equal(await strip.evaluate((strip) => getComputedStyle(strip).overflowX), "auto", "the tabs scroll");
-          await strip.getByRole("tab", { name: "Client portal" }).scrollIntoViewIfNeeded();
+          assert.deepEqual(
+            await strip.evaluate((node) => ({
+              scrolls: node.scrollWidth > node.clientWidth,
+              fits: node.getBoundingClientRect().height <= 48,
+              overflow: document.documentElement.scrollWidth - innerWidth,
+            })),
+            { scrolls: true, fits: true, overflow: 0 },
+          );
         } else
           assert.equal(
             await strip.evaluate((strip) => strip.scrollWidth <= strip.clientWidth),
@@ -93,6 +98,38 @@ test("a deal page puts the deal in the top bar and the full tab row beside its f
         assert.ok(facts.y < tabs.y + tabs.height && tabs.y < facts.y + facts.height, "the facts share the tab row");
         assert.ok(tabs.y + tabs.height <= 120, "the tabs end near the top of the page");
       });
+});
+
+test("opening a deal with reduced motion fades for 100 ms without movement", async (t) => {
+  const server = await startWorkerFixture({
+    assets: await appAssetSnapshot(),
+    env: { APP_ENV: "fixture", PARTNER_APP: { fetch: async () => new Response("synthetic") } },
+  });
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const preference of ["system", "app"] as const) {
+    const page = await browser.newPage({ reducedMotion: preference === "system" ? "reduce" : "no-preference" });
+    await page.goto(`${server.origin}/deals?mode=fixture&deal=d14`);
+    const animation = await page.locator(".deal-workspace:not([hidden])").evaluate((node, mode) => {
+      if (mode === "app") document.documentElement.dataset.motion = "reduced";
+      node.setAttribute("hidden", "");
+      node.getBoundingClientRect();
+      node.removeAttribute("hidden");
+      return node.getAnimations().flatMap(({ effect }) =>
+        effect instanceof KeyframeEffect
+          ? [
+              {
+                duration: effect.getTiming().duration,
+                transforms: effect.getKeyframes().some((frame) => "transform" in frame),
+              },
+            ]
+          : [],
+      );
+    }, preference);
+    assert.deepEqual(animation, [{ duration: 100, transforms: false }], preference);
+    await page.close();
+  }
 });
 
 test("a scrolled deal page shows nothing above its pinned header", async (t) => {

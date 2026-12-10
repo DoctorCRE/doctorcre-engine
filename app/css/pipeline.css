@@ -14,6 +14,7 @@
 .app-layout-tabs:has(> .board-toolbar) { flex: 1; container-type: inline-size; }
 .board-toolbar { display: flex; flex: 1; align-items: center; gap: var(--space-2); min-inline-size: 0; }
 #dealsBoardControls, .deals-icon { display: contents; }
+@container (min-width: 881px) { #dealsBoardControls > .v2-segmented + .v2-segmented { margin-inline-start: var(--space-2); } }
 .deals-chips { display: flex; flex: none; align-items: center; gap: var(--space-1); margin: 0; padding: 0; border: 0; }
 .deals-chip-count { display: none; }
 #boardSummary { order: 2; margin-inline-start: auto; }
@@ -125,14 +126,15 @@ body.has-app-layout .pipeline-layout { display: flex; flex: 1; align-items: stre
   #addDealOpen { min-block-size: 44px; }
   /* The phone header keeps Refresh and Recent changes; the sample-data badge shows on wider screens. */
   #deploymentBadge { display: none; }
-  /* Phase names start on the 16px gutter like the lanes below, and the next chip is cut at the trailing edge so the strip reads as scrollable.
+  /* Phase names start on the 16px gutter (12px strip + 4px tab inset) and wrap so every phase reads whole.
      The phase last jumped to, or the first, is marked; its rule separates the strip from the first lane heading. */
-  .deals-phase-jump { position: sticky; inset-block-start: var(--topbar-height); z-index: 2; display: flex; align-items: center; gap: 0; min-block-size: 44px; padding-inline: var(--space-2) 0; overflow-x: auto; scrollbar-width: none; box-shadow: inset 0 -1px 0 var(--line-1); background-color: var(--bg-sheet); }
-  .deals-phase-jump .v2-tab { flex: none; gap: 6px; min-block-size: 32px; padding-inline: var(--space-2); color: var(--fg-2); }
+  .deals-phase-jump { display: flex; flex-wrap: wrap; align-items: center; gap: 0; min-block-size: 44px; padding-inline: var(--space-3) var(--space-1); box-shadow: inset 0 -1px 0 var(--line-1); background-color: var(--bg-sheet); }
+  .deals-phase-jump .v2-tab { flex: none; gap: var(--space-1); min-block-size: 32px; padding-inline: var(--space-1); color: var(--fg-2); }
+  .deals-phase-jump .v2-tab:focus-visible { outline-offset: -2px; }
   .deals-phase-jump .v2-tab[aria-current] { color: var(--fg-1); font-weight: var(--font-weight-strong); }
-  .kanban > .kanban-column > .v2-lane-heading { position: sticky; inset-block-start: calc(var(--topbar-height) + 44px); z-index: 1; min-block-size: 36px; padding-inline: var(--space-4); background-color: var(--bg-sheet); color: var(--fg-2); font-size: var(--font-size-small); }
-  /* Focus scrolls a card clear of the pinned top bar, phase strip and its lane heading. */
-  :root:has(> body.dealroom-page:not(.workspace-open) .deals-phase-jump) { scroll-padding-block-start: calc(var(--topbar-height) + 44px + 44px); }
+  .kanban > .kanban-column > .v2-lane-heading { position: sticky; inset-block-start: var(--topbar-height); z-index: 1; min-block-size: 36px; padding-inline: var(--space-4); background-color: var(--bg-sheet); color: var(--fg-2); font-size: var(--font-size-small); }
+  /* Focus scrolls a card clear of the pinned top bar and its lane heading. */
+  :root:has(> body.dealroom-page:not(.workspace-open) .deals-phase-jump) { scroll-padding-block-start: calc(var(--topbar-height) + 44px); }
   .kanban .v2-lane-heading > button { min-block-size: 44px; padding-inline: 0; color: inherit; }
   .kanban .kanban-card.v2-card { display: flex; align-items: center; gap: var(--space-2); min-block-size: 44px; padding: 10px var(--space-4); border-radius: 0; background: none; box-shadow: none; }
   .kanban .kanban-card.v2-card + .kanban-card.v2-card { box-shadow: inset 0 1px 0 var(--line-1); }
@@ -459,8 +461,9 @@ button.client-portal-link:disabled { cursor: wait; }
 .deal-workspace { width: 100%; max-width: none; min-width: 0; overflow-wrap: anywhere; }
 .deal-workspace:not([hidden]) { animation: deal-workspace-enter var(--duration-menu) var(--ease-out); }
 @media (prefers-reduced-motion: reduce) {
-  .deal-workspace:not([hidden]) { animation: none; }
+  .deal-workspace:not([hidden]) { animation: deal-workspace-enter 100ms linear !important; }
 }
+:root[data-motion="reduced"] .deal-workspace:not([hidden]) { animation: deal-workspace-enter 100ms linear !important; }
 .deal-workspace[hidden], .workspace-open #main { display: none; }
 .workspace-open #appTabsSlot .board-toolbar, body.workspace-open .app-layout-tabbar:has(.board-toolbar) { display: none; }
 /* Without the band, the deal page takes the band's row so the status line stays at the foot of the sheet. */
@@ -480,17 +483,16 @@ body.workspace-open #appLayout > #appSheet:has(> .app-layout-tabbar .board-toolb
 .deal-detail > .workspace-header { position: sticky; top: var(--scroll-edge, var(--tabbar-height)); z-index: 70; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 var(--space-5); min-block-size: 40px; padding: var(--space-1) 0; border-block-end: 1px solid var(--line-1); background-color: var(--bg-sheet); }
 #workspaceFacts { flex: 0 1 auto; min-width: 0; }
 /* The deal's facts read as one line of values: client · phase tag · owner badge · the rest. Screen readers keep the labels. */
-.workspace-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-2); inline-size: fit-content; max-inline-size: 100%; margin: 0 0 0 auto; padding-block: 2px; }
+.workspace-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-3); inline-size: fit-content; max-inline-size: 100%; margin: 0 0 0 auto; padding-block: 2px; }
 .workspace-facts > div { display: flex; align-items: center; min-width: 0; white-space: nowrap; }
 /* Only the client name gives way when the facts run out of room. */
 .workspace-facts > div:not(.workspace-client) { flex: none; }
-.workspace-facts > div + div::before { content: "·" / ""; margin-inline-end: var(--space-2); color: var(--fg-3); }
 .workspace-facts dt { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .workspace-facts dd { min-width: 0; margin: 0; overflow: hidden; color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--leading-body); text-overflow: ellipsis; }
 .workspace-facts .workspace-client dd { color: var(--fg-1); font-size: var(--font-size-body); font-weight: var(--font-weight-medium); }
-.workspace-facts :is([data-slv-field="phase"], [data-slv-field="owner_user_id"]) dd { padding-inline: var(--space-2); border-radius: var(--radius-round); color: var(--fg-1); font-weight: var(--font-weight-medium); }
-.workspace-facts [data-slv-field="phase"] dd { background: var(--selected); box-shadow: inset 0 0 0 1px var(--ring); }
-.workspace-facts [data-slv-field="owner_user_id"] dd { background: var(--bg-raised); box-shadow: inset 0 0 0 1px var(--line-2); }
+.workspace-facts [data-fact-tag] dd { padding-inline: var(--space-2); border-radius: var(--radius-round); color: var(--fg-1); font-weight: var(--font-weight-medium); }
+.workspace-facts [data-fact-tag="phase"] dd { background: var(--selected); box-shadow: inset 0 0 0 1px var(--ring); }
+.workspace-facts [data-fact-tag="owner"] dd { background: var(--bg-raised); box-shadow: inset 0 0 0 1px var(--line-2); }
 .workspace-facts a { color: inherit; text-decoration: none; }
 .workspace-facts a:hover { color: var(--fg-1); }
 #workspaceTabs { display: flex; flex-wrap: wrap; gap: var(--space-1); }
@@ -525,6 +527,12 @@ body.workspace-open #appLayout > #appSheet:has(> .app-layout-tabbar .board-toolb
 /* Below a wide screen the facts take their own line under the tabs. */
 @media (max-width: 1199px) {
   .workspace-facts { margin-inline-start: 0; }
+}
+/* Doc beside the deal narrows the page, so the facts take their own line as they do on a narrower screen. */
+@media (min-width: 1200px) {
+  html[data-deal-doc-panel] .deal-detail > .workspace-header:has(#workspaceFacts) { flex-wrap: wrap; }
+  html[data-deal-doc-panel] #workspaceFacts { flex-basis: 100%; }
+  html[data-deal-doc-panel] .workspace-facts { flex-wrap: wrap; margin-inline-start: 0; }
 }
 
 /* The tabs are v2 tabs; the ring sits inside so the band's sideways scroll never clips it. */
@@ -574,7 +582,7 @@ body.workspace-open #appLayout > #appSheet:has(> .app-layout-tabbar .board-toolb
   .workspace-facts dd, .workspace-facts .workspace-client dd { font-size: var(--font-size-small); line-height: inherit; }
   /* A long client name may take two lines; its link is already a full touch target tall. */
   .workspace-facts .workspace-client dd { white-space: normal; overflow-wrap: anywhere; }
-  #workspaceTabs { flex-wrap: nowrap; max-inline-size: 100%; overflow-x: auto; scrollbar-width: none; }
+  #workspaceTabs { flex-wrap: nowrap; max-inline-size: none; margin-inline-start: calc(-1 * var(--space-3)); padding-inline-start: var(--space-3); scroll-padding-inline-start: var(--space-3); overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
 }
 @media (hover: none) and (pointer: coarse) and (max-width: 1023px) {
   .workspace-facts a { display: inline-flex; align-items: center; min-height: max(44px, var(--touch)); }
@@ -599,10 +607,10 @@ body.workspace-open #appLayout > #appSheet:has(> .app-layout-tabbar .board-toolb
   .tour-editor [data-tour-layout].field-grid { grid-template-columns: minmax(0, 1fr); }
   .tour-editor [data-tour-layout].field-grid > [data-linked-properties] { order: 0; }
 }
-/* On an upright phone the facts usually take two lines under the client's name; with the tabs they fill about three touch rows. */
 @media (max-width: 650px) {
   :root { --deal-header-rows: 3; }
   :root:has(#workspaceSigning > .deal-plan-signing-link) { --deal-header-rows: 4; }
+  #workspaceSigning > .deal-plan-signing-link { padding-inline: 0; }
 }
 
 @media (min-width: 651px) {

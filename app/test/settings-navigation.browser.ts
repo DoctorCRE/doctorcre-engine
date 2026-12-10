@@ -1,10 +1,21 @@
 import assert from "node:assert/strict";
+import { join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import type { Page } from "playwright";
+import { buildArtifact } from "../scripts/artifact.mjs";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
 import { createQaServer } from "../scripts/qa-fixture-server.mjs";
+import { temporaryDirectory } from "../scripts/temp-directory.mjs";
 import { chromium } from "./browser-harness.mjs";
+
+const root = fileURLToPath(new URL("../", import.meta.url));
+const outDir = temporaryDirectory("settings-navigation-");
+const buildRoot = join(outDir, "site");
+test.before(() => buildArtifact({ root, outDir }));
+
+const startSettingsFixture = async () => (await createQaServer({ buildRoot })).start();
 
 async function signIn(page: Page, origin: string, namespace: string, viewer: "joe" | "dell" = "joe") {
   const response = await page.request.post(`${origin}/api/test/seed`, { data: { namespace, viewer } });
@@ -12,7 +23,7 @@ async function signIn(page: Page, origin: string, namespace: string, viewer: "jo
 }
 
 test("A bare launch opens saved Deals before Home paints", async (t) => {
-  const server = await (await createQaServer()).start();
+  const server = await startSettingsFixture();
   t.after(() => server.close());
   const browser = await chromium.launch();
   t.after(() => browser.close());
@@ -54,7 +65,7 @@ test("A bare launch opens saved Deals before Home paints", async (t) => {
 });
 
 test("Opening page settings work at desktop and phone widths", async (t) => {
-  const server = await (await createQaServer()).start();
+  const server = await startSettingsFixture();
   t.after(() => server.close());
   const browser = await chromium.launch();
   t.after(() => browser.close());
@@ -80,7 +91,13 @@ test("Opening page settings work at desktop and phone widths", async (t) => {
       await page.getByRole("button", { name: "Joe: account and settings" }).click();
       await page.getByRole("link", { name: "Settings", exact: true }).click();
       await openingPage.waitFor();
-      await page.getByRole("switch", { name: "Device push" }).waitFor();
+      const devicePush = page.getByRole("switch", { name: "Device push" });
+      await devicePush.waitFor();
+      assert.equal(
+        await page.locator("#deviceOptInHint").textContent(),
+        "Pushes anything addressed to me · Waits for Save preferences",
+      );
+      assert.equal(await devicePush.getAttribute("aria-describedby"), "deviceOptInHint");
       assert.equal(await openingPage.getAttribute("aria-describedby"), "openingPageHint");
       await page.getByText("Applies on this device", { exact: true }).waitFor();
       assert.equal(await selected(), "Home");
@@ -171,6 +188,47 @@ test("Opening page settings work at desktop and phone widths", async (t) => {
   }
 });
 
+test("Save preferences sits above the phone navigation at 390×844", async (t) => {
+  const server = await startSettingsFixture();
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+
+  for (const theme of ["light", "dark"] as const)
+    await t.test(theme, async (t) => {
+      const context = await browser.newContext({
+        viewport: { width: 390, height: 844 },
+        isMobile: true,
+        hasTouch: true,
+        colorScheme: theme,
+      });
+      t.after(() => context.close());
+      const page = await context.newPage();
+      await page.addInitScript(
+        (theme) => localStorage.setItem("doctorcre.visual-preferences", JSON.stringify({ theme })),
+        theme,
+      );
+      await signIn(page, server.origin, `settings-save-phone-${theme}`, "joe");
+      await page.goto(`${server.origin}/settings`);
+      await page.locator("#prefForm:not([hidden])").waitFor();
+      await page.evaluate(() => document.fonts.ready);
+      const lines = (id: string) =>
+        page
+          .locator(id)
+          .evaluate((hint) =>
+            Math.round(hint.getBoundingClientRect().height / parseFloat(getComputedStyle(hint).lineHeight)),
+          );
+      assert.equal(await lines("#deviceOptInHint"), 2, "Device push hint uses two lines");
+      assert.equal(await lines("#quietHoursHint"), 1, "Quiet hours hint uses one line");
+      const save = await page.getByRole("button", { name: "Save preferences" }).boundingBox();
+      const nav = await page.getByRole("navigation", { name: "Phone navigation" }).boundingBox();
+      assert.ok(save && nav);
+      const bottom = save.y + save.height;
+      assert.ok(bottom <= nav.y, `Save ends at ${bottom}, the nav starts at ${nav.y}`);
+      t.diagnostic(`Save ends at ${bottom}px, the nav starts at ${nav.y}px.`);
+    });
+});
+
 test("Engine Settings shows Sign-ins alongside the opening-page preference", async (t) => {
   const csrf = "synthetic-write-proof";
   const current = {
@@ -185,7 +243,7 @@ test("Engine Settings shows Sign-ins alongside the opening-page preference", asy
   let denial: { status: number; session: number | "dell" } | undefined;
   let session: number | "dell" = 200;
   const server = await startWorkerFixture({
-    assets: await appAssetSnapshot(),
+    assets: await appAssetSnapshot(buildRoot),
     env: {
       PARTNER_SIGN_IN: "engine",
       WORKSPACE_COMMAND_CENTER_READ_ENABLED: "true",
@@ -244,6 +302,28 @@ test("Engine Settings shows Sign-ins alongside the opening-page preference", asy
         );
         const response = await page.goto(`${server.origin}/settings?mode=live`);
         assert.equal(response?.status(), 200);
+        const panes = page.locator(".settings-panes");
+        await panes.waitFor();
+        const alignment = await panes.evaluate((node) => {
+          const { left, right } = node.getBoundingClientRect();
+          const sheet = document.querySelector("#appSheet")?.getBoundingClientRect() ?? new DOMRect();
+          return {
+            imbalance: Math.abs(left - sheet.left - (sheet.right - right)),
+            overflow: document.documentElement.scrollWidth - innerWidth,
+          };
+        });
+        assert.equal(alignment.overflow, 0);
+        if (width === 1440) assert.ok(alignment.imbalance <= 2, JSON.stringify(alignment));
+        const shortcuts = page.locator("#openOn > .setting-row").nth(1);
+        await shortcuts.getByRole("switch", { name: "Single-key shortcuts" }).waitFor();
+        assert.equal(await shortcuts.evaluate((row) => getComputedStyle(row).borderTopWidth), "1px");
+        if (width === 390) {
+          const [status, topbar] = await Promise.all([
+            page.locator("#appStatusTitle").boundingBox(),
+            page.locator("#appTopbar .app-layout-title").boundingBox(),
+          ]);
+          assert.ok(status && topbar && Math.abs(status.x - topbar.x) <= 0.5, "App status aligns with the page title");
+        }
         const openingPage = page.getByRole("combobox", { name: "Open on", exact: true });
         await openingPage.selectOption("/calendar");
         await page.reload();
@@ -327,7 +407,7 @@ test("Engine Settings shows Sign-ins alongside the opening-page preference", asy
 });
 
 test("Settings signs out from the account menu", async (t) => {
-  const server = await (await createQaServer()).start();
+  const server = await startSettingsFixture();
   t.after(() => server.close());
   const browser = await chromium.launch();
   t.after(() => browser.close());
@@ -348,7 +428,7 @@ test("Settings signs out from the account menu", async (t) => {
 });
 
 test("Settings turns off single-key shortcuts and keeps command shortcuts active", async (t) => {
-  const server = await (await createQaServer()).start();
+  const server = await startSettingsFixture();
   t.after(() => server.close());
   const browser = await chromium.launch();
   t.after(() => browser.close());
@@ -360,7 +440,8 @@ test("Settings turns off single-key shortcuts and keeps command shortcuts active
   assert.equal(await setting.isChecked(), true);
   const addControls = () =>
     page.evaluate(() => {
-      const toolbar = document.getElementById("appToolsSlot");
+      // Settings draws its controls on the title's row; it has no band below it.
+      const toolbar = document.getElementById("appActionsSlot");
       for (const [name, hook] of [
         ["filter", "data-shortcut-filter"],
         ["pane", "data-pane-toggle"],
@@ -379,14 +460,14 @@ test("Settings turns off single-key shortcuts and keeps command shortcuts active
     });
   await addControls();
   for (const key of ["f", "Space", "e"]) await page.keyboard.press(key);
-  assert.equal(await page.locator('#appToolsSlot [data-invoked="true"]').count(), 3);
+  assert.equal(await page.locator('#appActionsSlot [data-invoked="true"]').count(), 3);
 
   await setting.uncheck();
   await page.reload();
   assert.equal(await setting.isChecked(), false);
   await addControls();
   for (const key of ["f", "Space", "e", "?"]) await page.keyboard.press(key);
-  assert.equal(await page.locator('#appToolsSlot [data-invoked="true"]').count(), 0);
+  assert.equal(await page.locator('#appActionsSlot [data-invoked="true"]').count(), 0);
   assert.equal(await page.getByRole("dialog", { name: "Keyboard shortcuts" }).isVisible(), false);
   await page.keyboard.press("ControlOrMeta+K");
   await page.getByRole("dialog", { name: "Quick switcher" }).waitFor();
@@ -394,7 +475,7 @@ test("Settings turns off single-key shortcuts and keeps command shortcuts active
 });
 
 test("The settings band marks the section in view as its selected tab", async (t) => {
-  const server = await (await createQaServer()).start();
+  const server = await startSettingsFixture();
   t.after(() => server.close());
   const browser = await chromium.launch();
   t.after(() => browser.close());

@@ -138,8 +138,10 @@ export const routerQueue = new Hono<NextSaveEnv>().get(
    ) select jsonb_build_object('emails', coalesce((select jsonb_agg(email order by happened_at, id) from queued), '[]'),
     'open_deals', coalesce((select jsonb_agg(to_jsonb(d) order by deal_id) from open_deals d), '[]'),
     'open_steps', coalesce((select jsonb_agg(jsonb_build_object('id', s.id, 'deal_id', s.deal_id, 'party_id', s.party_id,
+     'deal_name', sd.name, 'party_name', sp.name,
      'what', s.what, 'due_on', s.due_on, 'created_at', s.created_at) order by s.created_at, s.id)
-     from next_step s where s.owner_party_id = ${user.id}::uuid and s.status = 'open' and s.item_title is null), '[]'),
+     from next_step s left join deal sd on sd.id = s.deal_id left join party sp on sp.id = s.party_id
+     where s.owner_party_id = ${user.id}::uuid and s.status = 'open' and s.item_title is null), '[]'),
     'next_cursor', case when (select count(*) from queued_mail) > ${limit} then (select id from page order by happened_at desc, id desc limit 1) end) as answer`.execute(
 						tx,
 					);

@@ -86,12 +86,15 @@ test("covers each regression file or all of its case slices on each target", () 
 	];
 	assert.deepEqual([...new Set(shards.map(({ target }) => target))], targets);
 	assert.equal(new Set(shards.map(({ shard }) => shard)).size, shards.length);
-	assert.ok(
-		shards.every(
-			({ browsers, files, wallMilliseconds }) =>
-				browsers === "chromium" && files.length && wallMilliseconds <= 220_000,
-		),
-	);
+	for (const { browsers, files, shard, target, wallMilliseconds } of shards) {
+		assert.equal(browsers, "chromium");
+		assert.ok(files.length);
+		const budget = target.startsWith("app-phone-") ? 210_000 : 220_000;
+		assert.ok(
+			wallMilliseconds <= budget,
+			`Regression shard ${shard} (${target}) estimates ${wallMilliseconds} ms, above the ${budget} ms budget`,
+		);
+	}
 	for (const target of targets) {
 		const jobs = shards.filter((shard) => shard.target === target);
 		assert.deepEqual(

@@ -27,13 +27,13 @@
   --card-edge: var(--line-1);       /* card rest edge; light wells need the stronger line */
   --ring: #747c88;                  /* selected, field edge */
 
-  --ring-on-state: #7d8591;
+  --ring-on-state: #7f8793;
 
   /* state layers */
   --fill: rgba(255,255,255,.06);     /* secondary button, tag, segmented track */
   --hover: rgba(255,255,255,.05);
   --selected: rgba(255,255,255,.08);
-  --pressed: rgba(255,255,255,.10);
+  --pressed: rgba(255,255,255,.11);
 
   /* accent */
   --accent: #f57f29;

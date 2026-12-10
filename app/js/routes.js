@@ -23,19 +23,20 @@ export const routeEntries = [
   ["/status","status.html","/status"],
   ["/territory-radar","territory-radar.html","/business"],
   ["/tours","tours/index.html","/tours"],
-  ["/updates","notifications.html","/notifications"],
   ["/vendors","business.html","/vendors"],
 ];
 export const routeContract = {
   schema: "doctorcre-app-routes.v1",
-  version: "1.33.0",
+  version: "1.34.0",
   routes: Object.fromEntries(routeEntries.map(([path, asset]) => [path, asset])),
   redirects: {
   "/reports": "/?view=charts",
   "/workspace": "/",
   "/pipeline": "/deals?view=board",
   "/business": "/",
-  "/notifications": "/updates",
+  "/notifications": "/",
+  "/notifications.html": "/",
+  "/updates": "/",
   "/conversations": "/doc-chats",
   "/deal-workflow": "/knowledge?tab=playbook",
   "/calls": "/deals",
@@ -56,7 +57,6 @@ export const isRetiredPage = (path) => retiredPages.has(path) || path.startsWith
 export const navigationGroups = [
   { label: "", items: [
     { label: "Home", href: "/" },
-    { label: "Updates", href: "/updates" },
     { label: "Calendar", href: "/calendar" },
     { label: "Ask Doc", href: "/doc-chats" },
   ] },
@@ -101,7 +101,6 @@ export const sectionForRoute = {
   "/workspace": "/",
   "/business": "/",
   "/tours/day.html": "/tours",
-  "/notifications": "/updates",
 };
 
 const clientRef = /^C-(?:[A-Z]+-)?[0-9]+$/;

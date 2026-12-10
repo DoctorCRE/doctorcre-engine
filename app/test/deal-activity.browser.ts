@@ -272,6 +272,18 @@ test("deal Activity separates tabs, opens call notes and returns from Overview's
       const categories = ["Emails", "Notes", "Calls and meetings", "Documents", "Changes"];
       const chips = activity.getByRole("group", { name: "Activity filter" });
       assert.deepEqual(await chips.getByRole("button").allTextContents(), categories);
+      const fit = await chips.evaluate((bar, phone) => {
+        const edge = bar.getBoundingClientRect();
+        const clipped = [...bar.querySelectorAll(phone ? "button[aria-pressed='true']" : "button")]
+          .filter((chip) => {
+            const box = chip.getBoundingClientRect();
+            return box.left < edge.left - 1 || box.right > edge.right + 1;
+          })
+          .map((chip) => chip.textContent);
+        return { clipped, overflowX: getComputedStyle(bar).overflowX };
+      }, width < 1024);
+      assert.deepEqual(fit.clipped, [], `visible filters read whole at ${width}`);
+      if (width < 1024) assert.equal(fit.overflowX, "auto");
       assert.equal(await chips.getByRole("button", { name: "Emails" }).getAttribute("aria-pressed"), "true");
       assert.deepEqual(await titles(), ["Example suite floor plan", "The lease is signed. Pat Example"]);
       for (const [category, expected] of [
@@ -574,7 +586,7 @@ test("an Activity row opens beside the list, an email as its cleaned conversatio
       ]);
       assert.equal(await pane.getByText("The west door is open.", { exact: true }).count(), 1);
       const suggestion = pane.getByRole("listitem", { name: "Send Rob the signed plan" });
-      assert.equal(await suggestion.getByRole("button", { name: "Accept" }).count(), 1);
+      assert.equal(await suggestion.getByRole("button", { name: "Add step" }).count(), 1);
       assert.equal(await suggestion.getByRole("button", { name: "Dismiss" }).count(), 1);
       assert.equal(await pane.getByText("File email to this deal").count(), 0, "an opened email is already filed");
       const edges = await suggestion
@@ -736,7 +748,7 @@ test("an opened imported change shows each fact once, and native suggestions are
   const pane = activity.getByRole("region", { name: "Example suite floor plan" });
   await pane.getByText("Here is the plan.", { exact: true }).waitFor();
   await pane.getByRole("listitem", { name: "Send Rob the signed plan" }).waitFor();
-  assert.equal(await pane.getByRole("button", { name: "Accept" }).isEnabled(), true);
+  assert.equal(await pane.getByRole("button", { name: "Add step" }).isEnabled(), true);
 });
 
 test("Deal notes continue dash bullets and reopen as plain text", async (t) => {
@@ -1385,6 +1397,48 @@ test("on a touch screen every Activity control is a 44px target, listed or opene
           ),
       );
     assert.deepEqual(await small(), [], `listed at ${width}x${height}`);
+    if (width === 390) {
+      const filters = panel.locator(".activity-side > .chip-bar");
+      assert.ok(await filters.evaluate((strip) => strip.scrollWidth > strip.clientWidth));
+      await page.waitForFunction(() => {
+        const strip = document.querySelector("#workspace-activity .activity-side > .chip-bar");
+        return strip && getComputedStyle(strip, "::after").display === "grid";
+      });
+      await page.evaluate(() => document.fonts.ready);
+      const cap = await filters.evaluate((strip) => {
+        const style = getComputedStyle(strip, "::after");
+        const box = strip.getBoundingClientRect();
+        const capWidth = parseFloat(style.inlineSize);
+        let surface = strip.parentElement;
+        while (surface && getComputedStyle(surface).backgroundColor.endsWith(", 0)")) {
+          surface = surface.parentElement;
+        }
+        if (!surface) throw new Error("Activity filter strip has no surface");
+        const x = box.right - capWidth / 2;
+        const y = box.top + box.height / 2;
+        return {
+          fill: style.backgroundColor,
+          surface: getComputedStyle(surface).backgroundColor,
+          hit: document.elementFromPoint(x, y) === strip,
+          x,
+          y,
+        };
+      });
+      assert.equal(cap.fill, cap.surface);
+      assert.equal(cap.hit, true, "a tap on the cap lands on the filter strip");
+      const pressed = () =>
+        filters.locator(".chip").evaluateAll((chips) => chips.map((chip) => chip.getAttribute("aria-pressed")));
+      const beforeCapTap = await pressed();
+      await page.mouse.click(cap.x, cap.y);
+      assert.deepEqual(await pressed(), beforeCapTap, "tapping the cap does not switch filters");
+      await filters.evaluate((strip) => {
+        strip.scrollLeft = strip.scrollWidth;
+      });
+      await page.waitForFunction(() => {
+        const strip = document.querySelector("#workspace-activity .activity-side > .chip-bar");
+        return strip && getComputedStyle(strip, "::after").display === "none";
+      });
+    }
     await panel.getByRole("button", { name: "Calls and meetings", exact: true }).tap();
     await panel.getByRole("button", { name: /^Called the landlord/ }).tap();
     await panel.locator(".activity-pane").waitFor();

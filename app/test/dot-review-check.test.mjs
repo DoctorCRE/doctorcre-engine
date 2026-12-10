@@ -199,19 +199,6 @@ test("Dot 13: clearing Search invalidates its pending query", async () => {
   assert.equal(view.status,"idle");assert.equal(view.payload,null);
 });
 
-test("Dot 14: Updates follows the event cursor to current activity", async () => {
-  const view={sequence:1};const cursors=[];
-  const h=handlers("js/notifications.js","async function takeActivity(","async function load(",{view,render:noop,source:{},sources:{engine:null},client:{getChanges:async cursor=>{cursors.push(cursor);return cursor === "201" ? {cursor:"201",events:[]} : cursor ? {cursor:"201",events:[{seq:201,verb:"new"}]} : {cursor:"200",events:Array.from({length:200},(_,i)=>({seq:i+1,verb:"old"}))};}}},["takeActivity"]);
-  await h.takeActivity();assert.equal(view.activity.payload.events.at(-1).seq,201);assert.equal(cursors.length,3);
-});
-
-test("Dot 14: Updates reads Who did what from the engine when saves use the engine", async () => {
-  const view={sequence:1,activity:{state:"pending"}};let calls=0;const engine={};
-  const changes=[{who:"Alex Example",what:"added a note"}];
-  const h=handlers("js/notifications.js","async function takeChanges(","async function load(",{view,renderActivity:noop,source:engine,sources:{engine},client:{getChanges:async()=>{calls++;},updateChanges:async()=>({changes,cursor:{kind:"end"}})}},["takeActivity"]);
-  await h.takeActivity();assert.equal(JSON.stringify(view.activity.payload.changes),JSON.stringify(changes));assert.equal(calls,0);
-});
-
 test("Dot 15: an old call status cannot replace the new session review pack", async () => {
   const old=deferred();const state={postCall:{session:"A"}};let stops=0;
   const h=handlers("js/call-mode.js","  async function refreshPostCall(","  function startPolling(",{state,deps:{postCallClient:{getStatus:()=>old.promise}},stopPolling:()=>stops++,renderPostCall:noop,publishOrRecord:async()=>{},toast:noop,reportCandidateIds:()=>[],now:()=>0,APPLY_WAIT_MS:180000,automaticSettled:report=>!report||Boolean(report.automatic?.finished_at)},["refreshPostCall"]);
@@ -268,11 +255,6 @@ test("PR111 #5: outcome read failure remains retryable from the receipt dock", a
 });
 
 
-for(const badAt of [0,1,2]) test(`PR111 #14: malformed activity page ${badAt+1} stays unknown`,async()=>{
-  const view={sequence:1};let n=0;
-  const h=handlers("js/notifications.js","async function takeActivity(","async function load(",{view,render:noop,source:{},sources:{engine:null},client:{getChanges:async()=>{const i=n++;return i===badAt ? {} : {cursor:`cursor-${i}`,events:[{seq:i+1}]};}}},["takeActivity"]);
-  await h.takeActivity();assert.equal(view.activity.state,"unknown");assert.equal(view.activity.observed_at,undefined);
-});
 test("Dot 23 follow-through: a cleared canonical action stays cleared", async () => {
   const client=createLiveClient({fetchImpl:async()=>rpc({deal_id:"demo",next_step:null,next_action:null,thread:[{kind:"next_step",text:"Historical action"}],events:[]})});
   const page=await client.getDeal("demo");assert.equal(page.deal.next_step,"");assert.equal(page.thread[0]?.text,"Historical action");

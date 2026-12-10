@@ -2,8 +2,10 @@ import { sql, type Transaction } from "kysely";
 import { z } from "zod";
 import { readFiledActivity } from "../activity/next-read.ts";
 import { nextBoardQuery, selectNextDeals } from "../deals/next-board.ts";
+import { selectDealParties } from "../deals/next-detail.ts";
 import { criticalDatesOf, stepsOf } from "../deals/plan-read.ts";
 import { knowledgeItemsInput, knowledgeSearchInput } from "../doc-knowledge.ts";
+import { primaryPartyContact } from "../doc-reads.ts";
 import { readUnpaidDealPayments } from "../invoices.ts";
 import { nextPartnerRead } from "../next-connection.ts";
 import type { DB } from "../next-database.d.ts";
@@ -209,6 +211,16 @@ async function getDeal(
 	const deal = await claudeDeal(db, deal_id);
 	if (!deal) return notFound;
 	const id = sql.val(deal.id);
+	const parties = await selectDealParties(db, id)
+		.select((eb) => [
+			"dp.party_id as id",
+			"dp.role",
+			"p.name",
+			...primaryPartyContact(eb.ref("dp.party_id")),
+		])
+		.orderBy("dp.party_id")
+		.execute();
+	const client = parties.find(({ role }) => role === "client");
 	const steps = await claudeDealSteps(db, deal.id, userId)
 		.where("s.status", "=", "open")
 		.execute();
@@ -232,6 +244,8 @@ async function getDeal(
 	const payments = page(await readUnpaidDealPayments(db, deal.id, 21), 20);
 	return ok({
 		deal: dealRow(origin, deal),
+		client: client ? { id: client.id, name: client.name } : null,
+		participants: parties.filter(({ role }) => role !== "client"),
 		current_step: current ? action(current) : null,
 		post_call_actions: followUp ? [action(followUp)] : [],
 		critical_dates: dates.values.map(({ id, kind, due_on, status }) => ({

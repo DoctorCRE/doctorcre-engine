@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test, { type TestContext } from "node:test";
+import { expect } from "@playwright/test";
 import type { Locator, Page } from "playwright";
 import { type Descriptor, startFixture } from "../scripts/fixture-http.mjs";
 import { uiAssets } from "../scripts/ui-bundle.mjs";
@@ -353,6 +354,40 @@ test("Day, Week and Month change how wide a day is and keep the middle of the vi
   }
 });
 
+test("no date tick is cut by the list column at Week zoom", async (t) => {
+  const { page, scroller } = await open(t);
+  await page.getByRole("button", { name: "Week", exact: true }).click();
+  await scroller.evaluate((node) => {
+    const corner = node.querySelector(".timeline-corner")?.getBoundingClientRect();
+    const tick = node.querySelector(".timeline-date")?.getBoundingClientRect();
+    if (!corner || !tick) throw Error("The chart has no corner or date tick");
+    node.scrollLeft += tick.left + tick.width / 2 - corner.right;
+    node.dispatchEvent(new Event("scroll"));
+  });
+  await frames(page);
+  const edge = await page.locator(".timeline-corner").evaluate((node) => node.getBoundingClientRect().right);
+  const firstTick = await page
+    .locator(".timeline-date")
+    .first()
+    .evaluate((node) => node.getBoundingClientRect());
+  assert.ok(firstTick.left < edge && firstTick.right > edge, "the first tick straddles the seam");
+  const visibleTicks = await page
+    .locator(".timeline-date:not([data-covered])")
+    .evaluateAll((nodes) => nodes.map((node) => ({ text: node.textContent, left: node.getBoundingClientRect().left })));
+  assert.ok(visibleTicks.length > 0);
+  assert.deepEqual(
+    visibleTicks.filter((tick) => tick.left < edge),
+    [],
+  );
+  assert.equal(
+    await page
+      .locator(".timeline-date")
+      .first()
+      .evaluate((node) => getComputedStyle(node).visibility),
+    "hidden",
+  );
+});
+
 test("weekends are shaded across Saturday and Sunday", async (t) => {
   const { page } = await open(t);
   const px = await dayWidth(page);
@@ -418,6 +453,89 @@ test("groups fold from where they start and the fold is remembered on the device
   await mount({ ...CHART, foldKey: "another-deal" });
   assert.equal(await group("research").getAttribute("aria-expanded"), "false");
   assert.ok((await rows("neg")).includes("loi"));
+});
+
+test("a folded deal row shows named date diamonds without overlapping the signing mark", async (t) => {
+  const { page, mount } = await open(t, { mountChart: false });
+  const group: TimelineGroup = {
+    id: "folded-deal",
+    name: "Example deal",
+    bar: phaseBar("closing", "2026-12-01", "2026-12-31"),
+    signing: { day: "2026-12-27", recorded: false },
+    startsFolded: true,
+    rows: [
+      dateRow("walk", "closing", "Final walk", "2026-12-08", "confirmed", "Dec 8"),
+      dateRow("notice", "closing", "Notice deadline", "2026-12-25", "confirmed", "Dec 25"),
+    ],
+  };
+  await mount({ ...CHART, from: "2026-12-01", to: "2027-01-01", groups: [group], links: [] });
+  const marks = page.locator(".timeline-group-date");
+  assert.deepEqual(await marks.evaluateAll((nodes) => nodes.map((node) => node.getAttribute("title"))), [
+    "Final walk · Dec 8",
+    "Notice deadline · Dec 25",
+  ]);
+  const label = marks.first().locator(".timeline-group-date-label");
+  assert.equal(await label.isVisible(), true);
+  assert.equal(await marks.last().locator(".timeline-group-date-label").count(), 0);
+  const [name, signing] = await Promise.all([box(label), box(page.locator(".timeline-group-signing"))]);
+  assert.ok(name.x + name.width <= signing.x);
+  const colors = await marks
+    .first()
+    .locator(".timeline-glyph-diamond")
+    .evaluate((node) => {
+      const style = getComputedStyle(node);
+      const token = document.createElement("span");
+      token.style.color = "var(--fg-1)";
+      token.style.backgroundColor = "var(--bg-sheet)";
+      node.append(token);
+      const reference = getComputedStyle(token);
+      return {
+        diamond: style.backgroundColor === reference.color,
+        halo: style.boxShadow.includes(reference.backgroundColor),
+      };
+    });
+  assert.deepEqual(colors, { diamond: true, halo: true });
+  const signingDate = page.locator(".timeline-signing-date");
+  assert.equal(await signingDate.isVisible(), true);
+  await page.locator("#host").evaluate((host, signingX) => {
+    host.style.width = `${Math.ceil(signingX) + 36}px`;
+    window.dispatchEvent(new Event("resize"));
+  }, signing.x);
+  assert.equal(await marks.last().isVisible(), true, "the critical-date diamond stays on the phase bar");
+  assert.equal(await signingDate.isVisible(), false, "the signing label gives way when its other side has a diamond");
+  await page.getByRole("button", { name: "Example deal" }).click();
+  assert.equal(await marks.count(), 0);
+});
+
+test("a folded deal row tells its date diamonds' names and days to screen readers, linked or not", async (t) => {
+  const { page, mount } = await open(t, { mountChart: false });
+  const folded = (id: string, name: string, href?: string): TimelineGroup => ({
+    id,
+    name,
+    ...(href ? { href } : {}),
+    bar: phaseBar("closing", "2026-12-01", "2026-12-31"),
+    startsFolded: true,
+    rows: [
+      dateRow(`${id}-walk`, "closing", "Final walk", "2026-12-08", "confirmed", "Dec 8"),
+      dateRow(`${id}-notice`, "closing", "Notice deadline", "2026-12-25", "confirmed", "Dec 25"),
+    ],
+  });
+  await mount({
+    ...CHART,
+    from: "2026-12-01",
+    to: "2027-01-01",
+    links: [],
+    groups: [folded("plain", "Example deal"), folded("linked", "Example linked deal", "/deals?deal=example")],
+  });
+  const plain = page.getByRole("button", { name: "Example deal", exact: true });
+  const linked = page.getByRole("button", { name: "Show rows for Example linked deal" });
+  for (const toggle of [plain, linked]) {
+    await expect(toggle).toHaveAccessibleDescription("Final walk, Dec 8; Notice deadline, Dec 25");
+    const told = page.locator(`[id="${await toggle.getAttribute("aria-describedby")}"]`);
+    assert.equal(await told.isVisible(), false, "the dates are told, not drawn twice");
+  }
+  await plain.click();
+  assert.equal(await plain.getAttribute("aria-describedby"), null, "an open deal lists its dates as rows");
 });
 
 test("no date label sits under the Today pill at any zoom", async (t) => {

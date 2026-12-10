@@ -107,6 +107,8 @@ const draftCard = (version: number): Card => ({
 });
 type HomeFixture = {
   cards: Card[];
+  /** Critical dates also land under Tasks; a steps-only test passes none. */
+  dates?: unknown[];
   stepOwner?: string;
   decide?: (args: Record<string, unknown>) => void;
   thread?: typeof thread;
@@ -176,7 +178,7 @@ async function openHome(
     route.fulfill({
       json: {
         schema_version: "calendar-critical-dates.v1",
-        critical_dates: [
+        critical_dates: remote.dates ?? [
           {
             id: id(70),
             deal_id: id(99),
@@ -328,9 +330,10 @@ test("Accepting an Inbox item keeps it open while decisions are left, then remov
 });
 
 test("Mark done in an opened reminder removes its row and opens the next reminder, and the last one closes the pane", async (t) => {
-  const page = await openHome(t, [step(1, "Call the sample practice"), step(2, "Send the sample floor plan")]);
+  const cards = [step(1, "Call the sample practice"), step(2, "Send the sample floor plan")];
+  const page = await openHome(t, cards, { cards, dates: [] });
   await queue(page)
-    .getByRole("button", { name: /^Steps / })
+    .getByRole("button", { name: /^Tasks / })
     .click();
   await page
     .getByRole("region", { name: "Your Moves", exact: true })
@@ -354,10 +357,11 @@ test("Keyboard selection follows the drawn order and a refresh advances past a f
       { ...step(2, "Send the sample floor plan"), due_on: "2026-11-20", days_late: 5 },
       { ...step(3, "Book the sample tour"), due_on: "2026-11-23", days_late: 2 },
     ],
+    dates: [],
   };
   const page = await openHome(t, remote.cards, remote);
   await queue(page)
-    .getByRole("button", { name: /^Steps / })
+    .getByRole("button", { name: /^Tasks / })
     .click();
   assert.deepEqual(await rowTitles(page), [
     "Send the sample floor plan",

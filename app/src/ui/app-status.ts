@@ -1,6 +1,6 @@
 // Settings' App status: the same release read and headline the ungated Status page uses.
 type Release = { state: "read"; payload: unknown; observed_at: string } | { state: "unknown"; reason: string };
-type Formatters = { formatClock(iso: string): string; formatCalendarDate(iso: string): string };
+type BusinessDate = { BUSINESS_TIME_ZONE: string };
 type StatusModel = {
   REFUSAL_SENTENCE: string;
   statusHeadline(reads: { release: Release }): { headline: string };
@@ -49,21 +49,30 @@ function mountAppStatus(section: HTMLElement) {
   const refresh = async () => {
     button.disabled = true;
     headline.textContent = "Updating…";
-    const [model, { formatClock, formatCalendarDate }]: [StatusModel, Formatters] = await Promise.all([
+    const [model, { BUSINESS_TIME_ZONE }]: [StatusModel, BusinessDate] = await Promise.all([
       sibling("./status-model.js"),
-      sibling("./visual-system.js"),
+      sibling("./business-date.js"),
     ]);
+    // Both times read in Central, as every other Updated time in the app does.
+    const central = (iso: string, options: Intl.DateTimeFormatOptions) =>
+      new Intl.DateTimeFormat("en-US", {
+        timeZone: BUSINESS_TIME_ZONE,
+        hour: "numeric",
+        minute: "2-digit",
+        ...options,
+      }).format(new Date(iso));
     const release = await readRelease(model.REFUSAL_SENTENCE);
     headline.textContent = model.statusHeadline({ release }).headline;
     if (release.state !== "read") {
       detail.textContent = "App build unknown";
     } else {
       const { build, environment, updatedAt } = releaseFacts(release.payload);
-      const stamp = (iso: string) => `${formatCalendarDate(iso)}, ${formatClock(iso)}`;
+      const stamp = (iso: string) =>
+        central(iso, { weekday: "short", month: "short", day: "numeric", year: "numeric" });
       detail.textContent = [
         build && environment ? `App build ${build} · ${environment}` : "App build unknown",
         updatedAt ? `Updated ${stamp(updatedAt)}` : "Update time unknown",
-        `Checked ${formatClock(release.observed_at)}`,
+        `Checked ${central(release.observed_at, {})}`,
       ].join(" · ");
     }
     button.disabled = false;

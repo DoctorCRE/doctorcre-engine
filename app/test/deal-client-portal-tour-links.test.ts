@@ -37,7 +37,7 @@ const tourList = {
   ],
 };
 
-test("Portal view gives each published tour stop the client's map links", async (t) => {
+test("Manage gives each published tour stop the client's map links", async (t) => {
   const { window } = new JSDOM("", { url: "https://app.example.test/deals" });
   t.after(() => window.close());
   for (const [key, value] of Object.entries({

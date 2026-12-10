@@ -321,7 +321,7 @@ test("a matching saved step leaves the open suggestion draft and keyboard select
     [2, 8, "backward"],
   );
 
-  await suggestion.getByRole("button", { name: "Accept" }).click();
+  await suggestion.getByRole("button", { name: "Add step" }).click();
   await expect(page.getByText("This suggestion changed while you were editing.", { exact: true })).toBeVisible();
   await wording.focus();
   await page.keyboard.press("Escape");
@@ -376,7 +376,7 @@ test("canceling a deferred edit shows the remaining suggestion's pending handoff
 
 test("a saved next step keeps keyboard focus on the unchanged client link", async (t) => {
   const { page, data, notice } = await openDeals(t, `&deal=${dealId}`);
-  const link = page.locator("#workspaceFacts").getByRole("link", { name: client, exact: true });
+  const link = page.getByRole("region", { name: "Deal contacts" }).getByRole("link", { name: client, exact: true });
   await link.focus();
   data.step = nextStep;
   notice("next_step", stepId);

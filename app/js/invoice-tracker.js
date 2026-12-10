@@ -117,6 +117,7 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
   let arrivalHandled = false;
   const wide = window.matchMedia?.('(min-width: 1280px)');
   let owner = '', overThreshold = false;
+  let scope = pageParams.get('view') === 'national' ? 'national' : 'local';
   let visible = [], lastSelected = null;
   let detail = null, clientRead = null;
   let filterPopover;
@@ -224,6 +225,9 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     for (const control of tabs.querySelectorAll('button')) {
       control.setAttribute('aria-pressed', String(control.dataset.status === status));
     }
+    for (const control of $('invoiceScope').querySelectorAll('button')) {
+      control.setAttribute('aria-pressed', String(control.dataset.scope === scope));
+    }
     for (const control of $('invoiceOwner').querySelectorAll('button')) {
       control.setAttribute('aria-pressed', String(control.dataset.owner === owner));
     }
@@ -233,6 +237,8 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     $('invoiceRows').setAttribute('aria-busy', String(!rows));
     // The strip keeps its height while loading, so the table below never moves when totals arrive.
     $('invoiceSummary').toggleAttribute('data-loading', !rows);
+    const asked = requested && !requestHandled && rows?.find(row => row.key === requested);
+    if (asked) scope = asked.national ? 'national' : 'local';
     renderFilters();
     if (!rows) {
       renderSummary([]);
@@ -243,7 +249,8 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
       paint($('invoiceRows'), element('p', {}, 'Updating…'));
       return;
     }
-    const owned = rows.filter(row => !owner || row.owner === owner);
+    const scoped = rows.filter(row => row.national === (scope === 'national'));
+    const owned = scoped.filter(row => !owner || row.owner === owner);
     renderSummary(owned);
     const term = $('invoiceSearch').value.trim().toLocaleLowerCase();
     visible = owned.filter(row => (status === 'all' || row.status === status)
@@ -253,7 +260,8 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     $('invoiceCount').textContent = `${visible.length} ${visible.length === 1 ? 'invoice' : 'invoices'}`;
     toggle.disabled = !selected && !visible.length;
     toggle.setAttribute('aria-expanded', String(Boolean(selected)));
-    paint($('invoiceRows'), ...(visible.length ? visible.map(renderRow) : [element('p', {}, 'No invoices match')]));
+    const empty = scoped.length ? 'No invoices match' : `No ${scope === 'national' ? 'national account' : 'local'} invoices yet`;
+    paint($('invoiceRows'), ...(visible.length ? visible.map(renderRow) : [element('p', {}, empty)]));
     if (selected) renderDetail();
     if (requested && !requestHandled && rows.some(row => row.key === requested)) {
       requestHandled = true;
@@ -288,7 +296,6 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     if (open.hidden) open.removeAttribute('href');
     else open.href = `/deals?deal=${encodeURIComponent(row.deal_id)}`;
     paint(field('invoiceDetailStatus'), invoiceTag(row));
-    field('invoiceSent').textContent = invoiceDate(row.invoiceDay);
     field('invoiceDue').textContent = invoiceDate(row.due_on);
     field('invoiceAgeLabel').textContent = row.status === 'paid' ? 'Days to payment' : 'Days open';
     field('invoiceAge').textContent = row.age ?? '—';
@@ -306,7 +313,7 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     const reminder = detail.querySelector('#invoiceReminder');
     reminder.hidden = row.status !== 'unpaid';
     reminder.href = docHref(row, `Draft a payment reminder for ${subject}.`);
-    paint(field('invoiceTimeline'), ...[['Closed', row.closed_on], ['Payment received', row.received_on]]
+    paint(field('invoiceTimeline'), ...[['Deal closed', row.closed_on], ['Invoice sent', row.invoiceDay], ['Payment received', row.received_on]]
       .flatMap(([label, day]) => [element('dt', {}, label), element('dd', {}, day
         ? element('time', { datetime: day }, invoiceDate(day)) : '—')]));
 
@@ -479,6 +486,16 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     if (status === 'paid' || status === 'awaiting') age = null;
     render();
   });
+  $('invoiceScope').addEventListener('click', event => {
+    const control = event.target.closest('[data-scope]');
+    if (!control || control.dataset.scope === scope) return;
+    scope = control.dataset.scope;
+    const url = new URL(window.location.href);
+    if (scope === 'national') url.searchParams.set('view', 'national');
+    else url.searchParams.delete('view');
+    window.history.replaceState(window.history.state, '', url);
+    render();
+  });
   $('invoiceAging').addEventListener('click', event => {
     const control = event.target.closest('button[data-age]');
     if (!control) return;
@@ -546,9 +563,7 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
   const liveRefresh = mountLiveRefresh({ document, subscribe: subscribeLive, keys: ['invoices'], refresh });
   const auto = mountAutoRefresh({ document, window, refresh: liveRefresh.refresh, periodic: false });
   if (refreshButton) {
-    refreshButton.hidden = false;
-    refreshButton.classList.remove('v2-btn--ghost');
-    refreshButton.classList.add('v2-btn--quiet');
+    refreshButton.disabled = false;
     refreshButton.addEventListener('click', () => auto.refresh(), { signal: listening.signal });
   }
   paymentForm.addEventListener('submit',async event=>{

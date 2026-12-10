@@ -233,6 +233,8 @@
 | [next.party_specialty](next.party_specialty.md)                                               | 8       |         | BASE TABLE |
 | [next.party_territory](next.party_territory.md)                                               | 10      |         | BASE TABLE |
 | [next.party_territory_review](next.party_territory_review.md)                                 | 13      |         | BASE TABLE |
+| [next.payment_receipt_email](next.payment_receipt_email.md)                                   | 16      |         | BASE TABLE |
+| [next.payment_receipt_mailbox](next.payment_receipt_mailbox.md)                               | 5       |         | BASE TABLE |
 | [next.phase](next.phase.md)                                                                   | 6       |         | BASE TABLE |
 | [next.platform_format](next.platform_format.md)                                               | 2       |         | BASE TABLE |
 | [next.platform_metric](next.platform_metric.md)                                               | 3       |         | BASE TABLE |
@@ -715,6 +717,7 @@
 | next.party_name_saved_nonblank                   | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.party_never_merged                          | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.party_role_category_of_a_vendor             | trigger             |                                                                                                                                                                                                                             | FUNCTION |
+| next.payment_receipt_email_target                | record              | evidence payment_receipt_email                                                                                                                                                                                              | FUNCTION |
 | next.portal_can_read                             | bool                | wanted_deal uuid                                                                                                                                                                                                            | FUNCTION |
 | next.portal_can_write                            | bool                | wanted_deal uuid                                                                                                                                                                                                            | FUNCTION |
 | next.portal_check_roles                          | void                |                                                                                                                                                                                                                             | FUNCTION |

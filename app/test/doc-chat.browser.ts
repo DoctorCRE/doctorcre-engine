@@ -1243,9 +1243,9 @@ test("Ask Doc opens inside the app shell with full-size targets on a phone", asy
     recentChats && heading && newChat && recentChats.x < heading.x && heading.x < newChat.x,
     "the top bar reads Recent chats, the chat's title, then New chat, matching Tab order",
   );
-  // The shell keeps the top bar's last 136px for its own search, create and account controls.
+  // New chat is the page's one add, so the shell keeps only the top bar's last 92px, for its search and account.
   assert.ok(
-    newChat && newChat.x + newChat.width <= 390 - 136 + 1,
+    newChat && newChat.x + newChat.width <= 390 - 92 + 1,
     `New chat ends before the shell's controls, at ${newChat && newChat.x + newChat.width}`,
   );
   // Recent chats, the title that renames the chat, and New chat.
@@ -2088,7 +2088,7 @@ test("Enter sends a Doc question once and Shift+Enter starts a new line", async 
   );
 });
 
-test("A new chat shows its line at the top and the typing box at the bottom; the box grows and counts only from 3,500 characters", async (t) => {
+test("A new chat asks its question right above the typing box at the bottom; the box grows and counts only from 3,500 characters", async (t) => {
   const { page, origin } = await docChatFixture(
     t,
     async (request) =>
@@ -2108,7 +2108,9 @@ test("A new chat shows its line at the top and the typing box at the bottom; the
   await expect(box).toHaveAttribute("placeholder", "Ask about a deal, a lead, a client or your mail");
   const [hello, empty] = await Promise.all([page.getByText("What do you need?").boundingBox(), card.boundingBox()]);
   assert.ok(hello && empty, "the new chat shows its line and the typing box");
-  assert.ok(hello.y <= 160, `What do you need? sits under the top bar at ${hello.y}`);
+  const gap = empty.y - (hello.y + hello.height);
+  assert.ok(gap >= 0 && gap <= 24, `What do you need? sits right above the box, ${gap}px away`);
+  assert.ok(hello.height >= 28, `What do you need? reads larger than body text at ${hello.height}px`);
   assert.ok(empty.y + empty.height >= 772 - 120, `the box sits at the bottom at ${empty.y}`);
   const accent = await page.evaluate(() => {
     const probe = document.body.appendChild(document.createElement("i"));
@@ -2239,7 +2241,7 @@ for (const [status, line] of [
       { viewport: { width: 1440, height: 772 } },
     );
     await page.goto(`${origin}/doc-chats?mode=live`);
-    const mac = page.locator(".doc-chat__dock > p");
+    const mac = page.locator(".doc-chat__dock > p.doc-chat__mac");
     await expect(mac).toHaveText(status === "not_set_up" ? `${line} Set up in Settings` : line);
     const [box, under] = await Promise.all([page.locator(".doc-chat__composer").boundingBox(), mac.boundingBox()]);
     assert.ok(box && under && under.y >= box.y + box.height, "the line sits under the typing box");
@@ -2362,7 +2364,7 @@ test("The Mac status line shows nothing when its read fails and reads again when
   await pausedClock(page, new Date(created_at));
   const live = await docSocket(page);
   await page.goto(`${origin}/doc-chats?mode=live&chat=${id}`);
-  const mac = page.locator(".doc-chat__dock > p");
+  const mac = page.locator(".doc-chat__dock > p.doc-chat__mac");
   await expect(page.getByText("Doc answers when your Mac is on.")).toBeVisible();
   await expect.poll(() => linkReads).toBe(1);
   await expect(mac).toHaveCount(0);
@@ -2403,7 +2405,7 @@ test("The Mac status line reads again when a follow-up comes back already answer
     { viewport: { width: 1440, height: 772 } },
   );
   await page.goto(`${origin}/doc-chats?mode=live&chat=${id}`);
-  const mac = page.locator(".doc-chat__dock > p");
+  const mac = page.locator(".doc-chat__dock > p.doc-chat__mac");
   await expect(mac).toHaveText("Doc answers when your Mac is on.");
   await page.getByLabel("Question for Doc").fill(followUp.question);
   await page.getByRole("button", { name: "Send", exact: true }).click();
@@ -2460,12 +2462,22 @@ test("A phone chat row shows both its latest message time and its attention mark
   await expect(older.getByText("Needs your attention")).toHaveCount(1);
   await expect(row.getByText("Needs your attention")).toHaveCount(1);
   const fit = await row.evaluate((link) => {
-    const title = link.firstElementChild?.getBoundingClientRect();
+    const name = link.querySelector(".doc-chat__chat-name");
+    const title = name?.getBoundingClientRect();
     const time = link.querySelector("time")?.getBoundingClientRect();
     const row = link.getBoundingClientRect();
-    return title && time && row.height === 44 && title.right <= time.left && time.right <= row.right;
+    return (
+      name &&
+      title &&
+      time &&
+      name.scrollHeight <= name.clientHeight &&
+      row.height >= 44 &&
+      title.right <= time.left &&
+      time.right <= row.right
+    );
   });
-  assert.equal(fit, true, "the title, time and mark fit on a single 44px row");
+  assert.equal(fit, true, "the whole title, time and mark fit in a full-size row");
+  assert.equal((await older.boundingBox())?.height, 44, "a short title still fits in one line");
 });
 
 for (const followUp of [false, true]) {
@@ -2858,6 +2870,22 @@ for (const [width, height, hasTouch] of [
     const questionBox = page.getByRole("textbox", { name: "Question for Doc" });
     await questionBox.fill(question);
     const picker = page.getByRole("button", { name: "Choose Doc model" });
+    const tools = page.locator(".doc-chat__composer .doc-chat__tools");
+    await expect(tools.getByRole("button", { name: "Choose Doc model" })).toBeVisible();
+    await expect(page.locator("#appToolsSlot .doc-chat__model-trigger")).toHaveCount(0);
+    const [pickerBox, sendBox] = await Promise.all([
+      picker.boundingBox(),
+      page.getByRole("button", { name: "Send", exact: true }).boundingBox(),
+    ]);
+    assert.ok(pickerBox && sendBox, "the model and Send both show");
+    assert.ok(
+      Math.abs(pickerBox.y + pickerBox.height / 2 - (sendBox.y + sendBox.height / 2)) <= 1,
+      "the model sits on Send's row",
+    );
+    assert.ok(sendBox.x - (pickerBox.x + pickerBox.width) <= 12, "the model sits right beside Send");
+    assert.ok(sendBox.x + sendBox.width <= width, "Send stays on screen");
+    if (hasTouch) assert.ok(pickerBox.height >= 44 && sendBox.height >= 44, "both are touch size");
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
     if (hasTouch) {
       await expect(page.getByText("Choose Codex before asking Doc.")).toBeVisible();
       await expect(page.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
@@ -3843,6 +3871,15 @@ test("Lead jobs share one Doc chat with independent answers, retry, and cancel",
   expiring.state = "failed";
   await live.notice(answeredTurn.id);
   await expect(rows.nth(2)).toContainText("Failed", { timeout: 2500 });
+  for (const [index, clip] of [
+    [0, "none"],
+    [1, "circle"],
+    [2, "polygon"],
+    [3, "none"],
+  ] as const) {
+    const state = rows.nth(index).locator(".doc-chat__job-state");
+    assert.ok((await state.evaluate((node) => getComputedStyle(node, "::before").clipPath)).startsWith(clip));
+  }
 
   const composer = page.getByRole("textbox", { name: "Question for Doc" });
   await composer.fill("Check ordinary chat");

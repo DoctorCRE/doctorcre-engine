@@ -346,7 +346,6 @@ function PlanScreen(props: Inputs) {
           (sort === "owner" ? a.owner.localeCompare(b.owner) : sort === "signing" ? bySigning(a, b) : 0) ||
           phaseOrder(a, b),
       );
-    count = `${deals.length} open ${deals.length === 1 ? "deal" : "deals"}`;
     for (const deal of deals) {
       const { timeline, phase, id } = deal;
       const name = deal.short_name || deal.name;
@@ -418,6 +417,7 @@ function PlanScreen(props: Inputs) {
       if (signing)
         milestones.push({ group: id, day: signing.day, label: signingName(signed), deal: name, expected: !signed });
     }
+    if (groups.length < deals.length) count = `${groups.length} of ${deals.length} open deals`;
   }
 
   const savedViews = (

@@ -21,6 +21,8 @@ test("the outside ID migration is repeatable and the deal lookup uses its partia
 	const deal = randomUUID();
 	await db.query(`
 		drop index if exists outside_id_by_deal;
+		-- Prevent autovacuum from racing the concurrent index migration's 50ms lock timeout.
+		alter table outside_id set (autovacuum_enabled = false);
 		begin;
 		set local engine.job = 'old_system';
 		insert into party (id, kind, name) values ('${owner}', 'person', 'Example Partner');

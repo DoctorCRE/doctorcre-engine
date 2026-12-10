@@ -449,6 +449,16 @@ function PartnerSwitcher({
   view: PartnerView;
   choose: (selection: string | null) => void;
 }) {
+  const scope = useRef<HTMLFieldSetElement>(null);
+  // scrollIntoView would also move the page.
+  useLayoutEffect(() => {
+    const pressed = scope.current?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    const strip = pressed?.closest<HTMLElement>(".marketing-strip");
+    if (!pressed || !strip || strip.scrollWidth <= strip.clientWidth) return;
+    const [button, edge] = [pressed.getBoundingClientRect(), strip.getBoundingClientRect()];
+    if (button.left >= edge.left && button.right <= edge.right) return;
+    strip.scrollLeft += button.left + button.width / 2 - (edge.left + edge.width / 2);
+  });
   if (partners.length <= 1) return null;
   const options = [
     { id: "all", value: "all", label: "All", pressed: view.kind === "all" },
@@ -463,7 +473,7 @@ function PartnerSwitcher({
       })),
   ];
   return (
-    <fieldset className="v2-segmented marketing-scope" aria-label="Partner view">
+    <fieldset ref={scope} className="v2-segmented marketing-scope" aria-label="Partner view">
       {options.map(({ id, value, label, pressed }) => (
         <button key={id} type="button" className="v2-segment" aria-pressed={pressed} onClick={() => choose(value)}>
           {label}
@@ -474,7 +484,7 @@ function PartnerSwitcher({
 }
 
 const optional = (value: string, fallback: string) => (value === fallback ? null : value);
-const glyph = (d: string) => (
+export const glyph = (d: string) => (
   <svg className="v2-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
     <path d={d} fill="none" stroke="currentColor" strokeWidth="2.25" strokeLinecap="round" strokeLinejoin="round" />
   </svg>

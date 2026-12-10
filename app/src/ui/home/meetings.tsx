@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { HomeTodayMeetings } from "../../../../shared/calendar.ts";
 import type { DealBoard } from "../../../../shared/deals.ts";
 import { reportAppFailure } from "../failure-report.ts";
-import { object } from "./inbox";
-import { onDay } from "./today-lines.ts";
+import { object } from "./inbox.tsx";
+import { agendaOf, onDay } from "./today-lines.ts";
 
 const sibling = (path: string) => import(new URL(path, import.meta.url).href);
 const instant = (value: unknown): value is string => typeof value === "string" && Number.isFinite(Date.parse(value));
@@ -72,7 +72,8 @@ export async function readMeetings(signal: AbortSignal) {
         return null;
       });
   }
-  return { actor, items, reviews, deals };
+  const agenda = agendaOf({ today: answer.today, agenda_day: calendar.agenda_day, agenda_date: calendar.agenda_date });
+  return { actor, items, reviews, deals, agenda };
 }
 export type MeetingRead = Awaited<ReturnType<typeof readMeetings>>;
 

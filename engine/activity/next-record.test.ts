@@ -22,6 +22,8 @@ const [JOE, CASEY, DEAL, MISSING, DELL] = [
 ];
 const ORIGIN = "https://engine.example.test";
 const TEAM = "https://example.cloudflareaccess.com";
+const invoiceSender = "invoice-mailbox@example.test";
+const receiptSender = "payment-receipt-mailbox@example.test";
 const access = await generateKeyPair("RS256", { extractable: true });
 const jobToken = await new SignJWT({})
 	.setProtectedHeader({ alg: "RS256", kid: "made-up-kid" })
@@ -45,6 +47,8 @@ before(async () => {
 		insert into stage (role, slug, label) values ('lead', 'new', 'New');
 		insert into party_email (party_id, address, label) values
 			('${JOE}', 'joe@example.com', 'work'), ('${CASEY}', 'casey@example.com', 'work');
+		insert into invoice_mailbox (address) values ('${invoiceSender}');
+		insert into payment_receipt_mailbox (address) values ('${receiptSender}');
 		insert into deal (id, name, owner_user_id) values ('${DEAL}', 'Example Deal', '${JOE}'); commit;`);
 });
 after(async () => {
@@ -1351,6 +1355,112 @@ test("an email about no record, or with a padded Message-ID, is not stored", asy
 	for (const message_id of ["", " made-up-4@example.com"])
 		await refused(viaJob(mail(message_id)), 422, "message_id_invalid");
 	assert.deepEqual(await stored("made-up-3@example.com"), []);
+});
+
+for (const [mailbox, sender] of [
+	["invoice_mailbox", invoiceSender],
+	["payment_receipt_mailbox", receiptSender],
+] as const) {
+	test(`unfiled mail from ${mailbox} is retained for the router queue`, async () => {
+		const message_id = `unfiled-${sender}`;
+		const { status, body } = await viaJob(
+			mail(
+				message_id,
+				{ sender: ` ${sender.toUpperCase()} `, recipients: [] },
+				{ happened_at: new Date().toISOString() },
+			),
+		);
+		assert.equal(status, 201, JSON.stringify(body));
+		assert.ok(typeof body.activity_id === "string");
+		assert.deepEqual(body.about, []);
+		await assertRows(
+			1,
+			`select from next.email e
+			where e.activity_id = $1 and e.message_id = $2 and e.sender = $3
+				and not exists (select from next.activity_about a where a.activity_id = e.activity_id)`,
+			body.activity_id,
+			message_id,
+			sender,
+		);
+
+		const queue = await jobRequest(
+			"router-queue?limit=200",
+			undefined,
+			MAIL_CAPTURE,
+		);
+		assert.equal(queue.status, 200);
+		assert.ok(Array.isArray(queue.body.emails));
+		assert.partialDeepStrictEqual(
+			queue.body.emails.find((email) => email.activity_id === body.activity_id),
+			{ message_id, about: [], sender: { address: sender } },
+		);
+	});
+}
+
+test("unfiled mail from an untrusted sender fails capture and the database constraint", async () => {
+	const sender = "untrusted@example.test";
+	const message_id = "unfiled-untrusted@example.test";
+	const filed = await viaJob(
+		mail(
+			"filed-trusted@example.test",
+			{ sender: invoiceSender, recipients: [] },
+			{
+				about: [{ party_id: CASEY }],
+			},
+		),
+	);
+	assert.equal(filed.status, 201, JSON.stringify(filed.body));
+	await refused(
+		viaJob(
+			mail(message_id, {
+				sender,
+				recipients: [{ address: invoiceSender, kind: "to" }],
+			}),
+		),
+		422,
+		"about_nothing",
+	);
+
+	await db.query("begin; set local engine.job = 'old_system'");
+	try {
+		await db.query(
+			`with source as (
+				insert into next.activity (kind, happened_at) values ('email', now()) returning id
+			)
+			insert into next.email (activity_id, message_id, sender, subject, body)
+			select id, $1, $2, 'Example subject', 'Example body' from source`,
+			[message_id, sender],
+		);
+		await assert.rejects(db.query("commit"), {
+			code: "23514",
+			constraint: "email_about_a_record",
+		});
+	} finally {
+		await db.query("rollback");
+	}
+	assert.deepEqual(await stored(message_id), []);
+});
+
+test("the trusted accounting mail migration is repeatable and preserves trigger privileges", async () => {
+	const migration = await readSchema(
+		"allow-unfiled-trusted-accounting-mail.sql",
+	);
+	const definition = `select prosecdef, proconfig, pg_get_functiondef(oid) as definition,
+		has_function_privilege('public', oid, 'execute') as pub_exec
+		from pg_proc where oid = 'next.email_about_a_record()'::regprocedure`;
+	const [fresh] = (await db.query(definition)).rows;
+	assert.partialDeepStrictEqual(fresh, {
+		prosecdef: true,
+		proconfig: ["search_path=pg_catalog, next, pg_temp"],
+		pub_exec: false,
+	});
+	await db.query(
+		"grant execute on function next.email_about_a_record() to public",
+	);
+	for (let run = 0; run < 2; run++) {
+		await withTestClient(connectionString, (client) => client.query(migration));
+		assert.deepEqual((await db.query(definition)).rows, [fresh]);
+	}
 });
 
 test("an omitted conversation id and null replay the same email save", async () => {

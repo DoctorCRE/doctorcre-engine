@@ -1,5 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 import { ownedServer } from "../../test/fixture-probe.ts";
+import { homeReminderDashboard } from "../../test/fixtures/home-reminder.ts";
 
 const empty = { state: "empty", items: [] };
 const account = { account_client_id: "demo-account", account_name: "Demo National Practice", account_owner: "dell" };
@@ -12,7 +13,7 @@ test.afterAll(async () => {
 });
 
 async function mockReads(page: Page) {
-  const requests = { board: 0, feed: 0, saves: 0, title: "Demo Practice Deal", updates: 0, activity: 0 };
+  const requests = { board: 0, feed: 0, saves: 0, title: "Demo Practice Deal", home: 0 };
   await page.route("**/*", async (route) => {
     const url = new URL(route.request().url());
     if (url.origin !== server.url) return route.abort();
@@ -23,27 +24,12 @@ async function mockReads(page: Page) {
     if (["/auth/session", "/api/system-work/session"].includes(url.pathname)) {
       return route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic-session" } });
     }
-    if (url.pathname === "/api/engine/updates") {
-      requests.updates++;
-      return route.fulfill({ json: { unread_count: 0, updates: [] } });
+    if (url.pathname === "/api/engine/home/inbox") {
+      requests.home++;
+      return route.fulfill({ json: homeReminderDashboard });
     }
-    if (url.pathname === "/api/engine/updates/changes") {
-      requests.activity++;
-      return route.fulfill({
-        json: {
-          changes: [
-            {
-              id: "demo-change",
-              changed_at: "2026-11-20T14:00:00Z",
-              who: "Dell",
-              record: "Demo Practice",
-              what: "Review the demo layout",
-              open_url: "/deals?deal=d14",
-            },
-          ],
-          next_before: null,
-        },
-      });
+    if (url.pathname === "/api/engine/home/today") {
+      return route.fulfill({ json: { meetings: [], follow_ups: [] } });
     }
     if (url.pathname === "/mcp") {
       const {
@@ -123,13 +109,13 @@ for (const [path, ready] of [
   [local, "footer #boardAsOf"],
   [national, "footer #nationalUpdated"],
   ["/search?mode=live", "#appStatusLine .app-live-status"],
-  ["/notifications?mode=live", "#feedState"],
+  ["/notifications?mode=live", "#homeRoot[data-home-ready]"],
 ] as const) {
   test(`Engine pages skip the old activity feed at ${path}`, async ({ page }) => {
     const requests = await mockReads(page);
     await page.goto(server.url + path);
-    if (ready === "#feedState") {
-      await expect(page.locator(ready)).toHaveAttribute("data-state", /^(?!loading$)/);
+    if (ready === "#homeRoot[data-home-ready]") {
+      await expect(page.locator(ready)).toBeVisible();
     } else if (ready === "#appStatusLine .app-live-status") {
       // Search reads nothing until a query, so the status line's live channel is its ready signal.
       await expect(page.getByRole("searchbox", { name: "Name, email or domain" })).toBeVisible();
@@ -167,20 +153,12 @@ test("National Accounts hides its moves slot outside the pulse wrapper after cut
   await expect(moves).toHaveCSS("display", "none");
 });
 
-test("The Notifications bookmark opens Updates and refreshes its Engine activity", async ({ page }) => {
+test("The Notifications bookmark opens Home and reads the Engine inbox", async ({ page }) => {
   const requests = await mockReads(page);
   await page.goto(`${server.url}/notifications?mode=live`);
-  await expect(page).toHaveURL(/\/updates\?mode=live$/);
-  await page
-    .getByRole("group", { name: "Updates views" })
-    .getByRole("button", { name: "Activity", exact: true })
-    .click();
-  await expect(page.getByRole("heading", { name: "Who did what" })).toBeAttached();
-  await expect(page.locator("#activityList")).toContainText("Review the demo layout");
-  const { activity, updates } = requests;
-  await page.locator("#retryRead").click();
-  await expect.poll(() => requests.activity).toBeGreaterThan(activity);
-  await expect.poll(() => requests.updates).toBeGreaterThan(updates);
+  await expect(page).toHaveURL(/\/\?mode=live$/);
+  await expect(page.locator("#homeRoot[data-home-ready]")).toBeVisible();
+  expect(requests.home).toBeGreaterThan(0);
   expect(requests.feed).toBe(0);
 });
 

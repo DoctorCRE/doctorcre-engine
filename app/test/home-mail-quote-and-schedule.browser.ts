@@ -57,7 +57,6 @@ async function openHomePage(
   options: {
     viewport?: { width: number; height: number };
     theme?: "light" | "dark";
-    unreadCount?: number;
     draft?: DraftFixture;
     thread?: {
       activity_id: string;
@@ -189,7 +188,7 @@ async function openHomePage(
   );
   await page.route("**/api/engine/updates/count", (route) => {
     updatesCountCalls += 1;
-    return route.fulfill({ json: { unread_count: options.unreadCount ?? 7 } });
+    return route.fulfill({ json: { unread_count: 7 } });
   });
   await page.route("**/api/engine/doc/link/status", (route) => route.fulfill({ json: { status: "ready" } }));
   await page.route("**/api/engine/home/inbox*", (route) => {
@@ -353,15 +352,12 @@ async function selectSubstringInLocator(page: Page, selector: string, substring:
   );
 }
 
-for (const theme of ["light", "dark"] as const) {
-  test(`#1856 Home sidebar shows live Updates unread badge once with zero duplicate fetches (${theme})`, async (t) => {
-    const { page, getUpdatesCountCalls } = await openHomePage(t, { theme, unreadCount: 7 });
-    const badge = page.locator("#navUnreadBadge");
-    await badge.waitFor({ state: "visible" });
-    assert.equal((await badge.textContent())?.trim(), "7");
-    assert.equal(getUpdatesCountCalls(), 1);
-  });
-}
+test("Home lists no Updates destination and reads no Updates count", async (t) => {
+  const { page, getUpdatesCountCalls } = await openHomePage(t);
+  await page.getByRole("region", { name: "Your Moves", exact: true }).waitFor();
+  assert.equal(await page.locator('#navUnreadBadge, a[href="/updates"]').count(), 0);
+  assert.equal(getUpdatesCountCalls(), 0);
+});
 
 test("#1730 selecting text in the second same-subject email quotes into reply and hands off exact span to Doc", async (t) => {
   const { page } = await openHomePage(t);

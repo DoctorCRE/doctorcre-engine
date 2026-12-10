@@ -8,7 +8,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { JSDOM } from "jsdom";
 
 import {
   APP_ROUTE_PATHS, BASE_VERSION_REFUSAL, DEVICE_OFF,
@@ -26,7 +25,6 @@ import { createFixtureClient } from "../js/fixture-client.js";
 
 const root = new URL("..", import.meta.url);
 const read = (file) => readFile(new URL(file, root), "utf8");
-const html = await read("notifications.html");
 
 const routes = (await import("../js/routes.js")).routeContract;
 
@@ -135,7 +133,7 @@ test("clause 5: an unroutable deep link is text plus a sentence, and a routable 
   assert.equal(routed.routed, true);
   assert.equal(routed.href, "/deals");
   assert.equal(routed.sentence, null);
-  assert.equal(deepLinkView("/notifications").href, "/updates");
+  assert.equal(deepLinkView("/notifications").href, "/");
   assert.equal(deepLinkView(null).path, null);
 
 });
@@ -314,7 +312,7 @@ test("clause 9: each of the eight UX20 states renders its own evidence", async (
 /* ----------------------------------------------------------------- clause 10 */
 
 test("the notifications model and App agree on routes", () => {
-  assert.equal(routes.routes["/updates"], "notifications.html");
+  assert.equal(routes.redirects["/updates"], "/");
   // The model's route list is served to a browser with no build step, so it is
   // a COPY of the contract. This is what stops the copy drifting from it.
   assert.deepEqual([...APP_ROUTE_PATHS], Object.keys(routes.routes), "the model's route list has drifted from the contract");
@@ -646,7 +644,6 @@ test("B12-8 both validators accept the synthetic contract examples, field for fi
 /* ------------------------------------------------------------- behaviour 9 */
 
 test("notification preferences keep one operation key", async () => {
-  assert.equal(routes.routes["/updates"], "notifications.html");
 
   // One operation key for the whole form: two saves are the same operation.
   assert.equal(PREFERENCE_OPERATION_KEY, "notifications:preference");
@@ -720,8 +717,7 @@ test("Updates house grammar: preference summaries use AM/PM", () => {
   const model = preferenceView({ ok: true, exists: true, version: 7, device_opt_in: true,
     quiet_hours_start: "22:00:00", quiet_hours_end: "07:30:00", timezone: "UTC" });
   assert.equal(preferenceSummary(model), "Quiet hours 10:00 PM to 7:30 AM · device push on");
-  const dom = new JSDOM(html), doc = dom.window.document;
-  try {
+  {
 
     const args = setPreferenceArgs({ quiet_hours_start: "10:00 PM", quiet_hours_end: "7:30 AM" }, model);
     assert.equal(args.args.quiet_hours_start, "22:00");
@@ -736,7 +732,7 @@ test("Updates house grammar: preference summaries use AM/PM", () => {
     assert.equal(toInputTime("0 AM"), null);
     assert.equal(preferenceTimeLabel("00:05"), "12:05 AM");
     assert.equal(preferenceTimeLabel("12:00:00"), "12:00 PM");
-  } finally { dom.window.close(); }
+  }
 });
 
 test("Updates activity labels come from the app's single actor and change-action homes", () => {
@@ -909,18 +905,6 @@ test("Unread only hides already-read rows and keeps the payload unread count", (
     FEED_STATES.empty,
   );
 
-  const dom = new JSDOM(html);
-  try {
-    const views = [...dom.window.document.querySelectorAll("[data-updates-view]")];
-    assert.deepEqual(views.map((view) => [view.tagName, view.className, view.textContent, view.getAttribute("aria-pressed")]), [
-      ["BUTTON", "v2-tab", "Unread", "false"],
-      ["BUTTON", "v2-tab", "All", "true"],
-      ["BUTTON", "v2-tab", "Activity", "false"],
-    ]);
-    assert.equal(dom.window.document.getElementById("markAllRead")?.textContent, "Acknowledge all");
-  } finally {
-    dom.window.close();
-  }
 });
 
 test("Doc skill Updates accept only their typed same-origin chat destinations", () => {

@@ -6,12 +6,16 @@ import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { z } from "zod";
 import { runDocLink } from "../scripts/doc-link.ts";
-import { backends } from "../scripts/doc-link-backends.ts";
+import { backends, type LinkOutcome } from "../scripts/doc-link-backends.ts";
 import {
 	docLinkProtocolVersion,
 	docLinkUpdateRequiredReason,
 } from "../shared/doc.ts";
 import { dispatchDocBackup } from "./doc-backup.ts";
+import {
+	knowledgeDraftProposal,
+	saveKnowledgeDraftConfirmation,
+} from "./doc-knowledge-draft.ts";
 import { docLinkOwnerTransaction } from "./doc-link.ts";
 import type { DocProviderReport } from "./doc-models.ts";
 import { docLinkPromptBoundary } from "./doc-prompt.ts";
@@ -22,8 +26,10 @@ import { isArguments } from "./save-door.ts";
 import { copyTest, readSchema } from "./test-copy.ts";
 import {
 	claimed,
+	claude,
 	codex,
 	firstClaim,
+	managedSettingsIn,
 	signedInFixture,
 	status,
 	credential as testCredential,
@@ -977,6 +983,40 @@ async function exerciseDocLink(
 				t,
 				"the eligible backup corrects a refused visual within its claim",
 				async (backup) => {
+					await db.query(`begin; set local engine.job = 'old_system';
+						insert into next.knowledge_topic (slug, label)
+						values ('doc_behavior', 'Doc behavior') on conflict (slug) do nothing;
+						commit`);
+					const revision = {
+						title: "Confirm the next step",
+						notes: "Open with the next decision.",
+					};
+					const { item_id, version } = await docLinkOwnerTransaction(
+						writeDatabase.href,
+						appUserId,
+						(tx) =>
+							saveKnowledgeDraftConfirmation(
+								tx,
+								knowledgeDraftProposal.parse({
+									kind: "knowledge_draft",
+									knowledge_kind: "procedure",
+									revision,
+									scopes: [],
+									topics: ["doc_behavior"],
+									sources: [
+										{
+											locator: "Partner coaching in Ask Doc",
+											observed_on: "2025-09-14",
+										},
+									],
+								}),
+								"approve_live",
+								undefined,
+							),
+					);
+					const expectedGuidance = [
+						{ item_id, version, kind: "procedure", ...revision },
+					];
 					const id = randomUUID();
 					const name = "Example backup suite";
 					const source = `deal:${id}`;
@@ -1046,6 +1086,7 @@ async function exerciseDocLink(
 							)
 						).rows[0]?.claim_id;
 					let calls = 0;
+					const modelGuidance: unknown[] = [];
 					let claimId: string | null | undefined;
 					backup.mock.method(
 						globalThis,
@@ -1053,6 +1094,12 @@ async function exerciseDocLink(
 						async (url: RequestInfo | URL, init?: RequestInit) => {
 							const input: unknown = await new Request(url, init).json();
 							assert.ok(isArguments(input) && Array.isArray(input.messages));
+							const firstMessage = z
+								.object({ content: z.string() })
+								.parse(input.messages[0]);
+							modelGuidance.push(
+								JSON.parse(firstMessage.content).standing_guidance,
+							);
 							switch (++calls) {
 								case 1:
 									claimId = await working();
@@ -1089,6 +1136,10 @@ async function exerciseDocLink(
 						DOC_BACKUP_MODEL: "fixture",
 					});
 					assert.equal(calls, 4);
+					assert.deepEqual(
+						modelGuidance,
+						Array.from({ length: calls }, () => expectedGuidance),
+					);
 					const detail = await request(
 						`${appOrigin}/api/engine/doc/conversations/${conversation_id}`,
 						{ headers: first },
@@ -2420,6 +2471,95 @@ for (const scenario of [
 	"health",
 ] as const) {
 	test(`Doc link ${scenario}`, (t) => exerciseDocLink(t, scenario));
+}
+
+for (const [mode, withGuidance] of [
+	["fresh", true],
+	["resume", true],
+	["fork", true],
+	["fresh", false],
+] as const) {
+	test(`the Mac sends a ${mode} turn to the model ${withGuidance ? "with" : "without"} standing guidance`, async (t) => {
+		const standing_guidance = withGuidance
+			? [
+					{
+						item_id: randomUUID(),
+						version: 2,
+						kind: "procedure",
+						title: "Lead with the decision",
+						notes: "Name the decision in the first sentence.",
+					},
+				]
+			: [];
+		const native_session_id = "example-session";
+		const taskInputs: unknown[] = [];
+		let polls = 0;
+		t.mock.method(backends.claude, "signIn", async () => "ready");
+		t.mock.method(
+			backends.claude,
+			"run",
+			async (
+				...[, , task]: Parameters<typeof backends.claude.run>
+			): Promise<LinkOutcome> => {
+				if (task.input === '{"readiness":true}')
+					return { kind: "answered", answer: { ready: true } };
+				assert.equal(await task.beforePrompt?.(), true);
+				assert.deepEqual(
+					task.nativeSession,
+					mode === "fresh" ? { mode } : { mode, id: native_session_id },
+				);
+				taskInputs.push(JSON.parse(task.input));
+				return {
+					kind: "answered",
+					answer: { kind: "answer", text: "Example decision.", sources: [] },
+				};
+			},
+		);
+		await runDocLink(
+			{ engine: testEngine, claude, credential: testCredential },
+			{
+				now: () => 60_000,
+				managedSettings: managedSettingsIn(
+					join(tmpdir(), "example-doc-settings"),
+				),
+				wait: async () => {},
+				async fetch(url, init) {
+					const path = new URL(new Request(url, init).url).pathname;
+					if (path.endsWith("/claim")) {
+						if (polls++ > 0) return status(401);
+						const base = z
+							.looseObject({})
+							.parse(await claimed("Summarize the decision.").json());
+						return Response.json({
+							...base,
+							mode,
+							working_state: null,
+							stale_refs: [],
+							standing_guidance,
+							...(mode !== "fresh" && {
+								native_session_id,
+								delta_turns: [],
+								fallback_history: [],
+							}),
+						});
+					}
+					if (path.endsWith("/mcp"))
+						return Response.json({
+							id: 1,
+							result: { serverInfo: { name: "doctorcre-doc" } },
+						});
+					assert.equal(path, `${linkPath}/result`);
+					return status(204);
+				},
+			},
+		);
+		assert.equal(taskInputs.length, 1);
+		const [input] = taskInputs;
+		assert.ok(isArguments(input));
+		if (withGuidance)
+			assert.deepEqual(input.standing_guidance, standing_guidance);
+		else assert.equal(Object.hasOwn(input, "standing_guidance"), false);
+	});
 }
 
 test("Codex does not run a fresh-read correction when MCP preflight exhausts the original budget", async () => {

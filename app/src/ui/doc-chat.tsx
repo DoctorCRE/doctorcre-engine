@@ -4940,6 +4940,12 @@ function LeadJobAnswer({
   );
 }
 
+function leadJobCountLabel(total: number, waiting: number): string {
+  const jobs = `${total} ${total === 1 ? "job" : "jobs"}`;
+  if (!waiting) return jobs;
+  return `${jobs} · ${waiting} ${waiting === 1 ? "needs" : "need"} an answer`;
+}
+
 function LeadJobs({
   chatId,
   parent,
@@ -5055,12 +5061,7 @@ function LeadJobs({
     <section id="docLeadJobs" className="doc-chat__lead-jobs" aria-label="Lead jobs" data-shown={expanded || undefined}>
       <div className="doc-chat__jobs-head">
         <h2>Lead jobs</h2>
-        {jobs.length > 0 && (
-          <span className="doc-chat__jobs-count">
-            {jobs.length}
-            {waiting > 0 && ` · ${waiting} ${childStatus.needs_answer.toLowerCase()}`}
-          </span>
-        )}
+        {jobs.length > 0 && <span className="doc-chat__jobs-count">{leadJobCountLabel(jobs.length, waiting)}</span>}
         {!parent && (
           <button
             className="v2-btn v2-btn--quiet doc-chat__jobs-toggle"
@@ -5212,6 +5213,17 @@ function LeadJobs({
         </ol>
       )}
     </section>
+  );
+}
+
+function TitleText({ title }: { title: string }) {
+  const cut = title.lastIndexOf(" · ");
+  if (cut < 1 || cut + 3 >= title.length) return <span className="doc-chat__title-text">{title}</span>;
+  return (
+    <span className="doc-chat__title-text">
+      <span className="doc-chat__title-lead">{title.slice(0, cut + 3)}</span>
+      <span className="doc-chat__title-topic">{title.slice(cut + 3)}</span>
+    </span>
   );
 }
 
@@ -5394,6 +5406,8 @@ function DocChat() {
   const firstChoice = modelPicker?.choice.first;
   const firstReport = modelPicker?.providers.find(({ provider }) => provider === firstChoice?.provider);
   const chosenModel = firstReport?.models.find(({ id }) => id === firstChoice?.model);
+  const modelLabel =
+    chosenModel?.label ?? (firstChoice && firstReport ? providerNames[firstChoice.provider] : "Choose model");
   const codexOnly = modelPicker?.providers.length === 1 && modelPicker.providers[0]?.provider === "codex";
   const needsModel = codexOnly && !firstReport && modelPicker.choice.second?.provider !== "codex";
   // The Mac can come on, sign out or hit its plan limit while a question waits, so its status is read again when the latest question changes. A replayed ask keeps its state but gets a new id.
@@ -6476,6 +6490,7 @@ function DocChat() {
                         onClick={openFind}
                       >
                         <Icon path={icons.findInChat} />
+                        <span className="doc-chat__phone-label">Find</span>
                       </button>
                     )}
                     {contextShown && (
@@ -6491,25 +6506,6 @@ function DocChat() {
                         <Icon path={icons.pane} />
                       </button>
                     )}
-                    {modelPicker &&
-                      (() => {
-                        const modelLabel =
-                          chosenModel?.label ??
-                          (firstChoice && firstReport ? providerNames[firstChoice.provider] : "Choose model");
-                        return (
-                          <button
-                            className="v2-btn v2-btn--quiet doc-chat__model-trigger"
-                            ref={modelPickerButton}
-                            type="button"
-                            aria-label={`Choose Doc model: ${modelLabel}`}
-                            title="Choose Doc model"
-                            aria-haspopup="dialog"
-                            onClick={() => setModelPickerOpen(true)}
-                          >
-                            {modelLabel}
-                          </button>
-                        );
-                      })()}
                     {id && (
                       <>
                         {childParent && (
@@ -6528,11 +6524,14 @@ function DocChat() {
                           className="v2-btn v2-btn--quiet doc-chat__band-action"
                           type="button"
                           title="Share read-only copy"
+                          aria-label="Share read-only copy"
                           aria-haspopup="dialog"
                           onClick={() => setSharing(true)}
                         >
                           <Icon path={icons.share} />
-                          <span>Share read-only copy</span>
+                          <span>
+                            Share<span className="doc-chat__wide-label"> read-only copy</span>
+                          </span>
                         </button>
                       </>
                     )}
@@ -6548,7 +6547,6 @@ function DocChat() {
           )}
           <div className="doc-chat__scroll" ref={conversationPane} onScroll={follow.onScroll}>
             {follow.showJump && <JumpToLatest onJump={follow.jump} />}
-            {newEmptyChat && <p className="doc-chat__empty">What do you need?</p>}
             <ol className="doc-chat__turns" aria-live="polite">
               {turns.map((turn) => {
                 const linkTarget = turn.id === linkedTurn ? { ref: linkedTurnElement, tabIndex: -1 } : {};
@@ -6901,6 +6899,7 @@ function DocChat() {
           </aside>
         )}
         <div className="doc-chat__dock">
+          {newEmptyChat && <p className="doc-chat__empty">What do you need?</p>}
           <form
             className="v2-field doc-chat__composer"
             data-dragging-file={draggingFile || undefined}
@@ -7228,6 +7227,20 @@ function DocChat() {
                   {questionLength.toLocaleString("en-US")} / {questionLimit.toLocaleString("en-US")}
                 </small>
               )}
+              {ready && modelPicker && (
+                <button
+                  className="v2-btn v2-btn--quiet doc-chat__model-trigger"
+                  ref={modelPickerButton}
+                  type="button"
+                  aria-label={`Choose Doc model: ${modelLabel}`}
+                  title="Choose Doc model"
+                  aria-haspopup="dialog"
+                  onClick={() => setModelPickerOpen(true)}
+                >
+                  <span>{modelLabel}</span>
+                  <Icon path={icons.next} />
+                </button>
+              )}
               {stopTurn ? (
                 <button
                   className="v2-btn v2-btn--secondary v2-btn--icon doc-chat__send"
@@ -7334,10 +7347,10 @@ function DocChat() {
                 title="Rename chat"
                 onClick={() => setRenamingTitle(true)}
               >
-                {chatTitle}
+                <TitleText title={chatTitle} />
               </button>
             ) : (
-              chatTitle
+              <TitleText title={chatTitle} />
             )}
           </span>,
           topbarTitle,

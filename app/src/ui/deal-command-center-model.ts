@@ -19,18 +19,17 @@ type DealFacts = {
     target_move_in_on: string | null;
     estimated_fee: number | null;
   };
-  stand_summary?: string | null;
   deal_summary?: DealSummaryBrief | null;
 };
 
-/** The Engine's short status brief for a deal; older reads omit it and the Command Center writes its own summary. */
+/** The Engine's short status brief for a deal; older reads omit the shorthand lines and the latest touchpoint stands in. */
 type DealSummaryBrief = {
-  headline: string;
-  narrative: string;
   waiting_on: { role: string; name: string; reason: string | null } | null;
   open_issues: string[];
   updated_at: string;
-  source: "synthesized" | "partner" | "fallback";
+  last_note?: string | null;
+  last_movement?: string | null;
+  context_line?: string | null;
 };
 
 /** Who wrote a deal note: a partner, an import of old AI notes, or the system itself. */
@@ -142,11 +141,19 @@ export type PhaseView = {
   done: StepView[];
   active: StepView | null;
   upcoming: StepView[];
+  /** Every open step after the lead, for the full step list; `upcoming` is the few that fit the page. */
+  open: StepView[];
   more: number;
   skipped: StepView[];
   startsAfter: string | null;
 };
-type CriticalDateView = { id: string; label: string; when: string; relative: string; soon: boolean };
+type CriticalDateView = {
+  id: string;
+  label: string;
+  when: string;
+  relative: string;
+  urgency: "overdue" | "soon" | null;
+};
 type VitalView = { label: string; value: string };
 type PropertyCard = {
   id: string;
@@ -161,6 +168,9 @@ type PropertyCard = {
 export type ContactView = ReturnType<typeof dealPeople>[number];
 type TouchpointView = { kind: "email" | "meeting" | "note" | "activity"; text: string; source: string };
 type WaitingView = { name: string; role: string; reason: string | null };
+type NextStepLine = { title: string; who: string | null; overdue: boolean };
+/** An issue that names a missed date reads in the same urgent tone as the step's Overdue tag. */
+type IssueView = { text: string; overdue: boolean };
 export type AskDocSkill = "compare_lois" | "client_website";
 type AskDocChip = { label: string; prompt: string; skill?: AskDocSkill };
 export type CommandCenter = {
@@ -172,11 +182,14 @@ export type CommandCenter = {
   /** The phase tab the deal opens on: the focused step's phase, else the current phase. */
   openPhase: TrackPhase;
   stand: {
-    /** The Engine brief's one line; null when the deal has no brief and the summary leads. */
-    headline: string | null;
-    summary: string;
+    /** The open steps, each with who and when apart so a narrow line drops the title's end, never them. */
+    nextSteps: NextStepLine[];
+    /** The latest note or movement in one short line. */
+    lastNote: string | null;
+    /** One short line of context, only when the Engine has one. */
+    context: string | null;
     waitingOn: WaitingView | null;
-    openIssues: string[];
+    openIssues: IssueView[];
     /** "Updated Dec 6" for the Engine brief. */
     updated: string | null;
     vitals: VitalView[];
@@ -186,17 +199,19 @@ export type CommandCenter = {
   };
   canSave: boolean;
   canPark: boolean;
-  properties: { cards: PropertyCard[]; more: number; summary: string; canCompare: boolean };
+  properties: { cards: PropertyCard[]; summary: string; canCompare: boolean };
   emptyTabs: readonly EmptyTab[];
   contacts: { shown: ContactView[]; rest: ContactView[] };
   touchpoints: TouchpointView[];
   /** Imported and system notes left out of the touchpoints; Activity still lists them. */
   hiddenNotes: number;
   askDoc: AskDocChip[];
+  /** A question for Doc that fits where the deal stands, typed into the Ask Doc box for the partner to send or change. */
+  askPrompt: string;
 };
 
 const UPCOMING_SHOWN = 2;
-const CARDS_SHOWN = 3;
+const NEXT_STEPS_SHOWN = 3;
 const CONTACTS_SHOWN = 4;
 const TOUCHPOINTS_SHOWN = 3;
 const DATES_SHOWN = 2;
@@ -235,8 +250,7 @@ const touchDay = new Intl.DateTimeFormat("en-US", {
 export function relativeDays(days: number): string {
   if (days === 0) return "Today";
   if (days === 1) return "Tomorrow";
-  if (days === -1) return "Yesterday";
-  if (days < 0) return `${-days} days ago`;
+  if (days < 0) return `${-days} ${days === -1 ? "day" : "days"} overdue`;
   if (days <= 60) return `In ${days} days`;
   return `In ${Math.round(days / 30.44)} months`;
 }
@@ -389,7 +403,7 @@ function phaseMeta(key: TrackPhase, state: PhaseView["state"], plan: Plan | null
     const day = span?.from_on ? `Day ${daysUntil(today, span.from_on) + 1}` : null;
     return [day, counts].filter(Boolean).join(" · ") || "In progress";
   }
-  return span?.expected_from_on ? `Starts ${dayText(span.expected_from_on, today)}` : "Not started";
+  return span?.expected_from_on ? `Est. ${dayText(span.expected_from_on, today)}` : "Not started";
 }
 
 function phases(input: CommandCenterInput, plan: Plan | null): PhaseView[] {
@@ -434,6 +448,7 @@ function phases(input: CommandCenterInput, plan: Plan | null): PhaseView[] {
       done,
       active: lead?.view ?? null,
       upcoming: shown.filter((step) => step !== undefined),
+      open: rest,
       more: Math.max(0, rest.length - UPCOMING_SHOWN),
       skipped,
       startsAfter: state === "upcoming" && position > 0 ? stageName(TRACK[position - 1] ?? null) : null,
@@ -453,7 +468,7 @@ function criticalDates(plan: Plan | null, today: string): CriticalDateView[] {
         label: row.label,
         when: dayText(row.on, today),
         relative: relativeDays(days),
-        soon: days <= SOON_DAYS,
+        urgency: days < 0 ? "overdue" : days <= SOON_DAYS ? "soon" : null,
       };
     });
 }
@@ -535,11 +550,14 @@ function propertyCards(input: CommandCenterInput) {
       toured: toured(property, input.today),
     });
   }
-  cards.sort((a, b) => TAG_ORDER.indexOf(a.tag.kind) - TAG_ORDER.indexOf(b.tag.kind));
+  // The Engine ranks live contenders first; within an offer state its order stands.
+  const rank = new Map((input.properties ?? []).map((property, index) => [property.id, index]));
+  const engineRank = (card: PropertyCard) =>
+    card.propertyId === null ? Infinity : (rank.get(card.propertyId) ?? Infinity);
+  cards.sort((a, b) => TAG_ORDER.indexOf(a.tag.kind) - TAG_ORDER.indexOf(b.tag.kind) || engineRank(a) - engineRank(b));
   const active = cards.filter((card) => card.tag.kind === "active" || card.tag.kind === "accepted").length;
   return {
-    cards: cards.slice(0, CARDS_SHOWN),
-    more: Math.max(0, cards.length - CARDS_SHOWN),
+    cards,
     summary: cards.length
       ? [plural(cards.length, "property", "properties"), active ? plural(active, "active offer") : ""]
           .filter(Boolean)
@@ -618,23 +636,6 @@ function touchpoints(input: CommandCenterInput): Touch[] {
     .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
 }
 
-function summary(
-  stage: string,
-  active: StepView | null,
-  offer: PropertyCard | undefined,
-  latest: TouchpointView | undefined,
-) {
-  const first = active
-    ? `${stage}: next is ${active.title}${active.owner || active.due ? ` (${[active.owner, active.due].filter(Boolean).join(", ")})` : ""}.`
-    : `${stage}: no open step is recorded.`;
-  const second = offer
-    ? `Leading option is ${offer.name} (${offer.tag.text}).`
-    : latest
-      ? `Latest: ${latest.text.replace(/[.!?]$/, "")}.`
-      : "";
-  return [first, second].filter(Boolean).join(" ");
-}
-
 const squareFeet = (value: number) => value.toLocaleString("en-US");
 function sizeText(min: number | null, max: number | null) {
   if (min !== null && max !== null && min !== max) return `${squareFeet(min)}–${squareFeet(max)} SF`;
@@ -656,12 +657,44 @@ function vitals(input: CommandCenterInput): VitalView[] {
 }
 
 const nameKey = (name: string) => name.trim().toLowerCase();
+const SHORTHAND = 110;
+/** A sentence that only restates the phase, which the track already shows. */
+const PHASE_FILLER =
+  /^(?:the deal|this deal|deal) (?:is|was|remains|sits) (?:in|parked in|at) (?:the )?[\w -]+ (?:phase|stage)\b[^.!?]*[.!?]?\s*/i;
 
-/** The Engine's brief leads when it says anything; its waiting party is not repeated as a ball holder. */
-function stand(input: CommandCenterInput, fallback: () => string, holders: string[]) {
+/** One short line from record text: no ids, no phase filler, no closing period, the first sentence when it runs long. */
+function shorthand(text: string | null | undefined): string | null {
+  let line = plainText(text, 400)
+    .replace(PHASE_FILLER, "")
+    .replace(/^(?:latest|last note|note)\s*[:·-]\s*/i, "");
+  if (line.length > SHORTHAND) line = /^.+?[.!?](?=\s|$)/.exec(line)?.[0] ?? line;
+  line = line.replace(/[.]$/, "").trim();
+  return line ? plainText(line, SHORTHAND) : null;
+}
+
+function stepLine(step: StepView): NextStepLine {
+  return { title: step.title, who: [step.owner, step.due].filter(Boolean).join(" · ") || null, overdue: step.overdue };
+}
+
+const OVERDUE_ISSUE = /\b(?:past due|overdue)\b/i;
+
+/** Drop any Engine "Next: …" segment when Next steps already lists open steps so Overview never repeats the same step. */
+function standContext(text: string | null | undefined, hasNextSteps: boolean): string | null {
+  const line = shorthand(text);
+  if (!line || !hasNextSteps) return line;
+  const parts = line
+    .split(/\s*·\s*/)
+    .map((part) => part.trim())
+    .filter((part) => part && !/^next\s*:/i.test(part));
+  return parts.length ? parts.join(" · ") : null;
+}
+
+/** The Engine's brief adds its waiting party, issues and shorthand lines; its waiting party is not repeated as a ball holder. */
+function stand(input: CommandCenterInput, note: Touch | undefined, holders: string[], hasNextSteps: boolean) {
   const brief = input.deal_summary ?? input.deal.deal_summary;
-  const headline = plainText(brief?.headline, 140);
-  const narrative = plainText(brief?.narrative, 400);
+  const recorded = shorthand(brief?.last_note) ?? shorthand(brief?.last_movement);
+  const noted = note ? shorthand(note.text) : null;
+  const notedLine = note && noted ? `${noted} · ${dayText(touchDayKey(note.at), input.today)}` : null;
   const waiting = brief?.waiting_on?.name.trim()
     ? {
         name: plainText(brief.waiting_on.name, 80),
@@ -671,20 +704,27 @@ function stand(input: CommandCenterInput, fallback: () => string, holders: strin
     : null;
   const ball = holders.filter((holder) => !waiting || nameKey(holder) !== nameKey(waiting.name));
   const updated = brief?.updated_at ? touchDayKey(brief.updated_at) : null;
-  const briefed = Boolean(brief && (headline || narrative));
   return {
-    headline: briefed ? headline || null : null,
-    summary: (briefed ? narrative : plainText(input.stand_summary ?? input.deal.stand_summary, 400)) || fallback(),
-    waitingOn: briefed ? waiting : null,
-    openIssues: briefed
-      ? (brief?.open_issues ?? [])
-          .map((issue) => plainText(issue, 80))
-          .filter(Boolean)
-          .slice(0, ISSUES_SHOWN)
-      : [],
-    updated: briefed && updated ? `Updated ${dayText(updated, input.today)}` : null,
-    ballInCourt: (briefed ? ball : holders).join(", ") || null,
+    lastNote: recorded ?? notedLine,
+    context: standContext(brief?.context_line, hasNextSteps),
+    waitingOn: waiting,
+    openIssues: (brief?.open_issues ?? [])
+      .map((issue) => plainText(issue, 80))
+      .filter(Boolean)
+      .slice(0, ISSUES_SHOWN)
+      .map((text) => ({ text, overdue: OVERDUE_ISSUE.test(text) })),
+    updated: updated ? `Updated ${dayText(updated, input.today)}` : null,
+    ballInCourt: ball.join(", ") || null,
   };
+}
+
+/** A question for Doc from where the deal stands: a late step, a waiting party, offers to weigh, or the next step. */
+function askPrompt(active: StepView | null, waiting: WaitingView | null, canCompare: boolean) {
+  if (active?.overdue) return `${active.title} is overdue. What is the fastest way to get it done?`;
+  if (waiting) return `How should I follow up with ${waiting.name}?`;
+  if (canCompare) return "Which offer is strongest for the client, and what should I counter?";
+  if (active) return `What do I need to finish ${active.title}?`;
+  return "What should I do next on this deal?";
 }
 
 /** The phase holding the step a Home link focuses, when that step is open on the plan. */
@@ -727,15 +767,22 @@ export function dealCommandCenter(input: CommandCenterInput): CommandCenter {
     opening?.upcoming.find((step) => step.target?.kind === "step") ??
     null;
   const properties = propertyCards(input);
-  const recent = touchpoints(input)
-    .slice(0, TOUCHPOINTS_SHOWN)
-    .map(({ at: _, ...entry }) => entry);
+  const touches = touchpoints(input);
+  const recent = touches.slice(0, TOUCHPOINTS_SHOWN).map(({ at: _, ...entry }) => entry);
   const hiddenNotes = (input.thread ?? []).filter(quietNote).length;
-  const stage = stageName(input.deal.phase) ?? "Stage not recorded";
   const holders = [
     ...new Set((input.proposal_ball_holders ?? []).map((holder) => holder.display_name.trim()).filter(Boolean)),
   ];
-  const leading = properties.cards.find((card) => card.tag.kind === "active" || card.tag.kind === "accepted");
+  // The partners' own open steps, which the playbook rows below do not repeat; the lead step stands in for none.
+  const partnerSteps = phaseViews.flatMap((phase) =>
+    [phase.active, ...phase.open].filter((step) => step?.target?.kind === "step"),
+  );
+  const nextSteps = (partnerSteps.length ? partnerSteps : [active])
+    .filter((step) => step !== null)
+    .slice(0, NEXT_STEPS_SHOWN)
+    .map(stepLine);
+  const latestNote = touches.find((touch) => touch.kind === "note");
+  const standing = stand(input, latestNote, holders, nextSteps.length > 0);
   return {
     dealName: input.deal.name,
     phases: phaseViews,
@@ -743,7 +790,8 @@ export function dealCommandCenter(input: CommandCenterInput): CommandCenter {
     currentPhase,
     openPhase: focusPhase(phaseViews, input.focus_step) ?? currentPhase,
     stand: {
-      ...stand(input, () => summary(stage, active, leading, recent[0]), holders),
+      ...standing,
+      nextSteps,
       vitals: vitals(input),
       dates: criticalDates(plan, input.today),
       suggested: input.suggested ?? 0,
@@ -762,5 +810,6 @@ export function dealCommandCenter(input: CommandCenterInput): CommandCenter {
       { label: "Call prep", prompt: "Prep me for my next call on this deal." },
       { label: "Update portal", prompt: "Draft a client portal update for this deal.", skill: "client_website" },
     ],
+    askPrompt: askPrompt(active, standing.waitingOn, properties.canCompare),
   };
 }

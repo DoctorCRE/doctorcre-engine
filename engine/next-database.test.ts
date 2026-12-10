@@ -3,11 +3,13 @@ import { readFile } from "node:fs/promises";
 import { after, before, test } from "node:test";
 import { URL } from "node:url";
 import pg from "pg";
+import { readOntologyCatalog } from "../scripts/ontology-catalog.ts";
 import {
 	asAdmin,
 	dropTestDatabase,
 	testDatabaseName,
 } from "../scripts/test-database.ts";
+import { copyTest, readSchema } from "./test-copy.ts";
 
 const id = (n: number) =>
 	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -520,6 +522,8 @@ const STAMPED = [
 	"email_recipient",
 	"invoice_email",
 	"invoice_mailbox",
+	"payment_receipt_email",
+	"payment_receipt_mailbox",
 	"client_vertical",
 	"client_research",
 	"client_research_fact",
@@ -685,6 +689,7 @@ const notGranted = (table: string) => ({
 const STORED_AT = [
 	"reply_draft_document",
 	"invoice_email",
+	"payment_receipt_email",
 	"client_vertical",
 	"vendor_vertical",
 	"vendor_loan_program",
@@ -2692,6 +2697,7 @@ const CHANGEABLE: Record<string, string[]> = {
 		"status",
 	],
 	invoice_email: ["deal_id", "payment_id", "status"],
+	payment_receipt_email: ["application_id", "deal_id", "payment_id", "status"],
 	suite: ["area_basis", "area_sf", "condition", "floor", "label"],
 	space_need: [
 		"applicability",
@@ -3196,6 +3202,13 @@ const DEFAULTED: Record<string, string[]> = {
 	knowledge_source: [...STAMP_COLUMNS, "id"],
 	knowledge_supersession: STAMP_COLUMNS,
 	playbook_step: STAMP_COLUMNS,
+	payment_receipt_email: [
+		"application_id",
+		...STAMP_COLUMNS,
+		"deal_id",
+		"payment_id",
+		"status",
+	],
 	vendor_vertical: ["practice_type"],
 	email: [
 		"activity_kind",
@@ -3292,6 +3305,7 @@ const REMOVABLE = [
 		(table) =>
 			![
 				"invoice_email",
+				"payment_receipt_email",
 				"lease_suite",
 				"offer_document",
 				"offer_claim",
@@ -5035,6 +5049,7 @@ test("the engine adds, changes and removes only what its grants name, and emptie
 				"email_template_trigger",
 				"email_template_variant",
 				"invoice_mailbox",
+				"payment_receipt_mailbox",
 				"inquiry_offer",
 				"imported_automatic_phase_move",
 				"imported_change",
@@ -9840,6 +9855,118 @@ const INVOICE_REFUSALS: Case[] = [
 
 test("invoice evidence and guarded application obey rules 92 to 95", async () => {
 	for (const testCase of INVOICE_REFUSALS) await assertRefusal(db, testCase);
+});
+
+test("invoice names normalize each Unicode dash, case, and whitespace", async () => {
+	const { rows } = await db.query(
+		"select invoice_name($1) as name, invoice_name(null) as missing",
+		["  EXAMPLE\t A‐B‑C‒D–E—F―G−H-I  "],
+	);
+	assert.deepEqual(rows, [
+		{ name: "example a-b-c-d-e-f-g-h-i", missing: null },
+	]);
+});
+
+test("invoice email finds its payment through dash variants in deal, client, and address", async () => {
+	await rolledBack(async () => {
+		const deal_name = "Example Dental - Lease";
+		await db.query(`${INVOICE_SETUP};
+			update deal set name = 'Example Dental – Lease' where id = '${DEAL}';
+			update party set name = 'Example–Dental Group' where id = '${CLIENT}';
+			update property set address = '100—102 Example Way' where id = '${PROPERTY}';
+			${invoiceEmail({ deal_name, client_name: "Example-Dental Group" })};
+			${resendEmail({ deal_name, client_name: null, property_address: "100-102 Example Way" })}`);
+		const { rows } = await db.query(
+			`select i.id, target.deal_id, target.payment_id from invoice_email i
+			cross join lateral invoice_email_target(i) target
+			where i.id in ($1, $2) order by i.id`,
+			[INVOICE, RESEND],
+		);
+		assert.deepEqual(rows, [
+			{ id: INVOICE, deal_id: DEAL, payment_id: INVOICE_PAYMENT },
+			{ id: RESEND, deal_id: DEAL, payment_id: INVOICE_PAYMENT },
+		]);
+	});
+});
+
+test("the invoice dash migration upgrades an existing routine and preserves its grants on replay", async (t) => {
+	const legacy = copyTest();
+	await legacy.setup();
+	t.after(legacy.cleanup);
+	await legacy.db.query(`create or replace function invoice_name(value text) returns text
+		language sql immutable return lower(regexp_replace(btrim(value), '\\s+', ' ', 'g'))`);
+	const state = `select invoice_name(' Example–Site ') as name, p.proacl::text as acl,
+		has_function_privilege('engine', p.oid, 'execute') as engine,
+		has_function_privilege('engine_reader', p.oid, 'execute') as engine_reader,
+		has_function_privilege('public', p.oid, 'execute') as public
+		from pg_proc p where p.oid = 'invoice_name(text)'::regprocedure`;
+	const [before] = (await legacy.db.query(state)).rows;
+	assert.partialDeepStrictEqual(before, {
+		name: "example–site",
+		engine: true,
+		engine_reader: true,
+		public: false,
+	});
+	const migration = await readSchema("normalize-invoice-name-dashes.sql");
+	for (const run of [1, 2]) {
+		await legacy.db.query(migration);
+		assert.deepEqual(
+			(await legacy.db.query(state)).rows,
+			[{ ...before, name: "example-site" }],
+			`migration run ${run}`,
+		);
+	}
+});
+
+test("the payment receipt migration installs the schema and preserves evidence and grants on replay", async (t) => {
+	const legacy = copyTest();
+	await legacy.setup();
+	t.after(legacy.cleanup);
+	const receipts = async () =>
+		(await readOntologyCatalog(legacy.db)).filter(({ object }) =>
+			object.startsWith("next.payment_receipt_"),
+		);
+	await legacy.db.query("set search_path = pg_catalog");
+	const fresh = await receipts();
+	await legacy.db.query(`
+		drop table if exists next.payment_receipt_email cascade;
+		drop table if exists next.payment_receipt_mailbox;
+	`);
+	const migration = await readSchema("add-payment-receipt-email.sql");
+	await legacy.db.query(migration);
+	assert.deepEqual(await receipts(), fresh);
+	await legacy.db.query(`
+		set search_path = next, pg_catalog;
+		set engine.job = 'old_system';
+		insert into payment_receipt_mailbox (address) values ('receipts@example.test');
+		set role engine;
+		set engine.job = 'mail_capture';
+		insert into payment_receipt_email (evidence_ref, sender, deal_or_client_name, amount, occurred_at, email_date)
+		values ('receipt:example', 'receipts@example.test', 'Example Deal', 127.42, '2020-04-01T12:00:00Z', '2020-04-01');
+		reset role;
+	`);
+	await legacy.db.query(migration);
+	await legacy.db.query("set search_path = pg_catalog");
+	assert.deepEqual(await receipts(), fresh);
+	await legacy.db.query(
+		"set search_path = next, pg_catalog; set role engine_reader",
+	);
+	assert.deepEqual(
+		(
+			await legacy.db.query(`
+			select r.evidence_ref, r.status, r.changed_by_job from next.payment_receipt_email r
+			left join lateral next.payment_receipt_email_target(r) target on true
+			where target.deal_id is null
+		`)
+		).rows,
+		[
+			{
+				evidence_ref: "receipt:example",
+				status: "captured",
+				changed_by_job: "mail_capture",
+			},
+		],
+	);
 });
 
 test("a trusted invoice closes its deal, dates one payment once, and a user undoes it", async () => {

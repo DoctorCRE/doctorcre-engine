@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ended, type Meeting, meetingRows, nextChange, nowLine } from "../src/ui/home/today-lines.ts";
+import {
+  agendaOf,
+  ended,
+  type Meeting,
+  meetingRows,
+  nextChange,
+  nowLine,
+  scheduleTitle,
+} from "../src/ui/home/today-lines.ts";
 
 const today = "2026-11-03";
 const meeting = (key: string, start: string, end: string, extra: Partial<Meeting> = {}): Meeting => ({
@@ -62,4 +70,37 @@ test("A review with no calendar row shows, and an answered meeting stays after O
   const dropped = meetingRows({ items: [], reviews: [] }, today, 2, listed);
   assert.deepEqual(ids(dropped), ["r"], "the answered meeting stays through the day");
   assert.deepEqual(ids(meetingRows({ items: [], reviews: [] }, "2026-11-04", 3, dropped)), []);
+});
+
+test("The meetings rail rolls to tomorrow only when the Engine says so", () => {
+  assert.deepEqual(agendaOf({ today }), { day: "today", date: today });
+  assert.deepEqual(agendaOf({ today, agenda_day: "today", agenda_date: today }), { day: "today", date: today });
+  assert.deepEqual(agendaOf({ today, agenda_day: "tomorrow", agenda_date: "2026-11-04" }), {
+    day: "tomorrow",
+    date: "2026-11-04",
+  });
+  assert.deepEqual(agendaOf({ today: "2026-11-30", agenda_day: "tomorrow" }), { day: "tomorrow", date: "2026-12-01" });
+  assert.deepEqual(agendaOf({ today, agenda_day: "tomorrow", agenda_date: "soon" }), {
+    day: "tomorrow",
+    date: "2026-11-04",
+  });
+  assert.equal(scheduleTitle(false), "Today's Schedule");
+  assert.equal(scheduleTitle(true), "Tomorrow's Schedule");
+});
+
+test("Tomorrow's rail shows only tomorrow's meetings from a read that carries both days", () => {
+  const tomorrow = "2026-11-04";
+  const rows = meetingRows(
+    {
+      items: [
+        meeting("a", "09:00", "10:00"),
+        { ...meeting("b", "09:00", "10:00"), start: `${tomorrow}T09:00:00-06:00`, end: `${tomorrow}T10:00:00-06:00` },
+      ],
+      reviews: [],
+    },
+    agendaOf({ today, agenda_day: "tomorrow", agenda_date: tomorrow }).date,
+    0,
+    [],
+  );
+  assert.deepEqual(ids(rows), ["b"]);
 });

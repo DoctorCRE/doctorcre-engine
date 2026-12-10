@@ -43,7 +43,8 @@
 #leadBoard { display: flex; flex: 1; flex-direction: column; min-block-size: 0; }
 .leads-workspace p { margin: 0; }
 
-/* The board is a well on the ground tone; five borderless lanes each scroll their own cards (owner, 2026-12-04).
+/* The board is a well on the ground tone; five borderless lanes each scroll their own cards (owner, 2026-12-04)
+ * without a drawn scrollbar, as on Deals.
  * As many whole lanes as fit share the well's width and the rest wait one snap to the side, so a lane never shows
  * as a sliver beside the pane; the gap matches the well's inset so the next lane starts exactly past its edge. */
 #leadBoard .stage-columns {
@@ -58,13 +59,15 @@
   border-radius: var(--radius-2);
   background-color: var(--bg-app);
   overflow: auto hidden;
+  scrollbar-width: none;
   scroll-snap-type: x mandatory;
   scroll-padding-inline: var(--space-3);
 }
-@container (width < 968px) { #leadBoard .stage-column { --lanes: 4; } }
-@container (width < 772px) { #leadBoard .stage-column { --lanes: 3; } }
-@container (width < 576px) { #leadBoard .stage-column { --lanes: 2; } }
-.stage-column.v2-lane { display: flex; flex: 0 0 calc((100cqi - (var(--lanes) - 1) * var(--space-3)) / var(--lanes)); scroll-snap-align: start; flex-direction: column; min-inline-size: 184px; min-block-size: 0; padding-block-end: var(--space-3); overflow: hidden auto; overscroll-behavior: contain; }
+/* Each step is that many 172px lanes and their gaps, so a computer keeps four lanes beside the open pane. */
+@container (width < 908px) { #leadBoard .stage-column { --lanes: 4; } }
+@container (width < 724px) { #leadBoard .stage-column { --lanes: 3; } }
+@container (width < 540px) { #leadBoard .stage-column { --lanes: 2; } }
+.stage-column.v2-lane { display: flex; flex: 0 0 calc((100cqi - (var(--lanes) - 1) * var(--space-3)) / var(--lanes)); scroll-snap-align: start; flex-direction: column; min-inline-size: 172px; min-block-size: 0; padding-block-end: var(--space-3); overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: none; }
 .stage-column > .v2-lane-heading { position: sticky; inset-block-start: 0; z-index: 1; display: flex; flex: none; align-items: center; gap: 6px; margin: 0; background-color: var(--bg-app); font-size: var(--font-size-body); }
 .stage-column[data-drop-active="true"] .lead-stack::after { content: ""; block-size: 64px; border: 1px dashed var(--ring); border-radius: var(--radius-2); }
 .lead-stack { display: flex; flex-direction: column; gap: var(--space-2); }
@@ -72,7 +75,8 @@
 .stage-empty { padding-inline: var(--space-2); color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); }
 
 .lead-card.v2-card { position: relative; flex: none; cursor: pointer; }
-.lead-card .v2-card-title { margin: 0; font-size: var(--font-size-body); }
+/* The name keeps the Deals card's line pitch. */
+.lead-card .v2-card-title { margin: 0; font-size: var(--font-size-body); line-height: var(--leading-body); }
 /* The name's button covers the whole card, so a click anywhere selects the lead; Claim sits above it. */
 .lead-card .lead-open { display: block; inline-size: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
 .lead-card .lead-open::after { content: ""; position: absolute; inset: 0; border-radius: var(--radius-2); }
@@ -81,10 +85,12 @@
 .lead-card :is([data-claim], .directory-select) { position: relative; z-index: 1; }
 .lead-card [data-claim] { min-block-size: var(--touch); padding-inline: var(--space-2); }
 /* A narrow lane wraps a second tag under the first instead of pushing it past the card's edge. */
-.lead-card .v2-card-meta { flex-wrap: wrap; row-gap: var(--space-1); min-block-size: var(--touch); }
+.lead-card .v2-card-meta { flex-wrap: wrap; row-gap: var(--space-1); }
 .lead-owner { display: inline-flex; align-items: center; }
 .lead-unclaimed { background: none; color: var(--fg-2); outline: 1px dashed var(--ring); outline-offset: -1px; }
 .lead-source { overflow: hidden; margin-block-start: var(--space-1); color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); white-space: nowrap; text-overflow: ellipsis; }
+/* The source line sits one step below the owner line; this outranks the workspace's bare paragraph reset. */
+.lead-card .lead-source { margin-block-start: var(--space-1); }
 .lead-card[aria-grabbed="true"] { box-shadow: inset 0 0 0 1px var(--ring), var(--shadow); }
 .lead-skeleton { display: grid; gap: var(--space-2); min-block-size: 64px; }
 .skeleton-line { display: block; inline-size: 65%; block-size: 12px; border-radius: var(--radius-1); background-color: var(--fill); }
@@ -104,6 +110,8 @@
 /* The owner and the tag keep their words whole; only the source gives way, with an ellipsis. */
 .lead-row .v2-row-meta > :not(.lead-source) { flex: none; }
 .lead-row .v2-row-meta .lead-source { min-inline-size: 0; margin: 0; }
+/* A partner's name and the specialty are both plain text, so a dot keeps them two facts. */
+.lead-row .lead-owner-name + .lead-source::before { content: "·" / ""; margin-inline-end: 6px; }
 .lead-row > [data-claim] { flex: none; }
 .filtered-empty { display: grid; justify-items: start; gap: var(--space-3); padding: var(--space-4) var(--space-5); color: var(--fg-2); }
 
@@ -168,10 +176,6 @@
 #leadDetail .v2-pane-body { overflow-anchor: none; }
 /* The shared step and note forms still draw the older outlined button; its edge holds 3:1 on the pane. */
 #leadDetail .btn:not(.btn-quiet, .btn-primary) { border-color: color-mix(in srgb, var(--fg-3) 85%, var(--bg-sheet)); }
-/* A wide screen opens the first lead as the board arrives; the skeleton holds the pane's place so nothing shifts. */
-@media (min-width: 1280px) {
-  .lead-surface:has(.lead-skeleton):not(:has(> #leadDetail[open]))::after { content: ""; grid-column: 2; box-sizing: border-box; inline-size: 400px; border-inline-start: 1px solid var(--line-1); }
-}
 #leadDetail .v2-pane-title { overflow-wrap: anywhere; }
 #leadDetail .v2-pane-title:focus { outline: none; }
 #leadDetail .v2-pane-title:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
@@ -298,14 +302,14 @@
   :root:has(> .leads-body) { scroll-padding-block: calc(52px + var(--space-2)) calc(var(--layout-bottom) + var(--space-2)); }
   .leads-body #appToolsSlot { max-block-size: none; }
   #leadPaneToggle, .leads-body #appToolsSlot #leadView { display: none; }
-  /* Owner and the count, then search and Filter, then Needs attention and Inquiries as a pair; chips last. */
+  /* The owner names share a row above search and its actions. */
   .leads-body #appToolsSlot > .leads-band { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: var(--space-2); padding-block: var(--space-1); }
-  .leads-body #appToolsSlot #ownerScope { grid-area: 1 / 1 / 2 / 3; justify-self: start; max-inline-size: 100%; overflow-x: auto; scrollbar-width: none; }
-  #leadCount { grid-area: 1 / 3; }
-  .leads-search { grid-area: 2 / 1 / 3 / 3; }
-  #leadFilter { grid-area: 2 / 3; }
+  .leads-body #appToolsSlot #ownerScope { grid-area: 1 / 1 / 2 / 4; justify-self: start; max-inline-size: 100%; overflow-x: auto; scrollbar-width: none; }
+  .leads-search { grid-area: 2 / 1 / 3 / 2; }
+  #leadFilter { grid-area: 2 / 2; }
+  #showInquiries { grid-area: 2 / 3; justify-self: end; }
   #quietFilter { grid-area: 3 / 1; justify-self: start; }
-  #showInquiries { grid-area: 3 / 2 / 4 / 4; justify-self: end; }
+  #leadCount { grid-area: 3 / 2 / 4 / 4; justify-self: end; margin-inline-start: 0; }
   .leads-body #appToolsSlot #leadChips:not(:empty) { grid-area: 4 / 1 / 5 / 4; }
   .leads-body #appToolsSlot #leadSearch { inline-size: 100%; block-size: 44px; }
   #ownerScope .v2-segment, #quietFilter, #leadFilter, #showInquiries, .leads-header-actions .v2-btn { min-block-size: 44px; padding-inline: var(--space-2); }
@@ -313,6 +317,9 @@
   .lead-surface { display: block; }
   .lead-list { overflow: visible; padding-inline: var(--space-1); }
   .lead-row > .v2-row { min-block-size: 56px; }
+  /* A long name wraps to a second line so the place that tells two practices apart stays in view. */
+  .lead-row .v2-row-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
+  .lead-row .v2-row-meta { flex-wrap: wrap; row-gap: 2px; }
   /* Claim keeps the same 16px from the screen's edge as the name on the left. */
   .lead-row { padding-inline-end: var(--space-3); }
   .lead-row > :is([data-claim], .directory-select) { min-block-size: 44px; min-inline-size: 44px; }

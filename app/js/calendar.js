@@ -2,14 +2,14 @@ import { dom } from "./ui-dom.generated.js";
 import { selectDocRecord, pageDocContext } from './doc-context.js';
 import { createLiveClient } from "./live-client.js";
 import { resolveDealroomBoot } from "./boot-mode.js";
-import { mountNotificationBadge, mountPrefs } from "./shell.js";
+import { mountPrefs } from "./shell.js";
 import { formatCalendarDate } from "./visual-system.js";
 import { mountAutoRefresh, mountLiveRefresh, updatedLabel } from "./auto-refresh.mjs";
 import { mountLiveRefresh as subscribeLive } from "./ui-live-channel.generated.js";
 import { icon, pane, popover, sheet, tag } from "./ui-primitives.generated.js";
 import { TOUCH_LAYOUT } from "./touch-layout.js";
 import {
-  addDays, calendarHref, calendarLayout, calendarPhase, entriesByDay, entryWhen, isPast, localToday, ownerNames,
+  addDays, calendarHref, calendarLayout, calendarPhase, chipLines, entriesByDay, entryWhen, isPast, localToday, ownerNames,
   parseCalendarState, readCalendar, readMeetings, recordsFor, settleOpenDay, shortDay, shownEntries, stepAnchor, UNDATED, visibleRange,
 } from "./calendar-model.js";
 
@@ -43,12 +43,16 @@ const view = {
   result: { status: "loading" },
   meetings: { range: null, status: "off", entries: [], notes: [] },
   meetingSequence: 0,
-  /** How many chips a day holds under its date, measured from the grid; "N more" sits beside the date. */
-  fit: MONTH_CHIPS,
+  /** How many chip rows a day holds under its date, measured from the grid; "N more" sits beside the date. */
+  room: MONTH_CHIPS,
+  roomPx: 0,
+  chipLine: 16,
   byDay: new Map(),
   sequence: 0,
   refreshFailed: false,
   filterMenu: null,
+  /** The Ask Doc question being typed, kept across repaints of the same day or event. */
+  askDraft: { key: "", text: "" },
 };
 
 let client = null;
@@ -101,7 +105,7 @@ function entryTags(entry) {
 function entryChip(entry) {
   const time = chipTime(entry);
   return el("span", {
-    "class": "cal-chip", "data-entry": entry.key, "data-kind": entry.type,
+    "class": "cal-chip", "data-entry": entry.key, "data-kind": entry.type, "title": [entry.label, time].filter(Boolean).join(" · "),
     "data-proposed": entry.status === "proposed" ? "true" : null, "data-past": isPast(entry, view.today) ? "true" : null,
   },
   el("span", { "class": "cal-glyph", "data-kind": entry.type, "aria-hidden": "true" }),
@@ -110,8 +114,11 @@ function entryChip(entry) {
   );
 }
 
+/** A month day shows at most three chips; a week day shows as many as its room holds. */
+const chipLimit = () => view.state.view === "month" ? Math.min(MONTH_CHIPS, view.room) : view.room;
+
 function chipsFor(rows) {
-  const shown = PHONE.matches ? rows : rows.slice(0, view.fit);
+  const shown = PHONE.matches ? rows : rows.slice(0, chipLimit());
   return { shown, more: rows.length - shown.length };
 }
 
@@ -131,11 +138,12 @@ function dayCell(cell) {
   const { shown, more } = chipsFor(rows);
   const selected = cell.day === selectedDay();
   const readable = formatCalendarDate(cell.day);
+  const lines = PHONE.matches || !shown.length ? 1 : chipLines(shown.length, view.roomPx, view.chipLine);
   const label = [readable, isToday ? "today" : "", rows.length ? eventCount(rows.length) : "no events"].filter(Boolean).join(", ");
   return el("div", { "class": "cal-day", "role": "gridcell", "data-day": cell.day, "data-out-month": "false", "aria-selected": String(selected) },
     el("button", {
       "class": `cal-day-open v2-day${selected ? " is-selected" : ""}`, "type": "button", "data-select-day": cell.day,
-      "tabindex": selected ? 0 : -1, "aria-label": label, "aria-controls": "calPaneHost",
+      "tabindex": selected ? 0 : -1, "aria-label": label, "aria-controls": "calPaneHost", "data-lines": lines > 1 ? String(lines) : null,
     },
     el("span", { "class": "cal-day-head", "aria-hidden": "true" },
       el("span", { "class": "cal-day-weekday" }, weekdayOf(cell.day)), number,
@@ -185,6 +193,9 @@ function paintList(layout) {
   ))));
 }
 
+/** A day entry's kind and owner read as one line, "Meeting · Joe"; a critical date's tag already names its kind. */
+const dayEntryMeta = entry => [typeLabel(entry) === "Critical date" ? "" : typeLabel(entry), ownerNames(entry)].filter(Boolean).join(" · ");
+
 /** The pane and the sheet read one shape: the day's events in full, each linking its record. */
 function dayEntries(rows) {
   return el("ol", { "class": "cal-day-entries" }, rows.map(entry => el("li", {
@@ -193,7 +204,7 @@ function dayEntries(rows) {
   el("span", { "class": "cal-agenda-time" }, entry.type === "meeting" && !entry.all_day ? el("time", { datetime: entry.at }, clock(entry)) : clock(entry)),
   el("div", null,
     el("h3", null, entry.label),
-    el("p", { "class": "v2-row-meta" }, typeLabel(entry) === "Critical date" ? "" : typeLabel(entry), entryTags(entry), ownerNames(entry) ? el("span", null, ownerNames(entry)) : ""),
+    el("p", { "class": "v2-row-meta" }, entryTags(entry), dayEntryMeta(entry) ? el("span", null, dayEntryMeta(entry)) : ""),
     recordLinks(entry) ? el("p", { "class": "cal-entry-for" }, recordLinks(entry)) : "",
     entry.type === "date" ? el("p", { "class": "cal-entry-when" }, entryWhen(entry, view.today)) : "",
   ),
@@ -240,21 +251,80 @@ function entryRecord(entry) {
   };
 }
 
+/** What a partner most often asks Doc about the chosen day or event, offered as a one-tap start. */
+function askSuggestion(day, entry) {
+  if (entry) return entry.type === "date" ? "What needs to happen before this date?" : "Prep me for this meeting.";
+  if (day === UNDATED) return "Help me find the missing dates.";
+  const rows = dayRows(day);
+  if (!rows.length) return "What should I follow up on this day?";
+  if (rows.every(row => row.type === "date")) return "What needs to happen before these dates?";
+  return day === view.today ? "Prep me for today's meetings." : "Prep me for this day's meetings.";
+}
+
+/** Doc reads the day or event the question came from, so the question carries it. */
+function askContext(day, entry) {
+  if (entry) return [entry.label, formatCalendarDate(entry.day), recordNames(entry)].filter(Boolean).join(" · ");
+  if (day === UNDATED) return "Calendar items without a date";
+  return [`Calendar for ${formatCalendarDate(day)}`, ...dayRows(day).map(row => `${clock(row)} · ${row.label}`)].join("\n");
+}
+
+/** Ask Doc under the day's details: a suggested start, then one field whose Send opens Doc with the question. */
+function askDoc(day, entry) {
+  const key = `${day}|${entry?.key ?? ""}`;
+  const suggestion = askSuggestion(day, entry);
+  const draft = view.askDraft.key === key ? view.askDraft.text : "";
+  const input = el("input", { "id": "calAskDoc", "aria-label": "Ask Doc", "placeholder": entry ? "Ask Doc about this event" : "Ask Doc about this day", "maxlength": "4000", "autocomplete": "off" });
+  input.value = draft;
+  const send = el("button", { "class": "v2-btn v2-btn--secondary", "type": "submit" }, "Send");
+  const chip = el("button", { "class": "v2-btn v2-btn--quiet cal-ask-doc-suggestion", "type": "button", "title": suggestion }, suggestion);
+  const sync = () => {
+    const typed = input.value.trim() !== "";
+    view.askDraft = { key, text: input.value };
+    send.disabled = !typed;
+    send.className = `v2-btn ${typed ? "v2-btn--primary" : "v2-btn--secondary"}`;
+    chip.hidden = input.value !== "";
+  };
+  chip.addEventListener("click", () => {
+    input.value = suggestion;
+    sync();
+    input.focus();
+  });
+  input.addEventListener("input", sync);
+  const form = el("form", { "class": "cal-ask-doc", "aria-label": "Ask Doc" }, chip, el("div", { "class": "v2-field cal-ask-doc-box" }, input, send));
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    const question = input.value.trim();
+    if (!question) return;
+    view.askDraft = { key: "", text: "" };
+    location.assign(`/doc-chats#${new URLSearchParams({ question: `${askContext(day, entry)}\n\n${question}` })}`);
+  });
+  sync();
+  return el("div", { "class": "cal-ask-doc-host" }, form);
+}
+
 /**
  * The pane's actions: a critical date through Quick Add, and in the sheet a meeting on that day in Outlook. The docked
  * pane leaves New meeting to the header, which follows the chosen day.
  */
-function withActions(container, day, { meeting = false } = {}) {
+function withActions(container, day, { meeting = false, entry = null } = {}) {
+  container.querySelector(".v2-pane-body")?.after(askDoc(day, entry));
   const actions = container.querySelector(".v2-pane-actions");
   const quickAdd = document.querySelector("[data-quick-add-trigger]");
-  const critical = el("button", { "class": "v2-btn v2-btn--quiet", "type": "button", "id": "calAddDate", "disabled": quickAdd && !quickAdd.disabled ? null : "" }, "Add critical date");
+  const critical = el("button", { "class": "v2-btn v2-btn--secondary", "type": "button", "id": "calAddDate", "disabled": quickAdd && !quickAdd.disabled ? null : "" }, "Add critical date");
   critical.addEventListener("click", () => document.querySelector("[data-quick-add-trigger]")?.click());
-  if (meeting) actions.append(el("a", { "class": "v2-btn v2-btn--secondary", "href": newMeetingHref(day === UNDATED ? view.today : day), "target": "_blank", "rel": "noopener" }, "New meeting"));
+  if (meeting) actions.append(el("a", { "class": "v2-btn v2-btn--secondary", "href": newMeetingHref(day === UNDATED ? view.today : day), "target": "_blank", "rel": "noopener" }, icon("plus"), "New meeting"));
   actions.append(critical);
   container.querySelector(".v2-pane-band > button:last-child")?.setAttribute("aria-label", "Close day");
   const body = container.querySelector(".v2-pane-body");
   if (body) body.id = "dayPanelBody";
   return container;
+}
+
+/** The docked pane names the day and its count beside Close, so no header row holds the close button alone. */
+function headInBand(panel) {
+  const title = panel.querySelector(".v2-pane-body .v2-pane-title");
+  const count = panel.querySelector(".v2-pane-body .v2-pane-eyebrow");
+  if (title && count) panel.querySelector(".v2-pane-band")?.prepend(el("div", { "class": "cal-pane-heading" }, title, count));
 }
 
 /** The docked pane follows the chosen day; a narrow screen uses the sheet instead. */
@@ -268,9 +338,9 @@ function paintPane() {
   if (!docked) { host.replaceChildren(); return; }
   const day = selectedDay();
   const focused = host.contains(document.activeElement) ? focusAddress(document.activeElement) : null;
-  const tab = host.querySelector('.v2-pane-band .v2-segment[aria-pressed="true"]')?.textContent === "Doc" ? "doc" : "details";
-  const panel = withActions(pane({ record: dayRecord(day), tab, onClose: closePane }), day);
+  const panel = withActions(pane({ record: dayRecord(day), docTab: false, onClose: closePane }), day);
   panel.id = "dayPanel";
+  headInBand(panel);
   host.replaceChildren(panel);
   if (focused) document.querySelector(focused)?.focus({ preventScroll: true });
 }
@@ -285,14 +355,14 @@ function showSheet(target) {
   const previous = view.sheet?.dialog;
   const at = previous ? [...previous.querySelectorAll("a, button")].indexOf(document.activeElement) : -1;
   const entry = target.entry && allEntries().find(row => row.key === target.entry);
-  const dialog = withActions(sheet({ record: entry ? entryRecord(entry) : dayRecord(target.day), onClose: () => {
+  const dialog = withActions(sheet({ record: entry ? entryRecord(entry) : dayRecord(target.day), docTab: false, onClose: () => {
     // An Escape close queues its close event a task later; never yank focus back if the user already moved on.
     const restore = !document.activeElement || document.activeElement === document.body || dialog.contains(document.activeElement);
     dialog.remove();
     if (view.sheet?.dialog !== dialog) return;
     view.sheet = null;
     if (restore && target.opener) document.querySelector(target.opener)?.focus({ preventScroll: true });
-  } }), target.day, { meeting: true });
+  } }), target.day, { meeting: true, entry });
   dialog.id = "dayPanel";
   view.sheet = { ...target, dialog };
   previous?.remove();
@@ -361,7 +431,7 @@ const FOCUS_KEYS = { selectDay: "data-select-day", entry: "data-entry", removeKi
 
 /** A selector that finds the same control again after a repaint replaces it. */
 function focusAddress(node) {
-  if (node?.id && ["calUndated", "calRetry"].includes(node.id)) return `#${node.id}`;
+  if (node?.id && ["calUndated", "calRetry", "calAskDoc"].includes(node.id)) return `#${node.id}`;
   const scope = node?.closest?.("#calGrid, #calStrip, #calAgenda, #calPaneHost, #calFilters");
   const keys = Object.entries(FOCUS_KEYS).filter(([key]) => node?.dataset?.[key])
     .map(([key, attribute]) => `[${attribute}="${CSS.escape(node.dataset[key])}"]`);
@@ -394,9 +464,8 @@ function render() {
   else if (failed) grid.replaceChildren();
   else {
     paintGrid(layout);
-    // The fit depends on the rows just painted: a week holds more than a month, a six-week month less than five.
-    const fit = measureFit();
-    if (fit !== view.fit) { view.fit = fit; paintGrid(layout); }
+    // The room depends on the rows just painted: a week holds more than a month, a six-week month less than five.
+    if (measureRoom()) paintGrid(layout);
   }
   paintPane();
   // A closed sheet's close event lands a task later; repainting it before then would reopen it.
@@ -505,9 +574,9 @@ function wire() {
   $("calPrev").append(icon("left"));
   $("calNext").append(icon("right"));
   $("calPaneToggle").append(icon("pane"));
-  $("calToday").prepend(icon("calendar"));
   $("calFilter").prepend(icon("filter"));
   $("calRefresh").append(icon("refresh"));
+  $("calNewMeeting").prepend(icon("plus"));
   $("calViewSwitch").addEventListener("click", event => {
     const button = event.target.closest("button[data-view]");
     if (!button || button.dataset.view === view.state.view) return;
@@ -545,8 +614,7 @@ function wire() {
   PHONE.addEventListener("change", render);
   new ResizeObserver(() => {
     if (view.state.view === "list") return;
-    const fit = measureFit();
-    if (fit !== view.fit) { view.fit = fit; render(); }
+    if (measureRoom()) render();
   }).observe($("calGrid"));
   $("calNotices").addEventListener("click", event => {
     if (event.target.closest("#calRetry")) refreshCalendar();
@@ -581,14 +649,17 @@ function wire() {
 }
 
 /** Whole chips a day holds under its date: at most three in a month, as many as fit in a week. */
-function measureFit() {
+function measureRoom() {
   const cell = $("calGrid").querySelector(".cal-day-open");
-  if (!cell || PHONE.matches) return view.fit;
+  if (!cell || PHONE.matches) return false;
   const style = getComputedStyle(cell);
   const gap = parseFloat(style.rowGap);
-  const room = cell.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom) - cell.querySelector(".cal-day-head").offsetHeight;
-  const fit = Math.max(0, Math.floor(room / (parseFloat(style.getPropertyValue("--cal-chip")) + gap)));
-  return view.state.view === "month" ? Math.min(MONTH_CHIPS, fit) : fit;
+  const roomPx = cell.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom) - cell.querySelector(".cal-day-head").offsetHeight;
+  const chipLine = parseFloat(style.lineHeight);
+  const room = Math.max(0, Math.floor(roomPx / (parseFloat(style.getPropertyValue("--cal-chip")) + gap)));
+  const changed = room !== view.room || roomPx !== view.roomPx || chipLine !== view.chipLine;
+  Object.assign(view, { room, roomPx, chipLine });
+  return changed;
 }
 
 const sameRange = (a, b) => a?.from === b.from && a?.to === b.to;
@@ -670,7 +741,6 @@ async function boot() {
   wire();
   render();
   client = resolved.mode === "live" ? liveCalendarClient() : await (await import("./fixture-client.js")).createFixtureClient(resolved.options);
-  mountNotificationBadge(client);
   await refreshCalendar();
   mountAutoRefresh({ document, window: globalThis.window, refresh: refreshCalendar, periodic: false });
 }

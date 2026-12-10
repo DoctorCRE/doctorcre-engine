@@ -12,12 +12,14 @@ import {
 } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Link, Route, Routes, useLocation, useNavigate, useParams } from "react-router";
+import type { HomeQuietFollowUp, MeetingPrepBrief } from "../../../../shared/home.ts";
 import { showToast } from "../../../js/toast.js";
 import { TOUCH_LAYOUT } from "../../../js/touch-layout.js";
 import type { DocLinkRequest } from "../doc-link";
 import { reportAppFailure } from "../failure-report.ts";
 import { blocksShortcut } from "../keyboard-input.ts";
 import { mountLiveRefresh } from "../live-channel";
+import { formatClock } from "../primitives/formatters.ts";
 import { icon } from "../primitives/icons.ts";
 import type { mountRecordPanel } from "../record-panel";
 import { SendOutcomeBadge } from "../send-outcome-badge";
@@ -70,6 +72,7 @@ import {
   taskCommand,
 } from "./inbox";
 import { LeadBoardSnapshot } from "./lead-snapshot.tsx";
+import { MeetingPrepDetails } from "./meeting-prep.tsx";
 import { MeetingReview, readMeetings, useMeetingOutcomes } from "./meetings";
 import { MoveFocus } from "./move-focus.tsx";
 import { type HomeMove, type MoveFilter, moveGroups, moveMatches, queueMoves } from "./move-queue.ts";
@@ -115,6 +118,10 @@ const liveTileKeys = [
   ["home-coming-up"],
 ] as const;
 const EMPTY_ITEMS: readonly InboxItem[] = [];
+const EMPTY_QUIET: readonly HomeQuietFollowUp[] = [];
+const EMPTY_PREPS: readonly MeetingPrepBrief[] = [];
+const snapshotPreps = (snapshot: InboxSnapshot | undefined) =>
+  snapshot && "meeting_preps" in snapshot ? snapshot.meeting_preps : EMPTY_PREPS;
 const UNDO_MS = 5_000;
 const cardDate = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", dateStyle: "medium" });
 const thisYearDate = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric" });
@@ -471,9 +478,49 @@ function PartnerAskCard({
   );
 }
 
+const contactKind = { meeting: "Meeting", call: "Call", email: "Email" } as const;
+
+function quietRecord({ quiet, due, group }: Extract<HomeMove, { kind: "quiet" }>) {
+  const kind = quiet.last_contact_kind && contactKind[quiet.last_contact_kind];
+  const last = quiet.last_contact_on
+    ? [cardDate.format(new Date(quiet.last_contact_on)), kind].filter(Boolean).join(" · ")
+    : "None on record";
+  const facts = [
+    { label: "Last contact", value: last },
+    { label: "Summary", value: quiet.last_contact_summary },
+    { label: "Due", value: due, late: group === "Overdue" },
+  ].flatMap(({ label, value, late }) => (value ? [{ label, value, ...(late && { tone: "danger" as const }) }] : []));
+  return { facts, openHref: quiet.open_url };
+}
+
 function moveRecord(move: HomeMove) {
+  if (move.kind === "quiet") return quietRecord(move);
+  if (move.kind === "prep") {
+    const { prep } = move;
+    const start = formatClock(new Date(prep.start_at));
+    const end = formatClock(new Date(prep.end_at));
+    const attendees = prep.attendees
+      .map(({ name, email, role }) => `${name ?? email}${role === "organizer" ? " (organizer)" : ""}`)
+      .join(", ");
+    const facts = [
+      { label: "Meeting", value: `${prep.day_label} · ${start}–${end}` },
+      { label: "Location", value: prep.location },
+      { label: "Deal", value: prep.deal_name },
+      { label: "Client", value: prep.client_name },
+      { label: "Phase", value: prep.phase },
+      { label: "Attendees", value: attendees },
+    ].flatMap(({ label, value }) => (value ? [{ label, value }] : []));
+    return {
+      facts,
+      openHref: `/deals?deal=${encodeURIComponent(prep.deal_id)}`,
+      docScope: { kind: "deal" as const, id: prep.deal_id },
+    };
+  }
   const item = move.kind === "item" ? move.item : null;
   const dates = move.kind === "date" ? move.date.day : item?.due_on;
+  const when = dates ? cardDate.format(new Date(dates)) : null;
+  // A month-and-day due only repeats the date.
+  const relative = move.due && !when?.startsWith(move.due) ? move.due : null;
   const exact = item && (item.knowledgeReviewUrl ?? recordRoutes.checklist(item) ?? recordRoutes.source(item));
   const dealId = move.kind === "date" ? move.date.dealId : item?.deal_id;
   const openHref = exact ?? (dealId ? `/deals?deal=${encodeURIComponent(dealId)}` : undefined);
@@ -483,8 +530,11 @@ function moveRecord(move: HomeMove) {
   const facts = [
     { label: "Why now", value: why === move.title ? null : why },
     { label: item?.deal_id || move.kind === "date" ? "Deal" : "Record", value: move.record },
-    { label: "Date", value: dates ? cardDate.format(new Date(dates)) : null },
-    { label: "Due", value: move.due, late: move.group === "Overdue" },
+    {
+      label: move.kind === "date" ? "Date" : "Due",
+      value: [when, relative].filter(Boolean).join(" · "),
+      late: move.group === "Overdue",
+    },
   ].flatMap(({ label, value, late }) => (value ? [{ label, value, ...(late && { tone: "danger" as const }) }] : []));
   return {
     facts,
@@ -595,7 +645,11 @@ function Inbox({
   const [meetingDay, setMeetingDay] = useState(() => day(new Date()));
   const deals = useHomeDeals(redesigned);
   const comingUpDates = useComingUpDates(redesigned, meetingDay);
-  const todayTours = useTodayTours(redesigned, meetingDay);
+  // The rail follows the Engine's agenda day, which rolls to tomorrow once today's meetings are done.
+  const agenda = meetings.data?.agenda;
+  const scheduleDay = agenda?.day === "tomorrow" ? agenda.date : meetingDay;
+  const scheduleTomorrow = scheduleDay !== meetingDay;
+  const todayTours = useTodayTours(redesigned, scheduleDay);
   const [handledMeetings, setHandledMeetings] = useState<ReadonlySet<string>>(() => new Set());
   const finishMeeting = useCallback((key: string, message: string) => {
     setHandledMeetings((handled) => new Set([...handled, key]));
@@ -603,8 +657,10 @@ function Inbox({
     setNotice(message);
   }, []);
   const meetingOutcomes = useMeetingOutcomes(meetings.data, meetingDay, handledMeetings);
+  const quietFollowUps = (query.data && "quiet_follow_ups" in query.data && query.data.quiet_follow_ups) || EMPTY_QUIET;
+  const meetingPreps = snapshotPreps(query.data);
   const queueKnown = !query.isPending && !query.isError && !meetings.isPending && !meetings.isError;
-  const scheduleModalRows = useMeetingRows(meetings.data, meetingDay);
+  const scheduleModalRows = useMeetingRows(meetings.data, scheduleDay);
   useEffect(() => {
     if (!redesigned) return;
     const refreshes = new Map<string, "reading" | "queued">();
@@ -668,11 +724,18 @@ function Inbox({
       setReviewing(null);
       return null;
     }
-    const rows = dashboardCards(cache.getQueryData<Snapshot>(queryKey)?.items ?? [], meetingDay);
+    const snapshot = cache.getQueryData<InboxSnapshot>(queryKey);
+    const rows = dashboardCards(snapshot?.items ?? [], meetingDay);
     if (redesigned) {
-      const live = queueMoves(rows, comingUpDates.rows, meetingOutcomes, meetingDay, partner).filter(
-        (move) => moveMatches(move, filter) && (waitingOpen || move.group !== "Waiting"),
-      );
+      const live = queueMoves(
+        rows,
+        comingUpDates.rows,
+        meetingOutcomes,
+        quietFollowUps,
+        meetingDay,
+        partner,
+        snapshotPreps(snapshot),
+      ).filter((move) => moveMatches(move, filter) && (waitingOpen || move.group !== "Waiting"));
       const kept = live.find(
         (move) => move.id === cardKey(saved) && move.kind === "item" && tileOf(move.item) === tileOf(saved),
       );
@@ -1218,14 +1281,23 @@ function Inbox({
         placed[tile] = placed[tile].filter((item) => cardKey(item) !== cardKey(reviewing));
     return placed;
   }, [items, today, reviewing, pinnedTile, redesigned]);
+  const pinnedReminder = !redesigned && pinnedTile === "reminders" && !reviewing?.covered_by_meeting ? reviewing : null;
   const drawn = {
-    reminders: useTileRows(tiles.reminders, !redesigned && pinnedTile === "reminders" ? reviewing : null, true),
+    reminders: useTileRows(tiles.reminders, pinnedReminder, true),
     inbox: useTileRows(tiles.inbox, !redesigned && pinnedTile === "inbox" ? reviewing : null),
     waiting: useTileRows(tiles.waiting, !redesigned && pinnedTile === "waiting" ? reviewing : null),
   };
   const homeLoaded = query.data != null;
   useHomeTabBadge(home, homeLoaded ? tiles.reminders.length + tiles.inbox.length : null);
-  const moves = queueMoves(drawn, comingUpDates.rows, meetingOutcomes, meetingDay, partner);
+  const moves = queueMoves(
+    drawn,
+    comingUpDates.rows,
+    meetingOutcomes,
+    quietFollowUps,
+    meetingDay,
+    partner,
+    meetingPreps,
+  );
   const filteredMoves = moves.filter((move) => moveMatches(move, filter));
   const visibleMoves = filteredMoves.filter((move) => waitingOpen || move.group !== "Waiting");
   const chosenMove = visibleMoves.find(({ id }) => id === moveId) ?? visibleMoves[0];
@@ -1235,6 +1307,7 @@ function Inbox({
       ? drawn[tileOf(reviewing)]
       : [];
   const chosenItem = chosenMove?.kind === "item" ? chosenMove.item : null;
+  const paneShown = !phone || sheetOpen;
   useLayoutEffect(() => {
     if (!redesigned || (phone && !sheetOpen) || saving.size) return;
     const item = chosenItem;
@@ -2037,7 +2110,7 @@ function Inbox({
           className="v2-row home-move-row"
           type="button"
           data-shortcut-open=""
-          aria-pressed={chosenMove?.id === move.id}
+          aria-pressed={paneShown && chosenMove?.id === move.id}
           aria-disabled={openingLocked || undefined}
           onClick={(event) => selectMove(move, event.currentTarget, event.detail === 0)}
         >
@@ -2078,6 +2151,7 @@ function Inbox({
         )}
         {activeItem && renderRow(activeItem, { renderReviewOnly: true })}
         {move.kind === "meeting" && <MeetingReview data={meetings.data} review={move.meeting} finish={finishMeeting} />}
+        {move.kind === "prep" && <MeetingPrepDetails prep={move.prep} />}
         {move.kind === "date" && (
           <p>
             <a className="v2-btn v2-btn--secondary" href={`/calendar?day=${move.date.day}`}>
@@ -2117,6 +2191,7 @@ function Inbox({
         <div className="home-surface">
           <HomeActions
             today={meetingDay}
+            tomorrow={scheduleTomorrow}
             expanded={scheduleOpen}
             toggleSchedule={() => setScheduleOpen(!scheduleOpen)}
             updatedAt={query.dataUpdatedAt}
@@ -2235,6 +2310,14 @@ function Inbox({
       )}
       {redesigned && (
         <div className="home-workspace">
+          <NextMeeting
+            rows={scheduleModalRows}
+            today={scheduleDay}
+            tomorrow={scheduleTomorrow}
+            className="home-next home-next-meeting"
+            unavailable={meetings.isError}
+            pending={meetings.isPending || todayTours.isPending}
+          />
           <section className="home-queue" aria-label="Your Moves">
             <header className="home-band">
               <h2 tabIndex={-1}>Your Moves</h2>
@@ -2243,8 +2326,7 @@ function Inbox({
                   [
                     ["all", "All"],
                     ["email", "Email"],
-                    ["steps", "Steps"],
-                    ["dates", "Dates"],
+                    ["tasks", "Tasks"],
                   ] as const
                 ).map(([value, label]) => (
                   <button
@@ -2307,7 +2389,7 @@ function Inbox({
             </div>
           </section>
           <section className="home-focus" aria-label="Selected move">
-            {chosenMove && (!phone || sheetOpen) ? (
+            {chosenMove && paneShown ? (
               renderMoveFocus(chosenMove)
             ) : (
               <div className="home-focus-empty">
@@ -2315,7 +2397,7 @@ function Inbox({
                 {queueKnown && (
                   <>
                     <p>No open moves</p>
-                    <NextMeeting rows={scheduleModalRows} today={meetingDay} />
+                    <NextMeeting rows={scheduleModalRows} today={scheduleDay} tomorrow={scheduleTomorrow} />
                   </>
                 )}
               </div>
@@ -2323,7 +2405,8 @@ function Inbox({
           </section>
           <DayRail
             rows={scheduleModalRows}
-            today={meetingDay}
+            today={scheduleDay}
+            tomorrow={scheduleTomorrow}
             tours={todayTours.data ?? []}
             pending={meetings.isPending || todayTours.isPending}
             failed={meetings.isError}
@@ -2354,7 +2437,7 @@ function Inbox({
               grouped
               rows={drawn.reminders}
               count={tiles.reminders.length}
-              pinned={pinnedTile === "reminders" ? reviewing : null}
+              pinned={pinnedReminder}
               current={reviewing?.item_id || item_id}
               row={row}
             />

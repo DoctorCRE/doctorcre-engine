@@ -388,18 +388,18 @@ for (const [width, height] of laptops) {
     const firstStep = await box(page.locator('.dcc-step[data-state="active"]'));
     assert.ok(firstStep.y + firstStep.height <= height, "the deal owner's next step is on the first screen");
     const facts = page.locator("#workspaceFacts");
-    assert.deepEqual(await facts.locator("dd").allTextContents(), [
-      "Example Cedar Dental",
-      "Site Selection",
-      "Joe",
-      "Lease",
-      "Relocation",
-      "Example City",
-    ]);
+    assert.deepEqual(
+      await facts.locator("dd").allTextContents(),
+      ["Site Selection", "Joe", "Lease", "Relocation", "Example City"],
+      "a deal named for its client says the client's name once, in its title",
+    );
     assert.equal(
-      await facts.getByRole("link", { name: "Example Cedar Dental" }).getAttribute("href"),
+      await page
+        .getByRole("region", { name: "Deal contacts" })
+        .getByRole("link", { name: "Example Cedar Dental", exact: true })
+        .getAttribute("href"),
       "/clients?record=00000000-0000-4000-8000-00000000c150",
-      "the client's name opens the client",
+      "the client's name in Deal contacts opens the client",
     );
     assert.equal(await page.locator(".deal-snapshot-facts dt").getByText("Market").count(), 0, "facts show once");
   });
@@ -627,6 +627,7 @@ for (const [width, height] of laptops)
       );
     }
     await page.screenshot({ path: `${shots}/documents-${width}.png` });
+    await page.getByRole("group", { name: "Show documents as" }).getByRole("button", { name: "List" }).click();
     const file = await box(page.getByRole("link", { name: "Example lease.pdf, Version 1" }));
     const open = await box(page.getByRole("button", { name: "Open text for Example lease.pdf, Version 1" }));
     assert.ok(open.y < file.y + file.height && open.x > file.x + file.width, "Open text sits on the file's row");
@@ -1315,13 +1316,21 @@ async function openDealWithDocSkills(
   return { page, origin, launches, states, turns };
 }
 
-test("Deal Overview types each Ask Doc chip's request into Ask Doc under the deal and starts nothing", async (t) => {
-  const { page, origin, launches } = await openDealWithDocSkills(t, docSkillFixtures);
+test("Deal Overview types each Ask Doc chip's request into Doc beside the deal or the skill's Ask Doc, and starts nothing", async (t) => {
+  const { page, origin, launches, turns } = await openDealWithDocSkills(t, docSkillFixtures);
   const dealPage = `${origin}/deals?mode=live&deal=${dealId}`;
   const actions = page.getByRole("region", { name: "Quick actions" });
+  const panel = page.getByRole("complementary", { name: "Ask Doc" });
   for (const [chip, prompt] of [
     ["Next move", "What should I do next on this deal?"],
     ["Call prep", "Prep me for my next call on this deal."],
+  ] as const) {
+    await actions.getByRole("button", { name: chip, exact: true }).click();
+    await expect(panel.getByLabel("Question for Doc about this deal")).toHaveValue(prompt);
+    await panel.getByRole("button", { name: "Close" }).click();
+    await expect(panel).toBeHidden();
+  }
+  for (const [chip, prompt] of [
     ["Update portal", "Draft a client portal update for this deal."],
     ["Draft email", "Draft an email for this deal."],
   ] as const) {
@@ -1330,7 +1339,8 @@ test("Deal Overview types each Ask Doc chip's request into Ask Doc under the dea
     await expect(page.getByLabel("Question for Doc")).toHaveValue(prompt);
     await page.goto(dealPage);
   }
-  assert.deepEqual(launches, [], "no chip starts a chat without Enter");
+  assert.deepEqual(launches, [], "no chip starts a skill without Enter");
+  assert.deepEqual(turns, [], "no chip asks Doc without Enter");
 });
 
 test("Enter in Ask Doc starts the Doc skill the partner chose on the deal", async (t) => {

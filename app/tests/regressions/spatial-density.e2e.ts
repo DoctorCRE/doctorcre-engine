@@ -116,7 +116,8 @@ const budgets: Budget[] = [
     // The board well's 12px padding, then each lane's label and count (master spec 3.3).
     firstRecord: contentTop + 12 + headingRow,
     data: 25,
-    phoneChrome: 26,
+    // On a phone the wrapped phase-jump strip keeps every phase name whole above the first lane (261px, 30.9% of 844px).
+    phoneChrome: 31,
     prepare: busyBoard,
   },
   {
@@ -163,12 +164,12 @@ const budgets: Budget[] = [
     prepare: stubChat,
   },
   {
-    id: "B5 Knowledge revisions",
+    id: "B5 Knowledge shelves",
     path: "/knowledge",
-    first: ".knowledge-list li",
-    records: ".knowledge-list li",
+    // The library opens on a handful of shelf tiles that lead to the list, so their share is logged, not floored.
+    first: ".knowledge-tiles li",
+    records: ".knowledge-tiles li",
     firstRecord: contentTop + headingRow,
-    data: 35,
     phoneChrome: 25,
     prepare: seedKnowledge,
   },
@@ -1913,7 +1914,7 @@ function activityContrast(browser: Browser) {
   });
 }
 
-test("B4 a new Ask Doc chat shows one line under the top bar and the composer at the bottom", {
+test("B4 a new Ask Doc chat asks its question right above the composer at the bottom", {
   tags: ["regression", "spatial"],
   requires: ["browser"],
   retries: 0,
@@ -1922,12 +1923,14 @@ test("B4 a new Ask Doc chat shows one line under the top bar and the composer at
   await app.open("/doc-chats?mode=live");
   await expect(browser.locator(".doc-chat__empty")).toBeVisible();
   const place = await browser.evaluate(() => ({
-    line: Math.round(document.querySelector(".doc-chat__empty")?.getBoundingClientRect().top ?? 9999),
+    line: Math.round(document.querySelector(".doc-chat__empty")?.getBoundingClientRect().bottom ?? 9999),
+    composerTop: Math.round(document.querySelector(".doc-chat__composer")?.getBoundingClientRect().top ?? 0),
     // The composer is the field with its tools row (Send, attach) beneath it.
     composer: Math.round(document.querySelector(".doc-chat__composer")?.getBoundingClientRect().bottom ?? 0),
     fold: innerHeight,
   }));
-  expect(place.line, JSON.stringify(place)).toBeLessThanOrEqual(160);
+  expect(place.line, JSON.stringify(place)).toBeLessThanOrEqual(place.composerTop);
+  expect(place.composerTop - place.line, JSON.stringify(place)).toBeLessThanOrEqual(24);
   expect(place.composer, JSON.stringify(place)).toBeGreaterThanOrEqual(place.fold - 120);
 });
 

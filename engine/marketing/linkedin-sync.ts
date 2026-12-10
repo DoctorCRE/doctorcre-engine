@@ -25,6 +25,13 @@ const instant = z
 	.string()
 	.refine((value) => isInstant(value) && !value.startsWith("0000-"));
 const reason = z.string().regex(/\S/);
+const stops = new Set([
+	"needs_sign_in",
+	"page_changed",
+	"chrome_js_disabled",
+	"chrome_unavailable",
+	"chrome_timeout",
+]);
 const ownerQuery = z.tuple([z.string().regex(/\S/)]).optional();
 const submission = z.strictObject({
 	owner: z.string().optional(),
@@ -240,10 +247,7 @@ linkedinSync.post("/linkedin-readings", async (c) => {
 			run.readings.some(({ metrics }) =>
 				Object.values(metrics).some(
 					(value) =>
-						typeof value !== "number" &&
-						["needs_sign_in", "page_changed"].includes(
-							value.not_measured_reason,
-						),
+						typeof value !== "number" && stops.has(value.not_measured_reason),
 				),
 			))
 	)

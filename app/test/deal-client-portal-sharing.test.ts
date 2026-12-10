@@ -104,7 +104,7 @@ test("MS-1 the client composer names who sees it and cannot send to no one", () 
   assert.match(nobody, /type="submit" disabled>Send to client/);
 });
 
-test("Portal view links each shared file to its download, as the client's portal does", (t) => {
+test("Manage links each shared file to its download, as the client's portal does", (t) => {
   const { window } = new JSDOM();
   const previous = globalThis.document;
   globalThis.document = window.document;

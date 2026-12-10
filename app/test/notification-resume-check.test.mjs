@@ -72,8 +72,8 @@ test("a second return while a read is in flight queues one fresh read", async ()
   assert.equal(reads, 2);
 });
 
-test("the shipped Notifications page binds resume to its existing read path", async () => {
+test("Settings binds resume to its existing preference read", async () => {
   const source = await readFile(new URL("../js/notifications.js", import.meta.url), "utf8");
-  assert.match(source, /mountAutoRefresh\(\{[\s\S]*?refresh:\s*load/);
+  assert.match(source, /mountAutoRefresh\(\{[\s\S]*?refresh:\s*takePreference/);
   assert.doesNotMatch(source, /setInterval\(/);
 });

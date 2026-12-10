@@ -110,6 +110,90 @@ async function read(query: string, schema?: "next") {
 	return { leads: body.leads.map(record), detail: body.detail };
 }
 
+async function suggestedTargets() {
+	const response = await request(
+		{ user: "dell" },
+		"leads?workspace=leads",
+		{ method: "GET" },
+		{ LEADS_READ_SCHEMA: "next" },
+	);
+	assert.equal(response.status, 200);
+	const { suggested_targets } = record(await response.json());
+	assert.ok(Array.isArray(suggested_targets));
+	return suggested_targets.map(record);
+}
+
+test("suggested targets come from recorded lead dates and active Territory Radar items", async () => {
+	assert.deepEqual(await suggestedTargets(), []);
+	const [nearby, leasing, clinic, withdrawn] = Array.from({ length: 4 }, () =>
+		randomUUID(),
+	);
+	const leaseOn = new Date(Date.now() + 60 * 86_400_000)
+		.toISOString()
+		.slice(0, 10);
+	await db.query(`begin;
+		set local engine.user_id = '${partner}';
+		insert into party (id, kind, name, how_found, city) values
+			('${nearby}', 'company', 'Example Nearby Lead', 'referral', 'Harbor City'),
+			('${leasing}', 'company', 'Example Leasing Lead', 'referral', null);
+		insert into party_role (party_id, role, stage, estimated_lease_on, lease_estimate_source) values
+			('${nearby}', 'lead', 'new', null, null),
+			('${leasing}', 'lead', 'new', '${leaseOn}', 'Example source');
+		with posted as (
+			insert into territory_radar_run (run_key, collector_version, started_at, finished_at, request_hash, items_received)
+			values (gen_random_uuid(), 'example', '2027-01-04T02:00Z', '2027-01-04T02:40Z', repeat('c', 64), 2)
+			returning id
+		)
+		insert into territory_radar_item (id, fingerprint, story_key, source_id, first_run_id, last_run_id,
+			external_id, corridor, jurisdiction, category, stage, signal_tier, confidence, relevance, title,
+			summary, source_url, source_name, published_at, detected_at, updated_at)
+		select entry.id, repeat(entry.letter, 64), repeat(entry.letter, 64), 'civicclerk-escambiacofl',
+			posted.id, posted.id, entry.letter, 'pensacola', 'Harbor City', 'medical', entry.stage, 1,
+			'official', entry.relevance, entry.title, 'Sample development', 'https://records.example.test/example',
+			'Example County', '2027-01-03T00:00:00Z', '2027-01-04T02:10:00Z', now()
+		from posted cross join (values
+			('${clinic}'::uuid, 'd', 'filed', 60, 'Clinic on Harbor Road'),
+			('${withdrawn}'::uuid, 'e', 'withdrawn', 99, 'Withdrawn clinic')
+		) entry (id, letter, stage, relevance, title);
+		commit;`);
+	const target = { practice_name: null, specialty: null, market: null };
+	assert.deepEqual(await suggestedTargets(), [
+		{
+			...target,
+			lead_id: leasing,
+			party_id: leasing,
+			name: "Example Leasing Lead",
+			city: null,
+			stage: "new",
+			stage_label: "New",
+			owner: null,
+			reason_kind: "upcoming_lease_window",
+			reason_summary: `Estimated lease window ${leaseOn}`,
+			radar_signal: null,
+		},
+		{
+			...target,
+			lead_id: nearby,
+			party_id: nearby,
+			name: "Example Nearby Lead",
+			city: "Harbor City",
+			stage: "new",
+			stage_label: "New",
+			owner: null,
+			reason_kind: "territory_radar_signal",
+			reason_summary: "Territory Radar (medical): Clinic on Harbor Road",
+			radar_signal: {
+				item_id: clinic,
+				title: "Clinic on Harbor Road",
+				category: "medical",
+				corridor: "pensacola",
+				source_url: "https://records.example.test/example",
+				published_at: "2027-01-03T00:00:00+00:00",
+			},
+		},
+	]);
+});
+
 test("the switch shows corrected and unclaimed owners, and opens copied and new lead IDs", async () => {
 	const switched = await read("", "next");
 	assert.deepEqual(

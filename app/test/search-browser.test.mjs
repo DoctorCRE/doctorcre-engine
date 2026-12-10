@@ -8,6 +8,27 @@ import { detail, emptyQuietFollowUps, leads, workspace } from './leads-workspace
 import { SAVED_VIEWS_KEY } from '../js/search-model.js';
 const scopedViewsKey = `${SAVED_VIEWS_KEY}:joe`;
 
+async function pixelAt(page, x, y) {
+  const png = await page.screenshot({ clip: { x: Math.round(x), y: Math.round(y), width: 1, height: 1 }, animations: 'disabled', caret: 'hide' });
+  return page.evaluate(async bytes => {
+    const bitmap = await createImageBitmap(new Blob([new Uint8Array(bytes)], { type: 'image/png' }));
+    const context = new OffscreenCanvas(1, 1).getContext('2d');
+    context.drawImage(bitmap, 0, 0);
+    return [...context.getImageData(0, 0, 1, 1).data.slice(0, 3)];
+  }, [...png]);
+}
+
+const tokenRgb = (page, token) => page.evaluate(token => {
+  const probe = document.createElement('i');
+  probe.style.color = `var(${token})`;
+  document.body.append(probe);
+  const color = getComputedStyle(probe).color;
+  probe.remove();
+  return color.match(/\d+/g).slice(0, 3).map(Number);
+}, token);
+
+const near = (a, b, tolerance = 4) => a.every((value, i) => Math.abs(value - b[i]) <= tolerance);
+
 test('S2 saved search stays under the keyboard while its results update', async t => {
   const server = await fixtureServer();
   t.after(() => server.close());
@@ -760,4 +781,176 @@ test('Tab from the search box reaches every recent search and slides each into v
   const pass = await tabFromSearch();
   assert.deepEqual(pass.map(focus => focus.text), recents, 'Tab reaches every recent search, newest first');
   for (const focus of pass) assert.ok(inside(focus.chip, focus.row), `${focus.text} is inside the row when focused`);
+});
+
+test('Every scope pill sits whole beside the count on a computer, slides to the screen edges on a phone, and a match reads as emphasis', async t => {
+  const server = await fixtureServer();
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const [width, height, theme] of [[1440, 900, 'dark'], [1280, 640, 'light'], [390, 844, 'dark']]) {
+    await t.test(`${width}x${height} ${theme}`, async t => {
+      const page = await browser.newPage({ viewport: { width, height }, colorScheme: theme, reducedMotion: 'reduce' });
+      t.after(() => page.close());
+      await page.addInitScript(theme => localStorage.setItem('doctorcre.visual-preferences', JSON.stringify({ theme })), theme);
+      await page.goto(`${server.origin}/search?mode=fixture&q=a`);
+      await page.locator('#searchChips [data-chip="deals_via_link"]').waitFor();
+      await page.locator('#searchCount').filter({ hasText: /\d+ results/ }).waitFor();
+      const fit = await page.evaluate(() => {
+        const box = node => node.getBoundingClientRect();
+        const strip = document.getElementById('searchChips');
+        const count = box(document.getElementById('searchCount'));
+        const mark = document.querySelector('.search-row mark');
+        const style = getComputedStyle(mark);
+        return {
+          strip: { left: box(strip).left, right: box(strip).right, slides: strip.scrollWidth > strip.clientWidth, scrollPadding: getComputedStyle(strip).scrollPaddingLeft },
+          chips: [...strip.querySelectorAll('.chip')].map(chip => ({
+            left: box(chip).left, right: box(chip).right, top: box(chip).top, label: chip.textContent, count: chip.dataset.count,
+          })),
+          count: { left: count.left, top: count.top, bottom: count.bottom },
+          form: { top: box(document.getElementById('searchForm')).top, bottom: box(document.getElementById('searchForm')).bottom },
+          sideways: document.documentElement.scrollWidth - innerWidth,
+          mark: { line: style.textDecorationLine, shadow: style.boxShadow, weight: Number(style.fontWeight) },
+        };
+      });
+      assert.equal(fit.sideways, 0, 'the page does not scroll sideways');
+      if (width >= 1024) {
+        assert.equal(fit.strip.slides, false, `every pill fits (${JSON.stringify(fit.chips)})`);
+        for (const chip of fit.chips) assert.ok(chip.right <= fit.strip.right + 0.5 && chip.right <= fit.count.left, 'a pill never runs under the count');
+      } else {
+        assert.equal(fit.strip.left, 0);
+        assert.equal(fit.strip.right, width);
+        assert.equal(fit.strip.slides, true);
+        assert.ok(fit.count.top >= fit.form.top && fit.count.bottom <= fit.form.bottom, 'the count sits beside the search form');
+      }
+      assert.equal(fit.mark.line, 'none');
+      assert.equal(fit.mark.shadow, 'none', 'a match draws no rule under it');
+      assert.ok(fit.mark.weight >= 600, 'a match is heavier than the name around it');
+      const seams = await page.locator('.search-row + .search-row').evaluateAll(rows => rows.map(row => {
+        const style = getComputedStyle(row);
+        const seam = getComputedStyle(row, '::before');
+        return { shadow: style.boxShadow, height: seam.height, radius: seam.borderRadius, left: seam.left, padding: style.paddingLeft };
+      }));
+      assert.ok(seams.length > 0, 'the fixture includes neighboring rows');
+      for (const seam of seams) {
+        assert.deepEqual(seam, { shadow: 'none', height: '1px', radius: '0px', left: seam.padding, padding: seam.padding });
+      }
+      await t.test('names include the visible counts', async () => {
+        for (const chip of fit.chips) {
+          const name = `${chip.label} ${chip.count}`;
+          assert.equal(await page.getByRole('button', { name, exact: true }).count(), 1, name);
+        }
+      });
+      await t.test('the cap appears only while more pills are offscreen', async () => {
+        const strip = page.locator('#searchChips');
+        if (width === 390) {
+          assert.equal(fit.chips[0].left, 8);
+          assert.equal(fit.strip.scrollPadding, '8px');
+          const cap = await strip.evaluate(strip => {
+            const { display, backgroundColor } = getComputedStyle(strip, '::after');
+            let ancestor = strip.parentElement;
+            while (ancestor && getComputedStyle(ancestor).backgroundColor === 'rgba(0, 0, 0, 0)') {
+              ancestor = ancestor.parentElement;
+            }
+            return { display, backgroundColor, surface: ancestor && getComputedStyle(ancestor).backgroundColor };
+          });
+          assert.deepEqual(cap, { display: 'grid', backgroundColor: cap.surface, surface: cap.surface });
+          const probe = await strip.evaluate(strip => {
+            const box = strip.getBoundingClientRect();
+            const y = box.top + box.height / 2;
+            for (let x = box.right - 2; x > box.right - 30; x -= 2) {
+              const under = [...strip.querySelectorAll('.chip')].find(chip => {
+                const bounds = chip.getBoundingClientRect();
+                return bounds.left <= x && bounds.right >= x;
+              });
+              if (under) return { x, y, hit: document.elementFromPoint(x, y) === strip };
+            }
+            return null;
+          });
+          assert.ok(probe, 'a pill sits partly under the cap');
+          assert.equal(probe.hit, true, 'a tap on the cap lands on the row');
+          const pressed = () => strip.locator('.chip').evaluateAll(chips => chips.map(chip => chip.getAttribute('aria-pressed')));
+          const before = await pressed();
+          await page.mouse.click(probe.x, probe.y);
+          assert.deepEqual(await pressed(), before, 'no pill changes');
+          await strip.evaluate(strip => { strip.scrollLeft = strip.scrollWidth; });
+          await page.waitForFunction(() => getComputedStyle(document.querySelector('#searchChips'), '::after').display === 'none');
+        } else {
+          assert.equal(await strip.evaluate(strip => getComputedStyle(strip, '::after').display), 'none');
+        }
+      });
+      // A keyboard-focused result draws one rounded ring on its row; the shell's own ring never adds a second one.
+      await page.keyboard.press('Tab');
+      const ring = await page.locator('.search-row h3 a').first().evaluate(link => {
+        link.focus();
+        const row = link.closest('.search-row');
+        return { visible: link.matches(':focus-visible'), link: getComputedStyle(link).outlineStyle, row: getComputedStyle(row).outlineStyle, radius: getComputedStyle(row).borderTopLeftRadius };
+      });
+      assert.deepEqual(ring, { visible: true, link: 'none', row: 'solid', radius: ring.radius });
+      assert.notEqual(ring.radius, '0px');
+      const firstOfPair = page.locator('.search-row:has(+ .search-row) h3 a').first();
+      await firstOfPair.click();
+      const selected = page.locator('.search-row[data-selected="true"]');
+      await selected.waitFor({ state: 'attached' });
+      assert.match(await selected.evaluate(row => getComputedStyle(row).boxShadow), /inset/);
+      assert.deepEqual(await selected.evaluate(row => [row, row.nextElementSibling].map(
+        neighbor => getComputedStyle(neighbor, '::before').opacity,
+      )), ['0', '0']);
+    });
+  }
+});
+
+test('Singleton groups leave room for seven results at 1280×640', async t => {
+  const server = await fixtureServer();
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const theme of ['light', 'dark']) {
+    await t.test(theme, async t => {
+      const page = await browser.newPage({ viewport: { width: 1280, height: 640 }, colorScheme: theme, reducedMotion: 'reduce' });
+      t.after(() => page.close());
+      await page.addInitScript(theme => localStorage.setItem('doctorcre.visual-preferences', JSON.stringify({ theme })), theme);
+      await page.goto(`${server.origin}/search?mode=fixture&q=Pensacola`);
+      const results = page.locator('#searchResults');
+      await results.locator('.search-row').first().waitFor();
+      await page.evaluate(() => document.fonts.ready);
+      const fit = await results.evaluate(results => {
+        const { top, bottom } = results.getBoundingClientRect();
+        const rows = [...results.querySelectorAll('.search-row')];
+        return {
+          firstGroups: [...results.querySelectorAll('[data-group]')].slice(0, 4).map(group => group.querySelectorAll('.search-row').length),
+          visible: rows.filter(row => {
+            const box = row.getBoundingClientRect();
+            return box.top >= top - 0.5 && box.bottom <= bottom + 0.5;
+          }).length,
+          allFit: rows.every(row => row.getBoundingClientRect().height >= 48
+            && row.querySelector('.search-meta').getBoundingClientRect().top >= row.querySelector('h3').getBoundingClientRect().bottom),
+          sticky: [...results.querySelectorAll('.search-group-title')].every(title => getComputedStyle(title).position === 'sticky'),
+          scrollTop: document.scrollingElement.scrollTop,
+        };
+      });
+      assert.deepEqual(fit.firstGroups, [1, 1, 1, 1]);
+      assert.ok(fit.visible >= 7, `Only ${fit.visible} results are fully visible`);
+      assert.ok(fit.allFit);
+      assert.ok(fit.sticky);
+      assert.equal(fit.scrollTop, 0);
+      const fold = await results.evaluate(results => {
+        const { display, backgroundImage } = getComputedStyle(results, '::after');
+        const height = results.scrollHeight;
+        const override = document.createElement('style');
+        override.textContent = '.search-results::after { display: none !important; }';
+        document.head.append(override);
+        const without = results.scrollHeight;
+        override.remove();
+        const box = results.getBoundingClientRect();
+        return { display, backgroundImage, height, without, x: box.left + 40, y: box.bottom - 1 };
+      });
+      assert.equal(fold.display, 'block', 'more results below show the fold hairline');
+      assert.equal(fold.backgroundImage, 'none');
+      assert.equal(fold.height, fold.without, 'the hairline adds no scroll height');
+      assert.ok(near(await pixelAt(page, fold.x, fold.y), await tokenRgb(page, '--fg-3')), 'the hairline sits on the list frame’s last pixel row');
+      await results.evaluate(results => { results.scrollTop = results.scrollHeight; });
+      await page.waitForFunction(() => getComputedStyle(document.querySelector('#searchResults'), '::after').display === 'none');
+    });
+  }
 });

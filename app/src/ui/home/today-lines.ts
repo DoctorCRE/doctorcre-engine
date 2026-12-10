@@ -3,6 +3,18 @@ import { centralToday } from "../central-time.ts";
 export type Meeting = Record<string, unknown> & { key: string | null; title: string; start: string; end: string };
 type Review = Meeting & { key: string };
 export type MeetingRow = { id: string; meeting: Meeting; reviewed: boolean };
+export type Agenda = { day: "today" | "tomorrow"; date: string };
+
+const calendarDay = (value: unknown): value is string => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value);
+const nextDay = (day: string) => new Date(Date.parse(`${day}T12:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+
+export const scheduleTitle = (tomorrow: boolean) => (tomorrow ? "Tomorrow's Schedule" : "Today's Schedule");
+
+/** After the workday the Engine may roll the meetings rail to tomorrow; a read without that word stays on today. */
+export function agendaOf(answer: { today: string; agenda_day?: unknown; agenda_date?: unknown }): Agenda {
+  if (answer.agenda_day !== "tomorrow") return { day: "today", date: answer.today };
+  return { day: "tomorrow", date: calendarDay(answer.agenda_date) ? answer.agenda_date : nextDay(answer.today) };
+}
 
 const lastDay = (meeting: Meeting) =>
   centralToday(new Date(Math.max(Date.parse(meeting.start), Date.parse(meeting.end) - 1)));

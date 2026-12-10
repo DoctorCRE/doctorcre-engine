@@ -4,6 +4,8 @@ import { JSDOM } from "jsdom";
 
 const { window } = new JSDOM();
 Object.defineProperty(globalThis, "document", { configurable: true, value: window.document });
+// The Grid and List toggle listens on the page and checks what was clicked.
+Object.defineProperty(globalThis, "Element", { configurable: true, value: window.Element });
 const { clientViewNodes, clientViewState } = await import("../src/ui/client-portal/client-view.ts");
 type ClientViewState = Parameters<typeof clientViewNodes>[0];
 
@@ -74,7 +76,7 @@ test("Client view shows every section of the client's portal with only what was 
   assert.match(text, /Here is the plan\./);
 });
 
-test("Client view keeps the website clickable, opening it the way Portal view does", () => {
+test("Client view keeps the website clickable, opening it the way Manage does", () => {
   const site = render(full).querySelector("button[data-open-client-website]");
   assert.equal(site?.getAttribute("data-open-client-website"), deal);
   assert.equal(site?.hasAttribute("disabled"), false);
@@ -107,7 +109,7 @@ test("Client view tells a failed read apart from an empty portal", () => {
 test("Client view keeps the client's links: the website, shared files and directions to each stop", () => {
   const host = render(full);
   assert.ok(host.querySelector("button[data-open-client-website]"));
-  const file = [...host.querySelectorAll("a")].find((link) => link.textContent === "Document: Demo floor plan.pdf");
+  const file = [...host.querySelectorAll("a")].find((link) => link.textContent === "Demo floor plan.pdf");
   assert.equal(file?.getAttribute("href"), "/api/engine/documents/00000000-0000-4000-8000-0000000000f1");
   const hrefs = [...host.querySelectorAll("a")].map((link) => link.getAttribute("href"));
   assert.ok(hrefs.includes("https://www.google.com/maps/dir/?api=1&destination=100%20Demo%20Way"));
@@ -172,7 +174,7 @@ test("Client view offers the client copy and each request's upload for download,
   const href = (name: string) =>
     [...host.querySelectorAll("a")].find((link) => link.textContent === name)?.getAttribute("href");
   assert.equal(
-    href("Client copy: Client copy · 2026-12-01"),
+    href("Client copy"),
     `/api/engine/deals/${deal}/playbook-snapshots/00000000-0000-4000-8000-0000000000f2`,
   );
   assert.equal(
@@ -183,4 +185,41 @@ test("Client view offers the client copy and each request's upload for download,
     host.querySelector("#client-view-tours")?.closest("section")?.textContent ?? "",
     /Use the east entrance\./,
   );
+});
+
+test("Client view shows shared files as picture cards by default, with a List choice, and other items as rows", () => {
+  const host = render(full);
+  const files = host.querySelector<HTMLElement>('[data-document-list="portal-shared"]');
+  assert.equal(files?.dataset.documentView, "grid");
+  assert.deepEqual(
+    [...(files?.querySelectorAll("li") ?? [])].map((card) => [
+      card.querySelector(".deal-doc-thumb")?.getAttribute("data-kind"),
+      card.querySelector("h4")?.textContent,
+    ]),
+    [
+      ["pdf", "Demo floor plan.pdf"],
+      ["file", "Client copy"],
+    ],
+  );
+  const toggle = host.querySelector("fieldset.deal-doc-views");
+  assert.equal(toggle?.querySelector("legend")?.textContent, "Show documents as");
+  assert.deepEqual(
+    [...(toggle?.querySelectorAll("button") ?? [])].map((button) => [
+      button.textContent,
+      button.getAttribute("aria-pressed"),
+    ]),
+    [
+      ["Grid", "true"],
+      ["List", "false"],
+    ],
+  );
+  window.document.body.append(host);
+  toggle?.querySelector<HTMLButtonElement>('[data-document-view-choice="list"]')?.click();
+  assert.equal(files?.dataset.documentView, "list");
+  assert.equal(
+    render(full).querySelector<HTMLElement>('[data-document-list="portal-shared"]')?.dataset.documentView,
+    "list",
+  );
+  host.remove();
+  assert.match(host.textContent ?? "", /Date: Lease signing · 2026-12-15/);
 });

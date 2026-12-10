@@ -1,8 +1,8 @@
 import { expect, type Page, test } from "@playwright/test";
 
-// Clients opens on one table grouped by type.
+// Clients opens on its category tiles; All is one table grouped by type.
 async function openClients(page: Page) {
-  await page.goto("/clients");
+  await page.goto("/clients?all=true");
   await expect(page.locator(".record-row").first()).toBeVisible();
 }
 

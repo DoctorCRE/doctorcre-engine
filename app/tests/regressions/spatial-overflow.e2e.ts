@@ -102,6 +102,7 @@ test("V1 long names and long lists keep 0px horizontal overflow", {
     "/leads",
     "/invoices",
     "/clients",
+    "/clients?all=true",
     "/clients?view=table",
     "/vendors",
     "/search?q=Demo",

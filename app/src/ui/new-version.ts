@@ -1,21 +1,10 @@
 import { reportAppFailure } from "./failure-report.ts";
 
-const RELOAD_KEY = "doctorcre.app-reloaded-for:";
-const DIALOGS = 'dialog[open], [role="dialog"]:not(dialog), [role="alertdialog"]:not(dialog)';
-const NON_TEXT_INPUTS = new Set([
-  "button",
-  "checkbox",
-  "color",
-  "file",
-  "hidden",
-  "image",
-  "radio",
-  "range",
-  "reset",
-  "submit",
-]);
+// Answered per release per tab, so a stale edge that still serves the old navigation cannot bring the notice back.
+const ANSWERED_KEY = "doctorcre.app-release-answered:";
 
-export function mountVersionReload(root: Document, reload = () => root.defaultView?.location.reload()): void {
+/** Offers a newer release without reloading; only the partner's click reloads the page. */
+export function mountNewVersionNotice(root: Document, reload = () => root.defaultView?.location.reload()): void {
   const win = root.defaultView;
   if (!win) return;
 
@@ -27,74 +16,46 @@ export function mountVersionReload(root: Document, reload = () => root.defaultVi
   const loaded = versionOf(win.performance.getEntriesByType("navigation")[0]);
   if (!loaded) return;
 
-  let reloads: Storage;
+  let answers: Storage;
   try {
-    reloads = win.sessionStorage;
+    answers = win.sessionStorage;
   } catch (error) {
-    reportAppFailure("Could not access the app reload guard.", error);
+    reportAppFailure("Could not access the app release notice memory.", error);
     return;
   }
 
-  let pending: string | undefined;
-  let frame: number | undefined;
-  let listeners: AbortController | undefined;
-  const dialogs = new win.MutationObserver(recheck);
+  const notice = root.createElement("p");
+  notice.className = "app-new-version v2-toast";
+  notice.setAttribute("role", "status");
+  const reloadButton = root.createElement("button");
+  reloadButton.type = "button";
+  reloadButton.textContent = "Reload";
+  const closeButton = root.createElement("button");
+  closeButton.type = "button";
+  closeButton.textContent = "×";
+  closeButton.setAttribute("aria-label", "Close new version notice");
+  notice.append("A new version is ready · ", reloadButton, closeButton);
 
-  function recheck() {
-    if (!win || !pending || frame !== undefined) return;
-    // eslint-disable-next-line no-restricted-syntax -- A single frame lets focus reach its next target before we check it.
-    frame = win.requestAnimationFrame(() => {
-      frame = undefined;
-      tryReload();
-    });
-  }
-
-  function tryReload() {
-    if (!win || !pending) return;
-    const active = root.activeElement;
-    const editing =
-      (active instanceof win.HTMLElement && active.isContentEditable) ||
-      (active instanceof win.HTMLTextAreaElement && !active.readOnly) ||
-      (active instanceof win.HTMLInputElement && !active.readOnly && !NON_TEXT_INPUTS.has(active.type));
-    if (editing || Array.from(root.querySelectorAll(DIALOGS)).some((dialog) => dialog.getClientRects().length)) return;
-
-    const key = RELOAD_KEY + pending;
-    pending = undefined;
-    dialogs.disconnect();
-    listeners?.abort();
-    listeners = undefined;
-    if (reloads.getItem(key) !== null) return;
-    resources.disconnect();
+  const answer = () => {
     try {
-      reloads.setItem(key, "1");
+      answers.setItem(ANSWERED_KEY + notice.dataset.version, "1");
     } catch (error) {
-      reportAppFailure("Could not record the app release attempted by this tab.", error);
-      return;
+      reportAppFailure("Could not remember the app release notice answer.", error);
     }
+    notice.remove();
+  };
+  reloadButton.addEventListener("click", () => {
+    answer();
     reload();
-  }
+  });
+  closeButton.addEventListener("click", answer);
 
-  const resources = new win.PerformanceObserver((list) => {
+  new win.PerformanceObserver((list) => {
     for (const entry of list.getEntries()) {
       const version = versionOf(entry);
-      if (version && version !== loaded && reloads.getItem(RELOAD_KEY + version) === null) pending = version;
+      if (!version || version === loaded || answers.getItem(ANSWERED_KEY + version) !== null) continue;
+      notice.dataset.version = version;
+      if (!notice.isConnected) root.body.append(notice);
     }
-    tryReload();
-    if (!pending || listeners) return;
-
-    listeners = new win.AbortController();
-    const options = { signal: listeners.signal };
-    root.addEventListener("focusout", recheck, options);
-    // eslint-disable-next-line no-restricted-syntax -- Rechecks only while a reload is deferred. No network reads.
-    root.addEventListener("visibilitychange", recheck, options);
-    // eslint-disable-next-line no-restricted-syntax -- Rechecks only while a reload is deferred. No network reads.
-    win.addEventListener("focus", recheck, options);
-    dialogs.observe(root.body, {
-      subtree: true,
-      childList: true,
-      attributes: true,
-      attributeFilter: ["open", "hidden", "role", "class", "style"],
-    });
-  });
-  resources.observe({ type: "resource", buffered: true });
+  }).observe({ type: "resource", buffered: true });
 }

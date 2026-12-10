@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
+import { expect } from '@playwright/test';
 import { chromium, settles } from './browser-harness.mjs';
 import { chooseFilter, routeLeads } from './leads-browser-fixture.mjs';
 import { lead, workspace, detail, emptyQuietFollowUps, id } from './leads-workspace-fixture.mjs';
@@ -55,6 +56,11 @@ test('Claim is offered on unclaimed leads across active stages', async t => {
   const unclaimed = page.locator('.lead-card').first();
   assert.equal(await unclaimed.locator('[data-lead-name]').textContent(), 'Dr. Example 1');
   assert.equal(await unclaimed.getByRole('button', { name: 'Claim', exact: true }).count(), 1);
+  await expect(owned.locator('.lead-open')).toHaveAccessibleDescription('Example-partner Follow-up late Dental · Pensacola, FL');
+  await expect(unclaimed.locator('.lead-open')).toHaveAccessibleDescription('Dental · Pensacola, FL');
+  await expect(page.locator('[data-stage="qualified"] .lead-open').first()).toHaveAccessibleDescription(/^Unclaimed\b/);
+  assert.equal(await unclaimed.locator('.lead-open').evaluate(button =>
+    (button.getAttribute('aria-describedby') ?? '').split(' ').some(id => document.getElementById(id)?.matches('[data-claim]'))), false, 'Claim is never read as a fact');
   for (const card of [owned, unclaimed])
     assert.equal(await card.locator('button:not(.lead-open, [data-claim])').count(), 0, 'Claim is the only card action');
   await chooseFilter(page, 'owner', 'unclaimed');
@@ -558,7 +564,7 @@ test('Malformed source email leaves the drawer and Claim available', async t => 
 test('A failed drawer read does not acknowledge and a 503 retries only on reopening', async t => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  // Below 1280px nothing opens on arrival, so the first read is the partner's own click.
+  // Nothing opens on arrival, so the first read is the partner's own click.
   const page = await browser.newPage({ viewport: { width: 1024, height: 768 } });
   const emailLead = lead(1, { new_from_email: true });
   let detailReads = 0;

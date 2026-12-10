@@ -20,6 +20,8 @@ before(async () => {
 	);
 	// Rewind the current database to the schema the historical publications describe.
 	await db.query(`
+		drop function next.payment_receipt_email_target(next.payment_receipt_email);
+		drop table next.payment_receipt_email, next.payment_receipt_mailbox;
 		drop table if exists next.territory_radar_delivery, next.territory_radar_item,
 			next.territory_radar_partner_state, next.territory_radar_run,
 			next.territory_radar_snapshot, next.territory_radar_source;

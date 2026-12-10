@@ -233,7 +233,7 @@ flowchart LR
   a-doc["Doc"]
   a-deals ---|3| a-doc
   a-invoices["Invoices"]
-  a-deals ---|4| a-invoices
+  a-deals ---|5| a-invoices
   a-tours["Tours"]
   a-deals ---|1| a-tours
   a-website["Client websites"]
@@ -454,7 +454,7 @@ config:
 flowchart LR
   a-commissions["Commissions"]
   a-invoices["Invoices"]
-  a-commissions ---|2| a-invoices
+  a-commissions ---|3| a-invoices
   a-users-jobs["Users and jobs"]
   a-commissions ---|14| a-users-jobs
   click a-commissions href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-commissions.md"
@@ -630,7 +630,7 @@ config:
 flowchart LR
   a-invoices["Invoices"]
   a-users-jobs["Users and jobs"]
-  a-invoices ---|6| a-users-jobs
+  a-invoices ---|12| a-users-jobs
   a-changes-preferences["Changes and preferences"]
   a-invoices ---|1| a-changes-preferences
   click a-invoices href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-invoices.md"

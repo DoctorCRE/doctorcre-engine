@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { JSDOM } from "jsdom";
-import { mountVersionReload } from "../src/ui/new-version.ts";
+import { mountNewVersionNotice } from "../src/ui/new-version.ts";
 
 function setup(t: TestContext) {
   const { window } = new JSDOM("<input>", { url: "https://app.example.test", pretendToBeVisual: true });
@@ -18,9 +18,6 @@ function setup(t: TestContext) {
       report = callback;
     }
     observe() {}
-    disconnect() {
-      report = undefined;
-    }
   }
   Object.defineProperties(window, {
     PerformanceResourceTiming: { value: Resource },
@@ -28,68 +25,80 @@ function setup(t: TestContext) {
   });
   Object.defineProperty(window.performance, "getEntriesByType", { value: () => [new Resource("release-one")] });
   const reload = t.mock.fn();
+  const document = window.document;
   return {
     window,
     reload,
-    mount: () => mountVersionReload(window.document, reload),
+    mount: () => mountNewVersionNotice(document, reload),
     receive: (...versions: string[]) =>
       report?.({ getEntries: () => versions.map((version) => new Resource(version)) }),
+    notice: () => document.querySelector<HTMLElement>(".app-new-version"),
+    button: (name: string) =>
+      [...document.querySelectorAll<HTMLButtonElement>(".app-new-version button")].find(
+        (button) => (button.getAttribute("aria-label") ?? button.textContent) === name,
+      ),
   };
 }
 
-test("claims the latest detected release before reloading and honors it on the next mount", (t) => {
-  const { window, reload, mount, receive } = setup(t);
+test("a newer release shows a notice and never reloads on its own", (t) => {
+  const { window, reload, mount, receive, notice } = setup(t);
+  const input = window.document.querySelector("input");
+  assert.ok(input);
   mount();
   receive("release-one");
-  assert.equal(reload.mock.callCount(), 0);
-  receive("release-two", "release-three", "release-one");
-  assert.equal(reload.mock.callCount(), 1);
-  assert.equal(window.sessionStorage.getItem("doctorcre.app-reloaded-for:release-three"), "1");
+  assert.equal(notice(), null);
 
-  mount();
-  receive("release-three");
-  assert.equal(reload.mock.callCount(), 1);
-  receive("release-four");
-  assert.equal(reload.mock.callCount(), 2);
-});
-
-test("defers a version while the input remains focused", async (t) => {
-  const { window, reload, mount, receive } = setup(t);
-  const input = window.document.querySelector("input");
-  assert.ok(input);
-  input.focus();
-  mount();
   receive("release-two");
   assert.equal(reload.mock.callCount(), 0);
-  assert.equal(window.sessionStorage.length, 0);
+  assert.equal(notice()?.parentElement, window.document.body);
+  assert.equal(notice()?.getAttribute("role"), "status");
+  assert.match(notice()?.textContent ?? "", /A new version is ready/);
 
+  input.focus();
   input.blur();
-  await new Promise((resolve) => window.requestAnimationFrame(resolve));
-  assert.equal(reload.mock.callCount(), 1);
+  receive("release-three");
+  assert.equal(reload.mock.callCount(), 0);
+  assert.equal(window.document.querySelectorAll(".app-new-version").length, 1);
 });
 
-test("a deferred reload checks if another document in the tab already attempted it", async (t) => {
-  const { window, reload, mount, receive } = setup(t);
-  const input = window.document.querySelector("input");
-  assert.ok(input);
-  input.focus();
+test("Reload is the partner's choice and the answered release stays quiet in this tab", (t) => {
+  const { window, reload, mount, receive, notice, button } = setup(t);
   mount();
   receive("release-two");
-  window.sessionStorage.setItem("doctorcre.app-reloaded-for:release-two", "1");
-
-  input.blur();
-  await new Promise((resolve) => window.requestAnimationFrame(resolve));
-  assert.equal(reload.mock.callCount(), 0);
-  receive("release-three");
+  button("Reload")?.click();
   assert.equal(reload.mock.callCount(), 1);
+  assert.equal(notice(), null);
+  assert.equal(window.sessionStorage.getItem("doctorcre.app-release-answered:release-two"), "1");
+
+  // A stale edge still serves the old navigation after the reload.
+  mount();
+  receive("release-two");
+  assert.equal(notice(), null);
+  receive("release-three");
+  assert.ok(notice());
 });
 
-test("leaves the page running when the reload guard cannot be saved", (t) => {
-  const { window, reload, mount, receive } = setup(t);
+test("closing the notice keeps the page and hides that release only", (t) => {
+  const { reload, mount, receive, notice, button } = setup(t);
+  mount();
+  receive("release-two");
+  button("Close new version notice")?.click();
+  assert.equal(notice(), null);
+  receive("release-two");
+  assert.equal(notice(), null);
+  receive("release-three");
+  assert.ok(notice());
+  assert.equal(reload.mock.callCount(), 0);
+});
+
+test("Reload still works when the answer cannot be saved", (t) => {
+  const { window, reload, mount, receive, button } = setup(t);
   t.mock.method(window.Storage.prototype, "setItem", () => {
     throw new window.DOMException("Storage full", "QuotaExceededError");
   });
+  t.mock.method(console, "warn", () => {});
   mount();
   receive("release-two");
-  assert.equal(reload.mock.callCount(), 0);
+  button("Reload")?.click();
+  assert.equal(reload.mock.callCount(), 1);
 });

@@ -8,6 +8,7 @@ import type {
 } from "../../shared/deal-playbook.ts";
 import type {
 	KnowledgeList,
+	KnowledgeRevision,
 	KnowledgeRevisionDetail,
 } from "../../shared/knowledge.ts";
 import { answerNextRead, checkFields, Refusal, refuse } from "../answer.ts";
@@ -39,6 +40,94 @@ export function knowledgeSources(
 		.orderBy("source.observed_on", (ob) => ob.desc().nullsLast())
 		.orderBy("source.id");
 }
+
+type Categorized = Pick<
+	KnowledgeRevision,
+	"kind" | "measure" | "vendor_party_id" | "loan_program"
+> & {
+	topics: readonly { topic: string }[];
+	scopes: readonly {
+		practice_type?: string | null;
+		deal_kind?: string | null;
+		market_id?: string | null;
+	}[];
+};
+type KnowledgeCategory = {
+	category_group: string;
+	subcategory: string | null;
+};
+
+const label = (slug: string) =>
+	slug.charAt(0).toUpperCase() + slug.slice(1).replaceAll("_", " ");
+const labelOf = (slug: string | null | undefined) =>
+	slug ? label(slug) : null;
+
+const vendorTopics = new Set(["vendor_relationships", "financing"]);
+const verticalTopics = new Set(["vertical_guide"]);
+const dealTopics = new Set([
+	"deal_workflow",
+	"deal_follow_up",
+	"site_selection",
+	"negotiation",
+	"lease_terms",
+	"purchase_and_ground_up",
+	"legal_and_due_diligence",
+]);
+const marketMeasures = new Set([
+	"asking_rent",
+	"vacant_area",
+	"practice_count",
+	"population",
+	"households",
+	"median_household_income",
+	"age_band_population",
+]);
+const dealItemLabels: Record<string, string> = {
+	workflow: "Workflows",
+	playbook: "Playbooks",
+};
+
+export function knowledgeCategoryOf(row: Categorized): KnowledgeCategory {
+	const topics = row.topics.map(({ topic }) => topic);
+	const topicIn = (set: Set<string>) => labelOf(topics.find((t) => set.has(t)));
+	const scoped = (field: "practice_type" | "deal_kind" | "market_id") =>
+		row.scopes.find((scope) => scope[field])?.[field] ?? null;
+	const vendorTopic = topicIn(vendorTopics);
+	if (row.kind === "lender_term" || row.vendor_party_id || vendorTopic)
+		return {
+			category_group: "Vendor",
+			subcategory:
+				row.loan_program ??
+				(row.kind === "lender_term" ? "Lender terms" : vendorTopic),
+		};
+	const vertical = labelOf(scoped("practice_type")) ?? topicIn(verticalTopics);
+	if (vertical)
+		return { category_group: "Healthcare verticals", subcategory: vertical };
+	const marketing = topics.some((t) => t.startsWith("marketing_"));
+	const deal =
+		labelOf(scoped("deal_kind")) ??
+		(marketing ? undefined : dealItemLabels[row.kind]) ??
+		topicIn(dealTopics);
+	if (deal) return { category_group: "Deal analysis", subcategory: deal };
+	if (
+		row.kind === "market_observation" ||
+		scoped("market_id") ||
+		(row.measure && marketMeasures.has(row.measure))
+	)
+		return {
+			category_group: "Markets",
+			subcategory: labelOf(row.measure) ?? labelOf(topics[0]),
+		};
+	return {
+		category_group: labelOf(topics[0]) ?? label(row.kind),
+		subcategory: null,
+	};
+}
+
+const withCategory = <T extends Categorized>(row: T) => ({
+	...row,
+	...knowledgeCategoryOf(row),
+});
 
 const reviewInterval = sql`r.last_checked_on + case
 	when i.kind = 'lender_term' or r.measure in ('asking_rent', 'vacant_area') then 90
@@ -359,11 +448,13 @@ export const knowledgeReview = new Hono<DatabaseEnv & NextSaveEnv>()
 			"read-knowledge",
 			async (db) =>
 				({
-					revisions: await reviewRows(db, filter)
-						.orderBy("r.title")
-						.orderBy("r.item_id")
-						.orderBy("r.version", "desc")
-						.execute(),
+					revisions: (
+						await reviewRows(db, filter)
+							.orderBy("r.title")
+							.orderBy("r.item_id")
+							.orderBy("r.version", "desc")
+							.execute()
+					).map(withCategory),
 				}) satisfies KnowledgeList,
 		);
 	})
@@ -375,11 +466,13 @@ export const knowledgeReview = new Hono<DatabaseEnv & NextSaveEnv>()
 			"read-knowledge",
 			async (db) =>
 				({
-					revisions: await staleRevisions(db)
-						.selectAll("review")
-						.orderBy("due_on")
-						.orderBy("item_id")
-						.execute(),
+					revisions: (
+						await staleRevisions(db)
+							.selectAll("review")
+							.orderBy("due_on")
+							.orderBy("item_id")
+							.execute()
+					).map(withCategory),
 					town_confirmations: await staleTowns(db)
 						.select([
 							"t.property_id",
@@ -413,7 +506,9 @@ export const knowledgeReview = new Hono<DatabaseEnv & NextSaveEnv>()
 				.where("r.version", "=", key.version)
 				.executeTakeFirst();
 			return revision
-				? ({ revision } satisfies KnowledgeRevisionDetail)
+				? ({
+						revision: withCategory(revision),
+					} satisfies KnowledgeRevisionDetail)
 				: new Refusal(404, "not_found");
 		});
 	})

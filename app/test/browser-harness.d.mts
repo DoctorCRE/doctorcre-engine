@@ -19,6 +19,8 @@ export function fixtureServer(
 
 export function settles<T>(check: () => T | Promise<T>, budgetMs?: number): Promise<T>;
 
+export function animationsSettled(page: Page): Promise<void>;
+
 export function quietLiveSocket(page: Page): Promise<void>;
 
 export function returnToTab(page: Page): Promise<void>;
