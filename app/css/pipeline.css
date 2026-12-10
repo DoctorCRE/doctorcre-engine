@@ -560,8 +560,7 @@ body.workspace-open #appLayout > #appSheet:has(> .app-layout-tabbar .board-toolb
   .deal-detail > .workspace-header { padding-block: 0; }
   .deal-workspace #panelBody { padding-block-start: 0; }
   #panelClose { min-width: var(--touch); font-size: 0; }
-  /* The facts keep a small gap above the tab strip; their tighter lines pay for it. */
-  #workspaceFacts { order: -2; flex: 1 1 100%; padding-block: 0 var(--space-1); }
+  #workspaceFacts { order: -2; flex: 1 1 100%; padding-block: 0; }
   /* A signing date shares the facts line; the Plan status keeps a row of its own under the tabs. */
   #workspaceStatus { order: -1; flex: none; max-inline-size: 60%; }
   #workspaceStatus .deal-plan-signing-link { white-space: nowrap; }
