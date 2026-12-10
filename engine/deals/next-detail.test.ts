@@ -5,7 +5,11 @@ import { readSnapshot } from "../reader.ts";
 import { copyTest, readSchema } from "../test-copy.ts";
 import worker from "../test-worker.ts";
 import { readDealDetail } from "./detail.ts";
-import { readNextDealDetail, readNextDealPage } from "./next-detail.ts";
+import {
+	rankDealProperties,
+	readNextDealDetail,
+	readNextDealPage,
+} from "./next-detail.ts";
 
 const id = (n: number) =>
 	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -615,10 +619,10 @@ test("Deal Detail leaves unrecorded channels and vitals empty and states a close
 			target_move_in_on: null,
 			estimated_fee: null,
 		},
-		stand_summary: "The deal closed.",
+		stand_summary: "No recent activity.",
 		deal_summary: {
 			headline: "Closed",
-			narrative: "The deal closed.",
+			narrative: "No recent activity.",
 			waiting_on: null,
 			open_issues: [],
 			source: "fallback",
@@ -738,14 +742,18 @@ test("Deal Detail reads saved contacts, actual visits, targets, and current stat
 			target_move_in_on: "2025-06-01",
 			estimated_fee: 1234.56,
 		},
-		stand_summary: `The deal is in the Negotiating phase with 1 open offer and 1 open next step. Since 2025-01-16, Example Contact made an offer, sender@example.test emailed about Example update, and the team toured 100 Example Way. Next step is Review proposal ${id(923)}, and the next deadline is Due diligence on 2025-02-01.`,
+		stand_summary:
+			"Toured 100 Example Way Jan 17, 2025. sender@example.test emailed Jan 16, 2025 about Example update. Offer from Example Contact Jan 16, 2025.",
 		deal_summary: {
-			headline: "Negotiating · Open offer from Example Contact",
-			narrative: `The deal is in the Negotiating phase with 1 open offer and 1 open next step. Since 2025-01-16, Example Contact made an offer, sender@example.test emailed about Example update, and the team toured 100 Example Way. Next step is Review proposal ${id(923)}, and the next deadline is Due diligence on 2025-02-01.`,
+			headline: "Open offer from Example Contact",
+			narrative:
+				"Toured 100 Example Way Jan 17, 2025. sender@example.test emailed Jan 16, 2025 about Example update. Offer from Example Contact Jan 16, 2025.",
+			last_note: "Meeting held Jan 17, 2025",
+			context_line: `Next: Review proposal ${id(923)} · Due diligence was due Feb 1, 2025`,
 			waiting_on: null,
 			open_issues: [
 				"A critical date is within 7 days or past and not done.",
-				"Due diligence due 2025-02-01",
+				"Due diligence was due Feb 1, 2025",
 			],
 			source: "synthesized",
 		},
@@ -832,13 +840,14 @@ test("Deal Detail summarizes the deal and tags who wrote each note", async (t) =
 			},
 		],
 	);
-	const narrative =
-		"The deal is in the Touring phase with 1 open next step. On 2025-03-05, Dell noted that Example partner note. Next step is Example send the tour list, due 2999-01-01.";
+	const narrative = "Dell noted Mar 5, 2025: Example partner note.";
 	assert.partialDeepStrictEqual(page, {
 		stand_summary: narrative,
 		deal_summary: {
-			headline: "Touring · Next: Example send the tour list",
+			headline: "Next: Example send the tour list",
 			narrative,
+			last_note: "Example partner note (Mar 5, 2025)",
+			context_line: null,
 			waiting_on: {
 				role: "partner",
 				name: "Dell",
@@ -904,7 +913,7 @@ test("the deal summary shows each partner only their own mailbox follow-ups", as
 	assert.match(own, /Example private counter for the broker/);
 	assert.match(
 		own,
-		/Example Private Broker wrote that Example private summary/,
+		/Example Private Broker emailed Mar 2, 2025: Example private summary/,
 	);
 	assert.match(own, /Example Unfiled Sender/);
 	assert.doesNotMatch(await summaryOf("dell", dell), leaks);
@@ -1080,8 +1089,7 @@ test("the deal summary identifies the next option notice deadline", async () => 
 	const response = await get(`/deals/${id(33)}`, "next");
 	assert.equal(response.status, 200);
 	assert.partialDeepStrictEqual(await response.json(), {
-		stand_summary:
-			"The deal closed. The next deadline is Option notice on 2000-01-03.",
+		deal_summary: { headline: "Closed · Option notice was due Jan 3, 2000" },
 	});
 });
 
@@ -1575,4 +1583,179 @@ test("imported history excludes events backed by copied deal records", async (t)
 	} finally {
 		await db.query("rollback");
 	}
+});
+
+const rankProperty = (n: number, name: string | null, address: string) => ({
+	id: id(n),
+	name,
+	address,
+	toured: false,
+	toured_at: null as string | null,
+});
+
+const noEvidence = {
+	offers: [],
+	correspondence: [],
+	thread: [],
+	activities: [],
+};
+
+test("properties still in play rank above ruled-out ones without dropping any", () => {
+	const passed = rankProperty(1, "Example Annex", "100 Example Way");
+	const rejected = rankProperty(2, null, "200 Example Way");
+	const leased = rankProperty(3, "Example Court", "300 Example Way");
+	const secondVisit = rankProperty(4, "Example Plaza", "400 Example Way");
+	const offered = rankProperty(5, null, "500 Example Way");
+	const quiet = rankProperty(6, "Example Zeta", "600 Example Way");
+	const ranked = rankDealProperties(
+		[passed, rejected, leased, secondVisit, offered, quiet],
+		{
+			offers: [
+				{
+					property_id: id(2),
+					status: "rejected",
+					offered_at: "2026-11-02T15:00:00Z",
+				},
+				{
+					property_id: id(5),
+					status: "countered",
+					offered_at: "2026-11-01T15:00:00Z",
+				},
+			],
+			correspondence: [
+				{
+					activity_id: "e1",
+					kind: "email",
+					happened_at: "2026-11-20T15:00:00Z",
+					sender: "broker@example.test",
+					sender_name: null,
+					subject: "Example update",
+					summary:
+						"The client passed on Example Annex. Example Plaza second visit is set.",
+				},
+			],
+			thread: [
+				{
+					text: "300 Example Way was leased to another tenant",
+					created_at: "2026-11-10T15:00:00Z",
+				},
+			],
+			activities: [],
+		},
+	);
+	assert.deepEqual(
+		ranked.map(({ id }) => id),
+		[secondVisit, offered, quiet, passed, leased, rejected].map(({ id }) => id),
+	);
+});
+
+test("a newer interest signal revives a property passed on earlier", () => {
+	const revived = rankProperty(1, "Example Annex", "100 Example Way");
+	const other = rankProperty(2, null, "200 Example Way");
+	const ranked = rankDealProperties([other, revived], {
+		...noEvidence,
+		thread: [
+			{
+				text: "Client wants a floor plan for Example Annex",
+				created_at: "2026-11-05T15:00:00Z",
+			},
+			{
+				text: "Passed on Example Annex",
+				created_at: "2026-11-01T15:00:00Z",
+			},
+		],
+	});
+	assert.deepEqual(
+		ranked.map(({ id }) => id),
+		[revived.id, other.id],
+	);
+});
+
+test("a tour or a tour meeting puts a property in play, newest first", () => {
+	const older = {
+		...rankProperty(1, null, "100 Example Way"),
+		toured: true,
+		toured_at: "2026-10-01T15:00:00.000Z",
+	};
+	const newer = rankProperty(2, null, "200 Example Way");
+	const none = rankProperty(3, null, "050 Example Way");
+	const ranked = rankDealProperties([none, older, newer], {
+		...noEvidence,
+		correspondence: [
+			{
+				activity_id: "m1",
+				kind: "meeting",
+				happened_at: "2026-12-12T15:00:00Z",
+				title: "Example tour",
+				properties: [{ id: id(2), name: null, address: "200 Example Way" }],
+			},
+		],
+	});
+	assert.deepEqual(
+		ranked.map(({ id }) => id),
+		[newer.id, older.id, none.id],
+	);
+});
+
+test("properties without signals keep name-then-address order", () => {
+	const b = rankProperty(1, "Example B", "900 Example Way");
+	const a = rankProperty(2, null, "Example A Street");
+	const c = rankProperty(3, "Example C", "100 Example Way");
+	assert.deepEqual(
+		rankDealProperties([c, b, a], noEvidence).map(({ id }) => id),
+		[a.id, b.id, c.id],
+	);
+});
+
+test("Deal Detail lists live properties before ruled-out ones", async (t) => {
+	const fixture = copyTest();
+	await fixture.setup();
+	t.after(fixture.cleanup);
+	const deal = id(960);
+	const [dead, live, contact] = [id(961), id(962), id(963)];
+	await fixture.db.query(`
+		begin;
+		set local engine.job = 'old_system';
+		insert into role (slug, label) values ('listing_agent', 'Listing agent') on conflict do nothing;
+		insert into deal_kind (slug, label) values ('lease', 'Lease') on conflict do nothing;
+		insert into party (id, kind, name) values
+			('${contact}', 'person', 'Example Contact'), ('${id(964)}', 'person', 'Example Partner');
+		insert into app_user (id, slug, is_account_partner) values ('${id(964)}', 'partner_one', true);
+		insert into deal (id, name, kind, owner_user_id) values ('${deal}', 'Example Ranked Search', 'lease', '${id(964)}');
+		insert into deal_party (deal_id, party_id, role) values ('${deal}', '${contact}', 'listing_agent');
+		insert into property (id, address) values ('${dead}', '100 Example Way'), ('${live}', '200 Example Way');
+		insert into deal_property (deal_id, property_id) values ('${deal}', '${dead}'), ('${deal}', '${live}');
+		insert into offer (deal_id, property_id, round, from_party_id, from_role, offered_at, status) values
+			('${deal}', '${dead}', 1, '${contact}', 'listing_agent', '2025-01-10T17:00Z', 'rejected'),
+			('${deal}', '${live}', 2, '${contact}', 'listing_agent', '2025-01-05T17:00Z', 'open');
+		commit;
+	`);
+	const page = await nextPartnerRead(
+		fixture.connectionString,
+		"partner_one",
+		(tx) => readNextDealDetail(tx, deal),
+	);
+	assert.ok(!("error" in page));
+	assert.deepEqual(
+		page.properties.map(({ id }) => id),
+		[live, dead],
+	);
+});
+
+test("a property passed on and toured in the same note counts as passed", () => {
+	const annex = rankProperty(1, "Example Annex", "100 Example Way");
+	const other = rankProperty(2, "Example Zeta", "200 Example Way");
+	const ranked = rankDealProperties([annex, other], {
+		...noEvidence,
+		thread: [
+			{
+				text: "Toured Example Annex. The client passed on Example Annex",
+				created_at: "2026-11-05T15:00:00Z",
+			},
+		],
+	});
+	assert.deepEqual(
+		ranked.map(({ id }) => id),
+		[other.id, annex.id],
+	);
 });

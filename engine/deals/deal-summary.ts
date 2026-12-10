@@ -44,12 +44,12 @@ const DAY_MS = 86_400_000;
 const ARC_DAYS = 30;
 const ARC_BEATS = 3;
 const CLAUSE_MAX = 120;
+const NOTE_MAX = 100;
 const DIGEST_MAX = 200;
+const QUIET = "No recent activity";
 
 const clip = (text: string, max: number) =>
 	text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`;
-
-const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
 
 const plural = (total: number, noun: string) =>
 	`${total} ${noun}${total === 1 ? "" : "s"}`;
@@ -61,22 +61,104 @@ const partnerName = (slug: string) =>
 const daysUntil = (today: string, day: string) =>
 	Math.round((Date.parse(day) - Date.parse(today)) / DAY_MS);
 
+const MONTHS = [
+	"Jan",
+	"Feb",
+	"Mar",
+	"Apr",
+	"May",
+	"Jun",
+	"Jul",
+	"Aug",
+	"Sep",
+	"Oct",
+	"Nov",
+	"Dec",
+];
+
+/** "2026-03-09" reads "Mar 9"; a day outside today's year keeps its year. */
+function shortDay(day: string, today: string) {
+	const [year, month, date] = day.slice(0, 10).split("-");
+	const label = `${MONTHS[Number(month) - 1]} ${Number(date)}`;
+	return year === today.slice(0, 4) ? label : `${label}, ${year}`;
+}
+
+const dueLabel = (kind: Text, day: string, today: string) =>
+	`${criticalDateLabel(kind)} ${day < today ? "was due" : "due"} ${shortDay(day, today)}`;
+
+const MENTIONED_DAY =
+	/\b(?:(\d{4})-(\d{2})-(\d{2})|(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?|(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?)\b/i;
+const YEAR_ROLL_DAYS = 60;
+
+const isoDay = (year: number, month: number, date: number) =>
+	`${year}-${String(month).padStart(2, "0")}-${String(date).padStart(2, "0")}`;
+
+// A day named without a year belongs to the year the text was written,
+// or the next one when it would fall well before that writing.
+function mentionedDay(text: string, written: string) {
+	const found = MENTIONED_DAY.exec(text);
+	if (!found) return null;
+	const [, isoYear, isoMonth, isoDate, name, nameDate, nameYear] = found;
+	if (isoYear) return `${isoYear}-${isoMonth}-${isoDate}`;
+	const month = name
+		? MONTHS.findIndex((entry) => entry.toLowerCase() === name.toLowerCase()) +
+			1
+		: Number(found[7]);
+	const date = Number(name ? nameDate : found[8]);
+	const stated = nameYear ?? found[9];
+	if (stated) return isoDay(Number(stated), month, date);
+	const year = Number(written.slice(0, 4));
+	const day = isoDay(year, month, date);
+	return daysUntil(written.slice(0, 10), day) < -YEAR_ROLL_DAYS
+		? isoDay(year + 1, month, date)
+		: day;
+}
+
+const PAST_VERB: Record<string, string> = {
+	attend: "attended",
+	"make it": "made it",
+	join: "joined",
+	come: "came",
+	meet: "met",
+	tour: "toured",
+	visit: "visited",
+};
+
+const pastVerb = (_: string, verb: string) =>
+	PAST_VERB[verb.toLowerCase()] ?? verb;
+
+const PAST_TENSE: [RegExp, typeof pastVerb][] = [
+	[
+		/\bconfirmed (?:that )?(?:they|he|she|we|you) (?:could|can|would|will) (attend|make it|join|come)\b/gi,
+		pastVerb,
+	],
+	[
+		/\b(?:will|plans? to|planning to|(?:is|are) going to) (attend|meet|tour|visit|join|come)\b/gi,
+		pastVerb,
+	],
+	[
+		/\b(?:(?:is|was|are|were) )?(?:scheduled|planned|set|booked|slated|confirmed) (?:for|on)\b/gi,
+		() => "held",
+	],
+	[/\bupcoming /gi, () => ""],
+];
+
+// Text written before an event keeps its plans; once the event's day has
+// passed, the same plan reads as done.
+function settled(text: string, written: Text, today: string) {
+	const day = mentionedDay(text, written ?? today);
+	if (!day || day >= today) return text;
+	return PAST_TENSE.reduce(
+		(line, [pattern, replacement]) => line.replace(pattern, replacement),
+		text,
+	);
+}
+
 function standing({ cohort, outcome, parked, phase_label }: DealSummaryFacts) {
-	const phase = phase_label?.trim() || null;
-	if (outcome === "lost" || cohort === "lost")
-		return { label: "Lost", clause: "The deal was lost" };
-	if (cohort === "closed_won")
-		return { label: "Closed", clause: "The deal closed" };
-	if (parked)
-		return {
-			label: phase ? `Parked in ${phase}` : "Parked",
-			clause: phase
-				? `The deal is parked in the ${phase} phase`
-				: "The deal is parked",
-		};
-	return phase
-		? { label: phase, clause: `The deal is in the ${phase} phase` }
-		: null;
+	if (outcome === "lost" || cohort === "lost") return "Lost";
+	if (cohort === "closed_won") return "Closed";
+	if (parked) return "Parked";
+	return phase_label?.trim() ? "" : null;
 }
 
 function openSteps({ next_actions, today }: DealSummaryFacts) {
@@ -99,45 +181,49 @@ function latestEmail({ correspondence }: DealSummaryFacts) {
 	return null;
 }
 
-function headlineSignal(facts: DealSummaryFacts) {
+type Signal = { kind: "offer" | "step" | "deadline"; text: string };
+
+function headlineSignal(facts: DealSummaryFacts): Signal | null {
 	const accepted = facts.offers.find(({ status }) => status === "accepted");
 	if (accepted)
-		return accepted.from_party_name
-			? `Offer from ${accepted.from_party_name} accepted`
-			: "Offer accepted";
+		return {
+			kind: "offer",
+			text: accepted.from_party_name
+				? `Offer from ${accepted.from_party_name} accepted`
+				: "Offer accepted",
+		};
 	const open = facts.offers.filter(({ status }) => status === "open");
 	if (open.length === 1 && open[0]?.from_party_name)
-		return `Open offer from ${open[0].from_party_name}`;
-	if (open.length) return plural(open.length, "open offer");
+		return {
+			kind: "offer",
+			text: `Open offer from ${open[0].from_party_name}`,
+		};
+	if (open.length)
+		return { kind: "offer", text: plural(open.length, "open offer") };
 	const [step] = openSteps(facts);
-	if (step?.overdue) return `Overdue: ${step.title}`;
+	if (step?.overdue) return { kind: "step", text: `Overdue: ${step.title}` };
 	const date = facts.next_critical_date;
-	if (date?.due_on) return `${criticalDateLabel(date.kind)} due ${date.due_on}`;
-	if (step) return `Next: ${step.title}`;
-	const email = latestEmail(facts);
-	if (!email) return null;
-	const subject = email.subject.trim();
-	return subject
-		? `Latest email: ${subject}`
-		: `Latest email from ${senderOf(email)}`;
+	if (date?.due_on)
+		return {
+			kind: "deadline",
+			text: dueLabel(date.kind, date.due_on, facts.today),
+		};
+	return step ? { kind: "step", text: `Next: ${step.title}` } : null;
 }
 
-function offerClause({ offers }: DealSummaryFacts) {
-	if (offers.some(({ status }) => status === "accepted"))
-		return "an accepted offer";
-	const open = offers.filter(({ status }) => status === "open").length;
-	return open ? plural(open, "open offer") : null;
-}
-
-function standingSentence(facts: DealSummaryFacts, clause: string | null) {
-	const steps = openSteps(facts).length;
+// What comes next, minus whatever the headline already says.
+function contextLine(facts: DealSummaryFacts, signal: Signal | null) {
+	const [step] = openSteps(facts);
+	const date = facts.next_critical_date;
 	const parts = [
-		offerClause(facts),
-		steps ? plural(steps, "open next step") : null,
+		signal?.kind !== "step" && step
+			? `Next: ${step.title}${step.due_on ? `, due ${shortDay(step.due_on, facts.today)}` : ""}`
+			: null,
+		signal?.kind !== "deadline" && date?.due_on
+			? dueLabel(date.kind, date.due_on, facts.today)
+			: null,
 	].filter((part) => part !== null);
-	const listed = parts.join(" and ");
-	if (clause) return sentence(listed ? `${clause} with ${listed}` : clause);
-	return listed ? sentence(`The record shows ${listed}`) : null;
+	return parts.length ? parts.join(" · ") : null;
 }
 
 type EmailEntry = Extract<DealCorrespondence, { kind: "email" }>;
@@ -146,13 +232,23 @@ const senderOf = (email: EmailEntry) => email.sender_name ?? email.sender;
 
 const firstLine = (text: Text) => text?.trim().split("\n")[0]?.trim() ?? "";
 
+// A capital and at most one lowercase letter before the stop is a title
+// such as "Dr." or "St.", not a sentence end.
+const SENTENCE_END = /(?<![A-Z][a-z]?)[.!?]+\s+(?=[A-Z])/;
+
+/** The first sentence of the first line, without its end mark. */
+function lead(text: Text, max: number) {
+	const [first = ""] = firstLine(text).split(SENTENCE_END);
+	return clip(first.replace(/[.!?]+$/, ""), max);
+}
+
 const LOWER_STARTS =
 	/^(The|A|An|We|They|She|He|It|This|That|There|Our|Their|Client|Landlord|Tenant)\b/;
 
-// Quoted source text joins mid-sentence: drop its end mark and lower a
-// common opening word, leaving names and acronyms as written.
-function clause(text: Text) {
-	const line = clip(firstLine(text).replace(/[.!?]+$/, ""), CLAUSE_MAX);
+// Quoted source text joins mid-sentence: lower a common opening word,
+// leaving names and acronyms as written.
+function clause(text: Text, written: Text, today: string) {
+	const line = settled(lead(text, CLAUSE_MAX), written, today);
 	return LOWER_STARTS.test(line)
 		? line.charAt(0).toLowerCase() + line.slice(1)
 		: line;
@@ -160,13 +256,17 @@ function clause(text: Text) {
 
 const stamp = (time: Text) => (time ? Date.parse(time) : Number.NaN);
 
-type Beat = { at: number; day: string; subject: string; predicate: string };
+type Beat = { at: number; text: string };
 
-function beat(time: Text, subject: string, predicate: string): Beat | null {
+function beat(
+	time: Text,
+	today: string,
+	describe: (day: string, ahead: boolean) => string,
+): Beat | null {
 	const at = stamp(time);
-	return time && !Number.isNaN(at)
-		? { at, day: time.slice(0, 10), subject, predicate }
-		: null;
+	if (!time || Number.isNaN(at)) return null;
+	const day = time.slice(0, 10);
+	return { at, text: describe(shortDay(day, today), day >= today) };
 }
 
 function latestBy<T>(rows: T[], time: (row: T) => Text) {
@@ -185,87 +285,93 @@ function listed(names: string[]) {
 		: `${names.slice(0, -1).join(", ")}, and ${names.at(-1)}`;
 }
 
-function tourBeat({ properties }: DealSummaryFacts) {
+function tourBeat({ properties, today }: DealSummaryFacts) {
 	const latest = latestBy(properties, ({ toured_at }) => toured_at);
 	if (!latest?.toured_at) return null;
 	const day = latest.toured_at.slice(0, 10);
 	const visited = properties
 		.filter(({ toured_at }) => toured_at?.slice(0, 10) === day)
 		.map(({ name, address }) => name ?? address);
-	return beat(latest.toured_at, "the team", `toured ${listed(visited)}`);
+	return beat(
+		latest.toured_at,
+		today,
+		(on) => `Toured ${listed(visited)} ${on}`,
+	);
 }
 
 function emailBeat(facts: DealSummaryFacts) {
 	const email = latestEmail(facts);
 	if (!email) return null;
-	const summary = clause(email.summary);
+	const summary = clause(email.summary, email.happened_at, facts.today);
 	const subject = email.subject.trim();
-	const predicate = summary
-		? `wrote that ${summary}`
-		: subject
-			? `emailed about ${clip(subject, CLAUSE_MAX)}`
-			: "emailed";
-	return beat(email.happened_at, senderOf(email), predicate);
+	const sender = senderOf(email);
+	return beat(email.happened_at, facts.today, (on) =>
+		summary
+			? `${sender} emailed ${on}: ${summary}`
+			: subject
+				? `${sender} emailed ${on} about ${clip(subject, CLAUSE_MAX)}`
+				: `${sender} emailed ${on}`,
+	);
 }
 
-function meetingBeat({ correspondence }: DealSummaryFacts) {
+function meetingBeat({ correspondence, today }: DealSummaryFacts) {
 	const meeting = correspondence.find(
 		(entry) => entry.kind === "meeting" && !entry.properties?.length,
 	);
 	if (meeting?.kind !== "meeting") return null;
-	const title = clause(meeting.title);
-	return beat(
-		meeting.happened_at,
-		"the team",
-		title ? `met about ${title}` : "met",
+	const title = clause(meeting.title, meeting.happened_at, today);
+	return beat(meeting.happened_at, today, (on, ahead) =>
+		ahead
+			? `Meeting planned for ${on}${title ? `: ${title}` : ""}`
+			: `Met ${on}${title ? ` about ${title}` : ""}`,
 	);
 }
 
-function callBeat({ activities }: DealSummaryFacts) {
+function callBeat({ activities, today }: DealSummaryFacts) {
 	const call = latestBy(
 		activities.filter(({ kind }) => kind === "call"),
 		({ occurred_at }) => occurred_at,
 	);
 	if (!call) return null;
-	const about = clause(call.summary);
+	const about = clause(call.summary, call.occurred_at, today);
 	return beat(
 		call.occurred_at,
-		"the team",
-		about ? `logged a call about ${about}` : "logged a call",
+		today,
+		(on) => `Call ${on}${about ? ` about ${about}` : ""}`,
 	);
 }
 
-function noteBeat({ thread }: DealSummaryFacts) {
+function noteBeat({ thread, today }: DealSummaryFacts) {
 	const note = latestBy(
-		thread.filter(({ origin, text }) => origin === "partner" && clause(text)),
+		thread.filter(
+			({ origin, text }) => origin === "partner" && lead(text, CLAUSE_MAX),
+		),
 		({ created_at }) => created_at,
 	);
 	if (!note) return null;
+	const who = note.actor ? partnerName(note.actor) : "A partner";
 	return beat(
 		note.created_at,
-		note.actor ? partnerName(note.actor) : "A partner",
-		`noted that ${clause(note.text)}`,
+		today,
+		(on) => `${who} noted ${on}: ${clause(note.text, note.created_at, today)}`,
 	);
 }
 
-function offerBeat({ offers }: DealSummaryFacts) {
+function offerBeat({ offers, today }: DealSummaryFacts) {
 	const offer = latestBy(offers, ({ offered_at }) => offered_at);
 	if (!offer) return null;
-	const from = offer.from_party_name ?? "The other side";
-	if (offer.status === "accepted")
-		return beat(offer.offered_at, `${from}'s offer`, "was accepted");
-	return beat(
-		offer.offered_at,
-		from,
-		offer.round && offer.round > 1
-			? `sent a round ${offer.round} offer`
-			: "made an offer",
+	const from = offer.from_party_name ?? "the other side";
+	return beat(offer.offered_at, today, (on) =>
+		offer.status === "accepted"
+			? `${offer.from_party_name ?? "The other side"}'s offer accepted ${on}`
+			: offer.round && offer.round > 1
+				? `Round ${offer.round} offer from ${from} ${on}`
+				: `Offer from ${from} ${on}`,
 	);
 }
 
-// The newest beat of each kind within a month of the latest one, told in
-// order so the sentence reads as one arc rather than a list of events.
-function arcSentence(facts: DealSummaryFacts) {
+// The newest beat of each kind within a month of the latest one, newest first.
+function movement(facts: DealSummaryFacts) {
 	const beats = [
 		tourBeat(facts),
 		emailBeat(facts),
@@ -275,36 +381,53 @@ function arcSentence(facts: DealSummaryFacts) {
 		offerBeat(facts),
 	].filter((entry) => entry !== null);
 	const newest = Math.max(...beats.map(({ at }) => at));
-	const arc = beats
+	return beats
 		.filter(({ at }) => newest - at <= ARC_DAYS * DAY_MS)
 		.sort((a, b) => b.at - a.at)
 		.slice(0, ARC_BEATS)
-		.reverse();
-	const [first] = arc;
-	if (!first) return null;
-	const clauses = arc.map(({ subject, predicate }, index) =>
-		subject === arc[index - 1]?.subject ? predicate : `${subject} ${predicate}`,
-	);
-	const opening = arc.length === 1 ? `On ${first.day}` : `Since ${first.day}`;
-	return sentence(`${opening}, ${listed(clauses)}`);
+		.map(({ text }) => text);
 }
 
-function forwardSentence(facts: DealSummaryFacts) {
-	const [step] = openSteps(facts);
-	const date = facts.next_critical_date;
-	const deadline = date?.due_on
-		? `${criticalDateLabel(date.kind)} on ${date.due_on}`
-		: null;
-	if (!step) return deadline ? `The next deadline is ${deadline}.` : null;
-	return sentence(
-		[
-			`Next step is ${step.title}`,
-			step.due_on && `due ${step.due_on}`,
-			deadline && `and the next deadline is ${deadline}`,
-		]
-			.filter(Boolean)
-			.join(", "),
+// Link captures are filing records, not something anyone said.
+const LINK_CAPTURE = /^links from /i;
+
+/** The newest note, meeting or call, in a few words with its day. */
+function lastNote({
+	thread,
+	correspondence,
+	activities,
+	today,
+}: DealSummaryFacts) {
+	const notes = thread
+		.filter(
+			({ origin, text }) =>
+				origin !== "system" &&
+				lead(text, CLAUSE_MAX) &&
+				!LINK_CAPTURE.test(firstLine(text)),
+		)
+		.map(({ text, created_at }) => ({ at: created_at, text, meeting: false }));
+	const meetings = correspondence.flatMap((entry) =>
+		entry.kind === "meeting"
+			? [{ at: entry.happened_at, text: entry.title, meeting: true }]
+			: [],
 	);
+	const calls = activities
+		.filter(({ kind }) => kind === "call")
+		.map(({ occurred_at, summary }) => ({
+			at: occurred_at,
+			text: summary && `Call about ${lead(summary, NOTE_MAX)}`,
+			meeting: false,
+		}));
+	const latest = latestBy([...notes, ...meetings, ...calls], ({ at }) => at);
+	if (!latest?.at) return null;
+	const day = latest.at.slice(0, 10);
+	const on = shortDay(day, today);
+	const line = settled(lead(latest.text, NOTE_MAX), latest.at, today);
+	if (latest.meeting)
+		return `${line || "Meeting"} ${day < today ? "held" : "planned for"} ${on}`;
+	if (!line) return `Call (${on})`;
+	const text = line.charAt(0).toUpperCase() + line.slice(1);
+	return mentionedDay(line, latest.at) ? text : `${text} (${on})`;
 }
 
 function waitingOn(facts: DealSummaryFacts): DealSummaryBrief["waiting_on"] {
@@ -325,13 +448,16 @@ function openIssues(facts: DealSummaryFacts) {
 	const date = facts.next_critical_date;
 	const urgent =
 		date?.due_on && daysUntil(facts.today, date.due_on) <= URGENT_DAYS
-			? `${criticalDateLabel(date.kind)} due ${date.due_on}`
+			? dueLabel(date.kind, date.due_on, facts.today)
 			: null;
 	const issues = [
 		facts.attention?.reason ?? null,
 		...openSteps(facts)
 			.filter(({ overdue }) => overdue)
-			.map(({ title, due_on }) => `${title} was due ${due_on}`),
+			.map(
+				({ title, due_on }) =>
+					`${title} was due ${shortDay(due_on ?? "", facts.today)}`,
+			),
 		urgent,
 		...facts.email_follow_ups.map(({ title }) => title),
 	].filter((issue): issue is string => Boolean(issue?.trim()));
@@ -350,7 +476,7 @@ function newest(times: Text[]) {
 const isActive = ({ cohort, parked }: DealSummaryFacts) =>
 	cohort === "open" && !parked;
 
-function settled(facts: DealSummaryFacts): DealSummaryFacts {
+function withoutLiveWork(facts: DealSummaryFacts): DealSummaryFacts {
 	return {
 		...facts,
 		offers: facts.offers.filter(({ status }) => status !== "open"),
@@ -375,23 +501,22 @@ export function buildDealSummaryBrief(
 	given: DealSummaryFacts,
 ): DealSummaryBrief | null {
 	const active = isActive(given);
-	const facts = active ? given : settled(given);
+	const facts = active ? given : withoutLiveWork(given);
 	const state = standing(facts);
-	const arc = arcSentence(facts);
-	const synthesized = arc !== null || hasSignals(facts);
-	if (!state && !synthesized) return null;
+	const moves = movement(facts);
+	const synthesized = moves.length > 0 || hasSignals(facts);
+	if (state === null && !synthesized) return null;
 	const signal = headlineSignal(facts);
-	const headline = [state?.label, signal].filter(Boolean).join(" · ");
-	const narrative = [
-		standingSentence(facts, state?.clause ?? null),
-		arc,
-		forwardSentence(facts),
-	]
-		.filter(Boolean)
-		.join(" ");
+	const top = signal?.text ?? (active ? moves[0] : undefined);
+	const headline = [state, top].filter(Boolean).join(" · ");
+	const context_line = contextLine(facts, signal);
 	return {
-		headline: clip(headline || "Deal activity recorded", HEADLINE_MAX),
-		narrative: narrative || "Activity is recorded on this deal.",
+		headline: clip(headline || QUIET, HEADLINE_MAX),
+		narrative: moves.length
+			? `${moves.join(". ")}.`
+			: `${context_line ?? QUIET}.`,
+		last_note: lastNote(facts),
+		context_line,
 		waiting_on: active ? waitingOn(facts) : null,
 		open_issues: active ? openIssues(facts) : [],
 		updated_at: newest(facts.signal_times) || newest([facts.today]),
