@@ -1,4 +1,4 @@
-import { portalNoticeBody } from "../../../../shared/client-portal-notices.ts";
+import { marketingInquiryNotice, portalNoticeBody } from "../../../../shared/client-portal-notices.ts";
 import { reportAppFailure } from "../failure-report.ts";
 
 declare const self: ServiceWorkerGlobalScope;
@@ -81,10 +81,13 @@ self.addEventListener("push", (event) => {
       try {
         const value: unknown = event.data?.json();
         if (object(value) && value.schema_version === "web-push.v1") {
-          if (typeof value.target_ref === "string" && /^al1_[A-Za-z0-9_-]{1,120}$/.test(value.target_ref))
-            destination = `/a/${value.target_ref}`;
-          const notice = value.portal_notice;
-          if (notice === "message" || notice === "upload") body = portalNoticeBody[notice];
+          if (value.notice === "marketing_inquiry") ({ body, destination } = marketingInquiryNotice);
+          else {
+            if (typeof value.target_ref === "string" && /^al1_[A-Za-z0-9_-]{1,120}$/.test(value.target_ref))
+              destination = `/a/${value.target_ref}`;
+            const notice = value.portal_notice;
+            if (notice === "message" || notice === "upload") body = portalNoticeBody[notice];
+          }
         }
       } catch (error) {
         if (!(error instanceof SyntaxError)) reportAppFailure("Could not read push notification data.", error);
@@ -96,8 +99,8 @@ self.addEventListener("push", (event) => {
     })(),
   );
 });
-// A pushed card, or the Ask Doc chat whose answer finished while its page was hidden.
-const noticeDestination = /^\/(?:a\/al1_[A-Za-z0-9_-]{1,120}|doc-chats\?chat=[0-9a-f-]{36})$/;
+// A pushed card, Leads for a new inquiry, or the Ask Doc chat whose answer finished while its page was hidden.
+const noticeDestination = /^\/(?:a\/al1_[A-Za-z0-9_-]{1,120}|leads|doc-chats\?chat=[0-9a-f-]{36})$/;
 // The chat's page keeps other query settings, so its open window counts when it shows the same chat.
 function sameChat(open: string, target: string) {
   const [a, b] = [new URL(open), new URL(target)];

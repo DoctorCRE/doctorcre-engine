@@ -627,3 +627,27 @@ test("marketing revision dismissal forwards DELETE only for a post and slide pos
   assert.equal((await remove(`${path}/2`)).status, 204);
   assert.deepEqual(forwarded, [["DELETE", `${path}/2`, "fixture-csrf", body]]);
 });
+
+test("marketing media forwards byte ranges and returns the partial response intact", async () => {
+  const path = "/api/engine/marketing/media/00000000-0000-4000-8000-000000000001";
+  const forwarded = [];
+  const env = {
+    ...environment(),
+    PARTNER_APP: {
+      async fetch(req) {
+        forwarded.push([new URL(req.url).pathname, req.headers.get("range"), req.headers.get("if-range")]);
+        return new Response("ab", { status: 206, headers: {
+          "content-type": "video/mp4", "content-range": "bytes 0-1/10", "content-length": "2", "accept-ranges": "bytes",
+        } });
+      },
+    },
+  };
+  const response = await handleDoctorcreRequest(request(path, {
+    headers: { cookie: "__Host-doctorcre_session=fixture", range: "bytes=0-1", "if-range": '"fixture-etag"' },
+  }), env);
+  assert.deepEqual(forwarded, [[path, "bytes=0-1", '"fixture-etag"']]);
+  assert.equal(response.status, 206);
+  assert.equal(response.headers.get("content-range"), "bytes 0-1/10");
+  assert.equal(response.headers.get("accept-ranges"), "bytes");
+  assert.equal(await response.text(), "ab");
+});
