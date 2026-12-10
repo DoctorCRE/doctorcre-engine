@@ -40,11 +40,11 @@ const DRAWN_VIEWS = new Set(["map", "teams"]);
 const KIND_ORDER = ["vendor", "client", "lead", "deal", "contact"];
 const GROUP_LABELS = { vendor: "Vendors", client: "Clients", lead: "Leads", deal: "Deals", contact: "Contacts" };
 const CENTRE_CHOICES = 50;
-const NODE_WIDTH = 176;
+const NODE_WIDTH = 200;
 const FIT_FLOOR = 0.85;
 const NODE_HEIGHT = 56;
 /** A card and a 72px gap: the grid the map shows before its layout lands keeps links long enough to read. */
-const COL_STEP = 248;
+const COL_STEP = 272;
 const ROW_STEP = 104;
 const HALF_X = NODE_WIDTH / 2 + 5;
 /** The arrowhead's tip reaches this far past its link's end: (9.5 - 5) of its 10-unit box, drawn 12px wide. */
@@ -267,6 +267,8 @@ function buildGraphLines({ edges, visiblePositions, elkRoutes, draggedIds, viewN
   });
   const boxes = new Map([...visiblePositions].map(([id, p]) => [id, { ...p, w: NODE_WIDTH, h: cardHeight }]));
   const obstacles = [...boxes.values()];
+  const routeLegs = routes.map(({ points }) => points.slice(1).map((point, index) => [points[index], point]));
+  const legs = routeLegs.flat();
   const tipped = arrowheadEnds(routes.map(({ points }, index) => ({ to: edges[index].to, ...points.at(-1) })));
   const heads = routes.flatMap(({ points }, index) => (tipped[index] ? [points.at(-1)] : []));
   const drawn = edges.map((e, index) => {
@@ -282,7 +284,7 @@ function buildGraphLines({ edges, visiblePositions, elkRoutes, draggedIds, viewN
     ];
     const via = e.via && boxes.get(e.via);
     if (via) {
-      const d = roundedOrthogonalPath(introducerRoute(via, mid, obstacles, heads), 8);
+      const d = roundedOrthogonalPath(introducerRoute(via, mid, obstacles, heads, legs, routeLegs[index]), 8);
       lines.push(svg("path", { class: "rel-edge", "data-edge": "introducer", ...ends, d },
         svg("title", null, "Introducer")));
     }

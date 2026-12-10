@@ -253,12 +253,12 @@ function entryRecord(entry) {
 
 /** What a partner most often asks Doc about the chosen day or event, offered as a one-tap start. */
 function askSuggestion(day, entry) {
-  if (entry) return entry.type === "date" ? "What needs to happen before this date?" : "Prep me for this meeting.";
-  if (day === UNDATED) return "Help me find the missing dates.";
+  if (entry) return entry.type === "date" ? "What needs to happen before this date?" : "Prep me for this meeting";
+  if (day === UNDATED) return "Help me find the missing dates";
   const rows = dayRows(day);
   if (!rows.length) return "What should I follow up on this day?";
   if (rows.every(row => row.type === "date")) return "What needs to happen before these dates?";
-  return day === view.today ? "Prep me for today's meetings." : "Prep me for this day's meetings.";
+  return day === view.today ? "Prep me for today's meetings" : "Prep me for this day's meetings";
 }
 
 /** Doc reads the day or event the question came from, so the question carries it. */

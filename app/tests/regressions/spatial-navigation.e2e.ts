@@ -79,5 +79,5 @@ test("V5 App status shows the release's update time apart from the check time", 
   await expect(detail).toContainText("App build v2031 · production · Updated Thu, Dec 3, 2026, 5:45 AM · Checked");
   await stubJson(app, browser, "/app-release", { ...release, provider_version_created_at: null });
   await app.open("/settings");
-  await expect(detail).toContainText("App build v2031 · production · Update time unknown · Checked");
+  await expect(detail).toContainText("App build v2031 · production · No release time recorded · Checked");
 });

@@ -19,7 +19,8 @@ test("Invoices switch all statuses and inspect original invoice facts", async ({
   await page.locator(".invoice-row").first().click();
   const facts = page.locator("#invoiceDetailFacts");
   await expect(facts).toBeVisible();
-  for (const fact of ["#invoiceDealName", "#invoiceDetailStatus"]) await expect(page.locator(fact)).not.toBeEmpty();
+  await expect(page.locator("#invoiceDetail .v2-pane-eyebrow")).not.toBeEmpty();
+  await expect(facts.locator("#invoiceDetailStatus")).not.toBeEmpty();
   await expect(page.getByRole("region", { name: "Payment history", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Close invoice", exact: true }).click();
   await expect(facts).toBeHidden();

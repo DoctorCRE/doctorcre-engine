@@ -87,6 +87,7 @@
 /* Cards: the record's glyph, its name in up to two lines, then kind and territory. */
 .rel-node { cursor: pointer; outline: none; transition: opacity var(--duration-panel) var(--ease-out); }
 .rel-node-card { fill: var(--bg-raised); stroke: var(--card-edge); stroke-width: 1; transition: stroke var(--duration-hover) var(--ease-out); }
+:root:not([data-theme="light"]) .rel-node-card { fill: color-mix(in oklab, var(--bg-raised), var(--fg-1) 5%); stroke: var(--line-2); }
 .rel-node:hover .rel-node-card { stroke: var(--line-2); }
 .rel-node.is-selected .rel-node-card { stroke: var(--ring); stroke-width: 1.5; }
 .rel-node:focus-visible .rel-node-card { stroke: var(--focus); stroke-width: 2; transition: none; }
@@ -239,7 +240,7 @@ body.relationships-page > dialog.introduction-review {
   .rel-views { flex: 1; padding: 0; }
   /* Until the script moves them to the band, the views would push the header sideways beside the shell's search. */
   .rel-header > #networkViews { display: none; }
-  .rel-views .v2-tab { flex: 1; padding-inline: var(--space-1); }
+  .rel-views .v2-tab { flex: 1 1 auto; padding-inline: var(--space-2); }
   #appToolsSlot > .rel-band { gap: var(--space-1); }
   #networkCentre { min-inline-size: var(--touch); max-inline-size: 150px; }
   /* Centering and the deal choice belong to the drawn views, so a phone's List and Referrals leave the band to Owner and Filter. */
@@ -255,8 +256,12 @@ body.relationships-page > dialog.introduction-review {
   .rel-map > #networkZoom .v2-btn { min-inline-size: 44px; min-block-size: 44px; }
   .rel-more { justify-self: start; }
   .rel-table { padding-inline: 0; }
-  .rel-row.v2-row, .rel-intro.v2-row { grid-template-columns: repeat(3, auto) minmax(0, 1fr); justify-content: start; row-gap: 2px; }
-  .rel-row .v2-row-title { grid-column: 1 / -1; }
+  .rel-row.v2-row, .rel-intro.v2-row { position: relative; grid-template-columns: repeat(3, auto) minmax(0, 1fr) auto; justify-content: start; gap: 2px 6px; }
+  .rel-row .v2-row-title { grid-column: 1 / -2; }
+  .rel-row-cell:not(:empty) ~ .rel-row-cell:not(:empty)::before { content: "·" / ""; margin-inline-end: 6px; color: var(--fg-3); }
+  .rel-row.v2-row::after { content: "›" / ""; grid-column: -2; grid-row: 1 / span 2; align-self: center; color: var(--fg-3); }
+  .rel-group li + li { border-block-start: 0; }
+  .rel-group li + li > .rel-row::before { content: ""; position: absolute; inset: 0 var(--space-3) auto; block-size: 1px; background-color: var(--line-1); pointer-events: none; }
   /* A phone row has the width to itself, so the whole name shows. */
   .rel-row-name { white-space: normal; overflow-wrap: anywhere; }
   .rel-row-cell { font-size: var(--font-size-small); line-height: var(--line-height-small); }

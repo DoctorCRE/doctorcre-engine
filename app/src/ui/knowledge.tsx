@@ -1,5 +1,6 @@
 import {
   type FormEvent,
+  Fragment,
   type ReactNode,
   type RefObject,
   useEffect,
@@ -769,6 +770,61 @@ function tiles(revisions: ListedRevision[], placeOf: (revision: ListedRevision) 
   );
 }
 
+function RevisionRows({
+  rows,
+  openId,
+  open,
+}: {
+  rows: readonly Revision[];
+  openId: string | null;
+  open: (row: RevisionKey) => void;
+}) {
+  return (
+    <>
+      {rows.map((row) => (
+        <li key={revisionId(row)}>
+          <button
+            className={openId === revisionId(row) ? "v2-row is-selected" : "v2-row"}
+            type="button"
+            data-revision={revisionId(row)}
+            aria-current={openId === revisionId(row) ? "true" : undefined}
+            onClick={() => open(row)}
+          >
+            <span className="v2-row-title">{row.title}</span>
+            <span className="v2-row-meta">
+              {row.stale_reasons.length > 0 && (
+                <span className="v2-tag knowledge-due" data-status="warn">
+                  {staleText(row.stale_reasons, row.due_on)}
+                </span>
+              )}
+              <span>{revisionLabel(row)}</span>
+              <span>{row.last_checked_on ? `Checked ${knowledgeDate(row.last_checked_on)}` : "Never checked"}</span>
+            </span>
+          </button>
+        </li>
+      ))}
+    </>
+  );
+}
+
+function TownConfirmationRows({ towns }: { towns: NonNullable<List["town_confirmations"]> }) {
+  return (
+    <>
+      {towns.map((town) => (
+        <li key={`${town.property_id}:${town.market_id}`} className="v2-row">
+          <span className="v2-row-title">{town.city}</span>
+          <span className="v2-row-meta">
+            <span className="v2-tag knowledge-due" data-status="warn">
+              {staleText(town.stale_reasons, town.due_on)}
+            </span>
+            <span>{town.source_locator}</span>
+          </span>
+        </li>
+      ))}
+    </>
+  );
+}
+
 function TileGrid({ label, entries, choose }: { label: string; entries: Tile[]; choose: (name: string) => void }) {
   return (
     <ul className="knowledge-tiles" aria-label={label}>
@@ -784,7 +840,16 @@ function TileGrid({ label, entries, choose }: { label: string; entries: Tile[]; 
               <span className="v2-card-title">{tile.name}</span>
               <Glyph name="right" />
             </span>
-            {tile.parts.length > 0 && <span className="knowledge-tile-parts">{tile.parts.join(" · ")}</span>}
+            {tile.parts.length > 0 && (
+              <span className="knowledge-tile-parts">
+                {tile.parts.map((part, index) => (
+                  <Fragment key={part}>
+                    {index > 0 && " "}
+                    <span className="knowledge-tile-part">{part}</span>
+                  </Fragment>
+                ))}
+              </span>
+            )}
             <span className="knowledge-tile-meta">
               <span>{plural(tile.count, "item")}</span>
               {tile.due > 0 && (
@@ -1060,6 +1125,7 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
   const shelfRows = !shelf || shelf === everything ? read : read.filter((row) => shelfOf(row) === shelf);
   const sections = shelf && shelf !== everything && shelf !== townShelf ? tiles(shelfRows, sectionOf, () => "") : [];
   const showShelves = browsing && !shelf && list.state === "ready";
+  const due = showShelves ? read.filter((row) => row.stale_reasons.length > 0) : [];
   const showSections = browsing && !section && sections.length > 1;
   const listed = (shelf === townShelf ? [] : shelfRows).filter(
     (row) => (!needle || row.title.toLowerCase().includes(needle)) && (!section || sectionOf(row) === section),
@@ -1068,7 +1134,7 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
     (town) => !needle || town.city.toLowerCase().includes(needle),
   );
   const shelves: Tile[] = [
-    { name: everything, count: read.length + allTowns.length, due: 0, parts: ["Every shelf"] },
+    { name: everything, count: read.length + allTowns.length, due: 0, parts: ["All shelves"] },
     ...tiles(read, shelfOf),
     ...(allTowns.length ? [{ name: townShelf, count: allTowns.length, due: allTowns.length, parts: [] }] : []),
   ];
@@ -1210,6 +1276,17 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
           />
         )}
         {showShelves && <TileGrid label="Shelves" entries={shelves} choose={(name) => step([name], { to: "first" })} />}
+        {showShelves && (due.length > 0 || allTowns.length > 0) && (
+          <section className="knowledge-group knowledge-due" aria-labelledby="knowledgeDue">
+            <h2 className="knowledge-group-heading" id="knowledgeDue">
+              Needs review <span className="v2-count">{due.length + allTowns.length}</span>
+            </h2>
+            <ul className="knowledge-list">
+              <RevisionRows rows={due} openId={openId} open={open} />
+              <TownConfirmationRows towns={allTowns} />
+            </ul>
+          </section>
+        )}
         {!showShelves && showSections && shelf && (
           <TileGrid
             label={`${shelf} sections`}
@@ -1230,30 +1307,7 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
                 {words(kind)} <span className="v2-count">{group.length}</span>
               </h2>
               <ul className="knowledge-list">
-                {group.map((row) => (
-                  <li key={revisionId(row)}>
-                    <button
-                      className={openId === revisionId(row) ? "v2-row is-selected" : "v2-row"}
-                      type="button"
-                      data-revision={revisionId(row)}
-                      aria-current={openId === revisionId(row) ? "true" : undefined}
-                      onClick={() => open(row)}
-                    >
-                      <span className="v2-row-title">{row.title}</span>
-                      <span className="v2-row-meta">
-                        {row.stale_reasons.length > 0 && (
-                          <span className="v2-tag knowledge-due" data-status="warn">
-                            {staleText(row.stale_reasons, row.due_on)}
-                          </span>
-                        )}
-                        <span>{revisionLabel(row)}</span>
-                        <span>
-                          {row.last_checked_on ? `Checked ${knowledgeDate(row.last_checked_on)}` : "Never checked"}
-                        </span>
-                      </span>
-                    </button>
-                  </li>
-                ))}
+                <RevisionRows rows={group} openId={openId} open={open} />
               </ul>
             </section>
           ))}
@@ -1263,17 +1317,7 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
               Town confirmations <span className="v2-count">{towns.length}</span>
             </h2>
             <ul className="knowledge-list">
-              {towns.map((town) => (
-                <li key={`${town.property_id}:${town.market_id}`} className="v2-row">
-                  <span className="v2-row-title">{town.city}</span>
-                  <span className="v2-row-meta">
-                    <span className="v2-tag knowledge-due" data-status="warn">
-                      {staleText(town.stale_reasons, town.due_on)}
-                    </span>
-                    <span>{town.source_locator}</span>
-                  </span>
-                </li>
-              ))}
+              <TownConfirmationRows towns={towns} />
             </ul>
           </section>
         )}

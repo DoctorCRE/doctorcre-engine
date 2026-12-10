@@ -457,6 +457,19 @@ test('Search deal display filters UUID-shaped references and trims readable refe
   assert.deepEqual(shown, references.map(([, label]) => [label, label]));
 });
 
+test('legacy Search lists a deal once and keeps its linked-deal scope', () => {
+  const deal = { name: 'Demo Dental Lease', phase: null, owner: null, client_ref: 'C-013',
+    invoiced_on: null, closed_on: null, lane: null, outcome: null };
+  const payload = { ...emptyPayload, deals: [deal], deals_via_link: [deal] };
+  const groups = displaySearchGroups(payload);
+  assert.deepEqual(groups.map(group => group.id), ['deals']);
+  assert.equal(visibleCount(groups), 1);
+  assert.equal(scopeChips(groups).find(chip => chip.id === 'deals_via_link')?.count, 1);
+  const linked = applyScope(displaySearchGroups(payload, ['deals_via_link']), ['deals_via_link']);
+  assert.deepEqual(linked.map(group => group.id), ['deals_via_link']);
+  assert.equal(visibleCount(linked), 1);
+});
+
 test('versioned relationship Search links direct and linked deals by their IDs', () => {
   const deal = { name: 'Demo Dental Lease', phase: null, owner: null, client_ref: 'C-013',
     invoiced_on: null, closed_on: null, lane: null, outcome: null };

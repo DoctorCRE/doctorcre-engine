@@ -33,12 +33,12 @@ export function firstWaiting<T extends QueueState & Timed & Pick<QueuePost, "can
 
 const monthDay = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 
-/** "Dec 7–13", or "Nov 30–Dec 6" when the week crosses a month. */
+/** "Dec 7 – 13", or "Nov 30 – Dec 6" when the week crosses a month. */
 export function weekRange(week: string) {
   const start = new Date(`${week}T12:00:00Z`);
   const end = new Date(`${addDays(week, 6)}T12:00:00Z`);
   const [first, last] = [monthDay.format(start), monthDay.format(end)];
-  return start.getUTCMonth() === end.getUTCMonth() ? `${first}–${end.getUTCDate()}` : `${first}–${last}`;
+  return start.getUTCMonth() === end.getUTCMonth() ? `${first} – ${end.getUTCDate()}` : `${first} – ${last}`;
 }
 
 export function queueShortcut(event: KeyboardEvent): string | undefined {

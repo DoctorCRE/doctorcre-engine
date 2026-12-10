@@ -833,7 +833,7 @@ function Marketing({ hosts }: { hosts: Record<"header" | "tabs" | "band" | "stat
     </div>
   );
   const newPost = (
-    <a className="v2-btn v2-btn--secondary marketing-new" href="/doc-chats">
+    <a className="v2-btn v2-btn--secondary marketing-new" data-primary-add="" href="/doc-chats">
       {glyph("M5 12h14M12 5v14")}
       New post
     </a>

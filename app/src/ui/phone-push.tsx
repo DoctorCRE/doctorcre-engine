@@ -6,7 +6,7 @@ import { markSaveWhenChanged } from "./settings-save.ts";
 
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object";
 const messages: Record<PushState["kind"], string> = {
-  off: "Phone notifications are off on this device.",
+  off: "Phone alerts aren't set up on this device.",
   unsupported: "Phone notifications need a supported browser. On iPhone or iPad, open the installed Home Screen app.",
   denied: "Notifications are blocked. Change this app’s notification permission in your phone or browser settings.",
   pending: "Waiting for permission and server confirmation…",

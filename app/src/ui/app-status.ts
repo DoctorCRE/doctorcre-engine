@@ -71,7 +71,7 @@ function mountAppStatus(section: HTMLElement) {
         central(iso, { weekday: "short", month: "short", day: "numeric", year: "numeric" });
       detail.textContent = [
         build && environment ? `App build ${build} · ${environment}` : "App build unknown",
-        updatedAt ? `Updated ${stamp(updatedAt)}` : "Update time unknown",
+        updatedAt ? `Updated ${stamp(updatedAt)}` : "No release time recorded",
         `Checked ${central(release.observed_at, {})}`,
       ].join(" · ");
     }

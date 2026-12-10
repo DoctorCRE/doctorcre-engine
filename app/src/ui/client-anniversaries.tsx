@@ -334,7 +334,7 @@ function Panel({ load, fromEngine, cutover, win, dispose }: PanelProps) {
                         <td>
                           <time dateTime={r.anniversary_on}>{longDate(r.anniversary_on)}</time> · {r.years} years
                         </td>
-                        <td>{howFarOff(r.days_until)}</td>
+                        <td data-soon={r.days_until <= 1 ? "" : undefined}>{howFarOff(r.days_until)}</td>
                       </tr>
                     ))}
                   </tbody>

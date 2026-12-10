@@ -130,7 +130,14 @@ export function Thumbnail({ post }: { post: QueuePost }) {
   if (image)
     return (
       <>
-        <img className="marketing-thumb" src={mediaUrl(image.document_id)} alt="" loading="lazy" />
+        <img
+          className="marketing-thumb"
+          width={500}
+          height={400}
+          src={mediaUrl(image.document_id)}
+          alt=""
+          loading="lazy"
+        />
         <span className="sr-only">{caption}</span>
       </>
     );

@@ -1022,7 +1022,7 @@ for (const [width, theme] of [
     );
     await page.goto(`${origin}/knowledge`);
     const tiles = page.locator(".knowledge-tiles [data-tile]");
-    const rows = page.locator(".knowledge-list [data-revision]");
+    const rows = page.locator(".knowledge-group:not(.knowledge-due) .knowledge-list [data-revision]");
     const search = page.getByRole("searchbox", { name: "Search revisions" });
     const count = page.locator(".knowledge-count");
     const assertCountBesideSearch = async () => {
@@ -1057,6 +1057,9 @@ for (const [width, theme] of [
       assert.ok(firstRow.length > 1 && Math.max(...firstRow) - Math.min(...firstRow) <= 0.5);
     }
     assert.equal(await rows.count(), 0);
+    const due = page.getByRole("region", { name: "Needs review 1" });
+    await due.getByRole("button", { name: /^Example equipment lender/ }).waitFor();
+    assert.equal(await due.locator("[data-revision]").count(), 1);
 
     if (width === 390) {
       await assertCountBesideSearch();

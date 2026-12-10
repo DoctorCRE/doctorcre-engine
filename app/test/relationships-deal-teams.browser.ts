@@ -53,7 +53,13 @@ const cards = (page: Page) =>
   page.locator("#networkCanvas g[data-node]").evaluateAll((nodes) =>
     nodes.map((node) => {
       const [x, y] = (node.getAttribute("transform")?.match(/-?[\d.]+/g) ?? []).map(Number);
-      return { id: node.getAttribute("data-node") ?? "", kind: node.getAttribute("data-kind"), x: x ?? 0, y: y ?? 0 };
+      return {
+        id: node.getAttribute("data-node") ?? "",
+        kind: node.getAttribute("data-kind"),
+        x: x ?? 0,
+        y: y ?? 0,
+        width: Number(node.querySelector(".rel-node-card")?.getAttribute("width")) + 1,
+      };
     }),
   );
 const arrows = (page: Page) =>
@@ -103,7 +109,7 @@ test("Deal Teams centres the client, sets the referring partner beside them and 
   const builder = at("party:demo-build");
   assert.ok(client && partner && builder);
   const width = Number((await page.locator("#networkCanvas svg").getAttribute("viewBox"))?.split(" ")[2]);
-  assert.ok(Math.abs(client.x + 88 - width / 2) <= 1, "the client sits in the middle");
+  assert.ok(Math.abs(client.x + client.width / 2 - width / 2) <= 1, "the client sits in the middle");
   assert.equal(partner.y, client.y, "the partner stands beside the client");
   assert.ok(partner.x < client.x);
   assert.ok(builder.y > client.y, "the rest of the team sits below");

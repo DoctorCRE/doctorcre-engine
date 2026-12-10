@@ -96,9 +96,9 @@ test("an unchanged caption is one same run", () => {
 });
 
 test("the week stepper names the week's first and last day, with both months when it crosses one", () => {
-  assert.equal(weekRange("2026-12-07"), "Dec 7–13");
-  assert.equal(weekRange("2026-11-30"), "Nov 30–Dec 6");
-  assert.equal(weekRange("2026-12-28"), "Dec 28–Jan 3");
+  assert.equal(weekRange("2026-12-07"), "Dec 7 – 13");
+  assert.equal(weekRange("2026-11-30"), "Nov 30 – Dec 6");
+  assert.equal(weekRange("2026-12-28"), "Dec 28 – Jan 3");
 });
 
 test("each live post has exactly one of three statuses, and a scheduled post without approval still needs it", () => {

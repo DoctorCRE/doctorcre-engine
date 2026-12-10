@@ -66,9 +66,10 @@ const screen = (page: Page) =>
       pageScroll: document.documentElement.scrollHeight - innerHeight,
       mainScroll: main.scrollHeight - main.clientHeight,
       board: { top: board.top, bottom: board.bottom, height: board.height },
-      bandTops: ["#leadView", "#ownerScope", "#quietFilter", "#leadSearch", "#leadFilter"].map((selector) =>
-        Math.round(box(selector).top),
-      ),
+      bandCenters: ["#leadView", "#ownerScope", "#quietFilter", "#leadSearch", "#leadFilter"].map((selector) => {
+        const { top, height } = box(selector);
+        return Math.round(top + height / 2);
+      }),
       columns: { left: columns.left, right: columns.right },
       lanes: [...document.querySelectorAll<HTMLElement>("#leadBoard .stage-column")]
         .map((node) => ({
@@ -95,7 +96,7 @@ for (const [width, height] of [
     const detail = JSON.stringify(layout);
     assert.equal(layout.pageScroll, 0, detail);
     assert.ok(layout.mainScroll <= 0, `the main region does not scroll: ${detail}`);
-    assert.equal(new Set(layout.bandTops).size, 1, `the band holds one row: ${detail}`);
+    assert.equal(new Set(layout.bandCenters).size, 1, `the band holds one row: ${detail}`);
     assert.ok(layout.board.top <= 140, `the board starts near the top: ${detail}`);
     assert.ok(
       layout.board.bottom <= height && layout.board.height >= height / 2,
@@ -127,6 +128,9 @@ test("Leads at 1280x640 keeps control height only for Claim. Owner and tag rows 
     [...document.querySelectorAll("#leadBoard .lead-card")].map((card) => ({
       claim: card.querySelector("[data-claim]") !== null,
       meta: card.querySelector(".v2-card-meta")?.getBoundingClientRect().height,
+      folded: getComputedStyle(card).display === "grid",
+      sourceTop: card.querySelector(".lead-source[id]")?.getBoundingClientRect().top,
+      metaTop: card.querySelector(".v2-card-meta")?.getBoundingClientRect().top,
       title: card.querySelector(".v2-card-title")?.getBoundingClientRect().height ?? 0,
       height: card.getBoundingClientRect().height,
     })),
@@ -134,7 +138,9 @@ test("Leads at 1280x640 keeps control height only for Claim. Owner and tag rows 
   assert.ok(cards.some((card) => card.claim) && cards.some((card) => !card.claim), JSON.stringify(cards));
   for (const card of cards) {
     assert.equal(card.meta, card.claim ? 28 : 20, JSON.stringify(card));
-    assert.equal(card.height, card.title + (card.claim ? 72 : 64), JSON.stringify(card));
+    assert.equal(card.height, card.title + (card.claim ? 72 : card.folded ? 44 : 64), JSON.stringify(card));
+    if (card.folded && card.sourceTop !== undefined && card.metaTop !== undefined)
+      assert.ok(Math.abs(card.sourceTop - card.metaTop) <= 4, JSON.stringify(card));
   }
 });
 

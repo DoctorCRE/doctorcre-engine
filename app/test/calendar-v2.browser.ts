@@ -165,7 +165,8 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
       const ratio = await chosen.evaluate((button) => {
         const cell = button.closest(".cal-day");
         const context = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d");
-        if (!cell || !context) throw Error("Expected a day cell and canvas context");
+        const neighbor = cell?.previousElementSibling;
+        if (!cell || !neighbor || !context) throw Error("Expected adjacent day cells and a canvas context");
         const paint = (...colors: string[]) => {
           for (const color of colors) {
             context.fillStyle = color;
@@ -177,12 +178,16 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
           });
           return 0.2126 * r + 0.7152 * g + 0.0722 * b;
         };
-        const ground = getComputedStyle(cell).backgroundColor;
-        const [base, selected] = [paint(ground), paint(ground, getComputedStyle(button).backgroundColor)];
+        const ground = getComputedStyle(neighbor).backgroundColor;
+        const [base, selected] = [
+          paint(ground),
+          paint(ground, getComputedStyle(cell).backgroundColor, getComputedStyle(button).backgroundColor),
+        ];
         return (Math.max(base, selected) + 0.05) / (Math.min(base, selected) + 0.05);
       });
       assert.ok(ratio >= 1.05, `chosen-day lift is ${ratio.toFixed(3)}:1`);
       assert.equal(await chosen.evaluate((button) => getComputedStyle(button).backgroundImage), "none");
+      assert.equal(await cellOf(page, "2026-12-22").evaluate((cell) => getComputedStyle(cell).outlineWidth), "1px");
     });
 
   await t.test("a day is chosen with a ring, read in full in the pane, and today wears the orange circle", async () => {
@@ -448,7 +453,7 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
           await expect(sheet.getByRole("group", { name: "Record view" })).toHaveCount(0);
           const ask = sheet.getByRole("form", { name: "Ask Doc" });
           for (const target of [
-            ask.getByRole("button", { name: "Prep me for this meeting." }),
+            ask.getByRole("button", { name: "Prep me for this meeting" }),
             ask.getByRole("textbox", { name: "Ask Doc" }),
             ask.getByRole("button", { name: "Send", exact: true }),
           ]) {
@@ -466,12 +471,12 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
             route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Ask Doc</title>" }),
           );
           await meeting.click();
-          await ask.getByRole("button", { name: "Prep me for this meeting." }).click();
+          await ask.getByRole("button", { name: "Prep me for this meeting" }).click();
           await ask.getByRole("button", { name: "Send", exact: true }).click();
           await expect(page).toHaveURL(/\/doc-chats#question=/);
           const asked = new URLSearchParams(new URL(page.url()).hash.slice(1)).get("question") ?? "";
           assert.match(asked, /^Example architect review · Thu, Dec 3, 2026/);
-          assert.match(asked, /\n\nPrep me for this meeting\.$/);
+          assert.match(asked, /\n\nPrep me for this meeting$/);
         } finally {
           await context.close();
         }

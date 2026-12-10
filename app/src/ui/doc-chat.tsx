@@ -5169,10 +5169,11 @@ function LeadJobs({
               <div className="doc-chat__job-heading">
                 <strong>#{job.queue_position}</strong>
                 <span className="doc-chat__job-state" data-state={job.state}>
+                  {job.state === "working" && <Icon path={icons.spinner} />}
                   {childStatus[job.state]}
                 </span>
               </div>
-              <p>{job.prompt}</p>
+              <p>{job.prompt.replace(/\.\s*$/, "")}</p>
               <div className="doc-chat__job-actions">
                 <a className="v2-btn v2-btn--quiet" href={`/leads?lead=${job.lead_id}`}>
                   Open lead
@@ -5221,7 +5222,8 @@ function TitleText({ title }: { title: string }) {
   if (cut < 1 || cut + 3 >= title.length) return <span className="doc-chat__title-text">{title}</span>;
   return (
     <span className="doc-chat__title-text">
-      <span className="doc-chat__title-lead">{title.slice(0, cut + 3)}</span>
+      <span className="doc-chat__title-lead">{title.slice(0, cut)}</span>
+      <span className="doc-chat__title-sep"> · </span>
       <span className="doc-chat__title-topic">{title.slice(cut + 3)}</span>
     </span>
   );
@@ -6490,7 +6492,7 @@ function DocChat() {
                         onClick={openFind}
                       >
                         <Icon path={icons.findInChat} />
-                        <span className="doc-chat__phone-label">Find</span>
+                        <span className="doc-chat__tool-label">Find</span>
                       </button>
                     )}
                     {contextShown && (
@@ -7345,6 +7347,7 @@ function DocChat() {
                 className="doc-chat__title-edit"
                 type="button"
                 title="Rename chat"
+                aria-label={chatTitle}
                 onClick={() => setRenamingTitle(true)}
               >
                 <TitleText title={chatTitle} />
@@ -7404,12 +7407,12 @@ function DocChat() {
                       </>
                     )}
                   </time>
-                  {mark && (
-                    <span className="doc-chat__chat-mark" data-mark={mark}>
-                      {mark === "working" && <Icon path={icons.spinner} />}
+                  <span className="doc-chat__chat-mark" data-mark={mark ?? undefined}>
+                    {mark === "working" && <Icon path={icons.spinner} />}
+                    {mark && (
                       <span className="sr-only">{mark === "working" ? "Doc is working" : "Needs your attention"}</span>
-                    </span>
-                  )}
+                    )}
+                  </span>
                 </ChatRow>
               );
             })}

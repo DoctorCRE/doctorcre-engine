@@ -69,7 +69,7 @@ const boards = [
   ["heavy", heavyLeadBoard],
 ] as const;
 
-// A phone-width window lists every stage, Nurture last; the page's sticky header must never cover a row.
+// The Nurture list opens from the footer. Its last row must clear the sticky phone header.
 for (const assist of ["off", "on"] as const)
   test(`Leads keeps the last Nurture row clear of the pinned header with Color Assist ${assist}`, {
     tags: ["regression", "spatial"],
@@ -85,6 +85,9 @@ for (const assist of ["off", "on"] as const)
     }, assist);
     await openTerritory(browser);
     const group = '#leadBoard .lead-group[data-stage="nurture_drip"]';
+    await expect(browser.locator(group)).toHaveCount(0);
+    await browser.locator("#showNurture").click();
+    await expect(browser.locator(group)).toBeVisible();
     await browser.evaluate((group) => {
       document.querySelector(`${group} .lead-row:last-child`)?.scrollIntoView({ block: "start", behavior: "instant" });
       return null;

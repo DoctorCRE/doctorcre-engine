@@ -37,7 +37,7 @@ test("three pairs sharing a card port leave room for separate arrowheads", () =>
   const result = separateParallelLanes(routes, boxes, pairOf);
   assert.deepEqual(
     [...result.values()].map((points) => points[0]?.y),
-    [22, 36, 50],
+    [20, 36, 52],
   );
   for (const points of result.values()) assert.equal(points[0]?.y, points[1]?.y);
 });
@@ -85,7 +85,33 @@ test("a straight route shifts only when both of its ports still fit", () => {
   ]);
   const result = separateParallelLanes(routes, boxes, pairOf);
   assert.deepEqual(result.get("a"), routes.get("a"));
-  assert.deepEqual(result.get("b")?.slice(0, 2), route([40, 41], [80, 41]));
+  assert.deepEqual(result.get("b")?.slice(0, 2), route([40, 42], [80, 42]));
+});
+
+test("a hub is between its neighbors and its arrows still point to them", async () => {
+  const nodes = ["hub", "first", "second", "third", "fourth"].map((id) => ({ id }));
+  const edges = nodes.slice(1).map(({ id }) => ({ from: "hub", to: id, kind: "knows" }));
+  const { positions, routes } = await layoutRelationshipGraph({
+    nodes,
+    edges,
+    nodeWidth: 200,
+    nodeHeight: 60,
+    maxWidth: 1050,
+    maxHeight: 620,
+  });
+  const hub = positions.get("hub");
+  assert.ok(hub);
+  const sides = new Set<boolean>();
+  for (const [index, edge] of edges.entries()) {
+    const neighbor = positions.get(edge.to);
+    const points = routes.get(`e${index}`)?.points;
+    assert.ok(neighbor && points);
+    const left: boolean = neighbor.x < hub.x;
+    sides.add(left);
+    assert.equal(points[0]?.x, left ? hub.x : hub.x + 200);
+    assert.equal(points.at(-1)?.x, left ? neighbor.x + 200 : neighbor.x);
+  }
+  assert.equal(sides.size, 2);
 });
 
 test("a long relationship chain wraps to fit a desktop map", async () => {
@@ -131,6 +157,19 @@ test("an introducer takes a clear right-angle route around a card", () => {
   const points = introducerRoute(from, to, [from, obstacle]);
   assert.deepEqual(points, route([20, 40], [20, 100], [120, 100]));
   assertClear(points, [obstacle]);
+});
+
+test("an introducer lands perpendicular to the link it annotates", () => {
+  const from = { x: 0, y: 0, w: 40, h: 60 };
+  const to = { x: 120, y: 100 };
+  const legs: [Point, Point][] = [
+    [
+      { x: 96, y: 100 },
+      { x: 144, y: 100 },
+    ],
+  ];
+  assert.deepEqual(introducerRoute(from, to, [from]), route([20, 60], [20, 100], [120, 100]));
+  assert.deepEqual(introducerRoute(from, to, [from], [], legs), route([40, 30], [120, 30], [120, 100]));
 });
 
 test("an introducer routes through a side gutter when cards block both L-turns", () => {

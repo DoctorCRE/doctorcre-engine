@@ -894,8 +894,8 @@ test('Every scope pill sits whole beside the count on a computer, slides to the 
       await selected.waitFor({ state: 'attached' });
       assert.match(await selected.evaluate(row => getComputedStyle(row).boxShadow), /inset/);
       assert.deepEqual(await selected.evaluate(row => [row, row.nextElementSibling].map(
-        neighbor => getComputedStyle(neighbor, '::before').opacity,
-      )), ['0', '0']);
+        neighbor => getComputedStyle(neighbor, '::before').backgroundColor.endsWith(', 0)'),
+      )), [true, true]);
     });
   }
 });

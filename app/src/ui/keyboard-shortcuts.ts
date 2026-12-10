@@ -177,24 +177,36 @@ export function mountSingleKeySetting(root: Document) {
   if (!win || !opening) return;
   const label = root.createElement("label");
   label.className = "setting-row";
+  const text = root.createElement("span");
+  text.className = "setting-text";
   const name = root.createElement("span");
   name.className = "setting-name";
+  name.id = "singleKeySettingName";
   name.textContent = "Single-key shortcuts";
+  const hint = root.createElement("span");
+  hint.className = "setting-hint";
+  hint.id = "singleKeySettingHint";
+  hint.textContent = "Letters such as J and K act alone · Applies on this device";
+  text.append(name, hint);
   const control = root.createElement("input");
   control.type = "checkbox";
   control.className = "setting-switch";
   control.setAttribute("role", "switch");
+  control.setAttribute("aria-labelledby", name.id);
+  control.setAttribute("aria-describedby", hint.id);
   control.checked = singleKeysEnabled(win);
   control.addEventListener("change", () => {
     try {
       win.localStorage.setItem(singleKeySetting, control.checked ? "on" : "off");
     } catch (error) {
       reportAppFailure("Could not save shortcut preference", error);
+      control.setAttribute("aria-labelledby", name.id);
+      control.setAttribute("aria-describedby", hint.id);
       control.checked = singleKeysEnabled(win);
     }
   });
-  label.append(name, control);
-  opening.append(label);
+  label.append(text, control);
+  opening.insertBefore(label, root.getElementById("openingPageMessage"));
 }
 
 function activateShortcut(root: ParentNode, selector: string): boolean {

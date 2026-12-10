@@ -520,7 +520,9 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
   }
   const listView = () => state.view === "list" || Boolean(state.filters.stage) || Boolean(phoneLeads?.matches);
   // The board's five lanes leave Nurture to List and the Stage filter, so the board counts only what it shows.
-  const viewLeads = shown => listView() ? shown : shown.filter(lead => LANE_STAGES.some(([key]) => key === normalizedStage(lead)));
+  const viewLeads = shown => (state.view === "list" || state.filters.stage)
+    ? shown
+    : shown.filter(lead => LANE_STAGES.some(([key]) => key === normalizedStage(lead)));
 
   function paintBoardRows(shown, { loading, resultsReady }) {
     const board = $("leadBoard");

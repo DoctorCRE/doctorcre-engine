@@ -3,6 +3,7 @@ import type { ELK, ElkExtendedEdge, ElkNode } from "elkjs/lib/elk.bundled.js";
 type RelationshipGraphNodeInput = { id: string; height?: number };
 type RelationshipGraphEdgeInput = { from: string; to: string; kind: string; via?: string | null };
 type RelationshipPoint = { x: number; y: number };
+type RelationshipLeg = [RelationshipPoint, RelationshipPoint];
 type RelationshipBox = RelationshipPoint & { w: number; h: number };
 type RelationshipEdgeRoute = { points: RelationshipPoint[]; mid: RelationshipPoint };
 type RelationshipGraphLayout = {
@@ -163,13 +164,41 @@ function introducerCandidates(from: RelationshipBox, to: RelationshipPoint): Can
   );
 }
 
+function onLeg(point: RelationshipPoint, [a, b]: RelationshipLeg): boolean {
+  return (
+    point.x >= Math.min(a.x, b.x) &&
+    point.x <= Math.max(a.x, b.x) &&
+    point.y >= Math.min(a.y, b.y) &&
+    point.y <= Math.max(a.y, b.y)
+  );
+}
+
+function overlapsLeg(a: RelationshipPoint, b: RelationshipPoint, [start, end]: RelationshipLeg): boolean {
+  const fixed = a.x === b.x ? "x" : "y";
+  if (start[fixed] !== a[fixed] || end[fixed] !== a[fixed]) return false;
+  const axis = fixed === "x" ? "y" : "x";
+  const low = Math.max(Math.min(a[axis], b[axis]), Math.min(start[axis], end[axis]));
+  const high = Math.min(Math.max(a[axis], b[axis]), Math.max(start[axis], end[axis]));
+  return high - low > 2;
+}
+
 export function introducerRoute(
   from: RelationshipBox,
   to: RelationshipPoint,
   boxes: readonly RelationshipBox[],
   heads: readonly RelationshipPoint[] = [],
+  legs: readonly RelationshipLeg[] = [],
+  targetLegs: readonly RelationshipLeg[] = legs,
 ): RelationshipPoint[] {
-  const candidates = introducerCandidates(from, to);
+  const landing = targetLegs.find(([a, b]) => segmentLength(a, b) > 0 && onLeg(to, [a, b]));
+  const candidates = introducerCandidates(from, to).filter(({ points }) => {
+    const approach = points.filter((point) => point.x !== to.x || point.y !== to.y).at(-1);
+    if (landing && approach && (landing[0].x === landing[1].x) === (approach.x === to.x)) return false;
+    return !points.slice(0, -1).some((a, index) => {
+      const b = points[index + 1];
+      return b && legs.some((leg) => overlapsLeg(a, b, leg));
+    });
+  });
   const others = boxes.filter((box) => !sameBox(box, from));
   const headBoxes = heads.map(({ x, y }) => ({
     x: x - HEAD_REACH,
@@ -253,7 +282,7 @@ function spreadPortsOnSide(
   if (lanes.length < 2) return;
   const low = box[axis] + 12;
   const high = boxEnd(box, axis) - 12;
-  const pitch = Math.min(14, (high - low) / (lanes.length - 1));
+  const pitch = Math.min(16, (high - low) / (lanes.length - 1));
   if (pitch <= 0) return;
   const first = lanes[0]?.position ?? low;
   const last = lanes.at(-1)?.position ?? high;
@@ -319,7 +348,7 @@ function spreadBendGroup(
     if (end <= cx) gapL = Math.max(gapL, end);
     if (box[axis] >= cx) gapR = Math.min(gapR, box[axis]);
   }
-  const pitch = Math.min(10, (gapR - gapL - 20) / (lanes.length - 1));
+  const pitch = Math.min(16, (gapR - gapL - 20) / (lanes.length - 1));
   if (pitch <= 0) return;
   const half = ((lanes.length - 1) * pitch) / 2;
   const center = Math.max(gapL + 10 + half, Math.min(gapR - 10 - half, cx));
@@ -395,17 +424,39 @@ function buildElkInput({
   nodeHeight: number;
   maxWidth: number;
   maxHeight: number;
-}): ElkNode {
+}): { graph: ElkNode; reversed: Set<string> } {
   const nodeIds = new Set(nodes.map((n) => n.id));
   const direction = maxWidth >= 520 ? "RIGHT" : "DOWN";
   // A wide map spends its width on longer links, so each arrow and its route read at a glance instead of as a stub.
   const betweenLayers = Math.round(Math.min(96, Math.max(48, maxWidth / 12)));
-  const elkEdges = edges.flatMap((edge, index) =>
-    nodeIds.has(edge.from) && nodeIds.has(edge.to) && edge.from !== edge.to
-      ? [{ id: `e${index}`, sources: [edge.from], targets: [edge.to] }]
-      : [],
+  const links = edges.flatMap(({ from, to }, index) =>
+    nodeIds.has(from) && nodeIds.has(to) && from !== to ? [{ id: `e${index}`, from, to }] : [],
   );
-  return {
+  const degrees = new Map(nodes.map(({ id }) => [id, 0]));
+  for (const { from, to } of links) {
+    degrees.set(from, (degrees.get(from) ?? 0) + 1);
+    degrees.set(to, (degrees.get(to) ?? 0) + 1);
+  }
+  let hub = "";
+  let degree = 0;
+  for (const [id, count] of degrees) {
+    if (count <= degree) continue;
+    hub = id;
+    degree = count;
+  }
+  // Wrapping a star can put every leaf back on the same side of its hub.
+  const aspectRatio =
+    degree > 2 && degree === links.length ? 3 : Math.max(1, Math.min(3, maxWidth / Math.max(240, maxHeight)));
+  const reversed = new Set<string>();
+  let incident = 0;
+  const elkEdges = links.map(({ id, from, to }) => {
+    if ((from === hub || to === hub) && ++incident % 2 === 0) {
+      reversed.add(id);
+      return { id, sources: [to], targets: [from] };
+    }
+    return { id, sources: [from], targets: [to] };
+  });
+  const graph: ElkNode = {
     id: "relationships-root",
     layoutOptions: {
       "elk.algorithm": "layered",
@@ -413,6 +464,7 @@ function buildElkInput({
       "elk.edgeRouting": "ORTHOGONAL",
       "elk.layered.crossingMinimization.strategy": "LAYER_SWEEP",
       "elk.layered.nodePlacement.strategy": "BRANDES_KOEPF",
+      "elk.layered.nodePlacement.bk.fixedAlignment": "BALANCED",
       "elk.layered.considerModelOrder.strategy": "NODES_AND_EDGES",
       "elk.separateConnectedComponents": "true",
       "elk.spacing.componentComponent": "48",
@@ -420,11 +472,12 @@ function buildElkInput({
       "elk.layered.spacing.nodeNodeBetweenLayers": String(betweenLayers),
       "elk.spacing.edgeNode": "24",
       "elk.layered.spacing.edgeNodeBetweenLayers": "22",
-      "elk.spacing.edgeEdge": "12",
-      "elk.layered.spacing.edgeEdgeBetweenLayers": "12",
+      "elk.spacing.edgeEdge": "16",
+      "elk.layered.spacing.edgeEdgeBetweenLayers": "16",
       "elk.padding": "[top=12,left=16,bottom=12,right=16]",
-      "elk.aspectRatio": String(Math.max(1, Math.min(3, maxWidth / Math.max(240, maxHeight)))),
+      "elk.aspectRatio": String(aspectRatio),
       "elk.layered.wrapping.strategy": "MULTI_EDGE",
+      "elk.layered.wrapping.multiEdge.improveWrappedEdges": "true",
       "elk.layered.wrapping.additionalEdgeSpacing": "16",
     },
     children: nodes.map((node) => ({
@@ -434,6 +487,7 @@ function buildElkInput({
     })),
     edges: elkEdges,
   };
+  return { graph, reversed };
 }
 
 export async function layoutRelationshipGraph({
@@ -463,7 +517,8 @@ export async function layoutRelationshipGraph({
   // The browser bundle exports the CommonJS constructor as its default.
   const Elk = bundled.default as unknown as typeof import("elkjs/lib/elk-api.js").default;
   elk ??= new Elk({ algorithms: ["layered"] });
-  const result = await elk.layout(buildElkInput({ nodes, edges, nodeWidth, nodeHeight, maxWidth, maxHeight }));
+  const { graph, reversed } = buildElkInput({ nodes, edges, nodeWidth, nodeHeight, maxWidth, maxHeight });
+  const result = await elk.layout(graph);
   const rawWidth = Math.ceil(result.width ?? nodeWidth + 48);
   const rawHeight = Math.ceil(result.height ?? nodeHeight + 48);
   const width = Math.max(rawWidth, maxWidth);
@@ -483,6 +538,7 @@ export async function layoutRelationshipGraph({
   const rawRoutes = new Map<string, RelationshipPoint[]>();
   for (const edge of result.edges ?? []) {
     const rawPoints = collectEdgePoints(edge);
+    if (reversed.has(edge.id)) rawPoints.reverse();
     if (rawPoints.length >= 2) {
       const points = rawPoints.map((pt) => ({
         x: Math.round((pt.x + offsetX) * 10) / 10,

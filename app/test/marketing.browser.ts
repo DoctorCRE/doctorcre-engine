@@ -1802,7 +1802,7 @@ test("a late answer for another week never replaces the week on screen", async (
   next.release();
   await settled;
   await nextFrames(page);
-  await band(page).getByText("Nov 30–Dec 6", { exact: true }).waitFor();
+  await band(page).getByText("Nov 30 – Dec 6", { exact: true }).waitFor();
   await card(page, /Example post 6 for/).waitFor();
   await reviewFilter(page).getByText("2 need approval", { exact: true }).waitFor();
 });
@@ -3463,6 +3463,10 @@ for (const theme of ["light", "dark"] as const)
       ];
       const page = await openMarketing(t, layout, engine, "view=list", [], theme);
       await reviewFilter(page).waitFor();
+      if (layout.hasTouch) {
+        await page.getByRole("link", { name: "New post" }).waitFor();
+        assert.equal(await page.locator(".app-shell-tools .quick-add-trigger:visible").count(), 0);
+      }
       const list = page.getByRole("navigation", { name: "Posts" });
       // A drafted post and a scheduled post whose latest text nobody approved both need approval.
       const needsApproval = list.getByText("Needs approval", { exact: true });

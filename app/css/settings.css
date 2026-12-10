@@ -23,8 +23,9 @@ body:has(#main.settings) #appMainSlot { overflow: auto; scroll-padding-block: va
 #appActionsSlot:has(> .settings-nav) { flex: 1; margin: 0; }
 #appSheet:has(.settings-nav) > .app-layout-tabbar { display: none; }
 #appLayout > #appSheet:has(.settings-nav) { grid-template-rows: var(--topbar-height) minmax(0, 1fr) 24px; }
-.settings-nav[data-layout-slot] { display: flex; flex: 1; align-items: center; gap: var(--space-1); min-inline-size: 0; overflow-x: auto; scrollbar-width: none; padding: 2px; }
-.settings-nav .v2-tab { flex: none; white-space: nowrap; scroll-margin-inline: var(--space-1); }
+.settings-nav[data-layout-slot] { display: flex; flex: 1; align-items: center; gap: 2px; min-inline-size: 0; overflow-x: auto; scrollbar-width: none; padding: 2px; scroll-snap-type: x proximity; }
+.settings-nav[data-layout-slot]:has(:focus-visible) { scroll-snap-type: none; }
+.settings-nav .v2-tab { flex: none; white-space: nowrap; scroll-margin-inline: var(--space-1); scroll-snap-align: start; }
 /* The links slide sideways and clip, so each draws its ring inside its own edge; this outranks the shell's outside ring. */
 #appActionsSlot > .settings-nav .v2-tab:focus-visible { outline-offset: -2px; }
 body:has(#dateReminderSettings:empty) .settings-nav a[href="#dateReminderSettings"],
@@ -196,12 +197,13 @@ label.setting-row { cursor: pointer; }
   #appTopbar:has(.settings-nav) { flex-wrap: wrap; row-gap: 0; padding-block-end: var(--space-1); }
   #appTopbar:has(.settings-nav) > .app-layout-title { line-height: var(--mobile-topbar-height); }
   .app-layout-main:has(> #main.settings) { padding-inline: var(--space-4); }
+  .settings #openOn { padding-block: var(--space-3); }
   /* The links' line runs under the pinned buttons too, so it takes the reserved room back as width. */
   #appActionsSlot:has(> .settings-nav) {
     flex-basis: calc(100% + var(--topbar-reserve) - var(--space-4));
     margin-inline-end: calc(var(--space-4) - var(--topbar-reserve));
   }
-  .settings-nav[data-layout-slot] { gap: 0; padding-inline: 0; scroll-snap-type: x proximity; font-size: var(--font-size-small); line-height: var(--line-height-small); }
-  .settings-nav .v2-tab { padding-inline: var(--space-2); scroll-snap-align: start; }
+  .settings-nav[data-layout-slot] { padding-inline: 0; font-size: var(--font-size-small); line-height: var(--line-height-small); }
+  .settings-nav .v2-tab { padding-inline: var(--space-2); }
   html:has(#main.settings) { scroll-padding-block-start: calc(var(--mobile-topbar-height) + var(--touch) + var(--space-2)); }
 }

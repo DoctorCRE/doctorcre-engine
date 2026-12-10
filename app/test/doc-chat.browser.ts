@@ -1728,8 +1728,7 @@ for (const [width, height] of [
           );
         } else {
           await expect(table).toHaveCount(0);
-          for (const section of comparisonSections.split("\n\n"))
-            await expect(turn.getByText(section, { exact: true })).toBeVisible();
+          await expect(turn.locator(".doc-chat__reply")).toHaveText(comparisonSections.split(/\n+/));
         }
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       }
@@ -3849,6 +3848,8 @@ test("Lead jobs share one Doc chat with independent answers, retry, and cancel",
   await queue.getByRole("button", { name: "Queue lead jobs" }).click();
   const rows = queue.getByRole("list", { name: "Job queue" }).getByRole("listitem");
   await expect(rows).toHaveCount(5);
+  const warning = rows.nth(0).locator(".doc-chat__job-state");
+  assert.match(await warning.evaluate((node) => getComputedStyle(node, "::before").maskImage), /data:image/);
   for (const [index, status] of ["Needs answer", "Ready", "Working", "Working", "Queued"].entries()) {
     await expect(rows.nth(index)).toContainText(`#${index + 1}`);
     await expect(rows.nth(index)).toContainText(status);
@@ -3872,14 +3873,13 @@ test("Lead jobs share one Doc chat with independent answers, retry, and cancel",
   await live.notice(answeredTurn.id);
   await expect(rows.nth(2)).toContainText("Failed", { timeout: 2500 });
   for (const [index, clip] of [
-    [0, "none"],
     [1, "circle"],
     [2, "polygon"],
-    [3, "none"],
   ] as const) {
     const state = rows.nth(index).locator(".doc-chat__job-state");
     assert.ok((await state.evaluate((node) => getComputedStyle(node, "::before").clipPath)).startsWith(clip));
   }
+  await expect(rows.nth(3).locator(".doc-chat__job-state .app-shell-icon")).toBeVisible();
 
   const composer = page.getByRole("textbox", { name: "Question for Doc" });
   await composer.fill("Check ordinary chat");

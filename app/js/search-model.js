@@ -360,11 +360,19 @@ export function usesLegacyRelationScope(kinds) {
 
 export function displaySearchGroups(payload, kinds = []) {
   if (payload?.schema_version !== "search.v1") {
-    return groupSearchResults(payload).flatMap(group => {
+    const groups = groupSearchResults(payload);
+    const dealsShown = !kinds.length || kinds.includes("deals");
+    const dealKey = row => row.id ?? [row.name, ...row.facts.map(fact => fact.value)].join("|");
+    const keysFor = id => (groups.find(group => group.id === id)?.rows ?? []).map(dealKey);
+    const listed = new Set(dealsShown ? keysFor("deals") : []);
+    const linked = new Set(dealsShown ? keysFor("deals_via_link") : []);
+    return groups.flatMap(group => {
       const relationNames = legacyRelationNames[group.id];
       if (relationNames && !kinds.includes(group.id)) return [];
-      const rows = group.rows.filter(row => !row.retired && !row.allRetired).map(row => ({
+      const rows = group.rows.filter(row => !row.retired && !row.allRetired
+        && (group.id !== "deals_via_link" || !listed.has(dealKey(row)))).map(row => ({
         ...row,
+        ...(group.id === "deals" && linked.has(dealKey(row)) && { scopes: ["deals", "deals_via_link"] }),
         ...(group.id === "leads" && row.refs[0] && { link: recordLink("leads", "lead", row.refs[0]) }),
         ...(group.id === "organizations" && { link: recordLink("relationships", "q", row.name) }),
       }));

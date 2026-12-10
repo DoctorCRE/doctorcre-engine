@@ -89,7 +89,7 @@ function markdownBlocks(text: string) {
     const content = item?.[2] ?? line;
     if (title?.[1] && title[2]) {
       current = { kind: "heading", key, marker: title[1], text: title[2] };
-    } else if (current?.kind === kind) {
+    } else if (current?.kind === kind && kind !== "paragraph") {
       current.lines.push({ key, text: content });
       continue;
     } else {
