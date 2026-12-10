@@ -493,3 +493,44 @@ test("an accepted offer and a titled meeting join the arc while month-old signal
 		"The deal is in the Touring phase with an accepted offer. Since 2026-03-03, the team met about the lease draft review and Example Landlord's offer was accepted.",
 	);
 });
+
+test("an untoured first property does not hide a later tour", () => {
+	const brief = buildDealSummaryBrief({
+		...quiet,
+		properties: [
+			{ name: "Example Annex", address: "100 Example Way", toured_at: null },
+			{
+				name: "Example Plaza",
+				address: "200 Example Way",
+				toured_at: "2026-03-02T18:00:00.000Z",
+			},
+		],
+	});
+	assert.equal(
+		brief?.narrative,
+		"The deal is in the Touring phase. On 2026-03-02, the team toured Example Plaza.",
+	);
+});
+
+test("a call-only or tour-only arc is synthesized even without a phase", () => {
+	const call = {
+		kind: "call",
+		summary: "Example rent review",
+		occurred_at: "2026-03-05 15:00:00+00",
+	};
+	const tour = {
+		name: "Example Plaza",
+		address: "200 Example Way",
+		toured_at: "2026-03-02T18:00:00.000Z",
+	};
+	for (const facts of [
+		{ ...quiet, activities: [call] },
+		{ ...quiet, phase_label: null, activities: [call] },
+		{ ...quiet, properties: [tour] },
+		{ ...quiet, phase_label: null, properties: [tour] },
+	]) {
+		const brief = buildDealSummaryBrief(facts);
+		assert.equal(brief?.source, "synthesized");
+		assert.match(brief?.narrative ?? "", /logged a call|toured Example Plaza/);
+	}
+});

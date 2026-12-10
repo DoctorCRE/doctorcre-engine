@@ -171,9 +171,12 @@ function beat(time: Text, subject: string, predicate: string): Beat | null {
 
 function latestBy<T>(rows: T[], time: (row: T) => Text) {
 	let best: T | null = null;
-	for (const row of rows)
-		if (!best || stamp(time(row)) > stamp(time(best))) best = row;
-	return best && !Number.isNaN(stamp(time(best))) ? best : null;
+	let bestAt = Number.NEGATIVE_INFINITY;
+	for (const row of rows) {
+		const at = stamp(time(row));
+		if (at > bestAt) [best, bestAt] = [row, at];
+	}
+	return best;
 }
 
 function listed(names: string[]) {
@@ -374,13 +377,14 @@ export function buildDealSummaryBrief(
 	const active = isActive(given);
 	const facts = active ? given : settled(given);
 	const state = standing(facts);
-	const synthesized = hasSignals(facts);
+	const arc = arcSentence(facts);
+	const synthesized = arc !== null || hasSignals(facts);
 	if (!state && !synthesized) return null;
 	const signal = headlineSignal(facts);
 	const headline = [state?.label, signal].filter(Boolean).join(" · ");
 	const narrative = [
 		standingSentence(facts, state?.clause ?? null),
-		arcSentence(facts),
+		arc,
 		forwardSentence(facts),
 	]
 		.filter(Boolean)
