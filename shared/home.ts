@@ -1,3 +1,5 @@
+import type { QuietContactKind } from "./leads.ts";
+
 type HomeInboxCapabilities = {
 	home_mark_drop: boolean;
 	home_proposal_drop: boolean;
@@ -29,6 +31,7 @@ export type HomeDashboard<Card extends HomeDashboardCard> =
 					cover?: { user_id: string; name: string } | null;
 					attention_sweep?: HomeAttentionSweep | null;
 					meeting_preps?: MeetingPrepBrief[];
+					quiet_follow_ups?: HomeQuietFollowUp[];
 			  }
 		);
 
@@ -37,6 +40,20 @@ type HomeAttentionSweep = {
 	label: string;
 	item_ids: string[];
 	item_count: number;
+};
+
+export type HomeQuietFollowUp = {
+	subject_type: "lead" | "vendor";
+	subject_id: string;
+	party_id: string;
+	name: string;
+	owner: string | null;
+	last_contact_on: string | null;
+	last_contact_kind: QuietContactKind | null;
+	last_contact_summary: string | null;
+	days_overdue: number;
+	due_on: string;
+	open_url: string;
 };
 
 // One upcoming meeting on one open deal, with what the partner should know walking in.

@@ -182,44 +182,6 @@ test('batch undo stays bound to its admitted batch', async ({page,context}) => {
   for (const spec of skips) assert.match(JSON.stringify(spec.tests[0].annotations), /needs designated test record/);
 });
 
-test('notification prerequisite waits for successful readiness and fails on feed errors', async t => {
-  const server = await startWorkerFixture({ routes:new Map([
-    ['/updates',{body:'<div id="feedState" data-state="pending"></div><ul id="feedList"></ul>',contentType:'text/html'}],
-    ['/doc-chats/test-answer',{body:'<div class="doc-message">Synthetic answer</div>',contentType:'text/html'}],
-  ]) });
-  t.after(() => server.close());
-  const directory = temporaryDirectory('doctorcre-walk-notification-', t);
-  writeFileSync(resolve(directory, 'notification.spec.ts'), `
-import { test } from ${JSON.stringify(resolve('tests/walks/privacy.ts'))};
-import ${JSON.stringify(resolve('tests/walks/11-WR-000620.spec.ts'))};
-test.beforeEach(async ({ page }) => {
-  await page.addInitScript(state => {
-    if (location.pathname !== '/updates') return;
-    document.addEventListener('DOMContentLoaded', () => setTimeout(() => {
-      document.querySelector('#feedList').innerHTML = state === 'ready' ? '<li>TEST answer <a href="/doc-chats/test-answer">Open answer</a></li>' : '';
-      document.querySelector('#feedState').dataset.state = state;
-    }, 200), { once: true });
-  }, process.env.WALK_NOTIFICATION_STATE);
-});`);
-  const config = resolve(directory, 'playwright.config.ts');
-  writeFileSync(config, `export default { testDir: '.', workers: 1, retries: 0, outputDir: './results', expect: { timeout: 1000 }, use: { baseURL: '${server.origin}', serviceWorkers: 'block' } };`);
-  for (const scenario of ['ready', 'empty', 'unavailable', 'refused', 'pending']) {
-    const result = await promisify(execFile)(process.execPath, [require.resolve('@playwright/test/cli'), 'test', '--config', config, '--reporter=json'], { timeout: 15_000, env: { ...process.env, WALK_NOTIFICATION_STATE: scenario } }).catch(error => error);
-    const report = JSON.parse(result.stdout);
-    if (scenario === 'ready') {
-      assert.equal(server.requests.filter(row => row.path === '/doc-chats/test-answer').length, 2, 'The delayed notification must open and reload its stored answer');
-      assert.equal(report.stats.skipped, 1);
-      assert.match(JSON.stringify(report.suites), /same stored request ID/);
-    } else if (scenario === 'empty') {
-      assert.equal(report.stats.skipped, 1);
-      assert.match(JSON.stringify(report.suites), /completed TEST Doc notification/);
-    } else {
-      assert.equal(report.stats.unexpected, 1, `${scenario} must fail instead of claiming the fixture is absent`);
-      assert.equal(report.stats.skipped, 0);
-    }
-  }
-});
-
 test('every mutating walk skips without a TEST fixture and sends zero writes', async t => {
   const methods = [];
   const empty = { ok: true, schema_version: 'home-inbox.v5', truncated: false, limit: 1000, working_collapsed: true, auto_settle_enabled: true, items: [] };

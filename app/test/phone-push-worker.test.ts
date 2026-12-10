@@ -122,7 +122,7 @@ test("malformed push and forged notification destination use the safe generic pa
   await w.event("notificationclick", {
     notification: { close() {}, data: { destination: "https://foreign.example/private" } },
   });
-  assert.deepEqual(w.opened, ["https://app.example.test/notifications.html"]);
+  assert.deepEqual([w.opened, w.focused], [[], ["home"]], "the generic notice focuses the open Home");
 });
 test("an Ask Doc answer notice opens its chat, or focuses the window already showing it", async () => {
   const chat = "00000000-0000-4000-8000-000000000101";
@@ -139,7 +139,7 @@ test("an Ask Doc answer notice opens its chat, or focuses the window already sho
   await forged.event("notificationclick", {
     notification: { close() {}, data: { destination: `/doc-chats?chat=${chat}&next=https://foreign.example` } },
   });
-  assert.deepEqual(forged.opened, ["https://app.example.test/notifications.html"]);
+  assert.deepEqual([forged.opened, forged.focused], [[], ["home"]], "the generic notice focuses the open Home");
 });
 test("worker update retires the previous shell cache and session invalidation clears caches", async () => {
   const w = worker();
@@ -192,7 +192,7 @@ test("a marketing inquiry notice shows fixed wording and opens only Leads", asyn
   }
   const forged = worker();
   await forged.event("notificationclick", { notification: { close() {}, data: { destination: "/leads?next=x" } } });
-  assert.deepEqual(forged.opened, ["https://app.example.test/notifications.html"]);
+  assert.deepEqual([forged.opened, forged.focused], [[], ["home"]], "the generic notice focuses the open Home");
 });
 
 test("an unknown notice stays generic", async () => {
@@ -200,7 +200,7 @@ test("an unknown notice stays generic", async () => {
   await w.event("push", { data: { json: () => ({ schema_version: "web-push.v1", notice: "sample_unknown" }) } });
   assert.equal(w.shown[0]?.options.body, "Open DoctorCRE to review.");
   await w.event("notificationclick", { notification: { close() {}, data: w.shown[0]?.options.data } });
-  assert.deepEqual(w.opened, ["https://app.example.test/notifications.html"]);
+  assert.deepEqual([w.opened, w.focused], [[], ["home"]], "the generic notice focuses the open Home");
 });
 
 test("the worker cancels stalled network requests and uses the existing offline responses", async () => {

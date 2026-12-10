@@ -89,13 +89,18 @@ test(
     await more.focus();
     await browser.keyboard.press("Enter");
     const after = await nodes();
-    expect(after).toHaveLength(24);
+    // Deals stay off the people map, so a page can end on a record whose only link waits on the next page.
+    expect(after.length).toBeGreaterThan(12);
+    expect(after.length).toBeLessThanOrEqual(24);
     expect(after.slice(0, 12)).toEqual(before);
     const active = await browser.evaluate(() => document.activeElement?.getAttribute("data-node") ?? null);
     expect(active).toBe(after[12] ?? "");
-    for (let page = 24; page < 90; page += 12) await more.click();
-    expect(await nodes()).toHaveLength(90);
+    const shown = () => browser.evaluate(() => !document.querySelector<HTMLElement>("#networkMore")?.hidden);
+    for (let page = 24; page < 90 && (await shown()); page += 12) await more.click();
     await expect(more).toBeHidden();
+    const drawn = await nodes();
+    expect(drawn.length).toBeGreaterThan(24);
+    expect(drawn.some((id) => id?.startsWith("deal:"))).toBe(false);
   },
 );
 
@@ -245,7 +250,7 @@ test("R1 Relationships reads top to bottom on a phone and a small touch screen",
     if (touch) expect(page.small, `${size} controls under 44×44`).toEqual([]);
     expect(page.unreachable, `${size} controls out of reach`).toEqual([]);
     expect(page.measured, size).toEqual(
-      expect.arrayContaining(["Map", "List", "Referrals", "Filter", "All", "Example Vendor 001"]),
+      expect.arrayContaining(["Network", "Deal Teams", "List", "Referrals", "Filter", "All", "Example Vendor 001"]),
     );
     await browser.locator("#networkFilter").click();
     await expect(browser.locator("#networkTerritory")).toBeVisible();

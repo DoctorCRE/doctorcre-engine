@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { expect } from "@playwright/test";
-import type { Page } from "playwright";
+import type { Locator, Page } from "playwright";
 import {
   card,
   comingUpDates,
@@ -87,7 +87,7 @@ for (const [width, height] of [
       await queue.getByRole("button", { name: /Email 1/ }).click();
       await expect(queue.getByRole("button", { name: /File the confirmation email/ })).toBeVisible();
       await expect(first).toHaveCount(0);
-      await queue.getByRole("button", { name: /Dates 2/ }).click();
+      await queue.getByRole("button", { name: /^Tasks/ }).click();
       await expect(queue.getByText("Date", { exact: true }).first()).toBeVisible();
       await expect(
         page.getByRole("region", { name: "Deal Board" }).getByRole("link", { name: /Site Selection/ }),
@@ -301,6 +301,10 @@ test("Home keeps Cover in the account menu and opens Reports from the sidebar", 
   await expect(page).toHaveURL(/view=charts/);
 });
 
+/** Tasks holds steps, meetings and dates together; a date row carries the Date label. */
+const dateRows = (moves: Locator) =>
+  moves.locator("[data-inbox-row]").filter({ has: moves.page().getByText("Date", { exact: true }) });
+
 test("Shared critical dates show proposals on Calendar and confirmed dates on Home", async (t) => {
   const proposed = {
     ...criticalDate(1, today),
@@ -329,9 +333,9 @@ test("Shared critical dates show proposals on Calendar and confirmed dates on Ho
 
   await t.test("Home lists only the confirmed date from that read", async () => {
     const comingUp = page.getByRole("region", { name: "Your Moves" });
-    await comingUp.getByRole("button", { name: "Dates 1" }).click();
+    await comingUp.getByRole("button", { name: /^Tasks/ }).click();
     await comingUp.getByRole("button", { name: /LOI expiry/ }).waitFor();
-    assert.equal(await comingUp.locator("[data-inbox-row]").count(), 1);
+    assert.equal(await dateRows(comingUp).count(), 1);
     assert.equal(await comingUp.getByText("Option window").count(), 0);
     assert.equal(await comingUp.getByText("Earnout").count(), 0);
   });
@@ -372,9 +376,9 @@ test("Shared critical dates show proposals on Calendar and confirmed dates on Ho
     await page.goto(`${new URL(page.url()).origin}/?mode=live`);
     await waitForHome(page);
     const comingUp = page.getByRole("region", { name: "Your Moves" });
-    await comingUp.getByRole("button", { name: "Dates 1" }).click();
+    await comingUp.getByRole("button", { name: /^Tasks/ }).click();
     await comingUp.getByRole("button", { name: /Lease expiration/ }).waitFor();
-    assert.equal(await comingUp.locator("[data-inbox-row]").count(), 1);
+    assert.equal(await dateRows(comingUp).count(), 1);
   });
 });
 
@@ -390,7 +394,8 @@ test("The critical-date and schedule reads remain available when the move read f
     page.getByRole("alert").getByRole("heading", { name: "Reminders and Inbox unavailable", exact: true }),
   ).toBeVisible();
   const moves = page.getByRole("region", { name: "Your Moves", exact: true });
-  await expect(moves.getByRole("button", { name: "Dates 2", exact: true })).toBeVisible();
+  await moves.getByRole("button", { name: /^Tasks/ }).click();
+  await expect(dateRows(moves)).toHaveCount(2);
   await expect(
     page.getByRole("region", { name: "Today's Schedule" }).locator("summary").getByText(sampleMeeting.title),
   ).toBeVisible();

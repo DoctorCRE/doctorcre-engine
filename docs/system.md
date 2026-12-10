@@ -24,7 +24,7 @@ Use the [local check](../README.md#local-check-with-docker) and [App setup](../a
 
 The App and Engine release from one checked source. Keep compatibility with the preceding App during the Engine-first release. If a release stops between the two, verify the live pair before continuing. A Durable Object migration failure requires a forward fix. Check the exact deployed Engine and App versions and the user behavior the change affects.
 
-The App's `/status` remains ungated for release checks. Partners can open the same read from the account menu's Status link in Settings, showing build, environment, publication and check times. Retired `/calls` and `/calls.html` addresses go to Deals; old tour addresses go to Deals or the named deal's Tours tab; `/deal-workflow` goes to Knowledge's Workflow playbook and preserves `deal`.
+The App's `/status` remains ungated for release checks. Partners can open the same read from the account menu's Status link in Settings, showing build, environment, publication and check times. Retired `/calls` and `/calls.html` addresses go to Deals; `/updates`, `/notifications` and `/notifications.html` go to Home; old tour addresses go to Deals or the named deal's Tours tab; `/deal-workflow` goes to Knowledge's Workflow playbook and preserves `deal`.
 
 <a name="the-switch-plan"></a>
 
@@ -43,5 +43,5 @@ The coordinator reports unresolved owner choices on the private roadmap. Use the
 - [Brokerage vocabulary](glossary.md) and [business record boundaries](new-database.md).
 - [Partner devices](../schema/add-partner-push-devices.sql) and [deal workflow guidance](../schema/add-deal-workflow-playbook.sql).
 - [Database drawings](database/README.md), [schema](../schema/next.sql) and [decisions](decisions.md).
-- [Screen design principles](design-principles.md) and briefs for [Home](screens/home-inbox.md), [Updates](screens/updates.md), [Deals](screens/deals.md), [Calendar](screens/calendar.md), [Clients](screens/clients.md), [Leads](screens/leads.md), [Vendors](screens/vendors.md), [Relationships](screens/relationships.md), [Invoices](screens/invoices.md), [Search](screens/search.md), [Doc](screens/doc.md), [Knowledge](screens/knowledge.md), [Marketing](screens/marketing.md) and [Settings](screens/settings.md).
+- [Screen design principles](design-principles.md) and briefs for [Home](screens/home-inbox.md), [Deals](screens/deals.md), [Calendar](screens/calendar.md), [Clients](screens/clients.md), [Leads](screens/leads.md), [Vendors](screens/vendors.md), [Relationships](screens/relationships.md), [Invoices](screens/invoices.md), [Search](screens/search.md), [Doc](screens/doc.md), [Knowledge](screens/knowledge.md), [Marketing](screens/marketing.md) and [Settings](screens/settings.md).
 - [Industry and company knowledge](knowledge/README.md) and [the brokerage ontology](ontology/model.md).

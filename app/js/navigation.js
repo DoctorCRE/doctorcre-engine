@@ -63,7 +63,6 @@ const destinationIcons = {
   "/knowledge": "M12 5v15M3 4h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5v15h-5a4 4 0 0 0-4 2 4 4 0 0 0-4-2H3z",
   "/reports": "M4 4v16h16M8 16v-3m5 3V9m5 7V6",
   "/territory-radar": "M12 12l7-7M21 12a9 9 0 1 1-9-9m5 9a5 5 0 1 1-5-5m0 5h.01",
-  "/updates": "M18 8a6 6 0 0 0-12 0c0 6-1 7-3 9h18c-2-2-3-3-3-9m-8 12a2 2 0 0 0 4 0",
 };
 
 const calendarDigits = [
@@ -94,8 +93,6 @@ const accountIcons = {
 };
 
 function link({ el, svg, text = String }, { label, href }, current, surface) {
-  const badge = surface === "desktop" && href === "/updates"
-    ? el("span", { class: "nav-badge v2-count v2-count--unread", id: "navUnreadBadge", hidden: "" }) : null;
   const calendarDay = href === "/calendar" ? svg("path", { class: "app-shell-calendar-day", "data-calendar-day": "", d: "" }) : null;
   return el("a", {
     class: surface === "phone" ? "app-phone-tab v2-phone-tab" : "app-shell-nav-row",
@@ -107,8 +104,7 @@ function link({ el, svg, text = String }, { label, href }, current, surface) {
     "aria-current": href === current ? "page" : null,
   },
   el("span", { class: "app-shell-nav-mark" }, icon(svg, destinationIcons[href], calendarDay)),
-  el("span", { class: "app-shell-nav-label" }, text(label)),
-  badge);
+  el("span", { class: "app-shell-nav-label" }, text(label)));
 }
 
 function groupedNavigation(api, current, surface, items) {

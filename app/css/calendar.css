@@ -149,10 +149,16 @@
   font-size: var(--font-size-small);
   line-height: var(--line-height-small);
 }
-@container (max-width: 880px) { .cal-chip-time { display: none; } }
+/* A narrow month gives the title the width: the time goes first, then the chip's spacing. The glyph stays, since its shape tells kinds apart without color. */
+@container (max-width: 880px) {
+  .cal-chip-time { display: none; }
+  .cal-chip { gap: 2px; padding-inline: var(--space-1); }
+}
 @container (max-width: 700px) {
   .cal-more-word { display: none; }
   .cal-more::before { content: "+"; }
+  .cal-day-open.v2-day { padding-inline: 2px; }
+  .cal-chip { padding-inline: 3px; }
 }
 
 /* List: the week's seven dates over its agenda. */

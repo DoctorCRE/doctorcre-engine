@@ -149,7 +149,6 @@ const drawnPagesWithoutToday = [
   "/clients",
   "/leads",
   "/vendors",
-  "/updates",
   "/settings",
   "/doc-chats",
   "/relationships",

@@ -30,106 +30,14 @@ async function open(t, { viewport = viewports[0], reducedMotion = 'no-preference
   return { page, errors };
 }
 
-const CHAT = '22222222-2222-4222-8222-222222222222';
-const updatesHooks = `
-c.notificationFeed=async()=>({ok:true,unread_count:3,quiet_now:false,notifications:[
-  {id:'11111111-1111-4111-8111-111111111111',severity:'action_required',reason:'Synthetic deal needs a reply',subject_type:'deal',subject_ref:'D-DEMO-123',deep_link:'/deals?id=synthetic-deal',created_at:'2026-10-12T14:20:00Z',read_at:null,delivery:[],quiet_suppressed:false},
-  {id:'33333333-3333-4333-8333-333333333333',severity:'failure',reason:'Synthetic signal failed',subject_type:'internal_kind',subject_ref:'raw-reference',deep_link:'/signals/synthetic-signal',created_at:'2026-10-12T13:05:00Z',read_at:null,delivery:[],quiet_suppressed:false},
-  {id:'44444444-4444-4444-8444-444444444444',severity:'action_required',reason:'Synthetic chat waiting',subject_type:'doc_conversation',subject_ref:'${CHAT}',deep_link:'/doc-conversations/${CHAT}',created_at:'2026-10-12T12:00:00Z',read_at:null,delivery:[],quiet_suppressed:false}]});
-c.getChanges=async cursor=>cursor==='synthetic-cursor'?{ok:true,cursor:'synthetic-cursor',events:[]}:{ok:true,cursor:'synthetic-cursor',events:[
-  {actor:'joe',verb:'set-next-step',subject_type:'deal',subject_id:'synthetic-record-id',recorded_at:'2026-10-12T14:00:00Z'},
-  {actor:'f00dfeed-0000-4000-8000-000000000001',verb:'patch-deal-field',field:'phase',subject_type:'deal',subject_id:'synthetic-record-two',recorded_at:'2026-10-12T14:10:00Z'}]};
+const settingsHooks = `
 const pref=await c.notificationPreferences();
 await c.setNotificationPreference({idempotency_key:'synthetic-pref-seed',base_version:pref.version,device_opt_in:true,quiet_hours_start:'22:00',quiet_hours_end:'07:30',timezone:'UTC'});
 window.prefWrites=[];const write=c.setNotificationPreference;c.setNotificationPreference=async args=>{window.prefWrites.push(args);return write(args);};
 `;
 
-const visibleText = locator => locator.evaluate(node => {
-  const copy = node.cloneNode(true);
-  copy.querySelectorAll('details').forEach(details => details.remove());
-  return copy.textContent;
-});
-
-for (const viewport of viewports) test(`V1 audit 15/21/25b: Updates uses human labels, Details, contextual help and AM/PM at ${viewport.width}px`, async t => {
-  const { page, errors } = await open(t, { viewport, hooks: updatesHooks });
-  await page.goto(origin + '/updates', { waitUntil: 'domcontentloaded' });
-  const cards = page.locator('#feedList > .update-row[data-row]');
-  await settles(async () => assert.equal(await cards.count(), 3));
-  // Each row is one button; its record link, details and actions open in the reading pane beside it (a sheet on a phone).
-  const pane = page.locator('#updatePane');
-  const actions = page.locator('#updatePaneActions');
-  const openRow = async row => {
-    if (await pane.evaluate(node => node.matches(':modal'))) await page.locator('#closeUpdatePane').click();
-    await row.locator('.row-toggle').click();
-    await page.locator('#updatePaneTitle').filter({ hasText: await row.locator('.row-toggle').textContent() }).waitFor();
-  };
-  const rawReference = /D-DEMO-123|raw-reference|internal_kind|synthetic-signal|doc_conversation|\/deals|\/doc-|[0-9a-f]{8}-[0-9a-f]{4}-/;
-
-  // Finding 15: a human record label and action; the kind, reference and route sit in collapsed Details.
-  const deal = cards.nth(0);
-  assert.equal(await deal.locator('.note-subject').textContent(), 'Deal');
-  await openRow(deal);
-  const link = actions.locator('a');
-  assert.equal(await link.textContent(), 'Open deal');
-  assert.equal(await link.getAttribute('href'), '/deals?id=synthetic-deal');
-  assert.equal(await link.getAttribute('target'), '_blank');
-  assert.equal(await link.getAttribute('rel'), 'noopener');
-  assert.doesNotMatch(await visibleText(pane), rawReference);
-  const details = pane.locator('details.record-details');
-  assert.equal(await details.evaluate(node => node.open), false);
-  assert.equal(await details.locator('dd').first().isVisible(), false);
-  await details.locator('summary').click();
-  assert.equal(await details.evaluate(node => node.open), true);
-  assert.match(await details.textContent(), /D-DEMO-123/);
-  assert.match(await details.textContent(), /\/deals\?id=synthetic-deal/);
-  const signal = cards.nth(1);
-  assert.equal(await signal.locator('.note-subject').textContent(), 'Record');
-  await openRow(signal);
-  assert.equal(await actions.locator('a').count(), 0);
-  assert.equal(await pane.locator('.note-link').textContent(), 'Record unavailable in this app');
-  assert.doesNotMatch(await visibleText(pane), rawReference);
-  const chat = cards.nth(2);
-  assert.equal(await chat.locator('.note-subject').textContent(), 'Doc conversation');
-  await openRow(chat);
-  assert.equal(await actions.locator('a').textContent(), 'Open conversation');
-  assert.equal(await actions.locator('a').getAttribute('href'), `/doc-chats?id=${CHAT}`);
-  assert.doesNotMatch(await visibleText(pane), rawReference);
-  for (let i = 0; i < 3; i++) {
-    const text = await visibleText(cards.nth(i));
-    assert.doesNotMatch(text, rawReference);
-    assert.match(text, /\d:\d\d (AM|PM)/);
-  }
-
-  // Activity names people and actions; identifiers and operation codes live in Details.
-  if (await pane.evaluate(node => node.matches(':modal'))) await page.locator('#closeUpdatePane').click();
-  await page.locator('[data-updates-view="activity"]').click();
-  const activity = page.locator('#activityList > .update-row[data-row]');
-  await settles(async () => assert.equal(await activity.count(), 2));
-  assert.equal(await activity.nth(0).locator('h3').textContent(), 'Deal · Phase');
-  assert.equal(await activity.nth(1).locator('h3').textContent(), 'Deal · Set next step');
-  for (let i = 0; i < 2; i++) assert.doesNotMatch(await visibleText(activity.nth(i)), /f00dfeed|synthetic-record|patch-deal-field|set-next-step/);
-  await openRow(activity.nth(0));
-  assert.doesNotMatch(await visibleText(pane), /f00dfeed|synthetic-record|patch-deal-field/);
-  await pane.locator('summary').click();
-  assert.match(await pane.locator('details').textContent(), /f00dfeed-0000-4000-8000-000000000001[\s\S]*patch-deal-field/);
-
-  // Finding 21: no exposure card heading without a body.
-  assert.equal(await page.locator('[data-section="exposure"], #exposureStatement, #exposureTitle').count(), 0);
-  for (const heading of await page.locator('main h2').all()) assert.notEqual((await heading.textContent()).trim(), '');
-
-  // Updates shows no guidance text, collapsed or not.
-  assert.equal(await page.locator('#vocabularyLine, #quietHoursEffect, #quietHoursScope, #activityBlock > p.caption, details.context-help').count(), 0);
-
-  // Acknowledging is summarized without the notification identifier.
-  if (await pane.evaluate(node => node.matches(':modal'))) await page.locator('#closeUpdatePane').click();
-  await page.locator('[data-updates-view="all"]').click();
-  await settles(async () => assert.equal(await cards.count(), 3));
-  await openRow(cards.nth(0));
-  await actions.locator('[data-ack]').click();
-  const summaries = () => page.locator('#receiptDock .receipt b').allTextContents();
-  await settles(async () => assert.ok((await summaries()).includes('Acknowledge notification')));
-  for (const summary of await summaries()) assert.doesNotMatch(summary, /version|[0-9a-f]{8}-[0-9a-f]{4}-/i);
-
+for (const viewport of viewports) test(`V1 audit 25b: Settings reads and saves quiet hours in AM/PM at ${viewport.width}px`, async t => {
+  const { page, errors } = await open(t, { viewport, hooks: settingsHooks });
   // Quiet hours read and summarize in AM/PM on Settings; the version is not shown.
   await page.goto(origin + '/settings', { waitUntil: 'domcontentloaded' });
   await settles(async () => assert.equal(await page.locator('#quietStart').inputValue(), '10:00 PM'));

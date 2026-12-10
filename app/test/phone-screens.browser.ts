@@ -49,13 +49,6 @@ for (const width of PHONES) {
     assert.deepEqual(await cutText(page, ".cal-chip, .cal-chip-label"), [], "no meeting name is cut off");
   });
 
-  test(`Updates shows each whole title on a phone ${width} wide`, async (t) => {
-    const page = await open(t, width, 844);
-    await page.goto(`${server.origin}/updates`);
-    await page.locator("#feedList .row-toggle").first().waitFor();
-    assert.deepEqual(await cutText(page, "#feedList .row-toggle"), [], "no update title is cut off");
-  });
-
   test(`a national account's deal search shows its whole hint on a phone ${width} wide`, async (t) => {
     const page = await open(t, width, 844);
     await page.goto(`${server.origin}/deals?view=national`);

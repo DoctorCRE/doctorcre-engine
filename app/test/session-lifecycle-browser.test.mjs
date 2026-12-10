@@ -98,7 +98,7 @@ test('S1 browser: denied later Doc Chat page clears the view and retires previou
 });
 test('S1 browser: Back reloads private pages once and checks the current session', async t => {
  const app = await open(t);
- for (const path of ['/', '/deals', '/leads', '/clients', '/doc-chats', '/updates']) {
+ for (const path of ['/', '/deals', '/leads', '/clients', '/doc-chats', '/settings']) {
   await app.page.goto(`${app.origin}${path}?mode=live`);
   await app.page.waitForFunction(() => document.querySelector('#selfAvatarName')?.textContent === 'Joe');
   const url = app.page.url();

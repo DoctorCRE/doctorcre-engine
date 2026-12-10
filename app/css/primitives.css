@@ -309,6 +309,8 @@ body:has(a[href="/marketing"][aria-current="page"]) { --pane-width: 432px; }
 }
 .v2-pane-band { min-block-size: 40px; border-block-end: 1px solid var(--line-1); }
 .v2-pane-band > :first-child { margin-inline-end: auto; }
+/* Without the Details and Doc switch the header holds only controls, and they sit at the trailing edge. */
+.v2-pane-band--controls > :first-child { margin-inline: auto 0; }
 .v2-pane-body { min-block-size: 0; overflow: auto; padding: var(--space-4) var(--space-5); }
 .v2-pane-actions { padding-block: var(--space-3); border-block-start: 1px solid var(--line-1); }
 .v2-pane-actions:is(:empty, [hidden]) { display: none; }

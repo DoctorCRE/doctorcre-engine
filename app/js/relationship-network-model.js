@@ -340,3 +340,62 @@ export function arrowheadEnds(ends, clearance = 14) {
     return !crowded;
   });
 }
+
+/** The Network view is people only: deals and the links that end on them stay out of the map. */
+export function peopleNetwork(snapshot) {
+  const ids = new Set(snapshot.nodes.filter((node) => node.kind !== "deal").map((node) => node.id));
+  return {
+    ...snapshot,
+    nodes: snapshot.nodes.filter((node) => ids.has(node.id)),
+    edges: snapshot.edges.filter((edge) => participants(edge).every((id) => ids.has(id))),
+  };
+}
+
+const INTRODUCTIONS = new Set(["introduced", "intro", "referred", "referral"]);
+
+/** The deals that have people on them, the most people first. */
+export function teamDeals(snapshot) {
+  const people = new Map(snapshot.nodes.filter((node) => node.kind === "deal").map((deal) => [deal.id, new Set()]));
+  for (const { from, to } of snapshot.edges) {
+    if (people.has(from) && !people.has(to)) people.get(from).add(to);
+    if (people.has(to) && !people.has(from)) people.get(to).add(from);
+  }
+  return snapshot.nodes
+    .filter((node) => people.get(node.id)?.size)
+    .sort((a, b) => people.get(b.id).size - people.get(a.id).size || compareNames(a, b));
+}
+
+/**
+ * One deal's team: the client at the centre, beside them the partner who brought the deal (or else who introduced the
+ * client), then everyone else linked to the deal. Its only links are the partner's introductions, so other deals and
+ * unrelated people stay out.
+ */
+export function dealTeam(snapshot, dealId) {
+  const nodesById = new Map(snapshot.nodes.map((node) => [node.id, node]));
+  if (nodesById.get(dealId)?.kind !== "deal") return null;
+  const person = (id) => nodesById.has(id) && nodesById.get(id).kind !== "deal";
+  const onDeal = snapshot.edges.filter((edge) => [edge.from, edge.to].includes(dealId));
+  const other = (edge) => (edge.from === dealId ? edge.to : edge.from);
+  const team = new Set(onDeal.map(other).filter(person));
+  const client = onDeal.find((edge) => edge.kind === "client_deal" && person(other(edge)));
+  const clientId = client && other(client);
+  const partnerId =
+    onDeal.find((edge) => INTRODUCTIONS.has(edge.kind) && edge.to === dealId && person(edge.from) && edge.from !== clientId)?.from ??
+    snapshot.edges.find((edge) => INTRODUCTIONS.has(edge.kind) && edge.to === clientId && person(edge.from))?.from;
+  if (partnerId) team.add(partnerId);
+  const edges = snapshot.edges
+    .filter((edge) => edge.from === partnerId && INTRODUCTIONS.has(edge.kind) && team.has(edge.to))
+    .sort(compareIds);
+  const introduced = new Set(edges.map((edge) => edge.to));
+  const members = [...team]
+    .filter((id) => id !== clientId && id !== partnerId)
+    .map((id) => nodesById.get(id))
+    .sort((a, b) => Number(introduced.has(b.id)) - Number(introduced.has(a.id)) || compareNames(a, b));
+  return {
+    deal: nodesById.get(dealId),
+    client: clientId ? nodesById.get(clientId) : null,
+    partner: partnerId ? nodesById.get(partnerId) : null,
+    members,
+    edges,
+  };
+}

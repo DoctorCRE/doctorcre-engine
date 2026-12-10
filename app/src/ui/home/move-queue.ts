@@ -1,3 +1,4 @@
+import type { HomeQuietFollowUp } from "../../../../shared/home.ts";
 import type { Status } from "../primitives/tag.ts";
 import { isEmailItem, queueTagForItem } from "./bento.ts";
 import type { CriticalDate } from "./deal-tiles.ts";
@@ -5,12 +6,13 @@ import type { HomeTileName, InboxItem } from "./inbox.tsx";
 import type { MeetingRead } from "./meetings.tsx";
 import { cardKey, lateDays, tileOf } from "./sections.tsx";
 
-export type MoveFilter = "all" | "email" | "steps" | "dates";
+export type MoveFilter = "all" | "email" | "tasks";
 
 type MoveSource =
   | { kind: "item"; item: InboxItem }
   | { kind: "date"; date: CriticalDate }
-  | { kind: "meeting"; meeting: MeetingRead["reviews"][number] };
+  | { kind: "meeting"; meeting: MeetingRead["reviews"][number] }
+  | { kind: "quiet"; quiet: HomeQuietFollowUp };
 
 export type HomeMove = MoveSource & {
   id: string;
@@ -49,6 +51,7 @@ export function queueMoves(
   tiles: Readonly<Record<HomeTileName, readonly InboxItem[]>>,
   dates: readonly CriticalDate[],
   meetings: readonly MeetingRead["reviews"][number][],
+  quiet: readonly HomeQuietFollowUp[],
   today: string,
   partner: string,
 ): HomeMove[] {
@@ -82,7 +85,7 @@ export function queueMoves(
           : email
             ? "info"
             : undefined,
-      filter: email ? "email" : "steps",
+      filter: email ? "email" : "tasks",
       group,
       due: groupDue(group, dueText(item.due_on, today, late)),
     };
@@ -96,7 +99,7 @@ export function queueMoves(
       record: date.dealName,
       category: "Date",
       status: "warn",
-      filter: "dates",
+      filter: "tasks",
       group: date.day === today ? "Today" : "This week",
       due: dueText(date.day, today, 0),
     }),
@@ -110,12 +113,27 @@ export function queueMoves(
       record: typeof meeting.context_label === "string" ? meeting.context_label : null,
       category: "Meeting",
       status: undefined,
-      filter: "steps",
+      filter: "tasks",
       group: "Today",
       due: "Today",
     }),
   );
-  const moves = [...items, ...meetingMoves, ...dateMoves];
+  const quietMoves = quiet.map((contact): HomeMove => {
+    const group = itemGroup(false, contact.days_overdue, contact.due_on, today);
+    return {
+      kind: "quiet",
+      quiet: contact,
+      id: `quiet:${contact.subject_type}:${contact.subject_id}`,
+      title: `You should follow up with ${contact.name}, it's been a while`,
+      record: null,
+      category: contact.subject_type === "lead" ? "Lead" : "Vendor",
+      status: undefined,
+      filter: "tasks",
+      group,
+      due: groupDue(group, dueText(contact.due_on, today, contact.days_overdue)),
+    };
+  });
+  const moves = [...items, ...meetingMoves, ...dateMoves, ...quietMoves];
   return moveGroups.flatMap((group) => moves.filter((move) => move.group === group));
 }
 

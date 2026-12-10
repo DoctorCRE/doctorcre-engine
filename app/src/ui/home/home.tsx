@@ -12,6 +12,7 @@ import {
 } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Link, Route, Routes, useLocation, useNavigate, useParams } from "react-router";
+import type { HomeQuietFollowUp } from "../../../../shared/home.ts";
 import { showToast } from "../../../js/toast.js";
 import { TOUCH_LAYOUT } from "../../../js/touch-layout.js";
 import type { DocLinkRequest } from "../doc-link";
@@ -115,6 +116,7 @@ const liveTileKeys = [
   ["home-coming-up"],
 ] as const;
 const EMPTY_ITEMS: readonly InboxItem[] = [];
+const EMPTY_QUIET: readonly HomeQuietFollowUp[] = [];
 const UNDO_MS = 5_000;
 const cardDate = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", dateStyle: "medium" });
 const thisYearDate = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric" });
@@ -471,7 +473,23 @@ function PartnerAskCard({
   );
 }
 
+const contactKind = { meeting: "Meeting", call: "Call", email: "Email" } as const;
+
+function quietRecord({ quiet, due, group }: Extract<HomeMove, { kind: "quiet" }>) {
+  const kind = quiet.last_contact_kind && contactKind[quiet.last_contact_kind];
+  const last = quiet.last_contact_on
+    ? [cardDate.format(new Date(quiet.last_contact_on)), kind].filter(Boolean).join(" · ")
+    : "None on record";
+  const facts = [
+    { label: "Last contact", value: last },
+    { label: "Summary", value: quiet.last_contact_summary },
+    { label: "Due", value: due, late: group === "Overdue" },
+  ].flatMap(({ label, value, late }) => (value ? [{ label, value, ...(late && { tone: "danger" as const }) }] : []));
+  return { facts, openHref: quiet.open_url };
+}
+
 function moveRecord(move: HomeMove) {
+  if (move.kind === "quiet") return quietRecord(move);
   const item = move.kind === "item" ? move.item : null;
   const dates = move.kind === "date" ? move.date.day : item?.due_on;
   const exact = item && (item.knowledgeReviewUrl ?? recordRoutes.checklist(item) ?? recordRoutes.source(item));
@@ -607,6 +625,7 @@ function Inbox({
     setNotice(message);
   }, []);
   const meetingOutcomes = useMeetingOutcomes(meetings.data, meetingDay, handledMeetings);
+  const quietFollowUps = (query.data && "quiet_follow_ups" in query.data && query.data.quiet_follow_ups) || EMPTY_QUIET;
   const queueKnown = !query.isPending && !query.isError && !meetings.isPending && !meetings.isError;
   const scheduleModalRows = useMeetingRows(meetings.data, scheduleDay);
   useEffect(() => {
@@ -674,7 +693,7 @@ function Inbox({
     }
     const rows = dashboardCards(cache.getQueryData<Snapshot>(queryKey)?.items ?? [], meetingDay);
     if (redesigned) {
-      const live = queueMoves(rows, comingUpDates.rows, meetingOutcomes, meetingDay, partner).filter(
+      const live = queueMoves(rows, comingUpDates.rows, meetingOutcomes, quietFollowUps, meetingDay, partner).filter(
         (move) => moveMatches(move, filter) && (waitingOpen || move.group !== "Waiting"),
       );
       const kept = live.find(
@@ -1229,7 +1248,7 @@ function Inbox({
   };
   const homeLoaded = query.data != null;
   useHomeTabBadge(home, homeLoaded ? tiles.reminders.length + tiles.inbox.length : null);
-  const moves = queueMoves(drawn, comingUpDates.rows, meetingOutcomes, meetingDay, partner);
+  const moves = queueMoves(drawn, comingUpDates.rows, meetingOutcomes, quietFollowUps, meetingDay, partner);
   const filteredMoves = moves.filter((move) => moveMatches(move, filter));
   const visibleMoves = filteredMoves.filter((move) => waitingOpen || move.group !== "Waiting");
   const chosenMove = visibleMoves.find(({ id }) => id === moveId) ?? visibleMoves[0];
@@ -2248,8 +2267,7 @@ function Inbox({
                   [
                     ["all", "All"],
                     ["email", "Email"],
-                    ["steps", "Steps"],
-                    ["dates", "Dates"],
+                    ["tasks", "Tasks"],
                   ] as const
                 ).map(([value, label]) => (
                   <button

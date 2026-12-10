@@ -57,7 +57,6 @@
 			"tests/regressions/spatial-overflow.e2e.ts": 64340,
 			"tests/regressions/spatial-parity.e2e.ts": 16180,
 			"tests/regressions/spatial-surfaces.e2e.ts": 75940,
-			"tests/regressions/updates-spatial.e2e.ts": 147290,
 			"tests/regressions/vendors-category-spatial.e2e.ts": 202350,
 			"tests/regressions/vendors-overview-spatial.e2e.ts": 75690,
 			"tests/regressions/visual-baselines.e2e.ts": 22310
@@ -118,7 +117,6 @@
 			"tests/regressions/spatial-overflow.e2e.ts": 55970,
 			"tests/regressions/spatial-parity.e2e.ts": 14800,
 			"tests/regressions/spatial-surfaces.e2e.ts": 72550,
-			"tests/regressions/updates-spatial.e2e.ts": 138340,
 			"tests/regressions/vendors-category-spatial.e2e.ts": 154870,
 			"tests/regressions/vendors-overview-spatial.e2e.ts": 65340,
 			"tests/regressions/visual-baselines.e2e.ts": 22180
@@ -169,7 +167,6 @@
 			"tests/regressions/spatial-overflow.e2e.ts": 43510,
 			"tests/regressions/spatial-parity.e2e.ts": 9870,
 			"tests/regressions/spatial-surfaces.e2e.ts": 53290,
-			"tests/regressions/updates-spatial.e2e.ts": 54300,
 			"tests/regressions/vendors-category-spatial.e2e.ts": 51920,
 			"tests/regressions/vendors-overview-spatial.e2e.ts": 43840,
 			"tests/regressions/visual-baselines.e2e.ts": 9110
@@ -220,7 +217,6 @@
 			"tests/regressions/spatial-overflow.e2e.ts": 26810,
 			"tests/regressions/spatial-parity.e2e.ts": 7320,
 			"tests/regressions/spatial-surfaces.e2e.ts": 30670,
-			"tests/regressions/updates-spatial.e2e.ts": 49980,
 			"tests/regressions/vendors-category-spatial.e2e.ts": 55100,
 			"tests/regressions/vendors-overview-spatial.e2e.ts": 40050,
 			"tests/regressions/visual-baselines.e2e.ts": 8960

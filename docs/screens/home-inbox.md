@@ -4,11 +4,13 @@ Home collects the moves, decisions, and meetings that need a partner's attention
 
 ## Your Moves
 
-Home uses one sheet with a queue, reading pane, and day rail. The queue combines email, steps, dates, meeting reviews, and partner asks. All, Email, Steps, and Dates filter it in one click. Overdue, Today, and This week group the work. Waiting starts collapsed and shows held, snoozed, and still-running work when expanded.
+Home uses one sheet with a queue, reading pane, and day rail. The queue combines email, steps, dates, meeting reviews, partner asks, and quiet leads and vendors. All, Email, and Tasks filter it in one click; Tasks holds every move that is not an email. Overdue, Today, and This week group the work. Waiting starts collapsed and shows held, snoozed, and still-running work when expanded.
 
 Home and Today leave out steps on parked deals and steps opened or due before a deal closed or died; the Deal Page still lists them. A step added after closing, such as a commission follow-up, still appears. An email that only copies the partner on mail addressed to someone else gets a summary but no move.
 
-A row shows the instruction, category, record, and due date when known. The first available move is selected on arrival. The Details tab shows the move's context, authorized evidence, and available decisions. Doc lets the partner submit a question scoped to the linked record. The open link goes to the source record or exact review.
+A row shows the instruction, category, record, and due date when known. The first available move is selected on arrival. The reading pane shows the move's context, authorized evidence, and available decisions, with Ask Doc under them for a question scoped to the linked record. Open record or Open deal in the pane header goes to the source record or exact review.
+
+A lead or vendor that has gone quiet past its follow-up date reads "You should follow up with <name>, it's been a while." Its pane shows the last contact's date, kind, and summary when known, and Ask Doc starts with "Want me to check in with an email?" Updates is no longer a separate screen; its address opens Home.
 
 Mark done advances to the next move after the Engine confirms it and offers Undo when the change supports reversal. Snooze retains the underlying work and returns it at the chosen time. Drop collects a reason. Related copies of the same responsibility can share one decision while keeping their individual sources. A saved determination, a version conflict, and uncertainty about the outcome each have their own visible result.
 

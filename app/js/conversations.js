@@ -7,7 +7,7 @@ import { createCommandDock } from "./command-dock.js";
 import { performCommand } from "./command-feedback.mjs";
 import { createLiveClient } from "./live-client.js";
 import { resolveDealroomBoot } from "./boot-mode.js";
-import { mountNotificationBadge, mountPrefs } from "./shell.js";
+import { mountPrefs } from "./shell.js";
 import { formatClock } from "./visual-system.js";
 import {
   EXPOSURE_STATEMENT, LIST_EMPTY, LIST_SCOPE,
@@ -600,7 +600,6 @@ async function boot() {
     ? createLiveClient()
     : await (await import("./fixture-client.js")).createFixtureClient({ ...boot_.options, ...(outage ? { outage } : {}) });
   if (!listScope.isConnected) return;
-  mountNotificationBadge(client);
   await load();
   if (!listScope.isConnected) return;
   mountAutoRefresh({ document, window: globalThis.window, refresh: ({ signal }) => load({ background: true, signal }) });

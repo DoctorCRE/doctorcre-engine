@@ -2,7 +2,7 @@ import { dom } from "./ui-dom.generated.js";
 import { selectDocRecord, pageDocContext } from './doc-context.js';
 import { createLiveClient } from "./live-client.js";
 import { resolveDealroomBoot } from "./boot-mode.js";
-import { mountNotificationBadge, mountPrefs } from "./shell.js";
+import { mountPrefs } from "./shell.js";
 import { formatCalendarDate } from "./visual-system.js";
 import { mountAutoRefresh, mountLiveRefresh, updatedLabel } from "./auto-refresh.mjs";
 import { mountLiveRefresh as subscribeLive } from "./ui-live-channel.generated.js";
@@ -103,7 +103,7 @@ function entryTags(entry) {
 function entryChip(entry) {
   const time = chipTime(entry);
   return el("span", {
-    "class": "cal-chip", "data-entry": entry.key, "data-kind": entry.type,
+    "class": "cal-chip", "data-entry": entry.key, "data-kind": entry.type, "title": [entry.label, time].filter(Boolean).join(" · "),
     "data-proposed": entry.status === "proposed" ? "true" : null, "data-past": isPast(entry, view.today) ? "true" : null,
   },
   el("span", { "class": "cal-glyph", "data-kind": entry.type, "aria-hidden": "true" }),
@@ -301,8 +301,6 @@ function askDoc(day, entry) {
  * pane leaves New meeting to the header, which follows the chosen day.
  */
 function withActions(container, day, { meeting = false, entry = null } = {}) {
-  // Details stay in view with Ask Doc under them, so the pane's own Details and Doc switch goes.
-  container.querySelector(".v2-pane-band > .v2-segmented")?.remove();
   container.querySelector(".v2-pane-body")?.after(askDoc(day, entry));
   const actions = container.querySelector(".v2-pane-actions");
   const quickAdd = document.querySelector("[data-quick-add-trigger]");
@@ -327,7 +325,7 @@ function paintPane() {
   if (!docked) { host.replaceChildren(); return; }
   const day = selectedDay();
   const focused = host.contains(document.activeElement) ? focusAddress(document.activeElement) : null;
-  const panel = withActions(pane({ record: dayRecord(day), onClose: closePane }), day);
+  const panel = withActions(pane({ record: dayRecord(day), docTab: false, onClose: closePane }), day);
   panel.id = "dayPanel";
   host.replaceChildren(panel);
   if (focused) document.querySelector(focused)?.focus({ preventScroll: true });
@@ -343,7 +341,7 @@ function showSheet(target) {
   const previous = view.sheet?.dialog;
   const at = previous ? [...previous.querySelectorAll("a, button")].indexOf(document.activeElement) : -1;
   const entry = target.entry && allEntries().find(row => row.key === target.entry);
-  const dialog = withActions(sheet({ record: entry ? entryRecord(entry) : dayRecord(target.day), onClose: () => {
+  const dialog = withActions(sheet({ record: entry ? entryRecord(entry) : dayRecord(target.day), docTab: false, onClose: () => {
     // An Escape close queues its close event a task later; never yank focus back if the user already moved on.
     const restore = !document.activeElement || document.activeElement === document.body || dialog.contains(document.activeElement);
     dialog.remove();
@@ -729,7 +727,6 @@ async function boot() {
   wire();
   render();
   client = resolved.mode === "live" ? liveCalendarClient() : await (await import("./fixture-client.js")).createFixtureClient(resolved.options);
-  mountNotificationBadge(client);
   await refreshCalendar();
   mountAutoRefresh({ document, window: globalThis.window, refresh: refreshCalendar, periodic: false });
 }
