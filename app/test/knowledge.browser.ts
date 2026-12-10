@@ -261,7 +261,7 @@ for (const theme of ["light", "dark"] as const) {
       assert.equal(await row.count(), 1);
       let sheet = await openSheet(title);
       await sheet.getByText(`Last checked November 19, 2026 · ${reason}`, { exact: true }).waitFor();
-      await sheet.getByText(/^Nov 24, 2026(?: · |$)/).waitFor();
+      await sheet.getByText(/^Nov 24(?: · |$)/).waitFor();
       assert.equal(await sheet.getByRole("button", { name: /done/i }).count(), 0);
       assert.ok(await page.locator("body").evaluate((body) => body.scrollWidth <= innerWidth));
       await sheet.getByRole("link", { name: "Open record", exact: true }).click();
