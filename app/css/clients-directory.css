@@ -209,7 +209,6 @@ body:not([data-directory="vendors"]) #vendorTerritories { display: none; }
 .anniversary-table :is(th, td):last-child { text-align: end; font-variant-numeric: tabular-nums; }
 
 /* Group selection floats over the table's foot, so choosing rows never moves the table. */
-.directory-page .table-toolbar { display: contents; }
 .directory-page .directory-selection:not([hidden]) {
   position: fixed;
   z-index: var(--z-sticky);
