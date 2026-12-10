@@ -10,7 +10,11 @@ When `MARKETING_INQUIRY_BROKERAGE` is set, the brokerage name heads the hub, eve
 
 `GET /` on the `go` host is the bio link page. Under the heading "How we can help", the configured positioning sentence appears above one tappable card per offer listed in `MARKETING_HUB_LINKS` in that order. Each card shows the offer label above its ask and links to the inquiry page. The footer links to the privacy notice and shows the brokerage disclosure when configured. The six live offers are Lease timeline audit, Lease math review, Own-versus-lease model, Site benchmark, Florida rent tax check, and Healthcare lease and site checklist. With no active configured offer the hub answers "This page isn't available."
 
-With a hosted checklist PDF configured, the checklist card invites visitors to enter an email and download the PDF immediately. Below the cards, **For healthcare CPAs, attorneys, lenders & practice advisors** introduces client-ready reviews. It uses the configured partner note or neutral copy and points to available lease math and site review offers and the advisor contact line when displayed.
+With a hosted checklist PDF configured, the checklist card invites visitors to enter an email and download the PDF immediately. Below the cards, **For healthcare CPAs, attorneys, lenders & practice advisors** introduces client-ready reviews. It uses the configured partner note or neutral copy and shows **Request a lease math review** and **Request a site benchmark** when those offers are available. It also links to the advisor contact line when displayed.
+
+## Corridor market pages (public)
+
+Public links under `/corridors/<slug>` open the published market page on the inquiry host. The site serves the [static HTML page](contracts.md#get-and-head-corridorsslug) as uploaded.
 
 ## Inquiry page (public)
 

@@ -29,7 +29,7 @@ Friday intake and the ad draft accept `{ placeholder, offer }` in place of `{ pl
 
 `app/src/worker.js` checks the request origin alongside `CLIENT_PORTAL_ORIGIN`: when `url.origin === env.MARKETING_INQUIRY_ORIGIN`, it returns `env.MARKETING_INQUIRY.fetch(request)`, passing the original request so `Origin`, `Cookie` and `CF-Connecting-IP` arrive unchanged, as the `ClientPortal` binding receives them today. A missing binding answers `503`. The share host (`app/src/share-host.js`) and `deal_client_website` stay completely untouched.
 
-The inquiry host also serves the privacy notice and public assets on `GET` and `HEAD`. The notice uses the public branding bindings. Assets come from `public-inquiry-assets/` in `POST_MEDIA`. These reads open no database transaction.
+The inquiry host also serves the privacy notice, public assets and published corridor market pages on `GET` and `HEAD`. The notice uses the public branding bindings. Assets and [corridor pages](contracts.md#get-and-head-corridorsslug) read from `public-inquiry-assets/` in `POST_MEDIA`. These reads open no database transaction.
 
 ## MI-4 The inquiry page
 

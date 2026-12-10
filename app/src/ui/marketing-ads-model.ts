@@ -182,8 +182,9 @@ export function approvalLines({ version }: { version: AdVersion; now: Date | str
     : "";
   const platforms = and.format(placements.map((platform) => (platform === "facebook" ? "Facebook" : "Instagram")));
   const daily = dollars(daily_cap_cents);
+  const maxAge = audience.age_max === 65 ? "65+" : audience.age_max;
   return [
-    `People aged ${audience.age_min}–${audience.age_max} ${places}${interests}`,
+    `People aged ${audience.age_min}–${maxAge} ${places}${interests}`,
     ...(version.special_ad_category === "housing" ? ["Housing special ad category"] : []),
     `${platforms} feeds`,
     `${centralDateTime(starts_at)} to ${centralDateTime(ends_at)} Central, ${flightLength(starts_at, ends_at)}`,

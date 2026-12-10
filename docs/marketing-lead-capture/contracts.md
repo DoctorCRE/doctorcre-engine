@@ -23,7 +23,7 @@ Wire shapes for every route and binding this drawing adds or changes. Tests asse
 | `MARKETING_ADVISOR_PHOTO_URL` | Engine binding, optional | Absolute HTTPS URL of a public portrait | Shown beside the named advisor and brokerage. |
 | `MARKETING_HUB_PARTNER_NOTE` | Engine binding, optional | Public referral partner invitation | Used in the hub partner section. |
 | `MARKETING_HUB_LINKS`                                    | Engine var, optional                         | Comma-separated tracked-link codes                                                 | The hub's cards, in this order (`GET /`).                  |
-| `POST_MEDIA` | Engine R2 binding, optional for inquiry routes | Public inquiry assets under `public-inquiry-assets/` | Only objects under this prefix can be served by `/assets/`. |
+| `POST_MEDIA` | Engine R2 binding, optional for inquiry routes | Public inquiry assets under `public-inquiry-assets/` | Serves `/assets/` and `/corridors/` from this prefix. |
 
 Keep binding values out of the repository. Public presentation bindings appear in the page response. Form credentials stay server-side.
 
@@ -49,7 +49,7 @@ Served on `MARKETING_INQUIRY_ORIGIN`. `HEAD` answers the same headers without a 
 | No configured code names a link with an active offer | `404` plain page                                        |
 | Otherwise                                            | `200` the hub, with no form and no cookie               |
 
-The hub reads, in one read-only transaction, each configured link with its active offer, and shows one card per offer in configured order. Each card links to `/inquire/<code>`. With a configured PDF URL, the checklist card promises immediate download. The referral partner section links to available lease math and site reviews and points to the advisor contact line when displayed. Unknown, offer-less and inactive codes are skipped. A successful hub GET adds one view with bot classification. The response does not wait for this write.
+The hub reads, in one read-only transaction, each configured link with its active offer, and shows one card per offer in configured order. Each card links to `/inquire/<code>`. With a configured PDF URL, the checklist card promises immediate download. The referral partner section links to the lease math review and site benchmark when available and points to the advisor contact line when displayed. Unknown, offer-less and inactive codes are skipped. A successful hub GET adds one view with bot classification. The response does not wait for this write.
 
 ## GET /assets/:name
 
@@ -57,13 +57,17 @@ The inquiry host serves PDF, PNG, JPEG and WebP files from `POST_MEDIA` under `p
 
 The extension selects the media type. Successful responses serve the file inline with a one-hour public cache, `nosniff` and no referrer. `HEAD` reads only object metadata and returns the GET status and headers with an empty body.
 
+## GET and HEAD /corridors/:slug
+
+Publish a static market page to `public-inquiry-assets/corridors/<slug>.html` in `POST_MEDIA` to make it available on the inquiry host. Slugs are one to 64 lowercase letters, digits or hyphens and start and end with a letter or digit. The route serves UTF-8 HTML with a one-hour public cache and a policy that allows inline styles and HTTPS images while blocking scripts and form submissions. `HEAD` reads only object metadata and returns the GET status and headers with an empty body. A missing object, unbound bucket or invalid path returns `404`.
+
 ## GET /privacy
 
 The public notice uses the configured brokerage header and disclosure. It explains inquiry handling, the optional brief, and how to request deletion or opt out. When the advisor contact line is configured, the notice points to it. `HEAD` returns the same status and headers with an empty body.
 
 ## Public page metadata
 
-The hub, inquiry forms and thanks pages include a title, description and Open Graph metadata. Branding prefixes the hub title and offer titles when a brokerage name is configured. The hub description uses the configured introduction or neutral fallback. Offer descriptions match the public ask, including instant download copy for the checklist. A valid sharing image adds `og:image`. A configured brokerage adds a `RealEstateAgent` JSON-LD record with the same description.
+The hub, inquiry forms and thanks pages include a title, description and Open Graph metadata. Branding prefixes the hub title and offer titles when a brokerage name is configured. The hub description uses the configured introduction or neutral fallback. Offer descriptions match the public ask, including instant download copy for the checklist. A valid sharing image adds `og:image`. A configured brokerage adds a `RealEstateAgent` JSON-LD record with the same description. On the hub, a valid HTTPS `MARKETING_INQUIRY_ORIGIN` also supplies the record's `url` and its `@id` with `/#brokerage` appended.
 
 ## GET /inquire/:code (MI-4)
 

@@ -180,7 +180,11 @@ function disclosureFooter(env: InquiryBindings, link?: Markup) {
 	return html`<footer>${disclosure ? html`<p class="disclosure">${disclosure}</p>` : ""}${link ?? ""}</footer>`;
 }
 
-type PublicHead = { branding: Branding; description: string; hub?: true };
+type PublicHead = {
+	branding: Branding;
+	description: string;
+	hub?: { origin: string };
+};
 
 function documentHead(title: string, head: PublicHead | undefined) {
 	if (!head) return html`<title>${title}</title>`;
@@ -192,12 +196,15 @@ function documentHead(title: string, head: PublicHead | undefined) {
 	const brandedTitle = brokerage
 		? `${brokerage} · ${hub ? "Healthcare Real Estate Resource Hub" : title}`
 		: title;
+	const origin = httpsUrl(hub?.origin)?.origin;
 	const structured = brokerage
 		? JSON.stringify({
 				"@context": "https://schema.org",
 				"@type": "RealEstateAgent",
 				name: brokerage,
 				description,
+				url: origin,
+				"@id": origin ? `${origin}/#brokerage` : undefined,
 			}).replaceAll("<", "\\u003c")
 		: undefined;
 	// Script elements treat their contents as raw text, including JSON-LD.
@@ -482,9 +489,9 @@ function partnerCallout(
 	const intro =
 		note ??
 		(reviews.length
-			? "Request a client-ready lease math or site review."
+			? "Request a client-ready lease math review or site benchmark."
 			: "Use the offer cards above to request a client-ready review.");
-	return html`<section class="hub-partners" aria-labelledby="hub-partners"><h2 id="hub-partners">For healthcare CPAs, attorneys, lenders &amp; practice advisors</h2><p>${intro}</p>${reviews.length || contact ? html`<div class="partner-links">${reviews.map(({ code, slug }) => html`<a href="/inquire/${code}">${slug === "lease_math_review" ? "Request a lease math review" : "Request a site review"}</a>`)}${contact ? html`<a href="#advisor-contact">Contact the advisor</a>` : ""}</div>` : ""}</section>`;
+	return html`<section class="hub-partners" aria-labelledby="hub-partners"><h2 id="hub-partners">For healthcare CPAs, attorneys, lenders &amp; practice advisors</h2><p>${intro}</p>${reviews.length || contact ? html`<div class="partner-links">${reviews.map(({ code, slug }) => html`<a href="/inquire/${code}">${slug === "lease_math_review" ? "Request a lease math review" : "Request a site benchmark"}</a>`)}${contact ? html`<a href="#advisor-contact">Contact the advisor</a>` : ""}</div>` : ""}</section>`;
 }
 
 export async function showHub(
@@ -514,7 +521,7 @@ export async function showHub(
 			head: {
 				branding,
 				description: intro ?? pageText.hubDescription,
-				hub: true,
+				hub: { origin: env.MARKETING_INQUIRY_ORIGIN },
 			},
 		},
 	);

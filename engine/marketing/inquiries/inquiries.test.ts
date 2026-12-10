@@ -472,6 +472,77 @@ test("public assets refuse invalid names, write methods, missing objects and an 
 	);
 });
 
+test("corridor pages serve the prefixed HTML with matching GET and HEAD headers", async () => {
+	const { bucket, calls } = memoryBucket();
+	const key = "public-inquiry-assets/corridors/example-corridor.html";
+	const body = "<!doctype html><title>Example corridor</title>";
+	await bucket.put(key, Buffer.from(body), {
+		httpMetadata: { contentType: "text/plain" },
+	});
+	const get = mock.method(bucket, "get");
+	const head = mock.method(bucket, "head");
+	const bindings = { ...env, DATABASE: undefined, POST_MEDIA: bucket };
+	const path = "/corridors/example-corridor";
+	const headers = {
+		"cache-control": "public, max-age=3600",
+		"content-security-policy":
+			"default-src 'none'; style-src 'unsafe-inline'; img-src 'self' https:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+		"content-type": "text/html; charset=utf-8",
+		"referrer-policy": "no-referrer",
+		"x-content-type-options": "nosniff",
+	};
+	const response = await send(path, {}, bindings);
+	assert.equal(response.status, 200);
+	assert.deepEqual(Object.fromEntries(response.headers), headers);
+	assert.equal(await response.text(), body);
+	const metadata = await send(path, { method: "HEAD" }, bindings);
+	assert.equal(metadata.status, 200);
+	assert.deepEqual(Object.fromEntries(metadata.headers), headers);
+	assert.equal(metadata.body, null);
+	assert.equal(calls.reads, 1);
+	assert.deepEqual(
+		get.mock.calls.map(({ arguments: [key] }) => key),
+		[key],
+	);
+	assert.deepEqual(
+		head.mock.calls.map(({ arguments: [key] }) => key),
+		[key],
+	);
+});
+
+test("corridor pages refuse invalid paths, writes, missing objects and an unbound bucket", async () => {
+	const { bucket, calls } = memoryBucket();
+	const unbound = { ...env, DATABASE: undefined };
+	const bindings = { ...unbound, POST_MEDIA: bucket };
+	const path = "/corridors/example-corridor";
+	await bucket.put(
+		"corridors/example-corridor.html",
+		Buffer.from("Private object"),
+	);
+	for (const invalid of [
+		"/corridors/../example-corridor",
+		"/corridors/..%2Fexample-corridor",
+		"/corridors/example.corridor",
+		"/corridors/nested/example-corridor",
+		"/corridors/Example-Corridor",
+		`${path}/`,
+		`${path}-`,
+		`/corridors/${"x".repeat(65)}`,
+	]) {
+		assert.equal((await send(invalid, {}, bindings)).status, 404, invalid);
+	}
+	assert.equal((await send(path, { method: "POST" }, bindings)).status, 404);
+	assert.equal(calls.reads, 0);
+	for (const target of [bindings, unbound]) {
+		const missing = await send(path, {}, target);
+		assert.equal(missing.status, 404);
+		assert.ok((await missing.text()).includes(shown(pageText.notAvailable)));
+		const metadata = await send(path, { method: "HEAD" }, target);
+		assert.equal(metadata.status, 404);
+		assert.equal(metadata.body, null);
+	}
+});
+
 test("R-2 the inquiry page renders the offer form with a sealed form cookie", async () => {
 	const before = await counts();
 	const response = await send("/inquire/aud0001");
@@ -708,7 +779,10 @@ test("the hub lists the configured active offers in order with the brokerage and
 		body,
 		/For healthcare CPAs, attorneys, lenders &amp; practice advisors/,
 	);
-	assert.match(body, /<a href="\/inquire\/hub0001">Request a site review<\/a>/);
+	assert.match(
+		body,
+		/<a href="\/inquire\/hub0001">Request a site benchmark<\/a>/,
+	);
 	assert.doesNotMatch(body, /<script(?! type="application\/ld\+json">)|<form/);
 	assert.match(body, /\.hub-card\{[^}]*min-height:44px/);
 	assertBrokerageLargest(body);
@@ -906,6 +980,7 @@ test("public metadata uses the branded title and publishes safely escaped struct
 			"@type": "RealEstateAgent",
 			name: brokerage,
 			description,
+			...(path === "/" ? { url: origin, "@id": `${origin}/#brokerage` } : {}),
 		});
 		assert.doesNotMatch(body, /<script>example\(\)<\/script>/);
 	}
@@ -918,6 +993,16 @@ test("public metadata uses the branded title and publishes safely escaped struct
 		/<meta name="description" content="Explore lease and site resources for healthcare practices\.">/,
 	);
 	assert.doesNotMatch(neutral, /application\/ld\+json|og:image/);
+	const insecureOrigin = origin.replace("https:", "http:");
+	const insecure = await routeInquiry(
+		new Request(insecureOrigin),
+		{ ...bindings, MARKETING_INQUIRY_ORIGIN: insecureOrigin },
+		ctx,
+	);
+	assert.equal(insecure.status, 200);
+	const insecurePage = await insecure.text();
+	assert.match(insecurePage, /application\/ld\+json/);
+	assert.doesNotMatch(insecurePage, /"(?:url|@id)":/);
 });
 
 test("configured advisor details and partner copy stay adjacent and escaped", async () => {

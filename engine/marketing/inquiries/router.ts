@@ -13,6 +13,7 @@ import { submitInquiry, type Waiter } from "./submit.ts";
 const inquiryPath = /^\/inquire\/([a-z0-9]{7})(\/thanks)?$/;
 const assetPath =
 	/^\/assets\/([a-z0-9][a-z0-9._-]{0,63}\.(pdf|png|jpe?g|webp))$/;
+const corridorPath = /^\/corridors\/([a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?)$/;
 const assetTypes = new Map([
 	["pdf", "application/pdf"],
 	["png", "image/png"],
@@ -20,12 +21,17 @@ const assetTypes = new Map([
 	["jpeg", "image/jpeg"],
 	["webp", "image/webp"],
 ]);
+const corridorHeaders = {
+	"Content-Type": "text/html; charset=utf-8",
+	"Content-Security-Policy":
+		"default-src 'none'; style-src 'unsafe-inline'; img-src 'self' https:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+};
 
-async function showAsset(
+async function showPublicObject(
 	bucket: R2Bucket | undefined,
 	name: string,
-	type: string,
 	head: boolean,
+	headers: Record<string, string>,
 ) {
 	if (!bucket) return plainPage(404, pageText.notAvailable);
 	const key = `public-inquiry-assets/${name}`;
@@ -34,11 +40,10 @@ async function showAsset(
 		return plainPage(404, pageText.notAvailable);
 	return new Response(data?.body ?? null, {
 		headers: {
-			"Content-Type": type,
-			"Content-Disposition": "inline",
 			"Cache-Control": "public, max-age=3600",
 			"X-Content-Type-Options": "nosniff",
 			"Referrer-Policy": "no-referrer",
+			...headers,
 		},
 	});
 }
@@ -50,7 +55,8 @@ function answer(
 	path: string,
 	siteverify?: typeof fetch,
 ) {
-	const reading = request.method === "GET" || request.method === "HEAD";
+	const head = request.method === "HEAD";
+	const reading = request.method === "GET" || head;
 	if (path === "/")
 		return reading
 			? showHub(env, request, ctx)
@@ -59,7 +65,18 @@ function answer(
 	const [, name, extension] = assetPath.exec(path) ?? [];
 	const type = extension && assetTypes.get(extension);
 	if (reading && name && type && !name.includes(".."))
-		return showAsset(env.POST_MEDIA, name, type, request.method === "HEAD");
+		return showPublicObject(env.POST_MEDIA, name, head, {
+			"Content-Type": type,
+			"Content-Disposition": "inline",
+		});
+	const [, slug] = corridorPath.exec(path) ?? [];
+	if (reading && slug)
+		return showPublicObject(
+			env.POST_MEDIA,
+			`corridors/${slug}.html`,
+			head,
+			corridorHeaders,
+		);
 	const [, code, thanks] = inquiryPath.exec(path) ?? [];
 	if (!code) return plainPage(404, pageText.notAvailable);
 	if (request.method === "POST" && !thanks)

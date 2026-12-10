@@ -2591,6 +2591,7 @@ test("Paid ads drafts Housing by default, edits targeting, and confirms the exac
   await button(card, "Approve this version").click();
   const housingApproval = card.getByRole("group", { name: "Approve version 1" });
   await housingApproval.getByText("Housing special ad category", { exact: true }).waitFor();
+  await housingApproval.getByText("People aged 18–65+ within 15 miles of Example City", { exact: true }).waitFor();
   await button(housingApproval, "Cancel").click();
 
   await button(card, "Edit").click();

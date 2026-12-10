@@ -59,7 +59,7 @@ test("paid ads money parses, formats, and scales whole cents up to the wire limi
 
 test("approval restates the audience, placements, Central flight and hard caps", () => {
   assert.deepEqual(approvalLines({ version, now }), [
-    "People aged 30–65 within 25 miles of Harbor City, interested in Dentistry",
+    "People aged 30–65+ within 25 miles of Harbor City, interested in Dentistry",
     "Facebook and Instagram feeds",
     "Mon Jan 11, 8:00 AM to Mon Jan 25, 8:00 AM Central, 14 days",
     "At most $50.00 a day and $500.00 in total",
@@ -74,7 +74,7 @@ test("approval restates the audience, placements, Central flight and hard caps",
     ends_at: "2027-07-12T19:00:00Z",
   };
   assert.deepEqual(approvalLines({ version: housing, now }).slice(0, 4), [
-    "People aged 18–65 within 25 miles of Harbor City",
+    "People aged 18–65+ within 25 miles of Harbor City",
     "Housing special ad category",
     "Facebook feeds",
     "Mon Jul 12, 8:00 AM to Mon Jul 12, 2:00 PM Central, 6 hours",
