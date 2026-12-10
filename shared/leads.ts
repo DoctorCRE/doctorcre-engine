@@ -336,7 +336,11 @@ export type QuietFollowUp = {
 	due_on: string;
 	owner: string | null;
 	days_overdue: number;
+	last_contact_kind?: QuietContactKind | null;
+	last_contact_summary?: string | null;
 };
+
+export type QuietContactKind = "email" | "call" | "meeting";
 
 export type QuietFollowUps = {
 	schema_version: typeof QUIET_FOLLOW_UPS_VERSION;

@@ -383,6 +383,82 @@ test("the v6 dashboard keeps call follow-ups in Reminders and refuses a contract
 	}
 });
 
+test("v6 Home lists the partner's ten most overdue quiet leads and vendors with their last contact", async (t) => {
+	const { db, request } = await homeFixture(t);
+	const leads = Array.from({ length: 11 }, randomUUID);
+	const [vendor, otherLead] = [randomUUID(), randomUUID()];
+	await db
+		.query(`begin;
+		select set_config('engine.job', 'old_system', true);
+		insert into party (id, kind, name, how_found) values
+			('${vendor}', 'company', 'Example Quiet Vendor', 'referral'),
+			('${otherLead}', 'person', 'Example Other Lead', 'referral');
+		insert into party (id, kind, name, how_found)
+			select id::uuid, 'person', 'Example Quiet Lead ' || n, 'referral'
+			from unnest('{${leads}}'::text[]) with ordinality l(id, n);
+		insert into party_role (party_id, role, stage, owner_user_id, created_at)
+			select id::uuid, 'lead', 'new', '${owner}', '2020-01-01 18:00+00'::timestamptz + (n - 1) * interval '1 day'
+			from unnest('{${leads}}'::text[]) with ordinality l(id, n);
+		insert into party_role (party_id, role, stage, owner_user_id, created_at) values
+			('${otherLead}', 'lead', 'new', '${other}', '2019-01-01 18:00+00');
+		insert into party_role (party_id, role, owner_user_id, created_at) values
+			('${vendor}', 'vendor', '${owner}', '2019-01-01 18:00+00');
+		with contact as (
+			insert into activity (kind, happened_at, summary)
+			values ('meeting', '2020-01-01 19:00+00', 'Toured the suite.') returning id
+		)
+		insert into activity_about (activity_id, party_id) select id, '${leads[0]}' from contact;
+		commit;`)
+		.catch(async (error: unknown) => {
+			await db.query("rollback");
+			throw error;
+		});
+	const response = await request(
+		user,
+		`${path}?view=dashboard&contract=home-inbox.v6`,
+		{ method: "GET" },
+		reader,
+	);
+	assert.equal(response.status, 200);
+	const result: unknown = await response.json();
+	assert.ok(isArguments(result) && Array.isArray(result.quiet_follow_ups));
+	const quiet = result.quiet_follow_ups.filter(isArguments);
+	assert.deepEqual(
+		quiet.map((row) => row.subject_id),
+		[vendor, ...leads.slice(0, 9)],
+	);
+	assert.partialDeepStrictEqual(quiet.slice(0, 2), [
+		{
+			subject_type: "vendor",
+			party_id: vendor,
+			name: "Example Quiet Vendor",
+			owner: user.user,
+			last_contact_on: null,
+			last_contact_kind: null,
+			last_contact_summary: null,
+			due_on: "2019-04-01",
+			open_url: `/relationships?node=party:${vendor}`,
+		},
+		{
+			subject_type: "lead",
+			party_id: leads[0],
+			name: "Example Quiet Lead 1",
+			last_contact_on: "2020-01-01",
+			last_contact_kind: "meeting",
+			last_contact_summary: "Toured the suite.",
+			due_on: "2020-02-15",
+			open_url: `/leads?lead=${leads[0]}`,
+		},
+	]);
+	assert.ok(
+		quiet.every(
+			(row, i) =>
+				typeof row.days_overdue === "number" &&
+				row.days_overdue >= Number(quiet[i + 1]?.days_overdue ?? 0),
+		),
+	);
+});
+
 test("dashboard shows each copy of a follow-up once and keeps distinct steps apart", async () => {
 	const viewer = randomUUID();
 	const [maya, sam, lee, pat, otherPat, kim, ana, gus] = Array.from(

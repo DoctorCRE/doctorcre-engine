@@ -15,6 +15,19 @@ export const recordedContactDates = (partyId?: RawBuilder<unknown>) =>
 
 export const lastRecordedContacts = recordedContactDates();
 
+const oneLine = (text: RawBuilder<unknown>) =>
+	sql`nullif(btrim(regexp_replace(${text}, '[[:space:]]+', ' ', 'g')), '')`;
+
+// An email without a summary shows its subject.
+export const lastContactSummary = (partyId: RawBuilder<unknown>) =>
+	sql`select a.kind as last_contact_kind,
+		left(coalesce(${oneLine(sql.ref("a.summary"))}, ${oneLine(sql.ref("e.subject"))}), 160) as last_contact_summary
+	from activity_about link join activity a on a.id = link.activity_id
+	left join email e on e.activity_id = a.id
+	where link.party_id = ${partyId} and a.kind in ('email', 'call', 'meeting')
+	order by a.happened_at desc, a.id desc
+	limit 1`;
+
 export const chicagoDay = (at: RawBuilder<unknown>) =>
 	sql`(${at} at time zone 'America/Chicago')::date`;
 
