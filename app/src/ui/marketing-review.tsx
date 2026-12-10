@@ -195,9 +195,15 @@ type OnShape = (vertical: boolean) => void;
 
 const SafeZones = () => (
   <div className="marketing-safe-zones" aria-hidden="true">
-    <span data-zone="top">Top bar</span>
-    <span data-zone="bottom">Caption and buttons</span>
-    <span data-zone="side">Like · Comment · Share</span>
+    <span data-zone="top">
+      <span>Top bar</span>
+    </span>
+    <span data-zone="bottom">
+      <span>Caption and buttons</span>
+    </span>
+    <span data-zone="side">
+      <span>Like · Comment · Share</span>
+    </span>
   </div>
 );
 

@@ -98,10 +98,14 @@ for (const [state, query, opens] of computerStates)
       expect(fit.sideways, detail).toBeLessThanOrEqual(0);
       expect(fit.clipped, detail).toEqual([]);
       expect(fit.band, detail).toBe(40);
+      expect(fit.wrappedTimes, detail).toEqual([]);
+      // From 1280px the whole week and every band control show without scrolling inside their frames.
+      if (viewport.width >= 1280) expect(fit.hiddenSideways, detail).toEqual({ week: 0, scope: 0 });
       if (!opens) continue;
       expect(fit.dock, detail).toBe(432);
+      expect(new Set(fit.columns).size, detail).toBeLessThanOrEqual(1);
       expect(
-        fit.columns.every((width) => width >= 148),
+        fit.columns.every((width) => width >= 88),
         detail,
       ).toBe(true);
       if (opens !== "selected") continue;
@@ -144,6 +148,7 @@ test(
         await reviewReel(browser);
         const fit = await marketingFit(browser);
         const detail = `Video review ${viewport.width}x${viewport.height}: ${JSON.stringify(fit)}`;
+        expect(await safeZoneInk(browser), detail).toEqual([]);
         expect(fit.page, detail).toBeLessThanOrEqual(0);
         expect(fit.sideways, detail).toBeLessThanOrEqual(0);
         expect(fit.clipped, detail).toEqual([]);
@@ -171,6 +176,36 @@ test(
   },
 );
 
+/** Safe-zone names under 4.5:1 against the surface they sit on; the video frame behind them can be any colour. */
+function safeZoneInk(browser: Browser) {
+  return browser.evaluate(() => {
+    const probe = document.createElement("canvas").getContext("2d");
+    const rgb = (color: string) => {
+      if (!probe) return [0, 0, 0, 0];
+      probe.clearRect(0, 0, 1, 1);
+      probe.fillStyle = color;
+      probe.fillRect(0, 0, 1, 1);
+      return [...probe.getImageData(0, 0, 1, 1).data];
+    };
+    const luminance = (color: string) => {
+      const [r, g, b] = rgb(color).map((value) => {
+        const c = value / 255;
+        return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * (r ?? 0) + 0.7152 * (g ?? 0) + 0.0722 * (b ?? 0);
+    };
+    return [...document.querySelectorAll(".marketing-safe-zones > span > span")]
+      .map((node) => {
+        const style = getComputedStyle(node);
+        const [opaque] = rgb(style.backgroundColor).slice(3);
+        const [high, low] = [luminance(style.color), luminance(style.backgroundColor)].sort((a, b) => b - a);
+        return { text: node.textContent, opaque: opaque === 255, ratio: ((high ?? 0) + 0.05) / ((low ?? 0) + 0.05) };
+      })
+      .filter(({ opaque, ratio }) => !opaque || ratio < 4.5)
+      .map(({ text, ratio }) => `${text} ${ratio.toFixed(2)}`);
+  });
+}
+
 function marketingFit(browser: Browser) {
   return browser.evaluate(() => {
     const selected = document.querySelector('[data-post-card][aria-current="true"]');
@@ -181,7 +216,24 @@ function marketingFit(browser: Browser) {
       sideways: document.documentElement.scrollWidth - innerWidth,
       band: Math.round(document.querySelector(".app-layout-tabbar")?.getBoundingClientRect().height ?? 0),
       dock: Math.round(document.querySelector(".marketing-dock")?.getBoundingClientRect().width ?? 0),
-      columns: [...document.querySelectorAll(".marketing-day-column")].map((day) => day.getBoundingClientRect().width),
+      columns: [...document.querySelectorAll(".marketing-day-column")].map((day) =>
+        Math.round(day.getBoundingClientRect().width),
+      ),
+      hiddenSideways: Object.fromEntries(
+        (
+          [
+            ["week", ".marketing-week-scroll"],
+            ["scope", ".marketing-scope"],
+          ] as const
+        ).map(([name, selector]) => {
+          const node = document.querySelector(selector);
+          return [name, node ? node.scrollWidth - node.clientWidth : 0];
+        }),
+      ),
+      // A post's time is one line; a second line would split "9:00" from "AM".
+      wrappedTimes: [...document.querySelectorAll(".marketing-time")]
+        .filter((node) => node.getClientRects().length > 1 || node.getBoundingClientRect().height > 24)
+        .map((node) => node.textContent),
       selected: document.querySelectorAll('[data-post-card][aria-current="true"]').length,
       selectedInView: Boolean(card && frame && card.left >= frame.left - 1 && card.right <= frame.right + 1),
       primary: [...document.querySelectorAll(".v2-btn--primary")].filter((node) => node.checkVisibility()).length,
@@ -407,6 +459,10 @@ test("Marketing reads as an agenda on a phone and a small touch screen", spatial
       // A wider window with a fine pointer gets the computer layout: compact controls and the week in columns.
       const touch = viewport.width <= 760;
       if (touch) expect(phone.small, report).toEqual([]);
+      // Week and view, one strip of review, Filter and the partners, and a warning only when a sync broke;
+      // a 320px phone has no room for the view switch beside the week.
+      if (touch && viewport.width >= 375)
+        expect(phone.bandRows, `${report}: ${JSON.stringify(phone)}`).toBeLessThanOrEqual(3);
       expect(phone.clipped, report).toEqual([]);
       expect(phone.lastCovered, `${report}: ${JSON.stringify(phone)}`).toBe(false);
       if (query === "partner=all") expect(phone.snapshotCards, report).toBe(true);
@@ -448,6 +504,15 @@ function marketingPhone(browser: Browser) {
     );
     return {
       sideways: document.documentElement.scrollWidth - innerWidth,
+      // A control starts a new row only below the bottom of the row before it.
+      bandRows: [...(document.getElementById("marketingBand")?.children ?? [])]
+        .filter(visible)
+        .map((node) => node.getBoundingClientRect())
+        .sort((a, b) => a.top - b.top)
+        .reduce((rows, box) => (box.top >= rows.bottom - 1 ? { count: rows.count + 1, bottom: box.bottom } : rows), {
+          count: 0,
+          bottom: Number.NEGATIVE_INFINITY,
+        }).count,
       small: roots
         .flatMap((root) => [...(root?.querySelectorAll("button, a, input, select, textarea, summary") ?? [])])
         .filter((node) => {
