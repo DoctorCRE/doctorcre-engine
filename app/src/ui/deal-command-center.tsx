@@ -281,7 +281,12 @@ function Due({ step }: { step: StepView }) {
       {text}
       {text && step.repeat && " · "}
       {step.repeat && <span>{step.repeat}</span>}
-      {step.overdue && <span className="dcc-overdue">Overdue</span>}
+      {step.overdue && (
+        <>
+          {" "}
+          <span className="dcc-overdue">Overdue</span>
+        </>
+      )}
     </span>
   ) : (
     <span />

@@ -277,12 +277,13 @@ function todoProof(row: TodoRow, today: string): string | null {
   return chart.when ?? "Done";
 }
 
-function dueFlags(due: string | null, today: string) {
+function dueFlags(due: string | null, today: string, ended = false) {
+  if (ended) return { dueSoon: false, overdue: false };
   const days = due === null ? null : daysUntil(due, today);
   return { dueSoon: days !== null && days <= DUE_SOON_DAYS, overdue: days !== null && days < 0 };
 }
 
-function classifyTodo(row: TodoRow, today: string): Classified {
+function classifyTodo(row: TodoRow, today: string, ended: boolean): Classified {
   const phase = isTrackPhase(row.phase) ? row.phase : null;
   const base: StepView = {
     id: row.id,
@@ -310,7 +311,7 @@ function classifyTodo(row: TodoRow, today: string): Classified {
     view: {
       ...base,
       due: due ? `exp. ${dayText(due, today)}` : null,
-      ...dueFlags(due, today),
+      ...dueFlags(due, today, ended),
     },
   };
 }
@@ -320,6 +321,7 @@ function classifyStep(
   current: TrackPhase,
   input: CommandCenterInput,
   titles: Map<string, string>,
+  ended: boolean,
 ): Classified {
   const phase = isTrackPhase(row.phase) ? row.phase : current;
   const id = stepId(row.id);
@@ -353,7 +355,7 @@ function classifyStep(
     view: {
       ...view,
       due: row.to_on ? `due ${dayText(row.to_on, input.today)}` : null,
-      ...dueFlags(row.to_on, input.today),
+      ...dueFlags(row.to_on, input.today, ended),
     },
   };
 }
@@ -399,10 +401,11 @@ function phases(input: CommandCenterInput, plan: Plan | null): PhaseView[] {
       return step.id && title ? [[step.id, title]] : [];
     }),
   );
+  const ended = input.deal.phase === "closed";
   const planRows = plan?.rows ?? [];
   const rows = [...planRows, ...unplannedSteps(input, planRows)].flatMap((row): Classified[] => {
-    if (row.kind === "todo") return [classifyTodo(row, input.today)];
-    if (row.kind === "step") return [classifyStep(row, current, input, titles)];
+    if (row.kind === "todo") return [classifyTodo(row, input.today, ended)];
+    if (row.kind === "step") return [classifyStep(row, current, input, titles, ended)];
     return [];
   });
   return TRACK.map((key, position) => {

@@ -3711,7 +3711,7 @@ function dealUpdateFormHtml(stepEditor, engine = false) {
     el("input", { "id": "dealUpdateDate", "name": "date", "type": "date", "min": businessDay() }),
     el("small", { "id": "detailUpdateDateHint", "hidden": "" }, "Current next date is overdue."),
   );
-  const noteField = [el("label", { "for": "dealUpdate" }, stepEditor ? 'Note' : 'Update'), el("textarea", { "id": "dealUpdate", "name": "text", "rows": "2", "maxlength": "10000", "placeholder": "Log a call, note, or status update…", ...(stepEditor ? null : { "required": "" }) })];
+  const noteField = [el("label", { "for": "dealUpdate" }, stepEditor ? 'Note' : 'Update'), el("textarea", { "id": "dealUpdate", "name": "text", "rows": "2", "maxlength": "10000", ...(stepEditor ? null : { "required": "" }) })];
   return el("form", { "id": "detailUpdateForm", "class": "deal-update-form", "novalidate": "" },
     "\n    ",
     stepEditor ? [stepFields, engine ? [el("label", { "id": "dealStepRepeatLabel", "for": "dealStepRepeat" }, "Repeat"), el("select", { "id": "dealStepRepeat", "name": "cadence" }, repeatOptionNodes(document))] : '', el("details", { "id": "detailNoteEditor" }, disclosureSummary("Add a note"), noteField)] : [noteField, el("details", { "id": "detailNextStepEditor" }, disclosureSummary("Change next step"), stepFields)],

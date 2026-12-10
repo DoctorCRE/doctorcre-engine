@@ -808,13 +808,18 @@ test("the brief may sit on the deal, and an empty brief falls back to the record
   assert.equal(empty.stand.ballInCourt, "Sample Avery Agent");
 });
 
-test("a step past its due day is overdue; one due today is not", () => {
-  const due = (due_on: string) =>
+test("a step past its due day is overdue on an open deal, not today or on a closed deal", () => {
+  const due = (due_on: string, phase: string | null = "negotiation") =>
     dealCommandCenter(
-      input({ plan: null, next_actions: [{ id: "late", description: "Send the demo LOI", status: "open", due_on }] }),
-    ).phases[2]?.active;
-  assert.partialDeepStrictEqual(due("2026-12-01"), { due: "due Dec 1", overdue: true, dueSoon: true });
-  assert.partialDeepStrictEqual(due(today), { overdue: false, dueSoon: true });
+      input({
+        deal: { ...input().deal, phase },
+        plan: null,
+        next_actions: [{ id: "late", description: "Send the demo LOI", status: "open", due_on }],
+      }),
+    ).phases[phase === "closed" ? 5 : 2];
+  assert.partialDeepStrictEqual(due("2026-12-01")?.active, { due: "due Dec 1", overdue: true, dueSoon: true });
+  assert.partialDeepStrictEqual(due(today)?.active, { overdue: false, dueSoon: true });
+  assert.partialDeepStrictEqual(due("2026-12-01", "closed")?.upcoming[0], { overdue: false, dueSoon: false });
 });
 
 test("touchpoints leave out imported and system notes, count them, and keep partner notes and email", () => {
