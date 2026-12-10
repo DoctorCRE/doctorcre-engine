@@ -9825,6 +9825,11 @@ begin
 	if exists (select from email where activity_id = wanted)
 		and not exists (select from activity_about where activity_id = wanted)
 		and not exists (
+			select from email e where e.activity_id = wanted
+				and (exists (select from invoice_mailbox im where im.address = e.sender)
+					or exists (select from payment_receipt_mailbox pm where pm.address = e.sender))
+		)
+		and not exists (
 			select from reply_draft_sent_capture c
 			join reply_draft_release r using (mailbox_user_id)
 			join email e on e.activity_id = c.email_activity_id
@@ -9835,7 +9840,7 @@ begin
 					from email_recipient er where er.activity_id = wanted)
 					= array[array['to', r.manifest ->> 'to']]
 		) then
-		raise check_violation using message = 'an email needs a record or a private Doc Sent observation',
+		raise check_violation using message = 'an email needs a record, a trusted accounting sender, or a private Doc Sent observation',
 			constraint = 'email_about_a_record';
 	end if;
 	return null;
