@@ -95,7 +95,7 @@ body.has-app-layout .pipeline-layout { display: flex; flex: 1; align-items: stre
   .app-layout-tabbar:has(.board-toolbar) { padding-block: 0; }
   .app-layout-tabbar:has(.board-toolbar) > #appToolsSlot:empty { display: none; }
   /* The line break is its own empty flex line between the rows. */
-  .app-layout-tabs:has(> .board-toolbar) { flex-wrap: wrap; column-gap: var(--space-1); row-gap: var(--space-1); max-block-size: none; padding: 0; overflow: visible; }
+  .app-layout-tabs:has(> .board-toolbar) { flex-wrap: wrap; column-gap: var(--space-1); row-gap: 0; max-block-size: none; padding: 0; overflow: visible; }
   .app-layout-tabs:has(> .board-toolbar) :is(.v2-segment, #dealFilterOpen) { padding-inline: var(--space-2); }
   .app-layout-tabs:has(> .board-toolbar)::before { content: ""; order: -1; flex-basis: 100%; }
   .app-layout-tabs > .deals-tabs, #dealView { order: -2; }
@@ -125,10 +125,9 @@ body.has-app-layout .pipeline-layout { display: flex; flex: 1; align-items: stre
   #addDealOpen { min-block-size: 44px; }
   /* The phone header keeps Refresh and Recent changes; the sample-data badge shows on wider screens. */
   #deploymentBadge { display: none; }
-  /* Phase names start on the 16px gutter like the lanes below and wrap, so every phase reads whole; the lane headings stay pinned instead.
-     The phase last jumped to, or the first, is marked; its rule separates the strip from the first lane heading. */
-  .deals-phase-jump { display: flex; flex-wrap: wrap; align-items: center; gap: 0; min-block-size: 44px; padding-inline: var(--space-2); box-shadow: inset 0 -1px 0 var(--line-1); background-color: var(--bg-sheet); }
-  .deals-phase-jump .v2-tab { flex: none; gap: 6px; min-block-size: 32px; padding-inline: var(--space-2); color: var(--fg-2); }
+  .deals-phase-jump { display: flex; align-items: center; gap: 0; min-block-size: 44px; padding-inline: var(--space-2); overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; box-shadow: inset 0 -1px 0 var(--line-1); background-color: var(--bg-sheet); }
+  .deals-phase-jump .v2-tab { flex: none; gap: 6px; min-block-size: 44px; padding-inline: var(--space-2); color: var(--fg-2); }
+  .deals-phase-jump .v2-tab:focus-visible { outline-offset: -2px; }
   .deals-phase-jump .v2-tab[aria-current] { color: var(--fg-1); font-weight: var(--font-weight-strong); }
   .kanban > .kanban-column > .v2-lane-heading { position: sticky; inset-block-start: var(--topbar-height); z-index: 1; min-block-size: 36px; padding-inline: var(--space-4); background-color: var(--bg-sheet); color: var(--fg-2); font-size: var(--font-size-small); }
   /* Focus scrolls a card clear of the pinned top bar and its lane heading. */
@@ -580,7 +579,7 @@ body.workspace-open #appLayout > #appSheet:has(> .app-layout-tabbar .board-toolb
   .workspace-facts dd, .workspace-facts .workspace-client dd { font-size: var(--font-size-small); line-height: inherit; }
   /* A long client name may take two lines; its link is already a full touch target tall. */
   .workspace-facts .workspace-client dd { white-space: normal; overflow-wrap: anywhere; }
-  #workspaceTabs { flex-wrap: nowrap; max-inline-size: none; margin-inline: calc(-1 * var(--space-3)); padding-inline: var(--space-3); scroll-padding-inline: var(--space-3); overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
+  #workspaceTabs { flex-wrap: nowrap; max-inline-size: 100%; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
 }
 @media (hover: none) and (pointer: coarse) and (max-width: 1023px) {
   .workspace-facts a { display: inline-flex; align-items: center; min-height: max(44px, var(--touch)); }
@@ -608,8 +607,6 @@ body.workspace-open #appLayout > #appSheet:has(> .app-layout-tabbar .board-toolb
 @media (max-width: 650px) {
   :root { --deal-header-rows: 3; }
   :root:has(#workspaceSigning > .deal-plan-signing-link) { --deal-header-rows: 4; }
-  /* The facts' two lines keep apart, and the signing date starts on the facts' edge. */
-  .workspace-facts { row-gap: var(--space-1); }
   #workspaceSigning > .deal-plan-signing-link { padding-inline: 0; }
 }
 

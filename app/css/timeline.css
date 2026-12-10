@@ -136,6 +136,7 @@
 }
 @media (min-width: 1024px) and (max-width: 1300px) {
   .deal-plan[data-board] { grid-template-columns: 200px minmax(0, 1fr); }
+  .deal-plan[data-board] .timeline { --list: 360px; }
   .deal-plan[data-board] .timeline-group .timeline-label {
     grid-template-columns: 16px minmax(0, 1fr) 20px;
     grid-template-rows: 18px 14px; align-content: center;

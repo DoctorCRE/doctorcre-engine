@@ -109,7 +109,7 @@ for (const [state, query, opens] of computerStates)
       // From 1280px the whole week and every band control show without scrolling inside their frames.
       if (viewport.width >= 1280) expect(fit.hiddenSideways, detail).toEqual({ week: 0, scope: 0 });
       if (!opens) continue;
-      expect(fit.dock, detail).toBe(432);
+      expect(fit.dock, detail).toBe(viewport.width >= 1600 ? 432 : 400);
       expect(new Set(fit.columns).size, detail).toBeLessThanOrEqual(1);
       expect(
         fit.columns.every((width) => width >= 88),
@@ -273,7 +273,7 @@ test(
         expect(fit.page, detail).toBeLessThanOrEqual(0);
         expect(fit.sideways, detail).toBeLessThanOrEqual(0);
         expect(fit.clipped, detail).toEqual([]);
-        expect(fit.dock, detail).toBe(432);
+        expect(fit.dock, detail).toBe(viewport.width >= 1600 ? 432 : 400);
       }
       return;
     }

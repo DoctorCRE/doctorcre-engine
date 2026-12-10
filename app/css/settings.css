@@ -6,8 +6,9 @@
 .state-block[data-state="ready"] { display: none; }
 .mono { font-family: var(--font-mono); overflow-wrap: anywhere; }
 
+body:has(#main.settings) { --settings-column-width: 720px; }
 body:has(#main.settings) #appMainSlot { overflow: auto; scroll-padding-block: var(--space-4); }
-.settings-panes { display: grid; align-content: start; inline-size: 100%; max-inline-size: 720px; margin-inline: auto; }
+.settings-panes { display: grid; align-content: start; inline-size: 100%; max-inline-size: var(--settings-column-width); margin-inline: auto; }
 .settings-pane { display: grid; align-content: start; min-inline-size: 0; }
 .settings-pane > :empty, .settings-pane:empty { display: none; }
 /* An island that could not load leaves a bare sentence; it keeps the sections' inset. */
@@ -17,6 +18,9 @@ body:has(#main.settings) #appMainSlot { overflow: auto; scroll-padding-block: va
 /* The jump links sit on the title's row, as every screen's tabs do, listing only the sections this sign-in shows; the
  * row below the title is not drawn. A sign-in with more links than fit slides them sideways. */
 #appTopbar:has(.settings-nav) { gap: var(--space-5); }
+@media (min-width: 761px) and (pointer: fine), (min-width: 1024px) {
+  #appTopbar:has(.settings-nav) { padding-inline-start: max(var(--space-5), calc((100% - var(--settings-column-width)) / 2)); }
+}
 #appActionsSlot:has(> .settings-nav) { flex: 1; margin: 0; }
 #appSheet:has(.settings-nav) > .app-layout-tabbar { display: none; }
 #appLayout > #appSheet:has(.settings-nav) { grid-template-rows: var(--topbar-height) minmax(0, 1fr) 24px; }

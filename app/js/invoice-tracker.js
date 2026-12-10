@@ -563,9 +563,7 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
   const liveRefresh = mountLiveRefresh({ document, subscribe: subscribeLive, keys: ['invoices'], refresh });
   const auto = mountAutoRefresh({ document, window, refresh: liveRefresh.refresh, periodic: false });
   if (refreshButton) {
-    refreshButton.hidden = false;
-    refreshButton.classList.remove('v2-btn--ghost');
-    refreshButton.classList.add('v2-btn--quiet');
+    refreshButton.disabled = false;
     refreshButton.addEventListener('click', () => auto.refresh(), { signal: listening.signal });
   }
   paymentForm.addEventListener('submit',async event=>{

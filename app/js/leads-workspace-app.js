@@ -478,15 +478,12 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
       .find(node => node.getAttribute(identity.attr) === identity.value && node.dataset.clientId === identity.client);
     (node || $(["detailBody", "leadPaneActions"].includes(identity.container) ? "closeDetail" : identity.container === "leadChips" ? "leadFilter" : "refreshBoard")).focus({ preventScroll: true });
   }
-  function paintBoardStatus(shown, matching) {
+  function paintBoardStatus(shown) {
     const loading = !state.board && !state.readFailed;
     $("leadBoard").toggleAttribute("data-unavailable", !state.board && state.readFailed);
     const quietUnavailable = state.filters.quiet && !state.quiet?.rows;
     const resultsReady = state.board && !quietUnavailable;
-    const inLanes = matching.filter(isLaneLead).length;
-    const nurture = matching.length - inLanes;
-    const count = state.filters.stage ? leadCount(shown.length)
-      : nurture > 0 ? `${inLanes} active · ${nurture} in Nurture` : leadCount(inLanes);
+    const count = `${shown.length} ${shown.length === 1 ? "lead" : "leads"}`;
     const quietStatus = $("quietStatus");
     quietStatus.textContent = state.quiet?.error || (resultsReady && state.filters.quiet
       ? `Showing ${shown.length} quiet ${shown.length === 1 ? "lead" : "leads"}` : "");
@@ -518,9 +515,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
   }
   const listView = () => state.view === "list" || Boolean(state.filters.stage) || Boolean(phoneLeads?.matches);
   // The board's five lanes leave Nurture to List and the Stage filter, so the board counts only what it shows.
-  const isLaneLead = lead => LANE_STAGES.some(([key]) => key === normalizedStage(lead));
-  const leadCount = count => `${count} ${count === 1 ? "lead" : "leads"}`;
-  const viewLeads = shown => listView() ? shown : shown.filter(isLaneLead);
+  const viewLeads = shown => listView() ? shown : shown.filter(lead => LANE_STAGES.some(([key]) => key === normalizedStage(lead)));
 
   function paintBoardRows(shown, { loading, resultsReady }) {
     const board = $("leadBoard");
@@ -645,7 +640,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
       setDocFilters(state.filters);
       if (state.board) publishDocRead("getWorkspace", { ...state.board, leads: matching });
     }
-    const { loading, resultsReady } = paintBoardStatus(shown, matching);
+    const { loading, resultsReady } = paintBoardStatus(shown);
     // Markets and the map count what the board shows, so the board's lanes leave Nurture out of them too.
     paintMarketFilters(viewLeads(cohort), owners, markets, specialties);
     const currentStage = state.filters.stage;

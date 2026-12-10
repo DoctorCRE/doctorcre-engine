@@ -4,7 +4,7 @@ Leads are opportunities the partners may pursue. Unclaimed is a normal state. Th
 
 ## Board
 
-Keep stage, source, ownership and reachability distinct. A stage says where work stands. A follow-up instruction says what the partner can do. Unknown reachability stays discoverable as research work. The count gives active leads and any in Nurture on every device. A stage filter shows the count for that stage. Keep the selected lead and its context on a successful refresh where it remains in scope.
+Keep stage, source, ownership and reachability distinct. A stage says where work stands. A follow-up instruction says what the partner can do. Unknown reachability stays discoverable as research work. The count names the leads in the current view. Keep the selected lead and its context on a successful refresh where it remains in scope.
 
 The header holds the pane toggle and a neutral **Add lead**, which opens the Prospects Add deal flow. The band below holds **Board** or **List**, the owner scope, **Needs attention** for leads past their follow-up, search, **Filter** for market, specialty, stage and contact evidence, a chip for each chosen filter, the count and **Inquiries**.
 

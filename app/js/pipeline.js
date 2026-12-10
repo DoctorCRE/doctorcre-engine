@@ -2653,11 +2653,7 @@ function mountChecklist(detail) {
 // A phone's sideways tab strip shows the open tab; scrollIntoView would also move the page.
 function revealSelectedTab() {
   const strip = $('workspaceTabs');
-  const tab = strip.querySelector('[aria-selected="true"]');
-  if (!tab) return;
-  const [box, edge] = [tab.getBoundingClientRect(), strip.getBoundingClientRect()];
-  const pad = parseFloat(getComputedStyle(strip).scrollPaddingInlineStart) || 0;
-  strip.scrollLeft += Math.min(0, box.left - edge.left - pad) + Math.max(0, box.right - edge.right + pad);
+  revealHorizontalChild(strip, strip.querySelector('[aria-selected="true"]'));
 }
 // A phone's path opens on the current phase; scrollIntoView would also move the page.
 // A phone's path scrolls; it opens on the finished phase before the current one, so both read whole.

@@ -108,7 +108,7 @@ export function mountAppLayout(root, host, pathname) {
     items[next]?.focus();
   });
   const sourceRefresh = [...root.querySelectorAll('[data-layout-refresh]')];
-  const refresh = layout.querySelector('#appSyncRefresh');
+  const refresh = layout.querySelector('#appStatusLine > #appSyncRefresh');
   if (sourceRefresh.length === 1) {
     const [original] = sourceRefresh;
     refresh.replaceWith(original);
