@@ -132,7 +132,7 @@
 .cal-chip {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   block-size: var(--cal-chip);
   min-inline-size: 0;
   padding-inline: 6px;
@@ -170,13 +170,13 @@
 /* A narrow month gives a one-line title the width: the time goes first, then the chip's padding. The glyph stays, since its shape tells kinds apart without color. */
 @container (max-width: 880px) {
   .cal-chip-time { display: none; }
-  .cal-chip { gap: 2px; padding-inline: 2px; }
+  .cal-grid:not([data-view="month"]) .cal-chip { gap: 2px; padding-inline: 2px; }
 }
 @container (max-width: 700px) {
   .cal-more-word { display: none; }
   .cal-more::before { content: "+"; }
   .cal-day-open.v2-day { padding-inline: 2px; }
-  .cal-chip { gap: var(--space-1); padding-inline: 3px; }
+  .cal-grid:not([data-view="month"]) .cal-chip { gap: var(--space-1); padding-inline: 3px; }
 }
 
 /* Two events can each use two lines in a short desktop month. Keep the bottom padding that covers the gap under the day heading. */
@@ -260,10 +260,12 @@
 
 @media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
   :root:has(> body.calendar-page) { scroll-padding-block-end: var(--layout-bottom); }
+  .calendar-page #appLayout > #appSheet { grid-template-rows: var(--topbar-height) auto minmax(0, 1fr) 24px; }
+  .calendar-page #appToolsSlot { max-block-size: none; }
   .cal-count, #calNewMeeting, .cal-filter-label, .calendar-page #appToolsSlot :is(#calOwner, #calFilters) { display: none; }
   .cal-period { font-size: var(--font-size-small); line-height: var(--line-height-small); }
-  .calendar-page #appToolsSlot > .cal-band { gap: var(--space-1); padding-block-end: var(--space-2); }
-  .calendar-page #calViewSwitch { padding: 2px; }
+  .calendar-page #appToolsSlot > .cal-band { gap: var(--space-1); }
+  .calendar-page #calViewSwitch { margin-block-start: 2px; padding: 2px; }
   .calendar-page #appToolsSlot :is(#calFilter, #calToday) { inline-size: 44px; min-inline-size: 44px; padding-inline: 0; font-size: var(--font-size-small); line-height: var(--line-height-small); }
   @media (min-width: 375px) {
     .calendar-page #appToolsSlot #calFilter { inline-size: auto; padding-inline: var(--space-2); }

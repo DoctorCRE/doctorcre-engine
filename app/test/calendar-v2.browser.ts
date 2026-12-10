@@ -369,7 +369,16 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
             theme,
           );
           await openCalendar(page, server, "/calendar?d=2026-12-03");
-          await expect(page.locator("#calViewSwitch [data-view='list']")).toHaveAttribute("aria-pressed", "true");
+          const list = page.locator("#calViewSwitch [data-view='list']");
+          await expect(list).toHaveAttribute("aria-pressed", "true");
+          const [selected, tools] = await Promise.all([
+            list.boundingBox(),
+            page.locator("#appToolsSlot").boundingBox(),
+          ]);
+          assert.ok(
+            selected && tools && selected.y >= tools.y && selected.y + selected.height <= tools.y + tools.height,
+            JSON.stringify({ selected, tools }),
+          );
           const strip = page.locator("#calStrip .cal-strip-day");
           await expect(strip).toHaveCount(7);
           for (const box of await strip.evaluateAll((days) => days.map((day) => day.getBoundingClientRect())))

@@ -1968,6 +1968,27 @@ test("carousel thumbnails stay below the slide at 1280×900", async (t) => {
   assert.ok(fits.length > 0 && fits.every((fit) => fit === "contain"));
 });
 
+test("the short desktop thumbnail rail cues more slides until the end", async (t) => {
+  const engine = controlRoomEngine();
+  const carousel = engine.posts.find((entry) => entry.id === id(6));
+  if (!carousel) throw Error("Missing fixture carousel");
+  carousel.media = [21, 22, 23, 24, 25].map((sequence, index) => media(sequence, index + 1));
+  const viewport = { width: 1280, height: 640 };
+  const page = await openMarketing(t, { name: "short desktop", viewport, hasTouch: false }, engine, `post=${id(6)}`);
+  const rail = workspace(page).locator(".marketing-thumbs");
+  await rail.getByRole("button", { name: "Show slide 5" }).waitFor();
+  const cue = (display: string) =>
+    page.waitForFunction((expected) => {
+      const thumbs = document.querySelector(".marketing-thumbs");
+      return thumbs && getComputedStyle(thumbs, "::after").display === expected;
+    }, display);
+  await cue("grid");
+  await rail.evaluate((node) => {
+    node.scrollTop = node.scrollHeight;
+  });
+  await cue("none");
+});
+
 async function pixelAt(page: Page, x: number, y: number) {
   const png = await page.screenshot({
     clip: { x: Math.round(x), y: Math.round(y), width: 1, height: 1 },

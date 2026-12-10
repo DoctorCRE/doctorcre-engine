@@ -285,10 +285,22 @@ for (const theme of ["light", "dark"] as const) {
       JSON.stringify(inline),
     );
     const edges = await rail.locator(".home-snapshot-count").evaluateAll((counts) =>
-      counts.map((count) => ({
-        column: Math.round(count.getBoundingClientRect().x),
-        label: count.querySelector("span")?.getBoundingClientRect().x ?? NaN,
-      })),
+      counts.map((count) => {
+        const range = document.createRange();
+        const number = count.querySelector("strong");
+        if (!number) throw Error("Missing the count");
+        range.selectNodeContents(number);
+        const label = count.querySelector("span")?.getBoundingClientRect().x ?? NaN;
+        return {
+          column: Math.round(count.getBoundingClientRect().x),
+          label,
+          gap: label - range.getBoundingClientRect().right,
+        };
+      }),
+    );
+    assert.ok(
+      edges.every(({ gap }) => Math.abs(gap - 8) <= 0.5),
+      JSON.stringify(edges),
     );
     const columns = Map.groupBy(edges, ({ column }) => column);
     assert.equal(columns.size, 2);
@@ -332,9 +344,8 @@ for (const theme of ["light", "dark"] as const) {
     assert.equal(overflow.scrollbar, "thin");
     await rail.evaluate((el) => {
       el.scrollTop = el.scrollHeight;
-      return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     });
-    assert.equal(await fold(), "none");
+    await expect.poll(fold).toBe("none");
 
     meetings.splice(shortRailMeetings.length);
     await page.setViewportSize({ width: 1440, height: 900 });

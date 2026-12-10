@@ -563,7 +563,7 @@ body.workspace-open #appLayout > #appSheet:has(> .app-layout-tabbar .board-toolb
   .app-layout-main:has(#recordPanel:not([hidden])) { padding-block-start: 0; }
   .deal-detail > .workspace-header { padding-block: 0; }
   #panelClose { min-width: var(--touch); font-size: 0; }
-  #workspaceFacts { order: -2; flex: 1 1 100%; padding-block: 0; }
+  #workspaceFacts { order: -2; flex: 1 1 100%; margin-block-start: var(--space-1); padding-block: 0; }
   /* A signing date shares the facts line; the Plan status keeps a row of its own under the tabs. */
   #workspaceStatus { order: -1; flex: none; max-inline-size: 60%; }
   #workspaceStatus .deal-plan-signing-link { white-space: nowrap; }

@@ -683,6 +683,11 @@ test("the open step's actions fit above the pane edge on a short laptop", async 
         const actionBottom = await action.evaluate((button) => button.getBoundingClientRect().bottom);
         assert.ok(actionBottom <= bottom, `${name} ends ${actionBottom - bottom}px below the pane`);
       }
+      await expect(page.locator(".dcc button.btn-primary:visible")).toHaveText("Draft email");
+      const research = page.getByRole("tab", { name: /^Research/ });
+      await page.keyboard.press("Tab");
+      await research.focus();
+      await expect(research).toHaveCSS("outline-offset", "-2px");
       const titleTop = await active.locator(".dcc-strong").evaluate((title) => title.getBoundingClientRect().top);
       const dueTop = await active.locator(".dcc-due").evaluate((due) => due.getBoundingClientRect().top);
       assert.ok(Math.abs(titleTop - dueTop) <= 4, "the owner and due date share the title row");

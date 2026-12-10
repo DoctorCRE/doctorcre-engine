@@ -256,8 +256,8 @@ summary.home-group-heading { cursor: pointer; }
 
 @media (min-width: 761px) and (max-height: 760px) {
   .home-snapshot-counts:has(> .home-snapshot-count:nth-child(3):last-child) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .home-day-rail .home-snapshot-count { display: flex; align-items: baseline; gap: var(--space-1); }
-  .home-day-rail .home-snapshot-count strong { flex: none; min-inline-size: 2ch; }
+  .home-day-rail .home-snapshot-count { display: flex; align-items: baseline; gap: var(--space-2); }
+  .home-day-rail .home-snapshot-count strong { flex: none; min-inline-size: 2ch; text-align: end; }
   .home-day-rail .home-board-figures { padding-block-end: 0; }
 }
 

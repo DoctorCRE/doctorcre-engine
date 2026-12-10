@@ -43,6 +43,7 @@ const GROUP_LABELS = { vendor: "Vendors", client: "Clients", lead: "Leads", deal
 const CENTRE_CHOICES = 50;
 const NODE_WIDTH = 200;
 const FIT_FLOOR = 0.85;
+const SELECTION_FIT_FLOOR = 0.78;
 const NODE_HEIGHT = 56;
 /** A card and a 72px gap: the grid the map shows before its layout lands keeps links long enough to read. */
 const COL_STEP = 272;
@@ -55,6 +56,16 @@ const relationshipDate = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", mon
 const RECORD_PAGES = { deal: ["deals", "deal", "Open deal"], client: ["clients", "record", "Open client"], vendor: ["vendors", "record", "Open vendor"] };
 
 const focusKey = node => node.dataset.node ?? node.dataset.cardKey;
+
+function cardBounds(cards) {
+  const rects = cards.map((card) => card.getBoundingClientRect());
+  return {
+    left: Math.min(...rects.map((rect) => rect.left)),
+    right: Math.max(...rects.map((rect) => rect.right)),
+    top: Math.min(...rects.map((rect) => rect.top)),
+    bottom: Math.max(...rects.map((rect) => rect.bottom)),
+  };
+}
 
 /** Returns a function that puts focus back on the same item, or its nearest neighbour, after a repaint. */
 function preserveRelationshipFocus(element, surface = element?.closest("[data-relationship-surface]")) {
@@ -535,35 +546,39 @@ export function mountRelationshipNetwork({
       empty: "No deals with people on them",
     };
   };
-  const centerSelection = (canvas, drawing) => {
+  const centerSelection = (canvas, drawing, canvasWidth, canvasHeight) => {
     const selected = drawing.querySelector(".is-selected > .rel-node-card");
     if (!selected) return;
-    const { width, height } = drawing.getBoundingClientRect();
-    drawing.style.inlineSize = `${width}px`;
-    drawing.style.blockSize = `${height}px`;
+    const cards = [...drawing.querySelectorAll(".is-near > .rel-node-card")];
+    const neighborhood = cardBounds(cards);
+    const currentScale = drawing.getScreenCTM().a;
+    const scale = Math.max(SELECTION_FIT_FLOOR, Math.min(
+      currentScale,
+      currentScale * canvasWidth / (neighborhood.right - neighborhood.left),
+      currentScale * canvasHeight / (neighborhood.bottom - neighborhood.top),
+    ));
+    const { width, height } = drawing.viewBox.baseVal;
+    drawing.style.removeProperty("min-inline-size");
+    drawing.style.removeProperty("min-block-size");
+    drawing.style.inlineSize = `${width * scale}px`;
+    drawing.style.blockSize = `${height * scale}px`;
     const scrollSpace = el("div", { class: "rel-pan-space" });
     scrollSpace.style.padding = `${canvas.clientHeight / 2}px ${canvas.clientWidth / 2}px`;
     drawing.replaceWith(scrollSpace);
     scrollSpace.append(drawing);
 
-    const nearby = [...drawing.querySelectorAll(".is-near > .rel-node-card")];
-    const rects = [selected, ...nearby].map((card) => card.getBoundingClientRect());
-    const card = rects[0];
+    const { left, right, top, bottom } = cardBounds(cards);
     const bounds = canvas.getBoundingClientRect();
-    const left = Math.min(...rects.map((rect) => rect.left));
-    const right = Math.max(...rects.map((rect) => rect.right));
-    const top = Math.min(...rects.map((rect) => rect.top));
-    const bottom = Math.max(...rects.map((rect) => rect.bottom));
-    const centerX = (card.left + card.right - canvas.clientWidth) / 2;
-    const visibleX = right - left <= canvas.clientWidth
-      ? Math.max(right - canvas.clientWidth, Math.min(centerX, left))
-      : centerX;
-    const visibleY = bottom - top <= canvas.clientHeight
-      ? (top + bottom - canvas.clientHeight) / 2
-      : (card.top + card.bottom - canvas.clientHeight) / 2;
+    const centerX = (left + right - canvas.clientWidth) / 2;
+    const leftPadding = (canvas.clientWidth - canvasWidth) / 2;
+    const card = selected.getBoundingClientRect();
+    const cardCenterX = (card.left + card.right - canvas.clientWidth) / 2;
+    const graph = cardBounds([...drawing.querySelectorAll(".rel-node-card")]);
+    const fitsAroundCard = graph.left >= cardCenterX + leftPadding && graph.right <= cardCenterX + canvas.clientWidth - leftPadding;
+    const visibleX = fitsAroundCard ? cardCenterX : Math.min(centerX, left - leftPadding);
     canvas.scrollTo({
       left: canvas.scrollLeft + visibleX - bounds.left,
-      top: canvas.scrollTop + visibleY - bounds.top,
+      top: canvas.scrollTop + (top + bottom - canvas.clientHeight) / 2 - bounds.top,
     });
   };
   const drawGraph = (key, computed) => {
@@ -620,7 +635,7 @@ export function mountRelationshipNetwork({
     $("networkMore").hidden = !(view === "map" && graph.edges.length > 0 && graph.nodes.length < graph.total);
     bindCanvasNodeHandlers({ canvas, visiblePositions, width, height, cardHeight, cols, positions, select, render });
     highlight();
-    if (drawing && view === "map" && zoom === 1 && detail.open && !phone.matches) centerSelection(canvas, drawing);
+    if (drawing && view === "map" && zoom === 1 && detail.open && !phone.matches) centerSelection(canvas, drawing, canvasWidth, canvasHeight);
   };
   const requestElkLayout = (paneWidth, paneHeight, graph, type) => {
     if (!graph.nodes.length) return null;

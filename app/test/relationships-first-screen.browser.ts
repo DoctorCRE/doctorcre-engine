@@ -286,6 +286,48 @@ test("Relationships starts with connected records and still opens isolated recor
   assert.equal(await more.isHidden(), true);
 });
 
+test("the docked map fits the selected neighborhood with readable labels", async (t) => {
+  const hub = "party:demo-lender";
+  const page = await openRelationships(t, 1280, 640, 0, "", (network) => {
+    const [edge] = network.edges;
+    if (!edge) throw Error("Missing fixture edge");
+    const leaves = ["party:demo-client", "party:demo-lead", "party:demo-build", "party:demo-therapy"];
+    return {
+      ...network,
+      edges: [
+        ...leaves.map((from, index) => ({ ...edge, id: `demo-hub-${index}`, from, to: hub, via: null })),
+        { ...edge, id: "demo-neighbor-link", from: "party:demo-client", to: "party:demo-lead", via: null },
+      ],
+      referrals: [],
+      suggestions: [],
+    };
+  });
+  const map = page.locator('#networkCanvas svg[data-layout="layered"]');
+  await map.locator(`[data-node="${hub}"] > .rel-node-card`).click();
+  const near = map.locator(".is-near > .rel-node-card");
+  await near.first().waitFor();
+  const cards = await near.evaluateAll((nodes) => {
+    const frame = document.getElementById("networkCanvas")?.getBoundingClientRect();
+    if (!frame) throw Error("Missing canvas");
+    return nodes.map((node) => {
+      const { left, right, top, bottom, width } = node.getBoundingClientRect();
+      return {
+        left: left - frame.left,
+        right: frame.right - right,
+        top: top - frame.top,
+        bottom: frame.bottom - bottom,
+        scale: width / Number(node.getAttribute("width")),
+      };
+    });
+  });
+  assert.equal(cards.length, 5);
+  assert.ok(
+    cards.every(({ left, right, top, bottom, scale }) => Math.min(left, right, top, bottom) >= 8 && scale >= 0.779),
+    JSON.stringify(cards),
+  );
+  assert.ok(Math.abs(Math.min(...cards.map(({ left }) => left)) - Math.min(...cards.map(({ right }) => right))) <= 2);
+});
+
 test("Relationships stays usable on a phone", async (t) => {
   const page = await openRelationships(t, 390, 844);
   await page.screenshot({ path: `${shots}/relationships-390.png` });

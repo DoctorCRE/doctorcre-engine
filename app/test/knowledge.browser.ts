@@ -4,12 +4,12 @@ import { chromium } from "./browser-harness.mjs";
 import { ownedServer } from "./fixture-probe.ts";
 import { directoryFixture } from "./fixtures/vendor-directory.synthetic.mjs";
 
-async function openApp(t: TestContext, colorScheme: "light" | "dark" = "light") {
+async function openApp(t: TestContext, colorScheme: "light" | "dark" = "light", width = 390) {
   const server = await ownedServer();
   t.after(() => server.stop());
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, colorScheme });
+  const page = await browser.newPage({ viewport: { width, height: width < 800 ? 844 : 900 }, colorScheme });
   page.setDefaultTimeout(4500);
   await page.addInitScript((theme) => {
     localStorage.setItem("doctorcre.visual-preferences", JSON.stringify({ theme, walkthroughSeen: { joe: true } }));
@@ -1047,8 +1047,7 @@ for (const [width, theme] of [
   [1440, "light"],
 ] as const) {
   test(`Knowledge opens on shelves, steps into sections and back, and asks Doc inline at ${width}px in ${theme}`, async (t) => {
-    const { page, origin } = await openApp(t, theme);
-    await page.setViewportSize({ width, height: width < 800 ? 844 : 900 });
+    const { page, origin } = await openApp(t, theme, width);
     await page.clock.setFixedTime(new Date("2026-12-10T18:00:00Z"));
     await page.addInitScript(
       (revisions) => sessionStorage.setItem("doctorcre.fixture.knowledge", JSON.stringify({ revisions })),
@@ -1079,6 +1078,9 @@ for (const [width, theme] of [
     assert.equal(first, "All");
     assert.deepEqual(shelves.sort(), ["Deal analysis", "Healthcare", "Vendors"]);
     if (width === 1440) {
+      const scope = await page.getByRole("group", { name: "Scope" }).boundingBox();
+      const field = await search.boundingBox();
+      assert.ok(scope && field && scope.height === 28 && field.height === 28, JSON.stringify({ scope, field }));
       const meta = tiles.locator(".knowledge-tile-meta");
       await meta.getByText("2 due").first().waitFor();
       const positions = await meta.evaluateAll((nodes) =>
@@ -1110,6 +1112,8 @@ for (const [width, theme] of [
         dueHeading && nav && dueHeading.y + dueHeading.height <= nav.y,
         "Needs review clears the bottom navigation",
       );
+      const overdue = await due.locator(".v2-tag").first().boundingBox();
+      assert.ok(overdue && overdue.y + overdue.height <= nav.y, "the first overdue badge clears the bottom navigation");
       await assertCountBesideSearch();
       await page.getByRole("button", { name: "Needs review" }).click();
       await rows.first().waitFor();

@@ -176,6 +176,10 @@ function Stand({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts
         <div className="dcc-stand-head">
           <h2 id="dcc-stand-heading">Where we stand</h2>
           {updated && <span className="dcc-caption dcc-fresh">{updated}</span>}
+          <button className="dcc-link" type="button" aria-haspopup="dialog" onClick={ports.editDeal}>
+            <Icon name="edit" />
+            Edit details
+          </button>
           {vitals.length > 0 && (
             <dl className="dcc-vitals">
               {vitals.map((vital) => (
@@ -186,10 +190,6 @@ function Stand({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts
               ))}
             </dl>
           )}
-          <button className="dcc-link" type="button" aria-haspopup="dialog" onClick={ports.editDeal}>
-            <Icon name="edit" />
-            Edit details
-          </button>
         </div>
         <dl className="dcc-lines">
           <div>
@@ -811,7 +811,7 @@ function AskDocBox({ view, ports }: { view: CommandCenter; ports: CommandCenterP
             event.currentTarget.form?.requestSubmit();
           }}
         />
-        <button className="btn btn-primary" type="submit" disabled={!question.trim()}>
+        <button className="btn" type="submit" disabled={!question.trim()}>
           <Icon name="spark" />
           Ask
         </button>
@@ -839,7 +839,7 @@ function Rail({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts 
             `Ask Doc about ${view.dealName}: ${prompt}`,
           ),
         )}
-        {chip("mail", "Draft email", () => ports.draftEmail(null))}
+        {chip("mail", "New email draft", () => ports.draftEmail(null))}
         {chip("note", "Add note", ports.addNote)}
         {view.canPark && chip("pause", "Park deal", ports.parkDeal)}
       </section>

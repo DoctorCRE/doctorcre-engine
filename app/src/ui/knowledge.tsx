@@ -812,8 +812,9 @@ function RevisionRows({
                       : staleText(row.stale_reasons, row.due_on, today)}
                 </span>
               )}
-              <span>{revisionLabel(row)}</span>
               <span>
+                {revisionLabel(row)}
+                {" · "}
                 {row.last_checked_on ? `Last checked ${reviewDate(row.last_checked_on, today)}` : "Never checked"}
               </span>
             </span>

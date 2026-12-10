@@ -20,10 +20,13 @@ const messages: Record<PushState["kind"], string> = {
 function notice(element: Element, text: string) {
   const card = document.createElement("section");
   card.className = "settings-group";
-  card.setAttribute("aria-label", "Phone notifications");
+  card.setAttribute("aria-labelledby", "phoneAlertsTitle");
+  const heading = document.createElement("h2");
+  heading.id = "phoneAlertsTitle";
+  heading.textContent = "Phone alerts";
   const title = document.createElement("span");
   title.className = "setting-name";
-  title.textContent = "Phone alerts";
+  title.textContent = "Browser notifications";
   const line = document.createElement("span");
   line.className = "setting-hint";
   line.textContent = text;
@@ -33,7 +36,7 @@ function notice(element: Element, text: string) {
   copy.className = "setting-text";
   copy.append(title, line);
   row.append(copy);
-  card.append(row);
+  card.append(heading, row);
   element.replaceChildren(card);
 }
 export function mountPhonePush(element: Element, options: Parameters<typeof createPhonePush>[0]) {
@@ -49,10 +52,11 @@ export function mountPhonePush(element: Element, options: Parameters<typeof crea
     const busy = ["pending", "revoking", "retired", "unsupported"].includes(state.kind);
     const disabling = ["enabled", "revoking", "revoke-unknown", "local-cleanup"].includes(state.kind);
     root.render(
-      <section aria-label="Phone notifications" className="settings-group">
+      <section aria-labelledby="phoneAlertsTitle" className="settings-group">
+        <h2 id="phoneAlertsTitle">Phone alerts</h2>
         <div className="setting-row">
           <div className="setting-text">
-            <span className="setting-name">Phone alerts</span>
+            <span className="setting-name">Browser notifications</span>
             <span className="setting-hint" role="status" aria-live="polite">
               {messages[state.kind]}
             </span>
