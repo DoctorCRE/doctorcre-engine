@@ -1199,7 +1199,7 @@ function renderVendorTiles() {
     dom.observedAt.textContent = "";
     const content = failed
       ? el("div", { "class": "record-empty", "role": "alert" },
-        el("p", { "class": "empty-title" }, "The categories did not load"),
+        el("p", { "class": "empty-title" }, "This did not load"),
         directoryReloadButton("tiles", "Try again", "v2-btn v2-btn--secondary"))
       : el("ul", { "class": "vendor-tile-grid", "aria-busy": "true" }, Array.from({ length: 6 }, () =>
         el("li", { "class": "vendor-tile vendor-tile-skeleton" }, el("span", { "class": "skeleton-line" }), el("span", { "class": "skeleton-line short" }))));
