@@ -1,15 +1,22 @@
 import { LIST_ROW_KEYS, RECORD_KEYS, parseViewState, PAGE_SIZE } from '../../js/workspace-business-model.js';
+import { clientTileGroupOf } from '../../../shared/directory.ts';
 const id = n => `00000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
 const tileMix=(total,open_deal,past_client)=>({total,open_deal,past_client,no_deal_yet:total-open_deal-past_client});
-// Made-up counts for the tiles Clients opens on.
 // A client's status cycles so each status chip has rows; an open deal names the client.
 const CLIENT_STATUSES=[['active_deal','Active deal'],['past_client','Past client'],['roster','Roster']];
-const CLIENT_TILES={all:tileMix(3,1,1),national_accounts:{accounts:0,...tileMix(0,0,0)},practice_types:[{practice_type:'Dental',...tileMix(2,1,1)}],not_set:tileMix(1,0,0)};
+// Like the engine, the tiles Clients opens on count the clients that match, by practice type and national account.
+function clientTiles(rows){
+  const mix=group=>tileMix(group.length,group.filter(row=>row.recorded_status==='active_deal').length,group.filter(row=>row.recorded_status==='past_client').length);
+  const types=[...new Set(rows.map(row=>row.vertical).filter(Boolean))].map(practice_type=>({practice_type,...mix(rows.filter(row=>row.vertical===practice_type))})).sort((a,b)=>b.total-a.total);
+  const national=rows.filter(row=>row.is_national_account);
+  return {all:mix(rows),national_accounts:{accounts:Number(national.length>0),...mix(national)},practice_types:types,not_set:mix(rows.filter(row=>!row.vertical))};
+}
 
 function directoryRecords(dataset, now, overrides) {
   return Array.from({length:62},(_,n)=>({
     ...Object.fromEntries(RECORD_KEYS[dataset].map(key=>[key,null])),
     id:id(n+1), ref:`${dataset==='vendors'?'V':'C'}-DEMO-${n+1}`, name:`Demo ${dataset==='vendors'?'Partner':'Practice'} ${String(n+1).padStart(2,'0')}`, party_kind:'org', city:'Demo City', state:'FL', owner_label:n%2?'Dell':'Joe', owned_by_viewer:n%2===0, record_version:overrides.has(id(n+1))?2:1, created_at:'2022-01-01T00:00:00Z', updated_at:'2026-10-01T12:00:00Z',
+    is_national_account:n%10===9, client_tile_group:clientTileGroupOf(n%10===9,n%2?'Dental':'Primary care',null),
     recorded_status:dataset==='clients'?CLIENT_STATUSES[n%3][0]:'active', recorded_status_label:dataset==='clients'?CLIENT_STATUSES[n%3][1]:'Active', recorded_status_active_pipeline:true, recorded_client_type:'practice', recorded_client_type_label:'Practice', vertical:n%2?'Dental':'Primary care', deal_type:n%2?'Purchase':'Lease', deal_type_label:n%2?'Purchase':'Lease', last_deal_at:`2026-09-${String(n%28+1).padStart(2,'0')}T00:00:00Z`, notes:'Discussed the upcoming assignment.\nOriginal synthetic entry with more details.',
     recorded_stage:'warm', recorded_stage_label:'Warm', recorded_disposition:n%11===7?'avoid':n%13===5?'parked':'active', recorded_disposition_label:n%11===7?'Avoid':n%13===5?'Parked':'Active', relationship_level:[3,2,1,0,null][n%5], relationship_level_label:['Core','Established','Building','Prospective',null][n%5], is_target:n%6===2, verticals:[n%2?'Dental':'Primary care'], territory:n%2?'Demo North':'Demo South', offers:'Practice finance and equipment loans.\nSynthetic service description.', loan_programs:n%2?[]:['Practice acquisition','Equipment finance','Owner-occupied real estate'],
     relationship:{coverage_verified_at:new Date(now).toISOString(),deals_referred:12,deals_worked:10,won:8,lost:2,win_rate:.8,first_worked_at:'2022-01-01T00:00:00Z',last_contacted_at:'2026-09-30T16:30:00Z',last_contact_note:'Discussed financing for a new office.',computed_tier:n%3===0?'Proven':n%3===1?'Established':'Trial',formula_version:'vendor-trust.v1',override:overrides.get(id(n+1))||null,
@@ -70,11 +77,11 @@ export function directoryFixture(url, { now = Date.now(), overrides = new Map(),
   if(path==='/vendors/summary') return vendorSummary(vendors,u.searchParams.get('owner'));
   const marketRead = dataset === 'vendors' && u.searchParams.get('markets') === 'true';
   const allowed=(row,keys,optional)=>Object.fromEntries([...keys,...optional].map(key=>[key,row[key]??null]));
-  const optional=dataset==='vendors'?['relationship','vertical','deal_type','last_deal_at','territory','categories','quiet','quiet_days',...(marketRead?['markets']:[])]:['deal_type','last_deal_at','active_deals'];
+  const optional=dataset==='vendors'?['relationship','vertical','deal_type','last_deal_at','territory','categories','quiet','quiet_days',...(marketRead?['markets']:[])]:['deal_type','last_deal_at','active_deals','is_national_account','client_tile_group'];
   if(dataset==='clients') for(const row of records) row.active_deals=row.recorded_status==='active_deal'?[{id:row.id,name:`New office ${row.ref}`}]:[];
   if(recordId){
     const row=records.find(row=>row.id===recordId);
-    const record=allowed(row,RECORD_KEYS[dataset],dataset==='vendors'?['relationship','loan_programs']:['deal_type','last_deal_at']);
+    const record=allowed(row,RECORD_KEYS[dataset],dataset==='vendors'?['relationship','loan_programs']:['deal_type','last_deal_at','is_national_account','client_tile_group']);
     const contract = u.searchParams.get('contract');
     if(dataset==='vendors' && ['vendor-directory.v2', 'vendor-directory.v3'].includes(contract)) {
       const office={street_address:'1 Demo Plaza',city:'Demo Office City',state:'FL',finding_id:id(9001),source:'Synthetic office evidence',observed_at:'2026-10-01T12:00:00Z',expires_on:null};
@@ -92,7 +99,8 @@ export function directoryFixture(url, { now = Date.now(), overrides = new Map(),
   // Like the engine, the tile filters echo only when sent, and the app's own key never travels.
   for(const key of ['practice_type','national_account']) if(u.searchParams.has(key)) query[key]=u.searchParams.get(key); else delete query[key];
   delete query.not_set;
-  let filtered=records.filter(row=>(!query.q||row.name.toLowerCase().includes(query.q.toLowerCase()))&&(!vendors||query.scope!=='mine'||row.owned_by_viewer)&&(query.owner==='all'||row.owner_label.toLowerCase()===query.owner)&&(!query.territory||row.territory===query.territory)&&(!query.category||row.recorded_category===query.category)&&(!query.no_category||row.recorded_category===null)&&(!query.quiet||row.quiet)&&(!query.status||(query.status==='no_deal_yet'?!['active_deal','past_client'].includes(row.recorded_status):row.recorded_status===query.status)));
+  let filtered=records.filter(row=>(!query.q||row.name.toLowerCase().includes(query.q.toLowerCase()))&&(!vendors||query.scope!=='mine'||row.owned_by_viewer)&&(query.owner==='all'||row.owner_label.toLowerCase()===query.owner)&&(!query.territory||row.territory===query.territory)&&(!query.category||row.recorded_category===query.category)&&(!query.no_category||row.recorded_category===null)&&(!query.quiet||row.quiet)&&(!query.status||(query.status==='no_deal_yet'?!['active_deal','past_client'].includes(row.recorded_status):row.recorded_status===query.status))
+    &&(vendors||query.practice_type===undefined||(row.vertical??'').toLowerCase()===query.practice_type.toLowerCase())&&(vendors||!query.national_account||row.is_national_account));
   const rank=row=>row.recorded_disposition==='avoid'?6:row.recorded_disposition==='parked'?5:row.relationship_level===null?4:3-row.relationship_level;
   const byTerritory=(a,b)=>Number(a.territory===null)-Number(b.territory===null)
     || (a.territory??'').toLowerCase().localeCompare((b.territory??'').toLowerCase())
@@ -100,7 +108,7 @@ export function directoryFixture(url, { now = Date.now(), overrides = new Map(),
   filtered.sort((a,b)=>query.sort==='last_deal_desc'?b.last_deal_at.localeCompare(a.last_deal_at):query.sort==='last_deal_asc'?a.last_deal_at.localeCompare(b.last_deal_at):query.sort==='status'?a.recorded_status.localeCompare(b.recorded_status)||a.name.localeCompare(b.name):query.sort==='owner'?a.owner_label.localeCompare(b.owner_label)||a.name.localeCompare(b.name):query.sort==='territory'?byTerritory(a,b):['vertical','deal_type'].includes(query.sort)?a[query.sort].localeCompare(b[query.sort])||a.name.localeCompare(b.name):query.sort==='relationship'?rank(a)-rank(b)||a.name.localeCompare(b.name):a.name.localeCompare(b.name));
   // Like the engine, a vendor category answers every vendor in one page.
   const size=dataset==='vendors'&&(query.category||query.no_category||marketRead)?Math.max(filtered.length,1):PAGE_SIZE;
-  const tiles=dataset==='clients'&&u.searchParams.get('tiles')==='true'?{tiles:CLIENT_TILES}:{};
+  const tiles=dataset==='clients'&&u.searchParams.get('tiles')==='true'?{tiles:clientTiles(filtered)}:{};
   return {...tiles,viewer:'joe',dataset,query,total:filtered.length,page:query.page,page_size:size,page_count:Math.max(1,Math.ceil(filtered.length/size)),out_of_range:query.page>Math.max(1,Math.ceil(filtered.length/size)),rows:filtered.slice((query.page-1)*size,query.page*size).map(row=>allowed(row,LIST_ROW_KEYS[dataset],optional)),facets:vendors?{categories:vendors.categories,stages:[],dispositions:[],territories:[{slug:'Demo North',label:'Demo North'},{slug:'Demo South',label:'Demo South'}]}:{statuses:[{slug:'active',label:'Active'}],types:[]},partial:null,recorded_field_note:'Synthetic',source};
 }
 

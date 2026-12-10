@@ -82,7 +82,7 @@ const GROUPS = ["type", "owner", "stage"];
 export function defaultQuery(dataset) {
   const base = { dataset, scope: DEFAULT_SCOPE, owner: "all", territory: "", q: "", sort: defaultSort(dataset), page: 1, group: "type" };
   return dataset === "clients"
-    ? { ...base, status: "", practice_type: "", not_set: "", national_account: "", tab: "" }
+    ? { ...base, status: "", practice_type: "", not_set: "", national_account: "", tab: "", all: "", tile: "" }
     : { ...base, all: "", category: "", no_category: "", stage: "", disposition: "", quiet: "", relationship: "" };
 }
 
@@ -120,6 +120,7 @@ export function parseViewState(pathname, search) {
     query.national_account = account === "any" || UUID.test(account) ? account.toLowerCase() : "";
     // Closing anniversaries is a tab of its own; it reads no list.
     query.tab = params.get("tab") === "anniversaries" ? "anniversaries" : "";
+    query.tile = Object.hasOwn(CLIENT_TILE_LABEL, params.get("tile") ?? "") ? params.get("tile") : "";
   } else {
     query.category = readSlug(params, "category");
     query.stage = readSlug(params, "stage");
@@ -134,9 +135,10 @@ export function parseViewState(pathname, search) {
   query.owner = ["joe", "dell"].includes(params.get("owner")) ? params.get("owner") : "all";
   query.territory = dataset === "vendors" ? (params.get("territory") || "").slice(0,80) : "";
   const record = params.get("record") ?? (dataset === "vendors" ? params.get("id") : null);
-  // Vendors open on their category tiles; a record, a search or a filter outside a category reads the All list.
+  // Both directories open on their tiles; a record, a search or a filter outside a tile reads the All list.
   if (dataset === "vendors" && !query.category && !query.no_category
     && (params.get("all") === "true" || record || params.get("beside") || query.q || query.quiet || query.relationship)) query.all = "true";
+  if (dataset === "clients" && !query.tile && (params.get("all") === "true" || record || params.get("beside") || clientListImplied(query))) query.all = "true";
   if (record && (UUID.test(record) || isLegacyDirectoryRef(dataset, record))) {
     return {
       dataset,
@@ -178,7 +180,8 @@ export function viewHref(query, recordId = null, { recordView = null } = {}) {
   const params = new URLSearchParams(queryPairs(query));
   // Grouped, filtered or tabbed in the browser, so none of these reach the read.
   // An open record already reads the All list, so its address stays the one partners share.
-  if (query.all && !recordId) params.set("all", "true");
+  if (query.all && !recordId && !(query.dataset === "clients" && clientListImplied(query))) params.set("all", "true");
+  if (query.tile) params.set("tile", query.tile);
   if (query.relationship) params.set("relationship", query.relationship);
   if (query.market) params.set("market", query.market);
   if (query.group && query.group !== "type") params.set("group", query.group);
@@ -201,6 +204,7 @@ export function listRequestUrl(query, { tiles = false } = {}) {
   }
   if (tiles) params.set("tiles", "true");
   if (query.markets) params.set("markets", "true");
+  if (query.tile === "national" && !query.national_account) params.set("national_account", "any");
   params.set("contract", query.dataset === "clients" ? "vendor-directory.v2" : "vendor-directory.v1");
   const search = params.toString();
   return `${API_PREFIX}${query.dataset}${search ? `?${search}` : ""}`;
@@ -226,14 +230,21 @@ function validSummary(payload) {
     && payload.categories.every((tile) => validCounts(tile) && SLUG.test(tile.slug) && typeof tile.label === "string");
 }
 
-/** The counts behind the tabs and Filter: Vendors read a summary; Clients ride a list read that carries them. */
-export const tilesRequestUrl = (query) => query.dataset === "vendors" ? summaryRequestUrl(query.owner)
-  : listRequestUrl({ ...defaultQuery(query.dataset), owner: query.owner }, { tiles: true });
+/**
+ * The counts behind the tiles and Filter: Vendors read a summary; Clients ride two list reads that carry them, the
+ * second over national account locations alone so each practice tile can leave them to their own tile.
+ */
+export function tilesRequestUrls(query) {
+  if (query.dataset === "vendors") return [summaryRequestUrl(query.owner)];
+  const counted = { ...defaultQuery(query.dataset), owner: query.owner };
+  return [listRequestUrl(counted, { tiles: true }), listRequestUrl({ ...counted, national_account: "any" }, { tiles: true })];
+}
 
-/** Those counts from an answer, or null when the answer is not one. */
-export function tilesFrom(dataset, body) {
+/** Those counts from the answers, or null when any answer is not one. */
+export function tilesFrom(dataset, body, national) {
   if (dataset === "vendors") return validSummary(body) ? body : null;
-  return validListPayload(body, dataset) && body.tiles ? body.tiles : null;
+  const counted = (answer) => validListPayload(answer, dataset) && answer.tiles ? answer.tiles : null;
+  return counted(body) && counted(national) ? { ...body.tiles, national: national.tiles } : null;
 }
 
 export function recordRequestUrl(dataset, id, { people = false, clientNeeds = false } = {}) {
@@ -244,7 +255,7 @@ export function recordRequestUrl(dataset, id, { people = false, clientNeeds = fa
 export function sameQuery(left, right) {
   if (!left || !right || left.dataset !== right.dataset) return false;
   // The tiles and the All list ask the engine for different reads.
-  const keys = ["scope", "owner", "territory", "q", "sort", "page", "all", ...FILTER_KEYS[left.dataset]];
+  const keys = ["scope", "owner", "territory", "q", "sort", "page", "all", "tile", ...FILTER_KEYS[left.dataset]];
   return keys.every((key) => left[key] === right[key]);
 }
 
@@ -511,7 +522,7 @@ function activeDealsValid(deals) {
 const validRevision = revision => revision === undefined || (typeof revision === "string" && revision.length > 0);
 
 function rowValid(row, dataset) {
-  return extendedKeys(row, LIST_ROW_KEYS[dataset], dataset === "vendors" ? ["relationship", "vertical", "deal_type", "last_deal_at", "territory", ...NEW_VENDOR_ROW_KEYS] : ["deal_type", "last_deal_at", "active_deals"]) && typeof row.id === "string" && UUID.test(row.id) &&
+  return extendedKeys(row, LIST_ROW_KEYS[dataset], dataset === "vendors" ? ["relationship", "vertical", "deal_type", "last_deal_at", "territory", ...NEW_VENDOR_ROW_KEYS] : ["deal_type", "last_deal_at", "active_deals", ...CLIENT_TILE_KEYS]) && typeof row.id === "string" && UUID.test(row.id) && clientTileKeysValid(row) &&
     directoryName(row) !== null && validRevision(row.revision) && relationshipValid(row.relationship) && activeDealsValid(row.active_deals) && (row.markets === undefined || validMarkets(row.markets));
 }
 
@@ -545,6 +556,7 @@ export function echoesQuery(payload, query) {
     const wanted = query[key];
     if (key === "practice_type") return (echo.practice_type ?? null) === (query.not_set ? "" : wanted || null);
     if (key === "not_set") return true;
+    if (key === "national_account") return (echo.national_account ?? null) === (wanted || (query.tile === "national" ? "any" : null));
     if (key === "quiet" || key === "no_category") return (echo[key] === true) === (wanted === "true");
     return (echo[key] ?? null) === (wanted || null);
   });
@@ -556,8 +568,8 @@ export function validListPayload(payload, dataset) {
   if ("tiles" in payload && !tilesValid(payload.tiles)) return false;
   if (!VIEWERS.has(payload.viewer) || payload.dataset !== dataset || !sourceValid(payload.source, dataset)) return false;
   if (!counted(payload.total) || !Number.isInteger(payload.page) || payload.page < 1) return false;
-  // A vendor category comes whole: one page as large as its total.
-  const whole = dataset === "vendors" && payload.page_size === Math.max(payload.total, 1) && payload.page_count === 1;
+  // A vendor category or a client practice tile comes whole: one page as large as its total.
+  const whole = payload.page_size === Math.max(payload.total, 1) && payload.page_count === 1;
   const size = payload.page_size;
   if ((size !== PAGE_SIZE && !whole) || !Number.isInteger(payload.page_count) || payload.page_count < 1) return false;
   if (typeof payload.out_of_range !== "boolean" || typeof payload.recorded_field_note !== "string") return false;
@@ -612,7 +624,7 @@ export function validRecordPayload(payload, dataset, id = null, { people = false
   if (payload.partial && payload.partial.count > 1) return false;
   const record = payload.record;
   const withPeople = dataset === 'vendors' && people;
-  if (!extendedKeys(record, [...RECORD_KEYS[dataset], ...(withPeople ? ['people'] : [])], ["party_id", ...(dataset === "vendors" ? ["relationship", "loan_programs", "loan_program_details", "revision", "outreach", "client_needs"] : ["deal_type", "last_deal_at", "active_deals", "record_links", "practice_type", "practice_stage"])]) || typeof record.id !== "string" || !UUID.test(record.id)) return false;
+  if (!extendedKeys(record, [...RECORD_KEYS[dataset], ...(withPeople ? ['people'] : [])], ["party_id", ...(dataset === "vendors" ? ["relationship", "loan_programs", "loan_program_details", "revision", "outreach", "client_needs"] : ["deal_type", "last_deal_at", "active_deals", "record_links", "practice_type", "practice_stage", ...CLIENT_TILE_KEYS])]) || typeof record.id !== "string" || !UUID.test(record.id) || !clientTileKeysValid(record)) return false;
   if (record.party_id !== undefined && (typeof record.party_id !== "string" || !UUID.test(record.party_id))) return false;
   if ([record.practice_type, record.practice_stage].some(value => value != null && typeof value !== "string")) return false;
   const programs = record.loan_program_details;
@@ -682,8 +694,90 @@ export const toggledRelationship = (query, key) => !key ? ""
     ? chosenRelationships(query).filter((chosen) => chosen !== key).join(",")
     : `${query.relationship},${key}`);
 
+// ------------------------------------------------------------ client tiles
+//
+// Clients open on one tile per kind of practice, plus All and National accounts. A client sits in one tile: a
+// national account's locations in National accounts, everyone else by practice type. The engine names each row's
+// tile; a row from an engine that predates it is placed by the same rule from its practice type.
+
+export const CLIENT_TILE_LABEL = {
+  chiropractic: "Chiropractic", dental: "Dental", medical: "Medical", wellness: "Wellness",
+  veterinary: "Veterinary", optometry: "Optometry", national: "National accounts",
+};
+const CLIENT_TILE_KEYS = ["is_national_account", "client_tile_group"];
+const clientTileKeysValid = (row) => (row.is_national_account === undefined || typeof row.is_national_account === "boolean")
+  && (row.client_tile_group === undefined || row.client_tile_group === null || Object.hasOwn(CLIENT_TILE_LABEL, row.client_tile_group));
+
+// The engine's grouping (shared/directory.ts), checked in the same order.
+const PRACTICE_GROUPS = [
+  ["chiropractic", /\bchiro/],
+  ["dental", /\bdent|orthodont|endodont|periodont|prosthodont|oral surgery/],
+  ["veterinary", /\bvet/],
+  ["optometry", /\boptometr|\boptical/],
+  ["wellness", /wellness|med ?spa|aesthetic|longevity|functional|iv therapy|fitness/],
+  ["medical", /medic|health|clinic|physician|dermatolog|primary care|therapy|wound|urgent care|cardiolog|orthop|podiatr|\bent\b|pediatric|ob\/?gyn|ophthalmolog|nephrolog/],
+];
+
+/** The tile a practice type falls in, or null for one outside them. */
+export function practiceTypeTile(practiceType) {
+  const practice = (practiceType ?? "").trim().toLowerCase();
+  return PRACTICE_GROUPS.find(([, pattern]) => pattern.test(practice))?.[0] ?? null;
+}
+
+/** A client row's tile, as the engine names it or, from an older engine, by the same rule. */
+export const clientTile = (row) => row.client_tile_group !== undefined ? row.client_tile_group
+  : row.is_national_account === true ? "national" : practiceTypeTile(row.vertical);
+
+/** A search, a stage or a Filter choice outside a tile is the All list's, so its address needs no all=true. */
+const clientListImplied = (query) => Boolean(query.q || query.status || query.practice_type || query.not_set || query.national_account);
+
+/** Whether Clients shows its tiles rather than a list. */
+export const showsClientTiles = (query) => query.dataset === "clients" && !query.tab && !query.all && !query.tile;
+
+/** Whether a client list is a practice tile, read whole from each practice type in it. */
+export const isPracticeTile = (query) => query.dataset === "clients" && !query.tab && Boolean(query.tile) && query.tile !== "national";
+
+/** The practice types a tile reads, among those that hold any client. */
+export const practiceTileTypes = (counts, tile) =>
+  counts.practice_types.filter((type) => type.total > 0 && practiceTypeTile(type.practice_type) === tile).map((type) => type.practice_type);
+
+const STAGE_MIX = ["open_deal", "past_client", "no_deal_yet"];
+const mixSum = (types, tile) => Object.fromEntries(["total", ...STAGE_MIX].map((key) =>
+  [key, types.filter((type) => practiceTypeTile(type.practice_type) === tile).reduce((sum, type) => sum + type[key], 0)]));
+
+/**
+ * The tiles in reading order: All, each kind of practice, then National accounts. A practice tile counts its
+ * practice types less their national account locations, which National accounts counts.
+ */
+export function clientTiles(counts) {
+  const tile = (key, label, mix, place) => ({ key, label, count: mix.total, mix: Object.fromEntries(STAGE_MIX.map((stage) => [stage, mix[stage]])), place });
+  const practices = Object.keys(CLIENT_TILE_LABEL).filter((key) => key !== "national").map((key) => {
+    const all = mixSum(counts.practice_types, key);
+    const national = mixSum(counts.national.practice_types, key);
+    return tile(key, CLIENT_TILE_LABEL[key], Object.fromEntries(Object.keys(all).map((stage) => [stage, Math.max(0, all[stage] - national[stage])])), { tile: key });
+  });
+  return [
+    tile("all", "All", counts.all, { all: "true" }),
+    ...practices,
+    tile("national", CLIENT_TILE_LABEL.national, counts.national_accounts, { tile: "national" }),
+  ];
+}
+
+/** The words under a client tile's strip, in the order its stages are read. */
+export const CLIENT_STAGE_WORDS = { open_deal: "Open deal", past_client: "Past client", no_deal_yet: "No deal yet" };
+
+/** One answer for a practice tile from each of its practice types' whole answers: its clients only, by name. */
+export function practiceTileAnswer(base, answers, tile) {
+  const rows = answers.flatMap((answer) => answer.rows).filter((row) => clientTile(row) === tile)
+    .toSorted((a, b) => (a.name.toLowerCase() > b.name.toLowerCase()) - (a.name.toLowerCase() < b.name.toLowerCase()) || (a.id > b.id) - (a.id < b.id));
+  return { ...(answers[0] ?? base), total: rows.length, page: 1, page_size: Math.max(rows.length, 1), page_count: 1, out_of_range: false, rows, partial: null };
+}
+
 /** Whether Vendors shows its category tiles rather than a list. */
 export const showsVendorTiles = (query) => query.dataset === "vendors" && !query.all && !query.category && !query.no_category;
+
+/** Whether either directory shows its tiles rather than a list. */
+export const showsTiles = (query) => showsVendorTiles(query) || showsClientTiles(query);
 
 /**
  * The tiles in reading order: All vendors, each category with vendors in it by name, then No category when any

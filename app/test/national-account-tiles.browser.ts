@@ -96,8 +96,14 @@ async function openClients(
   return { page, asked, accountCountRequests, dealsRequests };
 }
 
+// The tiles' one read over every account location is not a read per account.
 const perAccountTileReads = (asked: URL[]) =>
-  asked.filter((url) => url.searchParams.get("tiles") === "true" && url.searchParams.has("national_account"));
+  asked.filter(
+    (url) =>
+      url.searchParams.get("tiles") === "true" &&
+      url.searchParams.has("national_account") &&
+      url.searchParams.get("national_account") !== "any",
+  );
 
 // National accounts are Filter choices on Clients, counted by one grouped read per owner chip.
 async function accountChoices(page: Page) {
@@ -114,7 +120,7 @@ const choiceTexts = async (page: Page) =>
   );
 
 test("National accounts are Filter choices counted by one grouped read without per-account fan-out", async (t) => {
-  const { page, asked, accountCountRequests, dealsRequests } = await openClients(t, "/clients");
+  const { page, asked, accountCountRequests, dealsRequests } = await openClients(t, "/clients?all=true");
   await page.locator(".record-row").first().waitFor();
   assert.deepEqual(await choiceTexts(page), ["All locations 9", "Demo Music Studios 6", "Demo Quiet Brand 3"]);
   assert.deepEqual(dealsRequests, [], "does not read the deals board for account counts");
@@ -179,12 +185,12 @@ test("An account's link keeps its Filter choice pressed from the grouped read", 
 
 test("Empty or failed account counts keep All locations, and an expired session signs out", async (t) => {
   for (const initial of [{ emptyAccounts: true }, { accountsStatus: 503 }]) {
-    const { page } = await openClients(t, "/clients", 1440, 900, "dark", initial);
+    const { page } = await openClients(t, "/clients?all=true", 1440, 900, "dark", initial);
     await page.locator(".record-row").first().waitFor();
     assert.deepEqual(await choiceTexts(page), ["All locations 9"]);
   }
 
-  const expired = await openClients(t, "/clients", 1440, 900, "dark", { accountsStatus: 401 });
+  const expired = await openClients(t, "/clients?all=true", 1440, 900, "dark", { accountsStatus: 401 });
   await expired.page.getByText("Your session has ended", { exact: true }).waitFor();
   assert.equal(await expired.page.locator("#filterMenu [data-account-filter]").count(), 0);
 });
@@ -196,7 +202,7 @@ for (const [width, height] of [
 ] as const)
   for (const theme of ["dark", "light"])
     test(`National account choices at ${width} in ${theme}`, async (t) => {
-      const { page } = await openClients(t, "/clients", width, height, theme);
+      const { page } = await openClients(t, "/clients?all=true", width, height, theme);
       await page.locator(".record-row").first().waitFor();
       const account = (await accountChoices(page)).filter({ hasText: "Demo Music Studios" });
       const box = await account.boundingBox();

@@ -37,11 +37,11 @@ import { fetchRead, mountAutoRefresh, updatedLabel } from "./auto-refresh.mjs";
 import {
   DATASET_LABEL, DATASET_ROUTE, DATASET_SINGULAR, MAX_QUERY_LENGTH,
   SOURCE_LABEL, acceptsResponse, cachedPayload, clientNoteText, createBusinessState, datasetForPath, defaultQuery,
-  echoesQuery, emptyCopy, expireSession, filterChips, freshnessSignature, hasActiveFilters,
+  CLIENT_STAGE_WORDS, CLIENT_TILE_LABEL, clientTiles, echoesQuery, emptyCopy, isPracticeTile, practiceTileAnswer, practiceTileTypes, expireSession, filterChips, freshnessSignature, hasActiveFilters,
   isSessionExpiry, listPhase, listRequestUrl, ownerPresentation, pageSummary,
   parseViewState, partyKindText, recordRequestUrl, recordSections, recordedCode, recordedValue, refusalCopy,
-  accountCountsUrl, accountsFrom, chosenRelationships, groupRows, RELATIONSHIP_LEVELS, RELATIONSHIP_WORDS, defaultSort, holdsWholeList, relationshipCounts, rememberPayload, restoreSession, sameQuery, scrollIntent, searchBoxValue, showsVendorTiles, sourceIsFresh,
-  tilesFrom, tilesRequestUrl, toggledRelationship, validListPayload, validRecordPayload, vendorRelationship, vendorTiles, viewHref,
+  accountCountsUrl, accountsFrom, chosenRelationships, groupRows, RELATIONSHIP_LEVELS, RELATIONSHIP_WORDS, defaultSort, holdsWholeList, relationshipCounts, rememberPayload, restoreSession, sameQuery, scrollIntent, searchBoxValue, showsTiles, showsVendorTiles, sourceIsFresh,
+  tilesFrom, tilesRequestUrls, toggledRelationship, validListPayload, validRecordPayload, vendorRelationship, vendorTiles, viewHref,
 } from "./workspace-business-model.js";
 import { icon } from "./ui-primitives.generated.js";
 import { markPageEntryLoaded, resolveDealroomBoot } from "./boot-mode.js";
@@ -472,7 +472,7 @@ function renderControls({ syncSearch = false } = {}) {
   renderTabs();
 }
 
-/** The header's tabs: Clients by stage plus Closing anniversaries, or Vendors' categories plus People worth meeting. */
+/** The header's tabs: Clients' categories and stages plus Closing anniversaries, or Vendors' categories plus People worth meeting. */
 function renderTabs() {
   const { dataset, query } = view;
   if (!dom.tabs || !dataset) return;
@@ -480,7 +480,7 @@ function renderTabs() {
   const tab = (label, attrs, on) => el("button", { "type": "button", "class": "v2-tab", ...attrs, "aria-pressed": String(on) }, label);
   const tabs = dataset === "clients"
     ? [
-      tab("All", { "data-tab-status": "" }, !query.tab && !["active_deal", "past_client"].includes(query.status)),
+      tab("Categories", { "data-tab-categories": "" }, !query.tab && !["active_deal", "past_client"].includes(query.status)),
       tab("Active", { "data-tab-status": "active_deal" }, !query.tab && query.status === "active_deal"),
       tab("Past", { "data-tab-status": "past_client" }, !query.tab && query.status === "past_client"),
       tab("Closing anniversaries", { "data-tab-anniversaries": "" }, query.tab === "anniversaries"),
@@ -908,7 +908,8 @@ function rowHtml(dataset, row, selectedId) {
 }
 
 function columnHeading(dataset, label) {
-  const sort = COLUMN_SORTS[dataset][label];
+  // A practice tile is always by name: its practice types are read apart and put back together in that order.
+  const sort = !isPracticeTile(view.query) && COLUMN_SORTS[dataset][label];
   if (!sort) return el("span", null, label);
   const on = view.query.sort === sort;
   return el("button", { "type": "button", "class": `column-sort${on ? " on" : ""}`, "data-column-sort": sort, "aria-pressed": on }, label);
@@ -1021,16 +1022,37 @@ function directoryTileCounts() {
   return null;
 }
 
-async function loadPlaceCounts(key) {
+/** The counts once read: a practice tile needs them to know which practice types to read. */
+async function placeCounts() {
+  if (view.tiles.status === "error") void loadPlaceCounts(`${view.dataset}:${view.query.owner}`);
+  let counts = directoryTileCounts();
+  // eslint-disable-next-line no-restricted-syntax -- Loops only until the newest counts read settles; each pass awaits that read once, and a failure ends it.
+  while (!counts && view.tiles.status === "loading") {
+    await view.tiles.pending;
+    counts = directoryTileCounts();
+  }
+  return counts;
+}
+
+function loadPlaceCounts(key) {
+  view.tiles.pending = readPlaceCounts(key);
+  return view.tiles.pending;
+}
+
+async function readPlaceCounts(key) {
   const sequence = ++view.tiles.sequence;
   const { dataset, query } = view;
   const previous = view.tiles.key === key ? view.tiles.payload : null;
   Object.assign(view.tiles, { key, status: "loading", payload: previous });
   let payload = null;
   try {
-    const response = await fetchRead(tilesRequestUrl({ ...defaultQuery(dataset), owner: query.owner }), { headers: { accept: "application/json" }, cache: "no-store" });
-    if (response.status === 401) return expireNow();
-    if (response.ok) payload = tilesFrom(dataset, await response.json());
+    const responses = await Promise.all(tilesRequestUrls({ dataset, owner: query.owner }).map((url) =>
+      fetchRead(url, { headers: { accept: "application/json" }, cache: "no-store" })));
+    if (responses.some((response) => response.status === 401)) return expireNow();
+    const bodies = responses.every((response) => response.ok) ? await Promise.all(responses.map((response) => response.json())) : null;
+    payload = bodies && tilesFrom(dataset, ...bodies);
+    // An empty practice tile still answers as a list; the counts' own read is the one it answers with.
+    if (payload && dataset === "clients") view.tiles.base = bodies[0];
   } catch {
     payload = null;
   }
@@ -1042,9 +1064,9 @@ async function loadPlaceCounts(key) {
   if (dataset === "vendors") renderVendorTerritories();
   renderTabs();
   renderTableFilters(view.list.payload);
-  if (showsVendorTiles(view.query)) renderList();
+  if (showsTiles(view.query)) renderList();
   // A category's name may arrive after its list.
-  else if (dataset === "vendors") renderVendorScope();
+  else renderScope();
 }
 
 function paintList(html, { busy = false } = {}) {
@@ -1108,7 +1130,7 @@ function renderList() {
   const { dataset, list, query } = view;
   renderVendorTerritories();
   const anniversaries = query.tab === "anniversaries" && !view.signedOut;
-  const tiles = showsVendorTiles(query) && !view.signedOut;
+  const tiles = showsTiles(query) && !view.signedOut;
   document.body.dataset.directoryTab = anniversaries ? "anniversaries" : tiles ? "tiles" : "list";
   dom.listRegion.hidden = anniversaries || tiles;
   dom.anniversaries.hidden = !anniversaries;
@@ -1118,11 +1140,11 @@ function renderList() {
     renderNotices([]);
     return void mountAnniversaries();
   }
-  if (tiles) return renderVendorTiles();
+  if (tiles) return renderTiles();
   const phase = listPhase({ status: list.status, payload: list.payload, query, dataset, signedOut: view.signedOut, now: Date.now });
   view.freshnessKey = list.payload ? freshnessSignature(list.payload, dataset, Date.now) : null;
 
-  if (dataset === "vendors") renderVendorScope();
+  renderScope();
   if (phase === "loading") {
     dom.summary.textContent = "Checking…";
     dom.observedAt.textContent = "Checking…";
@@ -1167,28 +1189,35 @@ function renderList() {
   renderPager(payload);
 }
 
-// ------------------------------------------------------------- vendor tiles
+// -------------------------------------------------------------------- tiles
 //
-// Vendors open on one tile per category, plus All vendors. A tile opens its
-// list under a scope bar that leads back to the tiles and holds the stage
-// chips; several stages can be shown at once.
+// Each directory opens on its tiles: Vendors one per category plus All vendors, Clients one per kind of practice
+// plus All and National accounts. A tile opens its list under a scope bar that leads back to the tiles; a vendor
+// list's bar also holds the stage chips, so several stages can be shown at once.
 
-const tilesPlace = () => ({ ...defaultQuery("vendors"), scope: view.query.scope, owner: view.query.owner, group: view.query.group });
+const tilesPlace = () => ({ ...defaultQuery(view.dataset), scope: view.query.scope, owner: view.query.owner, group: view.query.group });
 const stageOrder = Object.keys(RELATIONSHIP_WORDS);
+const clientStages = Object.keys(CLIENT_STAGE_WORDS);
 
-/** A tile's relationships: a proportional strip for the eye, then each stage's count in words. */
+/** A tile's mix: a proportional strip for the eye, then each part's count in words. */
 function tileMixHtml(tile) {
-  const stages = stageOrder.filter((key) => tile.relationship[key] > 0);
+  const vendors = view.dataset === "vendors";
+  const counts = vendors ? tile.relationship : tile.mix;
+  const parts = (vendors ? stageOrder : clientStages).filter((key) => counts[key] > 0);
+  const kind = vendors ? "data-relationship" : "data-client-stage";
   return [
     el("span", { "class": "vendor-tile-strip", "aria-hidden": "true" },
-      stages.map((key) => el("span", { "data-relationship": key, "data-share": tile.relationship[key] }))),
-    el("ul", { "class": "vendor-tile-mix", "aria-label": "By stage" }, stages.map((key) =>
-      el("li", { "data-relationship": key }, relationshipShape(key), el("span", { "class": "vendor-tile-n" }, tile.relationship[key]), " ", RELATIONSHIP_WORDS[key]))),
+      parts.map((key) => el("span", { [kind]: key, "data-share": counts[key] }))),
+    el("ul", { "class": "vendor-tile-mix", "aria-label": "By stage" }, parts.map((key) =>
+      el("li", { [kind]: key }, vendors ? relationshipShape(key) : "", el("span", { "class": "vendor-tile-n" }, counts[key]), " ",
+        vendors ? RELATIONSHIP_WORDS[key] : CLIENT_STAGE_WORDS[key]))),
   ];
 }
 
-function renderVendorTiles() {
+function renderTiles() {
+  const vendors = view.dataset === "vendors";
   const summary = directoryTileCounts();
+  dom.vendorTiles.setAttribute("aria-label", vendors ? "Vendor categories" : "Client categories");
   dom.vendorScope.hidden = true;
   dom.listRegion.setAttribute("aria-busy", "false");
   syncPaneToggle();
@@ -1206,10 +1235,12 @@ function renderVendorTiles() {
     dom.vendorTiles.replaceChildren(fragment(content));
     return;
   }
-  dom.summary.textContent = `${summary.all.count} ${summary.all.count === 1 ? "vendor" : "vendors"}`;
+  const tiles = vendors ? vendorTiles(summary) : clientTiles(summary);
+  const all = tiles[0].count;
+  dom.summary.textContent = `${all} ${(all === 1 ? DATASET_SINGULAR : DATASET_LABEL)[view.dataset].toLowerCase()}`;
   dom.observedAt.textContent = view.tiles.at ? updatedLabel(view.tiles.at, BUSINESS_TIME_ZONE) : "";
   const focused = document.activeElement?.closest?.("#vendorTiles [data-tile]")?.dataset.tile;
-  const content = fragment(el("ul", { "class": "vendor-tile-grid" }, vendorTiles(summary).map((tile) =>
+  const content = fragment(el("ul", { "class": "vendor-tile-grid" }, tiles.map((tile) =>
     el("li", null, el("a", { "class": "vendor-tile", "href": viewHref({ ...tilesPlace(), ...tile.place }), "data-tile": tile.key },
       el("span", { "class": "vendor-tile-head" },
         el("h2", { "class": "vendor-tile-name" }, tile.label),
@@ -1221,13 +1252,18 @@ function renderVendorTiles() {
   if (focused) focusWithoutScrolling(dom.vendorTiles.querySelector(`[data-tile="${CSS.escape(focused)}"]`));
 }
 
-/** The open list's name: its category, No category or All vendors. */
-function scopeTitle({ category, no_category }) {
+/** The open list's name: its category or tile, No category, or the whole directory. */
+function scopeTitle({ dataset, category, no_category, tile }) {
+  if (dataset === "clients") return CLIENT_TILE_LABEL[tile] ?? "All clients";
   if (no_category) return "No category";
   if (!category) return "All vendors";
   const categories = directoryTileCounts()?.categories ?? view.facets.categories ?? [];
   return categories.find(({ slug }) => slug === category)?.label ?? "Category";
 }
+
+/** The tile the open list came from, for focus on the way back. */
+const scopeTile = ({ dataset, category, no_category, tile }) =>
+  (dataset === "clients" ? tile : category || (no_category && "no_category")) || "all";
 
 /** The open list's vendors before any stage is chosen, once every vendor in it is read. */
 function scopeRows() {
@@ -1254,19 +1290,27 @@ function scopeFocus() {
   return active.matches("[data-tiles-back]") ? "[data-tiles-back]" : "#vendorScopeTitle";
 }
 
-/** The open list's scope: back to the tiles, its name and count, and the stage chips once every vendor in it is read. */
-function renderVendorScope() {
-  const show = view.dataset === "vendors" && !showsVendorTiles(view.query) && !view.signedOut;
+/** A client list's count, once its answer is on screen. */
+function clientScopeCount() {
+  const payload = ["ready", "refreshing"].includes(view.list.status) ? view.list.payload : null;
+  return payload ? el("span", { "class": "v2-count" }, payload.total) : "";
+}
+
+/** The open list's scope: back to the tiles, its name and count, and a vendor list's stage chips once every vendor in it is read. */
+function renderScope() {
+  const vendors = view.dataset === "vendors";
+  const show = !showsTiles(view.query) && !view.signedOut && (vendors || !view.query.tab);
   dom.vendorScope.hidden = !show;
   if (!show) return;
-  const rows = scopeRows();
+  const rows = vendors ? scopeRows() : null;
   const chosen = chosenRelationships(view.query);
   const shown = rows && rows.filter((row) => !chosen.length || chosen.includes(vendorRelationship(row).key)).length;
   const focus = scopeFocus();
   const content = fragment([
     el("div", { "class": "vendor-scope-head" },
       el("a", { "class": "v2-btn v2-btn--quiet vendor-scope-back", "href": viewHref(tilesPlace()), "data-tiles-back": "" }, icon("left"), "Categories"),
-      el("h2", { "class": "vendor-scope-title", "id": "vendorScopeTitle", "tabindex": "-1" }, scopeTitle(view.query), rows ? el("span", { "class": "v2-count" }, shown) : "")),
+      el("h2", { "class": "vendor-scope-title", "id": "vendorScopeTitle", "tabindex": "-1" }, scopeTitle(view.query),
+        vendors ? (rows ? el("span", { "class": "v2-count" }, shown) : "") : clientScopeCount())),
     rows ? stageChipsHtml(rows, chosen) : "",
   ]);
   if (sameChildren(dom.vendorScope, content)) return;
@@ -1882,17 +1926,18 @@ async function loadList(reason = "initial") {
   if (view.query.tab) return renderList();
   if (view.dataset === "clients" && view.accounts.key !== view.query.owner) void loadAccounts();
   // All reads every vendor at once, as a category does, so its stage chips count and filter the whole list.
-  const query = { ...view.query, page: 1, ...((showsVendorTerritories(view.query) || view.query.all) && { markets: true }) };
+  const query = { ...view.query, page: 1, ...((showsVendorTerritories(view.query) || (view.dataset === "vendors" && view.query.all)) && { markets: true }) };
   if (reason === "background" && view.tiles.status !== "loading") void loadPlaceCounts(`${query.dataset}:${query.owner}`);
   // The tiles read only the summary; a late list answer must not paint behind them.
-  if (showsVendorTiles(view.query)) {
+  if (showsTiles(view.query)) {
     view.list.sequence++;
     return renderList();
   }
   const targetPages = reason === 'background' ? Math.max(1, view.loadedPageCount || 1, view.failedPage || 1) : 1;
   view.loadingMore = null;
   if (reason !== 'background') view.failedPage = null;
-  const key = listRequestUrl(query);
+  // A practice tile is read from several practice types, so its remembered answer is kept under its own name.
+  const key = isPracticeTile(query) ? `${listRequestUrl(query)}#${query.tile}` : listRequestUrl(query);
   const sequence = ++view.list.sequence;
   setDocFilters({ ...query });
   view.list.docTicket = pageDocContext?.begin('businessList', [{ dataset:view.dataset }]);
@@ -1914,6 +1959,14 @@ async function loadList(reason = "initial") {
   }
   renderList();
   try {
+    if (isPracticeTile(query)) {
+      const payload = await readPracticeTile(query);
+      if (!acceptsResponse(view.list.sequence, sequence)) return;
+      view.failedPage = null;
+      view.loadedRows = [...payload.rows];
+      view.loadedPageCount = 1;
+      return settleList({ status: "ready", payload }, sequence);
+    }
     const response = await fetchRead(key, { headers: { accept: "application/json" }, cache: "no-store" });
     // THE SIGN-OUT IS HEARD EVEN WHEN THE ANSWER IS STALE. A superseded read is
     // not allowed to paint its DATA, but it still learned something true about
@@ -1956,6 +2009,43 @@ async function loadList(reason = "initial") {
     if (!acceptsResponse(view.list.sequence, sequence)) return;
     settleList({ status: "error", code: "DEPENDENCY_UNAVAILABLE" }, sequence);
   }
+}
+
+/** Every page of one read, checked as one list: the same total throughout and no client twice. */
+async function readWhole(query) {
+  const rows = [];
+  const seen = new Set();
+  let first = null;
+  const takePage = createPageBudget();
+  // eslint-disable-next-line no-restricted-syntax -- Each page calls takePage before its read; a max of 100 pages per practice type.
+  for (let page = 1; page <= (first?.page_count ?? 1); page++) {
+    if (page > 1) takePage();
+    const pageQuery = { ...query, page };
+    const response = await fetchRead(listRequestUrl(pageQuery), { headers: { accept: "application/json" }, cache: "no-store" });
+    if (response.status === 401) {
+      expireNow();
+      throw new Error("Signed out");
+    }
+    const payload = response.ok ? await readDirectoryJson(response) : null;
+    if (!validListPayload(payload, query.dataset) || !echoesQuery(payload, pageQuery) || (first && payload.total !== first.total)
+      || payload.rows.some((row) => seen.has(row.id))) throw new Error("Practice type unavailable");
+    first ??= payload;
+    for (const row of payload.rows) seen.add(row.id);
+    rows.push(...payload.rows);
+  }
+  return { ...first, rows };
+}
+
+/** A practice tile: each practice type in it read whole, its national account locations left to their own tile. */
+async function readPracticeTile(query) {
+  const counts = await placeCounts();
+  if (!counts || !view.tiles.base) throw new Error("Tile counts unavailable");
+  // A Filter choice of practice type narrows the tile to that type; Not set is outside every practice tile.
+  const types = query.not_set ? [] : practiceTileTypes(counts, query.tile)
+    .filter((type) => !query.practice_type || type.toLowerCase() === query.practice_type.toLowerCase());
+  const read = { ...query, tile: "", all: "", sort: "name", not_set: "" };
+  const answers = await Promise.all(types.map((practice_type) => readWhole({ ...read, practice_type })));
+  return practiceTileAnswer(view.tiles.base, answers, query.tile);
 }
 
 function settleList({ status, payload = null, code = null }, sequence) {
@@ -2171,8 +2261,8 @@ function updateQuery(changes, { replace = false } = {}) {
 
 // Clearing filters keeps the place: the tab and the grouping.
 function clearedQuery() {
-  const { all, category, no_category, status, tab, group } = view.query;
-  const place = view.dataset === "vendors" ? { all, category, no_category } : { status: ["active_deal", "past_client"].includes(status) ? status : "", tab };
+  const { all, category, no_category, tile, status, tab, group } = view.query;
+  const place = view.dataset === "vendors" ? { all, category, no_category } : { all, tile, status: ["active_deal", "past_client"].includes(status) ? status : "", tab };
   return { ...defaultQuery(view.dataset), group, ...place };
 }
 
@@ -2233,7 +2323,7 @@ function wireControls() {
     focusWithoutScrolling(dom.vendorScope.querySelector("#vendorScopeTitle"));
   });
   dom.vendorScope.addEventListener("click", (event) => {
-    const left = view.query.category || (view.query.no_category ? "no_category" : "all");
+    const left = scopeTile(view.query);
     const back = event.target.closest("a[data-tiles-back]");
     if (back && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
       event.preventDefault();

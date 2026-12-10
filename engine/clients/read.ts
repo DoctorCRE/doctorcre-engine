@@ -4,8 +4,8 @@ import {
 	type ClientDirectoryRecord,
 	type ClientDirectoryRow,
 	type ClientQuery,
-	type ClientTileGroup,
 	type Contract,
+	clientTileGroupOf,
 	type Dataset,
 	DIRECTORY_CONTRACTS,
 	type DirectoryIdentity,
@@ -652,32 +652,6 @@ const nationalAccountParties = (db: Transaction<NextDB>) =>
 				.clearSelect()
 				.select("b.location_id as party_id"),
 		);
-
-// Checked in order, so a pediatric dentist is dental and functional medicine is wellness.
-const TILE_GROUPS: [ClientTileGroup, RegExp][] = [
-	["chiropractic", /\bchiro/],
-	["dental", /\bdent|orthodont|endodont|periodont|prosthodont|oral surgery/],
-	["veterinary", /\bvet/],
-	["optometry", /\boptometr|\boptical/],
-	[
-		"wellness",
-		/wellness|med ?spa|aesthetic|longevity|functional|iv therapy|fitness/,
-	],
-	[
-		"medical",
-		/medic|health|clinic|physician|dermatolog|primary care|therapy|wound|urgent care|cardiolog|orthop|podiatr|\bent\b|pediatric|ob\/?gyn|ophthalmolog|nephrolog/,
-	],
-];
-
-export function clientTileGroupOf(
-	isNationalAccount: boolean,
-	vertical: string | null,
-	specialty: string | null,
-): ClientTileGroup | null {
-	if (isNationalAccount) return "national";
-	const practice = (vertical?.trim() || specialty?.trim() || "").toLowerCase();
-	return TILE_GROUPS.find(([, pattern]) => pattern.test(practice))?.[0] ?? null;
-}
 
 const withTileGroup = <
 	Row extends { is_national_account: boolean; vertical: string | null },

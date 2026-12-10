@@ -15,7 +15,7 @@ async function openClients(
   width: number,
   height: number,
   {
-    path = "/clients",
+    path = "/clients?all=true",
     ready = ".record-row",
     held,
     sortFixture = false,
@@ -99,7 +99,7 @@ for (const [width, height] of [
     const fit = await firstScreen(page);
     assert.equal(fit.pageScrolls, false, "the page itself does not scroll");
     assert.equal(fit.sideways, false, "nothing scrolls sideways");
-    assert.ok(fit.listTop <= 112, `the table starts under the header and band, not at ${fit.listTop}px`);
+    assert.ok(fit.listTop <= 140, `the table starts under the header, band and scope bar, not at ${fit.listTop}px`);
     assert.ok(fit.wholeRows >= 12, `at least twelve clients show whole, not ${fit.wholeRows}`);
     assert.deepEqual(fit.rowHeights, [36], "every row is one 36px line");
     assert.equal(
@@ -202,7 +202,7 @@ test("the Clients band and table share one 24px left edge and draw no box", asyn
 test("the Clients header holds the tabs, the pane toggle and a quiet Add client", async (t) => {
   const { page } = await openClients(t, 1280, 800);
   const tabs = page.locator("#directoryTabs .v2-tab");
-  assert.deepEqual(await tabs.allTextContents(), ["All", "Active", "Past", "Closing anniversaries"]);
+  assert.deepEqual(await tabs.allTextContents(), ["Categories", "Active", "Past", "Closing anniversaries"]);
   assert.equal(await tabs.first().getAttribute("aria-pressed"), "true");
   assert.match((await page.locator("#addRecord").getAttribute("class")) ?? "", /\bv2-btn--secondary\b/);
   assert.equal(await page.locator("#appActionsSlot .v2-btn--primary").count(), 0, "nothing in the header is orange");
@@ -212,8 +212,9 @@ test("the Clients header holds the tabs, the pane toggle and a quiet Add client"
     () =>
       document.querySelector('#directoryTabs [data-tab-status="active_deal"]')?.getAttribute("aria-pressed") === "true",
   );
-  await tabs.filter({ hasText: "All" }).click();
+  await tabs.filter({ hasText: "Categories" }).click();
   await page.waitForURL((url) => !url.searchParams.has("status"));
+  await page.locator('#vendorTiles a[data-tile="all"]').waitFor();
 });
 
 test("Filter opens one popover of choices, and a choice becomes a removable chip", async (t) => {
@@ -289,7 +290,7 @@ test("loading Clients shows row-height placeholders that fill the table", async 
 });
 
 test("a column name sorts the table and a second click returns to name order", async (t) => {
-  const { page } = await openClients(t, 1280, 800, { sortFixture: true, path: "/clients?group=owner" });
+  const { page } = await openClients(t, 1280, 800, { sortFixture: true, path: "/clients?all=true&group=owner" });
   async function sortBy(label: string, sort: string | null, order: number[]) {
     const heading = page.locator(".list-head").getByRole("button", { name: label, exact: true });
     const [response] = await Promise.all([
@@ -352,9 +353,9 @@ test("Closing anniversaries is a Clients tab, and its old address opens it", asy
   await page.waitForURL(/\/clients\?tab=anniversaries/);
   assert.equal(await page.locator("#listRegion").isHidden(), true);
   assert.equal(await page.locator("#directoryTabs [data-tab-anniversaries]").getAttribute("aria-pressed"), "true");
-  await page.locator("#directoryTabs .v2-tab", { hasText: "All" }).click();
+  await page.locator("#directoryTabs .v2-tab", { hasText: "Categories" }).click();
   await page.waitForURL((url) => !url.searchParams.has("tab"));
-  await page.locator(".record-row").first().waitFor();
+  await page.locator('#vendorTiles a[data-tile="all"]').waitFor();
 });
 
 const axeScript = createRequire(import.meta.url).resolve("axe-core/axe.min.js");
@@ -374,8 +375,8 @@ async function headingOrderViolations(page: Page) {
 }
 
 for (const [path, width, height] of [
-  ["/clients", 1440, 900],
-  ["/clients", 390, 844],
+  ["/clients?all=true", 1440, 900],
+  ["/clients?all=true", 390, 844],
   ["/vendors?all=true", 1440, 900],
   ["/vendors?all=true", 390, 844],
 ] as const)
