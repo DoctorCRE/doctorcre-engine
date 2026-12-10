@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
-import { chromium } from './browser-harness.mjs';
+import { animationsSettled, chromium } from './browser-harness.mjs';
 import { ownedServer as startFixtureServer } from "./fixture-probe.ts";
 
 const server = await startFixtureServer();
@@ -154,12 +154,14 @@ test('switcher matrix is accessible in both themes', async () => {
       await page.goto(server.url);
       await page.locator('#homeRoot[data-home-ready]').waitFor();
       await page.addScriptTag({ path: 'node_modules/axe-core/axe.min.js' });
+      await animationsSettled(page);
       const homeViolations = await page.evaluate(async () => (await axe.run(document)).violations.map(v => ({ id: v.id, nodes: v.nodes.map(n => n.target) })));
       assert.deepEqual(homeViolations, [], `closed Home ${width} ${theme}`);
       await page.screenshot({ path: `out/test-artifacts/quick-switcher/${width}-${theme}-closed.png`, fullPage: true });
       await page.getByRole('button', { name: 'Quick switcher' }).click();
       await page.getByRole('combobox', { name: 'Jump to' }).fill('demo');
       await page.getByRole('option').filter({ hasText: 'Contact' }).first().waitFor();
+      await animationsSettled(page);
       const violations = await page.evaluate(async () => (await axe.run(document)).violations.map(v => ({ id: v.id, nodes: v.nodes.map(n => n.target) })));
       assert.deepEqual(violations, [], `${width} ${theme}`);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
