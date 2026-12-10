@@ -244,16 +244,23 @@ def script_string(value):
                              for part in parts) + ")"
 
 
-def press_outlook(draft, run=subprocess.run):
+def press_outlook(draft, run=subprocess.run, attachments=()):
     subject, body, recipient, partner = (script_string(draft[name]) for name in ("subject", "body", "to", "cc"))
-    script = f'''tell application "Microsoft Outlook"
+    if any(not Path(path).is_absolute() for path in attachments):
+        raise ValueError("attachment_path_not_absolute")
+    files = "".join(f"set attachmentFile{index} to POSIX file {script_string(str(path))}\n"
+                    for index, path in enumerate(attachments))
+    attach = "".join(f"            make new attachment at draftMessage with properties {{file:attachmentFile{index}}}\n"
+                     for index in range(len(attachments)))
+    script = f'''{files}tell application "Microsoft Outlook"
         set draftMessage to make new outgoing message with properties {{subject:{subject}, plain text content:{body}}}
         try
             make new to recipient at draftMessage with properties {{email address:{{address:{recipient}}}}}
             make new cc recipient at draftMessage with properties {{email address:{{address:{partner}}}}}
-            if (count of to recipients of draftMessage) is not 1 then error "Unexpected To count"
+{attach}            if (count of to recipients of draftMessage) is not 1 then error "Unexpected To count"
             if (count of cc recipients of draftMessage) is not 1 then error "Unexpected Cc count"
             if (count of bcc recipients of draftMessage) is not 0 then error "Unexpected Bcc count"
+            if (count of attachments of draftMessage) is not {len(attachments)} then error "Unexpected attachment count"
         on error
             try
                 delete draftMessage

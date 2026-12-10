@@ -9443,6 +9443,8 @@ create table if not exists doc_email_draft (
 		cardinality(recipients) between 1 and 50 and array_position(recipients, null) is null),
 	subject text not null check (subject ~ '\S' and char_length(subject) <= 998),
 	body text not null check (body ~ '\S'),
+	document_ids uuid[] not null default '{}' check (
+		cardinality(document_ids) <= 10 and array_position(document_ids, null) is null),
 	version integer not null default 1 check (version > 0),
 	approval_id uuid unique references save_receipt (idempotency_key) deferrable initially deferred,
 	plan_line_key uuid references save_receipt (idempotency_key),
@@ -9545,7 +9547,7 @@ create policy doc_email_draft_mailbox_job on doc_email_draft for select to engin
 );
 revoke all on doc_email_draft from public, engine_reader;
 grant select on doc_email_draft to engine;
-grant insert (id, owner_user_id, conversation_id, target_kind, target_id, recipients, subject, body, plan_line_key) on doc_email_draft to engine;
+grant insert (id, owner_user_id, conversation_id, target_kind, target_id, recipients, subject, body, document_ids, plan_line_key) on doc_email_draft to engine;
 grant update (recipients, subject, body, version, approval_id) on doc_email_draft to engine;
 
 alter table reply_draft_release
@@ -9600,7 +9602,9 @@ begin
 					= (d.approval_id::text, d.subject, d.body, d.target_kind, d.target_id::text)
 				and new.manifest ->> 'to' = any(d.recipients::text[])
 				and new.manifest ->> 'kind' = 'doc_new_email' and new.manifest ->> 'doc_email_draft_id' = d.id::text
-				and new.manifest ->> 'cc' = '' and new.manifest -> 'attachments' = '[]'::jsonb
+				and new.manifest ->> 'cc' = ''
+				and jsonb_array_length(new.manifest -> 'attachments') = cardinality(d.document_ids)
+				and jsonb_path_query_array(new.manifest -> 'attachments', '$[*].document_id') = to_jsonb(d.document_ids)
 				and (case when new.previous_attempt_id is null then
 					new.approved_revision = d.version and new.attempt_id is null
 				else new.attempt_id is not null and exists (
@@ -10893,6 +10897,15 @@ language sql stable security definer set search_path = pg_catalog, next, pg_temp
 						) is not true
 					)
 			)
+		when exists (
+			select from doc_turn t
+			where t.id = draft.id and t.owner_user_id = draft.owner_user_id
+				and t.conversation_id = draft.conversation_id and t.context ->> 'skill' is null
+		) then
+			case draft.target_kind
+				when 'deal' then exists (select from deal where id = draft.target_id)
+				else exists (select from party_role where party_id = draft.target_id and role = draft.target_kind)
+			end
 		else exists (
 			select from doc_skill_session s
 			where s.conversation_id = draft.conversation_id and s.owner_user_id = draft.owner_user_id
@@ -10918,18 +10931,22 @@ begin
 				select from doc_turn t where t.id = new.id and t.owner_user_id = new.owner_user_id
 					and t.conversation_id = new.conversation_id and t.state = 'answered'
 					and case when new.plan_line_key is null then
-						t.context ->> 'kind' = new.target_kind and t.context ->> 'id' = new.target_id::text
-						and (
-							t.context ->> 'skill' = case new.target_kind
-								when 'deal' then 'requirement_email' when 'lead' then 'lead_outreach' when 'vendor' then 'vendor_outreach' end
-							or (new.target_kind = 'deal' and t.context ->> 'skill' = 'clause_comments')
-						)
+						(t.context ->> 'skill' is null or (
+							t.context ->> 'kind' = new.target_kind and t.context ->> 'id' = new.target_id::text
+							and (
+								t.context ->> 'skill' = case new.target_kind
+									when 'deal' then 'requirement_email' when 'lead' then 'lead_outreach' when 'vendor' then 'vendor_outreach' end
+								or (new.target_kind = 'deal' and t.context ->> 'skill' = 'clause_comments')
+							)
+						))
 						and t.answer #>> '{proposal,kind}' = 'new_email'
 						and t.answer #>> '{proposal,target,ref,kind}' = new.target_kind
 						and t.answer #>> '{proposal,target,ref,id}' = new.target_id::text
 						and (t.answer #> '{proposal,recipients}', t.answer #>> '{proposal,subject}', t.answer #>> '{proposal,body}')
 							= (to_jsonb(new.recipients), new.subject, new.body)
-					else new.target_kind = 'deal' and t.answer #>> '{proposal,kind}' = 'save_plan'
+						and coalesce(t.answer #> '{proposal,document_ids}', '[]') = to_jsonb(new.document_ids)
+					else new.target_kind = 'deal' and cardinality(new.document_ids) = 0
+						and t.answer #>> '{proposal,kind}' = 'save_plan'
 						and exists (
 							select from save_receipt r
 							cross join lateral jsonb_array_elements(t.answer #> '{proposal,lines}') as lines(line)
@@ -10966,14 +10983,40 @@ begin
 	if cardinality(new.recipients) <> (select count(distinct address) from unnest(new.recipients) address) then
 		raise check_violation using constraint = 'doc_email_draft_recipients', message = 'Each recipient gets one exact copy';
 	end if;
+	if cardinality(new.document_ids) <> (select count(distinct document) from unnest(new.document_ids) document) then
+		raise check_violation using constraint = 'doc_email_draft_documents', message = 'Each document attaches once';
+	end if;
 	return new;
 end $$;
 
+-- A chat draft has no skill record behind it, so its recipients must be the target's own contacts.
+create or replace function doc_email_known_recipients(draft doc_email_draft, recipients text[]) returns boolean
+language sql stable security definer set search_path = pg_catalog, next, pg_temp as $$
+	with parties as (
+		select party_id from deal_party where draft.target_kind = 'deal' and deal_id = draft.target_id
+		union select draft.target_id where draft.target_kind <> 'deal'
+	), contacts as (
+		select party_id from parties
+		union select link.person_id from party_company link join parties p on p.party_id = link.company_id
+		where (link.started_on is null or link.started_on <= current_date)
+			and (link.ended_on is null or link.ended_on > current_date)
+	)
+	select draft.plan_line_key is not null or draft.target_kind = 'vendor'
+		or not exists (
+			select from doc_turn t
+			where t.id = draft.id and t.owner_user_id = draft.owner_user_id and t.context ->> 'skill' is null
+		)
+		or recipients <@ coalesce((
+			select array_agg(e.address::text) from party_email e join contacts c on c.party_id = e.party_id
+		), '{}')
+$$;
+
 revoke execute on function check_deal_document_anchor(uuid, uuid, text, uuid, integer, text),
 	keep_deal_document_comment(), keep_activity_document_citation(),
-	doc_email_destination(doc_email_draft), keep_doc_email_draft() from public;
+	doc_email_destination(doc_email_draft), doc_email_known_recipients(doc_email_draft, text[]),
+	keep_doc_email_draft() from public;
 grant execute on function check_deal_document_anchor(uuid, uuid, text, uuid, integer, text),
-	doc_email_destination(doc_email_draft) to engine;
+	doc_email_destination(doc_email_draft), doc_email_known_recipients(doc_email_draft, text[]) to engine;
 
 revoke all on deal_document_comment, activity_document_citation from public;
 grant select, insert on deal_document_comment, activity_document_citation to engine;

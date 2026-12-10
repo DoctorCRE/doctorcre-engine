@@ -341,7 +341,7 @@ export async function replyAttachmentBytes(
 	return (await bucket.get(document.r2_key))?.body;
 }
 
-export async function verifyReplyAttachment(
+async function verifyReplyAttachment(
 	env: AttachmentEnv["Bindings"],
 	document: ReplyDocument,
 ) {
@@ -368,6 +368,24 @@ export async function verifyReplyAttachment(
 		length === document.entry.bytes &&
 		hash.digest("hex") === document.entry.sha256
 	);
+}
+
+export async function checkedAttachments(
+	tx: Transaction<DB>,
+	env: AttachmentEnv["Bindings"],
+	mailbox: string,
+	ids: string[],
+) {
+	const entries: ReplyAttachment[] = [];
+	for (const id of ids) {
+		const document = await replyAttachment(tx, id, mailbox);
+		if (!document || !(await verifyReplyAttachment(env, document)))
+			throw new SaveRefusal(
+				new Refusal(422, "reply_attachment_unavailable", { document_id: id }),
+			);
+		entries.push(document.entry);
+	}
+	return entries;
 }
 
 export function documentDisposition(name: string) {

@@ -2,6 +2,11 @@ import type { Context } from "hono";
 import { sql, type Transaction } from "kysely";
 import { z } from "zod";
 import { Refusal } from "./answer.ts";
+import {
+	type AttachmentEnv,
+	checkedAttachments,
+	type ReplyAttachment,
+} from "./attachments.ts";
 import type { JsonObject } from "./database.d.ts";
 import {
 	isClauseCommentsUnavailable,
@@ -10,7 +15,7 @@ import {
 import { findUnfilledTemplateSlots } from "./email-templates/template.ts";
 import { type SendOutcome, sendOutcome } from "./home-email-thread.ts";
 import type { DB } from "./next-database.d.ts";
-import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
+import { answerNextSave } from "./next-door.ts";
 import { ACTING_USER } from "./next-save.ts";
 import { isStoredText } from "./request-shape.ts";
 import { SaveRefusal, sortedHash } from "./save.ts";
@@ -74,10 +79,15 @@ export const docEmailContext = docEmailSkill.and(
 	z.object({ email_revision: docEmailRevision }),
 );
 
+export const documentIds = z
+	.array(uuid)
+	.max(10)
+	.refine((list) => new Set(list).size === list.length);
 const newEmail = docEmailValues.extend({
 	kind: z.literal("new_email"),
 	source: z.string().optional(),
 	target: z.unknown().optional(),
+	document_ids: documentIds.optional(),
 });
 const reviseEmail = edits.safeExtend({ kind: z.literal("new_email_revision") });
 const targetRef = z.object({
@@ -89,10 +99,17 @@ const storedNewEmail = newEmail.omit({ source: true, target: true }).extend({
 });
 export const newDocEmailResult = (payload: unknown) =>
 	storedNewEmail.safeParse(payload).data;
+// A chat with no skill or revision in its context may still propose a one-off email to a record it read.
+const chatContext = (context: unknown) =>
+	context == null ||
+	(typeof context === "object" &&
+		!("skill" in context) &&
+		!("email_revision" in context));
+
 export function validateDocEmail(
 	payload: unknown,
 	context: unknown,
-	source: (key: unknown) => unknown,
+	source: (key: unknown) => { ref: { kind: string } } | undefined,
 ) {
 	const update = reviseEmail.safeParse(payload).data;
 	if (update) {
@@ -109,17 +126,28 @@ export function validateDocEmail(
 	} else {
 		const proposal = newEmail.safeParse(payload).data;
 		const skill = docEmailSkill.safeParse(context).data;
-		if (proposal && skill && !docEmailContext.safeParse(context).success) {
+		const allowed = skill
+			? !docEmailContext.safeParse(context).success
+			: chatContext(context);
+		if (proposal && allowed) {
 			const { source: key, target: candidate, ...content } = proposal;
 			const target = storedNewEmail.shape.target.safeParse(
 				source(key ?? candidate),
 			).data;
-			if (target?.ref.kind === skill.kind && target.ref.id === skill.id)
+			const read = (content.document_ids ?? []).every(
+				(id) => source(`document:${id}`)?.ref.kind === "document",
+			);
+			if (
+				target &&
+				read &&
+				(!skill ||
+					(target.ref.kind === skill.kind && target.ref.id === skill.id))
+			)
 				return { ...content, target };
 		}
 	}
 	throw new Error(
-		"A Doc email requires its exact skill or the requested revision fields",
+		"A Doc email needs its exact skill or a target and documents read this turn, or the requested revision fields",
 	);
 }
 
@@ -149,7 +177,10 @@ async function draftRow(tx: Transaction<DB>, id: string) {
 	return tx
 		.selectFrom("doc_email_draft")
 		.selectAll()
-		.select(sql<string[]>`recipients::text[]`.as("recipients"))
+		.select([
+			sql<string[]>`recipients::text[]`.as("recipients"),
+			sql<string[]>`document_ids::text[]`.as("document_ids"),
+		])
 		.where("id", "=", id)
 		.where("owner_user_id", "=", ACTING_USER)
 		.executeTakeFirst();
@@ -217,7 +248,9 @@ export async function createDocEmailDraft(
 	tx: Transaction<DB>,
 	turn: { id: string; conversation_id: string },
 	target: z.infer<typeof targetRef>,
-	fields: z.infer<typeof docEmailValues>,
+	fields: z.infer<typeof docEmailValues> & {
+		document_ids?: string[] | undefined;
+	},
 	planLineKey?: string,
 ) {
 	await tx
@@ -264,10 +297,11 @@ export async function applyDocEmailRevision(
 type Copy = SendOutcome & { recipient: string; refusal_reason: string | null };
 type Card = Omit<
 	DocEmailDraft,
-	"owner_user_id" | "approval_id" | "plan_line_key"
+	"owner_user_id" | "approval_id" | "plan_line_key" | "document_ids"
 > & {
 	mailbox_user_id: string;
 	approved: boolean;
+	attachments: { document_id: string; name: string; bytes: number }[];
 	copies: Copy[];
 };
 export async function readDocEmailCards(
@@ -279,6 +313,12 @@ export async function readDocEmailCards(
 		select d.id, d.conversation_id, d.owner_user_id as mailbox_user_id,
 			d.target_kind, d.target_id, d.recipients::text[], d.subject, d.body, d.version,
 			d.approval_id is not null as approved,
+			coalesce((
+				select jsonb_agg(jsonb_build_object('document_id', doc.id, 'name', doc.name, 'bytes', doc.bytes)
+					order by attached.position)
+				from unnest(d.document_ids) with ordinality attached(id, position)
+				join document doc on doc.id = attached.id
+			), '[]'::jsonb) as attachments,
 			coalesce((
 				select jsonb_agg(${sendOutcome()} || jsonb_build_object(
 					'recipient', recipient.address, 'refusal_reason', release.doc_refusal_reason)
@@ -307,10 +347,14 @@ export async function checkDocEmailDestination(
 ) {
 	const {
 		rows: [destination],
-	} = await sql<{ live: boolean }>`
-		select doc_email_destination(d) as live from doc_email_draft d where id = ${draft.id}
+	} = await sql<{ live: boolean; known: boolean }>`
+		select doc_email_destination(d) as live,
+			doc_email_known_recipients(d, ${recipients}::text[]) is true as known
+		from doc_email_draft d where id = ${draft.id}
 	`.execute(tx);
 	if (!destination?.live) return { reason: "destination_unavailable" };
+	if (!destination.known)
+		return { reason: "recipient_blocked", hold_reason: null };
 	if (draft.target_kind === "deal") {
 		const comments = await projectClauseEmailDraftComments(tx, draft.id);
 		if (comments && isClauseCommentsUnavailable(comments))
@@ -359,7 +403,12 @@ export async function checkDocEmailDestination(
 export async function freezeDocEmailCopy(
 	tx: Transaction<DB>,
 	draft: DocEmailDraft,
-	copy: { id: string; version: number; recipient: string },
+	copy: {
+		id: string;
+		version: number;
+		recipient: string;
+		attachments: ReplyAttachment[];
+	},
 	retry?: { attempt_id: string; previous_attempt_id: string },
 ) {
 	const manifest = {
@@ -375,7 +424,7 @@ export async function freezeDocEmailCopy(
 		body: draft.body,
 		to: copy.recipient,
 		cc: "",
-		attachments: [],
+		attachments: copy.attachments,
 	};
 	const manifest_sha256 = sortedHash(manifest);
 	await tx
@@ -428,7 +477,7 @@ export async function lockDocEmailCopy(tx: Transaction<DB>, id: string) {
 const change = z.strictObject({ idempotency_key: uuid, version });
 
 export function changeDocEmail(action: "edit" | "approve") {
-	return (c: Context<NextSaveEnv>) =>
+	return (c: Context<AttachmentEnv>) =>
 		answerNextSave(
 			c,
 			`doc-email-${action}`,
@@ -475,11 +524,18 @@ export function changeDocEmail(action: "edit" | "approve") {
 					.returning(sql<string[]>`recipients::text[]`.as("recipients"))
 					.executeTakeFirstOrThrow();
 				if (saved.approval_id) {
+					const attachments = await checkedAttachments(
+						tx,
+						c.env,
+						saved.owner_user_id,
+						draft.document_ids,
+					);
 					for (const recipient of saved.recipients)
 						await freezeDocEmailCopy(tx, saved, {
 							id: crypto.randomUUID(),
 							version: saved.version,
 							recipient,
+							attachments,
 						});
 				}
 				return readDocEmailCard(tx, id);

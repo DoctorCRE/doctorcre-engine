@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { test } from "node:test";
+import { validateDocEmail } from "./doc-email.ts";
 import { normalizeDocSavePlan } from "./doc-record-save.ts";
 import {
+	connectionString,
 	db,
 	docClientRequest,
+	docEmailJobResponse,
+	exampleLead,
 	fixtureReplyReview,
 	owner,
 	replyEmail,
@@ -241,4 +245,297 @@ test("confirming a reply and a revision preserves the exact template markers", a
 	});
 	assert.equal(revised, 200, JSON.stringify(response));
 	assert.deepEqual(await read(), { ...draft, body, revision: 2 });
+});
+
+const file = "Example floor plan bytes";
+const fileHash = createHash("sha256").update(file).digest("hex");
+const files = {
+	DEAL_DOCUMENTS: {
+		get: async (key: string) =>
+			key === `sha256/${fileHash}` ? { body: new Blob([file]).stream() } : null,
+	},
+};
+const filesRequest = docClientRequest("joe", connectionString, files);
+async function approve(turn: string, body: object) {
+	const response = await filesRequest(`/email-drafts/${turn}/approval`, {
+		idempotency_key: randomUUID(),
+		version: 1,
+		...body,
+	});
+	return [response.status, await response.json()] as const;
+}
+
+async function dealWithContact(address: string, label: string) {
+	const deal = await sharedDeal(label);
+	const contact = randomUUID();
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into role (slug, label) values ('client_contact', 'Client contact') on conflict do nothing;
+		insert into party (id, kind, name) values ('${contact}', 'person', 'Example Buyer');
+		insert into party_email (party_id, address, label) values ('${contact}', '${address}', 'work');
+		insert into deal_party (deal_id, party_id, role) values ('${deal.ref.id}', '${contact}', 'client_contact');
+		insert into document_kind (slug, label) values ('example_plan', 'Example plan') on conflict do nothing;
+		commit;`);
+	return { ...deal, label };
+}
+
+async function dealFile(deal: string, name = "Example plan.pdf") {
+	const id = randomUUID();
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into document (id, name, r2_bucket, r2_key, content_type, sha256, bytes, deal_id, kind)
+		values ('${id}', '${name}', 'deal_documents', 'sha256/${fileHash}', 'application/pdf', '${fileHash}', ${file.length}, '${deal}', 'example_plan');
+		commit;`);
+	return id;
+}
+
+async function chatDraft(
+	proposal: {
+		target: { ref: { kind: string; id: string }; label: string; href: string };
+		recipients: string[];
+		subject: string;
+		body: string;
+		document_ids?: string[];
+	},
+	context: object | null,
+	stored = proposal.document_ids ?? [],
+) {
+	const { turn, conversation } = await answeredTurn(
+		{ kind: "new_email", ...proposal },
+		context,
+	);
+	await db.query(
+		`insert into doc_email_draft (id, owner_user_id, conversation_id, target_kind, target_id, recipients, subject, body, document_ids)
+		values ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+		[
+			turn,
+			owner,
+			conversation,
+			proposal.target.ref.kind,
+			proposal.target.ref.id,
+			proposal.recipients,
+			proposal.subject,
+			proposal.body,
+			stored,
+		],
+	);
+	return turn;
+}
+
+test("Doc proposes a one-off email without a skill only to a record and documents read this turn", () => {
+	const deal = {
+		ref: { kind: "deal", id: randomUUID() },
+		label: "Example",
+		href: "/deals",
+	};
+	const document = randomUUID();
+	const read = new Map<unknown, { ref: { kind: string } }>([
+		["deal:x", deal],
+		[`document:${document}`, { ref: { kind: "document" } }],
+	]);
+	const source = (key: unknown) => read.get(key);
+	const payload = {
+		kind: "new_email",
+		source: "deal:x",
+		recipients: ["buyer@example.test"],
+		subject: "Example plan",
+		body: "Attached is the plan.",
+		document_ids: [document.toUpperCase()],
+	};
+	const { source: _key, ...content } = payload;
+	for (const context of [null, undefined, { kind: "deal", id: deal.ref.id }])
+		assert.deepEqual(validateDocEmail(payload, context, source), {
+			...content,
+			document_ids: [document],
+			target: deal,
+		});
+	const refused = [
+		[{ ...payload, document_ids: [randomUUID()] }, null],
+		[{ ...payload, document_ids: [document, document] }, null],
+		[{ ...payload, source: "deal:unread" }, null],
+		[payload, { kind: "deal", id: deal.ref.id, skill: "compare_lois" }],
+		[
+			payload,
+			{
+				kind: "deal",
+				id: deal.ref.id,
+				email_revision: {
+					draft_id: randomUUID(),
+					version: 1,
+					fields: ["body"],
+				},
+			},
+		],
+		[payload, { kind: "deal", id: randomUUID(), skill: "requirement_email" }],
+	] as const;
+	for (const [proposal, context] of refused)
+		assert.throws(() => validateDocEmail(proposal, context, source));
+	assert.deepEqual(
+		validateDocEmail(
+			payload,
+			{ kind: "deal", id: deal.ref.id, skill: "requirement_email" },
+			source,
+		),
+		{ ...content, document_ids: [document], target: deal },
+	);
+});
+
+test("a one-off deal email freezes its verified attachments into each copy and serves them to the claimed release", async () => {
+	const address = "buyer@example.test";
+	const deal = await dealWithContact(address, "Example Attachment Deal");
+	const document = await dealFile(deal.ref.id);
+	const proposal = {
+		target: deal,
+		recipients: [address],
+		subject: "Example plan",
+		body: "Attached is the plan.",
+		document_ids: [document],
+	};
+	const context = { kind: "deal", id: deal.ref.id };
+	await assert.rejects(chatDraft(proposal, context, []), {
+		constraint: "doc_email_draft_origin",
+	});
+	const turn = await chatDraft(proposal, context);
+	const card = await (await filesRequest(`/email-drafts/${turn}`)).json<{
+		attachments: unknown;
+	}>();
+	assert.deepEqual(card.attachments, [
+		{ document_id: document, name: "Example plan.pdf", bytes: file.length },
+	]);
+
+	const { recipients, subject, body } = proposal;
+	const [approved, reply] = await approve(turn, { recipients, subject, body });
+	assert.equal(approved, 200, JSON.stringify(reply));
+	const attachment = {
+		document_id: document,
+		name: "Example plan.pdf",
+		content_type: "application/pdf",
+		bytes: file.length,
+		sha256: fileHash,
+	};
+	const {
+		rows: [copy],
+	} = await db.query(
+		"select draft_id, approved_revision, manifest from reply_draft_release where doc_email_draft_id = $1",
+		[turn],
+	);
+	assert.deepEqual(copy?.manifest.attachments, [attachment]);
+
+	const release = `/reply-drafts/${copy.draft_id}`;
+	const lease = await (
+		await docEmailJobResponse(
+			`${release}/claim`,
+			{ version: copy.approved_revision },
+			files,
+		)
+	).json<{ claim_token: string; manifest_sha256: string }>();
+	assert.ok(lease.claim_token);
+	const fetch = (claim: string) =>
+		docEmailJobResponse(
+			`${release}/documents/${document}?version=${copy.approved_revision}&claim_token=${claim}`,
+			undefined,
+			files,
+		);
+	const download = await fetch(lease.claim_token);
+	assert.equal(download.status, 200);
+	assert.equal(await download.text(), file);
+	assert.equal((await fetch(randomUUID())).status, 409);
+	const dispatch = (staged_attachments?: object[]) =>
+		docEmailJobResponse(
+			`${release}/dispatch`,
+			{
+				version: copy.approved_revision,
+				attempt_id: randomUUID(),
+				claim_token: lease.claim_token,
+				manifest_sha256: lease.manifest_sha256,
+				...(staged_attachments && { staged_attachments }),
+			},
+			files,
+		);
+	const unstaged = await dispatch();
+	assert.equal(unstaged.status, 409);
+	assert.partialDeepStrictEqual(await unstaged.json(), {
+		reason: "attachments_not_staged",
+	});
+	const granted = await dispatch([attachment]);
+	assert.equal(granted.status, 200);
+	assert.equal((await granted.json<{ granted: boolean }>()).granted, true);
+});
+
+test("a one-off email refuses unknown recipients, unavailable documents and held vendor contacts", async () => {
+	const lead = await exampleLead("Example Lead Practice");
+	const leadDraft = await chatDraft(
+		{
+			target: { ...lead, label: "Example Lead Practice" },
+			recipients: ["stranger@example.test"],
+			subject: "Example intro",
+			body: "Hello.",
+		},
+		null,
+	);
+	const fields = {
+		recipients: ["stranger@example.test"],
+		subject: "Example intro",
+		body: "Hello.",
+	};
+	assert.partialDeepStrictEqual((await approve(leadDraft, fields))[1], {
+		error: "draft_changed",
+		reason: "recipient_blocked",
+		hold_reason: null,
+	});
+
+	const address = "owner@example.test";
+	const deal = await dealWithContact(address, "Example Hidden File Deal");
+	const hidden = randomUUID();
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into document (id, name, r2_bucket, r2_key, content_type, sha256, bytes)
+		values ('${hidden}', 'Private.pdf', 'deal_documents', 'private/${hidden}', 'application/pdf', '${fileHash}', ${file.length});
+		commit;`);
+	const content = {
+		recipients: [address],
+		subject: "Example plan",
+		body: "Attached.",
+	};
+	const hiddenDraft = await chatDraft(
+		{ target: deal, ...content, document_ids: [hidden] },
+		{ kind: "deal", id: deal.ref.id },
+	);
+	const [status, refusal] = await approve(hiddenDraft, content);
+	assert.equal(status, 422);
+	assert.partialDeepStrictEqual(refusal, {
+		error: "reply_attachment_unavailable",
+		document_id: hidden,
+	});
+	assert.equal((await copies(hiddenDraft)).rowCount, 0);
+
+	const vendor = randomUUID();
+	const person = randomUUID();
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into role (slug, label) values ('vendor', 'Vendor') on conflict do nothing;
+		insert into party (id, kind, name) values ('${vendor}', 'company', 'Example Vendor'), ('${person}', 'person', 'Example Rep');
+		insert into party_role (party_id, role) values ('${vendor}', 'vendor');
+		insert into party_company (person_id, company_id) values ('${person}', '${vendor}');
+		insert into party_email (party_id, address, label) values ('${person}', 'rep@example.test', 'work');
+		insert into do_not_contact (party_id, reason) values ('${person}', 'Example rep hold');
+		commit;`);
+	const vendorFields = {
+		recipients: ["rep@example.test"],
+		subject: "Example quote",
+		body: "Please quote.",
+	};
+	const vendorDraft = await chatDraft(
+		{
+			target: {
+				ref: { kind: "vendor", id: vendor },
+				label: "Example Vendor",
+				href: `/vendors?record=${vendor}`,
+			},
+			...vendorFields,
+		},
+		{ kind: "vendor", id: vendor },
+	);
+	assert.partialDeepStrictEqual((await approve(vendorDraft, vendorFields))[1], {
+		error: "draft_changed",
+		reason: "recipient_blocked",
+		hold_reason: "Example rep hold",
+	});
+	assert.equal((await copies(vendorDraft)).rowCount, 0);
 });
