@@ -35,6 +35,29 @@ def full_text(mail):
             and mail.get("body") is not None)
 
 
+def parse_invoice_email(subject: str, body: str) -> dict[str, str] | None:
+    subject = re.sub(r"^(?:\s*(?:re|fwd?|aw)\s*:\s*)+", "", subject, flags=re.I).strip()
+    if not subject or re.match(r"Final Deal Split Review\b", subject, re.I):
+        return None
+
+    fields = {"deal_name": subject}
+    if invoice := re.fullmatch(r"Invoice\s+\d+\s+[-–—]\s+(.+)", subject, re.I):
+        deal_name = invoice[1].strip()
+        client = re.search(r"\(([^()]*)\)$", deal_name)
+        if client and client.start():
+            deal_name = deal_name[:client.start()].rstrip()
+            if client_name := client[1].strip():
+                fields["client_name"] = client_name
+        fields["deal_name"] = deal_name
+
+    if property_match := re.search(
+        r"\bfor the (?:lease|purchase|sale|sublease|renewal|expansion) of ([^\r\n]+?) for ", body, re.I
+    ):
+        if address := " ".join(property_match[1].split()).rstrip(" ,.;"):
+            fields["property_address"] = address
+    return fields
+
+
 def lead_notice(body, sender, labels):
     fields = {value.strip().casefold(): field for field, value in labels.items()}
     names = "|".join(re.escape(name) for name in sorted(fields, key=len, reverse=True))
@@ -328,11 +351,15 @@ class Intake:
             mail = entry["request"]["email"]
             if mail["sender"] not in trusted:
                 continue
+            fields = parse_invoice_email(mail["subject"], mail["body"])
+            if fields is None:
+                entry["invoice"] = "skipped"
+                self.save()
+                continue
             ref = "mail:" + sha256(mid.encode()).hexdigest()
-            subject = re.sub(r"^(?:\s*(?:re|fwd?|aw)\s*:\s*)+", "", mail["subject"], flags=re.I).strip()
             receipt = self.door("POST", "/jobs/invoice-emails", {
                 "idempotency_key": key("invoice-email", ref), "evidence_ref": ref, "sender": mail["sender"],
-                "deal_name": subject, "occurred_at": entry["request"]["happened_at"],
+                "occurred_at": entry["request"]["happened_at"], **fields,
             })
             if receipt.retry:
                 self.failed = True
