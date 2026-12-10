@@ -384,10 +384,10 @@ class FilingTests(unittest.TestCase):
         model_calls = []
         def model(*args):
             model_calls.append(args)
-            return [
+            return {"proposals": [
                 {"kind": "phase_move", "evidence": "Nothing in the email", "confidence": 1},
                 {"kind": "reply_draft", "evidence": source["body"], "confidence": .9, "body": "I can send the details."},
-            ]
+            ]}
         self.assertFalse(route(CONFIG, state, lambda: None, door, model, NOW))
         self.assertTrue(route(CONFIG, state, lambda: None, door, model, NOW))
         self.assertEqual(len(model_calls), 1)

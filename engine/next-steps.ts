@@ -43,6 +43,7 @@ import { openDealStep, saveOpenStep } from "./open-step.ts";
 import {
 	type Check,
 	clearable,
+	type Fitted,
 	fit,
 	fitting,
 	isBoolean,
@@ -169,6 +170,16 @@ const STEP_END = {
 	...STEP_REOPEN,
 	resolution: isResolution,
 	done_at: optional(isInstant),
+	reason: optional(isText),
+};
+
+const isQuote: Check<string> = (value): value is string =>
+	typeof value === "string" && value.trim().length >= 10;
+const STEP_RECONCILE = {
+	idempotency_key: isUuid,
+	resolution: isResolution,
+	activity_id: isUuid,
+	evidence: isQuote,
 	reason: optional(isText),
 };
 
@@ -899,6 +910,32 @@ async function endStep(
 	};
 }
 
+async function reconcileStep(
+	tx: Transaction<DB>,
+	request: StepRequest<Fitted<typeof STEP_RECONCILE>>,
+): Promise<JsonObject> {
+	const { next_step_id, resolution, activity_id, evidence, reason } = request;
+	const { status } = await lockStepForLifecycle(tx, next_step_id);
+	const mine = await tx
+		.selectFrom("next_step")
+		.select("id")
+		.where("id", "=", next_step_id)
+		.where("owner_party_id", "=", ACTING_USER)
+		.executeTakeFirst();
+	if (!mine) throw new SaveRefusal(new Refusal(404, "not_found"));
+	if (status !== "open")
+		return { next_step_id, status, already_resolved: true };
+	await sql`select settle_next_step_by_email(${next_step_id}::uuid, ${activity_id}::uuid,
+		${resolution}::text, ${evidence}::text, ${reason ?? null}::text)`.execute(
+		tx,
+	);
+	return {
+		next_step_id,
+		status: resolution,
+		change_id: await latestChange(tx, "next_step", next_step_id),
+	};
+}
+
 async function completeCurrentStep(
 	tx: Transaction<DB>,
 	request: StepCompleteRequest,
@@ -1289,6 +1326,28 @@ export const nextSteps = new Hono<NextSaveEnv>()
 			reopenStep,
 		),
 	);
+
+export const stepReconciliation = new Hono<NextSaveEnv>().post(
+	"/next-steps/:step/reconcile",
+	stepSave(
+		"next-step-reconcile",
+		(body) => {
+			const request = fit(body, STEP_RECONCILE, [
+				"idempotency_key",
+				"resolution",
+				"activity_id",
+				"evidence",
+			]);
+			if (request instanceof Refusal) return request;
+			if (request.resolution === "cancelled" && request.reason === undefined)
+				return new Refusal(400, "missing_required", { fields: ["reason"] });
+			if (request.resolution === "done" && request.reason !== undefined)
+				return new Refusal(400, "invalid_field_value", { fields: ["reason"] });
+			return { ...request, activity_id: request.activity_id.toLowerCase() };
+		},
+		reconcileStep,
+	),
+);
 
 export const automaticStepUndo = new Hono<NextSaveEnv>().post(
 	"/next-steps/:step/undo-automatic-resolution",

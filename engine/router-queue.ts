@@ -56,7 +56,12 @@ export const routerQueue = new Hono<NextSaveEnv>().get(
 						answer: JsonObject;
 					}>`with open_deals as (
     select d.id as deal_id, d.name, ph.phase, d.kind, cl.party_id as client_party_id, cl.name as client_name,
-     prop.address as property, m.name as city,
+     prop.address as property, m.name as city, d.owner_user_id,
+     d.owner_user_id = ${user.id}::uuid as owned_by_mailbox_user, d.parked_at is not null as parked,
+     coalesce((select jsonb_agg(linked.party_id order by linked.party_id) from (
+      select dp.party_id from deal_party dp where dp.deal_id = d.id
+      union select pc.company_id from deal_party dp join party_company pc on pc.person_id = dp.party_id and pc.ended_on is null
+      where dp.deal_id = d.id) linked), '[]') as party_ids,
      coalesce((select jsonb_agg(jsonb_build_object('party_id', p.id, 'name', p.name, 'role', dp.role) order by p.id, dp.role)
       from deal_party dp join party p on p.id = dp.party_id where dp.deal_id = d.id), '[]') as participants
     from deal d left join market m on m.id = d.market_id left join lateral (select phase from deal_phase_change where deal_id = d.id order by happened_at desc limit 1) ph on true
@@ -132,6 +137,9 @@ export const routerQueue = new Hono<NextSaveEnv>().get(
     from page e join participants p using (id)
    ) select jsonb_build_object('emails', coalesce((select jsonb_agg(email order by happened_at, id) from queued), '[]'),
     'open_deals', coalesce((select jsonb_agg(to_jsonb(d) order by deal_id) from open_deals d), '[]'),
+    'open_steps', coalesce((select jsonb_agg(jsonb_build_object('id', s.id, 'deal_id', s.deal_id, 'party_id', s.party_id,
+     'what', s.what, 'due_on', s.due_on, 'created_at', s.created_at) order by s.created_at, s.id)
+     from next_step s where s.owner_party_id = ${user.id}::uuid and s.status = 'open' and s.item_title is null), '[]'),
     'next_cursor', case when (select count(*) from queued_mail) > ${limit} then (select id from page order by happened_at desc, id desc limit 1) end) as answer`.execute(
 						tx,
 					);

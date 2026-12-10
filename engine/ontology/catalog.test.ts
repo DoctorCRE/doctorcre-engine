@@ -181,6 +181,7 @@ before(async () => {
 		drop function next.guard_claude_proposal(), next.lock_claude_proposal_grant(text, text, text),
 			next.lock_claude_decision_grant(uuid, uuid, text, text);
 		alter table next.next_step drop column completion_outcome;
+		drop function next.settle_next_step_by_email(uuid, uuid, text, text, text);
 		drop trigger settle_doc_standing_turn on next.doc_turn;
 		drop trigger bind_doc_turn_attachments on next.doc_turn;
 		drop function next.settle_doc_standing_turn(), next.bind_doc_turn_attachments();
