@@ -16,7 +16,7 @@ import {
   radarCardVisible,
   radarCollapsedKey,
 } from "../territory-radar/model.ts";
-import { OpenArrow } from "./board-snapshot.tsx";
+import { DisclosureChevron, OpenArrow } from "./board-snapshot.tsx";
 
 const RADAR_QUERY_KEY = ["home-territory-radar"] as const;
 const HIGHLIGHTS = 3;
@@ -190,20 +190,7 @@ export function TerritoryRadarHomeCard({
             aria-label={collapsed ? "Expand Territory Radar" : "Collapse Territory Radar"}
             onClick={toggle}
           >
-            <svg
-              className="v2-icon"
-              viewBox="0 0 24 24"
-              width="16"
-              height="16"
-              aria-hidden="true"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.25"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <path d="m6 9 6 6 6-6" />
-            </svg>
+            <DisclosureChevron />
           </button>
         )}
       </div>

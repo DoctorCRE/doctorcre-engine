@@ -192,7 +192,7 @@ async function openHome(
   leadCounts: unknown = { schema_version: "lead-counts.v1", hot_leads: 2, engaged: 1, etl_sent: 0 },
   right: {
     deals?: typeof deals;
-    meetings?: (typeof sampleMeeting)[];
+    meetings?: (typeof sampleMeeting & { context_label?: string })[];
     agenda?: { agenda_day: "today" | "tomorrow"; agenda_date: string };
     touch?: boolean;
     classicScrollbars?: boolean;

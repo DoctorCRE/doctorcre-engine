@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Fragment, type ReactNode, useEffect, useState } from "react";
 import { formatClock } from "../primitives/formatters.ts";
-import { OpenArrow } from "./board-snapshot.tsx";
+import { DisclosureChevron, OpenArrow } from "./board-snapshot.tsx";
 import { object } from "./inbox";
 import type { MeetingRead } from "./meetings";
 import { ended, type MeetingRow, meetingRows, nextChange, nowLine, scheduleTitle } from "./today-lines.ts";
@@ -100,6 +100,7 @@ function MeetingLine({ row: { meeting }, now, isNext }: { row: MeetingRow; now: 
             )}
           </span>
         </span>
+        <DisclosureChevron className="home-today-chevron" />
       </summary>
       <p>
         {meeting.title}
@@ -138,11 +139,22 @@ export function useMeetingRows(data: MeetingRead | undefined, today: string): Me
   return view.rows;
 }
 
+function useScheduleClock(rows: readonly MeetingRow[]) {
+  const [, redrawClock] = useState(0);
+  const now = Date.now();
+  const redraw = Math.min(nextChange(rows, now), now + 60_000 - (now % 60_000));
+  useEffect(() => {
+    // eslint-disable-next-line no-restricted-syntax -- One timer for the next meeting or minute, cleared when its owner unmounts.
+    const timer = window.setTimeout(() => redrawClock((tick) => tick + 1), Math.max(0, redraw - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [redraw]);
+  return now;
+}
+
 export function NextMeeting({
   rows,
   today,
   tomorrow = false,
-  now = Date.now(),
   className = "home-next",
   unavailable = false,
   pending = false,
@@ -150,15 +162,20 @@ export function NextMeeting({
   rows: readonly MeetingRow[];
   today: string;
   tomorrow?: boolean;
-  now?: number;
   className?: string;
   unavailable?: boolean;
   pending?: boolean;
 }) {
+  const now = useScheduleClock(rows);
   const meeting = rows[nowLine(rows, now)]?.meeting;
   return (
     <a className={`v2-btn v2-btn--quiet ${className}`} href={`/calendar?view=day&d=${today}`}>
       <strong>Next</strong>
+      {meeting && (
+        <time dateTime={meeting.start}>
+          {tomorrow ? `Tomorrow · ${formatMeetingTime(meeting)}` : formatMeetingTime(meeting)}
+        </time>
+      )}
       <span>
         {meeting?.title ??
           (unavailable
@@ -169,7 +186,6 @@ export function NextMeeting({
                 ? "No meetings tomorrow"
                 : "No more meetings today")}
       </span>
-      {meeting && <time dateTime={meeting.start}>{formatMeetingTime(meeting)}</time>}
     </a>
   );
 }
@@ -195,14 +211,7 @@ export function DayRail({
   expanded: boolean;
   children: ReactNode;
 }) {
-  const [, redrawClock] = useState(0);
-  const now = Date.now();
-  const redraw = Math.min(nextChange(rows, now), now + 60_000 - (now % 60_000));
-  useEffect(() => {
-    // eslint-disable-next-line no-restricted-syntax -- One timer for the next meeting or minute, cleared when the day rail unmounts.
-    const timer = window.setTimeout(() => redrawClock((tick) => tick + 1), Math.max(0, redraw - Date.now()));
-    return () => window.clearTimeout(timer);
-  }, [redraw]);
+  const now = useScheduleClock(rows);
   // Tomorrow's rail has no now line: every meeting on it is still ahead.
   const marker = tomorrow ? -1 : nowLine(rows, now);
   const calendar = `/calendar?view=day&d=${today}`;
@@ -213,62 +222,51 @@ export function DayRail({
     </div>
   );
   return (
-    <>
-      <NextMeeting
-        rows={rows}
-        today={today}
-        tomorrow={tomorrow}
-        now={now}
-        className="home-next home-next-meeting"
-        unavailable={failed}
-        pending={pending}
-      />
-      <aside className="home-day-rail" data-expanded={expanded || undefined}>
-        <section className="home-schedule" aria-label={scheduleTitle(tomorrow)} id="home-schedule">
-          <header className="home-band">
-            <h2>
-              {scheduleTitle(tomorrow)} <span className="v2-count">{rows.length + tours.length}</span>
-            </h2>
-            <a className="v2-btn v2-btn--quiet v2-btn--icon" href={calendar} aria-label="Open Calendar">
-              <OpenArrow />
+    <aside className="home-day-rail" data-expanded={expanded || undefined}>
+      <section className="home-schedule" aria-label={scheduleTitle(tomorrow)} id="home-schedule">
+        <header className="home-band">
+          <h2>
+            {scheduleTitle(tomorrow)} <span className="v2-count">{rows.length + tours.length}</span>
+          </h2>
+          <a className="v2-btn v2-btn--quiet v2-btn--icon" href={calendar} aria-label="Open Calendar">
+            <OpenArrow />
+          </a>
+        </header>
+        <div className="home-event-list">
+          {tours.map((tour) => (
+            <a key={tour.key} className="v2-row home-tour" href={tour.records[0]?.url ?? calendar}>
+              <span className="home-today-time">Tour</span>
+              <span>
+                <span className="v2-row-title">{tour.records[0]?.name ?? tour.label}</span>
+                <span className="v2-row-meta">{tour.records[0] ? tour.label : ""}</span>
+              </span>
             </a>
-          </header>
-          <div className="home-event-list">
-            {tours.map((tour) => (
-              <a key={tour.key} className="v2-row home-tour" href={tour.records[0]?.url ?? calendar}>
-                <span className="home-today-time">Tour</span>
-                <span>
-                  <span className="v2-row-title">{tour.records[0]?.name ?? tour.label}</span>
-                  <span className="v2-row-meta">{tour.records[0] ? tour.label : ""}</span>
-                </span>
-              </a>
-            ))}
-            {rows.map((row, index) => (
-              <Fragment key={row.id}>
-                {index === marker && timeLine}
-                <MeetingLine row={row} now={now} isNext={index === marker} />
-              </Fragment>
-            ))}
-            {rows.length > 0 && marker === rows.length && timeLine}
-            {failed && (
-              <p className="home-read-message" role="status">
-                Meetings unavailable.
-              </p>
-            )}
-            {toursError && (
-              <p className="home-read-message" role="status">
-                Tours unavailable.
-              </p>
-            )}
-            {!rows.length && !tours.length && !failed && !toursError && (
-              <p className="home-read-message" role="status">
-                {pending ? "Loading schedule…" : `Nothing scheduled ${tomorrow ? "tomorrow" : "today"}.`}
-              </p>
-            )}
-          </div>
-        </section>
-        <div className="home-board-figures">{children}</div>
-      </aside>
-    </>
+          ))}
+          {rows.map((row, index) => (
+            <Fragment key={row.id}>
+              {index === marker && timeLine}
+              <MeetingLine row={row} now={now} isNext={index === marker} />
+            </Fragment>
+          ))}
+          {rows.length > 0 && marker === rows.length && timeLine}
+          {failed && (
+            <p className="home-read-message" role="status">
+              Meetings unavailable.
+            </p>
+          )}
+          {toursError && (
+            <p className="home-read-message" role="status">
+              Tours unavailable.
+            </p>
+          )}
+          {!rows.length && !tours.length && !failed && !toursError && (
+            <p className="home-read-message" role="status">
+              {pending ? "Loading schedule…" : `Nothing scheduled ${tomorrow ? "tomorrow" : "today"}.`}
+            </p>
+          )}
+        </div>
+      </section>
+      <div className="home-board-figures">{children}</div>
+    </aside>
   );
 }

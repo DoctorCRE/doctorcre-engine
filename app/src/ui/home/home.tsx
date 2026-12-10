@@ -2303,6 +2303,14 @@ function Inbox({
       )}
       {redesigned && (
         <div className="home-workspace">
+          <NextMeeting
+            rows={scheduleModalRows}
+            today={scheduleDay}
+            tomorrow={scheduleTomorrow}
+            className="home-next home-next-meeting"
+            unavailable={meetings.isError}
+            pending={meetings.isPending || todayTours.isPending}
+          />
           <section className="home-queue" aria-label="Your Moves">
             <header className="home-band">
               <h2 tabIndex={-1}>Your Moves</h2>
