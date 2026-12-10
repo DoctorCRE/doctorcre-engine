@@ -197,6 +197,69 @@ class MailBatchTests(unittest.TestCase):
         self.assertEqual(note["outcome"], "stored")
         self.assertEqual(note["request"]["idempotency_key"], key("engine", CONFIG.owner, CONFIG.account, "links", DRAFT, DEAL))
 
+    def test_invoice_capture_posts_parsed_deal_evidence(self):
+        examples = [
+            ("Invoice 101 - Sample Plaza (Example Tenant)",
+             "Invoice for the lease of 100  Fictional\t Way,.; for the agreed term for this tenant.",
+             {"deal_name": "Sample Plaza", "client_name": "Example Tenant",
+              "property_address": "100 Fictional Way"}),
+            ("  Re: Fwd: aw: FW: iNvOiCe 102 – Sample Center ( Example Buyer )  ",
+             "Invoice FOR THE PURCHASE OF 200 Fictional Way for the agreed amount.",
+             {"deal_name": "Sample Center", "client_name": "Example Buyer",
+              "property_address": "200 Fictional Way"}),
+            ("Invoice 103 — Sample Annex", "Invoice details attached.", {"deal_name": "Sample Annex"}),
+            ("Invoice 104 - Sample Warehouse ( )", "Invoice for the sale of ,.; for the agreed amount.",
+             {"deal_name": "Sample Warehouse"}),
+            ("Invoice 105 - (Example Tenant)", "Invoice details attached.", {"deal_name": "(Example Tenant)"}),
+            ("Invoice 106 - Sample Campus (Example Tenant (West))",
+             "Invoice for the lease of 300 Fictional Way\nSuite 2 for the agreed term.",
+             {"deal_name": "Sample Campus (Example Tenant (West))"}),
+            ("Final Deal Split Reviewer", "Invoice details attached.", {"deal_name": "Final Deal Split Reviewer"}),
+        ]
+        for subject, body, fields in examples:
+            with self.subTest(subject=subject):
+                mail = message("invoice", subject=subject, body=body)
+                door = Engine(**{"/jobs/activities": {"status": "stored"},
+                                 "/jobs/invoice-emails/senders": {"senders": [SENDER]},
+                                 "/jobs/invoice-emails": {}})
+                worker = self.intake({}, door)
+                worker.stage(snapshot(mail), {}, Counter())
+                worker.send_mail({})
+                worker.invoices()
+
+                ref = "mail:" + sha256(mail["message_id"].encode()).hexdigest()
+                self.assertEqual([request for method, path, request in door.calls
+                                  if method == "POST" and path == "/jobs/invoice-emails"], [{
+                    "idempotency_key": key("invoice-email", ref), "evidence_ref": ref, "sender": SENDER,
+                    "occurred_at": NOW.isoformat(), **fields,
+                }])
+
+    def test_invoice_capture_persists_skips_and_does_not_revisit_them(self):
+        messages = [message(f"skip-{i}", subject=subject) for i, subject in enumerate([
+            "Final Deal Split Review: Sample Plaza",
+            "Re: final deal split review - Sample Plaza",
+            "   ",
+            " Fwd: Re: ",
+        ])]
+        door = Engine(**{"/jobs/activities": {"status": "stored"},
+                         "/jobs/invoice-emails/senders": {"senders": [SENDER]}, "/jobs/invoice-emails": {}})
+        worker = self.intake({}, door)
+        worker.stage(snapshot(*messages), {}, Counter())
+        worker.send_mail({})
+        worker.invoices()
+
+        self.assertNotIn("/jobs/invoice-emails", [path for _, path, _ in door.calls])
+        saved = read(self.path)
+        emails = saved["engine_mail"]["emails"]
+        self.assertEqual([emails[mail["message_id"]].get("invoice") for mail in messages],
+                         ["skipped"] * len(messages))
+
+        door.calls.clear()
+        flushes = self.flushes
+        self.intake(saved, door).invoices()
+        self.assertEqual(door.calls, [("GET", "/jobs/invoice-emails/senders", None)])
+        self.assertEqual(self.flushes, flushes)
+
     def test_quoted_replies_repeating_a_listing_link_post_one_link_note(self):
         listing = "https://loopnet.com/example"
         brochure = "https://drive.google.com/file/example"
