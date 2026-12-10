@@ -8,6 +8,7 @@ import {
 } from "./activity/filing-evidence.ts";
 import { isoMillis } from "./answer.ts";
 import type { Source } from "./doc-reads.ts";
+import { containing, docText } from "./doc-text.ts";
 import { readHomeEmailThread, senderLabel } from "./home-email-thread.ts";
 import {
 	type HomeReviewLink,
@@ -19,7 +20,7 @@ import {
 } from "./home-inbox-review.ts";
 import type { DB } from "./next-database.d.ts";
 import { isArguments } from "./save-door.ts";
-import { isUuid } from "./uuid.ts";
+import { isUuid, UUID } from "./uuid.ts";
 
 export function hideMailReviewLink<T>(source: T): T {
 	return isArguments(source) &&
@@ -111,6 +112,107 @@ function exactEmail(db: Transaction<DB>, userId: string, activityId: string) {
 		]);
 }
 
+export const mailSearchInput = z
+	.strictObject({
+		query: docText.optional(),
+		sender: docText.optional(),
+		deal_id: z
+			.string()
+			.regex(UUID)
+			.transform((id) => id.toLowerCase())
+			.optional(),
+		limit: z.int().min(1).max(15).default(10),
+	})
+	.refine(({ query, sender, deal_id }) => Boolean(query || sender || deal_id), {
+		message: "Give a query, sender, or deal_id",
+	});
+
+// Only the partner's own mailbox, the same scope as read_mail.
+export async function searchDocMail(
+	db: Transaction<DB>,
+	userId: string,
+	{ query, sender, deal_id, limit }: z.infer<typeof mailSearchInput>,
+) {
+	const rows = await db
+		.selectFrom("email as e")
+		.innerJoin(
+			"email_mailbox as mailbox",
+			"mailbox.activity_id",
+			"e.activity_id",
+		)
+		.innerJoin("activity as a", "a.id", "e.activity_id")
+		.leftJoinLateral(
+			(eb) =>
+				eb
+					.selectFrom("activity_about as about")
+					.innerJoin("deal as d", "d.id", "about.deal_id")
+					.whereRef("about.activity_id", "=", "e.activity_id")
+					.select([
+						sql<string>`(array_agg(d.id))[1]`.as("id"),
+						sql<string>`(array_agg(d.name))[1]`.as("name"),
+					])
+					.having((eb) => eb.fn.countAll(), "=", 1)
+					.as("filed"),
+			(join) => join.onTrue(),
+		)
+		.where((eb) => {
+			const matches = (
+				columns: readonly (
+					| "e.subject"
+					| "e.body"
+					| "e.sender"
+					| "e.sender_name"
+				)[],
+				value: string,
+			) =>
+				eb.or(columns.map((column) => eb(column, "ilike", containing(value))));
+			return eb.and([
+				eb("mailbox.user_id", "=", userId),
+				...(query
+					? [
+							matches(
+								["e.subject", "e.body", "e.sender", "e.sender_name"],
+								query,
+							),
+						]
+					: []),
+				...(sender ? [matches(["e.sender", "e.sender_name"], sender)] : []),
+				...(deal_id
+					? [
+							eb.exists(
+								eb
+									.selectFrom("activity_about as about")
+									.whereRef("about.activity_id", "=", "e.activity_id")
+									.where("about.deal_id", "=", deal_id),
+							),
+						]
+					: []),
+			]);
+		})
+		.select([
+			"e.activity_id",
+			sql<string>`coalesce(nullif(btrim(e.subject), ''), 'No subject')`.as(
+				"subject",
+			),
+			"e.sender",
+			senderLabel("e", false).as("sender_name"),
+			isoMillis(sql.ref("a.happened_at")).as("happened_at"),
+			sql<string>`left(regexp_replace(btrim(e.body), '\\s+', ' ', 'g'), 240)`.as(
+				"snippet",
+			),
+			"filed.id as deal_id",
+			"filed.name as deal_name",
+		])
+		.orderBy("a.happened_at", "desc")
+		.orderBy("e.activity_id", "desc")
+		.limit(limit)
+		.execute();
+	return rows.map((row) => ({
+		record: mailSource(row.activity_id, row.subject),
+		...row,
+	}));
+}
+
 async function readMailReviewLinks(
 	db: Transaction<DB>,
 	userId: string,
@@ -148,7 +250,7 @@ export async function readDocMail(
 	db: Transaction<DB>,
 	userId: string,
 	activityId: string,
-	showThread: boolean,
+	{ showThread, searched }: { showThread: boolean; searched: boolean },
 ) {
 	const facts = await exactEmail(db, userId, activityId)
 		.select(
@@ -162,7 +264,7 @@ export async function readDocMail(
 		.executeTakeFirst();
 	if (!facts) return null;
 	const itemId = await readMailReviewLink(db, userId, activityId);
-	if (!itemId) return null;
+	if (!itemId && !searched) return null;
 	const related = showThread
 		? await readHomeEmailThread(db, userId, activityId)
 		: null;
@@ -463,7 +565,10 @@ export async function readCanonicalDocMail(
 	owner: string,
 	id: string,
 ) {
-	const mail = await readDocMail(db, owner, id, false);
+	const mail = await readDocMail(db, owner, id, {
+		showThread: false,
+		searched: false,
+	});
 	if (!mail) return;
 	const { sourceActivity } = await readHomeEmailThread(db, owner, id);
 	if (sourceActivity?.id === id) return mail.record;

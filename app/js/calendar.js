@@ -283,10 +283,12 @@ function showSheet(target) {
   const at = previous ? [...previous.querySelectorAll("a, button")].indexOf(document.activeElement) : -1;
   const entry = target.entry && allEntries().find(row => row.key === target.entry);
   const dialog = withActions(sheet({ record: entry ? entryRecord(entry) : dayRecord(target.day), onClose: () => {
+    // An Escape close queues its close event a task later; never yank focus back if the user already moved on.
+    const restore = !document.activeElement || document.activeElement === document.body || dialog.contains(document.activeElement);
     dialog.remove();
     if (view.sheet?.dialog !== dialog) return;
     view.sheet = null;
-    if (target.opener) document.querySelector(target.opener)?.focus({ preventScroll: true });
+    if (restore && target.opener) document.querySelector(target.opener)?.focus({ preventScroll: true });
   } }), target.day);
   dialog.id = "dayPanel";
   view.sheet = { ...target, dialog };

@@ -10,7 +10,7 @@ import {
 	unionDocObservations,
 	visibleDocSources,
 } from "./doc-continuity.ts";
-import { readCanonicalDocMail } from "./doc-mail.ts";
+import { readCanonicalDocMail, readDocMail } from "./doc-mail.ts";
 import {
 	canReadOntologyBinding,
 	ontologyKey,
@@ -174,10 +174,22 @@ export async function docEvidenceAccess(
 		cited.flatMap(({ kind, id }) => (kind === "email" ? [id] : [])),
 	);
 	if (targetId) mailIds.add(targetId);
+	// A reply needs the email's review card; any other cited email only needs to be in the partner's own mailbox.
 	const mails = new Map(
 		await Promise.all(
 			[...mailIds].map(
-				async (id) => [id, await readCanonicalDocMail(db, owner, id)] as const,
+				async (id) =>
+					[
+						id,
+						id === targetId
+							? await readCanonicalDocMail(db, owner, id)
+							: (
+									await readDocMail(db, owner, id, {
+										showThread: false,
+										searched: true,
+									})
+								)?.record,
+					] as const,
 			),
 		),
 	);

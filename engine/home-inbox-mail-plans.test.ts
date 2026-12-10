@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
+import { sql } from "kysely";
 import {
 	readHomeMailPriorities,
 	readHomeReviewCards,
 } from "./home-inbox-review.ts";
+import { stepTargetFields } from "./home-steps.ts";
 import { doorTest } from "./test-door.ts";
 import { planNodes, readWithPlans } from "./test-read-plan.ts";
 
@@ -13,6 +15,12 @@ const id = (n: number) =>
 const partnerA = id(1);
 const partnerB = id(2);
 const deal = id(3);
+const vendor = id(10);
+const vendorStaff = id(11);
+const vendorCompany = id(12);
+const formerStaff = id(13);
+const prospect = id(14);
+const dealLead = id(15);
 
 before(async () => {
 	await setup();
@@ -50,6 +58,26 @@ before(async () => {
 			from fixture_mail where m = 1;
 		insert into proposal (kind, activity_id, activity_kind, deal_id, owner_party_id, proposed_by_job, what, evidence, created_at)
 			values ('next_step', '${id(1102)}', 'email', '${deal}', '${partnerB}', 'old_system', 'Check the plan', 'Please review the plan.', '2025-01-01');
+		insert into party (id, kind, name) values
+			('${vendor}', 'person', 'Example Vendor'), ('${vendorStaff}', 'person', 'Example Staff'),
+			('${vendorCompany}', 'company', 'Example Vendor Co'), ('${formerStaff}', 'person', 'Example Former Staff'),
+			('${prospect}', 'person', 'Example Prospect'), ('${dealLead}', 'person', 'Example Deal Lead');
+		insert into role (slug, label) values ('lead', 'Lead'), ('vendor', 'Vendor');
+		insert into stage (role, slug, label) values ('lead', 'opportunity', 'Opportunity');
+		insert into how_found values ('referral', 'Referral');
+		update party set how_found = 'referral' where id in ('${prospect}', '${dealLead}');
+		insert into party_role (party_id, role, stage) values
+			('${vendor}', 'vendor', null), ('${vendorCompany}', 'vendor', null),
+			('${prospect}', 'lead', 'opportunity'), ('${dealLead}', 'lead', 'opportunity');
+		insert into party_company (person_id, company_id, started_on, ended_on) values
+			('${vendorStaff}', '${vendorCompany}', '2020-01-01', null),
+			('${formerStaff}', '${vendorCompany}', '2020-01-01', '2021-01-01');
+		insert into deal_party (deal_id, party_id, role) values ('${deal}', '${dealLead}', 'lead');
+		insert into next_step (owner_party_id, party_id, deal_id, what)
+			select owner, party_id, deal_id, 'Example step ' || n
+			from (values (1, '${vendor}'::uuid, null::uuid), (2, '${vendorStaff}', null), (3, '${formerStaff}', null),
+				(4, '${prospect}', null), (5, '${dealLead}', null), (6, null, '${deal}')) steps(n, party_id, deal_id)
+			cross join (values ('${partnerA}'::uuid), ('${partnerB}')) owners(owner);
 		set local engine.job = '';
 		set local engine.user_id = '${partnerA}';
 		insert into home_mark (user_id, proposal_id, disposition, snoozed_until)
@@ -64,6 +92,20 @@ after(async () => {
 
 const reviewStatement = ({ sql }: { sql: string }) =>
 	sql.includes("draft_groups as (");
+
+// A per-row subquery loops once per card; a hashed or joined one does not.
+function subplanLoops(plan: Parameters<typeof planNodes>[0], relation: string) {
+	return [...planNodes(plan)]
+		.filter(
+			(node) =>
+				"Parent Relationship" in node &&
+				node["Parent Relationship"] === "SubPlan" &&
+				[...planNodes(node)].some(
+					(child) => child["Relation Name"] === relation,
+				),
+		)
+		.map((node) => node["Actual Loops"]);
+}
 
 test("Home keeps each family's order and limit while grouping reviews once", async (t) => {
 	const { result, plans } = await readWithPlans(
@@ -105,12 +147,17 @@ test("Home keeps each family's order and limit while grouping reviews once", asy
 		t.diagnostic(
 			JSON.stringify({
 				mailboxLoops,
+				mailboxSubplanLoops: subplanLoops(plan, "email_mailbox"),
 				buffers: plan["Shared Hit Blocks"] + plan["Shared Read Blocks"],
 			}),
 		);
 		assert.ok(
 			mailboxLoops.reduce((total, loops) => total + loops, 0) <= 130,
 			"the mailbox checks run at most once per draft and suggestion",
+		);
+		assert.ok(
+			subplanLoops(plan, "email_mailbox").every((loops) => loops <= 2),
+			"mailbox checks join or hash once instead of probing per card",
 		);
 	}
 	assert.equal(plans.length, 1, "both review families use the same statement");
@@ -184,5 +231,51 @@ test("Mail priorities rank and cap inbound threads and skip marks on outbound wo
 	assert.ok(
 		markLimitLoops.reduce((total, loops) => total + loops, 0) <= 30,
 		"outbound cards skip per-card mark lookups",
+	);
+});
+
+test("Step targets read vendor and prospect sets once, not per step", async () => {
+	const { result, plans } = await readWithPlans(
+		readerUrl,
+		partnerA,
+		async (tx) =>
+			(
+				await sql<{
+					what: string;
+					has_vendor_role: boolean;
+					prospect: boolean;
+				}>`select s.what, ${stepTargetFields(tx)}
+					from next_step s
+					left join deal d on d.id = s.deal_id
+					left join party p on p.id = s.party_id
+					left join property on property.id = s.property_id
+					where s.what like 'Example step %'
+					order by s.what`.execute(tx)
+			).rows,
+		({ sql }) => sql.includes("as prospect"),
+	);
+	assert.deepEqual(
+		[
+			...new Set(
+				result.map(
+					({ what, has_vendor_role, prospect }) =>
+						`${what}:${has_vendor_role}:${prospect}`,
+				),
+			),
+		],
+		[
+			"Example step 1:true:false",
+			"Example step 2:true:false",
+			"Example step 3:false:false",
+			"Example step 4:false:true",
+			"Example step 5:false:false",
+			"Example step 6:false:false",
+		],
+	);
+	const [plan] = plans;
+	assert.ok(plan);
+	assert.deepEqual(
+		subplanLoops(plan, "party_role").filter((loops) => loops > 1),
+		[],
 	);
 });

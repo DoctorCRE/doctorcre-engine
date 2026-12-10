@@ -38,7 +38,11 @@ import type { DB as NextDB } from "../next-database.d.ts";
 import { vendorRevision } from "../parties/roles.ts";
 import { asText, inJsonbOrder } from "../reader.ts";
 import { UUID } from "../uuid.ts";
-import { activeTerritory, vendorMarkets } from "./markets.ts";
+import {
+	activeTerritory,
+	vendorMarkets,
+	vendorTerritories,
+} from "./markets.ts";
 import { nextVendorContacts, people } from "./people.ts";
 import {
 	nextTrackRecordFacts,
@@ -337,10 +341,11 @@ const nextVertical = sql<
 	string | null
 >`(select nullif(string_agg(vv.vertical, ', ' order by vv.vertical), '')
 	from vendor_vertical vv where vv.party_id = p.id)`;
+const refOrder = sql`(o.value like 'V-%') desc, o.value asc`;
 export const nextRef = sql<string>`coalesce(
 	(select o.value from outside_id o
 		where o.party_id = p.id and o.source = 'old_system_ref'
-		order by (o.value like 'V-%') desc, o.value asc limit 1),
+		order by ${refOrder} limit 1),
 	p.id::text)`;
 const nextPartyKind = sql<
 	"person" | "org"
@@ -582,6 +587,16 @@ const liveNextVendors = (db: Transaction<NextDB>) =>
 		.where("pr.role", "=", "vendor");
 
 const pageTable = sql<{ id: string }>`vendor_page`;
+// The page reads its refs and categories in one pass rather than once per vendor.
+const pageRefs = sql<{ party_id: string; value: string }>`(
+	select distinct on (o.party_id) o.party_id, o.value
+	from outside_id o join ${pageTable} page on page.id = o.party_id
+	where o.source = 'old_system_ref' order by o.party_id, ${refOrder})`;
+const pageCategories = sql<{ party_id: string; slug: string; label: string }>`(
+	select distinct on (cr.party_id) cr.party_id, r.slug, r.label
+	from party_role cr join role r on r.slug = cr.role
+	join ${pageTable} page on page.id = cr.party_id
+	where r.category_of = 'vendor' order by cr.party_id, r.slug)`;
 
 function nextVendorPage(
 	db: Transaction<NextDB>,
@@ -610,7 +625,8 @@ function nextVendorPage(
 			join.on("s.role", "=", "vendor").onRef("s.slug", "=", "pr.stage"),
 		)
 		.leftJoin("relationship_level as rl", "rl.level", "pr.relationship_level")
-		.leftJoinLateral(nextVendorCategory.as("cat"), (join) => join.onTrue());
+		.leftJoin(pageCategories.as("cat"), "cat.party_id", "p.id")
+		.leftJoin(pageRefs.as("ref"), "ref.party_id", "p.id");
 }
 
 // Like vendorRevision, only role changes that move to the survivor count from a duplicate.
@@ -639,7 +655,7 @@ function nextVendorRows(
 			"p.name",
 			"p.city",
 			revision.as("revision"),
-			nextRef.as("ref"),
+			sql<string>`coalesce(ref.value, p.id::text)`.as("ref"),
 			nextPartyKind.as("party_kind"),
 			sql<null>`null`.as("state"),
 			"cat.slug as recorded_category",
@@ -718,8 +734,8 @@ export async function readNextVendorList(
 		and (not ${uncategorized} or not exists (select from party_role cr join role r on r.slug = cr.role
 			where cr.party_id = p.id and r.category_of = 'vendor'))
 		and (${territory}::text is null or ${nextTerritory} = ${territory} or exists
-			(select from party_territory pt join territory t on t.id = pt.territory_id
-			where pt.party_id = p.id and (${activeTerritory}) and t.name = ${territory}))
+			(select from (${vendorTerritories(sql.ref("p.id"))}) held
+			join territory t on t.id = held.territory_id where t.name = ${territory}))
 		and (${term}::text is null or p.name ilike ${term} or p.id::text ilike ${term} or exists
 			(select from outside_id o where o.party_id = p.id and o.source = 'old_system_ref' and o.value ilike ${term}))
 	`);

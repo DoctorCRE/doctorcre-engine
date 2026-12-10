@@ -61,6 +61,23 @@ function anchors(html: string, base: URL) {
 	);
 }
 
+function linkSignal(
+	url: URL,
+	title: string,
+	category: RadarCategory | undefined,
+): RadarSignal {
+	return {
+		external_id: url.href,
+		title,
+		source_url: url.href,
+		...(category
+			? { category }
+			: /\.pdf$/i.test(url.pathname)
+				? { pdf: true }
+				: {}),
+	};
+}
+
 export function readIndex({
 	address,
 	pattern,
@@ -79,7 +96,7 @@ export function readIndex({
 			typeof pattern === "string" ? new RegExp(pattern, "i") : pattern;
 		const response = await http.text(address, { httpOnly });
 		if (response.kind !== "ok") throw new SourceShapeError();
-		const signals: RadarSignal[] = [];
+		const signals = new Map<string, RadarSignal>();
 		for (const { href, url, title } of anchors(response.body, response.url)) {
 			if (!href || !url || !title || !links.test(href)) continue;
 			if (
@@ -88,18 +105,12 @@ export function readIndex({
 					: !["http:", "https:"].includes(url.protocol)
 			)
 				continue;
-			signals.push({
-				external_id: url.href,
-				title,
-				source_url: url.href,
-				...(category
-					? { category }
-					: /\.pdf$/i.test(url.pathname)
-						? { pdf: true }
-						: {}),
-			});
+			// A table can link one page twice, as an ID cell and as a title cell.
+			const seen = signals.get(url.href);
+			if (!seen) signals.set(url.href, linkSignal(url, title, category));
+			else if (title.length > seen.title.length) seen.title = title;
 		}
-		return { status: "ok", error_kind: null, signals };
+		return { status: "ok", error_kind: null, signals: [...signals.values()] };
 	});
 }
 

@@ -240,20 +240,34 @@ export async function readCalendarMeetings(
 }
 
 async function readPlannedTours(db: Transaction<DB>, { from, to }: Range) {
-	const items = await selectOpenDeals(db)
-		.innerJoin("tour_plan as t", "t.deal_id", "d.id")
+	// The open-deal view estimates one row, so joining it per tour loops once per deal.
+	const items = await db
+		.selectFrom("tour_plan as t")
+		.innerJoin("deal as d", "d.id", "t.deal_id")
 		.innerJoin("app_user as owner", "owner.id", "d.owner_user_id")
+		.innerJoin(
+			(eb) =>
+				eb
+					.selectFrom("tour_stop")
+					.select(["tour_plan_id", sql<number>`count(*)::int`.as("stop_count")])
+					.groupBy("tour_plan_id")
+					.as("stops"),
+			(join) => join.onRef("stops.tour_plan_id", "=", "t.id"),
+		)
 		.select([
 			"t.id",
 			"t.deal_id",
 			"d.name as deal_name",
 			"owner.slug as owner",
 			sql<string>`t.planned_on::text`.as("planned_on"),
-			sql<number>`(select count(*)::int from tour_stop s where s.tour_plan_id = t.id)`.as(
-				"stop_count",
-			),
+			"stops.stop_count",
 			sql<string>`'/deals?deal=' || t.deal_id`.as("open_url"),
 		])
+		.where(
+			"t.deal_id",
+			"=",
+			sql<string>`any(array(${selectOpenDeals(db).select("d.id")}))`,
+		)
 		.where("t.completed_activity_id", "is", null)
 		.where("t.cancelled_at", "is", null)
 		.where(sql<boolean>`t.planned_on between ${from}::date and ${to}::date`)

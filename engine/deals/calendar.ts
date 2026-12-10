@@ -87,8 +87,10 @@ export async function readNextCalendarDates(
 		.executeTakeFirst();
 	if (!viewer?.is_account_partner)
 		return new Refusal(403, "AUTHORIZATION_REFUSED");
-	const rows = await selectOpenDeals(db, { activeOnly: true })
-		.innerJoin("critical_date as cd", "cd.deal_id", "d.id")
+	// The open-deal view estimates one row, so joining it per date loops once per deal.
+	const rows = await db
+		.selectFrom("critical_date as cd")
+		.innerJoin("deal as d", "d.id", "cd.deal_id")
 		.innerJoin("app_user as owner", "owner.id", "d.owner_user_id")
 		.select([
 			"cd.id",
@@ -97,6 +99,11 @@ export async function readNextCalendarDates(
 			"owner.slug as owner",
 			"cd.kind",
 		])
+		.where(
+			"cd.deal_id",
+			"=",
+			sql<string>`any(array(${selectOpenDeals(db, { activeOnly: true }).select("d.id")}))`,
+		)
 		.select((eb) => [
 			eb.lit(false).as("movable"),
 			asText(eb.ref("cd.due_on")).as("due_on"),
