@@ -94,6 +94,7 @@ import { SnoozeMenu } from "./snooze-menu.tsx";
 import { snoozeUntil } from "./snooze-times.ts";
 import { sourceExcerptText } from "./source-excerpt.ts";
 import { useHomeTabBadge } from "./tab-badge.ts";
+import { TerritoryRadarHomeCard } from "./territory-radar-card.tsx";
 import { DayRail, homeToursQueryKey, NextMeeting, useMeetingRows, useTodayTours } from "./today-meetings.tsx";
 
 type SnoozePreview = Readonly<{ items: readonly InboxItem[]; error: string }>;
@@ -876,6 +877,10 @@ function Inbox({
       if (redesigned) {
         void meetings.refetch({ cancelRefetch: false });
         void cache.refetchQueries({ queryKey: ["home-leads"], exact: true, type: "active" }, { cancelRefetch: false });
+        void cache.refetchQueries(
+          { queryKey: ["home-territory-radar"], exact: true, type: "active" },
+          { cancelRefetch: false },
+        );
       }
     };
     const update = () => {
@@ -2120,6 +2125,7 @@ function Inbox({
               void query.refetch();
               void meetings.refetch();
               void cache.refetchQueries({ queryKey: ["home-leads"], exact: true, type: "active" });
+              void cache.refetchQueries({ queryKey: ["home-territory-radar"], exact: true, type: "active" });
             }}
           />
           {coverPartner && <CoverMenuItem partner={partner} disabled={openingLocked} cover={coverPartner} />}
@@ -2334,6 +2340,7 @@ function Inbox({
               readItem={readHomeEvidence}
             />
             <LeadBoardSnapshot enabled={redesigned} />
+            <TerritoryRadarHomeCard enabled={redesigned} />
           </DayRail>
         </div>
       )}

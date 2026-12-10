@@ -42,3 +42,17 @@ export function withQuote(draft: string, selection: string) {
     .join("\n");
   return draft.trim() ? `${quote}\n\n${draft.trimStart()}` : `${quote}\n\n`;
 }
+
+/** Reads a prefilled composer question from #question=... on a fresh chat without auto-sending. */
+export function prefillQuestionFromHash(
+  hash: string,
+  {
+    chatId,
+    hasInvoiceOrEmail,
+    hasInitialContext,
+  }: { chatId: string | null; hasInvoiceOrEmail: boolean; hasInitialContext: boolean },
+): string | null {
+  if (chatId || !(hasInvoiceOrEmail || !hasInitialContext)) return null;
+  const question = new URLSearchParams(hash.slice(1)).get("question");
+  return question?.trim() ? question : null;
+}

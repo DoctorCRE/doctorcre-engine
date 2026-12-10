@@ -93,7 +93,9 @@ test("the engine speaks MCP only to the link credential and its current private 
 			"read",
 			"attention_summary",
 			"mail_priorities",
+			"search_mail",
 			"read_document_text",
+			"find_documents",
 			"read_mail",
 			"read_playbook",
 			"read_guidance",
@@ -691,7 +693,7 @@ test("Doc reads the recorded client and listing agents for the exact deal", asyn
 	assert.deepEqual(answer.sources, [
 		{ ref, label: "Example Cedar Lease", href: `/deals?deal=${deal}` },
 	]);
-	for (let remaining = 2; remaining > 0; remaining--) {
+	for (let remaining = 14; remaining > 0; remaining--) {
 		assert.equal((await tool(request, "read", { source })).phase, "pending");
 	}
 	assert.match(
@@ -1134,6 +1136,8 @@ test("Doc limits concurrent reads as a group and asks which lead when names coll
 	const [match] = await tool(request, "find", { query: lead, kind: "lead" });
 	assert.equal(match.href, `/leads?lead=${copiedLead}`);
 	assert.equal((await tool(request, "read", { source })).stage, "Qualified");
+	for (let read = 3; read < 15; read++)
+		await tool(request, "find", { query: lead, kind: "lead" });
 	const last = await Promise.all([
 		request("tools/call", {
 			name: "find",

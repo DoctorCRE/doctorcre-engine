@@ -218,6 +218,8 @@ dialog.marketing-sheet { grid-template-rows: minmax(0, 1fr); }
 .marketing-scorecard { display: grid; flex: 1; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); align-content: start; gap: var(--space-5); min-block-size: 0; overflow: auto; padding: var(--space-4) var(--space-5); }
 .marketing-scorecard > .marketing-scroll { overflow: visible; padding: 0; }
 .marketing-scorecard h2, .marketing-brain h2 { margin-block-end: var(--space-2); font-size: var(--font-size-body); font-weight: var(--font-weight-medium); }
+.marketing-share { display: block; block-size: 4px; border-radius: var(--radius-round); background-color: var(--fill); overflow: hidden; }
+.marketing-share > span { display: block; block-size: 100%; background-color: var(--data-1); }
 
 .marketing-brain { display: grid; flex: 1; grid-template: auto minmax(0, 1fr) / repeat(2, minmax(0, 1fr)); min-block-size: 0; }
 .marketing-brain-tools { grid-column: 1 / -1; }

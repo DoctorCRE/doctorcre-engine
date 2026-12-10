@@ -363,8 +363,8 @@ test("a picked deal scopes reply and knowledge reads for unfiled mail", async (t
 		(await tool(request, "read_guidance", filters)).guidance[0].item_id,
 		guidance,
 	);
-	await tool(request, "read_mail", { activity_id: mail });
-	await tool(request, "read_mail", { activity_id: mail });
+	for (let read = 2; read < 16; read++)
+		await tool(request, "read_mail", { activity_id: mail });
 	await tool(request, "read_mail", { activity_id: mail }, true);
 	assert.equal(
 		(
@@ -1438,8 +1438,8 @@ test("filing resolves the exact pending review and previews the selected open de
 	assert.ok(
 		Array.isArray((await tool(named, "read_guidance", { topic })).guidance),
 	);
-	await tool(named, "read_mail", { activity_id: activity });
-	await tool(named, "read_mail", { activity_id: activity });
+	for (let read = 2; read < 16; read++)
+		await tool(named, "read_mail", { activity_id: activity });
 	await tool(named, "read_mail", { activity_id: activity }, true);
 	await tool(
 		named,

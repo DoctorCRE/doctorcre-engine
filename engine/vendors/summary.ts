@@ -15,7 +15,7 @@ import {
 import { DEFAULT_CADENCE } from "../leads/quiet-follow-ups.ts";
 import type { DB } from "../next-database.d.ts";
 import type { DatabaseEnv } from "../reader.ts";
-import { vendorMarkets, vendorTerritories } from "./markets.ts";
+import { activeTerritory } from "./markets.ts";
 
 type Counted = VendorCounts & { across: boolean; category: string | null };
 const EMPTY: VendorCounts = {
@@ -40,17 +40,33 @@ const byRelationship = sql.join(
 );
 
 const tiles = (db: Transaction<DB>, owner: Owner) =>
-	sql<Counted>`with vendor as (
-		select pr.party_id, ${vendorRelationship("pr")} as relationship,
-			${vendorIsQuiet("pr", "recorded", DEFAULT_CADENCE.vendor_days)} as quiet
+	// Inlined, the planner reruns the quiet lookup once per vendor.
+	sql<Counted>`with quiet as materialized (
+		select pr.party_id from party_role pr
+		left join (${lastRecordedContacts}) recorded on recorded.party_id = pr.party_id
+		where pr.role = 'vendor' and ${vendorIsQuiet("pr", "recorded", DEFAULT_CADENCE.vendor_days)}
+	), vendor as (
+		select pr.party_id, ${vendorRelationship("pr")} as relationship, q.party_id is not null as quiet
 		from party_role pr
 		left join app_user u on u.id = pr.owner_user_id
-		left join (${lastRecordedContacts}) recorded on recorded.party_id = pr.party_id
+		left join quiet q on q.party_id = pr.party_id
 		where pr.role = 'vendor' and (${owner}::text = 'all' or u.slug = ${owner}::text)
+	), territory_held as (
+		select pt.party_id, pt.territory_id from party_territory pt where ${activeTerritory}
+	), piece_market as (
+		select piece.territory_id, piece.market_id from territory_piece piece where piece.market_id is not null
+		union
+		select piece.territory_id, mc.market_id from territory_piece piece
+		join market_county mc on left(mc.county_fips, 2) = piece.state_fips
+	), vendor_market as (
+		select distinct t.party_id, m.id as market_id, m.name as market_name
+		from territory_held t join piece_market pm on pm.territory_id = t.territory_id
+		join market m on m.id = pm.market_id
 	), coverage as (
-		select v.*, m.id as market_id, m.name as market_name,
-			exists (${vendorTerritories(sql.ref("v.party_id"))}) as has_territory
-		from vendor v left join lateral (${vendorMarkets(sql.ref("v.party_id"))}) m on true
+		select v.*, vm.market_id, vm.market_name, held.party_id is not null as has_territory
+		from vendor v
+		left join vendor_market vm on vm.party_id = v.party_id
+		left join (select distinct party_id from territory_held) held on held.party_id = v.party_id
 	), placed as (
 		select v.*, cr.role as category from coverage v
 		left join (party_role cr join role r on r.slug = cr.role and r.category_of = 'vendor')
@@ -60,6 +76,10 @@ const tiles = (db: Transaction<DB>, owner: Owner) =>
 			count(distinct party_id)::int as count
 		from placed where market_id is not null
 		group by grouping sets ((market_id, market_name), (category, market_id, market_name))
+	), market_lists as (
+		select jsonb_agg(jsonb_build_object('id', id, 'name', name, 'count', count) order by name) as markets,
+			across, category
+		from market_counts group by across, category
 	), counts as (
 		select grouping(category) = 1 as across, category,
 			count(distinct party_id)::int as count,
@@ -69,12 +89,13 @@ const tiles = (db: Transaction<DB>, owner: Owner) =>
 			count(distinct party_id) filter (where not has_territory)::int as no_territory
 		from placed group by grouping sets ((), (category))
 	)
-	select c.*, coalesce((select jsonb_agg(
-		jsonb_build_object('id', m.id, 'name', m.name, 'count', m.count) order by m.name
-	) from market_counts m where m.across = c.across and m.category is not distinct from c.category), '[]') as markets
-	from counts c`.execute(db);
+	select c.*, coalesce(ml.markets, '[]') as markets
+	from counts c
+	left join market_lists ml on ml.across = c.across and ml.category is not distinct from c.category`.execute(
+		db,
+	);
 
-async function readVendorSummary(
+export async function readVendorSummary(
 	db: Transaction<DB>,
 	owner: Owner,
 ): Promise<VendorSummary> {

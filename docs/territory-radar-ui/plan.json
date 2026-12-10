@@ -1,0 +1,63 @@
+{
+	"base": "2e4b0439f17ff82270e47af9197d25062c11d630",
+	"slices": [
+		{
+			"title": "Territory Radar typed client, Zod parsers, and watch-state session machine",
+			"lane": "radar-screen",
+			"steps": ["TRU-8", "TRU-10"],
+			"files": [
+				"app/src/ui/territory-radar/model.ts",
+				"app/src/ui/territory-radar/client.ts",
+				"app/src/ui/territory-radar/session-store.ts",
+				"app/src/ui/territory-radar/model.test.ts",
+				"app/src/ui/territory-radar/session-store.test.ts"
+			],
+			"depends_on": []
+		},
+		{
+			"title": "Territory Radar screen, filters, snapshot view, reading pane, and route wiring",
+			"lane": "radar-screen",
+			"steps": [
+				"TRU-1",
+				"TRU-4",
+				"TRU-5",
+				"TRU-6",
+				"TRU-7",
+				"TRU-9",
+				"TRU-11",
+				"TRU-12"
+			],
+			"files": [
+				"app/territory-radar.html",
+				"app/css/territory-radar.css",
+				"app/src/ui/territory-radar/snapshot-view.tsx",
+				"app/src/ui/territory-radar/feed-view.tsx",
+				"app/src/ui/territory-radar/reading-pane.tsx",
+				"app/src/ui/territory-radar.tsx",
+				"app/src/ui/territory-radar/territory-radar.test.ts",
+				"app/js/routes.js",
+				"app/js/navigation.js",
+				"app/scripts/ui-bundle.mjs",
+				"docs/screens/territory-radar.md"
+			],
+			"depends_on": [
+				"Territory Radar typed client, Zod parsers, and watch-state session machine"
+			]
+		},
+		{
+			"title": "Monday Morning Territory Radar card on Home",
+			"lane": "home-card",
+			"steps": ["TRU-2", "TRU-3", "TRU-11", "TRU-12"],
+			"files": [
+				"app/src/ui/home/territory-radar-card.tsx",
+				"app/src/ui/home/territory-radar-card.test.ts",
+				"app/src/ui/home/home.tsx",
+				"app/css/home-dashboard.css",
+				"docs/screens/home-inbox.md"
+			],
+			"depends_on": [
+				"Territory Radar typed client, Zod parsers, and watch-state session machine"
+			]
+		}
+	]
+}

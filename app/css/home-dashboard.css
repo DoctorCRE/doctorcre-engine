@@ -151,6 +151,31 @@ summary.home-group-heading { cursor: pointer; }
 .home-snapshot :is(.home-snapshot-count span, .home-read-message) { font-size: var(--font-size-small); line-height: var(--line-height-small); }
 .home-read-message { margin: var(--space-2) var(--space-3); color: var(--fg-2); }
 
+/* The Monday radar card keeps the rail's 16px inset; collapsed it is just its heading line. */
+.home-radar-head { display: flex; align-items: center; gap: var(--space-1); padding-inline-end: var(--space-1); }
+.home-radar-head h2 { flex: 1; min-inline-size: 0; }
+.home-radar-toggle { flex: none; min-block-size: var(--touch); }
+.home-radar[data-collapsed] .home-radar-toggle .v2-icon { transform: rotate(-90deg); }
+.home-radar-body { display: grid; justify-items: start; min-inline-size: 0; }
+.home-radar-body > .home-read-message { margin-block: var(--space-1); }
+.home-radar-week, .home-radar-warning {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  margin: var(--space-1) var(--space-3) 0;
+  font-size: var(--font-size-small);
+  line-height: var(--line-height-small);
+  color: var(--fg-2);
+}
+.home-radar-warning { flex-wrap: nowrap; align-items: baseline; color: var(--tag-ink); overflow-wrap: anywhere; }
+.home-radar-list { display: grid; inline-size: 100%; margin: 0; padding: 0 var(--space-1); list-style: none; }
+.home-radar-row { display: grid; gap: 2px; }
+.home-radar-row .v2-row-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.home-radar-row .v2-row-meta { flex-wrap: wrap; min-inline-size: 0; font-size: var(--font-size-small); }
+.home-radar-row .v2-tag { white-space: normal; overflow-wrap: anywhere; }
+.home-radar-open, .home-radar-link, .home-radar-retry { min-block-size: var(--touch); margin: var(--space-1) var(--space-3) var(--space-2); }
+
 .home-doc { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .home-doc .v2-tag { margin-inline-end: auto; flex-basis: fit-content; }
 .home-doc .v2-field { flex: 1 1 100%; }

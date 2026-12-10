@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { sql } from "kysely";
-import { isolate } from "./home-today.ts";
+import { isolate, readMeetingMatches } from "./home-today.ts";
 import { nextTransaction } from "./next-connection.ts";
 import { isArguments } from "./save-door.ts";
 import { doorTest } from "./test-door.ts";
+import { planNodes, readWithPlans } from "./test-read-plan.ts";
 
 type Row = Record<string, unknown>;
 type Section<T> = { state: string; reason: string | null } & T;
@@ -579,5 +580,51 @@ test("reminder home_item_id does not depend on the inbox page limit", async () =
 	} finally {
 		await db.query(`begin; select set_config('engine.job', 'old_system', true);
 			delete from home_update where user_id = '${id(1)}'; commit;`);
+	}
+});
+
+test("meeting matches scan deals in one pass however many are open", async () => {
+	await db.query(`begin; select set_config('engine.job', 'old_system', true);
+		insert into deal (id, name, owner_user_id)
+		select ('00000000-0000-4000-8001-' || lpad(n::text, 12, '0'))::uuid, 'Example open deal ' || n, '${id(1)}'
+		from generate_series(1, 100) n;
+		commit; analyze;`);
+	try {
+		const run = await readWithPlans(
+			readerUrl,
+			id(1),
+			(tx) => readMeetingMatches(tx, ["dr.example@example.test"]),
+			() => true,
+		);
+		const email = "dr.example@example.test";
+		const unmatched = { deal_id: null, deal_name: null, client_name: null };
+		assert.deepEqual(run.result, [
+			{
+				email,
+				party_name: "Example Dental",
+				deal_id: id(7),
+				deal_name: "Example Dental, Springfield",
+				client_name: "Example Dental",
+				direct: false,
+			},
+			{ email, party_name: "Dr. Example", ...unmatched, direct: true },
+			{ email, party_name: "Example Dental", ...unmatched, direct: false },
+		]);
+		const [plan] = run.plans;
+		assert.ok(plan);
+		const dealRows = [...planNodes(plan)]
+			.filter((node) => node["Relation Name"] === "deal")
+			.reduce(
+				(total, node) =>
+					total +
+					node["Actual Loops"] *
+						("Actual Rows" in node ? Number(node["Actual Rows"]) : 0),
+				0,
+			);
+		// One pass over the 103 deals, plus the open and ended deal the client links to.
+		assert.ok(dealRows <= 103 + 2, `deal scans returned ${dealRows} rows`);
+	} finally {
+		await db.query(`begin; select set_config('engine.job', 'old_system', true);
+			delete from deal where name like 'Example open deal %'; commit;`);
 	}
 });
