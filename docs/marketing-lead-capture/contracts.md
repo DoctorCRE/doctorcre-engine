@@ -23,6 +23,7 @@ Wire shapes for every route and binding this drawing adds or changes. Tests asse
 | `MARKETING_ADVISOR_PHOTO_URL` | Engine binding, optional | Absolute HTTPS URL of a public portrait | Shown beside the named advisor and brokerage. |
 | `MARKETING_HUB_PARTNER_NOTE` | Engine binding, optional | Public referral partner invitation | Used in the hub partner section. |
 | `MARKETING_HUB_LINKS`                                    | Engine var, optional                         | Comma-separated tracked-link codes                                                 | The hub's cards, in this order (`GET /`).                  |
+| `POST_MEDIA` | Engine R2 binding, optional for inquiry routes | Public inquiry assets under `public-inquiry-assets/` | Only objects under this prefix can be served by `/assets/`. |
 
 Keep binding values out of the repository. Public presentation bindings appear in the page response. Form credentials stay server-side.
 
@@ -50,6 +51,16 @@ Served on `MARKETING_INQUIRY_ORIGIN`. `HEAD` answers the same headers without a 
 
 The hub reads, in one read-only transaction, each configured link with its active offer, and shows one card per offer in configured order. Each card links to `/inquire/<code>`. With a configured PDF URL, the checklist card promises immediate download. The referral partner section links to available lease math and site reviews and points to the advisor contact line when displayed. Unknown, offer-less and inactive codes are skipped. A successful hub GET adds one view with bot classification. The response does not wait for this write.
 
+## GET /assets/:name
+
+The inquiry host serves PDF, PNG, JPEG and WebP files from `POST_MEDIA` under `public-inquiry-assets/`. Names use lowercase letters, digits, periods, underscores and hyphens, start with a letter or digit, and allow up to 64 characters before the extension. Double periods and nested paths are refused. An invalid path, a missing object or an unbound bucket returns `404`.
+
+The extension selects the media type. Successful responses serve the file inline with a one-hour public cache, `nosniff` and no referrer. `HEAD` reads only object metadata and returns the GET status and headers with an empty body.
+
+## GET /privacy
+
+The public notice uses the configured brokerage header and disclosure. It explains inquiry handling, the optional brief, and how to request deletion or opt out. When the advisor contact line is configured, the notice points to it. `HEAD` returns the same status and headers with an empty body.
+
 ## Public page metadata
 
 The hub, inquiry forms and thanks pages include a title, description and Open Graph metadata. Branding prefixes the hub title and offer titles when a brokerage name is configured. The hub description uses the configured introduction or neutral fallback. Offer descriptions match the public ask, including instant download copy for the checklist. A valid sharing image adds `og:image`. A configured brokerage adds a `RealEstateAgent` JSON-LD record with the same description.
@@ -65,7 +76,7 @@ Served on `MARKETING_INQUIRY_ORIGIN` through the dedicated `go` host. `HEAD` ans
 | Unknown code, a link with no `offer`, or an inactive offer                                            | `404` plain page                                        |
 | Otherwise                                                                                             | `200` the form (below) and the form cookie              |
 
-The form page shows the offer `label` as its heading, followed by the offer's `ask` and what happens after submission. Its fields are `name` (required), `email`, `phone`, `practice_name`, `practice_type` (select), `city`, `timing` (select), `note` (textarea), `heard_about` (text), and `sms_opt_in` (checkbox). The checklist form uses name, email, practice type, city and lease timing, with a separate optional opt-in for the quarterly healthcare corridor brief. The form also includes a hidden `nonce`, a visually hidden `website` honeypot, the Turnstile widget (`data-sitekey` holds the inquiry site key, `data-action="marketing_inquiry"`, and `data-cdata` holds the nonce), and one submit button. It posts to its own URL as `application/x-www-form-urlencoded` and works without JavaScript beyond the widget.
+The form page shows the offer `label` as its heading, followed by the offer's `ask` and what happens after submission. Its fields are `name` (required), `email`, `phone`, `practice_name`, `practice_type` (select), `city`, `timing` (select), `note` (textarea), `heard_about` (text), and `sms_opt_in` (checkbox). The checklist requires name and email and offers optional phone, practice type, city, lease timing, `heard_about` and quarterly brief consent. Each form links to the privacy notice beside its consent copy. The form also includes a hidden `nonce`, a visually hidden `website` honeypot, the Turnstile widget (`data-sitekey` holds the inquiry site key, `data-action="marketing_inquiry"`, and `data-cdata` holds the nonce), and one submit button. It posts to its own URL as `application/x-www-form-urlencoded` and works without JavaScript beyond the widget.
 
 Form cookie: `__Host-inquiry_form`, sealed with `INQUIRY_FORM_SECRET` (the portal's `sealCookie` format), `{ nonce, submission_id, code }`, `Max-Age=1800`, `Path=/`, `Secure`, `HttpOnly`, `SameSite=Strict`. `submission_id` is a fresh UUID v4 and becomes `marketing_inquiry.id`.
 

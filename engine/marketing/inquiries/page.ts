@@ -38,6 +38,7 @@ export type InquiryBindings = PushConfigBindings &
 		MARKETING_CHECKLIST_URL?: string | undefined;
 		DATABASE?: { connectionString: string } | undefined;
 		DATABASE_WRITER?: { connectionString: string } | undefined;
+		POST_MEDIA?: R2Bucket | undefined;
 	};
 
 export type InquiryOffer = { slug: string; label: string; ask: string };
@@ -112,6 +113,8 @@ textarea{min-height:96px;resize:vertical}
 .cf-turnstile{margin:0 0 16px;min-height:65px}
 .primary{display:grid;place-items:center;width:100%;min-height:48px;padding:10px 12px;border:0;border-radius:8px;background:#163868;color:#fff;font:inherit;font-weight:700;cursor:pointer;text-decoration:none;text-align:center}
 .consent{margin:12px 0 0;color:#4a5963;font-size:.875rem}
+.consent a,footer a,.privacy-request a{color:#163868}
+.privacy-notice p{margin:0 0 16px}
 .disclosure{margin:0 0 12px;color:#4a5963;font-size:1rem;font-weight:600}`;
 
 function securityHeaders(styleNonce = randomToken(16), photoOrigin?: string) {
@@ -169,11 +172,12 @@ function brokerageHeader({
 	return html`<header>${advisor && photo ? html`<img class="advisor-photo" src="${photo.href}" alt="${advisor}" width="56" height="56" loading="eager"><div>${identity}</div>` : identity}</header>`;
 }
 
-function disclosureFooter(env: InquiryBindings) {
+const privacyLink = html`<a href="/privacy">Privacy notice</a>`;
+
+function disclosureFooter(env: InquiryBindings, link?: Markup) {
 	const disclosure = configured(env.MARKETING_INQUIRY_DISCLOSURE);
-	return disclosure
-		? html`<footer class="disclosure">${disclosure}</footer>`
-		: "";
+	if (!disclosure && !link) return "";
+	return html`<footer>${disclosure ? html`<p class="disclosure">${disclosure}</p>` : ""}${link ?? ""}</footer>`;
 }
 
 type PublicHead = { branding: Branding; description: string; hub?: true };
@@ -300,31 +304,26 @@ function formBody(
 	return html`${brokerageHeader(branding)}${view.offer ? html`<h1>${view.offer.label}</h1><p class="ask">${description}</p><p class="next"><strong>What happens next</strong> · ${next}</p>` : html`<h1>Send your request</h1>`}${summary(view)}<form method="post" action="/inquire/${view.code}" novalidate>
 ${field("name", "Your name (required)", view, html` type="text" autocomplete="name" maxlength="120" required`)}
 ${field("email", emailLabel, view, html` type="email" autocomplete="email" inputmode="email" maxlength="254"${checklist ? " required" : ""}`)}
+${field("phone", "Phone (optional)", view, html` type="tel" autocomplete="tel" inputmode="tel"`)}
 ${
 	checklist
 		? ""
 		: html`
-${field("phone", "Phone (optional)", view, html` type="tel" autocomplete="tel" inputmode="tel"`)}
 <p id="contact-hint" class="hint">${contactHint}</p>
 ${field("practice_name", "Practice name (optional)", view, html` type="text" autocomplete="organization" maxlength="120"`)}`
 }
 ${field("practice_type", "Practice type (optional)", view)}
 ${field("city", "City (optional)", view, html` type="text" autocomplete="address-level2" maxlength="80"`)}
 ${field("timing", "When does your lease end? (optional)", view)}
-${
-	checklist
-		? field("brief_opt_in", pageText.briefConsent, view)
-		: html`
-${field("note", "Anything we should know? (optional)", view)}
+${checklist ? "" : field("note", "Anything we should know? (optional)", view)}
 ${field("heard_about", "Where did you first see or hear about us? (optional)", view, html` type="text" maxlength="${heardAboutMaxLength}"`)}
-${field("sms_opt_in", pageText.smsConsent, view)}`
-}
+${checklist ? field("brief_opt_in", pageText.briefConsent, view) : field("sms_opt_in", pageText.smsConsent, view)}
 <input type="hidden" name="nonce" value="${nonce}">
 <div class="trap" aria-hidden="true"><label for="website">Website</label><input id="website" name="website" type="text" tabindex="-1" autocomplete="off"></div>
 <div class="cf-turnstile" data-sitekey="${env.INQUIRY_TURNSTILE_SITE_KEY}" data-action="marketing_inquiry" data-cdata="${nonce}"></div>
 ${disclosure ? html`<p class="disclosure">${disclosure}</p>` : ""}
 <button class="primary" type="submit">${checklist ? "Get the checklist" : "Send"}</button>
-<p class="consent">${pageText.consent} ${privacy}</p>
+<p class="consent">${pageText.consent} ${privacy} ${privacyLink}</p>
 </form><script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>`;
 }
 
@@ -428,6 +427,26 @@ export async function showThanks(env: InquiryBindings, code: string) {
 	);
 }
 
+export function showPrivacy(env: InquiryBindings) {
+	const title = "Privacy & Inquiry Data Notice";
+	const branding = pageBranding(env);
+	const request = branding.contact
+		? html`To request deletion or opt out of the quarterly brief, <a href="#advisor-contact">contact your advisor</a>.`
+		: "Use the contact details in your inquiry correspondence to request deletion or opt out of the quarterly brief.";
+	return page(
+		200,
+		title,
+		html`${brokerageHeader(branding)}<article class="privacy-notice"><h1>${title}</h1><p>We use the details you submit only to answer your request and send the quarterly brief if you opt in.</p><p>We never sell your inquiry details or share them with third-party lists. This site uses no ad tracking pixels.</p><p class="privacy-request">${request}</p></article>${disclosureFooter(env)}`,
+		{
+			head: {
+				branding,
+				description:
+					"How we use inquiry details and how to request deletion or opt out.",
+			},
+		},
+	);
+}
+
 const hubCode = /^[a-z0-9]{7}$/;
 const hubLimit = 12;
 
@@ -490,7 +509,7 @@ export async function showHub(
 		html`${brokerageHeader(branding)}<h1>${pageText.hub}</h1>${intro ? html`<p class="hub-intro">${intro}</p>` : ""}${cards.map(
 			(card) =>
 				html`<a class="hub-card" href="/inquire/${card.code}"><h2>${card.label}</h2><p>${offerAsk(card, hasDownload)}</p></a>`,
-		)}${partnerCallout(cards, configured(env.MARKETING_HUB_PARTNER_NOTE), branding.contact)}${disclosureFooter(env)}`,
+		)}${partnerCallout(cards, configured(env.MARKETING_HUB_PARTNER_NOTE), branding.contact)}${disclosureFooter(env, privacyLink)}`,
 		{
 			head: {
 				branding,
