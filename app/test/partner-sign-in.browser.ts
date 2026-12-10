@@ -2490,7 +2490,10 @@ for (const width of [390, 1440]) {
     const { context, server } = await app(t, { width, switchDay: true });
     const page = await context.newPage();
     await page.goto(server.origin + "/clients");
-    await page.locator("#vendorTiles").getByRole("link", { name: /^All\s+[1-9]/ }).waitFor({ timeout: 5000 });
+    await page
+      .locator("#vendorTiles")
+      .getByRole("link", { name: /^All\s+[1-9]/ })
+      .waitFor({ timeout: 5000 });
     assert.deepEqual(await page.getByRole("heading", { level: 1 }).allTextContents(), ["Clients"]);
   });
 }
