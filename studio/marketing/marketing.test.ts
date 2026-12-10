@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { z } from "zod";
-import { writeVideoFixture } from "./fixtures/video.ts";
 import { intakeClient } from "./intake.ts";
 import {
 	classifyBrowserError,
@@ -2453,18 +2452,13 @@ for (const scenario of [
 	test(`weekly drafting retries: ${scenario.finding}`, async () => {
 		const { intake, submissions } = draftingIntake();
 		const revised: string[] = [];
-		using temp = mkdtempDisposableSync(join(tmpdir(), "studio-weekly-video-"));
-		const bytes =
-			scenario.contentType === "video/mp4"
-				? new Uint8Array(
-						readFileSync(writeVideoFixture(join(temp.path, "reel.mp4"))),
-					)
-				: new Uint8Array([1]);
+		const bytes = new Uint8Array([1]);
 		await weeklyContent(
 			intake,
 			{ ...weeklyPlan, slots: [scenario.planned] },
 			{
 				...cleanAdapters,
+				videoLayout: async () => [],
 				doc: async ({ previous }) => {
 					if (previous) revised.push(...previous.findings);
 					return {

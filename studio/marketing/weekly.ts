@@ -400,6 +400,7 @@ type Adapters = {
 	imageDetect: (
 		file: MediaFile,
 	) => Promise<{ score: number; threshold: number }>;
+	videoLayout?: (bytes: Uint8Array) => Promise<string[]>;
 	critic: (media: Media) => Promise<z.infer<typeof assessment>>;
 };
 
@@ -484,7 +485,9 @@ async function checkVisuals(
 		({ contentType }) => contentType === "video/mp4",
 	);
 	const videoLayout = await Promise.all(
-		videos.map(({ bytes }) => preparedVideoFindings(bytes)),
+		videos.map(({ bytes }) =>
+			(adapters.videoLayout ?? preparedVideoFindings)(bytes),
+		),
 	);
 	const checks = [
 		receipt(

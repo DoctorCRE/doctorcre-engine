@@ -195,7 +195,10 @@ function copyFindings(spec: Spec) {
 	return { lint, firewall };
 }
 
-async function preflight(spec: Spec) {
+async function preflight(
+	spec: Spec,
+	videoLayout: (path: string) => Promise<string[]> = videoLayoutFindings,
+) {
 	const { lint, firewall } = copyFindings(spec);
 	const media = await inspectMedia(spec);
 	firewall.push(...media.findings);
@@ -213,7 +216,7 @@ async function preflight(spec: Spec) {
 							"visual_layout",
 							1,
 							"studio/ffmpeg",
-							await videoLayoutFindings(video.path),
+							await videoLayout(video.path),
 						),
 					]
 				: []),
@@ -242,7 +245,10 @@ type Result =
 export async function enqueuePost(
 	intake: Intake,
 	input: unknown,
-	options: { dryRun?: boolean } = {},
+	options: {
+		dryRun?: boolean;
+		videoLayout?: (path: string) => Promise<string[]>;
+	} = {},
 ): Promise<Result> {
 	const parsed = enqueueRequest.safeParse(input);
 	if (!parsed.success)
@@ -253,7 +259,7 @@ export async function enqueuePost(
 			),
 		};
 	const spec = parsed.data;
-	const { files, checks } = await preflight(spec);
+	const { files, checks } = await preflight(spec, options.videoLayout);
 	const findings = checks.flatMap((check) => check.findings);
 	if (findings.length) return { status: "refused", findings };
 	const postId =

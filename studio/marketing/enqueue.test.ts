@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { intake as engineIntake } from "../../engine/post-intake.ts";
 import { enqueueFile, enqueuePost } from "./enqueue.ts";
-import { writeVideoFixture } from "./fixtures/video.ts";
 import { intakeClient } from "./intake.ts";
+import { videoFrameFindings } from "./quality.ts";
 
 const id = (n: number) =>
 	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -274,7 +274,7 @@ test("a live enqueue uploads each file with a stable key and drafts the post", a
 			platform: "facebook",
 			format: "video",
 			text: "Find the renewal notice deadline first. Then ask for new terms in writing.",
-			media_paths: [writeVideoFixture(join(files.path, "walkthrough.mp4"))],
+			media_paths: [files.file("walkthrough.mp4", 12)],
 			types: ["video/mp4"],
 			reasons: ["video"],
 		},
@@ -293,7 +293,9 @@ test("a live enqueue uploads each file with a stable key and drafts the post", a
 					scope: [{ practice_type: "dental" }],
 				},
 			});
-			const result = await enqueuePost(intake, input);
+			const result = await enqueuePost(intake, input, {
+				videoLayout: async () => [],
+			});
 			assert.equal(result.status, "enqueued");
 			for (const request of sent) await engineAccepts(request);
 			runs.push(sent);
@@ -351,14 +353,23 @@ test("a live enqueue uploads each file with a stable key and drafts the post", a
 test("enqueue refuses a reel with a blank first frame and a covered closing card", async () => {
 	using files = bank();
 	const { intake, sent } = engine();
-	const path = writeVideoFixture(
-		join(files.path, "reel.mp4"),
-		"drawbox=x=156:y=100:w=18:h=20:color=white:t=fill:enable='gte(t,0.8)'",
-	);
+	const path = files.file("reel.mp4", 12);
+	const width = 180;
+	const height = 320;
+	const blank = new Uint8Array(width * height);
+	const covered = new Uint8Array(width * height);
+	for (let y = 100; y < 120; y++)
+		for (let x = 156; x < 174; x++) covered[y * width + x] = 255;
 	assert.deepEqual(
 		await enqueuePost(
 			intake,
 			spec({ platform: "instagram", format: "video", media_paths: [path] }),
+			{
+				videoLayout: async () => [
+					...videoFrameFindings("Opening", blank, width, height),
+					...videoFrameFindings("Closing", covered, width, height),
+				],
+			},
 		),
 		{
 			status: "refused",

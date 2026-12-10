@@ -40,7 +40,7 @@ const controls = new Set([
 ]);
 
 function postedView(posted: Posted, sealed?: InquiryForm) {
-	const offer = sealed?.offer;
+	const offer = sealed?.code === posted.code ? sealed.offer : undefined;
 	const postedOffer = posted.form?.get("offer");
 	const checklist =
 		isChecklist(offer?.slug) ||

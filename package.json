@@ -13,8 +13,7 @@
 		"ignoreBinaries": [
 			"psql",
 			"playwright",
-			"e2e",
-			"ffmpeg"
+			"e2e"
 		]
 	},
 	"scripts": {
