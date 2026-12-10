@@ -98,6 +98,7 @@ async function answerTurn(
 		history,
 		working_state,
 		preference_details: preferences,
+		standing_guidance,
 		ontology_publication,
 	}: TurnClaim,
 ) {
@@ -155,6 +156,7 @@ async function answerTurn(
 						history,
 						working_state,
 						preferences,
+						...(standing_guidance?.length && { standing_guidance }),
 						correction,
 					}),
 				},

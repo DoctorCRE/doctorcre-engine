@@ -664,6 +664,35 @@ async function exactWorkflow(
 
 const rankOf = (item: Revision) => item.rank.join("");
 
+export async function readDocStandingGuidance(tx: Transaction<DB>) {
+	const {
+		rows: [storage],
+	} = await sql<{ installed: boolean }>`
+		select to_regclass('next.knowledge_item') is not null as installed
+	`.execute(tx);
+	if (!storage?.installed) return [];
+
+	const { rows } = await sql<{
+		item_id: string;
+		version: number;
+		kind: string;
+		title: string;
+		notes: string;
+	}>`
+		select r.item_id, r.version, i.kind, r.title, coalesce(r.notes, '') as notes
+		from knowledge_item i
+		cross join lateral live_knowledge_revision(i.id) r
+		where i.kind in ('company_rule', 'procedure', 'playbook', 'rule_of_thumb')
+			and exists (
+				select from knowledge_revision_topic t
+				where (t.item_id, t.version, t.topic) = (r.item_id, r.version, 'doc_behavior')
+			)
+		order by r.approved_at desc nulls last, r.item_id
+		limit 20
+	`.execute(tx);
+	return rows;
+}
+
 export async function readDocKnowledge(
 	db: Transaction<DB>,
 	filters: Filters,
