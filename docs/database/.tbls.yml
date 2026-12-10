@@ -306,6 +306,7 @@ viewpoints:
       - next.metric_sync
       - next.tracked_link
       - next.link_click
+      - next.inquiry_page_view
       - next.marketing_attribution
       - next.inquiry_offer
       - next.marketing_inquiry

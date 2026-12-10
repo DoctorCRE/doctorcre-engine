@@ -52,7 +52,7 @@ before(async () => {
 		drop function next.post_latest_quality_checks(uuid), next.post_rotation_conflicts(uuid), next.posts_at_day_7(timestamptz);
 		drop function next.post_day_7(timestamptz);
 		drop table next.marketing_inquiry_seen, next.marketing_inquiry, next.marketing_attribution,
-			next.link_click, next.tracked_link, next.inquiry_offer,
+			next.inquiry_page_view, next.link_click, next.tracked_link, next.inquiry_offer,
 			next.ad, next.ad_version, next.ad_approval, next.ad_handoff, next.ad_control,
 			next.ad_spend_ceiling, next.ad_spend_reading;
 		drop function next.marketing_inquiry_never_changes(), next.marketing_inquiry_new_lead_attributed();
