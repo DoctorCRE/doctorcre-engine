@@ -863,7 +863,7 @@ for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[390,844,tr
    const line=parseFloat(getComputedStyle(node).lineHeight);
    return {height:node.getBoundingClientRect().height,line};
   });
-  assert.ok(textHeight.height>textHeight.line && textHeight.height<=3*textHeight.line+0.5);
+  assert.ok(textHeight.height>textHeight.line && textHeight.height<=2*textHeight.line+0.5);
   assert.ok((await primary.boundingBox()).height>=44);
   for(const name of ['Example deal 1','Example deal 10',...practiceNames]) {
    const link=chart.getByRole('link',{name,exact:true});

@@ -91,7 +91,16 @@
 .rel-node:hover .rel-node-card { stroke: var(--line-2); }
 .rel-node.is-selected .rel-node-card { stroke: var(--ring); stroke-width: 1.5; }
 .rel-node:focus-visible .rel-node-card { stroke: var(--focus); stroke-width: 2; transition: none; }
-.rel-node-text { color: var(--fg-1); }
+.rel-node-text {
+  display: grid;
+  grid-template-columns: 12px minmax(0, 1fr);
+  column-gap: var(--space-2);
+  align-content: center;
+  block-size: 100%;
+  color: var(--fg-1);
+}
+.rel-node-text .rel-glyph { margin-block-start: calc((var(--font-size-body) * var(--line-height-body) - 12px) / 2); }
+.rel-node-meta { grid-column: 2; }
 .rel-node-name {
   display: -webkit-box;
   -webkit-box-orient: vertical;

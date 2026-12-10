@@ -273,6 +273,7 @@ select.v2-field {
 @keyframes v2-pop { from { transform: scale(.97); } }
 @keyframes v2-fade { from { opacity: 0; } }
 .v2-menu-item { justify-content: flex-start; inline-size: 100%; color: var(--fg-1); padding-inline: var(--space-2); }
+.v2-menu-item.is-active:not(:focus-visible) { background-color: var(--hover); }
 .v2-menu-item[aria-checked]::before {
   content: "";
   inline-size: 16px;

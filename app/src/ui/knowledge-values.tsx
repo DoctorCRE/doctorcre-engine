@@ -10,12 +10,12 @@ export function words(value: string | null | undefined) {
   return (value ?? "").replaceAll("_", " ").replace(/^./, (letter) => letter.toUpperCase());
 }
 
-export function knowledgeDate(value: string | undefined | null) {
+const knowledgeDateFormat = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" });
+
+export function knowledgeDate(value: string | undefined | null, format = knowledgeDateFormat) {
   if (!value) return "";
   const day = new Date(`${value.slice(0, 10)}T12:00:00Z`);
-  return Number.isNaN(day.getTime())
-    ? value
-    : day.toLocaleDateString("en-US", { dateStyle: "medium", timeZone: "UTC" });
+  return Number.isNaN(day.getTime()) ? value : format.format(day);
 }
 
 const numeral = new Intl.NumberFormat("en-US", { maximumFractionDigits: 8 });

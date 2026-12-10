@@ -73,7 +73,6 @@
 .search-results { min-inline-size: 0; min-block-size: 0; padding: 2px var(--space-3) var(--space-4); overflow: auto; overscroll-behavior: contain; scroll-padding-block: var(--space-6) var(--space-2); }
 .search-results:empty { display: none; }
 .search-results ul { margin: 0; padding: 0; list-style: none; }
-.search-results > section { max-inline-size: 920px; }
 .search-results > section + section { margin-block-start: var(--space-2); }
 .search-group-title {
   position: sticky;
@@ -96,13 +95,8 @@
 /* A row is a v2 row: the name on line one, what it is on line two. The name covers the row, so a click anywhere selects. */
 .search-row { position: relative; display: grid; grid-template-columns: 16px minmax(0, 1fr); column-gap: var(--space-3); align-content: center; min-block-size: 52px; min-inline-size: 0; padding: var(--space-2) var(--space-3); border-radius: var(--radius-2); transition: background-color var(--duration-hover) var(--ease-out), box-shadow var(--duration-hover) var(--ease-out); }
 .search-row > :is(h3, .search-meta, .search-deal-links) { grid-column: 2; }
-.search-row::after { content: ""; grid-area: 1 / 1; align-self: center; inline-size: 12px; block-size: 12px; background-color: var(--search-glyph-color, transparent); mask: var(--search-glyph, none) center / contain no-repeat; }
-section[data-group="people"] .search-row { --search-glyph-color: var(--fg-3); --search-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M6 1.4 10.6 10.2H1.4Z'/%3E%3C/svg%3E"); }
-section[data-group="leads"] .search-row { --search-glyph-color: var(--fg-3); --search-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Ccircle cx='6' cy='6' r='4' fill='none' stroke='black'/%3E%3Ccircle cx='6' cy='6' r='1.7'/%3E%3C/svg%3E"); }
-section:is([data-group="clients"], [data-group="organizations"]) .search-row { --search-glyph-color: var(--fg-3); --search-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Ccircle cx='6' cy='6' r='4.3'/%3E%3C/svg%3E"); }
-section[data-group="vendors"] .search-row { --search-glyph-color: var(--fg-3); --search-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M6 1.2 10.8 6 6 10.8 1.2 6Z'/%3E%3C/svg%3E"); }
-section:is([data-group="deals"], [data-group="deals_via_link"]) .search-row { --search-glyph-color: var(--fg-3); --search-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Crect x='1.8' y='1.8' width='8.4' height='8.4' rx='1.8'/%3E%3C/svg%3E"); }
-/* A straight seam inside the text column; the rounded ring belongs only to a row that lights up. */
+.search-row > .search-row-icon { grid-area: 1 / 1; align-self: center; color: var(--fg-3); }
+
 .search-row + .search-row::before { content: ""; position: absolute; inset-block-start: 0; inset-inline: var(--space-3); block-size: 1px; background-color: var(--line-1); pointer-events: none; transition: background-color var(--duration-hover) var(--ease-out); }
 .search-row:is(:hover, [data-selected="true"], :has(h3 a:focus-visible))::before,
 .search-row:is(:hover, [data-selected="true"], :has(h3 a:focus-visible)) + .search-row::before { background-color: transparent; }

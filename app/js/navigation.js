@@ -1,4 +1,4 @@
-import { navigationGroups, navigationItems, sectionForRoute, routeKey, actionLinkRoute } from "./routes.js";
+import { recordDestinationIcons, navigationGroups, navigationItems, sectionForRoute, routeKey, actionLinkRoute } from "./routes.js";
 import { RAIL_LAYOUT, TOUCH_LAYOUT } from "./touch-layout.js";
 export { navigationItems };
 
@@ -49,11 +49,8 @@ export function activeDestination(pathname, search = "") {
 }
 
 const destinationIcons = {
+  ...recordDestinationIcons,
   "/": "M3 10.5 12 3l9 7.5M5 9v11h5v-6h4v6h5V9",
-  "/deals": "M3 5h18v14H3zM9 5v14m6-14v14",
-  "/leads": "M15 20H3v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4zM13 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0zM17 9h5m-2.5-2.5v5",
-  "/vendors": "M3 10h18l-2-6H5zM5 10v10h14V10M10 20v-6h4v6",
-  "/clients": "M5 3h13v18H5zM3 7h4m-4 5h4m-4 5h4m3 0a2 2 0 0 1 2-2h1a2 2 0 0 1 2 2m-1-7a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0z",
   "/calendar": "M4 6h16v15H4zM8 3v5m8-5v5M4 10h16",
   "/relationships": "M10 13a4 4 0 0 0 6 1l4-4a4 4 0 0 0-6-6l-2 2m2 5a4 4 0 0 0-6-1l-4 4a4 4 0 0 0 6 6l2-2",
   "/invoices": "M5 3h14v18l-3-2-4 2-4-2-3 2zM9 8h6m-6 4h6m-6 4h3",
@@ -81,7 +78,6 @@ function icon(svg, path, content = null) {
 
 const phoneDestinations = new Set(["/", "/deals", "/leads", "/doc-chats"]);
 const phoneOrder = ["/", "/deals", "/leads", "/doc-chats"];
-const phoneIcon = "M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z";
 const closeIcon = "m6 6 12 12M18 6 6 18";
 // Lucide circle-help, settings, activity, mic and log-out, one path each, for the account menu's icon column.
 const accountIcons = {
@@ -173,15 +169,17 @@ function appShell(api, pathname, search, items) {
           { "data-pref": "theme", "data-on": "dark", "data-off": "light", "aria-pressed": "true" }),
         menuButton("Color assist", "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0zM12 3v18m-6-5 6-6m-4 9 4-4M4 12l8-8",
           { id: "colorAssistButton", "aria-pressed": "false" }),
-        menuButton("Call mode", phoneIcon, { id: "callModeButton", "aria-haspopup": "dialog", hidden: "" }),
         el("button", { class: "v2-menu-item", type: "button", id: "accountHelp", "aria-haspopup": "dialog" }, icon(svg, accountIcons.help), "How DoctorCRE works"),
         el("a", { class: "v2-menu-item", href: "/settings", "aria-current": pathname === "/settings" ? "page" : null }, icon(svg, accountIcons.settings), "Settings"),
         el("a", { class: "v2-menu-item", href: "/settings#app-status" }, icon(svg, accountIcons.status), "Status")),
       el("div", { id: "accountWorkspaceControls", class: "app-shell-workspace-group", role: "group", "aria-label": "Coverage", hidden: "" },
         el("h3", null, "Coverage")),
       el("div", { class: "app-shell-call-availability" },
-        el("span", { id: "callModeAvailability", role: "status" }, "Call recorder not connected"),
-        el("button", { class: "v2-menu-item", type: "button", id: "callModeRetry", "aria-describedby": "callModeAvailability" }, icon(svg, accountIcons.recorder), "Check call recorder status")),
+        menuButton(["Call recorder", el("span", { class: "app-shell-recorder-status" }, "Connected")], accountIcons.recorder,
+          { id: "callModeButton", "aria-label": "Call mode", "aria-haspopup": "dialog", hidden: "" }),
+        el("button", { class: "v2-menu-item", type: "button", id: "callModeRetry", "aria-label": "Check call recorder status", "aria-describedby": "callModeAvailability" },
+          icon(svg, accountIcons.recorder), "Call recorder",
+          el("span", { class: "app-shell-recorder-status", id: "callModeAvailability", role: "status" }, "Not connected"))),
       el("button", { class: "v2-menu-item", type: "button", id: "accountSignOut" }, icon(svg, accountIcons.signOut), "Sign out"),
       el("p", { id: "accountStatus", role: "status" })),
   ];

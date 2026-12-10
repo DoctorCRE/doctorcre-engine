@@ -101,7 +101,7 @@ test("Closing anniversaries gives names equal room and shows the full date", asy
       clipped: date ? date.scrollWidth > date.clientWidth : true,
     };
   });
-  assert.ok(sizes.client / sizes.table > 0.3);
+  assert.ok(sizes.client / sizes.table > 0.3, JSON.stringify(sizes));
   assert.ok(Math.abs(sizes.client - sizes.deal) <= 1);
   assert.equal(sizes.clipped, false);
   for (const name of [row.client_name, row.deal_name]) {

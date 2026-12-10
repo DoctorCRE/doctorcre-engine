@@ -142,8 +142,6 @@ body:has(#main.knowledge) #appActionsSlot { flex: 1; margin: 0; }
 .knowledge-tile-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); color: var(--fg-3); }
 .knowledge-tile-head .v2-card-title { color: var(--fg-1); }
 .knowledge-tile-parts { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); }
-.knowledge-tile-part { white-space: nowrap; }
-.knowledge-tile-part + .knowledge-tile-part::before { content: "· " / ""; }
 .knowledge-tile-meta { display: flex; min-block-size: calc(20px + var(--space-1)); flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-block-start: auto; padding-block-start: var(--space-1); color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); }
 .knowledge-crumbs ol { display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--space-1); margin: 0; padding: var(--space-1) 0; list-style: none; }
 .knowledge-crumbs li { display: flex; align-items: center; gap: var(--space-1); min-inline-size: 0; color: var(--fg-3); }

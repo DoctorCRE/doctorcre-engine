@@ -22,6 +22,7 @@
   gap: var(--space-2);
   min-inline-size: 0;
 }
+.cal-stepper > #calPrev { margin-inline-start: -6px; }
 .cal-header { flex: 1; gap: var(--space-3); }
 .cal-period { color: var(--fg-2); white-space: nowrap; }
 .cal-count { color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); white-space: nowrap; }
@@ -93,11 +94,11 @@
  */
 .cal-grid { --cal-out-month: var(--bg-app); --cal-out-month-ink: var(--fg-3); --cal-chosen: var(--bg-overlay); }
 :root:not([data-theme="light"]) .cal-grid { --cal-out-month: var(--bg-sheet); }
-:root[data-theme="light"] .cal-grid { --cal-chosen: var(--selected); }
+:root[data-theme="light"] .cal-grid { --cal-chosen: color-mix(in oklab, var(--bg-sheet) 94%, var(--info)); }
 .cal-day[data-out-month="false"] { background-color: var(--bg-raised); }
 .cal-day[data-out-month="true"] { padding: 4px 6px; background-color: var(--cal-out-month); }
 .cal-day[aria-selected="true"] { position: relative; z-index: 1; background-color: var(--cal-chosen); outline: 1px solid var(--ring); outline-offset: -1px; }
-.cal-grid .cal-day-open.v2-day.is-selected { box-shadow: none; }
+.cal-grid .cal-day-open.v2-day.is-selected { border-radius: 0; box-shadow: none; }
 .cal-day-open.v2-day.is-selected { background-color: var(--cal-chosen); }
 .cal-day-open.v2-day {
   --cal-chip: 20px;
@@ -261,7 +262,8 @@
   :root:has(> body.calendar-page) { scroll-padding-block-end: var(--layout-bottom); }
   .cal-count, #calNewMeeting, .cal-filter-label, .calendar-page #appToolsSlot :is(#calOwner, #calFilters) { display: none; }
   .cal-period { font-size: var(--font-size-small); line-height: var(--line-height-small); }
-  .calendar-page #appToolsSlot > .cal-band { gap: var(--space-1); }
+  .calendar-page #appToolsSlot > .cal-band { gap: var(--space-1); padding-block-end: var(--space-2); }
+  .calendar-page #calViewSwitch { padding: 2px; }
   .calendar-page #appToolsSlot :is(#calFilter, #calToday) { inline-size: 44px; min-inline-size: 44px; padding-inline: 0; font-size: var(--font-size-small); line-height: var(--line-height-small); }
   @media (min-width: 375px) {
     .calendar-page #appToolsSlot #calFilter { inline-size: auto; padding-inline: var(--space-2); }

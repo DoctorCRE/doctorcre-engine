@@ -38,6 +38,8 @@
 #appToolsSlot:has(> .marketing-band) { flex: 1; }
 #appToolsSlot > .marketing-band { flex: 1; flex-wrap: nowrap; gap: var(--space-2); }
 fieldset:is(.v2-segmented, .marketing-stepper) { min-inline-size: 0; margin: 0; border: 0; }
+#appToolsSlot .marketing-stepper > button:first-of-type { margin-inline-start: -6px; }
+.marketing-quick.v2-btn:not([aria-pressed="true"]) { box-shadow: inset 0 0 0 1px var(--line-2); }
 .marketing-stepper { display: flex; padding: 0; flex: none; align-items: center; gap: 2px; }
 .marketing-week-label { min-inline-size: 104px; text-align: center; font-weight: var(--font-weight-medium); white-space: nowrap; }
 .marketing-scope { flex: 0 1 auto; min-inline-size: 0; overflow-x: auto; scrollbar-width: none; }
@@ -407,7 +409,7 @@ dialog.marketing-sheet { grid-template-rows: minmax(0, 1fr); }
   /* The tabs share one row, the week and its view share the next, and Review, Filter and the partner pills scroll on the third. */
   #appSheet:has(.marketing-band) .app-layout-tabbar { font-size: var(--font-size-small); line-height: var(--line-height-small); }
   #appSheet:has(.marketing-band) :is(.app-layout-tabs, .app-layout-tools) { overflow: visible; }
-  .marketing-tabs { display: flex; flex: 1 1 100%; gap: 0; padding-inline: 0; overflow-x: auto; scrollbar-width: none; }
+  .marketing-tabs { display: flex; flex: 1 1 100%; gap: var(--space-2); padding-inline: 0; overflow-x: auto; scrollbar-width: none; }
   .marketing-tabs > .v2-tab { flex: 1 0 auto; padding-inline: var(--space-1); }
   .marketing-week-label { min-inline-size: 0; padding-inline: var(--space-1); }
   #appToolsSlot .marketing-band > .marketing-strip {

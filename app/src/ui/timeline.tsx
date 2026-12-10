@@ -262,7 +262,11 @@ function useCoveredLabels(scroller: RefObject<HTMLElement | null>, corner: RefOb
         const box = part.getBoundingClientRect();
         return !part.hasAttribute("data-covered") && bounds.left < box.right + 2 && bounds.right > box.left - 2;
       });
-      if (monthSpan ? bounds.right > right - 2 : textStart < edge || (foldedDate && bounds.right > right) || overlapsSigning)
+      if (
+        monthSpan
+          ? bounds.right > right - 2
+          : textStart < edge || (foldedDate && bounds.right > right) || overlapsSigning
+      )
         label.dataset.covered = "";
       else delete label.dataset.covered;
     }
@@ -755,7 +759,7 @@ function RowMark({ box, hovered, tipId, onEnter, onLeave, onOpen }: MarkProps) {
           className="timeline-diamond"
           data-mark={`date-${row.state}`}
           data-state={row.state}
-          data-at-risk={row.atRisk ? "" : undefined}
+          data-tone={optTone(meta.tone)}
           aria-hidden="true"
         />
         <span className="timeline-diamond-label">
@@ -1072,12 +1076,16 @@ function TimelineGroupHeading({ group }: { group: TimelineGroup }) {
             <span className="timeline-name-text">{group.name}</span>
           </span>
         )}
-        {group.attention && (
-          <span className="timeline-attention" role="img" aria-label={group.attention} title={group.attention} />
-        )}
-        {group.done && <CheckIcon size={14} className="timeline-glyph-check" />}
       </span>
-      {group.count && <span className="timeline-when">{group.count}</span>}
+      {(group.count || group.attention || group.done) && (
+        <span className="timeline-group-meta">
+          {group.count && <span className="timeline-when">{group.count}</span>}
+          {group.attention && (
+            <span className="timeline-attention" role="img" aria-label={group.attention} title={group.attention} />
+          )}
+          {group.done && <CheckIcon size={14} className="timeline-glyph-check" />}
+        </span>
+      )}
       {group.owner && (
         <span className="timeline-owner" role="img" aria-label={group.owner}>
           {group.owner[0]}

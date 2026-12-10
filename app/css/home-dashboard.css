@@ -96,6 +96,7 @@ summary.home-group-heading { cursor: pointer; }
 /* Selection paints on the press and the next move's details replace the last in the same frame, so stepping through moves never blanks the pane. */
 .home-move-row { min-block-size: 56px; transition: none; }
 .home-move-row .v2-row-title {
+  text-wrap: pretty;
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -157,7 +158,7 @@ summary.home-group-heading { cursor: pointer; }
 .home-today-row[open] > summary > .home-today-chevron { transform: none; }
 @media (prefers-reduced-motion: reduce) { .home-today-chevron { transition: none; } }
 .home-event-copy { min-inline-size: 0; }
-.home-event-copy > .v2-row-title { display: block; overflow-wrap: anywhere; padding-inline-end: calc(16px + var(--space-1)); }
+.home-event-copy > .v2-row-title { display: block; text-wrap: pretty; overflow-wrap: anywhere; padding-inline-end: calc(16px + var(--space-1)); }
 .home-event-copy > .v2-row-meta { flex-wrap: nowrap; gap: var(--space-1); }
 .home-event-copy > .v2-row-meta > .v2-tag { flex: none; }
 .home-event-record { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

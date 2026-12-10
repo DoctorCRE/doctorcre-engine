@@ -59,7 +59,12 @@
 @media (min-width: 901px) {
   .dcc-plan { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-content: start; row-gap: var(--space-2); column-gap: 0; }
   .dcc-plan > * { grid-column: 1 / -1; }
-  .dcc-plan > .dcc-track { grid-row: 1; }
+  .dcc-plan > .dcc-track {
+    grid-row: 1;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  .dcc-phase[data-state="active"] { grid-column: span 2; }
+  .dcc-plan > .dcc-track:has(.dcc-phase[data-state="active"]) { grid-template-columns: repeat(7, minmax(0, 1fr)); }
   .dcc-plan:has(> .dcc-dates) > .dcc-stand { grid-column: 1; grid-row: 2; border-start-end-radius: 0; border-end-end-radius: 0; }
   .dcc-plan > .dcc-dates { grid-column: 2; grid-row: 2; align-content: start; padding: 10px var(--space-4) 10px 0; border-radius: 0 var(--radius-3) var(--radius-3) 0; background: var(--bg-sheet); }
 }
@@ -126,7 +131,8 @@
 .dcc-court { display: inline-flex; align-items: center; gap: var(--space-2); max-width: 100%; min-width: 0; padding: 3px 10px 3px 8px; border-radius: var(--radius-round); background: var(--fill); box-shadow: inset 0 0 0 1px var(--line-2); color: var(--fg-2); font-size: var(--font-size-small); white-space: nowrap; }
 .dcc-court b { color: var(--fg-1); }
 .dcc-court .dcc-icon { color: var(--hold-ink); }
-.dcc-court-why { min-width: 0; overflow: hidden; color: var(--fg-3); text-overflow: ellipsis; }
+.dcc-court-copy { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.dcc-court-why { color: var(--fg-3); }
 .dcc-dates { display: grid; gap: 6px; }
 .dcc-date { min-width: 0; inline-size: 9.5rem; padding: 5px var(--space-3); border-radius: var(--radius-2); background: var(--bg-raised); line-height: 1.3; box-shadow: inset 0 0 0 1px var(--card-edge); }
 .dcc-date-when { font-weight: var(--font-weight-strong); white-space: nowrap; }
@@ -150,7 +156,7 @@
 .dcc-mark .dcc-icon { width: 10px; height: 10px; color: var(--bg-sheet); }
 .dcc-step[data-state="done"] .dcc-mark, .dcc-step-summary .dcc-mark { border-color: var(--ok); background: var(--ok); }
 .dcc-step[data-state="done"] .dcc-step-title { color: var(--fg-2); }
-.dcc-step[data-state="active"] { align-items: start; margin: 0; padding: var(--space-2) var(--space-3); border-block-start: 0; background: var(--bg-raised); }
+.dcc-step[data-state="active"] { align-items: start; margin: 0; padding-block: var(--space-2); border-block-start: 0; background: var(--bg-raised); }
 .dcc-step[data-state="active"] + .dcc-step { border-block-start: 0; }
 .dcc-step[data-state="active"] .dcc-mark { margin-block-start: 2px; border: 2px solid var(--dcc-phase); }
 .dcc-step[data-state="active"] .dcc-mark::after { content: ""; width: 6px; height: 6px; border-radius: var(--radius-round); background: var(--dcc-phase); }
@@ -231,9 +237,9 @@
 .deal-empty-tab { display: flex; align-items: baseline; gap: 4px; margin: 0; color: var(--fg-3); font-size: var(--font-size-small); white-space: nowrap; }
 .dcc-terms { display: flex; flex-wrap: wrap; gap: 1px var(--space-3); font-size: var(--font-size-small); font-variant-numeric: tabular-nums; }
 
-.dcc-quick { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; padding: var(--space-2); }
+.dcc-quick { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
 .dcc-ask { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; min-width: 0; }
-.dcc-ask label { padding-inline: 2px; color: var(--fg-2); font-size: var(--font-size-small); font-weight: var(--font-weight-strong); }
+.dcc-ask label { color: var(--fg-2); font-size: var(--font-size-small); font-weight: var(--font-weight-strong); }
 .dcc-ask-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 6px; min-width: 0; }
 .dcc-ask textarea { box-sizing: border-box; inline-size: 100%; min-inline-size: 0; field-sizing: content; min-block-size: calc(2lh + 14px); max-block-size: calc(4lh + 14px); padding: 6px 10px; border: 1px solid var(--ring); border-radius: var(--radius-2); background: var(--bg-raised); color: var(--fg-1); font: inherit; line-height: 20px; overflow-wrap: break-word; overflow-y: auto; resize: none; scrollbar-width: thin; }
 .dcc-ask textarea:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
@@ -330,7 +336,9 @@ html[data-deal-doc-panel] .app-layout { padding-inline-end: calc(var(--deal-doc-
   @container dcc (max-width: 860px) {
     .dcc-body { grid-template-columns: minmax(0, 1fr); grid-auto-rows: max-content; overflow: hidden auto; scrollbar-width: thin; }
     .dcc-col { min-height: auto; overflow: visible; }
-    .dcc-track { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .dcc-plan > .dcc-track { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .dcc-plan > .dcc-track:has(.dcc-phase[data-state="active"]) { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+    .dcc-phase { grid-column: span 2; }
     .dcc-offers { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
 }
@@ -353,9 +361,10 @@ html[data-deal-doc-panel] .app-layout { padding-inline-end: calc(var(--deal-doc-
   .dcc-body { grid-template-columns: minmax(0, 1fr); }
   .dcc-col { overflow: visible; }
   :is(.dcc-panel, .dcc-track) { padding-inline: 0; }
-  .dcc-track { grid-template-columns: repeat(2, minmax(0, 1fr)); padding-block-end: 0; }
-  .dcc-stand { padding-block-start: 0; }
-  .dcc-stand h2.dcc-caption { font-size: var(--font-size-body); color: var(--fg-1); font-weight: var(--font-weight-strong); }
+  .dcc-track { grid-template-columns: repeat(2, minmax(0, 1fr)); padding-block: 0; }
+  .dcc-phase, .dcc-date { padding-inline: var(--space-2); }
+  .dcc-stand, .dcc-playbook { padding: 0 var(--space-2); }
+  :is(.dcc-stand h2.dcc-caption, .dcc-playbook h2) { font-size: var(--font-size-title); color: var(--fg-1); font-weight: var(--font-weight-strong); }
   .dcc-phase[data-far] { display: none; }
   .dcc-stand-head { flex-wrap: wrap; align-items: center; gap: 4px var(--space-3); }
   .dcc-stand-head > h2 { flex: none; white-space: nowrap; }
@@ -376,7 +385,8 @@ html[data-deal-doc-panel] .app-layout { padding-inline-end: calc(var(--deal-doc-
   /* A phone scrolls, so long text reads in full. */
   .dcc-stand p { display: block; }
   .dcc-stand-meta { flex-wrap: wrap; }
-  .dcc-court { overflow: hidden; }
+  .dcc-court { align-items: start; border-radius: var(--radius-2); white-space: normal; }
+  .dcc-court-copy { overflow: visible; }
   .dcc-next dd { white-space: normal; }
   .dcc-lines dd { white-space: normal; }
   /* Each step is its title, then who and when beneath it, with room between steps. */

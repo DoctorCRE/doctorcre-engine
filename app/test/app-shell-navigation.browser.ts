@@ -86,7 +86,7 @@ test("the fixture shell carries the same navigation and account actions across l
           const [anchor, popup] = await Promise.all([account.boundingBox(), menu.boundingBox()]);
           assert.ok(anchor && popup);
           assert.equal(popup.x, anchor.x);
-          assert.equal(popup.width, anchor.width);
+          assert.equal(popup.width, Math.max(248, anchor.width));
           assert.deepEqual(
             await menu
               .locator(".v2-menu-item:visible")

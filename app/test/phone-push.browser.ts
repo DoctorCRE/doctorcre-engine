@@ -93,7 +93,7 @@ test("real phone push startup reads authenticated configuration and stops on dis
   const browser = await chromium.launch();
   t.after(() => browser.close());
   for (const [outcome, payload, expected] of [
-    ["configured", config, "Phone alerts aren't set up on this device."],
+    ["configured", config, "Notifications aren't enabled on this device."],
     [
       "absent",
       { error: "push_not_configured" },
@@ -204,7 +204,7 @@ test("real phone push startup reads authenticated configuration and stops on dis
             Array.from(Buffer.from(config.public_key, "base64url")),
           );
           await page.getByRole("button", { name: "Disable phone notifications" }).click();
-          await page.getByText("Phone alerts aren't set up on this device.", { exact: true }).waitFor();
+          await page.getByText("Notifications aren't enabled on this device.", { exact: true }).waitFor();
           assert.deepEqual(calls.slice(-2), ["register", "revoke"]);
         } else {
           assert.equal(await page.getByRole("button").count(), 0);
@@ -276,7 +276,7 @@ test("fresh Updates installation activates the root worker before enrollment", a
             .waitFor({ timeout: 15000 });
         } else {
           await page
-            .getByText("Phone alerts aren't set up on this device.", { exact: true })
+            .getByText("Notifications aren't enabled on this device.", { exact: true })
             .waitFor({ timeout: 15000 });
           assert.equal(
             await page.evaluate(async () => {

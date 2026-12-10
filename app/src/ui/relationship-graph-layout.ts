@@ -437,20 +437,14 @@ function buildElkInput({
     degrees.set(from, (degrees.get(from) ?? 0) + 1);
     degrees.set(to, (degrees.get(to) ?? 0) + 1);
   }
-  let hub = "";
-  let degree = 0;
-  for (const [id, count] of degrees) {
-    if (count <= degree) continue;
-    hub = id;
-    degree = count;
-  }
+  const degree = Math.max(0, ...degrees.values());
   // Wrapping a star can put every leaf back on the same side of its hub.
-  const aspectRatio =
-    degree > 2 && degree === links.length ? 3 : Math.max(1, Math.min(3, maxWidth / Math.max(240, maxHeight)));
+  const star = degree > 2 && degree === links.length;
+  const aspectRatio = star ? 3 : Math.max(1, Math.min(3, maxWidth / Math.max(240, maxHeight)));
   const reversed = new Set<string>();
   let incident = 0;
   const elkEdges = links.map(({ id, from, to }) => {
-    if ((from === hub || to === hub) && ++incident % 2 === 0) {
+    if (star && ++incident % 2 === 0) {
       reversed.add(id);
       return { id, sources: [to], targets: [from] };
     }
@@ -476,8 +470,7 @@ function buildElkInput({
       "elk.layered.spacing.edgeEdgeBetweenLayers": "16",
       "elk.padding": "[top=12,left=16,bottom=12,right=16]",
       "elk.aspectRatio": String(aspectRatio),
-      "elk.layered.wrapping.strategy": "MULTI_EDGE",
-      "elk.layered.wrapping.multiEdge.improveWrappedEdges": "true",
+      "elk.layered.wrapping.strategy": "SINGLE_EDGE",
       "elk.layered.wrapping.additionalEdgeSpacing": "16",
     },
     children: nodes.map((node) => ({

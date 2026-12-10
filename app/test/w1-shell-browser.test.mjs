@@ -84,7 +84,7 @@ async function accountItem(page, label) {
 async function connectRecorder(page) {
   await page.locator('#callModeRetry').waitFor({ state: 'attached' });
   assert.equal(await page.locator('#callModeButton').evaluate(node => node.hidden), true);
-  assert.equal(await page.locator('#callModeAvailability').textContent(), 'Call recorder not connected');
+  assert.equal(await page.locator('#callModeAvailability').textContent(), 'Not connected');
   await page.evaluate(async () => (await (await import('/js/global-call-mode.js')).mountGlobalCallMode(document)).checkEligibility());
   await page.waitForFunction(() => !document.getElementById('callModeButton').hidden);
 }

@@ -49,8 +49,7 @@ const ROW_STEP = 104;
 const HALF_X = NODE_WIDTH / 2 + 5;
 /** The arrowhead's tip reaches this far past its link's end: (9.5 - 5) of its 10-unit box, drawn 12px wide. */
 const ARROW_REACH = 5.4;
-const NAME_X = 30;
-const NAME_WIDTH = NODE_WIDTH - NAME_X - 10;
+const NAME_WIDTH = NODE_WIDTH - 40;
 const relationshipDate = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric", year: "numeric" });
 const RECORD_PAGES = { deal: ["deals", "deal", "Open deal"], client: ["clients", "record", "Open client"], vendor: ["vendors", "record", "Open vendor"] };
 
@@ -293,8 +292,8 @@ function buildGraphLines({ edges, visiblePositions, elkRoutes, draggedIds, viewN
   return [...drawn.map(({ halo }) => halo), ...drawn.flatMap(({ lines }) => lines)];
 }
 
-function nodeGlyph(kind, svg, top = 12) {
-  const group = (...children) => svg("g", { class: "rel-glyph", "aria-hidden": "true", transform: `translate(10 ${top})` }, ...children);
+function nodeGlyph(kind, svg) {
+  const group = (...children) => svg("svg", { class: "rel-glyph", viewBox: "0 0 12 12", "aria-hidden": "true" }, ...children);
   if (kind === "vendor") return group(svg("polygon", { points: "6,1.2 10.8,6 6,10.8 1.2,6" }));
   if (kind === "client") return group(svg("circle", { cx: 6, cy: 6, r: 4.3 }));
   if (kind === "deal") return group(svg("rect", { x: 1.8, y: 1.8, width: 8.4, height: 8.4, rx: 1.8 }));
@@ -303,12 +302,10 @@ function nodeGlyph(kind, svg, top = 12) {
 }
 
 /** A card's name and meta sit centred in the shared card height, with the glyph on the name's first line. */
-function buildGraphNodes({ nodes, visiblePositions, heights, type, svg, el }) {
+function buildGraphNodes({ nodes, visiblePositions, heights, svg, el }) {
   return nodes.map((n) => {
     const p = visiblePositions.get(n.id);
     const height = heights.get(n.id);
-    const text = nodeHeight(n, type) - 16;
-    const top = Math.round((height - text) / 2);
     const meta = nodeMeta(n);
     return svg("g", {
       class: "rel-node",
@@ -320,9 +317,9 @@ function buildGraphNodes({ nodes, visiblePositions, heights, type, svg, el }) {
       transform: `translate(${p.x} ${p.y})`,
     },
       svg("rect", { class: "rel-node-card", x: 0.5, y: 0.5, width: NODE_WIDTH - 1, height: height - 1, rx: 6 }),
-      nodeGlyph(n.kind, svg, top + type.bodyLine / 2 - 6),
-      svg("foreignObject", { x: NAME_X, y: top, width: NAME_WIDTH, height: text },
+      svg("foreignObject", { x: 10, y: 0, width: NAME_WIDTH + 20, height },
         el("div", { xmlns: "http://www.w3.org/1999/xhtml", class: "rel-node-text" },
+          nodeGlyph(n.kind, svg),
           el("div", { class: "rel-node-name", title: n.name }, `${n.name} `),
           el("div", { class: "rel-node-meta", title: meta }, meta),
         ),
@@ -560,7 +557,7 @@ export function mountRelationshipNetwork({
     const width = elk ? Math.max(paneWidth, elk.width) : paneWidth;
     const { visiblePositions, draggedIds } = mergeVisiblePositions({ nodes: graph.nodes, cols, width, positions, elk });
     const lines = buildGraphLines({ edges: graph.edges, visiblePositions, elkRoutes: elk?.routes, draggedIds, viewNodes: drawn.viewNodes, cardHeight, svg });
-    const nodes = buildGraphNodes({ nodes: graph.nodes, visiblePositions, heights, type, svg, el });
+    const nodes = buildGraphNodes({ nodes: graph.nodes, visiblePositions, heights, svg, el });
     canvas.replaceChildren(nodes.length
       ? svg("svg", {
           viewBox: `0 0 ${width} ${height}`,
@@ -621,14 +618,9 @@ export function mountRelationshipNetwork({
     return null;
   };
   const row = (node, ...cells) => el("button", { type: "button", class: "v2-row rel-row", "data-node": node.id },
-    el("span", { class: "v2-row-title" }, nodeGlyphHtml(node.kind), el("span", { class: "rel-row-name" }, node.name)),
+    el("span", { class: "v2-row-title" }, nodeGlyph(node.kind, svg), el("span", { class: "rel-row-name" }, node.name)),
     cells.map((cell) => el("span", { class: "rel-row-cell" }, cell)),
   );
-  const nodeGlyphHtml = (kind) => {
-    const glyph = svg("svg", { class: "rel-glyph", viewBox: "0 0 12 12", "aria-hidden": "true" }, nodeGlyph(kind, svg));
-    glyph.firstChild.removeAttribute("transform");
-    return glyph;
-  };
   const paintList = (filtered) => {
     const groups = KIND_ORDER.map((kind) => [kind, filtered.nodes.filter((n) => n.kind === kind)]).filter(([, nodes]) => nodes.length);
     $("networkNodes").replaceChildren(...(groups.length
@@ -934,7 +926,7 @@ export function mountRelationshipNetwork({
     centreMenu.querySelector("#networkCentreChoices").replaceChildren(
       ...(q || teams ? [] : [el("button", { type: "button", class: "v2-menu-item", "data-centre": "" }, "Most connected")]),
       ...matches.map((n) => el("button", { type: "button", class: "v2-menu-item", "data-centre": n.id },
-        nodeGlyphHtml(n.kind), el("span", null, n.name), el("span", { class: "sr-only" }, `, ${NODE_LABELS[n.kind]}`))),
+        nodeGlyph(n.kind, svg), el("span", null, n.name), el("span", { class: "sr-only" }, `, ${NODE_LABELS[n.kind]}`))),
       ...(matches.length || !q ? [] : [empty("No matching records")]),
     );
   };

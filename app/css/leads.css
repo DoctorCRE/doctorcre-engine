@@ -16,6 +16,7 @@
 .leads-search > .v2-icon { position: absolute; inset-inline-start: var(--space-2); color: var(--fg-3); pointer-events: none; }
 .leads-body #appToolsSlot #leadSearch { inline-size: 100%; max-inline-size: none; block-size: 28px; padding-inline-start: calc(var(--space-2) + 22px); }
 #leadFilter, #quietFilter, #showInquiries { white-space: nowrap; }
+#showInquiries { box-shadow: inset 0 0 0 1px var(--line-2); }
 #quietFilter { box-shadow: inset 0 0 0 1px var(--line-2); }
 #quietFilter[aria-pressed="true"] { box-shadow: inset 0 0 0 1px var(--ring); }
 .leads-band > #leadView.v2-segmented { padding: 0; background-color: transparent; }
@@ -105,7 +106,6 @@
   > .v2-card-title, > p:not(.lead-source[id]) { grid-column: 1 / -1; }
   > .v2-card-meta { grid-column: 1; }
   > .lead-source[id] { grid-column: 2; margin-block-start: var(--space-2); }
-  > .lead-source[id]::before { content: "·" / ""; margin-inline-end: 6px; }
 }
 .lead-card[aria-grabbed="true"] { box-shadow: inset 0 0 0 1px var(--ring), var(--shadow); }
 .lead-skeleton { display: grid; gap: var(--space-2); min-block-size: 64px; }

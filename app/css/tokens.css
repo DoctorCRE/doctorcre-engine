@@ -54,7 +54,7 @@
   --hold: #a99bd6;   --hold-ink: #c3b9e6;
 
   /* invoice aging: current, 1–30, 31–60, over 60 */
-  --age-0: #747c88; --age-1: #a85d55; --age-2: #d98a7f; --age-3: #f4a89d;
+  --age-0: #747c88; --age-1: #b57966; --age-2: #df7868; --age-3: #ff7267;
 
   --shadow: 0 12px 32px rgba(0,0,0,.5), 0 2px 6px rgba(0,0,0,.35);
   --scrim: rgba(4,6,8,.56);

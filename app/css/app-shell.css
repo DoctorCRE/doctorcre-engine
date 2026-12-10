@@ -178,11 +178,6 @@ select[data-review-deal]:disabled { border-color: var(--line-2); color: var(--fg
 #deploymentBadge[data-mode="live"] { display: none; }
 
 
-.app-shell-call-availability { display: grid; color: var(--fg-muted); font: var(--font-size-small) var(--font-text); }
-.app-shell-call-availability[hidden], .app-shell-call-availability:has(#callModeAvailability[hidden]), #callModeRetry[hidden] { display: none; }
-#callModeAvailability { padding: var(--space-2) var(--space-3) 0; }
-#callModeRetry { min-height: var(--touch); }
-
 @keyframes spin { to { transform: rotate(360deg); } }
 @keyframes skeleton-fade { from { opacity: 0.55; } to { opacity: 1; } }
 /* The skeleton is a static tone shaped like the line it stands in for; it
@@ -421,7 +416,7 @@ body.has-app-layout, html[data-first-paint] body {
   inset: auto auto calc(var(--space-2) + max(36px, var(--touch)) + var(--space-1)) var(--space-2);
   display: grid;
   inline-size: max-content;
-  min-inline-size: min(calc(232px - var(--space-4)), calc(100vw - var(--space-4)));
+  min-inline-size: min(248px, calc(100vw - var(--space-4)));
   max-inline-size: calc(100vw - var(--space-4));
   gap: 2px;
   box-sizing: border-box;
@@ -429,13 +424,17 @@ body.has-app-layout, html[data-first-paint] body {
 }
 .app-shell-account-menu[hidden], .app-shell-account-menu [hidden] { display: none; }
 .app-shell-account-menu strong, .app-shell-account-menu p, .app-shell-account-menu h3 { margin: 0; padding: var(--space-2); }
-.app-shell-account-menu h3, .app-shell-account-menu p, .app-shell-call-availability { font-size: var(--font-size-small); color: var(--fg-2); }
+.app-shell-account-menu h3, .app-shell-account-menu p { font-size: var(--font-size-small); color: var(--fg-2); }
 .app-shell-account-menu p:empty { display: none; }
 .app-shell-account-menu :is(.app-shell-account-group, .app-shell-workspace-group) { display: grid; gap: 2px; }
 .app-shell-account-menu .v2-menu-item { font-size: var(--font-size-body); line-height: var(--line-height-body); white-space: normal; text-align: start; }
-.app-shell-call-availability > [role="status"] { display: block; padding: var(--space-1) var(--space-2) 0; }
+.app-shell-call-availability { position: relative; display: grid; margin-block-start: 9px; }
+.app-shell-call-availability::before { content: ""; position: absolute; inset: -6px 0 auto; block-size: 1px; background-color: var(--line-1); }
+.app-shell-call-availability .v2-menu-item { white-space: nowrap; }
+#callModeButton > span[aria-hidden="true"] { flex: none; inline-size: 16px; text-align: center; }
+.app-shell-recorder-status { margin-inline-start: auto; color: var(--fg-3); font-size: var(--font-size-small); }
 /* Items without an icon start their label on the same line as the labels after an icon. */
-.app-shell-account-menu .v2-menu-item:not(:has(svg)) { padding-inline-start: calc(var(--space-2) + 22px); }
+.app-shell-account-menu .v2-menu-item:not(:has(> svg, > [aria-hidden="true"])) { padding-inline-start: calc(var(--space-2) + 22px); }
 .app-shell-workspace-group:not(:has(button, a)) { display: none; }
 .app-shell-account-menu [aria-pressed="true"] { background-color: var(--selected); box-shadow: inset 0 0 0 1px var(--ring); }
 /* Each preference names its current value at the trailing edge; screen readers already hear it in the button's name. */

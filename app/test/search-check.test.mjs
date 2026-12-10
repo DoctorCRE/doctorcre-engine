@@ -464,10 +464,11 @@ test('legacy Search lists a deal once and keeps its linked-deal scope', () => {
   const groups = displaySearchGroups(payload);
   assert.deepEqual(groups.map(group => group.id), ['deals']);
   assert.equal(visibleCount(groups), 1);
-  assert.equal(scopeChips(groups).find(chip => chip.id === 'deals_via_link')?.count, 1);
+  assert.equal(scopeChips(groups).find(chip => chip.id === 'deals_via_link')?.count, 0);
   const linked = applyScope(displaySearchGroups(payload, ['deals_via_link']), ['deals_via_link']);
   assert.deepEqual(linked.map(group => group.id), ['deals_via_link']);
   assert.equal(visibleCount(linked), 1);
+  assert.equal(scopeChips(linked).find(chip => chip.id === 'deals_via_link')?.count, 1);
 });
 
 test('versioned relationship Search links direct and linked deals by their IDs', () => {

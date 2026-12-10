@@ -417,9 +417,15 @@ export function displaySearchGroups(payload, kinds = []) {
 export function scopeChips(groups, kinds = []) {
   const chosen = new Set((Array.isArray(kinds) ? kinds : []).filter((id) => isScope(id)));
   const counts = new Map();
+  const linkedDeals = new Set();
   for (const group of groups) for (const row of group.rows) {
-    for (const id of row.scopes || [group.id]) counts.set(id, (counts.get(id) || 0) + 1);
+    for (const id of row.scopes || [group.id]) {
+      const shown = id !== "deals_via_link" || group.id === id;
+      counts.set(id, (counts.get(id) || 0) + Number(shown));
+    }
+    for (const deal of row.deals ?? []) linkedDeals.add(deal.link);
   }
+  if (linkedDeals.size) counts.set("deals_via_link", linkedDeals.size);
   return SEARCH_GROUPS.filter(group => counts.has(group.id)).map(({ id, label }) => ({
     id, label, count: counts.get(id), selected: chosen.size === 0 || chosen.has(id),
   }));

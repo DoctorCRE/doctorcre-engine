@@ -1,4 +1,5 @@
 import { domElements, domChildren as childNodes } from "./navigation.js";
+import { recordDestinationIcons } from "./routes.js";
 import { revealHorizontalChild } from "./ui-dom.generated.js";
 import { withoutRecordCodes } from "./visual-system.js";
 import { privateSession, sessionFetch } from './private-session.js';
@@ -17,7 +18,16 @@ import {
   validSearchRecords, visibleCount, writeSavedViews,
 } from "./search-model.js";
 
-const { el } = domElements();
+const { el, svg } = domElements();
+const resultIcons = {
+  people: "M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0z",
+  leads: recordDestinationIcons["/leads"],
+  clients: recordDestinationIcons["/clients"],
+  vendors: recordDestinationIcons["/vendors"],
+  organizations: "M6 21V3h12v18M3 21h18M10 7h4m-4 4h4m-4 4h4m-3 6v-3h2v3",
+  deals: recordDestinationIcons["/deals"],
+  deals_via_link: recordDestinationIcons["/deals"],
+};
 const IDLE_REREAD_MS = 300;
 
 const $ = (id) => document.getElementById(id);
@@ -73,6 +83,8 @@ function resultRow(row, group) {
   const link = (href, text, key = rowKey) =>
     el("a", { href: href ?? "", "data-result-key": JSON.stringify(key) ?? "" }, text);
   return el("li", { class: "search-row", "data-row-key": key, "data-selected": view.selected === key ? "true" : null },
+    resultIcons[group.id] && svg("svg", { class: "app-shell-icon search-row-icon", viewBox: "0 0 24 24", "aria-hidden": "true" },
+      svg("path", { d: resultIcons[group.id] })),
     "\n    ", el("h3", null, row.link ? link(row.link, title) : title),
     "\n    ", el("p", { class: "search-meta" }, resultMeta(row, group).join(" · ")),
     "\n    ",

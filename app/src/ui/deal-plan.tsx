@@ -945,7 +945,8 @@ function PlanScreen(props: Inputs) {
     <span className="deal-plan-legend">
       <span>Recorded</span>
       <span>Expected</span>
-      {board && <span data-key="soon">Due within 7 days</span>}
+      <span data-key="soon">Due within 7 days</span>
+      <span data-key="late">At risk</span>
     </span>
   );
   const notice = props.mode === "plan" ? forecastGapNotice(props.plan) : "";

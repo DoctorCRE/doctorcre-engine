@@ -695,6 +695,21 @@ test("the open step's actions fit above the pane edge on a short laptop", async 
         assert.equal(nextMove.rects, 1);
         assert.ok(nextMove.height <= nextMove.line * 1.5);
       }
+      const phaseMeta = page.locator('.dcc-phase[data-state="active"] > .dcc-phase-meta');
+      await expect(phaseMeta).toHaveText(/Day \d+ · \d+ of \d+ done/);
+      assert.ok(await phaseMeta.evaluate((text) => text.scrollWidth <= text.clientWidth), "current phase reads whole");
+
+      const innerEdges = await page
+        .locator('aside[aria-label="Deal context"] :is(.dcc-ask, .dcc-panel-head)')
+        .evaluateAll((nodes) =>
+          nodes.map((node) => {
+            const { left, right } = node.getBoundingClientRect();
+            return { left, right };
+          }),
+        );
+      assert.equal(innerEdges.length, 3);
+      assert.deepEqual(innerEdges, Array(3).fill(innerEdges[0]));
+
       const forecast = page.getByRole("tab", { name: /^Legal/ }).locator(".dcc-phase-meta");
       await expect(forecast).toHaveText("Est. Dec 23");
       assert.ok(await forecast.evaluate((text) => text.scrollWidth <= text.clientWidth));

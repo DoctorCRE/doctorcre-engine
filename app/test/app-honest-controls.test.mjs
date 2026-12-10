@@ -51,7 +51,7 @@ async function callSurface(fetchImpl, check) {
 
 function unavailable(doc) {
   assert.equal(doc.querySelector('#callModeButton').hidden, true);
-  assert.match(doc.querySelector('#callModeAvailability').textContent, /^Call recorder offline$/);
+  assert.match(doc.querySelector('#callModeAvailability').textContent, /^Offline$/);
   for (const id of ['callModeStarts', 'callModeConsentRow', 'callModeStop', 'callModeStandalone', 'postCallPanel']) {
     assert.equal(doc.getElementById(id).hidden, true, `${id} must not be offered`);
   }
@@ -221,7 +221,7 @@ test('honest controls fit 320px, 390px and iPad in both motion settings with 44p
       await page.locator('#selfAvatar').click();
       await page.locator('#callModeRetry:enabled').waitFor({ state:'visible' });
       assert.equal(await page.locator('#callModeButton').isVisible(), false);
-      assert.match(await page.locator('#callModeAvailability').textContent(), /^Call recorder not connected$/);
+      assert.match(await page.locator('#callModeAvailability').textContent(), /^Not connected$/);
       const notice = await page.locator('#callModeAvailability').boundingBox();
       assert.ok(notice.x >= 0 && notice.x + notice.width <= width, `${width}: notice fits`);
       const retryBox = await touchTargetBox(page.locator('#callModeRetry'));
@@ -315,12 +315,12 @@ test('shared Call Mode builds its dialog on first open, not at page load', async
     call = await mountGlobalCallMode(doc);
     assert.equal(doc.getElementById('callModeDialog'), null, 'no dialog markup at page load');
     assert.equal(doc.getElementById('callModeButton').hidden, true);
-    assert.match(doc.getElementById('callModeAvailability').textContent, /^Call recorder not connected$/);
+    assert.match(doc.getElementById('callModeAvailability').textContent, /^Not connected$/);
     const retry = doc.getElementById('callModeRetry');
     assert.ok(retry && !retry.hidden);
     assert.deepEqual(requests, [], 'mounting never contacts the optional recorder');
     assert.equal(await call.handleClick(retry), true);
-    assert.equal(doc.getElementById('callModeAvailability').textContent, 'Call recorder offline');
+    assert.equal(doc.getElementById('callModeAvailability').textContent, 'Offline');
     reachable = true;
     assert.equal(await call.handleClick(retry), true);
     assert.equal(doc.getElementById('callModeButton').hidden, false);

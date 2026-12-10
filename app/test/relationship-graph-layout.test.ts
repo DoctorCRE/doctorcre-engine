@@ -131,6 +131,33 @@ test("a long relationship chain wraps to fit a desktop map", async () => {
   assert.equal(result.routes.size, edges.length);
 });
 
+test("three connected records keep short links across the map", async () => {
+  const nodes = ["lender", "client", "contact"].map((id) => ({ id }));
+  const edges = [
+    { from: "lender", to: "client", kind: "knows" },
+    { from: "client", to: "contact", kind: "knows" },
+    { from: "lender", to: "contact", kind: "can_introduce" },
+  ];
+  const maxWidth = 1050;
+  const { routes } = await layoutRelationshipGraph({
+    nodes,
+    edges,
+    nodeWidth: 200,
+    nodeHeight: 72,
+    maxWidth,
+    maxHeight: 620,
+  });
+  assert.equal(routes.size, edges.length);
+  for (const { points } of routes.values()) {
+    const length = points.slice(1).reduce((sum, point, index) => {
+      const previous = points[index];
+      assert.ok(previous);
+      return sum + Math.abs(point.x - previous.x) + Math.abs(point.y - previous.y);
+    }, 0);
+    assert.ok(length <= maxWidth / 2, `the link travels ${length}px on a ${maxWidth}px map`);
+  }
+});
+
 type Box = { x: number; y: number; w: number; h: number };
 type Point = { x: number; y: number };
 

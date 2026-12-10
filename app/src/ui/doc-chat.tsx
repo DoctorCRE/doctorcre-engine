@@ -6497,7 +6497,7 @@ function DocChat() {
                     )}
                     {contextShown && (
                       <button
-                        className="v2-btn v2-btn--quiet v2-btn--icon doc-chat__context-toggle"
+                        className="v2-btn v2-btn--quiet doc-chat__band-action doc-chat__context-toggle"
                         type="button"
                         aria-label="Context"
                         title="Context"
@@ -6506,6 +6506,7 @@ function DocChat() {
                         onClick={() => setContextOpen(!contextOpen)}
                       >
                         <Icon path={icons.pane} />
+                        <span>Context</span>
                       </button>
                     )}
                     {id && (

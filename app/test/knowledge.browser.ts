@@ -1003,7 +1003,16 @@ const shelfRevision = (sequence: number, title: string, kind: string, shelf?: { 
   ...(shelf && { category_group: shelf.group, subcategory: shelf.part }),
 });
 const shelfLibrary = [
-  { ...shelfRevision(950, "Example equipment lender", "lender_term"), stale_reasons: ["review_due"] },
+  {
+    ...shelfRevision(950, "Example equipment lender", "lender_term"),
+    due_on: "2026-12-05",
+    stale_reasons: ["review_due"],
+  },
+  {
+    ...shelfRevision(954, "Example equipment lease terms", "lender_term"),
+    due_on: "2026-12-02",
+    stale_reasons: ["review_due"],
+  },
   shelfRevision(951, "Example dental suite ratio", "rule_of_thumb", { group: "Healthcare", part: "Dental" }),
   shelfRevision(952, "Example imaging suite ratio", "rule_of_thumb", { group: "Healthcare", part: "Medical" }),
   shelfRevision(953, "Example metro vacancy note", "market_observation"),
@@ -1016,6 +1025,7 @@ for (const [width, theme] of [
   test(`Knowledge opens on shelves, steps into sections and back, and asks Doc inline at ${width}px in ${theme}`, async (t) => {
     const { page, origin } = await openApp(t, theme);
     await page.setViewportSize({ width, height: width < 800 ? 844 : 900 });
+    await page.clock.setFixedTime(new Date("2026-12-10T18:00:00Z"));
     await page.addInitScript(
       (revisions) => sessionStorage.setItem("doctorcre.fixture.knowledge", JSON.stringify({ revisions })),
       shelfLibrary,
@@ -1046,7 +1056,7 @@ for (const [width, theme] of [
     assert.deepEqual(shelves.sort(), ["Deal analysis", "Healthcare", "Vendors"]);
     if (width === 1440) {
       const meta = tiles.locator(".knowledge-tile-meta");
-      await meta.getByText("1 due").first().waitFor();
+      await meta.getByText("2 due").first().waitFor();
       const positions = await meta.evaluateAll((nodes) =>
         nodes.map((node) => ({
           tile: node.closest(".knowledge-tile")?.getBoundingClientRect().top,
@@ -1057,9 +1067,13 @@ for (const [width, theme] of [
       assert.ok(firstRow.length > 1 && Math.max(...firstRow) - Math.min(...firstRow) <= 0.5);
     }
     assert.equal(await rows.count(), 0);
-    const due = page.getByRole("region", { name: "Needs review 1" });
+    const due = page.getByRole("region", { name: "Needs review 2" });
     await due.getByRole("button", { name: /^Example equipment lender/ }).waitFor();
-    assert.equal(await due.locator("[data-revision]").count(), 1);
+    assert.deepEqual(await due.locator(".v2-row-title").allTextContents(), [
+      "Example equipment lease terms",
+      "Example equipment lender",
+    ]);
+    assert.deepEqual(await due.locator(".v2-tag").allTextContents(), ["Overdue · Dec 2", "Overdue · Dec 5"]);
 
     if (width === 390) {
       await assertCountBesideSearch();
