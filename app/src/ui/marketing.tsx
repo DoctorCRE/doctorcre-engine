@@ -536,12 +536,13 @@ export function useMedia(query: string) {
 
 const portal = (host: HTMLElement | null, node: ReactNode) => host && createPortal(node, host);
 
-/** Drops the warning to its glyph when the band's controls at full size need more room than it has. */
+/** Shortens the warning's words when the band's controls at full size need more room, and drops to its glyph only when even those do not fit. */
 function fitBand(band: HTMLElement) {
-  band.classList.remove("is-tight");
   const scope = band.querySelector(".marketing-scope");
-  const over = band.scrollWidth - band.clientWidth + (scope ? scope.scrollWidth - scope.clientWidth : 0);
-  band.classList.toggle("is-tight", over > 0);
+  const over = () => band.scrollWidth - band.clientWidth + (scope ? scope.scrollWidth - scope.clientWidth : 0) > 0;
+  band.classList.remove("is-tight", "is-glyph");
+  if (over()) band.classList.add("is-tight");
+  if (over()) band.classList.add("is-glyph");
 }
 
 /** An explicit non-Mine partner in the address waits for the partner list before its accounts show. */
@@ -884,12 +885,15 @@ function Marketing({ hosts }: { hosts: Record<"header" | "tabs" | "band" | "stat
         <button
           className="v2-btn v2-btn--ghost marketing-warning"
           type="button"
-          title={warning}
+          title={warning.label}
           onClick={() => choose("accounts")}
         >
           <span className="v2-tag" data-status="warn">
             <span className="v2-status-glyph" aria-hidden="true" />
-            <span className="marketing-band-label">{warning}</span>
+            <span className="marketing-band-label">{warning.label}</span>
+            <span className="marketing-band-short" aria-hidden="true">
+              {warning.short}
+            </span>
           </span>
         </button>
       )}
@@ -1023,7 +1027,7 @@ function Marketing({ hosts }: { hosts: Record<"header" | "tabs" | "band" | "stat
     observer.observe(host);
     return () => {
       observer.disconnect();
-      host.classList.remove("is-tight");
+      host.classList.remove("is-tight", "is-glyph");
     };
   });
 

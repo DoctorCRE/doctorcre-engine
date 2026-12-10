@@ -125,6 +125,30 @@ for (const [state, query, opens] of computerStates)
     }
   });
 
+test("Marketing band shortens the warning before it drops to the glyph", spatial, async ({ app, browser }) => {
+  if (await isPhone(browser)) return;
+  await stubMarketing(app, browser);
+  await browser.setViewport({ width: 1560, height: 900 });
+  await openMarketing(app, browser, "");
+  await settled(browser);
+  const band = await browser.evaluate(() => {
+    const host = document.getElementById("marketingBand");
+    const short = host?.querySelector(".marketing-band-short");
+    return {
+      classes: host?.className ?? null,
+      short: short?.checkVisibility() ? short.textContent : null,
+      title: host?.querySelector(".marketing-warning")?.getAttribute("title") ?? null,
+      sideways: host ? host.scrollWidth - host.clientWidth : null,
+    };
+  });
+  expect(band, JSON.stringify(band)).toEqual({
+    classes: "marketing-band is-tight",
+    short: "Sync needs sign-in",
+    title: "LinkedIn sync needs sign-in",
+    sideways: 0,
+  });
+});
+
 /** A busy month: an X account with a long handle and two dozen audiences without a post. */
 const busyQueue = {
   ...marketingQueue,
