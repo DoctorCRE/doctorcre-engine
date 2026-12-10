@@ -758,6 +758,41 @@ test("opening an unread update uses the saved read time and returned badge count
   assert.equal(page.context().pages().length, 1);
 });
 
+test("selecting an Updates row after a new release keeps the list on screen without a reload", async (t) => {
+  const releaseTwo = { "server-timing": 'version;desc="release-two"' };
+  const { page } = await open(t, 1024, "dark", {
+    "GET /api/engine/updates": () => ({ json: { unread_count: 1, updates: [unread, seen] } }),
+    "POST /api/engine/updates/read": () => ({
+      headers: releaseTwo,
+      json: { ok: true, updates: [{ id: unread.source_id, read_at: "2026-11-21T12:00:00Z" }], unread_count: 0 },
+    }),
+  });
+  const body = assets.get("/notifications.html")?.body;
+  assert.ok(body);
+  let navigations = 0;
+  await page.route(/^https?:\/\/[^/]+\/updates(?:\?|$)/, (route) => {
+    navigations++;
+    return route.fulfill({
+      contentType: "text/html",
+      headers: { "server-timing": 'version;desc="release-one"' },
+      body: body.toString().replace("<html ", "<html data-deals-saves-from-engine "),
+    });
+  });
+  await page.goto(updatesPath);
+  await selectUpdate(page, unread.title);
+  await page.getByText("A new version is ready", { exact: false }).waitFor();
+  await page.locator("#closeUpdatePane").click();
+  await page.locator("main").click({ position: { x: 5, y: 5 } });
+  await selectUpdate(page, seen.title);
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  assert.equal(navigations, 1);
+  assert.equal(await page.locator("#feedList .update-row[data-row]").count(), 2);
+  assert.equal(
+    await page.locator("#feedList").getByRole("button", { name: seen.title, exact: true }).getAttribute("aria-pressed"),
+    "true",
+  );
+});
+
 test("Acknowledge all reuses the key after an unanswered save", async (t) => {
   const second = { ...seen, read_at: null, unseen: true };
   const shown = [unread, second];

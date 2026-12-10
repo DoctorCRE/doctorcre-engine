@@ -153,9 +153,9 @@ for (const actor of ['joe','dell']) test(`signed-in ${actor} gets workspace, acc
   assert.equal(await page.locator('#accountMenu').getByText('Settings', {exact:true}).getAttribute('href'), '/settings');
   await page.keyboard.press('Escape');
   await accountItem(page, 'Dark mode'); assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
-  await accountItem(page, 'Profile');
-  assert.ok((await page.locator('.app-shell-profile').boundingBox()).width > 900);
-  await page.getByLabel('Close profile').click(); await page.locator('#selfAvatar').click(); await page.keyboard.press('Escape'); assert.equal(await page.locator('#accountMenu').isVisible(), false);
+  await page.locator('#selfAvatar').click();
+  assert.equal(await page.locator('#accountMenu').getByText('Profile', { exact: true }).count(), 0);
+  await page.keyboard.press('Escape'); assert.equal(await page.locator('#accountMenu').isVisible(), false);
   assertNoWrites(calls);
   await page.locator('#selfAvatar').click(); await page.getByText('Sign out', {exact:true}).click();
   await page.getByRole('heading', { name: 'Session ended' }).waitFor();

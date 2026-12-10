@@ -47,12 +47,6 @@ function probePath(version: string | null) {
   return `/release-probe?${new URLSearchParams({ version: version ?? "", count: String(++probes) })}`;
 }
 
-function sendVersion(page: Page, version: string) {
-  return page.evaluate((path) => {
-    void fetch(path);
-  }, probePath(version));
-}
-
 // Observers run in creation order, so the shell has seen the probe by the time this resolves.
 function observeVersion(page: Page, version: string | null) {
   return page.evaluate(async (path) => {
@@ -68,53 +62,57 @@ function observeVersion(page: Page, version: string | null) {
   }, probePath(version));
 }
 
-test("reloads once per release while a stale edge keeps serving the old navigation", async (t) => {
+const noticeButton = (page: Page, name: string) => page.locator(".app-new-version").getByRole("button", { name });
+
+test("a new release waits for the partner's Reload, and a stale edge cannot bring the notice back", async (t) => {
   const { page, navigations } = await open(t);
   await observeVersion(page, "release-one");
   await observeVersion(page, null);
+  assert.equal(await banner(page).count(), 0);
+
+  await observeVersion(page, "release-two");
+  await banner(page).waitFor();
   assert.equal(navigations(), 1);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
 
-  await Promise.all([page.waitForEvent("load"), sendVersion(page, "release-two")]);
+  await Promise.all([page.waitForEvent("load"), noticeButton(page, "Reload").click()]);
   await page.locator("#searchInput").waitFor();
   assert.equal(navigations(), 2);
+  await observeVersion(page, "release-two");
   assert.equal(await banner(page).count(), 0);
-  await observeVersion(page, "release-two");
-  assert.equal(navigations(), 2);
 
-  await Promise.all([page.waitForEvent("load"), sendVersion(page, "release-three")]);
-  await page.locator("#searchInput").waitFor();
-  assert.equal(navigations(), 3);
-  await observeVersion(page, "release-two");
   await observeVersion(page, "release-three");
-  assert.equal(navigations(), 3);
-  assert.equal(await banner(page).count(), 0);
+  await banner(page).waitFor();
+  assert.equal(navigations(), 2);
 });
 
-test("waits for the focused search input to blur before reloading", async (t) => {
+test("typing, dialogs and clicks carry on under the notice without a reload", async (t) => {
   const { page, navigations } = await open(t);
   const search = page.locator("#searchInput");
   await search.fill("Example");
   await observeVersion(page, "release-two");
+  await banner(page).waitFor();
   await search.press("End");
   await page.keyboard.type(" draft");
   assert.equal(await search.inputValue(), "Example draft");
-  assert.equal(await banner(page).count(), 0);
-  assert.equal(navigations(), 1);
-
-  await Promise.all([page.waitForEvent("load"), search.blur()]);
-  assert.equal(navigations(), 2);
-});
-
-test("waits for the keyboard shortcuts dialog to close before reloading", async (t) => {
-  const { page, navigations } = await open(t);
+  await search.blur();
   await page.keyboard.press("?");
   await page.getByRole("dialog", { name: "Keyboard shortcuts" }).waitFor();
-  await observeVersion(page, "release-two");
+  await page.keyboard.press("Escape");
+  await page.locator("main").click({ position: { x: 5, y: 5 } });
+  await page.evaluate(() => new Promise(requestAnimationFrame));
   assert.equal(navigations(), 1);
-  assert.equal(await banner(page).count(), 0);
+  assert.equal(await search.inputValue(), "Example draft");
+});
 
-  await Promise.all([page.waitForEvent("load"), page.keyboard.press("Escape")]);
-  assert.equal(navigations(), 2);
+test("closing the notice keeps the page and quiets that release", async (t) => {
+  const { page, navigations } = await open(t);
+  await observeVersion(page, "release-two");
+  await noticeButton(page, "Close new version notice").click();
+  assert.equal(await banner(page).count(), 0);
+  await observeVersion(page, "release-two");
+  assert.equal(await banner(page).count(), 0);
+  assert.equal(navigations(), 1);
 });
 
 test("waits for a known navigation release before comparing resource releases", async (t) => {
