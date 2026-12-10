@@ -4,26 +4,26 @@ Wire shapes for every route and binding this drawing adds or changes. Tests asse
 
 ## Bindings and secrets
 
-| Name                                                     | Where                                        | Kind                                                                               | Notes                                                      |
-| -------------------------------------------------------- | -------------------------------------------- | ---------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| `MarketingInquiry`                                       | `engine/worker-entry.ts` export              | `WorkerEntrypoint` with `fetch` only                                               | Sibling of `ClientPortal` (D-3).                           |
-| `MARKETING_INQUIRY`                                      | `app/wrangler.jsonc` services                | Service binding to `doctorcre-engine`, entrypoint `MarketingInquiry`               | Staging binds `doctorcre-engine-staging`.                  |
-| `INQUIRY_SUBMIT_LIMIT`                                   | `wrangler.jsonc` `ratelimits`                | `simple: { limit: 5, period: 60 }`, `namespace_id` `208403` / `208404`             | Keyed by the IP digest (Q4).                               |
-| `INQUIRY_TURNSTILE_SITE_KEY`, `INQUIRY_TURNSTILE_SECRET` | `wrangler.jsonc` `secrets.required`          | Worker secrets                                                                     | A widget whose only hostname is the `go` host (Q4).        |
-| `INQUIRY_FORM_SECRET`                                    | `wrangler.jsonc` `secrets.required`          | Worker secret, 32 random bytes                                                     | Seals the form cookie and keys the IP digest.              |
-| `MARKETING_INQUIRY_ORIGIN`                               | `wrangler.jsonc` & `app/wrangler.jsonc` vars | Engine & App var (`https://go.doctorcre.com` / `https://go-staging.doctorcre.com`) | Dedicated inquiry host; offer links are minted on it (Q1). |
-| `MARKETING_INQUIRY_BROKERAGE`                            | Engine var, optional                         | Brokerage name                                                                     | Heads the hub, form and thanks pages when set.             |
-| `MARKETING_INQUIRY_ADVISOR`                              | Engine var, optional                         | Advisor line                                                                       | Shown under the brokerage; never without it.               |
-| `MARKETING_INQUIRY_DISCLOSURE`                           | Engine var, optional                         | Brokerage disclosure                                                               | Above **Send**, and in the thanks and hub footers.         |
-| `MARKETING_HUB_INTRO` | Engine secret, optional | Hub positioning sentence | Shown below the hub heading. |
-| `MARKETING_CHECKLIST_URL` | Engine secret, optional | Absolute HTTPS URL of the hosted PDF | Shown on the checklist thanks page. |
-| `MARKETING_OG_IMAGE_URL` | Engine binding, optional | Absolute HTTPS URL of a sharing image | Sets the Open Graph image. |
-| `MARKETING_INQUIRY_CONTACT` | Engine binding, optional | Public advisor contact line | Shown alongside the configured brokerage. |
-| `MARKETING_ADVISOR_NOTE` | Engine binding, optional | Public credentials or territory | Shown below the displayed advisor name. |
-| `MARKETING_ADVISOR_PHOTO_URL` | Engine binding, optional | Absolute HTTPS URL of a public portrait | Shown beside the named advisor and brokerage. |
-| `MARKETING_HUB_PARTNER_NOTE` | Engine binding, optional | Public referral partner invitation | Used in the hub partner section. |
-| `MARKETING_HUB_LINKS`                                    | Engine var, optional                         | Comma-separated tracked-link codes                                                 | The hub's cards, in this order (`GET /`).                  |
-| `POST_MEDIA` | Engine R2 binding, optional for inquiry routes | Public inquiry assets under `public-inquiry-assets/` | Serves `/assets/` and `/corridors/` from this prefix. |
+| Name                                                     | Where                                          | Kind                                                                               | Notes                                                      |
+| -------------------------------------------------------- | ---------------------------------------------- | ---------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| `MarketingInquiry`                                       | `engine/worker-entry.ts` export                | `WorkerEntrypoint` with `fetch` only                                               | Sibling of `ClientPortal` (D-3).                           |
+| `MARKETING_INQUIRY`                                      | `app/wrangler.jsonc` services                  | Service binding to `doctorcre-engine`, entrypoint `MarketingInquiry`               | Staging binds `doctorcre-engine-staging`.                  |
+| `INQUIRY_SUBMIT_LIMIT`                                   | `wrangler.jsonc` `ratelimits`                  | `simple: { limit: 5, period: 60 }`, `namespace_id` `208403` / `208404`             | Keyed by the IP digest (Q4).                               |
+| `INQUIRY_TURNSTILE_SITE_KEY`, `INQUIRY_TURNSTILE_SECRET` | `wrangler.jsonc` `secrets.required`            | Worker secrets                                                                     | A widget whose only hostname is the `go` host (Q4).        |
+| `INQUIRY_FORM_SECRET`                                    | `wrangler.jsonc` `secrets.required`            | Worker secret, 32 random bytes                                                     | Seals the form cookie and keys the IP digest.              |
+| `MARKETING_INQUIRY_ORIGIN`                               | `wrangler.jsonc` & `app/wrangler.jsonc` vars   | Engine & App var (`https://go.doctorcre.com` / `https://go-staging.doctorcre.com`) | Dedicated inquiry host; offer links are minted on it (Q1). |
+| `MARKETING_INQUIRY_BROKERAGE`                            | Engine var, optional                           | Brokerage name                                                                     | Heads the hub, form and thanks pages when set.             |
+| `MARKETING_INQUIRY_ADVISOR`                              | Engine var, optional                           | Advisor line                                                                       | Shown under the brokerage; never without it.               |
+| `MARKETING_INQUIRY_DISCLOSURE`                           | Engine var, optional                           | Brokerage disclosure                                                               | Above **Send**, and in the thanks and hub footers.         |
+| `MARKETING_HUB_INTRO`                                    | Engine secret, optional                        | Hub positioning sentence                                                           | Shown below the hub heading.                               |
+| `MARKETING_CHECKLIST_URL`                                | Engine secret, optional                        | Absolute HTTPS URL of the hosted PDF                                               | Shown on the checklist thanks page.                        |
+| `MARKETING_OG_IMAGE_URL`                                 | Engine binding, optional                       | Absolute HTTPS URL of a sharing image                                              | Sets the Open Graph image.                                 |
+| `MARKETING_INQUIRY_CONTACT`                              | Engine binding, optional                       | Public advisor contact line                                                        | Shown alongside the configured brokerage.                  |
+| `MARKETING_ADVISOR_NOTE`                                 | Engine binding, optional                       | Public credentials or territory                                                    | Shown below the displayed advisor name.                    |
+| `MARKETING_ADVISOR_PHOTO_URL`                            | Engine binding, optional                       | Absolute HTTPS URL of a public portrait                                            | Shown beside the named advisor and brokerage.              |
+| `MARKETING_HUB_PARTNER_NOTE`                             | Engine binding, optional                       | Public referral partner invitation                                                 | Used in the hub partner section.                           |
+| `MARKETING_HUB_LINKS`                                    | Engine var, optional                           | Comma-separated tracked-link codes                                                 | The hub's cards, in this order (`GET /`).                  |
+| `POST_MEDIA`                                             | Engine R2 binding, optional for inquiry routes | Public inquiry assets under `public-inquiry-assets/`                               | Serves `/assets/` and `/corridors/` from this prefix.      |
 
 Keep binding values out of the repository. Public presentation bindings appear in the page response. Form credentials stay server-side.
 
@@ -99,16 +99,16 @@ Gates run in this order; the first that fails answers.
 | 5     | `cf-turnstile-response` present, at most 2048 characters, and `verifyTurnstile` passes with action `marketing_inquiry`, the `go` hostname and the nonce | `422` form page with "We couldn't confirm you're a person. Try again." and a new cookie |
 | 6     | Honeypot `website` empty                                                                                                                                | `303` to the thanks page; nothing is saved                                              |
 | 7     | `DATABASE_WRITER` present                                                                                                                               | `503` form page "We couldn't save this. Try again in a few minutes."                    |
-| 8     | MI-6 transaction, including offer-specific field validation (below)                                                                                                                                        | see MI-6 refusals in [flows](flows.md#mi-6-record-the-inquiry)                          |
+| 8     | MI-6 transaction, including offer-specific field validation (below)                                                                                     | see MI-6 refusals in [flows](flows.md#mi-6-record-the-inquiry)                          |
 
 `inquiryInput` (`engine/marketing/inquiries/input.ts`, `z.strictObject` over the form fields, after trimming):
 
 | Field           | Rule                                                                                                                         |
 | --------------- | ---------------------------------------------------------------------------------------------------------------------------- |
 | `name`          | 1–120 characters                                                                                                             |
-| `email`         | Required for the lease checklist. At most 254 characters, lowercased, with the `email_address` pattern.                              |
+| `email`         | Required for the lease checklist. At most 254 characters, lowercased, with the `email_address` pattern.                      |
 | `phone`         | Optional; digits extracted; ten digits, or eleven starting with `1`, become `+1` and ten digits; must satisfy `phone_number` |
-| at least one    | Other offers accept `email` or `phone`. The checklist needs an address for follow-up by email.                                                       |
+| at least one    | Other offers accept `email` or `phone`. The checklist needs an address for follow-up by email.                               |
 | `practice_name` | Optional, 1–120 characters                                                                                                   |
 | `city`          | Optional, 1–80 characters                                                                                                    |
 | `timing`        | Optional, one of the four `marketing_inquiry.timing` values                                                                  |
