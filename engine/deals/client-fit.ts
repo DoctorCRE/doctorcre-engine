@@ -41,6 +41,9 @@ const stateCodes = `{
 	"55":"WI", "56":"WY", "60":"AS", "66":"GU", "69":"MP", "72":"PR", "78":"VI"
 }`;
 
+// A copied win often carries its date only on the invoice or the move into closed.
+const closedOn = sql<string>`coalesce(d.closed_on, d.invoiced_on, d.phase_entered_on)::date`;
+
 const wins = (db: Transaction<DB>) =>
 	db
 		.selectFrom(selectNextDeals(db).as("d"))
@@ -52,7 +55,7 @@ const wins = (db: Transaction<DB>) =>
 			"d.name",
 			"d.client_id",
 			"d.type as deal_type",
-			"d.closed_on",
+			sql<string>`${closedOn}::text`.as("closed_on"),
 			"d.market as city",
 			sql<
 				string | null
@@ -68,7 +71,11 @@ const wins = (db: Transaction<DB>) =>
 		.where("d.client_id", "is not", null)
 		.where("d.phase", "=", "closed")
 		.where("d.outcome", "=", "won")
-		.where(sql<string>`d.closed_on::date`, "<=", sql<string>`current_date`);
+		.where(
+			closedOn,
+			"<=",
+			sql<string>`(now() at time zone 'America/Chicago')::date`,
+		);
 
 const profilesOf = (
 	db: Transaction<DB>,
