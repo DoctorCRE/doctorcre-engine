@@ -137,7 +137,7 @@
 
 /* Every property shows; a fourth or fifth narrows the row before any wraps to a second. */
 .dcc-offers { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: var(--space-2); }
-.dcc-offers:not(:has(> :nth-child(4))) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.dcc-offers:where(:not(:has(> :nth-child(4)))) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .dcc-offer { display: flex; flex-direction: column; gap: 4px; padding: var(--space-2) var(--space-3); border: 0; border-radius: var(--radius-2); background: var(--bg-raised); color: inherit; font: inherit; text-align: start; cursor: pointer; }
 .dcc-offer:disabled { cursor: default; }
 @media (hover: hover) { .dcc-offer:not(:disabled):hover { background: var(--bg-overlay); } }
@@ -165,10 +165,10 @@
 .dcc-terms { display: flex; flex-wrap: wrap; gap: 1px var(--space-3); font-size: var(--font-size-small); font-variant-numeric: tabular-nums; }
 
 .dcc-quick { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; padding: var(--space-2); }
-.dcc-ask { grid-column: 1 / -1; display: grid; gap: 4px; }
+.dcc-ask { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; min-width: 0; }
 .dcc-ask label { padding-inline: 2px; color: var(--fg-2); font-size: var(--font-size-small); font-weight: var(--font-weight-strong); }
-.dcc-ask-row { display: flex; gap: 6px; }
-.dcc-ask input { flex: 1; min-width: 0; height: 32px; box-sizing: border-box; padding: 0 10px; border: 1px solid var(--ring); border-radius: var(--radius-2); background: var(--bg-raised); color: var(--fg-1); font: inherit; text-overflow: ellipsis; }
+.dcc-ask-row { display: flex; gap: 6px; min-width: 0; }
+.dcc-ask input { flex: 1 1 0; width: 0; min-width: 0; height: 32px; box-sizing: border-box; padding: 0 10px; border: 1px solid var(--ring); border-radius: var(--radius-2); background: var(--bg-raised); color: var(--fg-1); font: inherit; text-overflow: ellipsis; }
 .dcc-ask input:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .dcc-ask .btn { display: inline-flex; align-items: center; gap: 6px; height: 32px; min-height: 0; padding-inline: var(--space-3); }
 .dcc-chip { display: inline-flex; align-items: center; gap: 6px; height: 30px; overflow: hidden; padding: 0 10px; border: 0; border-radius: var(--radius-2); background: var(--bg-raised); box-shadow: inset 0 0 0 1px var(--card-edge); color: var(--fg-1); font: inherit; font-size: var(--font-size-small); font-weight: var(--font-weight-strong); white-space: nowrap; text-overflow: ellipsis; cursor: pointer; }
