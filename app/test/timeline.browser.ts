@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test, { type TestContext } from "node:test";
+import { expect } from "@playwright/test";
 import type { Locator, Page } from "playwright";
 import { type Descriptor, startFixture } from "../scripts/fixture-http.mjs";
 import { uiAssets } from "../scripts/ui-bundle.mjs";
@@ -504,6 +505,37 @@ test("a folded deal row shows named date diamonds without overlapping the signin
   assert.equal(await signingDate.isVisible(), false, "the signing label gives way when its other side has a diamond");
   await page.getByRole("button", { name: "Example deal" }).click();
   assert.equal(await marks.count(), 0);
+});
+
+test("a folded deal row tells its date diamonds' names and days to screen readers, linked or not", async (t) => {
+  const { page, mount } = await open(t, { mountChart: false });
+  const folded = (id: string, name: string, href?: string): TimelineGroup => ({
+    id,
+    name,
+    ...(href ? { href } : {}),
+    bar: phaseBar("closing", "2026-12-01", "2026-12-31"),
+    startsFolded: true,
+    rows: [
+      dateRow(`${id}-walk`, "closing", "Final walk", "2026-12-08", "confirmed", "Dec 8"),
+      dateRow(`${id}-notice`, "closing", "Notice deadline", "2026-12-25", "confirmed", "Dec 25"),
+    ],
+  });
+  await mount({
+    ...CHART,
+    from: "2026-12-01",
+    to: "2027-01-01",
+    links: [],
+    groups: [folded("plain", "Example deal"), folded("linked", "Example linked deal", "/deals?deal=example")],
+  });
+  const plain = page.getByRole("button", { name: "Example deal", exact: true });
+  const linked = page.getByRole("button", { name: "Show rows for Example linked deal" });
+  for (const toggle of [plain, linked]) {
+    await expect(toggle).toHaveAccessibleDescription("Final walk, Dec 8; Notice deadline, Dec 25");
+    const told = page.locator(`[id="${await toggle.getAttribute("aria-describedby")}"]`);
+    assert.equal(await told.isVisible(), false, "the dates are told, not drawn twice");
+  }
+  await plain.click();
+  assert.equal(await plain.getAttribute("aria-describedby"), null, "an open deal lists its dates as rows");
 });
 
 test("no date label sits under the Today pill at any zoom", async (t) => {

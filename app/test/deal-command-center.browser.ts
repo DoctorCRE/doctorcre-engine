@@ -687,6 +687,69 @@ test("the open step's actions fit above the pane edge on a short laptop", async 
     });
 });
 
+test("a column cut short by a short laptop shows a hairline at its bottom edge until it is scrolled to the end", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const [dealId, width, height, theme] of [
+    [negotiatingDeal, 1280, 640, "dark"],
+    [negotiatingDeal, 1280, 640, "light"],
+    [siteDeal, 1440, 900, "light"],
+  ] as const)
+    await t.test(`${width}x${height} ${theme}`, async (t) => {
+      const { page, errors } = await openDeal(t, browser, dealId, { width, height, theme });
+      const fold = (selector: string) =>
+        page.locator(selector).evaluate((column) => {
+          const style = getComputedStyle(column, "::after");
+          const body = column.parentElement?.getBoundingClientRect();
+          const box = column.getBoundingClientRect();
+          const ink = document.createElement("span");
+          ink.style.color = "var(--fg-3)";
+          document.body.append(ink);
+          const fg3 = getComputedStyle(ink).color;
+          ink.remove();
+          const near = (a: number, b: number) => Math.abs(a - b) <= 0.5;
+          return {
+            shown: style.content !== "none" && style.display !== "none",
+            scrollable: column.scrollHeight - column.clientHeight > 1,
+            height: column.scrollHeight,
+            seam: style.borderTopWidth === "1px" && style.borderTopColor === fg3,
+            fits:
+              !!body &&
+              near(body.left + parseFloat(style.left), box.left) &&
+              near(body.right - parseFloat(style.right), box.right) &&
+              near(body.bottom - parseFloat(style.bottom), box.bottom),
+          };
+        });
+      for (const selector of [".dcc-col.dcc-plan", ".dcc-col:not(.dcc-plan)"]) {
+        const rest = await fold(selector);
+        if (height === 640 && selector.includes("dcc-plan"))
+          assert.ok(rest.scrollable, "the plan column overflows at 1280x640");
+        await expect.poll(async () => (await fold(selector)).shown).toBe(rest.scrollable);
+        if (!rest.scrollable) continue;
+        const edge = await fold(selector);
+        assert.ok(edge.seam && edge.fits, JSON.stringify(edge));
+        await page.locator(selector).evaluate((column) => column.scrollTo({ top: column.scrollHeight }));
+        await expect.poll(async () => (await fold(selector)).shown).toBe(false);
+        assert.equal((await fold(selector)).height, rest.height, "the fold adds no height");
+      }
+      if (dealId === siteDeal) {
+        const soon = page.locator('.dcc-date[data-urgency="soon"]');
+        assert.ok(
+          await soon.evaluate((tile) => {
+            const ink = document.createElement("span");
+            ink.style.color = "var(--card-edge)";
+            document.body.append(ink);
+            const edge = getComputedStyle(ink).color;
+            ink.remove();
+            return getComputedStyle(tile).boxShadow.includes(edge);
+          }),
+          "the light date tile has the card edge",
+        );
+      }
+      assert.deepEqual(errors, []);
+    });
+});
+
 test("on a phone the Command Center stacks in one column with no sideways scroll", async (t) => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
@@ -857,10 +920,8 @@ test("Where we stand is labelled shorthand with no phase paragraph and no visit 
   await expect(stand.locator(".dcc-lines dd").first()).toHaveText(
     "Review the example landlord counter · Joe · due Dec 9",
   );
-  await expect(stand.locator(".dcc-lines dd").nth(1)).toHaveText(
-    "The example landlord will hold rent if the build-out allowance comes down · Dec 5",
-  );
-  assert.ok((await stand.locator(".dcc-lines dd").nth(1).textContent())?.includes("Dec\u00A05"));
+  await expect(stand.locator(".dcc-lines dd").nth(1)).toHaveText("Example client wants six rooms · Nov 30");
+  assert.ok((await stand.locator(".dcc-lines dd").nth(1).textContent())?.includes("Nov\u00A030"));
   const active = page.locator(".dcc-phase[data-state=active]");
   const meta = await active.locator(".dcc-phase-meta").textContent();
   const [, done, total] = meta?.match(/(\d+) of (\d+)/) ?? [];

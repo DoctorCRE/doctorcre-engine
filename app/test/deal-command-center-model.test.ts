@@ -385,7 +385,7 @@ test("where we stand lists the partners' open steps in short lines, never intern
   );
 });
 
-test("Last note reads the Engine's last note, then its last movement, then the latest touchpoint, in one short line", () => {
+test("Last note reads the Engine's last note, then its last movement, then the latest partner note, in one short line", () => {
   const briefed = (fields: object) =>
     dealCommandCenter(
       input({
@@ -712,6 +712,19 @@ test("touchpoints merge emails, meetings, notes and activity newest first, cappe
     { kind: "email", text: "LOI round two", source: "Email from avery@example.com · Tue, Dec 1" },
     { kind: "note", text: "Client needs six operatories.", source: "Note · Mon, Nov 30" },
   ]);
+  assert.equal(view.stand.lastNote, "Client needs six operatories · Nov 30", "a newer activity or email is not a note");
+});
+
+test("Last note stays empty when a deal only has other kinds of touchpoints", () => {
+  const view = dealCommandCenter(
+    input({
+      correspondence: [
+        { kind: "meeting", activity_id: "m2", happened_at: "2026-12-06T15:00:00Z", title: "Example walk" },
+      ],
+      activities: [{ summary: "Call with the client", occurred_at: "2026-12-07T15:00:00Z" }],
+    }),
+  );
+  assert.equal(view.stand.lastNote, null);
 });
 
 test("an email in both correspondence and activity shows once, as the correspondence tells it", () => {
@@ -930,6 +943,11 @@ test("touchpoints leave out imported and system notes, count them, and keep part
   assert.deepEqual(
     view.touchpoints.map((touch) => `${touch.kind}: ${touch.text}`),
     ["email: LOI round two", "note: Client needs six operatories.", "meeting: Demo tour debrief"],
+  );
+  assert.equal(
+    view.stand.lastNote,
+    "Client needs six operatories · Nov 30",
+    "imported and system notes never stand in",
   );
   assert.equal(view.hiddenNotes, 2);
   assert.equal(dealCommandCenter(input()).hiddenNotes, 0);

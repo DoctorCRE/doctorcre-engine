@@ -139,7 +139,7 @@
   .deal-plan[data-board] .timeline { --list: 344px; }
   .deal-plan[data-board] .timeline-group .timeline-label {
     grid-template-columns: 16px minmax(0, 1fr) 20px;
-    grid-template-rows: 18px 14px; align-content: center;
+    grid-template-rows: 18px 14px; align-content: start;
   }
   .deal-plan[data-board] .timeline-group .timeline-label > :first-child { grid-column: 1; grid-row: 1 / -1; }
   .deal-plan[data-board] .timeline-group-title > .timeline-name { grid-column: 2; line-height: 18px; }

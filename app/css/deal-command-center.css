@@ -12,10 +12,21 @@
 @media (hover: hover) { :is(.dcc-link, .dcc-back, .dcc-more, .dcc-disclose):hover { color: var(--fg-1); } }
 
 
-.dcc-body { display: grid; flex: 1; grid-template-columns: minmax(0, 65fr) minmax(0, 35fr); gap: var(--space-3); min-height: 0; }
+.dcc-body { --dcc-rail: calc((100% - var(--space-3)) * 0.35); display: grid; flex: 1; grid-template-columns: minmax(0, 1fr) var(--dcc-rail); gap: var(--space-3); min-height: 0; }
 /* A laptop shorter than the design scrolls a column inside itself rather than cutting off its last panel. */
 .dcc-col { display: flex; flex-direction: column; gap: var(--space-2); min-height: 0; padding-block-end: var(--space-2); overflow: hidden auto; scroll-padding-block: var(--space-2); scrollbar-width: thin; }
 .dcc-col > * { flex: none; }
+/* Anchor the seam to the body because a sticky seam in the plan grid would stay in its last row. */
+@media (min-width: 901px) {
+  .dcc-body { position: relative; }
+  .dcc-col { container-type: scroll-state; scrollbar-color: var(--line-2) transparent; }
+  .dcc-col::after { content: ""; position: absolute; bottom: 0; z-index: 1; display: none; border-block-start: 1px solid var(--fg-3); pointer-events: none; }
+  .dcc-plan::after { inset-inline: 0 calc(var(--dcc-rail) + var(--space-3)); }
+  .dcc-col:not(.dcc-plan)::after { inset-inline: calc(100% - var(--dcc-rail)) 0; }
+  @container scroll-state(scrollable: bottom) {
+    .dcc-col::after { display: block; }
+  }
+}
 .dcc-panel { padding: 10px var(--space-4); border-radius: var(--radius-3); background: var(--bg-sheet); }
 .dcc-panel-head { display: flex; align-items: baseline; gap: var(--space-3); margin-block-end: var(--space-2); }
 .dcc-panel-head > :last-child:is(button) { margin-inline-start: auto; }
@@ -97,7 +108,7 @@
 .dcc-court b, .dcc-court .dcc-icon { color: var(--hold-ink); }
 .dcc-court-why { min-width: 0; overflow: hidden; color: var(--fg-3); text-overflow: ellipsis; }
 .dcc-dates { display: grid; gap: 6px; }
-.dcc-date { min-width: 0; inline-size: 9.5rem; padding: 5px var(--space-3); border-radius: var(--radius-2); background: var(--bg-raised); line-height: 1.3; }
+.dcc-date { min-width: 0; inline-size: 9.5rem; padding: 5px var(--space-3); border-radius: var(--radius-2); background: var(--bg-raised); line-height: 1.3; box-shadow: inset 0 0 0 1px var(--card-edge); }
 .dcc-date-when { font-weight: var(--font-weight-strong); white-space: nowrap; }
 .dcc-date-rel { display: flex; align-items: center; gap: 6px; color: var(--fg-3); font-size: var(--font-size-small); }
 .dcc-date[data-urgency="soon"] { --tag-mark: var(--warn); --tag-ink: var(--warn-ink); --status-shape: polygon(50% 0, 100% 100%, 0 100%); }
