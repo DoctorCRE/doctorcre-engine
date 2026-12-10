@@ -36,13 +36,13 @@
 .dcc-check { color: var(--ok-ink); font-weight: var(--font-weight-strong); }
 
 .dcc-stand { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: var(--space-4); }
-.dcc-stand-head { display: flex; align-items: baseline; gap: var(--space-3); margin-block-end: 4px; }
-.dcc-stand h2.dcc-caption { font-size: var(--font-size-small); }
-.dcc-stand-head > .dcc-link { display: inline-flex; align-items: center; gap: 4px; margin-inline-start: auto; }
+.dcc-stand-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px var(--space-3); margin-block-end: 4px; }
+.dcc-stand h2.dcc-caption { flex: none; font-size: var(--font-size-small); white-space: nowrap; }
+.dcc-stand-head > .dcc-link { display: inline-flex; flex: none; align-items: center; gap: 4px; margin-inline-start: auto; white-space: nowrap; }
 .dcc-stand-head .dcc-icon { width: 12px; height: 12px; }
-/* The deal's recorded size, move-in and fee share the heading's line, so they add no height. */
-.dcc-vitals { display: flex; gap: var(--space-3); min-width: 0; margin: 0; overflow: hidden; font-size: var(--font-size-small); white-space: nowrap; }
-.dcc-vitals > div { display: flex; gap: 4px; }
+/* The deal's recorded size, move-in and fee share the heading when there is room, and drop cleanly below when tight. */
+.dcc-vitals { display: flex; flex: 1 1 auto; flex-wrap: wrap; gap: 2px var(--space-3); min-width: 0; margin: 0; font-size: var(--font-size-small); }
+.dcc-vitals > div { display: flex; gap: 4px; white-space: nowrap; }
 .dcc-vitals dt { color: var(--fg-3); }
 .dcc-vitals dd { margin: 0; font-weight: var(--font-weight-strong); font-variant-numeric: tabular-nums; }
 /* Long record text stays within its rows so the screen never grows; the full text shows on hover. */
