@@ -88,7 +88,8 @@
   border-block-start: 1px solid var(--line-1);
 }
 .cal-day + .cal-day { border-inline-start: 1px solid var(--line-1); }
-.cal-day[data-out-month="true"] { padding: 4px 6px; }
+/* Days from the months either side sit on the ground colour in tertiary ink, so the shown month reads first. */
+.cal-day[data-out-month="true"] { padding: 4px 6px; background-color: var(--bg-app); }
 .cal-day-open.v2-day {
   --cal-chip: 20px;
   display: flex;
@@ -114,7 +115,7 @@
 }
 .cal-strip-day .cal-day-num:not([data-today="true"]) { color: var(--fg-1); }
 .cal-day-num[data-today="true"] { background-color: var(--accent-mark); color: var(--on-accent); }
-.cal-day[data-out-month="true"] .cal-day-num { color: var(--fg-3); }
+.cal-day[data-out-month="true"] .cal-day-num { color: var(--fg-3); font-weight: var(--font-weight-regular); }
 .cal-chips { display: flex; flex-direction: column; gap: 2px; min-inline-size: 0; }
 
 /* A chip is title first in neutral text: critical dates on the warning tint, proposals in a dashed outline, the past in secondary text. */

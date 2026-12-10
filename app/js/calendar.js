@@ -240,14 +240,17 @@ function entryRecord(entry) {
   };
 }
 
-/** The pane's actions: a meeting on that day in Outlook, and a critical date through Quick Add. */
-function withActions(container, day) {
+/**
+ * The pane's actions: a critical date through Quick Add, and in the sheet a meeting on that day in Outlook. The docked
+ * pane leaves New meeting to the header, which follows the chosen day.
+ */
+function withActions(container, day, { meeting = false } = {}) {
   const actions = container.querySelector(".v2-pane-actions");
-  const meeting = el("a", { "class": "v2-btn v2-btn--secondary", "href": newMeetingHref(day === UNDATED ? view.today : day), "target": "_blank", "rel": "noopener" }, "New meeting");
   const quickAdd = document.querySelector("[data-quick-add-trigger]");
   const critical = el("button", { "class": "v2-btn v2-btn--quiet", "type": "button", "id": "calAddDate", "disabled": quickAdd && !quickAdd.disabled ? null : "" }, "Add critical date");
   critical.addEventListener("click", () => document.querySelector("[data-quick-add-trigger]")?.click());
-  actions.append(meeting, critical);
+  if (meeting) actions.append(el("a", { "class": "v2-btn v2-btn--secondary", "href": newMeetingHref(day === UNDATED ? view.today : day), "target": "_blank", "rel": "noopener" }, "New meeting"));
+  actions.append(critical);
   container.querySelector(".v2-pane-band > button:last-child")?.setAttribute("aria-label", "Close day");
   const body = container.querySelector(".v2-pane-body");
   if (body) body.id = "dayPanelBody";
@@ -289,7 +292,7 @@ function showSheet(target) {
     if (view.sheet?.dialog !== dialog) return;
     view.sheet = null;
     if (restore && target.opener) document.querySelector(target.opener)?.focus({ preventScroll: true });
-  } }), target.day);
+  } }), target.day, { meeting: true });
   dialog.id = "dayPanel";
   view.sheet = { ...target, dialog };
   previous?.remove();
