@@ -1,4 +1,5 @@
-import { type NotNull, sql, type Transaction } from "kysely";
+import { type Expression, type NotNull, sql, type Transaction } from "kysely";
+import { jsonArrayFrom } from "kysely/helpers/postgres";
 import { z } from "zod";
 import { isoMillis } from "./answer.ts";
 import { BusinessRefusal, readNextClient } from "./clients/read.ts";
@@ -406,13 +407,66 @@ const match = (
 	city,
 });
 
-export function selectDocClientContacts(db: Transaction<DB>) {
-	return db
+const activePartyCompanies = (db: Transaction<DB>) =>
+	db
 		.selectFrom("party_company as pc")
-		.innerJoin("client as c", "c.party_id", "pc.company_id")
-		.select("pc.person_id as id")
 		.where(sql<boolean>`(pc.started_on is null or pc.started_on <= current_date)
 			and (pc.ended_on is null or pc.ended_on > current_date)`);
+
+export function selectDocClientContacts(db: Transaction<DB>) {
+	return activePartyCompanies(db)
+		.innerJoin("client as c", "c.party_id", "pc.company_id")
+		.select("pc.person_id as id");
+}
+
+export const primaryPartyContact = (party: Expression<string>) => [
+	sql<string | null>`(select address from party_email where party_id = ${party}
+		order by is_primary desc, address limit 1)`.as("email"),
+	sql<string | null>`(select number from party_phone where party_id = ${party}
+		order by is_primary desc, number limit 1)`.as("phone"),
+];
+
+const contactTitle = sql<
+	string | null
+>`case when count(distinct pc.title) = 1 then min(pc.title) end`.as("title");
+
+const readCompanyContacts = (db: Transaction<DB>, company: string) =>
+	activePartyCompanies(db)
+		.innerJoin("party as p", "p.id", "pc.person_id")
+		.where("pc.company_id", "=", company)
+		.select((eb) => [
+			"p.id",
+			"p.name",
+			contactTitle,
+			...primaryPartyContact(eb.ref("p.id")),
+		])
+		.groupBy(["p.id", "p.name"])
+		.orderBy("p.name")
+		.orderBy("p.id")
+		.execute();
+
+function readClientContact(db: Transaction<DB>, id: string) {
+	const affiliations = activePartyCompanies(db).where("pc.person_id", "=", id);
+	return db
+		.selectFrom("party as p")
+		.select((eb) => [
+			"p.name",
+			affiliations.select(contactTitle).as("title"),
+			...primaryPartyContact(eb.ref("p.id")),
+			jsonArrayFrom(
+				affiliations
+					.innerJoin("party as company", "company.id", "pc.company_id")
+					.select(["company.id", "company.name"])
+					.distinct()
+					.orderBy("company.name")
+					.orderBy("company.id"),
+			).as("companies"),
+		])
+		.where("p.id", "=", id)
+		.where((eb) =>
+			eb.exists(selectDocClientContacts(db).where("pc.person_id", "=", id)),
+		)
+		.executeTakeFirst();
 }
 
 export async function readDocRecordPick(
@@ -534,6 +588,32 @@ async function recordFacts(
 				.where("deal.id", "=", id)
 				.executeTakeFirstOrThrow();
 			const { client_id, client_name, participants } = deal;
+			const namedParticipants = participants
+				.map(({ party_id, role, name, email, phone }) => ({
+					id: party_id,
+					role,
+					name,
+					email,
+					phone,
+				}))
+				.sort(
+					(a, b) =>
+						a.role.localeCompare(b.role) ||
+						a.name.localeCompare(b.name) ||
+						a.id.localeCompare(b.id),
+				);
+			const dealContacts = namedParticipants
+				.filter(({ role }) => role === "client_contact")
+				.map(({ id, name, email, phone }) => ({
+					id,
+					name,
+					email,
+					phone,
+					source: "deal" as const,
+				}));
+			const dealContactIds = new Set(dealContacts.map(({ id }) => id));
+			const companyContacts =
+				client_id === null ? [] : await readCompanyContacts(db, client_id);
 			const critical_dates = await criticalDatesOf(db, sql.val(id))
 				.leftJoin("lease_version as lv", "lv.id", "cd.lease_version_id")
 				.leftJoin("document as source_doc", (join) =>
@@ -626,6 +706,19 @@ async function recordFacts(
 					client_id !== null && client_name !== null
 						? { id: client_id, name: client_name }
 						: null,
+				participants: namedParticipants,
+				client_contacts: [
+					...dealContacts,
+					...companyContacts
+						.filter(({ id }) => !dealContactIds.has(id))
+						.map(({ id, name, email, phone }) => ({
+							id,
+							name,
+							email,
+							phone,
+							source: "client_company" as const,
+						})),
+				],
 				...(requirements && {
 					requirements,
 					market,
@@ -652,11 +745,13 @@ async function recordFacts(
 			);
 			if (lead.error) throw new Error("Doc lead read failed");
 			if (!("detail" in lead) || lead.detail?.party_id !== id) return null;
+			const contact = lead.detail.reachability.source_inputs;
 			return {
 				owner: lead.detail.owner_label ?? null,
 				stage: lead.detail.stage_label ?? lead.detail.stage,
+				email: lead.detail.email ?? null,
+				phone: contact?.phone ?? contact?.cell ?? null,
 				...(skill === "lead_outreach" && {
-					email: lead.detail.email,
 					contact: lead.detail.reachability,
 					recent_contact: lead.detail.correspondence
 						.slice(0, 5)
@@ -676,7 +771,14 @@ async function recordFacts(
 					observedAt: new Date(),
 					correlationId: crypto.randomUUID(),
 				});
-				return { owner: record.owner_label, status: record.recorded_status };
+				return {
+					owner: record.owner_label,
+					status: record.recorded_status,
+					email: record.email ?? null,
+					phone: record.phone ?? null,
+					cell: record.cell ?? null,
+					contacts: await readCompanyContacts(db, record.party_id),
+				};
 			} catch (error) {
 				if (
 					error instanceof BusinessRefusal &&
@@ -687,12 +789,7 @@ async function recordFacts(
 			}
 		}
 		case "contact":
-			return (await selectDocClientContacts(db)
-				.where("pc.person_id", "=", id)
-				.limit(1)
-				.executeTakeFirst())
-				? {}
-				: null;
+			return (await readClientContact(db, id)) ?? null;
 	}
 }
 

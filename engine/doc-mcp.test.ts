@@ -1250,3 +1250,169 @@ test("Doc distinguishes same-name deals and rereads the chosen exact ID", async 
 		[],
 	);
 });
+
+test("Doc reads recorded contact details", async (t) => {
+	const contactDeal = randomUUID();
+	const emptyDeal = randomUUID();
+	const direct = {
+		id: randomUUID(),
+		name: "Example Willow Contact",
+		email: "willow@example.test",
+		phone: "+14045550121",
+	};
+	const fallback = {
+		id: randomUUID(),
+		name: "Example Ash Contact",
+		email: "ash@example.test",
+		phone: "+14045550122",
+	};
+	const agent = {
+		id: listingAgent,
+		name: "Example Alder Broker",
+		email: "alder@example.test",
+		phone: "+14045550123",
+	};
+	const ended = randomUUID();
+	const future = randomUUID();
+	const company = randomUUID();
+	const clientContact = {
+		email: "elm@example.test",
+		phone: "+14045550124",
+		cell: "+14045550125",
+	};
+	const leadContact = { email: "juniper@example.test", phone: "+14045550126" };
+	const mobile = "+14045550127";
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into party (id, kind, name) values
+			('${direct.id}', 'person', '${direct.name}'), ('${fallback.id}', 'person', '${fallback.name}'),
+			('${ended}', 'person', 'Example Former Contact'), ('${future}', 'person', 'Example Future Contact'),
+			('${company}', 'company', 'Example Cedar Association');
+		insert into party_company (person_id, company_id, title, started_on, ended_on) values
+			('${direct.id}', '${client}', 'Director', null, null),
+			('${direct.id}', '${client}', 'Director', current_date - 1, null),
+			('${direct.id}', '${company}', 'Director', current_date - 1, current_date + 1),
+			('${fallback.id}', '${client}', 'Manager', current_date, null),
+			('${ended}', '${client}', 'Director', current_date - 1, current_date),
+			('${future}', '${client}', 'Director', current_date + 1, null);
+		insert into party_email (party_id, address, label, is_primary) values
+			('${direct.id}', '${direct.email}', 'work', true), ('${agent.id}', '${agent.email}', 'work', true),
+			('${fallback.id}', '${fallback.email}', 'work', true), ('${fallback.id}', 'aaa@example.test', 'personal', false),
+			('${client}', '${clientContact.email}', 'work', true), ('${lead}', '${leadContact.email}', 'work', true);
+		insert into party_phone (party_id, number, label, is_primary) values
+			('${direct.id}', '${direct.phone}', 'work', true), ('${agent.id}', '${agent.phone}', 'work', true),
+			('${fallback.id}', '${fallback.phone}', 'work', true), ('${fallback.id}', '+14045550100', 'home', false),
+			('${client}', '${clientContact.phone}', 'work', true), ('${client}', '${clientContact.cell}', 'mobile', false),
+			('${lead}', '${leadContact.phone}', 'work', true), ('${lead}', '${mobile}', 'mobile', false),
+			('${duplicate}', '${mobile}', 'mobile', false);
+		insert into deal (id, name, owner_user_id) values
+			('${contactDeal}', 'Example Contact Lease', '${owner}'),
+			('${emptyDeal}', 'Example Empty Lease', '${owner}');
+		insert into deal_party (deal_id, party_id, role) values
+			('${contactDeal}', '${client}', 'client'),
+			('${contactDeal}', '${agent.id}', 'market_agent'),
+			('${contactDeal}', '${secondListingAgent}', 'listing_agent'),
+			('${contactDeal}', '${agent.id}', 'listing_agent'),
+			('${contactDeal}', '${direct.id}', 'client_contact');
+		commit;`);
+	const { credential } = await issue(owner);
+	const request = send(credential, await claim(owner));
+	const find = async (id: string, kind: "all" | "deal" | "client" | "lead") => {
+		const matches = await tool(request, "find", { query: id, kind });
+		assert.equal(matches.length, 1);
+		return matches[0].source;
+	};
+
+	await t.test(
+		"a deal has all participants and active client contacts",
+		async () => {
+			const facts = await tool(request, "read", {
+				source: await find(contactDeal, "deal"),
+			});
+			assert.deepEqual(facts.participants, [
+				{ ...direct, role: "client_contact" },
+				{ ...agent, role: "listing_agent" },
+				{
+					id: secondListingAgent,
+					name: "Example Birch Broker",
+					role: "listing_agent",
+					email: null,
+					phone: null,
+				},
+				{ ...agent, role: "market_agent" },
+			]);
+			assert.deepEqual(facts.client_contacts, [
+				{ ...direct, source: "deal" },
+				{ ...fallback, source: "client_company" },
+			]);
+		},
+	);
+
+	await t.test("a deal without parties has empty lists", async () => {
+		const facts = await tool(request, "read", {
+			source: await find(emptyDeal, "deal"),
+		});
+		assert.deepEqual(
+			{
+				client: facts.client,
+				listing_agents: facts.listing_agents,
+				participants: facts.participants,
+				client_contacts: facts.client_contacts,
+			},
+			{
+				client: null,
+				listing_agents: [],
+				participants: [],
+				client_contacts: [],
+			},
+		);
+	});
+
+	await t.test(
+		"a client has its own contact details and active contacts",
+		async () => {
+			const facts = await tool(request, "read", {
+				source: await find(client, "client"),
+			});
+			assert.partialDeepStrictEqual(facts, clientContact);
+			assert.deepEqual(facts.contacts, [
+				{ ...fallback, title: "Manager" },
+				{ ...direct, title: "Director" },
+			]);
+		},
+	);
+
+	await t.test(
+		"a contact has active companies and must still belong to a client",
+		async () => {
+			const source = await find(direct.id, "all");
+			assert.equal(source, `contact:${direct.id}`);
+			const { id, ...contact } = direct;
+			const facts = await tool(request, "read", { source });
+			assert.partialDeepStrictEqual(facts, { ...contact, title: "Director" });
+			assert.deepEqual(facts.companies, [
+				{ id: company, name: "Example Cedar Association" },
+				{ id: client, name: "Example Elm Clinic" },
+			]);
+			await db.query(`begin; set local engine.job = 'old_system';
+			update party_company set ended_on = current_date where person_id = '${id}' and company_id = '${client}';
+			commit;`);
+			assert.equal(await tool(request, "read", { source }), null);
+		},
+	);
+
+	await t.test(
+		"a lead read without a skill includes email and prefers phone to cell",
+		async () => {
+			const source = await find(lead, "lead");
+			assert.partialDeepStrictEqual(
+				await tool(request, "read", { source }),
+				leadContact,
+			);
+			const cellOnly = await find(duplicate, "lead");
+			assert.partialDeepStrictEqual(
+				await tool(request, "read", { source: cellOnly }),
+				{ email: null, phone: mobile },
+			);
+		},
+	);
+});
