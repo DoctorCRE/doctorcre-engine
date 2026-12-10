@@ -72,20 +72,24 @@ export function validBoardPayload(payload) {
 /** The bucket key a null dimension falls into. Not a value any producer sends. */
 export const NO_VALUE_KEY = "__none__";
 
+const UNKNOWN_COUNT = Object.freeze({ value: null, text: "unknown", known: false });
+
 /**
- * A Postgres `count(*)` as it actually arrives — a string. `Number()` narrows
- * it; anything that is not finite is "unknown" and is NEVER shown as 0, and
- * `"0"` narrows to a real 0 rather than staying truthy.
+ * An account count. The Engine sends a safe integer; legacy fixtures carry the
+ * raw `count(*)` digit string. Anything else is "unknown" and is NEVER shown as
+ * 0, and `"0"` narrows to a real 0 rather than staying truthy.
  */
 export function countValue(raw) {
-  // A `count(*)` is a string of digits or it is not a count. `Number()` alone is
-  // far more permissive than the producer: it turns `[]` into 0, `true` into 1
-  // and "0x10" into 16, and it loses precision silently above 2^53. None of
-  // those can come out of Postgres, so none of them is accepted as a count.
-  if (typeof raw !== "string" || !/^\d+$/.test(raw.trim())) return Object.freeze({ value: null, text: "unknown", known: false });
-  const value = Number(raw.trim());
-  if (!Number.isSafeInteger(value)) return Object.freeze({ value: null, text: "unknown", known: false });
-  return Object.freeze({ value, text: String(value), known: true });
+  // `Number()` alone is far more permissive than the producer: it turns `[]`
+  // into 0, `true` into 1 and "0x10" into 16, and it loses precision silently
+  // above 2^53. None of those is a count, so none of them is accepted.
+  const value = typeof raw === "number" ? raw
+    : typeof raw === "string" && /^\d+$/.test(raw.trim()) ? Number(raw.trim())
+    : Number.NaN;
+  if (!Number.isSafeInteger(value) || value < 0) return UNKNOWN_COUNT;
+  // -0 passes both checks; it is the same empty count as 0.
+  const count = value === 0 ? 0 : value;
+  return Object.freeze({ value: count, text: String(count), known: true });
 }
 
 /* ------------------------------------------------------------- the dimensions */
@@ -251,8 +255,8 @@ export function touchCoverage(deals) {
 export const NEVER_REVIEWED = "never reviewed here";
 
 /**
- * The `accounts[]` rollup, in the verb's own order, with every bigint string
- * narrowed once at this boundary.
+ * The `accounts[]` rollup, in the verb's own order, with every count narrowed
+ * once at this boundary.
  */
 export function accountRows(accounts) {
   const rows = Array.isArray(accounts) ? accounts : [];
