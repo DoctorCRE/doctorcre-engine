@@ -81,6 +81,72 @@ class AdmissionTests(unittest.TestCase):
 
 
 class ReconciliationTests(unittest.TestCase):
+    def route_with_steps(self, mail, steps, output, open_deals=()):
+        door = Engine(**{"/jobs/router-queue?days=3&limit=200": {
+            "emails": [{**mail, "mailbox_user": CONFIG.owner}], "open_deals": list(open_deals), "open_steps": steps},
+            f"/jobs/next-steps/{STEP}/reconcile": {"status": "done"}})
+        seen = []
+
+        def model(context, deals, given, today):
+            seen.append(given)
+            return output
+
+        self.assertTrue(route(CONFIG, {}, lambda: None, door, model, NOW))
+        return seen, [(path, payload) for method, path, payload in door.calls if method == "POST"]
+
+    def test_closed_deal_full_name_reconciles_across_dash_variants(self):
+        for name, mention in (("Example Dental – North Suite", "Example Dental - North Suite"),
+                              ("  EXAMPLE DENTAL −\tNC ", "Example Dental - NC")):
+            with self.subTest(name=name):
+                body = f"Payment received for {mention}."
+                steps = [{"id": STEP, "deal_id": DEAL, "party_id": None, "deal_name": name,
+                          "party_name": None, "what": "Confirm payment"}]
+                output = {"proposals": [], "reconciliations": [
+                    {"next_step_id": STEP, "resolution": "done", "evidence": body, "confidence": .9}]}
+
+                seen, posts = self.route_with_steps(email(body=body), steps, output)
+
+                self.assertEqual(seen, [steps])
+                self.assertEqual([path for path, _ in posts], [f"/jobs/next-steps/{STEP}/reconcile"])
+                self.assertEqual(posts[0][1]["evidence"], body)
+
+    def test_internal_payment_notice_reconciles_a_closed_deal_by_its_final_suffix(self):
+        body = "Client: Harbor Clinic\nLocation: TX\nPaid Status: Paid"
+        mail = email(to=(ACCOUNT, PARTNER), sender={"address": "accounting@example.test", "internal": True},
+                     body=body)
+        output = {"proposals": [{**row, "evidence": body} for row in (STEP_ROW, REPLY_ROW)],
+                  "reconciliations": [{"next_step_id": STEP, "resolution": "done",
+                                       "evidence": "Paid Status: Paid", "confidence": .9}]}
+        short_suffix = {"id": OTHER_STEP, "deal_id": COMPANY, "deal_name": "Example Dental - TX"}
+        for name in ("Dr. Jordan Lee – Harbor Clinic", "Dr. Jordan Lee – Example Region — Harbor Clinic"):
+            with self.subTest(name=name):
+                step = {"id": STEP, "deal_id": DEAL, "deal_name": name, "what": "Confirm payment"}
+
+                seen, posts = self.route_with_steps(mail, [step, short_suffix], output)
+
+                self.assertEqual(seen, [[step]])
+                self.assertEqual([path for path, _ in posts], [f"/jobs/next-steps/{STEP}/reconcile"])
+                self.assertEqual(posts[0][1]["evidence"], "Paid Status: Paid")
+
+    def test_party_name_in_the_subject_reconciles_only_the_matching_step(self):
+        subject = "Carrier notice: RIVERA\tDiagnostics (A BC)"
+        step = {"id": STEP, "deal_id": None, "party_id": COMPANY, "deal_name": None,
+                "party_name": "Rivera Diagnostics", "what": "Confirm delivery"}
+        open_deals = owned(deal=CLIENT)
+        steps = [step, {"id": OTHER_STEP, "deal_id": DEAL, "deal_name": "Summit Optical"},
+                 {"id": CLIENT, "deal_id": COMPANY, "deal_name": "Car"},
+                 {"id": COMPANY, "deal_id": CLIENT, "deal_name": "Rivera Diagnostics"},
+                 {"id": DEAL, "party_id": DEAL, "party_name": "A BC"}]
+        output = {"proposals": [], "reconciliations": [
+            {"next_step_id": STEP, "resolution": "done", "evidence": subject, "confidence": .9}]}
+
+        seen, posts = self.route_with_steps(email(subject=subject, sender={"address": SENDER}),
+                                           steps, output, open_deals.values())
+
+        self.assertEqual(seen, [[step]])
+        self.assertEqual([path for path, _ in posts], [f"/jobs/next-steps/{STEP}/reconcile"])
+        self.assertEqual(posts[0][1]["evidence"], subject)
+
     def test_a_canceled_meeting_cancels_its_follow_up_from_the_subject(self):
         steps = [{"id": STEP, "deal_id": DEAL, "party_id": None, "what": "Follow up on the Dec 3 meeting: Example tour"},
                  {"id": OTHER_STEP, "deal_id": None, "party_id": CLIENT, "what": "Send the survey"}]
