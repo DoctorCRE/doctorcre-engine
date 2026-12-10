@@ -54,7 +54,12 @@ for (const [width, height] of [
       const page = await openHome(t, width, height, tours, comingUpDates, home, undefined, {
         theme,
         meetings: [
-          { title: "Morning call", start: "2026-11-25T14:00:00Z", end: "2026-11-25T15:00:00Z" },
+          {
+            title: "Morning call",
+            start: "2026-11-25T14:00:00Z",
+            end: "2026-11-25T15:00:00Z",
+            context_label: "Example Family Practice Co",
+          },
           sampleMeeting,
         ],
       });
@@ -64,12 +69,24 @@ for (const [width, height] of [
       const schedule = page.getByRole("region", { name: "Today's Schedule" });
       await expect(page.getByRole("heading", { name: "Home", exact: true })).toBeVisible();
       await expect(page.locator("#appTopbar time")).toHaveText("Wednesday, Nov 25");
-      await expect(first).toHaveAttribute("aria-pressed", "true");
+      await t.test("The pressed move reflects whether its detail is visible", async () => {
+        await expect(first).toHaveAttribute("aria-pressed", width === 390 ? "false" : "true");
+      });
       await expect(first).toContainText("2 days late");
       await expect(queue.getByRole("checkbox")).toHaveCount(0);
       await expect(queue.getByRole("button", { name: "Mark done", exact: true })).toHaveCount(0);
       if (width === 390) {
-        await expect(page.getByRole("link", { name: /^Next 2:00 PM Sample site visit$/ })).toBeVisible();
+        const next = page.getByRole("link", { name: /^Next 2:00 PM Sample site visit$/ });
+        await expect(next).toBeVisible();
+        await t.test("The Next link has a centered trailing chevron", async () => {
+          const [arrow, strip] = await Promise.all([
+            next.locator(".home-next-chevron").boundingBox({ timeout: 1_000 }),
+            next.boundingBox(),
+          ]);
+          assert.ok(arrow && strip);
+          assert.ok(Math.abs(arrow.x + arrow.width - (width - 16)) <= 0.5, JSON.stringify(arrow));
+          assert.ok(Math.abs(arrow.y + arrow.height / 2 - (strip.y + strip.height / 2)) <= 0.5);
+        });
         const layout = await phoneLayout(page);
         assert.ok(layout.first <= 205, JSON.stringify(layout));
         assert.ok(layout.sameRow);
@@ -77,6 +94,7 @@ for (const [width, height] of [
         assert.equal(layout.order, "0");
         assert.equal((await first.boundingBox())?.height, 72);
         await first.click();
+        await expect(first).toHaveAttribute("aria-pressed", "true");
         const sheet = page.getByRole("dialog", { name: "Confirm the signed lease" });
         await expect(sheet).toBeVisible();
         await expect(sheet.getByRole("button", { name: "Mark done", exact: true })).toBeVisible();
@@ -86,10 +104,62 @@ for (const [width, height] of [
         assert.ok(((await sheet.getByRole("button", { name: "Snooze" }).boundingBox())?.height ?? 0) >= 44);
         await sheet.getByRole("button", { name: "Close", exact: true }).click();
         await expect(first).toBeFocused();
+        await expect(first).toHaveAttribute("aria-pressed", "false");
       } else {
         await expect(page.getByRole("heading", { name: overdue.title, exact: true })).toBeVisible();
         await expect(schedule.getByText("Ended", { exact: true })).toBeVisible();
         await expect(schedule.getByText("Now 10:00 AM", { exact: true })).toBeVisible();
+        await t.test("The schedule record fits beside its status", async () => {
+          const records = schedule.locator(".home-event-record");
+          await expect(records).toHaveText(["Example Family Practice Co"]);
+          assert.deepEqual(
+            await records.evaluateAll((nodes) =>
+              nodes.filter((node) => node.scrollWidth > node.clientWidth).map((node) => node.textContent),
+            ),
+            [],
+          );
+        });
+        const pane = page.locator(".home-focus-host > .v2-pane");
+        await t.test("The pane combines the due date and timing", async () => {
+          const facts = Object.fromEntries(
+            await pane
+              .locator(".v2-pane-facts dt")
+              .evaluateAll((terms) => terms.map((term) => [term.textContent, term.nextElementSibling?.textContent])),
+          );
+          assert.equal(facts.Date, undefined);
+          assert.equal(facts.Due, "Nov 23, 2026 · 2 days late");
+        });
+        await t.test("The pane eyebrow shows just the category", async () => {
+          const eyebrow = pane.locator(".v2-pane-eyebrow");
+          assert.equal(await eyebrow.textContent(), await eyebrow.locator(".v2-tag").textContent());
+        });
+        const send = pane.getByRole("button", { name: "Send", exact: true });
+        await expect(send).toBeDisabled();
+        const type = await pane.evaluate((el) => {
+          const probe = document.createElement("span");
+          probe.style.cssText = "font-size: var(--font-size-figure); color: var(--fg-2)";
+          el.append(probe);
+          const title = el.querySelector(".v2-pane-title");
+          const row = document.querySelector(".home-move-row .v2-row-title");
+          const send = el.querySelector(".home-ask-doc-box > .v2-btn");
+          if (!title || !row || !send) throw Error("Missing the pane title, a row title, or Send");
+          const result = {
+            title: getComputedStyle(title).fontSize,
+            row: getComputedStyle(row).fontSize,
+            figure: getComputedStyle(probe).fontSize,
+            send: getComputedStyle(send).color,
+            secondary: getComputedStyle(probe).color,
+          };
+          probe.remove();
+          return result;
+        });
+        await t.test("The pane title uses figure typography", () => {
+          assert.equal(type.title, type.figure);
+          assert.ok(parseFloat(type.title) > parseFloat(type.row));
+        });
+        await t.test("Disabled Send uses secondary ink", () => {
+          assert.equal(type.send, type.secondary);
+        });
         if (width === 1440) {
           const rail = page.locator(".home-day-rail");
           const chevrons = schedule.locator(".home-today-row > summary > .home-today-chevron");
@@ -178,7 +248,7 @@ const shortRailMeetings = [
 for (const theme of ["light", "dark"] as const) {
   test(`The short-laptop rail shows every board figure at 1280 × 640 in ${theme}`, async (t) => {
     const meetings = [...shortRailMeetings];
-    const leadCounts = { schema_version: "lead-counts.v1", hot_leads: 4, engaged: 7, etl_sent: 3 };
+    const leadCounts = { schema_version: "lead-counts.v1", hot_leads: 14, engaged: 7, etl_sent: 3 };
     const page = await openHome(t, 1280, 640, [], comingUpDates, home, leadCounts, { theme, meetings });
     const rail = page.locator(".home-day-rail");
     const etlSent = rail.getByRole("link", { name: /ETL Sent/ });
@@ -210,6 +280,18 @@ for (const theme of ["light", "dark"] as const) {
       inline.every((offset) => offset < 0),
       JSON.stringify(inline),
     );
+    const edges = await rail.locator(".home-snapshot-count").evaluateAll((counts) =>
+      counts.map((count) => ({
+        column: Math.round(count.getBoundingClientRect().x),
+        label: count.querySelector("span")?.getBoundingClientRect().x ?? NaN,
+      })),
+    );
+    const columns = Map.groupBy(edges, ({ column }) => column);
+    assert.equal(columns.size, 2);
+    for (const column of columns.values()) {
+      const xs = column.map(({ label }) => label);
+      assert.ok(Math.max(...xs) - Math.min(...xs) <= 0.5, JSON.stringify(edges));
+    }
     await page.setViewportSize({ width: 1280, height: 720 });
     await expectRailFits();
     await page.setViewportSize({ width: 1280, height: 640 });

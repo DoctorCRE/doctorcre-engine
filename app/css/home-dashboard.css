@@ -62,10 +62,12 @@
 .home-focus { grid-template-rows: minmax(0, 1fr); }
 .home-focus-host, .home-focus-host > .v2-pane { inline-size: 100%; block-size: 100%; min-block-size: 0; }
 .home-focus-empty .home-next { margin-inline: var(--space-5); }
+.home-next-chevron { flex: none; color: var(--fg-3); transform: rotate(-90deg); }
 .home-focus-empty > p { margin: var(--space-4) var(--space-5); color: var(--fg-2); }
 .home-focus-host .v2-pane-band { block-size: 40px; box-sizing: border-box; }
 .home-focus-host .v2-pane-eyebrow { display: flex; align-items: center; gap: var(--space-2); color: var(--fg-2); }
 .home-focus-host .v2-pane-title { margin-block-start: var(--space-2); }
+.home-focus-host > .v2-pane .v2-pane-title { font-size: var(--font-size-figure); line-height: var(--line-height-figure); letter-spacing: var(--tracking-figure); }
 .home-focus-host .v2-pane-body { overscroll-behavior: contain; overflow-wrap: anywhere; }
 .home-focus-host .v2-pane-actions > div { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .home-focus-host .v2-pane-actions:not(:has(button, a)) { display: none; }
@@ -136,13 +138,16 @@ summary.home-group-heading { cursor: pointer; }
   align-items: start;
   list-style: none;
 }
+/* The record line runs under the chevron, which sits beside the title's first line. */
+.home-today-row > summary > .home-event-copy { grid-row: 1; grid-column: 2 / -1; }
+.home-today-row > summary > .home-today-chevron { grid-area: 1 / 3; }
 .home-today-row > summary::-webkit-details-marker { display: none; }
 .home-today-chevron { block-size: 1lh; color: var(--fg-3); transform: rotate(-90deg); transition: transform var(--duration-menu) var(--ease-out), color var(--duration-hover) var(--ease-out); }
 .home-today-row > summary:hover > .home-today-chevron, .home-today-row[open] > summary > .home-today-chevron { color: var(--fg-2); }
 .home-today-row[open] > summary > .home-today-chevron { transform: none; }
 @media (prefers-reduced-motion: reduce) { .home-today-chevron { transition: none; } }
 .home-event-copy { min-inline-size: 0; }
-.home-event-copy > .v2-row-title { display: block; overflow-wrap: anywhere; }
+.home-event-copy > .v2-row-title { display: block; overflow-wrap: anywhere; padding-inline-end: calc(16px + var(--space-1)); }
 .home-event-copy > .v2-row-meta { flex-wrap: nowrap; }
 .home-event-copy > .v2-row-meta > .v2-tag { flex: none; }
 .home-event-record { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -165,7 +170,7 @@ summary.home-group-heading { cursor: pointer; }
 /* Deal Board and Lead Board share one two-column grid, so every figure in the rail starts on one of the same two edges. */
 .home-snapshot-counts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-1) var(--space-3); padding-inline: var(--space-3); }
 .home-snapshot-count { margin-inline: calc(0px - var(--space-1)); padding: 0 var(--space-1) var(--space-1); color: var(--fg-2); text-align: start; }
-.home-snapshot-count strong { display: block; color: var(--fg-1); font-size: var(--font-size-figure); line-height: var(--line-height-figure); font-weight: var(--font-weight-strong); }
+.home-snapshot-count strong { display: block; color: var(--fg-1); font-size: var(--font-size-figure); line-height: var(--line-height-figure); font-weight: var(--font-weight-strong); font-variant-numeric: tabular-nums; }
 .home-snapshot :is(.home-snapshot-count span, .home-read-message) { font-size: var(--font-size-small); line-height: var(--line-height-small); }
 .home-read-message { margin: var(--space-2) var(--space-3); color: var(--fg-2); }
 
@@ -207,7 +212,6 @@ summary.home-group-heading { cursor: pointer; }
 .home-ask-doc-box .v2-btn { flex: none; }
 /* An empty question's Send keeps its outline and a label that reads on either sheet, as Ask Doc's own composer does. */
 .home-ask-doc .home-ask-doc-box > .v2-btn:disabled:not([aria-busy="true"]) { box-shadow: inset 0 0 0 1px var(--line-2); color: var(--fg-2); }
-:root[data-theme="light"] .home-ask-doc .home-ask-doc-box > .v2-btn:disabled:not([aria-busy="true"]) { color: var(--fg-3); }
 .home-ask-doc p { margin: 0; color: var(--danger-ink); }
 /* A notice floats above the focus pane's action bar, so Mark done, Snooze and Drop stay reachable while it shows. */
 .home-v2 > :is(.inbox-notice, .inbox-empty, .home-read-status) {
@@ -237,7 +241,8 @@ summary.home-group-heading { cursor: pointer; }
 }
 
 @media (min-width: 761px) and (max-height: 760px) {
-  .home-day-rail .home-snapshot-count strong { display: inline; }
+  .home-day-rail .home-snapshot-count { display: flex; align-items: baseline; gap: var(--space-1); }
+  .home-day-rail .home-snapshot-count strong { flex: none; min-inline-size: 2ch; }
   .home-day-rail .home-board-figures { padding-block-end: 0; }
 }
 
@@ -288,8 +293,6 @@ summary.home-group-heading { cursor: pointer; }
   .home-queue .home-band .v2-segment:focus-visible { outline-offset: -2px; }
   .home-queue .v2-segment { min-block-size: 44px; }
   .home-move-list { overflow: visible; padding-inline: var(--space-1); }
-  /* No reading pane sits beside the list on a phone, so the first move shows no selection at rest. */
-  .home-workspace:not(:has(.home-focus-host)) .home-move-row[aria-pressed="true"]:not(:hover, :active) { background-color: transparent; box-shadow: none; }
   #appMainSlot .home-workspace .home-move-row { min-block-size: 72px; }
   /* A phone row is narrower than any desktop list, so a long move takes a third line instead of an ellipsis. */
   .home-move-row .v2-row-title { -webkit-line-clamp: 3; }
