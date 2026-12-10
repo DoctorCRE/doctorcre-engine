@@ -4,6 +4,7 @@ import { after, before, test } from "node:test";
 import { z } from "zod";
 import { runNextSave } from "../next-save.ts";
 import { doorTest } from "../test-door.ts";
+import { knowledgeCategoryOf } from "./review.ts";
 
 const door = doorTest();
 const { db, setup, cleanup, writerUrl } = door;
@@ -1053,4 +1054,134 @@ test("partner drafts and review endpoints round-trip gate_on, supersedes, and ph
 		)?.stale_reasons,
 		["deal_scope_changed"],
 	);
+});
+
+const uncategorized = {
+	kind: "doctrine",
+	measure: null,
+	vendor_party_id: null,
+	loan_program: null,
+	topics: [],
+	scopes: [],
+};
+const topics = (...slugs: string[]) => slugs.map((topic) => ({ topic }));
+
+test("knowledge sorts into vendor, healthcare, deal, and market groups in that priority", () => {
+	const cases = [
+		[
+			{
+				kind: "lender_term",
+				loan_program: "Example Program",
+				scopes: [{ practice_type: "dental" }],
+			},
+			"Vendor",
+			"Example Program",
+		],
+		[{ kind: "lender_term" }, "Vendor", "Lender terms"],
+		[
+			{ vendor_party_id: vendor, topics: topics("negotiation") },
+			"Vendor",
+			null,
+		],
+		[
+			{ topics: topics("case_study", "vendor_relationships") },
+			"Vendor",
+			"Vendor relationships",
+		],
+		[
+			{
+				kind: "workflow",
+				scopes: [{ practice_type: "behavioral_health", deal_kind: "lease" }],
+			},
+			"Healthcare verticals",
+			"Behavioral health",
+		],
+		[
+			{ topics: topics("vertical_guide") },
+			"Healthcare verticals",
+			"Vertical guide",
+		],
+		[
+			{
+				kind: "workflow",
+				scopes: [{ deal_kind: "purchase", market_id: randomUUID() }],
+			},
+			"Deal analysis",
+			"Purchase",
+		],
+		[{ kind: "workflow" }, "Deal analysis", "Workflows"],
+		[
+			{ kind: "playbook", topics: topics("marketing_voice") },
+			"Deal analysis",
+			"Playbooks",
+		],
+		[
+			{ topics: topics("case_study", "lease_terms") },
+			"Deal analysis",
+			"Lease terms",
+		],
+		[
+			{
+				kind: "market_observation",
+				measure: "median_household_income",
+				scopes: [{ market_id: randomUUID() }],
+			},
+			"Markets",
+			"Median household income",
+		],
+		[
+			{
+				scopes: [{ market_id: randomUUID() }],
+				topics: topics("prospecting"),
+			},
+			"Markets",
+			"Prospecting",
+		],
+		[
+			{ kind: "rule_of_thumb", measure: "asking_rent" },
+			"Markets",
+			"Asking rent",
+		],
+		[{ kind: "market_observation" }, "Markets", null],
+		[{ topics: topics("financing") }, "Vendor", "Financing"],
+		[
+			{ topics: topics("marketing_voice", "prospecting") },
+			"Marketing voice",
+			null,
+		],
+		[{ kind: "company_rule" }, "Company rule", null],
+	] as const;
+	for (const [fields, category_group, subcategory] of cases)
+		assert.deepEqual(
+			knowledgeCategoryOf({ ...uncategorized, ...fields }),
+			{ category_group, subcategory },
+			JSON.stringify(fields),
+		);
+});
+
+test("a revision shows the same category in the list, stale review, and detail", async () => {
+	const { item } = await term({
+		title: "Example category term",
+		state: "approved",
+		checked: 200,
+	});
+	const category = { category_group: "Vendor", subcategory: "Example Program" };
+	const listed = await read(
+		listing,
+		await request(`${knowledge}?kind=lender_term&status=approved`),
+	);
+	const stale = await read(staleRead, await request(`${knowledge}/stale`));
+	const detail = await read(
+		detailRead,
+		await request(`${knowledge}/${item}/1`),
+	);
+	for (const row of [
+		listed.revisions.find((row) => row.item_id === item),
+		stale.revisions.find((row) => row.item_id === item),
+		detail.revision,
+	])
+		assert.deepEqual(
+			{ category_group: row?.category_group, subcategory: row?.subcategory },
+			category,
+		);
 });
