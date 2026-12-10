@@ -47,6 +47,7 @@ import {
 	type judgmentClaimSchema,
 	type MailRecipients,
 } from "./doc-judgment-prompt.ts";
+import { readDocStandingGuidance } from "./doc-knowledge.ts";
 import { withoutKnowledgeDraftContext } from "./doc-knowledge-draft.ts";
 import {
 	type DocWorkKind,
@@ -537,6 +538,7 @@ async function claimDocTurn(
 			.where("id", "=", turn.id)
 			.execute();
 	const preference_details = await readDocClaimPreferences(tx);
+	const standing_guidance = await readDocStandingGuidance(tx);
 	const revision = docEmailContext.safeParse(context).data;
 	const emailQuote = emailQuoteContext.safeParse(context).data;
 	const documentClause = documentClauseContext.safeParse(context).data;
@@ -664,6 +666,7 @@ async function claimDocTurn(
 			? { ...modelTurn, context: access.unavailable }
 			: modelTurn,
 		preference_details,
+		...(standing_guidance.length > 0 && { standing_guidance }),
 		...(ontology_publication && { ontology_publication }),
 		...model,
 		...dispatch,

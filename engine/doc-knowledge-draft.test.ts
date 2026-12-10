@@ -1,10 +1,17 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { test } from "node:test";
+import { sql } from "kysely";
+import { readDocStandingGuidance } from "./doc-knowledge.ts";
 import {
 	knowledgeDraftEdits,
 	knowledgeDraftProposal,
+	saveKnowledgeDraftConfirmation,
 } from "./doc-knowledge-draft.ts";
+import { docLinkOwnerTransaction } from "./doc-link.ts";
+import { claimDocWork, finishDocTurn } from "./doc-queue.ts";
 import { validateDocAnswer } from "./doc-tools.ts";
+import { copyTest } from "./test-copy.ts";
 
 const id = "9E5E3CA6-DF36-48B0-8812-81A8E4B68CF9";
 const rule = {
@@ -94,4 +101,188 @@ test("answer completion requires capability, read-write mode and empty concept l
 			),
 		/knowledge_concept_links_unavailable/,
 	);
+});
+
+test("Ask Doc claims only current approved standing guidance, including coaching approved live", async (t) => {
+	const { db, setup, cleanup, connectionString } = copyTest();
+	t.after(cleanup);
+	await setup();
+	const owner = randomUUID();
+	await db.query("begin");
+	await db.query("select set_config('engine.user_id', $1, true)", [owner]);
+	await db.query(
+		"insert into party (id, kind, name) values ($1, 'person', 'Example Partner')",
+		[owner],
+	);
+	await db.query(
+		"insert into app_user (id, slug, is_account_partner) values ($1, 'joe', true)",
+		[owner],
+	);
+	await db.query(`insert into knowledge_topic (slug, label) values
+		('doc_behavior', 'Doc behavior'), ('example_practice', 'Example Practice')
+		on conflict (slug) do nothing`);
+	await db.query("commit");
+
+	const claim = async () => {
+		await db.query(
+			`with chat as (insert into doc_conversation (owner_user_id) values ($1) returning id)
+			insert into doc_turn (conversation_id, owner_user_id, position, idempotency_key,
+				request_hash, question, state)
+			select id, $1, 1, gen_random_uuid(), 'example', 'Prepare the summary.', 'queued' from chat`,
+			[owner],
+		);
+		const work = await docLinkOwnerTransaction(connectionString, owner, (tx) =>
+			claimDocWork(tx, owner, "mac"),
+		);
+		assert.ok(work?.kind === "turn");
+		await docLinkOwnerTransaction(connectionString, owner, (tx) =>
+			finishDocTurn(tx, owner, { kind: "failed", claim_id: work.claim_id }),
+		);
+		return work;
+	};
+	assert.equal(Object.hasOwn(await claim(), "standing_guidance"), false);
+
+	const coaching = knowledgeDraftProposal.parse({
+		kind: "knowledge_draft",
+		knowledge_kind: "procedure",
+		revision: {
+			title: "Lead with the outcome",
+			notes: "Start with the requested outcome.",
+		},
+		scopes: [],
+		topics: ["doc_behavior"],
+		sources: [
+			{ locator: "Partner coaching in Ask Doc", observed_on: "2025-09-14" },
+		],
+	});
+	const expected = await docLinkOwnerTransaction(
+		connectionString,
+		owner,
+		async (tx) => {
+			const save = (
+				edits: Partial<typeof coaching> = {},
+				action: "approve_live" | "save_draft" = "approve_live",
+			) =>
+				saveKnowledgeDraftConfirmation(
+					tx,
+					{ ...coaching, ...edits },
+					action,
+					undefined,
+				);
+			const predecessor = await save();
+			const outdated = await save();
+			const archived = await save();
+			await save({}, "save_draft");
+			const declined = await save({}, "save_draft");
+			await sql`select decide_knowledge_revision(${declined.item_id}::uuid, 1, 'draft', 'proposed')`.execute(
+				tx,
+			);
+			await sql`select decide_knowledge_revision(${declined.item_id}::uuid, 1, 'proposed', 'declined')`.execute(
+				tx,
+			);
+			await save({ knowledge_kind: "lesson" });
+			await save({ knowledge_kind: "doctrine" });
+			await save({ topics: ["example_practice"] });
+			for (const [item, topic, status] of [
+				[outdated, "example_practice", "approved"],
+				[archived, "doc_behavior", "retired"],
+			] as const) {
+				await sql`insert into knowledge_revision (item_id, title, notes)
+				values (${item.item_id}::uuid, 'Updated procedure', 'Updated notes.')`.execute(
+					tx,
+				);
+				await sql`insert into knowledge_source (item_id, version, locator)
+				values (${item.item_id}::uuid, 2, 'Example handbook')`.execute(tx);
+				await sql`insert into knowledge_revision_topic (item_id, version, topic)
+				values (${item.item_id}::uuid, 2, ${topic})`.execute(tx);
+				await sql`select decide_knowledge_revision(${item.item_id}::uuid, 2, 'draft', 'proposed')`.execute(
+					tx,
+				);
+				await sql`select decide_knowledge_revision(${item.item_id}::uuid, 2, 'proposed', ${status},
+				knowledge_business_day(), knowledge_business_day())`.execute(tx);
+			}
+			const { item_id, version, status } = await save({
+				supersedes_item_ids: [predecessor.item_id],
+			});
+			assert.equal(status, "approved");
+			return [
+				{
+					item_id,
+					version,
+					kind: coaching.knowledge_kind,
+					...coaching.revision,
+				},
+			];
+		},
+	);
+	assert.deepEqual((await claim()).standing_guidance, expected);
+
+	const read = () =>
+		docLinkOwnerTransaction(connectionString, owner, readDocStandingGuidance);
+	assert.deepEqual(await read(), expected);
+	const measured = await docLinkOwnerTransaction(
+		connectionString,
+		owner,
+		(tx) =>
+			saveKnowledgeDraftConfirmation(
+				tx,
+				{
+					...coaching,
+					knowledge_kind: "rule_of_thumb",
+					revision: {
+						title: "Example space allowance",
+						measure: "space_per_operatory",
+						unit: "square_feet_per_operatory",
+						amount: "120",
+					},
+				},
+				"approve_live",
+				undefined,
+			),
+	);
+	assert.deepEqual(
+		(await read()).find(({ item_id }) => item_id === measured.item_id),
+		{
+			item_id: measured.item_id,
+			version: measured.version,
+			kind: "rule_of_thumb",
+			title: "Example space allowance",
+			notes: "",
+		},
+	);
+	await db.query(`create or replace function pg_catalog.statement_timestamp()
+		returns timestamptz language sql stable
+		as $$ select timestamptz '2100-01-01 00:00:00+00' $$`);
+	const newer = await docLinkOwnerTransaction(
+		connectionString,
+		owner,
+		async (tx) => {
+			const rows = [];
+			for (let index = 0; index < 21; index++) {
+				const { item_id, version } = await saveKnowledgeDraftConfirmation(
+					tx,
+					coaching,
+					"approve_live",
+					undefined,
+				);
+				rows.push({
+					item_id,
+					version,
+					kind: coaching.knowledge_kind,
+					...coaching.revision,
+				});
+			}
+			return rows;
+		},
+	);
+	assert.deepEqual(
+		await read(),
+		newer
+			.sort((first, second) => first.item_id.localeCompare(second.item_id))
+			.slice(0, 20),
+	);
+	await db.query(
+		"alter table knowledge_item rename to stripped_knowledge_item",
+	);
+	assert.deepEqual(await read(), []);
 });

@@ -110,7 +110,7 @@ test("Mac link requests verify the credential in one statement before the row lo
 	);
 	await expectCalls(() => poll(credential), 204, 10);
 	await askDoc();
-	const claimed = await expectCalls(() => poll(credential), 200, 20);
+	const claimed = await expectCalls(() => poll(credential), 200, 22);
 	const { claim_id } = await claimed.json<Claim>();
 	await expectCalls(
 		() => complete(credential, { kind: "started", claim_id }),
