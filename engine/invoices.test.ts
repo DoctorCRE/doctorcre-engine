@@ -95,7 +95,12 @@ const NONE = {
 	due_on: null,
 };
 // The old answer's key order.
-const ENTRY_KEYS = Object.keys({ ...deal(0, ""), ...NONE, as_of: "" });
+const ENTRY_KEYS = Object.keys({
+	...deal(0, ""),
+	...NONE,
+	as_of: "",
+	is_national_account: false,
+});
 const beta = deal(32, "Example Beta", {
 	outcome: "won",
 	closed_on: "2026-07-15",
@@ -198,7 +203,7 @@ test("the invoices read answers the old tracker's rows, values and order", () =>
 				// The hash join hands these twins back as 53 then 52.
 				{ ...deal(52, "Example Twin"), ...NONE },
 				{ ...deal(53, "Example Twin"), ...NONE },
-			].map((entry) => ({ ...entry, as_of: asOf })),
+			].map((entry) => ({ ...entry, as_of: asOf, is_national_account: false })),
 		);
 
 		const stranger = await get(url, "no-such-partner");
@@ -221,33 +226,45 @@ test("both tracker reads show the same invoiced, paid and awaiting deals", async
 			set local search_path = public;
 			${SEED}
 			delete from commission where id in ('${id(43)}', '${id(44)}');
-			update deal set phase = 'closed' where id = '${id(34)}';
-			insert into commission (id, deal_id, gross_amount, status, version, created_by)
-				values ('${id(47)}', '${id(31)}', 800, 'expected', 1, '${agent}');
+			insert into deal_lane (slug, label, sort) values ('national', 'Example', 2);
+			update deal set phase = 'closed', lane = 'national' where id = '${id(34)}';
+			insert into commission (id, deal_id, gross_amount, status, invoiced_on, received_on,
+				version, created_by) values
+				('${id(47)}', '${id(31)}', 800, 'expected', null, null, 1, '${agent}'),
+				('${id(48)}', '${id(32)}', 100, 'received', '2026-07-25', '2026-08-15', 1, '${agent}');
 			commit;`);
 		await db.query(`begin;
 			select set_config('engine.job', 'old_system', true);
 			insert into party (id, kind, name) values
 				('${agent}', 'person', 'Example Partner'), ('${id(2)}', 'person', 'Example Other Partner'),
-				('${id(11)}', 'company', 'Example Clinic');
+				('${id(11)}', 'company', 'Example Clinic'), ('${id(15)}', 'company', 'Example National Brand'),
+				('${id(16)}', 'company', 'Example National Location');
 			insert into app_user (id, slug) values ('${agent}', 'invoices-agent'), ('${id(2)}', 'other-partner');
-			insert into role (slug, label) values ('client', 'Client');
+			insert into role (slug, label) values ('client', 'Client'), ('national_account', 'National account');
 			insert into how_found (slug, label) values ('referral', 'Referral');
-			update party set how_found = 'referral' where id = '${id(11)}';
-			insert into party_role (party_id, role) values ('${id(11)}', 'client');
+			update party set how_found = 'referral' where id in ('${id(11)}', '${id(16)}');
+			insert into party_role (party_id, role) values
+				('${id(11)}', 'client'), ('${id(16)}', 'client'), ('${id(15)}', 'national_account');
+			insert into client (party_id) values ('${id(16)}');
+			insert into national_account (party_id) values ('${id(15)}');
+			insert into client_brand (location_id, brand_id, started_on)
+				values ('${id(16)}', '${id(15)}', '2026-01-01');
 			insert into phase (slug, label) values ('closed', 'Closed'), ('invoices-open', 'Open');
 			insert into commission_tier (user_id, from_deal, partner_user_id, closing_share)
 				values ('${agent}', 1, '${id(2)}', 0.8);
 			insert into deal (id, name, owner_user_id)
 				select id, name, '${agent}' from public.deal where id in
 				('${id(31)}', '${id(32)}', '${id(33)}', '${id(34)}', '${id(52)}', '${id(53)}');
-			insert into deal_party (deal_id, party_id, role) select id, '${id(11)}', 'client' from deal;
+			insert into deal_party (deal_id, party_id, role)
+				select id, case when id = '${id(34)}' then '${id(16)}'::uuid else '${id(11)}' end, 'client'
+				from deal;
 			insert into deal_phase_change (deal_id, phase, happened_at)
 				select d.id, o.phase, '2026-07-15T18:00:00Z' from deal d join public.deal o using (id);
 			insert into imported_deal_invoiced (deal_id, invoiced_on) values ('${id(33)}', '2026-09-30');
-			insert into commission (deal_id, gross) values ('${id(31)}', 800), ('${id(32)}', 2249.50), ('${id(34)}', 575);
+			insert into commission (deal_id, gross) values ('${id(31)}', 800), ('${id(32)}', 2349.50), ('${id(34)}', 575);
 			insert into commission_payment (id, deal_id, amount, invoiced_on, received_on, due_on)
 				select id, deal_id, gross_amount, invoiced_on, received_on, due_on from public.commission;
+			delete from deal_invoice where payment_id = '${id(48)}';
 			commit;`);
 
 		for (const schema of [undefined, "next"]) {
@@ -294,6 +311,16 @@ test("both tracker reads show the same invoiced, paid and awaiting deals", async
 					dueDay: "2026-08-19",
 				},
 				{
+					deal: id(32),
+					key: id(48),
+					state: "received",
+					amount: "100.00",
+					// The next read dates installments by their invoice occurrence, and this paid one has none.
+					invoiceDay: schema ? null : "2026-07-25",
+					paidDay: "2026-08-15",
+					dueDay: null,
+				},
+				{
 					deal: id(34),
 					key: id(45),
 					state: "invoiced",
@@ -301,6 +328,7 @@ test("both tracker reads show the same invoiced, paid and awaiting deals", async
 					invoiceDay: "2026-10-01",
 					paidDay: null,
 					dueDay: "2026-10-31",
+					national: true,
 				},
 				{
 					deal: id(34),
@@ -310,6 +338,7 @@ test("both tracker reads show the same invoiced, paid and awaiting deals", async
 					invoiceDay: null,
 					paidDay: null,
 					dueDay: null,
+					national: true,
 				},
 				{
 					deal: id(31),
@@ -347,7 +376,7 @@ test("both tracker reads show the same invoiced, paid and awaiting deals", async
 					paidDay: null,
 					dueDay: null,
 				},
-			];
+			].map((row) => ({ national: false, ...row }));
 			const read = schema ?? "old tables";
 			const paymentCases = new Map([
 				[id(31), "a closed deal with one undated payment"],
@@ -383,6 +412,7 @@ function visibleEntry(row: {
 	commission_invoiced_on: string | null;
 	received_on: string | null;
 	due_on: string | null;
+	is_national_account: boolean;
 }) {
 	return {
 		deal: row.deal_id,
@@ -394,5 +424,6 @@ function visibleEntry(row: {
 			: row.invoiced_on,
 		paidDay: row.received_on,
 		dueDay: row.due_on,
+		national: row.is_national_account,
 	};
 }
