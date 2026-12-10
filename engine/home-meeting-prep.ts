@@ -1,0 +1,304 @@
+import { sql, type Transaction } from "kysely";
+import type { MeetingPrepBrief } from "../shared/home.ts";
+import { type Meeting, meetingsFromSnapshot } from "./calendar/meetings.ts";
+import { datedPartnerSteps, homeDisplayText } from "./home-steps.ts";
+import type { DB } from "./next-database.d.ts";
+
+const DAY_MS = 86_400_000;
+const SHOWN = 3;
+
+type DealMatch = Record<"email", string> &
+	Record<"deal_id" | "deal_name" | "client_name", string | null>;
+type Context = {
+	deal_id: string;
+	phase: string | null;
+	tours: { at: string; stops: string | null }[];
+	emails: MeetingPrepBrief["recent_emails"];
+	notes: MeetingPrepBrief["recent_notes"];
+	properties: MeetingPrepBrief["properties"];
+	steps: (MeetingPrepBrief["talking_points"][number] & { deal_id: string })[];
+};
+type MeetingPreps = {
+	briefs: MeetingPrepBrief[];
+	covered: ReadonlySet<string>;
+};
+
+export const noPreps: MeetingPreps = { briefs: [], covered: new Set() };
+
+const centralDate = new Intl.DateTimeFormat("en-CA", {
+	timeZone: "America/Chicago",
+});
+const centralTime = new Intl.DateTimeFormat("en-US", {
+	timeZone: "America/Chicago",
+	hour: "numeric",
+	minute: "2-digit",
+});
+const weekday = new Intl.DateTimeFormat("en-US", {
+	timeZone: "America/Chicago",
+	weekday: "long",
+});
+const monthDay = new Intl.DateTimeFormat("en-US", {
+	timeZone: "UTC",
+	month: "short",
+	day: "numeric",
+});
+
+const dayOf = (at: string | number) => centralDate.format(new Date(at));
+const nextDay = (day: string) =>
+	new Date(Date.parse(day) + DAY_MS).toISOString().slice(0, 10);
+const shortDate = (day: string) => monthDay.format(new Date(day));
+export const meetingId = (meeting: Meeting) =>
+	meeting.key ?? `${meeting.start}|${meeting.title}`;
+const emailsOf = (meeting: Meeting) =>
+	[meeting.organizer, ...meeting.attendees].flatMap(
+		(person) => person.email ?? [],
+	);
+
+// The prep window: meetings from now through a week out, with the last fortnight's for context.
+export function prepMeetings(snapshot: unknown, at: string) {
+	const now = Date.parse(at);
+	const section = meetingsFromSnapshot(snapshot, new Date(now), {
+		fromMs: now - 14 * DAY_MS,
+		untilMs: now + 7 * DAY_MS,
+		reviews: false,
+	});
+	const items: Meeting[] = section ? [...section.items] : [];
+	return {
+		upcoming: items.filter((m) => Date.parse(m.end) > now),
+		past: items.filter((m) => Date.parse(m.end) <= now),
+	};
+}
+
+// A meeting preps one deal only when its attendees point to exactly one open deal.
+function linkedDeal(meeting: Meeting, matches: DealMatch[]) {
+	const emails = new Set(emailsOf(meeting));
+	const deals = new Map(
+		matches.flatMap((row) =>
+			emails.has(row.email) && row.deal_id ? [[row.deal_id, row]] : [],
+		),
+	);
+	const [only, ...others] = deals.values();
+	return only && !others.length ? only : null;
+}
+
+async function readContext(
+	db: Transaction<DB>,
+	userId: string,
+	dealIds: string[],
+	at: string,
+) {
+	const ids = sql`${dealIds}::uuid[]`;
+	const now = sql`${at}::timestamptz`;
+	const { rows } = await sql<Context>`
+		with picked as (select unnest(${ids}) as deal_id),
+		tours as (
+			select t.deal_id, t.planned_on,
+				string_agg(coalesce(pr.name, pr.address), ', ' order by ts.position) as stops
+			from tour_plan t
+			left join tour_stop ts on ts.tour_plan_id = t.id
+			left join property pr on pr.id = ts.property_id
+			where t.deal_id = any(${ids}) and t.cancelled_at is null
+				and t.planned_on between (${now} at time zone 'America/Chicago')::date - 14
+					and (${now} at time zone 'America/Chicago')::date
+			group by t.id
+		),
+		mail as (
+			select * from (
+				select ab.deal_id, a.id, a.happened_at, e.subject,
+					row_number() over (partition by ab.deal_id order by a.happened_at desc, a.id) as n
+				from activity_about ab
+				join email_mailbox mine on mine.activity_id = ab.activity_id and mine.user_id = ${userId}::uuid
+				join email e on e.activity_id = ab.activity_id
+				join activity a on a.id = ab.activity_id
+				where ab.deal_id = any(${ids}) and a.happened_at <= ${now}
+			) ranked where n <= ${SHOWN}
+		),
+		summaries as (
+			select activity_id, text from email_current_summary
+			where activity_id = any(array(select id from mail))
+		),
+		notes as (
+			select * from (
+				select *, row_number() over (partition by deal_id order by happened_at desc, id) as n
+				from (
+					-- Each quoted reply once filed the same link note, so identical notes show once.
+					select distinct on (ab.deal_id, a.kind, a.summary) ab.deal_id, a.id, a.kind, a.happened_at, a.summary
+					from activity_about ab join activity a on a.id = ab.activity_id
+					where ab.deal_id = any(${ids}) and a.kind in ('note', 'call') and a.summary ~ '\\S'
+						and a.happened_at between ${now} - interval '30 days' and ${now}
+					order by ab.deal_id, a.kind, a.summary, a.happened_at desc, a.id
+				) distinct_notes
+			) ranked where n <= ${SHOWN}
+		),
+		steps as (
+			select s.id, s.deal_id, s.what, s.due_on
+			${datedPartnerSteps(now)}
+				and s.owner_party_id = ${userId}::uuid and s.call_activity_id is null
+				and s.deal_id = any(${ids})
+		)
+		select picked.deal_id, ph.label as phase,
+			coalesce(t.items, '[]') as tours, coalesce(m.items, '[]') as emails,
+			coalesce(n.items, '[]') as notes, coalesce(p.items, '[]') as properties,
+			coalesce(s.items, '[]') as steps
+		from picked
+		left join deal_state state on state.deal_id = picked.deal_id and state.deal_id = any(${ids})
+		left join phase ph on ph.slug = state.phase
+		left join (
+			select deal_id, jsonb_agg(jsonb_build_object('at', planned_on::text, 'stops', stops)
+				order by planned_on desc) as items
+			from tours group by deal_id
+		) t on t.deal_id = picked.deal_id
+		left join (
+			select mail.deal_id, jsonb_agg(jsonb_build_object('activity_id', mail.id, 'subject', mail.subject,
+				'at', to_char(mail.happened_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+				'summary', summaries.text) order by mail.n) as items
+			from mail left join summaries on summaries.activity_id = mail.id group by mail.deal_id
+		) m on m.deal_id = picked.deal_id
+		left join (
+			select deal_id, jsonb_agg(jsonb_build_object('activity_id', id, 'kind', kind,
+				'at', to_char(happened_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'text', summary)
+				order by n) as items
+			from notes group by deal_id
+		) n on n.deal_id = picked.deal_id
+		left join (
+			select dp.deal_id, jsonb_agg(jsonb_build_object('property_id', pr.id, 'address', pr.address,
+				'name', pr.name) order by dp.created_at, pr.id) as items
+			from deal_property dp join property pr on pr.id = dp.property_id
+			where dp.deal_id = any(${ids}) group by dp.deal_id
+		) p on p.deal_id = picked.deal_id
+		left join (
+			select deal_id, jsonb_agg(jsonb_build_object('step_id', id, 'deal_id', deal_id, 'what', what,
+				'due_on', due_on::text) order by due_on, id) as items
+			from steps group by deal_id
+		) s on s.deal_id = picked.deal_id
+	`.execute(db);
+	return new Map(rows.map((row) => [row.deal_id, row]));
+}
+
+const firstSentence = (text: string) =>
+	(text.trim().split(/(?<=[.!?])\s/)[0] ?? "").replace(/[.!?]+$/, "");
+
+function daySaid(start: string, today: string) {
+	const day = dayOf(start);
+	if (day === today) return { label: "Today", phrase: "today" };
+	if (day === nextDay(today)) return { label: "Tomorrow", phrase: "tomorrow" };
+	const name = weekday.format(new Date(start));
+	return { label: name, phrase: `on ${name}` };
+}
+
+function prepSummary(
+	brief: Omit<MeetingPrepBrief, "summary">,
+	phrase: string,
+	tours: Context["tours"],
+) {
+	const guests = brief.attendees
+		.filter((person) => person.role === "attendee" && person.name)
+		.map((person) => person.name);
+	const phase = brief.phase ? ` (${brief.phase})` : "";
+	const opening = `${brief.subject} is ${phrase} at ${centralTime.format(new Date(brief.start_at))}${
+		guests.length ? ` with ${guests.join(", ")}` : ""
+	} on ${brief.deal_name}${phase}.`;
+	const [tour] = tours;
+	const [email] = brief.recent_emails;
+	const call = brief.recent_notes.find((note) => note.kind === "call");
+	const touches = [
+		tour && `toured ${tour.stops ?? "a building"} on ${shortDate(tour.at)}`,
+		email &&
+			`${shortDate(dayOf(email.at))} email, ${firstSentence(email.summary ?? email.subject)}`,
+		call && `${shortDate(dayOf(call.at))} call, ${firstSentence(call.text)}`,
+	].filter(Boolean);
+	const recent = touches.length
+		? `Recent: ${touches.join("; ")}.`
+		: "No tours, emails or calls on this deal in the last two weeks.";
+	const points = brief.talking_points.map((point) => point.what);
+	return [opening, recent, points.length && `Bring up: ${points.join("; ")}.`]
+		.filter(Boolean)
+		.join(" ");
+}
+
+export async function readMeetingPreps(
+	db: Transaction<DB>,
+	userId: string,
+	meetings: ReturnType<typeof prepMeetings>,
+	matches: DealMatch[],
+	at: string,
+): Promise<MeetingPreps> {
+	const linked = meetings.upcoming.flatMap((meeting) => {
+		const deal = linkedDeal(meeting, matches);
+		return deal?.deal_id && deal.deal_name
+			? [
+					{
+						meeting,
+						deal: { ...deal, deal_id: deal.deal_id, deal_name: deal.deal_name },
+					},
+				]
+			: [];
+	});
+	if (!linked.length) return noPreps;
+	const dealIds = [...new Set(linked.map(({ deal }) => deal.deal_id))];
+	const contexts = await readContext(db, userId, dealIds, at);
+	const today = dayOf(at);
+	const covered = new Set<string>();
+	const briefs = linked.map(({ meeting, deal }) => {
+		const context = contexts.get(deal.deal_id);
+		const meetingDay = dayOf(meeting.start);
+		const talking_points = (context?.steps ?? [])
+			.filter((step) => step.due_on <= meetingDay && !covered.has(step.step_id))
+			.map(({ step_id, what, due_on }) => {
+				covered.add(step_id);
+				return { step_id, what: homeDisplayText(what), due_on };
+			});
+		const dealEmails = new Set(
+			matches.flatMap((row) =>
+				row.deal_id === deal.deal_id ? [row.email] : [],
+			),
+		);
+		const tours = context?.tours ?? [];
+		const recent_events = [
+			...tours.map((tour) => ({
+				kind: "tour" as const,
+				title: tour.stops ? `Toured ${tour.stops}` : "Toured",
+				at: tour.at,
+			})),
+			...meetings.past
+				.filter((past) => emailsOf(past).some((email) => dealEmails.has(email)))
+				.map((past) => ({
+					kind: "meeting" as const,
+					title: past.title,
+					at: past.start,
+				})),
+		].sort((a, b) => b.at.localeCompare(a.at));
+		const people = new Map(
+			[
+				{ ...meeting.organizer, role: "organizer" as const },
+				...meeting.attendees.map((person) => ({
+					...person,
+					role: "attendee" as const,
+				})),
+			].flatMap(({ name, email, role }) =>
+				email ? [[email, { name, email, role }]] : [],
+			),
+		);
+		const { label, phrase } = daySaid(meeting.start, today);
+		const brief = {
+			meeting_id: meetingId(meeting),
+			subject: meeting.title,
+			start_at: meeting.start,
+			end_at: meeting.end,
+			location: meeting.location,
+			day_label: label,
+			attendees: [...people.values()],
+			deal_id: deal.deal_id,
+			deal_name: deal.deal_name,
+			phase: context?.phase ?? null,
+			client_name: deal.client_name,
+			recent_events,
+			recent_emails: context?.emails ?? [],
+			recent_notes: context?.notes ?? [],
+			properties: context?.properties ?? [],
+			talking_points,
+		};
+		return { ...brief, summary: prepSummary(brief, phrase, tours) };
+	});
+	return { briefs, covered };
+}

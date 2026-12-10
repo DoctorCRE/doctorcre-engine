@@ -28,6 +28,7 @@ export type HomeDashboard<Card extends HomeDashboardCard> =
 					inbox: HomeCardGroup<Card>;
 					cover?: { user_id: string; name: string } | null;
 					attention_sweep?: HomeAttentionSweep | null;
+					meeting_preps?: MeetingPrepBrief[];
 			  }
 		);
 
@@ -38,7 +39,47 @@ type HomeAttentionSweep = {
 	item_count: number;
 };
 
-export type HomeToday<Meetings, Reminders> = {
+// One upcoming meeting on one open deal, with what the partner should know walking in.
+export type MeetingPrepBrief = {
+	meeting_id: string;
+	subject: string;
+	start_at: string;
+	end_at: string;
+	location: string | null;
+	day_label: string;
+	attendees: {
+		name: string | null;
+		email: string;
+		role: "organizer" | "attendee";
+	}[];
+	deal_id: string;
+	deal_name: string;
+	phase: string | null;
+	client_name: string | null;
+	summary: string;
+	recent_events: { kind: "tour" | "meeting"; title: string; at: string }[];
+	recent_emails: {
+		activity_id: string;
+		subject: string;
+		at: string;
+		summary: string | null;
+	}[];
+	recent_notes: {
+		activity_id: string;
+		kind: "note" | "call";
+		at: string;
+		text: string;
+	}[];
+	properties: { property_id: string; address: string; name: string | null }[];
+	talking_points: { step_id: string; what: string; due_on: string }[];
+};
+
+type HomeAgendaDay = {
+	agenda_day: "today" | "tomorrow";
+	agenda_date: string;
+};
+
+export type HomeToday<Meetings extends HomeAgendaDay, Reminders> = {
 	ok: true;
 	schema_version: "home-today.v1";
 	today: string;
