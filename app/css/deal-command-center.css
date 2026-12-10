@@ -61,10 +61,17 @@
   .dcc-plan > * { grid-column: 1 / -1; }
   .dcc-plan > .dcc-track {
     grid-row: 1;
-    grid-template-columns: repeat(6, minmax(0, 1fr));
+    display: flex;
+    gap: 2px;
   }
-  .dcc-phase[data-state="active"] { grid-column: span 2; }
-  .dcc-plan > .dcc-track:has(.dcc-phase[data-state="active"]) { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+  .dcc-plan > .dcc-track > .dcc-phase {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding-inline: 6px;
+  }
+  .dcc-plan > .dcc-track > .dcc-phase[data-state="active"] {
+    flex: 1 0 auto;
+  }
   .dcc-plan:has(> .dcc-dates) > .dcc-stand { grid-column: 1; grid-row: 2; border-start-end-radius: 0; border-end-end-radius: 0; }
   .dcc-plan > .dcc-dates { grid-column: 2; grid-row: 2; align-content: start; padding: 10px var(--space-4) 10px 0; border-radius: 0 var(--radius-3) var(--radius-3) 0; background: var(--bg-sheet); }
 }
@@ -336,9 +343,7 @@ html[data-deal-doc-panel] .app-layout { padding-inline-end: calc(var(--deal-doc-
   @container dcc (max-width: 860px) {
     .dcc-body { grid-template-columns: minmax(0, 1fr); grid-auto-rows: max-content; overflow: hidden auto; scrollbar-width: thin; }
     .dcc-col { min-height: auto; overflow: visible; }
-    .dcc-plan > .dcc-track { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-    .dcc-plan > .dcc-track:has(.dcc-phase[data-state="active"]) { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-    .dcc-phase { grid-column: span 2; }
+    .dcc-plan > .dcc-track { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-1); }
     .dcc-offers { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
 }

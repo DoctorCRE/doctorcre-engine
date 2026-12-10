@@ -354,14 +354,14 @@
 }
 @media (max-width: 760px) {
   #appTopbar #addDealOpen { padding-inline: var(--space-2); }
-  .deal-plan[data-board] .timeline { --list: 204px; --row: 88px; }
+  .deal-plan[data-board] .timeline { --list: 216px; --row: 88px; }
   .deal-plan[data-board] .timeline-group .timeline-label {
-    grid-template-columns: 18px minmax(0, 1fr) 18px;
+    grid-template-columns: 44px minmax(0, 1fr) 18px;
     grid-template-rows: auto 18px; align-content: center;
-    column-gap: 4px; row-gap: 2px; padding-inline: 4px 6px;
+    column-gap: 2px; row-gap: 2px; padding-inline: 0 6px;
   }
   .deal-plan[data-board] .timeline-group .timeline-label > :first-child {
-    grid-row: 1 / -1; grid-column: 1; min-width: 0; min-height: 44px; place-self: stretch; display: grid; place-items: center;
+    grid-row: 1 / -1; grid-column: 1; min-width: 44px; min-height: 44px; place-self: stretch; display: grid; place-items: center;
   }
   .deal-plan[data-board] .timeline-group-title > .timeline-name {
     grid-column: 2 / -1; display: flex; flex-direction: column; justify-content: flex-end; min-height: 44px;
