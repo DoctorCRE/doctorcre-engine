@@ -295,6 +295,7 @@ test(
         ]),
       );
       expect(touch.small, report).toEqual([]);
+      expect(touch.tracks, report).toEqual(["38x22"]);
       expect(touch.unreachable, report).toEqual([]);
     }
   },
@@ -424,7 +425,8 @@ function settingsContrast(browser: Browser) {
     )
       .filter((node) => !node.matches(":disabled"))
       .map((node): [string, number, string] => {
-        const style = getComputedStyle(node);
+        // A switch draws its track inside its wider tap target, so the track carries the painted edge.
+        const style = getComputedStyle(node, node.matches(".setting-switch") ? "::before" : null);
         const painted = Number.parseFloat(style.borderTopWidth) > 0 && style.borderTopStyle !== "none";
         const value = painted ? ratio(style.borderTopColor, backdrop(node.parentElement)) : 0;
         return [`${kind(node)} edge`, value, node.id || node.textContent?.trim() || node.className];
@@ -474,7 +476,8 @@ function focusRing(browser: Browser) {
   return browser.evaluate(() => {
     const node = document.activeElement;
     if (!node?.closest(".settings, .settings-nav")) return null;
-    const style = getComputedStyle(node);
+    // A switch rings its drawn track, inside the wider tap target the control itself spans.
+    const style = getComputedStyle(node, node.matches(".setting-switch") ? "::before" : null);
     const probe = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
     const channels = (color: string) => {
       if (!probe) return [0, 0, 0, 0];
@@ -607,6 +610,17 @@ function touchFit(browser: Browser) {
         .filter((node) => node.checkVisibility() && node.clientWidth > 1 && node.scrollWidth > node.clientWidth + 1)
         .map((node) => node.textContent?.trim()),
       controls: controls.map(name),
+      // The drawn track keeps a switch's proportions; only the tap target around it grows to 44px.
+      tracks: [
+        ...new Set(
+          controls
+            .filter((node) => node.matches(".setting-switch"))
+            .map((node) => {
+              const track = getComputedStyle(node, "::before");
+              return `${Math.round(Number.parseFloat(track.width))}x${Math.round(Number.parseFloat(track.height))}`;
+            }),
+        ),
+      ],
       small: controls
         .filter((node) => {
           const box = node.getBoundingClientRect();

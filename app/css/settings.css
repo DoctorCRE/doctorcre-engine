@@ -77,46 +77,59 @@ label.setting-row { cursor: pointer; }
 .settings :is(input, select, textarea):disabled { border-color: var(--line-2); background-color: transparent; color: var(--fg-4); }
 .settings [aria-invalid="true"] { border-color: var(--danger); }
 
-/* A switch: neutral when off, primary text colour when on. The orange stays with the decision button. */
+/* A switch: neutral when off, primary text colour when on. The orange stays with the decision button. The control is
+ * the tap target; its track is drawn inside it, so a touch screen gets a 44px target around a switch of the same shape. */
 .setting-switch {
   --switch-width: 36px;
   --switch-height: 20px;
   --thumb: 14px;
+  --reach-inline: 0px;
+  --reach-block: 0px;
   appearance: none;
   position: relative;
   flex: none;
   box-sizing: border-box;
-  inline-size: var(--switch-width);
-  min-inline-size: var(--switch-width);
-  block-size: var(--switch-height);
-  min-block-size: var(--switch-height);
+  inline-size: calc(var(--switch-width) + 2 * var(--reach-inline));
+  min-inline-size: calc(var(--switch-width) + 2 * var(--reach-inline));
+  block-size: calc(var(--switch-height) + 2 * var(--reach-block));
+  min-block-size: calc(var(--switch-height) + 2 * var(--reach-block));
   margin: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.setting-switch::before {
+  content: "";
+  position: absolute;
+  inset: var(--reach-block) var(--reach-inline);
+  box-sizing: border-box;
   border: 1px solid var(--ring);
   border-radius: var(--radius-round);
   background-color: var(--fill);
-  cursor: pointer;
   transition: background-color var(--duration-hover) var(--ease-out), border-color var(--duration-hover) var(--ease-out);
 }
-/* A touch screen gets the full 44px target around a drawn 28px switch. */
 @media (pointer: coarse) {
-  .setting-switch { --switch-width: 52px; --switch-height: 32px; --thumb: 24px; margin-block: 6px; }
-  .setting-switch::before { content: ""; position: absolute; inset: -7px 0; }
+  .setting-switch { --switch-width: 38px; --switch-height: 22px; --thumb: 16px; --reach-inline: 3px; --reach-block: 11px; }
 }
 .setting-switch::after {
   content: "";
   position: absolute;
-  inset-block-start: calc((var(--switch-height) - 2px - var(--thumb)) / 2);
-  inset-inline-start: calc((var(--switch-height) - 2px - var(--thumb)) / 2);
+  inset-block-start: calc(var(--reach-block) + (var(--switch-height) - var(--thumb)) / 2);
+  inset-inline-start: calc(var(--reach-inline) + (var(--switch-height) - var(--thumb)) / 2);
   inline-size: var(--thumb);
   block-size: var(--thumb);
   border-radius: var(--radius-round);
   background-color: var(--fg-2);
   transition: transform var(--duration-hover) var(--ease-out);
 }
-.setting-switch:checked { border-color: var(--fg-1); background-color: var(--fg-1); }
+.setting-switch:checked::before { border-color: var(--fg-1); background-color: var(--fg-1); }
 .setting-switch:checked::after { background-color: var(--bg-sheet); transform: translateX(calc(var(--switch-width) - var(--switch-height))); }
-.setting-switch:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.setting-switch:disabled { border-color: var(--line-2); cursor: default; }
+.setting-switch:active::before { border-color: var(--ring-on-state); }
+/* The ring follows the drawn track, not the wider tap target around it. */
+.setting-switch:focus-visible { outline: none; }
+.setting-switch:focus-visible::before { outline: 2px solid var(--focus); outline-offset: 2px; }
+.setting-switch:disabled { cursor: default; }
+.setting-switch:disabled::before { border-color: var(--line-2); }
 .setting-switch:disabled::after { background-color: var(--fg-4); }
 
 .quiet-range { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--fg-2); font-size: var(--font-size-small); }
@@ -164,21 +177,11 @@ label.setting-row { cursor: pointer; }
 @media (max-width: 559px) {
   .pref-summary { flex-basis: 100%; }
 }
-/* On a phone the links outrun the band: its trailing edge fades into the sheet while more wait to the side, and the
-   strip ends in room past the last link, so at the end of the scroll the fade rests on empty band and no name reads
-   as cut. A blurred shadow draws the fade; the sheet allows no gradients. */
+/* On a phone the links outrun the band. The strip runs to the screen's edge, so the next link waiting past it reads as
+   more to slide to; it slides a whole link at a time and ends in room past the last one. */
 @media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
-  .app-layout-tabs > .settings-nav[data-layout-slot] { padding-inline-end: var(--space-7); }
-  body:has(#main.settings) .app-layout-tabbar { position: relative; }
-  body:has(#main.settings) .app-layout-tabbar::after {
-    content: "";
-    position: absolute;
-    z-index: 1;
-    inset-block: 0;
-    inset-inline-end: var(--space-6);
-    inline-size: 0;
-    box-shadow: 0 0 var(--space-5) var(--space-4) var(--bg-sheet);
-    clip-path: inset(0 calc(0px - var(--space-7)));
-    pointer-events: none;
-  }
+  body:has(#main.settings) .app-layout-tabbar { padding-inline-end: 0; }
+  body:has(#main.settings) .app-layout-tabs { scroll-snap-type: x proximity; scroll-padding-inline: var(--space-1); }
+  .app-layout-tabs > .settings-nav[data-layout-slot] { padding-inline-end: var(--space-4); }
+  .settings-nav .v2-tab { scroll-snap-align: start; }
 }

@@ -133,6 +133,19 @@ body:has(#main.knowledge) #appActionsSlot { flex: 1; margin-inline-start: var(--
 .knowledge-list .v2-row-title { display: block; overflow-wrap: anywhere; }
 .knowledge-list .v2-row-meta { flex-wrap: wrap; column-gap: var(--space-3); }
 .knowledge-due { inline-size: fit-content; margin: 0; }
+
+/* Shelves: the library opens on tiles, a shelf with several sections opens on theirs, and a trail leads back. */
+.knowledge-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); gap: var(--space-2); margin: 0; padding: var(--space-2) 0 var(--space-4); list-style: none; }
+.knowledge-tile { display: grid; align-content: start; gap: var(--space-1); box-sizing: border-box; block-size: 100%; min-block-size: 96px; padding: var(--space-3); }
+.knowledge-tile-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); color: var(--fg-3); }
+.knowledge-tile-head .v2-card-title { color: var(--fg-1); }
+.knowledge-tile-parts { color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); }
+.knowledge-tile-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-block-start: auto; padding-block-start: var(--space-1); color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); }
+.knowledge-crumbs ol { display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--space-1); margin: 0; padding: var(--space-1) 0; list-style: none; }
+.knowledge-crumbs li { display: flex; align-items: center; gap: var(--space-1); min-inline-size: 0; color: var(--fg-3); }
+.knowledge-crumbs li + li::before { content: "/" / ""; color: var(--fg-3); }
+.knowledge-crumbs .v2-btn { padding-inline: var(--space-2); }
+.knowledge-crumbs [aria-current="page"] { padding-inline: var(--space-1); color: var(--fg-1); font-weight: var(--font-weight-medium); overflow-wrap: anywhere; }
 .knowledge-meta { color: var(--fg-2); }
 
 /* The docked reading pane: the revision, its evidence and to-dos; the decision sits in the action bar. */
@@ -151,6 +164,14 @@ body:has(#main.knowledge) #appActionsSlot { flex: 1; margin-inline-start: var(--
 .knowledge-detail-body summary { cursor: pointer; font-weight: var(--font-weight-medium); }
 .knowledge-detail-body [role="status"] { color: var(--fg-2); }
 .knowledge-decide { flex-wrap: wrap; justify-content: flex-start; }
+.knowledge-band-label { color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); }
+/* Ask Doc closes the pane's reading: a question typed here opens Ask Doc with it ready to send. */
+.knowledge-ask { display: grid; gap: var(--space-2); margin-block-start: var(--space-5); padding-block-start: var(--space-4); border-block-start: 1px solid var(--line-1); }
+.knowledge-ask-label { display: inline-flex; align-items: center; gap: 6px; color: var(--fg-1); font-weight: var(--font-weight-medium); }
+.knowledge-ask-label .v2-icon { color: var(--fg-3); }
+.knowledge-ask-row { display: flex; gap: var(--space-2); min-inline-size: 0; }
+.knowledge-ask-row > .v2-field { flex: 1; min-inline-size: 0; }
+.knowledge-ask-row > .v2-btn { flex: none; }
 
 /* The playbook is a well under the band; its lanes scroll their own steps and the board slides sideways. */
 #main.knowledge > #dealPlaybook:not([hidden]) { flex: 1; min-block-size: 0; }
@@ -171,12 +192,13 @@ body:has(#main.knowledge) #appActionsSlot { flex: 1; margin-inline-start: var(--
   .knowledge-filters :is(input, select) { box-sizing: border-box; inline-size: 100%; min-inline-size: 0; }
   /* The sheet reaches the navigation however short the list, so no second tone shows under it. */
   body:has(#main.knowledge) #appLayout > #appSheet { min-block-size: calc(100dvh - var(--layout-bottom)); }
-  /* Scope, Filter and Search stay on one scrollable row within the phone chrome budget so Search never crushes to 3 letters or overflows the page. */
-  .knowledge-bar { box-sizing: border-box; inline-size: 100%; max-inline-size: 100%; flex-wrap: nowrap; gap: 6px; padding: var(--space-1) var(--space-3); overflow-x: auto; scrollbar-width: none; }
+  /* Scope and Filter share the first row; Search takes a whole row under them, so its field is never cut at the edge. */
+  .knowledge-bar { box-sizing: border-box; inline-size: 100%; max-inline-size: 100%; flex-wrap: wrap; gap: 6px; padding: var(--space-1) var(--space-4); }
   .knowledge-bar .v2-segmented { flex: none; }
   .knowledge-bar .v2-segment { padding-inline: var(--space-2); }
   .knowledge-bar > .v2-btn { flex: none; gap: 4px; padding-inline: var(--space-2); }
-  .knowledge-search { flex: 1 0 6.5rem; inline-size: auto; min-inline-size: 6.5rem; }
+  .knowledge-search { flex: 1 1 100%; inline-size: auto; }
+  .knowledge-rows > :is(.knowledge-tiles, .knowledge-crumbs) { padding-inline: var(--space-3); }
   .knowledge-count { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
   .knowledge-tabs .v2-tab { padding-inline: var(--space-2); white-space: nowrap; }
   .knowledge-list .v2-row { min-block-size: 56px; }
