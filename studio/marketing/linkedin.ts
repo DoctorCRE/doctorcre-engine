@@ -100,20 +100,24 @@ export function classifyBrowserError(
 		return "page_changed";
 	if (!(error instanceof Error)) return "chrome_unavailable";
 	const failure: ChromeFailure = error;
-	const text = `${failure.message}\n${String(failure.stderr ?? "")}`;
+	if (
+		failure.killed === true ||
+		failure.signal === "SIGTERM" ||
+		failure.code === "ETIMEDOUT"
+	)
+		return "chrome_timeout";
+	// execFile's message repeats the whole command line, script text included.
+	const text =
+		typeof failure.stderr === "string" && failure.stderr.trim().length > 0
+			? failure.stderr
+			: failure.message;
 	if (
 		/Allow JavaScript from Apple Events|JavaScript through AppleScript is turned off/i.test(
 			text,
 		)
 	)
 		return "chrome_js_disabled";
-	if (
-		failure.killed ||
-		failure.signal === "SIGTERM" ||
-		failure.code === "ETIMEDOUT" ||
-		/timed out/i.test(text)
-	)
-		return "chrome_timeout";
+	if (/timed out/i.test(text)) return "chrome_timeout";
 	return "chrome_unavailable";
 }
 

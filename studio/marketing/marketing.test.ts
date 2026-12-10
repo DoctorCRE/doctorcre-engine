@@ -207,17 +207,25 @@ for (const [label, page] of Object.entries({
 	});
 }
 
-const jsDisabled = Object.assign(new Error("Command failed: osascript"), {
+const osascriptFailure = (detail: object) =>
+	Object.assign(
+		new Error(
+			'Command failed: osascript -e if message does not contain "AppleScript is turned off" and message does not contain "Allow JavaScript from Apple Events" then error message',
+		),
+		detail,
+	);
+const jsDisabled = osascriptFailure({
 	code: 1,
 	stderr:
 		"execution error: Google Chrome got an error: Executing JavaScript through AppleScript is turned off. To turn it on, from the menu bar, go to View > Developer > Allow JavaScript from Apple Events. (12)",
 });
-const timedOut = Object.assign(new Error("Command failed: osascript"), {
+const timedOut = osascriptFailure({
 	killed: true,
 	signal: "SIGTERM",
 	code: null,
+	stderr: "",
 });
-const notRunning = Object.assign(new Error("Command failed: osascript"), {
+const notRunning = osascriptFailure({
 	code: 1,
 	stderr: "execution error: Chrome is not open (-2700)",
 });
@@ -226,7 +234,10 @@ test("browser failures name what went wrong in Chrome", () => {
 	assert.equal(classifyBrowserError(jsDisabled), "chrome_js_disabled");
 	assert.equal(
 		classifyBrowserError(
-			new Error("Executing JavaScript through AppleScript is turned off."),
+			Object.assign(
+				new Error("Executing JavaScript through AppleScript is turned off."),
+				{ stderr: " " },
+			),
 		),
 		"chrome_js_disabled",
 	);
