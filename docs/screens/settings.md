@@ -4,7 +4,7 @@ Settings is where a partner changes how the app works for them. It opens from th
 
 ## Layout
 
-The header says Settings. The band holds a link to each section, and lists only the sections this sign-in shows. The sections sit in one calm column 720px wide in the middle of the page, each under its heading with a hairline between them. Each setting is one row: its name and a short hint on the left, its control on the right.
+The header says Settings and holds a link to each section on the title row, listing only the sections this sign-in shows. The sections sit in one calm column 720px wide in the middle of the page, each under its heading with a hairline between them. Each setting is one row: its name and a short hint on the left, its control on the right.
 
 The sections are App status, General, Notifications, Contract-date warnings, Morning phone summary, Sign-ins, Claude connections, Phone alerts and, when Doc is linked, the Doc sections.
 
@@ -18,4 +18,4 @@ General has a Single-key shortcuts switch. It is on by default. Off, single lett
 
 ## Phone
 
-On a phone the column fills the width inside the side gutters, the section links slide sideways in the band, every control is at least 44px tall and nothing scrolls sideways.
+On a phone the column fills the width inside the side gutters, the section links take a full scrolling line under the title, every control is at least 44px tall and nothing scrolls sideways.
