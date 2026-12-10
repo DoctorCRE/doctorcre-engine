@@ -3,7 +3,7 @@ import { selectDocRecord, pageDocContext } from './doc-context.js';
 import { createLiveClient } from "./live-client.js";
 import { resolveDealroomBoot } from "./boot-mode.js";
 import { mountPrefs } from "./shell.js";
-import { formatCalendarDate } from "./visual-system.js";
+import { formatCalendarDate, weekdayName } from "./visual-system.js";
 import { mountAutoRefresh, mountLiveRefresh, updatedLabel } from "./auto-refresh.mjs";
 import { mountLiveRefresh as subscribeLive } from "./ui-live-channel.generated.js";
 import { icon, pane, popover, sheet, tag } from "./ui-primitives.generated.js";
@@ -258,7 +258,8 @@ function askSuggestion(day, entry) {
   const rows = dayRows(day);
   if (!rows.length) return "What should I follow up on this day?";
   if (rows.every(row => row.type === "date")) return "What needs to happen before these dates?";
-  return day === view.today ? "Prep me for today's meetings" : "Prep me for this day's meetings";
+  const weekday = day === view.today ? "today" : weekdayName(day);
+  return `Prep me for ${weekday}'s meetings`;
 }
 
 /** Doc reads the day or event the question came from, so the question carries it. */

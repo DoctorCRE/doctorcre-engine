@@ -67,6 +67,7 @@ label.setting-row { cursor: pointer; }
 .setting-text { display: grid; gap: 2px; flex: 1 1 12rem; min-inline-size: 0; }
 .setting-name { color: var(--fg-1); font-weight: var(--font-weight-medium); }
 .setting-hint { color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); }
+#phonePush .setting-row > .v2-btn { margin-inline-start: auto; }
 
 /* Every text field and menu is the v2 field: raised fill, ring edge, focus ring in place of the edge. */
 .settings :is(input:not([type="checkbox"], [type="radio"], [type="file"]), select, textarea) {

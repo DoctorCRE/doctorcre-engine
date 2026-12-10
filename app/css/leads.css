@@ -32,6 +32,7 @@
 .leads-filter-panel .v2-field { inline-size: 100%; color: var(--fg-1); font-size: var(--font-size-body); }
 .leads-status { display: flex; align-items: center; gap: var(--space-2); min-inline-size: 0; }
 .leads-status > :not([hidden]) + :not([hidden])::before { content: "·" / ""; margin-inline-end: var(--space-2); color: var(--fg-3); }
+.leads-status > #showNurture { padding-inline-end: 0; }
 #leadBoardError, #stageError, #leadDetailRecovery {
   margin: var(--space-2) var(--space-5);
   padding: var(--space-2) var(--space-3);
@@ -141,6 +142,9 @@
 #marketCounts .v2-btn { flex: none; max-inline-size: 100%; }
 #marketCounts .v2-btn > span:first-child { min-inline-size: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #marketCounts .empty { color: var(--fg-3); font-size: var(--font-size-small); }
+@media (min-width: 761px) and (pointer: fine), (min-width: 1024px) {
+  #moreMarkets[aria-expanded="false"] { translate: calc(-1 * (var(--market-remainder, 0px) + var(--space-2))); }
+}
 #territoryMapFrame { position: relative; display: grid; flex: 1 0 100%; grid-template-areas: "map" "legend"; grid-template-columns: minmax(0, 1fr); }
 #territoryMapFrame:not(:has(#territoryMap:not([hidden]))) { display: none; }
 #territoryMap { --map-border: var(--fg-3); position: relative; grid-area: map; block-size: calc(clamp(9rem, 24dvh, 16rem) - var(--space-2)); overflow: hidden; border-radius: var(--radius-2); background-color: var(--bg-app); }
@@ -317,19 +321,18 @@
   :root:has(> .leads-body) { scroll-padding-block: calc(52px + var(--space-2)) calc(var(--layout-bottom) + var(--space-2)); }
   .leads-body #appToolsSlot { max-block-size: none; }
   #leadPaneToggle, .leads-body #appToolsSlot #leadView { display: none; }
-  /* The owner names share a row above search and its actions. */
-  .leads-body #appToolsSlot > .leads-band { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: var(--space-1); padding-block: var(--space-1); }
-  .leads-body #appToolsSlot #ownerScope { grid-area: 1 / 1 / 2 / 5; justify-self: start; max-inline-size: 100%; overflow-x: auto; scrollbar-width: none; }
-  .leads-search { grid-area: 2 / 2; min-inline-size: 0; }
-  #leadFilter { grid-area: 2 / 3; }
-  #showInquiries { grid-area: 2 / 4; }
-  #quietFilter { grid-area: 2 / 1; }
+  .leads-body #appToolsSlot > .leads-band { display: grid; grid-template-columns: minmax(140px, 1fr) auto auto; align-items: center; gap: var(--space-1); padding-block: var(--space-1); }
+  .leads-body #appToolsSlot #ownerScope { grid-area: 1 / 1 / 2 / -1; justify-self: start; max-inline-size: 100%; }
+  .leads-search { grid-area: 2 / 1; }
+  #leadFilter { grid-area: 2 / 2; }
+  #showInquiries { grid-area: 2 / 3; }
+  #quietFilter { grid-area: 3 / 1; justify-self: start; }
   @media (max-width: 360px) {
     .leads-body #appToolsSlot #leadSearch { padding-inline-start: var(--space-1); }
     .leads-search > .v2-icon { display: none; }
   }
-  #leadCount { grid-area: 3 / 4; justify-self: end; margin-inline-start: 0; }
-  .leads-body #appToolsSlot #leadChips:not(:empty) { grid-area: 3 / 1 / 4 / 4; }
+  #leadCount { grid-area: 3 / 2 / 4 / -1; justify-self: end; margin-inline-start: 0; }
+  .leads-body #appToolsSlot #leadChips:not(:empty) { grid-area: 4 / 1 / 5 / -1; }
   .leads-body #appToolsSlot #leadSearch { inline-size: 100%; block-size: 44px; }
   #ownerScope .v2-segment, #quietFilter, #leadFilter, #showInquiries, .leads-header-actions .v2-btn { min-block-size: 44px; padding-inline: var(--space-2); }
   :is(#quietFilter, #leadFilter, #showInquiries).v2-btn { padding-inline: var(--space-1); }

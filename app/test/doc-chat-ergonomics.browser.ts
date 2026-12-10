@@ -369,6 +369,16 @@ test("A phone selection in an answer offers the quote chip inside the screen", a
   await expect(page.getByLabel("Question for Doc")).toHaveValue("> Two example deals are open.\n\n");
 });
 
+test("opening a chat with a tall latest turn shows the start of that turn", async (t) => {
+  const question = "What happened with the example lease?";
+  const answer = Array(65).fill("Example lease review detail.").join("\n");
+  const { page } = await docPage(t, { turns: () => [...baseTurns, answered(3, question, answer)] });
+  const pane = await page.locator(".doc-chat__scroll").boundingBox();
+  const latest = await turn(page, question).boundingBox();
+  assert.ok(pane && latest && latest.height > pane.height);
+  assert.ok(latest.y >= pane.y && latest.y <= pane.y + 24, "the latest question begins inside the reading pane");
+});
+
 test("Jump to latest shows while an answer arrives off screen and after it lands unseen", async (t) => {
   let done = false;
   const pending = working(13, "Example question 13?");

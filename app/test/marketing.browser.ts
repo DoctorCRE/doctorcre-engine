@@ -1673,7 +1673,7 @@ test("a phone reveals the partner from the address within the switcher strip", a
   );
 });
 
-test("a phone agenda shows two opening lines for posts without an image", async (t) => {
+test("a phone agenda shows one opening line with or without an image", async (t) => {
   const engine = controlRoomEngine();
   const page = await openMarketing(t, viewports[1], engine, "");
   const tile = calendar(page).locator(`[data-post-card="${id(7)}"]`);
@@ -1682,13 +1682,19 @@ test("a phone agenda shows two opening lines for posts without an image", async 
   assert.equal(await words.isVisible(), true);
   assert.match((await words.textContent()) ?? "", /^Example post 7/);
   assert.equal(
-    await words.evaluate((node) => node.clientHeight <= 2 * parseFloat(getComputedStyle(node).lineHeight) + 1),
+    await words.evaluate((node) => node.clientHeight <= parseFloat(getComputedStyle(node).lineHeight) + 1),
     true,
   );
   const image = calendar(page).locator(`[data-post-card="${id(6)}"]`);
   await image.locator("img.marketing-thumb").waitFor();
   await image.waitFor();
   assert.equal(await image.locator(".marketing-tile-words").count(), 0);
+  const imageCaption = image.locator(".marketing-image-caption");
+  assert.match((await imageCaption.textContent()) ?? "", /^Example post 6/);
+  assert.equal(
+    await imageCaption.evaluate((node) => getComputedStyle(node).clipPath === "none" && node.clientHeight > 1),
+    true,
+  );
 });
 
 test("unusable address values are rewritten once and the partner switcher stays while a week loads", async (t) => {
@@ -2463,6 +2469,9 @@ for (const layout of viewports)
     const engine = freshEngine();
     engine.posts = [reelPost(4)];
     const page = await openMarketing(t, layout, engine);
+    await queueRow(page, /Example Reel 4/)
+      .locator(".marketing-thumb.is-video svg")
+      .waitFor();
     await queueRow(page, /Example Reel 4/).click();
     const video = detail(page).locator("video[controls][playsinline]");
     await video.waitFor({ state: "attached" });

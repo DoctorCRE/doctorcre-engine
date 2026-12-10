@@ -813,7 +813,9 @@ function RevisionRows({
                 </span>
               )}
               <span>{revisionLabel(row)}</span>
-              <span>{row.last_checked_on ? `Checked ${reviewDate(row.last_checked_on, today)}` : "Never checked"}</span>
+              <span>
+                {row.last_checked_on ? `Last checked ${reviewDate(row.last_checked_on, today)}` : "Never checked"}
+              </span>
             </span>
           </button>
         </li>
@@ -1465,7 +1467,9 @@ function RevisionReview({
               </p>
               {shown.stale_reasons.length > 0 && (
                 <p className="v2-tag knowledge-due" data-status="warn">
-                  {shown.last_checked_on ? `Checked ${knowledgeDate(shown.last_checked_on)} · ` : "Never checked · "}
+                  {shown.last_checked_on
+                    ? `Last checked ${knowledgeDate(shown.last_checked_on)} · `
+                    : "Never checked · "}
                   {staleText(shown.stale_reasons, shown.due_on, today)}
                 </p>
               )}

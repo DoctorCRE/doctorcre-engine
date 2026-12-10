@@ -836,6 +836,7 @@ for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[390,844,tr
   await t.test('Updated and its refresh target clear the bottom menu',async()=>{
    const status=await page.locator('#appStatusLine').boundingBox();
    assert.ok(status.y+status.height<=nav.y,`Updated ends ${status.y+status.height-nav.y}px below the menu top`);
+   assert.ok(nav.y-status.y-status.height<=1,'the status line sits flush above the bottom menu');
    const refresh=await page.locator('#appStatusLine :is(.app-status-refresh, #appSyncRefresh):not([hidden])').first().boundingBox();
    assert.ok(refresh.y+refresh.height<=nav.y,`Refresh target ends ${refresh.y+refresh.height-nav.y}px below the menu top`);
    assert.ok(await page.evaluate(()=>document.documentElement.scrollHeight<=innerHeight),'the Timeline phone page rests without a sliced footer');

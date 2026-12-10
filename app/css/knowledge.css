@@ -208,6 +208,11 @@ body:has(#main.knowledge) #appActionsSlot { flex: 1; margin: 0; }
   #main.knowledge .playbook-lanes { grid-template-columns: repeat(8, minmax(11rem, 1fr)); min-inline-size: calc(8 * 11rem + 2 * var(--space-4)); }
 }
 
+@media (max-width: 760px) {
+  .knowledge-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .knowledge-tile { min-block-size: 0; padding: var(--space-2); }
+}
+
 /* A touch screen gives every link on the page, a step's template among them, a whole fingertip. */
 @media (pointer: coarse) {
   #main.knowledge a { display: inline-flex; align-items: center; min-block-size: var(--touch); min-inline-size: var(--touch); }

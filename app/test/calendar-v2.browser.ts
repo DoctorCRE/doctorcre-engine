@@ -228,6 +228,7 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
       await expect(pane.getByRole("button", { name: "Add critical date" })).toBeVisible();
       await expect(pane.getByRole("group", { name: "Record view" })).toHaveCount(0);
       const ask = pane.getByRole("form", { name: "Ask Doc" });
+      await expect(ask.getByRole("button", { name: "Prep me for Tuesday's meetings" })).toBeVisible();
       const [details, askBox] = await Promise.all([pane.locator(".v2-pane-body").boundingBox(), ask.boundingBox()]);
       assert.ok(details && askBox && askBox.y >= details.y + details.height - 1, "Ask Doc sits under the day");
       const [addDate, composer] = await Promise.all([

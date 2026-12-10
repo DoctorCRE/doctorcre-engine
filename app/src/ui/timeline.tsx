@@ -1454,7 +1454,7 @@ export function Timeline({
                             data-state={group.signing.recorded ? "confirmed" : "expected"}
                           />
                           <span className="timeline-signing-date">
-                            {group.signing.recorded ? "" : "est. "}
+                            {group.signing.recorded ? "" : "Est. "}
                             {shortDate(dayOf(group.signing.day), yearOf(now))}
                           </span>
                         </span>

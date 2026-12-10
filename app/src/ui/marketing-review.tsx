@@ -138,10 +138,17 @@ export function Thumbnail({ post }: { post: QueuePost }) {
           alt=""
           loading="lazy"
         />
-        <span className="sr-only">{caption}</span>
+        <span className="sr-only marketing-image-caption">{caption}</span>
       </>
     );
   const [first] = post.media;
+  if (post.media.some(isVideo))
+    return (
+      <span className="marketing-thumb is-video">
+        {glyph("M8 5l12 7-12 7z")}
+        <span className="sr-only">Video. {caption}</span>
+      </span>
+    );
   return (
     <span className="marketing-thumb is-text">
       <span className="marketing-thumb-words">{caption}</span>

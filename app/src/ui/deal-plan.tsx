@@ -983,7 +983,7 @@ function PlanScreen(props: Inputs) {
                     {item.deal && <small>{item.deal}</small>}
                   </span>
                   <small>
-                    {item.expected ? "est. " : ""}
+                    {item.expected ? (board ? "Est. " : "est. ") : ""}
                     {dayText(item.day, today)}
                   </small>
                 </button>

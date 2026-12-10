@@ -97,6 +97,8 @@ for (const [width, height] of [
         await expect(first).toHaveAttribute("aria-pressed", "true");
         const sheet = page.getByRole("dialog", { name: "Confirm the signed lease" });
         await expect(sheet).toBeVisible();
+        await expect(sheet.locator(".home-focus-context")).toHaveText(overdue.context_label);
+        await expect(sheet.locator(".v2-pane-facts").getByText("Deal", { exact: true })).toHaveCount(0);
         await expect(sheet.getByRole("button", { name: "Mark done", exact: true })).toBeVisible();
         await sheet.evaluate((el) =>
           Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished.catch(() => null))),

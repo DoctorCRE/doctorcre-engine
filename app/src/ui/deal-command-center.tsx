@@ -174,9 +174,7 @@ function Stand({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts
     <section className="dcc-panel dcc-stand" aria-labelledby="dcc-stand-heading">
       <div>
         <div className="dcc-stand-head">
-          <h2 id="dcc-stand-heading" className="dcc-caption">
-            Where we stand
-          </h2>
+          <h2 id="dcc-stand-heading">Where we stand</h2>
           {updated && <span className="dcc-caption dcc-fresh">{updated}</span>}
           {vitals.length > 0 && (
             <dl className="dcc-vitals">
@@ -254,7 +252,7 @@ function Stand({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts
               <Icon name="clock" />
               <span className="dcc-court-copy">
                 Waiting on <b>{waitingOn.name}</b>
-                {waitingText && <span className="dcc-court-why"> · {waitingText}</span>}
+                {waitingText && <span className="dcc-court-why"> ·&nbsp;{waitingText}</span>}
               </span>
             </span>
           )}

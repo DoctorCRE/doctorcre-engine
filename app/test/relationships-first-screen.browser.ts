@@ -137,6 +137,20 @@ for (const [width, height] of [
     assert.ok(well && well.y <= 112, `the map starts near the top, not at ${well?.y}px`);
     assert.ok(well && well.y + well.height <= height, "the map ends on screen");
     assert.ok((await bottom(page, "#networkLegend")) <= height, "the legend sits on screen");
+    await map.locator(".rel-node-card").first().click();
+    const selectedName = map.locator(".is-selected .rel-node-name");
+    await selectedName.waitFor();
+    const selectedSize = await selectedName.evaluate((node) => {
+      const group = node.closest<SVGGElement>(".rel-node");
+      return parseFloat(getComputedStyle(node).fontSize) * (group?.getScreenCTM()?.a ?? 0);
+    });
+    assert.ok(selectedSize >= 12.5, `selected map labels render at ${selectedSize}px`);
+    const selectedCard = await map.locator(".is-selected .rel-node-card").boundingBox();
+    const canvas = await page.locator("#networkCanvas").boundingBox();
+    assert.ok(selectedCard && canvas && selectedCard.x >= canvas.x && selectedCard.y >= canvas.y);
+    assert.ok(selectedCard.x + selectedCard.width <= canvas.x + canvas.width);
+    assert.ok(selectedCard.y + selectedCard.height <= canvas.y + canvas.height);
+    await page.keyboard.press("Escape");
     await page.locator("#networkFilter").click();
     const clipped = await page.evaluate(() => {
       const ruler = document.createElement("canvas").getContext("2d");

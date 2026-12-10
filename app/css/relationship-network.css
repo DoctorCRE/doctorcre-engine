@@ -70,6 +70,7 @@
 .rel-canvas { grid-column: 1 / -1; min-block-size: 0; min-inline-size: 0; overflow: auto; padding: var(--space-3); scrollbar-width: none; touch-action: pan-x pan-y; }
 .rel-canvas svg { display: block; inline-size: 100%; block-size: auto; }
 .rel-canvas svg[data-fitted="true"] { block-size: 100%; }
+.rel-pan-space { inline-size: max-content; }
 .rel-legend { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); padding: var(--space-2) var(--space-3); color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); }
 .rel-legend li { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .rel-more { align-self: center; margin: var(--space-1) var(--space-3); }

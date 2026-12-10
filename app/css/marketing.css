@@ -39,7 +39,6 @@
 #appToolsSlot > .marketing-band { flex: 1; flex-wrap: nowrap; gap: var(--space-2); }
 fieldset:is(.v2-segmented, .marketing-stepper) { min-inline-size: 0; margin: 0; border: 0; }
 #appToolsSlot .marketing-stepper > button:first-of-type { margin-inline-start: -6px; }
-.marketing-quick.v2-btn:not([aria-pressed="true"]) { box-shadow: inset 0 0 0 1px var(--line-2); }
 .marketing-stepper { display: flex; padding: 0; flex: none; align-items: center; gap: 2px; }
 .marketing-week-label { min-inline-size: 104px; text-align: center; font-weight: var(--font-weight-medium); white-space: nowrap; }
 .marketing-scope { flex: 0 1 auto; min-inline-size: 0; overflow-x: auto; scrollbar-width: none; }
@@ -57,7 +56,8 @@ fieldset:is(.v2-segmented, .marketing-stepper) { min-inline-size: 0; margin: 0; 
 #appToolsSlot > .marketing-band.is-compact { gap: var(--space-1); }
 .marketing-band.is-compact .v2-segment { padding-inline: var(--space-1); }
 .marketing-menu-label { margin: 0; padding: var(--space-2) var(--space-2) var(--space-1); color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); }
-#marketingStatus { display: flex; gap: var(--space-3); margin-inline-start: auto; }
+#marketingStatus { display: flex; gap: var(--space-2); margin-inline-start: auto; }
+#marketingStatus > span + span::before { content: "·" / ""; margin-inline-end: var(--space-2); }
 
 /* Content fills the sheet; each tab scrolls inside itself, so the page never does on a computer. */
 .app-layout-main:has(> #main.marketing) { display: flex; flex-direction: column; padding: 0; }
@@ -138,6 +138,9 @@ fieldset:is(.v2-segmented, .marketing-stepper) { min-inline-size: 0; margin: 0; 
 .marketing-row > .marketing-thumb { grid-row: 1 / span 3; inline-size: 48px; }
 /* A 48px face is too small to read, so its words stay for screen readers and the fill shows only the format. */
 .marketing-thumb.is-text { position: relative; }
+.marketing-thumb.is-video { display: grid; place-items: center; }
+.marketing-thumb.is-video .v2-icon { inline-size: 20px; block-size: 20px; color: var(--fg-2); }
+.marketing-tile .marketing-image-caption { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .marketing-row .marketing-thumb.is-text { justify-content: flex-end; padding: var(--space-1); }
 .marketing-row .marketing-thumb-words { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
 .marketing-row-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: var(--fg-2); }
@@ -463,10 +466,10 @@ dialog.marketing-sheet { grid-template-rows: minmax(0, 1fr); }
   .marketing-tile .marketing-thumb.is-text { justify-content: flex-end; padding: var(--space-1); }
   .marketing-tile .marketing-thumb-words { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
   .marketing-tile .v2-card-meta { justify-content: flex-start; }
-  .marketing-tile.v2-card:has(> .marketing-tile-words) { align-items: start; row-gap: 2px; }
-  .marketing-tile:has(> .marketing-tile-words) > .marketing-thumb { grid-row: 1 / -1; }
-  .marketing-tile-words { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); overflow-wrap: anywhere; }
-  .marketing-tile:has(> .marketing-tile-words) .v2-card-meta { margin-block-start: var(--space-1); }
+  .marketing-tile.v2-card { align-items: start; row-gap: 2px; }
+  .marketing-tile > .marketing-thumb { grid-row: 1 / -1; }
+  .marketing-tile :is(.marketing-tile-words, .marketing-image-caption) { position: static; display: block; grid-column: 2; inline-size: auto; block-size: auto; margin: 0; overflow: hidden; clip: auto; clip-path: none; color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); text-overflow: ellipsis; white-space: nowrap; }
+  .marketing-tile .v2-card-meta { margin-block-start: var(--space-1); }
   .marketing-scroll, .marketing-scorecard { overflow: visible; padding: var(--space-3) 0; }
   .marketing-toolbar { padding-inline: 0; }
   .marketing-notice { margin-inline: 0; }

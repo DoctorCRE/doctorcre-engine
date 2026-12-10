@@ -318,6 +318,11 @@
 #boardTimelineTools .timeline-tools { height: auto; gap: var(--space-2); padding-inline: 0; }
 #boardTimelineTools .timeline-tools svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; }
 #boardTimelineTools .timeline-tools button { padding-inline: 6px; }
+.board-toolbar:has(#boardTimelineTools:not([hidden])) #dealsBoardControls .v2-segment {
+  min-block-size: var(--touch);
+  font-size: var(--font-size-small);
+}
+.board-toolbar:has(#boardTimelineTools:not([hidden])) #dealsBoardControls > .v2-segmented { padding-block: 0; }
 /* Sort is a hairline menu field with the app's own chevron; Week and Month sit in one segmented control. */
 #boardTimelineTools .timeline-filters select {
   appearance: none;
@@ -330,15 +335,18 @@
   cursor: pointer;
 }
 #boardTimelineTools .timeline-filters select:hover { border-color: var(--fg-3); }
-#boardTimelineTools .timeline-zoom { gap: 2px; padding: 2px; border-radius: var(--radius-2); background-color: var(--fill); }
-#boardTimelineTools .timeline-zoom button { height: auto; min-block-size: calc(var(--touch) - 4px); border-radius: var(--radius-1); }
+#boardTimelineTools .timeline-zoom { gap: 2px; padding: 0 2px; border-radius: var(--radius-2); background-color: var(--fill); }
+#boardTimelineTools .timeline-zoom button { min-block-size: var(--touch); border-radius: var(--radius-1); }
 #boardTimelineTools .timeline-zoom [aria-pressed="true"] { background-color: var(--bg-thumb); }
-@media (max-width: 760px), (pointer: coarse) {
-  #boardTimelineTools .timeline-zoom button { min-block-size: var(--touch); }
-}
 @media (max-width: 760px) {
-  /* Leave room for the toolbar, legend and refresh target above the bottom menu. */
-  #boardTimeline:not([hidden]) { height: max(320px, calc(100dvh - var(--layout-bottom, 56px) - 256px - var(--space-3))); }
+  body:not(.workspace-open) #appLayout > #appSheet:has(#boardTimeline:not([hidden])) {
+    block-size: calc(100dvh - var(--layout-bottom) - 1px);
+    grid-template-rows: var(--topbar-height) auto minmax(320px, 1fr) 45px;
+  }
+  #boardTimeline:not([hidden]) { flex: 1; height: auto; min-height: 0; }
+}
+body:not(.workspace-open) :is(#appMainSlot, #main, .pipeline-layout):has(#boardTimeline:not([hidden])) {
+  display: flex; flex: 1; flex-direction: column; align-items: stretch; min-height: 0;
 }
 #workspace-plan .timeline :is(.timeline-name, .timeline-label, .timeline-bar, .timeline-date-mark) { min-height: 0; min-width: 0; }
 
@@ -348,9 +356,6 @@
   #appTopbar .board-toolbar:has(#boardTimelineTools:not([hidden])) .chip { padding-inline: 6px; }
   #appTopbar #boardTimelineTools select { width: auto; min-width: 132px; }
   body:not(.workspace-open) .app-layout-main:has(#boardTimeline:not([hidden])) { padding-block: 8px var(--space-1); }
-  body:not(.workspace-open) :is(#appMainSlot, #main, .pipeline-layout):has(#boardTimeline:not([hidden])) {
-    display: flex; flex: 1; flex-direction: column; align-items: stretch; min-height: 0;
-  }
   .pipeline-layout:has(#boardTimeline:not([hidden])) { margin-top: 0; }
   #boardTimeline:not([hidden]) { flex: 1; height: auto; min-height: 0; }
 }

@@ -1798,15 +1798,17 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
   function foldMarkets() {
     const strip = $("marketCounts"), more = $("moreMarkets");
     const open = more.getAttribute("aria-expanded") === "true";
-    const bottom = strip.getBoundingClientRect().bottom;
+    const bounds = strip.getBoundingClientRect();
     const chips = [...strip.querySelectorAll("[data-market]")];
     for (const chip of chips) {
-      chip.inert = !open && chip.getBoundingClientRect().top >= bottom;
+      chip.inert = !open && chip.getBoundingClientRect().top >= bounds.bottom;
       // The native tip, as Calendar's chips use, names a truncated market in full.
       const name = chip.firstElementChild;
       chip.title = name.scrollWidth > name.clientWidth ? chip.dataset.market : "";
     }
     const folded = chips.filter(chip => chip.inert).length;
+    const lastVisible = chips.findLast(chip => !chip.inert);
+    more.style.setProperty("--market-remainder", lastVisible ? `${bounds.right - lastVisible.getBoundingClientRect().right}px` : "0px");
     more.hidden = !open && !folded;
     more.textContent = open ? "Fewer" : `+${folded}`;
     if (open || folded) more.setAttribute("aria-label", open ? "Show fewer markets" : `Show ${folded} more markets`);

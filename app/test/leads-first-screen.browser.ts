@@ -368,6 +368,14 @@ test("Leads becomes a grouped list with large targets at 390x844", async (t) => 
   const quiet = await page.locator("#quietFilter").boundingBox();
   const count = await page.locator("#leadCount").boundingBox();
   assert.ok(quiet && count && quiet.x + quiet.width + 24 <= count.x, "the quiet filter has room beside the count");
+  const [search, filter, inquiries] = await Promise.all(
+    ["#leadSearch", "#leadFilter", "#showInquiries"].map((selector) => page.locator(selector).boundingBox()),
+  );
+  assert.ok(search && filter && inquiries);
+  assert.ok(search.width >= 140 && search.x >= 8, "Search has at least 140px inside the gutter");
+  assert.equal(search.y, filter.y, "Search and Filter share a row");
+  assert.equal(search.y, inquiries.y, "Inquiries shares the search row");
+  assert.ok(quiet.y >= search.y + search.height && inquiries.x + inquiries.width <= 382);
   await page.locator("#leadBoard .lead-row .lead-open").first().click();
   const sheet = await page.locator("#leadDetail").evaluate((dialog) => ({
     modal: dialog.matches(":modal"),

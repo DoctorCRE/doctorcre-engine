@@ -2142,7 +2142,7 @@ function Inbox({
   }
   function renderMoveFocus(move: HomeMove) {
     const item = move.kind === "item" ? move.item : null;
-    const record = moveRecord(move, today, phone ? move.title : move.record);
+    const record = moveRecord(move, today, move.record);
     const activeItem = item && reviewing && cardKey(item) === cardKey(reviewing) ? item : null;
     return (
       <MoveFocus

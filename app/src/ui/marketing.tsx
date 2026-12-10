@@ -660,7 +660,7 @@ function QueueTools({
   return (
     <>
       <button
-        className="v2-btn v2-btn--quiet marketing-quick"
+        className="v2-btn v2-btn--ghost"
         type="button"
         aria-pressed={queueFocus === "review"}
         onClick={() => setQueueFocus(queueFocus === "review" ? "all" : "review")}

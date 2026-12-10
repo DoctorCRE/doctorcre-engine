@@ -9,7 +9,7 @@ import type {
 import { dayOf, shortDate, yearOf } from "./timeline-scale.ts";
 
 export const PHASES = {
-  pending: "Prospective Client",
+  pending: "Prospects",
   research: "Research",
   site_selection: "Site Selection",
   negotiation: "Negotiating",

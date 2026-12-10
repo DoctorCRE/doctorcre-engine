@@ -1100,6 +1100,16 @@ for (const [width, theme] of [
     assert.deepEqual(await due.locator(".v2-tag").allTextContents(), ["Overdue · Dec 2", "Overdue · Dec 5"]);
 
     if (width === 390) {
+      const [one, two, three] = await tiles.evaluateAll((nodes) =>
+        nodes.map((node) => ({ x: node.getBoundingClientRect().x, y: node.getBoundingClientRect().y })),
+      );
+      assert.ok(one && two && three && one.y === two.y && one.x < two.x && one.x === three.x && one.y < three.y);
+      const dueHeading = await due.getByRole("heading", { name: "Needs review 2" }).boundingBox();
+      const nav = await page.locator(".app-phone-navigation").boundingBox();
+      assert.ok(
+        dueHeading && nav && dueHeading.y + dueHeading.height <= nav.y,
+        "Needs review clears the bottom navigation",
+      );
       await assertCountBesideSearch();
       await page.getByRole("button", { name: "Needs review" }).click();
       await rows.first().waitFor();

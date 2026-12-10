@@ -381,6 +381,7 @@ body:has(.doc-chat-page) .app-layout-tabbar:has(#docBand > .doc-chat__toolbar > 
 .doc-chat__lead-jobs { display: flex; flex-direction: column; gap: var(--space-3); min-inline-size: 0; overflow-wrap: anywhere; }
 .doc-chat__lead-jobs :is(h2, h3, p) { margin: 0; }
 .doc-chat__lead-jobs h3 { font-size: inherit; }
+.doc-chat__job-queue > li > p { text-wrap: pretty; }
 .doc-chat__lead-jobs :is(form, label) { display: grid; gap: var(--space-2); }
 .doc-chat__jobs-head { display: flex; align-items: center; gap: var(--space-2); }
 .doc-chat__jobs-head h2 { font-size: var(--font-size-body); font-weight: var(--font-weight-medium); }

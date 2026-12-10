@@ -535,12 +535,36 @@ export function mountRelationshipNetwork({
       empty: "No deals with people on them",
     };
   };
-  const graphViewBox = (selected, width, height, heights) => {
-    const centerX = selected ? selected.x + NODE_WIDTH / 2 : width / 2;
-    const centerY = selected ? selected.y + heights.get(focus) / 2 : height / 2;
-    const halfWidth = Math.max(centerX, width - centerX);
-    const halfHeight = Math.max(centerY, height - centerY);
-    return `${centerX - halfWidth} ${centerY - halfHeight} ${2 * halfWidth} ${2 * halfHeight}`;
+  const centerSelection = (canvas, drawing) => {
+    const selected = drawing.querySelector(".is-selected > .rel-node-card");
+    if (!selected) return;
+    const { width, height } = drawing.getBoundingClientRect();
+    drawing.style.inlineSize = `${width}px`;
+    drawing.style.blockSize = `${height}px`;
+    const scrollSpace = el("div", { class: "rel-pan-space" });
+    scrollSpace.style.padding = `${canvas.clientHeight / 2}px ${canvas.clientWidth / 2}px`;
+    drawing.replaceWith(scrollSpace);
+    scrollSpace.append(drawing);
+
+    const nearby = [...drawing.querySelectorAll(".is-near > .rel-node-card")];
+    const rects = [selected, ...nearby].map((card) => card.getBoundingClientRect());
+    const card = rects[0];
+    const bounds = canvas.getBoundingClientRect();
+    const left = Math.min(...rects.map((rect) => rect.left));
+    const right = Math.max(...rects.map((rect) => rect.right));
+    const top = Math.min(...rects.map((rect) => rect.top));
+    const bottom = Math.max(...rects.map((rect) => rect.bottom));
+    const centerX = (card.left + card.right - canvas.clientWidth) / 2;
+    const visibleX = right - left <= canvas.clientWidth
+      ? Math.max(right - canvas.clientWidth, Math.min(centerX, left))
+      : centerX;
+    const visibleY = bottom - top <= canvas.clientHeight
+      ? (top + bottom - canvas.clientHeight) / 2
+      : (card.top + card.bottom - canvas.clientHeight) / 2;
+    canvas.scrollTo({
+      left: canvas.scrollLeft + visibleX - bounds.left,
+      top: canvas.scrollTop + visibleY - bounds.top,
+    });
   };
   const drawGraph = (key, computed) => {
     const canvas = $("networkCanvas");
@@ -565,13 +589,11 @@ export function mountRelationshipNetwork({
       : Math.max(NODE_HEIGHT + 48, Math.ceil(graph.nodes.length / cols) * ROW_STEP + 24);
     const width = elk ? Math.max(paneWidth, elk.width) : paneWidth;
     const { visiblePositions, draggedIds } = mergeVisiblePositions({ nodes: graph.nodes, cols, width, positions, elk });
-    const selected = view === "map" && zoom === 1 && detail.open && !phone.matches ? visiblePositions.get(focus) : null;
-    const viewBox = graphViewBox(selected, width, height, heights);
     const lines = buildGraphLines({ edges: graph.edges, visiblePositions, elkRoutes: elk?.routes, draggedIds, viewNodes: drawn.viewNodes, cardHeight, svg });
     const nodes = buildGraphNodes({ nodes: graph.nodes, visiblePositions, heights, svg, el });
     canvas.replaceChildren(nodes.length
       ? svg("svg", {
-          viewBox,
+          viewBox: `0 0 ${width} ${height}`,
           preserveAspectRatio: "xMidYMid meet",
           "data-layout": elk ? drawn.name : "grid",
           ...(zoom === 1 ? { "data-fitted": "true" } : {}),
@@ -590,7 +612,7 @@ export function mountRelationshipNetwork({
         )
       : empty(drawn.empty));
     const drawing = canvas.querySelector("svg");
-    if (drawing && !selected && zoom === 1 && Math.min(canvasWidth / width, canvasHeight / height) < FIT_FLOOR) {
+    if (drawing && zoom === 1 && Math.min(canvasWidth / width, canvasHeight / height) < FIT_FLOOR) {
       drawing.style.minInlineSize = `${Math.ceil(width * FIT_FLOOR)}px`;
       drawing.style.minBlockSize = `${Math.ceil(height * FIT_FLOOR)}px`;
     }
@@ -598,6 +620,7 @@ export function mountRelationshipNetwork({
     $("networkMore").hidden = !(view === "map" && graph.edges.length > 0 && graph.nodes.length < graph.total);
     bindCanvasNodeHandlers({ canvas, visiblePositions, width, height, cardHeight, cols, positions, select, render });
     highlight();
+    if (drawing && view === "map" && zoom === 1 && detail.open && !phone.matches) centerSelection(canvas, drawing);
   };
   const requestElkLayout = (paneWidth, paneHeight, graph, type) => {
     if (!graph.nodes.length) return null;

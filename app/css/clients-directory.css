@@ -276,6 +276,7 @@ body:not([data-directory="vendors"]) #vendorTerritories { display: none; }
   .directory-page #appTabsSlot { padding-inline: 0; }
   .directory-page #appTabsSlot > .directory-tabs { flex: 1; gap: 0; padding: 0; }
   .directory-page #appTabsSlot .v2-tab { min-block-size: 44px; padding-inline: 6px; font-size: calc(var(--font-size-body) - 1px); }
+  .directory-page #appTabsSlot .v2-tab[data-tab-categories] { padding-inline: var(--space-3); }
   body[data-directory-tab="anniversaries"].directory-page #appToolsSlot { display: none; }
   /* Owner and the count, then search and Filter, then Group by under its label; each control keeps one line. */
   .directory-page #appToolsSlot > .directory-band {

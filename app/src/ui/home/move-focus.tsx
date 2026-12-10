@@ -202,13 +202,13 @@ export function MoveFocus({
     const title = surface?.querySelector(".v2-pane-title");
     const band = surface?.querySelector(".v2-pane-band--controls");
     const context = band?.querySelector(".home-focus-context");
-    if (band && !phone && move.record) {
+    if (band && move.record) {
       const label = context ?? document.createElement("span");
       label.className = "home-focus-context";
       label.textContent = move.record;
       if (!context) band.prepend(label);
     } else context?.remove();
-    const key = JSON.stringify([move.title, move.category, move.status, record.facts]);
+    const key = JSON.stringify([phone, move.title, move.category, move.status, record.facts]);
     if (!surface || !title || key === shown.current) return;
     shown.current = key;
     surface.setAttribute("aria-label", move.title);
@@ -219,7 +219,7 @@ export function MoveFocus({
     if (current && next.childElementCount) current.replaceWith(next);
     else if (current) current.remove();
     else if (next.childElementCount) title.after(next);
-  }, [phone, move.title, move.category, move.record, move.status, record.facts]);
+  }, [move.title, move.category, move.record, move.status, record.facts, phone]);
 
   const scope = record.docScope ?? scopeFrom(record.openHref);
   return (
