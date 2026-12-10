@@ -432,4 +432,4 @@ export const marketingPreviewHtml =
   "<!doctype html><style>body{margin:0;background:#f6f2ea;font:96px sans-serif}</style><h1>Demo slide</h1>";
 /** Every slide is a portrait 1080×1350 card, the size the Campaign Book draws. */
 export const marketingSlideSvg =
-  '<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1350"><rect width="1080" height="1350" fill="#3d5a73"/><text x="80" y="200" font-size="96" fill="#fff">Demo slide</text></svg>';
+  '<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1350"><rect width="1080" height="1350" fill="#3d5a73"/><text x="80" y="200" font-family="system-ui, -apple-system, sans-serif" font-size="96" fill="#fff">Demo slide</text></svg>';

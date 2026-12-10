@@ -113,11 +113,12 @@ test("the band warns for an expired account and for a missing sign-in once direc
 test("the band shows one warning: broken accounts, then LinkedIn sign-in, then a changed page, then a stale source", () => {
   const healthy = { connection: { state: "connected" as const }, publisher: { direct_from: null } };
   const expired = { connection: { state: "expired" as const }, publisher: { direct_from: null } };
-  const warn = (
+  const warning = (
     accounts: (typeof healthy | typeof expired)[] | null,
     syncNotice: "needs_sign_in" | "page_changed" | "none",
     stale: string[],
   ) => connectionWarning({ accounts, now, syncNotice, stale });
+  const warn = (...args: Parameters<typeof warning>) => warning(...args)?.label ?? null;
   const allStale = ["meta_insights", "linkedin_chrome"];
   assert.equal(warn([healthy], "none", []), null, "healthy shows nothing");
   assert.equal(warn(null, "needs_sign_in", allStale), null, "nothing shows while the accounts load");
@@ -127,4 +128,14 @@ test("the band shows one warning: broken accounts, then LinkedIn sign-in, then a
   assert.equal(warn([healthy], "page_changed", allStale), "LinkedIn sync stopped");
   assert.equal(warn([healthy], "none", ["linkedin_chrome"]), "Numbers stopped syncing");
   assert.equal(warn([], "none", ["meta_insights"]), "Numbers stopped syncing");
+  // A tight band shows these short words instead of the full warning.
+  assert.deepEqual(
+    [
+      warning([expired], "none", allStale),
+      warning([healthy], "needs_sign_in", allStale),
+      warning([healthy], "page_changed", allStale),
+      warning([healthy], "none", allStale),
+    ].map((shown) => shown?.short),
+    ["Sign-in needed", "Sync needs sign-in", "Sync stopped", "Sync stopped"],
+  );
 });

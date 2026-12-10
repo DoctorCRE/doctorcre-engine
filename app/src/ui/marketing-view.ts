@@ -1,4 +1,4 @@
-import { postFocus } from "./marketing-calendar-model.ts";
+import { isHeld, postFocus } from "./marketing-calendar-model.ts";
 
 type Owner = { id: string; slug: string | null; name: string };
 type Partner = Owner & { is_self: boolean };
@@ -88,7 +88,7 @@ function nextAutoPublish<T extends Post>(posts: T[], now: string): T | null {
   for (const post of posts)
     if (
       post.status === "scheduled" &&
-      postFocus(post) !== "held" &&
+      !isHeld(post) &&
       isAfter(post.scheduled_at, now) &&
       (!next || Date.parse(post.scheduled_at) < Date.parse(next.scheduled_at))
     )
@@ -107,7 +107,6 @@ function coverage(posts: Post[], accounts: Account[]) {
 /** The Mine status strip: posts and accounts are already the Mine-filtered queue, shared company accounts included. */
 export function mineStatus<T extends Post>({ posts, accounts, now }: { posts: T[]; accounts: Account[]; now: string }) {
   return {
-    awaiting_approval: posts.filter((post) => postFocus(post) === "review").length,
     next_auto_publish: nextAutoPublish(posts, now),
     ...coverage(posts, accounts),
   };
@@ -142,14 +141,13 @@ export function teamSnapshot({
         (top, { best }) => Math.max(top ?? best.engagement_per_view, best.engagement_per_view),
         null,
       );
-    const count = (status: string) => owned.filter((post) => post.status === status).length;
     return {
       owner_id: partner.id,
       name: partner.name,
       is_self: partner.is_self,
       awaiting_approval: owned.filter((post) => postFocus(post) === "review").length,
-      scheduled: owned.filter((post) => post.status === "scheduled" && postFocus(post) !== "held").length,
-      published: count("published"),
+      approved: owned.filter((post) => postFocus(post) === "approved").length,
+      published: owned.filter((post) => postFocus(post) === "published").length,
       next_auto_publish_at: nextAutoPublish(owned, now)?.scheduled_at ?? null,
       ...coverage(owned, ownedAccounts),
       linkedin_sync: isCompany(partner)
