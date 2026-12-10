@@ -9,6 +9,7 @@ import {
 	DEAL_TIMELINE_VERSION,
 	type DealCorrespondence,
 	type DealNoteOrigin,
+	hasThumbnail,
 	type NextDealChangeEvent,
 	type NextDealTimeline,
 } from "../../shared/deals.ts";
@@ -742,6 +743,12 @@ async function readDealTimeline(
 					}),
 			}),
 		),
+		documents: detail.documents.map((document) => ({
+			...document,
+			thumbnail_url: hasThumbnail(document.content_type)
+				? `/api/engine/documents/${encodeURIComponent(document.id)}`
+				: null,
+		})),
 		critical_dates: labeledDates,
 		checklist: workflowChecklist,
 		invoice: invoiceOf({

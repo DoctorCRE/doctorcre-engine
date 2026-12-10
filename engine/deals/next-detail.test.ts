@@ -183,6 +183,19 @@ before(async () => {
 			('${id(94)}', '${id(34)}', 100, '2025-02-02', null);
 		insert into commission_payment (id, deal_id, amount, created_at)
 		values ('${id(96)}', '${id(34)}', 100, '2020-01-01');
+		insert into document_kind (slug, label) values ('other', 'Other') on conflict do nothing;
+		insert into document (id, deal_id, kind, name, r2_key, r2_bucket, content_type, sha256, bytes, created_at)
+		select id, '${id(34)}', 'other', name, 'example/' || id, 'deal_documents', mime, repeat('a', 64), 10, '2020-01-01'::date + n
+		from (values
+			('${id(2601)}'::uuid, 'Example suite.jpg', 'IMAGE/JPEG', 0),
+			('${id(2602)}'::uuid, 'Example plan.png', 'image/png ; charset=binary', 1),
+			('${id(2603)}'::uuid, 'Example lobby.webp', 'image/webp', 2),
+			('${id(2604)}'::uuid, 'Example hall.avif', 'image/avif', 3),
+			('${id(2605)}'::uuid, 'Example map.gif', 'image/gif', 4),
+			('${id(2606)}'::uuid, 'Example logo.svg', 'image/svg+xml', 5),
+			('${id(2607)}'::uuid, 'Example terms.pdf', 'application/pdf', 6),
+			('${id(2608)}'::uuid, 'Example notes.txt', 'text/plain', 7)
+		) as file(id, name, mime, n);
 		insert into next_step (deal_id, what, resolution, created_at, done_at)
 		values ('${id(32)}', 'Example confirm terms', 'done', '2025-02-01T03:00:00Z', '2025-02-04T18:00:00Z');
 		update deal set closed_value = 1250, parking_reason = 'other', parking_note = 'Example waiting for plans'
@@ -1245,6 +1258,27 @@ test("the deal read dates each invoice from the signed lease or the purchase clo
 		assert.ok(!("error" in page));
 		assert.deepEqual(page.invoice, invoice);
 	}
+});
+
+test("the deal's documents offer a thumbnail only for raster images", async () => {
+	const page = await nextPartnerRead(connectionString, "partner_one", (tx) =>
+		readNextDealDetail(tx, id(34)),
+	);
+	assert.ok(!("error" in page));
+	const image = (n: number) => `/api/engine/documents/${id(n)}`;
+	assert.deepEqual(
+		page.documents.map(({ id, thumbnail_url }) => [id, thumbnail_url]),
+		[
+			[id(2608), null],
+			[id(2607), null],
+			[id(2606), null],
+			[id(2605), image(2605)],
+			[id(2604), image(2604)],
+			[id(2603), image(2603)],
+			[id(2602), image(2602)],
+			[id(2601), image(2601)],
+		],
+	);
 });
 
 test("signed-in detail names every field changed by one new-schema save", async () => {

@@ -1,4 +1,5 @@
 import { sql } from "kysely";
+import { hasThumbnail } from "../../shared/deals.ts";
 import { portalViewer } from "./home.ts";
 import type { PortalRouteContext } from "./router.ts";
 import { portalNotFound } from "./session.ts";
@@ -48,7 +49,13 @@ export async function portalDocuments(ctx: PortalRouteContext) {
 			...request,
 			upload: latest.get(request.id) ?? null,
 		})),
-		documents,
+		documents: documents.map((document) => ({
+			...document,
+			thumbnail_url:
+				document.release_id && hasThumbnail(document.content_type)
+					? `/files/${encodeURIComponent(document.release_id)}`
+					: null,
+		})),
 	});
 }
 
