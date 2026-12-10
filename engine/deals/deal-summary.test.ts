@@ -56,10 +56,12 @@ const email = (happened_at: string, summary: string | null) => ({
 	summary,
 });
 
-test("a deal with only its phase gets a fallback summary", () => {
+test("a deal with only its phase gets a plain fallback summary", () => {
 	assert.deepEqual(buildDealSummaryBrief(quiet), {
-		headline: "Touring",
-		narrative: "The deal is in the Touring phase.",
+		headline: "No recent activity",
+		narrative: "No recent activity.",
+		last_note: null,
+		context_line: null,
 		waiting_on: null,
 		open_issues: [],
 		updated_at: "2026-03-10T00:00:00.000Z",
@@ -84,9 +86,11 @@ test("the latest email summary and open offer drive the synthesis", () => {
 		signal_times: ["2026-03-01T15:00:00Z", "2026-03-09T15:00:00Z", null],
 	});
 	assert.deepEqual(brief, {
-		headline: "Negotiating · Open offer from Example Landlord",
+		headline: "Open offer from Example Landlord",
 		narrative:
-			"The deal is in the Negotiating phase with 1 open offer and 1 open next step. On 2026-03-09, Example Landlord wrote that the landlord accepted the TI ask. Next step is Example send the counter, due 2026-03-20.",
+			"Example Landlord emailed Mar 9: the landlord accepted the TI ask.",
+		last_note: null,
+		context_line: "Next: Example send the counter, due Mar 20",
 		waiting_on: {
 			role: "partner",
 			name: "Joe",
@@ -125,10 +129,11 @@ test("open issues list attention, overdue steps, close deadlines and follow-ups,
 	});
 	assert.deepEqual(brief?.open_issues, [
 		"A critical date is within 7 days or past.",
-		"Example send the survey was due 2026-03-01",
-		"Example book the tour was due 2026-03-05",
+		"Example send the survey was due Mar 1",
+		"Example book the tour was due Mar 5",
 	]);
-	assert.equal(brief?.headline, "Touring · Overdue: Example send the survey");
+	assert.equal(brief?.headline, "Overdue: Example send the survey");
+	assert.equal(brief?.context_line, "Due diligence due Mar 15");
 });
 
 test("repeated issues appear once", () => {
@@ -148,15 +153,17 @@ test("a distant deadline is not an open issue", () => {
 		next_critical_date: { kind: "due_diligence", due_on: "2026-06-01" },
 	});
 	assert.deepEqual(brief?.open_issues, []);
-	assert.equal(
-		brief?.narrative,
-		"The deal is in the Touring phase. The next deadline is Due diligence on 2026-06-01.",
-	);
+	assert.equal(brief?.headline, "Due diligence due Jun 1");
+	assert.equal(brief?.context_line, null);
+	assert.equal(brief?.narrative, "No recent activity.");
 });
 
 test("the headline stays within 140 characters", () => {
-	for (const phase_label of ["P".repeat(141), "Example ".repeat(40)]) {
-		const brief = buildDealSummaryBrief({ ...quiet, phase_label });
+	for (const title of ["P".repeat(141), "Example ".repeat(40)]) {
+		const brief = buildDealSummaryBrief({
+			...quiet,
+			next_actions: [step(title, null)],
+		});
 		assert.ok(brief);
 		assert.equal(brief.headline.length, 140);
 		assert.ok(brief.headline.endsWith("…"));
@@ -165,8 +172,8 @@ test("the headline stays within 140 characters", () => {
 
 test("parked, lost and closed deals say so", () => {
 	assert.equal(
-		buildDealSummaryBrief({ ...quiet, parked: true })?.narrative,
-		"The deal is parked in the Touring phase.",
+		buildDealSummaryBrief({ ...quiet, parked: true })?.headline,
+		"Parked",
 	);
 	assert.equal(
 		buildDealSummaryBrief({ ...quiet, cohort: "lost", outcome: "lost" })
@@ -183,7 +190,7 @@ test("parked, lost and closed deals say so", () => {
 		closed?.headline,
 		"Closed · Offer from Example Landlord accepted",
 	);
-	assert.equal(closed?.narrative, "The deal closed with an accepted offer.");
+	assert.equal(closed?.narrative, "No recent activity.");
 });
 
 test("updated_at is the newest signal, independent of the clock", () => {
@@ -229,9 +236,9 @@ test("ended and parked deals claim no live work, waits or issues", () => {
 	assert.deepEqual(
 		ended.map((brief) => brief?.headline),
 		[
-			"Lost · Due diligence due 2026-03-15",
-			"Closed · Due diligence due 2026-03-15",
-			"Parked in Touring · Due diligence due 2026-03-15",
+			"Lost · Due diligence due Mar 15",
+			"Closed · Due diligence due Mar 15",
+			"Parked · Due diligence due Mar 15",
 		],
 	);
 });
@@ -244,10 +251,8 @@ test("a closed renewal keeps its option notice as information", () => {
 		next_actions: [step("Example confirm the renewal", "2026-03-01", "joe")],
 		next_critical_date: { kind: "option_notice", due_on: "2026-03-12" },
 	});
-	assert.equal(
-		brief?.narrative,
-		"The deal closed. The next deadline is Option notice on 2026-03-12.",
-	);
+	assert.equal(brief?.headline, "Closed · Option notice due Mar 12");
+	assert.equal(brief?.context_line, null);
 	assert.deepEqual(brief?.open_issues, []);
 });
 
@@ -261,7 +266,7 @@ test("updated_at falls back to the read day and never throws on bad times", () =
 	assert.equal(buildDealSummaryBrief(blank)?.updated_at, "");
 });
 
-test("recent tours, emails, notes, calls and offers read as one connected arc", () => {
+test("recent tours, emails, notes, calls and offers read as shorthand, newest first", () => {
 	const brief = buildDealSummaryBrief({
 		...quiet,
 		phase_label: "Negotiating",
@@ -317,15 +322,20 @@ test("recent tours, emails, notes, calls and offers read as one connected arc", 
 	});
 	assert.equal(
 		brief?.narrative,
-		"The deal is in the Negotiating phase with 1 open offer and 1 open next step. Since 2026-03-06, Example Landlord sent a round 2 offer, Dell noted that the client prefers the corner suite, and Example Landlord wrote that the landlord accepted the TI ask. Next step is Example send the counter, due 2026-03-20, and the next deadline is Due diligence on 2026-04-15.",
+		"Example Landlord emailed Mar 9: the landlord accepted the TI ask. Dell noted Mar 7: the client prefers the corner suite. Round 2 offer from Example Landlord Mar 6.",
 	);
+	assert.equal(
+		brief?.context_line,
+		"Next: Example send the counter, due Mar 20 · Due diligence due Apr 15",
+	);
+	assert.equal(brief?.last_note, "The client prefers the corner suite (Mar 7)");
 	assert.doesNotMatch(
 		brief?.narrative ?? "",
 		/\n|Links from matched email|stale|rent review/,
 	);
 });
 
-test("a short recent arc names the tour on its day", () => {
+test("a recent tour names every stop of its day", () => {
 	const brief = buildDealSummaryBrief({
 		...quiet,
 		properties: [
@@ -350,7 +360,11 @@ test("a short recent arc names the tour on its day", () => {
 	});
 	assert.equal(
 		brief?.narrative,
-		"The deal is in the Touring phase. Since 2026-02-25, the team logged a call about Example rent review and toured Example Plaza and 200 Example Way.",
+		"Toured Example Plaza and 200 Example Way Mar 2. Call Feb 25 about Example rent review.",
+	);
+	assert.equal(
+		brief?.headline,
+		"Toured Example Plaza and 200 Example Way Mar 2",
 	);
 });
 
@@ -366,7 +380,7 @@ test("an ended deal keeps its recent arc but claims no next step", () => {
 	});
 	assert.equal(
 		brief?.narrative,
-		"The deal was lost. On 2026-03-09, Example Landlord wrote that the client chose another site.",
+		"Example Landlord emailed Mar 9: the client chose another site.",
 	);
 });
 
@@ -377,11 +391,8 @@ test("an email with a blank subject and no summary reads cleanly", () => {
 			{ ...email("2026-03-09T15:00:00.000Z", null), subject: "" },
 		],
 	});
-	assert.equal(brief?.headline, "Touring · Latest email from Example Landlord");
-	assert.equal(
-		brief?.narrative,
-		"The deal is in the Touring phase. On 2026-03-09, Example Landlord emailed.",
-	);
+	assert.equal(brief?.headline, "Example Landlord emailed Mar 9");
+	assert.equal(brief?.narrative, "Example Landlord emailed Mar 9.");
 	assert.doesNotMatch(
 		`${brief?.headline} ${brief?.narrative}`,
 		/: ?$|, ,| {2}|,\s*\./,
@@ -457,7 +468,7 @@ test("same-day imported micro-notes roll up without absorbing a partner note", (
 	);
 });
 
-test("an accepted offer and a titled meeting join the arc while month-old signals drop out", () => {
+test("an accepted offer and a titled meeting join the movement while month-old signals drop out", () => {
 	const brief = buildDealSummaryBrief({
 		...quiet,
 		offers: [
@@ -490,8 +501,9 @@ test("an accepted offer and a titled meeting join the arc while month-old signal
 	});
 	assert.equal(
 		brief?.narrative,
-		"The deal is in the Touring phase with an accepted offer. Since 2026-03-03, the team met about the lease draft review and Example Landlord's offer was accepted.",
+		"Example Landlord's offer accepted Mar 4. Met Mar 3 about the lease draft review.",
 	);
+	assert.equal(brief?.last_note, "Example tour held Mar 5");
 });
 
 test("an untoured first property does not hide a later tour", () => {
@@ -506,10 +518,7 @@ test("an untoured first property does not hide a later tour", () => {
 			},
 		],
 	});
-	assert.equal(
-		brief?.narrative,
-		"The deal is in the Touring phase. On 2026-03-02, the team toured Example Plaza.",
-	);
+	assert.equal(brief?.narrative, "Toured Example Plaza Mar 2.");
 });
 
 test("a call-only or tour-only arc is synthesized even without a phase", () => {
@@ -531,6 +540,210 @@ test("a call-only or tour-only arc is synthesized even without a phase", () => {
 	]) {
 		const brief = buildDealSummaryBrief(facts);
 		assert.equal(brief?.source, "synthesized");
-		assert.match(brief?.narrative ?? "", /logged a call|toured Example Plaza/);
+		assert.match(brief?.narrative ?? "", /^(Call Mar 5|Toured Example Plaza)/);
+	}
+});
+
+test("no summary line repeats the phase label or open step count", () => {
+	const brief = buildDealSummaryBrief({
+		...quiet,
+		phase_label: "Research",
+		next_actions: [
+			step("Example send the survey", "2026-03-20"),
+			step("Example book the tour", "2026-03-25"),
+		],
+		correspondence: [email("2026-03-09T15:00:00.000Z", null)],
+	});
+	assert.ok(brief);
+	for (const line of [
+		brief.headline,
+		brief.narrative,
+		brief.context_line ?? "",
+		brief.last_note ?? "",
+	]) {
+		assert.doesNotMatch(line, /phase|Research|open next step|\d+ open/);
+	}
+	assert.equal(brief.headline, "Next: Example send the survey");
+	assert.equal(brief.context_line, null);
+});
+
+test("the last note is the newest meaningful note or touchpoint, never a link capture", () => {
+	const brief = buildDealSummaryBrief({
+		...quiet,
+		thread: [
+			note(
+				"links",
+				"2026-03-08T15:00:00Z",
+				"Links from matched email\nlisting: https://example.test/a",
+			),
+			note(
+				"system",
+				"2026-03-07T16:00:00Z",
+				"Example filed an email",
+				"system",
+			),
+			note(
+				"imported",
+				"2026-03-07T15:00:00Z",
+				"Example asked for the floor plan.",
+			),
+		],
+	});
+	assert.equal(brief?.last_note, "Example asked for the floor plan (Mar 7)");
+	assert.equal(
+		buildDealSummaryBrief({
+			...quiet,
+			thread: [
+				note("links", "2026-03-08T15:00:00Z", "Links from matched email"),
+			],
+		})?.last_note,
+		null,
+	);
+});
+
+test("an event dated before today reads as held, and one on or after today as planned", () => {
+	const lunch = (day: string) =>
+		buildDealSummaryBrief({
+			...quiet,
+			today: "2026-12-09",
+			thread: [
+				note(
+					"lunch",
+					"2026-12-01T15:00:00Z",
+					`Lunch planned for ${day}. Example Doctor confirmed they could attend.`,
+					"partner",
+				),
+			],
+		});
+	const held = lunch("Dec 4");
+	assert.equal(held?.last_note, "Lunch held Dec 4");
+	assert.equal(held?.narrative, "Dell noted Dec 1: Lunch held Dec 4.");
+	assert.equal(held?.headline, "Dell noted Dec 1: Lunch held Dec 4");
+	for (const day of ["Dec 9", "Dec 12"]) {
+		const planned = lunch(day);
+		assert.equal(planned?.last_note, `Lunch planned for ${day}`);
+		assert.equal(
+			planned?.narrative,
+			`Dell noted Dec 1: Lunch planned for ${day}.`,
+		);
+	}
+	const attended = buildDealSummaryBrief({
+		...quiet,
+		today: "2026-12-09",
+		correspondence: [
+			email(
+				"2026-11-30T15:00:00.000Z",
+				"Example Doctor confirmed they could attend the site walk scheduled for 2026-12-04",
+			),
+		],
+	});
+	assert.equal(
+		attended?.narrative,
+		"Example Landlord emailed Nov 30: Example Doctor attended the site walk held 2026-12-04.",
+	);
+});
+
+test("a meeting before today reads as held and one ahead reads as planned", () => {
+	const meeting = (happened_at: string) => ({
+		activity_id: `m-${happened_at}`,
+		kind: "meeting" as const,
+		happened_at,
+		title: "Site walk",
+		properties: [],
+	});
+	const past = buildDealSummaryBrief({
+		...quiet,
+		today: "2026-12-09",
+		correspondence: [meeting("2026-12-04T15:00:00.000Z")],
+	});
+	assert.equal(past?.last_note, "Site walk held Dec 4");
+	assert.equal(past?.narrative, "Met Dec 4 about Site walk.");
+	const ahead = buildDealSummaryBrief({
+		...quiet,
+		today: "2026-12-09",
+		correspondence: [meeting("2026-12-12T15:00:00.000Z")],
+	});
+	assert.equal(ahead?.last_note, "Site walk planned for Dec 12");
+	assert.equal(ahead?.narrative, "Meeting planned for Dec 12: Site walk.");
+});
+
+test("a critical date already past reads as was due", () => {
+	const brief = buildDealSummaryBrief({
+		...quiet,
+		next_critical_date: { kind: "due_diligence", due_on: "2026-03-01" },
+	});
+	assert.equal(brief?.headline, "Due diligence was due Mar 1");
+});
+
+test("a date from another year carries its year", () => {
+	const brief = buildDealSummaryBrief({
+		...quiet,
+		correspondence: [email("2025-12-30T15:00:00.000Z", null)],
+	});
+	assert.equal(
+		brief?.narrative,
+		"Example Landlord emailed Dec 30, 2025 about Example revised terms.",
+	);
+});
+
+test("a day named without a year rolls into the next year when written late in the year", () => {
+	const brief = buildDealSummaryBrief({
+		...quiet,
+		today: "2026-12-22",
+		thread: [
+			note(
+				"lunch",
+				"2026-12-20T15:00:00Z",
+				"Lunch planned for Jan 5",
+				"partner",
+			),
+		],
+	});
+	assert.equal(brief?.last_note, "Lunch planned for Jan 5");
+});
+
+test("a plan with any day still ahead keeps its future wording", () => {
+	const brief = buildDealSummaryBrief({
+		...quiet,
+		today: "2026-12-09",
+		thread: [
+			note(
+				"tour",
+				"2026-12-05T15:00:00Z",
+				"Following our Dec 4 call, client confirmed they will attend the tour scheduled for Dec 15.",
+				"partner",
+			),
+		],
+	});
+	assert.equal(
+		brief?.last_note,
+		"Following our Dec 4 call, client confirmed they will attend the tour scheduled for Dec 15",
+	);
+});
+
+test("a slash date names a real day and settles once it passes", () => {
+	const brief = buildDealSummaryBrief({
+		...quiet,
+		today: "2026-12-09",
+		thread: [
+			note("walk", "2026-12-01T15:00:00Z", "Site walk scheduled for 12/4"),
+		],
+	});
+	assert.equal(brief?.last_note, "Site walk held 12/4");
+});
+
+test("counts, rates, ratios and round-the-clock hours are not dates", () => {
+	for (const text of [
+		"Maybe 2 suites fit; client will tour Friday",
+		"APR 6% quote received; meeting scheduled for Friday",
+		"Space is 3/4 mile north; client will tour Friday",
+		"Client needs 24/7 access",
+	]) {
+		const brief = buildDealSummaryBrief({
+			...quiet,
+			today: "2026-12-09",
+			thread: [note("n", "2026-06-12T15:00:00Z", text, "partner")],
+		});
+		assert.equal(brief?.last_note, `${text} (Jun 12)`);
 	}
 });

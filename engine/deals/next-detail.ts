@@ -701,6 +701,12 @@ async function readDealTimeline(
 				({ todo_key }) => todo_key === null || todo_key === suggested?.todo,
 			)
 			.map(({ todo_key: _, ...proposal }) => proposal),
+		properties: rankDealProperties(detail.properties, {
+			offers: detail.offers,
+			correspondence: detail.correspondence,
+			thread: detail.thread,
+			activities: detail.activities,
+		}),
 		thread: detail.thread.map((note) => ({ ...note, text: named(note.text) })),
 		activities: detail.activities.map((activity) => ({
 			...activity,
@@ -798,6 +804,179 @@ async function readDealTimeline(
 	};
 }
 
+type Mention = { at: string | null; text: string | null };
+
+type RankedProperty = {
+	id: string;
+	name: string | null;
+	address: string;
+	toured_at: string | null;
+};
+
+type PropertyEvidence = {
+	offers: {
+		property_id: string;
+		status: string | null;
+		offered_at: string | null;
+	}[];
+	correspondence: DealCorrespondence[];
+	thread: { text: string | null; created_at: string | null }[];
+	activities: { summary: string | null; occurred_at: string | null }[];
+};
+
+const LIVE_OFFERS = new Set(["open", "countered", "accepted"]);
+const DEAD_OFFERS = new Set(["rejected", "withdrawn"]);
+const RULED_OUT =
+	/\b(?:pass(?:ed|ing)? on|ruled out|off the table|no longer (?:available|an option|in play)|leased (?:to (?:another|someone)|elsewhere)|not a fit|eliminated|rejected|declined|dead)\b/i;
+const IN_PLAY =
+	/\b(?:second (?:visit|tour|look)|tour(?:ed|ing)?|visit(?:ed)?|site walk|proposals?|floor ?plans?|lease (?:review|draft)|LOI|letter of intent|counter(?:ed)?|interested|shortlist(?:ed)?)\b/i;
+const PIECES = /[.;!?\n]+/;
+const CLAUSE_BREAK = /,|\b(?:but|while|whereas)\b/i;
+const STANDING_RANK = { live: 0, quiet: 1, ruled_out: 2 } as const;
+
+type Verdict = { at: number; live: boolean };
+type Clause = { at: string | null; text: string };
+
+/**
+ * Orders a deal's properties so those still in play lead and those passed on,
+ * rejected or leased elsewhere trail, using only what the read already holds.
+ * The newest offer, tour, meeting or mention of a property decides its standing.
+ */
+export function rankDealProperties<P extends RankedProperty>(
+	properties: P[],
+	evidence: PropertyEvidence,
+): P[] {
+	const mentions: Mention[] = [
+		...evidence.correspondence.map((entry) => ({
+			at: entry.happened_at,
+			text:
+				entry.kind === "email"
+					? `${entry.subject}\n${entry.summary ?? ""}`
+					: entry.title,
+		})),
+		...evidence.thread.map(({ text, created_at }) => ({
+			at: created_at,
+			text,
+		})),
+		...evidence.activities.map(({ summary, occurred_at }) => ({
+			at: occurred_at,
+			text: summary,
+		})),
+	];
+	const clauses = propertyClauses(properties, mentions);
+	const ranked = properties.map((property, index) => {
+		const verdicts = propertyVerdicts(property, evidence, clauses[index] ?? []);
+		const latest = verdicts.reduce<Verdict | null>(
+			(best, next) =>
+				!best || next.at > best.at || (next.at === best.at && !next.live)
+					? next
+					: best,
+			null,
+		);
+		const standing = !latest ? "quiet" : latest.live ? "live" : "ruled_out";
+		return { property, rank: STANDING_RANK[standing], at: latest?.at ?? 0 };
+	});
+	return ranked
+		.sort(
+			(a, b) =>
+				a.rank - b.rank ||
+				b.at - a.at ||
+				(a.property.name ?? a.property.address).localeCompare(
+					b.property.name ?? b.property.address,
+				) ||
+				a.property.id.localeCompare(b.property.id),
+		)
+		.map(({ property }) => property);
+}
+
+const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+function nameMatcher({ name, address }: RankedProperty) {
+	const names = [name, address.split(",")[0]]
+		.map((entry) => entry?.trim() ?? "")
+		.filter((entry) => entry.length >= 4)
+		.map(escaped);
+	return names.length
+		? new RegExp(`(?<![a-z0-9])(?:${names.join("|")})(?![a-z0-9])`, "gi")
+		: null;
+}
+
+// Each property gets its own part of a sentence: a comma or "but" between
+// two property mentions ends the first one's clause, while the commas after
+// a lone address ("100 Example Way, Austin, TX") do not.
+function propertyClauses(
+	properties: RankedProperty[],
+	mentions: Mention[],
+): Clause[][] {
+	const matchers = properties.map(nameMatcher);
+	const clauses = properties.map((): Clause[] => []);
+	for (const { at, text } of mentions)
+		for (const piece of (text ?? "").split(PIECES)) {
+			const hits = matchers
+				.flatMap((matcher, owner) =>
+					matcher
+						? [...piece.matchAll(matcher)].map((hit) => ({
+								owner,
+								start: hit.index,
+								end: hit.index + hit[0].length,
+							}))
+						: [],
+				)
+				.sort((a, b) => a.start - b.start);
+			let from = 0;
+			let owners = new Set<number>();
+			hits.forEach((hit, index) => {
+				owners.add(hit.owner);
+				const next = hits[index + 1];
+				const gap = next
+					? piece.slice(hit.end, next.start).search(CLAUSE_BREAK)
+					: -1;
+				if (next && gap < 0) return;
+				const to = next ? hit.end + gap : piece.length;
+				for (const owner of owners)
+					clauses[owner]?.push({ at, text: piece.slice(from, to) });
+				from = to;
+				owners = new Set();
+			});
+		}
+	return clauses;
+}
+
+function propertyVerdicts(
+	property: RankedProperty,
+	{ offers, correspondence }: PropertyEvidence,
+	clauses: Clause[],
+): Verdict[] {
+	const verdict = (time: string | null, live: boolean) => {
+		const at = time ? Date.parse(time) : Number.NaN;
+		return Number.isNaN(at) ? [] : [{ at, live }];
+	};
+	return [
+		...verdict(property.toured_at, true),
+		...offers.flatMap(({ property_id, status, offered_at }) =>
+			property_id !== property.id || !status
+				? []
+				: LIVE_OFFERS.has(status)
+					? verdict(offered_at, true)
+					: DEAD_OFFERS.has(status)
+						? verdict(offered_at, false)
+						: [],
+		),
+		...correspondence.flatMap((entry) =>
+			entry.kind === "meeting" &&
+			entry.properties?.some(({ id }) => id === property.id)
+				? verdict(entry.happened_at, true)
+				: [],
+		),
+		...clauses.flatMap(({ at, text }) =>
+			RULED_OUT.test(text)
+				? verdict(at, false)
+				: IN_PLAY.test(text)
+					? verdict(at, true)
+					: [],
+		),
+	];
+}
 const dealCorrespondenceActivityIds = (deal: Expression<string>) => sql<{
 	activity_id: string;
 }>`(

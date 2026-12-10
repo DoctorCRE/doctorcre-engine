@@ -113,8 +113,12 @@ export type DealNoteDigest = {
 export type DealSummaryBrief = {
 	/** One scannable line, at most 140 characters. */
 	headline: string;
-	/** Two or three connected plain sentences on the recent arc and where the deal stands. */
+	/** Shorthand for the latest movement, newest first, at most three beats. */
 	narrative: string;
+	/** The newest note or touchpoint in a few words with its day. */
+	last_note?: string | null;
+	/** What comes next that the headline does not already say. */
+	context_line?: string | null;
 	waiting_on: { role: string; name: string; reason: string | null } | null;
 	/** At most three open blockers or risks. */
 	open_issues: string[];

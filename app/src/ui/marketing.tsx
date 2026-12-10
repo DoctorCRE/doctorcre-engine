@@ -11,7 +11,14 @@ import { accountsFor, connectionWarning, signInNotice } from "./marketing-accoun
 import { adsPath, PaidAdsTab } from "./marketing-ads.tsx";
 import { adsSchema, paidScorecardSchema } from "./marketing-ads-model.ts";
 import { Brain } from "./marketing-brain.tsx";
-import { postFocus, type QueueFocus, type QueueView, resolveQueueView, weekRange } from "./marketing-calendar-model.ts";
+import {
+  isHeld,
+  postFocus,
+  type QueueFocus,
+  type QueueView,
+  resolveQueueView,
+  weekRange,
+} from "./marketing-calendar-model.ts";
 import { SyncNotice, TeamSnapshot, WeekSummary } from "./marketing-header.tsx";
 import { LinkedInDay7 } from "./marketing-linkedin.tsx";
 import { focuses, type Platform, platforms, Queue } from "./marketing-queue.tsx";
@@ -397,15 +404,20 @@ async function write(method: "POST" | "DELETE", path: string, body: object): Pro
 
 const tabs = [
   { id: "queue", label: "Queue" },
-  { id: "linkedin", label: "LinkedIn day 7" },
-  { id: "templates", label: "Campaign Book" },
   { id: "scorecard", label: "Scorecard" },
-  { id: "brain", label: "Brain & voice" },
-  { id: "accounts", label: "Accounts" },
   { id: "ads", label: "Paid ads" },
+  { id: "templates", label: "Campaign Book" },
+  { id: "accounts", label: "Accounts" },
 ] as const;
-type Tab = (typeof tabs)[number]["id"];
-const resolveTab = (value: string | null): Tab => tabs.find((tab) => tab.id === value)?.id ?? "queue";
+/** Views opened from Accounts rather than the tab bar; their addresses still work. */
+const accountTools = ["brain", "linkedin"] as const;
+type AccountTool = (typeof accountTools)[number];
+type Tab = (typeof tabs)[number]["id"] | AccountTool;
+const isAccountTool = (tab: Tab): tab is AccountTool => tab === "brain" || tab === "linkedin";
+/** Brain & voice and LinkedIn day 7 open from Accounts, so Accounts stays the selected tab while they show. */
+const primaryTabOf = (tab: Tab) => (isAccountTool(tab) ? "accounts" : tab);
+const resolveTab = (value: string | null): Tab =>
+  tabs.find((tab) => tab.id === value)?.id ?? accountTools.find((tool) => tool === value) ?? "queue";
 
 function selectPartnerQueue(queue: Read<MarketingQueue>, view: PartnerView): Read<MarketingQueue> {
   if (queue.state !== "ready" || view.kind === "all") return queue;
@@ -524,12 +536,15 @@ export function useMedia(query: string) {
 
 const portal = (host: HTMLElement | null, node: ReactNode) => host && createPortal(node, host);
 
-/** Drops the warning to its glyph when the band's controls at full size need more room than it has. */
+/** Each step the band takes, in order, while its controls at full size need more room than it has. */
+const bandSteps = ["is-tight", "is-compact", "is-glyph"] as const;
+
+/** Shortens the warning's words, then tightens the spacing, and drops the warning to its glyph only when neither is enough. */
 function fitBand(band: HTMLElement) {
-  band.classList.remove("is-tight");
   const scope = band.querySelector(".marketing-scope");
-  const over = band.scrollWidth - band.clientWidth + (scope ? scope.scrollWidth - scope.clientWidth : 0);
-  band.classList.toggle("is-tight", over > 0);
+  const over = () => band.scrollWidth - band.clientWidth + (scope ? scope.scrollWidth - scope.clientWidth : 0) > 0;
+  band.classList.remove(...bandSteps);
+  for (const step of bandSteps) if (over()) band.classList.add(step);
 }
 
 /** An explicit non-Mine partner in the address waits for the partner list before its accounts show. */
@@ -603,6 +618,19 @@ function queueSummary({
   return <WeekSummary queue={queue.data} partners={partners} view={view} syncs={syncs} today={today} onPost={onPost} />;
 }
 
+/** Shown only over a view opened from Accounts. */
+function BackToAccounts({ tab, back }: { tab: Tab; back: () => void }) {
+  if (!isAccountTool(tab)) return null;
+  return (
+    <div className="marketing-toolbar">
+      <button className="v2-btn v2-btn--quiet" type="button" onClick={back}>
+        {glyph("m15 18-6-6 6-6")}
+        Back to Accounts
+      </button>
+    </div>
+  );
+}
+
 /** The queue's review shortcut, Filter menu and the chips that undo each filter. */
 function QueueTools({
   waiting,
@@ -627,7 +655,7 @@ function QueueTools({
         aria-pressed={queueFocus === "review"}
         onClick={() => setQueueFocus(queueFocus === "review" ? "all" : "review")}
       >
-        {waiting} {waiting === 1 ? "needs" : "need"} review
+        {waiting} {waiting === 1 ? "needs" : "need"} approval
       </button>
       <button
         className="v2-btn v2-btn--quiet"
@@ -773,8 +801,9 @@ function Marketing({ hosts }: { hosts: Record<"header" | "tabs" | "band" | "stat
     brief.state === "ready"
       ? brief.data.posts.reduce((total, post) => total + (post.day_7?.views?.value ?? 0), 0)
       : null;
-  const scheduled = queuePosts.filter((post) => post.status === "scheduled" && postFocus(post) !== "held").length;
+  const scheduled = queuePosts.filter((post) => post.status === "scheduled" && !isHeld(post)).length;
 
+  const primaryTab = primaryTabOf(tab);
   const tabList = (
     <div className="marketing-tabs" role="tablist" aria-label="Marketing views">
       {tabs.map(({ id, label }) => (
@@ -783,7 +812,7 @@ function Marketing({ hosts }: { hosts: Record<"header" | "tabs" | "band" | "stat
           id={`marketing-tab-${id}`}
           type="button"
           role="tab"
-          aria-selected={tab === id}
+          aria-selected={primaryTab === id}
           aria-controls="marketing-panel"
           className="v2-tab"
           onClick={() => choose(id)}
@@ -858,12 +887,15 @@ function Marketing({ hosts }: { hosts: Record<"header" | "tabs" | "band" | "stat
         <button
           className="v2-btn v2-btn--ghost marketing-warning"
           type="button"
-          title={warning}
+          title={warning.label}
           onClick={() => choose("accounts")}
         >
           <span className="v2-tag" data-status="warn">
             <span className="v2-status-glyph" aria-hidden="true" />
-            <span className="marketing-band-label">{warning}</span>
+            <span className="marketing-band-label">{warning.label}</span>
+            <span className="marketing-band-short" aria-hidden="true">
+              {warning.short}
+            </span>
           </span>
         </button>
       )}
@@ -971,6 +1003,7 @@ function Marketing({ hosts }: { hosts: Record<"header" | "tabs" | "band" | "stat
             setNotice={setAccountsNotice}
             api={api}
             reload={reloadAccounts}
+            openTool={choose}
           />
         );
       case "ads":
@@ -996,7 +1029,7 @@ function Marketing({ hosts }: { hosts: Record<"header" | "tabs" | "band" | "stat
     observer.observe(host);
     return () => {
       observer.disconnect();
-      host.classList.remove("is-tight");
+      host.classList.remove(...bandSteps);
     };
   });
 
@@ -1015,10 +1048,11 @@ function Marketing({ hosts }: { hosts: Record<"header" | "tabs" | "band" | "stat
       <div
         id="marketing-panel"
         role="tabpanel"
-        aria-labelledby={`marketing-tab-${tab}`}
+        aria-labelledby={`marketing-tab-${primaryTab}`}
         className="marketing-panel"
         data-tab={tab}
       >
+        <BackToAccounts tab={tab} back={() => choose("accounts")} />
         {renderTab()}
       </div>
     </>

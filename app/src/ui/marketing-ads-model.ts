@@ -210,7 +210,76 @@ export function reasonWords(reason: string | null) {
 
 export function capMeter({ spent_cents, cap_cents }: { spent_cents: number; cap_cents: number }) {
   return {
-    percent: Math.min(100, Number((BigInt(spent_cents) * 100n) / BigInt(cap_cents))),
+    percent:
+      cap_cents > 0 ? Math.min(100, Number((BigInt(spent_cents) * 100n) / BigInt(cap_cents))) : spent_cents ? 100 : 0,
     label: `${dollars(spent_cents)} of ${dollars(cap_cents)}`,
   };
 }
+
+export const adFilters = [
+  { value: "all", label: "All" },
+  { value: "live", label: "Live" },
+  { value: "approval", label: "Needs approval" },
+  { value: "draft", label: "Draft" },
+  { value: "halted", label: "Paused / Stopped" },
+] as const;
+export type AdFilter = (typeof adFilters)[number]["value"];
+
+const filterStatuses: Record<"live" | "draft" | "halted", ReadonlySet<Ad["status"]>> = {
+  live: new Set(["approved", "launching", "live"]),
+  draft: new Set(["draft"]),
+  halted: new Set(["paused", "stopped", "ended", "failed", "discarded"]),
+};
+
+/** Needs approval is the drafts this viewer may approve; Draft is every draft. */
+export function matchesAdFilter({ status }: Pick<Ad, "status">, filter: AdFilter, canApprove: boolean) {
+  if (filter === "all") return true;
+  if (filter === "approval") return canApprove && status === "draft";
+  return filterStatuses[filter].has(status);
+}
+
+const count = new Intl.NumberFormat("en-US");
+export const countText = (value: number) => count.format(value);
+
+export const clickRate = (clicks: number, impressions: number) =>
+  impressions > 0 ? `${((clicks * 100) / impressions).toFixed(2)}%` : "—";
+
+export const costPer = (spentCents: number, results: number) =>
+  results > 0 ? dollars(Math.round(spentCents / results)) : "—";
+
+type Results = Pick<PaidScorecard["paid"], "spend_cents" | "impressions" | "link_clicks" | "leads">;
+export const noResults: Results = { spend_cents: 0, impressions: 0, link_clicks: 0, leads: 0 };
+
+/** The month's funnel in the order Meta reads it; every value is "—" until the results arrive. */
+export function summarizePaidDashboard(paid: Results | null) {
+  const facts = (spend: string, impressions: string, clicks: string, rate: string, leads: string, cost: string) => [
+    { label: "Spend", value: spend },
+    { label: "Impressions", value: impressions },
+    { label: "Link clicks", value: clicks },
+    { label: "CTR", value: rate },
+    { label: "Leads", value: leads },
+    { label: "Cost per lead", value: cost },
+  ];
+  if (!paid) return facts("—", "—", "—", "—", "—", "—");
+  return facts(
+    dollars(paid.spend_cents),
+    countText(paid.impressions),
+    countText(paid.link_clicks),
+    clickRate(paid.link_clicks, paid.impressions),
+    countText(paid.leads),
+    costPer(paid.spend_cents, paid.leads),
+  );
+}
+
+/** The current month first, then the eleven before it. */
+export function recentMonths(current: string, total = 12) {
+  const [year = 0, month = 1] = current.split("-").map(Number);
+  return Array.from({ length: total }, (_, back) => {
+    const index = year * 12 + month - 1 - back;
+    return `${String(Math.floor(index / 12)).padStart(4, "0")}-${String((index % 12) + 1).padStart(2, "0")}`;
+  });
+}
+
+const savedAd = z.object({ ad_id: z.string() });
+/** The ad a save touched, so the dashboard keeps it open; Stop every ad names none. */
+export const savedAdId = (data: unknown) => savedAd.safeParse(data).data?.ad_id ?? null;

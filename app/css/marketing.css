@@ -47,6 +47,12 @@ fieldset:is(.v2-segmented, .marketing-stepper) { min-inline-size: 0; margin: 0; 
 #appToolsSlot .marketing-band > .marketing-strip { display: contents; }
 /* A band too narrow for every label keeps the warning's glyph; its words stay for screen readers and the tooltip. */
 .marketing-band.is-tight .marketing-band-label { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* A tight band trades the full warning for its short words; only a band too narrow even for those keeps the glyph alone. */
+.marketing-band-short, .marketing-band.is-glyph .marketing-band-short { display: none; }
+.marketing-band.is-tight:not(.is-glyph) .marketing-band-short { display: inline; white-space: nowrap; }
+/* A compact band spaces its controls closer so the partner buttons and the warning's words keep their room. */
+#appToolsSlot > .marketing-band.is-compact { gap: var(--space-1); }
+.marketing-band.is-compact .v2-segment { padding-inline: var(--space-1); }
 .marketing-menu-label { margin: 0; padding: var(--space-2) var(--space-2) var(--space-1); color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); }
 #marketingStatus { display: flex; gap: var(--space-3); margin-inline-start: auto; }
 
@@ -97,6 +103,8 @@ fieldset:is(.v2-segmented, .marketing-stepper) { min-inline-size: 0; margin: 0; 
 .marketing-tile-title.v2-card-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-1); }
 .marketing-time { flex: none; color: var(--fg-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .marketing-tile .v2-tag { max-inline-size: 100%; overflow-wrap: normal; white-space: normal; }
+/* A day wide enough for the whole status keeps it on one line, so tiles in a row stay the same height. */
+@container (min-width: 128px) { .marketing-tile .v2-tag { white-space: nowrap; } }
 /* A narrow day keeps two lines of a text post's words, so none is cut through the middle. */
 @container (max-width: 160px) { .marketing-tile .marketing-thumb-words { -webkit-line-clamp: 2; } }
 .marketing-thumb { display: block; box-sizing: border-box; inline-size: 100%; aspect-ratio: 5 / 4; border-radius: var(--radius-1); object-fit: cover; background-color: var(--fill); }
@@ -229,8 +237,19 @@ dialog.marketing-sheet { grid-template-rows: minmax(0, 1fr); }
 .marketing-template-frame iframe { position: absolute; inset-block-start: 0; inset-inline-start: 0; inline-size: 1080px; block-size: 1350px; border: 0; transform-origin: 0 0; pointer-events: none; }
 .marketing-template-tile { display: grid; place-items: center; color: var(--fg-2); font-size: var(--font-size-small); }
 
-.marketing-scorecard { display: grid; flex: 1; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); align-content: start; gap: var(--space-5); min-block-size: 0; overflow: auto; padding: var(--space-4) var(--space-5); }
-.marketing-scorecard > .marketing-scroll { overflow: visible; padding: 0; }
+/* Scorecard: the week's numbers and the channel rankings span the width; the rest pair up in wide columns. */
+.marketing-scorecard { display: grid; flex: 1; grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr)); align-content: start; gap: var(--space-6) var(--space-5); min-block-size: 0; overflow: auto; padding: var(--space-4) var(--space-5); }
+/* Each section keeps its full height, so a short window scrolls the Scorecard instead of squeezing a row until its list runs into the next section; long words wrap inside it. */
+.marketing-scorecard > .marketing-scroll { min-block-size: auto; min-inline-size: 0; overflow: visible; padding: 0; overflow-wrap: anywhere; }
+.marketing-scorecard > :is(.marketing-score-week, .marketing-score-channels) { grid-column: 1 / -1; }
+.marketing-rows > li { min-inline-size: 0; overflow-wrap: anywhere; }
+.marketing-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 176px), 1fr)); gap: var(--space-3) var(--space-5); }
+.marketing-stats dt { color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); }
+.marketing-stats dd { margin: 0; font-weight: var(--font-weight-medium); }
+.marketing-score-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: var(--space-4) var(--space-5); }
+.marketing-score-grid > article { min-inline-size: 0; }
+.marketing-score-cold details > summary { min-block-size: 28px; color: var(--fg-2); cursor: pointer; }
+.marketing-score-cold details > p { padding-block: var(--space-1) var(--space-2); }
 .marketing-scorecard h2, .marketing-brain h2 { margin-block-end: var(--space-2); font-size: var(--font-size-body); font-weight: var(--font-weight-medium); }
 .marketing-share { display: block; block-size: 4px; border-radius: var(--radius-round); background-color: var(--fill); overflow: hidden; }
 .marketing-share > span { display: block; block-size: 100%; background-color: var(--data-1); }
@@ -250,8 +269,7 @@ dialog.marketing-sheet { grid-template-rows: minmax(0, 1fr); }
 .marketing-confirm { display: grid; gap: var(--space-2); padding: var(--space-3); border-radius: var(--radius-2); background-color: var(--fill); }
 
 .marketing-ads, .marketing-ad-form fieldset { display: grid; align-content: start; gap: var(--space-3); }
-.marketing-ad-cards, .marketing-ad-fields { display: grid; align-items: start; gap: var(--space-3); grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); }
-.marketing-ad-cards { grid-template-columns: repeat(auto-fill, minmax(min(100%, 26rem), 1fr)); }
+.marketing-ad-fields { display: grid; align-items: start; gap: var(--space-3); grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); }
 .marketing-ad-lines { display: grid; gap: var(--space-1); }
 .marketing-ad-form legend { margin-block-end: var(--space-2); padding: 0; font-weight: var(--font-weight-medium); }
 .marketing-ad-form :is(.marketing-ad-fields, fieldset) > label:not(.marketing-ad-check) { display: grid; gap: var(--space-1); min-inline-size: 0; }
@@ -262,6 +280,45 @@ dialog.marketing-sheet { grid-template-rows: minmax(0, 1fr); }
 .marketing-ad-check input { margin: 0; accent-color: var(--accent-ink); }
 .marketing-ad-meter { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--space-1) var(--space-2); }
 .marketing-ad-meter meter { flex-basis: 100%; block-size: 8px; accent-color: var(--accent-ink); }
+
+/* Paid ads reads like an ads manager: the month strip, the toolbar, then one table row per ad with its inspector under it. */
+.marketing-ad-summary, .marketing-ad-inspector { display: grid; gap: var(--space-3); min-inline-size: 0; }
+.marketing-ad-summary { padding: var(--space-3); border-radius: var(--radius-2); background-color: var(--bg-raised); box-shadow: inset 0 0 0 1px var(--line-1); }
+.marketing-ad-summary h2 { font-size: var(--font-size-body); font-weight: var(--font-weight-medium); }
+.marketing-ad-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); gap: var(--space-3); }
+.marketing-ad-kpis > div { display: grid; gap: var(--space-1); min-inline-size: 0; }
+.marketing-ad-kpis dt { color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); }
+.marketing-ad-kpis dd { margin: 0; color: var(--fg-1); font-weight: var(--font-weight-medium); font-variant-numeric: tabular-nums; }
+.marketing-ad-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); min-inline-size: 0; }
+.marketing-ad-filter { max-inline-size: 100%; overflow-x: auto; scrollbar-width: none; }
+.marketing-ad-month { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--fg-3); font-size: var(--font-size-small); }
+.marketing-ad-toolbar > .marketing-actions { margin-inline-start: auto; }
+.marketing-ad-table { inline-size: 100%; border-collapse: separate; border-spacing: 0; table-layout: fixed; border-radius: var(--radius-2); background-color: var(--bg-raised); box-shadow: inset 0 0 0 1px var(--line-1); font-variant-numeric: tabular-nums; }
+.marketing-ad-table th { padding: var(--space-2) var(--space-3); border-block-end: 1px solid var(--line-1); color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); font-weight: var(--font-weight-medium); text-align: start; }
+.marketing-ad-table td { padding: var(--space-2) var(--space-3); border-block-start: 1px solid var(--line-1); vertical-align: top; }
+.marketing-ad-table tbody > tr:first-child > td { border-block-start: 0; }
+.marketing-ad-table th:first-child { inline-size: 11%; }
+.marketing-ad-table th:nth-child(2) { inline-size: auto; }
+.marketing-ad-table th:nth-child(n + 3):nth-child(-n + 7) { inline-size: 10%; }
+.marketing-ad-table th:last-child { inline-size: 6.5rem; }
+.marketing-ad-table :is(th, td):nth-child(n + 3):nth-child(-n + 7) { text-align: end; }
+.marketing-ad-table td > :is(.marketing-row-title, .marketing-muted) { display: block; }
+.marketing-ad-table td > .v2-tag { max-inline-size: 100%; margin-block-start: var(--space-1); white-space: normal; }
+.marketing-ad-table tbody > tr:not(.marketing-ad-detail) { cursor: pointer; }
+.marketing-ad-table tbody > tr:not(.marketing-ad-detail):hover > td { background-color: var(--hover); --fg-3: var(--fg-2); }
+/* The open row keeps the table's surface, since a second fill under a tag drops dark text below 4.5:1; its Close button carries the selected state. */
+.marketing-ad-table tr:not(.marketing-ad-detail) > td:last-child { text-align: end; }
+.marketing-ad-detail > td { padding: var(--space-3); border-block-start: 0; cursor: auto; }
+.marketing-ad-inspector h3 { margin: 0; color: var(--fg-1); font-size: var(--font-size-body); }
+.marketing-ad-inspector h4 { margin: 0; color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); font-weight: var(--font-weight-medium); }
+.marketing-ad-inspect-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); align-items: start; gap: var(--space-3); }
+.marketing-ad-inspect-facts { display: grid; gap: var(--space-3); min-inline-size: 0; }
+.marketing-ad-inspect-facts .marketing-facts { display: grid; gap: var(--space-1) var(--space-3); }
+.marketing-ad-inspect-facts dd { min-inline-size: 0; margin: 0; }
+.marketing-ad-preview { display: grid; gap: var(--space-2); margin: 0; padding: var(--space-3); border-radius: var(--radius-2); background-color: var(--bg-raised); box-shadow: inset 0 0 0 1px var(--line-1); }
+.marketing-ad-preview figcaption { display: grid; }
+.marketing-ad-preview p { white-space: pre-wrap; }
+.marketing-ad-preview-link { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-2) var(--space-3); border-radius: var(--radius-1); background-color: var(--fill); }
 
 /* The annotator is its own modal: image and marks on the left, the comments beside them. */
 .marketing-annotator {
@@ -366,4 +423,16 @@ dialog.marketing-sheet { grid-template-rows: minmax(0, 1fr); }
   .marketing :is(.marketing-thumbs button) { min-inline-size: 44px; }
   .marketing a:not(.v2-btn) { display: inline-flex; align-items: center; min-block-size: 44px; }
   .marketing-ad-check { min-block-size: 44px; }
+  /* Each ad stacks: status and name on top, then the numbers in two labelled columns, then Inspect. */
+  .marketing-ad-toolbar > .marketing-actions { margin-inline-start: 0; }
+  .marketing-ad-table, .marketing-ad-table tbody { display: block; }
+  .marketing-ad-table thead { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .marketing-ad-table tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2) var(--space-3); padding: var(--space-3); border-block-start: 1px solid var(--line-1); }
+  .marketing-ad-table tbody > tr:first-child { border-block-start: 0; }
+  .marketing-ad-table td, .marketing-ad-detail > td { display: block; padding: 0; border: 0; text-align: start; }
+  .marketing-ad-table :is(th, td):nth-child(n + 3):nth-child(-n + 7) { text-align: start; }
+  .marketing-ad-table td:is(:first-child, :nth-child(2), :nth-child(3), :last-child), .marketing-ad-detail > td { grid-column: 1 / -1; }
+  .marketing-ad-table td[data-label]::before { content: attr(data-label); display: block; color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); }
+  .marketing-ad-table td:last-child > .v2-btn { inline-size: 100%; }
+  .marketing-ad-table tr.marketing-ad-detail { display: block; padding-block-start: 0; border-block-start: 0; }
 }

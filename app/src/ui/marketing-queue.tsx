@@ -37,10 +37,10 @@ export const platforms = [
   { id: "x", label: "X" },
 ] as const;
 export const focuses: { id: QueueFocus; label: string }[] = [
-  { id: "all", label: "Every status" },
-  { id: "review", label: "Needs review" },
-  { id: "held", label: "Revisions & paused" },
+  { id: "all", label: "All" },
+  { id: "review", label: "Needs approval" },
   { id: "approved", label: "Approved" },
+  { id: "published", label: "Published" },
 ];
 export type Platform = (typeof platforms)[number]["id"];
 

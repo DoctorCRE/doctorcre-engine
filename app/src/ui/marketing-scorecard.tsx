@@ -55,46 +55,79 @@ function ChannelRankings({
       ) : (
         filtered && <p className="marketing-muted">Median and counts cover the whole team.</p>
       )}
-      {blocks.map((block) => {
-        const title = `${platformLabels[block.platform] ?? words(block.platform)} · 30 days`;
-        return (
-          <article key={block.platform} className="marketing-section" aria-label={title}>
-            <h3>{title}</h3>
-            <div className="marketing-checks">
-              <span className="marketing-badges">
-                <BadgeView
-                  badge={{
-                    tone: "quiet",
-                    label: `${plural(block.mature_posts, "post", "posts")} · ${plural(block.impressions, "view", "views")}`,
-                  }}
-                />
-                {!block.sample_sufficient && <BadgeView badge={{ tone: "hold", label: "Too few posts to rank" }} />}
-              </span>
-              <dl className="v2-pane-facts marketing-facts">
-                <dt>Median</dt>
-                <dd>
-                  {percent(block.median_rate)} {basisWords[block.basis]}
-                </dd>
-              </dl>
-              {block.noneMine ? (
-                <p className="marketing-muted">
-                  {view.kind === "mine" ? "None of your posts" : "None of this partner's posts"} in this channel are old
-                  enough to rank.
-                </p>
-              ) : (
-                <ul className="marketing-rows">
-                  {block.posts.map((post) => (
-                    <li key={post.post_id}>
-                      <span className="marketing-row-title">{post.text_preview || "No caption"}</span>
-                      <span>{rankedLine(post)}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          </article>
-        );
-      })}
+      <div className="marketing-score-grid">
+        {blocks.map((block) => {
+          const title = `${platformLabels[block.platform] ?? words(block.platform)} · 30 days`;
+          return (
+            <article key={block.platform} aria-label={title}>
+              <h3>{title}</h3>
+              <div className="marketing-checks">
+                <span className="marketing-badges">
+                  <BadgeView
+                    badge={{
+                      tone: "quiet",
+                      label: `${plural(block.mature_posts, "post", "posts")} · ${plural(block.impressions, "view", "views")}`,
+                    }}
+                  />
+                  {!block.sample_sufficient && <BadgeView badge={{ tone: "hold", label: "Too few posts to rank" }} />}
+                </span>
+                <dl className="v2-pane-facts marketing-facts">
+                  <dt>Median</dt>
+                  <dd>
+                    {percent(block.median_rate)} {basisWords[block.basis]}
+                  </dd>
+                </dl>
+                {block.noneMine ? (
+                  <p className="marketing-muted">
+                    {view.kind === "mine" ? "None of your posts" : "None of this partner's posts"} in this channel are
+                    old enough to rank.
+                  </p>
+                ) : (
+                  <ul className="marketing-rows">
+                    {block.posts.map((post) => (
+                      <li key={post.post_id}>
+                        <span className="marketing-row-title">{post.text_preview || "No caption"}</span>
+                        <span>{rankedLine(post)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </article>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+function ColdAudiences({ cold }: { cold: Week["cold"] }) {
+  const groups = [
+    { label: "Practice types", names: cold.practice_types.map(words) },
+    { label: "Practice stages", names: cold.practice_stages.map(words) },
+    { label: "Markets", names: cold.markets.map((market) => market.name) },
+  ].filter(({ names }) => names.length > 0);
+  const total = groups.reduce((sum, { names }) => sum + names.length, 0);
+  return (
+    <section className="marketing-scroll marketing-score-cold" aria-label="Cold audiences">
+      <h2>Cold audiences</h2>
+      {total === 0 ? (
+        <p className="marketing-muted">Every audience had a post in the last four weeks.</p>
+      ) : (
+        <>
+          <p className="marketing-muted">
+            {plural(total, "audience", "audiences")} had no post in the last four weeks.
+          </p>
+          {groups.map(({ label, names }) => (
+            <details key={label}>
+              <summary>
+                {label} ({names.length})
+              </summary>
+              <p>{names.join(", ")}</p>
+            </details>
+          ))}
+        </>
+      )}
     </section>
   );
 }
@@ -274,27 +307,54 @@ export function Scorecard({
   const bestFormat = best && publishedById.get(best.best.id)?.format;
   const clicks = week.demand.links.reduce((sum, link) => sum + link.human_clicks, 0);
   const scored = detector.total_checked - detector.not_scored_short;
-  const cold = [
-    ...week.cold.practice_types.map(words),
-    ...week.cold.practice_stages.map(words),
-    ...week.cold.markets.map((market) => market.name),
-  ];
+  const stats = [
+    ["Day-7 coverage", `${covered.length} of ${published.length} published posts`],
+    ["Best format", bestFormat ? words(bestFormat) : "Not enough day-7 numbers"],
+    ["Attributed leads", String(week.demand.attributions.length)],
+    ["Link clicks", `${clicks} in 30 days`],
+    [
+      "AI writing check",
+      `${detector.passed} of ${scored} scored passed · ${detector.flagged} flagged · ${detector.not_scored_short} too short`,
+    ],
+  ] as const;
 
   return (
     <div className="marketing-scorecard">
       <section className="marketing-scroll marketing-score-week" aria-label="Last week">
         <h2>Last week</h2>
-        <dl className="marketing-facts">
-          <dt>Day-7 coverage</dt>
-          <dd>
-            {covered.length} of {published.length} published posts
-          </dd>
-          <dt>Best format</dt>
-          <dd>{bestFormat ? words(bestFormat) : "Not enough day-7 numbers"}</dd>
+        <dl className="marketing-stats">
+          {stats.map(([label, value]) => (
+            <div key={label}>
+              <dt>{label}</dt>
+              <dd>{value}</dd>
+            </div>
+          ))}
         </dl>
       </section>
       <ChannelRankings rankings={brain.data.channel_rankings} view={view} accountIds={accountIds} />
       <HeardAbout read={paid} />
+      <section className="marketing-scroll marketing-score-averages" aria-label="Averages">
+        <h2>Top ideas and templates</h2>
+        <ul className="marketing-rows">
+          {ideas.map((idea) => (
+            <li key={idea.idea_id}>
+              <span className="marketing-row-title">{idea.angle}</span>
+              <span>
+                Idea · {percent(idea.engagement_per_view)} · {platformCounts(idea.platform_post_counts)}
+              </span>
+            </li>
+          ))}
+          {templates.map((template) => (
+            <li key={template.design_template_id}>
+              <span className="marketing-row-title">{template.name}</span>
+              <span>
+                Template · {percent(template.engagement_per_view)} · {platformCounts(template.platform_post_counts)}
+              </span>
+            </li>
+          ))}
+        </ul>
+        {ideas.length + templates.length === 0 && <p className="marketing-muted">No averages yet.</p>}
+      </section>
       <PaidSection read={paid} reload={reloadPaid} />
       <section className="marketing-scroll marketing-score-posts" aria-label="Top and bottom posts">
         <h2>Top and bottom posts</h2>
@@ -324,46 +384,7 @@ export function Scorecard({
           </ul>
         )}
       </section>
-      <section className="marketing-scroll marketing-score-totals" aria-label="Team totals">
-        <h2>Team totals</h2>
-        <dl className="marketing-facts">
-          <dt>Attributed leads</dt>
-          <dd>{week.demand.attributions.length}</dd>
-          <dt>Link clicks</dt>
-          <dd>{clicks} in 30 days</dd>
-          <dt>AI writing check</dt>
-          <dd>
-            {detector.passed} of {scored} scored passed · {detector.flagged} flagged · {detector.not_scored_short} too
-            short
-          </dd>
-        </dl>
-      </section>
-      <section className="marketing-scroll marketing-score-averages" aria-label="Averages">
-        <h2>Team averages for ideas and templates</h2>
-        <ul className="marketing-rows">
-          {ideas.map((idea) => (
-            <li key={idea.idea_id}>
-              <span className="marketing-row-title">{idea.angle}</span>
-              <span>
-                Idea · {percent(idea.engagement_per_view)} · {platformCounts(idea.platform_post_counts)}
-              </span>
-            </li>
-          ))}
-          {templates.map((template) => (
-            <li key={template.design_template_id}>
-              <span className="marketing-row-title">{template.name}</span>
-              <span>
-                Template · {percent(template.engagement_per_view)} · {platformCounts(template.platform_post_counts)}
-              </span>
-            </li>
-          ))}
-        </ul>
-        {ideas.length + templates.length === 0 && <p className="marketing-muted">No averages yet.</p>}
-      </section>
-      <section className="marketing-scroll marketing-score-cold" aria-label="Cold audiences">
-        <h2>Cold audiences</h2>
-        <p>{cold.length ? cold.join(", ") : "Every audience had a post in the last four weeks."}</p>
-      </section>
+      <ColdAudiences cold={week.cold} />
     </div>
   );
 }
