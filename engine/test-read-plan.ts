@@ -17,6 +17,8 @@ type Plan = {
 	"CTE Name"?: string;
 	"Relation Name"?: string;
 	"Join Filter"?: string;
+	"Index Cond"?: string;
+	Filter?: string;
 	"Shared Hit Blocks": number;
 	"Shared Read Blocks": number;
 	Plans?: Plan[];

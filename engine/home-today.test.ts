@@ -496,7 +496,15 @@ test("today keeps each Outlook occurrence independently of its review", async (t
 				assert.equal(status, 200);
 				assert.equal(body[bad]?.state, "unavailable");
 				assert.equal(typeof body[bad]?.reason, "string");
-				assert.deepEqual(body[good], healthy[good]);
+				// Meeting prep folds in the viewer's steps, so a step outage leaves only the rail.
+				const rail = ({ meetings, ...rest }: TodayBody) => ({
+					...rest,
+					meetings: meetings && {
+						...meetings,
+						items: meetings.items.map(({ prep: _, ...item }) => item),
+					},
+				});
+				assert.deepEqual(rail(body)[good], rail(healthy)[good]);
 				assert.deepEqual(warnings.mock.calls.at(-1)?.arguments, [
 					"Calendar section unavailable",
 					{ section: bad, failure: "42501" },
@@ -597,7 +605,12 @@ test("meeting matches scan deals in one pass however many are open", async () =>
 			() => true,
 		);
 		const email = "dr.example@example.test";
-		const unmatched = { deal_id: null, deal_name: null, client_name: null };
+		const unmatched = {
+			deal_id: null,
+			deal_name: null,
+			client_name: null,
+			parked: null,
+		};
 		assert.deepEqual(run.result, [
 			{
 				email,
@@ -605,6 +618,7 @@ test("meeting matches scan deals in one pass however many are open", async () =>
 				deal_id: id(7),
 				deal_name: "Example Dental, Springfield",
 				client_name: "Example Dental",
+				parked: false,
 				direct: false,
 			},
 			{ email, party_name: "Dr. Example", ...unmatched, direct: true },

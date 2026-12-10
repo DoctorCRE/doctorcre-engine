@@ -349,6 +349,10 @@ class Intake:
         if not response.ok or not isinstance(response.body.get("emails"), list):
             self.failed = True
             return
+        # Quoted replies repeat a thread's links, so each deal gets a link noted once.
+        noted = {(row["request"]["about"][0]["deal_id"], line.split(": ", 1)[-1])
+                 for row in self.notes.values() if "request" in row
+                 for line in row["request"]["summary"].splitlines()[1:]}
         for mail in response.body["emails"]:
             stamp = datetime.fromisoformat(mail["happened_at"]).timestamp()
             links = email_links(mail.get("body") or "")
@@ -356,11 +360,16 @@ class Intake:
                 continue
             for deal in mail["deal_ids"]:
                 activity = mail["activity_id"]
-                self.notes.setdefault(f"{activity}|{deal}", {"sent": stamp, "request": {
+                ident = f"{activity}|{deal}"
+                fresh = [(kind, url) for kind, url in links if (deal, url) not in noted]
+                if ident in self.notes or not fresh:
+                    continue
+                noted.update((deal, url) for _, url in fresh)
+                self.notes[ident] = {"sent": stamp, "request": {
                     "kind": "note", "idempotency_key": self.identity("links", activity, deal),
                     "happened_at": mail["happened_at"], "about": [{"deal_id": deal}],
-                    "summary": "\n".join(["Links from matched email", *(f"{kind}: {url}" for kind, url in links)]),
-                }})
+                    "summary": "\n".join(["Links from matched email", *(f"{kind}: {url}" for kind, url in fresh)]),
+                }}
         self.save()
         for row in self.notes.values():
             if "outcome" not in row:
