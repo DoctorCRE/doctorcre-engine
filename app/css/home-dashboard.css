@@ -81,7 +81,12 @@
   color: var(--fg-2);
 }
 summary.home-group-heading { cursor: pointer; }
-.home-move-row { min-block-size: 56px; transition-property: background-color, box-shadow; }
+/* Selection paints on the press itself; the reading pane then fades in behind it, so the pane never leads the row. */
+.home-move-row { min-block-size: 56px; transition: none; }
+.home-focus > .home-focus-host > .v2-pane:not(dialog) { animation: v2-fade var(--duration-menu) var(--ease-out); }
+@media (prefers-reduced-motion: reduce) {
+  .home-focus > .home-focus-host > .v2-pane:not(dialog) { animation: none; }
+}
 .home-move-row .v2-row-title {
   display: -webkit-box;
   -webkit-box-orient: vertical;
