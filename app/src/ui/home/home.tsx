@@ -595,7 +595,11 @@ function Inbox({
   const [meetingDay, setMeetingDay] = useState(() => day(new Date()));
   const deals = useHomeDeals(redesigned);
   const comingUpDates = useComingUpDates(redesigned, meetingDay);
-  const todayTours = useTodayTours(redesigned, meetingDay);
+  // The rail follows the Engine's agenda day, which rolls to tomorrow once today's meetings are done.
+  const agenda = meetings.data?.agenda;
+  const scheduleDay = agenda?.day === "tomorrow" ? agenda.date : meetingDay;
+  const scheduleTomorrow = scheduleDay !== meetingDay;
+  const todayTours = useTodayTours(redesigned, scheduleDay);
   const [handledMeetings, setHandledMeetings] = useState<ReadonlySet<string>>(() => new Set());
   const finishMeeting = useCallback((key: string, message: string) => {
     setHandledMeetings((handled) => new Set([...handled, key]));
@@ -604,7 +608,7 @@ function Inbox({
   }, []);
   const meetingOutcomes = useMeetingOutcomes(meetings.data, meetingDay, handledMeetings);
   const queueKnown = !query.isPending && !query.isError && !meetings.isPending && !meetings.isError;
-  const scheduleModalRows = useMeetingRows(meetings.data, meetingDay);
+  const scheduleModalRows = useMeetingRows(meetings.data, scheduleDay);
   useEffect(() => {
     if (!redesigned) return;
     const refreshes = new Map<string, "reading" | "queued">();
@@ -2117,6 +2121,7 @@ function Inbox({
         <div className="home-surface">
           <HomeActions
             today={meetingDay}
+            tomorrow={scheduleTomorrow}
             expanded={scheduleOpen}
             toggleSchedule={() => setScheduleOpen(!scheduleOpen)}
             updatedAt={query.dataUpdatedAt}
@@ -2315,7 +2320,7 @@ function Inbox({
                 {queueKnown && (
                   <>
                     <p>No open moves</p>
-                    <NextMeeting rows={scheduleModalRows} today={meetingDay} />
+                    <NextMeeting rows={scheduleModalRows} today={scheduleDay} tomorrow={scheduleTomorrow} />
                   </>
                 )}
               </div>
@@ -2323,7 +2328,8 @@ function Inbox({
           </section>
           <DayRail
             rows={scheduleModalRows}
-            today={meetingDay}
+            today={scheduleDay}
+            tomorrow={scheduleTomorrow}
             tours={todayTours.data ?? []}
             pending={meetings.isPending || todayTours.isPending}
             failed={meetings.isError}

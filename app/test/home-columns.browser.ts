@@ -124,8 +124,10 @@ test("Doc submits only on Enter and uses the selected deal", async (t) => {
     },
   });
   page.setDefaultTimeout(5000);
-  await page.getByRole("button", { name: "Doc", exact: true }).click();
-  const question = page.getByRole("textbox", { name: "Ask Doc" });
+  const focus = page.getByRole("complementary", { name: overdue.title });
+  await expect(focus.getByRole("group", { name: "Record view" })).toHaveCount(0);
+  await expect(focus.getByRole("heading", { name: overdue.title, exact: true })).toBeVisible();
+  const question = focus.getByRole("textbox", { name: "Ask Doc" });
   await question.fill("When does the lease expire?");
   assert.equal(calls.length, 0);
   await question.press("Enter");
@@ -137,6 +139,72 @@ test("Doc submits only on Enter and uses the selected deal", async (t) => {
   const sent = calls[0];
   assert.ok(sent && typeof sent === "object" && "context" in sent);
   assert.deepEqual(sent.context, { kind: "deal", id: id(99) });
+});
+
+test("Ask Doc sits under a move's details with a suggestion that fills the question", async (t) => {
+  const calls: { question?: string }[] = [];
+  const page = await openHome(t, 1440, 900, [], comingUpDates, home, undefined, {
+    configure: async (page) => {
+      await page.route("**/api/engine/doc/turns", async (route) => {
+        calls.push(route.request().postDataJSON());
+        await route.fulfill({ json: { conversation_id: id(86) } });
+      });
+    },
+  });
+  page.setDefaultTimeout(5000);
+  const focus = page.getByRole("complementary", { name: overdue.title });
+  const ask = focus.getByRole("form", { name: "Ask Doc" });
+  const details = await focus.locator(".v2-pane-body").boundingBox();
+  const box = await ask.boundingBox();
+  assert.ok(details && box && box.y >= details.y + details.height - 1, "Ask Doc sits under the details");
+  const suggestion = ask.getByRole("button", { name: "Gather the details and draft the follow-up." });
+  await suggestion.click();
+  const question = ask.getByRole("textbox", { name: "Ask Doc" });
+  await expect(question).toHaveValue("Gather the details and draft the follow-up.");
+  await expect(question).toBeFocused();
+  await expect(suggestion).toHaveCount(0);
+  await ask.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(focus.getByRole("link", { name: "Open conversation" })).toHaveAttribute(
+    "href",
+    `/doc-chats?chat=${id(86)}`,
+  );
+  assert.equal(calls[0]?.question, "Gather the details and draft the follow-up.");
+});
+
+for (const [width, height] of [
+  [1440, 900],
+  [390, 844],
+] as const) {
+  test(`Home rolls the meetings rail to tomorrow when the Engine says so at ${width} × ${height}`, async (t) => {
+    const page = await openHome(t, width, height, [], comingUpDates, home, undefined, {
+      now: "2026-11-26T00:30:00Z",
+      meetings: [
+        { title: "Morning call", start: "2026-11-25T14:00:00Z", end: "2026-11-25T15:00:00Z" },
+        { title: "Tomorrow tour", start: "2026-11-26T15:00:00Z", end: "2026-11-26T16:00:00Z" },
+      ],
+      agenda: { agenda_day: "tomorrow", agenda_date: "2026-11-26" },
+    });
+    page.setDefaultTimeout(5000);
+    if (width === 390) {
+      await expect(page.getByRole("link", { name: /Next Tomorrow tour/ })).toBeVisible();
+      return;
+    }
+    const schedule = page.getByRole("region", { name: "Tomorrow's Schedule" });
+    await expect(schedule.getByRole("heading", { name: /Tomorrow's Schedule/ })).toBeVisible();
+    await expect(schedule.locator(".v2-row-title", { hasText: "Tomorrow tour" })).toBeVisible();
+    await expect(schedule.getByText("Morning call", { exact: true })).toHaveCount(0);
+    await expect(schedule.locator(".home-now-line")).toHaveCount(0);
+  });
+}
+
+test("Home keeps today's meetings rail when the Engine sends no agenda day", async (t) => {
+  const page = await openHome(t, 1440, 900, [], comingUpDates, home, undefined, {
+    meetings: [{ title: "Tomorrow tour", start: "2026-11-26T15:00:00Z", end: "2026-11-26T16:00:00Z" }, sampleMeeting],
+  });
+  page.setDefaultTimeout(5000);
+  const schedule = page.getByRole("region", { name: "Today's Schedule" });
+  await expect(schedule.locator(".v2-row-title", { hasText: "Sample site visit" })).toBeVisible();
+  await expect(schedule.getByText("Tomorrow tour", { exact: true })).toHaveCount(0);
 });
 
 test("Home restores a completed step with the toast's Undo", async (t) => {

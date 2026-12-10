@@ -193,6 +193,7 @@ async function openHome(
   right: {
     deals?: typeof deals;
     meetings?: (typeof sampleMeeting)[];
+    agenda?: { agenda_day: "today" | "tomorrow"; agenda_date: string };
     touch?: boolean;
     classicScrollbars?: boolean;
     theme?: "light" | "dark";
@@ -252,6 +253,7 @@ async function openHome(
         meetings: {
           state: "ready",
           items: right.meetings ?? [sampleMeeting],
+          ...right.agenda,
         },
       },
     }),

@@ -4,7 +4,7 @@ import { formatClock } from "../primitives/formatters.ts";
 import { OpenArrow } from "./board-snapshot.tsx";
 import { object } from "./inbox";
 import type { MeetingRead } from "./meetings";
-import { ended, type MeetingRow, meetingRows, nextChange, nowLine } from "./today-lines.ts";
+import { ended, type MeetingRow, meetingRows, nextChange, nowLine, scheduleTitle } from "./today-lines.ts";
 
 const sibling = (path: string) => import(new URL(path, import.meta.url).href);
 const clock = new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", hour: "numeric", minute: "2-digit" });
@@ -141,6 +141,7 @@ export function useMeetingRows(data: MeetingRead | undefined, today: string): Me
 export function NextMeeting({
   rows,
   today,
+  tomorrow = false,
   now = Date.now(),
   className = "home-next",
   unavailable = false,
@@ -148,6 +149,7 @@ export function NextMeeting({
 }: {
   rows: readonly MeetingRow[];
   today: string;
+  tomorrow?: boolean;
   now?: number;
   className?: string;
   unavailable?: boolean;
@@ -158,7 +160,14 @@ export function NextMeeting({
     <a className={`v2-btn v2-btn--quiet ${className}`} href={`/calendar?view=day&d=${today}`}>
       <strong>Next</strong>
       <span>
-        {meeting?.title ?? (unavailable ? "Meetings unavailable" : pending ? "Loading…" : "No more meetings today")}
+        {meeting?.title ??
+          (unavailable
+            ? "Meetings unavailable"
+            : pending
+              ? "Loading…"
+              : tomorrow
+                ? "No meetings tomorrow"
+                : "No more meetings today")}
       </span>
       {meeting && <time dateTime={meeting.start}>{formatMeetingTime(meeting)}</time>}
     </a>
@@ -168,6 +177,7 @@ export function NextMeeting({
 export function DayRail({
   rows,
   today,
+  tomorrow,
   tours,
   pending,
   failed,
@@ -177,6 +187,7 @@ export function DayRail({
 }: {
   rows: readonly MeetingRow[];
   today: string;
+  tomorrow: boolean;
   tours: readonly TodayTour[];
   pending: boolean;
   failed: boolean;
@@ -192,7 +203,8 @@ export function DayRail({
     const timer = window.setTimeout(() => redrawClock((tick) => tick + 1), Math.max(0, redraw - Date.now()));
     return () => window.clearTimeout(timer);
   }, [redraw]);
-  const marker = nowLine(rows, now);
+  // Tomorrow's rail has no now line: every meeting on it is still ahead.
+  const marker = tomorrow ? -1 : nowLine(rows, now);
   const calendar = `/calendar?view=day&d=${today}`;
   const timeLine = (
     <div className="home-now-line">
@@ -205,16 +217,17 @@ export function DayRail({
       <NextMeeting
         rows={rows}
         today={today}
+        tomorrow={tomorrow}
         now={now}
         className="home-next home-next-meeting"
         unavailable={failed}
         pending={pending}
       />
       <aside className="home-day-rail" data-expanded={expanded || undefined}>
-        <section className="home-schedule" aria-label="Today's Schedule" id="home-schedule">
+        <section className="home-schedule" aria-label={scheduleTitle(tomorrow)} id="home-schedule">
           <header className="home-band">
             <h2>
-              Today's Schedule <span className="v2-count">{rows.length + tours.length}</span>
+              {scheduleTitle(tomorrow)} <span className="v2-count">{rows.length + tours.length}</span>
             </h2>
             <a className="v2-btn v2-btn--quiet v2-btn--icon" href={calendar} aria-label="Open Calendar">
               <OpenArrow />
@@ -249,7 +262,7 @@ export function DayRail({
             )}
             {!rows.length && !tours.length && !failed && !toursError && (
               <p className="home-read-message" role="status">
-                {pending ? "Loading schedule…" : "Nothing scheduled today."}
+                {pending ? "Loading schedule…" : `Nothing scheduled ${tomorrow ? "tomorrow" : "today"}.`}
               </p>
             )}
           </div>
