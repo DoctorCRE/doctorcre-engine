@@ -47,7 +47,7 @@ async function asJob(job: string, user: string, statements: string[]) {
 async function summarize(
 	n: number,
 	sender: string,
-	recipients: { to: string[]; cc?: string[] },
+	recipients: { to: readonly string[]; cc?: readonly string[] },
 ) {
 	const activity = id(n);
 	const rows = [

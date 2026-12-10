@@ -105,7 +105,7 @@ test("the Deal Page keeps unfinished steps on ended and parked deals", async () 
 		[id(12), preCloseStep],
 		[id(13), preDeathStep],
 		[id(14), parkedStep],
-	]) {
+	] as const) {
 		const response = await request(
 			joe,
 			`deals/${deal}`,
