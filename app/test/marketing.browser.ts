@@ -1084,7 +1084,7 @@ for (const layout of viewports) {
     });
 
     await tab("Queue");
-    await choose("All partners");
+    await choose("All");
     assert.equal(new URL(page.url()).searchParams.get("partner"), "all");
     for (const [owner, hint] of [
       [ownerA, "Example post 1"],
@@ -1577,7 +1577,7 @@ for (const layout of viewports) {
     await partnerButton(page, ownerB.name).click();
     await first.getByText("Resting on Facebook · example-partner-b until Dec 17", { exact: true }).waitFor();
     assert.equal(await gallery.getByText(/example-dental-co/).count(), 0);
-    await partnerButton(page, "All partners").click();
+    await partnerButton(page, "All").click();
     await first.getByText(/example-dental-co/).waitFor();
     await first.getByText(/example-partner-b/).waitFor();
     await page.waitForLoadState("networkidle");
@@ -1610,7 +1610,7 @@ for (const layout of viewports) {
     const lessons = page.getByRole("listitem", { name: lesson.title });
     await lessons.getByRole("button", { name: "Decline", exact: true }).waitFor();
 
-    for (const view of [ownerB.name, "All partners", company.name]) {
+    for (const view of [ownerB.name, "All", company.name]) {
       await partnerButton(page, view).click();
       const voice = page.getByRole("region", { name: "Your voice" });
       await voice.getByText("Each partner's voice guide is private.", { exact: true }).waitFor();
@@ -1654,7 +1654,7 @@ test("unusable address values are rewritten once and the partner switcher stays 
 
   await page.getByRole("button", { name: "Next week", exact: true }).click();
   await page.getByText("Reading the queue…", { exact: true }).waitFor();
-  await partnerButton(page, "All partners").waitFor();
+  await partnerButton(page, "All").waitFor();
   await partnerButton(page, ownerB.name).click();
   assert.equal(param(page, "partner"), ownerB.slug);
   release();
@@ -1683,7 +1683,7 @@ for (const width of [1440, 1280, 390])
       await workspace(page).getByText("AI writing: flagged 62").click();
       await checkpoint("review workspace");
       await page.keyboard.press("Escape");
-      await partnerButton(page, "All partners").click();
+      await partnerButton(page, "All").click();
       await page.getByRole("region", { name: "Team snapshot" }).waitFor();
       await checkpoint("team snapshot");
       await page.getByRole("tab", { name: "Campaign Book", exact: true }).click();
@@ -1710,7 +1710,7 @@ for (const width of [1440, 1280, 390])
       await accountCard(page, "example-company-page").getByRole("button", { name: "Disconnect" }).click();
       await accountCard(page, "example-company-page").getByRole("button", { name: "Yes, disconnect" }).waitFor();
       await checkpoint("Mine accounts");
-      await partnerButton(page, "All partners").click();
+      await partnerButton(page, "All").click();
       await accountCard(page, "example-partner-b").waitFor();
       await checkpoint("All partners accounts");
     });
@@ -1792,7 +1792,7 @@ for (const layout of viewports)
     assert.ok(await noOverflow(page), "no horizontal overflow");
   });
 
-test("at 1280x640 the docked pane keeps the page still while the week scrolls inside its frame", async (t) => {
+test("at 1280x640 the docked pane keeps the page still and the whole week in view", async (t) => {
   const layout: Layout = { name: "short desktop", viewport: { width: 1280, height: 640 }, hasTouch: false };
   const page = await openMarketing(t, layout, controlRoomEngine(), "");
   await workspace(page).getByRole("button", { name: "Approve", exact: true }).waitFor();
@@ -1806,11 +1806,11 @@ test("at 1280x640 the docked pane keeps the page still while the week scrolls in
     };
   });
   assert.ok(fit.still, "the page never scrolls");
-  assert.ok(fit.sideways, "the week scrolls sideways inside its own frame");
+  assert.ok(!fit.sideways, "every day shows without scrolling the week");
   assert.equal(fit.columns.length, 7);
   assert.ok(
-    fit.columns.every((width) => width >= 148),
-    "each day keeps 148px",
+    fit.columns.every((width) => width >= 88),
+    "each day keeps 88px",
   );
   assert.equal(await page.locator(".v2-btn--primary:visible").count(), 1, "one orange decision");
 });
@@ -1986,7 +1986,7 @@ test("Brain adds a shared claim and a private voice guide in Mine", async (t) =>
       [`${brainPath}/rules`, "marketing_voice"],
     ],
   );
-  await partnerButton(page, "All partners").click();
+  await partnerButton(page, "All").click();
   assert.equal(await page.getByText("Example new voice", { exact: true }).count(), 0);
   await page.getByRole("listitem", { name: "Example new claim" }).waitFor();
 });
@@ -2125,7 +2125,7 @@ test("an owner view and All partners list accounts read only with their owners",
   };
   await noActions("owner view");
 
-  await partnerButton(page, "All partners").click();
+  await partnerButton(page, "All").click();
   await accountCard(page, "example-partner-a-x").waitFor();
   assert.equal((await accountHandles(page)).length, socialAccounts.length);
   await accountCard(page, "example-company-photos").getByText("Example Company", { exact: true }).waitFor();
@@ -2393,7 +2393,7 @@ for (const viewport of [
     await page.getByRole("button", { name: "Add rule", exact: true }).click();
     await page.getByRole("form", { name: "Add rule" }).waitFor();
     await expectTargets("Add rule");
-    await partnerButton(page, "All partners").click();
+    await partnerButton(page, "All").click();
     await page.getByRole("tab", { name: "Queue", exact: true }).click();
     await page.getByRole("region", { name: "Team snapshot" }).waitFor();
     await expectTargets("team snapshot");
@@ -2432,7 +2432,7 @@ test("Paid ads reads on first open, keeps its address and shares the same list a
   const monthly = page.getByRole("region", { name: "Monthly ad spending" });
   await monthly.getByText("$42.10 of $1,000.00", { exact: true }).waitFor();
   await monthly.getByText("$500.00 of $1,000.00", { exact: true }).waitFor();
-  await partnerButton(page, "All partners").click();
+  await partnerButton(page, "All").click();
   await card.waitFor();
   await partnerButton(page, ownerB.name).click();
   await card.waitFor();
@@ -3214,7 +3214,7 @@ for (const layout of viewports)
     assert.equal(await page.getByRole("region", { name: "How they heard about us" }).count(), 0, "an older Engine");
     assert.ok(await noOverflow(page), "no horizontal overflow");
 
-    await partnerButton(page, "All partners").click();
+    await partnerButton(page, "All").click();
     await facebook.getByText("Demo Facebook caption 901", { exact: true }).waitFor();
     assert.deepEqual(await rankedCaptions(page, "LinkedIn · 30 days"), [
       "Demo LinkedIn caption 911",

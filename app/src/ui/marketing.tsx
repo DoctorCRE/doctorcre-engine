@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { z } from "zod";
@@ -439,8 +439,8 @@ function PartnerSwitcher({
 }) {
   if (partners.length <= 1) return null;
   const options = [
+    { id: "all", value: "all", label: "All", pressed: view.kind === "all" },
     { id: "mine", value: null, label: "Mine", pressed: view.kind === "mine" },
-    { id: "all", value: "all", label: "All partners", pressed: view.kind === "all" },
     ...partners
       .filter((partner) => !partner.is_self)
       .map(({ id, slug, name }) => ({
@@ -523,6 +523,14 @@ export function useMedia(query: string) {
 }
 
 const portal = (host: HTMLElement | null, node: ReactNode) => host && createPortal(node, host);
+
+/** Drops the warning to its glyph when the band's controls at full size need more room than it has. */
+function fitBand(band: HTMLElement) {
+  band.classList.remove("is-tight");
+  const scope = band.querySelector(".marketing-scope");
+  const over = band.scrollWidth - band.clientWidth + (scope ? scope.scrollWidth - scope.clientWidth : 0);
+  band.classList.toggle("is-tight", over > 0);
+}
 
 /** An explicit non-Mine partner in the address waits for the partner list before its accounts show. */
 function visibleAccounts(
@@ -816,7 +824,7 @@ function Marketing({ hosts }: { hosts: Record<"header" | "tabs" | "band" | "stat
         </fieldset>
       )}
       {tab === "queue" && (
-        <fieldset className="v2-segmented" aria-label="Queue view">
+        <fieldset className="v2-segmented marketing-views" aria-label="Queue view">
           {views.map(({ id, label }) => (
             <button
               key={id}
@@ -830,25 +838,32 @@ function Marketing({ hosts }: { hosts: Record<"header" | "tabs" | "band" | "stat
           ))}
         </fieldset>
       )}
-      <PartnerSwitcher
-        partners={partners ?? []}
-        view={view}
-        choose={(selection) => setParams({ partner: selection })}
-      />
-      {tab === "queue" && (
-        <QueueTools
-          waiting={waiting}
-          platform={platform}
-          setPlatform={setPlatform}
-          queueFocus={queueFocus}
-          setQueueFocus={setQueueFocus}
+      <div className="marketing-strip">
+        <PartnerSwitcher
+          partners={partners ?? []}
+          view={view}
+          choose={(selection) => setParams({ partner: selection })}
         />
-      )}
+        {tab === "queue" && (
+          <QueueTools
+            waiting={waiting}
+            platform={platform}
+            setPlatform={setPlatform}
+            queueFocus={queueFocus}
+            setQueueFocus={setQueueFocus}
+          />
+        )}
+      </div>
       {warning !== null && (
-        <button className="v2-btn v2-btn--ghost marketing-warning" type="button" onClick={() => choose("accounts")}>
+        <button
+          className="v2-btn v2-btn--ghost marketing-warning"
+          type="button"
+          title={warning}
+          onClick={() => choose("accounts")}
+        >
           <span className="v2-tag" data-status="warn">
             <span className="v2-status-glyph" aria-hidden="true" />
-            {warning}
+            <span className="marketing-band-label">{warning}</span>
           </span>
         </button>
       )}
@@ -971,6 +986,19 @@ function Marketing({ hosts }: { hosts: Record<"header" | "tabs" | "band" | "stat
         );
     }
   }
+
+  // The band keeps one 40px row on a computer, so its widest moment decides whether the labels fit.
+  useLayoutEffect(() => {
+    const host = hosts.band;
+    if (!host || phone) return;
+    fitBand(host);
+    const observer = new ResizeObserver(() => fitBand(host));
+    observer.observe(host);
+    return () => {
+      observer.disconnect();
+      host.classList.remove("is-tight");
+    };
+  });
 
   return (
     <>
