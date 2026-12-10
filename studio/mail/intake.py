@@ -208,7 +208,8 @@ class Intake:
         if reply.retry or reply.error in {"email_not_stored", "file_not_uploaded"}:
             self.failed = True
             return
-        entry["outcome"] = reply.body.get("status", "stored") if reply.ok else "refused"
+        entry["outcome"] = (reply.body.get("status", "stored") if reply.ok
+                            else "about_nothing" if reply.error == "about_nothing" else "refused")
         if reply.body.get("activity_id"):
             entry["activity_id"] = reply.body["activity_id"]
 
