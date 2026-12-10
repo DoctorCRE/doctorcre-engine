@@ -5,7 +5,6 @@ import { chromium } from "./browser-harness.mjs";
 
 const desktopDestinations = [
   "Home",
-  "Updates",
   "Calendar",
   "Ask Doc",
   "Deals",

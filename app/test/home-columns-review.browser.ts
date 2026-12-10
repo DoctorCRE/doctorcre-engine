@@ -230,7 +230,7 @@ for (const [width, height] of [
           await review.waitFor({ state: "detached" });
           assert.equal(await opener.and(page.locator(":focus")).count(), 1);
         } else {
-          await inbox.getByRole("button", { name: /^Steps / }).click();
+          await inbox.getByRole("button", { name: /^Tasks / }).click();
           await review.waitFor({ state: "detached" });
         }
       });

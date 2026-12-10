@@ -412,8 +412,6 @@ body.has-app-layout, html[data-first-paint] body {
 .app-shell-nav-row:hover { background-color: var(--hover); color: var(--fg-1); }
 .app-shell-nav-row:active { background-color: var(--pressed); }
 .app-shell-nav-row[aria-current="page"] { background-color: var(--selected); box-shadow: inset 0 0 0 1px var(--ring-on-state); color: var(--fg-1); --fg-3: var(--fg-2); }
-.app-shell-nav-row .nav-badge { margin-inline-start: auto; }
-.app-shell-nav-row .nav-badge[hidden] { display: none; }
 .app-shell-avatar { position: relative; justify-content: flex-start; padding-inline: var(--space-2); inline-size: 100%; min-block-size: max(36px, var(--touch)); }
 .app-shell-avatar > svg { margin-inline-start: auto; }
 /* Anchored above the account row, inside the sidebar edge. */
@@ -478,7 +476,6 @@ body:has(#callModeButton.recording) #selfAvatar::after {
   .app-shell-brand, .app-shell-tools .app-shell-search, .app-shell-nav-row, .app-shell-avatar { justify-content: center; padding-inline: 0; margin-inline: 0; }
   .app-shell-tools .app-shell-search { flex: none; inline-size: var(--touch); }
   .app-shell-nav-row { position: relative; }
-  .app-shell-nav-row .nav-badge { position: absolute; inset: 0 0 auto auto; }
 }
 
 .app-first-loading { display: none; }

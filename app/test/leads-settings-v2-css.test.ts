@@ -2,13 +2,13 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-// Leads and Updates hold the same flat-colour, full-ring rules as the frozen primitives, and use type tokens only.
+// Leads and Settings hold the same flat-colour, full-ring rules as the frozen primitives, and use type tokens only.
 const edge = /\bborder-(?:top|bottom|left|right|(?:inline|block)-(?:start|end))\b/;
 const accent = /--(?:accent|focus|status-|tag-mark|ok\b|warn\b|danger\b|info\b|hold\b)/;
 const rawColor = /#[\da-f]{3,8}\b|\b(?:rgb|hsl|oklch)a?\(/i;
 const typeToken = /^var\(--font-size-(?:small|body|title|figure)\)$/;
 
-for (const path of ["leads.css", "notifications.css"]) {
+for (const path of ["leads.css", "settings.css"]) {
   test(`${path} keeps v2's flat colour, type ramp and full state rings`, async () => {
     const css = (await readFile(new URL(`../css/${path}`, import.meta.url), "utf8")).replace(/\/\*[\s\S]*?\*\//g, "");
     assert.doesNotMatch(css, /\b(?:repeating-)?(?:linear|radial|conic)-gradient\(/i);

@@ -1,6 +1,7 @@
 import type {
   HomeInbox,
   HomeMarkReceipt,
+  HomeQuietFollowUp,
   ProposalDecisionReceipt,
   ReplyDraftReceipt,
 } from "../../../../shared/home.ts";
@@ -259,6 +260,7 @@ export type DashboardSnapshot = Readonly<{
   grouped: true;
   engine_marks: true;
   items: InboxItem[];
+  quiet_follow_ups: readonly HomeQuietFollowUp[];
 }>;
 export type InboxSnapshot = Snapshot | DashboardSnapshot;
 type Readback = () => Promise<InboxSnapshot>;

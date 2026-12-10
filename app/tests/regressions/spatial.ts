@@ -259,7 +259,7 @@ export function surfaceFindings(browser: Browser) {
     // a scoped rule may recolor the element but never size or border it again.
     const defining = /^(?:height|min-height|border-(?:top|right|bottom|left)-width|background-color|background-image)$/;
     const sizing = /^(?:height|min-height|border-(?:top|right|bottom|left)-width)$/;
-    for (const name of ["glass", "chip", "nav-badge", "receipt-badge"]) {
+    for (const name of ["glass", "chip", "receipt-badge"]) {
       const base = new RegExp(`^\\.${name}(?::not\\(\\[hidden\\]\\))?$`);
       const scoped = new RegExp(`(?:\\s|>)\\.${name}(?::not\\(\\[hidden\\]\\))?$`);
       const selectors = (rule: CSSStyleRule) => rule.selectorText.split(/,(?![^(]*\))/).map((s) => s.trim());

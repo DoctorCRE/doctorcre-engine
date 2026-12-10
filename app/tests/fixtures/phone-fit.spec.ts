@@ -84,25 +84,8 @@ for (const width of [360, 390, 500]) {
       await expect(page.getByRole("dialog", { name: "Quick switcher" })).toBeVisible();
     });
 
-    test("Updates and Settings links and controls have 44px targets on phones", async ({ page }) => {
-      await enableSwitch(page, "**/updates?*", "data-deals-saves-from-engine");
+    test("Settings links and controls have 44px targets on phones", async ({ page }) => {
       await enableSwitch(page, "**/settings?*", "data-deals-saves-from-engine");
-      await page.route("**/api/engine/updates/count", (route) => route.fulfill({ json: { unread_count: 2 } }));
-      await page.route("**/api/engine/updates", (route) =>
-        route.fulfill({
-          json: {
-            unread_count: 2,
-            updates: ["Open deal", "Open checklist item"].map((action, index) => ({
-              source_id: `00000000-0000-4000-8000-00000000000${index + 1}`,
-              title: `Demo update ${index + 1}`,
-              primary_action: action,
-              open_url: index ? "/deals?deal=d14&focus=next-step" : "/deals?deal=d14",
-              activity_at: "2026-10-18T16:00:00Z",
-              read_at: null,
-            })),
-          },
-        }),
-      );
       await page.route("**/api/engine/preferences", (route) =>
         route.fulfill({
           json: {
@@ -114,15 +97,6 @@ for (const width of [360, 390, 500]) {
           },
         }),
       );
-      await page.goto(`${server.url}/updates?mode=live`);
-      const rows = page.getByRole("main").getByRole("button", { name: /^Demo update \d$/ });
-      await expect(rows).toHaveCount(2);
-      await expectTouchTargets(page.locator("main :is(a, button, summary, input, select):visible"));
-      // A tapped update opens the sheet that carries its actions.
-      await rows.first().click();
-      const sheet = page.getByRole("dialog", { name: "Demo update 1", exact: true });
-      await expect(sheet.getByRole("button", { name: "Open record", exact: true })).toBeVisible();
-      await expectTouchTargets(sheet.locator(":is(a, button):visible"));
       await page.goto(`${server.url}/settings?mode=live`);
       const optIn = page.getByRole("switch", { name: "Device push", exact: true });
       await expect(optIn).toBeEnabled();

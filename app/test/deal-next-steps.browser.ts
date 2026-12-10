@@ -835,35 +835,6 @@ test("Deal handoff sends the reviewed revision and shows holders only on visible
   ]);
 });
 
-test("Decide now opens the handed-off workflow proposal and selects its decision", async (t) => {
-  const { page } = await openDeal(t, { width: 1440, height: 900 }, "light", {
-    attention: true,
-    handoff: true,
-    workflowWith: "filing",
-  });
-  await page.goto(new URL("/updates?mode=live&updates=decide", page.url()).href);
-  // The ask opens in the reading pane beside the list; its link is there.
-  const row = page.locator("#feedList").getByRole("listitem").filter({ hasText: "Sample workflow handoff" });
-  await row.getByRole("button", { name: "Sample workflow handoff", pressed: true }).waitFor({ timeout: 5000 });
-  const href = await page
-    .locator("#updatePane")
-    .getByRole("link", { name: "Open proposal" })
-    .getAttribute("href", { timeout: 5000 });
-  assert.ok(href);
-  const dealDestination = new URL(`/deals?deal=${dealId}&proposal=${workflow.proposal_id}`, page.url());
-  await page.route(dealDestination.href, async (route) => {
-    dealDestination.searchParams.set("mode", "live");
-    await route.fulfill({ status: 302, headers: { location: dealDestination.href } });
-  });
-  const destination = new URL(href, page.url());
-  destination.searchParams.set("mode", "live");
-  await page.goto(destination.href);
-  const selected = page.getByRole("listitem", { name: workflow.what });
-  await selected.getByRole("button", { name: "Add step" }).waitFor({ timeout: 5000 });
-  const suggestionId = `suggestion-${workflow.proposal_id}`;
-  await page.waitForFunction((id) => document.activeElement?.id === id, suggestionId, { timeout: 5000 });
-});
-
 test("An exact release link opens an authorized workflow proposal without a Home mail card", async (t) => {
   const { page } = await openDeal(t, { width: 1440, height: 900 }, "light", {
     attention: true,

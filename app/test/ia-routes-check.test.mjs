@@ -13,7 +13,7 @@ const origin = "https://app.doctorcre.com";
 const originalPaths = [
   "/", "/workspace", "/deals", "/leads",
   "/clients", "/vendors", "/calendar",
-  "/pipeline", "/business", "/status", "/notifications",
+  "/pipeline", "/business", "/status", "/notifications", "/notifications.html", "/updates",
   "/conversations", "/deal-workflow", "/calls", "/calls.html", "/reports",
 ];
 
@@ -22,7 +22,9 @@ const newHomes = {
   "/workspace": "/",
   "/pipeline": "/deals?view=board",
   "/business": "/",
-  "/notifications": "/updates",
+  "/notifications": "/",
+  "/notifications.html": "/",
+  "/updates": "/",
   "/conversations": "/doc-chats",
   "/deal-workflow": "/knowledge?tab=playbook",
   "/calls": "/deals",
@@ -62,6 +64,14 @@ test("the approved map accounts for every original path with a permanent home", 
       navigationItems.map((item) => item.label), `${path}: identical navigation`,
     );
   }
+});
+
+test("Updates is retired: its addresses keep their query on Home and the sidebar no longer lists it", async () => {
+  const response = await handleDoctorcreRequest(new Request(`${origin}/updates?mode=live`), env);
+  assert.equal(response.status, 308);
+  assert.equal(response.headers.get("location"), `${origin}/?mode=live`);
+  assert.ok(!navigationItems.some((item) => item.href === "/updates"), "no Updates destination");
+  assert.doesNotMatch(appShellMarkup("/"), /navUnreadBadge|href="\/updates"/);
 });
 
 test("the old Deal workflow address keeps its deal on the Knowledge playbook tab", async () => {

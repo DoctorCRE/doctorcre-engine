@@ -2,7 +2,7 @@
 
 Search finds people, companies and deals by name and can use a stored address or domain. Keep one result per identity. Distinct people who share a name keep separate results with disambiguating company or city where known. A related deal links to its own page.
 
-The quick switcher includes navigation destinations, Inbox, Review workflows, Search and Settings; retired Tours and Client portal pages are excluded.
+The quick switcher includes navigation destinations, Inbox, Review workflows, Search and Settings; retired Tours, Client portal and Updates pages are excluded.
 
 <a name="L11"></a>
 

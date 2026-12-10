@@ -1,14 +1,15 @@
 /** The parts of a Home move that choose its suggestion; a HomeMove fits this shape. */
 type SuggestionMove = {
-  kind: "item" | "date" | "meeting";
+  kind: "item" | "date" | "meeting" | "quiet";
   group: "Overdue" | "Today" | "This week" | "Waiting";
-  filter: "email" | "steps" | "dates";
+  filter: "email" | "tasks";
 };
 
 /** What a partner most often asks Doc next about a move, offered as a one-tap start. */
 export function askDocSuggestion(move: SuggestionMove): string {
   if (move.kind === "meeting") return "Summarize this meeting and draft the follow-up.";
   if (move.kind === "date") return "What needs to happen before this date?";
+  if (move.kind === "quiet") return "Want me to check in with an email?";
   if (move.group === "Waiting") return "Draft a short nudge to follow up.";
   if (move.filter === "email") return "Draft a reply to this email.";
   return "Gather the details and draft the follow-up.";

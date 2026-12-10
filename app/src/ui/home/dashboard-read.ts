@@ -1,4 +1,4 @@
-import type { HomeCardGroup, HomeDashboardCard } from "../../../../shared/home.ts";
+import type { HomeCardGroup, HomeDashboardCard, HomeQuietFollowUp } from "../../../../shared/home.ts";
 import { reportAppFailure } from "../failure-report.ts";
 import { saveStepItemProgress } from "../step-item-progress.ts";
 import {
@@ -76,11 +76,54 @@ export async function readDashboardGroups(signal: AbortSignal, cover?: "other") 
     ...answer,
     cover: answer.cover,
     attention_sweep: cover ? undefined : answer.attention_sweep,
+    quiet_follow_ups: answer.quiet_follow_ups,
     reminders,
     inbox,
     waiting,
   };
 }
+
+const dayPattern = /^\d{4}-\d{2}-\d{2}$/;
+const contactKinds = ["meeting", "call", "email"] as const;
+const text = (value: unknown): value is string => typeof value === "string" && Boolean(value.trim());
+const textOrNull = (value: unknown): value is string | null => value === null || text(value);
+const day = (value: unknown): value is string => typeof value === "string" && dayPattern.test(value);
+
+/** A quiet lead or vendor from the Engine, or null when the row is malformed. An unknown contact kind reads as none. */
+function quietFollowUp(row: unknown): HomeQuietFollowUp | null {
+  if (
+    !object(row) ||
+    (row.subject_type !== "lead" && row.subject_type !== "vendor") ||
+    !text(row.subject_id) ||
+    !text(row.party_id) ||
+    !text(row.name) ||
+    !textOrNull(row.owner) ||
+    !(row.last_contact_on === null || day(row.last_contact_on)) ||
+    !textOrNull(row.last_contact_summary) ||
+    typeof row.days_overdue !== "number" ||
+    !Number.isSafeInteger(row.days_overdue) ||
+    !day(row.due_on) ||
+    typeof row.open_url !== "string" ||
+    !/^\/(?!\/)/.test(row.open_url)
+  )
+    return null;
+  return {
+    subject_type: row.subject_type,
+    subject_id: row.subject_id,
+    party_id: row.party_id,
+    name: row.name,
+    owner: row.owner,
+    last_contact_on: row.last_contact_on,
+    last_contact_kind: contactKinds.find((kind) => kind === row.last_contact_kind) ?? null,
+    last_contact_summary: row.last_contact_summary,
+    days_overdue: row.days_overdue,
+    due_on: row.due_on,
+    open_url: row.open_url,
+  };
+}
+
+/** Quiet leads and vendors arrive on the same read; an older Engine omits them, and a malformed row is left out. */
+const quietFollowUps = (rows: unknown) => (Array.isArray(rows) ? rows.flatMap((row) => quietFollowUp(row) ?? []) : []);
 
 export async function readDashboard(signal: AbortSignal): Promise<DashboardSnapshot> {
   const [groups, automatic] = await Promise.all([
@@ -96,7 +139,12 @@ export async function readDashboard(signal: AbortSignal): Promise<DashboardSnaps
       return { ...parsed, dashboard_tile: tile };
     }),
   );
-  return { grouped: true, engine_marks: true, items: [...items, ...automatic] };
+  return {
+    grouped: true,
+    engine_marks: true,
+    items: [...items, ...automatic],
+    quiet_follow_ups: quietFollowUps(groups.quiet_follow_ups),
+  };
 }
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;

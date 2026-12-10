@@ -76,7 +76,7 @@ self.addEventListener("fetch", (event) => {
 self.addEventListener("push", (event) => {
   event.waitUntil(
     (async () => {
-      let destination = "/notifications.html";
+      let destination = "/";
       let body = "Open DoctorCRE to review.";
       try {
         const value: unknown = event.data?.json();
@@ -119,7 +119,7 @@ self.addEventListener("notificationclick", (event) => {
       const path =
         object(data) && typeof data.destination === "string" && noticeDestination.test(data.destination)
           ? data.destination
-          : "/notifications.html";
+          : "/";
       const url = new URL(path, self.location.origin).href;
       const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
       const exact = clients.find((client) => client.url === url || sameChat(client.url, url));

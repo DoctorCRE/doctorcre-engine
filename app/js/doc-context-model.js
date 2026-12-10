@@ -29,7 +29,6 @@ const routes = { '/': 'home', '/review-workflows': 'home', '/workspace': 'home',
   '/clients': 'clients', '/vendors': 'vendors', '/business.html': 'clients',
   '/calendar': 'calendar', '/calendar.html': 'calendar',
   '/doc-chats': 'chats', '/doc-chats.html': 'chats', '/conversations.html': 'chats',
-  '/updates': 'updates', '/notifications.html': 'updates',
   '/search': 'search', '/search.html': 'search', '/charts.html': 'charts', '/status': 'status', '/status.html': 'status',
 };
 export function docPage(location = {}) {

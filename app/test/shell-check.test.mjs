@@ -293,49 +293,6 @@ test("an older initial unread response cannot overwrite the returned page's newe
   }
 });
 
-/* -------------------------------------------------------------- the markup */
-
-// Every page carrying the shared top bar gets the badge element, and every
-// page-specific script that builds its own dealroom client wires it up. The
-// three design/*.html prototypes are the deliberate exception (visual-system
-// test: "free of network calls"): they carry no client at all, so the badge
-// stays in the markup, permanently hidden, wired to nothing.
-const PAGES_WITH_BADGE_JS = [
-  ["pipeline.html", "js/pipeline.js"],
-  ["notifications.html", "js/notifications.js"],
-  ["conversations.html", "js/conversations.js"],
-  ["business.html", "js/workspace-business.js"],
-  ["calendar.html", "js/calendar.js"],
-];
-
-test("B12b-shell-8: every page with the shared top bar carries the navUnreadBadge element", async () => {
-  const { appShellMarkup } = await import("../js/navigation.js");
-  const shell = appShellMarkup("/");
-  assert.match(shell, /id="navUnreadBadge"/);
-  for (const [page] of PAGES_WITH_BADGE_JS) {
-    const html = await read(page);
-    assert.match(html, /id="appShell"/, page);
-  }
-
-});
-
-test("B12b-shell-9: every page whose script builds a dealroom client also renders its unread badge", async () => {
-  for (const [, script] of PAGES_WITH_BADGE_JS) {
-    const source = await read(script);
-    assert.match(source, script === "js/notifications.js" ? /renderNotificationBadge\(/ : /mountNotificationBadge\(/, script);
-  }
-});
-
-test("B12b-shell-11: the badge is hidden in every page's own markup, so a page whose script never runs shows nothing", async () => {
-  const pages = (await readdir(new URL(".", ROOT))).filter((name) => name.endsWith(".html"));
-  for (const page of pages) {
-    const html = await read(page);
-    const match = html.match(/<span class="nav-badge" id="navUnreadBadge"([^>]*)>/);
-    if (!match) continue;
-    assert.match(match[1], /\bhidden\b/, `${page}: navUnreadBadge must start hidden`);
-  }
-});
-
 test("mountPrefs migrates a legacy key exactly once, and never over a choice made since", () => {
   const map = new Map([["doctorcre.presentation.v1", JSON.stringify({ theme: "light" })]]);
   const storage = {

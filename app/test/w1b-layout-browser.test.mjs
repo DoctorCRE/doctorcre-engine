@@ -103,7 +103,7 @@ test('grouped sidebar destinations, Leads filters and one remembered sidebar mod
  const mode=()=>page.locator('html').getAttribute('data-sidebar-mode');
  await goto('/leads');assert.equal(await page.locator('#appShellCollapse').getAttribute('aria-expanded'),'true');
  assert.deepEqual(await page.locator('#appShellNavigation a[data-app-nav-item]').evaluateAll(nodes=>nodes.map(n=>n.title)),
-  ['Home','Updates','Calendar','Ask Doc','Deals','Leads','Invoices','Clients','Vendors','Relationships','Marketing','Knowledge','Reports','Territory Radar']);
+  ['Home','Calendar','Ask Doc','Deals','Leads','Invoices','Clients','Vendors','Relationships','Marketing','Knowledge','Reports','Territory Radar']);
  assert.equal(await page.locator('#appToolsSlot #leadSearch').count(),1);assert.equal(await page.locator('footer.app-freshness #boardUpdated').count(),1);
  await page.locator('#appShellCollapse').click();assert.equal(await mode(),'rail');
  await page.locator('#leadSearch').fill('Example 3');assert.equal(await page.locator('#leadBoard [data-lead-id]').count(),1);

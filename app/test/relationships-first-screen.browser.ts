@@ -225,19 +225,15 @@ test("Relationships starts with connected records and still opens isolated recor
   assert.equal(Math.max(...all.map((row) => row.connections)), 4);
   assert.equal(all.find((row) => row.connections === 4)?.id, "party:demo-client");
   assert.equal(all.find((row) => row.id === isolated)?.connections, 0);
-  assert.equal(await nodes.count(), 8);
-  assert.equal(await nodes.first().getAttribute("data-node"), "party:demo-lender");
-  assert.equal(await canvas.locator('path.rel-edge:not([data-edge="introducer"])').count(), 9);
-  assert.deepEqual((await nodes.evaluateAll((rows) => rows.map((row) => row.getAttribute("data-node")))).slice(-2), [
-    "party:demo-therapy",
-    "deal:demo-lost",
+  // The Network is people only: deals, and a record whose only link is a deal, stay on Deal Teams.
+  assert.deepEqual((await nodes.evaluateAll((rows) => rows.map((row) => row.getAttribute("data-node")))).sort(), [
+    "party:demo-build",
+    "party:demo-client",
+    "party:demo-lead",
+    "party:demo-lender",
   ]);
-  const edge = canvas.locator('path.rel-edge[data-edge-from="party:demo-therapy"][data-edge-to="deal:demo-lost"]');
-  assert.ok(
-    await edge.evaluate((path) => path instanceof SVGPathElement && path.getTotalLength() <= 80),
-    "the second cluster's records sit next to each other with a short link",
-  );
-  assert.equal(await summary.textContent(), "Showing 8 connected records · 9 relationships");
+  assert.equal(await canvas.locator('path.rel-edge:not([data-edge="introducer"])').count(), 3);
+  assert.equal(await summary.textContent(), "Showing 4 connected records · 3 relationships");
   assert.equal(await more.isHidden(), true);
   await page.locator("#listTab").click();
   const opener = page.locator(`#networkNodes [data-node="${isolated}"]`);
@@ -290,7 +286,7 @@ test("Relationships stays usable on a phone", async (t) => {
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   await page.locator("#networkDetailClose").click();
   await sheet.waitFor({ state: "detached" });
-  await page.getByRole("tab", { name: "Map" }).click();
+  await page.getByRole("tab", { name: "Network" }).click();
   await page.locator("#networkCanvas .rel-node").first().waitFor();
   assert.equal(
     await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
@@ -301,8 +297,10 @@ test("Relationships stays usable on a phone", async (t) => {
 
 test("the keyboard moves through the views and rows without the map", async (t) => {
   const page = await openRelationships(t, 1440, 900, 0);
-  const map = page.getByRole("tab", { name: "Map" });
+  const map = page.getByRole("tab", { name: "Network" });
   await map.focus();
+  await page.keyboard.press("ArrowRight");
+  assert.equal(new URL(page.url()).searchParams.get("view"), "teams");
   await page.keyboard.press("ArrowRight");
   assert.equal(await page.getByRole("tab", { name: "List" }).evaluate((tab) => tab === document.activeElement), true);
   assert.equal(new URL(page.url()).searchParams.get("view"), "list");

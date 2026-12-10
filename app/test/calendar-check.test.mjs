@@ -419,7 +419,6 @@ test("the Calendar is a routed, shipped read-only surface", async () => {
   }
   assert.match(js, /resolveDealroomBoot/, "live or fixture is decided by the reviewed boot rule, never by the page");
   assert.doesNotMatch(model, /fixture-client|createFixtureClient|board-seed/, "the model has no fixture branch");
-  assert.match(js, /mountNotificationBadge\(/);
   assert.match(js, /history\.(pushState|replaceState)/, "the address carries the view");
 });
 

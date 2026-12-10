@@ -1,7 +1,6 @@
 import type { Browser } from "@e2e-dev/web";
 import { expect } from "e2e";
-import { updatesPreferences, updatesStates } from "../fixtures/updates-spatial.ts";
-import { isPhone, type SurfaceFinding, settled, spatialTest, stubJson, surfaceFindings } from "./spatial.ts";
+import { isPhone, type SurfaceFinding, settled, spatialTest, surfaceFindings } from "./spatial.ts";
 
 const test = spatialTest();
 // Together these pages load every App stylesheet.
@@ -17,7 +16,6 @@ const pages = [
   "/knowledge",
   "/invoices",
   "/leases",
-  "/updates",
   "/settings",
   "/status",
   "/search",
@@ -319,13 +317,9 @@ test(
 // On a phone the header is the pinned chrome; the band beneath it scrolls with the page.
 test("Keyboard focus on a phone scrolls clear of the pinned header", spatial, async ({ app, browser }) => {
   if (!(await isPhone(browser))) await browser.setViewport({ width: 390, height: 844 });
-  const { feed, changes } = updatesStates.full;
-  await stubJson(app, browser, /\/api\/engine\/updates(\?.*)?$/, feed);
-  await stubJson(app, browser, /\/api\/engine\/updates\/changes(\?.*)?$/, changes);
-  await stubJson(app, browser, /\/api\/engine\/preferences$/, updatesPreferences);
-  await app.open("/updates?mode=live");
+  await app.open("/leads");
   await expect(browser.locator(".app-layout-topbar").first()).toBeVisible();
-  await expect(browser.locator("#feedList > li").first()).toBeVisible();
+  await expect(browser.locator("main [data-lead-id], main .v2-row").first()).toBeVisible();
   await settled(browser);
   // A control already inside the window does not scroll on focus unless the header is cut out of the window, so the
   // control above starts just under the header, where reverse Tab would leave it hidden.
@@ -333,8 +327,12 @@ test("Keyboard focus on a phone scrolls clear of the pinned header", spatial, as
     const controls = [...document.querySelectorAll<HTMLElement>("a[href], button, input, select, textarea")].filter(
       (node) => node.checkVisibility({ visibilityProperty: true }),
     );
-    const feed = controls.filter((node) => node.closest("#feedList"));
-    const target = feed[Math.floor(feed.length / 2)];
+    // The first list control below the fold that the page can still scroll up to the header.
+    const reach = document.documentElement.scrollHeight - innerHeight;
+    const target = controls.find((node) => {
+      const top = node.getBoundingClientRect().top + scrollY;
+      return node.closest("main") && top > innerHeight / 2 && top - 4 <= reach;
+    });
     const next = target && controls[controls.indexOf(target) + 1];
     if (!target || !next) return false;
     target.setAttribute("data-reverse-tab-target", "");
@@ -342,7 +340,7 @@ test("Keyboard focus on a phone scrolls clear of the pinned header", spatial, as
     next.focus({ preventScroll: true });
     return target.getBoundingClientRect().top < 8 && scrollY > 0;
   });
-  expect(placed, "a feed control sits just under the header once the page scrolls").toBe(true);
+  expect(placed, "a list control sits just under the header once the page scrolls").toBe(true);
   await browser.keyboard.press("Shift+Tab");
   const result = await browser.evaluate(() => {
     const bar = document.querySelector(".app-layout-topbar");

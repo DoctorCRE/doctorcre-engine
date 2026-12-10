@@ -15,7 +15,7 @@
 .rel-page :where(h2, h3, p, ul, dl) { margin-block: 0; }
 :where(.rel-page, .rel-detail) ul { padding: 0; list-style: none; }
 
-/* Header: the three views, then the pane toggle at the trailing edge. */
+/* Header: the four views, then the pane toggle at the trailing edge. */
 .rel-header { display: flex; flex: 1; align-items: center; gap: var(--space-3); min-inline-size: 0; }
 .rel-views { display: flex; align-items: center; gap: 2px; padding: 2px; }
 .rel-views .v2-tab { flex: none; white-space: nowrap; }
@@ -232,11 +232,13 @@ body.relationships-page > dialog.introduction-review {
   #networkPaneToggle, .rel-centre-label, #networkSummary, #appToolsSlot :is(#networkZoom, #networkChips) { display: none; }
   .rel-phone-views { padding: var(--space-1) var(--space-3) var(--space-2); border-block-end: 1px solid var(--line-1); }
   .rel-views { padding: 0; }
-  .rel-views .v2-tab { flex: 1; padding-inline: var(--space-3); }
+  /* The views wait for their own row under the header; beside the shell's search they would push the page sideways. */
+  .rel-header > #networkViews { display: none; }
+  .rel-views .v2-tab { flex: 1; padding-inline: var(--space-1); }
   #appToolsSlot > .rel-band { gap: var(--space-1); }
   #networkCentre { min-inline-size: var(--touch); max-inline-size: 150px; }
-  /* Centering moves the map only, so a phone's List and Referrals leave the band to Owner and Filter. */
-  body:has(#mapTab[aria-selected="false"]) #networkCentre { display: none; }
+  /* Centering and the deal choice belong to the drawn views, so a phone's List and Referrals leave the band to Owner and Filter. */
+  body:has(:is(#listTab, #referralsTab)[aria-selected="true"]) #networkCentre { display: none; }
   .rel-layout { grid-template-columns: minmax(0, 1fr); }
   /* The sheet sits in the top layer, so its host takes no room in the page. */
   .rel-pane-host { display: contents; }

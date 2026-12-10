@@ -10,7 +10,7 @@ The header shows the period, its event count, the pane toggle and **New meeting*
 
 A computer opens on Month and a phone on List unless the address names a view.
 
-**Month** fills the screen without page scroll. A day shows its date, today in the orange circle, then up to three events and an `N more` line. An event is its title with a type mark: critical dates on the warning tint, proposals in a dashed outline, past meetings and tours in secondary text. **Week** shows the same seven days as an agenda without an hour grid.
+**Month** fills the screen without page scroll. A day shows its date, today in the orange circle, then up to three events and an `N more` line. An event is its title with a type mark: critical dates on the warning tint, proposals in a dashed outline, past meetings and tours in secondary text. A narrow month gives the title the width: the time goes first, then the chip's spacing; the type mark stays, and pointing at an event shows its whole title. **Week** shows the same seven days as an agenda without an hour grid.
 
 Clicking a day chooses it and the reading pane beside the grid lists every event on it, each linking its record. The docked pane offers **Add critical date**, which opens Quick Add to choose the deal, leaving **New meeting** to the header button that follows the chosen day; on a phone the bottom sheet includes **New meeting** as well because the header hides it there. Arrow keys move the chosen day. Narrower than 1024px the day opens as a bottom sheet instead.
 

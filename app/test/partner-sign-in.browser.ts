@@ -971,7 +971,10 @@ test("Home and the old Updates link load on the engine session and handle expiry
   });
   for (const [path, reads] of [
     ["/?mode=live", ["/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6", "/api/engine/home/today"]],
-    ["/notifications?mode=live", ["/api/engine/updates", "/api/engine/updates/changes", "/api/engine/preferences"]],
+    [
+      "/notifications?mode=live",
+      ["/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6", "/api/engine/home/today"],
+    ],
   ] as const) {
     const pending = reads.map((read) =>
       page.waitForResponse((response) => response.url() === server.origin + read && response.ok()),
@@ -982,11 +985,11 @@ test("Home and the old Updates link load on the engine session and handle expiry
     assert.doesNotMatch((await first.request().allHeaders()).cookie ?? "", /__Host-dealroom_(?:session|oauth)=/);
     for (const read of reads) assert.equal(partnerReads.get(read), cookieName + "=first", read);
   }
-  assert.equal(new URL(page.url()).pathname, "/updates");
+  assert.equal(new URL(page.url()).pathname, "/");
   assert.deepEqual(legacyReads, []);
   assert.equal(carrChecks(), 0);
 
-  expireOn("/api/engine/updates");
+  expireOn("/api/engine/home/inbox");
   await page.goto(server.origin + "/updates?mode=live");
   await page.waitForURL("**/public-shell/session-ended.html");
   await page.getByRole("heading", { name: "Session ended" }).waitFor();

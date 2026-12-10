@@ -30,7 +30,9 @@ function MoveDoc({
   scope: DocRecordScope | undefined;
   request: DocLinkRequest | undefined;
 }) {
-  const [question, setQuestion] = useState("");
+  const suggestion = askDocSuggestion(move);
+  // A quiet contact's one obvious next move is a check-in, so its question starts written.
+  const [question, setQuestion] = useState(move.kind === "quiet" ? suggestion : "");
   const field = useRef<HTMLInputElement>(null);
   const attempt = useRef<{ question: string; key: string } | null>(null);
   const answer = useMutation({
@@ -46,7 +48,6 @@ function MoveDoc({
       key: string;
     }) => submitScopedDocQuestion(request, scope, question, key),
   });
-  const suggestion = askDocSuggestion(move);
 
   function ask() {
     const text = question.trim();
@@ -154,11 +155,11 @@ export function MoveFocus({
         eyebrow: first.move.record ?? "",
         renderDetails: (body: HTMLElement) => body.append(details),
       },
+      // Details stay in view with Ask Doc under them.
+      docTab: false,
       onClose: () => handlers.current.close(),
     };
     const surface = phone ? sheet(config) : pane(config);
-    // Details stay in view with Ask Doc under them, so the pane's own Details and Doc switch goes.
-    surface.querySelector(".v2-pane-band > .v2-segmented")?.remove();
     surface.querySelector(".v2-pane-body")?.after(doc);
     const eyebrow = surface.querySelector(".v2-pane-eyebrow");
     eyebrow?.prepend(tag(first.move.category, first.move.status));

@@ -21,7 +21,7 @@ test("phone push controls at phone and desktop sizes in both themes", async (t) 
         await page.route("**/push-test.html", (route) =>
           route.fulfill({
             contentType: "text/html",
-            body: '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/css/tokens.css"><link rel="stylesheet" href="/css/system.css"><link rel="stylesheet" href="/css/notifications.css"></head><body><main id="test" class="shell"></main></body></html>',
+            body: '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/css/tokens.css"><link rel="stylesheet" href="/css/system.css"><link rel="stylesheet" href="/css/settings.css"></head><body><main id="test" class="shell"></main></body></html>',
           }),
         );
         await page.goto(`${server.origin}/push-test.html`);

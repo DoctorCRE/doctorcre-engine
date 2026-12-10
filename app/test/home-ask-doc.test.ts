@@ -4,11 +4,11 @@ import { askDocHref, askDocSuggestion } from "../src/ui/home/ask-doc.ts";
 
 test("Ask Doc offers the next question a move calls for", () => {
   assert.equal(
-    askDocSuggestion({ kind: "meeting", group: "Today", filter: "steps" }),
+    askDocSuggestion({ kind: "meeting", group: "Today", filter: "tasks" }),
     "Summarize this meeting and draft the follow-up.",
   );
   assert.equal(
-    askDocSuggestion({ kind: "date", group: "This week", filter: "dates" }),
+    askDocSuggestion({ kind: "date", group: "This week", filter: "tasks" }),
     "What needs to happen before this date?",
   );
   assert.equal(
@@ -17,8 +17,12 @@ test("Ask Doc offers the next question a move calls for", () => {
   );
   assert.equal(askDocSuggestion({ kind: "item", group: "Today", filter: "email" }), "Draft a reply to this email.");
   assert.equal(
-    askDocSuggestion({ kind: "item", group: "Overdue", filter: "steps" }),
+    askDocSuggestion({ kind: "item", group: "Overdue", filter: "tasks" }),
     "Gather the details and draft the follow-up.",
+  );
+  assert.equal(
+    askDocSuggestion({ kind: "quiet", group: "Overdue", filter: "tasks" }),
+    "Want me to check in with an email?",
   );
 });
 
