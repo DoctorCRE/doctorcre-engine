@@ -1,24 +1,39 @@
-import { type FormEvent, type ReactNode, useRef, useState } from "react";
+import { type FormEvent, Fragment, type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
 import { BUSINESS_TIME_ZONE } from "../../js/business-date.js";
+import { fetchRead } from "../../js/live-client.js";
 import { centralInstant } from "./central-time.ts";
-import type { Api, Read } from "./marketing.tsx";
+import type { Api, Read, Saved } from "./marketing.tsx";
 import {
   type Ad,
+  type AdFilter,
   type AdVersion,
   adBadge,
+  adFilters,
   approvalLines,
   capMeter,
   centsFromDollars,
+  clickRate,
+  costPer,
+  countText,
   dollars,
+  matchesAdFilter,
   metaDailyBudget,
+  noResults,
   type PaidAds,
+  type PaidScorecard,
+  paidScorecardSchema,
   reasonWords,
+  recentMonths,
+  savedAdId,
+  summarizePaidDashboard,
 } from "./marketing-ads-model.ts";
 import { BadgeView } from "./marketing-review.tsx";
 
 export const adsPath = "/api/engine/marketing/ads";
 const stopWords = "Stopping is final. Meta stops delivering, and a new ad is needed to run again.";
 const monthName = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "long" });
+const monthYear = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "long", year: "numeric" });
+const monthDate = (month: string) => new Date(`${month}-01T00:00:00Z`);
 const centralInput = new Intl.DateTimeFormat("sv-SE", {
   timeZone: BUSINESS_TIME_ZONE,
   dateStyle: "short",
@@ -37,7 +52,7 @@ const placeKinds = ["city", "region", "zip"] as const;
 type Place = AdVersion["audience"]["places"][number];
 type Interest = AdVersion["audience"]["interests"][number];
 type VersionInput = Omit<AdVersion, "meta_daily_budget_cents">;
-type Submission = (path: string, body: object, message: string) => Promise<void>;
+type Submission = (path: string, body: object, message: string) => Promise<Saved | undefined>;
 type PlaceRow = {
   row: string;
   kind: Place["kind"];
@@ -464,6 +479,227 @@ const saveErrors = new Map([
   ["meta_unconfirmed", "Meta did not confirm the resume."],
   ["not_sent", "The result could not be confirmed. Try again."],
 ]);
+const actionText = (value: AdVersion["call_to_action"]) => callsToAction.find(([code]) => code === value)?.[1];
+
+async function readResults(month: string) {
+  const path = `${adsPath}/scorecard?month=${month}`;
+  const response = await fetchRead(path, { headers: { accept: "application/json" } });
+  if (!response.ok) throw new Error(`${path} ${response.status}`);
+  const parsed = paidScorecardSchema.safeParse(await response.json(), { jitless: true });
+  if (!parsed.success) throw new Error(`${path} shape`);
+  return parsed.data;
+}
+
+/** The chosen month's Meta results. A reload keeps the last answer on screen, and a late answer for another month is dropped. */
+function useMonthResults(month: string | null): [Read<PaidScorecard>, () => void] {
+  const [state, setState] = useState<{ month: string; read: Read<PaidScorecard> } | null>(null);
+  const load = useCallback(() => {
+    if (!month) return;
+    setState((current) =>
+      current?.month === month && current.read.state === "ready" ? current : { month, read: { state: "loading" } },
+    );
+    const settle = (read: Read<PaidScorecard>) =>
+      setState((current) => (current?.month === month ? { month, read } : current));
+    readResults(month).then(
+      (data) => settle({ state: "ready", data }),
+      () => settle({ state: "failed" }),
+    );
+  }, [month]);
+  useEffect(load, [load]);
+  return [state?.month === month ? state.read : { state: "loading" }, load];
+}
+
+function AdPreview({ ad, text }: { ad: Ad; text: string | undefined }) {
+  return (
+    <figure className="marketing-ad-preview" aria-label="Ad preview">
+      <figcaption>
+        <span className="marketing-row-title">{ad.post.handle}</span>
+        <span className="marketing-muted">Sponsored</span>
+      </figcaption>
+      {text && <p>{text}</p>}
+      <div className="marketing-ad-preview-link">
+        <span className="marketing-row-title">{ad.version.headline}</span>
+        <span className="v2-tag">{actionText(ad.version.call_to_action)}</span>
+      </div>
+    </figure>
+  );
+}
+
+function AdInspector({
+  ad,
+  text,
+  interaction,
+  canApprove,
+  busy,
+  posts,
+  now,
+  submit,
+  setInteraction,
+}: {
+  ad: Ad;
+  text: string | undefined;
+  interaction: Interaction | null;
+  canApprove: boolean;
+  busy: boolean;
+  posts: PaidAds["promotable_posts"];
+  now: Date;
+  submit: Submission;
+  setInteraction: (next: Interaction | null) => void;
+}) {
+  const path = `${adsPath}/${encodeURIComponent(ad.id)}`;
+  const selected = interaction && "adId" in interaction && interaction.adId === ad.id ? interaction : null;
+  const lines = approvalLines({ version: ad.version, now });
+  const cancel = () => setInteraction(null);
+  const control = (action: "pause" | "resume" | "stop", message: string) =>
+    void submit(`${path}/control`, { action }, message);
+  return (
+    <article className="marketing-ad-inspector" id={`ad-${ad.id}`} aria-label={ad.name}>
+      <div className="marketing-account-head">
+        <h3>{ad.name}</h3>
+        <BadgeView badge={adBadge(ad)} />
+      </div>
+      {ad.reason && <p>{reasonWords(ad.reason)}</p>}
+      <div className="marketing-ad-inspect-grid">
+        <AdPreview ad={ad} text={text} />
+        <div className="marketing-ad-inspect-facts">
+          <dl className="marketing-facts">
+            <dt>Tracked link</dt>
+            <dd>
+              <a href={ad.tracked_link}>{ad.tracked_link}</a>
+            </dd>
+            <dt>Version</dt>
+            <dd>{ad.latest_version}</dd>
+          </dl>
+          <div className="marketing-ad-fields">
+            <Meter title="Today" spent={ad.spend.today_cents} cap={ad.version.daily_cap_cents} />
+            <Meter title="Total" spent={ad.spend.total_cents} cap={ad.version.lifetime_cap_cents} />
+          </div>
+        </div>
+      </div>
+      <h4>Audience, schedule and caps</h4>
+      <ApprovalLines lines={lines} />
+      {!selected && (
+        <div className="marketing-actions">
+          {ad.status === "draft" && (
+            <>
+              <button
+                className="v2-btn v2-btn--secondary"
+                type="button"
+                disabled={busy}
+                onClick={() => setInteraction({ kind: "edit", adId: ad.id })}
+              >
+                Edit
+              </button>
+              {canApprove && (
+                <button
+                  className="v2-btn v2-btn--secondary"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setInteraction({ kind: "approve", adId: ad.id, version: ad.latest_version, lines })}
+                >
+                  Approve this version
+                </button>
+              )}
+              <button
+                className="v2-btn v2-btn--quiet"
+                type="button"
+                disabled={busy}
+                onClick={() => void submit(`${path}/discard`, {}, "Ad draft discarded.")}
+              >
+                Discard
+              </button>
+            </>
+          )}
+          {ad.status === "live" && (
+            <button
+              className="v2-btn v2-btn--secondary"
+              type="button"
+              disabled={busy}
+              onClick={() => control("pause", "Pause requested.")}
+            >
+              Pause
+            </button>
+          )}
+          {ad.status === "paused" && canApprove && !ad.pending_control && (
+            <button
+              className="v2-btn v2-btn--secondary"
+              type="button"
+              disabled={busy}
+              onClick={() => control("resume", "Ad resumed.")}
+            >
+              Resume
+            </button>
+          )}
+          {stopStatuses.has(ad.status) && (
+            <button
+              className="v2-btn v2-btn--secondary"
+              type="button"
+              disabled={busy}
+              onClick={() => setInteraction({ kind: "stop", adId: ad.id })}
+            >
+              Stop
+            </button>
+          )}
+        </div>
+      )}
+      {selected?.kind === "edit" && <AdForm ad={ad} posts={posts} busy={busy} submit={submit} cancel={cancel} />}
+      {selected?.kind === "approve" && (
+        <Confirm
+          action={`Approve version ${selected.version}`}
+          busy={busy}
+          cancel={cancel}
+          confirm={() =>
+            void submit(`${path}/approval`, { version: selected.version }, `Version ${selected.version} approved.`)
+          }
+        >
+          <p>Approve version {selected.version}?</p>
+          <ApprovalLines lines={selected.lines} />
+        </Confirm>
+      )}
+      {selected?.kind === "stop" && (
+        <Confirm
+          action="Stop this ad"
+          destructive
+          busy={busy}
+          cancel={cancel}
+          confirm={() => control("stop", "Stop requested.")}
+        >
+          <p>{stopWords}</p>
+        </Confirm>
+      )}
+    </article>
+  );
+}
+
+function MonthCeiling({
+  month,
+  current,
+  results,
+}: {
+  month: string;
+  current: PaidAds["month"];
+  results: Read<PaidScorecard>;
+}) {
+  const label = monthName.format(monthDate(month));
+  if (month === current.month)
+    return current.ceiling_cents === null ? (
+      <p>No ceiling set for {label}. Ads cannot be approved.</p>
+    ) : (
+      <div className="marketing-ad-fields">
+        <Meter title="Spent" spent={current.spent_cents} cap={current.ceiling_cents} />
+        <Meter title="Committed" spent={current.committed_cents} cap={current.ceiling_cents} />
+      </div>
+    );
+  if (results.state !== "ready") return null;
+  const { ceiling_cents, paid } = results.data;
+  return ceiling_cents === null ? (
+    <p>No ceiling was set for {label}.</p>
+  ) : (
+    <div className="marketing-ad-fields">
+      <Meter title="Spent" spent={paid.spend_cents} cap={ceiling_cents} />
+    </div>
+  );
+}
 
 export function PaidAdsTab({
   read,
@@ -475,12 +711,19 @@ export function PaidAdsTab({
   reload: () => Promise<unknown>;
 }) {
   const [interaction, setInteraction] = useState<Interaction | null>(null);
+  const [inspected, setInspected] = useState<string | null>(null);
+  const [filter, setFilter] = useState<AdFilter>("all");
+  const [chosenMonth, setChosenMonth] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const saving = useRef(false);
+  const monthId = useId();
+  const currentMonth = read.state === "ready" ? read.data.month.month : null;
+  const month = chosenMonth ?? currentMonth;
+  const [results, reloadResults] = useMonthResults(month);
   const cancel = () => setInteraction(null);
 
-  if (read.state === "loading")
+  if (read.state === "loading" || !month)
     return (
       <p className="marketing-state" role="status">
         Reading paid ads…
@@ -496,8 +739,7 @@ export function PaidAdsTab({
       </p>
     );
 
-  const { month, ads_connection, can_approve, ads } = read.data;
-  const monthLabel = monthName.format(new Date(`${month.month}-01T00:00:00Z`));
+  const { ads_connection, can_approve, ads } = read.data;
   const posts = read.data.promotable_posts.filter(({ format }) => format === "text" || format === "photo");
   const submit: Submission = async (path, body, message) => {
     if (saving.current) return;
@@ -507,6 +749,7 @@ export function PaidAdsTab({
     try {
       const result = await api.save(path, body);
       setNotice(result.ok ? message : (saveErrors.get(result.error) ?? "The change could not be saved. Try again."));
+      if (result.ok) setInspected((current) => savedAdId(result.data) ?? current);
       if (
         result.ok ||
         result.error === "stale_version" ||
@@ -514,46 +757,75 @@ export function PaidAdsTab({
         result.error === "meta_unconfirmed"
       ) {
         cancel();
+        reloadResults();
         await reload();
       }
+      return result;
     } finally {
       saving.current = false;
       setBusy(false);
     }
   };
   const now = new Date();
+  const ready = results.state === "ready" ? results.data : null;
+  const adResults = (id: string) => (ready ? (ready.ads.find(({ ad_id }) => ad_id === id) ?? noResults) : null);
+  // The inspected ad stays listed under any filter, so an action never hides the ad it changed.
+  const shown = ads.filter((ad) => ad.id === inspected || matchesAdFilter(ad, filter, can_approve));
+  const inspect = (id: string) => {
+    setInteraction((current) => (current && "adId" in current ? null : current));
+    setInspected((current) => (current === id ? null : id));
+  };
 
   return (
     <div className="marketing-ads marketing-scroll">
-      <section className="marketing-ad-box" aria-label="Monthly ad spending">
-        <h2>{monthLabel} ad spending</h2>
-        {month.ceiling_cents === null ? (
-          <p>No ceiling set for {monthLabel}. Ads cannot be approved.</p>
-        ) : (
-          <div className="marketing-ad-fields">
-            <Meter title="Spent" spent={month.spent_cents} cap={month.ceiling_cents} />
-            <Meter title="Committed" spent={month.committed_cents} cap={month.ceiling_cents} />
-          </div>
+      <section className="marketing-ad-summary" aria-label="Monthly ad spending">
+        <h2>{monthYear.format(monthDate(month))} ad spending</h2>
+        <MonthCeiling month={month} current={read.data.month} results={results} />
+        <dl className="marketing-ad-kpis" aria-label="Month results">
+          {summarizePaidDashboard(ready?.paid ?? null).map(({ label, value }) => (
+            <div key={label}>
+              <dt>{label}</dt>
+              <dd>{value}</dd>
+            </div>
+          ))}
+        </dl>
+        {results.state === "failed" && (
+          <p role="status">
+            Results for this month are unavailable.{" "}
+            <button className="v2-btn v2-btn--secondary" type="button" onClick={reloadResults}>
+              Try again
+            </button>
+          </p>
         )}
         {ads_connection === "missing" && (
           <p className="marketing-notice">The ads connection is not set up yet. Approved ads wait until it is.</p>
         )}
-        {notice && (
-          <p className="marketing-feedback" role="status">
-            {notice}
-          </p>
-        )}
-        <div className="marketing-actions">
-          {interaction?.kind !== "new" && (
+      </section>
+      <div className="marketing-ad-toolbar">
+        <fieldset className="v2-segmented marketing-ad-filter" aria-label="Ad status">
+          {adFilters.map(({ value, label }) => (
             <button
-              className="v2-btn v2-btn--secondary"
+              key={value}
+              className="v2-segment"
               type="button"
-              disabled={busy || !posts.length}
-              onClick={() => setInteraction({ kind: "new" })}
+              aria-pressed={filter === value}
+              onClick={() => setFilter(value)}
             >
-              New ad
+              {label}
             </button>
-          )}
+          ))}
+        </fieldset>
+        <span className="marketing-ad-month">
+          <label htmlFor={monthId}>Month</label>
+          <select id={monthId} value={month} onChange={(event) => setChosenMonth(event.currentTarget.value)}>
+            {recentMonths(read.data.month.month).map((value) => (
+              <option key={value} value={value}>
+                {monthYear.format(monthDate(value))}
+              </option>
+            ))}
+          </select>
+        </span>
+        <div className="marketing-actions">
           {interaction?.kind !== "stop-all" && (
             <button
               className="v2-btn v2-btn--secondary"
@@ -564,158 +836,125 @@ export function PaidAdsTab({
               Stop every ad
             </button>
           )}
+          {interaction?.kind !== "new" && (
+            <button
+              className="v2-btn v2-btn--primary"
+              type="button"
+              disabled={busy || !posts.length}
+              onClick={() => setInteraction({ kind: "new" })}
+            >
+              New ad
+            </button>
+          )}
         </div>
-        {!posts.length && <p className="marketing-muted">No published Facebook posts are available to promote.</p>}
-        {interaction?.kind === "stop-all" && (
-          <Confirm
-            action="Stop every ad"
-            destructive
-            busy={busy}
-            cancel={cancel}
-            confirm={() => void submit(`${adsPath}/stop-all`, {}, "Stop requested for every ad.")}
-          >
-            <p>Stop every approved, building, running and paused ad now? Stopping is final.</p>
-          </Confirm>
-        )}
-      </section>
+      </div>
+      {notice && (
+        <p className="marketing-feedback" role="status">
+          {notice}
+        </p>
+      )}
+      {!posts.length && <p className="marketing-muted">No published Facebook posts are available to promote.</p>}
+      {interaction?.kind === "stop-all" && (
+        <Confirm
+          action="Stop every ad"
+          destructive
+          busy={busy}
+          cancel={cancel}
+          confirm={() => void submit(`${adsPath}/stop-all`, {}, "Stop requested for every ad.")}
+        >
+          <p>Stop every approved, building, running and paused ad now? Stopping is final.</p>
+        </Confirm>
+      )}
       {interaction?.kind === "new" && <AdForm posts={posts} busy={busy} submit={submit} cancel={cancel} />}
-      {ads.length ? (
-        <div className="marketing-ad-cards">
-          {ads.map((ad) => {
-            const path = `${adsPath}/${encodeURIComponent(ad.id)}`;
-            const selected = interaction && "adId" in interaction && interaction.adId === ad.id ? interaction : null;
-            const lines = approvalLines({ version: ad.version, now });
-            const control = (action: "pause" | "resume" | "stop", message: string) =>
-              void submit(`${path}/control`, { action }, message);
-            return (
-              <article className="marketing-ad-box" key={ad.id} aria-label={ad.name}>
-                <div className="marketing-account-head">
-                  <h3>{ad.name}</h3>
-                  <BadgeView badge={adBadge(ad)} />
-                </div>
-                <dl className="marketing-facts">
-                  <dt>Page</dt>
-                  <dd>{ad.post.handle}</dd>
-                  <dt>Tracked link</dt>
-                  <dd>
-                    <a href={ad.tracked_link}>{ad.tracked_link}</a>
-                  </dd>
-                  <dt>Headline</dt>
-                  <dd>{ad.version.headline}</dd>
-                  <dt>Call to action</dt>
-                  <dd>{callsToAction.find(([value]) => value === ad.version.call_to_action)?.[1]}</dd>
-                  <dt>Version</dt>
-                  <dd>{ad.latest_version}</dd>
-                </dl>
-                {ad.reason && <p>{reasonWords(ad.reason)}</p>}
-                <ApprovalLines lines={lines} />
-                <div className="marketing-ad-fields">
-                  <Meter title="Today" spent={ad.spend.today_cents} cap={ad.version.daily_cap_cents} />
-                  <Meter title="Total" spent={ad.spend.total_cents} cap={ad.version.lifetime_cap_cents} />
-                </div>
-                {!selected && (
-                  <div className="marketing-actions">
-                    {ad.status === "draft" && (
-                      <>
-                        <button
-                          className="v2-btn v2-btn--secondary"
-                          type="button"
-                          disabled={busy}
-                          onClick={() => setInteraction({ kind: "edit", adId: ad.id })}
-                        >
-                          Edit
-                        </button>
-                        {can_approve && (
-                          <button
-                            className="v2-btn v2-btn--secondary"
-                            type="button"
-                            disabled={busy}
-                            onClick={() =>
-                              setInteraction({ kind: "approve", adId: ad.id, version: ad.latest_version, lines })
-                            }
-                          >
-                            Approve this version
-                          </button>
-                        )}
-                        <button
-                          className="v2-btn v2-btn--quiet"
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void submit(`${path}/discard`, {}, "Ad draft discarded.")}
-                        >
-                          Discard
-                        </button>
-                      </>
-                    )}
-                    {ad.status === "live" && (
-                      <button
-                        className="v2-btn v2-btn--secondary"
-                        type="button"
-                        disabled={busy}
-                        onClick={() => control("pause", "Pause requested.")}
-                      >
-                        Pause
-                      </button>
-                    )}
-                    {ad.status === "paused" && can_approve && !ad.pending_control && (
-                      <button
-                        className="v2-btn v2-btn--secondary"
-                        type="button"
-                        disabled={busy}
-                        onClick={() => control("resume", "Ad resumed.")}
-                      >
-                        Resume
-                      </button>
-                    )}
-                    {stopStatuses.has(ad.status) && (
-                      <button
-                        className="v2-btn v2-btn--secondary"
-                        type="button"
-                        disabled={busy}
-                        onClick={() => setInteraction({ kind: "stop", adId: ad.id })}
-                      >
-                        Stop
-                      </button>
-                    )}
-                  </div>
-                )}
-                {selected?.kind === "edit" && (
-                  <AdForm ad={ad} posts={posts} busy={busy} submit={submit} cancel={cancel} />
-                )}
-                {selected?.kind === "approve" && (
-                  <Confirm
-                    action={`Approve version ${selected.version}`}
-                    busy={busy}
-                    cancel={cancel}
-                    confirm={() =>
-                      void submit(
-                        `${path}/approval`,
-                        { version: selected.version },
-                        `Version ${selected.version} approved.`,
-                      )
-                    }
-                  >
-                    <p>Approve version {selected.version}?</p>
-                    <ApprovalLines lines={selected.lines} />
-                  </Confirm>
-                )}
-                {selected?.kind === "stop" && (
-                  <Confirm
-                    action="Stop this ad"
-                    destructive
-                    busy={busy}
-                    cancel={cancel}
-                    confirm={() => control("stop", "Stop requested.")}
-                  >
-                    <p>{stopWords}</p>
-                  </Confirm>
-                )}
-              </article>
-            );
-          })}
-        </div>
-      ) : (
+      {!ads.length ? (
         <p>No paid ads yet.</p>
+      ) : !shown.length ? (
+        <p className="marketing-muted">No ads match this filter.</p>
+      ) : (
+        <table className="marketing-ad-table" aria-label="Ads">
+          <thead>
+            <tr>
+              <th scope="col">Status</th>
+              <th scope="col">Campaign / ad</th>
+              <th scope="col">Budget</th>
+              <th scope="col">Spend</th>
+              <th scope="col">Impressions</th>
+              <th scope="col">Clicks · CTR</th>
+              <th scope="col">Leads · CPL</th>
+              <th scope="col">
+                <span className="sr-only">Action</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {shown.map((ad) => {
+              const open = ad.id === inspected;
+              const row = adResults(ad.id);
+              return (
+                <Fragment key={ad.id}>
+                  <tr onClick={() => inspect(ad.id)}>
+                    <td>
+                      <BadgeView badge={adBadge(ad)} />
+                    </td>
+                    <td>
+                      <span className="marketing-row-title">{ad.name}</span>
+                      <span className="marketing-muted">
+                        {ad.version.headline} · {ad.post.handle}
+                      </span>
+                      {ad.version.special_ad_category === "housing" && <span className="v2-tag">Housing</span>}
+                    </td>
+                    <td data-label="Budget">
+                      {dollars(ad.version.daily_cap_cents)}/day
+                      <span className="marketing-muted">{dollars(ad.version.lifetime_cap_cents)} total</span>
+                    </td>
+                    <td data-label="Spend">{row ? dollars(row.spend_cents) : "—"}</td>
+                    <td data-label="Impressions">{row ? countText(row.impressions) : "—"}</td>
+                    <td data-label="Clicks · CTR">
+                      {row ? countText(row.link_clicks) : "—"}
+                      <span className="marketing-muted">{row ? clickRate(row.link_clicks, row.impressions) : "—"}</span>
+                    </td>
+                    <td data-label="Leads · CPL">
+                      {row ? countText(row.leads) : "—"}
+                      <span className="marketing-muted">{row ? costPer(row.spend_cents, row.leads) : "—"}</span>
+                    </td>
+                    <td>
+                      <button
+                        className={`v2-btn v2-btn--quiet${open ? " is-selected" : ""}`}
+                        type="button"
+                        aria-expanded={open}
+                        aria-controls={open ? `ad-${ad.id}` : undefined}
+                        aria-label={`${open ? "Close" : "Inspect"} ${ad.name}`}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          inspect(ad.id);
+                        }}
+                      >
+                        {open ? "Close" : "Inspect"}
+                      </button>
+                    </td>
+                  </tr>
+                  {open && (
+                    <tr className="marketing-ad-detail">
+                      <td colSpan={8}>
+                        <AdInspector
+                          ad={ad}
+                          text={read.data.promotable_posts.find(({ id }) => id === ad.post.id)?.text}
+                          interaction={interaction}
+                          canApprove={can_approve}
+                          busy={busy}
+                          posts={posts}
+                          now={now}
+                          submit={submit}
+                          setInteraction={setInteraction}
+                        />
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
+              );
+            })}
+          </tbody>
+        </table>
       )}
     </div>
   );
