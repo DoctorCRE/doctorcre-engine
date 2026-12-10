@@ -42,7 +42,7 @@ Records that a partner scans or compares in a list are rows. Cards belong in eve
 
 **Ruling.** The owner ruled on 2026-11-20 that a deal card shows only the deal's name, its owner and one attention badge. That ruling wins over a screen file, and [Deals](screens/deals.md#card) follows it.
 
-**Ruling.** Quick inspection uses the same docked reading pane, with Details and Doc tabs, an Open link when the record has a page, and an action bar at the foot. On phones it opens as a bottom sheet. Clicking a deal card still opens its full record in one step. Full deal and document work keeps the full screen (2026-12-08).
+**Ruling.** Quick inspection uses the same docked reading pane, with an Open link when the record has a page, an inline Ask Doc box in the pane instead of separate Details and Doc tabs, and an action bar at the foot. On phones it opens as a bottom sheet. Clicking a deal card still opens its full record in one step. Full deal and document work keeps the full screen (2026-12-08; inline Ask Doc ruling 2026-12-09).
 
 ## 7. Empty states: one plain line, or nothing
 
