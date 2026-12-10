@@ -130,36 +130,39 @@ function Track({
   const first = Math.max(0, phases.findIndex((phase) => phase.key === current) - 1);
   return (
     <div className="dcc-track" role="tablist" aria-label="Phases">
-      {phases.map((phase, index) => (
-        <button
-          key={phase.key}
-          className="dcc-phase"
-          data-state={phase.state}
-          data-far={(index < first || index > first + 3) && phase.key !== selected ? "" : undefined}
-          type="button"
-          role="tab"
-          aria-selected={phase.key === selected}
-          aria-controls="dcc-playbook"
-          style={{
-            ...phaseStyle(phase.key),
-            ...(phase.total ? { "--dcc-progress": String(phase.done.length / phase.total) } : {}),
-          }}
-          data-progress={phase.state === "active" && !phase.total ? "none" : undefined}
-          title={phase.key === selected ? `Show every ${phase.name} step` : undefined}
-          onClick={() => (phase.key === selected ? showAll(phase.key) : choose(phase.key))}
-        >
-          <span className="dcc-phase-bar" />
-          <span className="dcc-phase-name">{phase.name}</span>
-          <span className="dcc-phase-meta">
-            {phase.state === "done" && (
-              <span className="dcc-check" aria-hidden="true">
-                ✓{" "}
-              </span>
-            )}
-            {phase.meta}
-          </span>
-        </button>
-      ))}
+      {phases.map((phase, index) => {
+        const far = (index < first || index > first + 3) && phase.key !== selected;
+        return (
+          <button
+            key={phase.key}
+            className="dcc-phase"
+            data-state={phase.state}
+            data-far={far ? "" : undefined}
+            type="button"
+            role="tab"
+            aria-selected={phase.key === selected}
+            aria-controls="dcc-playbook"
+            style={{
+              ...phaseStyle(phase.key),
+              ...(phase.total ? { "--dcc-progress": String(phase.done.length / phase.total) } : {}),
+            }}
+            data-progress={phase.state === "active" && !phase.total ? "none" : undefined}
+            title={phase.key === selected ? `Show every ${phase.name} step` : undefined}
+            onClick={() => (phase.key === selected ? showAll(phase.key) : choose(phase.key))}
+          >
+            <span className="dcc-phase-bar" />
+            <span className="dcc-phase-name">{phase.name}</span>
+            <span className="dcc-phase-meta">
+              {phase.state === "done" && (
+                <span className="dcc-check" aria-hidden="true">
+                  ✓{" "}
+                </span>
+              )}
+              {phase.meta}
+            </span>
+          </button>
+        );
+      })}
     </div>
   );
 }
