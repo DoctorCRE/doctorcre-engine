@@ -1147,3 +1147,40 @@
     flex-wrap: wrap;
   }
 }
+
+/* Documents as picture cards (the default) or compact rows: filed files here and what the client portal shares. */
+.deal-doc-views { display: inline-flex; flex: none; align-self: flex-end; gap: 2px; min-width: 0; margin: 0; padding: 2px; border: 0; border-radius: var(--radius-2); background: var(--bg-raised); box-shadow: inset 0 0 0 1px var(--card-edge); }
+.deal-doc-views > .btn { min-height: 28px; padding-inline: var(--space-3); border: 0; background: none; box-shadow: none; color: var(--fg-2); }
+.deal-doc-views > .btn[aria-pressed="true"] { padding-inline: calc(var(--space-3) - 1px); border: 1px solid var(--ring); background: var(--bg-sheet); color: var(--fg-1); font-weight: var(--font-weight-strong); }
+.deal-doc-thumb { --doc-kind: var(--fg-2); display: grid; place-items: center; box-sizing: border-box; aspect-ratio: 4 / 3; overflow: hidden; border-radius: var(--radius-2); background: var(--bg-raised); box-shadow: inset 0 0 0 1px var(--card-edge); }
+.deal-doc-thumb[data-kind="pdf"] { --doc-kind: var(--danger-ink); }
+.deal-doc-thumb[data-kind="sheet"] { --doc-kind: var(--ok-ink); }
+.deal-doc-thumb[data-kind="doc"] { --doc-kind: var(--info-ink); }
+.deal-doc-thumb[data-kind="slides"] { --doc-kind: var(--warn-ink); }
+.deal-doc-thumb[data-kind="image"] { --doc-kind: var(--accent-ink); }
+.deal-doc-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.deal-doc-page { position: relative; display: grid; align-content: start; box-sizing: border-box; width: 46%; aspect-ratio: 8.5 / 11; padding: 34% 12% 0; border-radius: var(--radius-1); background: var(--bg-sheet); box-shadow: inset 0 0 0 1px var(--line-2); }
+.deal-doc-type { position: absolute; inset-block-start: 10%; inset-inline-start: -14%; padding: 1px 6px; border-radius: var(--radius-1); background: color-mix(in srgb, var(--doc-kind) 18%, var(--bg-sheet)); color: var(--doc-kind); font-size: var(--font-size-small); font-weight: var(--font-weight-strong); letter-spacing: .04em; line-height: 1.5; }
+.deal-doc-lines { display: grid; gap: 5px; }
+.deal-doc-lines i { display: block; height: 3px; border-radius: var(--radius-round); background: var(--line-2); }
+.deal-doc-lines i:nth-child(2) { width: 82%; }
+.deal-doc-lines i:nth-child(4) { width: 58%; }
+.deal-document-list[data-document-view="list"] .deal-doc-thumb { display: none; }
+.deal-document-list[data-document-view="grid"] { display: grid; grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr)); align-content: start; gap: var(--space-3); padding: var(--space-2) 0; }
+.deal-document-list[data-document-view="grid"] > li { position: relative; display: flex; flex-direction: column; align-items: stretch; gap: 4px; min-width: 0; padding: var(--space-2); border: 0; border-radius: var(--radius-3); }
+.deal-document-list[data-document-view="grid"] > li > * { grid-column: auto; grid-row: auto; margin: 0; }
+.deal-document-list[data-document-view="grid"] h3 { display: -webkit-box; overflow: hidden; font-size: var(--font-size-body); font-weight: var(--font-weight-strong); line-height: 1.35; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+/* The card opens its file from anywhere on it; Open text stays its own button above that. */
+.deal-document-list[data-document-view="grid"] h3 a { color: var(--fg-1); text-decoration: none; }
+.deal-document-list[data-document-view="grid"] h3 a::after { content: ""; position: absolute; inset: 0; border-radius: var(--radius-3); }
+.deal-document-list[data-document-view="grid"] h3 a:focus-visible { outline: none; }
+.deal-document-list[data-document-view="grid"] h3 a:focus-visible::after { outline: 2px solid var(--focus); outline-offset: -2px; }
+.deal-document-list[data-document-view="grid"] > li > :is(button, details) { position: relative; z-index: 1; align-self: flex-start; max-width: 100%; white-space: normal; text-align: start; }
+@media (hover: hover) { .deal-document-list[data-document-view="grid"] > li:hover { background: var(--bg-raised); } .deal-document-list[data-document-view="grid"] > li:hover .deal-doc-thumb { box-shadow: inset 0 0 0 1px var(--ring); } }
+#workspace-documents .deal-document-list[data-document-view="grid"] { padding: 0 var(--space-3) var(--space-2); }
+#workspace-documents .deal-document-list[data-document-view="grid"] > li { padding: var(--space-2); border-block-end: 0; }
+/* The view choice sits in the Documents heading beside Refresh, so the first file stays as high as before. */
+#workspace-documents > .workspace-tab-heading > .deal-doc-views { align-self: center; margin-inline-start: auto; }
+#workspace-documents > .workspace-tab-heading > .deal-doc-views + .deal-freshness { margin-inline-start: var(--space-2); }
+#workspace-documents:not(:has(.deal-document-list)) > .workspace-tab-heading > .deal-doc-views { display: none; }
+@media (pointer: coarse) { .deal-doc-views > .btn { min-height: 44px; } }

@@ -239,7 +239,23 @@ function detail(dealId: string, phase: "site_selection" | "due_diligence") {
         free_rent_months: 0,
       },
     ],
-    documents: [],
+    documents: [
+      {
+        id: id(0xd701),
+        name: "Example lease draft.pdf",
+        version: 2,
+        actor: "joe",
+        prepared_at: "2026-12-02T15:00:00Z",
+      },
+      {
+        id: id(0xd702),
+        name: "Example rent roll.xlsx",
+        version: 1,
+        actor: "dell",
+        prepared_at: "2026-12-01T15:00:00Z",
+      },
+      { id: id(0xd703), name: "Example floor plan.png", version: 1, actor: "joe", prepared_at: "2026-11-30T15:00:00Z" },
+    ],
   };
 }
 
@@ -281,6 +297,22 @@ const bare = () => ({
   documents: [],
 });
 
+const docChat = id(0xdc01);
+/** Doc answers at once in this fixture, so the panel shows a finished turn. */
+const docTurn = (question: string) => ({
+  id: id(0xdc10),
+  position: 1,
+  created_at: `${today}T16:59:00Z`,
+  question,
+  idempotency_key: "example-key",
+  context: { kind: "deal", id: siteDeal },
+  draft_review: null,
+  state: "answered",
+  answer: { kind: "answer", text: "Counter at **$33** and ask for one more free month.", sources: [], proposal: null },
+  confirmation: null,
+  waiting_reason: null,
+});
+
 type Fixture = { page: Page; errors: string[]; writes: [string, unknown][] };
 type Browser = Awaited<ReturnType<typeof chromium.launch>>;
 type Screen = { width: number; height: number; theme?: "light" | "dark"; touch?: boolean };
@@ -292,6 +324,7 @@ async function openDeal(
   { width, height, theme = "dark", touch = false }: Screen,
 ): Promise<Fixture> {
   const writes: [string, unknown][] = [];
+  const docTurns: ReturnType<typeof docTurn>[] = [];
   const reads = new Map<string, () => unknown>([
     [siteDeal, () => detail(siteDeal, "site_selection")],
     [diligenceDeal, () => detail(diligenceDeal, "due_diligence")],
@@ -312,9 +345,20 @@ async function openDeal(
           writes.push([path, body]);
           if (path === `/api/engine/next-steps/${stepId}/end`)
             return Response.json({ next_step_id: stepId, status: "done", change_id: 4 });
+          if (path === "/api/engine/doc/turns" && body && typeof body === "object" && "question" in body) {
+            const turn = docTurn(String(body.question));
+            docTurns.push(turn);
+            return Response.json({ conversation_id: docChat, turn }, { status: 202 });
+          }
           return Response.json({ error: "unavailable" }, { status: 503 });
         }
         if (path === "/api/engine/doc/conversations") return Response.json({ conversations: [], next_before: null });
+        if (path === `/api/engine/doc/conversations/${docChat}`)
+          return Response.json({
+            conversation: { id: docChat, title: "Example chat", created_at: `${today}T16:00:00Z` },
+            turns: docTurns,
+            child_jobs: [],
+          });
         if (path === `/api/engine/deals/${siteDeal}/tours`)
           return Response.json({
             tours: [],
@@ -438,6 +482,10 @@ test("the Command Center fits a computer screen with no scroll on every phase", 
           assert.equal(await tabs.count(), 6);
           for (let n = 0; n < 6; n += 1) {
             await tabs.nth(n).click();
+            // Choosing the phase already shown opens every step in a sheet instead.
+            const sheet = page.getByRole("dialog", { name: "Playbook steps" });
+            if (await sheet.isVisible()) await page.keyboard.press("Escape");
+            await expect(sheet).toBeHidden();
             assert.deepEqual(
               await overflow(page, { columns: height >= 900 }),
               { vertical: 0, horizontal: 0 },
@@ -577,12 +625,23 @@ test("the Command Center's actions reach the deal's real handlers", async (t) =>
     await page.getByRole("tab", { name: "Overview" }).click();
   });
 
-  await t.test("an Ask Doc chip types its request under the deal and sends nothing", async () => {
+  await t.test("an Ask Doc chip types its request into Doc beside the deal and sends nothing", async () => {
     const posts = writes.length;
     await page.getByRole("button", { name: "Call prep" }).click();
+    const panel = page.getByRole("complementary", { name: "Ask Doc" });
+    await expect(panel.getByLabel("Question for Doc about this deal")).toHaveValue(
+      "Prep me for my next call on this deal.",
+    );
+    await expect(plan).toBeVisible();
+    assert.equal(writes.length, posts, "nothing is sent until Enter");
+  });
+
+  await t.test("Open full Ask Doc keeps the typed question", async () => {
+    const posts = writes.length;
+    await page.getByRole("complementary", { name: "Ask Doc" }).getByRole("link", { name: "Open full Ask Doc" }).click();
     await page.waitForURL(`**/doc-chats?deal=${siteDeal}*`);
     await expect(page.getByLabel("Question for Doc")).toHaveValue("Prep me for my next call on this deal.");
-    assert.equal(writes.length, posts, "nothing is sent until Enter");
+    assert.equal(writes.length, posts);
   });
   assert.deepEqual(errors, []);
 });
@@ -602,4 +661,224 @@ test("Mark done on a workflow to-do opens its card, or Plan when the workflow is
     await page.getByRole("region", { name: "Deal plan" }).getByRole("button", { name: "Mark done" }).click();
     await expect(page.getByRole("tab", { name: "Plan" })).toHaveAttribute("aria-selected", "true");
   });
+});
+
+test("Where we stand is labelled shorthand with no phase paragraph and no visit banner", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const { page, errors } = await openDeal(t, browser, siteDeal, { width: 1440, height: 900 });
+  const stand = page.getByRole("region", { name: "Where we stand" });
+  await expect(stand.locator("dt")).toHaveText(["Next steps", "Last note"]);
+  await expect(stand.locator(".dcc-lines dd").first()).toHaveText(
+    "Review the example landlord counter · Joe · due Dec 9",
+  );
+  await expect(stand.locator(".dcc-lines dd").nth(1)).toHaveText(
+    "The example landlord will hold rent if the build-out allowance comes down · Dec 4",
+  );
+  await expect(stand).not.toContainText(/phase/i);
+  await expect(page.getByText("Since your last visit")).toHaveCount(0);
+  await expect(page.locator(".since-last-visit")).toHaveCount(0);
+  assert.deepEqual(errors, []);
+});
+
+test("every playbook step opens in a scrolling sheet from the heading, +N more, or the current phase", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const theme of ["dark", "light"] as const)
+    await t.test(theme, async (t) => {
+      const { page, errors } = await openDeal(t, browser, diligenceDeal, { width: 1440, height: 900, theme });
+      const sheet = page.getByRole("dialog", { name: "Playbook steps" });
+      const plan = page.getByRole("region", { name: "Deal plan" });
+      for (const open of [
+        () => plan.getByRole("button", { name: "Due Diligence playbook" }).click(),
+        () => plan.getByRole("button", { name: /^\+\d+ more steps$/ }).click(),
+        () => plan.getByRole("tab", { name: /Due Diligence/ }).click(),
+      ]) {
+        await open();
+        await expect(sheet).toBeVisible();
+        await expect(sheet.getByRole("heading", { level: 3 })).toHaveText([
+          /^Research/,
+          /^Site Selection/,
+          /^Negotiating/,
+          /^Legal/,
+          /^Due Diligence/,
+          /^Closing/,
+        ]);
+        const diligence = sheet.getByRole("region", { name: /^Due Diligence/ });
+        for (const label of diligenceLabels) await expect(diligence.getByText(label, { exact: true })).toBeVisible();
+        assert.deepEqual(await overflow(page), { vertical: 0, horizontal: 0 }, "the page itself never scrolls");
+        const fit = await sheet.evaluate((node) => ({
+          scrolls: getComputedStyle(node.querySelector(".dcc-drawer-body") ?? node).overflowY,
+          inside: node.getBoundingClientRect().bottom <= innerHeight,
+        }));
+        assert.deepEqual(fit, { scrolls: "auto", inside: true }, "the sheet fits the screen and scrolls inside itself");
+        await page.keyboard.press("Escape");
+        await expect(sheet).toBeHidden();
+      }
+      await page.screenshot({ path: `${shots}/steps-${theme}.png` });
+      assert.deepEqual(errors, []);
+    });
+});
+
+test("every property shows with live offers first, and contacts expand down in place", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const { page, errors } = await openDeal(t, browser, siteDeal, { width: 1440, height: 900 });
+  const offers = page.getByRole("region", { name: "Properties and offers" });
+  await expect(offers.locator(".dcc-offer .dcc-offer-top .dcc-strong")).toHaveText([
+    "Example Plaza",
+    "Sample Commons",
+    "Sample Tower",
+    "300 Example Court",
+  ]);
+  await expect(offers).not.toContainText("not shown");
+
+  const contacts = page.getByRole("region", { name: "Deal contacts" });
+  const quick = await page.getByRole("region", { name: "Quick actions" }).boundingBox();
+  const more = contacts.getByRole("button", { name: "+3 more" });
+  const before = await more.boundingBox();
+  await more.click();
+  const fewer = contacts.getByRole("button", { name: "Show fewer" });
+  await expect(fewer).toHaveAttribute("aria-expanded", "true");
+  await expect(contacts.locator(".dcc-contact")).toHaveCount(7);
+  const after = await fewer.boundingBox();
+  const last = await contacts.locator(".dcc-contact").last().boundingBox();
+  assert.ok(before && after && last && quick);
+  assert.ok(after.y > before.y, "the toggle moves down below the added contacts");
+  assert.ok(last.y > before.y, "the added contacts open below the list, not over the top row");
+  assert.deepEqual(await page.getByRole("region", { name: "Quick actions" }).boundingBox(), quick);
+  assert.deepEqual(errors, []);
+});
+
+test("Call and Email open outside the app and never replace its tab", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const { page, errors } = await openDeal(t, browser, siteDeal, { width: 1440, height: 900 });
+  const contacts = page.getByRole("region", { name: "Deal contacts" });
+  const ways = contacts.locator("a.dcc-way");
+  assert.ok((await ways.count()) > 0);
+  for (const way of await ways.all()) {
+    await expect(way).toHaveAttribute("target", "_blank");
+    await expect(way).toHaveAttribute("rel", "noopener noreferrer");
+  }
+  const url = page.url();
+  const popup = page
+    .context()
+    .waitForEvent("page", { timeout: 2000 })
+    .catch(() => null);
+  await contacts.getByRole("link", { name: /^Call Example Pat Doctor/ }).click();
+  await (await popup)?.close();
+  assert.equal(page.url(), url, "the deal stays in its tab");
+  await expect(page.getByRole("region", { name: "Deal plan" })).toBeVisible();
+  assert.deepEqual(errors, []);
+});
+
+test("the Ask Doc box sends its question to Doc beside the deal, and the deal page stays", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const [width, height, theme] of [
+    [1440, 900, "dark"],
+    [1280, 640, "light"],
+  ] as const)
+    await t.test(`${width}x${height} ${theme}`, async (t) => {
+      const { page, writes, errors } = await openDeal(t, browser, siteDeal, { width, height, theme });
+      const box = page.getByRole("textbox", { name: "Ask Doc about this deal" });
+      await expect(box).toHaveValue("Which offer is strongest for the client, and what should I counter?");
+      await page.getByRole("button", { name: "Ask", exact: true }).click();
+      const panel = page.getByRole("complementary", { name: "Ask Doc" });
+      await expect(panel.getByText("Counter at $33 and ask for one more free month.")).toBeVisible();
+      const sent = writes.find(([path]) => path === "/api/engine/doc/turns")?.[1];
+      assert.partialDeepStrictEqual(sent, {
+        question: "Which offer is strongest for the client, and what should I counter?",
+        context: { kind: "deal", id: siteDeal },
+      });
+      const [deal, doc] = await Promise.all([page.locator("#recordPanel").boundingBox(), panel.boundingBox()]);
+      assert.ok(deal && doc);
+      assert.ok(deal.x + deal.width <= doc.x + 1, "Doc sits beside the deal, not over it");
+      assert.equal(page.url().includes("/doc-chats"), false);
+      await expect(panel.getByRole("link", { name: "Open full Ask Doc" })).toHaveAttribute(
+        "href",
+        `/doc-chats?id=${docChat}&mode=live`,
+      );
+
+      await t.test("a second question continues the same chat", async () => {
+        const question = panel.getByLabel("Question for Doc about this deal");
+        await question.fill("What should I counter on parking?");
+        await question.press("Enter");
+        await expect(panel.locator(".ddp-turn")).toHaveCount(2);
+        assert.partialDeepStrictEqual(writes.filter(([path]) => path === "/api/engine/doc/turns").at(-1)?.[1], {
+          conversation_id: docChat,
+        });
+      });
+      assert.equal(
+        await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
+        0,
+      );
+      await page.screenshot({ path: `${shots}/doc-beside-${width}-${theme}.png` });
+      await panel.getByRole("button", { name: "Close" }).click();
+      await expect(panel).toBeHidden();
+      await expect(box).toBeFocused();
+      assert.deepEqual(errors, []);
+    });
+});
+
+test("Next move types its question into Doc beside the deal on a phone", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const { page, writes, errors } = await openDeal(t, browser, bareDeal, {
+    width: 390,
+    height: 844,
+    touch: true,
+  });
+  const posts = writes.length;
+  await page.getByRole("button", { name: "Next move" }).click();
+  const panel = page.getByRole("complementary", { name: "Ask Doc" });
+  await expect(panel.getByLabel("Question for Doc about this deal")).toHaveValue("What should I do next on this deal?");
+  assert.equal(writes.length, posts);
+  for (const control of await panel.locator("button, a").all()) {
+    const box = await control.boundingBox();
+    assert.ok(box && box.height >= 44, `${await control.textContent()} is a 44px target`);
+  }
+  assert.equal(
+    await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
+    0,
+  );
+  assert.deepEqual(errors, []);
+});
+
+test("Documents shows filed files as picture cards by default, with a List choice", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const [width, height, theme, touch] of [
+    [1440, 900, "dark", false],
+    [1280, 640, "light", false],
+    [390, 844, "light", true],
+  ] as const)
+    await t.test(`${width} ${theme}`, async (t) => {
+      const { page, errors } = await openDeal(t, browser, siteDeal, { width, height, theme, touch });
+      await page.getByRole("tab", { name: "Documents" }).click();
+      const files = page.locator('[data-document-list="deal-documents"]');
+      await expect(files).toHaveAttribute("data-document-view", "grid");
+      await expect(files.locator(".deal-doc-thumb")).toHaveCount(3);
+      assert.deepEqual(
+        await files
+          .locator(".deal-doc-thumb")
+          .evaluateAll((all) => all.map((thumb) => thumb.getAttribute("data-kind"))),
+        ["pdf", "sheet", "image"],
+      );
+      await expect(files.locator(".deal-doc-type")).toHaveText(["PDF", "XLSX", "PNG"]);
+      await expect(files.getByRole("link", { name: "Example lease draft.pdf, Version 2" })).toBeVisible();
+      const views = page.getByRole("group", { name: "Show documents as" });
+      for (const button of await views.getByRole("button").all()) {
+        const box = await button.boundingBox();
+        assert.ok(box && box.height >= (touch ? 44 : 24), "each view choice is a full target");
+      }
+      await page.screenshot({ path: `${shots}/documents-grid-${width}-${theme}.png` });
+      await views.getByRole("button", { name: "List" }).click();
+      await expect(views.getByRole("button", { name: "List" })).toHaveAttribute("aria-pressed", "true");
+      await expect(files).toHaveAttribute("data-document-view", "list");
+      await expect(files.locator(".deal-doc-thumb").first()).toBeHidden();
+      assert.equal((await overflow(page, { columns: false })).horizontal, 0);
+      assert.deepEqual(errors, []);
+    });
 });

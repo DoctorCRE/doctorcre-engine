@@ -574,7 +574,7 @@ test("an Activity row opens beside the list, an email as its cleaned conversatio
       ]);
       assert.equal(await pane.getByText("The west door is open.", { exact: true }).count(), 1);
       const suggestion = pane.getByRole("listitem", { name: "Send Rob the signed plan" });
-      assert.equal(await suggestion.getByRole("button", { name: "Accept" }).count(), 1);
+      assert.equal(await suggestion.getByRole("button", { name: "Add step" }).count(), 1);
       assert.equal(await suggestion.getByRole("button", { name: "Dismiss" }).count(), 1);
       assert.equal(await pane.getByText("File email to this deal").count(), 0, "an opened email is already filed");
       const edges = await suggestion
@@ -736,7 +736,7 @@ test("an opened imported change shows each fact once, and native suggestions are
   const pane = activity.getByRole("region", { name: "Example suite floor plan" });
   await pane.getByText("Here is the plan.", { exact: true }).waitFor();
   await pane.getByRole("listitem", { name: "Send Rob the signed plan" }).waitFor();
-  assert.equal(await pane.getByRole("button", { name: "Accept" }).isEnabled(), true);
+  assert.equal(await pane.getByRole("button", { name: "Add step" }).isEnabled(), true);
 });
 
 test("Deal notes continue dash bullets and reopen as plain text", async (t) => {

@@ -132,7 +132,7 @@ test("Settings mounts contract-date reminder settings and saves with verified CS
   assert.equal(saves[0]?.csrf, CSRF);
 });
 
-test("Deal page mounts Since last visit on Overview, highlights the changed owner and never reads field history", async (t) => {
+test("Deal page shows no Since last visit banner on Overview and never reads field history", async (t) => {
   const visitCalls: string[] = [];
   let dealReads = 0;
   const dealName = "Example Oak Dental";
@@ -200,14 +200,11 @@ test("Deal page mounts Since last visit on Overview, highlights the changed owne
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   await page.goto(`${server.origin}/deals?deal=${DEAL_ID}&mode=live`);
 
-  const visitBanner = page.locator("#dealSinceLastVisit .since-last-visit");
-  await expect(visitBanner).toBeVisible();
-  await expect(visitBanner).toContainText("Since your last visit");
-  await expect(visitBanner).toContainText("1 change");
-  await expect.poll(() => visitCalls).toEqual(["GET", "POST"]);
-  await expect(
-    page.locator('#recordPanel [data-slv-field="owner_user_id"][data-since-last-visit-changed]').first(),
-  ).toBeVisible();
+  // The deal page carries no visit banner; its Overview leads with where the deal stands.
+  await page.getByRole("region", { name: "Deal plan" }).waitFor();
+  assert.equal(await page.locator(".since-last-visit").count(), 0);
+  assert.equal(await page.getByText("Since your last visit").count(), 0);
+  assert.deepEqual(visitCalls, []);
 
   // Field history is not part of the deal page.
   assert.equal(await page.locator("#dealFieldHistoryDetails").count(), 0);
