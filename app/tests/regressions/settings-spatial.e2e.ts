@@ -317,7 +317,9 @@ function settingsFit(browser: Browser) {
     const surface = document.querySelector(".settings");
     const column = document.querySelector(".settings-panes")?.getBoundingClientRect() ?? new DOMRect();
     const region = slot?.getBoundingClientRect() ?? new DOMRect();
-    const title = document.querySelector(".app-layout-topbar h1, header h1")?.getBoundingClientRect() ?? new DOMRect(region.left + 24, 0, 0, 0);
+    const title =
+      document.querySelector(".app-layout-topbar h1, header h1")?.getBoundingClientRect() ??
+      new DOMRect(region.left + 24, 0, 0, 0);
     const shown = (selector: string) =>
       [...(surface?.querySelectorAll(selector) ?? [])].filter((node) => node.checkVisibility());
     return {
