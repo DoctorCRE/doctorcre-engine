@@ -34,16 +34,22 @@ const marketingTopics = {
 	marketing_visuals: "Marketing visuals",
 	marketing_voice: "Marketing voice",
 };
+const docTopics = { doc_behavior: "Doc behavior" };
 const allTopics = Object.entries({
 	...workflowTopics,
 	...brokerageTopics,
 	...marketingTopics,
+	...docTopics,
 })
 	.map(([slug, label]) => ({ slug, label }))
 	.sort((a, b) => (a.slug < b.slug ? -1 : 1));
 
 const historicalTopics = allTopics.filter(
-	({ slug }) => !Object.hasOwn(marketingTopics, slug),
+	({ slug }) =>
+		!Object.hasOwn(marketingTopics, slug) && !Object.hasOwn(docTopics, slug),
+);
+const preDocTopics = allTopics.filter(
+	({ slug }) => !Object.hasOwn(docTopics, slug),
 );
 
 const topics = async () =>
@@ -55,7 +61,19 @@ const topics = async () =>
 const asOldSystem = (statement: string) =>
 	db.query(`begin; set local engine.job = 'old_system'; ${statement}; commit;`);
 
-test("the brokerage and marketing migrations reproduce the fresh topic inventory and support workflow seeding", async () => {
+test("topic migrations reproduce the fresh inventory and support workflow seeding", async () => {
+	assert.deepEqual(await topics(), allTopics);
+	const docUpgrade = await readSchema("add-doc-behavior-topic.sql");
+	await asOldSystem("delete from knowledge_topic where slug = 'doc_behavior'");
+	assert.deepEqual(await topics(), preDocTopics);
+	await db.query(docUpgrade);
+	await db.query(docUpgrade);
+	assert.deepEqual(await topics(), allTopics);
+	await asOldSystem(
+		"update knowledge_topic set label = 'Renamed' where slug = 'doc_behavior'",
+	);
+	await db.query(docUpgrade);
+	await db.query(docUpgrade);
 	assert.deepEqual(await topics(), allTopics);
 	const upgrade = await readSchema("add-brokerage-knowledge-topics.sql");
 
@@ -107,5 +125,5 @@ test("the brokerage and marketing migrations reproduce the fresh topic inventory
 	const marketingUpgrade = await readSchema("add-marketing-approval.sql");
 	await db.query(marketingUpgrade);
 	await db.query(marketingUpgrade);
-	assert.deepEqual(await topics(), allTopics);
+	assert.deepEqual(await topics(), preDocTopics);
 });

@@ -8681,7 +8681,7 @@ begin
 		('financing', 'Financing'), ('legal_and_due_diligence', 'Legal and due diligence'),
 		('vendor_relationships', 'Vendor relationships'), ('vertical_guide', 'Vertical guide'),
 		('client_education', 'Client education'), ('compliance_and_policy', 'Compliance and policy'),
-		('case_study', 'Case study'),
+		('case_study', 'Case study'), ('doc_behavior', 'Doc behavior'),
 		('marketing_voice', 'Marketing voice'), ('marketing_playbook', 'Marketing playbook'),
 		('marketing_claims', 'Marketing claims'), ('marketing_visuals', 'Marketing visuals'),
 		('marketing_learning', 'Marketing learning');
