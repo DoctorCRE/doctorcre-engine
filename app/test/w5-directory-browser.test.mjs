@@ -181,7 +181,7 @@ test('W5 failed continuous page is visible and polling retries without scroll',a
   if(new URL(r.request().url()).searchParams.get('page')!=='2'||!fail)return r.fallback();
   failedPage=r;
  });
- await page.goto(origin+'/clients?mode=live', {waitUntil:'domcontentloaded'});await page.waitForSelector('.record-row');await page.evaluate(()=>{document.getElementById('listRegion').scrollTo(0,1e6);scrollTo(0,1e6);});await settles(()=>assert.ok(failedPage));
+ await page.goto(origin+'/clients?all=true&mode=live', {waitUntil:'domcontentloaded'});await page.waitForSelector('.record-row');await page.evaluate(()=>{document.getElementById('listRegion').scrollTo(0,1e6);scrollTo(0,1e6);});await settles(()=>assert.ok(failedPage));
  assert.match(await page.locator('#noticeRegion').innerText(),/Loading more/);
  await failedPage.fulfill({status:503,json:{error:'DEPENDENCY_UNAVAILABLE'}});
  await page.getByText('Could not load more',{exact:true}).waitFor();

@@ -177,8 +177,15 @@ body[data-record-view="page"] #recordScroll > * { max-inline-size: 72rem; }
 /* People worth meeting replaces the table; the band's list controls step aside. */
 body[data-directory-view="meetings"] :is(.result-column, .directory-band > :not(#scopeSwitch)) { display: none; }
 body:not([data-directory-view="meetings"]) .vendor-meetings-host { display: none; }
-/* Closing anniversaries reads its own table, so only the tabs stay above it. */
+/* Closing anniversaries reads its own table, so only the tabs stay above it: the empty bar and its row go. */
 body[data-directory-tab="anniversaries"] :is(.directory-band, #recordPaneToggle) { visibility: hidden; }
+body[data-directory-tab="anniversaries"] #appSheet > .app-layout-tabbar { display: none; }
+body[data-directory-tab="anniversaries"] #appLayout > #appSheet { grid-template-rows: var(--topbar-height) minmax(0, 1fr) 24px; }
+
+/* A client tile's strip and words: open deals, past clients, then the rest. */
+[data-client-stage="open_deal"] { --rel: var(--ok); }
+[data-client-stage="past_client"] { --rel: var(--info); }
+[data-client-stage="no_deal_yet"] { --rel: var(--fg-3); }
 body:not([data-directory="vendors"]) #vendorTerritories { display: none; }
 
 /* Closing anniversaries: one table with a sticky heading and one-line rows, on the same 24px edge. */
@@ -261,7 +268,7 @@ body:not([data-directory="vendors"]) #vendorTerritories { display: none; }
   html:has(> body.directory-page) { scroll-padding-block: calc(52px + 32px + var(--space-2)) calc(var(--layout-bottom) + var(--space-2)); }
   .directory-page #appToolsSlot { max-block-size: none; }
   #recordPaneToggle, #addRecord { display: none; }
-  body[data-directory-tab="anniversaries"] #appToolsSlot > .directory-band { display: none; }
+  body[data-directory-tab="anniversaries"].directory-page #appLayout > #appSheet:has(.directory-band) { grid-template-rows: 52px minmax(0, 1fr) 32px; }
   /* Owner and the count, then search and Filter, then Group by under its label; each control keeps one line. */
   .directory-page #appToolsSlot > .directory-band {
     display: grid;
@@ -322,11 +329,15 @@ body:not([data-directory="vendors"]) #vendorTerritories { display: none; }
   #recordSheet .v2-pane-actions:not([hidden]) { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .anniversary-table, .anniversary-table tbody { display: block; }
   .anniversary-table thead { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  .anniversary-table tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--space-3); min-block-size: 44px; padding: var(--space-2) var(--space-3); }
-  .anniversary-table td { block-size: auto; grid-column: 1; padding: 0; white-space: normal; }
+  /* Two tight lines per anniversary, client then deal, each a full touch target; a 1px line between anniversaries. */
+  .anniversary-table tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--space-3); padding: 0 var(--space-3); box-shadow: inset 0 -1px 0 var(--line-1); }
+  .anniversary-table td { block-size: auto; padding: 0; white-space: normal; }
   .anniversary-table td:nth-child(2), .anniversary-table td:nth-child(3) { font-size: var(--font-size-small); }
-  .anniversary-table td:last-child { grid-area: 1 / 2 / span 3; font-size: var(--font-size-small); }
-  .anniversary-table a { display: inline-flex; align-items: center; min-block-size: 44px; }
+  .anniversary-table td:nth-child(3) { grid-area: 2 / 2; padding-block-start: 2px; white-space: nowrap; }
+  .anniversary-table td:last-child { grid-area: 1 / 2; align-self: end; padding-block-end: 2px; font-size: var(--font-size-small); }
+  .anniversary-table td a { display: flex; min-block-size: var(--touch); }
+  .anniversary-table td:first-child a { align-items: flex-end; padding-block-end: 2px; }
+  .anniversary-table td:nth-child(2) a { align-items: flex-start; padding-block-start: 2px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
