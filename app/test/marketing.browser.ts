@@ -470,6 +470,7 @@ type Engine = {
   /** Holds a GET until the returned promise settles. */
   gate: (pathname: string) => Promise<void>;
   failQueue?: boolean;
+  failAds?: boolean;
   legacyBrain?: boolean;
   writes: { path: string; body: Record<string, unknown>; csrf: string | undefined }[];
 };
@@ -653,6 +654,7 @@ async function answer(engine: Engine, route: Route) {
     await engine.gate(url.pathname);
     if (url.pathname === adsPath) {
       engine.paidReads.push(url.pathname);
+      if (engine.failAds) return route.fulfill({ status: 500, json: { error: "database_unavailable" } });
       return route.fulfill({ json: engine.paidAds });
     }
     if (url.pathname === `${adsPath}/scorecard`) {
@@ -2470,6 +2472,19 @@ test("Paid ads reads on first open, keeps its address and shares the same list a
   assert.equal(await paidTab(page).getAttribute("aria-selected"), "true");
   assert.equal(param(page, "partner"), ownerB.slug);
   assert.equal(param(page, "tab"), "ads");
+});
+
+test("Paid ads says the list is unavailable when its first read fails and recovers on Try again", async (t) => {
+  const engine = freshEngine();
+  engine.failAds = true;
+  engine.paidAds.ads = [sampleAd(301, "Example live ad", "live")];
+  const page = await openMarketing(t, viewports[0], engine, "tab=ads", [`500 ${adsPath}`]);
+  await page.getByText("Paid ads are unavailable.").waitFor();
+  assert.equal(await page.getByText("Reading paid ads…", { exact: true }).count(), 0);
+  engine.failAds = false;
+  await button(page, "Try again").click();
+  await adRow(page, "Example live ad").waitFor();
+  await page.getByRole("region", { name: "Monthly ad spending" }).waitFor();
 });
 
 test("Paid ads drafts Housing by default, edits targeting, and confirms the exact saved version", async (t) => {

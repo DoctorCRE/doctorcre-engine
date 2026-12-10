@@ -723,12 +723,6 @@ export function PaidAdsTab({
   const [results, reloadResults] = useMonthResults(month);
   const cancel = () => setInteraction(null);
 
-  if (read.state === "loading" || !month)
-    return (
-      <p className="marketing-state" role="status">
-        Reading paid ads…
-      </p>
-    );
   if (read.state === "failed")
     return (
       <p className="marketing-state" role="status">
@@ -739,6 +733,12 @@ export function PaidAdsTab({
       </p>
     );
 
+  if (read.state === "loading" || !month)
+    return (
+      <p className="marketing-state" role="status">
+        Reading paid ads…
+      </p>
+    );
   const { ads_connection, can_approve, ads } = read.data;
   const posts = read.data.promotable_posts.filter(({ format }) => format === "text" || format === "photo");
   const submit: Submission = async (path, body, message) => {
