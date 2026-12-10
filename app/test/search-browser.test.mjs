@@ -769,7 +769,7 @@ test('Every scope pill sits whole beside the count on a computer, slides to the 
   t.after(() => browser.close());
   for (const [width, height, theme] of [[1440, 900, 'dark'], [1280, 640, 'light'], [390, 844, 'dark']]) {
     await t.test(`${width}x${height} ${theme}`, async () => {
-      const page = await browser.newPage({ viewport: { width, height }, colorScheme: theme });
+      const page = await browser.newPage({ viewport: { width, height }, colorScheme: theme, reducedMotion: 'reduce' });
       t.after(() => page.close());
       await page.addInitScript(theme => localStorage.setItem('doctorcre.visual-preferences', JSON.stringify({ theme })), theme);
       await page.goto(`${server.origin}/search?mode=fixture&q=a`);
@@ -782,7 +782,7 @@ test('Every scope pill sits whole beside the count on a computer, slides to the 
         const mark = document.querySelector('.search-row mark');
         const style = getComputedStyle(mark);
         return {
-          strip: { left: box(strip).left, right: box(strip).right, slides: strip.scrollWidth > strip.clientWidth },
+          strip: { left: box(strip).left, right: box(strip).right, slides: strip.scrollWidth > strip.clientWidth, scrollPadding: getComputedStyle(strip).scrollPaddingLeft },
           chips: [...strip.querySelectorAll('.chip')].map(chip => ({ left: box(chip).left, right: box(chip).right, top: box(chip).top })),
           count: { left: count.left, top: count.top, bottom: count.bottom },
           form: { top: box(document.getElementById('searchForm')).top, bottom: box(document.getElementById('searchForm')).bottom },
@@ -803,6 +803,19 @@ test('Every scope pill sits whole beside the count on a computer, slides to the 
       assert.equal(fit.mark.line, 'none');
       assert.equal(fit.mark.shadow, 'none', 'a match draws no rule under it');
       assert.ok(fit.mark.weight >= 600, 'a match is heavier than the name around it');
+      const seams = await page.locator('.search-row + .search-row').evaluateAll(rows => rows.map(row => {
+        const style = getComputedStyle(row);
+        const seam = getComputedStyle(row, '::before');
+        return { shadow: style.boxShadow, height: seam.height, radius: seam.borderRadius, left: seam.left, padding: style.paddingLeft };
+      }));
+      assert.ok(seams.length > 0, 'the fixture includes neighboring rows');
+      for (const seam of seams) {
+        assert.deepEqual(seam, { shadow: 'none', height: '1px', radius: '0px', left: seam.padding, padding: seam.padding });
+      }
+      if (width === 390) {
+        assert.equal(fit.chips[0].left, 8);
+        assert.equal(fit.strip.scrollPadding, '8px');
+      }
       // A keyboard-focused result draws one rounded ring on its row; the shell's own ring never adds a second one.
       await page.keyboard.press('Tab');
       const ring = await page.locator('.search-row h3 a').first().evaluate(link => {
@@ -812,6 +825,14 @@ test('Every scope pill sits whole beside the count on a computer, slides to the 
       });
       assert.deepEqual(ring, { visible: true, link: 'none', row: 'solid', radius: ring.radius });
       assert.notEqual(ring.radius, '0px');
+      const firstOfPair = page.locator('.search-row:has(+ .search-row) h3 a').first();
+      await firstOfPair.click();
+      const selected = page.locator('.search-row[data-selected="true"]');
+      await selected.waitFor({ state: 'attached' });
+      assert.match(await selected.evaluate(row => getComputedStyle(row).boxShadow), /inset/);
+      assert.deepEqual(await selected.evaluate(row => [row, row.nextElementSibling].map(
+        neighbor => getComputedStyle(neighbor, '::before').opacity,
+      )), ['0', '0']);
     });
   }
 });

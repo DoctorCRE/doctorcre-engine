@@ -1,10 +1,21 @@
 import assert from "node:assert/strict";
+import { join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import type { Page } from "playwright";
+import { buildArtifact } from "../scripts/artifact.mjs";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
 import { createQaServer } from "../scripts/qa-fixture-server.mjs";
+import { temporaryDirectory } from "../scripts/temp-directory.mjs";
 import { chromium } from "./browser-harness.mjs";
+
+const root = fileURLToPath(new URL("../", import.meta.url));
+const outDir = temporaryDirectory("settings-navigation-");
+const buildRoot = join(outDir, "site");
+test.before(() => buildArtifact({ root, outDir }));
+
+const startSettingsFixture = async () => (await createQaServer({ buildRoot })).start();
 
 async function signIn(page: Page, origin: string, namespace: string, viewer: "joe" | "dell" = "joe") {
   const response = await page.request.post(`${origin}/api/test/seed`, { data: { namespace, viewer } });
@@ -12,7 +23,7 @@ async function signIn(page: Page, origin: string, namespace: string, viewer: "jo
 }
 
 test("A bare launch opens saved Deals before Home paints", async (t) => {
-  const server = await (await createQaServer()).start();
+  const server = await startSettingsFixture();
   t.after(() => server.close());
   const browser = await chromium.launch();
   t.after(() => browser.close());
@@ -54,7 +65,7 @@ test("A bare launch opens saved Deals before Home paints", async (t) => {
 });
 
 test("Opening page settings work at desktop and phone widths", async (t) => {
-  const server = await (await createQaServer()).start();
+  const server = await startSettingsFixture();
   t.after(() => server.close());
   const browser = await chromium.launch();
   t.after(() => browser.close());
@@ -185,7 +196,7 @@ test("Engine Settings shows Sign-ins alongside the opening-page preference", asy
   let denial: { status: number; session: number | "dell" } | undefined;
   let session: number | "dell" = 200;
   const server = await startWorkerFixture({
-    assets: await appAssetSnapshot(),
+    assets: await appAssetSnapshot(buildRoot),
     env: {
       PARTNER_SIGN_IN: "engine",
       WORKSPACE_COMMAND_CENTER_READ_ENABLED: "true",
@@ -256,6 +267,16 @@ test("Engine Settings shows Sign-ins alongside the opening-page preference", asy
         });
         assert.equal(alignment.overflow, 0);
         if (width === 1440) assert.ok(alignment.imbalance <= 2, JSON.stringify(alignment));
+        const shortcuts = page.locator("#openOn > .setting-row").nth(1);
+        await shortcuts.getByRole("switch", { name: "Single-key shortcuts" }).waitFor();
+        assert.equal(await shortcuts.evaluate((row) => getComputedStyle(row).borderTopWidth), "1px");
+        if (width === 390) {
+          const [status, topbar] = await Promise.all([
+            page.locator("#appStatusTitle").boundingBox(),
+            page.locator("#appTopbar .app-layout-title").boundingBox(),
+          ]);
+          assert.ok(status && topbar && Math.abs(status.x - topbar.x) <= 0.5, "App status aligns with the page title");
+        }
         const openingPage = page.getByRole("combobox", { name: "Open on", exact: true });
         await openingPage.selectOption("/calendar");
         await page.reload();
@@ -339,7 +360,7 @@ test("Engine Settings shows Sign-ins alongside the opening-page preference", asy
 });
 
 test("Settings signs out from the account menu", async (t) => {
-  const server = await (await createQaServer()).start();
+  const server = await startSettingsFixture();
   t.after(() => server.close());
   const browser = await chromium.launch();
   t.after(() => browser.close());
@@ -360,7 +381,7 @@ test("Settings signs out from the account menu", async (t) => {
 });
 
 test("Settings turns off single-key shortcuts and keeps command shortcuts active", async (t) => {
-  const server = await (await createQaServer()).start();
+  const server = await startSettingsFixture();
   t.after(() => server.close());
   const browser = await chromium.launch();
   t.after(() => browser.close());
@@ -407,7 +428,7 @@ test("Settings turns off single-key shortcuts and keeps command shortcuts active
 });
 
 test("The settings band marks the section in view as its selected tab", async (t) => {
-  const server = await (await createQaServer()).start();
+  const server = await startSettingsFixture();
   t.after(() => server.close());
   const browser = await chromium.launch();
   t.after(() => browser.close());

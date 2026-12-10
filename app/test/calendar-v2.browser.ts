@@ -142,6 +142,12 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
       const ask = pane.getByRole("form", { name: "Ask Doc" });
       const [details, askBox] = await Promise.all([pane.locator(".v2-pane-body").boundingBox(), ask.boundingBox()]);
       assert.ok(details && askBox && askBox.y >= details.y + details.height - 1, "Ask Doc sits under the day");
+      const [addDate, composer] = await Promise.all([
+        pane.locator("#calAddDate").boundingBox(),
+        ask.locator(".cal-ask-doc-box").boundingBox(),
+      ]);
+      assert.ok(addDate && composer && Math.abs(addDate.x - composer.x) <= 0.5, "the action and field align");
+      assert.match((await pane.locator("#calAddDate").getAttribute("class")) ?? "", /v2-btn--secondary/);
       await expect(ask.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
       await expect(page.getByRole("link", { name: "New meeting" })).toHaveCount(1);
       await expect(page.locator("#calNewMeeting")).toHaveAttribute("href", /startdt=2026-12-22T09%3A00%3A00/);
@@ -169,6 +175,48 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
       await expect(page.locator("#calPaneHost .v2-pane-title")).toHaveText("Wed, Dec 23, 2026");
     } finally {
       await page.close();
+    }
+  });
+
+  await t.test("out-of-month day numbers are readable on the light app background", async (t) => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
+    t.after(() => page.close());
+    await page.addInitScript(() =>
+      localStorage.setItem("doctorcre.visual-preferences", JSON.stringify({ theme: "light" })),
+    );
+    await openCalendar(page, server, "/calendar?view=month&d=2026-12-03");
+    assert.equal(await page.locator("html").getAttribute("data-theme"), "light");
+    const days = page.locator('.cal-day[data-out-month="true"] .cal-day-num');
+    assert.ok(await days.count());
+    for (const { contrast, ground } of await days.evaluateAll((numbers) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 1;
+      const context = canvas.getContext("2d");
+      if (!context) throw Error("Cannot read colors without a canvas context");
+      const luminance = (color: string) => {
+        context.fillStyle = color;
+        context.fillRect(0, 0, 1, 1);
+        const [r = 0, g = 0, b = 0] = Array.from(context.getImageData(0, 0, 1, 1).data, (byte) => {
+          const channel = byte / 255;
+          return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      };
+      const appBackground = luminance(getComputedStyle(document.documentElement).getPropertyValue("--bg-app"));
+      return numbers.map((number) => {
+        const day = number.closest(".cal-day");
+        if (!day) throw Error("The date needs a day cell");
+        const background = getComputedStyle(day).backgroundColor;
+        const surface = luminance(background);
+        const ink = luminance(getComputedStyle(number).color);
+        return {
+          ground: surface === appBackground,
+          contrast: (Math.max(surface, ink) + 0.05) / (Math.min(surface, ink) + 0.05),
+        };
+      });
+    })) {
+      assert.ok(ground, "out-of-month cells use the app background");
+      assert.ok(contrast >= 4.5, `day number contrast is ${contrast.toFixed(2)}:1`);
     }
   });
 
@@ -227,6 +275,10 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
         });
         const page = await context.newPage();
         try {
+          await page.addInitScript(
+            (theme) => localStorage.setItem("doctorcre.visual-preferences", JSON.stringify({ theme })),
+            theme,
+          );
           await openCalendar(page, server, "/calendar?d=2026-12-03");
           await expect(page.locator("#calViewSwitch [data-view='list']")).toHaveAttribute("aria-pressed", "true");
           const strip = page.locator("#calStrip .cal-strip-day");
@@ -261,6 +313,19 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
 
           const meeting = page.locator(".cal-agenda-row", { hasText: "Example architect review" });
           await expect(meeting.locator(".cal-agenda-time")).toHaveText("11:00 AM");
+          for (const { fits, gap } of await page.locator(".cal-agenda-row").evaluateAll((rows) =>
+            rows.map((row) => {
+              const time = row.querySelector(".cal-agenda-time");
+              const title = row.querySelector(".v2-row-title");
+              if (!time || !title) throw Error("The row needs a time and title");
+              return {
+                fits: time.scrollWidth <= time.clientWidth,
+                gap: title.getBoundingClientRect().left - time.getBoundingClientRect().right,
+              };
+            }),
+          )) {
+            assert.ok(fits && gap >= 12, `the time fits with at least 12px before the title (${gap}px)`);
+          }
           const date = page
             .locator('.cal-agenda-group[data-day="2026-12-03"] .cal-agenda-row')
             .filter({ hasText: "Critical date" });

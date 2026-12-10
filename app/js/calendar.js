@@ -310,7 +310,7 @@ function withActions(container, day, { meeting = false, entry = null } = {}) {
   container.querySelector(".v2-pane-body")?.after(askDoc(day, entry));
   const actions = container.querySelector(".v2-pane-actions");
   const quickAdd = document.querySelector("[data-quick-add-trigger]");
-  const critical = el("button", { "class": "v2-btn v2-btn--quiet", "type": "button", "id": "calAddDate", "disabled": quickAdd && !quickAdd.disabled ? null : "" }, "Add critical date");
+  const critical = el("button", { "class": "v2-btn v2-btn--secondary", "type": "button", "id": "calAddDate", "disabled": quickAdd && !quickAdd.disabled ? null : "" }, "Add critical date");
   critical.addEventListener("click", () => document.querySelector("[data-quick-add-trigger]")?.click());
   if (meeting) actions.append(el("a", { "class": "v2-btn v2-btn--secondary", "href": newMeetingHref(day === UNDATED ? view.today : day), "target": "_blank", "rel": "noopener" }, icon("plus"), "New meeting"));
   actions.append(critical);

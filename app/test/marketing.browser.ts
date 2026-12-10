@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
 import type { Page, Request, Route } from "playwright";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
@@ -800,7 +801,7 @@ type Layout = { name: string; viewport: { width: number; height: number }; hasTo
 
 async function marketingWorker() {
   const server = await startWorkerFixture({
-    assets: await appAssetSnapshot(),
+    assets: await appAssetSnapshot(undefined, fileURLToPath(new URL("../", import.meta.url))),
     env: {
       PARTNER_SIGN_IN: "engine",
       WORKSPACE_COMMAND_CENTER_READ_ENABLED: "true",
@@ -1482,7 +1483,7 @@ for (const layout of viewports) {
       await panel.evaluate((element) => element.tagName),
       layout.viewport.width >= 1024 ? "ASIDE" : "DIALOG",
     );
-    await panel.getByRole("button", { name: "Next", exact: true }).click();
+    await panel.getByRole("button", { name: "Next slide", exact: true }).click();
     await panel.getByRole("img", { name: "Slide 2 of 3", exact: true }).waitFor();
     await page.keyboard.press("ArrowRight");
     await panel.getByText("Slide 3 of 3", { exact: true }).waitFor();
@@ -1492,7 +1493,7 @@ for (const layout of viewports) {
     await panel.getByText("Slide 3 of 3", { exact: true }).waitFor();
     await panel.getByRole("button", { name: "Show slide 2", exact: true }).click();
     await panel.getByText("Slide 2 of 3", { exact: true }).waitFor();
-    await panel.getByRole("button", { name: "Previous", exact: true }).click();
+    await panel.getByRole("button", { name: "Previous slide", exact: true }).click();
     await panel.getByText("Slide 1 of 3", { exact: true }).waitFor();
 
     const findings = panel.getByText("Combined text tokens 12-48", { exact: true });
@@ -1869,6 +1870,50 @@ test("at 1280x640 the docked pane keeps the page still and the whole week in vie
     "each day keeps 88px",
   );
   assert.equal(await page.locator(".v2-btn--primary:visible").count(), 1, "one orange decision");
+});
+
+test("a carousel's count and arrows show before Approve at 1280×640", async (t) => {
+  const viewport = { width: 1280, height: 640 };
+  const page = await openMarketing(
+    t,
+    { name: "short desktop", viewport, hasTouch: false },
+    controlRoomEngine(),
+    `post=${id(6)}`,
+  );
+  const panel = workspace(page);
+  await panel.getByRole("button", { name: "Approve", exact: true }).waitFor();
+  const body = panel.locator(".v2-pane-body");
+  const count = body.getByText("Slide 1 of 3", { exact: true });
+  await count.waitFor();
+  const paneBody = await body.boundingBox();
+  const actions = await panel.locator(".v2-pane-actions").boundingBox();
+  assert.ok(paneBody && actions);
+  assert.equal(await body.evaluate((node) => node.scrollTop), 0);
+  for (const control of [
+    count,
+    body.getByRole("button", { name: "Previous slide", exact: true }),
+    body.getByRole("button", { name: "Next slide", exact: true }),
+  ]) {
+    const bounds = await control.boundingBox({ timeout: 1000 });
+    assert.ok(bounds && bounds.y >= paneBody.y && bounds.y + bounds.height <= actions.y);
+  }
+  const bar = await body.locator(".marketing-preview-bar").boundingBox();
+  const image = await body.getByRole("img", { name: "Slide 1 of 3", exact: true }).boundingBox();
+  assert.ok(bar && image && bar.y < image.y);
+  assert.ok(await noOverflow(page));
+  await body.getByRole("button", { name: "Next slide", exact: true }).press("ArrowRight");
+  await body.getByText("Slide 2 of 3", { exact: true }).waitFor();
+});
+
+test("phone day headings line up with their first post tile", async (t) => {
+  const page = await openMarketing(t, viewports[1], controlRoomEngine(), "");
+  const day = calendar(page)
+    .getByRole("region")
+    .filter({ has: page.locator(".marketing-tile") })
+    .first();
+  const heading = day.locator(".marketing-day-heading > span").first();
+  const [text, tile] = await Promise.all([heading.boundingBox(), day.locator(".marketing-tile").first().boundingBox()]);
+  assert.ok(text && tile && Math.abs(text.x - tile.x) <= 0.5, "the weekday starts at the tile's left edge");
 });
 
 for (const viewport of [
@@ -3280,7 +3325,7 @@ test("compare shows v1 and its pins beside the current revision controls", async
   await button("After (v2)").click();
   await after.waitFor();
   assert.equal(await detail(page).locator(".marketing-mark-number").count(), 0);
-  await button("Next").click();
+  await button("Next slide").click();
   await detail(page).getByRole("img", { name: "Slide 2 of 2", exact: true }).waitFor();
   assert.equal(await button("Compare v1 / v2").count(), 0);
 });

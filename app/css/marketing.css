@@ -173,7 +173,9 @@ body:has(.marketing-dock) .toast.v2-toast { right: calc(var(--pane-width, 400px)
 /* vertical-rl turns this box's logical axes, so physical sides and width place it. */
 .marketing-safe-zones > [data-zone="side"] { top: 14%; right: 0; bottom: 20%; width: 15%; writing-mode: vertical-rl; }
 .marketing-fold-more { color: var(--fg-3); }
-.marketing-slider { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.marketing-preview-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); min-inline-size: 0; }
+.marketing-slider { display: flex; align-items: center; gap: var(--space-1); margin-inline-start: auto; }
+.marketing-slide-count { min-inline-size: 9ch; color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); font-variant-numeric: tabular-nums; text-align: center; white-space: nowrap; }
 .marketing-thumbs { display: flex; gap: var(--space-1); overflow-x: auto; padding: 2px; }
 .marketing-thumbs button {
   display: grid;
@@ -413,6 +415,7 @@ dialog.marketing-sheet { grid-template-rows: minmax(0, 1fr); }
   .marketing-week-scroll { overflow: visible; padding: 0; }
   .marketing-week { grid-template-columns: minmax(0, 1fr); gap: var(--space-4); padding: 0; background: none; }
   .marketing-day-heading { position: static; min-block-size: 32px; background: none; }
+  .marketing-day-heading, .marketing-empty { padding-inline: 0; }
   .marketing-tile.v2-card { grid-template-columns: 48px minmax(0, 1fr); align-items: center; column-gap: var(--space-3); min-block-size: 64px; padding: var(--space-2); }
   .marketing-tile > .marketing-thumb { grid-row: 1 / span 3; inline-size: 48px; }
   .marketing-tile > :not(.marketing-thumb, .sr-only) { grid-column: 2; }
@@ -427,6 +430,7 @@ dialog.marketing-sheet { grid-template-rows: minmax(0, 1fr); }
   .marketing-toolbar { padding-inline: 0; }
   .marketing-notice { margin-inline: 0; }
   .marketing-sheet .v2-pane-actions .v2-btn { min-block-size: 44px; }
+  .marketing-slider .v2-btn--icon { min-inline-size: 44px; }
   .marketing .v2-segment { min-inline-size: 44px; }
   .marketing :is(button, input, select, summary, a.v2-btn) { min-block-size: 44px; }
   .marketing :is(.marketing-thumbs button) { min-inline-size: 44px; }

@@ -1,10 +1,11 @@
-import { Fragment, useEffect, useEffectEvent, useRef, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 import { centralInstant } from "./central-time.ts";
 import { words } from "./knowledge-values.tsx";
 import {
   type Api,
   centralDay,
   centralTime,
+  glyph,
   type MarketingQueue,
   platformLabels,
   type QueuePost,
@@ -305,6 +306,8 @@ function Slides({
   safeZones,
   onShape,
   onAnnotate,
+  tools,
+  children,
 }: {
   post: QueuePost;
   index: number;
@@ -312,13 +315,14 @@ function Slides({
   safeZones: boolean;
   onShape: OnShape;
   onAnnotate: (() => void) | undefined;
+  tools?: ReactNode;
+  children?: ReactNode;
 }) {
   const total = post.media.length;
   const current = post.media[index];
-  if (!current) return null;
   const step = (by: number) => setIndex((index + by + total) % total);
   const label = total === 1 ? "Slide 1" : `Slide ${index + 1} of ${total}`;
-  const slide = (
+  const slide = current && (
     <Slide
       key={current.position}
       post={post}
@@ -329,7 +333,19 @@ function Slides({
       onAnnotate={onAnnotate}
     />
   );
-  if (total === 1) return slide;
+  if (!current || total === 1) {
+    return (
+      <>
+        {tools && (
+          <div className="marketing-preview-bar">
+            <div className="marketing-actions">{tools}</div>
+          </div>
+        )}
+        {children}
+        {slide}
+      </>
+    );
+  }
   return (
     <section
       className="marketing-switcher"
@@ -342,16 +358,30 @@ function Slides({
         }
       }}
     >
-      {slide}
-      <div className="marketing-slider">
-        <button className="v2-btn v2-btn--quiet" type="button" onClick={() => step(-1)}>
-          Previous
-        </button>
-        <span className="marketing-muted">{label}</span>
-        <button className="v2-btn v2-btn--quiet" type="button" onClick={() => step(1)}>
-          Next
-        </button>
+      <div className="marketing-preview-bar">
+        {tools && <div className="marketing-actions">{tools}</div>}
+        <div className="marketing-slider">
+          <button
+            className="v2-btn v2-btn--quiet v2-btn--icon"
+            type="button"
+            aria-label="Previous slide"
+            onClick={() => step(-1)}
+          >
+            {glyph("m15 18-6-6 6-6")}
+          </button>
+          <span className="marketing-slide-count">{label}</span>
+          <button
+            className="v2-btn v2-btn--quiet v2-btn--icon"
+            type="button"
+            aria-label="Next slide"
+            onClick={() => step(1)}
+          >
+            {glyph("m9 18 6-6-6-6")}
+          </button>
+        </div>
       </div>
+      {children}
+      {slide}
       <ol className="marketing-thumbs" aria-label="All slides">
         {post.media.map((item, position) => (
           <li key={item.position}>
@@ -672,6 +702,31 @@ export function Review({
       {notice}
     </p>
   );
+  const tools =
+    hasFeedFold(post.platform) || reel ? (
+      <>
+        {hasFeedFold(post.platform) && (
+          <fieldset className="v2-segmented" aria-label="Preview">
+            {(["full", "feed"] as const).map((value) => (
+              <button
+                key={value}
+                type="button"
+                className="v2-segment"
+                aria-pressed={preview === value}
+                onClick={() => setPreview(value)}
+              >
+                {value === "full" ? "Full" : "Feed"}
+              </button>
+            ))}
+          </fieldset>
+        )}
+        {reel && (
+          <button className="v2-btn" type="button" aria-pressed={safeZones} onClick={() => setSafeZones(!safeZones)}>
+            Safe zones
+          </button>
+        )}
+      </>
+    ) : null;
 
   const details = (
     <>
@@ -715,45 +770,6 @@ export function Review({
         </section>
       )}
       <section className="marketing-preview" aria-label="Preview">
-        {(hasFeedFold(post.platform) || reel) && (
-          <div className="marketing-actions">
-            {hasFeedFold(post.platform) && (
-              <fieldset className="v2-segmented" aria-label="Preview">
-                {(["full", "feed"] as const).map((value) => (
-                  <button
-                    key={value}
-                    type="button"
-                    className="v2-segment"
-                    aria-pressed={preview === value}
-                    onClick={() => setPreview(value)}
-                  >
-                    {value === "full" ? "Full" : "Feed"}
-                  </button>
-                ))}
-              </fieldset>
-            )}
-            {reel && (
-              <button
-                className="v2-btn"
-                type="button"
-                aria-pressed={safeZones}
-                onClick={() => setSafeZones(!safeZones)}
-              >
-                Safe zones
-              </button>
-            )}
-          </div>
-        )}
-        {reshow && (
-          <div className="marketing-actions">
-            <span className="v2-tag" data-status="info">
-              Reshow opens on slide 2
-            </span>
-            <button className="v2-btn" type="button" onClick={() => showSlide(1)}>
-              Show slide 2
-            </button>
-          </div>
-        )}
         <Slides
           post={post}
           index={slideIndex}
@@ -761,7 +777,19 @@ export function Review({
           safeZones={reel && safeZones}
           onShape={setVertical}
           onAnnotate={open && image && !busy ? () => annotate(image.position) : undefined}
-        />
+          tools={tools}
+        >
+          {reshow && (
+            <div className="marketing-actions">
+              <span className="v2-tag" data-status="info">
+                Reshow opens on slide 2
+              </span>
+              <button className="v2-btn" type="button" onClick={() => showSlide(1)}>
+                Show slide 2
+              </button>
+            </div>
+          )}
+        </Slides>
         {editing ? (
           <form
             id="marketing-editor"

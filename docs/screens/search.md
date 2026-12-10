@@ -12,7 +12,7 @@ Scope and saved views apply to the current results. Show the count of visible re
 
 The header says Search. The band below it holds the search field and Search, a pill for each kind of record with its count, and the result count at the right. Recent searches sit under the band. Saved views sit along the foot of the page; they open from an empty search, saving one needs a search to save, and Reset shows only while views exist.
 
-Results are grouped by kind under quiet headings that stay in view while the list scrolls. Each result is two lines: its name, then what it is, with any linked deals as links under it.
+Results are grouped by kind under quiet headings that stay in view while the list scrolls. Each result is two lines: its name, then what it is, with any linked deals as links under it. Straight hairlines separate rows. Hover, selection or keyboard focus hides the hairlines around that row, and selection or keyboard focus draws a rounded ring.
 
 Clicking a result selects it and shows it in the reading pane on the right, with Details and Doc. Details shows what it is, its facts and its linked deals. Doc offers to ask Doc about it. Open, Enter or a double click opens the record on its own screen. Close or Escape closes the pane.
 

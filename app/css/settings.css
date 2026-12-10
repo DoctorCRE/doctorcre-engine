@@ -61,6 +61,7 @@ body:not(:has(#docApprovals)) .settings-nav a[href="#docApprovals"] { display: n
 
 .setting-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-5); min-block-size: 44px; padding: var(--space-2) 0; }
 .setting-row + .setting-row { border-block-start: 1px solid var(--line-1); }
+#openOn > .setting-row ~ .setting-row { border-block-start: 1px solid var(--line-1); }
 label.setting-row { cursor: pointer; }
 .setting-text { display: grid; gap: 2px; flex: 1 1 12rem; min-inline-size: 0; }
 .setting-name { color: var(--fg-1); font-weight: var(--font-weight-medium); }
@@ -195,6 +196,7 @@ label.setting-row { cursor: pointer; }
   #appLayout > #appSheet:has(.settings-nav) { grid-template-rows: auto minmax(0, 1fr) 24px; }
   #appTopbar:has(.settings-nav) { flex-wrap: wrap; row-gap: 0; padding-block-end: var(--space-1); }
   #appTopbar:has(.settings-nav) > .app-layout-title { line-height: var(--mobile-topbar-height); }
+  .app-layout-main:has(> #main.settings) { padding-inline: var(--space-4); }
   /* The links' line runs under the pinned buttons too, so it takes the reserved room back as width. */
   #appActionsSlot:has(> .settings-nav) {
     flex-basis: calc(100% + var(--topbar-reserve) - var(--space-4));

@@ -84,7 +84,10 @@
 
 /* A row is a v2 row: the name on line one, what it is on line two. The name covers the row, so a click anywhere selects. */
 .search-row { position: relative; display: grid; align-content: center; min-block-size: 52px; min-inline-size: 0; padding: var(--space-2) var(--space-3); border-radius: var(--radius-2); transition: background-color var(--duration-hover) var(--ease-out), box-shadow var(--duration-hover) var(--ease-out); }
-.search-row + .search-row { box-shadow: inset 0 1px 0 var(--line-1); }
+/* A straight seam inside the text column; the rounded ring belongs only to a row that lights up. */
+.search-row + .search-row::before { content: ""; position: absolute; inset-block-start: 0; inset-inline: var(--space-3); block-size: 1px; background-color: var(--line-1); pointer-events: none; transition: opacity var(--duration-hover) var(--ease-out); }
+.search-row:is(:hover, [data-selected="true"], :has(h3 a:focus-visible))::before,
+.search-row:is(:hover, [data-selected="true"], :has(h3 a:focus-visible)) + .search-row::before { opacity: 0; }
 .search-row:hover { background-color: var(--hover); }
 .search-row:active { background-color: var(--pressed); }
 .search-row[data-selected="true"] { background-color: var(--selected); box-shadow: inset 0 0 0 1px var(--ring); }
@@ -138,7 +141,7 @@
   .search-toolbar { flex-wrap: wrap; padding: var(--space-2) var(--space-4); }
   #searchForm { flex: 1 1 0; order: 0; }
   #searchCount { order: 1; padding-inline-start: 0; }
-  #searchChips { order: 2; flex: 1 1 100%; margin-inline: calc(-1 * var(--space-4)); padding-inline: var(--space-4); scroll-padding-inline: var(--space-4); font-size: var(--font-size-small); }
+  #searchChips { order: 2; flex: 1 1 100%; margin-inline: calc(-1 * var(--space-4)); padding-inline: var(--space-2); scroll-padding-inline: var(--space-2); font-size: var(--font-size-small); }
   .search-results { overflow: visible; padding-inline: var(--space-1); }
   .search-body, .search-body[data-pane] { grid-template-columns: minmax(0, 1fr); }
   .search-row { min-block-size: 56px; }

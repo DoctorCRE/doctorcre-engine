@@ -93,8 +93,6 @@
  * recessed a step below the sheet in quieter ink, and the chosen day lifted to the overlay colour inside its ring.
  */
 .cal-grid { --cal-out-month: var(--bg-app); --cal-out-month-ink: var(--fg-3); }
-/* Light's recessed fill is darker than its ground, so the date there takes secondary ink to keep 4.5:1. */
-:root[data-theme="light"] .cal-grid { --cal-out-month: color-mix(in srgb, var(--bg-app) 88%, var(--fg-4)); --cal-out-month-ink: var(--fg-2); }
 .cal-day[data-out-month="false"] { background-color: var(--bg-raised); }
 .cal-day[data-out-month="true"] { padding: 4px 6px; background-color: var(--cal-out-month); }
 .cal-day-open.v2-day.is-selected { background-color: var(--bg-overlay); }
@@ -272,7 +270,7 @@
   .cal-entry-for a { display: inline-flex; align-items: center; min-block-size: 44px; }
   .cal-strip { padding-inline: var(--space-2); }
   .cal-agenda { overflow: visible; padding-inline: 0; }
-  .cal-agenda-row.v2-row { align-items: baseline; padding-inline: var(--space-4); }
+  .cal-agenda-row.v2-row { grid-template-columns: 80px minmax(0, 1fr); align-items: baseline; column-gap: var(--space-3); padding-inline: var(--space-4); }
   .cal-agenda-main .v2-row-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: break-word; }
   .cal-agenda-time { line-height: inherit; font-variant-numeric: tabular-nums; }
   .cal-agenda-day { padding-inline: var(--space-4); }
