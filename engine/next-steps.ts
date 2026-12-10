@@ -910,63 +910,25 @@ async function endStep(
 	};
 }
 
-// An email settles a step only when it reached this partner's mailbox, around or after the step began, and quotes its proof.
 async function reconcileStep(
 	tx: Transaction<DB>,
 	request: StepRequest<Fitted<typeof STEP_RECONCILE>>,
 ): Promise<JsonObject> {
 	const { next_step_id, resolution, activity_id, evidence, reason } = request;
-	const step = await lockStepForLifecycle(tx, next_step_id);
+	const { status } = await lockStepForLifecycle(tx, next_step_id);
 	const mine = await tx
 		.selectFrom("next_step")
-		.select("created_at")
+		.select("id")
 		.where("id", "=", next_step_id)
 		.where("owner_party_id", "=", ACTING_USER)
 		.executeTakeFirst();
 	if (!mine) throw new SaveRefusal(new Refusal(404, "not_found"));
-	if (step.status !== "open")
-		return { next_step_id, status: step.status, already_resolved: true };
-	const email = await tx
-		.selectFrom("email as e")
-		.innerJoin("activity as a", "a.id", "e.activity_id")
-		.innerJoin("email_mailbox as m", "m.activity_id", "e.activity_id")
-		.select([
-			"a.happened_at",
-			sql<boolean>`a.happened_at >= ${mine.created_at}::timestamptz - interval '1 hour'`.as(
-				"after_step",
-			),
-			sql<boolean>`strpos(e.subject, ${evidence}) > 0 or strpos(e.body, ${evidence}) > 0`.as(
-				"quoted",
-			),
-		])
-		.where("e.activity_id", "=", activity_id)
-		.where("m.user_id", "=", ACTING_USER)
-		.executeTakeFirst();
-	if (!email)
-		throw new SaveRefusal(new Refusal(422, "settling_email_not_found"));
-	if (!email.after_step)
-		throw new SaveRefusal(new Refusal(422, "settling_email_before_step"));
-	if (!email.quoted)
-		throw new SaveRefusal(new Refusal(422, "evidence_not_in_email"));
-	if (resolution === "done")
-		await completeStep(
-			tx,
-			next_step_id,
-			sql.val(email.happened_at),
-			reason ?? null,
-		);
-	await tx
-		.updateTable("next_step")
-		.set({
-			resolution_event_id: activity_id,
-			...(resolution === "cancelled" && {
-				resolution,
-				resolution_reason: reason ?? null,
-				resolved_at: sql<string>`now()`,
-			}),
-		})
-		.where("id", "=", next_step_id)
-		.execute();
+	if (status !== "open")
+		return { next_step_id, status, already_resolved: true };
+	await sql`select settle_next_step_by_email(${next_step_id}::uuid, ${activity_id}::uuid,
+		${resolution}::text, ${evidence}::text, ${reason ?? null}::text)`.execute(
+		tx,
+	);
 	return {
 		next_step_id,
 		status: resolution,

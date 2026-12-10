@@ -118,25 +118,32 @@ test("the router queue says who owns each open deal and lists the mailbox partne
 });
 
 test("a reconciliation refuses wrong owners, other mailboxes, earlier mail and unquoted evidence", async () => {
+	await assert.rejects(
+		db.query(`begin; set local role engine;
+			select set_config('engine.user_id', '${BLAIR}', true);
+			select next.settle_next_step_by_email('${OWN_STEP}', '${CANCELED}', 'cancelled', '${SUBJECT}', 'Example');`),
+		{ constraint: "next_step_settled_open" },
+	);
+	await db.query("rollback");
 	for (const [label, stepId, args, error] of [
 		["another partner's step", THEIR_STEP, {}, "not_found"],
 		[
 			"another mailbox's email",
 			OWN_STEP,
-			{ activity_id: THEIR_MAIL },
-			"settling_email_not_found",
+			{ activity_id: THEIR_MAIL, evidence: "The example plan is attached" },
+			"next_step_settling_email_quoted",
 		],
 		[
 			"an email older than the step",
 			OLD_STEP,
 			{ activity_id: EARLY, evidence: "The example survey is attached" },
-			"settling_email_before_step",
+			"next_step_settling_email_after_step",
 		],
 		[
 			"paraphrased evidence",
 			OWN_STEP,
 			{ evidence: "The tour was called off entirely." },
-			"evidence_not_in_email",
+			"next_step_settling_email_quoted",
 		],
 		[
 			"short evidence",
@@ -153,7 +160,7 @@ test("a reconciliation refuses wrong owners, other mailboxes, earlier mail and u
 	] as const) {
 		const [status, body] = await reconcile(stepId, args);
 		assert.equal(
-			body.error,
+			body.rule ?? body.error,
 			error,
 			`${label}: ${status} ${JSON.stringify(body)}`,
 		);
