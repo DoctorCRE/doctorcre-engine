@@ -79,7 +79,7 @@ export const docEmailContext = docEmailSkill.and(
 	z.object({ email_revision: docEmailRevision }),
 );
 
-const documentIds = z
+export const documentIds = z
 	.array(uuid)
 	.max(10)
 	.refine((list) => new Set(list).size === list.length);

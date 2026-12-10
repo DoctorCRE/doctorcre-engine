@@ -21,7 +21,7 @@ import {
 	hasDocSource,
 	visibleDocSources,
 } from "./doc-continuity.ts";
-import { docEmailContext, validateDocEmail } from "./doc-email.ts";
+import { docEmailContext, documentIds, validateDocEmail } from "./doc-email.ts";
 import {
 	draftFromFileTemplate,
 	fileTemplateInput,
@@ -334,12 +334,12 @@ const proposal = z.strictObject({
 	lines: docPlanInputLines.optional(),
 	source: source.optional(),
 	target: z.unknown().optional(),
+	document_ids: documentIds.optional(),
 	text: text.optional(),
 	what: text.optional(),
 	due_on: docDueOn.optional(),
 });
-const legacyProposalTool = proposal.omit({ target: true });
-const knowledgeProposalTool = legacyProposalTool.extend({
+const knowledgeProposalTool = proposal.extend({
 	...z.strictObject(knowledgeDraftProposal.shape).omit({ kind: true }).partial()
 		.shape,
 	kind: z.enum([...proposal.shape.kind.options, "knowledge_draft"]),
@@ -830,8 +830,13 @@ function propose(payload: unknown, state: DocClaimState, context: unknown) {
 		source,
 		target: ref,
 		basis,
+		document_ids,
 	} = proposal.parse(payload);
-	if (lines !== undefined || recipients !== undefined)
+	if (
+		lines !== undefined ||
+		recipients !== undefined ||
+		document_ids !== undefined
+	)
 		throw new Error("Invalid save proposal");
 	const record = sourceFor(state, source ?? ref);
 	if (
@@ -2179,7 +2184,7 @@ export function registerDocTools(
 				{
 					description:
 						"Prepare the exact new email or requested draft revision for the partner to edit and approve.",
-					inputSchema: legacyProposalTool,
+					inputSchema: proposal,
 				},
 				proposeSave,
 			);
@@ -2781,7 +2786,7 @@ export function registerDocTools(
 		{
 			description:
 				"Propose a note, next step, reply_draft, reply_revision, or save_plan for partner confirmation. Use new_email with the exact skill source, or without a skill a deal, lead or vendor source as target, plus recipients, subject, body and optional document_ids of documents found this turn. Use new_email_revision with only the fields requested for that revision. For a save_plan pass ordered lines with unique line_id values. A new_deal line takes a client source and fields {name, owner, phase, kind?, reason?}. A client_contact line takes an exact person from a lead, client, or company contact source as contact. A critical_date line takes fields {kind, due_on, source, note?}. A plan may include one requirement_email line with fields {recipients, subject, body}. For client_contact, critical_date, and requirement_email, target is a deal source or {line_id} of an earlier new_deal. Use source keys from your current claim. The requirement_email line creates a separate draft review on confirmation.",
-			inputSchema: knowledgeDraft ? knowledgeProposalTool : legacyProposalTool,
+			inputSchema: knowledgeDraft ? knowledgeProposalTool : proposal,
 		},
 		proposeSave,
 	);

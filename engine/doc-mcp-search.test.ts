@@ -228,3 +228,57 @@ test("Doc can spend sixteen record reads in one turn and no more", async () => {
 		/Doc read limit exceeded/,
 	);
 });
+
+test("Doc proposes a one-off deal email attaching a file it found this turn", async () => {
+	const request = send((await issue(owner)).credential, await claim(owner));
+	const { result } = await (await request("tools/list")).json<{
+		result: {
+			tools: { name: string; inputSchema: { properties: object } }[];
+		};
+	}>();
+	const schema = result.tools.find(({ name }) => name === "propose_save");
+	assert.ok(schema && "target" in schema.inputSchema.properties);
+	assert.ok("document_ids" in schema.inputSchema.properties);
+
+	const [found] = await tool(request, "find", { query: deal, kind: "deal" });
+	const { source } = found;
+	await tool(request, "read", { source });
+	await tool(request, "find_documents", { query: "lease", kind: "loi" });
+	const email = {
+		kind: "new_email",
+		recipients: ["buyer@example.test"],
+		subject: "Example lease",
+		body: "Attached is the lease.",
+	};
+	for (const [args, document_ids] of [
+		[{ ...email, target: source, document_ids: [lease] }, [lease]],
+		[{ ...email, source, document_ids: [lease] }, [lease]],
+		[{ ...email, target: source }, undefined],
+	] as const) {
+		const proposal = await tool(request, "propose_save", args);
+		assert.partialDeepStrictEqual(proposal, {
+			...email,
+			target: { ref: { kind: "deal", id: deal } },
+		});
+		assert.deepEqual(proposal.document_ids, document_ids);
+		const answer = {
+			kind: "answer",
+			text: "Drafted the email.",
+			sources: [source],
+			proposal,
+		};
+		assert.deepEqual(
+			(await tool(request, "validate_answer", answer)).proposal,
+			proposal,
+		);
+	}
+	assert.equal(
+		await tool(
+			request,
+			"propose_save",
+			{ kind: "note", source, text: "Example note", document_ids: [lease] },
+			true,
+		),
+		"Invalid save proposal",
+	);
+});
