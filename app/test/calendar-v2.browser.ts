@@ -113,6 +113,40 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
       },
     );
 
+  await t.test("1280x640 gives two events on a short laptop's day two lines each", async (t) => {
+    for (const theme of ["light", "dark"] as const) {
+      await t.test(theme, async (t) => {
+        const page = await browser.newPage({
+          viewport: { width: 1280, height: 640 },
+          colorScheme: theme,
+          reducedMotion: "reduce",
+        });
+        t.after(() => page.close());
+        await page.addInitScript((theme) => {
+          localStorage.setItem("doctorcre.visual-preferences", JSON.stringify({ theme }));
+        }, theme);
+        await openCalendar(page, server, "/calendar?view=month&d=2026-12-03");
+        const day = cellOf(page, "2026-12-08").locator(".cal-day-open");
+        await expect(day).toHaveAttribute("data-lines", "2");
+        const labels = day.locator(".cal-chip-label");
+        await expect(labels).toHaveCount(2);
+        assert.deepEqual(
+          await labels.evaluateAll((nodes) => nodes.map((node) => getComputedStyle(node).webkitLineClamp)),
+          ["2", "2"],
+        );
+        assert.ok(
+          await day.evaluate((button) => {
+            const { bottom } = button.getBoundingClientRect();
+            return [...button.querySelectorAll(".cal-chip")].every(
+              (chip) => chip.getBoundingClientRect().bottom <= bottom,
+            );
+          }),
+        );
+        assert.deepEqual(await pageFits(page), { width: true, height: true });
+      });
+    }
+  });
+
   await t.test("a day is chosen with a ring, read in full in the pane, and today wears the orange circle", async () => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
     try {

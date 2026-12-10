@@ -1874,35 +1874,88 @@ test("at 1280x640 the docked pane keeps the page still and the whole week in vie
 
 test("a carousel's count and arrows show before Approve at 1280×640", async (t) => {
   const viewport = { width: 1280, height: 640 };
-  const page = await openMarketing(
-    t,
-    { name: "short desktop", viewport, hasTouch: false },
-    controlRoomEngine(),
-    `post=${id(6)}`,
-  );
-  const panel = workspace(page);
-  await panel.getByRole("button", { name: "Approve", exact: true }).waitFor();
-  const body = panel.locator(".v2-pane-body");
-  const count = body.getByText("Slide 1 of 3", { exact: true });
-  await count.waitFor();
-  const paneBody = await body.boundingBox();
-  const actions = await panel.locator(".v2-pane-actions").boundingBox();
-  assert.ok(paneBody && actions);
-  assert.equal(await body.evaluate((node) => node.scrollTop), 0);
-  for (const control of [
-    count,
-    body.getByRole("button", { name: "Previous slide", exact: true }),
-    body.getByRole("button", { name: "Next slide", exact: true }),
-  ]) {
-    const bounds = await control.boundingBox({ timeout: 1000 });
-    assert.ok(bounds && bounds.y >= paneBody.y && bounds.y + bounds.height <= actions.y);
+  for (const theme of ["light", "dark"] as const) {
+    await t.test(theme, async (t) => {
+      const page = await openMarketing(
+        t,
+        { name: "short desktop", viewport, hasTouch: false },
+        controlRoomEngine(),
+        `post=${id(6)}`,
+        [],
+        theme,
+      );
+      const panel = workspace(page);
+      await panel.getByRole("button", { name: "Approve", exact: true }).waitFor();
+      const body = panel.locator(".v2-pane-body");
+      const count = body.getByText("Slide 1 of 3", { exact: true });
+      await count.waitFor();
+      const paneBody = await body.boundingBox();
+      const actions = await panel.locator(".v2-pane-actions").boundingBox();
+      assert.ok(paneBody && actions);
+      assert.equal(await body.evaluate((node) => node.scrollTop), 0);
+      for (const control of [
+        count,
+        body.getByRole("button", { name: "Previous slide", exact: true }),
+        body.getByRole("button", { name: "Next slide", exact: true }),
+      ]) {
+        const bounds = await control.boundingBox({ timeout: 1000 });
+        assert.ok(bounds && bounds.y >= paneBody.y && bounds.y + bounds.height <= actions.y);
+      }
+
+      const slide = body.getByRole("img", { name: "Slide 1 of 3", exact: true });
+      await slide.evaluate(async (img) => {
+        if (!(img instanceof HTMLImageElement)) throw Error("Expected a slide image");
+        await img.decode();
+        await document.fonts.ready;
+      });
+      const bar = await body.locator(".marketing-preview-bar").boundingBox();
+      const image = await slide.boundingBox();
+      assert.ok(bar && image && bar.y < image.y);
+      assert.ok(await noOverflow(page));
+      const captionLines = await body.locator(".marketing-caption").evaluate((caption) => {
+        const text = caption.firstChild;
+        if (!(text instanceof Text)) throw Error("Expected caption text");
+        const range = document.createRange();
+        range.selectNodeContents(text);
+        const lines = new Map<number, number>();
+        for (const { top, bottom } of range.getClientRects()) {
+          lines.set(top, Math.max(lines.get(top) ?? bottom, bottom));
+        }
+        return [...lines.values()].slice(0, 3);
+      });
+      assert.ok(captionLines.length);
+      for (const bottom of captionLines) {
+        assert.ok(bottom <= actions.y, `Caption line ends at ${bottom}, Approve starts at ${actions.y}`);
+      }
+      assert.ok(image.height <= viewport.height - 448 + 0.5);
+      const artwork = await slide.evaluate((img) => {
+        if (!(img instanceof HTMLImageElement)) throw Error("Expected a slide image");
+        return {
+          ratio: img.clientWidth / img.clientHeight,
+          naturalRatio: img.naturalWidth / img.naturalHeight,
+          objectFit: getComputedStyle(img).objectFit,
+        };
+      });
+      assert.ok(Math.abs(artwork.ratio - artwork.naturalRatio) < 0.02);
+      assert.equal(artwork.objectFit, "contain");
+      const thumbnail = await body.getByRole("button", { name: "Show slide 1", exact: true }).boundingBox();
+      assert.ok(thumbnail && thumbnail.x >= image.x + image.width);
+      assert.ok(thumbnail.y >= image.y - 1 && thumbnail.y + thumbnail.height <= actions.y);
+      assert.equal(
+        await body.locator("ol.marketing-thumbs").evaluate((thumbs) => getComputedStyle(thumbs).flexDirection),
+        "column",
+      );
+
+      await body.getByRole("button", { name: "Next slide", exact: true }).press("ArrowRight");
+      await body.getByText("Slide 2 of 3", { exact: true }).waitFor();
+    });
   }
-  const bar = await body.locator(".marketing-preview-bar").boundingBox();
-  const image = await body.getByRole("img", { name: "Slide 1 of 3", exact: true }).boundingBox();
-  assert.ok(bar && image && bar.y < image.y);
-  assert.ok(await noOverflow(page));
-  await body.getByRole("button", { name: "Next slide", exact: true }).press("ArrowRight");
-  await body.getByText("Slide 2 of 3", { exact: true }).waitFor();
+});
+
+test("carousel thumbnails stay below the slide at 1280×900", async (t) => {
+  const page = await openMarketing(t, viewports[0], controlRoomEngine(), `post=${id(6)}`);
+  const thumbnails = workspace(page).locator("ol.marketing-thumbs");
+  assert.equal(await thumbnails.evaluate((thumbs) => getComputedStyle(thumbs).flexDirection), "row");
 });
 
 test("phone day headings line up with their first post tile", async (t) => {

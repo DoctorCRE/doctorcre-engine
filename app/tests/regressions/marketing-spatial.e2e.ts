@@ -580,6 +580,45 @@ test("Marketing reads as an agenda on a phone and a small touch screen", spatial
       // A wider window with a fine pointer gets the computer layout: compact controls and the week in columns.
       const touch = viewport.width <= 760;
       if (touch) expect(phone.small, report).toEqual([]);
+      if (touch && viewport.width >= 375 && query === "") {
+        const cap = await browser.evaluate(() => {
+          const strip = document.querySelector("#appToolsSlot .marketing-band > .marketing-strip");
+          if (!strip) throw Error("Expected the owner strip");
+          const { display, order, pointerEvents, backgroundColor } = getComputedStyle(strip, "::after");
+          let ancestor = strip.parentElement;
+          while (ancestor && getComputedStyle(ancestor).backgroundColor === "rgba(0, 0, 0, 0)") {
+            ancestor = ancestor.parentElement;
+          }
+          if (!ancestor) throw Error("Expected the owner strip to sit on a solid surface");
+          return {
+            slides: strip.scrollWidth > strip.clientWidth,
+            display,
+            order,
+            pointerEvents,
+            backgroundColor,
+            surface: getComputedStyle(ancestor).backgroundColor,
+          };
+        });
+        expect(cap.slides, report).toBe(true);
+        expect(cap.display, report).toBe("grid");
+        expect(cap.order, report).toBe("2");
+        expect(cap.pointerEvents, report).toBe("none");
+        expect(cap.backgroundColor, report).toBe(cap.surface);
+        await browser.evaluate(() => {
+          const strip = document.querySelector("#appToolsSlot .marketing-band > .marketing-strip");
+          if (!strip) throw Error("Expected the owner strip");
+          strip.scrollLeft = strip.scrollWidth;
+          return null;
+        });
+        await expect
+          .poll(() =>
+            browser.evaluate(() => {
+              const strip = document.querySelector("#appToolsSlot .marketing-band > .marketing-strip");
+              return strip && getComputedStyle(strip, "::after").display;
+            }),
+          )
+          .toBe("none");
+      }
       // Week and view, one strip of review, Filter and the partners, and a warning only when a sync broke;
       // a 320px phone has no room for the view switch beside the week.
       if (touch && viewport.width >= 375)

@@ -205,6 +205,20 @@ body:has(.marketing-dock) .toast.v2-toast { right: calc(var(--pane-width, 400px)
 .marketing-compare-notes { display: grid; gap: var(--space-1); }
 .marketing-detail .v2-pane-actions .v2-btn--primary { order: -1; }
 
+/* Leave room for the heading, preview controls, three caption lines and the pinned actions. */
+@media (min-width: 1024px) and (max-height: 760px) {
+  .marketing-dock { --marketing-media: max(160px, 100vh - 448px); }
+  .marketing-dock .marketing-slide img { max-block-size: var(--marketing-media); }
+  .marketing-dock .marketing-slide iframe, .marketing-dock .marketing-video video { block-size: var(--marketing-media); }
+  .marketing-dock .marketing-switcher { grid-template-columns: minmax(0, 1fr) auto; }
+  .marketing-dock .marketing-switcher > :not(.marketing-slide, .marketing-thumbs) { grid-column: 1 / -1; }
+  .marketing-dock .marketing-switcher > .marketing-slide { justify-items: start; }
+  .marketing-dock .marketing-thumbs {
+    flex-direction: column; align-self: start; box-sizing: border-box;
+    max-block-size: var(--marketing-media); overflow: hidden auto; scrollbar-width: thin;
+  }
+}
+
 /* The week summary when nothing waits, and the team table that holds one card per owner. */
 .marketing-summary { block-size: 100%; }
 .marketing-snapshot { display: grid; align-content: start; gap: var(--space-3); min-block-size: 0; overflow: auto; padding: var(--space-4) var(--space-5); }
@@ -400,6 +414,15 @@ dialog.marketing-sheet { grid-template-rows: minmax(0, 1fr); }
   .marketing-strip > .marketing-scope { display: contents; }
   /* Review and Filter lead the strip; the partner pills follow them. */
   .marketing-scope > .v2-segment { order: 1; }
+  #appToolsSlot .marketing-band > .marketing-strip { container-type: scroll-state; scroll-padding-inline-end: var(--space-6); }
+  #appToolsSlot .marketing-band > .marketing-strip::after {
+    content: "›" / ""; position: sticky; inset-inline-end: 0; z-index: 1; display: none; order: 2; flex: none; align-self: stretch;
+    place-items: center; inline-size: var(--space-5); margin-inline-start: calc(-1 * (var(--space-5) + var(--space-1)));
+    background-color: var(--bg-sheet); color: var(--fg-3); font-size: var(--font-size-body); pointer-events: none;
+  }
+  @container scroll-state(scrollable: inline-end) {
+    #appToolsSlot .marketing-band > .marketing-strip::after { display: grid; }
+  }
   .marketing-band .marketing-band-label { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   /* The page scrolls here, so a control scrolled into view stops above the bottom menu. */
   html:has(#main.marketing) { scroll-padding-block-end: calc(var(--layout-bottom) + var(--space-2)); }

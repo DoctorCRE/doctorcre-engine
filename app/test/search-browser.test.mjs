@@ -768,7 +768,7 @@ test('Every scope pill sits whole beside the count on a computer, slides to the 
   const browser = await chromium.launch();
   t.after(() => browser.close());
   for (const [width, height, theme] of [[1440, 900, 'dark'], [1280, 640, 'light'], [390, 844, 'dark']]) {
-    await t.test(`${width}x${height} ${theme}`, async () => {
+    await t.test(`${width}x${height} ${theme}`, async t => {
       const page = await browser.newPage({ viewport: { width, height }, colorScheme: theme, reducedMotion: 'reduce' });
       t.after(() => page.close());
       await page.addInitScript(theme => localStorage.setItem('doctorcre.visual-preferences', JSON.stringify({ theme })), theme);
@@ -783,7 +783,9 @@ test('Every scope pill sits whole beside the count on a computer, slides to the 
         const style = getComputedStyle(mark);
         return {
           strip: { left: box(strip).left, right: box(strip).right, slides: strip.scrollWidth > strip.clientWidth, scrollPadding: getComputedStyle(strip).scrollPaddingLeft },
-          chips: [...strip.querySelectorAll('.chip')].map(chip => ({ left: box(chip).left, right: box(chip).right, top: box(chip).top })),
+          chips: [...strip.querySelectorAll('.chip')].map(chip => ({
+            left: box(chip).left, right: box(chip).right, top: box(chip).top, label: chip.textContent, count: chip.dataset.count,
+          })),
           count: { left: count.left, top: count.top, bottom: count.bottom },
           form: { top: box(document.getElementById('searchForm')).top, bottom: box(document.getElementById('searchForm')).bottom },
           sideways: document.documentElement.scrollWidth - innerWidth,
@@ -812,10 +814,32 @@ test('Every scope pill sits whole beside the count on a computer, slides to the 
       for (const seam of seams) {
         assert.deepEqual(seam, { shadow: 'none', height: '1px', radius: '0px', left: seam.padding, padding: seam.padding });
       }
-      if (width === 390) {
-        assert.equal(fit.chips[0].left, 8);
-        assert.equal(fit.strip.scrollPadding, '8px');
-      }
+      await t.test('names include the visible counts', async () => {
+        for (const chip of fit.chips) {
+          const name = `${chip.label} ${chip.count}`;
+          assert.equal(await page.getByRole('button', { name, exact: true }).count(), 1, name);
+        }
+      });
+      await t.test('the cap appears only while more pills are offscreen', async () => {
+        const strip = page.locator('#searchChips');
+        if (width === 390) {
+          assert.equal(fit.chips[0].left, 8);
+          assert.equal(fit.strip.scrollPadding, '8px');
+          const cap = await strip.evaluate(strip => {
+            const { display, backgroundColor } = getComputedStyle(strip, '::after');
+            let ancestor = strip.parentElement;
+            while (ancestor && getComputedStyle(ancestor).backgroundColor === 'rgba(0, 0, 0, 0)') {
+              ancestor = ancestor.parentElement;
+            }
+            return { display, backgroundColor, surface: ancestor && getComputedStyle(ancestor).backgroundColor };
+          });
+          assert.deepEqual(cap, { display: 'grid', backgroundColor: cap.surface, surface: cap.surface });
+          await strip.evaluate(strip => { strip.scrollLeft = strip.scrollWidth; });
+          await page.waitForFunction(() => getComputedStyle(document.querySelector('#searchChips'), '::after').display === 'none');
+        } else {
+          assert.equal(await strip.evaluate(strip => getComputedStyle(strip, '::after').display), 'none');
+        }
+      });
       // A keyboard-focused result draws one rounded ring on its row; the shell's own ring never adds a second one.
       await page.keyboard.press('Tab');
       const ring = await page.locator('.search-row h3 a').first().evaluate(link => {
@@ -833,6 +857,44 @@ test('Every scope pill sits whole beside the count on a computer, slides to the 
       assert.deepEqual(await selected.evaluate(row => [row, row.nextElementSibling].map(
         neighbor => getComputedStyle(neighbor, '::before').opacity,
       )), ['0', '0']);
+    });
+  }
+});
+
+test('Singleton groups leave room for seven results at 1280×640', async t => {
+  const server = await fixtureServer();
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const theme of ['light', 'dark']) {
+    await t.test(theme, async t => {
+      const page = await browser.newPage({ viewport: { width: 1280, height: 640 }, colorScheme: theme, reducedMotion: 'reduce' });
+      t.after(() => page.close());
+      await page.addInitScript(theme => localStorage.setItem('doctorcre.visual-preferences', JSON.stringify({ theme })), theme);
+      await page.goto(`${server.origin}/search?mode=fixture&q=Pensacola`);
+      const results = page.locator('#searchResults');
+      await results.locator('.search-row').first().waitFor();
+      await page.evaluate(() => document.fonts.ready);
+      const fit = await results.evaluate(results => {
+        const { top, bottom } = results.getBoundingClientRect();
+        const rows = [...results.querySelectorAll('.search-row')];
+        return {
+          firstGroups: [...results.querySelectorAll('[data-group]')].slice(0, 4).map(group => group.querySelectorAll('.search-row').length),
+          visible: rows.filter(row => {
+            const box = row.getBoundingClientRect();
+            return box.top >= top - 0.5 && box.bottom <= bottom + 0.5;
+          }).length,
+          allFit: rows.every(row => row.getBoundingClientRect().height >= 48
+            && row.querySelector('.search-meta').getBoundingClientRect().top >= row.querySelector('h3').getBoundingClientRect().bottom),
+          sticky: [...results.querySelectorAll('.search-group-title')].every(title => getComputedStyle(title).position === 'sticky'),
+          scrollTop: document.scrollingElement.scrollTop,
+        };
+      });
+      assert.deepEqual(fit.firstGroups, [1, 1, 1, 1]);
+      assert.ok(fit.visible >= 7, `Only ${fit.visible} results are fully visible`);
+      assert.ok(fit.allFit);
+      assert.ok(fit.sticky);
+      assert.equal(fit.scrollTop, 0);
     });
   }
 });

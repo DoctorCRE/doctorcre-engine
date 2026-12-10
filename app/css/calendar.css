@@ -176,6 +176,14 @@
   .cal-chip { gap: var(--space-1); padding-inline: 3px; }
 }
 
+/* Two events can each use two lines in a short desktop month. Keep the bottom padding that covers the gap under the day heading. */
+@media (min-width: 1024px) and (max-height: 760px) {
+  .cal-grid { grid-template-rows: 20px; padding-block-end: 2px; }
+  .cal-weekday { line-height: 20px; }
+  .cal-day { padding-block: 1px; }
+  .cal-day-open.v2-day { padding-block-start: 1px; }
+}
+
 /* List: the week's seven dates over its agenda. */
 .cal-strip {
   display: grid;

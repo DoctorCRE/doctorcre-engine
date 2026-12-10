@@ -190,6 +190,7 @@ function renderChips(groups) {
             "data-chip": chip.id ?? "",
             "data-count": chip.count,
             "aria-pressed": chip.selected,
+            "aria-label": `${chip.label} ${chip.count}`,
           },
           String(chip.label ?? ""),
         ),
@@ -199,7 +200,7 @@ function renderChips(groups) {
   const focused = focusKey ? [...bar.querySelectorAll("[data-chip]")].find(node => node.dataset.chip === focusKey) : null;
   focused?.focus({ preventScroll: true });
   const pressed = focused?.matches('[aria-pressed="true"]') ? focused : bar.querySelector('[aria-pressed="true"]');
-  revealHorizontalChild(bar, pressed, 16);
+  revealHorizontalChild(bar, pressed, 32);
 }
 
 let recentSearchesObserver = null;
