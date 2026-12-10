@@ -136,7 +136,7 @@ function regressionShards(files, timings) {
 			Object.entries(samples).filter(([, sample]) => !Array.isArray(sample)),
 		);
 		const bucketCount = Math.min(
-			width === 390 ? 2 : 4,
+			width === 390 ? 3 : 4,
 			Math.ceil(wholeFiles.length / regressionWorkers),
 		);
 		const buckets = balanceByWallTime(
