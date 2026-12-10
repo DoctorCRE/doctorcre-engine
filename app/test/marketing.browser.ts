@@ -470,6 +470,7 @@ type Engine = {
   /** Holds a GET until the returned promise settles. */
   gate: (pathname: string) => Promise<void>;
   failQueue?: boolean;
+  failAds?: boolean;
   legacyBrain?: boolean;
   writes: { path: string; body: Record<string, unknown>; csrf: string | undefined }[];
 };
@@ -654,6 +655,7 @@ async function answer(engine: Engine, route: Route) {
     await engine.gate(url.pathname);
     if (url.pathname === adsPath) {
       engine.paidReads.push(url.pathname);
+      if (engine.failAds) return route.fulfill({ status: 500, json: { error: "database_unavailable" } });
       return route.fulfill({ json: engine.paidAds });
     }
     if (url.pathname === `${adsPath}/scorecard`) {
@@ -2421,6 +2423,19 @@ async function openView(page: Page, name: string) {
 }
 
 const button = (scope: Pick<Page, "getByRole">, name: string) => scope.getByRole("button", { name, exact: true });
+const adTable = (page: Page) => page.getByRole("table", { name: "Ads", exact: true });
+const adRow = (page: Page, name: string) =>
+  adTable(page)
+    .getByRole("row")
+    .filter({ has: page.getByText(name, { exact: true }) })
+    .first();
+/** Opens the ad's inspector under its row unless it is already open. */
+async function inspect(page: Page, name: string) {
+  const card = adCard(page, name);
+  if (!(await card.isVisible())) await button(page, `Inspect ${name}`).click();
+  await card.waitFor();
+  return card;
+}
 
 function adWrite(engine: Engine, index: number, path: string, expected: object) {
   const write = engine.writes.at(index);
@@ -2441,7 +2456,7 @@ test("Paid ads reads on first open, keeps its address and shares the same list a
   const tabs = await page.getByRole("tablist", { name: "Marketing views" }).getByRole("tab").allTextContents();
   assert.deepEqual(tabs, ["Queue", "Scorecard", "Paid ads", "Campaign Book", "Accounts"]);
   await paidTab(page).click();
-  const card = adCard(page, "Example workspace campaign");
+  const card = await inspect(page, "Example workspace campaign");
   await card.getByText("Running", { exact: true }).waitFor();
   await card.getByText(featuredPost.handle, { exact: true }).waitFor();
   assert.equal(await card.getByRole("link").getAttribute("href"), "https://engine.example.test/go/example-301");
@@ -2455,11 +2470,15 @@ test("Paid ads reads on first open, keeps its address and shares the same list a
   await partnerButton(page, ownerB.name).click();
   await card.waitFor();
   assert.equal(param(page, "tab"), "ads");
-  assert.deepEqual(engine.paidReads, [adsPath]);
+  assert.deepEqual(engine.paidReads, [adsPath, `${adsPath}/scorecard?month=2026-12`]);
   await page.getByRole("tab", { name: "Accounts", exact: true }).click();
   await paidTab(page).click();
-  await card.waitFor();
-  assert.deepEqual(engine.paidReads, [adsPath], "the first read is reused");
+  await inspect(page, "Example workspace campaign");
+  assert.deepEqual(
+    engine.paidReads.filter((path) => path === adsPath),
+    [adsPath],
+    "the first list read is reused",
+  );
 
   engine.paidAds.month.ceiling_cents = null;
   engine.paidAds.ads_connection = "missing";
@@ -2471,6 +2490,19 @@ test("Paid ads reads on first open, keeps its address and shares the same list a
   assert.equal(await paidTab(page).getAttribute("aria-selected"), "true");
   assert.equal(param(page, "partner"), ownerB.slug);
   assert.equal(param(page, "tab"), "ads");
+});
+
+test("Paid ads says the list is unavailable when its first read fails and recovers on Try again", async (t) => {
+  const engine = freshEngine();
+  engine.failAds = true;
+  engine.paidAds.ads = [sampleAd(301, "Example live ad", "live")];
+  const page = await openMarketing(t, viewports[0], engine, "tab=ads", [`500 ${adsPath}`]);
+  await page.getByText("Paid ads are unavailable.").waitFor();
+  assert.equal(await page.getByText("Reading paid ads…", { exact: true }).count(), 0);
+  engine.failAds = false;
+  await button(page, "Try again").click();
+  await adRow(page, "Example live ad").waitFor();
+  await page.getByRole("region", { name: "Monthly ad spending" }).waitFor();
 });
 
 test("Paid ads drafts Housing by default, edits targeting, and confirms the exact saved version", async (t) => {
@@ -2616,7 +2648,7 @@ test("Paid ads preserves the reviewed version through a concurrent draft edit", 
   engine.paidAds.ads = [draft];
   const path = `${adsPath}/${draft.id}`;
   const page = await openMarketing(t, viewports[0], engine, "tab=ads", [`409 ${path}/approval`]);
-  const card = adCard(page, draft.name);
+  const card = await inspect(page, draft.name);
   await button(card, "Approve this version").click();
   draft.latest_version = 2;
   draft.version.headline = "Example revised headline";
@@ -2641,25 +2673,31 @@ test("Paid ads applies access and pending-control rules, and confirms each stop 
   const page = await openMarketing(t, viewports[0], engine, "tab=ads&partner=all");
   const liveCard = adCard(page, live.name);
   const pausedCard = adCard(page, paused.name);
-  await liveCard.waitFor();
-  assert.equal(await button(adCard(page, draft.name), "Approve this version").count(), 0);
+  const draftCard = await inspect(page, draft.name);
+  assert.equal(await button(draftCard, "Approve this version").count(), 0);
+  await button(draftCard, "Edit").waitFor();
+  await inspect(page, paused.name);
+  assert.equal(await draftCard.count(), 0, "one ad is inspected at a time");
   assert.equal(await button(pausedCard, "Resume").count(), 0);
-  await button(adCard(page, draft.name), "Edit").waitFor();
   await button(page, "Stop every ad").waitFor();
-  await button(adCard(page, approved.name), "Stop").waitFor();
-  await button(adCard(page, building.name), "Stop").waitFor();
+  await button(await inspect(page, approved.name), "Stop").waitFor();
+  await button(await inspect(page, building.name), "Stop").waitFor();
+  await inspect(page, live.name);
   await button(liveCard, "Pause").click();
   await liveCard.getByText("Pause asked, waiting for Meta to confirm", { exact: true }).waitFor();
   adWrite(engine, 0, `${adsPath}/${live.id}/control`, { action: "pause" });
 
   engine.paidAds.can_approve = true;
   await page.reload();
+  await inspect(page, live.name);
   await liveCard.getByText("Pause asked, waiting for Meta to confirm", { exact: true }).waitFor();
   assert.equal(await button(liveCard, "Resume").count(), 0);
+  await inspect(page, paused.name);
   await button(pausedCard, "Resume").click();
   await pausedCard.getByText("Running", { exact: true }).waitFor();
   adWrite(engine, 1, `${adsPath}/${paused.id}/control`, { action: "resume" });
 
+  await inspect(page, live.name);
   await button(liveCard, "Stop").click();
   await liveCard
     .getByText("Stopping is final. Meta stops delivering, and a new ad is needed to run again.", { exact: true })
@@ -2676,10 +2714,105 @@ test("Paid ads applies access and pending-control rules, and confirms each stop 
   await stopAll.getByText("Stop every approved, building, running and paused ad now? Stopping is final.").waitFor();
   assert.equal(engine.writes.length, 3);
   await button(stopAll, "Stop every ad").click();
-  for (const row of [paused, approved, building])
-    await adCard(page, row.name).getByText("Stopped with every ad", { exact: true }).waitFor();
+  await adRow(page, paused.name).getByText("Stopped", { exact: true }).waitFor();
   adWrite(engine, 3, `${adsPath}/stop-all`, {});
-  await adCard(page, draft.name).getByText("Draft", { exact: true }).waitFor();
+  for (const row of [paused, approved, building])
+    await (await inspect(page, row.name)).getByText("Stopped with every ad", { exact: true }).waitFor();
+  await adRow(page, draft.name).getByText("Draft", { exact: true }).waitFor();
+});
+
+test("Paid ads summarizes the month, filters by status and lists each ad's results in a table", async (t) => {
+  const engine = freshEngine();
+  const live = sampleAd(301, "Example live ad", "live");
+  const draft = sampleAd(302, "Example draft", "draft");
+  const paused = sampleAd(303, "Example paused ad", "paused");
+  draft.version.special_ad_category = "housing";
+  engine.paidAds.ads = [live, draft, paused];
+  engine.paidScorecard.paid = { ...paidResults };
+  engine.paidScorecard.ads = [{ ...paidResults, ad_id: live.id, name: live.name, status: "live" }];
+  const page = await openMarketing(t, viewports[0], engine, "tab=ads");
+  const summary = page.getByRole("region", { name: "Monthly ad spending" });
+  const facts = summary.getByRole("definition");
+  await summary.getByText("$37.50", { exact: true }).waitFor();
+  assert.deepEqual(await summary.getByRole("term").allTextContents(), [
+    "Spend",
+    "Impressions",
+    "Link clicks",
+    "CTR",
+    "Leads",
+    "Cost per lead",
+  ]);
+  assert.deepEqual(await facts.allTextContents(), ["$150.00", "18,200", "240", "1.32%", "4", "$37.50"]);
+  await summary.getByText("December 2026 ad spending", { exact: true }).waitFor();
+  await summary.getByText("$42.10 of $1,000.00", { exact: true }).waitFor();
+
+  const table = adTable(page);
+  assert.deepEqual(await table.getByRole("columnheader").allTextContents(), [
+    "Status",
+    "Campaign / ad",
+    "Budget",
+    "Spend",
+    "Impressions",
+    "Clicks · CTR",
+    "Leads · CPL",
+    "Action",
+  ]);
+  const cells = (name: string) =>
+    adRow(page, name)
+      .getByRole("cell")
+      .allInnerTexts()
+      .then((texts) => texts.map((text) => text.replaceAll("\n", " ")));
+  assert.deepEqual(await cells(live.name), [
+    "Running",
+    `Example live ad ${adVersion.headline} · ${featuredPost.handle}`,
+    "$50.00/day $500.00 total",
+    "$150.00",
+    "18,200",
+    "240 1.32%",
+    "4 $37.50",
+    "Inspect",
+  ]);
+  assert.deepEqual((await cells(draft.name)).slice(1, 7), [
+    `Example draft ${adVersion.headline} · ${featuredPost.handle} Housing`,
+    "$50.00/day $500.00 total",
+    "$0.00",
+    "0",
+    "0 —",
+    "0 —",
+  ]);
+  const boxes = await adRow(page, live.name)
+    .getByRole("cell")
+    .evaluateAll((list) => list.map((cell) => cell.getBoundingClientRect().top));
+  assert.equal(new Set(boxes).size, 1, "a computer reads each ad on one row");
+  assert.ok(await noOverflow(page), "no horizontal page overflow");
+
+  const rowNames = () => table.locator("tbody > tr:not(.marketing-ad-detail) .marketing-row-title").allTextContents();
+  const filter = (name: string) => page.getByRole("group", { name: "Ad status" }).getByRole("button", { name });
+  assert.equal(await filter("All").getAttribute("aria-pressed"), "true");
+  await filter("Live").click();
+  assert.deepEqual(await rowNames(), [live.name]);
+  await filter("Needs approval").click();
+  assert.deepEqual(await rowNames(), [draft.name]);
+  await filter("Paused / Stopped").click();
+  assert.deepEqual(await rowNames(), [paused.name]);
+  await filter("Draft").click();
+  const draftCard = await inspect(page, draft.name);
+  await draftCard.getByRole("figure", { name: "Ad preview" }).getByText("Learn more", { exact: true }).waitFor();
+  await draftCard.getByText("Housing special ad category", { exact: true }).waitFor();
+  await filter("Live").click();
+  assert.deepEqual(await rowNames(), [live.name, draft.name], "the inspected ad stays listed");
+  await button(draftCard, "Approve this version").click();
+  await button(draftCard, "Approve version 1").click();
+  await adRow(page, draft.name).getByText("Building at Meta", { exact: true }).waitFor();
+  adWrite(engine, 0, `${adsPath}/${draft.id}/approval`, { version: 1 });
+
+  engine.paidScorecard.paid = { ...paidResults, spend_cents: 0, impressions: 0, link_clicks: 0, leads: 0 };
+  engine.paidScorecard.ads = [];
+  await page.getByLabel("Month", { exact: true }).selectOption("2026-11");
+  await summary.getByText("November 2026 ad spending", { exact: true }).waitFor();
+  await summary.getByText("No ceiling was set for November.", { exact: true }).waitFor();
+  assert.deepEqual(await facts.allTextContents(), ["$0.00", "0", "0", "—", "0", "—"]);
+  assert.ok(engine.paidReads.includes(`${adsPath}/scorecard?month=2026-11`));
 });
 
 test("Scorecard shows paid and organic results for the current Central month below Last week", async (t) => {
@@ -2766,11 +2899,17 @@ for (const theme of ["light", "dark"] as const)
     engine.paidScorecard.paid.inquiries = { new_lead: 1_000, known_contact: 0, needs_review: 0 };
     engine.paidScorecard.organic.inquiries = { new_lead: 0, known_contact: 1, needs_review: 0 };
     const page = await openMarketing(t, viewports[1], engine, "tab=ads", [], theme);
-    const draft = adCard(page, "Example draft");
     const checkLayout = async () => {
       assert.ok(await noOverflow(page), "no horizontal page overflow");
       assert.deepEqual(await lowContrast(page), [], "text contrast at least 4.5:1");
     };
+    await adTable(page).waitFor();
+    await checkLayout();
+    for (const height of await adTable(page)
+      .getByRole("button")
+      .evaluateAll((list) => list.map((target) => target.getBoundingClientRect().height)))
+      assert.ok(height >= 44, `touch target ${height}px`);
+    const draft = await inspect(page, "Example draft");
     await button(draft, "Approve this version").click();
     await button(draft, "Approve version 1").waitFor();
     await checkLayout();
