@@ -39,13 +39,11 @@
 .chip-label { color: var(--fg-muted); font-size: var(--font-size-small); font-weight: var(--font-weight-regular); }
 
 
-.app-shell-profile, #callModeDialog { box-sizing: border-box; width: min(1050px, calc(100vw - 32px)); max-width: none; max-height: 85vh; overflow: auto; border: var(--hairline-width) solid var(--hairline-strong); border-radius: var(--radius-3); background: var(--surface-1); color: var(--fg); padding: var(--space-5); box-shadow: var(--shadow-overlay); }
-.app-shell-profile::backdrop, #callModeDialog::backdrop { background: var(--scrim); }
-.app-shell-profile header, #callModeDialog header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); }
-.app-shell-profile-identity { display: flex; align-items: center; gap: var(--space-4); padding: var(--space-5) 0; }
-.app-shell-profile-identity span { display: grid; place-items: center; width: 72px; height: 72px; border-radius: var(--radius-round); border: var(--hairline-width) solid var(--hairline-strong); background: var(--surface-3); color: var(--fg); font-size: var(--font-size-5); }
-#callModeDialog button, .app-shell-profile button { min-height: var(--touch); min-width: var(--touch); padding: var(--space-2) var(--space-3); border: var(--hairline-width) solid var(--hairline-strong); border-radius: var(--radius-2); background: var(--surface-2); color: inherit; cursor: pointer; transition: background-color var(--duration-hover) var(--ease-out); }
-@media (hover: hover) { #callModeDialog button:hover, .app-shell-profile button:hover { background: var(--surface-3); } }
+#callModeDialog { box-sizing: border-box; width: min(1050px, calc(100vw - 32px)); max-width: none; max-height: 85vh; overflow: auto; border: var(--hairline-width) solid var(--hairline-strong); border-radius: var(--radius-3); background: var(--surface-1); color: var(--fg); padding: var(--space-5); box-shadow: var(--shadow-overlay); }
+#callModeDialog::backdrop { background: var(--scrim); }
+#callModeDialog header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); }
+#callModeDialog button { min-height: var(--touch); min-width: var(--touch); padding: var(--space-2) var(--space-3); border: var(--hairline-width) solid var(--hairline-strong); border-radius: var(--radius-2); background: var(--surface-2); color: inherit; cursor: pointer; transition: background-color var(--duration-hover) var(--ease-out); }
+@media (hover: hover) { #callModeDialog button:hover { background: var(--surface-3); } }
 #callModeDialog [data-resolve-question] { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
 @media (hover: hover) { #callModeDialog [data-resolve-question]:hover { border-color: var(--accent-hover); background: var(--accent-hover); } }
 #callModeDialog .call-mode-starts { display: flex; gap: var(--space-3); flex-wrap: wrap; margin: var(--space-4) 0; }
@@ -602,6 +600,11 @@ html[data-first-paint] body:not(.has-app-layout) > :not(#appShell, .app-first-lo
   max-inline-size: calc(100vw - var(--space-6));
   color: var(--fg-1);
 }
+.app-new-version { position: fixed; inset: auto var(--space-5) calc(var(--layout-bottom) + var(--space-6)) auto; margin: 0; max-inline-size: calc(100vw - var(--space-6)); gap: var(--space-1); padding-inline-end: var(--space-1); color: var(--fg-1); }
+.app-new-version button { min-block-size: var(--touch); min-inline-size: var(--touch); padding-inline: var(--space-2); border: 0; border-radius: var(--radius-2); background: transparent; color: var(--fg-1); font: inherit; font-weight: var(--font-weight-strong); cursor: pointer; }
+.app-new-version button:last-child { color: var(--fg-2); font-weight: inherit; }
+.app-new-version button:focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: -2px; }
+@media (hover: hover) { .app-new-version button:hover { background: var(--hover); } }
 .toast[data-transient].is-leaving { opacity: 0; transition: opacity var(--duration-press) var(--ease-out); }
 body.has-app-layout:has(.toast) .receipt-dock { display: none; }
 

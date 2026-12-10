@@ -121,3 +121,11 @@ test('Charts keep keyboard focus on the slice control across its repaint', async
   assert.equal(await page.locator('#chartsClear').count(), 0);
   assert.equal(await page.evaluate(() => document.activeElement?.dataset.pick), 'pending', 'focus returns to the slice that was cleared');
 });
+
+for (const width of [390, 1440]) test(`Reports offers no tab that leaves for Home at ${width}px`, async t => {
+  const page = await open(t, { width });
+  const home = page.locator('a[href="/"]').filter({ hasText: 'Overview' });
+  assert.equal(await home.count(), 0);
+  assert.equal(await page.getByRole('navigation', { name: 'Home pages' }).count(), 0);
+  assert.equal(await page.locator('[aria-current="page"][href="/reports"]').count() > 0, true);
+});

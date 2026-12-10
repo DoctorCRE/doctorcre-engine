@@ -84,9 +84,8 @@ const phoneDestinations = new Set(["/", "/deals", "/leads", "/doc-chats"]);
 const phoneOrder = ["/", "/deals", "/leads", "/doc-chats"];
 const phoneIcon = "M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z";
 const closeIcon = "m6 6 12 12M18 6 6 18";
-// Lucide user, circle-help, settings, activity, mic and log-out, one path each, for the account menu's icon column.
+// Lucide circle-help, settings, activity, mic and log-out, one path each, for the account menu's icon column.
 const accountIcons = {
-  profile: "M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0z",
   help: "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0zM9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3M12 17h.01",
   settings: "M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2zM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z",
   status: "M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2",
@@ -179,7 +178,6 @@ function appShell(api, pathname, search, items) {
         menuButton("Color assist", "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0zM12 3v18m-6-5 6-6m-4 9 4-4M4 12l8-8",
           { id: "colorAssistButton", "aria-pressed": "false" }),
         menuButton("Call mode", phoneIcon, { id: "callModeButton", "aria-haspopup": "dialog", hidden: "" }),
-        el("button", { class: "v2-menu-item", type: "button", id: "accountProfile" }, icon(svg, accountIcons.profile), "Profile"),
         el("button", { class: "v2-menu-item", type: "button", id: "accountHelp", "aria-haspopup": "dialog" }, icon(svg, accountIcons.help), "How DoctorCRE works"),
         el("a", { class: "v2-menu-item", href: "/settings", "aria-current": pathname === "/settings" ? "page" : null }, icon(svg, accountIcons.settings), "Settings"),
         el("a", { class: "v2-menu-item", href: "/settings#app-status" }, icon(svg, accountIcons.status), "Status")),
