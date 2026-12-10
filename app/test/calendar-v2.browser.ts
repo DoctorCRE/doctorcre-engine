@@ -124,12 +124,29 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
         /^\/deals\?deal=/,
       );
       await expect(pane.getByRole("button", { name: "Add critical date" })).toBeVisible();
+      await expect(pane.getByRole("group", { name: "Record view" })).toHaveCount(0);
+      const ask = pane.getByRole("form", { name: "Ask Doc" });
+      const [details, askBox] = await Promise.all([pane.locator(".v2-pane-body").boundingBox(), ask.boundingBox()]);
+      assert.ok(details && askBox && askBox.y >= details.y + details.height - 1, "Ask Doc sits under the day");
+      await expect(ask.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
       await expect(page.getByRole("link", { name: "New meeting" })).toHaveCount(1);
       await expect(page.locator("#calNewMeeting")).toHaveAttribute("href", /startdt=2026-12-22T09%3A00%3A00/);
 
       await page.keyboard.press("ArrowRight");
       await expect(page).toHaveURL(/day=2026-12-23/);
       await expect(page.locator("#calPaneHost .v2-pane-title")).toHaveText("Wed, Dec 23, 2026");
+
+      const nextAsk = page.locator("#calPaneHost").getByRole("form", { name: "Ask Doc" });
+      const suggestion = nextAsk.locator(".cal-ask-doc-suggestion");
+      await expect(suggestion).toHaveText("What needs to happen before these dates?");
+      await suggestion.click();
+      const question = nextAsk.getByRole("textbox", { name: "Ask Doc" });
+      await expect(question).toHaveValue("What needs to happen before these dates?");
+      await expect(question).toBeFocused();
+      await page.locator("#calRefresh").click();
+      await expect(page.locator("#calPaneHost").getByRole("textbox", { name: "Ask Doc" })).toHaveValue(
+        "What needs to happen before these dates?",
+      );
 
       await page.getByRole("button", { name: "Close day" }).click();
       await expect(page.locator("#calPaneHost")).toBeHidden();
@@ -233,9 +250,33 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
           await expect(sheet).toBeVisible();
           await expect(sheet.locator(".v2-pane-title")).toHaveText("Example architect review");
           await expect(sheet.getByRole("link", { name: "New meeting" })).toBeVisible();
+          await expect(sheet.getByRole("group", { name: "Record view" })).toHaveCount(0);
+          const ask = sheet.getByRole("form", { name: "Ask Doc" });
+          for (const target of [
+            ask.getByRole("button", { name: "Prep me for this meeting." }),
+            ask.getByRole("textbox", { name: "Ask Doc" }),
+            ask.getByRole("button", { name: "Send", exact: true }),
+          ]) {
+            const box = await target.boundingBox();
+            assert.ok(
+              box && box.height >= 44 && box.x + box.width <= 390,
+              `Ask Doc target fits: ${JSON.stringify(box)}`,
+            );
+          }
           await sheet.getByRole("button", { name: "Close day" }).click();
           await expect(sheet).toHaveCount(0);
           await expect(meeting).toBeFocused();
+
+          await page.route(`${app}/doc-chats`, (route) =>
+            route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Ask Doc</title>" }),
+          );
+          await meeting.click();
+          await ask.getByRole("button", { name: "Prep me for this meeting." }).click();
+          await ask.getByRole("button", { name: "Send", exact: true }).click();
+          await expect(page).toHaveURL(/\/doc-chats#question=/);
+          const asked = new URLSearchParams(new URL(page.url()).hash.slice(1)).get("question") ?? "";
+          assert.match(asked, /^Example architect review · Thu, Dec 3, 2026/);
+          assert.match(asked, /\n\nPrep me for this meeting\.$/);
         } finally {
           await context.close();
         }

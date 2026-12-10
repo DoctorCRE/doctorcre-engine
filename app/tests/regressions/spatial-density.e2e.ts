@@ -1913,7 +1913,7 @@ function activityContrast(browser: Browser) {
   });
 }
 
-test("B4 a new Ask Doc chat shows one line under the top bar and the composer at the bottom", {
+test("B4 a new Ask Doc chat asks its question right above the composer at the bottom", {
   tags: ["regression", "spatial"],
   requires: ["browser"],
   retries: 0,
@@ -1922,12 +1922,14 @@ test("B4 a new Ask Doc chat shows one line under the top bar and the composer at
   await app.open("/doc-chats?mode=live");
   await expect(browser.locator(".doc-chat__empty")).toBeVisible();
   const place = await browser.evaluate(() => ({
-    line: Math.round(document.querySelector(".doc-chat__empty")?.getBoundingClientRect().top ?? 9999),
+    line: Math.round(document.querySelector(".doc-chat__empty")?.getBoundingClientRect().bottom ?? 9999),
+    composerTop: Math.round(document.querySelector(".doc-chat__composer")?.getBoundingClientRect().top ?? 0),
     // The composer is the field with its tools row (Send, attach) beneath it.
     composer: Math.round(document.querySelector(".doc-chat__composer")?.getBoundingClientRect().bottom ?? 0),
     fold: innerHeight,
   }));
-  expect(place.line, JSON.stringify(place)).toBeLessThanOrEqual(160);
+  expect(place.line, JSON.stringify(place)).toBeLessThanOrEqual(place.composerTop);
+  expect(place.composerTop - place.line, JSON.stringify(place)).toBeLessThanOrEqual(24);
   expect(place.composer, JSON.stringify(place)).toBeGreaterThanOrEqual(place.fold - 120);
 });
 

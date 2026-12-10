@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { type DocLinkRequest, type DocRecordScope, submitScopedDocQuestion } from "../doc-link.ts";
 import { pane, paneFacts, type RecordDetail, sheet } from "../primitives/pane.ts";
 import { tag } from "../primitives/tag.ts";
+import { askDocHref, askDocSuggestion } from "./ask-doc.ts";
 import type { HomeMove } from "./move-queue.ts";
 
 function scopeFrom(href: string | undefined): DocRecordScope | undefined {
@@ -21,15 +22,16 @@ function scopeFrom(href: string | undefined): DocRecordScope | undefined {
 }
 
 function MoveDoc({
-  name,
+  move,
   scope,
   request,
 }: {
-  name: string;
+  move: HomeMove;
   scope: DocRecordScope | undefined;
   request: DocLinkRequest | undefined;
 }) {
   const [question, setQuestion] = useState("");
+  const field = useRef<HTMLInputElement>(null);
   const attempt = useRef<{ question: string; key: string } | null>(null);
   const answer = useMutation({
     mutationFn: ({
@@ -44,46 +46,68 @@ function MoveDoc({
       key: string;
     }) => submitScopedDocQuestion(request, scope, question, key),
   });
-  if (!scope) return <p>This move has no linked record.</p>;
-  if (!request) return <p>Sign in to ask Doc about this record.</p>;
+  const suggestion = askDocSuggestion(move);
 
-  function ask(request: DocLinkRequest, scope: DocRecordScope) {
+  function ask() {
     const text = question.trim();
     if (!text || answer.isPending || answer.data) return;
+    if (!scope || !request) {
+      location.assign(askDocHref(move.title, text));
+      return;
+    }
     if (attempt.current?.question !== text) attempt.current = { question: text, key: crypto.randomUUID() };
     answer.mutate({ request, scope, ...attempt.current });
   }
 
-  return (
-    <form
-      className="home-doc"
-      onSubmit={(event) => {
-        event.preventDefault();
-        ask(request, scope);
-      }}
-    >
-      <span className="v2-tag">{name}</span>
-      {answer.data ? (
+  if (answer.data)
+    return (
+      <div className="home-ask-doc">
         <a className="v2-btn v2-btn--secondary" href={`/doc-chats?chat=${encodeURIComponent(answer.data)}`}>
           Open conversation
         </a>
-      ) : (
-        <>
-          <input
-            className="v2-field"
-            aria-label="Ask Doc"
-            placeholder="Ask Doc about this record"
-            value={question}
-            disabled={answer.isPending}
-            maxLength={4000}
-            onChange={(event) => setQuestion(event.currentTarget.value)}
-          />
-          <button className="v2-btn v2-btn--secondary" type="submit" disabled={!question.trim() || answer.isPending}>
-            {answer.isPending ? "Sending…" : "Ask Doc"}
-          </button>
-          {answer.isError && <p role="alert">Could not confirm the question. Try again.</p>}
-        </>
+      </div>
+    );
+  return (
+    <form
+      className="home-ask-doc"
+      aria-label="Ask Doc"
+      onSubmit={(event) => {
+        event.preventDefault();
+        ask();
+      }}
+    >
+      {!question && (
+        <button
+          className="v2-btn v2-btn--quiet home-ask-doc-suggestion"
+          type="button"
+          title={suggestion}
+          onClick={() => {
+            setQuestion(suggestion);
+            field.current?.focus();
+          }}
+        >
+          {suggestion}
+        </button>
       )}
+      <div className="v2-field home-ask-doc-box">
+        <input
+          ref={field}
+          aria-label="Ask Doc"
+          placeholder={`Ask Doc about ${move.record ?? "this move"}`}
+          value={question}
+          disabled={answer.isPending}
+          maxLength={4000}
+          onChange={(event) => setQuestion(event.currentTarget.value)}
+        />
+        <button
+          className={`v2-btn ${question.trim() ? "v2-btn--primary" : "v2-btn--secondary"}`}
+          type="submit"
+          disabled={!question.trim() || answer.isPending}
+        >
+          {answer.isPending ? "Sending…" : "Send"}
+        </button>
+      </div>
+      {answer.isError && <p role="alert">Could not confirm the question. Try again.</p>}
     </form>
   );
 }
@@ -111,7 +135,11 @@ export function MoveFocus({
   const handlers = useRef({ close, locked });
   handlers.current = { close, locked };
   const [details] = useState(() => document.createElement("div"));
-  const [doc] = useState(() => document.createElement("div"));
+  const [doc] = useState(() => {
+    const host = document.createElement("div");
+    host.className = "home-ask-doc-host";
+    return host;
+  });
   const [footer] = useState(() => document.createElement("div"));
   const initial = useRef({ record, move });
   const surfaceRef = useRef<HTMLElement | null>(null);
@@ -125,11 +153,13 @@ export function MoveFocus({
         title: first.move.title,
         eyebrow: first.move.record ?? "",
         renderDetails: (body: HTMLElement) => body.append(details),
-        doc: { render: (body: HTMLElement) => body.append(doc) },
       },
       onClose: () => handlers.current.close(),
     };
     const surface = phone ? sheet(config) : pane(config);
+    // Details stay in view with Ask Doc under them, so the pane's own Details and Doc switch goes.
+    surface.querySelector(".v2-pane-band > .v2-segmented")?.remove();
+    surface.querySelector(".v2-pane-body")?.after(doc);
     const eyebrow = surface.querySelector(".v2-pane-eyebrow");
     eyebrow?.prepend(tag(first.move.category, first.move.status));
     const open = surface.querySelector<HTMLAnchorElement>(".v2-pane-band a");
@@ -183,12 +213,7 @@ export function MoveFocus({
     <div className="home-focus-host" ref={anchor}>
       {createPortal(children, details)}
       {createPortal(
-        <MoveDoc
-          name={move.record ?? move.title}
-          scope={scope}
-          key={scope ? `${scope.kind}:${scope.id}` : undefined}
-          request={request}
-        />,
+        <MoveDoc move={move} scope={scope} key={scope ? `${scope.kind}:${scope.id}` : undefined} request={request} />,
         doc,
       )}
       {createPortal(actions, footer)}

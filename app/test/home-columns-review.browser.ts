@@ -161,7 +161,7 @@ for (const [width, height] of [
         const send = review.getByRole("button", { name: "Send reply", exact: true });
         await send.waitFor();
         await dialog.evaluate(async (node) => {
-          await Promise.all(node.getAnimations().map((animation) => animation.finished));
+          await Promise.all(node.getAnimations({ subtree: true }).map((animation) => animation.finished));
         });
         assert.equal(await page.locator("button.inbox-primary:visible").and(send).count(), 1);
         assert.equal(await page.locator("button.inbox-primary:visible").count(), 1);
@@ -601,7 +601,7 @@ for (const [width, height] of [
       await open();
       const detail = page.getByRole("region", { name: `Details for ${title}` });
       await page.locator(".home-focus-host :is(.v2-pane, .v2-sheet[open])").evaluate(async (node) => {
-        await Promise.all(node.getAnimations().map((animation) => animation.finished));
+        await Promise.all(node.getAnimations({ subtree: true }).map((animation) => animation.finished));
       });
       await verifyStepItemLayout(page, detail, width, theme);
       if (width === 1440 && theme === "light")

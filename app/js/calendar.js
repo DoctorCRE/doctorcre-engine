@@ -49,6 +49,8 @@ const view = {
   sequence: 0,
   refreshFailed: false,
   filterMenu: null,
+  /** The Ask Doc question being typed, kept across repaints of the same day or event. */
+  askDraft: { key: "", text: "" },
 };
 
 let client = null;
@@ -185,6 +187,9 @@ function paintList(layout) {
   ))));
 }
 
+/** A day entry's kind and owner read as one line, "Meeting · Joe"; a critical date's tag already names its kind. */
+const dayEntryMeta = entry => [typeLabel(entry) === "Critical date" ? "" : typeLabel(entry), ownerNames(entry)].filter(Boolean).join(" · ");
+
 /** The pane and the sheet read one shape: the day's events in full, each linking its record. */
 function dayEntries(rows) {
   return el("ol", { "class": "cal-day-entries" }, rows.map(entry => el("li", {
@@ -193,7 +198,7 @@ function dayEntries(rows) {
   el("span", { "class": "cal-agenda-time" }, entry.type === "meeting" && !entry.all_day ? el("time", { datetime: entry.at }, clock(entry)) : clock(entry)),
   el("div", null,
     el("h3", null, entry.label),
-    el("p", { "class": "v2-row-meta" }, typeLabel(entry) === "Critical date" ? "" : typeLabel(entry), entryTags(entry), ownerNames(entry) ? el("span", null, ownerNames(entry)) : ""),
+    el("p", { "class": "v2-row-meta" }, entryTags(entry), dayEntryMeta(entry) ? el("span", null, dayEntryMeta(entry)) : ""),
     recordLinks(entry) ? el("p", { "class": "cal-entry-for" }, recordLinks(entry)) : "",
     entry.type === "date" ? el("p", { "class": "cal-entry-when" }, entryWhen(entry, view.today)) : "",
   ),
@@ -240,16 +245,70 @@ function entryRecord(entry) {
   };
 }
 
+/** What a partner most often asks Doc about the chosen day or event, offered as a one-tap start. */
+function askSuggestion(day, entry) {
+  if (entry) return entry.type === "date" ? "What needs to happen before this date?" : "Prep me for this meeting.";
+  if (day === UNDATED) return "Help me find the missing dates.";
+  const rows = dayRows(day);
+  if (!rows.length) return "What should I follow up on this day?";
+  if (rows.every(row => row.type === "date")) return "What needs to happen before these dates?";
+  return day === view.today ? "Prep me for today's meetings." : "Prep me for this day's meetings.";
+}
+
+/** Doc reads the day or event the question came from, so the question carries it. */
+function askContext(day, entry) {
+  if (entry) return [entry.label, formatCalendarDate(entry.day), recordNames(entry)].filter(Boolean).join(" · ");
+  if (day === UNDATED) return "Calendar items without a date";
+  return [`Calendar for ${formatCalendarDate(day)}`, ...dayRows(day).map(row => `${clock(row)} · ${row.label}`)].join("\n");
+}
+
+/** Ask Doc under the day's details: a suggested start, then one field whose Send opens Doc with the question. */
+function askDoc(day, entry) {
+  const key = `${day}|${entry?.key ?? ""}`;
+  const suggestion = askSuggestion(day, entry);
+  const draft = view.askDraft.key === key ? view.askDraft.text : "";
+  const input = el("input", { "id": "calAskDoc", "aria-label": "Ask Doc", "placeholder": entry ? "Ask Doc about this event" : "Ask Doc about this day", "maxlength": "4000", "autocomplete": "off" });
+  input.value = draft;
+  const send = el("button", { "class": "v2-btn v2-btn--secondary", "type": "submit" }, "Send");
+  const chip = el("button", { "class": "v2-btn v2-btn--quiet cal-ask-doc-suggestion", "type": "button", "title": suggestion }, suggestion);
+  const sync = () => {
+    const typed = input.value.trim() !== "";
+    view.askDraft = { key, text: input.value };
+    send.disabled = !typed;
+    send.className = `v2-btn ${typed ? "v2-btn--primary" : "v2-btn--secondary"}`;
+    chip.hidden = input.value !== "";
+  };
+  chip.addEventListener("click", () => {
+    input.value = suggestion;
+    sync();
+    input.focus();
+  });
+  input.addEventListener("input", sync);
+  const form = el("form", { "class": "cal-ask-doc", "aria-label": "Ask Doc" }, chip, el("div", { "class": "v2-field cal-ask-doc-box" }, input, send));
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    const question = input.value.trim();
+    if (!question) return;
+    view.askDraft = { key: "", text: "" };
+    location.assign(`/doc-chats#${new URLSearchParams({ question: `${askContext(day, entry)}\n\n${question}` })}`);
+  });
+  sync();
+  return el("div", { "class": "cal-ask-doc-host" }, form);
+}
+
 /**
  * The pane's actions: a critical date through Quick Add, and in the sheet a meeting on that day in Outlook. The docked
  * pane leaves New meeting to the header, which follows the chosen day.
  */
-function withActions(container, day, { meeting = false } = {}) {
+function withActions(container, day, { meeting = false, entry = null } = {}) {
+  // Details stay in view with Ask Doc under them, so the pane's own Details and Doc switch goes.
+  container.querySelector(".v2-pane-band > .v2-segmented")?.remove();
+  container.querySelector(".v2-pane-body")?.after(askDoc(day, entry));
   const actions = container.querySelector(".v2-pane-actions");
   const quickAdd = document.querySelector("[data-quick-add-trigger]");
   const critical = el("button", { "class": "v2-btn v2-btn--quiet", "type": "button", "id": "calAddDate", "disabled": quickAdd && !quickAdd.disabled ? null : "" }, "Add critical date");
   critical.addEventListener("click", () => document.querySelector("[data-quick-add-trigger]")?.click());
-  if (meeting) actions.append(el("a", { "class": "v2-btn v2-btn--secondary", "href": newMeetingHref(day === UNDATED ? view.today : day), "target": "_blank", "rel": "noopener" }, "New meeting"));
+  if (meeting) actions.append(el("a", { "class": "v2-btn v2-btn--secondary", "href": newMeetingHref(day === UNDATED ? view.today : day), "target": "_blank", "rel": "noopener" }, icon("plus"), "New meeting"));
   actions.append(critical);
   container.querySelector(".v2-pane-band > button:last-child")?.setAttribute("aria-label", "Close day");
   const body = container.querySelector(".v2-pane-body");
@@ -268,8 +327,7 @@ function paintPane() {
   if (!docked) { host.replaceChildren(); return; }
   const day = selectedDay();
   const focused = host.contains(document.activeElement) ? focusAddress(document.activeElement) : null;
-  const tab = host.querySelector('.v2-pane-band .v2-segment[aria-pressed="true"]')?.textContent === "Doc" ? "doc" : "details";
-  const panel = withActions(pane({ record: dayRecord(day), tab, onClose: closePane }), day);
+  const panel = withActions(pane({ record: dayRecord(day), onClose: closePane }), day);
   panel.id = "dayPanel";
   host.replaceChildren(panel);
   if (focused) document.querySelector(focused)?.focus({ preventScroll: true });
@@ -292,7 +350,7 @@ function showSheet(target) {
     if (view.sheet?.dialog !== dialog) return;
     view.sheet = null;
     if (restore && target.opener) document.querySelector(target.opener)?.focus({ preventScroll: true });
-  } }), target.day, { meeting: true });
+  } }), target.day, { meeting: true, entry });
   dialog.id = "dayPanel";
   view.sheet = { ...target, dialog };
   previous?.remove();
@@ -361,7 +419,7 @@ const FOCUS_KEYS = { selectDay: "data-select-day", entry: "data-entry", removeKi
 
 /** A selector that finds the same control again after a repaint replaces it. */
 function focusAddress(node) {
-  if (node?.id && ["calUndated", "calRetry"].includes(node.id)) return `#${node.id}`;
+  if (node?.id && ["calUndated", "calRetry", "calAskDoc"].includes(node.id)) return `#${node.id}`;
   const scope = node?.closest?.("#calGrid, #calStrip, #calAgenda, #calPaneHost, #calFilters");
   const keys = Object.entries(FOCUS_KEYS).filter(([key]) => node?.dataset?.[key])
     .map(([key, attribute]) => `[${attribute}="${CSS.escape(node.dataset[key])}"]`);
@@ -508,6 +566,7 @@ function wire() {
   $("calToday").prepend(icon("calendar"));
   $("calFilter").prepend(icon("filter"));
   $("calRefresh").append(icon("refresh"));
+  $("calNewMeeting").prepend(icon("plus"));
   $("calViewSwitch").addEventListener("click", event => {
     const button = event.target.closest("button[data-view]");
     if (!button || button.dataset.view === view.state.view) return;

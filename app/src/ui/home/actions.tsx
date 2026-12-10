@@ -2,9 +2,11 @@ import { useLayoutEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { formatClock } from "../primitives/formatters.ts";
 import { formatFullCentralDate } from "./bento.ts";
+import { scheduleTitle } from "./today-lines.ts";
 
 export function HomeActions({
   today,
+  tomorrow = false,
   expanded,
   toggleSchedule,
   updatedAt,
@@ -12,6 +14,7 @@ export function HomeActions({
   refresh,
 }: {
   today: string;
+  tomorrow?: boolean;
   expanded?: boolean;
   toggleSchedule?: () => void;
   updatedAt?: number;
@@ -64,7 +67,7 @@ export function HomeActions({
                 aria-controls="home-schedule"
                 onClick={toggleSchedule}
               >
-                Today's Schedule
+                {scheduleTitle(tomorrow)}
               </button>
             )}
           </>,
