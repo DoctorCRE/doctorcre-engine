@@ -28,8 +28,13 @@ export type InquiryBindings = PushConfigBindings &
 		MARKETING_INQUIRY_DISCLOSURE?: string | undefined;
 		MARKETING_INQUIRY_BROKERAGE?: string | undefined;
 		MARKETING_INQUIRY_ADVISOR?: string | undefined;
+		MARKETING_INQUIRY_CONTACT?: string | undefined;
+		MARKETING_ADVISOR_NOTE?: string | undefined;
+		MARKETING_ADVISOR_PHOTO_URL?: string | undefined;
+		MARKETING_OG_IMAGE_URL?: string | undefined;
 		MARKETING_HUB_LINKS?: string | undefined;
 		MARKETING_HUB_INTRO?: string | undefined;
+		MARKETING_HUB_PARTNER_NOTE?: string | undefined;
 		MARKETING_CHECKLIST_URL?: string | undefined;
 		DATABASE?: { connectionString: string } | undefined;
 		DATABASE_WRITER?: { connectionString: string } | undefined;
@@ -59,6 +64,10 @@ export const pageText = {
 	fixFields: "Check the fields marked below and send again.",
 	thanks: "Thanks. Your advisor will be in touch.",
 	hub: "How we can help",
+	hubDescription: "Explore lease and site resources for healthcare practices.",
+	formDescription: "Ask about a lease or site for your healthcare practice.",
+	checklistAsk:
+		"Enter your email to download the pre-signing lease and site checklist immediately.",
 	consent: "By sending this you agree to be contacted about your request.",
 	smsConsent:
 		"I agree to receive text messages about this inquiry at the phone number I provide. Reply STOP to opt out. (optional)",
@@ -70,13 +79,20 @@ body{margin:0;background:#f7f5f0;color:#1d2a33;font:16px/1.5 system-ui,-apple-sy
 main{max-width:30rem;margin:0 auto;padding:24px 16px 40px}
 h1{font-size:1.5rem;line-height:1.25;margin:0 0 8px}
 header{margin:0 0 24px}
+header:has(.advisor-photo){display:grid;grid-template-columns:56px minmax(0,1fr);gap:12px;align-items:start}
 .brokerage{margin:0;font-size:1.5rem;line-height:1.25;font-weight:700}
-.advisor{margin:4px 0 0;color:#4a5963;font-size:.9375rem}
+.advisor,.advisor-note,.advisor-contact{margin:4px 0 0;color:#4a5963;font-size:.9375rem;overflow-wrap:anywhere}
+.advisor-photo{border-radius:50%;object-fit:cover}
 .hub-card{display:block;min-height:44px;margin:0 0 12px;padding:16px;border:1px solid #8a969e;border-radius:8px;background:#fff;color:inherit;text-decoration:none}
 .hub-card:focus-visible,.primary:focus-visible{outline:3px solid #163868;outline-offset:2px}
 .hub-card h2{margin:0 0 4px;color:#163868;font-size:1.125rem;line-height:1.3}
 .hub-card p{margin:0}
 .hub-intro{margin:0 0 24px;color:#4a5963}
+.hub-partners{border-inline-start:3px solid #163868;padding:8px 16px;margin:24px 0;background:#fff}
+.hub-partners h2{margin:0 0 4px;color:#163868;font-size:1rem;line-height:1.35}
+.hub-partners p{margin:0 0 4px}
+.partner-links{display:flex;flex-wrap:wrap;gap:4px 16px}
+.partner-links a{display:inline-flex;align-items:center;min-height:44px;color:#163868}
 .ask{margin:0 0 8px}
 .next{margin:0 0 24px;color:#4a5963;font-size:.9375rem}
 .field{margin:0 0 16px}
@@ -98,31 +114,59 @@ textarea{min-height:96px;resize:vertical}
 .consent{margin:12px 0 0;color:#4a5963;font-size:.875rem}
 .disclosure{margin:0 0 12px;color:#4a5963;font-size:1rem;font-weight:600}`;
 
-function securityHeaders(styleNonce = randomToken(16)) {
+function securityHeaders(styleNonce = randomToken(16), photoOrigin?: string) {
 	return new Headers({
 		"Cache-Control": "no-store",
 		"Referrer-Policy": "no-referrer",
 		"X-Content-Type-Options": "nosniff",
-		"Content-Security-Policy": `default-src 'none'; script-src https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; style-src 'nonce-${styleNonce}'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`,
+		"Content-Security-Policy": `default-src 'none'; script-src https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; style-src 'nonce-${styleNonce}';${photoOrigin ? ` img-src ${photoOrigin};` : ""} form-action 'self'; frame-ancestors 'none'; base-uri 'none'`,
 	});
 }
 
 const configured = (value: string | undefined) => value?.trim() || undefined;
 
-function checklistUrl(value: string | undefined) {
+function httpsUrl(value: string | undefined) {
 	const url = value?.trim();
 	if (!url || !/^https:\/\//i.test(url)) return;
 	const parsed = URL.parse(url);
-	if (parsed?.protocol === "https:" && !parsed.username && !parsed.password)
-		return parsed.href;
+	// The host must also be safe to use as an image source in CSP.
+	if (
+		parsed?.protocol === "https:" &&
+		!parsed.username &&
+		!parsed.password &&
+		/^[a-z0-9_.:[\]-]+$/i.test(parsed.host)
+	)
+		return parsed;
 }
 
-// An advisor is never named without the brokerage, which must be the largest text on the page.
-function brokerageHeader(env: InquiryBindings) {
+function pageBranding(env: InquiryBindings) {
 	const brokerage = configured(env.MARKETING_INQUIRY_BROKERAGE);
+	const advisor = brokerage
+		? configured(env.MARKETING_INQUIRY_ADVISOR)
+		: undefined;
+	return {
+		brokerage,
+		advisor,
+		note: advisor ? configured(env.MARKETING_ADVISOR_NOTE) : undefined,
+		photo: advisor ? httpsUrl(env.MARKETING_ADVISOR_PHOTO_URL) : undefined,
+		contact: brokerage ? configured(env.MARKETING_INQUIRY_CONTACT) : undefined,
+		ogImage: httpsUrl(env.MARKETING_OG_IMAGE_URL),
+	};
+}
+
+type Branding = ReturnType<typeof pageBranding>;
+
+// An advisor is never named without the brokerage, which must be the largest text on the page.
+function brokerageHeader({
+	brokerage,
+	advisor,
+	note,
+	photo,
+	contact,
+}: Branding) {
 	if (!brokerage) return "";
-	const advisor = configured(env.MARKETING_INQUIRY_ADVISOR);
-	return html`<header><p class="brokerage">${brokerage}</p>${advisor ? html`<p class="advisor">${advisor}</p>` : ""}</header>`;
+	const identity = html`<p class="brokerage">${brokerage}</p>${advisor ? html`<p class="advisor">${advisor}</p>` : ""}${note ? html`<p class="advisor-note">${note}</p>` : ""}${contact ? html`<p class="advisor-contact" id="advisor-contact">${contact}</p>` : ""}`;
+	return html`<header>${advisor && photo ? html`<img class="advisor-photo" src="${photo.href}" alt="${advisor}" width="56" height="56" loading="eager"><div>${identity}</div>` : identity}</header>`;
 }
 
 function disclosureFooter(env: InquiryBindings) {
@@ -132,16 +176,40 @@ function disclosureFooter(env: InquiryBindings) {
 		: "";
 }
 
+type PublicHead = { branding: Branding; description: string; hub?: true };
+
+function documentHead(title: string, head: PublicHead | undefined) {
+	if (!head) return html`<title>${title}</title>`;
+	const {
+		branding: { brokerage, ogImage },
+		description,
+		hub,
+	} = head;
+	const brandedTitle = brokerage
+		? `${brokerage} · ${hub ? "Healthcare Real Estate Resource Hub" : title}`
+		: title;
+	const structured = brokerage
+		? JSON.stringify({
+				"@context": "https://schema.org",
+				"@type": "RealEstateAgent",
+				name: brokerage,
+				description,
+			}).replaceAll("<", "\\u003c")
+		: undefined;
+	// Script elements treat their contents as raw text, including JSON-LD.
+	return html`<title>${brandedTitle}</title><meta name="description" content="${description}"><meta property="og:title" content="${brandedTitle}"><meta property="og:description" content="${description}"><meta property="og:type" content="website">${ogImage ? html`<meta property="og:image" content="${ogImage.href}">` : ""}${structured ? html`<script type="application/ld+json">${raw(structured)}</script>` : ""}`;
+}
+
 async function page(
 	status: number,
 	title: string,
 	body: Markup,
-	cookie?: string,
+	{ cookie, head }: { cookie?: string | undefined; head?: PublicHead } = {},
 ) {
 	const styleNonce = randomToken(16);
 	const document =
-		await html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title><style nonce="${styleNonce}">${raw(styles)}</style></head><body><main>${body}</main></body></html>`;
-	const headers = securityHeaders(styleNonce);
+		await html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${documentHead(title, head)}<style nonce="${styleNonce}">${raw(styles)}</style></head><body><main>${body}</main></body></html>`;
+	const headers = securityHeaders(styleNonce, head?.branding.photo?.origin);
 	headers.set("Content-Type", "text/html; charset=utf-8");
 	if (cookie) headers.append("Set-Cookie", cookie);
 	return new Response(document.toString(), { status, headers });
@@ -201,7 +269,18 @@ function field(
 	return html`<div class="field">${name === "sms_opt_in" || name === "brief_opt_in" ? html`<label class="check-consent" for="${name}">${input}<span>${label}</span></label>` : html`<label for="${name}">${label}</label>${input}`}${error ? html`<p class="error" id="${name}-error">${error}</p>` : ""}</div>`;
 }
 
-function formBody(view: FormView, nonce: string, env: InquiryBindings) {
+function offerAsk(offer: InquiryOffer, hasDownload: boolean) {
+	return hasDownload && isChecklist(offer.slug)
+		? pageText.checklistAsk
+		: offer.ask;
+}
+
+function formBody(
+	view: FormView,
+	nonce: string,
+	env: InquiryBindings,
+	{ branding, description, download }: PublicHead & { download: boolean },
+) {
 	const disclosure = configured(env.MARKETING_INQUIRY_DISCLOSURE);
 	const checklist = isChecklist(view.offer?.slug);
 	const emailLabel = view.offer
@@ -212,17 +291,13 @@ function formBody(view: FormView, nonce: string, env: InquiryBindings) {
 	const contactHint = view.offer
 		? "Enter at least one contact method."
 		: "Use email for the checklist. Other requests accept email or phone.";
-	const download = checklist && checklistUrl(env.MARKETING_CHECKLIST_URL);
-	const ask = download
-		? "Enter your email to get the checklist."
-		: view.offer?.ask;
 	const next = download
 		? "Download the checklist after submitting. An advisor will follow up by email."
 		: "An advisor responds within one business day. No third-party lists.";
 	const privacy = checklist
 		? "We use your details to answer your inquiry and send the brief if you opt in."
 		: "Used only to answer your inquiry.";
-	return html`${brokerageHeader(env)}${view.offer ? html`<h1>${view.offer.label}</h1><p class="ask">${ask}</p><p class="next"><strong>What happens next</strong> · ${next}</p>` : html`<h1>Send your request</h1>`}${summary(view)}<form method="post" action="/inquire/${view.code}" novalidate>
+	return html`${brokerageHeader(branding)}${view.offer ? html`<h1>${view.offer.label}</h1><p class="ask">${description}</p><p class="next"><strong>What happens next</strong> · ${next}</p>` : html`<h1>Send your request</h1>`}${summary(view)}<form method="post" action="/inquire/${view.code}" novalidate>
 ${field("name", "Your name (required)", view, html` type="text" autocomplete="name" maxlength="120" required`)}
 ${field("email", emailLabel, view, html` type="email" autocomplete="email" inputmode="email" maxlength="254"${checklist ? " required" : ""}`)}
 ${
@@ -254,17 +329,29 @@ ${disclosure ? html`<p class="disclosure">${disclosure}</p>` : ""}
 }
 
 // A refused submit keeps the prospect's form and its cookie, so a retry saves once.
-export const refillForm = (
+export function refillForm(
 	env: InquiryBindings,
 	view: FormView,
 	nonce: string,
 	status: number,
-) =>
-	page(
+	cookie?: string,
+) {
+	const download =
+		isChecklist(view.offer?.slug) &&
+		Boolean(httpsUrl(env.MARKETING_CHECKLIST_URL));
+	const head = {
+		branding: pageBranding(env),
+		description: view.offer
+			? offerAsk(view.offer, download)
+			: pageText.formDescription,
+	};
+	return page(
 		status,
 		view.offer?.label ?? "Send your request",
-		formBody(view, nonce, env),
+		formBody(view, nonce, env, { ...head, download }),
+		{ cookie, head },
 	);
+}
 
 export async function freshForm(
 	env: InquiryBindings,
@@ -272,12 +359,7 @@ export async function freshForm(
 	status: number,
 ) {
 	const { form, cookie } = await issueForm(env.INQUIRY_FORM_SECRET, view.code);
-	return page(
-		status,
-		view.offer?.label ?? "Send your request",
-		formBody(view, form.nonce, env),
-		cookie,
-	);
+	return refillForm(env, view, form.nonce, status, cookie);
 }
 
 function readOffer(connectionString: string, code: string) {
@@ -333,14 +415,16 @@ export async function showThanks(env: InquiryBindings, code: string) {
 	const offer = await readOffer(env.DATABASE.connectionString, code);
 	if (!offer) return plainPage(404, pageText.notAvailable);
 	const download =
-		isChecklist(offer.slug) && checklistUrl(env.MARKETING_CHECKLIST_URL);
+		isChecklist(offer.slug) && httpsUrl(env.MARKETING_CHECKLIST_URL);
+	const branding = pageBranding(env);
 	const next = download
-		? html`<a class="primary" href="${download}" target="_blank" rel="noopener noreferrer">Download the checklist (PDF)</a><p>Your advisor will also follow up by email.</p>`
+		? html`<a class="primary" href="${download.href}" target="_blank" rel="noopener noreferrer">Download the checklist (PDF)</a><p>Your advisor will also follow up by email.</p>`
 		: html`<p>${pageText.thanks}</p>`;
 	return page(
 		200,
 		offer.label,
-		html`${brokerageHeader(env)}<h1>${offer.label}</h1>${next}${disclosureFooter(env)}`,
+		html`${brokerageHeader(branding)}<h1>${offer.label}</h1>${next}${disclosureFooter(env)}`,
+		{ head: { branding, description: offerAsk(offer, Boolean(download)) } },
 	);
 }
 
@@ -360,12 +444,28 @@ function readHubOffers(connectionString: string, codes: string[]) {
 		db
 			.selectFrom("tracked_link as l")
 			.innerJoin("inquiry_offer as o", "o.slug", "l.offer")
-			.select(["l.code", "o.label", "o.ask"])
+			.select(["l.code", "o.slug", "o.label", "o.ask"])
 			.where("l.code", "in", codes)
 			.where("o.active", "=", true)
 			.limit(hubLimit)
 			.execute(),
 	);
+}
+
+function partnerCallout(
+	cards: readonly (InquiryOffer & { code: string })[],
+	note: string | undefined,
+	contact: string | undefined,
+) {
+	const reviews = cards.filter(
+		({ slug }) => slug === "lease_math_review" || slug === "site_benchmark",
+	);
+	const intro =
+		note ??
+		(reviews.length
+			? "Request a client-ready lease math or site review."
+			: "Use the offer cards above to request a client-ready review.");
+	return html`<section class="hub-partners" aria-labelledby="hub-partners"><h2 id="hub-partners">For healthcare CPAs, attorneys, lenders &amp; practice advisors</h2><p>${intro}</p>${reviews.length || contact ? html`<div class="partner-links">${reviews.map(({ code, slug }) => html`<a href="/inquire/${code}">${slug === "lease_math_review" ? "Request a lease math review" : "Request a site review"}</a>`)}${contact ? html`<a href="#advisor-contact">Contact the advisor</a>` : ""}</div>` : ""}</section>`;
 }
 
 export async function showHub(
@@ -382,13 +482,22 @@ export async function showHub(
 	);
 	if (!cards.length) return plainPage(404, pageText.notAvailable);
 	const intro = configured(env.MARKETING_HUB_INTRO);
+	const branding = pageBranding(env);
+	const hasDownload = Boolean(httpsUrl(env.MARKETING_CHECKLIST_URL));
 	const response = await page(
 		200,
 		pageText.hub,
-		html`${brokerageHeader(env)}<h1>${pageText.hub}</h1>${intro ? html`<p class="hub-intro">${intro}</p>` : ""}${cards.map(
-			({ code, label, ask }) =>
-				html`<a class="hub-card" href="/inquire/${code}"><h2>${label}</h2><p>${ask}</p></a>`,
-		)}${disclosureFooter(env)}`,
+		html`${brokerageHeader(branding)}<h1>${pageText.hub}</h1>${intro ? html`<p class="hub-intro">${intro}</p>` : ""}${cards.map(
+			(card) =>
+				html`<a class="hub-card" href="/inquire/${card.code}"><h2>${card.label}</h2><p>${offerAsk(card, hasDownload)}</p></a>`,
+		)}${partnerCallout(cards, configured(env.MARKETING_HUB_PARTNER_NOTE), branding.contact)}${disclosureFooter(env)}`,
+		{
+			head: {
+				branding,
+				description: intro ?? pageText.hubDescription,
+				hub: true,
+			},
+		},
 	);
 	recordPageView(env, request, ctx, null);
 	return response;

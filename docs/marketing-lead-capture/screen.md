@@ -4,11 +4,13 @@ What partners and prospects see. The build adds **Leads from marketing** to the 
 
 ## Brokerage header (public)
 
-When `MARKETING_INQUIRY_BROKERAGE` is set, the brokerage name heads the hub, every inquiry form and every thanks page, as large as the page heading (1.5rem, bold) so no text on the page is larger. When `MARKETING_INQUIRY_ADVISOR` is also set, the advisor line sits under it in smaller muted text. Without a brokerage name, neither appears.
+When `MARKETING_INQUIRY_BROKERAGE` is set, the brokerage name heads the hub, every inquiry form and every thanks page, as large as the page heading (1.5rem, bold). A configured advisor appears underneath with optional credentials and a rounded 56-pixel portrait. The optional direct contact line sits in the same header. [Public page metadata](contracts.md#public-page-metadata) uses the same brokerage name.
 
 ## Resource hub (public)
 
 `GET /` on the `go` host is the bio link page. Under the heading "How we can help", the configured positioning sentence appears above one tappable card per offer listed in `MARKETING_HUB_LINKS` in that order. Each card shows the offer label above its ask and links to the inquiry page. The brokerage disclosure sits in the footer when configured. The six live offers are Lease timeline audit, Lease math review, Own-versus-lease model, Site benchmark, Florida rent tax check, and Healthcare lease and site checklist. With no active configured offer the hub answers "This page isn't available."
+
+With a hosted checklist PDF configured, the checklist card invites visitors to enter an email and download the PDF immediately. Below the cards, **For healthcare CPAs, attorneys, lenders & practice advisors** introduces client-ready reviews. It uses the configured partner note or neutral copy and points to available lease math and site review offers and the advisor contact line when displayed.
 
 ## Inquiry page (public)
 

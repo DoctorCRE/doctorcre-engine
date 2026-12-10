@@ -37,11 +37,11 @@ const secrets = new Set<string>([
 	"fixture-turnstile-secret",
 ]);
 const logged: string[] = [];
-const leakFree = () => {
+function leakFree(): void {
 	const text = logged.join("\n");
 	for (const value of secrets)
 		assert.ok(!text.includes(value), `log carries ${value}`);
-};
+}
 
 let databaseReads = 0;
 type Database = { connectionString: string } | undefined;
@@ -613,7 +613,13 @@ test("the hub lists the configured active offers in order with the brokerage and
 		],
 	);
 	assert.ok(body.includes("we&#39;ll compare your site and rent"));
-	assert.doesNotMatch(body, /<script|<form/);
+	assert.match(body, /<\/a><section class="hub-partners"/);
+	assert.match(
+		body,
+		/For healthcare CPAs, attorneys, lenders &amp; practice advisors/,
+	);
+	assert.match(body, /<a href="\/inquire\/hub0001">Request a site review<\/a>/);
+	assert.doesNotMatch(body, /<script(?! type="application\/ld\+json">)|<form/);
 	assert.match(body, /\.hub-card\{[^}]*min-height:44px/);
 	assertBrokerageLargest(body);
 	const head = await send("/", { method: "HEAD" }, hub, visits);
@@ -679,6 +685,161 @@ test("the hub lists the configured active offers in order with the brokerage and
 	assert.doesNotMatch(plain, /class="(brokerage|advisor|disclosure)"/);
 	assert.ok(
 		plain.includes(`<main><h1>${pageText.hub}</h1><a class="hub-card"`),
+	);
+});
+
+test("public metadata uses the branded title and publishes safely escaped structured data", async () => {
+	const brokerage = "Demo Brokerage </script><script>example()</script>";
+	const intro = "Demo advice for leases & sites </script>";
+	const ogImage = "https://assets.example.test/share.png?format=png&size=large";
+	const bindings = brokered({
+		MARKETING_INQUIRY_BROKERAGE: brokerage,
+		MARKETING_HUB_LINKS: "aud0001",
+		MARKETING_HUB_INTRO: intro,
+		MARKETING_OG_IMAGE_URL: ogImage,
+	});
+	for (const [path, title, description] of [
+		["/", "Healthcare Real Estate Resource Hub", intro],
+		[
+			"/inquire/aud0001",
+			"Lease timeline audit",
+			"Tell us about your lease and we'll map every date that matters before your renewal window closes.",
+		],
+		[
+			"/inquire/aud0001/thanks",
+			"Lease timeline audit",
+			"Tell us about your lease and we'll map every date that matters before your renewal window closes.",
+		],
+	] as const) {
+		const response = await send(path, {}, bindings);
+		assert.equal(response.status, 200);
+		const body = await response.text();
+		const escapedName =
+			"Demo Brokerage &lt;/script&gt;&lt;script&gt;example()&lt;/script&gt;";
+		const escapedDescription = shown(
+			description
+				.replaceAll("&", "&amp;")
+				.replaceAll("<", "&lt;")
+				.replaceAll(">", "&gt;"),
+		);
+		assert.ok(body.includes(`<title>${escapedName} · ${title}</title>`), path);
+		assert.ok(
+			body.includes(
+				`<meta name="description" content="${escapedDescription}">`,
+			),
+			path,
+		);
+		assert.ok(
+			body.includes(
+				`<meta property="og:title" content="${escapedName} · ${title}">`,
+			),
+			path,
+		);
+		assert.ok(
+			body.includes(
+				`<meta property="og:description" content="${escapedDescription}">`,
+			),
+			path,
+		);
+		assert.ok(
+			body.includes('<meta property="og:type" content="website">'),
+			path,
+		);
+		assert.ok(
+			body.includes(
+				'<meta property="og:image" content="https://assets.example.test/share.png?format=png&amp;size=large">',
+			),
+			path,
+		);
+		const data = /<script type="application\/ld\+json">([^<]+)<\/script>/.exec(
+			body,
+		)?.[1];
+		assert.ok(data, path);
+		assert.deepEqual(JSON.parse(data), {
+			"@context": "https://schema.org",
+			"@type": "RealEstateAgent",
+			name: brokerage,
+			description,
+		});
+		assert.doesNotMatch(body, /<script>example\(\)<\/script>/);
+	}
+	const neutral = await (
+		await send("/", {}, { ...env, MARKETING_HUB_LINKS: "aud0001" })
+	).text();
+	assert.match(neutral, /<title>How we can help<\/title>/);
+	assert.match(
+		neutral,
+		/<meta name="description" content="Explore lease and site resources for healthcare practices\.">/,
+	);
+	assert.doesNotMatch(neutral, /application\/ld\+json|og:image/);
+});
+
+test("configured advisor details and partner copy stay adjacent and escaped", async () => {
+	const bindings = brokered({
+		MARKETING_INQUIRY_BROKERAGE: "Demo Brokerage",
+		MARKETING_INQUIRY_ADVISOR: 'Demo Advisor "Example"',
+		MARKETING_ADVISOR_NOTE: "Credentials & <territory>",
+		MARKETING_INQUIRY_CONTACT: "advisor@example.com <direct>",
+		MARKETING_ADVISOR_PHOTO_URL:
+			"https://portraits.example.test:8443/advisor.jpg",
+		MARKETING_HUB_LINKS: "aud0001",
+		MARKETING_HUB_PARTNER_NOTE: "Request a review & bring your <questions>.",
+	});
+	for (const path of ["/", "/inquire/aud0001", "/inquire/aud0001/thanks"]) {
+		const response = await send(path, {}, bindings);
+		const body = await response.text();
+		const header = /<header>(.*?)<\/header>/.exec(body)?.[1] ?? "";
+		assert.match(
+			header,
+			/<img class="advisor-photo" src="https:\/\/portraits\.example\.test:8443\/advisor\.jpg" alt="Demo Advisor &quot;Example&quot;" width="56" height="56" loading="eager">/,
+		);
+		assert.match(
+			header,
+			/<p class="brokerage">Demo Brokerage<\/p><p class="advisor">Demo Advisor &quot;Example&quot;<\/p><p class="advisor-note">Credentials &amp; &lt;territory&gt;<\/p><p class="advisor-contact" id="advisor-contact">advisor@example\.com &lt;direct&gt;<\/p>/,
+		);
+		assert.match(
+			response.headers.get("content-security-policy") ?? "",
+			/; img-src https:\/\/portraits\.example\.test:8443;/,
+		);
+		assertBrokerageLargest(body);
+	}
+	const hub = await (await send("/", {}, bindings)).text();
+	assert.match(hub, /Request a review &amp; bring your &lt;questions&gt;\./);
+	assert.match(hub, /href="#advisor-contact">Contact the advisor<\/a>/);
+
+	for (const invalid of [
+		"javascript:void(0)",
+		"http://assets.example.test/avatar.jpg",
+		"https://",
+		"https://user:pass@assets.example.test/avatar.jpg",
+		"https://assets.example.test;img-src/avatar.jpg",
+	]) {
+		const response = await send(
+			"/inquire/aud0001",
+			{},
+			{
+				...bindings,
+				MARKETING_ADVISOR_PHOTO_URL: invalid,
+				MARKETING_OG_IMAGE_URL: invalid,
+			},
+		);
+		assert.equal(response.status, 200);
+		assert.doesNotMatch(
+			response.headers.get("content-security-policy") ?? "",
+			/img-src/,
+		);
+		assert.doesNotMatch(await response.text(), /<img\b|og:image/);
+	}
+	const neutral = await (
+		await send(
+			"/inquire/aud0001",
+			{},
+			{ ...bindings, MARKETING_INQUIRY_BROKERAGE: undefined },
+		)
+	).text();
+	assert.doesNotMatch(
+		neutral,
+		/Demo Advisor|advisor@example\.com|class="advisor-note"|<img\b|application\/ld\+json/,
 	);
 });
 
@@ -1004,10 +1165,24 @@ test("the checklist form asks for five fields and an optional brief opt-in", asy
 
 test("only the checklist thanks page offers an HTTPS download", async () => {
 	const url = "https://assets.example.test/checklist.pdf?edition=1&lang=en";
-	const configured = brokered({ MARKETING_CHECKLIST_URL: url });
+	const configured = brokered({
+		MARKETING_CHECKLIST_URL: url,
+		MARKETING_HUB_LINKS: "list001",
+	});
+	const ask =
+		"Enter your email to download the pre-signing lease and site checklist immediately.";
+	const hub = await (await send("/", {}, configured)).text();
+	assert.match(
+		hub,
+		/href="\/inquire\/list001"><h2>Healthcare lease and site checklist<\/h2>/,
+	);
+	assert.ok(hub.includes(`<p>${ask}</p>`));
+	const form = await (await send("/inquire/list001", {}, configured)).text();
+	assert.ok(form.includes(`<p class="ask">${ask}</p>`));
 	const response = await send("/inquire/list001/thanks", {}, configured);
 	assert.equal(response.status, 200);
 	const body = await response.text();
+	assert.ok(body.includes(`<meta name="description" content="${ask}">`));
 	assert.match(
 		body,
 		/<a class="primary" href="https:\/\/assets\.example\.test\/checklist\.pdf\?edition=1&amp;lang=en" target="_blank" rel="noopener noreferrer">Download the checklist \(PDF\)<\/a>/,
@@ -1033,6 +1208,13 @@ test("only the checklist thanks page offers an HTTPS download", async () => {
 		assert.equal(fallback.status, 200);
 		assert.doesNotMatch(await fallback.text(), /Download the checklist/);
 	}
+	const emailHub = await (
+		await send("/", {}, { ...configured, MARKETING_CHECKLIST_URL: undefined })
+	).text();
+	assert.match(
+		emailHub,
+		/we&#39;ll email the pre-signing lease and site checklist/,
+	);
 });
 
 async function blockedOn(key: string, run: () => Promise<Response>[]) {

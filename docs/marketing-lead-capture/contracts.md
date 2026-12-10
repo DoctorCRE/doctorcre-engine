@@ -17,9 +17,14 @@ Wire shapes for every route and binding this drawing adds or changes. Tests asse
 | `MARKETING_INQUIRY_DISCLOSURE`                           | Engine var, optional                         | Brokerage disclosure                                                               | Above **Send**, and in the thanks and hub footers.         |
 | `MARKETING_HUB_INTRO` | Engine secret, optional | Hub positioning sentence | Shown below the hub heading. |
 | `MARKETING_CHECKLIST_URL` | Engine secret, optional | Absolute HTTPS URL of the hosted PDF | Shown on the checklist thanks page. |
+| `MARKETING_OG_IMAGE_URL` | Engine binding, optional | Absolute HTTPS URL of a sharing image | Sets the Open Graph image. |
+| `MARKETING_INQUIRY_CONTACT` | Engine binding, optional | Public advisor contact line | Shown alongside the configured brokerage. |
+| `MARKETING_ADVISOR_NOTE` | Engine binding, optional | Public credentials or territory | Shown below the displayed advisor name. |
+| `MARKETING_ADVISOR_PHOTO_URL` | Engine binding, optional | Absolute HTTPS URL of a public portrait | Shown beside the named advisor and brokerage. |
+| `MARKETING_HUB_PARTNER_NOTE` | Engine binding, optional | Public referral partner invitation | Used in the hub partner section. |
 | `MARKETING_HUB_LINKS`                                    | Engine var, optional                         | Comma-separated tracked-link codes                                                 | The hub's cards, in this order (`GET /`).                  |
 
-No value of any secret appears in this repository, a log line, a response or a database row.
+Keep binding values out of the repository. Public presentation bindings appear in the page response. Form credentials stay server-side.
 
 ## Offer link input (MI-1)
 
@@ -43,7 +48,11 @@ Served on `MARKETING_INQUIRY_ORIGIN`. `HEAD` answers the same headers without a 
 | No configured code names a link with an active offer | `404` plain page                                        |
 | Otherwise                                            | `200` the hub, with no form and no cookie               |
 
-The hub reads, in one read-only transaction, each configured link with its active offer, and shows one card per offer in configured order. Each card links to `/inquire/<code>` and shows the offer `label` and `ask`. Unknown, offer-less and inactive codes are skipped. A successful hub GET adds one view with bot classification. The response does not wait for this write.
+The hub reads, in one read-only transaction, each configured link with its active offer, and shows one card per offer in configured order. Each card links to `/inquire/<code>`. With a configured PDF URL, the checklist card promises immediate download. The referral partner section links to available lease math and site reviews and points to the advisor contact line when displayed. Unknown, offer-less and inactive codes are skipped. A successful hub GET adds one view with bot classification. The response does not wait for this write.
+
+## Public page metadata
+
+The hub, inquiry forms and thanks pages include a title, description and Open Graph metadata. Branding prefixes the hub title and offer titles when a brokerage name is configured. The hub description uses the configured introduction or neutral fallback. Offer descriptions match the public ask, including instant download copy for the checklist. A valid sharing image adds `og:image`. A configured brokerage adds a `RealEstateAgent` JSON-LD record with the same description.
 
 ## GET /inquire/:code (MI-4)
 
@@ -60,7 +69,7 @@ The form page shows the offer `label` as its heading, followed by the offer's `a
 
 Form cookie: `__Host-inquiry_form`, sealed with `INQUIRY_FORM_SECRET` (the portal's `sealCookie` format), `{ nonce, submission_id, code }`, `Max-Age=1800`, `Path=/`, `Secure`, `HttpOnly`, `SameSite=Strict`. `submission_id` is a fresh UUID v4 and becomes `marketing_inquiry.id`.
 
-Headers on every response: `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, and `Content-Security-Policy: default-src 'none'; script-src https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; style-src 'nonce-<per-response>'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`.
+Headers on every response: `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, and `Content-Security-Policy: default-src 'none'; script-src https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; style-src 'nonce-<per-response>'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`. Pages with a displayed portrait also allow its HTTPS origin in `img-src`.
 
 ## POST /inquire/:code (MI-5, MI-6)
 
