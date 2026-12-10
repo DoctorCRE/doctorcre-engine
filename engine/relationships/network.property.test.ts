@@ -104,3 +104,64 @@ test("unresolved referrals do not dilute the win rate of decided referrals", () 
 		options,
 	);
 });
+
+test("recording a connection again never changes the drawn graph", () => {
+	const people = ["party:a", "party:b", "party:c"];
+	const person = fc.constantFrom(...people);
+	const edge = fc.record(
+		{
+			id: fc.integer({ min: 0, max: 99 }).map((n) => `link:${n}`),
+			from: person,
+			to: person,
+			via: fc.option(person, { nil: null }),
+			kind: fc.constantFrom(
+				"knows",
+				"works_with",
+				"can_introduce",
+				"introduced",
+			),
+			when: fc.option(fc.constantFrom("2026-01-01", "2026-01-02"), {
+				nil: null,
+			}),
+			detail: fc.option(fc.constantFrom("Met at an event", "Knows them well"), {
+				nil: null,
+			}),
+			summary: fc.option(fc.constantFrom("Met", "Knows them"), { nil: null }),
+		},
+		{ noNullPrototype: true },
+	);
+	fc.assert(
+		fc.property(
+			fc.uniqueArray(edge, { selector: ({ id }) => id, maxLength: 12 }),
+			fc.array(fc.tuple(fc.nat(), fc.boolean()), { maxLength: 12 }),
+			(edges, copies) => {
+				const again = copies.flatMap(([n, reverse]) => {
+					const original = edges[n % Math.max(edges.length, 1)];
+					if (!original) return [];
+					const flip =
+						reverse && ["knows", "works_with"].includes(original.kind);
+					return [
+						{
+							...original,
+							id: `zz:${n}`,
+							from: flip ? original.to : original.from,
+							to: flip ? original.from : original.to,
+						},
+					];
+				});
+				const project = (links: RelationshipEdge[]) =>
+					projectNetwork(
+						{ nodes: people.map(contact), edges: links, referrals: [] },
+						observed,
+					);
+				const { edges: drawn, suggestions } = project(edges);
+				assert.deepEqual(project([...edges, ...again]).edges, drawn);
+				assert.deepEqual(
+					project([...again, ...edges]).suggestions,
+					suggestions,
+				);
+			},
+		),
+		options,
+	);
+});

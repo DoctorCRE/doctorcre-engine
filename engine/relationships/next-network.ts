@@ -45,6 +45,10 @@ export async function readNextNetwork(db: Transaction<DB>) {
 				string_agg(distinct summary, ', ' order by summary) as summary,
 				string_agg(distinct detail, chr(10) order by detail) as detail
 			from credits group by party_id, deal_id, kind
+		), vendor_types as (
+			select distinct on (cr.party_id) cr.party_id, r.label
+			from party_role cr join role r on r.slug = cr.role
+			where r.category_of = 'vendor' order by cr.party_id, r.slug
 		), active_companies as (
 			select distinct on (pc.person_id) pc.person_id, company.name
 			from party_company pc join parties company on company.id = pc.company_id
@@ -107,12 +111,14 @@ export async function readNextNetwork(db: Transaction<DB>) {
 				'contact_state', case when held.party_id is null then 'active'
 					when held.until_date is null then 'do_not_contact' else 'paused' end,
 				'contact_state_until', held.until_date,
-				'restricted', v.disposition is not distinct from 'avoid') as item
+				'restricted', v.disposition is not distinct from 'avoid',
+				'vendor_type', vendor_type.label) as item
 			from parties p
 			left join active_companies company on company.person_id = p.id
 			left join copied_refs refs on refs.party_id = p.id
 			left join copied_notes notes on notes.party_id = p.id
 			left join party_role v on v.party_id = p.id and v.role = 'vendor'
+			left join vendor_types vendor_type on vendor_type.party_id = v.party_id
 			left join party_role cr on cr.party_id = p.id and cr.role = 'client'
 			left join client c on c.party_id = cr.party_id
 			left join client_vertical cv on cv.party_id = p.id
