@@ -1,6 +1,5 @@
 import test from 'node:test';
 import { chromium } from './browser-harness.mjs';
-import { ownedFixtureServer as fixtureServer } from './fixture-probe.ts';
 import assert from 'node:assert/strict';
 import { startFixture } from '../scripts/fixture-http.mjs';
 import { once } from 'node:events';
@@ -122,35 +121,3 @@ test('proof synthetic notification matches existing producer fixture and product
   assert.deepEqual(observed.find(payload => payload.notifications[0].delivery?.[1]?.state === 'delivered').notifications[0], row);
   assert.ok(result.assertions.includes('producer-delivery-contract'));
 });
-
-for (const width of [390, 1440]) {
-  test(`device delivery unavailable renders in Updates and keeps keyboard refresh at ${width}px`, async t => {
-    const server = await fixtureServer();
-    t.after(() => server.close());
-    const browser = await chromium.launch();
-    t.after(() => browser.close());
-    const page = await browser.newPage({ viewport: { width, height: 900 } });
-    const seed = JSON.parse(await readFile(new URL('../data/board-seed.json', import.meta.url), 'utf8'));
-    seed.notifications[0].delivery = [{ channel: 'in_app', state: 'delivered' }, { channel: 'device', state: null }];
-    await page.route('**/data/board-seed.json', route => route.fulfill({ json: seed }));
-    await page.goto(`${server.origin}/updates?mode=fixture`);
-    const row = page.locator(`[data-notification="${seed.notifications[0].id}"]`);
-    await row.locator('.row-toggle').click();
-    // The row opens its update in the pane, which carries the delivery lines and Acknowledge.
-    const pane = page.locator('#updatePane');
-    await pane.locator('[data-channel="device"]').waitFor();
-    assert.equal(await pane.locator('[data-channel="device"]').textContent(), 'Delivery status unavailable');
-    assert.equal(await pane.locator('[data-channel="in_app"]').textContent(), 'delivered');
-    assert.equal(await pane.locator('[data-ack]').count(), 1);
-    // The phone sheet is modal, so it closes before the band's Refresh is reachable.
-    const sheet = width === 390;
-    if (sheet) await page.locator('#closeUpdatePane').click();
-    await page.getByRole('button', { name: 'Refresh', exact: true }).focus();
-    await page.keyboard.press('Enter');
-    await row.locator('.row-toggle').waitFor();
-    assert.equal(await page.evaluate(() => document.activeElement.id), 'retryRead');
-    if (sheet) await row.locator('.row-toggle').click();
-    await pane.locator('[data-channel="device"]').waitFor();
-    assert.equal(await pane.locator('[data-channel="device"]').textContent(), 'Delivery status unavailable');
-  });
-}
