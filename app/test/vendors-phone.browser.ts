@@ -157,3 +157,49 @@ test("a vendor's record follows the screen spec's order and ends with Where", as
   await page.locator("#recordPanel").waitFor({ state: "hidden" });
   assert.equal(new URL(page.url()).searchParams.has("record"), false);
 });
+
+test("multi-select stage chips filter rows and the vendor pane shows labeled actions and inline Ask Doc", async (t) => {
+  const roster = vendorRoster();
+  const page = await openVendors(t, roster);
+  const rows = page.locator(".record-row");
+  const totalCount = await rows.count();
+  assert.ok(totalCount > 0, "category loads vendor rows");
+
+  await page.locator('#vendorScope button[data-stage="core"]').click();
+  await page.locator('#vendorScope button[data-stage="established"]').click();
+  await page.waitForURL((url) => url.searchParams.get("relationship") === "core,established");
+  const filteredStages = await rows.locator('[data-fact="Relationship"] .fact-value').allTextContents();
+  assert.ok(filteredStages.length > 0 && filteredStages.length < totalCount, "stage chips narrow the list");
+  assert.equal(
+    filteredStages.every((stage) => stage === "Core" || stage === "Established"),
+    true,
+    `only Core and Established rows show: ${filteredStages.join(", ")}`,
+  );
+
+  await page.locator('#vendorScope button[data-stage=""]').click();
+  await page.waitForURL((url) => !url.searchParams.has("relationship"));
+  assert.equal(await rows.count(), totalCount, "All stages restores every row in the category");
+
+  const vendor = roster.rows.find((row) => row.categories[0]?.slug === "banker");
+  assert.ok(vendor);
+  await rows.filter({ hasText: vendor.name }).first().click();
+  const panel = page.locator("#recordPanel");
+  await panel.locator("#recordTitle").waitFor();
+
+  assert.equal(await panel.locator("#recordTabs").isVisible(), false, "Details/Doc toggle is hidden on Vendors");
+  const band = panel.locator(".v2-pane-band");
+  const bandText = ((await band.textContent()) ?? "").replace(/\s+/g, " ").trim();
+  for (const label of ["Open", "Actions", "Quick add"]) {
+    assert.ok(bandText.includes(label), `panel header labels include ${label}: ${bandText}`);
+    assert.equal(await band.getByText(label, { exact: false }).first().isVisible(), true, `${label} is visible`);
+  }
+
+  const question = panel.locator("#vendorAskDocQuestion");
+  await question.waitFor();
+  const initialPrompt = await question.inputValue();
+  assert.ok(initialPrompt.includes(vendor.name), `inline Ask Doc prompt names ${vendor.name}: ${initialPrompt}`);
+  await panel.locator('form[data-ask-doc] button[type="submit"]').click();
+  await page.waitForURL((url) => url.pathname === "/doc-chats" && url.hash.includes("question="));
+  const hashQuestion = new URLSearchParams(new URL(page.url()).hash.slice(1)).get("question");
+  assert.equal(hashQuestion, initialPrompt);
+});
