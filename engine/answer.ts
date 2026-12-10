@@ -121,6 +121,9 @@ const HINTS = {
 	invoice_not_unpaid: "Choose an invoiced payment that is still unpaid.",
 	invoice_already_paid:
 		"This invoice cannot be undone because its payment was marked paid.",
+	receipt_needs_review: "Review this receipt before recording the payment.",
+	receipt_target_changed:
+		"Read the receipt's current payment match before applying it again.",
 	payment_date_out_of_range: "Use a date from the invoice date through today.",
 	invalid_range: "Use a `to` on or after `from`, at most 42 days in all.",
 	old_system_required:
