@@ -738,10 +738,10 @@ test("Deal Detail reads saved contacts, actual visits, targets, and current stat
 			target_move_in_on: "2025-06-01",
 			estimated_fee: 1234.56,
 		},
-		stand_summary: `The deal is in the Negotiating phase with 1 open offer and 1 open next step. Next step is Review proposal ${id(923)}.`,
+		stand_summary: `The deal is in the Negotiating phase with 1 open offer and 1 open next step. Since 2025-01-16, Example Contact made an offer, sender@example.test emailed about Example update, and the team toured 100 Example Way. Next step is Review proposal ${id(923)}, and the next deadline is Due diligence on 2025-02-01.`,
 		deal_summary: {
 			headline: "Negotiating · Open offer from Example Contact",
-			narrative: `The deal is in the Negotiating phase with 1 open offer and 1 open next step. Next step is Review proposal ${id(923)}.`,
+			narrative: `The deal is in the Negotiating phase with 1 open offer and 1 open next step. Since 2025-01-16, Example Contact made an offer, sender@example.test emailed about Example update, and the team toured 100 Example Way. Next step is Review proposal ${id(923)}, and the next deadline is Due diligence on 2025-02-01.`,
 			waiting_on: null,
 			open_issues: [
 				"A critical date is within 7 days or past and not done.",
@@ -778,6 +778,8 @@ test("Deal Detail summarizes the deal and tags who wrote each note", async (t) =
 		insert into deal_phase_change (deal_id, happened_at, phase) values ('${deal}', '2025-03-01T18:00Z', 'touring');
 		insert into next_step (deal_id, what, owner_party_id, due_on) values ('${deal}', 'Example send the tour list', '${owner}', '2999-01-01');
 		${note(importedNote, "2025-03-02T18:00Z", "Example imported note")}
+		${note(id(936), "2025-03-02T19:00Z", "Links from matched email\nlisting: https://example.test/one")}
+		${note(id(937), "2025-03-02T20:00Z", "Links from matched email\nlisting: https://example.test/two")}
 		set local engine.job = 'agent';
 		${note(agentNote, "2025-03-03T18:00Z", "Example agent note")}
 		set local engine.job = 'mail_capture';
@@ -799,11 +801,39 @@ test("Deal Detail summarizes the deal and tags who wrote each note", async (t) =
 			{ id: partnerNote, origin: "partner" },
 			{ id: systemNote, origin: "system" },
 			{ id: agentNote, origin: "ai_import" },
+			{ id: id(937), origin: "ai_import" },
+			{ id: id(936), origin: "ai_import" },
 			{ id: importedNote, origin: "ai_import" },
 		],
 	);
+	assert.deepEqual(
+		page.note_digests.map(({ text, count, source_note_ids }) => ({
+			text,
+			count,
+			source_note_ids,
+		})),
+		[
+			{
+				text: "Example partner note",
+				count: 1,
+				source_note_ids: [partnerNote],
+			},
+			{ text: "Example filing note", count: 1, source_note_ids: [systemNote] },
+			{ text: "Example agent note", count: 1, source_note_ids: [agentNote] },
+			{
+				text: "Links from matched email (2 notes)",
+				count: 2,
+				source_note_ids: [id(937), id(936)],
+			},
+			{
+				text: "Example imported note",
+				count: 1,
+				source_note_ids: [importedNote],
+			},
+		],
+	);
 	const narrative =
-		"The deal is in the Touring phase with 1 open next step. Next step is Example send the tour list, due 2999-01-01.";
+		"The deal is in the Touring phase with 1 open next step. On 2025-03-05, Dell noted that Example partner note. Next step is Example send the tour list, due 2999-01-01.";
 	assert.partialDeepStrictEqual(page, {
 		stand_summary: narrative,
 		deal_summary: {
@@ -862,11 +892,20 @@ test("the deal summary shows each partner only their own mailbox follow-ups", as
 			(tx) => readNextDealPage(tx, deal, userId),
 		);
 		assert.ok(!("error" in page));
-		return JSON.stringify([page.deal_summary, page.stand_summary]);
+		return JSON.stringify([
+			page.deal_summary,
+			page.stand_summary,
+			page.note_digests,
+		]);
 	};
-	const leaks = /Example private counter for the broker|Example Unfiled Sender/;
+	const leaks =
+		/Example private counter for the broker|Example Unfiled Sender|Example private summary/;
 	const own = await summaryOf("joe", joe);
 	assert.match(own, /Example private counter for the broker/);
+	assert.match(
+		own,
+		/Example Private Broker wrote that Example private summary/,
+	);
 	assert.match(own, /Example Unfiled Sender/);
 	assert.doesNotMatch(await summaryOf("dell", dell), leaks);
 	const detail = await nextPartnerRead(
@@ -877,7 +916,7 @@ test("the deal summary shows each partner only their own mailbox follow-ups", as
 	assert.ok(!("error" in detail));
 	assert.doesNotMatch(
 		JSON.stringify([detail.deal_summary, detail.stand_summary]),
-		leaks,
+		/Example private counter for the broker|Example Unfiled Sender/,
 	);
 });
 
