@@ -81,6 +81,44 @@ function nativeShards(files, timings) {
 		}));
 }
 
+function balanceByWallTime(files, timings, count, workers) {
+	const weights = fileWeights(files.toSorted(), timings).sort(
+		(a, b) => b.ms - a.ms,
+	);
+	const buckets = Array.from({ length: count }, () => ({
+		files: [],
+		total: 0,
+	}));
+	for (const { file, ms } of weights) {
+		let best = buckets[0];
+		let bestWall = Number.POSITIVE_INFINITY;
+		for (const bucket of buckets) {
+			const wall = queuedWallMilliseconds(
+				[...bucket.files, file].toSorted(),
+				timings,
+				workers,
+			);
+			if (wall < bestWall || (wall === bestWall && bucket.total < best.total)) {
+				best = bucket;
+				bestWall = wall;
+			}
+		}
+		best.files.push(file);
+		best.total += ms;
+	}
+	return buckets
+		.filter(({ files }) => files.length)
+		.map(({ files }) => ({
+			files,
+			// e2e queues file-target units in collection order.
+			wallMilliseconds: queuedWallMilliseconds(
+				files.toSorted(),
+				timings,
+				workers,
+			),
+		}));
+}
+
 function regressionShards(files, timings) {
 	const jobs = regressionTargets.flatMap(({ name: target, width }) => {
 		const samples = timings[target];
@@ -98,20 +136,15 @@ function regressionShards(files, timings) {
 			Object.entries(samples).filter(([, sample]) => !Array.isArray(sample)),
 		);
 		const bucketCount = Math.min(
-			width === 390 ? 2 : 5,
+			width === 390 ? 2 : 4,
 			Math.ceil(wholeFiles.length / regressionWorkers),
 		);
-		const buckets = balance(wholeFiles, wholeFileTimings, bucketCount)
-			.filter(({ files }) => files.length)
-			.map(({ files }) => ({
-				files,
-				// e2e queues file-target units in collection order.
-				wallMilliseconds: queuedWallMilliseconds(
-					files.toSorted(),
-					wholeFileTimings,
-					regressionWorkers,
-				),
-			}));
+		const buckets = balanceByWallTime(
+			wholeFiles,
+			wholeFileTimings,
+			bucketCount,
+			regressionWorkers,
+		);
 		return [...slices, ...buckets].map((job) => ({ ...job, target }));
 	});
 	return jobs.map((job, index) => ({
