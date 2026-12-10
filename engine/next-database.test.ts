@@ -8,6 +8,7 @@ import {
 	dropTestDatabase,
 	testDatabaseName,
 } from "../scripts/test-database.ts";
+import { copyTest, readSchema } from "./test-copy.ts";
 
 const id = (n: number) =>
 	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -9840,6 +9841,67 @@ const INVOICE_REFUSALS: Case[] = [
 
 test("invoice evidence and guarded application obey rules 92 to 95", async () => {
 	for (const testCase of INVOICE_REFUSALS) await assertRefusal(db, testCase);
+});
+
+test("invoice names normalize each Unicode dash, case, and whitespace", async () => {
+	const { rows } = await db.query(
+		"select invoice_name($1) as name, invoice_name(null) as missing",
+		["  EXAMPLE\t A‐B‑C‒D–E—F―G−H-I  "],
+	);
+	assert.deepEqual(rows, [
+		{ name: "example a-b-c-d-e-f-g-h-i", missing: null },
+	]);
+});
+
+test("invoice email finds its payment through dash variants in deal, client, and address", async () => {
+	await rolledBack(async () => {
+		const deal_name = "Example Dental - Lease";
+		await db.query(`${INVOICE_SETUP};
+			update deal set name = 'Example Dental – Lease' where id = '${DEAL}';
+			update party set name = 'Example–Dental Group' where id = '${CLIENT}';
+			update property set address = '100—102 Example Way' where id = '${PROPERTY}';
+			${invoiceEmail({ deal_name, client_name: "Example-Dental Group" })};
+			${resendEmail({ deal_name, client_name: null, property_address: "100-102 Example Way" })}`);
+		const { rows } = await db.query(
+			`select i.id, target.deal_id, target.payment_id from invoice_email i
+			cross join lateral invoice_email_target(i) target
+			where i.id in ($1, $2) order by i.id`,
+			[INVOICE, RESEND],
+		);
+		assert.deepEqual(rows, [
+			{ id: INVOICE, deal_id: DEAL, payment_id: INVOICE_PAYMENT },
+			{ id: RESEND, deal_id: DEAL, payment_id: INVOICE_PAYMENT },
+		]);
+	});
+});
+
+test("the invoice dash migration upgrades an existing routine and preserves its grants on replay", async (t) => {
+	const legacy = copyTest();
+	await legacy.setup();
+	t.after(legacy.cleanup);
+	await legacy.db.query(`create or replace function invoice_name(value text) returns text
+		language sql immutable return lower(regexp_replace(btrim(value), '\\s+', ' ', 'g'))`);
+	const state = `select invoice_name(' Example–Site ') as name, p.proacl::text as acl,
+		has_function_privilege('engine', p.oid, 'execute') as engine,
+		has_function_privilege('engine_reader', p.oid, 'execute') as engine_reader,
+		has_function_privilege('public', p.oid, 'execute') as public
+		from pg_proc p where p.oid = 'invoice_name(text)'::regprocedure`;
+	const [before] = (await legacy.db.query(state)).rows;
+	assert.partialDeepStrictEqual(before, {
+		name: "example–site",
+		engine: true,
+		engine_reader: true,
+		public: false,
+	});
+	const migration = await readSchema("normalize-invoice-name-dashes.sql");
+	for (const run of [1, 2]) {
+		await legacy.db.query(migration);
+		assert.deepEqual(
+			(await legacy.db.query(state)).rows,
+			[{ ...before, name: "example-site" }],
+			`migration run ${run}`,
+		);
+	}
 });
 
 test("a trusted invoice closes its deal, dates one payment once, and a user undoes it", async () => {
