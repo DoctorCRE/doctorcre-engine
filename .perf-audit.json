@@ -49,18 +49,18 @@
 				],
 				"routes": {
 					"today": {
-						"maxDriverCalls": 15,
-						"maxGzipBytes": 1802,
+						"maxDriverCalls": 14,
+						"maxGzipBytes": 385,
 						"requireJitOff": true,
-						"maxSharedBuffers": 58,
-						"maxSubplanLoops": 18
+						"maxSharedBuffers": 12,
+						"maxSubplanLoops": 2
 					},
 					"inbox": {
 						"maxDriverCalls": 17,
-						"maxGzipBytes": 12654,
+						"maxGzipBytes": 11478,
 						"requireJitOff": true,
-						"maxSharedBuffers": 6562,
-						"maxSubplanLoops": 125
+						"maxSharedBuffers": 3910,
+						"maxSubplanLoops": 63
 					}
 				}
 			},
@@ -75,7 +75,7 @@
 						"maxDriverCalls": 9,
 						"maxGzipBytes": 10539,
 						"requireJitOff": true,
-						"maxSharedBuffers": 10744,
+						"maxSharedBuffers": 1544,
 						"maxSubplanLoops": 1
 					},
 					"count": {
@@ -105,8 +105,8 @@
 						"maxDriverCalls": 9,
 						"maxGzipBytes": 4644,
 						"requireJitOff": true,
-						"maxSharedBuffers": 4152,
-						"maxSubplanLoops": 125
+						"maxSharedBuffers": 3816,
+						"maxSubplanLoops": 12
 					}
 				}
 			},
@@ -123,13 +123,13 @@
 						"maxGzipBytes": 2048,
 						"requireJitOff": true,
 						"maxSharedBuffers": 464,
-						"maxSubplanLoops": 32
+						"maxSubplanLoops": 2
 					},
 					"detail": {
 						"maxDriverCalls": 8,
 						"maxGzipBytes": 914,
 						"requireJitOff": true,
-						"maxSharedBuffers": 468,
+						"maxSharedBuffers": 72,
 						"maxSubplanLoops": 1
 					}
 				}
@@ -145,11 +145,11 @@
 						"maxDriverCalls": 9,
 						"maxGzipBytes": 14945,
 						"requireJitOff": true,
-						"maxSharedBuffers": 1002,
-						"maxSubplanLoops": 125
+						"maxSharedBuffers": 208,
+						"maxSubplanLoops": 2
 					},
 					"detail": {
-						"maxDriverCalls": 13,
+						"maxDriverCalls": 12,
 						"maxGzipBytes": 1873,
 						"requireJitOff": true,
 						"maxSharedBuffers": 142,
@@ -168,15 +168,15 @@
 						"maxDriverCalls": 10,
 						"maxGzipBytes": 2224,
 						"requireJitOff": true,
-						"maxSharedBuffers": 584,
-						"maxSubplanLoops": 32
+						"maxSharedBuffers": 344,
+						"maxSubplanLoops": 2
 					},
 					"summary": {
 						"maxDriverCalls": 9,
 						"maxGzipBytes": 198,
 						"requireJitOff": true,
-						"maxSharedBuffers": 94,
-						"maxSubplanLoops": 75
+						"maxSharedBuffers": 82,
+						"maxSubplanLoops": 2
 					}
 				}
 			},
@@ -193,14 +193,14 @@
 						"maxDriverCalls": 11,
 						"maxGzipBytes": 2045,
 						"requireJitOff": true,
-						"maxSharedBuffers": 448,
-						"maxSubplanLoops": 13
+						"maxSharedBuffers": 46,
+						"maxSubplanLoops": 2
 					},
 					"critical-dates": {
 						"maxDriverCalls": 12,
 						"maxGzipBytes": 21064,
 						"requireJitOff": true,
-						"maxSharedBuffers": 812,
+						"maxSharedBuffers": 32,
 						"maxSubplanLoops": 1
 					}
 				}
