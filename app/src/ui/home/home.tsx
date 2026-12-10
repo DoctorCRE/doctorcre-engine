@@ -12,13 +12,14 @@ import {
 } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Link, Route, Routes, useLocation, useNavigate, useParams } from "react-router";
-import type { HomeQuietFollowUp } from "../../../../shared/home.ts";
+import type { HomeQuietFollowUp, MeetingPrepBrief } from "../../../../shared/home.ts";
 import { showToast } from "../../../js/toast.js";
 import { TOUCH_LAYOUT } from "../../../js/touch-layout.js";
 import type { DocLinkRequest } from "../doc-link";
 import { reportAppFailure } from "../failure-report.ts";
 import { blocksShortcut } from "../keyboard-input.ts";
 import { mountLiveRefresh } from "../live-channel";
+import { formatClock } from "../primitives/formatters.ts";
 import { icon } from "../primitives/icons.ts";
 import type { mountRecordPanel } from "../record-panel";
 import { SendOutcomeBadge } from "../send-outcome-badge";
@@ -71,6 +72,7 @@ import {
   taskCommand,
 } from "./inbox";
 import { LeadBoardSnapshot } from "./lead-snapshot.tsx";
+import { MeetingPrepDetails } from "./meeting-prep.tsx";
 import { MeetingReview, readMeetings, useMeetingOutcomes } from "./meetings";
 import { MoveFocus } from "./move-focus.tsx";
 import { type HomeMove, type MoveFilter, moveGroups, moveMatches, queueMoves } from "./move-queue.ts";
@@ -117,6 +119,9 @@ const liveTileKeys = [
 ] as const;
 const EMPTY_ITEMS: readonly InboxItem[] = [];
 const EMPTY_QUIET: readonly HomeQuietFollowUp[] = [];
+const EMPTY_PREPS: readonly MeetingPrepBrief[] = [];
+const snapshotPreps = (snapshot: InboxSnapshot | undefined) =>
+  snapshot && "meeting_preps" in snapshot ? snapshot.meeting_preps : EMPTY_PREPS;
 const UNDO_MS = 5_000;
 const cardDate = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", dateStyle: "medium" });
 const thisYearDate = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric" });
@@ -490,6 +495,27 @@ function quietRecord({ quiet, due, group }: Extract<HomeMove, { kind: "quiet" }>
 
 function moveRecord(move: HomeMove) {
   if (move.kind === "quiet") return quietRecord(move);
+  if (move.kind === "prep") {
+    const { prep } = move;
+    const start = formatClock(new Date(prep.start_at));
+    const end = formatClock(new Date(prep.end_at));
+    const attendees = prep.attendees
+      .map(({ name, email, role }) => `${name ?? email}${role === "organizer" ? " (organizer)" : ""}`)
+      .join(", ");
+    const facts = [
+      { label: "Meeting", value: `${prep.day_label} · ${start}–${end}` },
+      { label: "Location", value: prep.location },
+      { label: "Deal", value: prep.deal_name },
+      { label: "Client", value: prep.client_name },
+      { label: "Phase", value: prep.phase },
+      { label: "Attendees", value: attendees },
+    ].flatMap(({ label, value }) => (value ? [{ label, value }] : []));
+    return {
+      facts,
+      openHref: `/deals?deal=${encodeURIComponent(prep.deal_id)}`,
+      docScope: { kind: "deal" as const, id: prep.deal_id },
+    };
+  }
   const item = move.kind === "item" ? move.item : null;
   const dates = move.kind === "date" ? move.date.day : item?.due_on;
   const exact = item && (item.knowledgeReviewUrl ?? recordRoutes.checklist(item) ?? recordRoutes.source(item));
@@ -626,6 +652,7 @@ function Inbox({
   }, []);
   const meetingOutcomes = useMeetingOutcomes(meetings.data, meetingDay, handledMeetings);
   const quietFollowUps = (query.data && "quiet_follow_ups" in query.data && query.data.quiet_follow_ups) || EMPTY_QUIET;
+  const meetingPreps = snapshotPreps(query.data);
   const queueKnown = !query.isPending && !query.isError && !meetings.isPending && !meetings.isError;
   const scheduleModalRows = useMeetingRows(meetings.data, scheduleDay);
   useEffect(() => {
@@ -691,11 +718,18 @@ function Inbox({
       setReviewing(null);
       return null;
     }
-    const rows = dashboardCards(cache.getQueryData<Snapshot>(queryKey)?.items ?? [], meetingDay);
+    const snapshot = cache.getQueryData<InboxSnapshot>(queryKey);
+    const rows = dashboardCards(snapshot?.items ?? [], meetingDay);
     if (redesigned) {
-      const live = queueMoves(rows, comingUpDates.rows, meetingOutcomes, quietFollowUps, meetingDay, partner).filter(
-        (move) => moveMatches(move, filter) && (waitingOpen || move.group !== "Waiting"),
-      );
+      const live = queueMoves(
+        rows,
+        comingUpDates.rows,
+        meetingOutcomes,
+        quietFollowUps,
+        meetingDay,
+        partner,
+        snapshotPreps(snapshot),
+      ).filter((move) => moveMatches(move, filter) && (waitingOpen || move.group !== "Waiting"));
       const kept = live.find(
         (move) => move.id === cardKey(saved) && move.kind === "item" && tileOf(move.item) === tileOf(saved),
       );
@@ -1241,14 +1275,23 @@ function Inbox({
         placed[tile] = placed[tile].filter((item) => cardKey(item) !== cardKey(reviewing));
     return placed;
   }, [items, today, reviewing, pinnedTile, redesigned]);
+  const pinnedReminder = !redesigned && pinnedTile === "reminders" && !reviewing?.covered_by_meeting ? reviewing : null;
   const drawn = {
-    reminders: useTileRows(tiles.reminders, !redesigned && pinnedTile === "reminders" ? reviewing : null, true),
+    reminders: useTileRows(tiles.reminders, pinnedReminder, true),
     inbox: useTileRows(tiles.inbox, !redesigned && pinnedTile === "inbox" ? reviewing : null),
     waiting: useTileRows(tiles.waiting, !redesigned && pinnedTile === "waiting" ? reviewing : null),
   };
   const homeLoaded = query.data != null;
   useHomeTabBadge(home, homeLoaded ? tiles.reminders.length + tiles.inbox.length : null);
-  const moves = queueMoves(drawn, comingUpDates.rows, meetingOutcomes, quietFollowUps, meetingDay, partner);
+  const moves = queueMoves(
+    drawn,
+    comingUpDates.rows,
+    meetingOutcomes,
+    quietFollowUps,
+    meetingDay,
+    partner,
+    meetingPreps,
+  );
   const filteredMoves = moves.filter((move) => moveMatches(move, filter));
   const visibleMoves = filteredMoves.filter((move) => waitingOpen || move.group !== "Waiting");
   const chosenMove = visibleMoves.find(({ id }) => id === moveId) ?? visibleMoves[0];
@@ -2101,6 +2144,7 @@ function Inbox({
         )}
         {activeItem && renderRow(activeItem, { renderReviewOnly: true })}
         {move.kind === "meeting" && <MeetingReview data={meetings.data} review={move.meeting} finish={finishMeeting} />}
+        {move.kind === "prep" && <MeetingPrepDetails prep={move.prep} />}
         {move.kind === "date" && (
           <p>
             <a className="v2-btn v2-btn--secondary" href={`/calendar?day=${move.date.day}`}>
@@ -2378,7 +2422,7 @@ function Inbox({
               grouped
               rows={drawn.reminders}
               count={tiles.reminders.length}
-              pinned={pinnedTile === "reminders" ? reviewing : null}
+              pinned={pinnedReminder}
               current={reviewing?.item_id || item_id}
               row={row}
             />
