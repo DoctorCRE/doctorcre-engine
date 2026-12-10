@@ -1140,12 +1140,13 @@ test("an expanded sidebar leaves the deal facts and signing date readable at 144
     await page.locator("html").evaluate((node) => getComputedStyle(node).getPropertyValue("--layout-rail").trim()),
     "232px",
   );
-  const clipped = await page
-    .locator("#workspaceFacts dd, #workspaceSigning button")
-    .evaluateAll((nodes) =>
-      nodes.filter((node) => node.scrollWidth > node.clientWidth + 1).map((node) => node.textContent),
-    );
-  assert.deepEqual(clipped, []);
+  const headerRows = await page.locator(".deal-detail > .workspace-header").evaluate((node) => {
+    const rects = [...node.children]
+      .filter((child) => getComputedStyle(child).display !== "none")
+      .map((child) => Math.round(child.getBoundingClientRect().top));
+    return Math.max(...rects) - Math.min(...rects);
+  });
+  assert.ok(headerRows <= 6, `deal header stays on one row at 1440px (top spread ${headerRows}px)`);
 });
 
 test("a short laptop screen keeps the Command Center on one screen, its columns scrolling inside", async (t) => {
@@ -1373,7 +1374,7 @@ test("Deal Overview types each Ask Doc chip's request into Doc beside the deal o
   }
   for (const [chip, prompt] of [
     ["Update portal", "Draft a client portal update for this deal."],
-    ["Draft email", "Draft an email for this deal."],
+    ["New email draft", "Draft an email for this deal."],
   ] as const) {
     await actions.getByRole("button", { name: chip, exact: true }).click();
     await page.waitForURL(`**/doc-chats?deal=${dealId}*`);

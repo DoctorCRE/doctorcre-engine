@@ -610,7 +610,7 @@ function activityRow(document: Document, item: ActivityItem, { selected, open, t
       },
       el("span", { class: "activity-title" }, item.title),
       activityMeta(document, el, item),
-      el("span", { class: "v2-row-next", "aria-hidden": "true" }, "›"),
+      el("span", { class: "v2-row-next", "aria-hidden": "true" }),
     ),
   );
 }

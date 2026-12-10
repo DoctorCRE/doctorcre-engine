@@ -108,7 +108,9 @@ test("Deal Teams centres the client, sets the referring partner beside them and 
   const partner = at("party:demo-lender");
   const builder = at("party:demo-build");
   assert.ok(client && partner && builder);
-  const width = Number((await page.locator("#networkCanvas svg").getAttribute("viewBox"))?.split(" ")[2]);
+  const width = Number(
+    (await page.locator('#networkCanvas svg[data-layout="team"]').getAttribute("viewBox"))?.split(" ")[2],
+  );
   assert.ok(Math.abs(client.x + client.width / 2 - width / 2) <= 1, "the client sits in the middle");
   assert.equal(partner.y, client.y, "the partner stands beside the client");
   assert.ok(partner.x < client.x);

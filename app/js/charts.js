@@ -403,7 +403,7 @@ function render({ focusFallback = null } = {}) {
             note: `${waiting.attentionLine}.`,
             after: parkedRows(waiting.parked),
           }),
-          el("section", { class: "chart-card", id: "chartCoverage", "aria-labelledby": "chartCoverageTitle" },
+          el("section", { class: "chart-card", id: "chartCoverage", tabindex: "0", "aria-labelledby": "chartCoverageTitle" },
             "\n          ", tileHead("chartCoverage", "Coverage"),
             "\n          ", el("p", { class: "count-line" }, String(coverage.sentence ?? "")),
             "\n          ", el("p", { class: "caption" },

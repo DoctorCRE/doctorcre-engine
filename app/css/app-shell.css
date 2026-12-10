@@ -472,7 +472,6 @@ body:has(#callModeButton.recording) #selfAvatar::after {
 @container style(--sidebar-rail: 1) {
   .app-shell-header :is(.app-shell-brand-name, .app-shell-search-label, kbd, .app-shell-nav-label, .app-shell-nav-group-label, .app-shell-account-name, .app-shell-avatar > svg) { display: none; }
   .app-shell-brand-row, .app-shell-tools { flex-direction: column; }
-  .app-shell-brand-row > .app-shell-brand { min-block-size: var(--topbar-height); }
   .app-shell-brand, .app-shell-tools .app-shell-search, .app-shell-nav-row, .app-shell-avatar { justify-content: center; padding-inline: 0; margin-inline: 0; }
   .app-shell-tools .app-shell-search { flex: none; inline-size: var(--touch); }
   .app-shell-nav-row { position: relative; }

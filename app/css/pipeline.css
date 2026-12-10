@@ -95,11 +95,12 @@ body.has-app-layout .pipeline-layout { display: flex; flex: 1; align-items: stre
   #appLayout > #appSheet:has(.board-toolbar) { grid-template-rows: 52px auto minmax(0, 1fr) 24px; }
   .app-layout-tabbar:has(.board-toolbar) { padding-block: 0; }
   .app-layout-tabbar:has(.board-toolbar) > #appToolsSlot:empty { display: none; }
-  /* The line break is its own empty flex line, with the gap above the filters. */
+  /* The line break is its own empty flex line between the rows. */
   .app-layout-tabs:has(> .board-toolbar) { flex-wrap: wrap; column-gap: var(--space-1); row-gap: 0; max-block-size: none; padding: 0; overflow: visible; }
   .app-layout-tabs:has(> .board-toolbar) :is(.v2-segment, #dealFilterOpen) { padding-inline: var(--space-2); }
-  .app-layout-tabs:has(> .board-toolbar)::before { content: ""; order: -1; flex-basis: 100%; block-size: var(--space-2); }
+  .app-layout-tabs:has(> .board-toolbar)::before { content: ""; order: -1; flex-basis: 100%; }
   .app-layout-tabs > .deals-tabs, #dealView { order: -2; }
+  .app-layout-tabs > .deals-tabs { padding-block: 0; }
   #dealView, #dealDisplayOpen { margin-inline-start: auto; }
   #boardSummary { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   /* A failed read leaves no board, so its words take their own toolbar row instead of the clipped title line. */
@@ -456,9 +457,9 @@ button.client-portal-link:disabled { cursor: wait; }
 .deal-workspace { width: 100%; max-width: none; min-width: 0; overflow-wrap: anywhere; }
 .deal-workspace:not([hidden]) { animation: deal-workspace-enter var(--duration-menu) var(--ease-out); }
 @media (prefers-reduced-motion: reduce) {
-  .deal-workspace:not([hidden]) { animation: none; }
+  .deal-workspace:not([hidden]) { animation: deal-workspace-enter 100ms linear !important; }
 }
-:root[data-motion="reduced"] .deal-workspace:not([hidden]) { animation: none; }
+:root[data-motion="reduced"] .deal-workspace:not([hidden]) { animation: deal-workspace-enter 100ms linear !important; }
 .deal-workspace[hidden], .workspace-open #main { display: none; }
 .workspace-open #appTabsSlot .board-toolbar, body.workspace-open .app-layout-tabbar:has(.board-toolbar) { display: none; }
 /* Without the band, the deal page takes the band's row so the status line stays at the foot of the sheet. */
@@ -511,12 +512,9 @@ body.workspace-open #appLayout > #appSheet:has(> .app-layout-tabbar .board-toolb
   .workspace-facts { flex-wrap: wrap; }
 }
 @media (min-width: 1200px) {
-  #workspaceTabs .workspace-tab { padding-inline: var(--space-2); }
-  #workspaceFacts { flex: 0 0 auto; max-inline-size: 100%; }
-}
-@media (min-width: 1520px) {
   .deal-detail > .workspace-header:not(:has(#workspacePlanStatus:not(:empty))) { flex-wrap: nowrap; }
-  #workspaceFacts { flex-shrink: 1; }
+  #workspaceTabs .workspace-tab { padding-inline: var(--space-2); }
+  #workspaceFacts { flex: 0 1 auto; }
   #workspaceStatus { flex-shrink: 3; }
   #workspaceStatus .deal-plan-signing-link { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 }
@@ -562,8 +560,8 @@ body.workspace-open #appLayout > #appSheet:has(> .app-layout-tabbar .board-toolb
 @media(max-width:650px) {
   .app-layout-main:has(#recordPanel:not([hidden])) { padding-block-start: 0; }
   .deal-detail > .workspace-header { padding-block: 0; }
-  #panelClose { min-width: var(--touch); font-size: 0; }
-  #workspaceFacts { order: -2; flex: 1 1 100%; margin-block-start: var(--space-1); padding-block: 0; }
+  #panelClose { font-size: 0; }
+  #workspaceFacts { order: -2; flex: 1 1 100%; padding-block: 0; }
   /* A signing date shares the facts line; the Plan status keeps a row of its own under the tabs. */
   #workspaceStatus { order: -1; flex: none; max-inline-size: 60%; }
   #workspaceStatus .deal-plan-signing-link { white-space: nowrap; }
@@ -573,15 +571,14 @@ body.workspace-open #appLayout > #appSheet:has(> .app-layout-tabbar .board-toolb
 }
 /* On a phone, upright or turned, the facts wrap so every fact shows; the tabs keep one line and scroll sideways. */
 @media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
-  body.workspace-open .app-layout-main { padding-inline: var(--space-4); }
-  .deal-workspace #panelBody { padding-block-start: var(--space-3); }
+  .deal-workspace #panelBody { padding-block-start: 0; }
   .workspace-open .deal-crumb { gap: var(--space-1); }
-  #panelClose { min-width: var(--touch); justify-content: center; margin-inline: calc(-1 * var(--space-4)) calc(-1 * var(--space-2)); }
+  #panelClose { min-inline-size: 44px; min-block-size: 44px; justify-content: center; }
   .workspace-facts { gap: 0 var(--space-2); inline-size: auto; padding-block: 0; font-size: var(--font-size-small); line-height: 1.3; }
   .workspace-facts dd, .workspace-facts .workspace-client dd { font-size: var(--font-size-small); line-height: inherit; }
   /* A long client name may take two lines; its link is already a full touch target tall. */
   .workspace-facts .workspace-client dd { white-space: normal; overflow-wrap: anywhere; }
-  #workspaceTabs { flex-wrap: nowrap; max-inline-size: none; margin-inline-start: calc(-1 * var(--space-4)); padding-inline-start: var(--space-4); scroll-padding-inline-start: var(--space-4); overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; container-type: scroll-state; }
+  #workspaceTabs { flex-wrap: nowrap; max-inline-size: none; margin-inline-start: calc(-1 * var(--space-3)); padding-inline-start: var(--space-3); scroll-padding-inline-start: var(--space-3); overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; container-type: scroll-state; }
   #workspaceTabs::after {
     content: "›" / "";
     position: sticky;

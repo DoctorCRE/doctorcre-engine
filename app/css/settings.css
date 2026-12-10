@@ -44,12 +44,11 @@ body:not(:has(#docApprovals)) .settings-nav a[href="#docApprovals"] { display: n
   margin: 0;
   padding: var(--space-5) 0;
   border: 0;
+  border-block-end: 1px solid var(--line-1);
   border-radius: 0;
   background: none;
   scroll-margin-block-start: var(--space-4);
 }
-.settings-pane > :not([hidden], :empty) ~ :not([hidden], :empty),
-.settings-pane + .settings-pane > :not([hidden], :empty) { border-block-start: 1px solid var(--line-1); }
 .settings h2 { margin: 0 0 var(--space-2); color: var(--fg-1); font-size: var(--font-size-title); line-height: var(--line-height-title); font-weight: var(--font-weight-strong); }
 .settings h3 { margin: 0; font-size: var(--font-size-body); font-weight: var(--font-weight-medium); }
 .settings .card { display: grid; gap: var(--space-3); }

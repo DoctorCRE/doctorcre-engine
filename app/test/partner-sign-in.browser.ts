@@ -1334,7 +1334,7 @@ test("phone alerts ask the Engine for its configuration", async (t) => {
       await route.fulfill({ status: 503, json: { error: "push_not_configured" } });
     });
     await page.goto(server.origin + "/settings?mode=live");
-    const alerts = page.getByRole("region", { name: "Phone notifications" });
+    const alerts = page.getByRole("region", { name: "Phone alerts" });
     if (signIn === "engine") {
       await alerts
         .getByText("Phone notifications are unavailable until the public notification key is configured.", {

@@ -313,7 +313,6 @@
   }
   .invoices-page #appStatusLine { padding-block-end: var(--space-2); }
   .invoices-page #appShell .app-shell-tools { flex-direction: row; }
-  .invoice-tabs { gap: 2px; }
   /* The status tabs belong under the summary on a phone; until the script moves them they would widen the header past the screen. */
   .invoice-header-actions > .invoice-tabs { display: none; }
   .invoices-page #appSheet .app-layout-tabbar { flex-wrap: wrap; row-gap: 0; min-block-size: 44px; padding-inline: var(--space-4); }
@@ -323,7 +322,6 @@
   /* Its icon lines up with Home's 44px refresh box; the label then starts at the same x. */
   .invoices-page #appStatusLine #appSyncRefresh:not([hidden]) { min-block-size: 44px; padding-inline-start: 10px; }
   .invoices-page #appToolsSlot { flex-basis: 100%; max-block-size: none; }
-  .invoices-page #appToolsSlot { padding-block-start: var(--space-2); }
   /* Owner and count on the first line; search and Filter on the second. */
   .invoices-page #appToolsSlot > .invoice-controls {
     display: grid;
@@ -346,7 +344,7 @@
   #appToolsSlot #invoiceSearch { inline-size: 100%; max-inline-size: none; block-size: 44px; }
   #invoiceOwner .v2-segment, .invoice-tabs .v2-tab, #invoiceFilter, #clearInvoiceFilters { min-block-size: 44px; padding-inline: var(--space-2); }
   /* The selected tab's ring stays clear of the hairlines above and below it. */
-  #invoicePhoneTabs { padding: 2px var(--space-4) var(--space-1); border-block-end: 1px solid var(--line-1); }
+  #invoicePhoneTabs { padding: 2px var(--space-4); border-block-end: 1px solid var(--line-1); }
   .invoice-workspace { block-size: auto; }
   .invoice-ledger { display: block; }
   .invoice-table { overflow: visible; padding-inline: var(--space-1); }

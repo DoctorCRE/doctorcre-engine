@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
-import { chromium } from "./browser-harness.mjs";
+import { animationsSettled, chromium } from "./browser-harness.mjs";
 import { ownedServer } from "./fixture-probe.ts";
 import { directoryFixture } from "./fixtures/vendor-directory.synthetic.mjs";
 
@@ -46,14 +46,14 @@ for (const theme of ["light", "dark"] as const) {
     await document.waitFor({ timeout: 4000 });
     assert.equal(await document.getAttribute("href"), filedTermPath);
     assert.equal(await sources.getByRole("link").count(), 1);
-    assert.ok(
-      await page
-        .getByRole("button", { name: "Publish", exact: true })
-        .evaluate((node) => node.getBoundingClientRect().height >= 44),
-    );
+    const publish = page.getByRole("button", { name: "Publish", exact: true });
+    await publish.waitFor();
+    await animationsSettled(page);
+    const height = await publish.evaluate((node) => node.getBoundingClientRect().height);
+    assert.ok(height >= 44, `Publish is ${height}px tall`);
     await page.getByLabel("Effective on").fill("2026-11-20");
     await page.getByLabel("Last checked on").fill("2026-11-20");
-    await page.getByRole("button", { name: "Publish", exact: true }).click();
+    await publish.click();
     await page.getByText("Published.", { exact: true }).waitFor();
     assert.ok(await page.locator("body").evaluate((node) => node.scrollWidth <= innerWidth));
     await page.getByRole("link", { name: "Open vendor" }).click();

@@ -65,6 +65,7 @@
 @media (hover: hover) { .activity-open:hover { background: var(--bg-raised); } }
 #workspace-activity .activity-open:focus-visible { outline-offset: calc(-1 * 2px); }
 .activity-open > .v2-row-next { display: none; }
+.activity-open > .v2-row-next::before { content: "›" / ""; }
 .activity-open[aria-current="true"] { background: var(--bg-overlay); }
 .activity-pane { display: grid; gap: var(--space-2); align-content: start; min-width: 0; overflow-wrap: anywhere; }
 .activity-pane-head { display: flex; align-items: center; gap: var(--space-2); }
@@ -178,7 +179,7 @@
   .app-layout-main:has(#workspace-activity:not([hidden]) > .deal-activity) > #recordPanel { display: flex; flex-direction: column; height: 100%; }
   #recordPanel:has(#workspace-activity:not([hidden]) > .deal-activity) > #panelBody { display: flex; flex-direction: column; flex: 1; min-height: 0; padding-block-end: 0; }
   #panelBody > #workspace-activity:not([hidden]):has(> .deal-activity) {
-    flex: 0 1 auto;
+    flex: 1;
     grid-template: auto auto minmax(0, 1fr) / auto minmax(0, 1.25fr) minmax(0, 1fr) auto auto;
     align-items: stretch;
     min-height: 0;

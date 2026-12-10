@@ -316,7 +316,7 @@ test("a 36-character deal name steps down on a phone instead of clipping a third
   const fit = await page.evaluate(() => {
     const title = document.getElementById("panelTitle");
     if (!title) return null;
-    title.textContent = "Example Oral Surgery Partners Office";
+    title.textContent = "Example Orthodontics Practice Center";
     window.dispatchEvent(new Event("resize"));
     return {
       isLong: title.hasAttribute("data-long"),
