@@ -23,6 +23,10 @@ LEAD_LABELS = {"name": "Name", "email": "Email", "phone": "Phone",
 KEEP = 30 * 86400
 MAIL_BATCH_SIZE = 20
 MAIL_WORKERS = 4
+PAYMENT_RECEIPT_LABEL = re.compile(
+    r"(?<!\S)(client|deal|(?:total\s+)?amount\s+paid|paid\s+status|date|property|"
+    r"(?:invoice|check|reference)(?:\s+(?:number|no\.?))?)\s*:", re.I,
+)
 
 
 def message_id(mail):
@@ -56,6 +60,25 @@ def parse_invoice_email(subject: str, body: str) -> dict[str, str] | None:
         if address := " ".join(property_match[1].split()).rstrip(" ,.;"):
             fields["property_address"] = address
     return fields
+
+
+def parse_payment_receipt_email(subject: str, body: str) -> dict[str, str] | None:
+    fields = {}
+    for line in body.splitlines():
+        parts = PAYMENT_RECEIPT_LABEL.split(line)
+        for label, value in zip(parts[1::2], parts[2::2]):
+            fields.setdefault(" ".join(label.lower().split()), value.strip())
+
+    name = fields.get("client") or fields.get("deal")
+    if not name or "\0" in name or fields.get("paid status", "").lower() != "paid":
+        return None
+    amount = fields.get("total amount paid", fields.get("amount paid", "")).removeprefix("$").strip()
+    if "," in amount and not re.fullmatch(r"[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]{1,2})?", amount):
+        return None
+    amount = amount.replace(",", "")
+    if not re.fullmatch(r"0*[0-9]{1,12}(?:\.[0-9]{1,2})?", amount) or not amount.strip("0."):
+        return None
+    return {"deal_or_client_name": name, "amount": amount}
 
 
 def lead_notice(body, sender, labels):
@@ -339,13 +362,19 @@ class Intake:
             self.save()
         return fallbacks
 
-    def invoices(self):
-        reply = self.door("GET", "/jobs/invoice-emails/senders", None)
+    def accounting_senders(self, route):
+        reply = self.door("GET", f"{route}/senders", None)
         senders = reply.body.get("senders")
         if not reply.ok or not isinstance(senders, list) or not all(isinstance(s, str) for s in senders):
             self.failed = True
+            return None
+        return {sender.lower() for sender in senders}
+
+    def invoices(self):
+        route = "/jobs/invoice-emails"
+        trusted = self.accounting_senders(route)
+        if not trusted:
             return
-        trusted = {sender.lower() for sender in senders}
         for mid, entry in self.emails.items():
             if "invoice" in entry or entry.get("outcome") in {None, "refused"}:
                 continue
@@ -358,7 +387,7 @@ class Intake:
                 self.save()
                 continue
             ref = "mail:" + sha256(mid.encode()).hexdigest()
-            receipt = self.door("POST", "/jobs/invoice-emails", {
+            receipt = self.door("POST", route, {
                 "idempotency_key": key("invoice-email", ref), "evidence_ref": ref, "sender": mail["sender"],
                 "occurred_at": entry["request"]["happened_at"], **fields,
             })
@@ -366,6 +395,34 @@ class Intake:
                 self.failed = True
                 continue
             entry["invoice"] = "stored" if receipt.ok else "refused"
+            self.save()
+
+    def payment_receipts(self):
+        route = "/jobs/payment-receipt-emails"
+        trusted = None
+        for mid, entry in self.emails.items():
+            if "payment_receipt" in entry or entry.get("outcome") in {None, "refused"}:
+                continue
+            request = entry["request"]
+            mail = request["email"]
+            fields = parse_payment_receipt_email(mail["subject"], mail["body"])
+            if fields is None:
+                continue
+            if trusted is None:
+                trusted = self.accounting_senders(route)
+                if not trusted:
+                    return
+            if mail["sender"] not in trusted:
+                continue
+            ref = "mail:" + sha256(mid.encode()).hexdigest()
+            receipt = self.door("POST", route, {
+                "idempotency_key": key("payment-receipt-email", ref), "evidence_ref": ref,
+                "sender": mail["sender"], "occurred_at": request["happened_at"], **fields,
+            })
+            if receipt.retry:
+                self.failed = True
+                continue
+            entry["payment_receipt"] = "stored" if receipt.ok else "refused"
             self.save()
 
     def links(self):
@@ -519,6 +576,7 @@ def capture(config, state, save, door, snapshot, now, attachment, bindings=None,
     save()
     worker.send_mail(sources)
     worker.invoices()
+    worker.payment_receipts()
     try:
         worker.attachments(snapshot, attachment)
     except (OSError, JobError):
