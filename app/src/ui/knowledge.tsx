@@ -721,10 +721,14 @@ function TownReview({ id, client, close, phone }: { id: string; client: Client; 
   );
 }
 
-const staleText = (reasons: string[], due: string | null) =>
-  [...reasons.map((reason) => staleLabels[reason] ?? words(reason)), knowledgeDate(due)].filter(Boolean).join(" · ");
-const overdue = (due: string | null, today: string) => Boolean(due && due.slice(0, 10) < today);
 const reviewDay = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+const reviewDate = (date: string | null, today: string) =>
+  knowledgeDate(date, date?.slice(0, 4) === today.slice(0, 4) ? reviewDay : undefined);
+const staleText = (reasons: string[], due: string | null, today: string) =>
+  [...reasons.map((reason) => staleLabels[reason] ?? words(reason)), reviewDate(due, today)]
+    .filter(Boolean)
+    .join(" · ");
+const overdue = (due: string | null, today: string) => Boolean(due && due.slice(0, 10) < today);
 const oldestOverdueFirst = (today: string) => (a: { due_on: string | null }, b: { due_on: string | null }) =>
   (a.due_on && overdue(a.due_on, today) ? a.due_on : today).localeCompare(
     b.due_on && overdue(b.due_on, today) ? b.due_on : today,
@@ -799,15 +803,17 @@ function RevisionRows({
           >
             <span className="v2-row-title">{row.title}</span>
             <span className="v2-row-meta">
-              {row.stale_reasons.length > 0 && (
+              {(row.due_on === today || row.stale_reasons.length > 0) && (
                 <span className="v2-tag knowledge-due" data-status={overdue(row.due_on, today) ? "danger" : "warn"}>
-                  {row.due_on && overdue(row.due_on, today)
-                    ? `Overdue · ${knowledgeDate(row.due_on, reviewDay)}`
-                    : staleText(row.stale_reasons, row.due_on)}
+                  {row.due_on === today
+                    ? "Due today"
+                    : overdue(row.due_on, today)
+                      ? `Overdue · ${reviewDate(row.due_on, today)}`
+                      : staleText(row.stale_reasons, row.due_on, today)}
                 </span>
               )}
               <span>{revisionLabel(row)}</span>
-              <span>{row.last_checked_on ? `Checked ${knowledgeDate(row.last_checked_on)}` : "Never checked"}</span>
+              <span>{row.last_checked_on ? `Checked ${reviewDate(row.last_checked_on, today)}` : "Never checked"}</span>
             </span>
           </button>
         </li>
@@ -816,7 +822,7 @@ function RevisionRows({
   );
 }
 
-function TownConfirmationRows({ towns }: { towns: NonNullable<List["town_confirmations"]> }) {
+function TownConfirmationRows({ towns, today }: { towns: NonNullable<List["town_confirmations"]>; today: string }) {
   return (
     <>
       {towns.map((town) => (
@@ -824,7 +830,7 @@ function TownConfirmationRows({ towns }: { towns: NonNullable<List["town_confirm
           <span className="v2-row-title">{town.city}</span>
           <span className="v2-row-meta">
             <span className="v2-tag knowledge-due" data-status="warn">
-              {staleText(town.stale_reasons, town.due_on)}
+              {town.due_on === today ? "Due today" : staleText(town.stale_reasons, town.due_on, today)}
             </span>
             <span>{town.source_locator}</span>
           </span>
@@ -1284,7 +1290,7 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
             </h2>
             <ul className="knowledge-list">
               <RevisionRows rows={due} openId={openId} open={open} today={today} />
-              <TownConfirmationRows towns={allTowns} />
+              <TownConfirmationRows towns={allTowns} today={today} />
             </ul>
           </section>
         )}
@@ -1318,7 +1324,7 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
               Town confirmations <span className="v2-count">{towns.length}</span>
             </h2>
             <ul className="knowledge-list">
-              <TownConfirmationRows towns={towns} />
+              <TownConfirmationRows towns={towns} today={today} />
             </ul>
           </section>
         )}
@@ -1460,7 +1466,7 @@ function RevisionReview({
               {shown.stale_reasons.length > 0 && (
                 <p className="v2-tag knowledge-due" data-status="warn">
                   {shown.last_checked_on ? `Checked ${knowledgeDate(shown.last_checked_on)} · ` : "Never checked · "}
-                  {staleText(shown.stale_reasons, shown.due_on)}
+                  {staleText(shown.stale_reasons, shown.due_on, today)}
                 </p>
               )}
             </>

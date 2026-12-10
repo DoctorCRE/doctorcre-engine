@@ -48,7 +48,7 @@ interface Tick {
 }
 
 export interface Scale {
-  months: Tick[];
+  months: (Tick & { compact: string })[];
   days: Tick[];
   saturdays: number[];
 }
@@ -60,7 +60,7 @@ const daysLeftInMonth = (date: Date) =>
 // A month that starts too close to the left edge to fit its name gets no name there, and Month
 // zoom leaves weekends unshaded because a 4px day would turn them into stripes.
 export function scale(from: number, to: number, zoom: Zoom): Scale {
-  const months: Tick[] = [];
+  const months: Scale["months"] = [];
   const days: Tick[] = [];
   const saturdays: number[] = [];
   for (const d of Array.from({ length: to - from }, (_, i) => from + i)) {
@@ -72,6 +72,7 @@ export function scale(from: number, to: number, zoom: Zoom): Scale {
       const withYear = zoom === "month" || months.length === 0 || date.getUTCMonth() === 0;
       months.push({
         day: d,
+        compact: label(d, { month: "short" }),
         label: label(d, { month: zoom === "month" ? "short" : "long", ...(withYear && { year: "numeric" }) }),
       });
     }

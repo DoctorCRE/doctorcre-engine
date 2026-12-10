@@ -563,6 +563,34 @@ test("a month's name stays at the left of the dates while the month is in view",
   assert.ok(Math.abs(name.x - (view.x + list.width)) < 1, `the name sits at ${name.x}, beside the list column`);
 });
 
+test("a month cropped by the right edge shows its abbreviation until the full name fits", async (t) => {
+  const { page, scroller } = await open(t);
+  await page.getByRole("group", { name: "Zoom" }).getByRole("button", { name: "Day", exact: true }).click();
+  const january = page.locator(".timeline-month", { hasText: "January 2027" }).locator("span");
+  const januaryLeft = await january.locator("..").evaluate((node) => node.getBoundingClientRect().left);
+  const reveal = (visible: number) =>
+    scroller.evaluate(
+      (node, { visible, januaryLeft }) => {
+        const right = node.getBoundingClientRect().left + node.clientWidth;
+        node.scrollLeft += januaryLeft - right + visible;
+      },
+      { visible, januaryLeft },
+    );
+  await reveal(42);
+  await expect
+    .poll(() =>
+      january.evaluate((node) => ({
+        shown: getComputedStyle(node).visibility,
+        compact: getComputedStyle(node, "::after").content,
+      })),
+    )
+    .toEqual({ shown: "visible", compact: '"Jan"' });
+  await scroller.evaluate((node) => {
+    node.scrollLeft += 90;
+  });
+  await expect.poll(() => january.evaluate((node) => getComputedStyle(node, "::after").content)).toBe("none");
+});
+
 test("a partial final month shows only the part of its label that fits", async (t) => {
   const { page } = await open(t);
   const lastMonth = page.locator(".timeline-month").last();

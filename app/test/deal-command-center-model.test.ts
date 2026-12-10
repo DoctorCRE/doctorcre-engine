@@ -935,7 +935,7 @@ test("the Ask Doc box suggests a question from where the deal stands", () => {
   });
   assert.equal(
     dealCommandCenter(late).askPrompt,
-    "Send the counter is overdue. What is the fastest way to get it done?",
+    '"Send the counter" is overdue. What is the fastest way to get it done?',
   );
   assert.equal(
     dealCommandCenter(input({ deal_summary: brief })).askPrompt,

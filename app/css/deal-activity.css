@@ -151,6 +151,8 @@
 
 /* Two-line rows: what happened, then who and when; the opened row is tinted and marked at its start. */
 #workspace-activity .activity-list :is(section, ol) { margin: 0; }
+#workspace-activity .activity-imported > summary { justify-content: space-between; }
+#workspace-activity .activity-imported .disclosure-chevron { order: 1; }
 #workspace-activity .activity-list h3 { margin: 0; padding: var(--space-2) var(--space-3) var(--space-1); color: var(--fg-2); font-size: var(--font-size-small); font-weight: var(--font-weight-strong); }
 #workspace-activity .activity-row { min-height: 0; max-height: none; }
 #workspace-activity .activity-open { gap: 2px; padding: var(--space-2) var(--space-3); border-radius: 0; }
@@ -176,7 +178,7 @@
   .app-layout-main:has(#workspace-activity:not([hidden]) > .deal-activity) > #recordPanel { display: flex; flex-direction: column; height: 100%; }
   #recordPanel:has(#workspace-activity:not([hidden]) > .deal-activity) > #panelBody { display: flex; flex-direction: column; flex: 1; min-height: 0; padding-block-end: 0; }
   #panelBody > #workspace-activity:not([hidden]):has(> .deal-activity) {
-    flex: 1;
+    flex: 0 1 auto;
     grid-template: auto auto minmax(0, 1fr) / auto minmax(0, 1.25fr) minmax(0, 1fr) auto auto;
     align-items: stretch;
     min-height: 0;
@@ -262,8 +264,6 @@
   #workspace-activity > #detailReadStatus { grid-row: 3; }
   /* Month headings and row text share one inset; a short note reads in full. */
   #workspace-activity :is(.activity-list h3, .activity-open, .activity-imported > summary) { padding-inline: 0; }
-  #workspace-activity .activity-imported > summary { justify-content: space-between; }
-  #workspace-activity .activity-imported .disclosure-chevron { order: 1; }
   #workspace-activity .activity-open > .v2-row-next { display: block; }
   #workspace-activity .activity-title { display: -webkit-box; white-space: normal; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; }
   /* An opened item takes the screen; Back returns to the list where it was. */

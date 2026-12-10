@@ -211,7 +211,7 @@
   --ok: #2f7a4f; --ok-ink: #24613e; --warn: #946100; --warn-ink: #734b00;
   --danger: #b23a30; --danger-ink: #962f26; --info: #2a6a99; --info-ink: #22587f;
   --hold: #6151a3; --hold-ink: #4f4189;
-  --age-0: #747b85; --age-1: #cc655c; --age-2: #bf4f45; --age-3: #b23a30;
+  --age-0: #747b85; --age-2: #bf4f45; --age-3: #b23a30;
   --shadow: 0 12px 32px rgba(16,20,28,.14), 0 2px 6px rgba(16,20,28,.08);
   --scrim: rgba(16,20,28,.32);
   --field-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='%234a5059' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");

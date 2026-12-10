@@ -702,6 +702,28 @@ function QueueTools({
   );
 }
 
+function MarketingWarningButton({
+  warning,
+  onOpen,
+}: {
+  warning: { label: string; short: string };
+  onOpen: () => void;
+}) {
+  return (
+    <button className="v2-btn v2-btn--ghost marketing-warning" type="button" title={warning.label} onClick={onOpen}>
+      <span className="v2-tag" data-status="warn">
+        <span className="v2-status-glyph" aria-hidden="true" />
+        <span className="marketing-band-label">{warning.label}</span>
+        {warning.short !== warning.label && (
+          <span className="marketing-band-short" aria-hidden="true">
+            {warning.short}
+          </span>
+        )}
+      </span>
+    </button>
+  );
+}
+
 function Marketing({ hosts }: { hosts: Record<"header" | "tabs" | "band" | "status", HTMLElement | null> }) {
   const today = businessDay();
   // A phone's header holds only the title and New post, so the tabs move to the row below it.
@@ -893,22 +915,7 @@ function Marketing({ hosts }: { hosts: Record<"header" | "tabs" | "band" | "stat
           />
         )}
       </div>
-      {warning !== null && (
-        <button
-          className="v2-btn v2-btn--ghost marketing-warning"
-          type="button"
-          title={warning.label}
-          onClick={() => choose("accounts")}
-        >
-          <span className="v2-tag" data-status="warn">
-            <span className="v2-status-glyph" aria-hidden="true" />
-            <span className="marketing-band-label">{warning.label}</span>
-            <span className="marketing-band-short" aria-hidden="true">
-              {warning.short}
-            </span>
-          </span>
-        </button>
-      )}
+      {warning !== null && <MarketingWarningButton warning={warning} onOpen={() => choose("accounts")} />}
     </>
   );
 

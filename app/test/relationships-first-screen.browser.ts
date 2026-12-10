@@ -369,6 +369,25 @@ test("vendor cards on the map read as their type and city; clients stay Client",
     (await page.locator('#networkCanvas [data-node="party:demo-lender"]').getAttribute("aria-label")) ?? "",
     /, Lender · Demo City$/,
   );
+  await page.locator("#networkZoomIn").click();
+  const lender = page.locator('#networkCanvas [data-node="party:demo-lender"]');
+  await lender.click();
+  await page.locator("#networkDetail").waitFor();
+  assert.equal(await page.locator("#networkDetail .v2-pane-eyebrow").textContent(), "Lender");
+  await page.waitForFunction(() => {
+    const canvas = document.getElementById("networkCanvas");
+    const selected = canvas?.querySelector(".rel-node.is-selected");
+    if (!canvas || !selected) return false;
+    const frame = canvas.getBoundingClientRect();
+    const card = selected.getBoundingClientRect();
+    return (
+      Math.abs((card.left + card.right - frame.left - frame.right) / 2) < 1 &&
+      [...canvas.querySelectorAll(".rel-node")].every((node) => {
+        const box = node.getBoundingClientRect();
+        return box.left >= frame.left && box.right <= frame.right && box.top >= frame.top && box.bottom <= frame.bottom;
+      })
+    );
+  });
 });
 
 test("selecting a record whose arrowhead merged still highlights its own arrowhead", async (t) => {

@@ -802,6 +802,10 @@ test("on a phone the Command Center stacks in one column with no sideways scroll
       const dates = await page.getByRole("region", { name: "Critical dates" }).boundingBox();
       const track = await page.getByRole("tablist", { name: "Phases" }).boundingBox();
       assert.ok(dates && track && dates.y < track.y, "critical dates come before the phase path");
+      const heading = await page.getByRole("heading", { name: "Where we stand" }).boundingBox();
+      const edit = await page.getByRole("button", { name: "Edit details" }).boundingBox();
+      assert.ok(heading && edit && heading.y >= edit.y && heading.y + heading.height <= edit.y + edit.height);
+      assert.ok(heading.x + heading.width <= edit.x);
       const nextMove = page.locator(".dcc-step[data-state=active] .dcc-next dd");
       assert.ok(await nextMove.evaluate((text) => text.scrollWidth <= text.clientWidth));
       assert.equal((await overflow(page)).horizontal, 0);
@@ -1159,7 +1163,7 @@ test("the Ask Doc box sends its question to Doc beside the deal, and the deal pa
       const box = page.getByRole("textbox", { name: "Ask Doc about this deal" });
       await expect(box).toHaveValue("Which offer is strongest for the client, and what should I counter?");
       const question =
-        "Example step to send the draft offer to the landlord is overdue. What is the fastest way to get it done?";
+        '"Example step to send the draft offer to the landlord" is overdue. What is the fastest way to get it done?';
       await box.fill(question);
       await box.blur();
       const size = await box.evaluate((node) => ({

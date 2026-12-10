@@ -125,28 +125,26 @@ for (const [state, query, opens] of computerStates)
     }
   });
 
-test("Marketing band shortens the warning before it drops to the glyph", spatial, async ({ app, browser }) => {
+test("Marketing keeps the LinkedIn sign-in warning whole in the compact band", spatial, async ({ app, browser }) => {
   if (await isPhone(browser)) return;
   await stubMarketing(app, browser);
-  // Too narrow for the full warning with any system font, so the band shows the short words, spaced closer if it must.
+  // The sign-in warning keeps its name even when the controls sit closer together.
   await browser.setViewport({ width: 1540, height: 900 });
   await openMarketing(app, browser, "");
   await settled(browser);
   const band = await browser.evaluate(() => {
     const host = document.getElementById("marketingBand");
-    const short = host?.querySelector(".marketing-band-short");
+    const label = host?.querySelector(".marketing-band-label");
     return {
-      tight: host?.classList.contains("is-tight") ?? false,
       glyph: host?.classList.contains("is-glyph") ?? true,
-      short: short?.checkVisibility() ? short.textContent : null,
+      label: label?.checkVisibility() ? label.textContent : null,
       title: host?.querySelector(".marketing-warning")?.getAttribute("title") ?? null,
       sideways: host ? host.scrollWidth - host.clientWidth : null,
     };
   });
   expect(band, JSON.stringify(band)).toEqual({
-    tight: true,
     glyph: false,
-    short: "Sync needs sign-in",
+    label: "LinkedIn sync needs sign-in",
     title: "LinkedIn sync needs sign-in",
     sideways: 0,
   });

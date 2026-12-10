@@ -4,10 +4,12 @@ import { readNetworkNodeIds } from "./ui-relationship-shapes.generated.js";
 export const NODE_LABELS = { vendor: "Vendor", client: "Client", lead: "Lead", deal: "Deal", contact: "Contact" };
 const placeText = value => typeof value === "string" ? value.trim() : "";
 
+export const nodeKindLabel = node => (node.kind === "vendor" && placeText(node.vendor_type)) || NODE_LABELS[node.kind];
+
 /** A map card's second line: a vendor reads as its type and city, every other record as its kind and territory. */
 export function nodeMeta(node) {
   if (node.kind !== "vendor") return [NODE_LABELS[node.kind], node.territory].filter(Boolean).join(" · ");
-  return [placeText(node.vendor_type) || NODE_LABELS.vendor, placeText(node.city) || placeText(node.territory)].filter(Boolean).join(" · ");
+  return [nodeKindLabel(node), placeText(node.city) || placeText(node.territory)].filter(Boolean).join(" · ");
 }
 
 const NETWORK_SCHEMA = "carr-relationship-network.v1";

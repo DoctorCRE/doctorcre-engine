@@ -127,6 +127,8 @@ for (const [width, height] of [
               .evaluateAll((terms) => terms.map((term) => [term.textContent, term.nextElementSibling?.textContent])),
           );
           assert.equal(facts.Date, undefined);
+          assert.equal(facts.Deal, undefined);
+          await expect(pane.locator(".home-focus-context")).toHaveText(overdue.context_label);
           assert.equal(facts.Due, "Nov 23 · 2 days late");
         });
         await t.test("The pane eyebrow shows just the category", async () => {

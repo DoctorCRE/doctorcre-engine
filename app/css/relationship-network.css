@@ -244,7 +244,7 @@ body.relationships-page > dialog.introduction-review {
   #networkPaneToggle, .rel-centre-label, #networkSummary, #appToolsSlot :is(#networkZoom, #networkChips) { display: none; }
   /* The views take the band's first line and Owner and Filter the second, as on Deals and Invoices. */
   .relationships-page #appLayout > #appSheet { grid-template-rows: 52px auto minmax(0, 1fr) 24px; }
-  .relationships-page #appSheet .app-layout-tabbar { flex-wrap: wrap; row-gap: 0; }
+  .relationships-page #appSheet .app-layout-tabbar { flex-wrap: wrap; row-gap: var(--space-2); }
   .relationships-page :is(#appTabsSlot, #appToolsSlot) { flex-basis: 100%; }
   .rel-views { flex: 1; padding: 0; }
   /* Until the script moves them to the band, the views would push the header sideways beside the shell's search. */
@@ -264,7 +264,7 @@ body.relationships-page > dialog.introduction-review {
   .rel-map > #networkZoom[hidden] { display: none; }
   .rel-map > #networkZoom .v2-btn { min-inline-size: 44px; min-block-size: 44px; }
   .rel-more { justify-self: start; }
-  .rel-table { padding-inline: 0; }
+  .rel-table { padding-inline: var(--space-1); }
   .rel-row.v2-row, .rel-intro.v2-row { position: relative; grid-template-columns: repeat(3, auto) minmax(0, 1fr) auto; justify-content: start; gap: 2px 6px; }
   .rel-row .v2-row-title { grid-column: 1 / -2; }
   .rel-row-cell:not(:empty) ~ .rel-row-cell:not(:empty)::before { content: "·" / ""; margin-inline-end: 6px; color: var(--fg-3); }

@@ -363,7 +363,7 @@ body.has-app-layout, html[data-first-paint] body {
   padding: var(--space-2);
 }
 .app-shell-brand-row, .app-shell-tools { display: flex; align-items: center; gap: var(--space-1); }
-.app-shell-brand-row { min-block-size: 32px; }
+.app-shell-brand-row { min-block-size: var(--topbar-height); }
 .app-shell-brand {
   display: flex;
   align-items: center;
@@ -381,6 +381,7 @@ body.has-app-layout, html[data-first-paint] body {
 .app-shell-icon { flex: none; inline-size: 16px; block-size: 16px; fill: none; stroke: currentColor; stroke-width: 2.25; stroke-linecap: round; stroke-linejoin: round; }
 .app-shell-calendar-day { stroke-width: 1.3; }
 .app-shell-tools .app-shell-search { flex: 1; justify-content: flex-start; padding-inline: var(--space-2); }
+.app-shell-tools .app-shell-search[aria-current="page"] { background-color: var(--selected); box-shadow: inset 0 0 0 1px var(--ring-on-state); color: var(--fg-1); }
 .app-shell-search kbd { margin-inline-start: auto; display: flex; align-items: center; font: inherit; font-size: var(--font-size-small); color: var(--fg-3); }
 .app-shell-search kbd::after { content: "K"; }
 #selfAvatarInitial::before { content: attr(data-initial); }
@@ -428,24 +429,22 @@ body.has-app-layout, html[data-first-paint] body {
 .app-shell-account-menu p:empty { display: none; }
 .app-shell-account-menu :is(.app-shell-account-group, .app-shell-workspace-group) { display: grid; gap: 2px; }
 .app-shell-account-menu .v2-menu-item { font-size: var(--font-size-body); line-height: var(--line-height-body); white-space: normal; text-align: start; }
-.app-shell-call-availability { position: relative; display: grid; margin-block-start: 9px; }
-.app-shell-call-availability::before { content: ""; position: absolute; inset: -6px 0 auto; block-size: 1px; background-color: var(--line-1); }
+.app-shell-call-availability { display: grid; }
+.app-shell-account-menu :is(.app-shell-call-availability, .app-shell-workspace-group, #accountSignOut) { position: relative; margin-block-start: 9px; }
+.app-shell-account-menu :is(.app-shell-call-availability, .app-shell-workspace-group, #accountSignOut)::before { content: ""; position: absolute; inset: -6px 0 auto; block-size: 1px; background-color: var(--line-1); }
 .app-shell-call-availability .v2-menu-item { white-space: nowrap; }
 #callModeButton > span[aria-hidden="true"] { flex: none; inline-size: 16px; text-align: center; }
 .app-shell-recorder-status { margin-inline-start: auto; color: var(--fg-3); font-size: var(--font-size-small); }
 /* Items without an icon start their label on the same line as the labels after an icon. */
 .app-shell-account-menu .v2-menu-item:not(:has(> svg, > [aria-hidden="true"])) { padding-inline-start: calc(var(--space-2) + 22px); }
 .app-shell-workspace-group:not(:has(button, a)) { display: none; }
-.app-shell-account-menu [aria-pressed="true"] { background-color: var(--selected); box-shadow: inset 0 0 0 1px var(--ring); }
+.app-shell-account-menu [aria-pressed="true"]:not([data-pref="theme"]) { background-color: var(--selected); box-shadow: inset 0 0 0 1px var(--ring); }
 /* Each preference names its current value at the trailing edge; screen readers already hear it in the button's name. */
 .app-shell-account-menu .app-shell-control::after { margin-inline-start: auto; padding-inline-start: var(--space-3); color: var(--fg-3); font-size: var(--font-size-small); }
 .app-shell-account-menu [data-pref="theme"]::after { content: "Light" / ""; }
 .app-shell-account-menu [data-pref="theme"][aria-pressed="true"]::after { content: "Dark" / ""; }
 .app-shell-account-menu #colorAssistButton::after { content: "Off" / ""; }
 .app-shell-account-menu #colorAssistButton[aria-pressed="true"]::after { content: "On" / ""; }
-/* Sign out stands apart from the account controls and the call recorder line above it. */
-.app-shell-account-menu #accountSignOut { position: relative; margin-block-start: 9px; }
-.app-shell-account-menu #accountSignOut::before { content: ""; position: absolute; inset: -6px 0 auto; block-size: 1px; background-color: var(--line-1); }
 #callModeButton.recording { color: var(--danger-ink); }
 body:has(#callModeButton.recording) #selfAvatar::after {
   content: "";
@@ -567,8 +566,8 @@ html[data-first-paint] body:not(.has-app-layout) > :not(#appShell, .app-first-lo
 /* One inset on every screen, so Updated starts at the same x on Home, Deals and Invoices. */
 #appLayout #appStatusLine { display: flex; padding-inline: var(--space-5); }
 /* A screen with nothing to report drops the footer and its content takes the row, so no blank band closes the sheet. */
-#appSheet:not(:has(> #appStatusLine > :not(#appSyncRefresh[hidden], #appFreshnessSlot:empty, #appStatusFacts:empty))) > #appStatusLine { display: none; }
-#appSheet:not(:has(> #appStatusLine > :not(#appSyncRefresh[hidden], #appFreshnessSlot:empty, #appStatusFacts:empty))) > #appMainSlot { grid-row-end: span 2; }
+#appSheet:not(:has(> #appStatusLine > :not(#appSyncRefresh[hidden], #appFreshnessSlot:empty, #appStatusFacts:empty, .app-live-status:empty))) > #appStatusLine { display: none; }
+#appSheet:not(:has(> #appStatusLine > :not(#appSyncRefresh[hidden], #appFreshnessSlot:empty, #appStatusFacts:empty, .app-live-status:empty))) > #appMainSlot { grid-row-end: span 2; }
 .app-freshness { border-radius: 0 0 var(--radius-3) var(--radius-3); }
 #appFreshnessSlot, #appStatusFacts, #appStatusFacts > [data-layout-slot="status"] { display: flex; align-items: center; gap: var(--space-2); min-inline-size: 0; }
 #appFreshnessSlot { white-space: nowrap; }

@@ -93,7 +93,6 @@
  * colour on dark, the selected tint on light, where overlay and card are both white.
  */
 .cal-grid { --cal-out-month: var(--bg-app); --cal-out-month-ink: var(--fg-3); --cal-chosen: var(--bg-overlay); }
-:root:not([data-theme="light"]) .cal-grid { --cal-out-month: var(--bg-sheet); }
 :root[data-theme="light"] .cal-grid { --cal-chosen: color-mix(in oklab, var(--bg-sheet) 94%, var(--info)); }
 .cal-day[data-out-month="false"] { background-color: var(--bg-raised); }
 .cal-day[data-out-month="true"] { padding: 4px 6px; background-color: var(--cal-out-month); }
@@ -186,6 +185,7 @@
   .cal-weekday { line-height: 20px; }
   .cal-day { padding-block: 1px; }
   .cal-day-open.v2-day { padding-block-start: 1px; }
+  .cal-grid[data-view="month"] .cal-day-open[data-lines] .cal-chip-label { -webkit-line-clamp: 2; }
 }
 
 /* List: the week's seven dates over its agenda. */

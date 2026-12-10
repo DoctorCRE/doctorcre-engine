@@ -725,7 +725,7 @@ function stand(input: CommandCenterInput, note: Touch | undefined, holders: stri
 
 /** A question for Doc from where the deal stands: a late step, a waiting party, offers to weigh, or the next step. */
 function askPrompt(active: StepView | null, waiting: WaitingView | null, canCompare: boolean) {
-  if (active?.overdue) return `${active.title} is overdue. What is the fastest way to get it done?`;
+  if (active?.overdue) return `"${active.title}" is overdue. What is the fastest way to get it done?`;
   if (waiting) return `How should I follow up with ${waiting.name}?`;
   if (canCompare) return "Which offer is strongest for the client, and what should I counter?";
   if (active) return `What do I need to finish ${active.title}?`;

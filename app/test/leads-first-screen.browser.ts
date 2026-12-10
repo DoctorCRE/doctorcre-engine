@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir, readFile } from "node:fs/promises";
 import test from "node:test";
+import { expect } from "@playwright/test";
 import type { Page } from "playwright";
 import { chromium } from "./browser-harness.mjs";
 import { routeLeads } from "./leads-browser-fixture.mjs";
@@ -201,6 +202,13 @@ for (const width of [1280, 1440])
           .length;
       });
       assert.equal(whole, 4, "four whole lanes share the width beside the pane");
+      const well = page.locator("#leadBoard .stage-columns");
+      const cue = () => well.evaluate((node) => getComputedStyle(node, "::after").display);
+      await expect.poll(cue).toBe("grid");
+      await well.evaluate((node) => {
+        node.scrollLeft = node.scrollWidth;
+      });
+      await expect.poll(cue).toBe("none");
     }
 
     await page.keyboard.press("Escape");

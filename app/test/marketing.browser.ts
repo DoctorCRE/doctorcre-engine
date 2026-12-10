@@ -1956,6 +1956,10 @@ test("carousel thumbnails stay below the slide at 1280×900", async (t) => {
   const page = await openMarketing(t, viewports[0], controlRoomEngine(), `post=${id(6)}`);
   const thumbnails = workspace(page).locator("ol.marketing-thumbs");
   assert.equal(await thumbnails.evaluate((thumbs) => getComputedStyle(thumbs).flexDirection), "row");
+  const fits = await thumbnails
+    .locator("img")
+    .evaluateAll((images) => images.map((image) => getComputedStyle(image).objectFit));
+  assert.ok(fits.length > 0 && fits.every((fit) => fit === "contain"));
 });
 
 async function pixelAt(page: Page, x: number, y: number) {

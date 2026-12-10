@@ -253,6 +253,11 @@ function useCoveredLabels(scroller: RefObject<HTMLElement | null>, corner: RefOb
     const edge = (corner.current?.getBoundingClientRect().right ?? 0) + 1;
     const right = node.getBoundingClientRect().left + node.clientWidth;
     for (const label of node.querySelectorAll<HTMLElement>(COVERABLE_LABELS)) {
+      const { monthWidth } = label.dataset;
+      if (monthWidth) {
+        const fits = label.getBoundingClientRect().left + Number(monthWidth) <= right - 2;
+        label.toggleAttribute("data-compact", !fits);
+      }
       const bounds = label.getBoundingClientRect();
       const textStart = bounds.left + parseFloat(getComputedStyle(label).paddingLeft);
       const monthSpan = label.matches(".timeline-month > span");
@@ -1327,7 +1332,11 @@ export function Timeline({
                 const label = measure(month.label) + 6 <= room ? month.label : measure(word) + 6 <= room ? word : null;
                 return (
                   <div key={month.day} className="timeline-month" style={{ left, width: room }}>
-                    {label && <span>{label}</span>}
+                    {label && (
+                      <span data-month-short={month.compact} data-month-width={measure(label) + 6}>
+                        {label}
+                      </span>
+                    )}
                   </div>
                 );
               })}

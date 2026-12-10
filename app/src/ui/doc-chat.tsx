@@ -6147,7 +6147,7 @@ function DocChat() {
         return;
       }
       const firstQuestion = id !== conversation_id;
-      const chatTitle = firstQuestion ? [...turn.question].slice(0, 80).join("") : title;
+      const chatTitle = firstQuestion ? turn.question : title;
       if (firstQuestion) {
         history.replaceState(history.state, "", chatHref(conversation_id));
         setId(conversation_id);

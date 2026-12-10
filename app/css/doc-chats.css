@@ -103,7 +103,7 @@ body:has(.doc-chat-page) .app-layout-tabbar:has(#docBand > .doc-chat__toolbar > 
 }
 .doc-chat__row-actions button:hover, .doc-chat__undo button:hover { background-color: var(--hover); color: var(--fg-1); }
 .doc-chat__chats .doc-chat__undo { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin: 0 var(--space-3); color: var(--fg-2); }
-.doc-chat__chat-name { display: -webkit-box; flex: 1; min-inline-size: 0; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; white-space: normal; overflow-wrap: anywhere; }
+.doc-chat__chat-name { display: block; flex: 1; min-inline-size: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .doc-chat__chat-row[data-unseen] .doc-chat__chat-name { color: var(--fg-1); font-weight: var(--font-weight-strong); }
 .doc-chat__pin { display: inline-grid; flex: none; color: var(--fg-3); }
 .doc-chat__pin .app-shell-icon { inline-size: 12px; block-size: 12px; }
@@ -518,7 +518,7 @@ body:has(.doc-chat-page) .app-layout-tabbar:has(#docBand > .doc-chat__toolbar > 
     transition: transform var(--duration-sheet) var(--ease-out), visibility 0s var(--duration-sheet);
   }
   .doc-chat__chats[data-open] { visibility: visible; pointer-events: auto; transform: none; transition: transform var(--duration-sheet) var(--ease-out); }
-  .doc-chat__chats .doc-chat__chat-name { display: block; -webkit-line-clamp: none; }
+  .doc-chat__chats .doc-chat__chat-name { white-space: normal; overflow-wrap: anywhere; }
   .doc-chat__chats-head { background-color: var(--bg-overlay); }
   .doc-chat__scrim { position: fixed; inset: 0 0 var(--layout-bottom); z-index: var(--z-scrim); display: block; border: 0; background-color: var(--scrim); }
   .doc-chat__mac[data-ready] { display: none; }

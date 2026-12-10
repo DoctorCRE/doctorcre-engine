@@ -1002,6 +1002,30 @@ const shelfRevision = (sequence: number, title: string, kind: string, shelf?: { 
   scopes: [],
   ...(shelf && { category_group: shelf.group, subcategory: shelf.part }),
 });
+test("Needs review labels today's deadline and retains the year on older dates", async (t) => {
+  const { page, origin } = await openApp(t);
+  await page.clock.setFixedTime(new Date("2026-12-10T18:00:00Z"));
+  await page.addInitScript(
+    (revisions) => sessionStorage.setItem("doctorcre.fixture.knowledge", JSON.stringify({ revisions })),
+    [
+      {
+        ...shelfRevision(960, "Example overdue review", "lender_term"),
+        due_on: "2025-12-10",
+        stale_reasons: ["review_due"],
+      },
+      {
+        ...shelfRevision(961, "Example review today", "lender_term"),
+        due_on: "2026-12-10",
+        stale_reasons: ["review_due"],
+      },
+    ],
+  );
+  await page.goto(`${origin}/knowledge`);
+  const due = page.getByRole("region", { name: "Needs review 2" });
+  await due.getByRole("button", { name: /^Example review today/ }).waitFor();
+  assert.deepEqual(await due.locator(".v2-tag").allTextContents(), ["Overdue · Dec 10, 2025", "Due today"]);
+});
+
 const shelfLibrary = [
   {
     ...shelfRevision(950, "Example equipment lender", "lender_term"),

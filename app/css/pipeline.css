@@ -5,7 +5,7 @@
 /* ------------------------------------------------------ header and band */
 .deals-header { gap: var(--space-4); }
 .deals-header > #pageTitle { flex: none; font-size: var(--font-size-title); line-height: var(--line-height-title); }
-.deals-tabs { display: flex; align-items: center; gap: var(--space-1); }
+:is(.deals-header, .app-layout-tabs) > .deals-tabs { display: flex; align-items: center; gap: 2px; padding: 2px; border-radius: var(--radius-2); background: var(--fill); }
 .app-section-tabs .deals-tabs .v2-tab { min-block-size: var(--touch); padding-inline: var(--space-2); color: var(--fg-2); font-size: var(--font-size-body); }
 .app-section-tabs .deals-tabs .v2-tab[aria-current="page"] { background-color: var(--tab-selected); box-shadow: inset 0 0 0 1px var(--ring); color: var(--fg-1); }
 .deals-header-actions { display: flex; align-items: center; gap: var(--space-2); }
@@ -100,7 +100,6 @@ body.has-app-layout .pipeline-layout { display: flex; flex: 1; align-items: stre
   .app-layout-tabs:has(> .board-toolbar) :is(.v2-segment, #dealFilterOpen) { padding-inline: var(--space-2); }
   .app-layout-tabs:has(> .board-toolbar)::before { content: ""; order: -1; flex-basis: 100%; block-size: var(--space-2); }
   .app-layout-tabs > .deals-tabs, #dealView { order: -2; }
-  .app-layout-tabs > .deals-tabs { padding: 0 2px; }
   #dealView, #dealDisplayOpen { margin-inline-start: auto; }
   #boardSummary { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   /* A failed read leaves no board, so its words take their own toolbar row instead of the clipped title line. */

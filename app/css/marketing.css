@@ -44,11 +44,12 @@ fieldset:is(.v2-segmented, .marketing-stepper) { min-inline-size: 0; margin: 0; 
 .marketing-week-label { min-inline-size: 104px; text-align: center; font-weight: var(--font-weight-medium); white-space: nowrap; }
 .marketing-scope { flex: 0 1 auto; min-inline-size: 0; overflow-x: auto; scrollbar-width: none; }
 .marketing-band :is(.v2-btn, .v2-chip, fieldset:not(.marketing-scope)), .marketing-scope > .v2-segment { flex: none; white-space: nowrap; }
-.marketing-warning { flex: none; margin-inline-start: auto; }
+.marketing-warning { flex: none; min-block-size: 28px; margin-inline-start: auto; }
 /* The strip groups the partner view and the queue tools so a phone can scroll them as one row; the id outranks the shell's slot rule. */
 #appToolsSlot .marketing-band > .marketing-strip { display: contents; }
 /* A band too narrow for every label keeps the warning's glyph; its words stay for screen readers and the tooltip. */
-.marketing-band.is-tight .marketing-band-label { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.marketing-band.is-glyph .marketing-band-label,
+.marketing-band.is-tight .marketing-warning:has(.marketing-band-short) .marketing-band-label { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* A tight band trades the full warning for its short words; only a band too narrow even for those keeps the glyph alone. */
 .marketing-band-short, .marketing-band.is-glyph .marketing-band-short { display: none; }
 .marketing-band.is-tight:not(.is-glyph) .marketing-band-short { display: inline; white-space: nowrap; }
@@ -178,7 +179,15 @@ body:has(.marketing-dock) .toast.v2-toast { right: calc(var(--pane-width, 400px)
 .marketing-preview-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); min-inline-size: 0; }
 .marketing-slider { display: flex; align-items: center; gap: var(--space-1); margin-inline-start: auto; }
 .marketing-slide-count { min-inline-size: 9ch; color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); font-variant-numeric: tabular-nums; text-align: center; white-space: nowrap; }
-.marketing-thumbs { display: flex; gap: var(--space-1); overflow-x: auto; padding: 2px; }
+.marketing-thumbs { display: flex; gap: var(--space-1); overflow-x: auto; padding: 2px; container-type: scroll-state; }
+:is(.marketing-thumbs, .marketing-tabs)::after {
+  content: "›" / ""; position: sticky; inset-inline-end: 0; z-index: 1; display: none; flex: none; align-self: stretch;
+  place-items: center; inline-size: var(--space-5); margin-inline-start: calc(-1 * (var(--space-5) + var(--space-1)));
+  background-color: var(--bg-sheet); color: var(--fg-3); font-size: var(--font-size-body);
+}
+@container scroll-state(scrollable: inline-end) {
+  :is(.marketing-thumbs, .marketing-tabs)::after { display: grid; }
+}
 .marketing-thumbs button {
   position: relative;
   display: grid;
@@ -199,7 +208,7 @@ body:has(.marketing-dock) .toast.v2-toast { right: calc(var(--pane-width, 400px)
   box-shadow: inset 0 0 0 2px var(--ring), inset 0 0 0 3px var(--bg-raised);
 }
 .marketing-thumbs button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
-.marketing-thumbs img { inline-size: 100%; block-size: 100%; object-fit: cover; }
+.marketing-thumbs img { inline-size: 100%; block-size: 100%; object-fit: contain; background-color: var(--bg-raised); }
 .marketing-image-button { display: block; max-inline-size: 100%; padding: 0; border: 0; border-radius: var(--radius-1); background: none; cursor: zoom-in; }
 .marketing-revision-banner { display: grid; gap: var(--space-2); margin-block-end: var(--space-4); padding: var(--space-3); border-radius: var(--radius-2); background-color: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger-ink); }
 .marketing-revision-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
@@ -409,7 +418,7 @@ dialog.marketing-sheet { grid-template-rows: minmax(0, 1fr); }
   /* The tabs share one row, the week and its view share the next, and Review, Filter and the partner pills scroll on the third. */
   #appSheet:has(.marketing-band) .app-layout-tabbar { font-size: var(--font-size-small); line-height: var(--line-height-small); }
   #appSheet:has(.marketing-band) :is(.app-layout-tabs, .app-layout-tools) { overflow: visible; }
-  .marketing-tabs { display: flex; flex: 1 1 100%; gap: var(--space-2); padding-inline: 0; overflow-x: auto; scrollbar-width: none; }
+  .marketing-tabs { display: flex; flex: 1 1 100%; gap: var(--space-1); padding-inline: 0; overflow-x: auto; scrollbar-width: none; container-type: scroll-state; scroll-padding-inline-end: var(--space-5); }
   .marketing-tabs > .v2-tab { flex: 1 0 auto; padding-inline: var(--space-1); }
   .marketing-week-label { min-inline-size: 0; padding-inline: var(--space-1); }
   #appToolsSlot .marketing-band > .marketing-strip {

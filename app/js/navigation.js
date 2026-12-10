@@ -136,7 +136,7 @@ function appShell(api, pathname, search, items) {
         })),
       el("div", { class: "app-shell-phone-title", "aria-hidden": "true" }, text(title)),
       el("div", { class: "app-shell-tools" },
-        el("a", { class: "app-shell-search v2-btn v2-btn--quiet", href: "/search", "aria-label": "Search", title: "Search" },
+        el("a", { class: "app-shell-search v2-btn v2-btn--quiet", href: "/search", "aria-label": "Search", title: "Search", "aria-current": pathname === "/search" ? "page" : null },
           icon(svg, "M16 10a6 6 0 1 1-12 0 6 6 0 0 1 12 0zm-1.5 4.5L21 21"),
           el("span", { class: "app-shell-search-label" }, "Search"),
           el("kbd", null, icon(svg, "M8 8h8v8H8zM8 8H6a2 2 0 1 1 2-2zm8 0V6a2 2 0 1 1 2 2zm0 8h2a2 2 0 1 1-2 2zm-8 0v2a2 2 0 1 1-2-2z"))),

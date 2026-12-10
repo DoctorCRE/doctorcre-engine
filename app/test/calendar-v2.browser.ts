@@ -142,6 +142,17 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
             );
           }),
         );
+        const singleLabels = page.locator("#calGrid .cal-chips:has(> :only-child) .cal-chip-label");
+        assert.ok((await singleLabels.count()) > 0);
+        assert.ok(
+          await singleLabels.evaluateAll((nodes) =>
+            nodes.every((node) => getComputedStyle(node).webkitLineClamp === "2"),
+          ),
+        );
+        const outside = page.locator('.cal-day[data-out-month="true"]').first();
+        const inside = page.locator('.cal-day[data-out-month="false"]:not([aria-selected="true"])').first();
+        const surface = (cell: typeof outside) => cell.evaluate((node) => getComputedStyle(node).backgroundColor);
+        assert.notEqual(await surface(outside), await surface(inside));
         assert.deepEqual(await pageFits(page), { width: true, height: true });
       });
     }
