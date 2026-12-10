@@ -11,6 +11,7 @@ import { ACTING_USER, type NextSave, runNextSave } from "../../next-save.ts";
 import { DATABASE_UNAVAILABLE } from "../../reader.ts";
 import { SaveRefusal } from "../../save.ts";
 import { isUuid } from "../../uuid.ts";
+import { diagnosePaidFunnel } from "../diagnostics.ts";
 import {
 	externalLinkTarget,
 	InquiryLinkRefusal,
@@ -610,7 +611,11 @@ async function readAds(db: Transaction<DB>, viewer: string) {
 	return list;
 }
 
-type Results = {
+type ConversationResults = {
+	page_views: number;
+	qualified_conversations: number;
+};
+type Results = ConversationResults & {
 	spend_cents: number;
 	impressions: number;
 	link_clicks: number;
@@ -618,8 +623,19 @@ type Results = {
 	leads: number;
 };
 
-function withCostPerLead<T extends Results>(row: T) {
-	return { ...row, cost_per_lead_cents: costPerLead(row) };
+function conversationCost(spend_cents: number, qualified: number) {
+	return costPerLead({ spend_cents, leads: qualified });
+}
+
+function withCosts<T extends Results>(row: T) {
+	return {
+		...row,
+		cost_per_lead_cents: costPerLead(row),
+		cost_per_qualified_conversation_cents: conversationCost(
+			row.spend_cents,
+			row.qualified_conversations,
+		),
+	};
 }
 
 type InquiryCounts = {
@@ -637,11 +653,7 @@ const scorecardInquiries = sql`
 			count(*) filter (where i.outcome = 'known_contact') as known_contact,
 			count(*) filter (where i.outcome = 'needs_review') as needs_review, c.paid
 		from (values (true), (false)) c(paid)
-		left join (
-			select l.ad_id is not null as paid, i.outcome
-			from marketing_inquiry i join tracked_link l on l.code = i.link_code cross join bounds b
-			where i.received_at >= b.starts_at and i.received_at < b.ends_at
-		) i using (paid)
+		left join (select ad_id is not null as paid, outcome from month_inquiries) i using (paid)
 		group by c.paid
 	) counts`;
 
@@ -671,13 +683,25 @@ const scorecardHeardAbout = sql`
 const scorecardRows = (firstDay: string) => sql<{
 	ceiling_cents: string | null;
 	paid: Results & { inquiries: InquiryCounts };
-	organic: { human_clicks: number; leads: number; inquiries: InquiryCounts };
+	organic: ConversationResults & {
+		human_clicks: number;
+		leads: number;
+		inquiries: InquiryCounts;
+	};
 	heard_about: {
 		answers: { answer: string; inquiries: number }[];
 		other: number;
 		unanswered: number;
 	};
-	ads: (Results & { ad_id: string; name: string; status: string })[];
+	ads: (Results & {
+		ad_id: string;
+		name: string;
+		status: string;
+		format: string;
+		hours_running: number | null;
+		submits: number;
+		qualified_submits: number;
+	})[];
 }>`
 		with days as (
 			select ${firstDay}::date as first_day, (${firstDay}::date + interval '1 month')::date as next_month
@@ -686,6 +710,10 @@ const scorecardRows = (firstDay: string) => sql<{
 				first_day::timestamp at time zone 'America/Chicago' as starts_at,
 				next_month::timestamp at time zone 'America/Chicago' as ends_at
 			from days
+		), month_inquiries as (
+			select l.ad_id, i.party_id, i.outcome
+			from marketing_inquiry i join tracked_link l on l.code = i.link_code cross join bounds b
+			where i.received_at >= b.starts_at and i.received_at < b.ends_at
 		), inquiries as (${scorecardInquiries}), readings as (
 			select distinct on (r.ad_id, r.day) r.ad_id, r.spend_cents, r.impressions, r.link_clicks
 			from ad_spend_reading r cross join bounds b
@@ -699,22 +727,65 @@ const scorecardRows = (firstDay: string) => sql<{
 			from link_click c join tracked_link l using (code) cross join bounds b
 			where c.clicked_at >= b.starts_at and c.clicked_at < b.ends_at
 			group by l.ad_id
-		), leads as (
-			select l.ad_id, count(*) as leads
+		), views as (
+			select l.ad_id, count(*) as page_views
+			from inquiry_page_view v join tracked_link l on l.code = v.link_code cross join bounds b
+			where not v.is_bot and v.viewed_at >= b.starts_at and v.viewed_at < b.ends_at
+			group by l.ad_id
+		), attributed_leads as (
+			select l.ad_id, m.party_id
 			from marketing_attribution m join party p on p.id = m.party_id
 			left join tracked_link l on l.code = m.link_code cross join bounds b
 			where p.created_at >= b.starts_at and p.created_at < b.ends_at
-			group by l.ad_id
+		), leads as (
+			select ad_id, count(*) as leads from attributed_leads group by ad_id
+		), qualified_sources as (
+			select source.ad_id, source.party_id, source.submitted
+			from (
+				select ad_id, party_id, false as submitted from attributed_leads
+				union all select ad_id, party_id, true from month_inquiries
+			) source
+			where exists (
+				select from party_role pr where pr.party_id = source.party_id
+				and (pr.role = 'client' or (pr.role = 'lead' and pr.stage not in ('new', 'archived')))
+			)
+		), qualified as (
+			select ad_id, ad_id is not null as paid, grouping(ad_id) as by_channel,
+				count(distinct party_id) as qualified_conversations,
+				count(distinct party_id) filter (where submitted) as qualified_submits
+			from qualified_sources
+			group by grouping sets ((ad_id), ((ad_id is not null)))
+		), submits as (
+			select ad_id, count(*) as submits from month_inquiries where ad_id is not null group by ad_id
 		), shown_ads as (
 			select a.id as ad_id, a.name, a.status,
 				coalesce(s.spend_cents, 0) as spend_cents, coalesce(s.impressions, 0) as impressions,
 				coalesce(s.link_clicks, 0) as link_clicks, coalesce(c.human_clicks, 0) as human_clicks,
-				coalesce(l.leads, 0) as leads
-			from (select ad_id from spend union select ad_id from clicks where ad_id is not null) shown
+				coalesce(v.page_views, 0) as page_views, coalesce(l.leads, 0) as leads,
+				coalesce(q.qualified_conversations, 0) as qualified_conversations,
+				coalesce(i.submits, 0) as submits, coalesce(q.qualified_submits, 0) as qualified_submits,
+				p.format,
+				case when link.offer is not null and h.recorded_at is not null then
+					greatest(0, extract(epoch from (least(now(), b.ends_at, a.final_at, av.ends_at)
+						- greatest(h.recorded_at, av.starts_at))) / 3600)
+				end as hours_running
+			from (
+				select ad_id from spend union select ad_id from clicks union select ad_id from views
+				union select ad_id from leads union select ad_id from submits
+			) shown
 			join ad a on a.id = shown.ad_id
+			join post p on p.id = a.post_id
+			cross join bounds b
+			left join tracked_link link on link.ad_id = a.id
+			left join ad_handoff h on h.ad_id = a.id and h.step = 'activated'
+			left join ad_approval ap on ap.ad_id = a.id
+			left join ad_version av on (av.ad_id, av.version) = (ap.ad_id, ap.version)
 			left join spend s on s.ad_id = a.id
 			left join clicks c on c.ad_id = a.id
+			left join views v on v.ad_id = a.id
 			left join leads l on l.ad_id = a.id
+			left join submits i on i.ad_id = a.id
+			left join qualified q on q.ad_id = a.id and q.by_channel = 0
 			order by spend_cents desc, a.name, a.id limit 200
 		)
 		select ceiling.ceiling_cents,
@@ -723,12 +794,16 @@ const scorecardRows = (firstDay: string) => sql<{
 				'impressions', (select coalesce(sum(impressions), 0) from spend),
 				'link_clicks', (select coalesce(sum(link_clicks), 0) from spend),
 				'human_clicks', (select coalesce(sum(human_clicks), 0) from clicks where ad_id is not null),
+				'page_views', coalesce((select sum(page_views) from views where ad_id is not null), 0),
 				'leads', (select coalesce(sum(leads), 0) from leads where ad_id is not null),
+				'qualified_conversations', coalesce((select qualified_conversations from qualified where by_channel = 1 and paid), 0),
 				'inquiries', (select totals from inquiries where paid)
 			) as paid,
 			jsonb_build_object(
 				'human_clicks', (select coalesce(sum(human_clicks), 0) from clicks where ad_id is null),
+				'page_views', coalesce((select page_views from views where ad_id is null), 0),
 				'leads', (select coalesce(sum(leads), 0) from leads where ad_id is null),
+				'qualified_conversations', coalesce((select qualified_conversations from qualified where by_channel = 1 and not paid), 0),
 				'inquiries', (select totals from inquiries where not paid)
 			) as organic,
 			(${scorecardHeardAbout}) as heard_about,
@@ -748,10 +823,38 @@ async function readScorecard(db: Transaction<DB>, month: string) {
 		month,
 		ceiling_cents:
 			scorecard.ceiling_cents === null ? null : Number(scorecard.ceiling_cents),
-		paid: withCostPerLead(scorecard.paid),
-		organic: scorecard.organic,
+		paid: withCosts(scorecard.paid),
+		organic: {
+			...scorecard.organic,
+			cost_per_qualified_conversation_cents: conversationCost(
+				0,
+				scorecard.organic.qualified_conversations,
+			),
+		},
 		heard_about: scorecard.heard_about,
-		ads: scorecard.ads.map(withCostPerLead),
+		ads: scorecard.ads.map(
+			({ format, hours_running, submits, qualified_submits, ...ad }) => ({
+				...withCosts(ad),
+				diagnosis:
+					hours_running === null
+						? null
+						: diagnosePaidFunnel({
+								format,
+								hours_running,
+								impressions: ad.impressions,
+								cold_freq_7d: null,
+								cold_freq_30d: null,
+								warm_freq_7d: null,
+								warm_freq_30d: null,
+								plays_3s: null,
+								thruplays_15s: null,
+								outbound_clicks: ad.human_clicks,
+								landing_page_views: ad.page_views,
+								submits,
+								qualified_calls: qualified_submits,
+							}),
+			}),
+		),
 	};
 }
 

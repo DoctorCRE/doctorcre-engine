@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempDisposableSync, writeFileSync } from "node:fs";
+import { mkdtempDisposableSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { z } from "zod";
+import { writeVideoFixture } from "./fixtures/video.ts";
 import { intakeClient } from "./intake.ts";
 import { collectLinkedIn, linkedInSnapshot } from "./linkedin.ts";
 import {
@@ -2330,6 +2331,13 @@ for (const scenario of [
 	test(`weekly drafting retries: ${scenario.finding}`, async () => {
 		const { intake, submissions } = draftingIntake();
 		const revised: string[] = [];
+		using temp = mkdtempDisposableSync(join(tmpdir(), "studio-weekly-video-"));
+		const bytes =
+			scenario.contentType === "video/mp4"
+				? new Uint8Array(
+						readFileSync(writeVideoFixture(join(temp.path, "reel.mp4"))),
+					)
+				: new Uint8Array([1]);
 		await weeklyContent(
 			intake,
 			{ ...weeklyPlan, slots: [scenario.planned] },
@@ -2347,7 +2355,7 @@ for (const scenario of [
 				render: async (_slot, draft) => ({
 					files: draft.slides.map((_, index) => ({
 						name: `example-${index}`,
-						bytes: new Uint8Array([1]),
+						bytes,
 						contentType: scenario.contentType,
 						origin: "local",
 					})),

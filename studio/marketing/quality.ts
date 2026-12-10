@@ -1,3 +1,8 @@
+import { execFile } from "node:child_process";
+import { mkdtempDisposable, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
 import { z } from "zod";
 import { brandFirewall } from "../../engine/marketing/brand-firewall.ts";
 import { postTextLinks } from "../../engine/marketing/identifier-scan.ts";
@@ -359,4 +364,146 @@ export function layoutFindings(
 				: []),
 		];
 	});
+}
+
+type VideoSample = "Opening" | "Midpoint" | "Closing";
+
+export function videoFrameFindings(
+	sample: VideoSample,
+	luma: Uint8Array,
+	width: number,
+	height: number,
+) {
+	if (luma.length !== width * height)
+		return [`${sample} frame could not be read`];
+	const corners = [
+		luma[0] ?? 0,
+		luma[width - 1] ?? 0,
+		luma[luma.length - width] ?? 0,
+		luma[luma.length - 1] ?? 0,
+	].sort((a, b) => a - b);
+	const background = corners[1] ?? 0;
+	const visiblePixels = Math.ceil(luma.length * 0.0005);
+	const contrast = 32;
+	const edges = { top: 0, bottom: 0, right: 0 };
+	let foreground = 0;
+	for (const [index, value] of luma.entries()) {
+		if (Math.abs(value - background) < contrast) continue;
+		foreground++;
+		if (value < background) continue;
+		const x = (index % width) / width;
+		const y = Math.floor(index / width) / height;
+		if (y < 0.14) edges.top++;
+		if (y >= 0.8) edges.bottom++;
+		if (x >= 0.85) edges.right++;
+	}
+	if (sample === "Opening" && foreground < visiblePixels)
+		return ["Opening frame is blank. Show the hook at 0 seconds."];
+	return Object.entries(edges)
+		.filter(([, pixels]) => pixels >= visiblePixels)
+		.map(
+			([name]) =>
+				`${sample} frame has bright content in the ${name} safe-zone margin`,
+		);
+}
+
+const run = promisify(execFile);
+const videoProbe = z.object({
+	streams: z.tuple([
+		z.object({
+			width: z.int().positive(),
+			height: z.int().positive(),
+			duration: z.coerce.number().positive().optional(),
+		}),
+	]),
+	format: z.object({ duration: z.coerce.number().positive().optional() }),
+});
+const sampleWidth = 180;
+const sampleHeight = 320;
+
+async function sampleVideoFrame(
+	path: string,
+	seconds: number,
+	closing: boolean,
+) {
+	const scale = `scale=${sampleWidth}:${sampleHeight}:flags=area,format=gray`;
+	const { stdout } = await run(
+		"ffmpeg",
+		[
+			"-v",
+			"error",
+			"-threads",
+			"1",
+			"-filter_threads",
+			"1",
+			"-ss",
+			String(seconds),
+			"-i",
+			path,
+			"-map",
+			"0:v:0",
+			"-an",
+			"-vf",
+			closing ? `${scale},reverse` : scale,
+			"-frames:v",
+			"1",
+			"-f",
+			"rawvideo",
+			"pipe:1",
+		],
+		{ encoding: "buffer" },
+	);
+	return stdout;
+}
+
+export async function videoLayoutFindings(path: string) {
+	try {
+		const { stdout } = await run("ffprobe", [
+			"-v",
+			"error",
+			"-select_streams",
+			"v:0",
+			"-show_entries",
+			"stream=width,height,duration:format=duration",
+			"-of",
+			"json",
+			"-i",
+			path,
+		]);
+		const {
+			streams: [video],
+			format,
+		} = videoProbe.parse(JSON.parse(stdout));
+		if (video.width >= video.height) return [];
+		const duration = video.duration ?? format.duration;
+		if (!duration) return ["Video duration could not be read"];
+		const frames: [VideoSample, number][] = [
+			["Opening", 0],
+			["Midpoint", duration / 2],
+			["Closing", Math.max(0, duration - 1)],
+		];
+		return (
+			await Promise.all(
+				frames.map(async ([sample, seconds]) =>
+					videoFrameFindings(
+						sample,
+						await sampleVideoFrame(path, seconds, sample === "Closing"),
+						sampleWidth,
+						sampleHeight,
+					),
+				),
+			)
+		).flat();
+	} catch {
+		return [
+			"Video layout could not be read. Check the MP4 and install FFmpeg.",
+		];
+	}
+}
+
+export async function preparedVideoFindings(bytes: Uint8Array) {
+	await using temp = await mkdtempDisposable(join(tmpdir(), "studio-video-"));
+	const path = join(temp.path, "clip.mp4");
+	await writeFile(path, bytes);
+	return await videoLayoutFindings(path);
 }

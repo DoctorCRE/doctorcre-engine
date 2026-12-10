@@ -18,6 +18,7 @@ import {
 	type geometry,
 	layoutFindings,
 	linkFindings,
+	preparedVideoFindings,
 	type Receipt,
 	receipt,
 	score,
@@ -478,7 +479,20 @@ async function checkVisuals(
 		generated ? 32 : 25,
 		preparedSlides,
 	);
-	const checks = [receipt("visual_layout", attempt, "studio/dom", layout)];
+	const videos = media.files.filter(
+		({ contentType }) => contentType === "video/mp4",
+	);
+	const videoLayout = await Promise.all(
+		videos.map(({ bytes }) => preparedVideoFindings(bytes)),
+	);
+	const checks = [
+		receipt(
+			"visual_layout",
+			attempt,
+			videos.length ? "studio/ffmpeg" : "studio/dom",
+			[...layout, ...videoLayout.flat()],
+		),
+	];
 	const remote = media.files.filter(
 		(file) =>
 			file.origin === "external" && file.contentType.startsWith("image/"),

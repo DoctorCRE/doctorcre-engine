@@ -453,6 +453,9 @@ const paidResults = {
   human_clicks: 190,
   leads: 4,
   cost_per_lead_cents: 3750,
+  page_views: 135,
+  qualified_conversations: 2,
+  cost_per_qualified_conversation_cents: 7500,
 };
 
 type Engine = {
@@ -2729,7 +2732,15 @@ test("Paid ads summarizes the month, filters by status and lists each ad's resul
   draft.version.special_ad_category = "housing";
   engine.paidAds.ads = [live, draft, paused];
   engine.paidScorecard.paid = { ...paidResults };
-  engine.paidScorecard.ads = [{ ...paidResults, ad_id: live.id, name: live.name, status: "live" }];
+  engine.paidScorecard.ads = [
+    {
+      ...paidResults,
+      ad_id: live.id,
+      name: live.name,
+      status: "live",
+      diagnosis: { primary_flag: "fix_landing_page", action: "Change only the landing page." },
+    },
+  ];
   const page = await openMarketing(t, viewports[0], engine, "tab=ads");
   const summary = page.getByRole("region", { name: "Monthly ad spending" });
   const facts = summary.getByRole("definition");
@@ -2741,8 +2752,21 @@ test("Paid ads summarizes the month, filters by status and lists each ad's resul
     "CTR",
     "Leads",
     "Cost per lead",
+    "Page views",
+    "Qualified conversations",
+    "Cost per qualified conversation",
   ]);
-  assert.deepEqual(await facts.allTextContents(), ["$150.00", "18,200", "240", "1.32%", "4", "$37.50"]);
+  assert.deepEqual(await facts.allTextContents(), [
+    "$150.00",
+    "18,200",
+    "240",
+    "1.32%",
+    "4",
+    "$37.50",
+    "135",
+    "2",
+    "$75.00",
+  ]);
   await summary.getByText("December 2026 ad spending", { exact: true }).waitFor();
   await summary.getByText("$42.10 of $1,000.00", { exact: true }).waitFor();
 
@@ -2791,6 +2815,10 @@ test("Paid ads summarizes the month, filters by status and lists each ad's resul
   assert.equal(await filter("All").getAttribute("aria-pressed"), "true");
   await filter("Live").click();
   assert.deepEqual(await rowNames(), [live.name]);
+  const liveCard = await inspect(page, live.name);
+  await liveCard.getByText("Change only the landing page.", { exact: true }).waitFor();
+  await liveCard.getByText("$75.00", { exact: true }).waitFor();
+  await page.getByRole("button", { name: `Close ${live.name}` }).click();
   await filter("Needs approval").click();
   assert.deepEqual(await rowNames(), [draft.name]);
   await filter("Paused / Stopped").click();
@@ -2806,12 +2834,21 @@ test("Paid ads summarizes the month, filters by status and lists each ad's resul
   await adRow(page, draft.name).getByText("Building at Meta", { exact: true }).waitFor();
   adWrite(engine, 0, `${adsPath}/${draft.id}/approval`, { version: 1 });
 
-  engine.paidScorecard.paid = { ...paidResults, spend_cents: 0, impressions: 0, link_clicks: 0, leads: 0 };
+  engine.paidScorecard.paid = {
+    ...paidResults,
+    spend_cents: 0,
+    impressions: 0,
+    link_clicks: 0,
+    leads: 0,
+    page_views: 0,
+    qualified_conversations: 0,
+    cost_per_qualified_conversation_cents: null,
+  };
   engine.paidScorecard.ads = [];
   await page.getByLabel("Month", { exact: true }).selectOption("2026-11");
   await summary.getByText("November 2026 ad spending", { exact: true }).waitFor();
   await summary.getByText("No ceiling was set for November.", { exact: true }).waitFor();
-  assert.deepEqual(await facts.allTextContents(), ["$0.00", "0", "0", "—", "0", "—"]);
+  assert.deepEqual(await facts.allTextContents(), ["$0.00", "0", "0", "—", "0", "—", "0", "0", "—"]);
   assert.ok(engine.paidReads.includes(`${adsPath}/scorecard?month=2026-11`));
 });
 
@@ -2840,7 +2877,12 @@ test("Scorecard shows paid and organic results for the current Central month bel
   assert.equal(await results.getByText(/^Inquiries:/).count(), 0);
 
   engine.paidScorecard.paid = { ...paidResults, inquiries: { new_lead: 4, known_contact: 1, needs_review: 0 } };
-  engine.paidScorecard.organic.inquiries = { new_lead: 3, known_contact: 2, needs_review: 1 };
+  Object.assign(engine.paidScorecard.organic, {
+    inquiries: { new_lead: 3, known_contact: 2, needs_review: 1 },
+    page_views: 162,
+    qualified_conversations: 1,
+    cost_per_qualified_conversation_cents: 0,
+  });
   engine.paidScorecard.ads = [
     { ...paidResults, ad_id: id(301), name: "Example workspace ad", status: "live" },
     {
@@ -2848,6 +2890,8 @@ test("Scorecard shows paid and organic results for the current Central month bel
       spend_cents: 0,
       leads: 0,
       cost_per_lead_cents: null,
+      qualified_conversations: 0,
+      cost_per_qualified_conversation_cents: null,
       ad_id: id(302),
       name: "Example second ad",
       status: "discarded",
@@ -2857,7 +2901,7 @@ test("Scorecard shows paid and organic results for the current Central month bel
   await results.getByText("$150.00 of $1,000.00", { exact: true }).waitFor();
   await results.getByText("Inquiries: 4 new leads, 1 already known, 0 to review", { exact: true }).waitFor();
   await results.getByText("Inquiries: 3 new leads, 2 already known, 1 to review", { exact: true }).waitFor();
-  for (const number of ["18,200", "240", "190", "4", "$37.50", "210", "3"]) {
+  for (const number of ["18,200", "240", "190", "4", "$37.50", "210", "3", "135", "$75.00", "162", "$0.00"]) {
     await results.getByText(number, { exact: true }).first().waitFor();
   }
   const rows = results.getByRole("list", { name: "Ad results" }).getByRole("listitem");

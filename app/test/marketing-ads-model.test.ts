@@ -132,18 +132,34 @@ test("paid ad badges and reasons describe recorded and pending states", () => {
 
 test("the paid dashboard summary formats the month's funnel without dividing by zero", () => {
   assert.deepEqual(
-    summarizePaidDashboard({ spend_cents: 15000, impressions: 18200, link_clicks: 240, leads: 4 }).map(
-      ({ label, value }) => `${label} ${value}`,
-    ),
-    ["Spend $150.00", "Impressions 18,200", "Link clicks 240", "CTR 1.32%", "Leads 4", "Cost per lead $37.50"],
+    summarizePaidDashboard({
+      spend_cents: 15000,
+      impressions: 18200,
+      link_clicks: 240,
+      leads: 4,
+      page_views: 135,
+      qualified_conversations: 2,
+      cost_per_qualified_conversation_cents: 7500,
+    }).map(({ label, value }) => `${label} ${value}`),
+    [
+      "Spend $150.00",
+      "Impressions 18,200",
+      "Link clicks 240",
+      "CTR 1.32%",
+      "Leads 4",
+      "Cost per lead $37.50",
+      "Page views 135",
+      "Qualified conversations 2",
+      "Cost per qualified conversation $75.00",
+    ],
   );
   assert.deepEqual(
     summarizePaidDashboard({ spend_cents: 0, impressions: 0, link_clicks: 0, leads: 0 }).map(({ value }) => value),
-    ["$0.00", "0", "0", "—", "0", "—"],
+    ["$0.00", "0", "0", "—", "0", "—", "—", "—", "—"],
   );
   assert.deepEqual(
     summarizePaidDashboard(null).map(({ value }) => value),
-    ["—", "—", "—", "—", "—", "—"],
+    ["—", "—", "—", "—", "—", "—", "—", "—", "—"],
   );
   assert.equal(clickRate(7, 0), "—");
   assert.equal(clickRate(1, 3), "33.33%");

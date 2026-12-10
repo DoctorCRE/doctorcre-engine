@@ -1,16 +1,25 @@
 import { sql, type Transaction } from "kysely";
+import type { z } from "zod";
 import { failureKind } from "../../failure.ts";
 import { nextTransaction } from "../../next-connection.ts";
 import type { DB } from "../../next-database.d.ts";
 import { admitPhonePush } from "../../phone-push/outbox.ts";
-import type { InquiryInput } from "./input.ts";
+import { type InquiryInput, inquiryInput } from "./input.ts";
+import type { InquiryOffer } from "./page.ts";
 
-export type InquiryRecord = InquiryInput & {
+type Submission = {
 	submission_id: string;
 	code: string;
+	input: unknown;
 };
-export type RecordOutcome = "recorded" | "replayed" | "gone" | "failed";
-type OfferLink = { post_id: string; offer: string; label: string };
+type InquiryRecord = InquiryInput & { code: string };
+type RecordOutcome =
+	| "recorded"
+	| "replayed"
+	| "gone"
+	| "failed"
+	| { offer: InquiryOffer; error: z.ZodError };
+type OfferLink = InquiryOffer & { post_id: string };
 export type InquiryPush = { origin: string; keyVersion: string; now: Date };
 
 const constraintName = (error: unknown) =>
@@ -25,12 +34,12 @@ const constraintName = (error: unknown) =>
 // Turnstile and every other network call finish before this transaction starts.
 export async function recordInquiry(
 	connectionString: string,
-	record: InquiryRecord,
+	submission: Submission,
 	push: InquiryPush | null,
 ): Promise<RecordOutcome> {
 	try {
 		return await nextTransaction(connectionString, "save", (tx) =>
-			saveInquiry(tx, record, push),
+			saveInquiry(tx, submission, push),
 		);
 	} catch (error) {
 		const constraint = constraintName(error);
@@ -46,44 +55,48 @@ export async function recordInquiry(
 
 async function saveInquiry(
 	tx: Transaction<DB>,
-	record: InquiryRecord,
+	{ submission_id, code, input }: Submission,
 	push: InquiryPush | null,
 ) {
+	if (await isRecorded(tx, submission_id)) return "replayed";
+	const link = await readOfferLink(tx, code);
+	if (!link) return "gone";
+	const parsed = inquiryInput(link.slug).safeParse(input);
+	if (!parsed.success) return { offer: link, error: parsed.error };
+	const record = parsed.data;
 	await sql`select set_config('engine.job', 'marketing_inquiry', true)`.execute(
 		tx,
 	);
-	if (await isRecorded(tx, record.submission_id)) return "replayed";
-	const link = await readOfferLink(tx, record.code);
-	if (!link) return "gone";
 	await lockContacts(tx, record);
 	// A twin submit of this form may have committed while this one waited.
-	if (await isRecorded(tx, record.submission_id)) return "replayed";
+	if (await isRecorded(tx, submission_id)) return "replayed";
 	const matches = await matchingParties(tx, record);
-	const party_id = await partyFor(tx, record, link, matches);
+	const party_id = await partyFor(tx, { ...record, code }, link, matches);
 	await tx
 		.insertInto("marketing_inquiry")
 		.values({
-			id: record.submission_id,
-			link_code: record.code,
+			id: submission_id,
+			link_code: code,
 			post_id: link.post_id,
-			offer: link.offer,
+			offer: link.slug,
 			name: record.name,
 			email: record.email ?? null,
 			phone: record.phone ?? null,
 			practice_name: record.practice_name ?? null,
+			practice_type: record.practice_type ?? null,
 			city: record.city ?? null,
 			timing: record.timing ?? null,
 			note: record.note ?? null,
 			heard_about: record.heard_about ?? null,
 			sms_opt_in: record.sms_opt_in !== undefined,
 			sms_opt_in_at: record.sms_opt_in ? stamped : null,
-			sms_opt_in_route: record.sms_opt_in ? `/inquire/${record.code}` : null,
+			sms_opt_in_route: record.sms_opt_in ? `/inquire/${code}` : null,
 			sms_consent_version: record.sms_opt_in ?? null,
 			outcome: outcomeOf(matches.length),
 			party_id,
 		})
 		.execute();
-	if (push) await alertPartners(tx, record.submission_id, link.post_id, push);
+	if (push) await alertPartners(tx, submission_id, link.post_id, push);
 	return "recorded";
 }
 
@@ -153,14 +166,14 @@ function readOfferLink(
 	return tx
 		.selectFrom("tracked_link as l")
 		.innerJoin("inquiry_offer as o", "o.slug", "l.offer")
-		.select(["l.post_id", "o.slug as offer", "o.label"])
+		.select(["l.post_id", "o.slug", "o.label", "o.ask"])
 		.where("l.code", "=", code)
 		.where("o.active", "=", true)
 		.executeTakeFirst();
 }
 
 // The email key is the one email lead promotion takes, so the two wait for each other.
-async function lockContacts(tx: Transaction<DB>, record: InquiryRecord) {
+async function lockContacts(tx: Transaction<DB>, record: InquiryInput) {
 	const keys = [record.email, record.phone]
 		.filter((key) => key !== undefined)
 		.sort();
@@ -172,7 +185,7 @@ async function lockContacts(tx: Transaction<DB>, record: InquiryRecord) {
 		limit 2`.execute(tx);
 }
 
-async function matchingParties(tx: Transaction<DB>, record: InquiryRecord) {
+async function matchingParties(tx: Transaction<DB>, record: InquiryInput) {
 	const { rows } = await sql<{ party_id: string }>`
 		select party_id from party_email where address = ${record.email ?? null}
 		union

@@ -12,6 +12,7 @@ import {
 	linkFindings,
 	type Receipt,
 	receipt,
+	videoLayoutFindings,
 	voiceRule,
 	writingFindings,
 	xQualityFindings,
@@ -196,11 +197,24 @@ async function preflight(spec: Spec) {
 	const { lint, firewall } = copyFindings(spec);
 	const media = await inspectMedia(spec);
 	firewall.push(...media.findings);
+	const video = media.files.find(
+		({ contentType }) => contentType === "video/mp4",
+	);
 	return {
 		files: media.files,
 		checks: [
 			receipt("writing_lint", 1, provider, lint),
 			receipt("compliance_firewall", 1, provider, firewall),
+			...(video && !firewall.length
+				? [
+						receipt(
+							"visual_layout",
+							1,
+							"studio/ffmpeg",
+							await videoLayoutFindings(video.path),
+						),
+					]
+				: []),
 		],
 	};
 }

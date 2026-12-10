@@ -280,6 +280,8 @@ before(async () => {
 		values ('${companyPost}', '${company}', 'linkedin', 'text', '2025-01-03', 'published', '2025-01-03', '203');
 		insert into tracked_link (code, post_id, destination, offer)
 		values ('co00001', '${companyPost}', '${origin}/inquire/co00001', 'lease_timeline_audit');
+		insert into tracked_link (code, post_id, destination, offer)
+		values ('list001', '${companyPost}', '${origin}/inquire/list001', 'lease_checklist');
 		commit;
 	`);
 	await db.query(await readSchema("partner-auth.sql"));
@@ -313,7 +315,7 @@ after(async () => {
 });
 
 test("the form input keeps only canonical contact details", () => {
-	const parsed = inquiryInput.parse({
+	const parsed = inquiryInput().parse({
 		name: "  Dr. Example Prospect ",
 		email: " Prospect@Example.TEST ",
 		phone: "1 (202) 555-0143",
@@ -334,11 +336,11 @@ test("the form input keeps only canonical contact details", () => {
 		heard_about: "A colleague forwarded the link.",
 	});
 	assert.equal(
-		inquiryInput.parse({ ...prospect, heard_about: "  " }).heard_about,
+		inquiryInput().parse({ ...prospect, heard_about: "  " }).heard_about,
 		undefined,
 	);
 	assert.equal(
-		inquiryInput.parse({ ...prospect, heard_about: "a".repeat(300) })
+		inquiryInput().parse({ ...prospect, heard_about: "a".repeat(300) })
 			.heard_about?.length,
 		300,
 	);
@@ -362,7 +364,7 @@ test("the form input keeps only canonical contact details", () => {
 			undefined,
 		],
 	] as const) {
-		const result = inquiryInput.safeParse(form);
+		const result = inquiryInput().safeParse(form);
 		assert.equal(result.success, false, JSON.stringify(form));
 		const issue = result.error?.issues[0];
 		if (path) assert.equal(issue?.path[0], path);
@@ -411,6 +413,8 @@ test("R-2 the inquiry page renders the offer form with a sealed form cookie", as
 		'<label for="email">Email (optional)</label>',
 		'<label for="phone">Phone (optional)</label>',
 		'<label for="practice_name">Practice name (optional)</label>',
+		'<label for="practice_type">Practice type (optional)</label>',
+		'<option value="medical">Medical / Physician</option>',
 		'<label for="city">City (optional)</label>',
 		'<label for="timing">When does your lease end? (optional)</label>',
 		'<label for="note">Anything we should know? (optional)</label>',
@@ -423,6 +427,8 @@ test("R-2 the inquiry page renders the offer form with a sealed form cookie", as
 		`<div class="cf-turnstile" data-sitekey="fixture-site-key" data-action="marketing_inquiry" data-cdata="${nonce}">`,
 		'<button type="submit">Send</button>',
 		pageText.consent,
+		"What happens next</strong> · An advisor responds within one business day. No third-party lists.",
+		"Used only to answer your inquiry.",
 		'action="/inquire/aud0001"',
 	])
 		assert.ok(body.includes(text), text);
@@ -817,6 +823,83 @@ test("R-19 the paid month counts inquiries by outcome without moving the ad's le
 		known_contact: 0,
 		needs_review: 0,
 	});
+});
+
+test("only successful GETs of an inquiry form record a view and classify crawlers", async () => {
+	const page = "/inquire/list001";
+	const pending = waiter();
+	for (const [path, init, status] of [
+		[page, {}, 200],
+		[page, { headers: { "User-Agent": "facebookexternalhit" } }, 200],
+		[page, { method: "HEAD" }, 200],
+		[`${page}/thanks`, {}, 200],
+		["/inquire/miss001", {}, 404],
+	] as const) {
+		assert.equal((await send(path, init, env, pending)).status, status);
+	}
+	assert.equal(pending.work.length, 2);
+	await Promise.all(pending.work);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select is_bot from inquiry_page_view where link_code = 'list001' order by is_bot",
+			)
+		).rows,
+		[{ is_bot: false }, { is_bot: true }],
+	);
+
+	const missing = waiter();
+	assert.equal(
+		(await send(page, {}, { ...env, DATABASE: undefined }, missing)).status,
+		503,
+	);
+	assert.equal(missing.work.length, 0);
+	const broken = new URL(connectionString);
+	broken.pathname = "/missing_inquiry_view_database";
+	const failed = waiter();
+	const response = await send(
+		page,
+		{},
+		{ ...env, DATABASE_WRITER: { connectionString: broken.href } },
+		failed,
+	);
+	assert.equal(response.status, 200);
+	assert.match(await response.text(), /Email \(required\)/);
+	await Promise.all(failed.work);
+	assert.ok(
+		logged.some((line) =>
+			line.startsWith("Marketing inquiry view not saved: "),
+		),
+	);
+});
+
+test("a checklist needs email and saves a selected practice type", async () => {
+	const form = await openForm("list001");
+	const fields = {
+		name: "Example Prospect",
+		practice_type: "physical_therapy",
+	};
+	const before = await counts();
+	for (const phone of ["", "202-555-0128"]) {
+		const response = await post(form, { ...fields, phone });
+		assert.equal(response.status, 400);
+		const body = await response.text();
+		assert.match(body, /Email \(required\)/);
+		assert.match(body, /Add an email address so we can send the checklist\./);
+		assert.match(body, /value="physical_therapy" selected/);
+	}
+	assert.deepEqual(await counts(), before);
+	const email = "checklist@example.test";
+	assertThanks(await post(form, { ...fields, email }), "list001");
+	assert.deepEqual(
+		(
+			await db.query(
+				"select email, practice_type from marketing_inquiry where email = $1",
+				[email],
+			)
+		).rows,
+		[{ email, practice_type: "physical_therapy" }],
+	);
 });
 
 async function blockedOn(key: string, run: () => Promise<Response>[]) {

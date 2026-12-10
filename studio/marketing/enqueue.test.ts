@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { intake as engineIntake } from "../../engine/post-intake.ts";
 import { enqueueFile, enqueuePost } from "./enqueue.ts";
+import { writeVideoFixture } from "./fixtures/video.ts";
 import { intakeClient } from "./intake.ts";
 
 const id = (n: number) =>
@@ -273,7 +274,7 @@ test("a live enqueue uploads each file with a stable key and drafts the post", a
 			platform: "facebook",
 			format: "video",
 			text: "Find the renewal notice deadline first. Then ask for new terms in writing.",
-			media_paths: [files.file("walkthrough.mp4", 9)],
+			media_paths: [writeVideoFixture(join(files.path, "walkthrough.mp4"))],
 			types: ["video/mp4"],
 			reasons: ["video"],
 		},
@@ -338,12 +339,36 @@ test("a live enqueue uploads each file with a stable key and drafts the post", a
 			[
 				["writing_lint", "passed"],
 				["compliance_firewall", "passed"],
+				...(updates.format === "video" ? [["visual_layout", "passed"]] : []),
 			],
 		);
 		assert.equal(post.idea.scope[0].practice_type, "dental");
 		assert.equal(post.idea.is_exploration, true);
 		assert.notEqual(post.idea.id, post.id);
 	}
+});
+
+test("enqueue refuses a reel with a blank first frame and a covered closing card", async () => {
+	using files = bank();
+	const { intake, sent } = engine();
+	const path = writeVideoFixture(
+		join(files.path, "reel.mp4"),
+		"drawbox=x=156:y=100:w=18:h=20:color=white:t=fill:enable='gte(t,0.8)'",
+	);
+	assert.deepEqual(
+		await enqueuePost(
+			intake,
+			spec({ platform: "instagram", format: "video", media_paths: [path] }),
+		),
+		{
+			status: "refused",
+			findings: [
+				"Opening frame is blank. Show the hook at 0 seconds.",
+				"Closing frame has bright content in the right safe-zone margin",
+			],
+		},
+	);
+	assert.deepEqual(sent, []);
 });
 
 test("an idea outside the lineage rule is refused before any media upload", async () => {

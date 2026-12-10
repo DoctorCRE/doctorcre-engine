@@ -412,7 +412,7 @@ Refusals, in order: `400 {"error":"invalid_month"}` when `month` does not match 
 }
 ```
 
-Spend, impressions and link clicks are the month's latest-per-day readings. `human_clicks` counts `link_click` rows with `not is_bot` in the Central month on the ad's code; organic counts every other tracked link. `leads` counts `marketing_attribution` rows whose `link_code` is the ad's code (organic: any other `tracked_link` code, or `lead_said` and `partner_judgment` rows) and whose party was created in the month. `ads` lists every ad with a reading or a click in the month, by `spend_cents` descending, then `name`, then `ad_id`, at most 200. Every figure is computed in one read-only statement with aggregate subqueries; no query is unbounded.
+Spend, impressions and link clicks are the month's latest-per-day readings. `human_clicks` counts `link_click` rows with `not is_bot` in the Central month on the ad's code; organic counts every other tracked link. `leads` counts `marketing_attribution` rows whose `link_code` is the ad's code (organic: any other `tracked_link` code, or `lead_said` and `partner_judgment` rows) and whose party was created in the month. `ads` lists ads with a reading, click, page view, attributed lead or inquiry in the month, by `spend_cents` descending, then `name`, then `ad_id`, at most 200. Qualified conversations count distinct people attributed or submitting an inquiry in the month. They must have a client role or an active lead stage beyond New. Organic cost uses zero ad spend. Inquiry ads with an activation reading diagnose the funnel using the month's human clicks, page views and submissions.
 
 ## PA-13 Paid ads tab in Marketing
 
@@ -431,7 +431,7 @@ Pure helpers in `app/src/ui/marketing-ads-model.ts`:
 
 ## PA-14 Scorecard paid section
 
-`app/src/ui/marketing-scorecard.tsx` reads PA-12 for the current Central month and adds a **Paid ads this month** pane beside **Last week**: spend against the ceiling, impressions, link clicks, human clicks, leads and cost per lead for paid, the same clicks and leads for organic, and one row per ad. Cost per lead with no leads reads "No leads yet". The pane is absent when the response has no ads and no ceiling.
+`app/src/ui/marketing-scorecard.tsx` reads PA-12 for the current Central month and shows the paid and organic sections described in the [Marketing screen brief](../screens/marketing.md#scorecard).
 
 ## Access and security boundaries
 

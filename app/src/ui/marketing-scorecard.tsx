@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import { words } from "./knowledge-values.tsx";
 import {
   type ChannelRanking,
@@ -9,7 +10,7 @@ import {
   type Read,
   type Week,
 } from "./marketing.tsx";
-import { adBadge, capMeter, dollars, type PaidScorecard } from "./marketing-ads-model.ts";
+import { adBadge, capMeter, conversationFacts, dollars, type PaidScorecard } from "./marketing-ads-model.ts";
 import { BadgeView } from "./marketing-review.tsx";
 import { channelBlocks } from "./marketing-scorecard-model.ts";
 import type { PartnerView } from "./marketing-view.ts";
@@ -164,6 +165,15 @@ function HeardAbout({ read }: { read: Read<PaidScorecard> }) {
   );
 }
 
+function ConversationNumbers({ results }: { results: PaidScorecard["organic"] }) {
+  return conversationFacts(results).map(({ label, value }) => (
+    <Fragment key={label}>
+      <dt>{label}</dt>
+      <dd>{value}</dd>
+    </Fragment>
+  ));
+}
+
 function PaidNumbers({ results }: { results: PaidScorecard["paid"] }) {
   return (
     <>
@@ -177,6 +187,7 @@ function PaidNumbers({ results }: { results: PaidScorecard["paid"] }) {
       <dd>{count.format(results.leads)}</dd>
       <dt>Cost per lead</dt>
       <dd>{costPerLead(results.cost_per_lead_cents)}</dd>
+      <ConversationNumbers results={results} />
     </>
   );
 }
@@ -208,7 +219,8 @@ function PaidSection({ read, reload }: { read: Read<PaidScorecard>; reload: () =
   const hasInquiries = [paid.inquiries, organic.inquiries].some(
     (totals) => totals && Object.values(totals).some(Boolean),
   );
-  if (!ads.length && ceiling_cents === null && !hasInquiries) return null;
+  if (!ads.length && ceiling_cents === null && !hasInquiries && !organic.page_views && !organic.qualified_conversations)
+    return null;
   const spend =
     ceiling_cents === null
       ? `${dollars(paid.spend_cents)} · No ceiling set`
@@ -233,6 +245,7 @@ function PaidSection({ read, reload }: { read: Read<PaidScorecard>; reload: () =
             <dd>{count.format(organic.human_clicks)}</dd>
             <dt>Leads</dt>
             <dd>{count.format(organic.leads)}</dd>
+            <ConversationNumbers results={organic} />
           </dl>
           {organic.inquiries && <InquiryTotals results={organic.inquiries} />}
         </div>

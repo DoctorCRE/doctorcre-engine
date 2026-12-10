@@ -12803,6 +12803,22 @@ grant select on inquiry_offer, marketing_inquiry, marketing_inquiry_seen to engi
 grant insert on marketing_inquiry, marketing_inquiry_seen to engine;
 grant update (party_id) on marketing_inquiry to engine;
 
+alter table marketing_inquiry add column practice_type text
+	check (practice_type in ('dental', 'medical', 'veterinary', 'optometry', 'physical_therapy', 'other'));
+
+create table inquiry_page_view (
+	id uuid primary key default gen_random_uuid(),
+	link_code text not null references tracked_link (code),
+	viewed_at timestamptz not null default now(),
+	is_bot boolean not null default false
+);
+
+create index inquiry_page_view_human_time
+	on inquiry_page_view (viewed_at, link_code) where not is_bot;
+
+grant select on inquiry_page_view to engine, engine_reader;
+grant insert on inquiry_page_view to engine;
+
 create function marketing_week(owner_user_id uuid, week_start date) returns jsonb
 language sql stable security definer as $$
 	with bounds as (

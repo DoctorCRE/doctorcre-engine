@@ -12,7 +12,20 @@ export const leaseTimings = {
 	not_sure: "Not sure",
 } as const;
 
+export const practiceTypes = {
+	dental: "Dental",
+	medical: "Medical / Physician",
+	veterinary: "Veterinary",
+	optometry: "Optometry",
+	physical_therapy: "Physical therapy",
+	other: "Other",
+};
+
 export const contactMissing = "Add an email or a phone number.";
+const checklistEmailMissing =
+	"Add an email address so we can send the checklist.";
+export const isChecklist = (offer: string | undefined) =>
+	offer === "lease_checklist";
 export const heardAboutMaxLength = 300;
 export const smsConsentVersion = "v1";
 
@@ -32,50 +45,61 @@ const optional = <T extends z.ZodType>(field: T) =>
 
 const text = (max: number, message: string) => z.string().max(max, message);
 
-export const inquiryInput = z
-	.strictObject({
-		name: z
-			.string({ error: "Add your name." })
-			.trim()
-			.min(1, "Add your name.")
-			.max(120, "Shorten your name to 120 characters."),
-		email: optional(
-			z
-				.string()
-				.max(254, "Check the email address.")
-				.transform((value) => value.toLowerCase())
-				.pipe(z.string().regex(emailShape, "Check the email address.")),
+const inquiryFields = z.strictObject({
+	name: z
+		.string({ error: "Add your name." })
+		.trim()
+		.min(1, "Add your name.")
+		.max(120, "Shorten your name to 120 characters."),
+	email: optional(
+		z
+			.string()
+			.max(254, "Check the email address.")
+			.transform((value) => value.toLowerCase())
+			.pipe(z.string().regex(emailShape, "Check the email address.")),
+	),
+	phone: optional(
+		z
+			.string()
+			.transform(canonicalPhone)
+			.pipe(z.string().regex(phoneShape, "Check the phone number.")),
+	),
+	practice_name: optional(
+		text(120, "Shorten the practice name to 120 characters."),
+	),
+	practice_type: optional(
+		z.custom<keyof typeof practiceTypes>(
+			(value) =>
+				typeof value === "string" && Object.hasOwn(practiceTypes, value),
+			"Choose a practice type.",
 		),
-		phone: optional(
-			z
-				.string()
-				.transform(canonicalPhone)
-				.pipe(z.string().regex(phoneShape, "Check the phone number.")),
+	),
+	city: optional(text(80, "Shorten the city to 80 characters.")),
+	timing: optional(
+		z.enum(Object.keys(leaseTimings) as [keyof typeof leaseTimings], {
+			message: "Choose when your lease ends.",
+		}),
+	),
+	note: optional(text(2000, "Shorten the note to 2,000 characters.")),
+	heard_about: optional(
+		text(
+			heardAboutMaxLength,
+			`Shorten your answer to ${heardAboutMaxLength} characters.`,
 		),
-		practice_name: optional(
-			text(120, "Shorten the practice name to 120 characters."),
-		),
-		city: optional(text(80, "Shorten the city to 80 characters.")),
-		timing: optional(
-			z.enum(Object.keys(leaseTimings) as [keyof typeof leaseTimings], {
-				message: "Choose when your lease ends.",
-			}),
-		),
-		note: optional(text(2000, "Shorten the note to 2,000 characters.")),
-		heard_about: optional(
-			text(
-				heardAboutMaxLength,
-				`Shorten your answer to ${heardAboutMaxLength} characters.`,
-			),
-		),
-		sms_opt_in: z
-			.literal(smsConsentVersion, "Check the text message consent box again.")
-			.optional(),
-	})
-	.refine((form) => form.email || form.phone, {
-		message: contactMissing,
-		path: ["email"],
-	});
+	),
+	sms_opt_in: z
+		.literal(smsConsentVersion, "Check the text message consent box again.")
+		.optional(),
+});
 
-export type InquiryInput = z.infer<typeof inquiryInput>;
-export type InquiryField = keyof z.input<typeof inquiryInput>;
+export const inquiryInput = (offer?: string) =>
+	inquiryFields.refine(
+		(form) => Boolean(form.email || (!isChecklist(offer) && form.phone)),
+		{
+			message: isChecklist(offer) ? checklistEmailMissing : contactMissing,
+			path: ["email"],
+		},
+	);
+
+export type InquiryInput = z.infer<typeof inquiryFields>;
+export type InquiryField = keyof z.input<typeof inquiryFields>;

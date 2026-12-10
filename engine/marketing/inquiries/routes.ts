@@ -37,7 +37,7 @@ const unseenInquiries = sql<{ inquiries: JsonObject[] }>`
 		case when i.outcome <> 'needs_review'
 			then jsonb_build_object('party_id', person.id, 'name', person.name) end as party,
 		case when i.outcome = 'needs_review' then (${matches}) else '[]' end as matches,
-		i.name, i.email, i.phone, i.practice_name, i.city, i.timing, i.note, i.heard_about
+		i.name, i.email, i.phone, i.practice_name, i.practice_type, i.city, i.timing, i.note, i.heard_about
 	from marketing_inquiry i join inquiry_offer o on o.slug = i.offer
 	join tracked_link l on l.code = i.link_code join post on post.id = i.post_id
 	left join idea on idea.id = post.idea_id left join ad on ad.id = l.ad_id

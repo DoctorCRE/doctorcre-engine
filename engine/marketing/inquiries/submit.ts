@@ -5,7 +5,7 @@ import { wakePhonePush } from "../../doc-skill-push.ts";
 import { failureKind } from "../../failure.ts";
 import { phonePushConfig } from "../../phone-push/web-push.ts";
 import { type InquiryForm, openForm } from "./form-cookie.ts";
-import { type InquiryField, inquiryInput } from "./input.ts";
+import type { InquiryField } from "./input.ts";
 import {
 	type FieldTexts,
 	freshForm,
@@ -24,6 +24,7 @@ const fields = [
 	"email",
 	"phone",
 	"practice_name",
+	"practice_type",
 	"city",
 	"timing",
 	"note",
@@ -126,33 +127,31 @@ async function save(
 	sealed: InquiryForm,
 ) {
 	const view = { code: posted.code, values: posted.values };
-	const parsed = inquiryInput.safeParse(
-		formFields(posted.form ?? new FormData()),
-	);
-	if (!parsed.success)
-		return refillForm(
-			env,
-			{
-				...view,
-				notice: pageText.fixFields,
-				errors: fieldErrors(parsed.error),
-			},
-			sealed.nonce,
-			400,
-		);
 	const writer = env.DATABASE_WRITER;
 	const push = writer ? await partnerPush(env) : null;
 	const outcome = writer
 		? await recordInquiry(
 				writer.connectionString,
 				{
-					...parsed.data,
+					input: formFields(posted.form ?? new FormData()),
 					submission_id: sealed.submission_id,
 					code: posted.code,
 				},
 				push,
 			)
 		: "failed";
+	if (typeof outcome === "object")
+		return refillForm(
+			env,
+			{
+				...view,
+				offer: outcome.offer,
+				notice: pageText.fixFields,
+				errors: fieldErrors(outcome.error),
+			},
+			sealed.nonce,
+			400,
+		);
 	if (outcome === "recorded" && push) wakeAfterCommit(env, ctx, push.now);
 	if (outcome === "gone") return plainPage(404, pageText.notAvailable);
 	if (outcome === "failed")

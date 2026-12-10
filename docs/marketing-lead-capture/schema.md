@@ -1,6 +1,6 @@
 # Schema
 
-One migration, `schema/add-marketing-inquiries.sql`, and the same statements in `schema/next.sql`. Constraint names are part of the contract: routes map them to refusals and tests assert them. Every table, column and constraint below is new at the [pin](keep-or-drop.md) unless it says otherwise.
+The base inquiry migration is `schema/add-marketing-inquiries.sql`. Apply `schema/add-marketing-inquiry-views.sql` after the inquiry table exists. Fresh schemas define both in `schema/next.sql`. Constraint names are part of the contract: routes map them to refusals and tests assert them. Every table, column and constraint below is new at the [pin](keep-or-drop.md) unless it says otherwise.
 
 ## Job
 
@@ -99,6 +99,10 @@ create table marketing_inquiry_seen (
 ## Grants
 
 To `engine`: select on `inquiry_offer`; select and insert on `marketing_inquiry` and `marketing_inquiry_seen`; update (`party_id`) on `marketing_inquiry` (for the merge only, held by the trigger). To `engine_reader`: select on all three. No delete anywhere. Rows added to `party`, `party_email`, `party_phone`, `party_role` and `marketing_attribution` use grants that exist at the pin.
+
+## Inquiry page views
+
+Successful form GETs append a view. Partners use the non-bot views to read the inquiry funnel. Older inquiries can have an empty practice type.
 
 ## What is never stored
 

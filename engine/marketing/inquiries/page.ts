@@ -1,14 +1,18 @@
 import { html, raw } from "hono/html";
 import type { HtmlEscapedString } from "hono/utils/html";
 import { randomToken } from "../../client-portal/session.ts";
+import { failureKind } from "../../failure.ts";
 import type { LivePublishEnv } from "../../live/publish.ts";
 import { nextTransaction } from "../../next-connection.ts";
 import type { PushConfigBindings } from "../../phone-push/web-push.ts";
+import { isTrackedLinkBot } from "../links.ts";
 import { clearedForm, issueForm } from "./form-cookie.ts";
 import {
 	heardAboutMaxLength,
 	type InquiryField,
+	isChecklist,
 	leaseTimings,
+	practiceTypes,
 	smsConsentVersion,
 } from "./input.ts";
 
@@ -27,14 +31,14 @@ export type InquiryBindings = PushConfigBindings &
 		DATABASE_WRITER?: { connectionString: string } | undefined;
 	};
 
-type Offer = { label: string; ask: string };
+export type InquiryOffer = { slug: string; label: string; ask: string };
 type Markup = HtmlEscapedString | Promise<HtmlEscapedString>;
 
 export type FieldTexts = Partial<Record<InquiryField, string>>;
 
 export type FormView = {
 	code: string;
-	offer?: Offer;
+	offer?: InquiryOffer;
 	values?: FieldTexts;
 	errors?: FieldTexts;
 	notice?: string;
@@ -67,7 +71,8 @@ header{margin:0 0 24px}
 .hub-card:focus-visible{outline:3px solid #0f4c5c;outline-offset:2px}
 .hub-card h2{margin:0 0 4px;color:#0f4c5c;font-size:1.125rem;line-height:1.3}
 .hub-card p{margin:0}
-.ask{margin:0 0 24px}
+.ask{margin:0 0 8px}
+.next{margin:0 0 24px;color:#4a5963;font-size:.9375rem}
 .field{margin:0 0 16px}
 label{display:block;font-weight:600;margin:0 0 4px}
 input,select,textarea{width:100%;min-height:44px;padding:10px 12px;font:inherit;font-size:16px;border:1px solid #8a969e;border-radius:8px;background:#fff;color:inherit}
@@ -148,7 +153,9 @@ function control(name: InquiryField, view: FormView, attributes: Markup) {
 	const error = view.errors?.[name];
 	const descriptions = [
 		error ? `${name}-error` : "",
-		name === "email" || name === "phone" ? "contact-hint" : "",
+		(name === "email" || name === "phone") && !isChecklist(view.offer?.slug)
+			? "contact-hint"
+			: "",
 	].filter(Boolean);
 	const described = html`${error ? html` aria-invalid="true"` : ""}${descriptions.length ? html` aria-describedby="${descriptions.join(" ")}"` : ""}`;
 	const value = view.values?.[name] ?? "";
@@ -156,9 +163,9 @@ function control(name: InquiryField, view: FormView, attributes: Markup) {
 		return html`<input id="sms_opt_in" name="sms_opt_in" type="checkbox" value="${smsConsentVersion}"${value === smsConsentVersion ? " checked" : ""}${described}>`;
 	if (name === "note")
 		return html`<textarea id="note" name="note" maxlength="2000"${described}>${value}</textarea>`;
-	if (name === "timing")
-		return html`<select id="timing" name="timing"${described}><option value="">Choose one</option>${Object.entries(
-			leaseTimings,
+	if (name === "timing" || name === "practice_type")
+		return html`<select id="${name}" name="${name}"${described}><option value="">Choose one</option>${Object.entries(
+			name === "timing" ? leaseTimings : practiceTypes,
 		).map(
 			([slug, label]) =>
 				html`<option value="${slug}"${slug === value ? " selected" : ""}>${label}</option>`,
@@ -179,12 +186,22 @@ function field(
 
 function formBody(view: FormView, nonce: string, env: InquiryBindings) {
 	const disclosure = configured(env.MARKETING_INQUIRY_DISCLOSURE);
-	return html`${brokerageHeader(env)}${view.offer ? html`<h1>${view.offer.label}</h1><p class="ask">${view.offer.ask}</p>` : html`<h1>Send your request</h1>`}${summary(view)}<form method="post" action="/inquire/${view.code}" novalidate>
+	const checklist = isChecklist(view.offer?.slug);
+	const emailLabel = view.offer
+		? checklist
+			? "Email (required)"
+			: "Email (optional)"
+		: "Email";
+	const contactHint = view.offer
+		? "Enter at least one contact method."
+		: "Use email for the checklist. Other requests accept email or phone.";
+	return html`${brokerageHeader(env)}${view.offer ? html`<h1>${view.offer.label}</h1><p class="ask">${view.offer.ask}</p><p class="next"><strong>What happens next</strong> · An advisor responds within one business day. No third-party lists.</p>` : html`<h1>Send your request</h1>`}${summary(view)}<form method="post" action="/inquire/${view.code}" novalidate>
 ${field("name", "Your name (required)", view, html` type="text" autocomplete="name" maxlength="120" required`)}
-${field("email", "Email (optional)", view, html` type="email" autocomplete="email" inputmode="email" maxlength="254"`)}
+${field("email", emailLabel, view, html` type="email" autocomplete="email" inputmode="email" maxlength="254"${checklist ? " required" : ""}`)}
 ${field("phone", "Phone (optional)", view, html` type="tel" autocomplete="tel" inputmode="tel"`)}
-<p id="contact-hint" class="hint">Enter at least one contact method.</p>
+${checklist ? "" : html`<p id="contact-hint" class="hint">${contactHint}</p>`}
 ${field("practice_name", "Practice name (optional)", view, html` type="text" autocomplete="organization" maxlength="120"`)}
+${field("practice_type", "Practice type (optional)", view)}
 ${field("city", "City (optional)", view, html` type="text" autocomplete="address-level2" maxlength="80"`)}
 ${field("timing", "When does your lease end? (optional)", view)}
 ${field("note", "Anything we should know? (optional)", view)}
@@ -195,7 +212,7 @@ ${field("sms_opt_in", pageText.smsConsent, view)}
 <div class="cf-turnstile" data-sitekey="${env.INQUIRY_TURNSTILE_SITE_KEY}" data-action="marketing_inquiry" data-cdata="${nonce}"></div>
 ${disclosure ? html`<p class="disclosure">${disclosure}</p>` : ""}
 <button type="submit">Send</button>
-<p class="consent">${pageText.consent}</p>
+<p class="consent">${pageText.consent} Used only to answer your inquiry.</p>
 </form><script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>`;
 }
 
@@ -231,18 +248,40 @@ function readOffer(connectionString: string, code: string) {
 		db
 			.selectFrom("tracked_link as l")
 			.innerJoin("inquiry_offer as o", "o.slug", "l.offer")
-			.select(["o.label", "o.ask"])
+			.select(["o.slug", "o.label", "o.ask"])
 			.where("l.code", "=", code)
 			.where("o.active", "=", true)
 			.executeTakeFirst(),
 	);
 }
 
-export async function showForm(env: InquiryBindings, code: string) {
+export async function showForm(
+	env: InquiryBindings,
+	code: string,
+	request: Request,
+	ctx: { waitUntil(work: Promise<unknown>): void },
+) {
 	if (!env.DATABASE) return plainPage(503, pageText.unavailableNow);
 	const offer = await readOffer(env.DATABASE.connectionString, code);
 	if (!offer) return plainPage(404, pageText.notAvailable);
-	return freshForm(env, { code, offer }, 200);
+	const response = await freshForm(env, { code, offer }, 200);
+	if (request.method === "GET") {
+		const writer = env.DATABASE_WRITER;
+		if (writer) {
+			const is_bot = isTrackedLinkBot(request.headers.get("User-Agent"));
+			ctx.waitUntil(
+				nextTransaction(writer.connectionString, "save", (db) =>
+					db
+						.insertInto("inquiry_page_view")
+						.values({ link_code: code, is_bot })
+						.execute(),
+				).catch((error) => {
+					console.warn("Marketing inquiry view not saved:", failureKind(error));
+				}),
+			);
+		}
+	}
+	return response;
 }
 
 export async function showThanks(env: InquiryBindings, code: string) {

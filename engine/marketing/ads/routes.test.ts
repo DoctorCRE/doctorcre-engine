@@ -599,8 +599,9 @@ const boardResponse = z.object({
 function addScorecardInquiries(db: ReturnType<typeof copyTest>["db"]) {
 	return db.query(`
 		insert into role (slug, label) values ('lead', 'Lead');
-		insert into stage (role, slug, label) values ('lead', 'new', 'New');
-		insert into party_role (party_id, role, stage) values ('${id(62)}', 'lead', 'new');
+		insert into stage (role, slug, label) values ('lead', 'new', 'New'), ('lead', 'qualified', 'Qualified');
+		insert into party_role (party_id, role, stage) values
+			('${id(60)}', 'lead', 'qualified'), ('${id(62)}', 'lead', 'new'), ('${id(63)}', 'lead', 'qualified');
 		insert into marketing_inquiry (id, received_at, link_code, post_id, offer, name, email, outcome, party_id)
 		select id, (first_day + time_shift) at time zone 'America/Chicago', code, '${postId}',
 			'lease_timeline_audit', 'Example Prospect', 'prospect@example.test', outcome, party_id
@@ -611,11 +612,23 @@ function addScorecardInquiries(db: ReturnType<typeof copyTest>["db"]) {
 			('${id(73)}', interval '-1 second', 'paid001', 'needs_review', null),
 			('${id(74)}', interval '1 month', 'paid001', 'needs_review', null)
 		) samples(id, time_shift, code, outcome, party_id);
+		insert into inquiry_page_view (link_code, viewed_at, is_bot)
+		select code, (first_day + time_shift) at time zone 'America/Chicago', is_bot
+		from month_fixture cross join (values
+			('paid001', interval '-1 second', false), ('paid001', interval '0 seconds', false),
+			('paid001', interval '1 hour', true), ('paid001', interval '2 hours', false),
+			('organic', interval '1 hour', false), ('organic', interval '1 month', false)
+		) views(code, time_shift, is_bot);
 	`);
 }
 
 const noInquiries = { new_lead: 0, known_contact: 0, needs_review: 0 };
 const noAnswers = { answers: [], other: 0, unanswered: 0 };
+const noConversations = {
+	page_views: 0,
+	qualified_conversations: 0,
+	cost_per_qualified_conversation_cents: null,
+};
 
 test("the board and Scorecard report latest readings, Central month attribution and approved Housing details", () =>
 	withDatabase(async ({ db }, env) => {
@@ -800,11 +813,17 @@ test("the board and Scorecard report latest readings, Central month attribution 
 					human_clicks: 2,
 					leads: 2,
 					cost_per_lead_cents: 7501,
+					page_views: 2,
+					qualified_conversations: 1,
+					cost_per_qualified_conversation_cents: 15001,
 					inquiries: { ...noInquiries, known_contact: 1 },
 				},
 				organic: {
 					human_clicks: 1,
 					leads: 3,
+					page_views: 1,
+					qualified_conversations: 1,
+					cost_per_qualified_conversation_cents: 0,
 					inquiries: { ...noInquiries, new_lead: 1, needs_review: 1 },
 				},
 				heard_about: { ...noAnswers, unanswered: 3 },
@@ -819,6 +838,10 @@ test("the board and Scorecard report latest readings, Central month attribution 
 						human_clicks: 2,
 						leads: 2,
 						cost_per_lead_cents: 7001,
+						page_views: 2,
+						qualified_conversations: 1,
+						cost_per_qualified_conversation_cents: 14001,
+						diagnosis: null,
 					},
 					{
 						ad_id: b,
@@ -830,6 +853,8 @@ test("the board and Scorecard report latest readings, Central month attribution 
 						human_clicks: 0,
 						leads: 0,
 						cost_per_lead_cents: null,
+						...noConversations,
+						diagnosis: null,
 					},
 					{
 						ad_id: c,
@@ -841,6 +866,8 @@ test("the board and Scorecard report latest readings, Central month attribution 
 						human_clicks: 0,
 						leads: 0,
 						cost_per_lead_cents: null,
+						...noConversations,
+						diagnosis: null,
 					},
 				],
 			},
@@ -855,9 +882,15 @@ test("the board and Scorecard report latest readings, Central month attribution 
 				human_clicks: 0,
 				leads: 0,
 				cost_per_lead_cents: null,
+				...noConversations,
 				inquiries: noInquiries,
 			},
-			organic: { human_clicks: 0, leads: 0, inquiries: noInquiries },
+			organic: {
+				human_clicks: 0,
+				leads: 0,
+				...noConversations,
+				inquiries: noInquiries,
+			},
 			heard_about: noAnswers,
 			ads: [],
 		});
@@ -902,6 +935,89 @@ test("the Scorecard totals how inquiries heard about us inside the Central month
 			other: 2,
 			unanswered: 3,
 		});
+	}));
+
+test("the Scorecard diagnoses an inquiry ad using human clicks, page views and submits", () =>
+	withDatabase(async ({ db }, env) => {
+		const ad = id(90);
+		const secondAd = id(91);
+		const client = id(92);
+		await db.query(`
+			insert into role (slug, label) values ('client', 'Client');
+			insert into party (id, kind, name, how_found)
+			values ('${client}', 'person', 'Example Client', 'marketing_post');
+			insert into party_role (party_id, role) values ('${client}', 'client');
+			insert into ad (id, created_by_user_id, post_id, name)
+			values ('${ad}', '${id(1)}', '${postId}', 'Example offer ad'),
+				('${secondAd}', '${id(1)}', '${postId}', 'Example second offer ad');
+			insert into ad_handoff (ad_id, step, external_id, recorded_at)
+			values ('${ad}', 'activated', 'example-activation', '2025-02-01T08:00:00Z');
+			insert into tracked_link (code, post_id, destination, ad_id, offer)
+			values ('offer01', '${postId}', 'https://go.example.test/inquire/offer01', '${ad}', 'lease_timeline_audit'),
+				('offer02', '${postId}', 'https://go.example.test/inquire/offer02', '${secondAd}', 'lease_timeline_audit');
+			insert into ad_spend_reading (ad_id, day, spend_cents, impressions, link_clicks)
+			values ('${ad}', '2025-02-09', 10000, 10000, 1200);
+			insert into link_click (code, clicked_at, is_bot)
+			select 'offer01', '2025-02-09T12:00:00Z', n > 850 from generate_series(1, 900) n;
+			insert into inquiry_page_view (link_code, viewed_at, is_bot)
+			select 'offer01', '2025-02-09T12:00:00Z', n > 610 from generate_series(1, 800) n;
+			insert into inquiry_page_view (link_code, viewed_at) values ('offer02', '2025-02-09T12:00:00Z');
+			insert into marketing_inquiry (id, received_at, link_code, post_id, offer, name, email, outcome)
+			select gen_random_uuid(), '2025-02-09T12:00:00Z', 'offer01', '${postId}', 'lease_timeline_audit',
+				'Example Prospect', 'prospect@example.test', 'needs_review' from generate_series(1, 19);
+		`);
+		await db.query(`
+			insert into marketing_inquiry (id, received_at, link_code, post_id, offer, name, email, outcome, party_id)
+			select gen_random_uuid(), '2025-02-09T12:00:00Z', code, '${postId}', 'lease_timeline_audit',
+				'Example Client', 'client@example.test', 'known_contact', '${client}'
+			from (values ('offer01'), ('offer02')) links(code);
+		`);
+		const response = await call("/scorecard?month=2025-02", undefined, env);
+		assert.equal(response.status, 200);
+		const {
+			paid,
+			ads: [results, second],
+		} = z
+			.object({
+				paid: z.object({ qualified_conversations: z.number() }),
+				ads: z.array(
+					z.object({
+						page_views: z.number(),
+						qualified_conversations: z.number(),
+						diagnosis: z
+							.object({
+								primary_flag: z.string(),
+								action: z.string(),
+								ratios: z.object({
+									landing_cvr: z.number(),
+									lpv_rate: z.number(),
+									thumbstop_rate: z.null(),
+								}),
+							})
+							.nullable(),
+					}),
+				),
+			})
+			.parse(await response.json());
+		assert.deepEqual(results, {
+			page_views: 610,
+			qualified_conversations: 1,
+			diagnosis: {
+				primary_flag: "fix_landing_page",
+				action: "Change only the landing page.",
+				ratios: {
+					landing_cvr: 20 / 610,
+					lpv_rate: 610 / 850,
+					thumbstop_rate: null,
+				},
+			},
+		});
+		assert.deepEqual(second, {
+			page_views: 1,
+			qualified_conversations: 1,
+			diagnosis: null,
+		});
+		assert.equal(paid.qualified_conversations, 1);
 	}));
 
 test("paid ads reads cap each list with deterministic ties and aggregate every qualifying result", () =>

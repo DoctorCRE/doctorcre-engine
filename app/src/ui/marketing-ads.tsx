@@ -13,6 +13,7 @@ import {
   capMeter,
   centsFromDollars,
   clickRate,
+  conversationFacts,
   costPer,
   countText,
   dollars,
@@ -527,6 +528,7 @@ function AdPreview({ ad, text }: { ad: Ad; text: string | undefined }) {
 
 function AdInspector({
   ad,
+  results,
   text,
   interaction,
   canApprove,
@@ -537,6 +539,7 @@ function AdInspector({
   setInteraction,
 }: {
   ad: Ad;
+  results: PaidScorecard["ads"][number] | undefined;
   text: string | undefined;
   interaction: Interaction | null;
   canApprove: boolean;
@@ -569,7 +572,14 @@ function AdInspector({
             </dd>
             <dt>Version</dt>
             <dd>{ad.latest_version}</dd>
+            {conversationFacts(results ?? null).map(({ label, value }) => (
+              <Fragment key={label}>
+                <dt>{label}</dt>
+                <dd>{value}</dd>
+              </Fragment>
+            ))}
           </dl>
+          {results?.diagnosis && <p>{results.diagnosis.action}</p>}
           <div className="marketing-ad-fields">
             <Meter title="Today" spent={ad.spend.today_cents} cap={ad.version.daily_cap_cents} />
             <Meter title="Total" spent={ad.spend.total_cents} cap={ad.version.lifetime_cap_cents} />
@@ -768,7 +778,6 @@ export function PaidAdsTab({
   };
   const now = new Date();
   const ready = results.state === "ready" ? results.data : null;
-  const adResults = (id: string) => (ready ? (ready.ads.find(({ ad_id }) => ad_id === id) ?? noResults) : null);
   // The inspected ad stays listed under any filter, so an action never hides the ad it changed.
   const shown = ads.filter((ad) => ad.id === inspected || matchesAdFilter(ad, filter, can_approve));
   const inspect = (id: string) => {
@@ -889,7 +898,8 @@ export function PaidAdsTab({
           <tbody>
             {shown.map((ad) => {
               const open = ad.id === inspected;
-              const row = adResults(ad.id);
+              const result = ready?.ads.find(({ ad_id }) => ad_id === ad.id);
+              const row = ready ? (result ?? noResults) : null;
               return (
                 <Fragment key={ad.id}>
                   <tr onClick={() => inspect(ad.id)}>
@@ -938,6 +948,7 @@ export function PaidAdsTab({
                       <td colSpan={8}>
                         <AdInspector
                           ad={ad}
+                          results={result}
                           text={read.data.promotable_posts.find(({ id }) => id === ad.post.id)?.text}
                           interaction={interaction}
                           canApprove={can_approve}

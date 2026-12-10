@@ -26,7 +26,7 @@ function answer(
 	if (request.method === "POST" && !thanks)
 		return submitInquiry(request, env, ctx, code, siteverify);
 	if (!reading) return plainPage(404, pageText.notAvailable);
-	return thanks ? showThanks(env, code) : showForm(env, code);
+	return thanks ? showThanks(env, code) : showForm(env, code, request, ctx);
 }
 
 // Reached only through the go host's service binding; the Engine's own hostname has no inquiry route.

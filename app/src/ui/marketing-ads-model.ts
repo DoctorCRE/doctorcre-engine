@@ -68,6 +68,12 @@ export const adsSchema = z.object({
   ads: z.array(ad),
   promotable_posts: z.array(z.object({ id: z.string(), handle: z.string(), format: z.string(), text: z.string() })),
 });
+const conversations = {
+  // During an Engine rollout, missing readings show an em dash.
+  page_views: z.int().nonnegative().optional(),
+  qualified_conversations: z.int().nonnegative().optional(),
+  cost_per_qualified_conversation_cents: money.nullable().optional(),
+};
 const results = z.object({
   spend_cents: money,
   impressions: z.int(),
@@ -75,6 +81,7 @@ const results = z.object({
   human_clicks: z.int(),
   leads: z.int(),
   cost_per_lead_cents: money.nullable(),
+  ...conversations,
 });
 const inquiryCounts = z.object({
   new_lead: z.int().nonnegative(),
@@ -85,8 +92,17 @@ export const paidScorecardSchema = z.object({
   month,
   ceiling_cents: ceiling,
   paid: results.extend({ inquiries: inquiryCounts.optional() }),
-  organic: results.pick({ human_clicks: true, leads: true }).extend({ inquiries: inquiryCounts.optional() }),
-  ads: z.array(results.extend({ ad_id: z.string(), name: z.string(), status: adStatus })),
+  organic: results
+    .pick({ human_clicks: true, leads: true })
+    .extend({ ...conversations, inquiries: inquiryCounts.optional() }),
+  ads: z.array(
+    results.extend({
+      ad_id: z.string(),
+      name: z.string(),
+      status: adStatus,
+      diagnosis: z.object({ primary_flag: z.string(), action: z.string() }).nullish(),
+    }),
+  ),
   // Optional so the App reads an Engine from before the answers were counted.
   heard_about: z
     .object({
@@ -247,28 +263,36 @@ export const clickRate = (clicks: number, impressions: number) =>
 export const costPer = (spentCents: number, results: number) =>
   results > 0 ? dollars(Math.round(spentCents / results)) : "—";
 
-type Results = Pick<PaidScorecard["paid"], "spend_cents" | "impressions" | "link_clicks" | "leads">;
+type Conversations = Pick<PaidScorecard["paid"], keyof typeof conversations>;
+type Results = Pick<PaidScorecard["paid"], "spend_cents" | "impressions" | "link_clicks" | "leads"> & Conversations;
 export const noResults: Results = { spend_cents: 0, impressions: 0, link_clicks: 0, leads: 0 };
+
+export function conversationFacts(results: Conversations | null) {
+  const { page_views, qualified_conversations, cost_per_qualified_conversation_cents } = results ?? {};
+  return [
+    { label: "Page views", value: page_views === undefined ? "—" : countText(page_views) },
+    {
+      label: "Qualified conversations",
+      value: qualified_conversations === undefined ? "—" : countText(qualified_conversations),
+    },
+    {
+      label: "Cost per qualified conversation",
+      value: cost_per_qualified_conversation_cents == null ? "—" : dollars(cost_per_qualified_conversation_cents),
+    },
+  ];
+}
 
 /** The month's funnel in the order Meta reads it; every value is "—" until the results arrive. */
 export function summarizePaidDashboard(paid: Results | null) {
-  const facts = (spend: string, impressions: string, clicks: string, rate: string, leads: string, cost: string) => [
-    { label: "Spend", value: spend },
-    { label: "Impressions", value: impressions },
-    { label: "Link clicks", value: clicks },
-    { label: "CTR", value: rate },
-    { label: "Leads", value: leads },
-    { label: "Cost per lead", value: cost },
+  return [
+    { label: "Spend", value: paid ? dollars(paid.spend_cents) : "—" },
+    { label: "Impressions", value: paid ? countText(paid.impressions) : "—" },
+    { label: "Link clicks", value: paid ? countText(paid.link_clicks) : "—" },
+    { label: "CTR", value: paid ? clickRate(paid.link_clicks, paid.impressions) : "—" },
+    { label: "Leads", value: paid ? countText(paid.leads) : "—" },
+    { label: "Cost per lead", value: paid ? costPer(paid.spend_cents, paid.leads) : "—" },
+    ...conversationFacts(paid),
   ];
-  if (!paid) return facts("—", "—", "—", "—", "—", "—");
-  return facts(
-    dollars(paid.spend_cents),
-    countText(paid.impressions),
-    countText(paid.link_clicks),
-    clickRate(paid.link_clicks, paid.impressions),
-    countText(paid.leads),
-    costPer(paid.spend_cents, paid.leads),
-  );
 }
 
 /** The current month first, then the eleven before it. */

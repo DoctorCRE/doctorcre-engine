@@ -54,7 +54,7 @@ Served on `MARKETING_INQUIRY_ORIGIN` through the dedicated `go` host. `HEAD` ans
 | Unknown code, a link with no `offer`, or an inactive offer                                            | `404` plain page                                        |
 | Otherwise                                                                                             | `200` the form (below) and the form cookie              |
 
-The form page shows the offer `label` as its heading, followed by the offer's `ask`. Its fields are `name` (required), `email`, `phone`, `practice_name`, `city`, `timing` (select), `note` (textarea), `heard_about` (text), and `sms_opt_in` (checkbox). The form also includes a hidden `nonce`, a visually hidden `website` honeypot, the Turnstile widget (`data-sitekey` holds the inquiry site key, `data-action="marketing_inquiry"`, and `data-cdata` holds the nonce), and one submit button. It posts to its own URL as `application/x-www-form-urlencoded` and works without JavaScript beyond the widget.
+The form page shows the offer `label` as its heading, followed by the offer's `ask` and what happens after submission. Its fields are `name` (required), `email`, `phone`, `practice_name`, `practice_type` (select), `city`, `timing` (select), `note` (textarea), `heard_about` (text), and `sms_opt_in` (checkbox). The form also includes a hidden `nonce`, a visually hidden `website` honeypot, the Turnstile widget (`data-sitekey` holds the inquiry site key, `data-action="marketing_inquiry"`, and `data-cdata` holds the nonce), and one submit button. It posts to its own URL as `application/x-www-form-urlencoded` and works without JavaScript beyond the widget.
 
 Form cookie: `__Host-inquiry_form`, sealed with `INQUIRY_FORM_SECRET` (the portal's `sealCookie` format), `{ nonce, submission_id, code }`, `Max-Age=1800`, `Path=/`, `Secure`, `HttpOnly`, `SameSite=Strict`. `submission_id` is a fresh UUID v4 and becomes `marketing_inquiry.id`.
 
@@ -72,18 +72,17 @@ Gates run in this order; the first that fails answers.
 | 4     | Form cookie opens, is unexpired, its `code` equals `:code` and its `nonce` equals the posted `nonce`                                                    | `422` form page with "This form expired. Send it again." and a new cookie               |
 | 5     | `cf-turnstile-response` present, at most 2048 characters, and `verifyTurnstile` passes with action `marketing_inquiry`, the `go` hostname and the nonce | `422` form page with "We couldn't confirm you're a person. Try again." and a new cookie |
 | 6     | Honeypot `website` empty                                                                                                                                | `303` to the thanks page; nothing is saved                                              |
-| 7     | `inquiryInput` parses (below)                                                                                                                           | `400` form page with field messages and the visitor's typed values                      |
-| 8     | `DATABASE_WRITER` present                                                                                                                               | `503` form page "We couldn't save this. Try again in a few minutes."                    |
-| 9     | MI-6 transaction                                                                                                                                        | see MI-6 refusals in [flows](flows.md#mi-6-record-the-inquiry)                          |
+| 7     | `DATABASE_WRITER` present                                                                                                                               | `503` form page "We couldn't save this. Try again in a few minutes."                    |
+| 8     | MI-6 transaction, including offer-specific field validation (below)                                                                                                                                        | see MI-6 refusals in [flows](flows.md#mi-6-record-the-inquiry)                          |
 
 `inquiryInput` (`engine/marketing/inquiries/input.ts`, `z.strictObject` over the form fields, after trimming):
 
 | Field           | Rule                                                                                                                         |
 | --------------- | ---------------------------------------------------------------------------------------------------------------------------- |
 | `name`          | 1–120 characters                                                                                                             |
-| `email`         | Optional; at most 254 characters; lowercased; must satisfy the `email_address` domain's pattern                              |
+| `email`         | Required for the lease checklist. At most 254 characters, lowercased, with the `email_address` pattern.                              |
 | `phone`         | Optional; digits extracted; ten digits, or eleven starting with `1`, become `+1` and ten digits; must satisfy `phone_number` |
-| at least one    | `email` or `phone`, else the message "Add an email or a phone number."                                                       |
+| at least one    | Other offers accept `email` or `phone`. The checklist needs an address to deliver the download.                                                       |
 | `practice_name` | Optional, 1–120 characters                                                                                                   |
 | `city`          | Optional, 1–80 characters                                                                                                    |
 | `timing`        | Optional, one of the four `marketing_inquiry.timing` values                                                                  |
@@ -138,6 +137,7 @@ Mounted on `partnerApi` under `/api/engine` as router `marketingInquiries` in `e
 			"email": "prospect@example.test",
 			"phone": "+12025550143",
 			"practice_name": "Example Dental Practice",
+			"practice_type": "dental",
 			"city": "Example City",
 			"timing": "one_to_three_years",
 			"note": "Renewal is next spring.",
@@ -160,7 +160,7 @@ Each lead board row and the lead detail gain:
 "new_inquiry": true
 ```
 
-`inquiry` is the party's latest inquiry or `null`; `new_inquiry` is true while any of the party's inquiries is unseen. The lead detail also gains `inquiries`: every inquiry for the party, newest first, with the fields of the list route (including `source.post_name`) except `matches`, plus `seen: boolean`.
+`inquiry` is the party's latest inquiry or `null`; `new_inquiry` is true while any of the party's inquiries is unseen. The lead detail also gains `inquiries`: every inquiry for the party, newest first, with the fields of the list route (including `source.post_name`) except `matches` and `practice_type`, plus `seen: boolean`.
 
 ## Scorecard reads (MI-9)
 
