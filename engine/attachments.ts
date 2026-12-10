@@ -370,6 +370,24 @@ export async function verifyReplyAttachment(
 	);
 }
 
+export async function checkedAttachments(
+	tx: Transaction<DB>,
+	env: AttachmentEnv["Bindings"],
+	mailbox: string,
+	ids: string[],
+) {
+	const entries: ReplyAttachment[] = [];
+	for (const id of ids) {
+		const document = await replyAttachment(tx, id, mailbox);
+		if (!document || !(await verifyReplyAttachment(env, document)))
+			throw new SaveRefusal(
+				new Refusal(422, "reply_attachment_unavailable", { document_id: id }),
+			);
+		entries.push(document.entry);
+	}
+	return entries;
+}
+
 export function documentDisposition(name: string) {
 	const filename = encodeURIComponent(name).replace(
 		/['()*]/g,

@@ -7,13 +7,13 @@ import type { ReplyDraftReceipt } from "../shared/home.ts";
 import { answerNextRead, isoMillis, Refusal, refuse } from "./answer.ts";
 import {
 	type AttachmentEnv,
+	checkedAttachments,
 	documentDisposition,
 	isReplyAttachments,
 	type ReplyAttachment,
 	replyAttachment,
 	replyAttachmentAccess,
 	replyAttachmentBytes,
-	verifyReplyAttachment,
 } from "./attachments.ts";
 import { assignAttentionRelease } from "./attention-sweeps.ts";
 import type { JsonObject } from "./database.d.ts";
@@ -1206,6 +1206,7 @@ function saveRetry(c: Context<AttachmentEnv>) {
 						id: draft.id,
 						version: draft.revision + 1,
 						recipient: draft.recipient,
+						attachments: await checkFrozenAttachments(tx, c.env, release),
 					},
 					{
 						attempt_id: request.attempt_id,
@@ -1264,24 +1265,6 @@ function frozenAttachments(release: Release) {
 	)
 		return fail(draftChanged(release.approved_revision));
 	return manifest.attachments;
-}
-
-async function checkedAttachments(
-	tx: Transaction<DB>,
-	env: AttachmentEnv["Bindings"],
-	mailbox: string,
-	ids: string[],
-) {
-	const entries: ReplyAttachment[] = [];
-	for (const id of ids) {
-		const document = await replyAttachment(tx, id, mailbox);
-		if (!document || !(await verifyReplyAttachment(env, document)))
-			return fail(
-				new Refusal(422, "reply_attachment_unavailable", { document_id: id }),
-			);
-		entries.push(document.entry);
-	}
-	return entries;
 }
 
 async function checkFrozenAttachments(
@@ -1450,7 +1433,7 @@ async function fetchReleaseAttachment(c: Context<AttachmentEnv>) {
 			"save",
 			async (tx) => {
 				await stampNextSave(tx, c.get("stamp"));
-				const draft = await locked(tx, c, id);
+				const draft = await lockManagedDraft(tx, c, id);
 				const release = await requireRelease(tx, draft, version);
 				if (
 					!waitingRelease(release) ||
@@ -1583,6 +1566,10 @@ async function dispatchRelease(c: Context<AttachmentEnv>) {
 				if (release.dispatched_at) return { ...receipt, granted: false };
 				if (!waitingRelease(release) || !release.lease_live)
 					return draftChanged(draft.revision);
+				const attachments = frozenAttachments(release);
+				if (!sameAttachments(attachments, request.staged_attachments ?? []))
+					return draftChanged(draft.revision, "attachments_not_staged");
+				await checkFrozenAttachments(tx, c.env, release, attachments);
 				if ("doc" in draft) {
 					const refusal = await checkDocEmailDestination(tx, draft.doc, [
 						draft.recipient,
@@ -1603,10 +1590,6 @@ async function dispatchRelease(c: Context<AttachmentEnv>) {
 						});
 					}
 				} else {
-					const attachments = frozenAttachments(release);
-					if (!sameAttachments(attachments, request.staged_attachments ?? []))
-						return draftChanged(draft.revision, "attachments_not_staged");
-					await checkFrozenAttachments(tx, c.env, release, attachments);
 					const review = await checkReview(tx, draft);
 					if (review instanceof Refusal) {
 						await closeForReview(tx, draft);

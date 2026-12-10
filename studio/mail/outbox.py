@@ -19,6 +19,8 @@ DAY = 86400
 SUPERSEDED = {"draft_changed", "version_conflict", "already_sent"}
 NOT_PRESSED = {"aborted_before_dispatch", "abort_cleanup_failed"}
 DIGEST = re.compile("[a-f0-9]{64}")
+# Outlook's own limit for one attached file.
+ATTACHMENT_FILE_MAX = 25 * 2**20
 
 
 def text_digest(draft):
@@ -312,15 +314,20 @@ def managed_bindings(config):
     return observed
 
 
+def valid_attachment(file):
+    name = file["name"]
+    if (not isinstance(name, str) or not name or name in {".", ".."} or re.search(r"[/\\:\x00-\x1f]", name)
+            or type(file["bytes"]) is not int or not 0 < file["bytes"] <= ATTACHMENT_FILE_MAX
+            or type(file["sha256"]) is not str or not DIGEST.fullmatch(file["sha256"])):
+        raise ValueError("invalid_release_attachment")
+    return file
+
+
 def stage_documents(config, door, endpoint, version, claim, attachments, directory):
     paths = []
-    if sum(entry["bytes"] for entry in attachments) > config.attachment_max_bytes:
+    if sum(valid_attachment(entry)["bytes"] for entry in attachments) > config.attachment_max_bytes:
         raise ValueError("release_attachments_too_large")
     for index, file in enumerate(attachments):
-        name = file["name"]
-        if (not name or name in {".", ".."} or re.search(r"[/\\:\x00-\x1f]", name)
-                or type(file["bytes"]) is not int or file["bytes"] <= 0):
-            raise ValueError("invalid_release_attachment")
         query = urlencode({"version": version, "claim_token": claim})
         reply = door("GET", f"{endpoint}/documents/{valid_uuid(file['document_id'])}?{query}", None)
         if (not reply.ok or reply.data is None or reply.content_type != file["content_type"]
@@ -328,7 +335,7 @@ def stage_documents(config, door, endpoint, version, claim, attachments, directo
             raise JobError("release_attachment_unverified")
         folder = directory / str(index)
         folder.mkdir(mode=0o700)
-        path = folder / name
+        path = folder / file["name"]
         fd = os.open(path, os.O_CREAT | os.O_WRONLY | os.O_EXCL, 0o600)
         with os.fdopen(fd, "wb") as output:
             output.write(reply.data)
