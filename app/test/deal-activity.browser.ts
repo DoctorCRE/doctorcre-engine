@@ -1404,8 +1404,8 @@ test("on a touch screen every Activity control is a 44px target, listed or opene
         const strip = document.querySelector("#workspace-activity .activity-side > .chip-bar");
         return strip && getComputedStyle(strip, "::after").display === "grid";
       });
-      const cap = await filters.evaluate(async (strip) => {
-        await document.fonts.ready;
+      await page.evaluate(() => document.fonts.ready);
+      const cap = await filters.evaluate((strip) => {
         const style = getComputedStyle(strip, "::after");
         const box = strip.getBoundingClientRect();
         const capWidth = parseFloat(style.inlineSize);

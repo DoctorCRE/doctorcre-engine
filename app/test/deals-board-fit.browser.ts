@@ -315,8 +315,9 @@ test("the phone phase strip fits seven phases in two rows", async (t) => {
       const server = await openBoard(page, "board", board);
       t.after(() => server.close());
       const tabs = page.locator(".deals-phase-jump [data-jump-phase]:not([hidden])");
-      const layout = await tabs.evaluateAll(async (tabs) => {
-        await document.fonts.ready;
+      await tabs.first().waitFor({ state: "visible" });
+      await page.evaluate(() => document.fonts.ready);
+      const layout = await tabs.evaluateAll((tabs) => {
         const boxes = tabs.map((tab) => tab.getBoundingClientRect());
         return {
           rows: new Set(boxes.map((box) => Math.round(box.top))).size,
