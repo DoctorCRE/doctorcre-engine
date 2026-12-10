@@ -5,7 +5,7 @@ import { readSnapshot } from "../reader.ts";
 import { copyTest, readSchema } from "../test-copy.ts";
 import worker from "../test-worker.ts";
 import { readDealDetail } from "./detail.ts";
-import { readNextDealDetail } from "./next-detail.ts";
+import { readNextDealDetail, readNextDealPage } from "./next-detail.ts";
 
 const id = (n: number) =>
 	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -602,7 +602,7 @@ test("a deal without linked properties returns an empty list", async () => {
 	assert.partialDeepStrictEqual(await response.json(), { properties: [] });
 });
 
-test("Deal Detail leaves unrecorded channels, vitals, and status empty", async () => {
+test("Deal Detail leaves unrecorded channels and vitals empty and states a closed deal", async () => {
 	const response = await get(`/deals/${id(34)}`, "next");
 	assert.equal(response.status, 200);
 	assert.partialDeepStrictEqual(await response.json(), {
@@ -615,7 +615,14 @@ test("Deal Detail leaves unrecorded channels, vitals, and status empty", async (
 			target_move_in_on: null,
 			estimated_fee: null,
 		},
-		stand_summary: null,
+		stand_summary: "The deal closed.",
+		deal_summary: {
+			headline: "Closed",
+			narrative: "The deal closed.",
+			waiting_on: null,
+			open_issues: [],
+			source: "fallback",
+		},
 	});
 });
 
@@ -731,9 +738,147 @@ test("Deal Detail reads saved contacts, actual visits, targets, and current stat
 			target_move_in_on: "2025-06-01",
 			estimated_fee: 1234.56,
 		},
-		stand_summary:
-			"The deal is in the Negotiating phase. The record shows 1 open offer, 1 open next step, the next deadline (Due diligence) on 2025-02-01, and the latest email dated 2025-01-16.",
+		stand_summary: `The deal is in the Negotiating phase with 1 open offer and 1 open next step. Next step is Review proposal ${id(923)}.`,
+		deal_summary: {
+			headline: "Negotiating · Open offer from Example Contact",
+			narrative: `The deal is in the Negotiating phase with 1 open offer and 1 open next step. Next step is Review proposal ${id(923)}.`,
+			waiting_on: null,
+			open_issues: [
+				"A critical date is within 7 days or past and not done.",
+				"Due diligence due 2025-02-01",
+			],
+			source: "synthesized",
+		},
 	});
+});
+
+test("Deal Detail summarizes the deal and tags who wrote each note", async (t) => {
+	const fixture = copyTest();
+	await fixture.setup();
+	t.after(fixture.cleanup);
+	const owner = id(930);
+	const deal = id(931);
+	const [partnerNote, agentNote, importedNote, systemNote] = [
+		id(932),
+		id(933),
+		id(934),
+		id(935),
+	];
+	const note = (activity: string, at: string, text: string) =>
+		`insert into activity (id, kind, happened_at, summary) values ('${activity}', 'note', '${at}', '${text}');
+		insert into activity_about (activity_id, deal_id) values ('${activity}', '${deal}');`;
+	await fixture.db.query(`
+		begin;
+		set local engine.job = 'old_system';
+		insert into deal_kind (slug, label) values ('lease', 'Lease') on conflict do nothing;
+		insert into phase (slug, label) values ('touring', 'Touring') on conflict do nothing;
+		insert into party (id, kind, name) values ('${owner}', 'person', 'Example Partner');
+		insert into app_user (id, slug, is_account_partner) values ('${owner}', 'dell', true);
+		insert into deal (id, name, kind, owner_user_id) values ('${deal}', 'Example Summary Search', 'lease', '${owner}');
+		insert into deal_phase_change (deal_id, happened_at, phase) values ('${deal}', '2025-03-01T18:00Z', 'touring');
+		insert into next_step (deal_id, what, owner_party_id, due_on) values ('${deal}', 'Example send the tour list', '${owner}', '2999-01-01');
+		${note(importedNote, "2025-03-02T18:00Z", "Example imported note")}
+		set local engine.job = 'agent';
+		${note(agentNote, "2025-03-03T18:00Z", "Example agent note")}
+		set local engine.job = 'mail_capture';
+		${note(systemNote, "2025-03-04T18:00Z", "Example filing note")}
+		set local engine.job = '';
+		set local engine.user_id = '${owner}';
+		${note(partnerNote, "2025-03-05T18:00Z", "Example partner note")}
+		commit;
+	`);
+	const page = await nextPartnerRead(
+		fixture.connectionString,
+		"dell",
+		(tx, viewer) => readNextDealDetail(tx, deal, viewer),
+	);
+	assert.ok(!("error" in page));
+	assert.deepEqual(
+		page.thread.map(({ id, origin }) => ({ id, origin })),
+		[
+			{ id: partnerNote, origin: "partner" },
+			{ id: systemNote, origin: "system" },
+			{ id: agentNote, origin: "ai_import" },
+			{ id: importedNote, origin: "ai_import" },
+		],
+	);
+	const narrative =
+		"The deal is in the Touring phase with 1 open next step. Next step is Example send the tour list, due 2999-01-01.";
+	assert.partialDeepStrictEqual(page, {
+		stand_summary: narrative,
+		deal_summary: {
+			headline: "Touring · Next: Example send the tour list",
+			narrative,
+			waiting_on: {
+				role: "partner",
+				name: "Dell",
+				reason: "Example send the tour list",
+			},
+			open_issues: [],
+			source: "synthesized",
+		},
+	});
+});
+
+test("the deal summary shows each partner only their own mailbox follow-ups", async (t) => {
+	const fixture = copyTest();
+	await fixture.setup();
+	t.after(fixture.cleanup);
+	const joe = id(940);
+	const dell = id(941);
+	const deal = id(942);
+	const privateStep = id(943);
+	const unfiled = id(944);
+	await fixture.db.query(`
+		begin;
+		set local engine.job = 'mail_capture';
+		insert into deal_kind (slug, label) values ('lease', 'Lease') on conflict do nothing;
+		insert into phase (slug, label) values ('touring', 'Touring') on conflict do nothing;
+		insert into party (id, kind, name) values ('${joe}', 'person', 'Example Joe'), ('${dell}', 'person', 'Example Dell');
+		insert into app_user (id, slug, is_account_partner) values ('${joe}', 'joe', true), ('${dell}', 'dell', true);
+		insert into deal (id, name, kind, owner_user_id) values ('${deal}', 'Example Shared Search', 'lease', '${dell}');
+		insert into deal_phase_change (deal_id, happened_at, phase) values ('${deal}', '2025-03-01T18:00Z', 'touring');
+		insert into activity (id, kind, happened_at) values
+			('${privateStep}', 'email', '2025-03-02T18:00Z'), ('${unfiled}', 'email', '2025-03-03T18:00Z');
+		insert into email (activity_id, message_id, sender, sender_name, subject, body) values
+			('${privateStep}', 'private-step@example.test', 'private-step@example.test', 'Example Private Broker', 'Example private terms', 'Example private body'),
+			('${unfiled}', 'unfiled@example.test', 'unfiled-sender@example.test', 'Example Unfiled Sender', 'Example unfiled note', 'Example unfiled body');
+		insert into email_summary (activity_id, source_activity_id, source_hash, generator_version, status, text, provenance, recorded_at)
+			values ('${privateStep}', '${privateStep}', 'sha256:' || repeat('a', 64), 'example.v1', 'available',
+				'Example private summary.', '{"action_title":"Example private counter for the broker"}', '2025-03-02');
+		insert into email_mailbox (activity_id, user_id) values ('${privateStep}', '${joe}'), ('${unfiled}', '${joe}');
+		insert into party (id, kind, name) values ('${id(947)}', 'person', 'Example Unfiled Sender');
+		insert into activity_about (activity_id, deal_id) values ('${privateStep}', '${deal}');
+		insert into activity_about (activity_id, party_id) values ('${unfiled}', '${id(947)}');
+		insert into proposal (id, kind, activity_id, activity_kind, deal_id, proposed_by_job, evidence, what) values
+			('${id(945)}', 'next_step', '${privateStep}', 'email', '${deal}', 'mail_capture', 'Example private evidence', 'Example private step'),
+			('${id(946)}', 'file_to_deal', '${unfiled}', 'email', '${deal}', 'mail_capture', 'Example unfiled evidence', null);
+		commit;
+	`);
+	const summaryOf = async (partner: string, userId: string) => {
+		const page = await nextPartnerRead(
+			fixture.connectionString,
+			partner,
+			(tx) => readNextDealPage(tx, deal, userId),
+		);
+		assert.ok(!("error" in page));
+		return JSON.stringify([page.deal_summary, page.stand_summary]);
+	};
+	const leaks = /Example private counter for the broker|Example Unfiled Sender/;
+	const own = await summaryOf("joe", joe);
+	assert.match(own, /Example private counter for the broker/);
+	assert.match(own, /Example Unfiled Sender/);
+	assert.doesNotMatch(await summaryOf("dell", dell), leaks);
+	const detail = await nextPartnerRead(
+		fixture.connectionString,
+		"joe",
+		(tx, viewer) => readNextDealDetail(tx, deal, viewer),
+	);
+	assert.ok(!("error" in detail));
+	assert.doesNotMatch(
+		JSON.stringify([detail.deal_summary, detail.stand_summary]),
+		leaks,
+	);
 });
 
 test("both partners see a deal's active client website", async () => {
@@ -897,7 +1042,7 @@ test("the deal summary identifies the next option notice deadline", async () => 
 	assert.equal(response.status, 200);
 	assert.partialDeepStrictEqual(await response.json(), {
 		stand_summary:
-			"The record shows the next deadline (Option notice) on 2000-01-03.",
+			"The deal closed. The next deadline is Option notice on 2000-01-03.",
 	});
 });
 
