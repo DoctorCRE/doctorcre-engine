@@ -323,8 +323,8 @@
   #boardTimelineTools .timeline-zoom button { min-block-size: var(--touch); }
 }
 @media (max-width: 760px) {
-  /* The toolbar takes 208px. Reserve another 24px so the legend clears the bottom menu. */
-  #boardTimeline:not([hidden]) { height: max(320px, calc(100dvh - var(--layout-bottom, 56px) - 232px)); }
+  /* The toolbar takes 208px. Leave room for the legend, the 12px page inset and the 44px refresh target above the bottom menu. */
+  #boardTimeline:not([hidden]) { height: max(320px, calc(100dvh - var(--layout-bottom, 56px) - 256px)); }
 }
 #workspace-plan .timeline :is(.timeline-name, .timeline-label, .timeline-bar, .timeline-date-mark) { min-height: 0; min-width: 0; }
 
@@ -361,6 +361,16 @@
   }
   .deal-plan[data-board] .timeline-group .timeline-when { line-height: 18px; }
   .deal-plan[data-board] .timeline-group .timeline-owner { grid-column: 3; grid-row: 2; width: 16px; height: 16px; }
+  /* The negative margin keeps the pinned chevron within the chart's existing scroll range. */
+  .deal-plan[data-board] .timeline-head::after {
+    content: "›" / ""; position: sticky; inset-inline-end: 0; z-index: 1; display: none; flex: none; align-self: stretch;
+    place-items: center; inline-size: var(--space-6); margin-inline-start: calc(-1 * var(--space-6));
+    background-color: var(--bg-sheet); box-shadow: inset 1px 0 0 var(--line-1);
+    color: var(--fg-3); font-size: var(--font-size-body); pointer-events: none;
+  }
+  @container scroll-state(scrollable: inline-end) {
+    .deal-plan[data-board] .timeline-head::after { display: grid; }
+  }
 }
 
 /*

@@ -19,6 +19,7 @@ const bareDeal = id(0xd402);
 const todoDeal = id(0xd403);
 const workflowDeal = id(0xd404);
 const negotiatingDeal = id(0xd405);
+const longNoteDeal = id(0xd406);
 const stepId = id(0xa400);
 
 const todo = (key: string, phase: string, label: string, state: "finished" | "current" | "expected", n: number) =>
@@ -407,6 +408,21 @@ async function openDeal(
     [todoDeal, () => todoLed(todoDeal, false)],
     [workflowDeal, () => todoLed(workflowDeal, true)],
     [negotiatingDeal, negotiating],
+    [
+      longNoteDeal,
+      () => {
+        const read = detail(longNoteDeal, "site_selection");
+        return {
+          ...read,
+          thread: [
+            {
+              ...read.thread[0],
+              text: "Example client prefers the ground floor for stroller access; Suite 210 has an elevator next to the entry.",
+            },
+          ],
+        };
+      },
+    ],
   ]);
   const env = {
     GIT_SHA: "0".repeat(40),
@@ -798,6 +814,34 @@ test("on a phone the Command Center stacks in one column with no sideways scroll
     }
     assert.deepEqual(errors, []);
   });
+});
+
+test("a long Last note reads in full with its date on a phone and keeps two lines on a computer", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const [width, height, theme, touch, clamp] of [
+    [390, 844, "dark", true, "none"],
+    [390, 844, "light", true, "none"],
+    [1440, 900, "dark", false, "2"],
+  ] as const) {
+    await t.test(`${width} ${theme}`, async (t) => {
+      const { page, errors } = await openDeal(t, browser, longNoteDeal, { width, height, theme, touch });
+      const note = page.getByRole("region", { name: "Where we stand" }).locator(".dcc-lines dd").nth(1);
+      await expect(note).toHaveText(
+        "Example client prefers the ground floor for stroller access; Suite 210 has an elevator next to the entry · Nov 30",
+      );
+      const shape = await note.evaluate((node) => ({
+        clamp: getComputedStyle(node).webkitLineClamp,
+        cut: node.scrollHeight > node.clientHeight + 1,
+      }));
+      assert.equal(shape.clamp, clamp);
+      if (touch) {
+        assert.equal(shape.cut, false, "the whole note and its date show");
+        assert.equal((await overflow(page)).horizontal, 0);
+      }
+      assert.deepEqual(errors, []);
+    });
+  }
 });
 
 test("a read without plan, people or offers still shows a calm Command Center", async (t) => {

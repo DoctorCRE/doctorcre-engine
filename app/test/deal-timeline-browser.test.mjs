@@ -830,6 +830,29 @@ for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[390,844,tr
   const nav=await page.locator('.app-phone-navigation').boundingBox();
   assert.ok(footer.y+footer.height<=nav.y-8,`legend ends ${footer.y+footer.height-nav.y}px below the menu top`);
   assert.equal(Math.round((await groups.first().boundingBox()).height),88);
+  await t.test('Updated and its refresh target clear the bottom menu',async()=>{
+   const status=await page.locator('#appStatusLine').boundingBox();
+   assert.ok(status.y+status.height<=nav.y,`Updated ends ${status.y+status.height-nav.y}px below the menu top`);
+   const refresh=await page.locator('#appStatusLine :is(.app-status-refresh, #appSyncRefresh):not([hidden])').first().boundingBox();
+   assert.ok(refresh.y+refresh.height<=nav.y,`Refresh target ends ${refresh.y+refresh.height-nav.y}px below the menu top`);
+   assert.ok(await page.evaluate(()=>document.documentElement.scrollHeight<=innerHeight),'the Timeline phone page rests without a sliced footer');
+  });
+  await t.test('a scroll cue shows while later dates lie to the right',async()=>{
+   const scroller=chart.locator('.timeline-scroll');
+   const cue=()=>chart.locator('.timeline-head').evaluate(async node=>{
+    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    const style=getComputedStyle(node,'::after');
+    return {display:style.display,image:style.backgroundImage,events:style.pointerEvents};
+   });
+   await scroller.evaluate(node=>{node.scrollLeft=0;});
+   const span=await scroller.evaluate(node=>node.scrollWidth);
+   assert.deepEqual(await cue(),{display:'grid',image:'none',events:'none'},'a flat cue shows while dates lie to the right');
+   await scroller.evaluate(node=>{node.scrollLeft=node.scrollWidth;});
+   assert.equal((await cue()).display,'none','the cue leaves at the last date');
+   assert.equal(await scroller.evaluate(node=>node.scrollWidth),span,'the cue never widens the chart');
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth),0);
+   await scroller.evaluate(node=>{node.scrollLeft=0;});
+  });
   assert.deepEqual(await practiceLabels.locator('.timeline-name-text').evaluateAll(nodes=>nodes.filter(node=>node.scrollHeight>node.clientHeight+1).map(node=>node.textContent)),[]);
   const primary=chart.getByRole('link',{name:longDealName,exact:true});
   const name=primary.locator('.timeline-name-text');
