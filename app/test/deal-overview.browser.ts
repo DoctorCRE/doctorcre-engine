@@ -1109,7 +1109,7 @@ for (const height of [599, 640])
     }
   });
 
-test("an expanded sidebar leaves the deal facts and signing date readable at 1440px", async (t) => {
+test("an expanded sidebar keeps the deal header on a single row at 1440px", async (t) => {
   const { page } = await openDeal(
     t,
     1440,
