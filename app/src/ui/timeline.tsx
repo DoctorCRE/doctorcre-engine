@@ -196,8 +196,8 @@ const visibleTrack = (scroller: HTMLElement | null, corner: HTMLElement | null) 
 
 // Half the widest date label, so a label only touches the Today pill when its text would.
 const DATE_LABEL_HALF = 12;
-const BESIDE_LABELS =
-  '.timeline-bar[data-label-pos="beside"] .timeline-bar-name, .timeline-diamond-label, .timeline-group-date-label';
+const COVERABLE_LABELS =
+  '.timeline-bar[data-label-pos="beside"] .timeline-bar-name, .timeline-diamond-label, .timeline-group-date-label, .timeline-date';
 const CHECK_WIDTH = 12;
 const UNDATED_MIN_WIDTH = 60;
 const UNDATED_TAIL_DAYS = 4;
@@ -252,7 +252,7 @@ function useCoveredLabels(scroller: RefObject<HTMLElement | null>, corner: RefOb
     if (!node) return;
     const edge = (corner.current?.getBoundingClientRect().right ?? 0) + 1;
     const right = node.getBoundingClientRect().left + node.clientWidth;
-    for (const label of node.querySelectorAll<HTMLElement>(BESIDE_LABELS)) {
+    for (const label of node.querySelectorAll<HTMLElement>(COVERABLE_LABELS)) {
       const bounds = label.getBoundingClientRect();
       const textStart = bounds.left + parseFloat(getComputedStyle(label).paddingLeft);
       const foldedDate = label.classList.contains("timeline-group-date-label");

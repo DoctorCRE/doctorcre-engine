@@ -353,6 +353,40 @@ test("Day, Week and Month change how wide a day is and keep the middle of the vi
   }
 });
 
+test("no date tick is cut by the list column at Week zoom", async (t) => {
+  const { page, scroller } = await open(t);
+  await page.getByRole("button", { name: "Week", exact: true }).click();
+  await scroller.evaluate((node) => {
+    const corner = node.querySelector(".timeline-corner")?.getBoundingClientRect();
+    const tick = node.querySelector(".timeline-date")?.getBoundingClientRect();
+    if (!corner || !tick) throw Error("The chart has no corner or date tick");
+    node.scrollLeft += tick.left + tick.width / 2 - corner.right;
+    node.dispatchEvent(new Event("scroll"));
+  });
+  await frames(page);
+  const edge = await page.locator(".timeline-corner").evaluate((node) => node.getBoundingClientRect().right);
+  const firstTick = await page
+    .locator(".timeline-date")
+    .first()
+    .evaluate((node) => node.getBoundingClientRect());
+  assert.ok(firstTick.left < edge && firstTick.right > edge, "the first tick straddles the seam");
+  const visibleTicks = await page
+    .locator(".timeline-date:not([data-covered])")
+    .evaluateAll((nodes) => nodes.map((node) => ({ text: node.textContent, left: node.getBoundingClientRect().left })));
+  assert.ok(visibleTicks.length > 0);
+  assert.deepEqual(
+    visibleTicks.filter((tick) => tick.left < edge),
+    [],
+  );
+  assert.equal(
+    await page
+      .locator(".timeline-date")
+      .first()
+      .evaluate((node) => getComputedStyle(node).visibility),
+    "hidden",
+  );
+});
+
 test("weekends are shaded across Saturday and Sunday", async (t) => {
   const { page } = await open(t);
   const px = await dayWidth(page);

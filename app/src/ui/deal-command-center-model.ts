@@ -250,8 +250,7 @@ const touchDay = new Intl.DateTimeFormat("en-US", {
 export function relativeDays(days: number): string {
   if (days === 0) return "Today";
   if (days === 1) return "Tomorrow";
-  if (days === -1) return "Yesterday";
-  if (days < 0) return `${-days} days ago`;
+  if (days < 0) return `${-days} ${days === -1 ? "day" : "days"} overdue`;
   if (days <= 60) return `In ${days} days`;
   return `In ${Math.round(days / 30.44)} months`;
 }

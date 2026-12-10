@@ -786,18 +786,18 @@ test('Overview names the signing date as recorded after the signing to-do is fin
 
 for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[390,844,true]]) test(`Deals Timeline expands one row per open deal at ${width} × ${height}`,async t=>{
  const {page}=await open(t,{width,height,touch,longName:touch});
- await page.evaluate(async ({planPhase,planRows,longDealName})=>{
+ const practiceNames=['Brookside Family Practice Renewal','Meadowbrook Family Practice Expansion','Stonebridge Orthodontics Expansion'];
+ await page.evaluate(async ({planPhase,planRows,longDealName,practiceNames})=>{
   const {state}=await import('/js/pipeline.js');
   const get=state.client.getBoard.bind(state.client);
   const timeline={phase_spans:[planPhase],rows:planRows,arrows:[],dates:[],at_risk_count:0,expected_signing_on:'2026-10-17',stale:null};
   state.client.getBoard=async (...args)=>{
     const board=await get(...args);
     const rows=board.deals.filter(row=>row.id==='d14').map(row=>({...row,name:longDealName,short_name:null,owner:'dell',timeline}));
-    const practiceNames=['Brookside Family Practice Renewal','Meadowbrook Family Practice Expansion','Stonebridge Orthodontics Expansion'];
     const more=Array.from({length:23},(_,index)=>({...rows[0],id:`sample-${index}`,name:practiceNames[index-20]??`Example deal ${index+1}`,short_name:null,owner:index%2?'joe':'dell'}));
     return {...board,board_from_engine:true,deals:[...rows,...more]};
   };
- },{planPhase,planRows,longDealName});
+ },{planPhase,planRows,longDealName,practiceNames});
  await page.getByRole('button',{name:'Back to deals',exact:true}).click();
  // A phone has no view switcher; a ?view=timeline link opens the Timeline there.
  if(touch) await page.evaluate(async()=>{(await import('/js/pipeline.js')).state.view='timeline';});
@@ -820,16 +820,26 @@ for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[390,844,tr
   });
   assert.ok(textHeight.height>textHeight.line && textHeight.height<=3*textHeight.line+0.5);
   assert.ok((await primary.boundingBox()).height>=44);
-  for(const name of ['Example deal 1','Example deal 10']) {
+  for(const name of ['Example deal 1','Example deal 10',...practiceNames]) {
    const link=chart.getByRole('link',{name,exact:true});
-    const layout=await link.evaluate(node=>{
+   const layout=await link.evaluate(node=>{
     const row=node.closest('.timeline-group');
     const label=node.getBoundingClientRect();
+    const nameText=node.querySelector('.timeline-name-text').getBoundingClientRect();
     const phase=row.querySelector('.timeline-when').getBoundingClientRect();
+    const nextName=row.nextElementSibling?.querySelector('.timeline-name-text')?.getBoundingClientRect();
     const bounds=row.getBoundingClientRect();
-    return {clipped:node.scrollWidth>node.clientWidth,labelTop:label.top,labelBottom:label.bottom,phaseTop:phase.top,phaseBottom:phase.bottom,top:bounds.top,bottom:bounds.bottom};
+    return {
+     clipped:node.scrollWidth>node.clientWidth,labelTop:label.top,labelBottom:label.bottom,
+     phaseTop:phase.top,phaseBottom:phase.bottom,top:bounds.top,bottom:bounds.bottom,
+     nameGap:phase.top-nameText.bottom,nextNameGap:nextName ? nextName.top-phase.bottom : null,
+     divider:getComputedStyle(row.querySelector('.timeline-label')).boxShadow,
+    };
    });
    assert.ok(!layout.clipped && layout.top<=layout.labelTop+0.5 && layout.labelBottom<=layout.phaseTop+0.5 && layout.phaseBottom<=layout.bottom+0.5,JSON.stringify(layout));
+   assert.ok(layout.nameGap<=4,`${name} is ${layout.nameGap}px above its phase`);
+   if(layout.nextNameGap!==null) assert.ok(layout.nextNameGap>=8,`${name}'s phase is ${layout.nextNameGap}px from the next name`);
+   assert.ok(layout.divider.includes('0px -1px 0px'),`${name}'s label has no bottom divider`);
   }
  } else {
   await page.locator('#boardTimelineTools').getByRole('button',{name:'Today',exact:true}).waitFor();

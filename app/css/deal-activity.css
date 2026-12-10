@@ -145,7 +145,7 @@
 
 /* Every filter shows: the chips sit close and wrap to a second line before any is hidden. */
 #workspace-activity .chip-bar { flex-wrap: wrap; gap: var(--space-1); }
-#workspace-activity .chip-bar > .chip { flex: none; padding-inline: var(--space-2); }
+#workspace-activity .chip-bar > .chip { flex: none; padding-inline: var(--space-2); border-radius: var(--radius-2); }
 /* The chosen filter carries an edge, not only a tint, so it reads as chosen in every theme. */
 #workspace-activity .chip[aria-pressed="true"] { box-shadow: inset 0 0 0 1px var(--activity-edge); }
 

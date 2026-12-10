@@ -201,6 +201,7 @@ function Stand({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts
                         <>
                           <span className="sr-only"> · </span>
                           <span className="dcc-next-who" data-overdue={step.overdue || undefined}>
+                            {step.overdue && <span className="sr-only">Overdue, </span>}
                             {step.who}
                           </span>
                         </>
@@ -275,9 +276,7 @@ function CriticalDates({ dates }: { dates: CommandCenter["stand"]["dates"] }) {
             <div className="dcc-caption">{date.label}</div>
             <div className="dcc-date-when">{date.when}</div>
             <div className="dcc-date-rel">
-              {date.urgency && (
-                <span className="sr-only">{date.urgency === "overdue" ? "Overdue, " : "Due soon, "}</span>
-              )}
+              {date.urgency === "soon" && <span className="sr-only">Due soon, </span>}
               {date.relative}
             </div>
           </div>
@@ -654,18 +653,24 @@ function Properties({ view, ports }: { view: CommandCenter; ports: CommandCenter
             onClick={() => card.propertyId && ports.openProperty(card.propertyId)}
           >
             <span className="dcc-offer-top">
-              <span className="dcc-strong">{card.name}</span>
-              {card.place && <span className="dcc-caption">{card.place}</span>}
+              <span className="dcc-strong" title={card.name}>
+                {card.name}
+              </span>
+              {card.rent && (
+                <span className="dcc-big">
+                  {card.rent} <small>/SF/yr</small>
+                </span>
+              )}
+              {card.place && (
+                <span className="dcc-offer-place" title={card.place}>
+                  {card.place}
+                </span>
+              )}
             </span>
             <span className="dcc-tag">
               {card.tag.text}
               {card.toured && <span className="dcc-toured"> · {card.toured}</span>}
             </span>
-            {card.rent && (
-              <span className="dcc-big">
-                {card.rent} <small>/SF/yr</small>
-              </span>
-            )}
             {card.terms.length > 0 && (
               <span className="dcc-terms">
                 {card.terms.map(([label, value]) => (
@@ -776,13 +781,18 @@ function AskDocBox({ view, ports }: { view: CommandCenter; ports: CommandCenterP
     <form className="dcc-ask" onSubmit={ask}>
       <label htmlFor="dcc-ask-question">Ask Doc about this deal</label>
       <div className="dcc-ask-row">
-        <input
+        <textarea
           id="dcc-ask-question"
-          type="text"
+          rows={2}
           value={question}
           maxLength={2000}
           autoComplete="off"
           onChange={(event) => setDraft(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
+            event.preventDefault();
+            event.currentTarget.form?.requestSubmit();
+          }}
         />
         <button className="btn btn-primary" type="submit" disabled={!question.trim()}>
           <Icon name="spark" />

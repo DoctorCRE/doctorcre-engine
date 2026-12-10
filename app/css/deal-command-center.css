@@ -70,7 +70,8 @@
 .dcc-next-title { flex: 0 1 auto; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: break-word; }
 .dcc-lines li:first-child .dcc-next-title { font-weight: var(--font-weight-strong); }
 .dcc-next-who { flex: none; margin-inline-start: auto; color: var(--fg-2); font-size: var(--font-size-small); white-space: nowrap; }
-.dcc-next-who[data-overdue] { color: var(--danger-ink); font-weight: var(--font-weight-strong); }
+.dcc-next-who[data-overdue] { display: inline-flex; align-items: center; gap: 6px; color: var(--danger-ink); font-weight: var(--font-weight-strong); }
+.dcc-next-who[data-overdue]::before { content: ""; flex: none; inline-size: 8px; block-size: 8px; background-color: var(--danger); clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); }
 /* A note or context line takes a second line before it loses its end. */
 .dcc-lines dd:not(:has(ul)) { display: -webkit-box; white-space: normal; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .dcc-issues { display: flex; flex-wrap: wrap; gap: 4px 6px; margin: 6px 0 0; padding: 0; list-style: none; }
@@ -91,7 +92,7 @@
 .dcc-date-when { font-weight: var(--font-weight-strong); white-space: nowrap; }
 .dcc-date-rel { display: flex; align-items: center; gap: 6px; color: var(--fg-3); font-size: var(--font-size-small); }
 .dcc-date[data-urgency="soon"] { --tag-mark: var(--warn); --tag-ink: var(--warn-ink); --status-shape: polygon(50% 0, 100% 100%, 0 100%); }
-.dcc-date[data-urgency="overdue"] { --tag-mark: var(--danger); --tag-ink: var(--danger-ink); --status-shape: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); }
+.dcc-date[data-urgency="overdue"] { --tag-mark: var(--danger); --tag-ink: var(--danger-ink); --status-shape: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); box-shadow: inset 0 0 0 1px var(--danger); }
 .dcc-date[data-urgency] .dcc-date-rel { color: var(--tag-ink); font-weight: var(--font-weight-strong); }
 .dcc-date[data-urgency] .dcc-date-rel::before { content: ""; flex: none; inline-size: 8px; block-size: 8px; background-color: var(--tag-mark); clip-path: var(--status-shape); }
 :root[data-color-assist="on"] .dcc-date[data-urgency="soon"] { outline: 1px dashed var(--ring); outline-offset: -1px; }
@@ -166,18 +167,16 @@
 .dcc-offers { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: var(--space-2); }
 .dcc-offers:where(:has(> :only-child), :has(> :nth-child(2):last-child)) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .dcc-offers:where(:has(> :nth-child(3):last-child)) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.dcc-offer { display: flex; flex-direction: column; gap: 4px; padding: var(--space-2) var(--space-3); border: 0; border-radius: var(--radius-2); background: var(--bg-raised); color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.dcc-offer { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: var(--space-2) var(--space-3); border: 0; border-radius: var(--radius-2); background: var(--bg-raised); box-shadow: inset 0 0 0 1px var(--card-edge); color: inherit; font: inherit; text-align: start; cursor: pointer; }
 .dcc-offer:disabled { cursor: default; }
 .dcc-offer[data-tag="active"], .dcc-offer[data-tag="accepted"] { box-shadow: inset 0 0 0 1px var(--line-2); }
 @media (hover: hover) { .dcc-offer:not(:disabled):hover { background: color-mix(in srgb, var(--fg-1) 6%, var(--bg-raised)); box-shadow: inset 0 0 0 1px var(--line-2); } }
 .dcc-offer:not(:disabled):active { background: color-mix(in srgb, var(--fg-1) 12%, var(--bg-raised)); box-shadow: inset 0 0 0 1px var(--ring); }
-/* The name and its place each end in an ellipsis; a place too narrow for a word drops to its own line. */
-.dcc-offer-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-2); min-width: 0; }
-.dcc-offer-top > * { min-width: 0; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.dcc-offer-top > .dcc-strong { flex: 0 1 auto; }
-.dcc-offer-top > .dcc-caption { flex: 1 0 6em; }
-.dcc-offer { min-width: 0; }
-.dcc-offer:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.dcc-offer-top { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; column-gap: var(--space-2); min-width: 0; }
+.dcc-offer-top > .dcc-strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.dcc-offer-top > .dcc-big { grid-column: 2; grid-row: 1; white-space: nowrap; }
+.dcc-offer-place { grid-column: 1 / -1; overflow: hidden; color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); white-space: nowrap; text-overflow: ellipsis; }
+.dcc .dcc-offers > .dcc-offer:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .dcc-toured { color: var(--fg-3); font-weight: var(--font-weight-regular); white-space: nowrap; }
 /* The offer state and the tour date each stay whole; the tour date moves to the next line when it must. */
 .dcc-tag { display: flex; flex-wrap: wrap; column-gap: 0.25em; color: var(--fg-2); font-size: var(--font-size-small); font-weight: var(--font-weight-strong); white-space: nowrap; }
@@ -198,9 +197,9 @@
 .dcc-quick { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; padding: var(--space-2); }
 .dcc-ask { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; min-width: 0; }
 .dcc-ask label { padding-inline: 2px; color: var(--fg-2); font-size: var(--font-size-small); font-weight: var(--font-weight-strong); }
-.dcc-ask-row { display: flex; gap: 6px; min-width: 0; }
-.dcc-ask input { flex: 1 1 0; width: 0; min-width: 0; height: 32px; box-sizing: border-box; padding: 0 10px; border: 1px solid var(--ring); border-radius: var(--radius-2); background: var(--bg-raised); color: var(--fg-1); font: inherit; text-overflow: ellipsis; }
-.dcc-ask input:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.dcc-ask-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 6px; min-width: 0; }
+.dcc-ask textarea { box-sizing: border-box; inline-size: 100%; min-inline-size: 0; field-sizing: content; min-block-size: calc(2lh + 14px); max-block-size: calc(4lh + 14px); padding: 6px 10px; border: 1px solid var(--ring); border-radius: var(--radius-2); background: var(--bg-raised); color: var(--fg-1); font: inherit; line-height: 20px; overflow-wrap: break-word; overflow-y: auto; resize: none; scrollbar-width: thin; }
+.dcc-ask textarea:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .dcc-ask .btn { display: inline-flex; align-items: center; gap: 6px; height: 32px; min-height: 0; padding-inline: var(--space-3); }
 .dcc-chip { display: inline-flex; align-items: center; gap: 6px; height: 30px; overflow: hidden; padding: 0 10px; border: 0; border-radius: var(--radius-2); background: var(--bg-raised); box-shadow: inset 0 0 0 1px var(--card-edge); color: var(--fg-1); font: inherit; font-size: var(--font-size-small); font-weight: var(--font-weight-strong); white-space: nowrap; text-overflow: ellipsis; cursor: pointer; }
 @media (hover: hover) { .dcc-chip:hover { background: var(--bg-overlay); } }
@@ -341,7 +340,7 @@ html[data-deal-doc-panel] .app-layout { padding-inline-end: calc(var(--deal-doc-
 }
 @media (pointer: coarse) {
   .dcc-who > a { box-sizing: border-box; min-inline-size: 44px; min-block-size: 44px; padding-block: 11px; }
-  .dcc-ask input, .dcc-ask .btn, .dcc-chip, .dcc-more, .dcc-later, .dcc-link, .dcc-head-button, .dcc-drawer-head .btn { min-block-size: 44px; }
+  .dcc-ask .btn, .dcc-chip, .dcc-more, .dcc-later, .dcc-link, .dcc-head-button, .dcc-drawer-head .btn { min-block-size: 44px; }
   .dcc-way { justify-content: center; min-inline-size: 44px; min-block-size: 44px; height: auto; }
 }
 @media (prefers-reduced-motion: reduce) { .dcc * { transition: none !important; } }

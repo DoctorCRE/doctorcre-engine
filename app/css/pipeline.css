@@ -14,6 +14,7 @@
 .app-layout-tabs:has(> .board-toolbar) { flex: 1; container-type: inline-size; }
 .board-toolbar { display: flex; flex: 1; align-items: center; gap: var(--space-2); min-inline-size: 0; }
 #dealsBoardControls, .deals-icon { display: contents; }
+@container (min-width: 881px) { #dealsBoardControls > .v2-segmented + .v2-segmented { margin-inline-start: var(--space-2); } }
 .deals-chips { display: flex; flex: none; align-items: center; gap: var(--space-1); margin: 0; padding: 0; border: 0; }
 .deals-chip-count { display: none; }
 #boardSummary { order: 2; margin-inline-start: auto; }

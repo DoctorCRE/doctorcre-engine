@@ -467,11 +467,22 @@ async function checkUrgency(page: Page) {
   const soon = page.locator(".dcc-date", { hasText: "Example LOI expiry" });
   await expect(overdue).toHaveAttribute("data-urgency", "overdue");
   await expect(soon).toHaveAttribute("data-urgency", "soon");
-  for (const [date, prefix, token, shape] of [
-    [overdue, "Overdue", "--danger-ink", "polygon(50% 0%, 100% 50%"],
-    [soon, "Due soon", "--warn-ink", "polygon(50% 0%, 100% 100%"],
+  await expect(overdue.locator(".dcc-date-rel")).toHaveText(/^\d+ days? overdue$/);
+  await expect(overdue.locator(".sr-only")).toHaveCount(0);
+  await expect(soon.locator(".sr-only")).toContainText("Due soon");
+  const perimeter = await overdue.evaluate((node) => {
+    const sample = document.createElement("span");
+    sample.style.color = "var(--danger)";
+    node.append(sample);
+    const result = { shadow: getComputedStyle(node).boxShadow, danger: getComputedStyle(sample).color };
+    sample.remove();
+    return result;
+  });
+  assert.ok(perimeter.shadow.includes(perimeter.danger), perimeter.shadow);
+  for (const [date, token, shape] of [
+    [overdue, "--danger-ink", "polygon(50% 0%, 100% 50%"],
+    [soon, "--warn-ink", "polygon(50% 0%, 100% 100%"],
   ] as const) {
-    await expect(date.locator(".sr-only")).toContainText(prefix);
     const style = await date.locator(".dcc-date-rel").evaluate((node, token) => {
       const expected = document.createElement("span");
       expected.style.color = `var(${token})`;
@@ -795,6 +806,34 @@ test("every property shows with live offers first, and contacts expand down in p
     "300 Example Court",
   ]);
   await expect(offers).not.toContainText("not shown");
+  await expect(offers.locator(".dcc-offer-place")).toHaveText([
+    "100 Example Way",
+    "200 Sample Road",
+    "400 Sample Street",
+  ]);
+  for (const card of await offers.locator(".dcc-offer").all()) {
+    const name = card.locator(".dcc-strong");
+    const place = card.locator(".dcc-offer-place");
+    const rent = card.locator(".dcc-big");
+    const nameBounds = await name.boundingBox();
+    assert.ok(nameBounds);
+    if (await place.count()) {
+      const placeBounds = await place.boundingBox();
+      assert.ok(placeBounds && placeBounds.y >= nameBounds.y + nameBounds.height - 0.5, "the address has its own line");
+      assert.ok(await place.evaluate((node) => node.scrollWidth <= node.clientWidth), "the address is fully visible");
+    }
+    if (await rent.count()) {
+      const rentBounds = await rent.boundingBox();
+      assert.ok(rentBounds && Math.abs(rentBounds.y - nameBounds.y) < 4, "rent and name share a line");
+    }
+    if (await card.isEnabled()) {
+      assert.notEqual(
+        await card.evaluate((node) => getComputedStyle(node).boxShadow),
+        "none",
+        "a resting card has an edge",
+      );
+    }
+  }
   const offer = offers.locator(".dcc-offer:is([data-tag=active], [data-tag=accepted])").first();
   const outline = () => offer.evaluate((node) => getComputedStyle(node).outlineStyle);
   assert.equal(await outline(), "none", "resting offer");
@@ -804,6 +843,13 @@ test("every property shows with live offers first, and contacts expand down in p
   assert.equal(await outline(), "none", "pressed offer");
   await page.mouse.move(0, 0);
   await page.mouse.up();
+  await offer.focus();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Tab");
+  await expect(offer).toBeFocused();
+  await expect(offer).toHaveCSS("outline-style", "solid");
+  await expect(offer).toHaveCSS("outline-width", "2px");
+  await expect(offer).toHaveCSS("outline-offset", "-2px");
 
   const contacts = page.getByRole("region", { name: "Deal contacts" });
   const quick = await page.getByRole("region", { name: "Quick actions" }).boundingBox();
@@ -856,12 +902,28 @@ test("the Ask Doc box sends its question to Doc beside the deal, and the deal pa
       const { page, writes, errors } = await openDeal(t, browser, siteDeal, { width, height, theme });
       const box = page.getByRole("textbox", { name: "Ask Doc about this deal" });
       await expect(box).toHaveValue("Which offer is strongest for the client, and what should I counter?");
-      await page.getByRole("button", { name: "Ask", exact: true }).click();
+      const question =
+        "Example step to send the draft offer to the landlord is overdue. What is the fastest way to get it done?";
+      await box.fill(question);
+      await box.blur();
+      const size = await box.evaluate((node) => ({
+        tag: node.tagName,
+        horizontal: node.scrollWidth - node.clientWidth,
+        vertical: node.scrollHeight - node.clientHeight,
+      }));
+      assert.ok(size.horizontal <= 0 && size.vertical <= 1, JSON.stringify(size));
+      assert.equal(size.tag, "TEXTAREA");
+      await box.press("End");
+      await box.press("Shift+Enter");
+      await expect(box).toHaveValue(`${question}\n`);
+      assert.equal(writes.filter(([path]) => path === "/api/engine/doc/turns").length, 0);
+      await box.press("Enter");
       const panel = page.getByRole("complementary", { name: "Ask Doc" });
       await expect(panel.getByText("Counter at $33 and ask for one more free month.")).toBeVisible();
-      const sent = writes.find(([path]) => path === "/api/engine/doc/turns")?.[1];
-      assert.partialDeepStrictEqual(sent, {
-        question: "Which offer is strongest for the client, and what should I counter?",
+      const sent = writes.filter(([path]) => path === "/api/engine/doc/turns");
+      assert.equal(sent.length, 1);
+      assert.partialDeepStrictEqual(sent[0]?.[1], {
+        question,
         context: { kind: "deal", id: siteDeal },
       });
       const [deal, doc] = await Promise.all([page.locator("#recordPanel").boundingBox(), panel.boundingBox()]);

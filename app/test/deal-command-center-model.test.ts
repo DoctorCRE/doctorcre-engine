@@ -424,7 +424,7 @@ test("critical dates mark due-soon and overdue", () => {
     { id: "date-far", label: "Demo lease expiration", when: "Jun 30, 2030", relative: "In 43 months", urgency: null },
   ]);
   for (const [today, relative, urgency] of [
-    ["2026-12-11", "Yesterday", "overdue"],
+    ["2026-12-11", "1 day overdue", "overdue"],
     ["2026-12-10", "Today", "soon"],
     ["2026-12-03", "In 7 days", "soon"],
     ["2026-12-02", "In 8 days", null],
@@ -438,8 +438,8 @@ test("relative days read naturally", () => {
   assert.deepEqual([0, 1, -1, -4, 12, 200].map(relativeDays), [
     "Today",
     "Tomorrow",
-    "Yesterday",
-    "4 days ago",
+    "1 day overdue",
+    "4 days overdue",
     "In 12 days",
     "In 7 months",
   ]);
