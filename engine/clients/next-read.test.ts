@@ -178,6 +178,12 @@ test("Clients opens a location saved through Deals and shows the next owner of a
 			id: copiedRow.id,
 			recorded_client_type: "national_account",
 			recorded_client_type_label: "National account",
+			is_national_account: true,
+			client_tile_group: "national",
+		});
+		const drawer = await get(`clients/${copiedRow.id}`);
+		assert.partialDeepStrictEqual(await drawer.json(), {
+			record: { is_national_account: true, client_tile_group: "national" },
 		});
 		assert.deepEqual(
 			facets.types.find(({ slug }) => slug === "national_account"),
