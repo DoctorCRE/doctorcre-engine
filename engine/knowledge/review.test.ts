@@ -1110,10 +1110,16 @@ test("knowledge sorts into vendor, healthcare, deal, and market groups in that p
 			"Purchase",
 		],
 		[{ kind: "workflow" }, "Deal analysis", "Workflows"],
+		[{ kind: "playbook" }, "Deal analysis", "Playbooks"],
 		[
 			{ kind: "playbook", topics: topics("marketing_voice") },
-			"Deal analysis",
-			"Playbooks",
+			"Marketing voice",
+			null,
+		],
+		[
+			{ kind: "playbook", topics: topics("marketing_playbook") },
+			"Marketing playbook",
+			null,
 		],
 		[
 			{ topics: topics("case_study", "lease_terms") },

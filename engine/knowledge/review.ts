@@ -103,9 +103,10 @@ export function knowledgeCategoryOf(row: Categorized): KnowledgeCategory {
 	const vertical = labelOf(scoped("practice_type")) ?? topicIn(verticalTopics);
 	if (vertical)
 		return { category_group: "Healthcare verticals", subcategory: vertical };
+	const marketing = topics.some((t) => t.startsWith("marketing_"));
 	const deal =
 		labelOf(scoped("deal_kind")) ??
-		dealItemLabels[row.kind] ??
+		(marketing ? undefined : dealItemLabels[row.kind]) ??
 		topicIn(dealTopics);
 	if (deal) return { category_group: "Deal analysis", subcategory: deal };
 	if (
