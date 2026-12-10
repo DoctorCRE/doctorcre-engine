@@ -527,6 +527,8 @@ html[data-first-paint] body:not(.has-app-layout) > :not(#appShell, .app-first-lo
   scrollbar-width: none;
   padding: 2px;
 }
+/* A screen with no tabs starts its tools on the title's edge, not one empty slot and gap to the right. */
+#appTabsSlot:not(:has(> :not(:empty, [hidden]))) { display: none; }
 .app-layout-tabs > [data-layout-slot="tabs"] {
   display: flex;
   align-items: center;
@@ -544,7 +546,8 @@ html[data-first-paint] body:not(.has-app-layout) > :not(#appShell, .app-first-lo
   font-weight: var(--font-weight-medium);
   text-decoration: none;
 }
-.app-layout-tabs :is(a, button):not(.v2-btn):is([aria-selected="true"], [aria-pressed="true"], [aria-current="page"]) {
+/* Segments keep the one selected-segment look from primitives.css wherever their group sits. */
+.app-layout-tabs :is(a, button):not(.v2-btn, .v2-segment):is([aria-selected="true"], [aria-pressed="true"], [aria-current="page"]) {
   border-radius: var(--radius-2);
   background-color: var(--selected);
   box-shadow: inset 0 0 0 1px var(--ring);
@@ -561,6 +564,9 @@ html[data-first-paint] body:not(.has-app-layout) > :not(#appShell, .app-first-lo
 .app-layout-main .hero { margin-top: 0; }
 /* One inset on every screen, so Updated starts at the same x on Home, Deals and Invoices. */
 #appLayout #appStatusLine { display: flex; padding-inline: var(--space-5); }
+/* A screen with nothing to report drops the footer and its content takes the row, so no blank band closes the sheet. */
+#appSheet:not(:has(> #appStatusLine > :not(#appSyncRefresh[hidden], #appFreshnessSlot:empty, #appStatusFacts:empty))) > #appStatusLine { display: none; }
+#appSheet:not(:has(> #appStatusLine > :not(#appSyncRefresh[hidden], #appFreshnessSlot:empty, #appStatusFacts:empty))) > #appMainSlot { grid-row-end: span 2; }
 .app-freshness { border-radius: 0 0 var(--radius-3) var(--radius-3); }
 #appFreshnessSlot, #appStatusFacts, #appStatusFacts > [data-layout-slot="status"] { display: flex; align-items: center; gap: var(--space-2); min-inline-size: 0; }
 #appFreshnessSlot { white-space: nowrap; }
@@ -707,7 +713,9 @@ body.has-app-layout:has(.toast) .receipt-dock { display: none; }
     inset-block-start: 0;
     z-index: 2;
     background-color: var(--bg-sheet);
-    padding-inline-end: 136px;
+    /* Room for the pinned search, add and account buttons at the trailing edge. */
+    --topbar-reserve: 136px;
+    padding-inline-end: var(--topbar-reserve);
   }
   .app-layout-topbar #appActionsSlot:empty { display: none; }
   .app-layout-main { padding: var(--space-3); }

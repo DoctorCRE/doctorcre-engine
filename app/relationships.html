@@ -57,7 +57,6 @@
           <button id="networkReset" class="v2-btn v2-btn--secondary" type="button">Clear filters</button>
         </div>
       </template>
-      <div id="networkPhoneViews" class="rel-phone-views"></div>
       <p id="networkNotice" class="rel-notice" role="status" hidden></p>
       <div class="rel-layout">
         <div class="rel-content">
@@ -69,9 +68,10 @@
               <li><svg class="rel-glyph" viewBox="0 0 12 12" aria-hidden="true" data-kind="client"><circle cx="6" cy="6" r="4.3"/></svg>Client</li>
               <li><svg class="rel-glyph" viewBox="0 0 12 12" aria-hidden="true" data-kind="lead"><circle cx="6" cy="6" r="4.3"/><circle class="rel-glyph-dot" cx="6" cy="6" r="1.7"/></svg>Lead</li>
               <li><svg class="rel-glyph" viewBox="0 0 12 12" aria-hidden="true" data-kind="contact"><path d="M6 1.4 10.6 10.2H1.4Z"/></svg>Contact</li>
-              <li><svg class="rel-line" viewBox="0 0 20 12" aria-hidden="true" data-edge="connection"><path d="M1 6H19"/></svg>Link</li>
-              <li><svg class="rel-line" viewBox="0 0 20 12" aria-hidden="true" data-edge="referred"><path d="M1 6H19"/></svg>Referred</li>
-              <li><svg class="rel-line" viewBox="0 0 20 12" aria-hidden="true" data-edge="can_introduce"><path d="M1 6H19"/></svg>Can introduce</li>
+              <li><svg class="rel-line" viewBox="0 0 24 12" aria-hidden="true" data-edge="connection"><path d="M1 6H17.6"/><path class="rel-line-head" d="M12.8 1.4L23 6L12.8 10.6L15.7 6Z"/></svg>Link</li>
+              <li><svg class="rel-line" viewBox="0 0 24 12" aria-hidden="true" data-edge="referred"><path d="M1 6H17.6"/><path class="rel-line-head" d="M12.8 1.4L23 6L12.8 10.6L15.7 6Z"/></svg>Referred</li>
+              <li><svg class="rel-line" viewBox="0 0 24 12" aria-hidden="true" data-edge="can_introduce"><path d="M1 6H17.6"/><path class="rel-line-head" d="M12.8 1.4L23 6L12.8 10.6L15.7 6Z"/></svg>Can introduce</li>
+              <li><svg class="rel-line" viewBox="0 0 24 12" aria-hidden="true" data-edge="introducer"><path d="M1 6H23"/></svg>Introducer</li>
             </ul>
             <button id="networkMore" class="v2-btn v2-btn--secondary rel-more" type="button" hidden>More connections</button>
           </section>

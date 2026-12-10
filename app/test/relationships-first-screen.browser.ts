@@ -64,6 +64,10 @@ async function openRelationships(
   const page = await browser.newPage({ viewport: { width, height }, reducedMotion: "reduce" });
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
+  page.on("console", (message) => {
+    if (["warning", "error"].includes(message.type()) && /\belk\b|elkjs/i.test(message.text()))
+      errors.push(message.text());
+  });
   t.after(() => assert.deepEqual(errors, [], "the page raised no errors"));
   await page.route("https://**", (route) => route.abort());
   await page.route("**/api/v1/business/relationships**", async (route) =>
@@ -113,7 +117,19 @@ for (const [width, height] of [
 ] as const)
   test(`Relationships fits one screen at ${width}x${height} and each view scrolls inside itself`, async (t) => {
     const page = await openRelationships(t, width, height);
-    await page.locator("#networkCanvas .rel-node").first().waitFor();
+    const map = page.locator('#networkCanvas svg[data-layout="layered"]');
+    const name = map.locator(".rel-node-name").first();
+    await name.waitFor();
+    const renderedSize = await name.evaluate((node) => {
+      const group = node.closest<SVGGElement>(".rel-node");
+      return parseFloat(getComputedStyle(node).fontSize) * (group?.getScreenCTM()?.a ?? 0);
+    });
+    assert.ok(renderedSize >= 12.5, `map labels render at ${renderedSize}px`);
+    const strokes = await map
+      .locator(".rel-edge")
+      .evaluateAll((edges) => edges.map((edge) => getComputedStyle(edge).vectorEffect));
+    assert.ok(strokes.length > 0 && strokes.every((stroke) => stroke === "non-scaling-stroke"));
+    assert.equal(await page.locator('#networkLegend [data-edge="introducer"]').count(), 1);
     await page.screenshot({ path: `${shots}/relationships-${width}.png` });
     assert.deepEqual(await pageScrolls(page), { down: false, sideways: false }, "the page itself never scrolls");
     const well = await page.locator(".rel-map").boundingBox();
@@ -272,12 +288,20 @@ test("Relationships stays usable on a phone", async (t) => {
   for (const group of listed)
     assert.equal(group.heading.match(/\d+$/)?.[0], String(group.rows.length), `${group.heading} counts its rows`);
   const small = await page.evaluate(() =>
-    [...document.querySelectorAll<HTMLElement>("#appTopbar button, #appToolsSlot button, .rel-phone-views button")]
+    [...document.querySelectorAll<HTMLElement>("#appTopbar button, #appToolsSlot button, #appTabsSlot button")]
       .filter((node) => node.getClientRects().length)
       .map((node) => [node.id || node.textContent?.trim(), node.getBoundingClientRect().height] as const)
       .filter(([, h]) => h < 44),
   );
   assert.deepEqual(small, [], "every header, band and view control is a 44px touch target");
+  const [views, filter] = await Promise.all([
+    page.getByRole("tablist", { name: "Relationship views" }).boundingBox(),
+    page.locator("#networkFilter").boundingBox(),
+  ]);
+  assert.ok(
+    views && filter && views.y + views.height <= filter.y + 1,
+    "the views sit above Owner and Filter, as on Deals",
+  );
   await page.locator('#networkNodes [data-node="party:demo-lender"]').click();
   const sheet = page.locator("dialog#networkDetail[open]");
   await sheet.waitFor();
@@ -378,4 +402,29 @@ test("selecting a record whose arrowhead merged still highlights its own arrowhe
     `selected merged link restores active arrowhead (${JSON.stringify(marker)})`,
   );
   assert.equal(marker.introMarker, "none", "introducer link stays without an arrowhead");
+});
+
+test("an introducer path leaves the card at a side and keeps its tooltip", async (t) => {
+  const via = "party:demo-build";
+  const page = await openRelationships(t, 1440, 900, 0, "", (network) => ({
+    ...network,
+    edges: network.edges.map((edge) => (edge.id === "demo-client-referral" ? { ...edge, via } : edge)),
+  }));
+  const path = page.locator('svg[data-layout="layered"] [data-edge="introducer"]');
+  await path.waitFor();
+  const start = await path.evaluate((node, via) => {
+    if (!(node instanceof SVGPathElement)) throw Error("The map needs an introducer path");
+    const card = node.ownerSVGElement?.querySelector(`[data-node="${via}"]`);
+    const rect = card?.querySelector(".rel-node-card");
+    if (!(card instanceof SVGGElement) || !(rect instanceof SVGRectElement)) {
+      throw Error("The map needs an introducer path and card");
+    }
+    const matrix = card.transform.baseVal.getItem(0).matrix;
+    const { x, y } = node.getPointAtLength(0);
+    const dx = x - matrix.e;
+    const dy = y - matrix.f;
+    return Math.min(dx, dy, Math.abs(rect.width.baseVal.value + 1 - dx), Math.abs(rect.height.baseVal.value + 1 - dy));
+  }, via);
+  assert.ok(start >= 0 && start <= 1, `the link starts on a card edge: ${start}`);
+  assert.equal(await path.locator("title").textContent(), "Introducer");
 });

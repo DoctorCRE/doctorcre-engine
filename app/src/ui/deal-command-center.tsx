@@ -86,7 +86,11 @@ function Icon({ name }: { name: IconName }) {
 }
 
 const phaseColor = (key: string) => `var(--phase-${key.replaceAll("_", "-")})`;
-const phaseStyle = (key: string): CSSProperties & { "--dcc-phase": string } => ({ "--dcc-phase": phaseColor(key) });
+const phaseStyle = (key: string): CSSProperties & { "--dcc-phase": string; "--dcc-progress"?: string } => ({
+  "--dcc-phase": phaseColor(key),
+});
+const keepDatesWhole = (text: string) =>
+  text.replace(/\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{1,2})\b/g, "$1\u00A0$2");
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
 /** A small popover that closes on Escape or a click outside its wrapper, without changing the page's height. */
@@ -132,7 +136,11 @@ function Track({
           role="tab"
           aria-selected={phase.key === selected}
           aria-controls="dcc-playbook"
-          style={phaseStyle(phase.key)}
+          style={{
+            ...phaseStyle(phase.key),
+            ...(phase.total ? { "--dcc-progress": String(phase.done.length / phase.total) } : {}),
+          }}
+          data-progress={phase.state === "active" && !phase.total ? "none" : undefined}
           title={phase.key === selected ? `Show every ${phase.name} step` : undefined}
           onClick={() => (phase.key === selected ? showAll(phase.key) : choose(phase.key))}
         >
@@ -153,8 +161,7 @@ function Track({
 }
 
 function Stand({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts }) {
-  const { nextSteps, lastNote, context, waitingOn, openIssues, updated, vitals, ballInCourt, dates, suggested } =
-    view.stand;
+  const { nextSteps, lastNote, context, waitingOn, openIssues, updated, vitals, ballInCourt, suggested } = view.stand;
   const waitingText = waitingOn && [waitingOn.role, waitingOn.reason].filter(Boolean).join(" · ");
   return (
     <section className="dcc-panel dcc-stand" aria-labelledby="dcc-stand-heading">
@@ -185,8 +192,20 @@ function Stand({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts
             <dd>
               {nextSteps.length ? (
                 <ul>
-                  {nextSteps.map((line) => (
-                    <li key={line}>{line}</li>
+                  {nextSteps.map((step) => (
+                    <li key={step.title}>
+                      <span className="dcc-next-title" title={step.title}>
+                        {step.title}
+                      </span>
+                      {step.who && (
+                        <>
+                          <span className="sr-only"> · </span>
+                          <span className="dcc-next-who" data-overdue={step.overdue || undefined}>
+                            {step.who}
+                          </span>
+                        </>
+                      )}
+                    </li>
                   ))}
                 </ul>
               ) : (
@@ -196,20 +215,22 @@ function Stand({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts
           </div>
           <div>
             <dt>Last note</dt>
-            <dd title={lastNote ?? undefined}>{lastNote ?? <span className="dcc-quiet">Nothing recorded yet</span>}</dd>
+            <dd title={lastNote ?? undefined}>
+              {lastNote === null ? <span className="dcc-quiet">Nothing recorded yet</span> : keepDatesWhole(lastNote)}
+            </dd>
           </div>
           {context && (
             <div>
               <dt>Context</dt>
-              <dd title={context}>{context}</dd>
+              <dd title={context}>{keepDatesWhole(context)}</dd>
             </div>
           )}
         </dl>
         {openIssues.length > 0 && (
           <ul className="dcc-issues" aria-label="Open issues">
             {openIssues.map((issue) => (
-              <li key={issue} title={issue}>
-                {issue}
+              <li key={issue.text} title={issue.text} data-overdue={issue.overdue || undefined}>
+                {issue.text}
               </li>
             ))}
           </ul>
@@ -241,19 +262,28 @@ function Stand({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts
           )}
         </div>
       </div>
-      {dates.length > 0 && (
-        <section className="dcc-dates" aria-label="Critical dates">
-          {dates.map((date) => (
-            <div className="dcc-date" key={date.id}>
-              <div className="dcc-caption">{date.label}</div>
-              <div className="dcc-date-when">
-                {date.when} · <span data-soon={date.soon || undefined}>{date.relative}</span>
-              </div>
-            </div>
-          ))}
-        </section>
-      )}
     </section>
+  );
+}
+
+function CriticalDates({ dates }: { dates: CommandCenter["stand"]["dates"] }) {
+  return (
+    dates.length > 0 && (
+      <section className="dcc-dates" aria-label="Critical dates">
+        {dates.map((date) => (
+          <div className="dcc-date" key={date.id} data-urgency={date.urgency ?? undefined}>
+            <div className="dcc-caption">{date.label}</div>
+            <div className="dcc-date-when">{date.when}</div>
+            <div className="dcc-date-rel">
+              {date.urgency && (
+                <span className="sr-only">{date.urgency === "overdue" ? "Overdue, " : "Due soon, "}</span>
+              )}
+              {date.relative}
+            </div>
+          </div>
+        ))}
+      </section>
+    )
   );
 }
 
@@ -275,7 +305,7 @@ function ActiveStep({ step, ports, canSave }: { step: StepView; ports: CommandCe
         {step.nextMove && (
           <dl className="dcc-next">
             <dt>Next move</dt>
-            <dd title={step.nextMove}>{step.nextMove}</dd>
+            <dd title={step.nextMove}>{keepDatesWhole(step.nextMove)}</dd>
           </dl>
         )}
         <div className="dcc-actions">
@@ -838,7 +868,8 @@ function CommandCenterView({ input, ports }: { input: CommandCenterInput; ports:
   return (
     <div className="dcc">
       <div className="dcc-body">
-        <section className="dcc-col" aria-label="Deal plan">
+        <section className="dcc-col dcc-plan" aria-label="Deal plan">
+          <CriticalDates dates={view.stand.dates} />
           <Track phases={view.phases} selected={selected} choose={setSelected} showAll={setDrawer} />
           <Stand view={view} ports={ports} />
           {view.completedStep && <CompletedStep step={view.completedStep} />}

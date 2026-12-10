@@ -150,7 +150,7 @@ for (const [width, height, partial] of [
       Array(4).fill(layout.segments[0]?.box.y),
     );
     assert.ok(
-      layout.segments.every(({ box, bar }) => box.width >= 84 && box.height >= 56 && bar?.height === 8),
+      layout.segments.every(({ box, bar }) => box.width >= 84 && box.height >= 56 && bar?.height === 6),
       report,
     );
     assert.match((await page.locator("#appStatusLine button").textContent()) ?? "", /^Updated \d{1,2}:\d{2}\s?[AP]M$/);
@@ -172,6 +172,37 @@ for (const [width, height, partial] of [
     await page.locator("#invoicePaneToggle").click();
     assert.equal(await page.locator('[data-invoice][aria-current="true"]').count(), 1);
   });
+}
+
+for (const width of [1280, 1440]) {
+  for (const theme of ["light", "dark"] as const) {
+    test(`Invoices aligns the unpaid label and aging captions at ${width} in ${theme}`, async (t) => {
+      const { browser, page } = await openInvoices(width, 900);
+      t.after(() => browser.close());
+      await page.emulateMedia({ colorScheme: theme });
+      const layout = await page.locator("#invoiceSummary").evaluate((summary) => {
+        const owed = summary.querySelector("#invoiceOwed");
+        if (!owed) throw Error("The summary needs an unpaid total");
+        const unpaid = summary.querySelector("#invoiceUnpaid")?.getBoundingClientRect().bottom ?? 0;
+        return {
+          size: getComputedStyle(owed).fontSize,
+          gaps: [...summary.querySelectorAll(".invoice-age-label")].map((label) =>
+            Math.abs(label.getBoundingClientRect().bottom - unpaid),
+          ),
+          track: getComputedStyle(document.querySelector("#invoiceTabs") ?? summary).backgroundColor,
+          transparent: getComputedStyle(summary).backgroundColor,
+        };
+      });
+      assert.equal(layout.size, "28px");
+      assert.equal(layout.gaps.length, 4);
+      assert.ok(
+        layout.gaps.every((gap) => gap <= 1),
+        JSON.stringify(layout),
+      );
+      assert.notEqual(layout.track, layout.transparent);
+      assert.equal((await measure(page)).pageScroll, 0);
+    });
+  }
 }
 
 test("Invoices filters with one owner click, a proportional aging strip, and the Filter shortcut", async (t) => {

@@ -1068,7 +1068,7 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
     (town) => !needle || town.city.toLowerCase().includes(needle),
   );
   const shelves: Tile[] = [
-    { name: everything, count: read.length + allTowns.length, due: 0, parts: [] },
+    { name: everything, count: read.length + allTowns.length, due: 0, parts: ["Every shelf"] },
     ...tiles(read, shelfOf),
     ...(allTowns.length ? [{ name: townShelf, count: allTowns.length, due: allTowns.length, parts: [] }] : []),
   ];

@@ -73,6 +73,7 @@ const longTurns = Array.from({ length: 10 }, (_, index) =>
 );
 
 type Fixture = {
+  title?: string;
   turns?: () => TurnRow[];
   viewport?: { width: number; height: number };
   mobile?: boolean;
@@ -84,8 +85,9 @@ type Fixture = {
 
 async function docPage(
   t: TestContext,
-  { turns = () => baseTurns, viewport, mobile, theme, chat = true, platform, init }: Fixture,
+  { turns = () => baseTurns, viewport, mobile, theme, chat = true, platform, init, title }: Fixture,
 ) {
+  const chatRecord = { ...conversation, title: title ?? conversation.title };
   const asks: unknown[] = [];
   const requests: string[] = [];
   const server = await startWorkerFixture({
@@ -98,9 +100,9 @@ async function docPage(
           requests.push(`${request.method} ${path}`);
           if (path === "/auth/session") return Response.json({ actor: { slug: "joe" }, csrf_token: "joe-test" });
           if (path === "/api/engine/doc/conversations")
-            return Response.json({ conversations: [conversation], next_before: null });
+            return Response.json({ conversations: [chatRecord], next_before: null });
           if (path === `/api/engine/doc/conversations/${chatId}`)
-            return Response.json({ conversation, turns: turns() });
+            return Response.json({ conversation: chatRecord, turns: turns() });
           if (path === "/api/engine/doc/shares") return Response.json({ shares: [] });
           if (path === "/api/engine/doc/link")
             return Response.json({ status: "ready", readiness_code: "doc_ready", backend: null });
@@ -688,6 +690,20 @@ test("A chosen photo shows a thumbnail, opens larger and frees its address on re
   state = JSON.parse(await testState(page));
   assert.equal(state.freed, state.made);
   assert.deepEqual(errors, []);
+});
+
+test("a phone chat topic shows two lines within the top bar", async (t) => {
+  const title = "Example Pediatric Dentistry relocation · lease comparison and opening costs";
+  const { page } = await docPage(t, { mobile: true, title });
+  const heading = page.locator(".doc-chat__title");
+  await expect(heading.getByRole("button", { name: title })).toBeVisible();
+  const { height, lineHeight } = await heading.locator(".doc-chat__title-text").evaluate((node) => ({
+    height: node.clientHeight,
+    lineHeight: parseFloat(getComputedStyle(node).lineHeight),
+  }));
+  assert.equal(height / lineHeight, 2);
+  assert.ok(height <= 41);
+  assert.ok((await heading.getByRole("button", { name: title }).boundingBox())?.height === 44);
 });
 
 for (const theme of ["light", "dark"] as const) {

@@ -448,17 +448,19 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     );
   }
   // A phone, List and a chosen stage show one grouped list; each row opens the lead, and Claim stays beside it.
+  // As on a card, an unclaimed lead shows Claim or the Unclaimed tag, never both.
   function row(lead, stage) {
     const selected = lead.id === state.selectedId;
     const source = leadSource(lead);
+    const claim = stage === LANE_STAGES[0][0] ? claimButton(el, lead) : "";
     return el("li", { "class": "lead-row", "data-lead-id": lead.id, "data-shortcut-card": "" },
       el("button", { "type": "button", "class": `v2-row lead-open${selected ? " is-selected" : ""}`, "data-open": lead.id, "data-shortcut-open": "", "aria-pressed": selected,
         "aria-labelledby": `lead-name-${lead.id}`, "aria-describedby": `lead-meta-${lead.id}` },
         el("span", { "class": "v2-row-title", "id": `lead-name-${lead.id}`, "data-lead-name": "" }, leadTitle(lead)),
-        el("span", { "class": "v2-row-meta", "id": `lead-meta-${lead.id}` }, lead.owner ? el("span", { "class": "lead-owner-name" }, ownerName(lead.owner)) : unclaimedTag(), leadStatus(lead), source ? el("span", { "class": "lead-source" }, source) : ""),
+        el("span", { "class": "v2-row-meta", "id": `lead-meta-${lead.id}` }, lead.owner ? el("span", { "class": "lead-owner-name" }, ownerName(lead.owner)) : claim ? "" : unclaimedTag(), leadStatus(lead), source ? el("span", { "class": "lead-source" }, source) : ""),
       ),
       selectionControl(lead),
-      stage === LANE_STAGES[0][0] ? claimButton(el, lead) : "",
+      claim,
     );
   }
   function focusIdentity(node) {
@@ -476,12 +478,15 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
       .find(node => node.getAttribute(identity.attr) === identity.value && node.dataset.clientId === identity.client);
     (node || $(["detailBody", "leadPaneActions"].includes(identity.container) ? "closeDetail" : identity.container === "leadChips" ? "leadFilter" : "refreshBoard")).focus({ preventScroll: true });
   }
-  function paintBoardStatus(shown) {
+  function paintBoardStatus(shown, matching) {
     const loading = !state.board && !state.readFailed;
     $("leadBoard").toggleAttribute("data-unavailable", !state.board && state.readFailed);
     const quietUnavailable = state.filters.quiet && !state.quiet?.rows;
     const resultsReady = state.board && !quietUnavailable;
-    const count = `${shown.length} ${shown.length === 1 ? "lead" : "leads"}`;
+    const inLanes = matching.filter(isLaneLead).length;
+    const nurture = matching.length - inLanes;
+    const count = state.filters.stage ? leadCount(shown.length)
+      : nurture > 0 ? `${inLanes} active · ${nurture} in Nurture` : leadCount(inLanes);
     const quietStatus = $("quietStatus");
     quietStatus.textContent = state.quiet?.error || (resultsReady && state.filters.quiet
       ? `Showing ${shown.length} quiet ${shown.length === 1 ? "lead" : "leads"}` : "");
@@ -513,7 +518,9 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
   }
   const listView = () => state.view === "list" || Boolean(state.filters.stage) || Boolean(phoneLeads?.matches);
   // The board's five lanes leave Nurture to List and the Stage filter, so the board counts only what it shows.
-  const viewLeads = shown => listView() ? shown : shown.filter(lead => LANE_STAGES.some(([key]) => key === normalizedStage(lead)));
+  const isLaneLead = lead => LANE_STAGES.some(([key]) => key === normalizedStage(lead));
+  const leadCount = count => `${count} ${count === 1 ? "lead" : "leads"}`;
+  const viewLeads = shown => listView() ? shown : shown.filter(isLaneLead);
 
   function paintBoardRows(shown, { loading, resultsReady }) {
     const board = $("leadBoard");
@@ -638,7 +645,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
       setDocFilters(state.filters);
       if (state.board) publishDocRead("getWorkspace", { ...state.board, leads: matching });
     }
-    const { loading, resultsReady } = paintBoardStatus(shown);
+    const { loading, resultsReady } = paintBoardStatus(shown, matching);
     // Markets and the map count what the board shows, so the board's lanes leave Nurture out of them too.
     paintMarketFilters(viewLeads(cohort), owners, markets, specialties);
     const currentStage = state.filters.stage;

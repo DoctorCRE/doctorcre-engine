@@ -4940,6 +4940,12 @@ function LeadJobAnswer({
   );
 }
 
+function leadJobCountLabel(total: number, waiting: number): string {
+  const jobs = `${total} ${total === 1 ? "job" : "jobs"}`;
+  if (!waiting) return jobs;
+  return `${jobs} · ${waiting} ${waiting === 1 ? "needs" : "need"} an answer`;
+}
+
 function LeadJobs({
   chatId,
   parent,
@@ -5055,12 +5061,7 @@ function LeadJobs({
     <section id="docLeadJobs" className="doc-chat__lead-jobs" aria-label="Lead jobs" data-shown={expanded || undefined}>
       <div className="doc-chat__jobs-head">
         <h2>Lead jobs</h2>
-        {jobs.length > 0 && (
-          <span className="doc-chat__jobs-count">
-            {jobs.length}
-            {waiting > 0 && ` · ${waiting} ${childStatus.needs_answer.toLowerCase()}`}
-          </span>
-        )}
+        {jobs.length > 0 && <span className="doc-chat__jobs-count">{leadJobCountLabel(jobs.length, waiting)}</span>}
         {!parent && (
           <button
             className="v2-btn v2-btn--quiet doc-chat__jobs-toggle"
@@ -6478,6 +6479,7 @@ function DocChat() {
                         onClick={openFind}
                       >
                         <Icon path={icons.findInChat} />
+                        <span className="doc-chat__phone-label">Find</span>
                       </button>
                     )}
                     {contextShown && (
@@ -6511,11 +6513,14 @@ function DocChat() {
                           className="v2-btn v2-btn--quiet doc-chat__band-action"
                           type="button"
                           title="Share read-only copy"
+                          aria-label="Share read-only copy"
                           aria-haspopup="dialog"
                           onClick={() => setSharing(true)}
                         >
                           <Icon path={icons.share} />
-                          <span>Share read-only copy</span>
+                          <span>
+                            Share<span className="doc-chat__wide-label"> read-only copy</span>
+                          </span>
                         </button>
                       </>
                     )}
@@ -7331,10 +7336,10 @@ function DocChat() {
                 title="Rename chat"
                 onClick={() => setRenamingTitle(true)}
               >
-                {chatTitle}
+                <span className="doc-chat__title-text">{chatTitle}</span>
               </button>
             ) : (
-              chatTitle
+              <span className="doc-chat__title-text">{chatTitle}</span>
             )}
           </span>,
           topbarTitle,

@@ -308,7 +308,7 @@ test("a prospect's open step waits on Research and leads Where we stand", () => 
   assert.deepEqual(view.phases[0]?.active?.target, { kind: "step", id: "step-open" });
   assert.equal(view.phases[0]?.active?.title, "Demo intro call");
   assert.deepEqual(view.phases[0]?.upcoming, []);
-  assert.deepEqual(view.stand.nextSteps, ["Demo intro call · Dell"]);
+  assert.deepEqual(view.stand.nextSteps, [{ title: "Demo intro call", who: "Dell", overdue: false }]);
 });
 
 test("a role recorded before its party was named leaves the contacts as they are", () => {
@@ -366,8 +366,10 @@ test("skipped template steps fold out with their reason and proved steps show th
 
 test("where we stand lists the partners' open steps in short lines, never internal ids or the phase", () => {
   const view = dealCommandCenter(input());
-  assert.deepEqual(view.stand.nextSteps, ["Review the landlord counter on · Joe · due Dec 9"]);
-  assert.doesNotMatch(view.stand.nextSteps.join(" "), /Proposal|[0-9a-f]{8}-|phase|Negotiating/i);
+  assert.deepEqual(view.stand.nextSteps, [
+    { title: "Review the landlord counter on", who: "Joe · due Dec 9", overdue: false },
+  ]);
+  assert.doesNotMatch(JSON.stringify(view.stand.nextSteps), /Proposal|[0-9a-f]{8}-|phase|Negotiating/i);
   assert.equal(view.stand.lastNote, null);
   assert.equal(view.stand.context, null);
   assert.equal(view.stand.ballInCourt, null);
@@ -376,7 +378,11 @@ test("where we stand lists the partners' open steps in short lines, never intern
   const workflow = dealCommandCenter(
     input({ next_actions: [], plan: { ...plan, rows: plan.rows.filter((row) => row.kind !== "step") } }),
   );
-  assert.deepEqual(workflow.stand.nextSteps, ["Demo LOI submission · exp. Dec 9"], "the lead step stands in");
+  assert.deepEqual(
+    workflow.stand.nextSteps,
+    [{ title: "Demo LOI submission", who: "exp. Dec 9", overdue: false }],
+    "the lead step stands in",
+  );
 });
 
 test("Last note reads the Engine's last note, then its last movement, then the latest touchpoint, in one short line", () => {
@@ -412,11 +418,20 @@ test("ball in court names each distinct holder", () => {
   assert.equal(view.stand.ballInCourt, "Dell, Joe");
 });
 
-test("critical dates show the next two open dates with a soon flag", () => {
+test("critical dates mark due-soon and overdue", () => {
   assert.deepEqual(dealCommandCenter(input()).stand.dates, [
-    { id: "date-near", label: "Demo counter due", when: "Dec 10", relative: "In 3 days", soon: true },
-    { id: "date-far", label: "Demo lease expiration", when: "Jun 30, 2030", relative: "In 43 months", soon: false },
+    { id: "date-near", label: "Demo counter due", when: "Dec 10", relative: "In 3 days", urgency: "soon" },
+    { id: "date-far", label: "Demo lease expiration", when: "Jun 30, 2030", relative: "In 43 months", urgency: null },
   ]);
+  for (const [today, relative, urgency] of [
+    ["2026-12-11", "Yesterday", "overdue"],
+    ["2026-12-10", "Today", "soon"],
+    ["2026-12-03", "In 7 days", "soon"],
+    ["2026-12-02", "In 8 days", null],
+  ] as const) {
+    const date = dealCommandCenter(input({ today })).stand.dates[0];
+    assert.deepEqual({ relative: date?.relative, urgency: date?.urgency }, { relative, urgency });
+  }
 });
 
 test("relative days read naturally", () => {
@@ -801,7 +816,11 @@ test("Where we stand takes the Engine brief's waiting party, three issues, its d
     role: "Landlord rep",
     reason: "Revised build-out counter",
   });
-  assert.deepEqual(view.stand.openIssues, ["Second free month", "Parking ratio", "Signage rights"]);
+  assert.deepEqual(
+    view.stand.openIssues.map((issue) => issue.text),
+    ["Second free month", "Parking ratio", "Signage rights"],
+  );
+  assert.ok(view.stand.openIssues.every((issue) => !issue.overdue));
   assert.equal(view.stand.updated, "Updated Dec 6");
   assert.equal(view.stand.ballInCourt, "Example Landlord", "the waiting party is not named twice");
 });
@@ -914,4 +933,23 @@ test("touchpoints leave out imported and system notes, count them, and keep part
   );
   assert.equal(view.hiddenNotes, 2);
   assert.equal(dealCommandCenter(input()).hiddenNotes, 0);
+});
+
+test("an open issue that names a missed date reads as overdue, like the step's Overdue tag", () => {
+  const view = dealCommandCenter(
+    input({
+      deal_summary: {
+        updated_at: "2026-12-06T15:00:00Z",
+        last_note: null,
+        last_movement: null,
+        context_line: null,
+        waiting_on: null,
+        open_issues: ["Counter on Building A is past due", "Rent proposal overdue", "Parking ratio"],
+      },
+    }),
+  );
+  assert.deepEqual(
+    view.stand.openIssues.map((issue) => issue.overdue),
+    [true, true, false],
+  );
 });

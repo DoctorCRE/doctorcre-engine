@@ -409,3 +409,17 @@ test("The band's segmented controls stay on one line and Group by keeps its labe
   assert.equal(await page.locator("#groupByLabel").isVisible(), true);
   assert.equal(await page.locator(".directory-search > .v2-icon").isVisible(), true, "search shows its magnifier");
 });
+
+for (const width of [1280, 1440]) {
+  for (const path of ["/clients", "/vendors"]) {
+    test(`${path} count ends on the category grid edge at ${width}px`, async (t) => {
+      const { page } = await openClients(t, width, 900, { path, ready: '#vendorTiles [data-tile="all"]' });
+      const [count, tile] = await Promise.all([
+        page.locator(".directory-count").boundingBox(),
+        page.locator("#vendorTiles .vendor-tile-grid").evaluate((grid) => grid.getBoundingClientRect().right),
+      ]);
+      assert.ok(count && tile);
+      assert.ok(Math.abs(count.x + count.width - tile) <= 1, JSON.stringify({ count, tile }));
+    });
+  }
+}

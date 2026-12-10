@@ -81,12 +81,8 @@
   color: var(--fg-2);
 }
 summary.home-group-heading { cursor: pointer; }
-/* Selection paints on the press itself; only the move's details then fade in, so the pane's frame never blinks. */
+/* Selection paints on the press and the next move's details replace the last in the same frame, so stepping through moves never blanks the pane. */
 .home-move-row { min-block-size: 56px; transition: none; }
-.home-focus > .home-focus-host > .v2-pane:not(dialog) > .v2-pane-body { animation: v2-fade var(--duration-menu) var(--ease-out); }
-@media (prefers-reduced-motion: reduce) {
-  .home-focus > .home-focus-host > .v2-pane:not(dialog) > .v2-pane-body { animation: none; }
-}
 .home-move-row .v2-row-title {
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -148,9 +144,8 @@ summary.home-group-heading { cursor: pointer; }
 .home-board-figures { padding: 0 var(--space-1) var(--space-2); }
 .home-snapshot { padding-block: var(--space-1); }
 .home-snapshot h2 .v2-btn { inline-size: 100%; justify-content: space-between; gap: 6px; padding-inline: var(--space-3); }
-/* Two-by-two for the four Deal Board figures keeps every label on one uncrowded line; Lead Board's three short labels share one row. */
+/* Deal Board and Lead Board share one two-column grid, so every figure in the rail starts on one of the same two edges. */
 .home-snapshot-counts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-1) var(--space-3); padding-inline: var(--space-3); }
-.home-snapshot-counts[data-size="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: var(--space-2); }
 .home-snapshot-count { margin-inline: calc(0px - var(--space-1)); padding: 0 var(--space-1) var(--space-1); color: var(--fg-2); text-align: start; }
 .home-snapshot-count strong { display: block; color: var(--fg-1); font-size: var(--font-size-figure); line-height: var(--line-height-figure); font-weight: var(--font-weight-strong); }
 .home-snapshot :is(.home-snapshot-count span, .home-read-message) { font-size: var(--font-size-small); line-height: var(--line-height-small); }
@@ -192,6 +187,9 @@ summary.home-group-heading { cursor: pointer; }
 .home-ask-doc-box input { flex: 1 1 auto; min-inline-size: 0; min-block-size: var(--touch); padding: 0 var(--space-1); border: 0; outline: 0; background: none; color: var(--fg-1); font: inherit; }
 .home-ask-doc-box input::placeholder { color: var(--fg-3); }
 .home-ask-doc-box .v2-btn { flex: none; }
+/* An empty question's Send keeps its outline and a label that reads on either sheet, as Ask Doc's own composer does. */
+.home-ask-doc .home-ask-doc-box > .v2-btn:disabled:not([aria-busy="true"]) { box-shadow: inset 0 0 0 1px var(--line-2); color: var(--fg-2); }
+:root[data-theme="light"] .home-ask-doc .home-ask-doc-box > .v2-btn:disabled:not([aria-busy="true"]) { color: var(--fg-3); }
 .home-ask-doc p { margin: 0; color: var(--danger-ink); }
 /* A notice floats above the focus pane's action bar, so Mark done, Snooze and Drop stay reachable while it shows. */
 .home-v2 > :is(.inbox-notice, .inbox-empty, .home-read-status) {
@@ -264,7 +262,7 @@ summary.home-group-heading { cursor: pointer; }
   .home-next time { flex: none; order: -1; color: var(--fg-1); }
   .home-next > strong { order: -2; }
   .home-queue, .home-focus { border-inline-end: 0; }
-  .home-queue .home-band { display: grid; justify-items: start; gap: var(--space-1); min-block-size: 0; padding: var(--space-1) var(--space-4); }
+  .home-queue .home-band { display: grid; justify-items: start; gap: var(--space-1); min-block-size: 0; padding: var(--space-4) var(--space-4) var(--space-2); }
   .home-queue .home-band .v2-segmented { display: flex; max-inline-size: 100%; overflow-x: auto; scrollbar-width: none; padding-block: 0; }
   .home-queue .home-band .v2-segment:focus-visible { outline-offset: -2px; }
   .home-queue .v2-segment { min-block-size: 44px; }

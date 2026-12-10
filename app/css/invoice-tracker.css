@@ -52,6 +52,7 @@
 #invoiceFiltered .v2-chip { flex: none; white-space: nowrap; }
 #invoiceCount {
   margin-inline-start: auto;
+  margin-inline-end: calc(var(--space-5) - var(--space-4));
   color: var(--fg-3);
   white-space: nowrap;
   font-size: var(--font-size-small);
@@ -149,6 +150,21 @@
   color: var(--fg-1);
   font-weight: var(--font-weight-medium);
   overflow-wrap: anywhere;
+}
+@media (min-width: 761px) {
+  .invoices-page #appToolsSlot > .invoice-controls { gap: var(--space-3); }
+  .invoice-header-actions > .invoice-tabs { gap: 2px; padding: 2px; border-radius: var(--radius-2); background-color: var(--fill); }
+  .invoice-header-actions > .invoice-tabs > .v2-tab { min-block-size: 24px; border-radius: var(--radius-1); }
+  .invoice-header-actions > .invoice-tabs > .v2-tab[aria-pressed="true"] { background-color: var(--bg-thumb); }
+}
+@media (min-width: 761px) and (pointer: fine), (min-width: 1024px) {
+  .invoice-summary { align-items: end; }
+  #invoiceTotals { align-content: end; padding-block-end: var(--space-1); }
+  #invoiceOwed { font-size: 28px; letter-spacing: var(--tracking-figure); }
+  .invoice-age.v2-btn { grid-template-rows: 6px 20px 16px; align-content: end; gap: 4px; }
+  .invoice-age-bar { block-size: 6px; }
+  .invoice-age strong { grid-row: 2; font-size: var(--font-size-body); line-height: 20px; font-weight: var(--font-weight-strong); font-variant-numeric: tabular-nums; }
+  .invoice-age-label { grid-row: 3; }
 }
 /* A colour pill, never a shape the table's status tags use. */
 .invoice-age-glyph { flex: none; inline-size: 12px; block-size: 6px; border-radius: var(--radius-1); background-color: var(--bucket-color); }

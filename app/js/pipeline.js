@@ -1,4 +1,4 @@
-import { dom, sameChildren } from "./ui-dom.generated.js";
+import { dom, revealHorizontalChild, sameChildren } from "./ui-dom.generated.js";
 import { repeatDateMessage, repeatOptionNodes, writeStep } from "./ui-step-repeat.generated.js";
 import { createSharedNote, sharedNotesOn } from './leads-workspace-app.js';
 import { quickAddDeals, stepUnavailable, takeQuickAdd } from './ui-quick-add.generated.js';
@@ -810,7 +810,8 @@ function boardControlsState() {
     owners: OWNER_FILTERS,
     owner: state.filter,
     view: state.view,
-    timelineEnabled: state.boardFromEngine,
+    // A timeline link still names its view, so the switcher always shows the view on screen.
+    timelineEnabled: state.boardFromEngine || state.view === 'timeline',
     attention: state.attention,
     attentionCount: state.boardRead ? dealsNeedingAttention(filteredDeals()).length : 0,
     filters: [...state.filters],
@@ -2655,7 +2656,8 @@ function revealSelectedTab() {
   const tab = strip.querySelector('[aria-selected="true"]');
   if (!tab) return;
   const [box, edge] = [tab.getBoundingClientRect(), strip.getBoundingClientRect()];
-  strip.scrollLeft += Math.min(0, box.left - edge.left) + Math.max(0, box.right - edge.right);
+  const pad = parseFloat(getComputedStyle(strip).scrollPaddingInlineStart) || 0;
+  strip.scrollLeft += Math.min(0, box.left - edge.left - pad) + Math.max(0, box.right - edge.right + pad);
 }
 // A phone's path opens on the current phase; scrollIntoView would also move the page.
 // A phone's path scrolls; it opens on the finished phase before the current one, so both read whole.
@@ -3524,7 +3526,10 @@ function workspaceHtml(detail, engineMode = privateSession()?.engineSignIn) {
   ), el("section", { "id": "workspace-plan", "role": "tabpanel", "aria-labelledby": "tab-plan", "hidden": "" }), el("section", { "id": "workspace-activity", "role": "tabpanel", "aria-labelledby": "tab-activity", "hidden": "" },
     fromEngine ? [el("div", { "class": "workspace-tab-heading" },
       el("h2", null, "Activity"),
-      el("button", { "class": "btn btn-quiet", "type": "button", "data-activity-find": "" }, "Find in Activity"),
+      el("button", { class: "btn btn-quiet", type: "button", "data-activity-find": "", "aria-label": "Find in Activity", title: "Find in Activity" },
+        svg("svg", { class: "app-shell-icon", viewBox: "0 0 24 24", "aria-hidden": "true" },
+          svg("path", { d: "M16 10a6 6 0 1 1-12 0 6 6 0 0 1 12 0zm-1.5 4.5L21 21" })),
+        el("span", { class: "activity-find-label" }, "Find in Activity")),
     ), activityPanel(detail, planTours)] : [el("div", { "data-detail-read": "events" }, workspaceEventsHtml(detail, nextItem)), dealTimelineNodes(el, detail), "\n      ", el("h2", null, "Correspondence & notes"), el("details", { "id": "panelEvidenceSection" }, el("summary", null, "Threads & meetings"), el("div", { "id": "panelEvidence" })), el("div", { "data-detail-read": "notes" }, workspaceNotesHtml(detail))],
   )];
 }
@@ -3699,10 +3704,7 @@ function showActivityItem(key) {
 function showChosenFilter(chips) {
   if (!chips?.checkVisibility()) return;
   chips.scrollLeft = activityChipScroll;
-  const chosen = chips.querySelector('.chip[aria-pressed="true"]')?.getBoundingClientRect();
-  const { left, right } = chips.getBoundingClientRect();
-  if (chosen && chosen.left < left) chips.scrollLeft -= left - chosen.left;
-  else if (chosen && chosen.right > right) chips.scrollLeft += chosen.right - right;
+  revealHorizontalChild(chips, chips.querySelector('.chip[aria-pressed="true"]'));
 }
 // A phone's page scrolls under the pinned top bar and deal header, so an item it opens starts just below them.
 function revealOpenedItem(pane) {

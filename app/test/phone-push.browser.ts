@@ -67,7 +67,7 @@ test("phone push controls at phone and desktop sizes in both themes", async (t) 
         assert.equal(await page.evaluate(() => Reflect.get(window, "pushCalls").length), 0);
         await page.getByRole("button", { name: "Enable phone notifications" }).click();
         await page.getByRole("button", { name: "Disable phone notifications" }).waitFor();
-        assert.match((await page.getByRole("status").textContent()) ?? "", /enabled on this installation/);
+        assert.match((await page.getByRole("status").textContent()) ?? "", /enabled on this device/);
         await page.screenshot({ path: `out/test-artifacts/phone-push/${width}-${theme}.png` });
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
         await page.getByRole("button", { name: "Disable phone notifications" }).click();
@@ -75,7 +75,7 @@ test("phone push controls at phone and desktop sizes in both themes", async (t) 
         const calls: unknown = await page.evaluate(() => Reflect.get(window, "pushCalls"));
         assert.deepEqual(calls, ["permission", "register", "revoke", "unsubscribe"]);
         await page.evaluate(() => Reflect.get(window, "pushView").retire());
-        await page.getByText("Session ended. Sign in again to manage this installation.").waitFor();
+        await page.getByText("Session ended. Sign in again to manage this device.").waitFor();
         assert.equal(await page.getByRole("button").isDisabled(), true);
       } finally {
         await page.close();
@@ -93,7 +93,7 @@ test("real phone push startup reads authenticated configuration and stops on dis
   const browser = await chromium.launch();
   t.after(() => browser.close());
   for (const [outcome, payload, expected] of [
-    ["configured", config, "Phone notifications are off on this installation."],
+    ["configured", config, "Phone notifications are off on this device."],
     [
       "absent",
       { error: "push_not_configured" },
@@ -110,7 +110,7 @@ test("real phone push startup reads authenticated configuration and stops on dis
       "Phone notifications are unavailable because the public notification configuration is invalid.",
     ],
     ["unavailable", { ...config }, "Sign in and reconnect to manage phone notifications."],
-    ["retired", { ...config }, "Session ended. Sign in again to manage this installation."],
+    ["retired", { ...config }, "Session ended. Sign in again to manage this device."],
   ] as const) {
     await t.test(outcome, async () => {
       const page = await browser.newPage();
@@ -204,7 +204,7 @@ test("real phone push startup reads authenticated configuration and stops on dis
             Array.from(Buffer.from(config.public_key, "base64url")),
           );
           await page.getByRole("button", { name: "Disable phone notifications" }).click();
-          await page.getByText("Phone notifications are off on this installation.", { exact: true }).waitFor();
+          await page.getByText("Phone notifications are off on this device.", { exact: true }).waitFor();
           assert.deepEqual(calls.slice(-2), ["register", "revoke"]);
         } else {
           assert.equal(await page.getByRole("button").count(), 0);
@@ -214,7 +214,7 @@ test("real phone push startup reads authenticated configuration and stops on dis
           });
           assert.deepEqual(calls, ["config"]);
           await page.evaluate(() => window.dispatchEvent(new Event("doctorcre-offline-session-revoked")));
-          await page.getByText("Session ended. Sign in again to manage this installation.", { exact: true }).waitFor();
+          await page.getByText("Session ended. Sign in again to manage this device.", { exact: true }).waitFor();
         }
       } finally {
         await page.close();
@@ -269,14 +269,14 @@ test("fresh Updates installation activates the root worker before enrollment", a
         if (outcome === "retired") {
           await page.getByText("Preparing phone notifications…", { exact: true }).waitFor();
           await page.evaluate(() => window.dispatchEvent(new Event("doctorcre-offline-session-revoked")));
-          await page.getByText("Session ended. Sign in again to manage this installation.", { exact: true }).waitFor();
+          await page.getByText("Session ended. Sign in again to manage this device.", { exact: true }).waitFor();
         } else if (outcome !== "active") {
           await page
             .getByText("Phone notification setup failed. Reopen Settings to try again.", { exact: true })
             .waitFor({ timeout: 15000 });
         } else {
           await page
-            .getByText("Phone notifications are off on this installation.", { exact: true })
+            .getByText("Phone notifications are off on this device.", { exact: true })
             .waitFor({ timeout: 15000 });
           assert.equal(
             await page.evaluate(async () => {

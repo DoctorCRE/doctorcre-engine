@@ -1371,12 +1371,22 @@ for (const layout of viewports) {
       assert.match(String(await selected.getAttribute("class")), /\bis-selected\b/);
       assert.equal(
         await workspace(page).evaluate((pane) => Math.round(pane.getBoundingClientRect().width)),
-        432,
-        "the Marketing pane is 432px",
+        layout.viewport.width >= 1600 ? 432 : 400,
+        "the Marketing pane fits beside the week",
       );
       await page.keyboard.press("Escape");
       await workspace(page).waitFor({ state: "detached" });
-    } else assert.equal(param(page, "post"), null, "a phone opens on the agenda");
+    } else {
+      assert.equal(param(page, "post"), null, "a phone opens on the agenda");
+      const rows = await page.evaluate(() => {
+        const selectors = [".marketing-tabs", ".marketing-stepper", ".marketing-strip", ".marketing-warning"];
+        return selectors.map((selector) => document.querySelector(selector)?.getBoundingClientRect());
+      });
+      const [tabs, week, strip, warning] = rows;
+      assert.ok(tabs && week && strip && warning);
+      assert.ok(tabs.top < week.top && week.top < strip.top && strip.top < warning.top);
+      assert.ok(strip.height <= 44, "review, filter and partners share one control row");
+    }
     const week = docked ? summary(page) : page.getByRole("region", { name: "Week summary" });
     await week.getByText("2 posts need approval", { exact: true }).waitFor();
     await week.getByText("3 of 3", { exact: true }).waitFor();
@@ -1643,6 +1653,43 @@ for (const layout of viewports) {
   });
 }
 
+test("a phone reveals the partner from the address within the switcher strip", async (t) => {
+  const page = await openMarketing(t, viewports[1], controlRoomEngine(), `partner=${ownerC.slug}`);
+  const selected = partnerButton(page, ownerC.name);
+  await selected.waitFor();
+  assert.equal(await selected.getAttribute("aria-pressed"), "true");
+  assert.deepEqual(
+    await selected.evaluate((node) => {
+      const pill = node.getBoundingClientRect();
+      const strip = node.closest(".marketing-strip")?.getBoundingClientRect();
+      return {
+        visible: Boolean(strip && pill.left >= strip.left - 1 && pill.right <= strip.right + 1),
+        top: document.scrollingElement?.scrollTop,
+        overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      };
+    }),
+    { visible: true, top: 0, overflow: 0 },
+  );
+});
+
+test("a phone agenda shows two opening lines for posts without an image", async (t) => {
+  const engine = controlRoomEngine();
+  const page = await openMarketing(t, viewports[1], engine, "");
+  const tile = calendar(page).locator(`[data-post-card="${id(7)}"]`);
+  const words = tile.locator(".marketing-tile-words");
+  await tile.waitFor();
+  assert.equal(await words.isVisible(), true);
+  assert.match((await words.textContent()) ?? "", /^Example post 7/);
+  assert.equal(
+    await words.evaluate((node) => node.clientHeight <= 2 * parseFloat(getComputedStyle(node).lineHeight) + 1),
+    true,
+  );
+  const image = calendar(page).locator(`[data-post-card="${id(6)}"]`);
+  await image.locator("img.marketing-thumb").waitFor();
+  await image.waitFor();
+  assert.equal(await image.locator(".marketing-tile-words").count(), 0);
+});
+
 test("unusable address values are rewritten once and the partner switcher stays while a week loads", async (t) => {
   const engine = controlRoomEngine();
   let release = () => {};
@@ -1823,6 +1870,34 @@ test("at 1280x640 the docked pane keeps the page still and the whole week in vie
   );
   assert.equal(await page.locator(".v2-btn--primary:visible").count(), 1, "one orange decision");
 });
+
+for (const viewport of [
+  { width: 1440, height: 900 },
+  { width: 1280, height: 640 },
+]) {
+  test(`week status shapes and labels fit beside a docked review at ${viewport.width}px`, async (t) => {
+    const page = await openMarketing(t, { name: "desktop", viewport, hasTouch: false }, controlRoomEngine(), "");
+    await workspace(page).getByRole("button", { name: "Approve", exact: true }).waitFor();
+    const glyphs = page.locator(".marketing-tile .v2-tag > .v2-status-glyph");
+    await glyphs.first().waitFor({ state: "attached" });
+    await page.evaluate(() => document.fonts.ready);
+    const tags = await glyphs.evaluateAll((nodes) =>
+      nodes.map((glyph) => {
+        const tag = glyph.parentElement;
+        return {
+          label: tag?.textContent,
+          glyph: glyph.getBoundingClientRect().width,
+          height: tag?.getBoundingClientRect().height,
+          fits: !!tag && tag.scrollWidth <= tag.clientWidth,
+        };
+      }),
+    );
+    assert.deepEqual(
+      tags.filter(({ glyph, height, fits }) => !glyph || (height ?? 0) > 20 || !fits),
+      [],
+    );
+  });
+}
 
 test("a company post is read only in its owner view and reviewable in Mine", async (t) => {
   const engine = controlRoomEngine();
@@ -2973,7 +3048,7 @@ test("Save & Approve writes the edited X caption once and opens the next pending
   await filterBy(page, "Approved");
   const approved = queueRow(page, /Updated synthetic caption/).getByText("Approved", { exact: true });
   await approved.waitFor();
-  assert.equal(await approved.getAttribute("data-status"), "ok");
+  assert.equal(await approved.getAttribute("data-status"), "info");
 });
 
 test("pause and resume use the selected post, and schedule presets save in Central time", async (t) => {
@@ -3235,7 +3310,7 @@ for (const theme of ["light", "dark"] as const)
       await list.getByText("Image revision", { exact: true }).waitFor();
       const approved = list.getByText("Approved", { exact: true });
       await approved.waitFor();
-      assert.equal(await approved.getAttribute("data-status"), "ok");
+      assert.equal(await approved.getAttribute("data-status"), "info");
       const thumb = await queueRow(page, /Example post 1 for/)
         .locator(".marketing-thumb")
         .boundingBox();

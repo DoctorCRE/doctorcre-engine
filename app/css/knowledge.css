@@ -136,11 +136,12 @@ body:has(#main.knowledge) #appActionsSlot { flex: 1; margin-inline-start: var(--
 
 /* Shelves: the library opens on tiles, a shelf with several sections opens on theirs, and a trail leads back. */
 .knowledge-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); gap: var(--space-2); margin: 0; padding: var(--space-2) 0 var(--space-4); list-style: none; }
-.knowledge-tile { display: grid; align-content: start; gap: var(--space-1); box-sizing: border-box; block-size: 100%; min-block-size: 96px; padding: var(--space-3); }
+/* A column, so the count sits on every tile's foot whether or not the tile names its sections. */
+.knowledge-tile { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: var(--space-1); box-sizing: border-box; block-size: 100%; min-block-size: 96px; padding: var(--space-3); text-align: start; }
 .knowledge-tile-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); color: var(--fg-3); }
 .knowledge-tile-head .v2-card-title { color: var(--fg-1); }
 .knowledge-tile-parts { color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); }
-.knowledge-tile-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-block-start: auto; padding-block-start: var(--space-1); color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); }
+.knowledge-tile-meta { display: flex; min-block-size: calc(20px + var(--space-1)); flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-block-start: auto; padding-block-start: var(--space-1); color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); }
 .knowledge-crumbs ol { display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--space-1); margin: 0; padding: var(--space-1) 0; list-style: none; }
 .knowledge-crumbs li { display: flex; align-items: center; gap: var(--space-1); min-inline-size: 0; color: var(--fg-3); }
 .knowledge-crumbs li + li::before { content: "/" / ""; color: var(--fg-3); }

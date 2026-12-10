@@ -79,11 +79,11 @@ export function statusBadge(post: QueuePost): Badge {
     case "drafted":
       return { tone: "warn", label: "Needs approval" };
     case "scheduled":
-      return post.approved_latest ? { tone: "ok", label: "Approved" } : { tone: "warn", label: "Needs approval" };
+      return post.approved_latest ? { tone: "info", label: "Approved" } : { tone: "warn", label: "Needs approval" };
     case "publishing":
       return { tone: "info", label: "Publishing" };
     case "published":
-      return { tone: "quiet", label: "Published" };
+      return { tone: "ok", label: "Published" };
     case "failed":
       return { tone: "danger", label: "Failed" };
     case "cancelled":
@@ -115,15 +115,17 @@ export const BadgeView = ({ badge }: { badge: Badge }) =>
   );
 
 const mediaUrl = (documentId: string) => `/api/engine/marketing/media/${encodeURIComponent(documentId)}`;
-const isImage = (media: { media_type: string }) => media.media_type.startsWith("image/");
+export const isImage = (media: { media_type: string }) => media.media_type.startsWith("image/");
 const isVideo = (media: { media_type: string }) => media.media_type.startsWith("video/");
 const mediaTag = (media: { media_type: string }) =>
   media.media_type === "application/pdf" ? "PDF" : isVideo(media) ? "Video" : "File";
 
+export const captionOf = (post: QueuePost) => post.text?.body ?? "No text yet.";
+
 /** A 5:4 tile face: the first image, or the opening words on a quiet fill. */
 export function Thumbnail({ post }: { post: QueuePost }) {
   const image = post.media.find(isImage);
-  const caption = post.text?.body ?? "No text yet.";
+  const caption = captionOf(post);
   if (image)
     return (
       <>

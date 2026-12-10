@@ -793,7 +793,8 @@ for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[390,844,tr
   state.client.getBoard=async (...args)=>{
     const board=await get(...args);
     const rows=board.deals.filter(row=>row.id==='d14').map(row=>({...row,name:longDealName,short_name:null,owner:'dell',timeline}));
-    const more=Array.from({length:23},(_,index)=>({...rows[0],id:`sample-${index}`,name:`Example deal ${index+1}`,short_name:null,owner:index%2?'joe':'dell'}));
+    const practiceNames=['Brookside Family Practice Renewal','Meadowbrook Family Practice Expansion','Stonebridge Orthodontics Expansion'];
+    const more=Array.from({length:23},(_,index)=>({...rows[0],id:`sample-${index}`,name:practiceNames[index-20]??`Example deal ${index+1}`,short_name:null,owner:index%2?'joe':'dell'}));
     return {...board,board_from_engine:true,deals:[...rows,...more]};
   };
  },{planPhase,planRows,longDealName});
@@ -806,10 +807,19 @@ for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[390,844,tr
  assert.equal(await chart.getByRole('link',{name:longDealName,exact:true}).count(),1);
  const groups=chart.locator('[data-group]');
  assert.equal(await groups.count(),24);
+ const practiceLabels=groups.locator('.timeline-name').filter({hasText:/^(Brookside Family Practice Renewal|Meadowbrook Family Practice Expansion|Stonebridge Orthodontics Expansion)$/});
+ assert.equal(await practiceLabels.count(),3);
+ if(width===1280) assert.deepEqual(await practiceLabels.evaluateAll(nodes=>nodes.filter(node=>node.scrollWidth>node.clientWidth).map(node=>node.textContent)),[]);
  if(touch) {
+  assert.deepEqual(await practiceLabels.locator('.timeline-name-text').evaluateAll(nodes=>nodes.filter(node=>node.scrollHeight>node.clientHeight+1).map(node=>node.textContent)),[]);
   const primary=chart.getByRole('link',{name:longDealName,exact:true});
-  assert.equal(await primary.evaluate(node=>getComputedStyle(node).webkitLineClamp),'2');
-  assert.ok(await primary.evaluate(node=>node.clientHeight>parseFloat(getComputedStyle(node).lineHeight)));
+  const name=primary.locator('.timeline-name-text');
+  const textHeight=await name.evaluate(node=>{
+   const line=parseFloat(getComputedStyle(node).lineHeight);
+   return {height:node.getBoundingClientRect().height,line};
+  });
+  assert.ok(textHeight.height>textHeight.line && textHeight.height<=3*textHeight.line+0.5);
+  assert.ok((await primary.boundingBox()).height>=44);
   for(const name of ['Example deal 1','Example deal 10']) {
    const link=chart.getByRole('link',{name,exact:true});
     const layout=await link.evaluate(node=>{

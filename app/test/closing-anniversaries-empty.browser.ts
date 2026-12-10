@@ -77,3 +77,34 @@ for (const width of [390, 1280]) {
     assert.equal(await panel.textContent(), "", "no loading text");
   });
 }
+
+test("Closing anniversaries gives names equal room and shows the full date", async (t) => {
+  const row = {
+    client_id: "demo-client",
+    client_name: "Example Family Dental and Oral Surgery Group",
+    deal_id: "demo-deal",
+    deal_name: "Example second location lease and expansion",
+    closed_on: "2020-12-18",
+    anniversary_on: "2026-12-18",
+    days_until: 8,
+    years: 6,
+  };
+  const { panel } = await openLeases(t, 1440, (route) => route.fulfill({ json: [row] }));
+  const table = panel.getByRole("table");
+  await table.waitFor();
+  const sizes = await table.evaluate((node) => {
+    const [client, deal, date] = node.querySelectorAll("tbody td");
+    return {
+      client: client?.clientWidth ?? 0,
+      deal: deal?.clientWidth ?? 0,
+      table: node.clientWidth,
+      clipped: date ? date.scrollWidth > date.clientWidth : true,
+    };
+  });
+  assert.ok(sizes.client / sizes.table > 0.3);
+  assert.ok(Math.abs(sizes.client - sizes.deal) <= 1);
+  assert.equal(sizes.clipped, false);
+  for (const name of [row.client_name, row.deal_name]) {
+    assert.equal(await table.getByRole("link", { name }).getAttribute("title"), name);
+  }
+});

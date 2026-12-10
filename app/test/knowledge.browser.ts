@@ -1002,7 +1002,7 @@ const shelfRevision = (sequence: number, title: string, kind: string, shelf?: { 
   ...(shelf && { category_group: shelf.group, subcategory: shelf.part }),
 });
 const shelfLibrary = [
-  shelfRevision(950, "Example equipment lender", "lender_term"),
+  { ...shelfRevision(950, "Example equipment lender", "lender_term"), stale_reasons: ["review_due"] },
   shelfRevision(951, "Example dental suite ratio", "rule_of_thumb", { group: "Healthcare", part: "Dental" }),
   shelfRevision(952, "Example imaging suite ratio", "rule_of_thumb", { group: "Healthcare", part: "Medical" }),
   shelfRevision(953, "Example metro vacancy note", "market_observation"),
@@ -1027,6 +1027,18 @@ for (const [width, theme] of [
     const [first, ...shelves] = await names();
     assert.equal(first, "All");
     assert.deepEqual(shelves.sort(), ["Deal analysis", "Healthcare", "Vendors"]);
+    if (width === 1440) {
+      const meta = tiles.locator(".knowledge-tile-meta");
+      await meta.getByText("1 due").first().waitFor();
+      const positions = await meta.evaluateAll((nodes) =>
+        nodes.map((node) => ({
+          tile: node.closest(".knowledge-tile")?.getBoundingClientRect().top,
+          meta: node.getBoundingClientRect().top,
+        })),
+      );
+      const firstRow = positions.filter(({ tile }) => tile === positions[0]?.tile).map(({ meta }) => meta);
+      assert.ok(firstRow.length > 1 && Math.max(...firstRow) - Math.min(...firstRow) <= 0.5);
+    }
     assert.equal(await page.locator(".knowledge-list [data-revision]").count(), 0);
 
     await page.getByRole("button", { name: /^Healthcare/ }).click();

@@ -25,7 +25,16 @@ const january = Array.from({ length: 5 }, (_, index) => ({
 }));
 const dates = {
   ...calendarDates,
-  critical_dates: [...(Array.isArray(calendarDates.critical_dates) ? calendarDates.critical_dates : []), ...january],
+  critical_dates: [
+    ...(Array.isArray(calendarDates.critical_dates) ? calendarDates.critical_dates : []),
+    {
+      ...january[0],
+      id: "00000000-0000-4000-8000-0000000700090",
+      kind: "Example site walk prep",
+      due_on: "2026-12-08",
+    },
+    ...january,
+  ],
 };
 
 let seeds = 0;
@@ -109,6 +118,11 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
     try {
       await openCalendar(page, server, "/calendar?view=month&d=2026-12-03");
       await expect(page.locator("#calPeriod")).toHaveText("December 2026");
+      const spaciousDay = cellOf(page, "2026-12-08").locator(".cal-day-open");
+      await expect(spaciousDay).toHaveAttribute("data-lines", "3");
+      const labels = spaciousDay.locator(".cal-chip-label");
+      await expect(labels).toHaveCount(2);
+      assert.ok(await labels.evaluateAll((nodes) => nodes.every((node) => node.scrollHeight <= node.clientHeight + 1)));
       await expect(page.locator("#calCount")).toHaveText(/^\d+ events$/);
       await expect(page.locator('.cal-day-num[data-today="true"]')).toHaveText("3");
       await expect(page.locator("#calNewMeeting")).toHaveClass(/v2-btn--secondary/);
@@ -220,6 +234,30 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
           for (const box of await strip.evaluateAll((days) => days.map((day) => day.getBoundingClientRect())))
             assert.ok(box.width >= 44 && box.height >= 44, `a strip day is a 44px target: ${JSON.stringify(box)}`);
           await expect(page.locator('#calStrip .cal-day-num[data-today="true"]')).toHaveText("3");
+
+          const longTitle = page.locator(".cal-agenda-row", {
+            hasText: "Example lender call about the harbor refinance",
+          });
+          const geometry = await longTitle.evaluate((row) => {
+            const title = row.querySelector(".v2-row-title");
+            const time = row.querySelector(".cal-agenda-time");
+            if (!title?.firstChild || !time?.firstChild) throw Error("The row needs a title and time");
+            const firstLineBottom = (text: ChildNode) => {
+              const range = document.createRange();
+              range.setStart(text, 0);
+              range.setEnd(text, 1);
+              return range.getBoundingClientRect().bottom;
+            };
+            return {
+              lines: title.clientHeight / parseFloat(getComputedStyle(title).lineHeight),
+              clipped: title.scrollHeight > title.clientHeight + 1,
+              baselineGap: Math.abs(firstLineBottom(title.firstChild) - firstLineBottom(time.firstChild)),
+              target: row.getBoundingClientRect().height,
+            };
+          });
+          assert.equal(geometry.lines, 2);
+          assert.equal(geometry.clipped, false);
+          assert.ok(geometry.baselineGap <= 1 && geometry.target >= 44, JSON.stringify(geometry));
 
           const meeting = page.locator(".cal-agenda-row", { hasText: "Example architect review" });
           await expect(meeting.locator(".cal-agenda-time")).toHaveText("11:00 AM");

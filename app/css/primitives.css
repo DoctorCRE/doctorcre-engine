@@ -298,7 +298,10 @@ select.v2-field {
 }
 .v2-status-line .v2-btn { font-size: inherit; color: inherit; }
 .v2-pane, .v2-sheet { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-block-size: 0; min-inline-size: 0; }
-body:has(a[href="/marketing"][aria-current="page"]) { --pane-width: 432px; }
+body:has(a[href="/marketing"][aria-current="page"]) { --pane-width: 400px; }
+@media (min-width: 1600px) {
+  body:has(a[href="/marketing"][aria-current="page"]) { --pane-width: 432px; }
+}
 .v2-pane { inline-size: min(var(--pane-width, 400px), 100%); background-color: var(--bg-sheet); }
 .v2-pane-band, .v2-pane-actions {
   display: flex;

@@ -25,6 +25,12 @@ const KIND_LABEL = {
   earnout: "Earnout",
 };
 
+/** Fit equally tall chips with 2px padding per chip and 2px between chips. */
+export function chipLines(count, room, line) {
+  const textRoom = room - count * 2 - (count - 1) * 2;
+  return Math.max(1, Math.min(4, Math.floor(textRoom / (count * line))));
+}
+
 /* ---------------------------------------------------------------- day values */
 
 function asUtc(day) {

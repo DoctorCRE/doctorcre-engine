@@ -41,15 +41,14 @@ test("the fixture shell carries the same navigation and account actions across l
           data: { namespace: `shell-${width}-${theme}`, viewer: "joe", reset: true },
         });
         await page.goto(`${server.origin}/settings`);
-        await page.locator("#appStatusLine").waitFor();
+        await page.locator(".settings-nav").waitFor();
         assert.equal(await page.locator("html").getAttribute("data-theme"), theme);
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-        assert.equal(await page.locator("#appTopbar").evaluate((node) => node.clientHeight), phone ? 52 : 48);
-        assert.equal(
-          await page.locator(".app-layout-tabbar").evaluate((node) => node.getBoundingClientRect().height),
-          phone ? 45 : 40,
-        );
-        assert.equal(await page.locator("#appStatusLine").evaluate((node) => node.getBoundingClientRect().height), 24);
+        // Settings keeps its section links on the title's row (a line of their own under it on a phone) and has nothing
+        // to report in the footer, so neither the band nor the footer is drawn.
+        assert.equal(await page.locator("#appTopbar").evaluate((node) => node.clientHeight), phone ? 104 : 48);
+        assert.equal(await page.locator(".app-layout-tabbar").isVisible(), false);
+        assert.equal(await page.locator("#appStatusLine").isVisible(), false);
 
         const primary = page.getByRole("navigation", { name: "Primary navigation" });
         if (phone) {
@@ -75,7 +74,7 @@ test("the fixture shell carries the same navigation and account actions across l
           await page.keyboard.press("ControlOrMeta+Backslash");
           assert.equal((await rail.boundingBox())?.width, width === 1440 ? 52 : 232);
           await page.reload();
-          await page.locator("#appStatusLine").waitFor();
+          await page.locator(".settings-nav").waitFor();
           assert.equal((await rail.boundingBox())?.width, width === 1440 ? 52 : 232);
         }
 

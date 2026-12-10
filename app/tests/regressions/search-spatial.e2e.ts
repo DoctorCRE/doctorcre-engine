@@ -208,7 +208,9 @@ test("Search reads top to bottom on a phone and a small touch screen", {
     const { measured, ...phone } = await searchPhone(browser);
     const report = `${viewport.width}x${viewport.height}: ${JSON.stringify(phone)}`;
     expect(phone.sideways, report).toBeLessThanOrEqual(0);
-    expect(phone.chipRows, report).toEqual({ scope: 1, recent: 1, views: 1 });
+    // The scope pills keep one row and slide sideways.
+    expect(phone.chipRows.scope, report).toBe(1);
+    expect({ recent: phone.chipRows.recent, views: phone.chipRows.views }, report).toEqual({ recent: 1, views: 1 });
     expect(phone.clipped, report).toEqual([]);
     expect(phone.small, report).toEqual([]);
     // The one-letter recent search and saved view are the narrowest targets on the screen.

@@ -762,7 +762,7 @@ test('Tab from the search box reaches every recent search and slides each into v
   for (const focus of pass) assert.ok(inside(focus.chip, focus.row), `${focus.text} is inside the row when focused`);
 });
 
-test('Every scope pill sits whole beside the count on a computer, runs to the screen edge on a phone, and a match reads as emphasis', async t => {
+test('Every scope pill sits whole beside the count on a computer, slides to the screen edges on a phone, and a match reads as emphasis', async t => {
   const server = await fixtureServer();
   t.after(() => server.close());
   const browser = await chromium.launch();
@@ -785,6 +785,7 @@ test('Every scope pill sits whole beside the count on a computer, runs to the sc
           strip: { left: box(strip).left, right: box(strip).right, slides: strip.scrollWidth > strip.clientWidth },
           chips: [...strip.querySelectorAll('.chip')].map(chip => ({ left: box(chip).left, right: box(chip).right, top: box(chip).top })),
           count: { left: count.left, top: count.top, bottom: count.bottom },
+          form: { top: box(document.getElementById('searchForm')).top, bottom: box(document.getElementById('searchForm')).bottom },
           sideways: document.documentElement.scrollWidth - innerWidth,
           mark: { line: style.textDecorationLine, shadow: style.boxShadow, weight: Number(style.fontWeight) },
         };
@@ -794,8 +795,10 @@ test('Every scope pill sits whole beside the count on a computer, runs to the sc
         assert.equal(fit.strip.slides, false, `every pill fits (${JSON.stringify(fit.chips)})`);
         for (const chip of fit.chips) assert.ok(chip.right <= fit.strip.right + 0.5 && chip.right <= fit.count.left, 'a pill never runs under the count');
       } else {
-        assert.ok(fit.strip.left <= 0.5 && fit.strip.right >= width - 0.5, `the pill row runs edge to edge (${JSON.stringify(fit.strip)})`);
-        assert.ok(fit.chips[0].left >= 16 - 0.5, 'the first pill keeps the 16px gutter');
+        assert.equal(fit.strip.left, 0);
+        assert.equal(fit.strip.right, width);
+        assert.equal(fit.strip.slides, true);
+        assert.ok(fit.count.top >= fit.form.top && fit.count.bottom <= fit.form.bottom, 'the count sits beside the search form');
       }
       assert.equal(fit.mark.line, 'none');
       assert.equal(fit.mark.shadow, 'none', 'a match draws no rule under it');
