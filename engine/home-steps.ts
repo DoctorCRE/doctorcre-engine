@@ -288,18 +288,21 @@ export const homeDayAt = (now = sql`now()`) =>
 	sql<string>`(${now} at time zone 'America/Chicago')::date`;
 export const homeDay = homeDayAt();
 
-// Home admits no work left over from before a deal closed or died, nor any on a parked deal; the
-// Deal Page still lists it. Uncorrelated so it hashes once per read instead of probing per step.
+// Home admits no work left over from before a deal ended, nor any on a parked deal; the Deal Page
+// still lists it. A deal ends at its closing, not its later invoice, so commission follow-ups stay.
+// Uncorrelated so it hashes once per read instead of probing per step.
 export const stepOnHeldDeal = sql<boolean>`s.id in (
 	select held.id from next_step held
-	join deal d on d.id = held.deal_id
-	left join lateral (
-		select pc.phase, pc.happened_at from deal_phase_change pc
-		where pc.deal_id = d.id order by pc.happened_at desc limit 1
-	) latest on true
-	where held.status = 'open' and (d.parked_at is not null
-		or (latest.phase in ('closed', 'dead') and (held.created_at <= latest.happened_at
-			or held.due_on <= (latest.happened_at at time zone 'America/Chicago')::date)))
+	join deal_state state on state.deal_id = held.deal_id
+	cross join lateral (
+		select coalesce(max(e.happened_at) filter (where e.phase in ('closed', 'dead')),
+			max(e.happened_at) filter (where e.phase = 'invoiced')) as at
+		from unnest(state.phase_events) e
+	) ended
+	where held.status = 'open' and (state.parked or state.cohort <> 'open' and (
+		held.due_on <= coalesce(state.closed_on, (ended.at at time zone 'America/Chicago')::date, state.invoiced_on)
+		or held.created_at <= coalesce(ended.at,
+			(coalesce(state.closed_on, state.invoiced_on) + 1)::timestamp at time zone 'America/Chicago', 'infinity')))
 )`;
 
 export const datedPartnerSteps = (now = sql`now()`) => sql`
