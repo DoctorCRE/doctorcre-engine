@@ -341,7 +341,7 @@ export async function replyAttachmentBytes(
 	return (await bucket.get(document.r2_key))?.body;
 }
 
-export async function verifyReplyAttachment(
+async function verifyReplyAttachment(
 	env: AttachmentEnv["Bindings"],
 	document: ReplyDocument,
 ) {
