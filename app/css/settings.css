@@ -6,21 +6,28 @@
 .state-block[data-state="ready"] { display: none; }
 .mono { font-family: var(--font-mono); overflow-wrap: anywhere; }
 
+body:has(#main.settings) { --settings-column-width: 720px; }
 body:has(#main.settings) #appMainSlot { overflow: auto; scroll-padding-block: var(--space-4); }
-/* The column starts on the title's left edge, the same axis as the band's tabs, as on every other screen. */
-.settings-panes { display: grid; align-content: start; max-inline-size: 720px; }
+.settings-panes { display: grid; align-content: start; inline-size: 100%; max-inline-size: var(--settings-column-width); margin-inline: auto; }
 .settings-pane { display: grid; align-content: start; min-inline-size: 0; }
 .settings-pane > :empty, .settings-pane:empty { display: none; }
 /* An island that could not load leaves a bare sentence; it keeps the sections' inset. */
 :is(.settings-pane, #dateReminderSettings):not(:empty, :has(> *)) { padding-block: var(--space-4); color: var(--fg-2); }
 #dateReminderSettings:not(:empty) { display: grid; }
 
-/* The band: one row of jump links that slides sideways, listing only the sections this sign-in shows. */
-/* The band keeps the links' full width so it scrolls to the last one, with room for its focus ring at either end. */
-.app-layout-tabs > .settings-nav[data-layout-slot] { display: flex; flex: none; gap: var(--space-1); min-inline-size: max-content; padding-inline: 2px; }
+/* The jump links sit on the title's row, as every screen's tabs do, listing only the sections this sign-in shows; the
+ * row below the title is not drawn. A sign-in with more links than fit slides them sideways. */
+#appTopbar:has(.settings-nav) { gap: var(--space-5); }
+@media (min-width: 761px) and (pointer: fine), (min-width: 1024px) {
+  #appTopbar:has(.settings-nav) { padding-inline-start: max(var(--space-5), calc((100% - var(--settings-column-width)) / 2)); }
+}
+#appActionsSlot:has(> .settings-nav) { flex: 1; margin: 0; }
+#appSheet:has(.settings-nav) > .app-layout-tabbar { display: none; }
+#appLayout > #appSheet:has(.settings-nav) { grid-template-rows: var(--topbar-height) minmax(0, 1fr) 24px; }
+.settings-nav[data-layout-slot] { display: flex; flex: 1; align-items: center; gap: var(--space-1); min-inline-size: 0; overflow-x: auto; scrollbar-width: none; padding: 2px; }
 .settings-nav .v2-tab { flex: none; white-space: nowrap; scroll-margin-inline: var(--space-1); }
-/* The band scrolls sideways and clips, so each link draws its ring inside its own edge; this outranks the shell's outside ring. */
-.app-layout-tabs > .settings-nav .v2-tab:focus-visible { outline-offset: -2px; }
+/* The links slide sideways and clip, so each draws its ring inside its own edge; this outranks the shell's outside ring. */
+#appActionsSlot > .settings-nav .v2-tab:focus-visible { outline-offset: -2px; }
 body:has(#dateReminderSettings:empty) .settings-nav a[href="#dateReminderSettings"],
 body:has(#signIns:empty) .settings-nav a[href="#signIns"],
 body:has(#claudeConnections:empty) .settings-nav a[href="#claudeConnections"],
@@ -182,11 +189,18 @@ label.setting-row { cursor: pointer; }
 @media (max-width: 559px) {
   .pref-summary { flex-basis: 100%; }
 }
-/* On a phone the links outrun the band. The strip runs to the screen's edge, so the next link waiting past it reads as
-   more to slide to; it slides a whole link at a time and ends in room past the last one. */
+/* On a phone the title keeps its 52px line beside the pinned search and account buttons, and the links take a full line
+   under it at the small size, so the four usual sections fit 390px whole; more slide a whole link at a time. */
 @media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
-  body:has(#main.settings) .app-layout-tabbar { padding-inline-end: 0; }
-  body:has(#main.settings) .app-layout-tabs { scroll-snap-type: x proximity; scroll-padding-inline: var(--space-1); }
-  .app-layout-tabs > .settings-nav[data-layout-slot] { padding-inline-end: var(--space-4); }
-  .settings-nav .v2-tab { scroll-snap-align: start; }
+  #appLayout > #appSheet:has(.settings-nav) { grid-template-rows: auto minmax(0, 1fr) 24px; }
+  #appTopbar:has(.settings-nav) { flex-wrap: wrap; row-gap: 0; padding-block-end: var(--space-1); }
+  #appTopbar:has(.settings-nav) > .app-layout-title { line-height: var(--mobile-topbar-height); }
+  /* The links' line runs under the pinned buttons too, so it takes the reserved room back as width. */
+  #appActionsSlot:has(> .settings-nav) {
+    flex-basis: calc(100% + var(--topbar-reserve) - var(--space-4));
+    margin-inline-end: calc(var(--space-4) - var(--topbar-reserve));
+  }
+  .settings-nav[data-layout-slot] { gap: 0; padding-inline: 0; scroll-snap-type: x proximity; font-size: var(--font-size-small); line-height: var(--line-height-small); }
+  .settings-nav .v2-tab { padding-inline: var(--space-2); scroll-snap-align: start; }
+  html:has(#main.settings) { scroll-padding-block-start: calc(var(--mobile-topbar-height) + var(--touch) + var(--space-2)); }
 }

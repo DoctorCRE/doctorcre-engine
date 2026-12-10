@@ -147,7 +147,13 @@ export type PhaseView = {
   skipped: StepView[];
   startsAfter: string | null;
 };
-type CriticalDateView = { id: string; label: string; when: string; relative: string; soon: boolean };
+type CriticalDateView = {
+  id: string;
+  label: string;
+  when: string;
+  relative: string;
+  urgency: "overdue" | "soon" | null;
+};
 type VitalView = { label: string; value: string };
 type PropertyCard = {
   id: string;
@@ -162,6 +168,9 @@ type PropertyCard = {
 export type ContactView = ReturnType<typeof dealPeople>[number];
 type TouchpointView = { kind: "email" | "meeting" | "note" | "activity"; text: string; source: string };
 type WaitingView = { name: string; role: string; reason: string | null };
+type NextStepLine = { title: string; who: string | null; overdue: boolean };
+/** An issue that names a missed date reads in the same urgent tone as the step's Overdue tag. */
+type IssueView = { text: string; overdue: boolean };
 export type AskDocSkill = "compare_lois" | "client_website";
 type AskDocChip = { label: string; prompt: string; skill?: AskDocSkill };
 export type CommandCenter = {
@@ -173,14 +182,14 @@ export type CommandCenter = {
   /** The phase tab the deal opens on: the focused step's phase, else the current phase. */
   openPhase: TrackPhase;
   stand: {
-    /** Short lines for the open steps; the phase track already names the phase. */
-    nextSteps: string[];
+    /** The open steps, each with who and when apart so a narrow line drops the title's end, never them. */
+    nextSteps: NextStepLine[];
     /** The latest note or movement in one short line. */
     lastNote: string | null;
     /** One short line of context, only when the Engine has one. */
     context: string | null;
     waitingOn: WaitingView | null;
-    openIssues: string[];
+    openIssues: IssueView[];
     /** "Updated Dec 6" for the Engine brief. */
     updated: string | null;
     vitals: VitalView[];
@@ -460,7 +469,7 @@ function criticalDates(plan: Plan | null, today: string): CriticalDateView[] {
         label: row.label,
         when: dayText(row.on, today),
         relative: relativeDays(days),
-        soon: days <= SOON_DAYS,
+        urgency: days < 0 ? "overdue" : days <= SOON_DAYS ? "soon" : null,
       };
     });
 }
@@ -664,9 +673,11 @@ function shorthand(text: string | null | undefined): string | null {
   return line ? plainText(line, SHORTHAND) : null;
 }
 
-function stepLine(step: StepView) {
-  return [step.title, step.owner, step.due].filter(Boolean).join(" · ");
+function stepLine(step: StepView): NextStepLine {
+  return { title: step.title, who: [step.owner, step.due].filter(Boolean).join(" · ") || null, overdue: step.overdue };
 }
+
+const OVERDUE_ISSUE = /\b(?:past due|overdue)\b/i;
 
 /** Drop any Engine "Next: …" segment when Next steps already lists open steps so Overview never repeats the same step. */
 function standContext(text: string | null | undefined, hasNextSteps: boolean): string | null {
@@ -701,7 +712,8 @@ function stand(input: CommandCenterInput, latest: Touch | undefined, holders: st
     openIssues: (brief?.open_issues ?? [])
       .map((issue) => plainText(issue, 80))
       .filter(Boolean)
-      .slice(0, ISSUES_SHOWN),
+      .slice(0, ISSUES_SHOWN)
+      .map((text) => ({ text, overdue: OVERDUE_ISSUE.test(text) })),
     updated: updated ? `Updated ${dayText(updated, input.today)}` : null,
     ballInCourt: ball.join(", ") || null,
   };

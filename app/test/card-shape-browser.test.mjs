@@ -50,7 +50,9 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test(`sh
     }
     if (surface.startsWith('leads')) {
       assert.match(await card.locator('.v2-card-title, .v2-row-title').innerText(), /^Dr\. Example \d+$/);
-      assert.match(await card.locator('.v2-card-meta, .v2-row-meta').innerText(), /^(Unclaimed\b|Claim$)/, 'an unclaimed lead reads Unclaimed, or offers Claim in the first lane');
+      const offersClaim = (await card.locator('[data-claim]').count()) === 1;
+      const meta = await card.locator('.v2-card-meta, .v2-row-meta').innerText();
+      assert.ok(offersClaim ? !/^Unclaimed\b/.test(meta) : /^Unclaimed\b/.test(meta), 'an unclaimed lead offers Claim in the first lane, or reads Unclaimed, never both');
       assert.equal(await card.locator('a[href^="tel:"], a[href^="mailto:"]').count(), 0, 'lead contact details belong in the pane');
     }
     if (surface === 'deals-list' && width === 1440) {

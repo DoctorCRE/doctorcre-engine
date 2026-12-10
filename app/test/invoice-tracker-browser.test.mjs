@@ -480,6 +480,7 @@ test('engine receipt confirms one payment even while tracker reads are stale', a
   await page.locator('#markInvoicePaid').click();
   await page.getByRole('button', { name: 'Retry payment' }).click();
   await page.locator('#invoiceDetailStatus').getByText('Paid', { exact: true }).waitFor({ timeout: 5000 });
+  assert.deepEqual(await page.locator('#invoiceTimeline dt').allTextContents(), ['Deal closed', 'Invoice sent', 'Payment received']);
   assert.equal(await page.locator('#invoiceTimeline time[datetime="2026-09-30"]').innerText(), 'Sep 30, 2026');
   assert.equal(await page.locator('#invoicePayment').isVisible(), false);
   assert.equal(await page.locator('[data-invoice]').count(), before.entries.length);

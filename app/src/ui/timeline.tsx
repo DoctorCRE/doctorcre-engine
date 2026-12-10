@@ -196,7 +196,8 @@ const visibleTrack = (scroller: HTMLElement | null, corner: HTMLElement | null) 
 
 // Half the widest date label, so a label only touches the Today pill when its text would.
 const DATE_LABEL_HALF = 12;
-const BESIDE_LABELS = '.timeline-bar[data-label-pos="beside"] .timeline-bar-name, .timeline-diamond-label';
+const BESIDE_LABELS =
+  '.timeline-bar[data-label-pos="beside"] .timeline-bar-name, .timeline-diamond-label, .timeline-group-date-label';
 const CHECK_WIDTH = 12;
 const UNDATED_MIN_WIDTH = 60;
 const UNDATED_TAIL_DAYS = 4;
@@ -204,6 +205,7 @@ const DEFAULT_ROW_HEIGHT = 34;
 const DIAMOND_HALF = 8.5;
 const BESIDE_CUTOUT_OFFSET = 13;
 const DIAMOND_LABEL_OFFSET = 13;
+const GROUP_LABEL_OFFSET = 9;
 const DIAMOND_DETAIL_GAP = 8;
 const CUTOUT_PAD_Y = 6;
 const TIP_LEFT_GAP = 4;
@@ -243,13 +245,23 @@ function useScrollCue(scroller: RefObject<HTMLElement | null>) {
   }, [scroller]);
 }
 
-// A label beside a mark that starts under the list column would show only its tail, so it hides until its first letter is clear of the list.
+// Hide labels whose text would be cut off by the sticky list column.
 function useCoveredLabels(scroller: RefObject<HTMLElement | null>, corner: RefObject<HTMLElement | null>) {
   const cover = useCallback(() => {
+    const node = scroller.current;
+    if (!node) return;
     const edge = (corner.current?.getBoundingClientRect().right ?? 0) + 1;
-    for (const label of scroller.current?.querySelectorAll<HTMLElement>(BESIDE_LABELS) ?? []) {
-      const textStart = label.getBoundingClientRect().left + parseFloat(getComputedStyle(label).paddingLeft);
-      if (textStart < edge) label.dataset.covered = "";
+    const right = node.getBoundingClientRect().left + node.clientWidth;
+    for (const label of node.querySelectorAll<HTMLElement>(BESIDE_LABELS)) {
+      const bounds = label.getBoundingClientRect();
+      const textStart = bounds.left + parseFloat(getComputedStyle(label).paddingLeft);
+      const foldedDate = label.classList.contains("timeline-group-date-label");
+      const signing = foldedDate ? label.closest(".timeline-track")?.querySelector(".timeline-group-signing") : null;
+      const overlapsSigning = [...(signing?.children ?? [])].some((part) => {
+        const box = part.getBoundingClientRect();
+        return !part.hasAttribute("data-covered") && bounds.left < box.right + 2 && bounds.right > box.left - 2;
+      });
+      if (textStart < edge || (foldedDate && bounds.right > right) || overlapsSigning) label.dataset.covered = "";
       else delete label.dataset.covered;
     }
   }, [scroller, corner]);
@@ -260,8 +272,51 @@ function useCoveredLabels(scroller: RefObject<HTMLElement | null>, corner: RefOb
     const node = scroller.current;
     if (!node) return;
     node.addEventListener("scroll", cover, { passive: true });
-    return () => node.removeEventListener("scroll", cover);
+    window.addEventListener("resize", cover);
+    return () => {
+      node.removeEventListener("scroll", cover);
+      window.removeEventListener("resize", cover);
+    };
   }, [scroller, cover]);
+}
+
+function useSigningSides(scroller: RefObject<HTMLElement | null>, corner: RefObject<HTMLElement | null>) {
+  const position = useCallback(() => {
+    const node = scroller.current;
+    if (!node) return;
+    const box = node.getBoundingClientRect();
+    const edgeGap = 8;
+    const right = box.left + node.clientWidth - edgeGap;
+    const left = (corner.current?.getBoundingClientRect().right ?? box.left) + edgeGap;
+    for (const mark of node.querySelectorAll<HTMLElement>(".timeline-group-signing")) {
+      const diamond = mark.querySelector(".timeline-glyph-diamond")?.getBoundingClientRect();
+      const date = mark.querySelector<HTMLElement>(".timeline-signing-date");
+      if (!diamond || !date) continue;
+      const need = date.offsetWidth + 5;
+      const visible = diamond.left >= left && diamond.right <= right;
+      const dates = [
+        ...(mark.parentElement?.querySelectorAll(".timeline-group-date > .timeline-glyph-diamond") ?? []),
+      ].map((glyph) => glyph.getBoundingClientRect());
+      const clear = (start: number, end: number) => dates.every((box) => box.right + 2 <= start || box.left - 2 >= end);
+      const fitsRight = diamond.right + need <= right && clear(diamond.right, diamond.right + need);
+      const flip = visible && !fitsRight && diamond.left - need >= left && clear(diamond.left - need, diamond.left);
+      mark.toggleAttribute("data-flip", flip);
+      date.toggleAttribute("data-covered", !visible || (!fitsRight && !flip));
+    }
+  }, [scroller, corner]);
+
+  useLayoutEffect(position);
+
+  useEffect(() => {
+    const node = scroller.current;
+    if (!node) return;
+    node.addEventListener("scroll", position, { passive: true });
+    window.addEventListener("resize", position);
+    return () => {
+      node.removeEventListener("scroll", position);
+      window.removeEventListener("resize", position);
+    };
+  }, [scroller, position]);
 }
 
 // Clamps the hover note to its rendered box inside the visible track, wrapping when the track is narrow.
@@ -462,10 +517,21 @@ interface LaidOutRow {
   box: RowBox | null;
 }
 
+type GroupDateMark = {
+  id: string;
+  name: string;
+  title: string;
+  center: number;
+  tone: Tone;
+  state: TimelineDate["state"];
+  label: boolean;
+};
+
 interface LaidOutGroup {
   group: TimelineGroup;
   open: boolean;
   rows: LaidOutRow[];
+  marks: GroupDateMark[];
 }
 
 const dateDetail = (row: TimelineDate) =>
@@ -586,6 +652,41 @@ function rowBox(
   };
 }
 
+function foldedDateMarks(
+  group: TimelineGroup,
+  start: number,
+  end: number,
+  now: number,
+  px: number,
+  measure: Measure,
+): GroupDateMark[] {
+  const centerAt = (day: number) => (day - start) * px + px / 2;
+  const signing = group.signing ? centerAt(dayOf(group.signing.day)) : Infinity;
+  const dates = group.rows
+    .filter((row) => row.kind === "date")
+    .map((row) => ({ row, day: dayOf(row.day) }))
+    .filter(({ day }) => day >= start && day < end)
+    .sort((a, b) => a.day - b.day);
+  return dates.map(({ row, day }, index) => {
+    const center = centerAt(day);
+    const next = dates[index + 1];
+    const limit = Math.min(
+      next ? centerAt(next.day) - 6 : Infinity,
+      signing >= center ? signing - 6 : Infinity,
+      (end - start) * px,
+    );
+    return {
+      id: row.id,
+      name: row.name,
+      title: `${row.name} · ${shortDate(day, yearOf(now))}`,
+      center,
+      tone: rowMeta(row, now).tone,
+      state: row.state,
+      label: center + GROUP_LABEL_OFFSET + measure(row.name) + 6 <= limit,
+    };
+  });
+}
+
 export function layoutTimeline(
   groups: readonly TimelineGroup[],
   folds: Folds,
@@ -602,7 +703,8 @@ export function layoutTimeline(
   const laidOutGroups = groups.map((group): LaidOutGroup => {
     const open = !(folds[group.id] ?? group.startsFolded);
     rowIndex++;
-    if (!open) return { group, open, rows: [] };
+    if (!open)
+      return { group, open, rows: [], marks: foldedDateMarks(group, start, end ?? Infinity, now, px, measure) };
     const rows = group.rows.map((row): LaidOutRow => {
       const meta = rowMeta(row, now);
       const box = rowBox(row, meta, rowIndex++, rowHeight, start, now, px, measure, end);
@@ -612,7 +714,7 @@ export function layoutTimeline(
       }
       return { row, meta, box };
     });
-    return { group, open, rows };
+    return { group, open, rows, marks: [] };
   });
   return { groups: laidOutGroups, boxes, cutouts, bodyHeight: rowIndex * rowHeight };
 }
@@ -958,10 +1060,12 @@ function TimelineGroupHeading({ group }: { group: TimelineGroup }) {
       <span className="timeline-group-title">
         {group.href ? (
           <a className="timeline-name" href={group.href} title={group.name}>
-            {group.name}
+            <span className="timeline-name-text">{group.name}</span>
           </a>
         ) : (
-          <span className="timeline-name">{group.name}</span>
+          <span className="timeline-name">
+            <span className="timeline-name-text">{group.name}</span>
+          </span>
         )}
         {group.attention && (
           <span className="timeline-attention" role="img" aria-label={group.attention} title={group.attention} />
@@ -1047,6 +1151,7 @@ export function Timeline({
     void document.fonts?.ready.then(read);
   }, []);
   const measure = useMemo(() => textMeasurer(font), [font]);
+  useSigningSides(scroller, corner);
   useCoveredLabels(scroller, corner);
 
   useLayoutEffect(() => {
@@ -1251,7 +1356,7 @@ export function Timeline({
               rowHeight={rowHeight}
               maskId={maskId}
             />
-            {laidOutGroups.map(({ group, open, rows }) => {
+            {laidOutGroups.map(({ group, open, rows, marks }) => {
               return (
                 <Fragment key={group.id}>
                   <div
@@ -1316,10 +1421,28 @@ export function Timeline({
                             className="timeline-glyph-diamond"
                             data-state={group.signing.recorded ? "confirmed" : "expected"}
                           />
-                          {group.signing.recorded ? "" : "exp. "}
-                          {shortDate(dayOf(group.signing.day), yearOf(now))}
+                          <span className="timeline-signing-date">
+                            {group.signing.recorded ? "" : "exp. "}
+                            {shortDate(dayOf(group.signing.day), yearOf(now))}
+                          </span>
                         </span>
                       )}
+                      {marks.map((mark) => (
+                        <span
+                          key={mark.id}
+                          className="timeline-group-date"
+                          style={{ left: mark.center }}
+                          title={mark.title}
+                          aria-hidden="true"
+                        >
+                          <i
+                            className="timeline-glyph-diamond"
+                            data-state={mark.state}
+                            data-tone={optTone(mark.tone)}
+                          />
+                          {mark.label && <span className="timeline-group-date-label">{mark.name}</span>}
+                        </span>
+                      ))}
                     </div>
                   </div>
                   {open &&

@@ -452,8 +452,8 @@ function reach(roots: string) {
   return { sideways: document.documentElement.scrollWidth - innerWidth, measured: controls.length, small, covered };
 }
 
-const ON_PAGE = "#listRegion :is(a[href], button), #appToolsSlot :is(button, input), #directoryPhoneTabs button";
-const ON_TILES = "#vendorTiles a[data-tile], #appToolsSlot :is(button, input), #directoryPhoneTabs button";
+const ON_PAGE = "#listRegion :is(a[href], button), #appToolsSlot :is(button, input), #directoryTabs button";
+const ON_TILES = "#vendorTiles a[data-tile], #appToolsSlot :is(button, input), #directoryTabs button";
 const IN_SHEET = "#recordSheet :is(a[href], button, input, summary, select, textarea)";
 const touchSizes = [
   { width: 320, height: 568 },

@@ -93,7 +93,7 @@
 .timeline-bar-meta svg { color: var(--fg-1); stroke-width: 2.4; }
 .timeline-bar[data-label-pos="beside"] .timeline-bar-name { position: absolute; left: 100%; padding-left: var(--space-4); padding-right: 0; overflow: visible; color: var(--fg-2); text-shadow: 0 0 2px var(--bg-sheet), 0 0 5px var(--bg-sheet); }
 
-.timeline-bar-name[data-covered], .timeline-diamond-label[data-covered] { visibility: hidden; }
+.timeline-bar-name[data-covered], .timeline-diamond-label[data-covered], .timeline-signing-date[data-covered], .timeline-group-date-label[data-covered] { visibility: hidden; }
 
 .timeline-bar[data-mark="todo-done"], .timeline-bar[data-mark="todo-stale"] { background: color-mix(in oklab, var(--tone) 46%, var(--bg-sheet)); box-shadow: none; }
 .timeline-bar[data-mark="todo-expected"] { background: color-mix(in oklab, var(--tone) 8%, var(--bg-sheet)); box-shadow: none; outline: 1px dashed color-mix(in oklab, var(--tone) 62%, var(--bg-sheet)); outline-offset: -1px; }
@@ -131,6 +131,34 @@
 .timeline-tip-line[data-tone="soon"] { color: var(--warn-ink); }
 
 @media (max-width: 1300px) { .timeline { --list: 252px; } }
+@media (min-width: 1024px) {
+  .deal-plan[data-board] .timeline { --list: 344px; }
+}
+@media (min-width: 1024px) and (max-width: 1300px) {
+  .deal-plan[data-board] { grid-template-columns: 200px minmax(0, 1fr); }
+  .deal-plan[data-board] .timeline { --list: 360px; }
+  .deal-plan[data-board] .timeline-group .timeline-label {
+    grid-template-columns: 16px minmax(0, 1fr) 20px;
+    grid-template-rows: 18px 14px; align-content: center;
+  }
+  .deal-plan[data-board] .timeline-group .timeline-label > :first-child { grid-column: 1; grid-row: 1 / -1; }
+  .deal-plan[data-board] .timeline-group-title > .timeline-name { grid-column: 2; line-height: 18px; }
+  .deal-plan[data-board] .timeline-group .timeline-when { line-height: 14px; }
+  .deal-plan[data-board] .timeline-group .timeline-owner { grid-column: 3; grid-row: 1 / -1; }
+}
+@media (max-width: 760px), (min-width: 1024px) and (max-width: 1300px) {
+  .deal-plan[data-board] .timeline-group .timeline-label { display: grid; }
+  .deal-plan[data-board] .timeline-group-title { display: contents; }
+  .deal-plan[data-board] .timeline-group-title > .timeline-name { grid-row: 1; }
+  .deal-plan[data-board] .timeline-group :is(.timeline-attention, .timeline-glyph-check) {
+    grid-column: 2; grid-row: 2; align-self: center; justify-self: start;
+  }
+  .deal-plan[data-board] .timeline-group .timeline-label:has(.timeline-attention) .timeline-when { padding-inline-start: 10px; }
+  .deal-plan[data-board] .timeline-group .timeline-label:has(.timeline-glyph-check) .timeline-when { padding-inline-start: 18px; }
+  .deal-plan[data-board] .timeline-group .timeline-when {
+    grid-column: 2; grid-row: 2; align-self: center; overflow: hidden; text-overflow: ellipsis;
+  }
+}
 @media (max-width: 760px) {
   .timeline { --list: 164px; --row: 40px; }
   .timeline .timeline-label { padding-left: var(--space-2); gap: var(--space-1); }
@@ -184,8 +212,9 @@
 .deal-plan-list p, .deal-plan-footer, .deal-plan-gap { color: var(--fg-3); font-size: var(--font-size-small); }
 .app-layout-main .deal-plan-footer { display: flex; align-items: center; gap: 12px; min-height: 30px; padding: 0 12px; }
 .deal-plan-legend { display: contents; }
-.deal-plan-legend > span::before { display: inline-block; content: ""; margin-right: 5px; width: 20px; height: 8px; border-radius: var(--radius-1); background: var(--fg-3); }
-.deal-plan-legend > span + span::before { border: 1px dashed var(--fg-3); background: transparent; }
+.deal-plan-legend > span::before { display: inline-block; box-sizing: border-box; content: ""; margin-right: 5px; width: 20px; height: 8px; border-radius: var(--radius-1); background: var(--fg-2); }
+.deal-plan-legend > span + span::before { border: 1.5px dashed var(--fg-2); background: color-mix(in oklab, var(--fg-2) 14%, var(--bg-sheet)); }
+.deal-plan[data-board] .deal-plan-legend > span::before { border-radius: 0; }
 .deal-plan-details { min-width: 0; padding: var(--space-3); background: var(--bg-overlay); border: 1px solid var(--line-2); border-radius: var(--radius-3); }
 .deal-plan-details > button:first-child { float: right; }
 .deal-plan[data-board] > .deal-plan-details { position: absolute; z-index: 8; top: 48px; right: 0; width: min(310px, 100%); }
@@ -207,12 +236,27 @@
 .timeline-attention { flex: none; width: 6px; height: 6px; border-radius: var(--radius-round); background: var(--warn-ink); }
 .timeline-group [aria-expanded="true"] .timeline-chevron { transform: rotate(90deg); }
 .timeline-group-signing { position: absolute; z-index: 3; inset-block: 0; display: flex; align-items: center; gap: 5px; transform: translateX(-4px); white-space: nowrap; color: var(--fg-2); font-size: var(--font-size-small); }
-.deal-plan[data-board] .timeline-group .timeline-phase-bar { height: 8px; top: calc(var(--row) / 2 - 4px); border-radius: 0; }
-.deal-plan[data-board] .timeline-phase-spent { border-radius: 0; }
+.timeline-group-signing[data-flip] { flex-direction: row-reverse; transform: translateX(calc(-100% + 5px)); }
+/* Keep the measured width stable when the date changes sides. */
+.timeline-signing-date { padding-inline: 4px; }
+.timeline-group-signing:not([data-flip]) .timeline-signing-date { margin-inline: -4px; }
+.timeline-group-signing[data-flip] .timeline-signing-date { border-radius: var(--radius-1); background: var(--bg-sheet); }
+.timeline-group-date { position: absolute; z-index: 3; inset-block: 0; display: flex; align-items: center; gap: 4px; transform: translateX(-4.5px); white-space: nowrap; pointer-events: auto; }
+.timeline-group-date > .timeline-glyph-diamond { --tone: var(--fg-1); box-shadow: 0 0 0 2px var(--bg-sheet); }
+.timeline-group-date > .timeline-glyph-diamond[data-state="proposed"] { background-color: var(--bg-sheet); box-shadow: 0 0 0 2px var(--bg-sheet), inset 0 0 0 1.5px var(--tone); }
+.timeline-group-date > .timeline-glyph-diamond[data-state="expected"] { background-color: var(--bg-sheet); }
+.timeline-group-date > .timeline-glyph-diamond[data-tone="soon"] { --tone: var(--warn); }
+.timeline-group-date > .timeline-glyph-diamond[data-tone="late"] { --tone: var(--danger); }
+.timeline-group-date-label { padding-inline: 3px; border-radius: var(--radius-1); background: var(--bg-sheet); color: var(--fg-1); font-size: var(--font-size-small); line-height: var(--line-height-small); }
+.deal-plan[data-board] .timeline-group [data-phase] { --mark: color-mix(in oklab, var(--tone) 80%, var(--fg-1)); }
+.deal-plan[data-board] .timeline-group .timeline-phase-bar {
+  height: 8px; top: calc(var(--row) / 2 - 4px); border-radius: 0;
+  background: color-mix(in oklab, var(--tone) 14%, var(--bg-sheet)); border: 1.5px dashed var(--mark);
+}
+.deal-plan[data-board] .timeline-group .timeline-phase-spent { inset-block: -1.5px; left: -1.5px; border-radius: 0; background: var(--mark); }
 @media (max-width: 760px) {
   .deal-plan[data-board] { grid-template-columns: minmax(0, 1fr); }
   .deal-plan[data-board] .deal-plan-list { display: none; }
-  .deal-plan[data-board] .deal-plan-chart .timeline { --list: 164px; }
   .timeline-filters button, .timeline-tools button { padding-inline: 7px; }
 }
 .timeline-grip { position: absolute; z-index: 4; top: 5px; width: 20px; height: 24px; border-radius: var(--radius-2); cursor: ew-resize; touch-action: none; opacity: 0; }
@@ -250,11 +294,31 @@
   .board-toolbar:not(:has(#boardTimelineTools:not([hidden]))) { justify-content: flex-start; gap: var(--space-1); }
   .board-toolbar:has(#boardTimelineTools:not([hidden])) { flex-wrap: wrap; justify-content: flex-start; gap: var(--space-1); }
   #boardTimelineTools .timeline-tools { flex-wrap: wrap; justify-content: flex-start; }
+  /* The chart's tools take their own row after owner, Filter and display, so display never wraps alone. */
+  .board-toolbar:has(#boardTimelineTools:not([hidden])) > #boardTimelineTools { order: 4; flex-basis: 100%; }
   .pipeline-layout { margin-top: 0; }
 }
-#boardTimelineTools .timeline-tools { height: auto; gap: 3px; padding-inline: 0; }
+#boardTimelineTools .timeline-tools { height: auto; gap: var(--space-2); padding-inline: 0; }
 #boardTimelineTools .timeline-tools svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; }
-#boardTimelineTools :is(.timeline-tools button, select) { padding-inline: 6px; }
+#boardTimelineTools .timeline-tools button { padding-inline: 6px; }
+/* Sort is a hairline menu field with the app's own chevron; Week and Month sit in one segmented control. */
+#boardTimelineTools .timeline-filters select {
+  appearance: none;
+  min-block-size: var(--touch);
+  padding-inline: var(--space-2) var(--space-6);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-2);
+  background: var(--bg-raised) var(--field-chevron) no-repeat right var(--space-2) center / 16px;
+  color: var(--fg-1);
+  cursor: pointer;
+}
+#boardTimelineTools .timeline-filters select:hover { border-color: var(--fg-3); }
+#boardTimelineTools .timeline-zoom { gap: 2px; padding: 2px; border-radius: var(--radius-2); background-color: var(--fill); }
+#boardTimelineTools .timeline-zoom button { height: auto; min-block-size: calc(var(--touch) - 4px); border-radius: var(--radius-1); }
+#boardTimelineTools .timeline-zoom [aria-pressed="true"] { background-color: var(--bg-thumb); }
+@media (max-width: 760px), (pointer: coarse) {
+  #boardTimelineTools .timeline-zoom button { min-block-size: var(--touch); }
+}
 @media (max-width: 760px) {
   #boardTimeline:not([hidden]) { height: max(320px, calc(100dvh - var(--layout-bottom, 56px) - 208px)); }
 }
@@ -274,20 +338,23 @@
 }
 @media (max-width: 760px) {
   #appTopbar #addDealOpen { padding-inline: var(--space-2); }
-  .deal-plan[data-board] .timeline { --list: 184px; --row: 56px; }
+  .deal-plan[data-board] .timeline { --list: 212px; --row: 80px; }
   .deal-plan[data-board] .timeline-group .timeline-label {
-    display: grid; grid-template-columns: 40px minmax(0, 1fr) 18px;
-    grid-template-rows: minmax(0, 1fr) 18px; column-gap: 4px; row-gap: 0; padding-inline: 6px;
+    grid-template-columns: 44px minmax(0, 1fr) 18px;
+    grid-template-rows: minmax(44px, 1fr) 20px; column-gap: 4px; row-gap: 0; padding-inline: 4px 6px;
   }
   .deal-plan[data-board] .timeline-group .timeline-label > :first-child {
-    grid-row: 1 / -1; grid-column: 1; min-width: 0; min-height: 0; place-self: stretch; display: grid; place-items: center;
+    grid-row: 1 / -1; grid-column: 1; min-width: 44px; min-height: 44px; place-self: stretch; display: grid; place-items: center;
   }
-  .deal-plan[data-board] .timeline-group-title { grid-column: 2 / -1; grid-row: 1; align-self: end; }
-  .deal-plan[data-board] .timeline-group-title .timeline-name { min-height: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; line-height: 1.2; }
-  .deal-plan[data-board] .timeline-group .timeline-when {
-    grid-column: 2; grid-row: 2; align-self: start; overflow: hidden; text-overflow: ellipsis;
+  .deal-plan[data-board] .timeline-group-title > .timeline-name {
+    grid-column: 2 / -1; display: flex; align-items: center; min-height: 44px;
+    padding-block: 0; white-space: normal; overflow: visible;
   }
-  .deal-plan[data-board] .timeline-group .timeline-owner { grid-column: 3; grid-row: 2; width: 16px; height: 16px; align-self: start; }
+  .deal-plan[data-board] .timeline-group-title .timeline-name-text {
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3;
+    max-block-size: 3.6em; overflow: hidden; line-height: 1.2; overflow-wrap: break-word; word-break: normal; hyphens: manual;
+  }
+  .deal-plan[data-board] .timeline-group .timeline-owner { grid-column: 3; grid-row: 2; width: 16px; height: 16px; }
 }
 
 /*

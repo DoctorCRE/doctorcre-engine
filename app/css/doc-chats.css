@@ -51,8 +51,17 @@ body:has(.doc-chat-page) #appMainSlot { padding: 0; overflow: hidden; }
 .doc-chat-page .app-shell-icon, .doc-chat__picker .app-shell-icon { inline-size: 16px; block-size: 16px; }
 .doc-chat__action { display: inline-flex; align-items: center; min-block-size: var(--touch); padding-inline: var(--space-2); border-radius: var(--radius-2); color: var(--fg-2); font-weight: var(--font-weight-medium); text-decoration: none; }
 .doc-chat__action:hover { background-color: var(--hover); color: var(--fg-1); }
-.doc-chat__chats-toggle, .doc-chat__topbar-new { display: none; }
+.doc-chat__chats-toggle, .doc-chat__topbar-new, .doc-chat__phone-label { display: none; }
 .doc-chat__band-action > .app-shell-icon { display: none; }
+/*
+ * One left edge runs down the page at the sheet's 24px inset: the title, the band's first icon glyph, the search glyph
+ * and the chat names. The band has no view tabs, and when it opens on an icon button it starts that button's
+ * transparent margin early so the glyph, not the box, meets the edge.
+ */
+body:has(.doc-chat-page) #appTabsSlot:empty { display: none; }
+body:has(.doc-chat-page) .app-layout-tabbar:has(#docBand > .doc-chat__toolbar > :is(.doc-chat__icon, .v2-btn--icon):first-child) {
+  padding-inline-start: calc(var(--space-5) - 2px - (var(--touch) - 16px) / 2);
+}
 
 /* Threads rail: search, Archived and a neutral New chat, then flat rows on hairlines. */
 .doc-chat__chats { display: flex; flex-direction: column; min-block-size: 0; overflow-y: auto; overscroll-behavior: contain; border-inline-end: 1px solid var(--line-1); background-color: var(--bg-sheet); }
@@ -61,8 +70,8 @@ body:has(.doc-chat-page) #appMainSlot { padding: 0; overflow: hidden; }
 .doc-chat__chats > * { flex: none; }
 .doc-chat__chats-head { position: sticky; top: 0; z-index: var(--z-sticky); display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-3) var(--space-3) var(--space-2); background-color: var(--bg-sheet); }
 .doc-chat__search { position: relative; display: flex; flex: 1 0 100%; align-items: center; color: var(--fg-3); }
-.doc-chat__search > .app-shell-icon { position: absolute; inset-inline-start: var(--space-2); pointer-events: none; }
-.doc-chat__search .v2-field { inline-size: 100%; padding-inline: var(--space-6) var(--touch); }
+.doc-chat__search > .app-shell-icon { position: absolute; inset-inline-start: var(--space-3); pointer-events: none; }
+.doc-chat__search .v2-field { inline-size: 100%; padding-inline: calc(var(--space-3) + 16px + var(--space-2)) var(--touch); }
 .doc-chat__search input::-webkit-search-cancel-button { display: none; }
 .doc-chat__search .doc-chat__icon { position: absolute; inset-inline-end: 0; }
 .doc-chat__list-new { margin-inline-start: auto; }
@@ -71,6 +80,7 @@ body:has(.doc-chat-page) #appMainSlot { padding: 0; overflow: hidden; }
 .doc-chat__chat-row { position: relative; display: flex; flex-wrap: wrap; align-items: center; }
 .doc-chat__chat-row > .v2-row { display: flex; flex: 1; align-items: center; gap: var(--space-2); min-inline-size: 0; padding-inline-end: calc(var(--touch) + var(--space-1)); color: var(--fg-2); }
 .doc-chat__chat-row > .v2-row.is-selected { color: var(--fg-1); }
+.doc-chat__chat-row > .v2-row.is-selected .doc-chat__chat-name { color: var(--fg-1); font-weight: var(--font-weight-medium); }
 .doc-chat__chat-row > .doc-chat__rename { flex: 1; margin-inline-end: calc(var(--touch) + var(--space-1)); }
 .doc-chat__rename { box-sizing: border-box; inline-size: 100%; min-block-size: var(--touch); padding-inline: var(--space-2); border: 1px solid var(--ring); border-radius: var(--radius-2); background-color: var(--bg-raised); color: var(--fg-1); font: inherit; }
 .doc-chat__rename:focus-visible { outline: 2px solid var(--focus); outline-offset: -1px; border-color: var(--focus); }
@@ -320,8 +330,9 @@ body:has(.doc-chat-page) #appMainSlot { padding: 0; overflow: hidden; }
   letter-spacing: var(--tracking-title);
 }
 .doc-chat__send[aria-label="Stop"] .app-shell-icon { fill: currentColor; }
-/* Disabled, Send keeps its outline and a readable label so it still reads as the button it will become. */
-.doc-chat__tools .v2-btn.doc-chat__send:disabled { background-color: var(--bg-raised); box-shadow: inset 0 0 0 1px var(--line-2); color: var(--fg-3); }
+/* Disabled, Send keeps its outline and a readable label so it still reads as the button it will become; the dark sheet needs the secondary ink for that. */
+.doc-chat__tools .v2-btn.doc-chat__send:disabled { background-color: var(--bg-raised); box-shadow: inset 0 0 0 1px var(--line-2); color: var(--fg-2); }
+:root[data-theme="light"] .doc-chat__tools .v2-btn.doc-chat__send:disabled { color: var(--fg-3); }
 .doc-chat__composer .doc-chat__record-chips { margin-block-end: var(--space-1); }
 .doc-chat__document-chip { display: inline-flex; align-items: center; min-inline-size: 0; max-inline-size: 100%; border-radius: var(--radius-2); background-color: var(--fill); }
 .doc-chat__document-chip .doc-chat__record-chip { min-inline-size: 0; }
@@ -380,10 +391,17 @@ body:has(.doc-chat-page) #appMainSlot { padding: 0; overflow: hidden; }
 .doc-chat__job-queue > li + li { border-block-start: 1px solid var(--line-1); }
 .doc-chat__lead-jobs form li, .doc-chat__job-heading, .doc-chat__job-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .doc-chat__lead-jobs form li, .doc-chat__job-heading { justify-content: space-between; }
-.doc-chat__job-state { color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); }
+.doc-chat__job-state { display: inline-flex; align-items: center; gap: 6px; color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); }
 .doc-chat__job-state[data-state="ready"] { color: var(--ok-ink); }
 .doc-chat__job-state[data-state="needs_answer"] { color: var(--warn-ink); }
 .doc-chat__job-state[data-state="failed"] { color: var(--danger-ink); }
+.doc-chat__job-state::before { content: ""; flex: none; inline-size: 8px; block-size: 8px; background-color: currentColor; clip-path: circle(50%); }
+.doc-chat__job-state[data-state="needs_answer"]::before { background-color: var(--warn); clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.doc-chat__job-state[data-state="failed"]::before { background-color: var(--danger); clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); }
+.doc-chat__job-state[data-state="ready"]::before { background-color: var(--ok); }
+.doc-chat__job-state:is([data-state="working"], [data-state="queued"])::before { background: none; box-shadow: inset 0 0 0 1.5px currentColor; border-radius: var(--radius-round); clip-path: none; }
+.doc-chat__job-heading > strong { color: var(--fg-3); font-weight: var(--font-weight-medium); font-variant-numeric: tabular-nums; }
+.doc-chat__job-queue > li > p { color: var(--fg-1); font-weight: var(--font-weight-medium); }
 
 /* Dialogs: record picker, edit from here, share, model choice, filed text and a photo. */
 .has-app-layout dialog.doc-chat__picker {
@@ -450,16 +468,23 @@ body:has(.doc-chat-page) #appMainSlot { padding: 0; overflow: hidden; }
   .doc-chat__time-full { display: none; }
   .doc-chat__time-short { display: inline; }
   .doc-chat__chats-toggle, .doc-chat__topbar-new { display: inline-grid; }
+  /* New chat is this page's one add, so the shell's + steps aside as it does on the phone's Deals list. */
+  body:has(.doc-chat-page) .app-shell-tools .quick-add-trigger { display: none; }
+  body:has(.doc-chat-page) .app-layout-topbar { padding-inline-end: 92px; }
+  body:has(.doc-chat-page) .app-layout-tabbar:has(#docBand > .doc-chat__toolbar > :is(.doc-chat__icon, .v2-btn--icon):first-child) { padding-inline-start: var(--space-4); }
   .app-layout-topbar #docTopbar { flex: 1 1 auto; min-inline-size: 0; margin: 0; }
   .doc-chat__topbar-new { margin-inline-start: auto; }
   .doc-chat-topbar h1 { flex: 1 1 auto; }
   .doc-chat-topbar h1:has(.doc-chat__title) :is(.doc-chat__page, .doc-chat__separator) { display: none; }
-  .doc-chat__title { display: block; min-inline-size: 0; overflow: hidden; color: var(--fg-1); font-weight: var(--font-weight-strong); text-overflow: ellipsis; white-space: nowrap; }
-  .doc-chat__title-edit { display: block; min-block-size: var(--touch); max-inline-size: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .doc-chat__title { display: block; min-inline-size: 0; color: var(--fg-1); font-size: var(--font-size-body); line-height: 20px; font-weight: var(--font-weight-strong); }
+  .doc-chat__title-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: normal; overflow-wrap: anywhere; }
+  .doc-chat__title-edit { display: grid; align-items: center; min-block-size: var(--touch); max-inline-size: 100%; text-align: start; }
   .doc-chat__toolbar { justify-content: flex-start; }
-  .doc-chat__band-action { position: relative; inline-size: var(--touch); padding-inline: 0; }
+  /* The band's tools each say what they do beside their icon; a phone keeps their labels short. */
+  .doc-chat__band-action, .doc-chat__toolbar > .doc-chat__icon:has(.doc-chat__phone-label) { display: inline-flex; align-items: center; gap: var(--space-1); inline-size: auto; padding-inline: var(--space-2); }
   .doc-chat__band-action > .app-shell-icon { display: block; }
-  .doc-chat__band-action > span { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .doc-chat__phone-label { display: inline; }
+  .doc-chat__wide-label { display: none; }
   .doc-chat__context:not(:has(.doc-chat__context-record)) .doc-chat__jobs-head h2 { display: block; }
   .doc-chat__chats {
     position: fixed;

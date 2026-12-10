@@ -1,7 +1,7 @@
 import { dom } from "./ui-dom.generated.js";
 import { BUSINESS_TIME_ZONE } from "./business-date.js";
 import { partnerName } from "./visual-system.js";
-import { layoutRelationshipGraph, mountIntroductionRequest, mountRelationshipKindFilter, mountRelationshipPane, relationshipKind, roundedOrthogonalPath } from "./ui-relationship-kind-filter.generated.js";
+import { introducerRoute, layoutRelationshipGraph, mountIntroductionRequest, mountRelationshipKindFilter, mountRelationshipPane, relationshipKind, roundedOrthogonalPath } from "./ui-relationship-kind-filter.generated.js";
 import { mountLiveRefresh as subscribeLive } from "./ui-live-channel.generated.js";
 import { icon, popover } from "./ui-primitives.generated.js";
 import { mountLocalTicker } from './visibility-poll.mjs';
@@ -41,11 +41,14 @@ const KIND_ORDER = ["vendor", "client", "lead", "deal", "contact"];
 const GROUP_LABELS = { vendor: "Vendors", client: "Clients", lead: "Leads", deal: "Deals", contact: "Contacts" };
 const CENTRE_CHOICES = 50;
 const NODE_WIDTH = 176;
+const FIT_FLOOR = 0.85;
 const NODE_HEIGHT = 56;
-const COL_STEP = 212;
+/** A card and a 72px gap: the grid the map shows before its layout lands keeps links long enough to read. */
+const COL_STEP = 248;
 const ROW_STEP = 104;
 const HALF_X = NODE_WIDTH / 2 + 5;
-const HALF_Y = NODE_HEIGHT / 2 + 5;
+/** The arrowhead's tip reaches this far past its link's end: (9.5 - 5) of its 10-unit box, drawn 12px wide. */
+const ARROW_REACH = 5.4;
 const NAME_X = 30;
 const NAME_WIDTH = NODE_WIDTH - NAME_X - 10;
 const relationshipDate = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric", year: "numeric" });
@@ -133,7 +136,7 @@ function recordView(snapshot, node) {
   };
 }
 
-/** The card's height: 8px padding, the name in one or two body lines, then one small meta line. */
+/** A card's content height: 8px padding, the name in one or two body lines, then one small meta line. */
 function nodeHeight(node, type) {
   const scale = type.body / 14;
   const charWidth = (ch) => scale * (/[ilIjt1.,' ]/.test(ch) ? 4.2 : /[mwMWGDOQ@]/.test(ch) ? 11 : 8.2);
@@ -151,6 +154,12 @@ function nodeHeight(node, type) {
   return 16 + lines * type.bodyLine + type.smallLine;
 }
 
+/** Every card on one drawing takes the tallest card's height, so a row of cards lines up top and bottom. */
+function cardHeights(nodes, type) {
+  const height = Math.max(NODE_HEIGHT, ...nodes.map((node) => nodeHeight(node, type)));
+  return new Map(nodes.map((node) => [node.id, height]));
+}
+
 function typeScale(document) {
   const style = document.defaultView.getComputedStyle(document.documentElement);
   const body = parseFloat(style.getPropertyValue("--font-size-body")) || 14;
@@ -162,10 +171,10 @@ function canvasSummary({ connected, edges, nodes }) {
   return `Showing ${connected} connected records · ${edges.length} ${edges.length === 1 ? "relationship" : "relationships"}`;
 }
 
-function layoutTopologyKey(paneWidth, graph, type) {
+function layoutTopologyKey(paneWidth, paneHeight, graph, type) {
   const nodeIds = graph.nodes.map((n) => n.id).join(",");
   const edgeIds = graph.edges.map((e) => `${e.from}>${e.to}:${e.kind}`).join(",");
-  return `${Math.round(paneWidth / 40)}|${type.body}|${nodeIds}|${edgeIds}`;
+  return `${Math.round(paneWidth / 40)}|${Math.round(paneHeight / 40)}|${type.body}|${nodeIds}|${edgeIds}`;
 }
 
 function gridPositions({ nodes, cols, width, positions }) {
@@ -218,20 +227,31 @@ function mergeVisiblePositions({ nodes, cols, width, positions, elk }) {
 }
 
 /** A dragged card loses its computed route, so its links fall back to one orthogonal elbow between the two cards. */
-function elbowPath(a, b) {
-  const start = { x: a.x + NODE_WIDTH / 2, y: a.y + NODE_HEIGHT / 2 };
-  const end = { x: b.x + NODE_WIDTH / 2, y: b.y + NODE_HEIGHT / 2 };
+function elbowRoute(a, b, height) {
+  const halfY = height / 2 + 5;
+  const start = { x: a.x + NODE_WIDTH / 2, y: a.y + height / 2 };
+  const end = { x: b.x + NODE_WIDTH / 2, y: b.y + height / 2 };
   const horizontal = Math.abs(end.x - start.x) >= Math.abs(end.y - start.y);
   const from = horizontal
     ? { x: start.x + Math.sign(end.x - start.x) * HALF_X, y: start.y }
-    : { x: start.x, y: start.y + Math.sign(end.y - start.y) * HALF_Y };
+    : { x: start.x, y: start.y + Math.sign(end.y - start.y) * halfY };
   const to = horizontal
     ? { x: end.x - Math.sign(end.x - start.x) * (HALF_X + 2), y: end.y }
-    : { x: end.x, y: end.y - Math.sign(end.y - start.y) * (HALF_Y + 2) };
+    : { x: end.x, y: end.y - Math.sign(end.y - start.y) * (halfY + 2) };
   const points = horizontal
     ? [from, { x: (from.x + to.x) / 2, y: from.y }, { x: (from.x + to.x) / 2, y: to.y }, to]
     : [from, { x: from.x, y: (from.y + to.y) / 2 }, { x: to.x, y: (from.y + to.y) / 2 }, to];
-  return { d: roundedOrthogonalPath(points, 12), mid: { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 }, end: to };
+  return { points, mid: { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 } };
+}
+
+/** A link with an arrowhead stops where the head's body begins, so its stroke never shows through the head's notch. */
+function stopShort(points, by) {
+  const end = points.at(-1);
+  const before = points.at(-2);
+  const length = Math.hypot(end.x - before.x, end.y - before.y);
+  if (length <= by) return points;
+  const kept = (length - by) / length;
+  return [...points.slice(0, -1), { x: before.x + (end.x - before.x) * kept, y: before.y + (end.y - before.y) * kept }];
 }
 
 function edgeKind(kind) {
@@ -239,36 +259,39 @@ function edgeKind(kind) {
   return kind === "can_introduce" ? "can_introduce" : "connection";
 }
 
-function buildGraphLines({ edges, visiblePositions, elkRoutes, draggedIds, viewNodes, svg }) {
-  const paths = edges.map((e, index) => {
+/** Every halo goes down before any link, so no link's halo can paint over another link's arrowhead. */
+function buildGraphLines({ edges, visiblePositions, elkRoutes, draggedIds, viewNodes, cardHeight, svg }) {
+  const routes = edges.map((e, index) => {
     const route = !draggedIds.has(e.from) && !draggedIds.has(e.to) ? elkRoutes?.get(`e${index}`) : null;
-    return route
-      ? { d: roundedOrthogonalPath(route.points, 12), mid: route.mid, end: route.points.at(-1) }
-      : elbowPath(visiblePositions.get(e.from), visiblePositions.get(e.to));
+    return route ?? elbowRoute(visiblePositions.get(e.from), visiblePositions.get(e.to), cardHeight);
   });
-  const tipped = arrowheadEnds(paths.map(({ end }, index) => ({ to: edges[index].to, x: end.x, y: end.y })));
-  return edges.flatMap((e, index) => {
-    const { d, mid } = paths[index];
+  const boxes = new Map([...visiblePositions].map(([id, p]) => [id, { ...p, w: NODE_WIDTH, h: cardHeight }]));
+  const obstacles = [...boxes.values()];
+  const tipped = arrowheadEnds(routes.map(({ points }, index) => ({ to: edges[index].to, ...points.at(-1) })));
+  const drawn = edges.map((e, index) => {
+    const { points, mid } = routes[index];
+    const d = roundedOrthogonalPath(tipped[index] ? stopShort(points, ARROW_REACH) : points, 12);
     const label = EDGE_LABELS[e.kind];
     const introducer = e.via && viewNodes.find((node) => node.id === e.via)?.name;
     const ends = { "data-edge-from": e.from, "data-edge-to": e.to, "data-edge-via": e.via || "" };
     const arrow = tipped[index] ? "url(#relationshipArrow)" : null;
     const lines = [
-      svg("path", { class: "rel-edge-halo", "aria-hidden": "true", d }),
       svg("path", { class: "rel-edge", "data-kind": e.kind, "data-edge": edgeKind(e.kind), ...ends, d, "marker-end": arrow },
         svg("title", null, e.via ? `${label} · via ${introducer || ""}` : label)),
     ];
-    const v = e.via && visiblePositions.get(e.via);
-    if (v) {
-      lines.push(svg("path", { class: "rel-edge", "data-edge": "introducer", ...ends, d: `M${v.x + NODE_WIDTH / 2},${v.y + NODE_HEIGHT / 2}L${mid.x},${mid.y}` },
+    const via = e.via && boxes.get(e.via);
+    if (via) {
+      const d = roundedOrthogonalPath(introducerRoute(via, mid, obstacles), 8);
+      lines.push(svg("path", { class: "rel-edge", "data-edge": "introducer", ...ends, d },
         svg("title", null, "Introducer")));
     }
-    return lines;
+    return { halo: svg("path", { class: "rel-edge-halo", "aria-hidden": "true", d }), lines };
   });
+  return [...drawn.map(({ halo }) => halo), ...drawn.flatMap(({ lines }) => lines)];
 }
 
-function nodeGlyph(kind, svg) {
-  const group = (...children) => svg("g", { class: "rel-glyph", "aria-hidden": "true", transform: "translate(10 12)" }, ...children);
+function nodeGlyph(kind, svg, top = 12) {
+  const group = (...children) => svg("g", { class: "rel-glyph", "aria-hidden": "true", transform: `translate(10 ${top})` }, ...children);
   if (kind === "vendor") return group(svg("polygon", { points: "6,1.2 10.8,6 6,10.8 1.2,6" }));
   if (kind === "client") return group(svg("circle", { cx: 6, cy: 6, r: 4.3 }));
   if (kind === "deal") return group(svg("rect", { x: 1.8, y: 1.8, width: 8.4, height: 8.4, rx: 1.8 }));
@@ -276,10 +299,13 @@ function nodeGlyph(kind, svg) {
   return group(svg("circle", { cx: 6, cy: 6, r: 4.3 }), svg("circle", { class: "rel-glyph-dot", cx: 6, cy: 6, r: 1.7 }));
 }
 
-function buildGraphNodes({ nodes, visiblePositions, heights, svg, el }) {
+/** A card's name and meta sit centred in the shared card height, with the glyph on the name's first line. */
+function buildGraphNodes({ nodes, visiblePositions, heights, type, svg, el }) {
   return nodes.map((n) => {
     const p = visiblePositions.get(n.id);
     const height = heights.get(n.id);
+    const text = nodeHeight(n, type) - 16;
+    const top = Math.round((height - text) / 2);
     const meta = nodeMeta(n);
     return svg("g", {
       class: "rel-node",
@@ -291,8 +317,8 @@ function buildGraphNodes({ nodes, visiblePositions, heights, svg, el }) {
       transform: `translate(${p.x} ${p.y})`,
     },
       svg("rect", { class: "rel-node-card", x: 0.5, y: 0.5, width: NODE_WIDTH - 1, height: height - 1, rx: 6 }),
-      nodeGlyph(n.kind, svg),
-      svg("foreignObject", { x: NAME_X, y: 8, width: NAME_WIDTH, height: height - 16 },
+      nodeGlyph(n.kind, svg, top + type.bodyLine / 2 - 6),
+      svg("foreignObject", { x: NAME_X, y: top, width: NAME_WIDTH, height: text },
         el("div", { xmlns: "http://www.w3.org/1999/xhtml", class: "rel-node-text" },
           el("div", { class: "rel-node-name", title: n.name }, `${n.name} `),
           el("div", { class: "rel-node-meta", title: meta }, meta),
@@ -302,7 +328,7 @@ function buildGraphNodes({ nodes, visiblePositions, heights, svg, el }) {
   });
 }
 
-function bindCanvasNodeHandlers({ canvas, visiblePositions, width, height, zoom, cols, positions, select, render }) {
+function bindCanvasNodeHandlers({ canvas, visiblePositions, width, height, cardHeight, zoom, cols, positions, select, render }) {
   for (const g of canvas.querySelectorAll("[data-node]")) {
     g.onclick = () => {
       if (!g.dataset.dragged) select(g.dataset.node, g);
@@ -326,7 +352,7 @@ function bindCanvasNodeHandlers({ canvas, visiblePositions, width, height, zoom,
         if (Math.abs(dx) + Math.abs(dy) > 5) g.dataset.dragged = "true";
         const next = {
           x: Math.max(0, Math.min(width - NODE_WIDTH, p.x + dx)),
-          y: Math.max(0, Math.min(height - NODE_HEIGHT, p.y + dy)),
+          y: Math.max(0, Math.min(height - cardHeight, p.y + dy)),
         };
         positions.set(`${cols}:${g.dataset.node}`, next);
         g.setAttribute("transform", `translate(${next.x} ${next.y})`);
@@ -383,6 +409,7 @@ export function mountRelationshipNetwork({
     limit = 12,
     zoom = 1,
     drawnWidth = 0,
+    drawnHeight = 0,
     positions = new Map(),
     elkCache = new Map(),
     elkInFlight = "",
@@ -495,7 +522,7 @@ export function mountRelationshipNetwork({
     const team = deal && dealTeam(filtered, deal.id);
     const nodes = team ? [team.partner, team.client, ...team.members].filter(Boolean) : [];
     const graph = { nodes, edges: team?.edges ?? [], total: nodes.length };
-    const heights = new Map(nodes.map((n) => [n.id, nodeHeight(n, type)]));
+    const heights = cardHeights(nodes, type);
     const people = `${nodes.length} ${nodes.length === 1 ? "person" : "people"}`;
     return {
       graph,
@@ -512,19 +539,25 @@ export function mountRelationshipNetwork({
     const type = typeScale(document);
     const cols = networkColumns();
     const paneWidth = Math.max(cols * COL_STEP + 20, canvas.clientWidth);
+    const canvasStyle = window.getComputedStyle(canvas);
+    const canvasWidth = canvas.clientWidth - parseFloat(canvasStyle.paddingLeft) - parseFloat(canvasStyle.paddingRight);
+    const canvasHeight = canvas.clientHeight - parseFloat(canvasStyle.paddingTop) - parseFloat(canvasStyle.paddingBottom);
+    const paneHeight = Math.max(240, canvasHeight);
     const drawn = view === "teams" ? teamGraph(type, paneWidth) : networkGraph();
     const { graph } = drawn;
-    if (key && (view !== "map" || layoutTopologyKey(paneWidth, graph, type) !== key)) return;
+    if (key && (view !== "map" || layoutTopologyKey(paneWidth, paneHeight, graph, type) !== key)) return;
     drawnWidth = canvas.clientWidth;
-    const elk = computed ?? (view === "map" ? requestElkLayout(paneWidth, graph, type) : drawn.layout);
-    const heights = new Map(graph.nodes.map((n) => [n.id, nodeHeight(n, type)]));
+    drawnHeight = canvas.clientHeight;
+    const elk = computed ?? (view === "map" ? requestElkLayout(paneWidth, paneHeight, graph, type) : drawn.layout);
+    const heights = cardHeights(graph.nodes, type);
+    const cardHeight = Math.max(NODE_HEIGHT, ...heights.values());
     const height = elk
       ? Math.max(NODE_HEIGHT + 48, elk.height)
       : Math.max(NODE_HEIGHT + 48, Math.ceil(graph.nodes.length / cols) * ROW_STEP + 24);
     const width = elk ? Math.max(paneWidth, elk.width) : paneWidth;
     const { visiblePositions, draggedIds } = mergeVisiblePositions({ nodes: graph.nodes, cols, width, positions, elk });
-    const lines = buildGraphLines({ edges: graph.edges, visiblePositions, elkRoutes: elk?.routes, draggedIds, viewNodes: drawn.viewNodes, svg });
-    const nodes = buildGraphNodes({ nodes: graph.nodes, visiblePositions, heights, svg, el });
+    const lines = buildGraphLines({ edges: graph.edges, visiblePositions, elkRoutes: elk?.routes, draggedIds, viewNodes: drawn.viewNodes, cardHeight, svg });
+    const nodes = buildGraphNodes({ nodes: graph.nodes, visiblePositions, heights, type, svg, el });
     canvas.replaceChildren(nodes.length
       ? svg("svg", {
           viewBox: `0 0 ${width} ${height}`,
@@ -536,32 +569,38 @@ export function mountRelationshipNetwork({
           "aria-describedby": "networkSummary",
         },
           svg("defs", null,
-            svg("marker", { id: "relationshipArrow", markerUnits: "userSpaceOnUse", viewBox: "0 0 10 10", refX: 9.5, refY: 5, markerWidth: 12, markerHeight: 12, orient: "auto-start-reverse" },
+            svg("marker", { id: "relationshipArrow", markerUnits: "userSpaceOnUse", viewBox: "0 0 10 10", refX: 5, refY: 5, markerWidth: 12, markerHeight: 12, orient: "auto-start-reverse" },
               svg("path", { class: "rel-arrow", d: "M1 1.2L9.5 5L1 8.8L3.4 5Z" })),
-            svg("marker", { id: "relationshipArrowActive", markerUnits: "userSpaceOnUse", viewBox: "0 0 10 10", refX: 9.5, refY: 5, markerWidth: 12, markerHeight: 12, orient: "auto-start-reverse" },
+            svg("marker", { id: "relationshipArrowActive", markerUnits: "userSpaceOnUse", viewBox: "0 0 10 10", refX: 5, refY: 5, markerWidth: 12, markerHeight: 12, orient: "auto-start-reverse" },
               svg("path", { class: "rel-arrow rel-arrow-active", d: "M1 1.2L9.5 5L1 8.8L3.4 5Z" })),
           ),
           svg("g", { id: "networkScene", transform: `translate(${width * (1 - zoom) / 2} ${height * (1 - zoom) / 2}) scale(${zoom})` },
             svg("g", { id: "networkEdges" }, lines), nodes),
         )
       : empty(drawn.empty));
+    const drawing = canvas.querySelector("svg");
+    if (drawing && zoom === 1 && Math.min(canvasWidth / width, canvasHeight / height) < FIT_FLOOR) {
+      drawing.style.minInlineSize = `${Math.ceil(width * FIT_FLOOR)}px`;
+      drawing.style.minBlockSize = `${Math.ceil(height * FIT_FLOOR)}px`;
+    }
     $("networkSummary").textContent = drawn.summary;
     $("networkMore").hidden = !(view === "map" && graph.edges.length > 0 && graph.nodes.length < graph.total);
-    bindCanvasNodeHandlers({ canvas, visiblePositions, width, height, zoom, cols, positions, select, render });
+    bindCanvasNodeHandlers({ canvas, visiblePositions, width, height, cardHeight, zoom, cols, positions, select, render });
     highlight();
   };
-  const requestElkLayout = (paneWidth, graph, type) => {
+  const requestElkLayout = (paneWidth, paneHeight, graph, type) => {
     if (!graph.nodes.length) return null;
-    const key = layoutTopologyKey(paneWidth, graph, type);
+    const key = layoutTopologyKey(paneWidth, paneHeight, graph, type);
     const cached = elkCache.get(key);
     if (cached || elkInFlight === key) return cached || null;
     elkInFlight = key;
     void layoutRelationshipGraph({
-      nodes: graph.nodes.map((n) => ({ id: n.id, height: nodeHeight(n, type) })),
+      nodes: [...cardHeights(graph.nodes, type)].map(([id, height]) => ({ id, height })),
       edges: graph.edges,
       nodeWidth: NODE_WIDTH,
       nodeHeight: NODE_HEIGHT,
       maxWidth: paneWidth,
+      maxHeight: paneHeight,
     }).then((computed) => {
       if (disposed) return;
       elkCache.set(key, computed);
@@ -813,8 +852,8 @@ export function mountRelationshipNetwork({
     event.preventDefault();
     detail.close();
   }, { signal: localEvents.signal });
-  /** A phone header has no room beside the shell's search and account, so the views lead the content there. */
-  const placeViews = () => (phone.matches ? $("networkPhoneViews") : $("networkPaneToggle").parentElement).prepend($("networkViews"));
+  /** A phone header has no room beside the shell's search and account, so the views take the band's first line, above Owner and Filter. */
+  const placeViews = () => (phone.matches && $("appTabsSlot") || $("networkPaneToggle").parentElement).prepend($("networkViews"));
   phone.addEventListener("change", () => {
     detail.close();
     placeViews();
@@ -968,14 +1007,16 @@ export function mountRelationshipNetwork({
     positions.clear();
     render();
   };
-  // The map narrows when the pane opens, with no window resize.
-  const canvasWidth = window.ResizeObserver
+  // The pane can resize the map without resizing the window.
+  const canvasResize = window.ResizeObserver
     ? new window.ResizeObserver(([entry]) => {
         // A signed-out page removes the canvas, which reports one last size.
-        if (snapshot && DRAWN_VIEWS.has(view) && entry?.target.isConnected && entry.target.clientWidth !== drawnWidth) render();
+        const canvas = entry?.target;
+        if (snapshot && DRAWN_VIEWS.has(view) && canvas?.isConnected
+          && (canvas.clientWidth !== drawnWidth || canvas.clientHeight !== drawnHeight)) render();
       })
     : null;
-  canvasWidth?.observe($("networkCanvas"));
+  canvasResize?.observe($("networkCanvas"));
   let expiryReadPending = false;
   const expiry = mountLocalTicker({ document, window, intervalMs: 1000, tick: () => {
     const expired = snapshot;
@@ -1004,7 +1045,7 @@ export function mountRelationshipNetwork({
       detail.close();
       intro.dispose();
       expiry.dispose();
-      canvasWidth?.disconnect();
+      canvasResize?.disconnect();
     },
   };
 }

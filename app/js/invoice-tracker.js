@@ -296,7 +296,6 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     if (open.hidden) open.removeAttribute('href');
     else open.href = `/deals?deal=${encodeURIComponent(row.deal_id)}`;
     paint(field('invoiceDetailStatus'), invoiceTag(row));
-    field('invoiceSent').textContent = invoiceDate(row.invoiceDay);
     field('invoiceDue').textContent = invoiceDate(row.due_on);
     field('invoiceAgeLabel').textContent = row.status === 'paid' ? 'Days to payment' : 'Days open';
     field('invoiceAge').textContent = row.age ?? '—';
@@ -314,7 +313,7 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     const reminder = detail.querySelector('#invoiceReminder');
     reminder.hidden = row.status !== 'unpaid';
     reminder.href = docHref(row, `Draft a payment reminder for ${subject}.`);
-    paint(field('invoiceTimeline'), ...[['Closed', row.closed_on], ['Payment received', row.received_on]]
+    paint(field('invoiceTimeline'), ...[['Deal closed', row.closed_on], ['Invoice sent', row.invoiceDay], ['Payment received', row.received_on]]
       .flatMap(([label, day]) => [element('dt', {}, label), element('dd', {}, day
         ? element('time', { datetime: day }, invoiceDate(day)) : '—')]));
 
@@ -564,9 +563,7 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
   const liveRefresh = mountLiveRefresh({ document, subscribe: subscribeLive, keys: ['invoices'], refresh });
   const auto = mountAutoRefresh({ document, window, refresh: liveRefresh.refresh, periodic: false });
   if (refreshButton) {
-    refreshButton.hidden = false;
-    refreshButton.classList.remove('v2-btn--ghost');
-    refreshButton.classList.add('v2-btn--quiet');
+    refreshButton.disabled = false;
     refreshButton.addEventListener('click', () => auto.refresh(), { signal: listening.signal });
   }
   paymentForm.addEventListener('submit',async event=>{

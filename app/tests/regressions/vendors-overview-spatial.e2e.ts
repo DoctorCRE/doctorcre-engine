@@ -109,7 +109,7 @@ function phoneFit(frameSelector: string) {
   // A phone row's link lays out as its row, so the row is the box a finger meets.
   const boxOf = (node: Element) => (node.matches(".record-row") ? (node.closest(".record-item") ?? node) : node);
   const controls = [
-    ...document.querySelectorAll("#directoryPhoneTabs button, #scopeSwitch button, #searchInput, #filterButton"),
+    ...document.querySelectorAll("#directoryTabs button, #scopeSwitch button, #searchInput, #filterButton"),
     ...(frame?.querySelectorAll("a, button, input") ?? []),
   ].filter((node) => node.checkVisibility());
   return {

@@ -45,7 +45,6 @@
 .rel-centre-choices .v2-menu-item { display: flex; align-items: center; gap: 6px; }
 .rel-centre-choices .v2-menu-item > span:first-of-type { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: start; }
 
-.rel-phone-views:empty { display: none; }
 .rel-notice:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); padding: var(--space-2) var(--space-5); }
 .rel-notice a { color: var(--accent-ink); }
 .rel-empty { padding: var(--space-4) var(--space-3); color: var(--fg-3); }
@@ -78,9 +77,12 @@
 
 .rel-glyph { flex: none; inline-size: 12px; block-size: 12px; fill: none; stroke: var(--fg-2); stroke-width: 1.5; stroke-linejoin: round; }
 .rel-glyph .rel-glyph-dot { fill: var(--fg-2); stroke: none; }
-.rel-line { flex: none; inline-size: 20px; block-size: 12px; fill: none; stroke: var(--fg-3); stroke-width: 1.5; }
+/* Each legend sample ends in the same arrowhead its link carries on the map. */
+.rel-line { flex: none; inline-size: 24px; block-size: 12px; fill: none; stroke: var(--fg-2); stroke-width: 1.5; }
 .rel-line[data-edge="referred"] { stroke-width: 3; }
 .rel-line[data-edge="can_introduce"] { stroke-dasharray: 4 3; }
+.rel-line[data-edge="introducer"] { stroke-dasharray: 2 4; }
+.rel-line .rel-line-head { fill: var(--fg-2); stroke: none; }
 
 /* Cards: the record's glyph, its name in up to two lines, then kind and territory. */
 .rel-node { cursor: pointer; outline: none; transition: opacity var(--duration-panel) var(--ease-out); }
@@ -102,14 +104,14 @@
 .rel-node-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); }
 
 /* Links: one quiet tone that still reads at 3:1 on the well; a referral is heavier and an offered introduction is dashed. */
-.rel-edge-halo { fill: none; stroke: var(--bg-app); stroke-width: 5; pointer-events: none; }
-.rel-edge { fill: none; stroke: var(--fg-3); stroke-width: 1.5; transition: stroke var(--duration-panel) var(--ease-out), opacity var(--duration-panel) var(--ease-out); }
+.rel-edge-halo { fill: none; stroke: var(--bg-app); stroke-width: 5; vector-effect: non-scaling-stroke; pointer-events: none; }
+.rel-edge { fill: none; stroke: var(--fg-2); stroke-width: 1.5; vector-effect: non-scaling-stroke; transition: stroke var(--duration-panel) var(--ease-out), opacity var(--duration-panel) var(--ease-out); }
 .rel-edge[data-edge="referred"] { stroke-width: 3; }
 .rel-edge[data-edge="can_introduce"] { stroke-dasharray: 6 4; }
 .rel-edge[data-edge="introducer"] { stroke-dasharray: 2 4; }
-.rel-arrow { fill: var(--fg-3); }
-.rel-arrow-active { fill: var(--fg-2); }
-.rel-edge.is-active { stroke: var(--fg-2); }
+.rel-arrow { fill: var(--fg-2); }
+.rel-arrow-active { fill: var(--fg-1); }
+.rel-edge.is-active { stroke: var(--fg-1); stroke-width: 2; }
 .rel-edge.is-active:not([data-edge="introducer"]) { marker-end: url(#relationshipArrowActive); }
 /* With a record selected, everything not linked to it steps back. */
 .rel-canvas svg[data-focused] .rel-node:not(.is-near) { opacity: .25; }
@@ -230,9 +232,12 @@ body.relationships-page > dialog.introduction-review {
 @media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
   .relationships-page #appMainSlot { padding: 0; }
   #networkPaneToggle, .rel-centre-label, #networkSummary, #appToolsSlot :is(#networkZoom, #networkChips) { display: none; }
-  .rel-phone-views { padding: var(--space-1) var(--space-3) var(--space-2); border-block-end: 1px solid var(--line-1); }
-  .rel-views { padding: 0; }
-  /* The views wait for their own row under the header; beside the shell's search they would push the page sideways. */
+  /* The views take the band's first line and Owner and Filter the second, as on Deals and Invoices. */
+  .relationships-page #appLayout > #appSheet { grid-template-rows: 52px auto minmax(0, 1fr) 24px; }
+  .relationships-page #appSheet .app-layout-tabbar { flex-wrap: wrap; row-gap: 0; }
+  .relationships-page :is(#appTabsSlot, #appToolsSlot) { flex-basis: 100%; }
+  .rel-views { flex: 1; padding: 0; }
+  /* Until the script moves them to the band, the views would push the header sideways beside the shell's search. */
   .rel-header > #networkViews { display: none; }
   .rel-views .v2-tab { flex: 1; padding-inline: var(--space-1); }
   #appToolsSlot > .rel-band { gap: var(--space-1); }

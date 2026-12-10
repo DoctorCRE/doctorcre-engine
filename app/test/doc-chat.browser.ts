@@ -1243,9 +1243,9 @@ test("Ask Doc opens inside the app shell with full-size targets on a phone", asy
     recentChats && heading && newChat && recentChats.x < heading.x && heading.x < newChat.x,
     "the top bar reads Recent chats, the chat's title, then New chat, matching Tab order",
   );
-  // The shell keeps the top bar's last 136px for its own search, create and account controls.
+  // New chat is the page's one add, so the shell keeps only the top bar's last 92px, for its search and account.
   assert.ok(
-    newChat && newChat.x + newChat.width <= 390 - 136 + 1,
+    newChat && newChat.x + newChat.width <= 390 - 92 + 1,
     `New chat ends before the shell's controls, at ${newChat && newChat.x + newChat.width}`,
   );
   // Recent chats, the title that renames the chat, and New chat.
@@ -3861,6 +3861,15 @@ test("Lead jobs share one Doc chat with independent answers, retry, and cancel",
   expiring.state = "failed";
   await live.notice(answeredTurn.id);
   await expect(rows.nth(2)).toContainText("Failed", { timeout: 2500 });
+  for (const [index, clip] of [
+    [0, "none"],
+    [1, "circle"],
+    [2, "polygon"],
+    [3, "none"],
+  ] as const) {
+    const state = rows.nth(index).locator(".doc-chat__job-state");
+    assert.ok((await state.evaluate((node) => getComputedStyle(node, "::before").clipPath)).startsWith(clip));
+  }
 
   const composer = page.getByRole("textbox", { name: "Question for Doc" });
   await composer.fill("Check ordinary chat");

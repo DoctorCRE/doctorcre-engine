@@ -29,7 +29,7 @@
 .directory-group { display: flex; flex: none; align-items: center; gap: var(--space-2); color: var(--fg-3); font-size: var(--font-size-small); white-space: nowrap; }
 /* The label is small; its segments read at the owner scope's size. */
 .directory-group > .v2-segmented { font-size: var(--font-size-body); }
-.directory-count { flex: none; margin: 0 0 0 auto; color: var(--fg-3); font-size: var(--font-size-small); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.directory-count { flex: none; margin: 0 0 0 auto; margin-inline-end: calc(var(--space-5) - var(--space-4)); color: var(--fg-3); font-size: var(--font-size-small); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .directory-count:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
 /* Filter: one popover of checkable choices under its button. */
@@ -179,10 +179,10 @@ body[data-directory-view="meetings"] :is(.result-column, .directory-band > :not(
 body:not([data-directory-view="meetings"]) .vendor-meetings-host { display: none; }
 /* Closing anniversaries reads its own table, so only the tabs stay above it: the empty bar and its row go. */
 body[data-directory-tab="anniversaries"] :is(.directory-band, #recordPaneToggle) { visibility: hidden; }
-body[data-directory-tab="anniversaries"] #appSheet > .app-layout-tabbar { display: none; }
-body[data-directory-tab="anniversaries"] #appLayout > #appSheet { grid-template-rows: var(--topbar-height) minmax(0, 1fr) 24px; }
+body[data-directory-tab="anniversaries"] #appSheet > .app-layout-tabbar:not(:has(#directoryTabs)) { display: none; }
+body[data-directory-tab="anniversaries"] #appLayout > #appSheet:not(:has(.app-layout-tabbar #directoryTabs)) { grid-template-rows: var(--topbar-height) minmax(0, 1fr) 24px; }
 
-/* A client tile's strip and words: open deals, past clients, then the rest. */
+/* A client tile's strip and words: open deals, past clients, then the rest; each word's mark repeats its segment's fill. */
 [data-client-stage="open_deal"] { --rel: var(--ok); }
 [data-client-stage="past_client"] { --rel: var(--info); }
 [data-client-stage="no_deal_yet"] { --rel: var(--fg-3); }
@@ -200,9 +200,8 @@ body:not([data-directory="vendors"]) #vendorTerritories { display: none; }
 .anniversary-state { display: grid; justify-items: start; gap: var(--space-2); padding: var(--space-3); }
 .anniversary-state p { margin: 0; }
 .anniversary-table { inline-size: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; }
-.anniversary-table th:nth-child(1) { inline-size: 30%; }
-.anniversary-table th:nth-child(2) { inline-size: 34%; }
-.anniversary-table th:nth-child(3) { inline-size: 22%; }
+.anniversary-table th:nth-child(3) { inline-size: 15rem; }
+.anniversary-table th:nth-child(4) { inline-size: 7.5rem; }
 .anniversary-table :is(th, td) { block-size: 36px; padding: 0 var(--space-3); text-align: start; vertical-align: middle; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .anniversary-table th { position: sticky; inset-block-start: 0; z-index: var(--z-sticky); block-size: 32px; background-color: var(--bg-sheet); color: var(--fg-3); font-size: var(--font-size-small); font-weight: var(--font-weight-regular); }
 .anniversary-table td { color: var(--fg-2); }
@@ -256,8 +255,7 @@ body:not([data-directory="vendors"]) #vendorTerritories { display: none; }
 .directory-select { display: grid; place-items: center; cursor: pointer; }
 .directory-select input { inline-size: 1rem; block-size: 1rem; margin: 0; cursor: inherit; }
 
-/* Phone: tabs above a grouped list of two-line rows, and a record in a bottom sheet. */
-#directoryPhoneTabs:empty { display: none; }
+/* Phone: the tabs lead the tab bar above the band, then a grouped list of two-line rows, and a record in a bottom sheet. */
 @media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
   .directory-page #appLayout > #appSheet:has(.directory-band) {
     min-block-size: calc(100dvh - var(--layout-bottom));
@@ -268,7 +266,14 @@ body:not([data-directory="vendors"]) #vendorTerritories { display: none; }
   html:has(> body.directory-page) { scroll-padding-block: calc(52px + 32px + var(--space-2)) calc(var(--layout-bottom) + var(--space-2)); }
   .directory-page #appToolsSlot { max-block-size: none; }
   #recordPaneToggle, #addRecord { display: none; }
-  body[data-directory-tab="anniversaries"].directory-page #appLayout > #appSheet:has(.directory-band) { grid-template-rows: 52px minmax(0, 1fr) 32px; }
+  /* The tabs take the bar's whole first line, all four whole in one row at 390px; the band's controls wrap below them.
+     A narrower phone slides the row, and the chosen tab is slid into view. */
+  .directory-page #appSheet > .app-layout-tabbar { flex-wrap: wrap; row-gap: 0; padding-block: var(--space-1); }
+  .directory-page #appSheet > .app-layout-tabbar > :is(#appTabsSlot, #appToolsSlot) { flex: 1 1 100%; max-block-size: none; }
+  .directory-page #appTabsSlot { padding-inline: 0; }
+  .directory-page #appTabsSlot > .directory-tabs { flex: 1; gap: 0; padding: 0; }
+  .directory-page #appTabsSlot .v2-tab { min-block-size: 44px; padding-inline: 6px; font-size: calc(var(--font-size-body) - 1px); }
+  body[data-directory-tab="anniversaries"].directory-page #appToolsSlot { display: none; }
   /* Owner and the count, then search and Filter, then Group by under its label; each control keeps one line. */
   .directory-page #appToolsSlot > .directory-band {
     display: grid;
@@ -279,16 +284,16 @@ body:not([data-directory="vendors"]) #vendorTerritories { display: none; }
   }
   #scopeSwitch { grid-row: 1; grid-column: 1; justify-self: start; max-inline-size: 100%; overflow-x: auto; scrollbar-width: none; }
   .directory-count { grid-row: 1; grid-column: 2; margin: 0; }
-  .directory-search { grid-row: 2; grid-column: 1; }
+  .directory-search { grid-row: 2; grid-column: 1; inline-size: 100%; }
+  /* The tiles have no Filter, so search runs the band's full width, flush with the cards below. */
+  body[data-directory-tab="tiles"] .directory-search { grid-column: 1 / -1; }
   #filterButton { grid-row: 2; grid-column: 2; }
   .directory-group { grid-row: 3; grid-column: 1 / -1; justify-self: start; }
   #vendorTerritories { grid-row: 4; grid-column: 1 / -1; }
   .directory-chips { grid-row: 5; grid-column: 1 / -1; }
-  .directory-page #appToolsSlot #searchInput { inline-size: 100%; block-size: 44px; }
+  .directory-page #appToolsSlot #searchInput { flex: 1; inline-size: 100%; max-inline-size: none; block-size: 44px; }
   :is(#scopeSwitch, #groupBy) .v2-segment, #filterButton, #vendorTerritoryPicker { min-block-size: 44px; padding-inline: var(--space-2); }
   :is(#filterMenu, #vendorTerritoryList) .v2-menu-item { min-block-size: 44px; }
-  #directoryPhoneTabs { display: flex; padding: var(--space-1) var(--space-4) var(--space-2); box-shadow: inset 0 -1px 0 var(--line-1); }
-  #directoryPhoneTabs .v2-tab { min-block-size: 44px; padding-inline: var(--space-2); }
   .business-shell { display: block; }
   .business-body { display: block; }
   #listRegion, .directory-anniversaries:not([hidden]), .anniversary-scroll { overflow: visible; padding-inline: var(--space-1); }
@@ -329,15 +334,17 @@ body:not([data-directory="vendors"]) #vendorTerritories { display: none; }
   #recordSheet .v2-pane-actions:not([hidden]) { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .anniversary-table, .anniversary-table tbody { display: block; }
   .anniversary-table thead { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  /* Two tight lines per anniversary, client then deal, each a full touch target; a 1px line between anniversaries. */
-  .anniversary-table tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--space-3); padding: 0 var(--space-3); box-shadow: inset 0 -1px 0 var(--line-1); }
+  .anniversary-table tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "client when" "deal deal"; column-gap: var(--space-3); padding: 0 var(--space-3) var(--space-2); box-shadow: inset 0 -1px 0 var(--line-1); }
   .anniversary-table td { block-size: auto; padding: 0; white-space: normal; }
   .anniversary-table td:nth-child(2), .anniversary-table td:nth-child(3) { font-size: var(--font-size-small); }
-  .anniversary-table td:nth-child(3) { grid-area: 2 / 2; padding-block-start: 2px; white-space: nowrap; }
-  .anniversary-table td:last-child { grid-area: 1 / 2; align-self: end; padding-block-end: 2px; font-size: var(--font-size-small); }
-  .anniversary-table td a { display: flex; min-block-size: var(--touch); }
-  .anniversary-table td:first-child a { align-items: flex-end; padding-block-end: 2px; }
-  .anniversary-table td:nth-child(2) a { align-items: flex-start; padding-block-start: 2px; }
+  .anniversary-table td:first-child { grid-area: client; }
+  .anniversary-table td:last-child { grid-area: when; align-self: start; padding-block-start: var(--space-3); white-space: nowrap; font-size: var(--font-size-small); line-height: calc(var(--font-size-body) * var(--line-height-body)); }
+  .anniversary-table td a { display: flex; align-items: flex-start; box-sizing: border-box; min-block-size: var(--touch); }
+  .anniversary-table td:first-child a { padding-block-start: var(--space-3); }
+  .anniversary-table td:nth-child(2) { grid-area: deal; }
+  .anniversary-table td:nth-child(2) a { padding-block: 2px calc(var(--line-height-small) + var(--space-1)); }
+  /* The date sits inside the deal link's tap zone. */
+  .anniversary-table td:nth-child(3) { grid-area: deal; align-self: end; pointer-events: none; color: var(--fg-3); white-space: nowrap; }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -143,8 +143,8 @@ function detail(dealId: string, phase: "site_selection" | "due_diligence") {
           kind: "critical_date",
           id: "critical:b",
           phase: null,
-          label: "Example lease end",
-          on: "2030-06-30",
+          label: "Example inspection deadline",
+          on: "2026-12-06",
           status: "open",
           at_risk: false,
         },
@@ -181,7 +181,7 @@ function detail(dealId: string, phase: "site_selection" | "due_diligence") {
       {
         kind: "email",
         activity_id: id(0xe501),
-        happened_at: "2026-12-04T15:00:00Z",
+        happened_at: "2026-12-05T15:00:00Z",
         sender: "avery@example.com",
         sender_name: "Sample Avery Agent",
         subject: "Example suite counter",
@@ -462,6 +462,29 @@ const overflow = (page: Page, { columns: withColumns = true } = {}) =>
     };
   }, withColumns);
 
+async function checkUrgency(page: Page) {
+  const overdue = page.locator(".dcc-date", { hasText: "Example inspection deadline" });
+  const soon = page.locator(".dcc-date", { hasText: "Example LOI expiry" });
+  await expect(overdue).toHaveAttribute("data-urgency", "overdue");
+  await expect(soon).toHaveAttribute("data-urgency", "soon");
+  for (const [date, prefix, token, shape] of [
+    [overdue, "Overdue", "--danger-ink", "polygon(50% 0%, 100% 50%"],
+    [soon, "Due soon", "--warn-ink", "polygon(50% 0%, 100% 100%"],
+  ] as const) {
+    await expect(date.locator(".sr-only")).toContainText(prefix);
+    const style = await date.locator(".dcc-date-rel").evaluate((node, token) => {
+      const expected = document.createElement("span");
+      expected.style.color = `var(${token})`;
+      node.append(expected);
+      const pair = [getComputedStyle(node).color, getComputedStyle(expected).color];
+      expected.remove();
+      return { pair, shape: getComputedStyle(node, "::before").clipPath };
+    }, token);
+    assert.equal(style.pair[0], style.pair[1]);
+    assert.ok(style.shape.replaceAll("0px", "0%").startsWith(shape), style.shape);
+  }
+}
+
 test("the Command Center fits a computer screen with no scroll on every phase", async (t) => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
@@ -477,6 +500,7 @@ test("the Command Center fits a computer screen with no scroll on every phase", 
         await t.test(`${width}x${height} ${theme} ${name}`, async (t) => {
           const { page, errors } = await openDeal(t, browser, dealId, { width, height, theme });
           assert.equal(await page.locator("html").getAttribute("data-theme"), theme);
+          if (width === 1440 && dealId === siteDeal) await checkUrgency(page);
           await page.screenshot({ path: `${shots}/${name}-${width}-${theme}.png` });
           const tabs = page.getByRole("tablist", { name: "Phases" }).getByRole("tab");
           assert.equal(await tabs.count(), 6);
@@ -548,12 +572,18 @@ test("on a phone the Command Center stacks in one column with no sideways scroll
         theme,
         touch: true,
       });
+      await checkUrgency(page);
       const [plan, rail] = await Promise.all([
         page.getByRole("region", { name: "Deal plan" }).boundingBox(),
         page.getByRole("complementary", { name: "Deal context" }).boundingBox(),
       ]);
       assert.ok(plan && rail);
       assert.ok(rail.y >= plan.y + plan.height - 1, "the context follows the plan");
+      const dates = await page.getByRole("region", { name: "Critical dates" }).boundingBox();
+      const track = await page.getByRole("tablist", { name: "Phases" }).boundingBox();
+      assert.ok(dates && track && dates.y < track.y, "critical dates come before the phase path");
+      const nextMove = page.locator(".dcc-step[data-state=active] .dcc-next dd");
+      assert.ok(await nextMove.evaluate((text) => text.scrollWidth <= text.clientWidth));
       assert.equal((await overflow(page)).horizontal, 0);
       await page.screenshot({ path: `${shots}/phone-${theme}.png`, fullPage: true });
       assert.deepEqual(errors, []);
@@ -564,6 +594,14 @@ test("a read without plan, people or offers still shows a calm Command Center", 
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const { page, errors } = await openDeal(t, browser, bareDeal, { width: 1280, height: 800 });
+  const stand = page.getByRole("region", { name: "Where we stand" });
+  const plan = page.getByRole("region", { name: "Deal plan" });
+  assert.equal(await page.getByRole("region", { name: "Critical dates" }).count(), 0);
+  assert.equal(
+    await stand.evaluate((element) => getComputedStyle(element).borderTopRightRadius),
+    await stand.evaluate((element) => getComputedStyle(element).borderTopLeftRadius),
+  );
+  assert.equal((await stand.boundingBox())?.width, (await plan.getByRole("tablist").boundingBox())?.width);
   await expect(page.getByText("No contacts recorded on this deal.")).toBeVisible();
   await expect(page.getByText("No properties linked yet")).toBeVisible();
   await expect(page.getByText("No emails, calls or notes yet.")).toBeVisible();
@@ -673,7 +711,32 @@ test("Where we stand is labelled shorthand with no phase paragraph and no visit 
     "Review the example landlord counter · Joe · due Dec 9",
   );
   await expect(stand.locator(".dcc-lines dd").nth(1)).toHaveText(
-    "The example landlord will hold rent if the build-out allowance comes down · Dec 4",
+    "The example landlord will hold rent if the build-out allowance comes down · Dec 5",
+  );
+  assert.ok((await stand.locator(".dcc-lines dd").nth(1).textContent())?.includes("Dec\u00A05"));
+  const active = page.locator(".dcc-phase[data-state=active]");
+  const meta = await active.locator(".dcc-phase-meta").textContent();
+  const [, done, total] = meta?.match(/(\d+) of (\d+)/) ?? [];
+  const bar = await active.locator(".dcc-phase-bar").evaluate((node) => ({
+    fill: parseFloat(getComputedStyle(node, "::before").width),
+    width: node.getBoundingClientRect().width,
+  }));
+  assert.ok(Math.abs(bar.fill - (bar.width * Number(done)) / Number(total)) <= 1, `bar matches ${meta}`);
+  const tint = () => active.evaluate((node) => getComputedStyle(node).backgroundColor);
+  const rest = await tint();
+  await active.hover();
+  await expect.poll(tint).not.toBe(rest);
+  const hover = await tint();
+  await page.mouse.down();
+  await expect.poll(tint).not.toBe(hover);
+  await page.mouse.move(0, 0);
+  await page.mouse.up();
+  const who = stand.locator(".dcc-next-who");
+  await expect(who.first()).toHaveText("Joe · due Dec 9");
+  assert.deepEqual(
+    await who.evaluateAll((nodes) => nodes.filter((node) => node.scrollWidth > node.clientWidth).length),
+    0,
+    "who and when are never cut off",
   );
   await expect(stand).not.toContainText(/phase/i);
   await expect(page.getByText("Since your last visit")).toHaveCount(0);
@@ -732,6 +795,15 @@ test("every property shows with live offers first, and contacts expand down in p
     "300 Example Court",
   ]);
   await expect(offers).not.toContainText("not shown");
+  const offer = offers.locator(".dcc-offer:is([data-tag=active], [data-tag=accepted])").first();
+  const outline = () => offer.evaluate((node) => getComputedStyle(node).outlineStyle);
+  assert.equal(await outline(), "none", "resting offer");
+  await offer.hover();
+  assert.equal(await outline(), "none", "hovered offer");
+  await page.mouse.down();
+  assert.equal(await outline(), "none", "pressed offer");
+  await page.mouse.move(0, 0);
+  await page.mouse.up();
 
   const contacts = page.getByRole("region", { name: "Deal contacts" });
   const quick = await page.getByRole("region", { name: "Quick actions" }).boundingBox();

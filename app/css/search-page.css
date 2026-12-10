@@ -45,6 +45,8 @@
 #searchChips .chip::after { content: attr(data-count) / ""; color: var(--fg-3); font-weight: var(--font-weight-regular); font-variant-numeric: tabular-nums; }
 #searchChips .chip[aria-pressed="true"] { background-color: var(--selected); box-shadow: inset 0 0 0 1px var(--ring); color: var(--fg-1); }
 #searchChips .chip[aria-pressed="false"] { color: var(--fg-3); }
+/* Every type on means no filter yet, so the pills rest quiet and the ring marks only a type someone chose. */
+#searchChips:not(:has(.chip[aria-pressed="false"])) .chip:not(:hover, :active, :focus-visible) { background-color: transparent; box-shadow: none; color: var(--fg-2); }
 #recentSearches { padding-inline: var(--space-4) var(--space-4); }
 #recentSearches .chip { max-inline-size: 24ch; }
 #recentSearches .chip span { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -131,12 +133,12 @@
 /* A row or button scrolled to the page end stops above the phone tab bar, never under it. */
 :root:has(#main.search-page) { scroll-padding-block-end: calc(var(--layout-bottom) + var(--space-2)); }
 
-/* Phone and small touch screens: the toolbar wraps the pills under the field, rows clear 44px, the pane is a sheet. */
+/* Phone and small touch screens: the pills slide under the field, rows clear 44px, the pane is a sheet. */
 @media (max-width: 1023px) {
   .search-toolbar { flex-wrap: wrap; padding: var(--space-2) var(--space-4); }
-  #searchForm { flex: 1 1 100%; }
-  /* The pills run to the screen's edge, so a pill past it reads as more to slide to, never as a cut border. */
-  #searchChips { flex: 1 1 100%; margin-inline: calc(-1 * var(--space-4)); padding-inline: var(--space-4); scroll-padding-inline: var(--space-4); }
+  #searchForm { flex: 1 1 0; order: 0; }
+  #searchCount { order: 1; padding-inline-start: 0; }
+  #searchChips { order: 2; flex: 1 1 100%; margin-inline: calc(-1 * var(--space-4)); padding-inline: var(--space-4); scroll-padding-inline: var(--space-4); font-size: var(--font-size-small); }
   .search-results { overflow: visible; padding-inline: var(--space-1); }
   .search-body, .search-body[data-pane] { grid-template-columns: minmax(0, 1fr); }
   .search-row { min-block-size: 56px; }
@@ -148,8 +150,6 @@
 }
 @media (pointer: coarse) {
   :is(.search-state, .search-deal-links) a { display: inline-flex; align-items: center; min-inline-size: var(--touch); min-block-size: var(--touch); }
-  /* Inline text flow preserves spaces around <mark> highlights while still giving a 44px touch target. */
-  .search-row h3 a { display: block; box-sizing: border-box; min-block-size: var(--touch); padding-block: 10px; }
   :is(#searchChips, #recentSearches, #savedViewList) .chip { justify-content: center; }
   .search-pane .v2-pane-band .v2-btn { min-block-size: 44px; }
 }

@@ -8,7 +8,7 @@ import type {
   NextDealTimeline,
 } from "../../../shared/deals.ts";
 import { disclosureChevron } from "./deal-path.ts";
-import { type Child as DomChild, dom } from "./dom.ts";
+import { type Child as DomChild, dom, revealHorizontalChild } from "./dom.ts";
 import { buildDocQuoteHref, type EmailQuoteSelection, extractEmailQuote } from "./home/email-quote.ts";
 import type { EmailThread } from "./home/email-thread.ts";
 import { mapConversationParagraphs, sourceExcerptText } from "./home/source-excerpt.ts";
@@ -541,6 +541,7 @@ export function showActivityFilter(root: ParentNode, filter: string): string {
     const selected = chip.dataset.activityFilter === chosen;
     chip.setAttribute("aria-pressed", String(selected));
     if (close && selected) chip.focus({ preventScroll: true });
+    if (selected && chip.parentElement) revealHorizontalChild(chip.parentElement, chip);
   }
   for (const row of root.querySelectorAll<HTMLElement>("[data-activity-kind]")) {
     row.hidden = row.dataset.activityKind !== chosen;

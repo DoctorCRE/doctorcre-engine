@@ -1,7 +1,7 @@
 import { words } from "./knowledge-values.tsx";
 import { centralDay, centralTime, platformLabels, type QueuePost } from "./marketing.tsx";
 import { calendarDays } from "./marketing-calendar-model.ts";
-import { BadgeView, statusBadge, Thumbnail } from "./marketing-review.tsx";
+import { BadgeView, captionOf, isImage, statusBadge, Thumbnail } from "./marketing-review.tsx";
 
 const weekday = new Intl.DateTimeFormat("en-US", { weekday: "short", timeZone: "UTC" });
 
@@ -59,6 +59,11 @@ export function Calendar({
                           <span>{platformLabels[post.platform] ?? words(post.platform)}</span>{" "}
                           <span className="marketing-time">{centralTime(post.scheduled_at)}</span>
                         </span>
+                        {!post.media.some(isImage) && (
+                          <span className="marketing-tile-words" aria-hidden="true">
+                            {captionOf(post)}
+                          </span>
+                        )}
                         {allPartners && <span className="marketing-owner">{post.owner.name}</span>}
                         <span className="v2-card-meta">
                           <BadgeView badge={statusBadge(post)} />

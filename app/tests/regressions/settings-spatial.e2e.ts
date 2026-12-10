@@ -329,8 +329,7 @@ function settingsFit(browser: Browser) {
       region: { width: slot?.clientWidth ?? 0, centre: region.left + (slot?.clientWidth ?? 0) / 2 },
       titleLeft: title.left,
       column: { width: column.width, left: column.left, centre: column.left + column.width / 2 },
-      bandLinks: [...document.querySelectorAll("#appTabsSlot .settings-nav a")].filter((node) => node.checkVisibility())
-        .length,
+      bandLinks: [...document.querySelectorAll(".settings-nav a")].filter((node) => node.checkVisibility()).length,
       // Sections are divided by full-width 1px hairlines, never a heavier or coloured edge.
       hairlines: shown(".settings-group, .card")
         .map((node) => getComputedStyle(node))

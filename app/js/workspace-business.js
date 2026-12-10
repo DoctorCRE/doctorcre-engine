@@ -494,6 +494,18 @@ function renderTabs() {
   if (sameChildren(dom.tabs, content)) return;
   dom.tabs.replaceChildren(content);
   if (focused >= 0) focusWithoutScrolling(dom.tabs.children[Math.min(focused, dom.tabs.children.length - 1)]);
+  showPressedTab();
+}
+
+/** A phone's tab row slides sideways; it slides only far enough that the chosen tab shows whole, and the page never moves. */
+function showPressedTab() {
+  const pressed = dom.tabs.querySelector('[aria-pressed="true"]');
+  if (!phoneWidth.matches || !pressed) return;
+  for (const strip of [dom.tabs, dom.tabs.parentElement]) {
+    const edge = pressed.getBoundingClientRect(), shown = strip.getBoundingClientRect();
+    if (edge.right > shown.right) strip.scrollLeft += edge.right - shown.right;
+    else if (edge.left < shown.left) strip.scrollLeft -= shown.left - edge.left;
+  }
 }
 
 function renderChips() {
@@ -1199,7 +1211,15 @@ const tilesPlace = () => ({ ...defaultQuery(view.dataset), scope: view.query.sco
 const stageOrder = Object.keys(RELATIONSHIP_WORDS);
 const clientStages = Object.keys(CLIENT_STAGE_WORDS);
 
-/** A tile's mix: a proportional strip for the eye, then each part's count in words. */
+// A client stage's mark, drawn like a vendor's relationship mark so each word matches its strip segment by shape too.
+const CLIENT_STAGE_MARKS = {
+  open_deal: () => svg("circle", { cx: 6, cy: 6, r: 5.4, fill: "currentColor" }),
+  past_client: () => svg("rect", { x: 1.2, y: 1.2, width: 9.6, height: 9.6, rx: 1.6, fill: "currentColor" }),
+  no_deal_yet: () => svg("circle", { cx: 6, cy: 6, r: 4.7, fill: "none", stroke: "currentColor", "stroke-width": 1.4, "stroke-dasharray": "2.2 2.2" }),
+};
+const clientStageShape = key => svg("svg", { "class": "rel-shape", "viewBox": "0 0 12 12", "aria-hidden": "true" }, CLIENT_STAGE_MARKS[key]());
+
+/** A tile's mix: a proportional strip for the eye, then each part's shape and count in words. */
 function tileMixHtml(tile) {
   const vendors = view.dataset === "vendors";
   const counts = vendors ? tile.relationship : tile.mix;
@@ -1209,7 +1229,7 @@ function tileMixHtml(tile) {
     el("span", { "class": "vendor-tile-strip", "aria-hidden": "true" },
       parts.map((key) => el("span", { [kind]: key, "data-share": counts[key] }))),
     el("ul", { "class": "vendor-tile-mix", "aria-label": "By stage" }, parts.map((key) =>
-      el("li", { [kind]: key }, vendors ? relationshipShape(key) : "", el("span", { "class": "vendor-tile-n" }, counts[key]), " ",
+      el("li", { [kind]: key }, vendors ? relationshipShape(key) : clientStageShape(key), el("span", { "class": "vendor-tile-n" }, counts[key]), " ",
         vendors ? RELATIONSHIP_WORDS[key] : CLIENT_STAGE_WORDS[key]))),
   ];
 }
@@ -1318,11 +1338,23 @@ function renderScope() {
   if (focus) focusWithoutScrolling(dom.vendorScope.querySelector(focus) ?? dom.vendorScope.querySelector("#vendorScopeTitle"));
 }
 
-// Closing anniversaries is its own read and table, mounted once into its tab.
+// Closing anniversaries is its own read and table, mounted once into its tab. The footer says when its rows last
+// settled, since the shared list read that usually stamps it never runs here.
 let anniversariesMounted = false;
+let anniversariesFreshness = "Checking…";
 function mountAnniversaries() {
+  dom.observedAt.textContent = anniversariesFreshness;
   if (anniversariesMounted) return;
   anniversariesMounted = true;
+  let reading = true;
+  new MutationObserver(() => {
+    const busy = dom.anniversaries.querySelector(".anniversary-body")?.getAttribute("aria-busy");
+    if (busy === "true") reading = true;
+    if (busy !== "false" || !reading) return;
+    reading = false;
+    anniversariesFreshness = dom.anniversaries.querySelector('[role="alert"]') ? "" : updatedLabel(new Date().toISOString(), BUSINESS_TIME_ZONE);
+    if (document.body.dataset.directoryTab === "anniversaries") dom.observedAt.textContent = anniversariesFreshness;
+  }).observe(dom.anniversaries, { subtree: true, childList: true, attributes: true, attributeFilter: ["aria-busy"] });
   import("./ui-client-anniversaries.generated.js").then(({ mountClientAnniversaries }) => mountClientAnniversaries(dom.anniversaries),
     (error) => { anniversariesMounted = false; reportDirectoryFailure("open closing anniversaries", error); });
 }
@@ -2596,8 +2628,11 @@ function start() {
     renderControls();
     if (view.recordId) { renderRecordPanel(); void loadRole(view.recordId); }
   });
-  // A phone has no room for the tabs beside the title, so they take their own row above the list.
-  const placeTabs = () => (phoneWidth.matches ? document.querySelector("#directoryPhoneTabs") : dom.paneToggle.parentElement).prepend(dom.tabs);
+  // A phone has no room for the tabs beside the title, so they lead the shell's tab bar, above owner and search, as on Deals.
+  const placeTabs = () => {
+    (phoneWidth.matches ? document.querySelector("#appTabsSlot") : dom.paneToggle.parentElement).prepend(dom.tabs);
+    showPressedTab();
+  };
   phoneWidth.addEventListener("change", placeTabs);
   placeTabs();
   dom.paneToggle.replaceChildren(icon("pane"));

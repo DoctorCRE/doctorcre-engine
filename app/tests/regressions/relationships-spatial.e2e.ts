@@ -391,7 +391,7 @@ function relationshipContrast(browser: Browser) {
     const dialog = [...document.querySelectorAll("dialog[open]")].at(-1);
     const roots = dialog
       ? [dialog]
-      : ["main", "appActionsSlot", "appToolsSlot", "appFreshnessSlot", "appStatusFacts"].map((id) =>
+      : ["main", "appActionsSlot", "appTabsSlot", "appToolsSlot", "appFreshnessSlot", "appStatusFacts"].map((id) =>
           document.getElementById(id),
         );
     const pick = (selector: string) =>
@@ -505,7 +505,7 @@ function targets(browser: Browser, scope?: string) {
         ? [...root.querySelectorAll("button, a, input, select, textarea, summary")]
         : [
             ...document.querySelectorAll(
-              "#appActionsSlot :is(button, a), #appToolsSlot :is(button, a, input, select), #main :is(button, a, input, select, textarea, summary, [tabindex='0'])",
+              ":is(#appActionsSlot, #appTabsSlot) :is(button, a), #appToolsSlot :is(button, a, input, select), #main :is(button, a, input, select, textarea, summary, [tabindex='0'])",
             ),
           ]
     )

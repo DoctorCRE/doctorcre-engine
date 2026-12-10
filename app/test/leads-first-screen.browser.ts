@@ -333,6 +333,9 @@ test("Leads becomes a grouped list with large targets at 390x844", async (t) => 
   assert.ok(layout.groups.length >= 5, `leads are grouped by stage: ${detail}`);
   assert.ok(layout.firstRow < 844, `a lead shows on the first screen: ${detail}`);
   assert.deepEqual(layout.small, [], `every control is a whole 44px target: ${detail}`);
+  const quiet = await page.locator("#quietFilter").boundingBox();
+  const count = await page.locator("#leadCount").boundingBox();
+  assert.ok(quiet && count && quiet.x + quiet.width + 24 <= count.x, "the quiet filter has room beside the count");
   await page.locator("#leadBoard .lead-row .lead-open").first().click();
   const sheet = await page.locator("#leadDetail").evaluate((dialog) => ({
     modal: dialog.matches(":modal"),

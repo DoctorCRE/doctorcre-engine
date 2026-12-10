@@ -448,17 +448,19 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     );
   }
   // A phone, List and a chosen stage show one grouped list; each row opens the lead, and Claim stays beside it.
+  // As on a card, an unclaimed lead shows Claim or the Unclaimed tag, never both.
   function row(lead, stage) {
     const selected = lead.id === state.selectedId;
     const source = leadSource(lead);
+    const claim = stage === LANE_STAGES[0][0] ? claimButton(el, lead) : "";
     return el("li", { "class": "lead-row", "data-lead-id": lead.id, "data-shortcut-card": "" },
       el("button", { "type": "button", "class": `v2-row lead-open${selected ? " is-selected" : ""}`, "data-open": lead.id, "data-shortcut-open": "", "aria-pressed": selected,
         "aria-labelledby": `lead-name-${lead.id}`, "aria-describedby": `lead-meta-${lead.id}` },
         el("span", { "class": "v2-row-title", "id": `lead-name-${lead.id}`, "data-lead-name": "" }, leadTitle(lead)),
-        el("span", { "class": "v2-row-meta", "id": `lead-meta-${lead.id}` }, lead.owner ? el("span", { "class": "lead-owner-name" }, ownerName(lead.owner)) : unclaimedTag(), leadStatus(lead), source ? el("span", { "class": "lead-source" }, source) : ""),
+        el("span", { "class": "v2-row-meta", "id": `lead-meta-${lead.id}` }, lead.owner ? el("span", { "class": "lead-owner-name" }, ownerName(lead.owner)) : claim ? "" : unclaimedTag(), leadStatus(lead), source ? el("span", { "class": "lead-source" }, source) : ""),
       ),
       selectionControl(lead),
-      stage === LANE_STAGES[0][0] ? claimButton(el, lead) : "",
+      claim,
     );
   }
   function focusIdentity(node) {

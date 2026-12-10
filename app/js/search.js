@@ -1,4 +1,5 @@
 import { domElements, domChildren as childNodes } from "./navigation.js";
+import { revealHorizontalChild } from "./ui-dom.generated.js";
 import { withoutRecordCodes } from "./visual-system.js";
 import { privateSession, sessionFetch } from './private-session.js';
 import { selectDocRecord, setDocFilters } from './doc-context.js';
@@ -195,7 +196,10 @@ function renderChips(groups) {
       ),
     ),
   );
-  if (focusKey) [...bar.querySelectorAll("[data-chip]")].find(node => node.dataset.chip === focusKey)?.focus();
+  const focused = focusKey ? [...bar.querySelectorAll("[data-chip]")].find(node => node.dataset.chip === focusKey) : null;
+  focused?.focus({ preventScroll: true });
+  const pressed = focused?.matches('[aria-pressed="true"]') ? focused : bar.querySelector('[aria-pressed="true"]');
+  revealHorizontalChild(bar, pressed, 16);
 }
 
 let recentSearchesObserver = null;

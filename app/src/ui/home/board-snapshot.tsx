@@ -55,7 +55,7 @@ export function BoardSnapshot({
           {status}
         </p>
       ) : (
-        <div className="home-snapshot-counts" data-size={counts.length}>
+        <div className="home-snapshot-counts">
           {counts.map(([label, count, destination]) => (
             <a key={label} href={destination} className="v2-row home-snapshot-count">
               <strong>{count}</strong> <span>{label}</span>

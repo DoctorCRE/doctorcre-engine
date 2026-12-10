@@ -9,7 +9,7 @@ import { mountLiveRefresh as subscribeLive } from "./ui-live-channel.generated.j
 import { icon, pane, popover, sheet, tag } from "./ui-primitives.generated.js";
 import { TOUCH_LAYOUT } from "./touch-layout.js";
 import {
-  addDays, calendarHref, calendarLayout, calendarPhase, entriesByDay, entryWhen, isPast, localToday, ownerNames,
+  addDays, calendarHref, calendarLayout, calendarPhase, chipLines, entriesByDay, entryWhen, isPast, localToday, ownerNames,
   parseCalendarState, readCalendar, readMeetings, recordsFor, settleOpenDay, shortDay, shownEntries, stepAnchor, UNDATED, visibleRange,
 } from "./calendar-model.js";
 
@@ -43,8 +43,10 @@ const view = {
   result: { status: "loading" },
   meetings: { range: null, status: "off", entries: [], notes: [] },
   meetingSequence: 0,
-  /** How many chips a day holds under its date, measured from the grid; "N more" sits beside the date. */
-  fit: MONTH_CHIPS,
+  /** How many chip rows a day holds under its date, measured from the grid; "N more" sits beside the date. */
+  room: MONTH_CHIPS,
+  roomPx: 0,
+  chipLine: 16,
   byDay: new Map(),
   sequence: 0,
   refreshFailed: false,
@@ -112,8 +114,11 @@ function entryChip(entry) {
   );
 }
 
+/** A month day shows at most three chips; a week day shows as many as its room holds. */
+const chipLimit = () => view.state.view === "month" ? Math.min(MONTH_CHIPS, view.room) : view.room;
+
 function chipsFor(rows) {
-  const shown = PHONE.matches ? rows : rows.slice(0, view.fit);
+  const shown = PHONE.matches ? rows : rows.slice(0, chipLimit());
   return { shown, more: rows.length - shown.length };
 }
 
@@ -133,11 +138,12 @@ function dayCell(cell) {
   const { shown, more } = chipsFor(rows);
   const selected = cell.day === selectedDay();
   const readable = formatCalendarDate(cell.day);
+  const lines = PHONE.matches || !shown.length ? 1 : chipLines(shown.length, view.roomPx, view.chipLine);
   const label = [readable, isToday ? "today" : "", rows.length ? eventCount(rows.length) : "no events"].filter(Boolean).join(", ");
   return el("div", { "class": "cal-day", "role": "gridcell", "data-day": cell.day, "data-out-month": "false", "aria-selected": String(selected) },
     el("button", {
       "class": `cal-day-open v2-day${selected ? " is-selected" : ""}`, "type": "button", "data-select-day": cell.day,
-      "tabindex": selected ? 0 : -1, "aria-label": label, "aria-controls": "calPaneHost",
+      "tabindex": selected ? 0 : -1, "aria-label": label, "aria-controls": "calPaneHost", "data-lines": lines > 1 ? String(lines) : null,
     },
     el("span", { "class": "cal-day-head", "aria-hidden": "true" },
       el("span", { "class": "cal-day-weekday" }, weekdayOf(cell.day)), number,
@@ -314,6 +320,13 @@ function withActions(container, day, { meeting = false, entry = null } = {}) {
   return container;
 }
 
+/** The docked pane names the day and its count beside Close, so no header row holds the close button alone. */
+function headInBand(panel) {
+  const title = panel.querySelector(".v2-pane-body .v2-pane-title");
+  const count = panel.querySelector(".v2-pane-body .v2-pane-eyebrow");
+  if (title && count) panel.querySelector(".v2-pane-band")?.prepend(el("div", { "class": "cal-pane-heading" }, title, count));
+}
+
 /** The docked pane follows the chosen day; a narrow screen uses the sheet instead. */
 function paintPane() {
   const host = $("calPaneHost");
@@ -327,6 +340,7 @@ function paintPane() {
   const focused = host.contains(document.activeElement) ? focusAddress(document.activeElement) : null;
   const panel = withActions(pane({ record: dayRecord(day), docTab: false, onClose: closePane }), day);
   panel.id = "dayPanel";
+  headInBand(panel);
   host.replaceChildren(panel);
   if (focused) document.querySelector(focused)?.focus({ preventScroll: true });
 }
@@ -450,9 +464,8 @@ function render() {
   else if (failed) grid.replaceChildren();
   else {
     paintGrid(layout);
-    // The fit depends on the rows just painted: a week holds more than a month, a six-week month less than five.
-    const fit = measureFit();
-    if (fit !== view.fit) { view.fit = fit; paintGrid(layout); }
+    // The room depends on the rows just painted: a week holds more than a month, a six-week month less than five.
+    if (measureRoom()) paintGrid(layout);
   }
   paintPane();
   // A closed sheet's close event lands a task later; repainting it before then would reopen it.
@@ -602,8 +615,7 @@ function wire() {
   PHONE.addEventListener("change", render);
   new ResizeObserver(() => {
     if (view.state.view === "list") return;
-    const fit = measureFit();
-    if (fit !== view.fit) { view.fit = fit; render(); }
+    if (measureRoom()) render();
   }).observe($("calGrid"));
   $("calNotices").addEventListener("click", event => {
     if (event.target.closest("#calRetry")) refreshCalendar();
@@ -638,14 +650,17 @@ function wire() {
 }
 
 /** Whole chips a day holds under its date: at most three in a month, as many as fit in a week. */
-function measureFit() {
+function measureRoom() {
   const cell = $("calGrid").querySelector(".cal-day-open");
-  if (!cell || PHONE.matches) return view.fit;
+  if (!cell || PHONE.matches) return false;
   const style = getComputedStyle(cell);
   const gap = parseFloat(style.rowGap);
-  const room = cell.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom) - cell.querySelector(".cal-day-head").offsetHeight;
-  const fit = Math.max(0, Math.floor(room / (parseFloat(style.getPropertyValue("--cal-chip")) + gap)));
-  return view.state.view === "month" ? Math.min(MONTH_CHIPS, fit) : fit;
+  const roomPx = cell.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom) - cell.querySelector(".cal-day-head").offsetHeight;
+  const chipLine = parseFloat(style.lineHeight);
+  const room = Math.max(0, Math.floor(roomPx / (parseFloat(style.getPropertyValue("--cal-chip")) + gap)));
+  const changed = room !== view.room || roomPx !== view.roomPx || chipLine !== view.chipLine;
+  Object.assign(view, { room, roomPx, chipLine });
+  return changed;
 }
 
 const sameRange = (a, b) => a?.from === b.from && a?.to === b.to;

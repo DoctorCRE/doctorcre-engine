@@ -244,6 +244,18 @@ test("Engine Settings shows Sign-ins alongside the opening-page preference", asy
         );
         const response = await page.goto(`${server.origin}/settings?mode=live`);
         assert.equal(response?.status(), 200);
+        const panes = page.locator(".settings-panes");
+        await panes.waitFor();
+        const alignment = await panes.evaluate((node) => {
+          const { left, right } = node.getBoundingClientRect();
+          const sheet = document.querySelector("#appSheet")?.getBoundingClientRect() ?? new DOMRect();
+          return {
+            imbalance: Math.abs(left - sheet.left - (sheet.right - right)),
+            overflow: document.documentElement.scrollWidth - innerWidth,
+          };
+        });
+        assert.equal(alignment.overflow, 0);
+        if (width === 1440) assert.ok(alignment.imbalance <= 2, JSON.stringify(alignment));
         const openingPage = page.getByRole("combobox", { name: "Open on", exact: true });
         await openingPage.selectOption("/calendar");
         await page.reload();
@@ -360,7 +372,8 @@ test("Settings turns off single-key shortcuts and keeps command shortcuts active
   assert.equal(await setting.isChecked(), true);
   const addControls = () =>
     page.evaluate(() => {
-      const toolbar = document.getElementById("appToolsSlot");
+      // Settings draws its controls on the title's row; it has no band below it.
+      const toolbar = document.getElementById("appActionsSlot");
       for (const [name, hook] of [
         ["filter", "data-shortcut-filter"],
         ["pane", "data-pane-toggle"],
@@ -379,14 +392,14 @@ test("Settings turns off single-key shortcuts and keeps command shortcuts active
     });
   await addControls();
   for (const key of ["f", "Space", "e"]) await page.keyboard.press(key);
-  assert.equal(await page.locator('#appToolsSlot [data-invoked="true"]').count(), 3);
+  assert.equal(await page.locator('#appActionsSlot [data-invoked="true"]').count(), 3);
 
   await setting.uncheck();
   await page.reload();
   assert.equal(await setting.isChecked(), false);
   await addControls();
   for (const key of ["f", "Space", "e", "?"]) await page.keyboard.press(key);
-  assert.equal(await page.locator('#appToolsSlot [data-invoked="true"]').count(), 0);
+  assert.equal(await page.locator('#appActionsSlot [data-invoked="true"]').count(), 0);
   assert.equal(await page.getByRole("dialog", { name: "Keyboard shortcuts" }).isVisible(), false);
   await page.keyboard.press("ControlOrMeta+K");
   await page.getByRole("dialog", { name: "Quick switcher" }).waitFor();

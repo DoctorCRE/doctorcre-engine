@@ -420,6 +420,58 @@ test("groups fold from where they start and the fold is remembered on the device
   assert.ok((await rows("neg")).includes("loi"));
 });
 
+test("a folded deal row shows named date diamonds without overlapping the signing mark", async (t) => {
+  const { page, mount } = await open(t, { mountChart: false });
+  const group: TimelineGroup = {
+    id: "folded-deal",
+    name: "Example deal",
+    bar: phaseBar("closing", "2026-12-01", "2026-12-31"),
+    signing: { day: "2026-12-27", recorded: false },
+    startsFolded: true,
+    rows: [
+      dateRow("walk", "closing", "Final walk", "2026-12-08", "confirmed", "Dec 8"),
+      dateRow("notice", "closing", "Notice deadline", "2026-12-25", "confirmed", "Dec 25"),
+    ],
+  };
+  await mount({ ...CHART, from: "2026-12-01", to: "2027-01-01", groups: [group], links: [] });
+  const marks = page.locator(".timeline-group-date");
+  assert.deepEqual(await marks.evaluateAll((nodes) => nodes.map((node) => node.getAttribute("title"))), [
+    "Final walk · Dec 8",
+    "Notice deadline · Dec 25",
+  ]);
+  const label = marks.first().locator(".timeline-group-date-label");
+  assert.equal(await label.isVisible(), true);
+  assert.equal(await marks.last().locator(".timeline-group-date-label").count(), 0);
+  const [name, signing] = await Promise.all([box(label), box(page.locator(".timeline-group-signing"))]);
+  assert.ok(name.x + name.width <= signing.x);
+  const colors = await marks
+    .first()
+    .locator(".timeline-glyph-diamond")
+    .evaluate((node) => {
+      const style = getComputedStyle(node);
+      const token = document.createElement("span");
+      token.style.color = "var(--fg-1)";
+      token.style.backgroundColor = "var(--bg-sheet)";
+      node.append(token);
+      const reference = getComputedStyle(token);
+      return {
+        diamond: style.backgroundColor === reference.color,
+        halo: style.boxShadow.includes(reference.backgroundColor),
+      };
+    });
+  assert.deepEqual(colors, { diamond: true, halo: true });
+  const signingDate = page.locator(".timeline-signing-date");
+  assert.equal(await signingDate.isVisible(), true);
+  await page.locator("#host").evaluate((host, signingX) => {
+    host.style.width = `${Math.ceil(signingX) + 36}px`;
+    window.dispatchEvent(new Event("resize"));
+  }, signing.x);
+  assert.equal(await marks.last().isVisible(), true, "the critical-date diamond stays on the phase bar");
+  assert.equal(await signingDate.isVisible(), false, "the signing label gives way when its other side has a diamond");
+  await page.getByRole("button", { name: "Example deal" }).click();
+  assert.equal(await marks.count(), 0);
+});
+
 test("no date label sits under the Today pill at any zoom", async (t) => {
   const { page } = await open(t);
   for (const name of ["Day", "Week", "Month"]) {

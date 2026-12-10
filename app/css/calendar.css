@@ -88,10 +88,19 @@
   border-block-start: 1px solid var(--line-1);
 }
 .cal-day + .cal-day { border-inline-start: 1px solid var(--line-1); }
-/* Days from the months either side sit on the ground colour in tertiary ink, so the shown month reads first. */
-.cal-day[data-out-month="true"] { padding: 4px 6px; background-color: var(--bg-app); }
+/*
+ * Three grounds tell days apart in either theme: the shown month on the raised card colour, the months either side
+ * recessed a step below the sheet in quieter ink, and the chosen day lifted to the overlay colour inside its ring.
+ */
+.cal-grid { --cal-out-month: var(--bg-app); --cal-out-month-ink: var(--fg-3); }
+/* Light's recessed fill is darker than its ground, so the date there takes secondary ink to keep 4.5:1. */
+:root[data-theme="light"] .cal-grid { --cal-out-month: color-mix(in srgb, var(--bg-app) 88%, var(--fg-4)); --cal-out-month-ink: var(--fg-2); }
+.cal-day[data-out-month="false"] { background-color: var(--bg-raised); }
+.cal-day[data-out-month="true"] { padding: 4px 6px; background-color: var(--cal-out-month); }
+.cal-day-open.v2-day.is-selected { background-color: var(--bg-overlay); }
 .cal-day-open.v2-day {
   --cal-chip: 20px;
+  line-height: var(--line-height-small);
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -115,17 +124,17 @@
 }
 .cal-strip-day .cal-day-num:not([data-today="true"]) { color: var(--fg-1); }
 .cal-day-num[data-today="true"] { background-color: var(--accent-mark); color: var(--on-accent); }
-.cal-day[data-out-month="true"] .cal-day-num { color: var(--fg-3); font-weight: var(--font-weight-regular); }
+.cal-day[data-out-month="true"] .cal-day-num { color: var(--cal-out-month-ink); font-weight: var(--font-weight-regular); }
 .cal-chips { display: flex; flex-direction: column; gap: 2px; min-inline-size: 0; }
 
 /* A chip is title first in neutral text: critical dates on the warning tint, proposals in a dashed outline, the past in secondary text. */
 .cal-chip {
   display: flex;
   align-items: center;
-  gap: var(--space-1);
+  gap: 4px;
   block-size: var(--cal-chip);
   min-inline-size: 0;
-  padding-inline: 6px;
+  padding-inline: 4px;
   border-radius: var(--radius-1);
   background-color: var(--fill);
   color: var(--fg-1);
@@ -137,9 +146,17 @@
 .cal-chip[data-past="true"] { background-color: transparent; color: var(--fg-2); }
 .cal-chip-label { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cal-chip-time { flex: none; color: var(--fg-2); white-space: nowrap; }
-.cal-glyph { flex: none; inline-size: 8px; block-size: 8px; background-color: currentColor; clip-path: circle(50%); }
+.cal-glyph { flex: none; inline-size: 6px; block-size: 6px; background-color: currentColor; clip-path: circle(50%); }
 .cal-glyph[data-kind="date"] { clip-path: polygon(50% 0, 100% 100%, 0 100%); }
 .cal-glyph[data-kind="tour"] { clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); }
+.cal-day-open[data-lines] .cal-chip { block-size: auto; min-block-size: var(--cal-chip); align-items: flex-start; padding-block: 1px; }
+.cal-day-open[data-lines] .cal-glyph { margin-block-start: 5px; }
+.cal-day-open[data-lines] .cal-chip-label { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: break-word; word-break: normal; hyphens: auto; }
+.cal-day-open[data-lines="3"] .cal-chip-label { -webkit-line-clamp: 3; }
+.cal-day-open[data-lines="4"] .cal-chip-label { -webkit-line-clamp: 4; }
+@container (min-width: 881px) {
+  .cal-day-open[data-lines] .cal-chip-time { display: block; }
+}
 .cal-more {
   margin-inline-start: auto;
   padding-inline-end: var(--space-1);
@@ -149,16 +166,16 @@
   font-size: var(--font-size-small);
   line-height: var(--line-height-small);
 }
-/* A narrow month gives the title the width: the time goes first, then the chip's spacing. The glyph stays, since its shape tells kinds apart without color. */
+/* A narrow month gives a one-line title the width: the time goes first, then the chip's padding. The glyph stays, since its shape tells kinds apart without color. */
 @container (max-width: 880px) {
   .cal-chip-time { display: none; }
-  .cal-chip { gap: 2px; padding-inline: var(--space-1); }
+  .cal-chip { gap: 2px; padding-inline: 2px; }
 }
 @container (max-width: 700px) {
   .cal-more-word { display: none; }
   .cal-more::before { content: "+"; }
   .cal-day-open.v2-day { padding-inline: 2px; }
-  .cal-chip { padding-inline: 3px; }
+  .cal-chip { gap: var(--space-1); padding-inline: 3px; }
 }
 
 /* List: the week's seven dates over its agenda. */
@@ -205,13 +222,17 @@
 .cal-agenda-empty { margin: 0; padding: var(--space-2) var(--space-3); color: var(--fg-3); }
 
 /* The pane and the sheet: the day's events in full. */
-.cal-day-entries { display: grid; gap: var(--space-4); }
+.cal-day-entries { display: grid; gap: var(--space-5); }
 .cal-day-entry { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: var(--space-3); }
+.cal-day-entry .cal-agenda-time, .cal-day-entry > :first-child { font-variant-numeric: tabular-nums; color: var(--fg-2); }
 .cal-day-entry h3 { margin: 0; font-size: var(--font-size-body); line-height: var(--line-height-body); font-weight: var(--font-weight-medium); overflow-wrap: anywhere; }
 .cal-day-entry[data-past="true"] h3 { color: var(--fg-2); }
 .cal-day-entry .v2-row-meta:empty { display: none; }
 .cal-entry-for, .cal-entry-when { margin: var(--space-1) 0 0; color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); }
 .cal-pane-status { margin: 0; color: var(--fg-3); }
+.cal-pane-host .v2-pane-band > .cal-pane-heading { display: flex; flex: 1; align-items: baseline; gap: var(--space-2); min-inline-size: 0; margin-inline: 0 auto; }
+.cal-pane-heading .v2-pane-title { min-inline-size: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cal-pane-heading .v2-pane-eyebrow { flex: none; white-space: nowrap; }
 /* Ask Doc sits under the day's details and above its actions: a suggested start, then one field with Send. */
 .cal-ask-doc-host { padding: var(--space-3) var(--space-5); border-block-start: 1px solid var(--line-1); }
 .v2-sheet .cal-ask-doc-host { padding-inline: var(--space-4); }
@@ -223,6 +244,9 @@
 .cal-ask-doc-box input { flex: 1 1 auto; min-inline-size: 0; min-block-size: var(--touch); padding: 0 var(--space-1); border: 0; outline: 0; background: none; color: var(--fg-1); font-family: inherit; font-size: var(--font-size-body); }
 .cal-ask-doc-box input::placeholder { color: var(--fg-3); }
 .cal-ask-doc-box .v2-btn { flex: none; }
+/* An empty question's Send keeps its outline and a label that reads on either sheet, as Ask Doc's own composer does. */
+.cal-ask-doc .cal-ask-doc-box > .v2-btn:disabled:not([aria-busy="true"]) { box-shadow: inset 0 0 0 1px var(--line-2); color: var(--fg-2); }
+:root[data-theme="light"] .cal-ask-doc .cal-ask-doc-box > .v2-btn:disabled:not([aria-busy="true"]) { color: var(--fg-3); }
 
 @media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
   :root:has(> body.calendar-page) { scroll-padding-block-end: var(--layout-bottom); }
@@ -248,7 +272,9 @@
   .cal-entry-for a { display: inline-flex; align-items: center; min-block-size: 44px; }
   .cal-strip { padding-inline: var(--space-2); }
   .cal-agenda { overflow: visible; padding-inline: 0; }
-  .cal-agenda-row.v2-row { padding-inline: var(--space-4); }
+  .cal-agenda-row.v2-row { align-items: baseline; padding-inline: var(--space-4); }
+  .cal-agenda-main .v2-row-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: break-word; }
+  .cal-agenda-time { line-height: inherit; font-variant-numeric: tabular-nums; }
   .cal-agenda-day { padding-inline: var(--space-4); }
 }
 @media (max-width: 359px) {

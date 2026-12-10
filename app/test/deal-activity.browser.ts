@@ -272,6 +272,18 @@ test("deal Activity separates tabs, opens call notes and returns from Overview's
       const categories = ["Emails", "Notes", "Calls and meetings", "Documents", "Changes"];
       const chips = activity.getByRole("group", { name: "Activity filter" });
       assert.deepEqual(await chips.getByRole("button").allTextContents(), categories);
+      const fit = await chips.evaluate((bar, phone) => {
+        const edge = bar.getBoundingClientRect();
+        const clipped = [...bar.querySelectorAll(phone ? "button[aria-pressed='true']" : "button")]
+          .filter((chip) => {
+            const box = chip.getBoundingClientRect();
+            return box.left < edge.left - 1 || box.right > edge.right + 1;
+          })
+          .map((chip) => chip.textContent);
+        return { clipped, overflowX: getComputedStyle(bar).overflowX };
+      }, width < 1024);
+      assert.deepEqual(fit.clipped, [], `visible filters read whole at ${width}`);
+      if (width < 1024) assert.equal(fit.overflowX, "auto");
       assert.equal(await chips.getByRole("button", { name: "Emails" }).getAttribute("aria-pressed"), "true");
       assert.deepEqual(await titles(), ["Example suite floor plan", "The lease is signed. Pat Example"]);
       for (const [category, expected] of [
@@ -1385,6 +1397,14 @@ test("on a touch screen every Activity control is a 44px target, listed or opene
           ),
       );
     assert.deepEqual(await small(), [], `listed at ${width}x${height}`);
+    if (width === 390) {
+      const filters = panel.locator(".activity-side > .chip-bar");
+      assert.ok(await filters.evaluate((strip) => strip.scrollWidth > strip.clientWidth));
+      await page.waitForFunction(() => {
+        const strip = document.querySelector("#workspace-activity .activity-side > .chip-bar");
+        return strip && getComputedStyle(strip, "::after").display === "block";
+      });
+    }
     await panel.getByRole("button", { name: "Calls and meetings", exact: true }).tap();
     await panel.getByRole("button", { name: /^Called the landlord/ }).tap();
     await panel.locator(".activity-pane").waitFor();
