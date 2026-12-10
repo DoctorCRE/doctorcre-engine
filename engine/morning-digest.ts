@@ -50,7 +50,7 @@ export function formatContractWarningLine(
 	if (warnings.length === 1 && only) {
 		return `${warningKindLabel(only.kind)} — ${only.deal_name} in ${only.offset_days} ${only.offset_days === 1 ? "day" : "days"}`;
 	}
-	return `${warnings.length} contract dates due today`;
+	return `${warnings.length} contract date warnings due today`;
 }
 
 type MorningDigestCounts = {
