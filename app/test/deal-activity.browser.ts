@@ -290,8 +290,12 @@ test("deal Activity separates tabs, opens call notes and returns from Overview's
       assert.equal((await titles()).filter((title) => title.startsWith("Opened the deal")).length, 1);
       assert.deepEqual(await activity.locator("[data-activity-group]:not([hidden]) h3").allTextContents(), [
         "This week",
-        "January 2025",
       ]);
+      // Old imported history waits under its own fold after the partners' changes.
+      assert.equal(
+        await activity.locator(".activity-imported:not([hidden]) > summary").textContent(),
+        "Imported deal history (1)",
+      );
       assert.equal(
         await activity.locator(".activity-row").count(),
         await activity.locator(".activity-row > button.activity-open").count(),
@@ -720,6 +724,7 @@ test("an opened imported change shows each fact once, and native suggestions are
   await page.getByRole("tab", { name: "Activity" }).click();
   const activity = page.getByRole("tabpanel", { name: "Activity" }).locator(".deal-activity");
   await activity.getByRole("button", { name: "Changes", exact: true }).click();
+  await activity.getByText("Imported deal history (1)").click();
   await activity.getByRole("button", { name: /^Opened the deal/ }).click();
   const change = activity.locator(".activity-pane");
   assert.equal(await change.locator("h3").textContent(), "Opened the deal");

@@ -157,15 +157,44 @@ function tileHtml(el: ElementBuilder, phase: Phase, place: Place, todos: Todo[] 
   );
 }
 
-function phaseFold(el: ElementBuilder, tiles: HTMLLIElement[], timing: "earlier" | "later", open: boolean) {
+/** The drawn chevron a deal page disclosure shows in place of the browser's triangle; it turns when open. */
+export function disclosureChevron(document: Document) {
+  const { svg } = dom(document);
+  return svg(
+    "svg",
+    {
+      class: "disclosure-chevron",
+      viewBox: "0 0 16 16",
+      fill: "none",
+      stroke: "currentColor",
+      "stroke-width": "1.8",
+      "stroke-linecap": "round",
+      "stroke-linejoin": "round",
+      "aria-hidden": "true",
+    },
+    svg("path", { d: "M6 3.5L10.5 8 6 12.5" }),
+  );
+}
+
+function phaseFold(document: Document, tiles: HTMLLIElement[], timing: "earlier" | "later", open: boolean) {
   if (!tiles.length) return "";
+  const { el } = dom(document);
   return el(
     "li",
     { class: "deal-path-fold" },
     el(
       "details",
       { name: "deal-path-phases", ...(open ? { open: "" } : null) },
-      el("summary", null, tiles.length, " ", timing, " ", tiles.length === 1 ? "phase" : "phases"),
+      el(
+        "summary",
+        null,
+        disclosureChevron(document),
+        tiles.length,
+        " ",
+        timing,
+        " ",
+        tiles.length === 1 ? "phase" : "phases",
+      ),
       el("ol", null, tiles),
     ),
   );
@@ -199,9 +228,9 @@ export function dealPath(document: Document, view: PathView) {
     el(
       "ol",
       { class: "deal-path" },
-      phaseFold(el, tiles.slice(0, first), "earlier", focused >= 0 && focused < first),
+      phaseFold(document, tiles.slice(0, first), "earlier", focused >= 0 && focused < first),
       tiles.slice(first, last),
-      phaseFold(el, tiles.slice(last), "later", focused >= last),
+      phaseFold(document, tiles.slice(last), "later", focused >= last),
     ),
     unread,
   );

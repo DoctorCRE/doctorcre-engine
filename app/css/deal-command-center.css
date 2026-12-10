@@ -24,6 +24,9 @@
 .dcc-phase { display: flex; flex-direction: column; gap: 4px; padding: 6px var(--space-3); border: 0; border-radius: var(--radius-2); background: none; color: var(--fg-1); font: inherit; text-align: start; cursor: pointer; transition: background-color var(--duration-hover) var(--ease-out); }
 .dcc-phase:hover { background: var(--hover); }
 .dcc-phase[aria-selected="true"] { background: var(--selected); box-shadow: inset 0 0 0 1px var(--ring); --fg-3: var(--fg-2); }
+/* The deal's own phase is tinted and outlined in its phase colour, so it reads at a glance in either theme. */
+.dcc-phase[data-state="active"] { background: color-mix(in srgb, var(--dcc-phase) 14%, var(--bg-sheet)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dcc-phase) 55%, var(--bg-sheet)); --fg-3: var(--fg-2); }
+.dcc-phase[data-state="active"][aria-selected="true"] { box-shadow: inset 0 0 0 1.5px var(--dcc-phase); }
 .dcc-phase-bar { position: relative; height: 4px; border-radius: var(--radius-round); background: var(--line-1); }
 .dcc-phase[data-state="done"] .dcc-phase-bar { background: var(--dcc-phase); }
 .dcc-phase[data-state="active"] .dcc-phase-bar::before { content: ""; position: absolute; inset: 0 50% 0 0; border-radius: inherit; background: var(--dcc-phase); }
@@ -33,19 +36,31 @@
 .dcc-check { color: var(--ok-ink); font-weight: var(--font-weight-strong); }
 
 .dcc-stand { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: var(--space-4); }
-.dcc-stand-head { display: flex; align-items: baseline; gap: var(--space-3); margin-block-end: 4px; }
-.dcc-stand h2.dcc-caption { font-size: var(--font-size-small); }
-.dcc-stand-head > .dcc-link { display: inline-flex; align-items: center; gap: 4px; margin-inline-start: auto; }
+.dcc-stand-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px var(--space-3); margin-block-end: 4px; }
+.dcc-stand h2.dcc-caption { flex: none; font-size: var(--font-size-small); white-space: nowrap; }
+.dcc-stand-head > .dcc-link { display: inline-flex; flex: none; align-items: center; gap: 4px; margin-inline-start: auto; white-space: nowrap; }
 .dcc-stand-head .dcc-icon { width: 12px; height: 12px; }
-/* The deal's recorded size, move-in and fee share the heading's line, so they add no height. */
-.dcc-vitals { display: flex; gap: var(--space-3); min-width: 0; margin: 0; overflow: hidden; font-size: var(--font-size-small); white-space: nowrap; }
-.dcc-vitals > div { display: flex; gap: 4px; }
+/* The deal's recorded size, move-in and fee share the heading when there is room, and drop cleanly below when tight. */
+.dcc-vitals { display: flex; flex: 1 1 auto; flex-wrap: wrap; gap: 2px var(--space-3); min-width: 0; margin: 0; font-size: var(--font-size-small); }
+.dcc-vitals > div { display: flex; gap: 4px; white-space: nowrap; }
 .dcc-vitals dt { color: var(--fg-3); }
 .dcc-vitals dd { margin: 0; font-weight: var(--font-weight-strong); font-variant-numeric: tabular-nums; }
 /* Long record text stays within its rows so the screen never grows; the full text shows on hover. */
 .dcc-stand p { display: -webkit-box; overflow: hidden; line-height: 1.45; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-.dcc-court { display: inline-flex; align-items: center; gap: var(--space-2); margin-block-start: 6px; padding: 3px 10px 3px 8px; border-radius: var(--radius-round); background: var(--bg-raised); color: var(--fg-2); font-size: var(--font-size-small); }
+/* The Engine's brief leads with one bold line, then up to three lines of narrative. */
+.dcc-stand p.dcc-headline { font-size: var(--font-size-title); font-weight: var(--font-weight-strong); line-height: 1.35; -webkit-line-clamp: 1; }
+.dcc-stand p.dcc-summary[data-brief] { color: var(--fg-2); -webkit-line-clamp: 3; }
+.dcc-issues { display: flex; flex-wrap: wrap; gap: 4px 6px; margin: 6px 0 0; padding: 0; list-style: none; }
+.dcc-issues li { max-width: 100%; overflow: hidden; padding: 1px var(--space-2); border-radius: var(--radius-round); background: color-mix(in srgb, var(--warn-ink) 12%, var(--bg-sheet)); color: var(--warn-ink); font-size: var(--font-size-small); font-weight: var(--font-weight-strong); line-height: var(--line-height-small); white-space: nowrap; text-overflow: ellipsis; }
+/* Waiting on, ball in court and suggestions share one line; the waiting reason gives way first. */
+.dcc-stand-meta { display: flex; align-items: center; gap: 6px var(--space-2); min-width: 0; margin-block-start: 6px; }
+.dcc-stand-meta:empty { display: none; }
+.dcc-stand-meta > * { flex: none; }
+.dcc-stand-meta > .dcc-court:first-child { flex: 0 1 auto; }
+.dcc-fresh { white-space: nowrap; }
+.dcc-court { display: inline-flex; align-items: center; gap: var(--space-2); max-width: 100%; min-width: 0; padding: 3px 10px 3px 8px; border-radius: var(--radius-round); background: var(--bg-raised); color: var(--fg-2); font-size: var(--font-size-small); white-space: nowrap; }
 .dcc-court b, .dcc-court .dcc-icon { color: var(--hold-ink); }
+.dcc-court-why { min-width: 0; overflow: hidden; color: var(--fg-3); text-overflow: ellipsis; }
 .dcc-dates { display: grid; gap: 6px; }
 .dcc-date { min-width: 200px; padding: 5px var(--space-3); border-radius: var(--radius-2); background: var(--bg-raised); line-height: 1.3; }
 .dcc-date-when { font-weight: var(--font-weight-strong); white-space: nowrap; }
@@ -74,6 +89,9 @@
 .dcc-step-summary .dcc-step-title .dcc-icon { width: 12px; height: 12px; color: var(--fg-3); }
 .dcc-latest, .dcc-due { color: var(--fg-3); font-size: var(--font-size-small); white-space: nowrap; text-align: end; }
 .dcc-due[data-soon] { color: var(--warn-ink); font-weight: var(--font-weight-strong); }
+/* A missed due day reads as urgent beside its step: a red Overdue tag, the day kept on one line. */
+.dcc-due[data-overdue] { color: var(--danger-ink); }
+.dcc-overdue { display: inline-flex; align-items: center; margin-inline-start: 6px; padding: 0 var(--space-2); border-radius: var(--radius-round); background: color-mix(in srgb, var(--danger) 16%, var(--bg-sheet)); color: var(--danger-ink); font-weight: var(--font-weight-strong); line-height: var(--line-height-small); }
 .dcc-proof { display: inline-flex; align-items: center; height: 22px; padding: 0 10px; border-radius: var(--radius-round); background: var(--bg-raised); color: var(--fg-2); font-size: var(--font-size-small); white-space: nowrap; }
 .dcc-next { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px var(--space-3); margin: 4px 0 0; }
 .dcc-next dt { padding-block-start: 1px; color: var(--fg-3); font-size: var(--font-size-small); }
@@ -106,7 +124,10 @@
 .dcc-big { font-size: var(--font-size-body); font-weight: var(--font-weight-strong); font-variant-numeric: tabular-nums; line-height: 1.1; }
 .dcc-big small { color: var(--fg-3); font-size: var(--font-size-small); font-weight: var(--font-weight-regular); }
 /* An empty Tours or Documents tab waits here as one quiet line, on the heading's row so it adds no height. */
-.dcc-panel-head > .dcc-caption { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.dcc-panel-head > :is(.dcc-caption, .dcc-empty) { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* A panel with nothing in it is one line: its heading, what is missing and the way to add it. */
+.dcc-compact { padding-block: var(--space-2); }
+.dcc-compact > .dcc-panel-head { margin-block-end: 0; }
 .dcc-empty-tabs { display: flex; flex: none; gap: var(--space-3); margin-inline-start: auto; }
 .dcc-empty-tabs + .dcc-link { margin-inline-start: 0; }
 .deal-empty-tab { display: flex; align-items: baseline; gap: 4px; margin: 0; color: var(--fg-3); font-size: var(--font-size-small); white-space: nowrap; }
@@ -133,7 +154,7 @@
 /* Review calls sits beside All activity, so it takes the head's free space instead. */
 .dcc-panel-head > .dcc-calls { margin-inline-start: auto; }
 .dcc-panel-head > .dcc-calls + .dcc-link { margin-inline-start: 0; }
-.dcc-suggested { margin-inline-start: var(--space-2); border: 0; font: inherit; font-size: var(--font-size-small); cursor: pointer; }
+.dcc-suggested { border: 0; font: inherit; font-size: var(--font-size-small); cursor: pointer; }
 .dcc-suggested .dcc-icon { color: var(--info-ink); }
 @media (hover: hover) { .dcc-suggested:hover { background: var(--bg-overlay); color: var(--fg-1); } }
 .dcc-step[data-state="active"]:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
@@ -171,6 +192,10 @@
   .dcc-col { overflow: visible; }
   .dcc-track { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .dcc-stand { grid-template-columns: minmax(0, 1fr); }
+  .dcc-stand-head { flex-wrap: wrap; align-items: center; gap: 4px var(--space-3); }
+  .dcc-stand-head > h2 { flex: none; white-space: nowrap; }
+  .dcc-vitals { order: 2; flex: 1 1 100%; flex-wrap: wrap; gap: 2px var(--space-3); white-space: normal; }
+  .dcc-date { min-width: 0; }
   .dcc-offers { grid-template-columns: minmax(0, 1fr); }
   .dcc-quick { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .dcc-popover { min-width: min(320px, calc(100vw - 32px)); }
@@ -182,6 +207,12 @@
   .dcc-next { grid-template-columns: minmax(0, 1fr); }
   /* A phone scrolls, so long text reads in full. */
   .dcc-stand p { display: block; }
+  .dcc-stand-meta { flex-wrap: wrap; }
+  .dcc-court { overflow: hidden; }
   .dcc-next dd { white-space: normal; }
+}
+@media (pointer: coarse) {
+  .dcc-who > a { box-sizing: border-box; min-inline-size: 44px; min-block-size: 44px; padding-block: 11px; }
+  .dcc-way { justify-content: center; min-inline-size: 44px; min-block-size: 44px; height: auto; }
 }
 @media (prefers-reduced-motion: reduce) { .dcc * { transition: none !important; } }

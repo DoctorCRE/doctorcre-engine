@@ -42,6 +42,11 @@
 .activity-title { font-size: var(--font-size-body); line-height: 1.25; }
 .activity-meta { color: var(--fg-2); font-size: var(--font-size-small); line-height: 1.25; }
 .activity-empty { margin: 0; }
+/* Imported and automated notes fold under the partners' own activity, so they never flood the feed. */
+.activity-imported { margin-block-start: var(--space-3); }
+.activity-imported > summary { min-height: var(--touch); padding-inline: var(--space-2); border-radius: var(--radius-1); color: var(--fg-2); font-size: var(--font-size-small); font-weight: var(--font-weight-strong); cursor: pointer; }
+@media (hover: hover) { .activity-imported > summary:hover { background: var(--bg-raised); color: var(--fg-1); } }
+.activity-imported[open] > summary { margin-block-end: var(--space-1); }
 .activity-side { display: grid; gap: var(--space-2); align-content: start; min-width: 0; }
 .activity-open {
   display: grid;

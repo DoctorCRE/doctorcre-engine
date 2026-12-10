@@ -648,3 +648,32 @@ test('Plan scale expands to a chosen critical date while leaving later milestone
   const expanded = range(groups, today, 180, revealed);
   assert.ok(expanded.to > revealed && expanded.to < later);
 });
+
+test('imported and system notes fold under one closed disclosure while partner notes stay in the feed', () => {
+  const detail = {
+    ...activitySample(),
+    thread: [
+      { id: 'partner-note', kind: 'note', text: 'Client wants six rooms', actor: 'joe', created_at: '2026-11-17T20:00:00Z', origin: 'partner' },
+      { id: 'ai-note', kind: 'note', text: 'Imported call fragment', actor: 'agent', created_at: '2026-11-17T21:00:00Z', origin: 'ai_import' },
+      { id: 'system-note', kind: 'note', text: 'Reminder generated', actor: 'agent', created_at: '2026-11-17T22:00:00Z', origin: 'system' },
+    ],
+  };
+  const { element } = activityView(activityDocument, detail, { now: activityNow, filter: 'notes', ports: activityPorts });
+  const feed = [...element.querySelectorAll('[data-activity-group] .activity-title')].map(node => node.textContent);
+  assert.ok(feed.includes('Client wants six rooms'));
+  assert.equal(feed.some(title => /Imported call fragment|Reminder generated/.test(title)), false);
+  const [notes, history] = element.querySelectorAll('details.activity-imported');
+  assert.equal(notes.querySelector('summary').textContent, 'Imported & automated notes (2)');
+  assert.ok(notes.querySelector('summary svg.disclosure-chevron'), 'a drawn chevron, not a text triangle');
+  assert.equal(notes.open, false, 'closed while partner notes fill the feed');
+  assert.equal(notes.hidden, false);
+  assert.deepEqual([...notes.querySelectorAll('.activity-title')].map(node => node.textContent), ['Reminder generated', 'Imported call fragment']);
+  assert.equal(history.dataset.activityKind, 'changes');
+  assert.equal(history.hidden, true, 'another filter keeps its fold hidden');
+});
+
+test('a filter holding only imported rows opens its fold', () => {
+  const detail = { ...activitySample(), thread: [{ id: 'ai-note', kind: 'note', text: 'Imported call fragment', created_at: '2026-11-17T21:00:00Z', origin: 'ai_import' }], history: [], activities: [] };
+  const { element } = activityView(activityDocument, detail, { now: activityNow, filter: 'notes', ports: activityPorts });
+  assert.equal(element.querySelector('details.activity-imported[data-activity-kind="notes"]').open, true);
+});
