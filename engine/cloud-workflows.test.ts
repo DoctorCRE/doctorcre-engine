@@ -110,7 +110,7 @@ test("the privacy corpus is read only by the protected push and merge queue job"
 	assert.match(job, /^ {4}environment: privacy$/m);
 	assert.ok(
 		job.includes(
-			"if: needs.changes.outputs.app == 'true' && (github.event_name == 'merge_group' || github.event_name == 'push')",
+			"if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.app == 'true' && (github.event_name == 'merge_group' || github.event_name == 'push') }}",
 		),
 	);
 	assert.match(job, /secrets\.DOCTORCRE_PRIVACY_CORPUS_JSON/);
@@ -239,4 +239,158 @@ esac
 	const success = run(config);
 	assert.equal(success.status, 0, success.stdout + success.stderr);
 	assert.match(success.stdout, /R2 readback matched the encrypted backup/);
+});
+
+test("a main push skips the suite only when the merge queue passed check for the same commit", async () => {
+	await using fixture = await mkdtempDisposable(
+		join(tmpdir(), "check-queued-"),
+	);
+	const { path } = fixture;
+	const sha = "a".repeat(40);
+	const repo = "Example/repo";
+	writeFileSync(
+		join(path, "gh"),
+		`#!/bin/bash
+case "$2" in
+  */workflows/check.yml/runs*) cat "$RUNNER_TEMP/runs.json" ;;
+  */runs/*/jobs*) id="\${2#*/runs/}"; cat "$RUNNER_TEMP/jobs-\${id%%/*}.json" ;;
+esac
+`,
+		{ mode: 0o700 },
+	);
+	const run = (fields: Record<string, unknown>, conclusion: string) => ({
+		id: 7,
+		event: "merge_group",
+		head_sha: sha,
+		path: ".github/workflows/check.yml",
+		repository: { full_name: repo },
+		head_repository: { full_name: repo },
+		...fields,
+		conclusion,
+	});
+	const command = shellStep(
+		workflow("check"),
+		"Find the passing merge queue check for this commit",
+	).replace(/\n\n[\s\S]*/, "");
+	const verified = (
+		runFields: Record<string, unknown>,
+		job: Record<string, unknown> = {},
+	) => {
+		writeFileSync(
+			join(path, "runs.json"),
+			JSON.stringify({ workflow_runs: [run(runFields, "success")] }),
+		);
+		writeFileSync(
+			join(path, "jobs-7.json"),
+			JSON.stringify({
+				jobs: [{ name: "check", head_sha: sha, conclusion: "success", ...job }],
+			}),
+		);
+		writeFileSync(join(path, "output"), "");
+		const result = runShell(command, {
+			PATH: `${path}:${process.env.PATH}`,
+			RUNNER_TEMP: path,
+			GITHUB_SHA: sha,
+			GITHUB_REPOSITORY: repo,
+			GITHUB_OUTPUT: join(path, "output"),
+			GITHUB_STEP_SUMMARY: join(path, "summary"),
+		});
+		assert.equal(result.status, 0, result.stdout + result.stderr);
+		return readFileSync(join(path, "output"), "utf8") === "verified=true\n";
+	};
+	assert.equal(verified({}), true);
+	assert.equal(verified({}, { conclusion: "failure" }), false);
+	assert.equal(verified({}, { name: "engine (shard 1)" }), false);
+	assert.equal(verified({}, { head_sha: "b".repeat(40) }), false);
+	assert.equal(verified({ head_sha: "b".repeat(40) }), false);
+	assert.equal(verified({ event: "push" }), false);
+	assert.equal(verified({ path: ".github/workflows/other.yml" }), false);
+	assert.equal(
+		verified({ head_repository: { full_name: "Example/fork" } }),
+		false,
+	);
+});
+
+test("check passes a merge-queue-verified main push only when every suite job skipped", () => {
+	const command = shellStep(
+		workflow("check"),
+		"Require all applicable jobs to pass",
+	);
+	const jobs = [
+		"CHANGES",
+		"ENGINE_STATIC",
+		"FORMAL",
+		"ENGINE",
+		"APP_STATIC",
+		"APP_PRIVACY",
+		"APP_UNIT",
+		"APP_BUILD",
+		"APP_BROWSER",
+	];
+	const status = (overrides: Record<string, string>) =>
+		runShell(command, {
+			EVENT_NAME: "push",
+			QUEUED: "success",
+			VERIFIED: "true",
+			...Object.fromEntries(jobs.map((job) => [job, "skipped"])),
+			...overrides,
+		}).status;
+	assert.equal(status({}), 0);
+	assert.equal(status({ EVENT_NAME: "merge_group" }), 1);
+	assert.equal(status({ QUEUED: "failure" }), 1);
+	for (const job of jobs) assert.equal(status({ [job]: "success" }), 1, job);
+	assert.equal(
+		status({ VERIFIED: "", RUN_ENGINE: "false", RUN_APP: "false" }),
+		1,
+	);
+});
+
+test("every job downstream of queued guards against transitive skip on pull requests", () => {
+	const text = workflow("check");
+	const jobBlocks = [
+		...text.matchAll(/^ {2}([a-z][a-z0-9-]*):\n((?: {4}.*\n|\n)*)/gm),
+	];
+	const needsMap = new Map<string, string[]>();
+	const ifMap = new Map<string, string>();
+	for (const [, name, body] of jobBlocks) {
+		if (!name || body === undefined) continue;
+		const inline = body.match(/^ {4}needs:\s*\[([^\]]+)\]/m)?.[1];
+		const single = body.match(/^ {4}needs:\s*([a-z][a-z0-9-]*)\s*$/m)?.[1];
+		const list = body.match(
+			/^ {4}needs:\n((?: {6}-\s+[a-z][a-z0-9-]*\n)+)/m,
+		)?.[1];
+		const deps = inline
+			? inline.split(",").map((item) => item.trim())
+			: single
+				? [single]
+				: list
+					? [...list.matchAll(/-\s+([a-z][a-z0-9-]*)/g)].flatMap((m) =>
+							m[1] ? [m[1]] : [],
+						)
+					: [];
+		needsMap.set(name, deps);
+		const cond = body.match(/^ {4}if:\s*(.+)$/m)?.[1];
+		if (cond) ifMap.set(name, cond.trim());
+	}
+	const downstream = new Set<string>();
+	let changed = true;
+	while (changed) {
+		changed = false;
+		for (const [name, deps] of needsMap) {
+			if (downstream.has(name)) continue;
+			if (deps.includes("queued") || deps.some((dep) => downstream.has(dep))) {
+				downstream.add(name);
+				changed = true;
+			}
+		}
+	}
+	assert.ok(downstream.has("engine") && downstream.has("app-browser"));
+	for (const job of downstream) {
+		const cond = ifMap.get(job) ?? "";
+		assert.match(
+			cond,
+			/(!cancelled\(\)|always\(\))/,
+			`${job} must include !cancelled() or always() so a skipped queued job does not transitively skip it`,
+		);
+	}
 });

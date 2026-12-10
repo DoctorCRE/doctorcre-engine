@@ -615,6 +615,43 @@ test("G15 formats 0, 1, and multiple same-day contract date warnings per Q24 and
 	);
 });
 
+test("a deal closed after its warning is created stays out of the morning summary while another deal stays open", async (t) => {
+	const fx = await digestFixture(t);
+	await fx.setPushPreference(fx.partnerA, { pushToDevice: true });
+	t.mock.timers.enable({
+		apis: ["Date"],
+		now: Date.parse("2026-03-07T15:00:00Z"),
+	});
+	await fx.setMorningPreference(joeCaller, {
+		enabled: true,
+		deliveryTime: "07:30",
+	});
+	const delivered: MorningDigestPushPayload[] = [];
+	const sender: MorningDigestPushSender = {
+		deliver: async (payload) => {
+			delivered.push(payload);
+			return { status: "delivered" };
+		},
+	};
+
+	await fx.addConfirmedDate(fx.deal, "loi_expiry", "2026-03-11");
+	await fx.addConfirmedDate(fx.dealTwo, "loi_expiry", "2026-03-11");
+	await fx.sweepWarningsAt("2026-03-08T12:29:00Z");
+	await fx.db.query(`begin;
+		set local engine.job = 'old_system';
+		insert into deal_phase_change (deal_id, happened_at, phase)
+		values ('${fx.dealTwo}', '2026-03-08T12:29:30Z', 'closed');
+		commit;`);
+
+	const summary = await fx.runAt("2026-03-08T12:30:00Z", sender);
+	assert.equal(summary.push.delivered, 1);
+	assert.equal(delivered[0]?.counts.contract_warnings_due_today, 1);
+	assert.equal(
+		delivered[0]?.contract_warning_line,
+		"LOI expiry for Example Clinic Lease is 3 days away",
+	);
+});
+
 test("G15 holds during quiet hours before noon Central and expires cleanly at 12:00 Central cutoff", async (t) => {
 	const fx = await digestFixture(t);
 	t.mock.timers.enable({

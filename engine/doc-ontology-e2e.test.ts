@@ -404,7 +404,7 @@ test("the read limit still permits a plain refusal with a verified ontology cita
 		}),
 	);
 	const missing = { key: "asking_rent", scope: { surface: "home" } };
-	for (let attempt = 0; attempt < 3; attempt++) {
+	for (let attempt = 0; attempt < 15; attempt++) {
 		assert.deepEqual(await call(credential, claim_id, "read_metric", missing), {
 			status: "unavailable",
 		});
@@ -623,6 +623,84 @@ test("the prepared reply, exact role citation and receipt recheck current access
 		).rowCount,
 		1,
 	);
+});
+
+test("a searched email cited beside a mapped role reads back only for its mailbox owner", async () => {
+	await installDocPublication();
+	const send = client();
+	const credential = await issue(owner);
+	const email = randomUUID();
+	const subject = `Example searched mail ${email}`;
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true)),
+		a as (insert into activity (id, kind, happened_at) select $1::uuid, 'email', now() from stamp returning id),
+		mail as (insert into email (activity_id, message_id, sender, subject, body)
+			select id, id || '@example.test', 'sender@example.test', $2, 'The site visit moved to Friday.'
+			from a returning activity_id),
+		mailbox as (insert into email_mailbox select activity_id, $3::uuid from mail)
+		insert into activity_about (activity_id, party_id) select activity_id, $3 from mail`,
+		[email, subject, owner],
+	);
+	const { ref: deal } = await sharedDeal("Example searched mail deal");
+	const party = await exampleClient("Example searched mail client");
+	await db.query(
+		`with stamp as (select set_config('engine.user_id', $1, true))
+		insert into deal_party (deal_id, party_id, role) select $2, $3, 'client' from stamp`,
+		[owner, deal.id, party],
+	);
+	const ask = {
+		question: "When is the site visit?",
+		idempotency_key: randomUUID(),
+	};
+	const queued = await send("/turns", 202, ask);
+	const { claim_id } = await claim(credential);
+	const read = (name: string, args: object) =>
+		call(credential, claim_id, name, args);
+	const emailSource = `email:${email}`;
+	const dealSource = `deal:${deal.id}`;
+	assert.partialDeepStrictEqual(await read("search_mail", { query: subject }), [
+		{ source: emailSource },
+	]);
+	await read("read_mail", { activity_id: email });
+	await read("find", { kind: "deal", query: deal.id });
+	const pin = z
+		.object({ path_evidence: z.array(definitionIdentity) })
+		.parse(await read("read", { source: dealSource, paths: ["deal_client"] }))
+		.path_evidence.find(({ key }) => key === "deal_client");
+	assert.ok(pin);
+	const reply = await opinionTool(credential, claim_id, "propose_save", {
+		kind: "reply_draft",
+		source: emailSource,
+		subject: "Example reply subject",
+		body: "Example reply body.",
+		basis: {
+			reason: "The message moves the site visit.",
+			evidence: [{ kind: "email", id: email }],
+		},
+	});
+	assert.ok(reply.isError, JSON.stringify(reply));
+	const answer = {
+		kind: "answer",
+		text: "Example searched mail answer marker.",
+		sources: [emailSource, dealSource, pin],
+		proposal: null,
+	};
+	const completed = await complete(credential, {
+		claim_id,
+		kind: "answered",
+		answer,
+	});
+	assert.equal(completed.status, 204, await completed.text());
+	assert.equal(
+		answerShape.parse((await send("/turns", 200, ask)).turn.answer).text,
+		answer.text,
+	);
+	const review = await send(sharePreview(queued.conversation_id), 200, {
+		recipient_user_id: other,
+	});
+	assert.deepEqual(review.turns, []);
+	assert.equal(review.withheld_turn_count, 1);
+	assert.ok(!JSON.stringify(review).includes(answer.text));
 });
 
 test("one mapped read keeps ordinary deal facts and each asserted role matches its own relationship", async () => {

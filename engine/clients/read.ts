@@ -159,18 +159,31 @@ const openDealsForClient = (db: Transaction<NextDB>) => {
 	return openDealsByClient(
 		db,
 		selectOpenClientDeals(db)
-			.where(sql<boolean>`d.id = any(array(${dealIds}))`)
+			.where(sql<boolean>`state.deal_id = any(array(${dealIds}))`)
 			.whereRef("c.party_id", "=", sql.ref("client.party_id")),
 	);
 };
 
-const clientLastDealAt = (
-	db: Transaction<NextDB>,
-	clientId: RawBuilder<string> = sql.ref<string>("client.party_id"),
-) =>
+const clientLastDealAt = (db: Transaction<NextDB>) =>
 	sql<string | null>`(select max(closed_on) from ${selectDealClosedOn(db)
-		.where("c.party_id", "=", clientId)
+		.where("c.party_id", "=", sql.ref<string>("client.party_id"))
 		.as("deals")})`;
+
+// A list read names its clients through a CTE the main database type cannot see.
+type ClientIds = RawBuilder<string>;
+const idsOf = (cte: "candidates" | "matching" | "page") =>
+	sql<string>`(select id from ${sql.table(cte)})`;
+
+const lastDealsOf = (db: Transaction<NextDB>, clientIds: ClientIds) =>
+	db
+		.selectFrom(
+			selectDealClosedOn(db).where("c.party_id", "in", clientIds).as("deals"),
+		)
+		.groupBy("client_id")
+		.select([
+			"client_id",
+			sql<string | null>`max(closed_on)`.as("last_deal_at"),
+		]);
 
 const nextActiveDeals = sql<
 	ActiveDeal[]
@@ -471,6 +484,17 @@ const clientRefFor = (partyId: Column) => sql<string>`coalesce((
 ), ${partyId}::text)`;
 const clientRef = clientRefFor(sql.ref("client.party_id"));
 
+// The same unique old-system ref as clientRefFor, for many clients in one pass.
+const clientRefsOf = (db: Transaction<NextDB>, clientIds: ClientIds) =>
+	db
+		.selectFrom("outside_id")
+		.select(["party_id", sql<string>`min(value)`.as("ref")])
+		.where("source", "=", "old_system_ref")
+		.where("value", "like", "C-%")
+		.where("party_id", "in", clientIds)
+		.groupBy("party_id")
+		.having(sql<boolean>`count(*) = 1`);
+
 // Null, not false, when the record has an owner and the viewer has no app_user row.
 const nextOwnedByViewer = (owner: Column, viewer: string) =>
 	sql<
@@ -491,20 +515,30 @@ const listOrder = {
 };
 
 const clientStatusOf = (
-	partyId: Column,
+	hasClosedDeal: Column,
 	manualStatus: Column,
 ) => sql<string>`case
 		when open_deals.client_id is not null then 'active_deal'
-		when exists (
-			select from deal_party dp join deal_phase_change pc using (deal_id)
-			where dp.party_id = ${partyId} and dp.role = 'client' and pc.phase = 'closed'
-		) then 'past_client'
+		when ${hasClosedDeal} then 'past_client'
 		else ${manualStatus}
 	end`;
-const nextClientStatus = clientStatusOf(
-	sql.ref("client.party_id"),
-	sql.ref("client.status"),
-);
+
+const closedDealClients = (db: Transaction<NextDB>) =>
+	db
+		.selectFrom("deal_party as dp")
+		.innerJoin("deal_phase_change as pc", "pc.deal_id", "dp.deal_id")
+		.where("dp.role", "=", "client")
+		.where("pc.phase", "=", "closed");
+
+const nextClientStatus = (db: Transaction<NextDB>) =>
+	clientStatusOf(
+		sql`exists (${closedDealClients(db).whereRef(
+			"dp.party_id",
+			"=",
+			sql.ref("client.party_id"),
+		)})`,
+		sql.ref("client.status"),
+	);
 
 const nextClientBase = (db: Transaction<NextDB>) =>
 	db
@@ -535,7 +569,7 @@ const nextClients = (
 			join.onRef("open_deals.client_id", "=", "client.party_id"),
 		)
 		.innerJoinLateral(
-			db.selectNoFrom(nextClientStatus.as("status")).as("cs"),
+			db.selectNoFrom(nextClientStatus(db).as("status")).as("cs"),
 			(join) => join.onTrue(),
 		);
 
@@ -804,9 +838,10 @@ export async function readNextClientList(
 	query: ClientQuery,
 	stamp: Stamp,
 ) {
-	const sortsByLastDeal =
-		query.sort === "last_deal_desc" || query.sort === "last_deal_asc";
-	const needsLastDeal = sortsByLastDeal || Boolean(query.contract);
+	const needsLastDeal =
+		query.sort === "last_deal_desc" ||
+		query.sort === "last_deal_asc" ||
+		Boolean(query.contract);
 	const needsActiveDeals = query.contract === DIRECTORY_CONTRACTS[1];
 	const label = query.practice_type;
 
@@ -841,15 +876,22 @@ export async function readNextClientList(
 				),
 			),
 		)
+		.with("closed_clients", () =>
+			closedDealClients(db)
+				.where("dp.party_id", "in", idsOf("candidates"))
+				.select("dp.party_id")
+				.distinct(),
+		)
 		.with("matching", (qb) => {
 			let rows = qb
 				.selectFrom("candidates as client")
 				.leftJoin("open_deals", "open_deals.client_id", "client.id")
+				.leftJoin("closed_clients", "closed_clients.party_id", "client.id")
 				.innerJoinLateral(
 					db
 						.selectNoFrom(
 							clientStatusOf(
-								sql.ref("client.id"),
+								sql`closed_clients.party_id is not null`,
 								sql.ref("client.manual_status"),
 							).as("status"),
 						)
@@ -881,7 +923,28 @@ export async function readNextClientList(
 			if (query.pipeline !== "any")
 				rows = rows.where(nextPipeline, "is", PIPELINE[query.pipeline]);
 			return rows;
-		});
+		})
+		.with("page", (qb) =>
+			qb
+				.selectFrom("matching as m")
+				.$if(needsLastDeal, (q) =>
+					q.leftJoin(
+						lastDealsOf(db, idsOf("matching")).as("last_deal"),
+						"last_deal.client_id",
+						"m.id",
+					),
+				)
+				.selectAll("m")
+				.select(
+					(needsLastDeal
+						? sql<string | null>`last_deal.last_deal_at`
+						: sql<null>`null`
+					).as("last_deal_at"),
+				)
+				.orderBy(listOrder[query.sort])
+				.limit(PAGE_SIZE)
+				.offset((query.page - 1) * PAGE_SIZE),
+		);
 
 	const clientTypes = db
 		.selectFrom("client_type")
@@ -897,28 +960,16 @@ export async function readNextClientList(
 
 	const result = await withMatching
 		.selectNoFrom((eb) => {
-			const pageBase = sortsByLastDeal
-				? eb
-						.selectFrom("matching as m")
-						.selectAll("m")
-						.select(
-							clientLastDealAt(db, sql.ref<string>("m.id")).as("last_deal_at"),
-						)
-						.orderBy(listOrder[query.sort])
-						.limit(PAGE_SIZE)
-						.offset((query.page - 1) * PAGE_SIZE)
-				: eb
-						.selectFrom("matching as m")
-						.selectAll("m")
-						.orderBy(listOrder[query.sort])
-						.limit(PAGE_SIZE)
-						.offset((query.page - 1) * PAGE_SIZE);
-
 			const pageRows = eb
-				.selectFrom(pageBase.as("m"))
+				.selectFrom("page as m")
+				.leftJoin(
+					clientRefsOf(db, idsOf("page")).as("old_ref"),
+					"old_ref.party_id",
+					"m.id",
+				)
 				.select((rowEb) => [
 					"m.id",
-					clientRefFor(sql.ref("m.id")).as("ref"),
+					rowEb.fn.coalesce("old_ref.ref", sql<string>`m.id::text`).as("ref"),
 					"m.name",
 					sql<string>`case m.kind when 'company' then 'org' else m.kind end`.as(
 						"party_kind",
@@ -934,12 +985,7 @@ export async function readNextClientList(
 					"m.recorded_client_type",
 					"m.recorded_client_type_label",
 					"m.vertical",
-					(sortsByLastDeal
-						? sql<string | null>`m.last_deal_at`
-						: needsLastDeal
-							? clientLastDealAt(db, sql.ref<string>("m.id"))
-							: sql<null>`null`
-					).as("last_deal_at"),
+					"m.last_deal_at",
 					sql<null>`null`.as("deal_type"),
 					"m.owner_label",
 					nextOwnedByViewer(sql.ref("m.owner_user_id"), viewer).as(
@@ -947,7 +993,8 @@ export async function readNextClientList(
 					),
 					asText(rowEb.ref("m.changed_at")).as("updated_at"),
 				])
-				.$if(needsActiveDeals, (q) => q.select("m.active_deals"));
+				.$if(needsActiveDeals, (q) => q.select("m.active_deals"))
+				.orderBy(listOrder[query.sort]);
 
 			const tileTypes = eb
 				.selectFrom("matching as m")

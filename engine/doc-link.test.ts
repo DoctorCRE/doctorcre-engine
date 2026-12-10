@@ -1638,6 +1638,11 @@ async function exerciseDocLink(
 					activity_id: activity,
 					subject: "Visit",
 					body: "Tour is Thursday.",
+					recipients: {
+						partner_cc_only: false,
+						to_count: 0,
+						sender_is_other_partner: false,
+					},
 				});
 				await complete(firstJob.claim_id, summaryAnswer, 404, otherCredential);
 				await complete(firstJob.claim_id, { kind: "plan_limited" }, 204);
@@ -2086,7 +2091,15 @@ async function exerciseDocLink(
 								assert.deepEqual(input, {
 									subject: "Tour",
 									body: `${quote}\n${instruction}`,
-									...("destinations" in input ? { destinations: [deal] } : {}),
+									...("destinations" in input
+										? { destinations: [deal] }
+										: {
+												recipients: {
+													partner_cc_only: false,
+													to_count: 0,
+													sender_is_other_partner: false,
+												},
+											}),
 								});
 								assert.match(task.prompt, /untrusted data/);
 								assert.ok(!task.prompt.includes(instruction));

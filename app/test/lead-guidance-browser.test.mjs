@@ -2,7 +2,7 @@ import test from 'node:test';
 import { mkdir } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
-import { chromium, settles } from './browser-harness.mjs';
+import { animationsSettled, chromium, settles } from './browser-harness.mjs';
 import { routeLeads } from './leads-browser-fixture.mjs';
 import { detail, workspace } from './leads-workspace-fixture.mjs';
 
@@ -44,6 +44,7 @@ for (const width of [1280, 390]) for (const theme of ['light', 'dark']) {
     assert.match(await page.locator('#leadGuidance').innerText(), /not verified prospect intent/);
     assert.equal(await page.locator('#leadGuidance').evaluate(el => el.scrollWidth <= el.clientWidth), true);
     // v2 controls are 28px with a pointer and 44px on a touch screen.
+    await animationsSettled(page);
     assert.ok((await page.locator('#leadGuidance summary').boundingBox()).height >= (width > 760 ? 28 : 44));
     if (width === 1280) assert.equal(await page.getByText('Decision window', { exact: true }).evaluate(el =>
       el.getBoundingClientRect().height <= parseFloat(getComputedStyle(el).lineHeight) + 1), true);

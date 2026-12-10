@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { z } from "zod";
@@ -7,7 +7,7 @@ import { businessDay } from "../../js/business-date.js";
 import { createCurrentRead, fetchRead } from "../../js/live-client.js";
 import { TOUCH_LAYOUT } from "../../js/touch-layout.js";
 import { Accounts } from "./marketing-accounts.tsx";
-import { accountsFor, brokenConnections, signInNotice } from "./marketing-accounts-model.ts";
+import { accountsFor, connectionWarning, signInNotice } from "./marketing-accounts-model.ts";
 import { adsPath, PaidAdsTab } from "./marketing-ads.tsx";
 import { adsSchema, paidScorecardSchema } from "./marketing-ads-model.ts";
 import { Brain } from "./marketing-brain.tsx";
@@ -234,8 +234,30 @@ const brainRevision = z.object({
   notes: nullableText,
   is_private: z.boolean(),
 });
+const rankedPost = z.object({
+  post_id: text,
+  published_at: text,
+  impressions: z.number(),
+  rate: z.number(),
+  rpi_vs_median: z.number().nullable(),
+  wilson_lb_90: z.number(),
+  // Labels added after the rankings shipped, so an older Engine still parses.
+  social_account_id: text.optional(),
+  account_handle: text.optional(),
+  text_preview: nullableText.optional(),
+});
+const channelRanking = z.object({
+  platform: text,
+  basis: z.enum(["native", "engagement"]),
+  median_rate: z.number(),
+  mature_posts: z.number(),
+  impressions: z.number(),
+  sample_sufficient: z.boolean(),
+  posts: z.array(rankedPost),
+});
 const brainSchema = z.object({
   week_start: text,
+  channel_rankings: z.array(channelRanking).default([]),
   averages: z.object({
     ideas: z.array(average.extend({ idea_id: text, angle: text, hook: nullableText, pillar: nullableText })),
     templates: z.array(average.extend({ design_template_id: text, name: text, format: text })),
@@ -268,6 +290,7 @@ export type Sync = z.infer<typeof syncSchema>["syncs"][number];
 export type Week = z.infer<typeof weekSchema>;
 export type Template = z.infer<typeof templatesSchema>["templates"][number];
 export type MarketingBrain = z.infer<typeof brainSchema>;
+export type ChannelRanking = z.infer<typeof channelRanking>;
 export type SocialAccount = z.infer<typeof accountsSchema>["accounts"][number];
 export type Read<T> = { state: "loading" } | { state: "failed" } | { state: "ready"; data: T };
 export type Saved = { ok: true; data: unknown } | { ok: false; error: string };
@@ -416,8 +439,8 @@ function PartnerSwitcher({
 }) {
   if (partners.length <= 1) return null;
   const options = [
+    { id: "all", value: "all", label: "All", pressed: view.kind === "all" },
     { id: "mine", value: null, label: "Mine", pressed: view.kind === "mine" },
-    { id: "all", value: "all", label: "All partners", pressed: view.kind === "all" },
     ...partners
       .filter((partner) => !partner.is_self)
       .map(({ id, slug, name }) => ({
@@ -501,6 +524,14 @@ export function useMedia(query: string) {
 
 const portal = (host: HTMLElement | null, node: ReactNode) => host && createPortal(node, host);
 
+/** Drops the warning to its glyph when the band's controls at full size need more room than it has. */
+function fitBand(band: HTMLElement) {
+  band.classList.remove("is-tight");
+  const scope = band.querySelector(".marketing-scope");
+  const over = band.scrollWidth - band.clientWidth + (scope ? scope.scrollWidth - scope.clientWidth : 0);
+  band.classList.toggle("is-tight", over > 0);
+}
+
 /** An explicit non-Mine partner in the address waits for the partner list before its accounts show. */
 function visibleAccounts(
   read: Read<z.infer<typeof accountsSchema>>,
@@ -512,27 +543,31 @@ function visibleAccounts(
   return { state: "ready", data: accountsFor({ accounts: read.data.accounts, view }) };
 }
 
-/** The band's sign-in warning: accounts that cannot post come first, then a stopped LinkedIn sync. */
-function connectionWarning({
+/** Sources with no good run in 48 hours; none until the week loads. */
+const staleSources = (brief: Read<Week>) => (brief.state === "ready" ? brief.data.stale_sources : []);
+
+/** The band's one warning from the reads that have arrived; nothing shows while the accounts load. */
+function bandWarning({
   accounts,
-  now,
   syncs,
   partners,
   view,
+  stale,
+  now,
 }: {
   accounts: Read<SocialAccount[]>;
-  now: string;
   syncs: Read<Sync[]>;
   partners: MarketingPartner[] | null;
   view: PartnerView;
-}): string | null {
-  const broken = accounts.state === "ready" ? brokenConnections({ accounts: accounts.data, now }).length : 0;
-  const syncNotice =
-    syncs.state === "ready" && partners ? syncNoticeFor({ syncs: syncs.data, partners, view }) : "none";
-  if (broken) return `${broken} ${broken === 1 ? "account needs" : "accounts need"} sign-in`;
-  if (syncNotice === "needs_sign_in") return "LinkedIn sync needs sign-in";
-  if (syncNotice === "page_changed") return "LinkedIn sync stopped";
-  return null;
+  stale: string[];
+  now: string;
+}) {
+  return connectionWarning({
+    accounts: accounts.state === "ready" ? accounts.data : null,
+    now,
+    syncNotice: syncs.state === "ready" && partners ? syncNoticeFor({ syncs: syncs.data, partners, view }) : "none",
+    stale,
+  });
 }
 
 function queueSummary({
@@ -732,7 +767,8 @@ function Marketing({ hosts }: { hosts: Record<"header" | "tabs" | "band" | "stat
   const queuePosts = selectedQueue.state === "ready" ? selectedQueue.data.posts : [];
   const channelPosts = queuePosts.filter((post) => platform === "all" || post.platform === platform);
   const waiting = channelPosts.filter((post) => postFocus(post) === "review").length;
-  const warning = connectionWarning({ accounts, now, syncs, partners, view });
+  const stale = staleSources(brief);
+  const warning = bandWarning({ accounts, syncs, partners, view, stale, now });
   const reach =
     brief.state === "ready"
       ? brief.data.posts.reduce((total, post) => total + (post.day_7?.views?.value ?? 0), 0)
@@ -788,7 +824,7 @@ function Marketing({ hosts }: { hosts: Record<"header" | "tabs" | "band" | "stat
         </fieldset>
       )}
       {tab === "queue" && (
-        <fieldset className="v2-segmented" aria-label="Queue view">
+        <fieldset className="v2-segmented marketing-views" aria-label="Queue view">
           {views.map(({ id, label }) => (
             <button
               key={id}
@@ -802,25 +838,34 @@ function Marketing({ hosts }: { hosts: Record<"header" | "tabs" | "band" | "stat
           ))}
         </fieldset>
       )}
-      <PartnerSwitcher
-        partners={partners ?? []}
-        view={view}
-        choose={(selection) => setParams({ partner: selection })}
-      />
-      {tab === "queue" && (
-        <QueueTools
-          waiting={waiting}
-          platform={platform}
-          setPlatform={setPlatform}
-          queueFocus={queueFocus}
-          setQueueFocus={setQueueFocus}
+      <div className="marketing-strip">
+        <PartnerSwitcher
+          partners={partners ?? []}
+          view={view}
+          choose={(selection) => setParams({ partner: selection })}
         />
-      )}
-      {warning && (
-        <span className="v2-tag marketing-warning" data-status="warn" role="status">
-          <span className="v2-status-glyph" aria-hidden="true" />
-          {warning}
-        </span>
+        {tab === "queue" && (
+          <QueueTools
+            waiting={waiting}
+            platform={platform}
+            setPlatform={setPlatform}
+            queueFocus={queueFocus}
+            setQueueFocus={setQueueFocus}
+          />
+        )}
+      </div>
+      {warning !== null && (
+        <button
+          className="v2-btn v2-btn--ghost marketing-warning"
+          type="button"
+          title={warning}
+          onClick={() => choose("accounts")}
+        >
+          <span className="v2-tag" data-status="warn">
+            <span className="v2-status-glyph" aria-hidden="true" />
+            <span className="marketing-band-label">{warning}</span>
+          </span>
+        </button>
       )}
     </>
   );
@@ -900,7 +945,7 @@ function Marketing({ hosts }: { hosts: Record<"header" | "tabs" | "band" | "stat
             brief={brief}
             brain={brain}
             queue={selectedQueue}
-            allPartners={allPartners}
+            view={view}
             paid={paid}
             reloadPaid={reloadPaid}
             reload={() => {
@@ -916,6 +961,10 @@ function Marketing({ hosts }: { hosts: Record<"header" | "tabs" | "band" | "stat
         return (
           <Accounts
             read={accounts}
+            syncs={syncs}
+            stale={stale}
+            partners={partners ?? []}
+            view={view}
             mine={mine}
             now={now}
             notice={accountsNotice}
@@ -937,6 +986,19 @@ function Marketing({ hosts }: { hosts: Record<"header" | "tabs" | "band" | "stat
         );
     }
   }
+
+  // The band keeps one 40px row on a computer, so its widest moment decides whether the labels fit.
+  useLayoutEffect(() => {
+    const host = hosts.band;
+    if (!host || phone) return;
+    fitBand(host);
+    const observer = new ResizeObserver(() => fitBand(host));
+    observer.observe(host);
+    return () => {
+      observer.disconnect();
+      host.classList.remove("is-tight");
+    };
+  });
 
   return (
     <>

@@ -5,6 +5,7 @@ import {
   brokenConnections,
   centralDate,
   connectionBadge,
+  connectionWarning,
   publisherLine,
   signInNotice,
 } from "../src/ui/marketing-accounts-model.ts";
@@ -107,4 +108,23 @@ test("the band warns for an expired account and for a missing sign-in once direc
     account(5, "not_connected", null),
   ];
   assert.deepEqual(ids(brokenConnections({ accounts: rows, now })), [id(2), id(3)]);
+});
+
+test("the band shows one warning: broken accounts, then LinkedIn sign-in, then a changed page, then a stale source", () => {
+  const healthy = { connection: { state: "connected" as const }, publisher: { direct_from: null } };
+  const expired = { connection: { state: "expired" as const }, publisher: { direct_from: null } };
+  const warn = (
+    accounts: (typeof healthy | typeof expired)[] | null,
+    syncNotice: "needs_sign_in" | "page_changed" | "none",
+    stale: string[],
+  ) => connectionWarning({ accounts, now, syncNotice, stale });
+  const allStale = ["meta_insights", "linkedin_chrome"];
+  assert.equal(warn([healthy], "none", []), null, "healthy shows nothing");
+  assert.equal(warn(null, "needs_sign_in", allStale), null, "nothing shows while the accounts load");
+  assert.equal(warn([expired, healthy], "needs_sign_in", allStale), "1 account needs sign-in");
+  assert.equal(warn([expired, expired], "page_changed", allStale), "2 accounts need sign-in");
+  assert.equal(warn([healthy], "needs_sign_in", allStale), "LinkedIn sync needs sign-in");
+  assert.equal(warn([healthy], "page_changed", allStale), "LinkedIn sync stopped");
+  assert.equal(warn([healthy], "none", ["linkedin_chrome"]), "Numbers stopped syncing");
+  assert.equal(warn([], "none", ["meta_insights"]), "Numbers stopped syncing");
 });

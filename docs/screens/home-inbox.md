@@ -6,6 +6,8 @@ Home collects the moves, decisions, and meetings that need a partner's attention
 
 Home uses one sheet with a queue, reading pane, and day rail. The queue combines email, steps, dates, meeting reviews, and partner asks. All, Email, Steps, and Dates filter it in one click. Overdue, Today, and This week group the work. Waiting starts collapsed and shows held, snoozed, and still-running work when expanded.
 
+Home and Today leave out steps on parked deals and steps opened or due before a deal closed or died; the Deal Page still lists them. A step added after closing, such as a commission follow-up, still appears. An email that only copies the partner on mail addressed to someone else gets a summary but no move.
+
 A row shows the instruction, category, record, and due date when known. The first available move is selected on arrival. The Details tab shows the move's context, authorized evidence, and available decisions. Doc lets the partner submit a question scoped to the linked record. The open link goes to the source record or exact review.
 
 Mark done advances to the next move after the Engine confirms it and offers Undo when the change supports reversal. Snooze retains the underlying work and returns it at the chosen time. Drop collects a reason. Related copies of the same responsibility can share one decision while keeping their individual sources. A saved determination, a version conflict, and uncertainty about the outcome each have their own visible result.
@@ -15,6 +17,8 @@ Mark done advances to the next move after the Engine confirms it and offers Undo
 Today's Schedule shows Central time and marks ended, current, and next meetings. The Calendar link opens today's schedule. An ended meeting can require a separate outcome review. Confirmed critical dates in the next 14 days appear in Your Moves. Proposals stay in deal review. [Calendar](calendar.md#critical-dates)
 
 Deal Board shows Active, Negotiating, Site Selection, and Closing Soon for non-parked Local Deals from Research onward. Lead Board shows Hot Leads, Engaged, and ETL Sent. The Lead Board uses the Opportunity stage as its interim measure for ETL Sent. A failed read shows its own status and keeps any figures already loaded.
+
+From Monday 06:30 through Wednesday 23:59 Central, the Monday Morning Territory Radar card follows the boards. It shows the week, the Top Don't-Miss count, stories and stage moves, and up to three top signals with corridor, a Moved from badge, confidence, and Pinned or Watching. Each signal opens on [Territory Radar](territory-radar.md), and Open Territory Radar opens the weekly snapshot. A missed Sunday harvest shows a warning with the last finish time. A quiet week shows one line and a link to All Signals. The card reads on its own: with no snapshot stored it stays hidden, and a failed read shows Retry and keeps any snapshot already loaded. Collapsing it lasts for that week in the browser session. Sign-out removes it at once.
 
 The desktop queue and day rail scroll independently. When the sidebar takes up room at 1280 pixels, Today's Schedule opens from the header. On a phone, the Next strip precedes the queue and the board figures follow it. Tapping a move opens its detail sheet with the actions at the bottom.
 

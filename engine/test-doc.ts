@@ -688,13 +688,13 @@ const docEmailCard = z.object({
 	),
 });
 
-async function docEmailJob(
+function docEmailJobResponse(
 	path: string,
-	status: number,
 	args?: object,
+	bindings = {},
 	mailbox = "joe",
 ) {
-	const response = await jobDrafts.request(
+	return jobDrafts.request(
 		path,
 		{
 			method: args ? "POST" : "GET",
@@ -703,8 +703,21 @@ async function docEmailJob(
 				body: JSON.stringify({ idempotency_key: randomUUID(), ...args }),
 			}),
 		},
-		{ DATABASE_WRITER: { connectionString }, DATABASE: { connectionString } },
+		{
+			DATABASE_WRITER: { connectionString },
+			DATABASE: { connectionString },
+			...bindings,
+		},
 	);
+}
+
+async function docEmailJob(
+	path: string,
+	status: number,
+	args?: object,
+	mailbox = "joe",
+) {
+	const response = await docEmailJobResponse(path, args, {}, mailbox);
 	const body = await response.json<Record<string, unknown>>();
 	assert.equal(response.status, status, JSON.stringify(body));
 	return body;
@@ -727,6 +740,7 @@ export {
 	docClientRequest,
 	docEmailCard,
 	docEmailJob,
+	docEmailJobResponse,
 	docEmailValues,
 	exampleClient,
 	exampleLead,

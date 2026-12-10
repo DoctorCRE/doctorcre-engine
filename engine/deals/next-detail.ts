@@ -1,9 +1,4 @@
-import {
-	type Expression,
-	type InferResult,
-	sql,
-	type Transaction,
-} from "kysely";
+import { type Expression, sql, type Transaction } from "kysely";
 import {
 	jsonArrayFrom,
 	jsonBuildObject,
@@ -13,6 +8,7 @@ import {
 	DEAL_ITEMS_VERSION,
 	DEAL_TIMELINE_VERSION,
 	type DealCorrespondence,
+	type DealNoteOrigin,
 	type NextDealChangeEvent,
 	type NextDealTimeline,
 } from "../../shared/deals.ts";
@@ -47,7 +43,8 @@ import {
 	recordLinks,
 } from "../old-record-names.ts";
 import { asText } from "../reader.ts";
-import { checklistType, criticalDateLabel } from "./checklist.ts";
+import { checklistType } from "./checklist.ts";
+import { buildDealSummaryBrief } from "./deal-summary.ts";
 import { invoiceOf } from "./invoice.ts";
 import {
 	checkInNextStep,
@@ -261,6 +258,11 @@ export function nextDealDetailQuery(
 					.select((eb) => [
 						"a.summary as text",
 						asText(eb.ref("a.happened_at")).as("created_at"),
+						sql<DealNoteOrigin>`case
+							when a.changed_by_user_id is not null then 'partner'
+							when a.changed_by_job in ('agent', 'old_system') then 'ai_import'
+							else 'system'
+						end`.as("origin"),
 					]),
 			).as("thread"),
 			correspondenceOf(eb.ref("d.id"), userId).as("correspondence"),
@@ -360,61 +362,6 @@ export function nextDealDetailQuery(
 		.where("d.id", "=", deal);
 }
 
-const summaryList = new Intl.ListFormat("en-US");
-
-function standSummary({
-	phase_label,
-	parked,
-	offers,
-	next_actions,
-	next_critical_date,
-	correspondence,
-}: Pick<
-	InferResult<ReturnType<typeof nextDealDetailQuery>>[number],
-	| "phase_label"
-	| "parked"
-	| "offers"
-	| "next_actions"
-	| "next_critical_date"
-	| "correspondence"
->): string | null {
-	const phase = phase_label?.trim();
-	const status = [parked && "parked", phase && `in the ${phase} phase`]
-		.filter(Boolean)
-		.join(" ");
-	const count = (total: number, noun: string) =>
-		total > 0 ? `${total} ${noun}${total === 1 ? "" : "s"}` : null;
-	const openOffers = count(
-		offers.filter(({ status }) => status === "open").length,
-		"open offer",
-	);
-	const accepted = offers.some(({ status }) => status === "accepted");
-	const latestEmail = correspondence.find(({ kind }) => kind === "email");
-	const facts = [
-		accepted ? "an accepted offer" : null,
-		openOffers,
-		!accepted && !openOffers ? count(offers.length, "recorded offer") : null,
-		count(
-			next_actions.filter(({ status }) => status === "open").length,
-			"open next step",
-		),
-		next_critical_date?.due_on
-			? `the next deadline (${criticalDateLabel(next_critical_date.kind)}) on ${next_critical_date.due_on}`
-			: null,
-		latestEmail
-			? `the latest email dated ${latestEmail.happened_at.slice(0, 10)}`
-			: null,
-	].filter((fact) => fact !== null);
-	return (
-		[
-			status ? `The deal is ${status}.` : null,
-			facts.length ? `The record shows ${summaryList.format(facts)}.` : null,
-		]
-			.filter(Boolean)
-			.join(" ") || null
-	);
-}
-
 export async function readNextDealDocumentText(
 	db: Transaction<DB>,
 	{
@@ -510,7 +457,6 @@ export async function readNextDealDetail(
 	return read?.timeline ?? notFound;
 }
 
-// The Deal page shows only the proposals whose ball the viewer holds.
 export async function readNextDealPage(
 	db: Transaction<DB>,
 	deal: string,
@@ -518,10 +464,21 @@ export async function readNextDealPage(
 ) {
 	const read = await readDealTimeline(db, deal, userId, true);
 	if (!read) return notFound;
-	const { timeline, holders } = read;
+	const page = { ...read.timeline, proposal_ball_holders: read.holders };
+	return page satisfies NextDealTimeline;
+}
+
+type Routed = { proposal_id: string | null };
+
+// The Deal page shows only the proposals whose ball the viewer holds.
+function viewerProposals<F extends Routed, W extends Routed>(
+	proposals: { email_follow_ups: F[]; workflow_suggestions: W[] },
+	holders: ProposalBallHolder[],
+	viewer: string | undefined,
+) {
 	const actions = new Map(
 		holders
-			.filter(({ user_id }) => user_id === userId)
+			.filter(({ user_id }) => user_id === viewer)
 			.map((route) => [
 				route.proposal_id,
 				{
@@ -531,20 +488,16 @@ export async function readNextDealPage(
 				},
 			]),
 	);
-	function project<T extends { proposal_id: string | null }>(proposals: T[]) {
-		return proposals.flatMap((proposal) => {
+	const project = <T extends Routed>(rows: T[]) =>
+		rows.flatMap((proposal) => {
 			if (!proposal.proposal_id) return [proposal];
 			const route = actions.get(proposal.proposal_id);
 			return route ? [{ ...proposal, ...route }] : [];
 		});
-	}
-	const page = {
-		...timeline,
-		proposal_ball_holders: holders,
-		email_follow_ups: project(timeline.email_follow_ups),
-		workflow_suggestions: project(timeline.workflow_suggestions),
+	return {
+		email_follow_ups: project(proposals.email_follow_ups),
+		workflow_suggestions: project(proposals.workflow_suggestions),
 	};
-	return page satisfies NextDealTimeline;
 }
 
 async function readDealTimeline(
@@ -734,7 +687,6 @@ async function readDealTimeline(
 			target_move_in_on: own_dates.move_in ?? null,
 			estimated_fee,
 		},
-		stand_summary: standSummary({ ...detail, phase_label }),
 		market:
 			detail.market === "Market unspecified in source" ? null : detail.market,
 		attention,
@@ -808,8 +760,40 @@ async function readDealTimeline(
 			...(checklist.workflow && { workflow: checklist.workflow }),
 		},
 	};
+	// Without a viewer, follow-ups stay unprojected and can carry another
+	// partner's private mailbox text, so the summary reads none of them.
+	const viewed = withHolders
+		? viewerProposals(timeline, proposal_ball_holders, userId)
+		: null;
+	const deal_summary = buildDealSummaryBrief({
+		...detail,
+		...timeline,
+		email_follow_ups: viewed?.email_follow_ups ?? [],
+		today,
+		phase_label,
+		holders: proposal_ball_holders,
+		has_notes: detail.thread.length > 0,
+		signal_times: [
+			...detail.correspondence.map(({ happened_at }) => happened_at),
+			...detail.activities.map(({ occurred_at }) => occurred_at),
+			...detail.thread.map(({ created_at }) => created_at),
+			...detail.events.map(({ recorded_at }) => recorded_at),
+			...detail.next_actions.map(({ updated_at }) => updated_at),
+			...timeline.offers.map(({ offered_at }) => offered_at),
+			...timeline.documents.map(({ prepared_at }) => prepared_at),
+			detail.parked_at,
+			detail.closed_on,
+			detail.invoiced_on,
+			detail.phase_entered_on,
+		],
+	});
 	return {
-		timeline: timeline satisfies NextDealTimeline,
+		timeline: {
+			...timeline,
+			...viewed,
+			deal_summary,
+			stand_summary: deal_summary?.narrative ?? null,
+		} satisfies NextDealTimeline,
 		holders: proposal_ball_holders,
 	};
 }

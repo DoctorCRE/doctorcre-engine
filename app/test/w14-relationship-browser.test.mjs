@@ -210,7 +210,7 @@ for (const width of [1440, 390])
     assert.ok(title.y + title.height <= tab.y || title.x + title.width <= tab.x, "Relationships title reads before the views");
     assert.equal(await page.locator("#appLayout").count(), 1);
     assert.equal(await page.locator("#appActionsSlot #networkViews").count(), width === 390 ? 0 : 1, "a computer keeps the views in the header");
-    assert.equal(await page.locator("#appToolsSlot #networkCentre").count(), 1, "Centred on leads the band");
+    assert.equal(await page.locator("#appToolsSlot #networkCentre").count(), 1, "Centered on leads the band");
     assert.equal(await page.getByRole("tab", { name: width === 390 ? "List" : "Map" }).getAttribute("aria-selected"), "true");
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     await page.screenshot({ path: `out/test-artifacts/w14/network-${width}.png`, animations: "disabled" });
@@ -801,7 +801,7 @@ test("Closing the pane returns focus to the row that opened it, even after choos
   assert.equal(await page.locator("#relationshipTitle").innerText(), "Demo Coastal Dental", "the toggle reopens the chosen record");
 });
 
-test("Centred on finds any record and puts it at the centre of the map", async (t) => {
+test("Centered on finds any record and puts it at the centre of the map", async (t) => {
   const { page, errors } = await open(t);
   await page.goto("http://localhost/relationships?mode=live");
   await page.waitForSelector(".rel-node");

@@ -177,9 +177,14 @@ export function createQaDispatcher({ seed, assets: snapshot }) {
       '/api/engine/calendar/critical-dates': { schema_version: 'calendar-critical-dates.v1', critical_dates: [] },
       '/api/engine/weekly-reviews': { items: [] },
       '/api/engine/calendar/meetings': { ok: true, schema_version: 'calendar-meetings.v1', meetings: [] },
+      '/api/engine/territory-radar': { schema_version: 'territory-radar-feed.v1', items: [], next_before: null, sources: { enabled: 0, ok_last_run: 0, failed_last_run: 0, last_run_finished_at: null } },
     };
     if (request.method === 'GET' && Object.hasOwn(homeReads, url.pathname))
       return identify(request) ? json(homeReads[url.pathname]) : json({ error: 'not_authenticated' }, 401);
+    if (url.pathname === '/api/engine/territory-radar/snapshot' && request.method === 'GET')
+      return identify(request)
+        ? new Response(null, { status: 204, headers: { 'cache-control': 'no-store' } })
+        : json({ error: 'not_authenticated' }, 401);
     if (url.pathname === '/api/engine/home/inbox' && request.method === 'GET') {
       const identity = identify(request);
       if (!identity) return json({ error: 'not_authenticated' }, 401);

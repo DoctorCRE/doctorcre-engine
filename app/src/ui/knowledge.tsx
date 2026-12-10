@@ -20,7 +20,7 @@ import type {
 import { TOUCH_LAYOUT } from "../../js/touch-layout.js";
 import { KnowledgeSources, knowledgeDate, knowledgeSaveError, shownValue, words } from "./knowledge-values.tsx";
 import { PlaybookResourceItem } from "./playbook-resource.tsx";
-import { icon } from "./primitives/icons.ts";
+import { type IconName, icon } from "./primitives/icons.ts";
 
 const filterFields = {
   topic: "Topic",
@@ -552,8 +552,8 @@ function DateFact({ label, date }: { label: string | null | undefined; date: str
 
 type PaneTab = "details" | "doc";
 
-function PaneIcon() {
-  return <span className="knowledge-icon" ref={(node) => node?.replaceChildren(icon("pane"))} />;
+function Glyph({ name }: { name: IconName }) {
+  return <span className="knowledge-icon" ref={(node) => node?.replaceChildren(icon(name))} />;
 }
 
 // A computer docks the revision beside the list; a phone opens the same pane as a bottom sheet.
@@ -938,18 +938,22 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
           aria-expanded={filtering}
           onClick={() => setFiltering(!filtering)}
         >
+          <Glyph name="filter" />
           {applied ? `Filter · ${applied}` : "Filter"}
         </button>
       )}
-      <input
-        className="v2-field knowledge-search"
-        type="search"
-        aria-label="Search revisions"
-        placeholder="Search"
-        autoComplete="off"
-        value={query}
-        onChange={(event) => setQuery(event.currentTarget.value)}
-      />
+      <span className="knowledge-search">
+        <Glyph name="search" />
+        <input
+          className="v2-field"
+          type="search"
+          aria-label="Search revisions"
+          placeholder="Search"
+          autoComplete="off"
+          value={query}
+          onChange={(event) => setQuery(event.currentTarget.value)}
+        />
+      </span>
       {list.state === "ready" && (
         <output className="v2-count knowledge-count">{plural(listed.length + towns.length, "item")}</output>
       )}
@@ -964,7 +968,7 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
       disabled={!opened}
       onClick={() => setPaneShown(!paneShown)}
     >
-      <PaneIcon />
+      <Glyph name="pane" />
     </button>
   );
 

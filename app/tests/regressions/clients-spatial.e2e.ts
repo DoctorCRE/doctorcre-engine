@@ -109,7 +109,7 @@ function clientsFit(browser: Browser) {
       ),
       listWidth: Math.round(list?.getBoundingClientRect().width ?? 0),
       paneScrolls: scroller ? scroller.scrollHeight > scroller.clientHeight : false,
-      clipped: [...document.querySelectorAll(".list-head > *, #directoryTabs .v2-tab, .group-heading h3")]
+      clipped: [...document.querySelectorAll(".list-head > *, #directoryTabs .v2-tab, .group-heading h2")]
         .filter((node) => node.checkVisibility() && node.scrollWidth > node.clientWidth + 1)
         .map((node) => node.textContent?.trim()),
     };

@@ -267,24 +267,43 @@ export function stepTargetFields(db: Transaction<DB>, today = homeDay) {
 			having count(*) = 1
 		) end as building_deal_id,
 		coalesce(d.name, p.name, property.name, property.address) as context_label,
-		exists (select from party_role r
-			where r.role = 'vendor' and r.party_id in (
-				select s.party_id
-				union all
-				select pc.company_id from party_company pc
-				where pc.person_id = s.party_id
-					and (pc.started_on is null or pc.started_on <= ${today})
-					and (pc.ended_on is null or pc.ended_on > ${today})
-			)) as has_vendor_role,
-		exists (select from party_role r where r.party_id = s.party_id
-			and r.role = 'lead' and r.stage = 'opportunity'
-			and not exists (select from deal_party dp where dp.party_id = r.party_id)) as prospect
+		-- Uncorrelated sets hash once per read instead of probing once per step.
+		coalesce(s.party_id in (
+			select r.party_id from party_role r where r.role = 'vendor'
+			union all
+			select pc.person_id from party_company pc
+			join party_role r on r.party_id = pc.company_id and r.role = 'vendor'
+			where (pc.started_on is null or pc.started_on <= ${today})
+				and (pc.ended_on is null or pc.ended_on > ${today})
+		), false) as has_vendor_role,
+		coalesce(s.party_id in (
+			select r.party_id from party_role r
+			where r.role = 'lead' and r.stage = 'opportunity'
+				and not exists (select from deal_party dp where dp.party_id = r.party_id)
+		), false) as prospect
 	`;
 }
 
 export const homeDayAt = (now = sql`now()`) =>
 	sql<string>`(${now} at time zone 'America/Chicago')::date`;
 export const homeDay = homeDayAt();
+
+// Home admits no work left over from before a deal ended, nor any on a parked deal; the Deal Page
+// still lists it. A deal ends at its closing, not its later invoice, so commission follow-ups stay.
+// Uncorrelated so it hashes once per read instead of probing per step.
+export const stepOnHeldDeal = sql<boolean>`s.id in (
+	select held.id from next_step held
+	join deal_state state on state.deal_id = held.deal_id
+	cross join lateral (
+		select coalesce(max(e.happened_at) filter (where e.phase in ('closed', 'dead')),
+			max(e.happened_at) filter (where e.phase = 'invoiced')) as at
+		from unnest(state.phase_events) e
+	) ended
+	where held.status = 'open' and (state.parked or state.cohort <> 'open' and (
+		held.due_on <= coalesce(state.closed_on, (ended.at at time zone 'America/Chicago')::date, state.invoiced_on)
+		or held.created_at <= coalesce(ended.at,
+			(coalesce(state.closed_on, state.invoiced_on) + 1)::timestamp at time zone 'America/Chicago', 'infinity')))
+)`;
 
 export const datedPartnerSteps = (now = sql`now()`) => sql`
 	from next_step s

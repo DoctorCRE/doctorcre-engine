@@ -107,7 +107,7 @@ function categoryFit(browser: Browser) {
       paneModal: pane?.closest("dialog:modal") !== null && pane !== null,
       paneScrolls: body ? body.scrollHeight > body.clientHeight : false,
       clipped: [
-        ...document.querySelectorAll(".list-head > *, .group-heading h3, #vendorTerritoryPicker, #filterButton"),
+        ...document.querySelectorAll(".list-head > *, .group-heading h2, #vendorTerritoryPicker, #filterButton"),
       ]
         .filter((node) => node.checkVisibility() && node.scrollWidth > node.clientWidth + 1)
         .map((node) => node.textContent?.trim()),

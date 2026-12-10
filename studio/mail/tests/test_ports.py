@@ -18,7 +18,7 @@ from studio.mail.__main__ import policy, run_intake
 from studio.mail.engine import JobError, Reply, http_door
 from studio.mail.intake import capture
 from studio.mail.live import listen
-from studio.mail.outbox import Prepared, sweep
+from studio.mail.outbox import ATTACHMENT_FILE_MAX, Prepared, stage_documents, sweep
 from studio.mail.outlook import press_outlook, sender_ready, snapshot, start_outlook
 from studio.mail.router import route
 from studio.mail.state import read, save
@@ -56,6 +56,31 @@ class BoundaryTests(unittest.TestCase):
             prefs.write_bytes(plistlib.dumps({"DefaultAccountIdentifier": PARTNER + "_test"}))
             with self.assertRaisesRegex(RuntimeError, "default_sender_mismatch"):
                 sender_ready(config, run)
+
+    def test_press_attaches_each_verified_file_and_checks_exact_counts_before_send(self):
+        draft = {"subject": "Example plan", "body": "Attached.", "to": SENDER, "cc": PARTNER}
+        scripts = []
+        def run(cmd, **kwargs):
+            scripts.append(kwargs["input"])
+            return SimpleNamespace(stdout="pressed")
+        files = [Path("/private/example/0/plan.pdf"), Path('/private/example/1/site "map".pdf')]
+        self.assertEqual(press_outlook(draft, run, files), "pressed")
+        script = scripts[0]
+        self.assertIn('set attachmentFile0 to POSIX file ("/private/example/0/plan.pdf")', script)
+        self.assertIn('set attachmentFile1 to POSIX file ("/private/example/1/site \\"map\\".pdf")', script)
+        self.assertEqual(script.count("make new attachment at draftMessage"), 2)
+        self.assertIn("if (count of attachments of draftMessage) is not 2 then error", script)
+        checks = script.index("count of attachments of draftMessage")
+        self.assertLess(script.index("count of bcc recipients"), checks)
+        self.assertLess(checks, script.index("on error"))
+        self.assertLess(script.index("delete draftMessage"), script.index("send draftMessage"))
+
+        self.assertEqual(press_outlook(draft, run), "pressed")
+        self.assertNotIn("make new attachment", scripts[1])
+        self.assertIn("if (count of attachments of draftMessage) is not 0 then error", scripts[1])
+        with self.assertRaisesRegex(ValueError, "attachment_path_not_absolute"):
+            press_outlook(draft, run, [Path("plan.pdf")])
+        self.assertEqual(len(scripts), 2)
 
     def test_policy_denies_unavailable_duplicate_and_blocked_recipients(self):
         draft = {"to": SENDER, "cc": PARTNER}
@@ -433,6 +458,74 @@ class ReleaseTests(unittest.TestCase):
             run()
         self.assertEqual(sent, [])
         self.assertFalse(any(path.endswith("/binding") for _, path, _ in door.calls))
+
+    def test_staging_verifies_each_attachment_and_leaves_no_file_behind(self):
+        endpoint = f"/jobs/reply-drafts/{DRAFT}"
+        token = "00000000-0000-4000-8000-000000000003"
+        document = "00000000-0000-4000-8000-000000000005"
+        data = b"%PDF-example\n%%EOF"
+        entry = {"document_id": document, "name": "example.pdf", "content_type": "application/pdf",
+                 "bytes": len(data), "sha256": sha256(data).hexdigest()}
+        path = endpoint + f"/documents/{document}?version=4&claim_token={token}"
+        served = [data]
+        door = Engine(**{path: lambda _: Reply(200, data=served[0], content_type="application/pdf")})
+        config = SimpleNamespace(attachment_max_bytes=ATTACHMENT_FILE_MAX * 2)
+        stage = lambda files, directory: stage_documents(config, door, endpoint, 4, token, files, directory)
+        with TemporaryDirectory() as directory:
+            [staged] = stage([entry], Path(directory))
+            self.assertEqual(staged.read_bytes(), data)
+            self.assertEqual(staged.name, "example.pdf")
+            self.assertEqual(staged.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(staged.parent.stat().st_mode & 0o777, 0o700)
+        for bad in ({"name": "../example.pdf"}, {"name": ".."}, {"name": "a/b.pdf"}, {"name": "a\x00.pdf"},
+                    {"bytes": 0}, {"bytes": ATTACHMENT_FILE_MAX + 1}, {"bytes": "18"},
+                    {"sha256": ""}, {"sha256": "A" * 64}, {"sha256": None}):
+            with TemporaryDirectory() as directory, self.subTest(bad=bad):
+                with self.assertRaisesRegex(ValueError, "invalid_release_attachment"):
+                    stage([{**entry, **bad}], Path(directory))
+        with TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(ValueError, "release_attachments_too_large"):
+                stage([{**entry, "bytes": ATTACHMENT_FILE_MAX}] * 3, Path(directory))
+        for wrong in (b"%PDF-swapped\n%%EOF", data + b"x"):
+            served[0] = wrong
+            with TemporaryDirectory() as directory, self.subTest(wrong=wrong):
+                with self.assertRaisesRegex(JobError, "release_attachment_unverified"):
+                    stage([entry], Path(directory))
+                self.assertEqual(list(Path(directory).iterdir()), [])
+        self.assertEqual(stage([], Path("/nonexistent")), [])
+
+    def test_release_files_are_removed_when_the_transport_fails(self):
+        endpoint = f"/jobs/reply-drafts/{DRAFT}"
+        token = "00000000-0000-4000-8000-000000000003"
+        document = "00000000-0000-4000-8000-000000000006"
+        data = b"%PDF-example\n%%EOF"
+        entry = {"document_id": document, "name": "example.pdf", "content_type": "application/pdf",
+                 "bytes": len(data), "sha256": sha256(data).hexdigest()}
+        manifest = {"draft_id": DRAFT, "approved_revision": 15, "mailbox_user_id": DEAL,
+                    "subject": "Draft subject", "body": "An example reply.",
+                    "to": SENDER, "cc": PARTNER, "attachments": [entry]}
+        claim = {"manifest": manifest, "manifest_sha256": sha256(
+            json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
+            "claim_expires_at": (NOW + timedelta(minutes=5)).isoformat(), "claim_token": token, "attempt_id": None}
+        door = Engine(**{"/jobs/reply-drafts?limit=100": {"owner": "joe", "drafts": []},
+                         "/jobs/reply-drafts?limit=100&unconfirmed=true": {"owner": "joe", "drafts": []},
+                         "/jobs/reply-draft-releases": {"releases": [{"draft_id": DRAFT, "version": 15}]},
+                         endpoint + "/claim": claim,
+                         endpoint + f"/documents/{document}?version=15&claim_token={token}":
+                             lambda _: Reply(200, data=data, content_type="application/pdf")})
+        staged = []
+        @contextmanager
+        def transport(draft, documents):
+            staged.extend(documents)
+            self.assertTrue(all(path.exists() for path in documents))
+            raise OSError("outlook_unavailable")
+            yield
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.assertTrue(sweep(CONFIG, root, door, self.fail, self.fail, lambda _: True, lambda: NOW, transport))
+            self.assertEqual(len(staged), 1)
+            self.assertFalse(staged[0].exists())
+            self.assertEqual(list(root.glob("release-*")), [])
 
     def test_local_cursor_resumes_the_legacy_unconfirmed_page(self):
         with TemporaryDirectory() as directory:
