@@ -545,6 +545,314 @@ async function copyWorkflowDraft(
 	);
 }
 
+test("unfiled mail needs both a mailbox binding and mail capture attribution", async () => {
+	for (const [job, bound, allowed] of [
+		["mail_capture", true, true],
+		["mail_capture", false, false],
+		["old_system", true, false],
+		["old_system", false, false],
+	] as const) {
+		await db.query("begin");
+		try {
+			await db.query("select set_config('engine.job', $1, true)", [job]);
+			const { rows } = await db.query<{ activity_id: string }>(`
+				with captured as (
+					insert into activity (kind, happened_at) values ('email', now()) returning id
+				)
+				insert into email (activity_id, message_id, sender, subject, body)
+				select id, id || '@example.test', 'broker@example.test', 'Example subject', 'Example body'
+				from captured returning activity_id`);
+			const email = rows[0]?.activity_id;
+			assert.ok(email);
+			if (bound)
+				await db.query(
+					"insert into email_mailbox (activity_id, user_id) values ($1, $2)",
+					[email, JOE],
+				);
+			if (allowed) await db.query("set constraints all immediate");
+			else
+				await assert.rejects(db.query("set constraints all immediate"), {
+					code: "23514",
+					constraint: "email_about_a_record",
+				});
+		} finally {
+			await db.query("rollback");
+		}
+	}
+});
+
+const routeTodos = "select * from router_deal_workflow_todos($1)";
+const saveAutoResult =
+	"select * from write_auto_deal_todo_result($1, $2, $3, $4, $5)";
+
+test("automatic results require the engine role and unattended mail capture", async () => {
+	for (const [user, role, job] of [
+		["", "engine_reader", "mail_capture"],
+		[JOE, "engine", "mail_capture"],
+		[JOE, "engine", null],
+		["", "engine", null],
+		["", "engine", "workflow_suggestions"],
+	] as const) {
+		const actor = await as(user, role, job);
+		try {
+			await assert.rejects(
+				actor.query(saveAutoResult, [
+					id(24),
+					"representation",
+					"Summary",
+					"Detail",
+					null,
+				]),
+				{ code: "42501" },
+			);
+		} finally {
+			await actor.end();
+		}
+	}
+});
+
+test("mail capture rejects invalid results and reports a missing deal", async () => {
+	const actor = await as("", "engine", "mail_capture");
+	try {
+		for (const [summary, detail] of [
+			[null, "Detail"],
+			[" \t\n", "Detail"],
+			["S".repeat(301), "Detail"],
+			["Summary", null],
+			["Summary", " \t\n"],
+			["Summary", "D".repeat(2001)],
+		]) {
+			await assert.rejects(
+				actor.query(saveAutoResult, [
+					id(24),
+					"representation",
+					summary,
+					detail,
+					null,
+				]),
+				{ code: "23514", constraint: undefined },
+			);
+		}
+		await assert.rejects(
+			actor.query(saveAutoResult, [
+				MISSING,
+				"representation",
+				"Summary",
+				"Detail",
+				null,
+			]),
+			{ code: "P0002" },
+		);
+	} finally {
+		await actor.end();
+	}
+});
+
+test("mail capture reads applicable progress and saves results without overwriting partner work", () =>
+	asPartner(async (actor) => {
+		const deal = id(24);
+		await actor.query("begin");
+		try {
+			const {
+				rows: [workflow],
+			} = await actor.query<{ id: string; status: string }>(
+				"select w.id, r.status from workflow w join knowledge_revision r on r.item_id = w.id where w.selector = 'fallback' and r.version = 1",
+			);
+			assert.ok(workflow);
+			if (workflow.status === "draft") {
+				await decide(actor, workflow.id, 1, "draft", "proposed");
+				await decide(actor, workflow.id, 1, "proposed", "approved", CHECKED);
+			}
+			await actor.query(
+				"select write_deal_todo_skip($1, 'requirements', 'Example skip')",
+				[deal],
+			);
+			await actor.query(
+				"select write_deal_todo_result($1, 'market_survey', 'Partner summary', 'Partner detail')",
+				[deal],
+			);
+			const expected = (summary: string | null, completed: boolean) =>
+				legacySteps(null).map((step) => ({
+					...step,
+					completed: step.todo_key === "representation" && completed,
+					skipped: step.todo_key === "requirements",
+					partner_edited: ["requirements", "market_survey"].includes(
+						step.todo_key,
+					),
+					result_summary:
+						step.todo_key === "representation"
+							? summary
+							: step.todo_key === "market_survey"
+								? "Partner summary"
+								: null,
+				}));
+			assert.deepEqual(
+				(await actor.query(routeTodos, [deal])).rows,
+				expected(null, false),
+			);
+			for (const [user, job] of [
+				[JOE, "workflow_suggestions"],
+				[MISSING, ""],
+				["", ""],
+			]) {
+				await actor.query(
+					"select set_config('engine.user_id', $1, true), set_config('engine.job', $2, true)",
+					[user, job],
+				);
+				assert.deepEqual((await actor.query(routeTodos, [deal])).rows, []);
+			}
+			await actor.query(
+				"set local engine.job = 'mail_capture'; set local engine.user_id = ''",
+			);
+			await actor.query("set local role engine_reader");
+			assert.deepEqual(
+				(await actor.query(routeTodos, [deal])).rows,
+				expected(null, false),
+			);
+			await actor.query("set local role engine");
+			assert.deepEqual(
+				(
+					await actor.query(
+						"select * from deal_todo_progress where deal_id = $1",
+						[deal],
+					)
+				).rows,
+				[],
+			);
+			await actor.query("savepoint applicable");
+			await assert.rejects(
+				actor.query(saveAutoResult, [
+					deal,
+					"move_in",
+					"Summary",
+					"Detail",
+					null,
+				]),
+				{ code: "23514", constraint: "deal_todo_progress_applicable" },
+			);
+			await actor.query("rollback to savepoint applicable");
+			const completedAt = "2026-01-02T03:04:05Z";
+			for (const [key, at, summary, status, completed] of [
+				["representation", null, "S".repeat(300), "saved", false],
+				["representation", completedAt, "Complete", "saved", true],
+				[
+					"representation",
+					"2026-01-03T03:04:05Z",
+					"Later evidence",
+					"saved",
+					true,
+				],
+				["representation", null, "More evidence", "saved", true],
+				["requirements", completedAt, "Ignored", "skipped_preserved", false],
+				["market_survey", completedAt, "Ignored", "partner_preserved", false],
+			] as const) {
+				assert.deepEqual(
+					(
+						await actor.query(saveAutoResult, [
+							deal,
+							key,
+							summary,
+							"D".repeat(2000),
+							at,
+						])
+					).rows,
+					[{ deal_id: deal, todo_key: key, status, completed }],
+				);
+			}
+			assert.deepEqual(
+				(await actor.query(routeTodos, [deal])).rows,
+				expected("More evidence", true),
+			);
+			assert.equal(
+				(await actor.query("select current_setting('engine.job') as job"))
+					.rows[0]?.job,
+				"mail_capture",
+			);
+			await actor.query(
+				"select set_config('engine.job', '', true), set_config('engine.user_id', $1, true)",
+				[JOE],
+			);
+			assert.deepEqual(
+				(
+					await actor.query(
+						`select todo_key, completed_at, skip_reason, result_summary, result_detail,
+				changed_by_user_id, changed_by_job from deal_todo_progress where deal_id = $1 order by todo_key`,
+						[deal],
+					)
+				).rows,
+				[
+					{
+						todo_key: "market_survey",
+						completed_at: null,
+						skip_reason: null,
+						result_summary: "Partner summary",
+						result_detail: "Partner detail",
+						changed_by_user_id: JOE,
+						changed_by_job: null,
+					},
+					{
+						todo_key: "representation",
+						completed_at: new Date(completedAt),
+						skip_reason: null,
+						result_summary: "More evidence",
+						result_detail: "D".repeat(2000),
+						changed_by_user_id: null,
+						changed_by_job: "mail_capture",
+					},
+					{
+						todo_key: "requirements",
+						completed_at: null,
+						skip_reason: "Example skip",
+						result_summary: null,
+						result_detail: null,
+						changed_by_user_id: JOE,
+						changed_by_job: null,
+					},
+				],
+			);
+		} finally {
+			await actor.query("rollback");
+		}
+	}));
+
+test("the automatic mail and workflow migration reinstalls the fresh schema functions twice", async () => {
+	const migration = await readSchema("add-auto-mail-and-workflow-results.sql");
+	const definitions = `select proname, prosecdef, proconfig, pg_get_functiondef(p.oid) as definition,
+		has_function_privilege('public', p.oid, 'execute') as pub_exec,
+		has_function_privilege('engine', p.oid, 'execute') as engine_exec,
+		has_function_privilege('engine_reader', p.oid, 'execute') as reader_exec
+		from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+		where n.nspname = 'next' and proname in ('email_about_a_record', 'router_deal_workflow_todos', 'write_auto_deal_todo_result')
+		order by proname`;
+	const { rows: fresh } = await db.query(definitions);
+	assert.partialDeepStrictEqual(fresh, [
+		{ proname: "email_about_a_record", engine_exec: false, reader_exec: false },
+		{
+			proname: "router_deal_workflow_todos",
+			engine_exec: true,
+			reader_exec: true,
+		},
+		{
+			proname: "write_auto_deal_todo_result",
+			engine_exec: true,
+			reader_exec: false,
+		},
+	]);
+	for (const fn of fresh)
+		assert.partialDeepStrictEqual(fn, {
+			prosecdef: true,
+			proconfig: ["search_path=pg_catalog, next, pg_temp"],
+			pub_exec: false,
+		});
+	await db.query(await readSchema("allow-unfiled-trusted-accounting-mail.sql"));
+	await db.query(`drop function router_deal_workflow_todos(uuid),
+		write_auto_deal_todo_result(uuid, text, text, text, timestamptz)`);
+	for (let run = 0; run < 2; run++) {
+		await db.query(migration);
+		assert.deepEqual((await db.query(definitions)).rows, fresh);
+	}
+});
+
 test("approved workflow drafts match the old checklist order and keep every stored timing key", () =>
 	asPartner(async (actor) => {
 		const { rows } = await actor.query<{

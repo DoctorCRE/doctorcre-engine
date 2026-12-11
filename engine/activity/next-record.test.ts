@@ -1441,10 +1441,8 @@ test("unfiled mail from an untrusted sender fails capture and the database const
 	assert.deepEqual(await stored(message_id), []);
 });
 
-test("the trusted accounting mail migration is repeatable and preserves trigger privileges", async () => {
-	const migration = await readSchema(
-		"allow-unfiled-trusted-accounting-mail.sql",
-	);
+test("the automatic mail migration is repeatable and preserves trigger privileges", async () => {
+	const migration = await readSchema("add-auto-mail-and-workflow-results.sql");
 	const definition = `select prosecdef, proconfig, pg_get_functiondef(oid) as definition,
 		has_function_privilege('public', oid, 'execute') as pub_exec
 		from pg_proc where oid = 'next.email_about_a_record()'::regprocedure`;
