@@ -880,7 +880,7 @@ test("Closing anniversaries shows the plain empty state with an empty engine win
   const page = await context.newPage();
   await page.goto(server.origin + "/leases?mode=live");
   const panel = page.getByRole("region", { name: "Closing anniversaries" });
-  await panel.getByText("No closing anniversaries in the next 30 days.", { exact: true }).waitFor({ timeout: 5000 });
+  await panel.getByText("None in the next 30 days.", { exact: true }).waitFor({ timeout: 5000 });
   assert.equal(await panel.getByText(/covers deals closed before|showing the next 20|first slice/i).count(), 0);
   assert.equal(await panel.getByRole("listitem").count(), 0);
   assert.equal(partnerReads.get(closingAnniversaries), `${cookieName}=first`);
@@ -894,13 +894,10 @@ test("Closing anniversaries retries a failed engine read", async (t) => {
   const page = await context.newPage();
   await page.goto(server.origin + "/leases?mode=live");
   const panel = page.getByRole("region", { name: "Closing anniversaries" });
-  await panel
-    .getByRole("alert")
-    .getByText("Closing anniversaries could not be loaded. Try again.")
-    .waitFor({ timeout: 5000 });
+  await panel.getByRole("alert").getByText("Closing anniversaries unavailable.").waitFor({ timeout: 5000 });
   assert.equal(reads, 1);
   await panel.getByRole("button", { name: "Retry closing anniversaries" }).click();
-  await panel.getByText("No closing anniversaries in the next 30 days.", { exact: true }).waitFor({ timeout: 5000 });
+  await panel.getByText("None in the next 30 days.", { exact: true }).waitFor({ timeout: 5000 });
   assert.equal(reads, 2);
 });
 

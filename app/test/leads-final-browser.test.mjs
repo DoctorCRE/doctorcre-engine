@@ -319,8 +319,9 @@ test('Quiet leads, Owner and Market narrow the same board and count', async t =>
   await page.locator('#leadBoard [data-lead-id]').first().waitFor();
   assert.equal(await page.getByLabel('Contact evidence').isVisible(), false);
   assert.equal(await page.locator('#leadCount').innerText(), '3 leads');
-  const filter = page.getByRole('button', { name: 'Needs attention', exact: true });
-  assert.equal(await filter.count(), 1);
+  const filter = page.getByRole('button', { name: 'Needs attention, 2', exact: true });
+  await filter.waitFor();
+  assert.equal((await filter.innerText()).replace(/\s+/g, ' '), 'Needs attention 2');
   await filter.click();
   assert.equal(await page.locator('#leadCount').innerText(), '2 leads');
   assert.equal(await page.locator('#leadBoard [data-lead-id] .v2-tag[data-status="danger"]').count(), 1);
@@ -335,6 +336,7 @@ test('Quiet leads, Owner and Market narrow the same board and count', async t =>
   await page.locator('#closeDetail').click();
   await chooseFilter(page, 'owner', 'unclaimed');
   assert.equal(await page.locator('#leadCount').innerText(), '1 lead');
+  assert.equal(await page.getByRole('button', { name: 'Needs attention, 1', exact: true }).count(), 1);
   await chooseFilter(page, 'market', 'Mobile, AL');
   assert.equal(await page.locator('#leadCount').innerText(), '0 leads');
   await page.getByRole('button', { name: 'Reset filters', exact: true }).click();
@@ -395,7 +397,7 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) {
     if (width > 760) await page.getByRole('button', { name: 'Show all 223 New leads', exact: true }).click();
     else await page.locator('#leadBoard .lead-row').first().waitFor();
     assert.equal(await page.locator('#leadBoard [data-lead-id]').count(), 223);
-    const filter = page.getByRole('button', { name: 'Needs attention', exact: true });
+    const filter = page.getByRole('button', { name: 'Needs attention, 2', exact: true });
     const before = reads.length;
     const elapsed = await filter.evaluate(button => {
       const started = performance.now();

@@ -21,6 +21,7 @@ body:has(.doc-chat-page) #appMainSlot { padding: 0; overflow: hidden; }
 .doc-chat-topbar { display: flex; align-items: center; gap: var(--space-1); min-inline-size: 0; }
 .doc-chat-topbar h1 { min-inline-size: 0; margin: 0; overflow: hidden; font: inherit; white-space: nowrap; text-overflow: ellipsis; }
 #docTopbarStart { display: contents; }
+.doc-chat__separator { color: var(--fg-3); }
 .doc-chat__title { color: var(--fg-2); font-weight: var(--font-weight-regular); }
 .doc-chat__title-edit { padding: 0; border: 0; border-radius: var(--radius-2); background: none; color: inherit; font: inherit; cursor: text; }
 .doc-chat__title .doc-chat__rename { inline-size: min(28rem, 60vw); }
@@ -77,7 +78,6 @@ body:has(.doc-chat-page) .app-layout-tabbar:has(#docBand > .doc-chat__toolbar > 
 .doc-chat__search .doc-chat__icon { position: absolute; inset-inline-end: 0; }
 .doc-chat__list-new { margin-inline-start: auto; }
 .doc-chat__chats ul { margin: 0; padding: 2px var(--space-3); list-style: none; }
-.doc-chat__chats li + li { border-block-start: 1px solid var(--line-1); }
 .doc-chat__chat-row { position: relative; display: flex; flex-wrap: wrap; align-items: center; }
 .doc-chat__chat-row > .v2-row { display: flex; flex: 1; align-items: center; gap: var(--space-2); min-inline-size: 0; padding-inline-end: calc(var(--touch) + var(--space-1)); color: var(--fg-2); }
 .doc-chat__chat-row > .v2-row:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
@@ -131,6 +131,13 @@ body:has(.doc-chat-page) .app-layout-tabbar:has(#docBand > .doc-chat__toolbar > 
 /* A sheet-coloured strip pinned to the top edge: scrolled text passes under clear space, never against the band. */
 .doc-chat__layout > section > .doc-chat__scroll::after { content: ""; position: sticky; inset-block-start: 0; z-index: 1; flex: none; order: 1; block-size: var(--space-3); background-color: var(--bg-sheet); }
 .doc-chat__layout > section > .doc-chat__scroll > .doc-chat__turns { padding-block-start: var(--space-1); }
+@media (min-width: 761px) and (pointer: fine), (min-width: 1024px) {
+  .doc-chat__chats ul { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .doc-chat__scroll { container-type: scroll-state; }
+  @container scroll-state(scrollable: block-start) {
+    .doc-chat__layout > section > .doc-chat__scroll::after { margin-inline: calc(-1 * var(--space-5)); box-shadow: inset 0 1px 0 var(--line-1); }
+  }
+}
 .doc-chat__turns { box-sizing: border-box; inline-size: 100%; max-inline-size: 720px; margin-inline: auto; }
 .doc-chat__turns { display: grid; gap: var(--space-6); margin-block: 0 auto; padding: var(--space-4) 0 var(--space-5); list-style: none; }
 .doc-chat__turns > li { display: grid; gap: var(--space-2); min-inline-size: 0; }
@@ -143,6 +150,12 @@ body:has(.doc-chat-page) .app-layout-tabbar:has(#docBand > .doc-chat__toolbar > 
 .doc-chat__answer { display: grid; gap: var(--space-2); min-inline-size: 0; }
 .doc-chat__answer > :is(h1, h2, h3, p, ol, ul) { margin: 0; font-size: inherit; overflow-wrap: anywhere; }
 .doc-chat__answer > :is(h1, h2, h3) { margin-block-start: var(--space-2); font-weight: var(--font-weight-strong); }
+@media not ((max-width: 760px) or ((hover: none) and (pointer: coarse) and (max-width: 1023px))) {
+  .doc-chat__question { border-radius: var(--radius-3); }
+  .doc-chat__edit-turn { margin-block-start: calc(-1 * var(--space-1)); color: var(--fg-3); font-size: var(--font-size-small); }
+  .doc-chat__answer { gap: var(--space-3); }
+  .doc-chat__answer > :is(h1, h2, h3) { margin-block-start: var(--space-3); }
+}
 .doc-chat__answer > :first-child { margin-block-start: 0; }
 .doc-chat__answer > :is(ol, ul) { padding-inline-start: var(--space-5); }
 .doc-chat__answer code { padding-inline: var(--space-1); border-radius: var(--radius-1); background-color: var(--fill); font-family: var(--font-mono); font-size: inherit; }
@@ -316,7 +329,7 @@ body:has(.doc-chat-page) .app-layout-tabbar:has(#docBand > .doc-chat__toolbar > 
 .doc-chat__tools small[data-over] { color: var(--danger-ink); }
 .doc-chat__pick { margin-inline-end: auto; }
 /* The model rides beside Send, so the choice is made where the question goes; a long name ellipses before it wraps. */
-.doc-chat__tools .doc-chat__model-trigger { flex: 0 1 auto; justify-content: flex-start; min-inline-size: 0; max-inline-size: 13rem; padding-inline: var(--space-2) var(--space-1); box-shadow: inset 0 0 0 1px var(--line-2); color: var(--fg-1); }
+.doc-chat__tools .doc-chat__model-trigger { flex: 0 1 auto; justify-content: flex-start; min-inline-size: 0; max-inline-size: 13rem; padding-inline: var(--space-2) var(--space-1); color: var(--fg-1); }
 .doc-chat__model-trigger > span { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .doc-chat__model-trigger > .app-shell-icon { flex: none; color: var(--fg-3); }
 .doc-chat__tools .doc-chat__send { flex: none; }
@@ -498,7 +511,7 @@ body:has(.doc-chat-page) .app-layout-tabbar:has(#docBand > .doc-chat__toolbar > 
   .doc-chat__title-sep { display: none; }
   .doc-chat__title-topic { grid-row: 1; color: var(--fg-1); font-weight: var(--font-weight-strong); }
   .doc-chat__title-topic::first-letter { text-transform: uppercase; }
-  .doc-chat__title-lead { grid-row: 2; color: var(--fg-2); font-weight: var(--font-weight-regular); }
+  .doc-chat__title-lead { grid-row: 2; color: var(--fg-2); font-size: var(--font-size-small); font-weight: var(--font-weight-regular); }
   .doc-chat__title-edit { display: grid; align-items: center; min-block-size: var(--touch); max-inline-size: 100%; text-align: start; }
   .doc-chat__toolbar { justify-content: flex-start; }
   .doc-chat__wide-label { display: none; }
@@ -521,6 +534,7 @@ body:has(.doc-chat-page) .app-layout-tabbar:has(#docBand > .doc-chat__toolbar > 
   .doc-chat__chats[data-open] { visibility: visible; pointer-events: auto; transform: none; transition: transform var(--duration-sheet) var(--ease-out); }
   .doc-chat__chats .doc-chat__chat-name { white-space: normal; overflow-wrap: anywhere; }
   .doc-chat__chats-head { background-color: var(--bg-overlay); }
+  .doc-chat__chats li + li { border-block-start: 1px solid var(--line-1); }
   .doc-chat__scrim { position: fixed; inset: 0 0 var(--layout-bottom); z-index: var(--z-scrim); display: block; border: 0; background-color: var(--scrim); }
   .doc-chat__mac[data-ready] { display: none; }
   .doc-chat__jobs-toggle { display: inline-flex; }

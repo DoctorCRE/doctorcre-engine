@@ -477,7 +477,7 @@ test("the Calendar stylesheet keeps the v2 craft rules: flat colour, full rings,
   }
   assert.match(css, /\.cal-chip\[data-proposed="true"\] \{[^}]*outline: 1px dashed var\(--ring\)/, "a proposal has a dashed full outline");
   assert.match(css, /\.cal-chip\[data-kind="date"\] \{[^}]*var\(--warn\) 14%[^}]*color: var\(--warn-ink\)/, "a critical date is on the warning tint");
-  assert.match(css, /\.cal-day-num\[data-today="true"\] \{ background-color: var\(--accent-mark\); color: var\(--on-accent\); \}/, "today is in the orange circle, in the ink made for it");
+  assert.match(css, /\.cal-day-num\[data-today="true"\] \{[^}]*background-color: var\(--accent-mark\);[^}]*color: var\(--on-accent\);[^}]*font-weight: var\(--font-weight-strong\);/, "today is strong ink in the orange circle");
   assert.match(css, /\.cal-grid \{ --cal-out-month: var\(--bg-app\);/, "days from the months either side recede onto the ground colour");
   assert.match(css, /\.cal-day\[data-out-month="true"\] \{[^}]*background-color: var\(--cal-out-month\)/, "days from the months either side recede");
   assert.match(css, /\.cal-day-open\.v2-day\.is-selected \{ background-color: var\(--cal-chosen\); \}/, "the chosen day uses its theme's selection fill");

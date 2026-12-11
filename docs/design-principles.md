@@ -69,3 +69,5 @@ A label is the shortest plain wording, in sentence case. A name from `docs/gloss
 **Ruling.** Each app shows codes in the sources read, such as Linear's issue keys. Our screens show a record's name, never its code, as [Deals](screens/deals.md#everywhere-on-deals) requires. Gr8r Studio's Home subtitle is the explainer text the owner ruled out on 2026-11-20. A ruling of 2026-11-24 removed the Central label, because both partners work in Central time.
 
 **Ruling.** Ask Doc to shortcuts prefill the composer with a visible linked-record badge and wait for Enter. Background agent plumbing, including Sweep trays and automatic phase-move banners, stays off partner screens (2026-12-07).
+
+**Ruling.** Tasks, next steps, notes, touchpoint summaries, messages, and status lines also use the fewest possible words — drop implied filler grammar while keeping concrete facts (object, numbers, deadline, why). Verbatim emails and full notes remain intact in Activity and evidence (2026-12-10, #2687).

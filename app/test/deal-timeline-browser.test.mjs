@@ -805,6 +805,8 @@ for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[390,844,tr
  await page.getByRole('button',{name:'Refresh',exact:true}).click();
  if(!touch) await page.locator('#dealView [data-view="timeline"]').click();
  const chart=page.locator('#boardTimeline');
+ const initialZoom=page.locator('#boardTimelineTools').getByRole('button',{name:touch?'Month':'Week',exact:true});
+ assert.equal(await initialZoom.getAttribute('aria-pressed'),'true');
  assert.equal(await chart.getByRole('link',{name:longDealName,exact:true}).count(),1);
  const groups=chart.locator('[data-group]');
  assert.equal(await groups.count(),24);
@@ -829,6 +831,17 @@ for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[390,844,tr
   assert.equal(await groups.count(),24);
  }
  if(touch) {
+  const dates=await chart.locator('.timeline-scroll').evaluate(node=>{
+   const box=node.getBoundingClientRect();
+   const corner=node.querySelector('.timeline-corner').getBoundingClientRect();
+   const today=node.querySelector('.timeline-today').getBoundingClientRect();
+   const visible=[...node.querySelectorAll('.timeline-date:not([data-covered])')]
+    .map(tick=>tick.getBoundingClientRect())
+    .filter(tick=>tick.left>=corner.right && tick.right<=box.right && tick.top>=box.top && tick.bottom<=box.bottom);
+   return {count:visible.length,overlap:visible.some(tick=>tick.left<today.right && tick.right>today.left)};
+  });
+  assert.ok(dates.count>=2,`Month shows ${dates.count} full date labels`);
+  assert.equal(dates.overlap,false,'Date labels clear Today');
   const footer=await chart.locator('.deal-plan-footer').boundingBox();
   const nav=await page.locator('.app-phone-navigation').boundingBox();
   assert.ok(footer.y+footer.height<=nav.y-8,`legend ends ${footer.y+footer.height-nav.y}px below the menu top`);
@@ -851,6 +864,15 @@ for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[390,844,tr
    await scroller.evaluate(node=>{node.scrollLeft=0;});
    const span=await scroller.evaluate(node=>node.scrollWidth);
    assert.deepEqual(await cue(),{display:'grid',image:'none',events:'none'},'a flat cue shows while dates lie to the right');
+   const under = await scroller.evaluate((node) => {
+     const style = getComputedStyle(node.querySelector(".timeline-head"), "::after");
+     const right = node.getBoundingClientRect().left + node.clientWidth;
+     const left = right - parseFloat(style.inlineSize);
+     return [...node.querySelectorAll(".timeline-date:not([data-covered]), .timeline-month > span:not([data-covered])")]
+       .map((t) => t.getBoundingClientRect())
+       .filter((t) => t.right > left + 0.5 && t.left < right).length;
+   });
+   assert.equal(under, 0, "no date label shows under the scroll cue");
    await scroller.evaluate(node=>{node.scrollLeft=node.scrollWidth;});
    assert.equal((await cue()).display,'none','the cue leaves at the last date');
    assert.equal(await scroller.evaluate(node=>node.scrollWidth),span,'the cue never widens the chart');

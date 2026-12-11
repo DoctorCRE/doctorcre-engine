@@ -227,7 +227,27 @@ body:has(.marketing-dock) .toast.v2-toast { right: calc(var(--pane-width, 400px)
 
 /* Leave room for the heading, preview controls, three caption lines and the pinned actions. */
 @media (min-width: 1024px) and (max-height: 760px) {
-  .marketing-dock { --marketing-media: max(160px, 100vh - 448px); }
+  .marketing-dock { --marketing-media: max(160px, 100vh - 464px); }
+  /* The caption is its own three-line window: it stops on a whole line above the actions and shows a scroll cue when more text waits below. */
+  .marketing-dock .marketing-caption { max-block-size: 3lh; padding-inline-end: var(--space-5); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; container-type: scroll-state; }
+  .marketing-dock .marketing-caption::after {
+    content: "⌄" / "";
+    display: none;
+    position: sticky;
+    inset-block-end: 0;
+    inline-size: 20px;
+    block-size: 1lh;
+    margin-block-start: -1lh;
+    margin-inline-start: auto;
+    margin-inline-end: calc(-1 * var(--space-5));
+    place-items: center;
+    background-color: var(--bg-raised);
+    color: var(--fg-3);
+    font-size: var(--font-size-small);
+    line-height: 1lh;
+    pointer-events: none;
+  }
+  @container scroll-state(scrollable: block-end) { .marketing-dock .marketing-caption::after { display: grid; } }
   .marketing-dock .marketing-slide img { max-block-size: var(--marketing-media); }
   .marketing-dock .marketing-slide iframe, .marketing-dock .marketing-video video { block-size: var(--marketing-media); }
   .marketing-dock .marketing-switcher { grid-template-columns: minmax(0, 1fr) auto; }
@@ -235,17 +255,18 @@ body:has(.marketing-dock) .toast.v2-toast { right: calc(var(--pane-width, 400px)
   .marketing-dock .marketing-switcher > .marketing-slide { justify-items: start; }
   .marketing-dock .marketing-thumbs {
     flex-direction: column; align-self: start; box-sizing: border-box;
-    max-block-size: var(--marketing-media); overflow: hidden auto; scrollbar-width: thin;
+    max-block-size: calc(round(down, var(--marketing-media) - 18px, 52px) + 18px);
+    padding-block-end: 0; overflow: hidden auto; scrollbar-width: thin;
   }
   .marketing-dock .marketing-thumbs::after {
     content: "⌄" / ""; inset-inline-end: auto; inset-block-end: 0;
-    inline-size: auto; block-size: var(--space-5); margin-inline-start: 0;
-    margin-block-start: calc(-1 * (var(--space-5) + var(--space-1)));
+    inline-size: auto; block-size: 16px; margin: 0;
+    background-color: var(--bg-raised); color: transparent;
+    font-size: var(--font-size-small); line-height: 16px;
     pointer-events: none;
   }
-  @container scroll-state(scrollable: block-end) {
-    .marketing-dock .marketing-thumbs::after { display: grid; }
-  }
+  @container scroll-state(scrollable: block) { .marketing-dock .marketing-thumbs::after { display: grid; } }
+  @container scroll-state(scrollable: block-end) { .marketing-dock .marketing-thumbs::after { color: var(--fg-3); } }
 }
 
 /* The week summary when nothing waits, and the team table that holds one card per owner. */
@@ -460,6 +481,7 @@ dialog.marketing-sheet { grid-template-rows: minmax(0, 1fr); }
   /* The phone layout also applies to a narrow window with a fine pointer, so every target keeps 44px. */
   #appSheet:has(.marketing-band) { --touch: 44px; }
   .marketing-new, .marketing-tabs .v2-tab { min-block-size: 44px; }
+  .marketing-new { border-block: 4px solid transparent; background-clip: padding-box; }
   .marketing-band :is(.v2-btn, .v2-segment) { min-block-size: 44px; min-inline-size: 44px; }
   #appToolsSlot .marketing-band > .marketing-warning { order: 2; flex: 1 1 100%; justify-content: flex-start; margin-inline-start: 0; min-block-size: 44px; }
   #appToolsSlot .marketing-band > .marketing-warning .marketing-band-label { position: static; inline-size: auto; block-size: auto; overflow: visible; clip-path: none; }
@@ -477,7 +499,6 @@ dialog.marketing-sheet { grid-template-rows: minmax(0, 1fr); }
   .marketing-tile .marketing-thumb-words { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
   .marketing-tile .v2-card-meta { justify-content: flex-start; }
   .marketing-tile.v2-card { align-items: start; row-gap: 2px; }
-  .marketing-tile > .marketing-thumb { grid-row: 1 / -1; }
   .marketing-tile :is(.marketing-tile-words, .marketing-image-caption) { position: static; display: block; grid-column: 2; inline-size: auto; block-size: auto; margin: 0; overflow: hidden; clip: auto; clip-path: none; color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); text-overflow: ellipsis; white-space: nowrap; }
   .marketing-tile .v2-card-meta { margin-block-start: var(--space-1); }
   .marketing-scroll, .marketing-scorecard { overflow: visible; padding: var(--space-3) 0; }

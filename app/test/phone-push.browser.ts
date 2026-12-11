@@ -65,13 +65,17 @@ test("phone push controls at phone and desktop sizes in both themes", async (t) 
           Reflect.set(window, "pushView", view);
         }, theme);
         assert.equal(await page.evaluate(() => Reflect.get(window, "pushCalls").length), 0);
-        await page.getByRole("button", { name: "Enable phone notifications" }).click();
-        await page.getByRole("button", { name: "Disable phone notifications" }).waitFor();
+        await page.getByText("Needs browser permission and Device push saved.", { exact: true }).waitFor();
+        const turnOn = page.getByRole("button", { name: "Turn on", exact: true });
+        assert.equal(await turnOn.getAttribute("aria-describedby"), "browserNotificationsName");
+        assert.equal(await page.locator("#browserNotificationsName").textContent(), "Browser notifications");
+        await turnOn.click();
+        await page.getByRole("button", { name: "Turn off" }).waitFor();
         assert.match((await page.getByRole("status").textContent()) ?? "", /enabled on this device/);
         await page.screenshot({ path: `out/test-artifacts/phone-push/${width}-${theme}.png` });
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-        await page.getByRole("button", { name: "Disable phone notifications" }).click();
-        await page.getByRole("button", { name: "Enable phone notifications" }).waitFor();
+        await page.getByRole("button", { name: "Turn off" }).click();
+        await page.getByRole("button", { name: "Turn on" }).waitFor();
         const calls: unknown = await page.evaluate(() => Reflect.get(window, "pushCalls"));
         assert.deepEqual(calls, ["permission", "register", "revoke", "unsubscribe"]);
         await page.evaluate(() => Reflect.get(window, "pushView").retire());
@@ -93,7 +97,7 @@ test("real phone push startup reads authenticated configuration and stops on dis
   const browser = await chromium.launch();
   t.after(() => browser.close());
   for (const [outcome, payload, expected] of [
-    ["configured", config, "Notifications aren't enabled on this device."],
+    ["configured", config, "Off on this device."],
     [
       "absent",
       { error: "push_not_configured" },
@@ -197,14 +201,14 @@ test("real phone push startup reads authenticated configuration and stops on dis
         assert.equal(paths.includes("/mcp"), false);
         assert.equal(calls.filter((verb) => verb === "config").length, 1);
         if (payload === config) {
-          await page.getByRole("button", { name: "Enable phone notifications" }).click();
-          await page.getByRole("button", { name: "Disable phone notifications" }).waitFor();
+          await page.getByRole("button", { name: "Turn on" }).click();
+          await page.getByRole("button", { name: "Turn off" }).waitFor();
           assert.deepEqual(
             await page.evaluate(() => Reflect.get(window, "subscribedKey")),
             Array.from(Buffer.from(config.public_key, "base64url")),
           );
-          await page.getByRole("button", { name: "Disable phone notifications" }).click();
-          await page.getByText("Notifications aren't enabled on this device.", { exact: true }).waitFor();
+          await page.getByRole("button", { name: "Turn off" }).click();
+          await page.getByText("Off on this device.", { exact: true }).waitFor();
           assert.deepEqual(calls.slice(-2), ["register", "revoke"]);
         } else {
           assert.equal(await page.getByRole("button").count(), 0);
@@ -275,9 +279,7 @@ test("fresh Updates installation activates the root worker before enrollment", a
             .getByText("Phone notification setup failed. Reopen Settings to try again.", { exact: true })
             .waitFor({ timeout: 15000 });
         } else {
-          await page
-            .getByText("Notifications aren't enabled on this device.", { exact: true })
-            .waitFor({ timeout: 15000 });
+          await page.getByText("Off on this device.", { exact: true }).waitFor({ timeout: 15000 });
           assert.equal(
             await page.evaluate(async () => {
               const registration = await navigator.serviceWorker.getRegistration("/");

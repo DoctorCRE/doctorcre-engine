@@ -6,8 +6,9 @@
 /* Local and National accounts sit beside the title, as on Deals; a phone moves them to the tab bar. */
 .invoice-title { gap: var(--space-4); }
 .invoice-title > h1 { flex: none; font-size: var(--font-size-title); line-height: var(--line-height-title); }
-.invoice-scope { display: flex; align-items: center; gap: var(--space-1); }
+.invoice-scope { display: flex; align-items: center; gap: 2px; padding: 2px; border-radius: var(--radius-2); background-color: var(--fill); }
 .invoice-scope .v2-tab { flex: none; min-block-size: var(--touch); padding-inline: var(--space-2); font-size: var(--font-size-body); white-space: nowrap; }
+.invoice-scope .v2-tab[aria-pressed="true"] { background-color: var(--tab-selected); }
 .invoice-scope .v2-tab:not([aria-pressed="true"]) { color: var(--fg-2); }
 
 .invoice-header-actions, .invoice-tabs {
@@ -102,6 +103,7 @@
   overflow-wrap: anywhere;
 }
 #invoiceUnpaid { font-size: inherit; }
+.invoice-overdue { color: var(--danger-ink); }
 .invoice-summary[data-loading] { visibility: hidden; }
 
 /* Four equal buttons; each fill is its bucket's share of the largest bucket, on a full-width track. */
@@ -126,7 +128,7 @@
   overflow: hidden;
   block-size: 8px;
   border-radius: var(--radius-1);
-  background-color: var(--fill);
+  background-color: var(--bg-sheet);
 }
 .invoice-age-bar::before {
   content: "";
@@ -161,10 +163,11 @@
   .invoices-page:has(#invoicePaneHost > #invoiceDetail.v2-pane:not(.v2-sheet)) #invoiceCount {
     margin-inline-end: calc(var(--space-5) - var(--space-4) + 400px);
   }
-  .invoice-summary { align-items: end; }
-  #invoiceTotals { align-content: end; padding-block-end: var(--space-1); }
+  .invoice-summary { align-items: end; column-gap: var(--space-7); }
+  #invoiceTotals { align-content: end; padding-block-end: var(--space-2); }
   #invoiceOwed { font-size: 28px; letter-spacing: var(--tracking-figure); }
-  .invoice-age.v2-btn { grid-template-rows: 6px 20px 16px; align-content: end; gap: 4px; }
+  .invoice-aging { gap: var(--space-2); }
+  .invoice-age.v2-btn { grid-template-rows: 6px 20px 16px; align-content: end; gap: 4px; padding: var(--space-2) var(--space-3); }
   .invoice-age-bar { block-size: 6px; }
   .invoice-age strong { grid-row: 2; font-size: var(--font-size-body); line-height: 20px; font-weight: var(--font-weight-strong); font-variant-numeric: tabular-nums; }
   .invoice-age-label { grid-row: 3; }
@@ -228,6 +231,7 @@
 /* The sub-line flows as text, so each " · " keeps one space either side and a long line ends in an ellipsis. */
 .invoice-row .invoice-sub { display: block; }
 .row-date, .row-age { color: var(--fg-2); }
+.row-date, .row-age, .row-money { font-variant-numeric: tabular-nums; }
 .row-date, .invoice-state, .row-age, .row-money { grid-row: 1 / span 2; }
 .row-date { grid-column: 2; }
 .invoice-state { grid-column: 3; }
@@ -317,7 +321,7 @@
   .invoice-header-actions > .invoice-tabs { display: none; }
   .invoices-page #appSheet .app-layout-tabbar { flex-wrap: wrap; row-gap: 0; min-block-size: 44px; padding-inline: var(--space-4); }
   /* Local and National accounts take their own line, so the owner and count keep the full width below. */
-  .invoices-page #appTabsSlot { flex-basis: 100%; }
+  .invoices-page #appTabsSlot { flex-basis: 100%; padding-block: 0; }
   #invoicePaneToggle { display: none; }
   /* Its icon lines up with Home's 44px refresh box; the label then starts at the same x. */
   .invoices-page #appStatusLine #appSyncRefresh:not([hidden]) { min-block-size: 44px; padding-inline-start: 10px; }
@@ -327,8 +331,8 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
-    gap: var(--space-1) var(--space-2);
-    padding-block: 0 var(--space-1);
+    gap: 2px var(--space-2);
+    padding-block: 0 2px;
   }
   #invoiceOwner { grid-row: 1; grid-column: 1; justify-self: start; flex-wrap: nowrap; }
   #invoiceCount { grid-row: 1; grid-column: 2; }
@@ -344,16 +348,18 @@
   #appToolsSlot #invoiceSearch { inline-size: 100%; max-inline-size: none; block-size: 44px; }
   #invoiceOwner .v2-segment, .invoice-tabs .v2-tab, #invoiceFilter, #clearInvoiceFilters { min-block-size: 44px; padding-inline: var(--space-2); }
   /* The selected tab's ring stays clear of the hairlines above and below it. */
-  #invoicePhoneTabs { padding: 2px var(--space-4); border-block-end: 1px solid var(--line-1); }
+  #invoicePhoneTabs { padding-inline: var(--space-4); border-block-end: 1px solid var(--line-1); }
   .invoice-workspace { block-size: auto; }
   .invoice-ledger { display: block; }
   .invoice-table { overflow: visible; padding-inline: var(--space-1); }
   .invoice-row .v2-row-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
-  .invoice-summary { grid-template-columns: minmax(0, 1fr); row-gap: 2px; padding: var(--space-1) var(--space-4); }
-  #invoiceTotals { grid-template-columns: auto minmax(0, max-content) minmax(64px, 1fr); align-items: baseline; gap: var(--space-2); }
+  .invoice-summary { grid-template-columns: minmax(0, 1fr); row-gap: 0; padding: 2px var(--space-2); }
+  #invoiceTotals { grid-template-columns: minmax(0, max-content) minmax(min-content, 1fr); align-items: baseline; column-gap: var(--space-2); }
+  #invoiceOwedLabel { grid-column: 1 / -1; }
+  #invoiceOwed { line-height: 1; }
   /* Two by two, each bucket's label and amount share one line under its track. */
-  .invoice-aging { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px var(--space-3); min-block-size: calc(88px + 2px); }
-  .invoice-age.v2-btn { grid-template: 8px auto / minmax(0, 1fr) auto; gap: 6px var(--space-2); min-inline-size: 0; min-block-size: 44px; }
+  .invoice-aging { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px var(--space-1); min-block-size: calc(88px + 2px); }
+  .invoice-age.v2-btn { grid-template: 8px auto / minmax(0, 1fr) auto; gap: var(--space-1); min-inline-size: 0; min-block-size: 44px; }
   .invoice-age-bar { grid-column: 1 / -1; }
   .invoice-age strong { grid-row: 2; grid-column: 2; white-space: nowrap; }
   #invoiceDetail :is(.v2-pane-band, .v2-pane-actions) .v2-btn { min-block-size: 44px; }

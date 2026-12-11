@@ -470,8 +470,7 @@ function buildElkInput({
       "elk.layered.spacing.edgeEdgeBetweenLayers": "16",
       "elk.padding": "[top=12,left=16,bottom=12,right=16]",
       "elk.aspectRatio": String(aspectRatio),
-      "elk.layered.wrapping.strategy": "SINGLE_EDGE",
-      "elk.layered.wrapping.additionalEdgeSpacing": "16",
+      "elk.layered.wrapping.strategy": "OFF",
     },
     children: nodes.map((node) => ({
       id: node.id,
@@ -511,7 +510,19 @@ export async function layoutRelationshipGraph({
   const Elk = bundled.default as unknown as typeof import("elkjs/lib/elk-api.js").default;
   elk ??= new Elk({ algorithms: ["layered"] });
   const { graph, reversed } = buildElkInput({ nodes, edges, nodeWidth, nodeHeight, maxWidth, maxHeight });
-  const result = await elk.layout(graph);
+  const unwrapped = await elk.layout(graph);
+  const result =
+    (unwrapped.width ?? nodeWidth + 48) <= maxWidth
+      ? unwrapped
+      : await elk.layout({
+          ...graph,
+          layoutOptions: {
+            ...graph.layoutOptions,
+            "elk.layered.wrapping.strategy": "SINGLE_EDGE",
+            "elk.layered.wrapping.additionalEdgeSpacing": "16",
+            "elk.layered.wrapping.multiEdge.improveWrappedEdges": "true",
+          },
+        });
   const rawWidth = Math.ceil(result.width ?? nodeWidth + 48);
   const rawHeight = Math.ceil(result.height ?? nodeHeight + 48);
   const width = Math.max(rawWidth, maxWidth);

@@ -79,7 +79,7 @@ body:has(#knowledgeReview[hidden]) :is(.knowledge-bar, .knowledge-pane-toggle) {
 .knowledge-tabs, .knowledge-bar { display: flex; align-items: center; gap: var(--space-2); min-inline-size: 0; }
 .knowledge-tabs { flex: none; gap: var(--space-1); }
 :is(.knowledge-bar, .knowledge-detail fieldset.v2-segmented, .knowledge-bar fieldset.v2-segmented) { min-inline-size: 0; margin: 0; border: 0; }
-#appToolsSlot:has(> .knowledge-bar), .knowledge-bar { flex: 1; }
+#appTabsSlot:has(> .knowledge-bar), #appToolsSlot:has(> .knowledge-bar), .knowledge-bar { flex: 1; }
 .knowledge-bar { padding: 0; }
 .knowledge-bar fieldset.v2-segmented { padding-block: 0; }
 .knowledge-bar .v2-segment { min-block-size: var(--touch); }
@@ -89,7 +89,7 @@ body:has(#knowledgeReview[hidden]) :is(.knowledge-bar, .knowledge-pane-toggle) {
 /* The view tabs follow the title on the left, as on every other screen; the pane toggle keeps the trailing edge. */
 body:has(#main.knowledge) #appActionsSlot { flex: 1; margin: 0; }
 .knowledge-pane-toggle { margin-inline-start: auto; }
-.knowledge-count { margin-inline-start: auto; white-space: nowrap; }
+.knowledge-count { margin-inline: auto calc(var(--space-5) - var(--space-4)); color: var(--fg-3); font-size: var(--font-size-small); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .knowledge-icon { display: contents; }
 #main.knowledge { display: flex; flex-direction: column; block-size: 100%; color: var(--fg-1); }
 #main.knowledge > #knowledgeReview:not([hidden]) { display: flex; flex: 1; flex-direction: column; min-block-size: 0; }
@@ -123,11 +123,12 @@ body:has(#main.knowledge) #appActionsSlot { flex: 1; margin: 0; }
   min-block-size: 32px;
   padding-inline: var(--space-3);
   background-color: var(--bg-sheet);
-  color: var(--fg-2);
+  color: var(--fg-1);
   font-size: var(--font-size-small);
   line-height: var(--line-height-small);
   font-weight: var(--font-weight-medium);
 }
+.knowledge-group-heading .v2-count { color: var(--fg-3); font-weight: var(--font-weight-regular); }
 .knowledge-list { margin: 0 0 var(--space-2); padding: 0; list-style: none; }
 .knowledge-list > li + li { border-block-start: 1px solid var(--line-1); }
 .knowledge-list .v2-row { min-block-size: 52px; }
@@ -185,6 +186,9 @@ body:has(#main.knowledge) #appActionsSlot { flex: 1; margin: 0; }
 
 @media (max-width: 1279px) {
   .knowledge-search { inline-size: 9rem; }
+}
+@media (min-width: 761px) and (pointer: fine), (min-width: 1024px) {
+  .knowledge-rows > :is(.knowledge-tiles, .knowledge-crumbs) { padding-inline: calc(var(--space-5) - var(--space-3)); }
 }
 
 /* Phone: the grouped list scrolls the page and an opened revision is a full-width bottom sheet. */

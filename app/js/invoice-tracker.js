@@ -170,12 +170,14 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     const totals = invoiceSummary(owned);
     const knownTotal = totals.unpaid === 0 || totals.unpaid > totals.unknown;
     $('invoiceOwed').textContent = knownTotal ? summaryMoney(totals.owed) : '—';
-    $('invoiceUnpaid').textContent = `${totals.unpaid} unpaid${missingAmounts(totals.unknown)}`;
+    const overdue = owned.filter(row => row.overdue).length;
+    $('invoiceUnpaid').replaceChildren(`${totals.unpaid} unpaid${missingAmounts(totals.unknown)}`,
+      ...(overdue ? [' · ', element('span', { class: 'invoice-overdue' }, `${overdue} overdue`)] : []));
     const largest = Math.max(0, ...totals.buckets.map(bucket => bucket.amount));
     paint($('invoiceAging'), ...totals.buckets.map(({ label, index, count, unknown, amount }) => {
       const money = count === 0 || count > unknown ? summaryMoney(amount) : '—';
       const segment = element('button', {
-        type: 'button', class: 'invoice-age v2-btn v2-btn--ghost', 'data-age': index,
+        type: 'button', class: 'invoice-age v2-btn v2-btn--secondary', 'data-age': index,
         'data-invoice-key': `age:${index}`, 'aria-pressed': age === index,
         'aria-label': `${label}, ${money}, ${count} ${count === 1 ? 'invoice' : 'invoices'}${missingAmounts(unknown)}`,
       }, element('span', { class: 'invoice-age-bar', 'aria-hidden': 'true' }),

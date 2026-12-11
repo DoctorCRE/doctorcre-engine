@@ -72,11 +72,11 @@
           </div>
           <form class="pref-form" id="prefForm" novalidate hidden>
             <label class="setting-row" for="deviceOptIn">
-              <span class="setting-text"><span class="setting-name" id="deviceOptInName">Device push</span><span class="setting-hint" id="deviceOptInHint">Anything addressed to me · Takes effect when you save</span></span>
+              <span class="setting-text"><span class="setting-name" id="deviceOptInName">Device push</span><span class="setting-hint" id="deviceOptInHint">Anything addressed to me · Waits for Save</span></span>
               <input id="deviceOptIn" class="setting-switch" type="checkbox" role="switch" aria-labelledby="deviceOptInName" aria-describedby="deviceOptInHint">
             </label>
             <div class="setting-row" role="group" aria-labelledby="quietHoursName">
-              <span class="setting-text"><span class="setting-name" id="quietHoursName">Quiet hours</span><span class="setting-hint" id="quietHoursHint">Alerts wait until then · e.g. 10:00 PM to 7:00 AM</span></span>
+              <span class="setting-text"><span class="setting-name" id="quietHoursName">Quiet hours</span><span class="setting-hint" id="quietHoursHint">Alerts held · e.g. 10:00 PM–7:00 AM</span></span>
               <span class="quiet-range">
                 <label class="sr-only" for="quietStart">Quiet hours start</label><input class="v2-field" id="quietStart" type="text" autocomplete="off" placeholder="Not set" aria-describedby="quietHoursHint">
                 <span aria-hidden="true">to</span>
@@ -84,7 +84,7 @@
               </span>
             </div>
             <div class="setting-row" id="sweepSchedule" hidden>
-              <span class="setting-text"><label class="setting-name" for="sweepTimes">Sweep times (Central)</label><span class="setting-hint" id="sweepTimesHint">Use one to four times in 24-hour format, separated by commas.</span></span>
+              <span class="setting-text"><label class="setting-name" for="sweepTimes">Sweep times (Central)</label><span class="setting-hint" id="sweepTimesHint">1–4 times, 24-hour, comma-separated</span></span>
               <input class="v2-field sweep-times" id="sweepTimes" type="text" size="24" autocomplete="off" aria-describedby="sweepTimesHint">
             </div>
             <div class="pref-act">

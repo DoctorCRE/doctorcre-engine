@@ -220,14 +220,14 @@ function Stand({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts
                   ))}
                 </ul>
               ) : (
-                <span className="dcc-quiet">No open step recorded</span>
+                <span className="dcc-quiet">No open step</span>
               )}
             </dd>
           </div>
           <div>
             <dt>Last note</dt>
             <dd title={lastNote ?? undefined}>
-              {lastNote === null ? <span className="dcc-quiet">Nothing recorded yet</span> : keepDatesWhole(lastNote)}
+              {lastNote === null ? <span className="dcc-quiet">None yet</span> : keepDatesWhole(lastNote)}
             </dd>
           </div>
           {context && (
@@ -430,27 +430,10 @@ function Playbook({
         ))}
       </ul>
     );
-  } else if (phase.state === "upcoming") {
-    body = (
-      <>
-        {phase.startsAfter && <p className="dcc-caption dcc-starts">Starts when {phase.startsAfter} is done.</p>}
-        <ul className="dcc-steps">
-          {phase.active && <ActiveStep step={phase.active} ports={ports} canSave={canSave} />}
-          {phase.upcoming.map((step) => (
-            <li className="dcc-step" key={step.id} {...focusTarget(step)}>
-              <span className="dcc-mark" />
-              <span className="dcc-step-title dcc-muted">{step.title}</span>
-              <Due step={step} />
-            </li>
-          ))}
-        </ul>
-        {phase.more > 0 && <MoreSteps phase={phase} showAll={showAll} />}
-        {!phase.active && !phase.upcoming.length && <p className="dcc-empty">No steps recorded for this phase yet.</p>}
-      </>
-    );
   } else {
     body = (
       <>
+        {phase.startsAfter && <p className="dcc-caption dcc-starts">Starts when {phase.startsAfter} is done.</p>}
         <ul className="dcc-steps">
           {latest && (
             <li>
@@ -472,14 +455,16 @@ function Playbook({
           {phase.upcoming.map((step) => (
             <li className="dcc-step" key={step.id} {...focusTarget(step)}>
               <span className="dcc-mark" />
-              <span className="dcc-step-title">{step.title}</span>
+              <span className={phase.state === "upcoming" ? "dcc-step-title dcc-muted" : "dcc-step-title"}>
+                {step.title}
+              </span>
               <Due step={step} />
             </li>
           ))}
         </ul>
         {phase.more > 0 && <MoreSteps phase={phase} showAll={showAll} />}
         {!latest && !phase.active && !phase.upcoming.length && (
-          <p className="dcc-empty">No steps recorded for this phase.</p>
+          <p className="dcc-empty">{phase.state === "upcoming" ? "No steps yet." : "No steps."}</p>
         )}
       </>
     );
@@ -598,7 +583,7 @@ function StepsDrawer({ phases, focus, close }: { phases: PhaseView[]; focus: Tra
                   ))}
                 </ul>
               ) : (
-                <p className="dcc-empty">No steps recorded for this phase.</p>
+                <p className="dcc-empty">No steps.</p>
               )}
             </section>
           ))}
@@ -642,7 +627,7 @@ function Properties({ view, ports }: { view: CommandCenter; ports: CommandCenter
       <section className="dcc-panel dcc-compact" aria-labelledby="dcc-properties-heading">
         <div className="dcc-panel-head">
           <h2 id="dcc-properties-heading">Properties and offers</h2>
-          <span className="dcc-empty">No properties linked yet</span>
+          <span className="dcc-empty">None linked</span>
           <EmptyTabs view={view} ports={ports} />
         </div>
       </section>
@@ -755,7 +740,7 @@ function Contacts({ view, ports }: { view: CommandCenter; ports: CommandCenterPo
             {total} {total === 1 ? "person" : "people"}
           </span>
         ) : (
-          <span className="dcc-empty">No contacts recorded on this deal.</span>
+          <span className="dcc-empty">No contacts.</span>
         )}
         <button className="dcc-link" type="button" onClick={ports.addContact}>
           Add
@@ -839,7 +824,7 @@ function Rail({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts 
             `Ask Doc about ${view.dealName}: ${prompt}`,
           ),
         )}
-        {chip("mail", "New email draft", () => ports.draftEmail(null))}
+        {chip("mail", "New email", () => ports.draftEmail(null))}
         {chip("note", "Add note", ports.addNote)}
         {view.canPark && chip("pause", "Park deal", ports.parkDeal)}
       </section>
@@ -869,7 +854,7 @@ function Rail({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts 
             ))}
           </ul>
         ) : (
-          <p className="dcc-empty">No emails, calls or notes yet.</p>
+          <p className="dcc-empty">None yet.</p>
         )}
         {view.hiddenNotes > 0 && (
           <button className="dcc-more" type="button" onClick={ports.showActivity}>
@@ -990,7 +975,7 @@ const needsFullScreen = (entry: Turn) =>
 function turnStatus(entry: Turn) {
   if (entry.state === "failed") return entry.failure_reason || "Doc couldn’t answer. Ask again.";
   if (entry.state === "cancelled") return "Stopped.";
-  if (entry.state === "waiting") return entry.waiting_reason || "Doc is waiting. Open Ask Doc to continue.";
+  if (entry.state === "waiting") return entry.waiting_reason || "Doc is waiting. Open Ask Doc.";
   return entry.progress?.text || "Doc is working…";
 }
 
@@ -1147,9 +1132,7 @@ function DealDocPanel({ ask, ports }: { ask: DealDocAsk; ports: DealDocPorts }) 
           <p className="ddp-note" role="status">
             Couldn’t open the last chat. Ask again or open Ask Doc.
           </p>
-        ) : (
-          <p className="ddp-note">Ask about this deal. Doc reads its steps, offers, notes and email.</p>
-        )}
+        ) : null}
       </div>
       <form className="ddp-composer" onSubmit={submit}>
         <label htmlFor="dealDocQuestion">Question for Doc about this deal</label>

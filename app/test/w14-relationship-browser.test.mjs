@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile, mkdir } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
+import { expect } from "@playwright/test";
 import { componentDocument, animationsSettled, chromium, returnToTab, waitForAsync } from "./browser-harness.mjs";
 import { isUiAsset, uiAssets } from "../scripts/ui-bundle.mjs";
 import { relationshipNetworkFixture } from "../js/relationship-network-fixture.js";
@@ -236,8 +237,33 @@ for (const width of [1440, 390])
       }));
       assert.equal(map.focused, true);
       assert.equal(map.selected, "party:demo-lender");
-      assert.ok(map.dimmed.length > 0 && map.dimmed.every(opacity => opacity === "0.25"), "records not linked to the selection step back");
+      assert.ok(map.dimmed.length > 0 && map.dimmed.every(opacity => opacity === "0.55"), "records not linked to the selection step back");
       assert.ok(map.active > 0, "the selection's links come forward");
+      await page.waitForSelector('#networkCanvas .rel-pan-space svg[data-layout="layered"] .rel-node.is-selected');
+      const settled = await page.locator("#networkCanvas").evaluate(async canvas => {
+        await Promise.all(canvas.getAnimations({ subtree: true }).map(animation => animation.finished));
+        await new Promise(requestAnimationFrame);
+        const frame = canvas.getBoundingClientRect();
+        const boxes = [...canvas.querySelectorAll(".rel-node.is-near > .rel-node-card, .rel-edge.is-active")]
+          .map(node => node.getBoundingClientRect());
+        const left = Math.min(...boxes.map(box => box.left));
+        const right = Math.max(...boxes.map(box => box.right));
+        const top = Math.min(...boxes.map(box => box.top));
+        const bottom = Math.max(...boxes.map(box => box.bottom));
+        const scroll = [canvas.scrollLeft, canvas.scrollTop];
+        await new Promise(requestAnimationFrame);
+        return {
+          inside: left >= frame.left && right <= frame.right && top >= frame.top && bottom <= frame.bottom,
+          centerOffset: [(left + right - frame.left - frame.right) / 2, (top + bottom - frame.top - frame.bottom) / 2],
+          scroll,
+          nextScroll: [canvas.scrollLeft, canvas.scrollTop],
+          running: canvas.getAnimations({ subtree: true }).filter(animation => animation.playState === "running").length,
+        };
+      });
+      assert.ok(settled.inside, "selected records, their neighbours and active links fit inside the canvas");
+      assert.ok(settled.centerOffset.every(offset => Math.abs(offset) <= 1), "the neighbourhood is centered in the canvas");
+      assert.equal(settled.running, 0);
+      assert.deepEqual(settled.nextScroll, settled.scroll, "the framed map stays still");
     }
     await pane.locator('details[data-entry="demo-offer"] summary').click();
     assert.match(await pane.locator("details[open]").innerText(), /Original synthetic email/);
@@ -278,9 +304,10 @@ for (const width of [1440, 320])
     }
     await filters(page);
     await page.locator("#networkSearch").fill("Demo Healthcare Lending North Partners");
-    assert.equal(await page.locator(`${scope} [data-node]`).count(), 1);
+    await expect(page.locator(`${scope} [data-node]`)).toHaveCount(1);
     assert.doesNotMatch(await page.locator(scope).textContent(), /V-SUP-901/);
     await page.locator("#networkSearch").fill("");
+    await expect(page.locator(scope).getByRole("button", { name: /Demo Healthcare Lending South Partners/ })).toHaveCount(1);
     await closeMenu(page);
     await page.addScriptTag({ content: axe.source });
     const audit = await page.evaluate(scope => window.axe.run(document.querySelector(scope), { runOnly: ["label-content-name-mismatch"] }), scope);

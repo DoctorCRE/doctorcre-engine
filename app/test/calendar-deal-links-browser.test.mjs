@@ -124,6 +124,7 @@ test('Calendar opens each owning deal and Back restores the selected period and 
             await page.getByRole('button', { name: 'Close day' }).click();
             await page.locator('#calUndated').click();
             await expect(page.locator('#calUndatedList').getByText('Proposed', { exact: true })).toBeVisible();
+            assert.ok(await page.locator("#calUndatedList .cal-day-entry h3").first().evaluate((h) => h.getBoundingClientRect().width > 160));
           }
           const calendarUrl = page.url();
           const href = `/deals?deal=${encodeURIComponent(id)}`;

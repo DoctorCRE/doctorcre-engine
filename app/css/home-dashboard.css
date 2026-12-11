@@ -53,6 +53,8 @@
 }
 .home-band h2 { white-space: nowrap; }
 .home-band .v2-segmented { margin: 0; border: 0; min-inline-size: 0; font-size: var(--font-size-small); }
+/* The filter's right edge sits on the moves' 24px inset, the same edge the due dates end on. */
+.home-queue .home-band { padding-inline-end: var(--space-5); }
 .home-queue, .home-focus, .home-schedule {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
@@ -94,6 +96,8 @@
   color: var(--fg-2);
 }
 summary.home-group-heading { cursor: pointer; }
+/* A group after the first opens with 16px of air, so Overdue, Today and Waiting read as separate blocks. */
+.home-move-list > * + * > .home-group-heading { padding-block-start: var(--space-4); }
 /* Selection paints on the press and the next move's details replace the last in the same frame, so stepping through moves never blanks the pane. */
 .home-move-row { min-block-size: 56px; transition: none; }
 .home-move-row .v2-row-title {
@@ -106,8 +110,12 @@ summary.home-group-heading { cursor: pointer; }
 }
 .home-move-row .home-whole-word { white-space: normal; }
 .home-move-record { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.home-move-due { margin-inline-start: auto; white-space: nowrap; }
+.home-move-due { margin-inline-start: auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .home-move-due.urgent, .home-focus-host .v2-pane-facts dd[data-tone="danger"] { color: var(--danger-ink); }
+:is(.home-move-due.urgent, .home-focus-host .v2-pane-facts dd[data-tone="danger"])::before {
+  content: ""; display: inline-block; inline-size: 8px; block-size: 8px; margin-inline-end: 6px; vertical-align: middle;
+  background-color: var(--danger); clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+}
 .home-v2 [data-inbox-row] { overflow: clip; }
 
 .home-schedule { display: block; }
@@ -166,6 +174,7 @@ summary.home-group-heading { cursor: pointer; }
 .home-day-rail .home-today-row > summary { padding-block: var(--space-1); }
 .home-today-time { font-size: var(--font-size-small); line-height: calc(var(--font-size-body) * var(--line-height-body)); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .home-today-time, .home-today-row[data-ended] > summary { color: var(--fg-2); }
+.home-today-row[data-ended] .home-event-copy .v2-tag { background: none; padding-inline: 0; color: var(--fg-3); }
 .home-today-row > :is(p, a) { margin: var(--space-1) var(--space-3) var(--space-2); }
 .home-now-line {
   display: flex;
@@ -184,7 +193,7 @@ summary.home-group-heading { cursor: pointer; }
 .home-snapshot-counts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-1) var(--space-3); padding-inline: var(--space-3); }
 .home-snapshot-counts:has(> .home-snapshot-count:nth-child(3):last-child) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .home-snapshot-count { margin-inline: calc(0px - var(--space-1)); padding: 0 var(--space-1) var(--space-1); color: var(--fg-2); text-align: start; }
-.home-snapshot-count strong { display: block; color: var(--fg-1); font-size: var(--font-size-figure); line-height: var(--line-height-figure); font-weight: var(--font-weight-strong); font-variant-numeric: tabular-nums; }
+.home-snapshot-count strong { display: block; color: var(--fg-1); font-size: var(--font-size-title); line-height: var(--line-height-title); font-weight: var(--font-weight-medium); font-variant-numeric: tabular-nums; }
 .home-snapshot :is(.home-snapshot-count span, .home-read-message) { font-size: var(--font-size-small); line-height: var(--line-height-small); }
 .home-read-message { margin: var(--space-2) var(--space-3); color: var(--fg-2); }
 

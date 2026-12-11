@@ -55,6 +55,9 @@ body.has-app-layout .pipeline-layout { display: flex; flex: 1; align-items: stre
 .v2-lane-heading > button > span:first-child { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .kanban-card.v2-card { display: block; flex: none; padding: var(--space-2); border: 0; border-radius: var(--radius-2); background-color: var(--bg-raised); cursor: pointer; }
 .kanban-card.v2-card:not(:hover, :active, .is-selected) { box-shadow: inset 0 0 0 1px var(--card-edge); }
+@media (min-width: 761px) {
+  .kanban-card.v2-card.is-selected { box-shadow: inset 0 0 0 1.5px var(--ring-on-state), inset 0 0 0 99px var(--selected); }
+}
 .kanban-card.v2-card:is([data-lifted="true"], [data-pending="true"])::before, .kanban-card.v2-card[data-pending="true"]::after { content: none; }
 .kanban-card[data-pending="true"] .v2-card-title { color: var(--fg-2); }
 .deal-card-heading { margin: 0; font-size: var(--font-size-body); font-weight: var(--font-weight-medium); }
@@ -163,7 +166,9 @@ body.has-app-layout .pipeline-layout { display: flex; flex: 1; align-items: stre
 /* ------------------------------------------------------ Recent changes in Today */
 .receipt-list { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
 
-.workspace-open .app-freshness:has(#boardAsOf) { display: none; }
+/* An open deal owns refresh: the board's Updated time and refresh leave with the board; an offline badge alone may stay. */
+body.workspace-open #appLayout #appStatusLine > :is(#retryRead, #appFreshnessSlot) { display: none; }
+body.workspace-open #appLayout #appStatusLine:has(#boardAsOf):not(:has(#boardStatus:not([hidden]))) { display: none; }
 /* A visible bar would undo the borderless board (owner, 2026-11-25); this faint thumb shows only while a scroller moves. */
 .scroll-thumb { position: fixed; z-index: 3; width: 4px; border-radius: var(--radius-round); background: color-mix(in srgb, var(--fg-1) 22%, transparent); pointer-events: none; }
 /* List: the board's screen-tall row and column cap would slide the list under Prospects or clip it. */
@@ -451,7 +456,7 @@ button.client-portal-link:disabled { cursor: wait; }
 #detailUpdateStatus { overflow-wrap: anywhere; scroll-margin-bottom: 10rem; }
 
 @keyframes deal-workspace-enter {
-  from { opacity: 0; }
+  from { opacity: .6; }
   to { opacity: 1; }
 }
 .deal-workspace { width: 100%; max-width: none; min-width: 0; overflow-wrap: anywhere; }
@@ -464,6 +469,7 @@ button.client-portal-link:disabled { cursor: wait; }
 .workspace-open #appTabsSlot .board-toolbar, body.workspace-open .app-layout-tabbar:has(.board-toolbar) { display: none; }
 /* Without the band, the deal page takes the band's row so the status line stays at the foot of the sheet. */
 body.workspace-open #appLayout > #appSheet:has(> .app-layout-tabbar .board-toolbar) { grid-template-rows: var(--topbar-height) minmax(0, 1fr) 24px; }
+body.workspace-open #appLayout > #appSheet:has(> .app-layout-tabbar .board-toolbar):not(:has(#boardStatus:not([hidden]))) { grid-template-rows: var(--topbar-height) minmax(0, 1fr) 0; }
 /* Outranks deal-timeline.css's `.deal-detail > header`, which would pin it under the tab bar. */
 .deal-crumb { display: none; }
 .workspace-open .app-section-tabs > :is(nav, #pageTitle) { display: none; }
@@ -512,11 +518,14 @@ body.workspace-open #appLayout > #appSheet:has(> .app-layout-tabbar .board-toolb
   .workspace-facts { flex-wrap: wrap; }
 }
 @media (min-width: 1200px) {
-  .deal-detail > .workspace-header:not(:has(#workspacePlanStatus:not(:empty))) { flex-wrap: nowrap; }
-  #workspaceTabs .workspace-tab { padding-inline: var(--space-2); }
-  #workspaceFacts { flex: 0 1 auto; }
-  #workspaceStatus { flex-shrink: 3; }
-  #workspaceStatus .deal-plan-signing-link { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .deal-detail > .workspace-header:not(:has(#workspacePlanStatus:not(:empty))) { flex-wrap: nowrap; gap: 0 var(--space-2); }
+  #workspaceTabs { gap: 2px; }
+  #workspaceTabs .workspace-tab { padding-inline: 6px; }
+  #workspaceFacts { flex: 0 1 auto; overflow-x: clip; }
+  .workspace-facts { gap: 0 var(--space-2); }
+  /* The signing date never gives way: the client name gives way first so short facts stay whole at 1440px. */
+  #workspaceStatus { flex-shrink: 0; }
+  #workspaceStatus .deal-plan-signing-link { white-space: nowrap; }
 }
 /* Below a wide screen the facts take their own line under the tabs. */
 @media (max-width: 1199px) {
@@ -543,7 +552,7 @@ body.workspace-open #appLayout > #appSheet:has(> .app-layout-tabbar .board-toolb
 .workspace-tab-heading > h2 { flex: 1 1 auto; margin: 0; }
 #workspace-activity > .workspace-tab-heading { margin-block-end: 0; }
 .deal-workspace .deal-freshness { inline-size: fit-content; margin-inline-start: auto; }
-/* The shell's footer already says when the deal was read; the time stays for screen readers. */
+/* A deal tab keeps its read time for screen readers; desktop Activity shows it beside Refresh. */
 .deal-workspace .deal-freshness time { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .workspace-tab-heading > .deal-freshness { margin-inline-start: 0; }
 .deal-workspace .correspondence-evidence { margin-block-start: 0; }

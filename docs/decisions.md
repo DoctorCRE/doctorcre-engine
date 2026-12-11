@@ -133,3 +133,5 @@
 **Doc uses approved brokerage knowledge and company templates.** Keep current guidance distinct from a historical lesson. Preview generated artifacts privately and preserve their exact sources through approval. [Knowledge](screens/knowledge.md)
 
 **A partner can propose or approve shared Knowledge from Doc.** Approval applies to the reviewed revision. A source attached to shared Knowledge must be accessible to both partners. A historical lesson does not silently replace approved guidance. [Knowledge draft decisions](knowledge-draft-v2/questions.md)
+
+**Say what matters in the fewest possible words (2026-12-10, #2687).** Every task, next step, note, touchpoint summary, status line, and UI label uses the fewest words possible while keeping concrete facts (object, numbers, deadline, why). Drop implied filler grammar; verbatim emails and full notes stay intact in Activity and evidence. [Design principles](design-principles.md#10-labels-and-wording-name-the-thing-and-skip-the-explanation)

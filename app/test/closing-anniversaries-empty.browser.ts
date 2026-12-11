@@ -37,9 +37,9 @@ async function openLeases(
 for (const width of [390, 1280]) {
   test(`Closing anniversaries with none in the next 30 days shows one quiet line under one heading at ${width}`, async (t) => {
     const { page, panel } = await openLeases(t, width, (route) => route.fulfill({ json: [] }));
-    const empty = panel.getByText("No closing anniversaries in the next 30 days.", { exact: true });
+    const empty = panel.getByText("None in the next 30 days.", { exact: true });
     await empty.waitFor();
-    assert.equal(await panel.textContent(), "No closing anniversaries in the next 30 days.");
+    assert.equal(await panel.textContent(), "None in the next 30 days.");
     assert.equal(await empty.evaluate((node) => getComputedStyle(node).textAlign), "center");
     await page.waitForURL(/\/clients\?tab=anniversaries/);
     assert.equal(await page.locator("#clientAnniversaries").getByRole("button").count(), 0, "no Show or Hide button");
@@ -56,9 +56,9 @@ for (const width of [390, 1280]) {
     [
       "known",
       { json: { next_anniversary_on: "2027-03-04" } },
-      "No closing anniversaries in the next 30 days. The next one is March 4, 2027.",
+      "None in the next 30 days. The next one is March 4, 2027.",
     ],
-    ["unreadable", { status: 503, json: {} }, "No closing anniversaries in the next 30 days."],
+    ["unreadable", { status: 503, json: {} }, "None in the next 30 days."],
   ] as const)
     test(`An empty window with the next date ${known} reads plainly at ${width}`, async (t) => {
       const { panel } = await openLeases(
@@ -110,12 +110,13 @@ test("Closing anniversaries gives names equal room and shows the full date", asy
 });
 
 test("On a phone an anniversary's date sits on its own line outside both full-size links", async (t) => {
+  const dealTitle = "Example clinic relocation and expansion to a second practice location";
   const rows = [
     {
       client_id: "client-1",
       client_name: "Example Pediatric Dental",
       deal_id: "deal-1",
-      deal_name: "Example clinic relocation",
+      deal_name: dealTitle,
       closed_on: "2020-12-12",
       anniversary_on: "2026-12-12",
       days_until: 4,
@@ -125,13 +126,15 @@ test("On a phone an anniversary's date sits on its own line outside both full-si
   const { page, panel } = await openLeases(t, 390, (route) => route.fulfill({ json: rows }));
   const row = panel.locator("tbody tr").first();
   await row.waitFor();
+  const clientLink = row.getByRole("link", { name: "Example Pediatric Dental", exact: true });
+  const dealLink = row.getByRole("link", { name: dealTitle, exact: true });
   const [client, deal, date] = await Promise.all(
-    ["td:nth-child(1) a", "td:nth-child(2) a", "td:nth-child(3)"].map((s) => row.locator(s).boundingBox()),
+    [clientLink, dealLink, row.locator("td:nth-child(3)")].map((locator) => locator.boundingBox()),
   );
   assert.ok(client && deal && date);
   for (const box of [client, deal]) assert.ok(box.width >= 44 && box.height >= 44, JSON.stringify(box));
   assert.ok(client.y + client.height <= deal.y + 0.5, "client and deal targets do not overlap");
-  assert.ok(date.y >= deal.y + deal.height - 0.5, "the date starts below the deal link");
+  assert.ok(date.y >= deal.y + deal.height + 3.5, "the date has room below the deal link");
   assert.equal(
     await page.evaluate(({ x, y }) => Boolean(document.elementFromPoint(x, y)?.closest("a")), {
       x: date.x + 4,
@@ -140,8 +143,16 @@ test("On a phone an anniversary's date sits on its own line outside both full-si
     false,
     "the date is outside both links",
   );
-  for (const link of await row.getByRole("link").all()) {
-    assert.equal(await link.evaluate((a) => getComputedStyle(a).textDecorationLine), "none");
+  for (const link of [clientLink, dealLink]) {
+    const underline = await link.evaluate((a) => getComputedStyle(a).textDecorationLine);
+    assert.equal(underline, "underline");
   }
+  const titleLines = await dealLink.evaluate((link) => {
+    const range = document.createRange();
+    range.selectNodeContents(link);
+    return range.getClientRects().length;
+  });
+  assert.equal(titleLines, 2);
+  assert.match(await dealLink.evaluate((a) => getComputedStyle(a, "::after").content), /›/u);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
 });

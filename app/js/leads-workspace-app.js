@@ -440,6 +440,8 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     const source = leadSource(lead);
     const owner = ownerMark(lead, lane, `lead-owner-${lead.id}`);
     const status = leadStatus(lead, `lead-status-${lead.id}`);
+    const select = selectionControl(lead);
+    const tags = select || status ? el("div", { "class": "lead-tags" }, select, status) : "";
     const sourceId = `lead-source-${lead.id}`;
     // Claim has no ID and stays a separate control.
     const describedBy = [owner.id, status && status.id, source && sourceId].filter(Boolean).join(" ") || null;
@@ -447,7 +449,8 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
       el("h3", { "class": "v2-card-title" },
         el("button", { "type": "button", "class": "lead-open", "data-open": lead.id, "data-shortcut-open": "", "aria-pressed": selected, "aria-describedby": describedBy },
           el("span", { "id": `lead-name-${lead.id}`, "data-lead-name": "" }, leadTitle(lead)))),
-      el("div", { "class": "v2-card-meta" }, owner, selectionControl(lead), status),
+      el("div", { "class": "v2-card-meta" }, owner),
+      tags,
       source ? el("p", { "class": "lead-source", "id": sourceId }, source) : "",
       editable ? "" : el("p", { "class": "lead-source" }, readOnlyMessage),
     );
@@ -636,6 +639,9 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     if (state.board && !markets.includes(state.filters.market)) state.filters.market = "";
     const cohort = state.filters.quiet ? leads.filter(followUp) : leads;
     const matching = visibleLeads(cohort, state.filters), shown = viewLeads(matching);
+    const quietCount = state.quiet?.rows ? visibleLeads(leads.filter(followUp), state.filters).length : null;
+    quietFilter.replaceChildren("Needs attention", ...(quietCount === null ? [] : [" ", el("span", { class: "v2-count" }, String(quietCount))]));
+    quietFilter.setAttribute("aria-label", quietCount === null ? "Needs attention" : `Needs attention, ${quietCount}`);
     keepVisibleLeadSelected(leads, shown);
     paintDetailFollowUp();
     const contactCohort = visibleLeads(cohort, { ...state.filters, reachability: "" });

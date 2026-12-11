@@ -85,6 +85,7 @@ import { pageScroller } from './touch-layout.js';
 
 const $ = (id) => document.getElementById(id);
 const { el, svg, fragment, template: templateNode } = dom(document);
+const PROSPECT_PENDING = "Not confirmed yet. Check outcome to retry.";
 // A phone's top bar holds two lines of the title; measure actual overflow so any wrapping name steps down cleanly.
 function fitPanelTitle() {
   const title = $('panelTitle');
@@ -185,7 +186,7 @@ const phaseObserver = createPhaseObserver();
 // Automatic phase moves stay off the deal page; only board and closed-deal receipts offer their Undo.
 const automaticPhase = prepareAutomaticPhaseUndo({
   state, performCommand, newKey: uuidv4, render: renderBoard, report: announce,
-  refreshedMessage: 'The deal page was refreshed.',
+  refreshedMessage: 'Deal refreshed.',
 });
 
 const dealTitle = (deal) => dealName(deal.name);
@@ -811,7 +812,7 @@ function boardControlsState() {
     owner: state.filter,
     view: state.view,
     // A timeline link still names its view, so the switcher always shows the view on screen.
-    timelineEnabled: state.boardFromEngine || state.view === 'timeline',
+    timelineEnabled: state.view === 'timeline' || [...state.deals.values()].some((deal) => deal.timeline),
     attention: state.attention,
     attentionCount: state.boardRead ? dealsNeedingAttention(filteredDeals()).length : 0,
     filters: [...state.filters],
@@ -996,7 +997,7 @@ function renderPendingWrites() {
   node.hidden = pending.length === 0;
   if (!pending.length) { node.replaceChildren(); return; }
   node.replaceChildren(fragment([el("b", null, "Unconfirmed changes · ", pending.length), pending.map((entry) => {
-      const name = state.deals.get(entry.deal)?.name || 'a record this board is not showing right now';
+      const name = state.deals.get(entry.deal)?.name || 'a hidden deal';
       const button = el("button", { class: "btn btn-quiet", type: "button" }, "Send again");
       button.dataset.retryWrite = entry.cell;
       return el("span", null, fieldLabel(entry.field), " on ", name, " — not confirmed\n        ", button);
@@ -3421,7 +3422,7 @@ function workspaceHtml(detail, engineMode = privateSession()?.engineSignIn) {
       ),
       el("button", { "class": "btn", "type": "submit" }, pendingProspect ? 'Check outcome' : 'Mark inactive'),
       el("p", { "role": "status", "data-prospect-status": "" },
-        pendingProspect ? 'Confirmation pending for this prospect. Check outcome to retry the same request.' : '',
+        pendingProspect ? PROSPECT_PENDING : '',
       ),
     ) : '',
   );
@@ -3436,7 +3437,7 @@ function workspaceHtml(detail, engineMode = privateSession()?.engineSignIn) {
         "Deal workflow playbook",
       ) : '',
       el("time", { "id": "detailUpdated", "title": "Last updated" }),
-      el("button", { "class": "btn icon-btn", "type": "button", "data-refresh-detail": "", "aria-label": "Refresh deal", "title": "Refresh" },
+      el("button", { "class": "btn icon-btn", "type": "button", "data-refresh-detail": "", "aria-label": "Refresh deal", "title": "Refresh deal" },
         svg("svg", { class: "app-shell-icon app-refresh-icon", viewBox: "0 0 24 24", "aria-hidden": "true" },
           svg("path", { d: "M21 12a9 9 0 1 1-2.64-6.36L21 8" }),
           svg("path", { d: "M21 3v5h-5" }),
@@ -3983,7 +3984,7 @@ function updateDetailTimestamp() {
   const at = new Date().toISOString();
   $('recordPanel').dataset.updated = at;
   const time = $('detailUpdated');
-  if (time) { time.dateTime = at; time.textContent = new Date(at).toLocaleTimeString([], {hour:'numeric',minute:'2-digit',hour12:true}); }
+  if (time) { time.dateTime = at; time.textContent = updatedLabel(at); }
 }
 async function refreshEvidence(detail, id, seq) {
   const evidence = await loadEvidence(detail);
@@ -4462,7 +4463,7 @@ async function markProspectInactive(form,id,reason) {
       current.querySelector('button').textContent = pending ? 'Check outcome' : 'Mark inactive';
       current.elements.reason.readOnly = Boolean(pending);
       if (pending) current.elements.reason.value = pending.request.reason;
-      current.querySelector('[data-prospect-status]').textContent = pending ? 'Confirmation pending for this prospect. Check outcome to retry the same request.' : '';
+      current.querySelector('[data-prospect-status]').textContent = pending ? PROSPECT_PENDING : '';
     }
   }
 }

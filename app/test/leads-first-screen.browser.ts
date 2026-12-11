@@ -122,26 +122,45 @@ for (const [width, height] of [
     assert.ok((await screen(page)).mainScroll <= 0, "expanding a lane does not scroll the page");
   });
 
-test("Leads at 1280x640 keeps control height only for Claim. Owner and tag rows take the 20px line", async (t) => {
-  const { browser, page } = await openBoard(1280, 640);
+test("Leads at 1280x640 anchors every card's owner on its last row", async (t) => {
+  const { browser, page } = await openBoard(1280, 640, () => {
+    const board = fullBoard();
+    return {
+      ...board,
+      leads: board.leads.map((lead, index) => (index === 0 ? { ...lead, new_from_email: true } : lead)),
+    };
+  });
   t.after(() => browser.close());
   const cards = await page.evaluate(() =>
-    [...document.querySelectorAll("#leadBoard .lead-card")].map((card) => ({
-      claim: card.querySelector("[data-claim]") !== null,
-      meta: card.querySelector(".v2-card-meta")?.getBoundingClientRect().height,
-      folded: getComputedStyle(card).display === "grid",
-      sourceTop: card.querySelector(".lead-source[id]")?.getBoundingClientRect().top,
-      metaTop: card.querySelector(".v2-card-meta")?.getBoundingClientRect().top,
-      title: card.querySelector(".v2-card-title")?.getBoundingClientRect().height ?? 0,
-      height: card.getBoundingClientRect().height,
-    })),
+    [...document.querySelectorAll("#leadBoard .lead-card")].map((card) => {
+      const box = card.getBoundingClientRect();
+      const meta = card.querySelector(".v2-card-meta")?.getBoundingClientRect();
+      const source = card.querySelector(".lead-source[id]")?.getBoundingClientRect();
+      if (!meta) throw Error("Missing card owner or Claim");
+      return {
+        claim: card.querySelector("[data-claim]") !== null,
+        tags: card.querySelector(".lead-badge") !== null,
+        meta: meta.height,
+        metaRight: box.right - meta.right,
+        metaBottom: box.bottom - meta.bottom,
+        centers: source && Math.abs(source.top + source.height / 2 - (meta.top + meta.height / 2)),
+        title: card.querySelector(".v2-card-title")?.getBoundingClientRect().height ?? 0,
+        height: box.height,
+      };
+    }),
   );
   assert.ok(cards.some((card) => card.claim) && cards.some((card) => !card.claim), JSON.stringify(cards));
+  assert.ok(
+    cards.some((card) => card.tags),
+    "the fixture includes cards with tags",
+  );
   for (const card of cards) {
-    assert.equal(card.meta, card.claim ? 28 : 20, JSON.stringify(card));
-    assert.equal(card.height, card.title + (card.claim ? 72 : card.folded ? 44 : 64), JSON.stringify(card));
-    if (card.folded && card.sourceTop !== undefined && card.metaTop !== undefined)
-      assert.ok(Math.abs(card.sourceTop - card.metaTop) <= 4, JSON.stringify(card));
+    const layout = JSON.stringify(card);
+    assert.equal(card.meta, card.claim ? 28 : 20, layout);
+    assert.ok(Math.abs(card.metaRight - 8) <= 0.5, layout);
+    assert.ok(Math.abs(card.metaBottom - 8) <= 0.5, layout);
+    if (card.centers !== undefined) assert.ok(card.centers <= 1, layout);
+    assert.equal(card.height, card.title + (card.claim ? 52 : 44) + (card.tags ? 24 : 0), layout);
   }
 });
 

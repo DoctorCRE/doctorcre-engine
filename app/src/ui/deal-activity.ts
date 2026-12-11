@@ -148,7 +148,7 @@ const FILTERS = [
   ["emails", "Emails"],
   ["notes", "Notes"],
   ["calls", "Calls and meetings"],
-  ["documents", "Documents"],
+  ["documents", "Files"],
   ["changes", "Changes"],
 ] as const;
 type ActivityFilter = (typeof FILTERS)[number][0];
@@ -156,7 +156,7 @@ const EMPTY_LINE = new Map<ActivityFilter, string>([
   ["emails", "No emails."],
   ["notes", "No notes."],
   ["calls", "No calls or meetings."],
-  ["documents", "No documents."],
+  ["documents", "No files."],
   ["changes", "No changes."],
 ]);
 

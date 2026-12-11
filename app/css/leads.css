@@ -16,9 +16,6 @@
 .leads-search > .v2-icon { position: absolute; inset-inline-start: var(--space-2); color: var(--fg-3); pointer-events: none; }
 .leads-body #appToolsSlot #leadSearch { inline-size: 100%; max-inline-size: none; block-size: 28px; padding-inline-start: calc(var(--space-2) + 22px); }
 #leadFilter, #quietFilter, #showInquiries { white-space: nowrap; }
-#showInquiries { box-shadow: inset 0 0 0 1px var(--line-2); }
-#quietFilter { box-shadow: inset 0 0 0 1px var(--line-2); }
-#quietFilter[aria-pressed="true"] { box-shadow: inset 0 0 0 1px var(--ring); }
 #leadChips { display: flex; flex: 0 1 auto; align-items: center; gap: var(--space-1); min-inline-size: 0; overflow: auto; scrollbar-width: none; padding: 2px; }
 /* The shell lays out every div in the tools slot, so the empty rule names the slot to outrank it. */
 #leadChips:empty, #appToolsSlot #leadChips:empty { display: none; }
@@ -89,6 +86,9 @@
 .stage-empty { padding-inline: var(--space-2); color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); }
 
 .lead-card.v2-card { position: relative; flex: none; cursor: pointer; }
+@media (min-width: 761px) and (not ((hover: none) and (pointer: coarse) and (max-width: 1023px))) {
+  .lead-card.v2-card.is-selected { box-shadow: inset 0 0 0 1.5px var(--ring-on-state), inset 0 0 0 99px var(--selected); }
+}
 /* The name keeps the Deals card's line pitch. */
 .lead-card .v2-card-title { margin: 0; font-size: var(--font-size-body); line-height: var(--leading-body); }
 /* The name's button covers the whole card, so a click anywhere selects the lead; Claim sits above it. */
@@ -98,13 +98,23 @@
 .lead-card:has(.lead-open:focus-visible) { box-shadow: inset 0 0 0 2px var(--focus); }
 .lead-card :is([data-claim], .directory-select) { position: relative; z-index: 1; }
 .lead-card [data-claim] { min-block-size: var(--touch); padding-inline: var(--space-2); }
-/* A narrow lane wraps a second tag under the first instead of pushing it past the card's edge. */
-.lead-card .v2-card-meta { flex-wrap: wrap; justify-content: flex-start; gap: var(--space-1) var(--space-2); }
 .lead-owner { display: inline-flex; align-items: center; }
 .lead-unclaimed { background: none; color: var(--fg-2); outline: 1px dashed var(--ring); outline-offset: -1px; }
 .lead-source { overflow: hidden; margin-block-start: var(--space-1); color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); white-space: nowrap; text-overflow: ellipsis; }
-/* The source line sits one step below the owner line; this outranks the workspace's bare paragraph reset. */
-.lead-card .lead-source { margin-block-start: var(--space-1); }
+.lead-card .lead-source { margin-block-start: var(--space-2); }
+/* Every card ends on one row: the source, then the owner's initial, Unclaimed or Claim at its end, as a Deals card
+ * keeps its owner in one trailing column. A tag waits on its own line above, so the owner never moves. */
+.lead-card.v2-card {
+  display: grid;
+  grid-template: "title title" auto "tags tags" auto "source owner" auto "note note" auto / minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: var(--space-2);
+}
+.lead-card > .v2-card-title { grid-area: title; }
+.lead-card > .lead-tags { grid-area: tags; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); min-inline-size: 0; margin-block-start: var(--space-1); }
+.lead-card > .lead-source[id] { grid-area: source; }
+.lead-card > .lead-source:not([id]) { grid-area: note; }
+.lead-card > .v2-card-meta { grid-area: owner; justify-content: flex-end; margin-block-start: var(--space-2); }
 .lead-card[aria-grabbed="true"] { box-shadow: inset 0 0 0 1px var(--ring), var(--shadow); }
 .lead-skeleton { display: grid; gap: var(--space-2); min-block-size: 64px; }
 .skeleton-line { display: block; inline-size: 65%; block-size: 12px; border-radius: var(--radius-1); background-color: var(--fill); }
@@ -186,6 +196,8 @@
 
 /* ------------------------------------------------------ the docked pane and its phone sheet */
 #leadDetail:not([open]), #inquiryPane:not([open]) { display: none; }
+@keyframes lead-pane-in { from { opacity: .6; } }
+#leadDetail.v2-pane[open]:not([data-view="page"]) { animation: lead-pane-in var(--duration-menu) var(--ease-out); }
 :is(#leadDetail, #inquiryPane).v2-pane { position: static; box-sizing: border-box; inline-size: 400px; max-inline-size: none; block-size: auto; max-block-size: none; min-block-size: 0; margin: 0; padding: 0; border: 0; border-inline-start: 1px solid var(--line-1); color: var(--fg-1); }
 :is(#leadDetail, #inquiryPane).v2-sheet { box-sizing: border-box; }
 #leadDetail[data-view="page"] { inline-size: 100%; border: 0; }
@@ -336,7 +348,8 @@
   .leads-body #appToolsSlot #leadSearch { inline-size: 100%; block-size: 44px; }
   #ownerScope .v2-segment, #quietFilter, #leadFilter, #showInquiries, .leads-header-actions .v2-btn { min-block-size: 44px; padding-inline: var(--space-2); }
   #leadFilter.v2-btn { padding-inline: var(--space-1); }
-  :is(#quietFilter, #showInquiries).v2-btn { padding-inline: var(--space-3); }
+  #quietFilter.v2-btn { min-inline-size: 44px; padding-inline: 0 var(--space-3); }
+  #showInquiries.v2-btn { padding-inline: var(--space-3); }
   .leads-workspace { block-size: auto; }
   .lead-surface { display: block; }
   .lead-list { overflow: visible; padding-inline: var(--space-1); }
@@ -369,4 +382,6 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .lead-card { transition: none; }
+  #leadDetail.v2-pane[open]:not([data-view="page"]) { animation: none; }
 }
+:root[data-motion="reduced"] #leadDetail.v2-pane[open]:not([data-view="page"]) { animation: none; }

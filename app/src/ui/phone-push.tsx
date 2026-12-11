@@ -6,7 +6,7 @@ import { markSaveWhenChanged } from "./settings-save.ts";
 
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object";
 const messages: Record<PushState["kind"], string> = {
-  off: "Notifications aren't enabled on this device.",
+  off: "Off on this device.",
   unsupported: "Phone notifications need a supported browser. On iPhone or iPad, open the installed Home Screen app.",
   denied: "Notifications are blocked. Change this app’s notification permission in your phone or browser settings.",
   pending: "Waiting for permission and server confirmation…",
@@ -56,29 +56,30 @@ export function mountPhonePush(element: Element, options: Parameters<typeof crea
         <h2 id="phoneAlertsTitle">Phone alerts</h2>
         <div className="setting-row">
           <div className="setting-text">
-            <span className="setting-name">Browser notifications</span>
+            <span className="setting-name" id="browserNotificationsName">
+              Browser notifications
+            </span>
             <span className="setting-hint" role="status" aria-live="polite">
               {messages[state.kind]}
             </span>
             {state.kind === "off" && (
-              <span className="setting-hint">
-                Allow notifications in this browser. Turn on Device push above and save to receive alerts.
-              </span>
+              <span className="setting-hint">Needs browser permission and Device push saved.</span>
             )}
           </div>
           <button
             type="button"
             className="v2-btn v2-btn--secondary"
+            aria-describedby="browserNotificationsName"
             disabled={busy}
             onClick={() => void (disabling ? model.disable() : model.enable())}
           >
             {state.kind === "unknown" || state.kind === "revoke-unknown"
               ? "Check outcome"
               : state.kind === "local-cleanup"
-                ? "Retry browser cleanup"
+                ? "Retry cleanup"
                 : disabling
-                  ? "Disable phone notifications"
-                  : "Enable phone notifications"}
+                  ? "Turn off"
+                  : "Turn on"}
           </button>
         </div>
       </section>,

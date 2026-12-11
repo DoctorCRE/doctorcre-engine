@@ -214,8 +214,7 @@ function Panel({ load, fromEngine, cutover, win, dispose }: PanelProps) {
       const value = await load(controller.signal);
       if (pending.current === controller) setState({ kind: "loaded", value });
     } catch {
-      if (pending.current === controller)
-        setState({ kind: "refusal", message: "Closing anniversaries could not be loaded. Try again." });
+      if (pending.current === controller) setState({ kind: "refusal", message: "Closing anniversaries unavailable." });
     } finally {
       if (pending.current === controller) pending.current = null;
     }
@@ -242,11 +241,7 @@ function Panel({ load, fromEngine, cutover, win, dispose }: PanelProps) {
       {cutover && <p className="anniversary-note">Covers deals closed before {cutover.label}.</p>}
       <div className="anniversary-body" aria-live="polite" aria-busy={state.kind === "loading"}>
         {!fromEngine && !empty && (
-          <p className="anniversary-note">
-            {cutover
-              ? "Upcoming anniversaries in the next 30 days."
-              : "Next 30 days · First slice of at most 20. This is not a complete client census."}
-          </p>
+          <p className="anniversary-note">{cutover ? "Next 30 days." : "Next 30 days · First 20 only."}</p>
         )}
         {state.kind === "loading" && (
           <div className="anniversary-skeleton" aria-hidden="true">
@@ -270,9 +265,7 @@ function Panel({ load, fromEngine, cutover, win, dispose }: PanelProps) {
           <>
             {empty && (
               <p className="anniversary-empty">
-                {fromEngine || cutover
-                  ? "No closing anniversaries in the next 30 days."
-                  : "No closing anniversaries in this slice."}
+                {fromEngine || cutover ? "None in the next 30 days." : "None in the first 20."}
                 {engine?.nextOn && ` The next one is ${longDate(engine.nextOn)}.`}
               </p>
             )}

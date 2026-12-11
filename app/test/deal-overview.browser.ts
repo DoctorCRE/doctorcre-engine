@@ -1374,7 +1374,7 @@ test("Deal Overview types each Ask Doc chip's request into Doc beside the deal o
   }
   for (const [chip, prompt] of [
     ["Update portal", "Draft a client portal update for this deal."],
-    ["New email draft", "Draft an email for this deal."],
+    ["New email", "Draft an email for this deal."],
   ] as const) {
     await actions.getByRole("button", { name: chip, exact: true }).click();
     await page.waitForURL(`**/doc-chats?deal=${dealId}*`);
@@ -1564,6 +1564,36 @@ for (const width of [360, 1280]) {
     assert.ok(refreshRight <= width, "Refresh stays within the page");
     const inset = headingBox.x + headingBox.width - refreshRight;
     assert.ok(inset >= 0 && inset <= 12, `Refresh aligns with the right edge, measured ${inset}px in`);
+  });
+}
+
+for (const width of [390, 1280]) {
+  test(`Activity owns the visible refresh at ${width}px`, async (t) => {
+    const { page } = await openDeal(t, width, width === 390 ? 844 : 640, [], fourDates(), {}, { touch: width === 390 });
+    await page.getByRole("tab", { name: "Activity" }).click();
+    const activity = page.getByRole("tabpanel", { name: "Activity" });
+    const refresh = page.locator("[data-refresh-detail]:visible");
+    await expect(page.locator("#appStatusLine")).toBeHidden();
+    await expect(page.locator(".app-refresh-icon:visible")).toHaveCount(1);
+    await expect(refresh).toHaveCount(1);
+    const record = page.locator("#recordPanel");
+    await expect(record).toHaveAttribute("data-updated", "2026-11-25T17:00:00.000Z");
+    if (width === 1280) {
+      const stamp = activity.locator("#detailUpdated");
+      await expect(stamp).toBeVisible();
+      await expect(stamp).toHaveText(/^Updated \d/);
+      assert.equal(await stamp.evaluate((node) => getComputedStyle(node).clipPath), "none");
+      await page.evaluate(() => document.fonts.ready);
+      const chipRows = await activity
+        .getByRole("group", { name: "Activity filter" })
+        .getByRole("button")
+        .evaluateAll((chips) => new Set(chips.map((chip) => chip.getBoundingClientRect().top)).size);
+      assert.equal(chipRows, 1, "Activity filters fit on one row");
+    }
+    const refreshedAt = "2026-11-25T17:10:00.000Z";
+    await page.clock.setFixedTime(new Date(refreshedAt));
+    await refresh.click();
+    await expect(record).toHaveAttribute("data-updated", refreshedAt);
   });
 }
 

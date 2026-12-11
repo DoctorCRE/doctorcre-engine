@@ -264,7 +264,7 @@ test("Relationships starts with connected records and still opens isolated recor
     "party:demo-lender",
   ]);
   assert.equal(await canvas.locator('path.rel-edge:not([data-edge="introducer"])').count(), 3);
-  assert.equal(await summary.textContent(), "Showing 4 connected records · 3 relationships");
+  assert.equal(await summary.textContent(), "4 connected records · 3 relationships");
   assert.equal(await more.isHidden(), true);
   await page.locator("#listTab").click();
   const opener = page.locator(`#networkNodes [data-node="${isolated}"]`);
@@ -327,6 +327,94 @@ test("the docked map fits the selected neighborhood with readable labels", async
   );
   assert.ok(Math.abs(Math.min(...cards.map(({ left }) => left)) - Math.min(...cards.map(({ right }) => right))) <= 2);
 });
+
+test("the selected card stays visible when the closed pane opens and the map starts to pan", async (t) => {
+  const page = await openRelationships(t, 1280, 640, 0);
+  const pane = page.locator("#networkPaneToggle");
+  if ((await pane.getAttribute("aria-expanded")) === "true") await pane.click();
+  assert.equal(await pane.getAttribute("aria-expanded"), "false");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  const canvas = page.locator("#networkCanvas");
+  const pan = await canvas.evaluateHandle((canvas) => {
+    const start = { x: canvas.scrollLeft, y: canvas.scrollTop };
+    const finished = new Promise<{ animated: boolean; scrolled: boolean; visible: boolean[] }>((resolve) => {
+      canvas.addEventListener(
+        "click",
+        () => {
+          const visible: boolean[] = [];
+          let animated = false;
+          const sample = () => {
+            const card = canvas.querySelector(".is-selected > .rel-node-card")?.getBoundingClientRect();
+            const frame = canvas.getBoundingClientRect();
+            visible.push(
+              Boolean(
+                card &&
+                  card.left < frame.right &&
+                  card.right > frame.left &&
+                  card.top < frame.bottom &&
+                  card.bottom > frame.top,
+              ),
+            );
+            const moving = Boolean(canvas.querySelector(".rel-pan-space")?.getAnimations().length);
+            animated ||= moving;
+            if (moving) requestAnimationFrame(sample);
+            else
+              resolve({ animated, scrolled: canvas.scrollLeft !== start.x || canvas.scrollTop !== start.y, visible });
+          };
+          sample();
+        },
+        { once: true },
+      );
+    });
+    return { finished };
+  });
+  const map = canvas.locator('svg[data-layout="layered"]');
+  await map.locator('[data-node="party:demo-lead"] > .rel-node-card').click();
+  await map.locator('[data-node="party:demo-lead"].is-selected').waitFor();
+  const observation = await pan.evaluate(({ finished }) => finished);
+  assert.equal(await pane.getAttribute("aria-expanded"), "true");
+  assert.ok(
+    observation.animated && observation.scrolled && observation.visible.every(Boolean),
+    JSON.stringify(observation),
+  );
+});
+
+test("the desktop zoom track matches the owner control", async (t) => {
+  const page = await openRelationships(t, 1440, 900, 0);
+  const track = (id: string) =>
+    page.locator(`#appToolsSlot #${id}`).evaluate((node) => {
+      const { backgroundColor, borderRadius } = getComputedStyle(node);
+      return { backgroundColor, borderRadius, height: node.getBoundingClientRect().height };
+    });
+  const [zoom, owner] = await Promise.all([track("networkZoom"), track("networkOwner")]);
+  assert.equal(zoom.backgroundColor, owner.backgroundColor);
+  assert.equal(zoom.borderRadius, owner.borderRadius);
+  assert.ok(Math.abs(zoom.height - owner.height) <= 0.5, JSON.stringify({ zoom, owner }));
+});
+
+for (const theme of ["light", "dark"]) {
+  test(`network cards give hover feedback and retain a selection ring in ${theme} mode`, async (t) => {
+    const page = await openRelationships(t, 1440, 900, 0);
+    await page.locator("html").evaluate((root, theme) => root.setAttribute("data-theme", theme), theme);
+    const map = page.locator('#networkCanvas svg[data-layout="layered"]');
+    const node = map.locator('[data-node="party:demo-build"]');
+    const card = node.locator(".rel-node-card");
+    const appearance = () =>
+      card.evaluate((node) => {
+        const { fill, stroke, strokeWidth } = getComputedStyle(node);
+        return { fill, stroke, strokeWidth };
+      });
+    const before = await appearance();
+    await card.hover();
+    const hovered = await appearance();
+    assert.notEqual(hovered.stroke, before.stroke);
+    assert.notEqual(hovered.fill, before.fill);
+    assert.equal(hovered.strokeWidth, "1px");
+    await card.click();
+    await map.locator('[data-node="party:demo-build"].is-selected').waitFor();
+    assert.equal((await appearance()).strokeWidth, "1.5px");
+  });
+}
 
 test("Relationships stays usable on a phone", async (t) => {
   const page = await openRelationships(t, 390, 844);
@@ -432,16 +520,19 @@ test("vendor cards on the map read as their type and city; clients stay Client",
   assert.equal(await page.locator("#networkDetail .v2-pane-eyebrow").textContent(), "Lender");
   await page.waitForFunction(() => {
     const canvas = document.getElementById("networkCanvas");
-    const selected = canvas?.querySelector(".rel-node.is-selected");
+    const selected = canvas?.querySelector('svg[data-layout="layered"] [data-node="party:demo-lender"].is-selected');
     if (!canvas || !selected) return false;
     const frame = canvas.getBoundingClientRect();
-    const card = selected.getBoundingClientRect();
+    const near = [...canvas.querySelectorAll(".is-near > .rel-node-card, .rel-edge.is-active")].map((node) =>
+      node.getBoundingClientRect(),
+    );
+    const left = Math.min(...near.map((box) => box.left));
+    const right = Math.max(...near.map((box) => box.right));
     return (
-      Math.abs((card.left + card.right - frame.left - frame.right) / 2) < 1 &&
-      [...canvas.querySelectorAll(".rel-node")].every((node) => {
-        const box = node.getBoundingClientRect();
-        return box.left >= frame.left && box.right <= frame.right && box.top >= frame.top && box.bottom <= frame.bottom;
-      })
+      Math.abs((left + right - frame.left - frame.right) / 2) <= 1 &&
+      left >= frame.left &&
+      right <= frame.right &&
+      near.every((box) => box.top >= frame.top && box.bottom <= frame.bottom)
     );
   });
 });
@@ -483,6 +574,12 @@ test("selecting a record whose arrowhead merged still highlights its own arrowhe
       found: Boolean(merged),
       activeMarker: merged ? getComputedStyle(merged).getPropertyValue("marker-end") : "",
       introMarker: intro ? getComputedStyle(intro).getPropertyValue("marker-end") : "none",
+      referralWidths: actives
+        .filter((path) => path.dataset.edge === "referred")
+        .map((path) => getComputedStyle(path).strokeWidth),
+      otherWidths: actives
+        .filter((path) => path.dataset.edge !== "referred" && path.dataset.edge !== "introducer")
+        .map((path) => getComputedStyle(path).strokeWidth),
     };
   });
   assert.match(
@@ -491,6 +588,8 @@ test("selecting a record whose arrowhead merged still highlights its own arrowhe
     `selected merged link restores active arrowhead (${JSON.stringify(marker)})`,
   );
   assert.equal(marker.introMarker, "none", "introducer link stays without an arrowhead");
+  assert.ok(marker.referralWidths.length > 0 && marker.referralWidths.every((width) => width === "3px"));
+  assert.ok(marker.otherWidths.length > 0 && marker.otherWidths.every((width) => width === "2px"));
 });
 
 test("an introducer path leaves the card at a side and keeps its tooltip", async (t) => {
