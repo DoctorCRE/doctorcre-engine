@@ -260,6 +260,12 @@ export function nextDealDetailQuery(
 						"a.summary as text",
 						asText(eb.ref("a.happened_at")).as("created_at"),
 						sql<DealNoteOrigin>`case
+							-- The partner view cannot push JSONB equality into the index.
+							when jsonb_build_object('id', a.id) in (
+								select c.record from change c
+								where c.table_name = 'activity'
+									and c.action = 'insert' and c.changed_by_job = 'old_system'
+							) then 'ai_import'
 							when a.changed_by_user_id is not null then 'partner'
 							when a.changed_by_job in ('agent', 'old_system') then 'ai_import'
 							else 'system'

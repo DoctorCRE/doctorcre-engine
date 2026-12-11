@@ -89,7 +89,8 @@ test("the latest email summary and open offer drive the synthesis", () => {
 		headline: "Open offer from Example Landlord",
 		narrative:
 			"Example Landlord emailed Mar 9: the landlord accepted the TI ask.",
-		last_note: null,
+		last_note:
+			"Example Landlord emailed Mar 9: the landlord accepted the TI ask",
 		context_line: "Next: Example send the counter, due Mar 20",
 		waiting_on: {
 			role: "partner",
@@ -328,7 +329,10 @@ test("recent tours, emails, notes, calls and offers read as shorthand, newest fi
 		brief?.context_line,
 		"Next: Example send the counter, due Mar 20 · Due diligence due Apr 15",
 	);
-	assert.equal(brief?.last_note, "The client prefers the corner suite (Mar 7)");
+	assert.equal(
+		brief?.last_note,
+		"Example Landlord emailed Mar 9: the landlord accepted the TI ask",
+	);
 	assert.doesNotMatch(
 		brief?.narrative ?? "",
 		/\n|Links from matched email|stale|rent review/,
@@ -399,12 +403,13 @@ test("an email with a blank subject and no summary reads cleanly", () => {
 	);
 });
 
-test("repeated link captures roll up into one digest while partner notes stay", () => {
+test("repeated system link captures roll up into one digest while partner notes stay", () => {
 	const links = [5, 4, 3, 2, 1].map((day) =>
 		note(
 			`link-${day}`,
 			`2026-03-0${day}T15:00:00Z`,
 			`Links from matched email\nlisting: https://example.test/${day}`,
+			"system",
 		),
 	);
 	const partner = note(
@@ -421,7 +426,7 @@ test("repeated link captures roll up into one digest while partner notes stay", 
 	assert.deepEqual(digests, [
 		{
 			text: "Links from matched email (5 notes)",
-			origin: "ai_import",
+			origin: "system",
 			count: 5,
 			latest_at: "2026-03-05T15:00:00Z",
 			source_note_ids: ["link-5", "link-4", "link-3", "link-2", "link-1"],
@@ -567,7 +572,7 @@ test("no summary line repeats the phase label or open step count", () => {
 	assert.equal(brief.context_line, null);
 });
 
-test("the last note is the newest meaningful note or touchpoint, never a link capture", () => {
+test("imported and system notes stay out of the last note line", () => {
 	const brief = buildDealSummaryBrief({
 		...quiet,
 		thread: [
@@ -589,16 +594,89 @@ test("the last note is the newest meaningful note or touchpoint, never a link ca
 			),
 		],
 	});
-	assert.equal(brief?.last_note, "Example asked for the floor plan (Mar 7)");
+	assert.equal(brief?.last_note, null);
+});
+
+test("a newer email without a summary supersedes a partner note", () => {
+	const brief = buildDealSummaryBrief({
+		...quiet,
+		thread: [
+			note(
+				"n-1",
+				"2026-03-07T15:00:00Z",
+				"Example prefers the corner suite",
+				"partner",
+			),
+		],
+		correspondence: [email("2026-03-09T15:00:00Z", null)],
+	});
 	assert.equal(
-		buildDealSummaryBrief({
-			...quiet,
-			thread: [
-				note("links", "2026-03-08T15:00:00Z", "Links from matched email"),
-			],
-		})?.last_note,
-		null,
+		brief?.last_note,
+		"Example Landlord emailed Mar 9 about Example revised terms",
 	);
+});
+
+const staleAt = "2026-02-07T23:59:00Z";
+const staleSignals = {
+	note: {
+		thread: [note("n-1", staleAt, "Example old partner note", "partner")],
+	},
+	email: { correspondence: [email(staleAt, "Example old email")] },
+	meeting: {
+		correspondence: [
+			{
+				kind: "meeting",
+				activity_id: "m-1",
+				happened_at: staleAt,
+				title: "Example old meeting",
+			},
+		],
+	},
+	call: {
+		activities: [
+			{ kind: "call", occurred_at: staleAt, summary: "Example old call" },
+		],
+	},
+} satisfies Record<string, Partial<DealSummaryFacts>>;
+
+for (const [kind, signals] of Object.entries(staleSignals)) {
+	test(`a stale ${kind} drops out of the last note and movement`, () => {
+		assert.partialDeepStrictEqual(
+			buildDealSummaryBrief({ ...quiet, ...signals }),
+			{
+				headline: "No recent activity",
+				narrative: "No recent activity.",
+				last_note: null,
+			},
+		);
+	});
+}
+
+test("movement keeps a note 30 days old alongside an upcoming meeting", () => {
+	const brief = buildDealSummaryBrief({
+		...quiet,
+		thread: [
+			note(
+				"n-1",
+				"2026-02-08T00:00:00Z",
+				"Example wants the floor plan",
+				"partner",
+			),
+		],
+		correspondence: [
+			{
+				kind: "meeting",
+				activity_id: "m-1",
+				happened_at: "2026-03-12T15:00:00Z",
+				title: "Site walk",
+			},
+		],
+	});
+	assert.equal(
+		brief?.narrative,
+		"Meeting planned for Mar 12: Site walk. Dell noted Feb 8: Example wants the floor plan.",
+	);
+	assert.equal(brief?.last_note, "Site walk planned for Mar 12");
 });
 
 test("an event dated before today reads as held, and one on or after today as planned", () => {
@@ -678,6 +756,7 @@ test("a critical date already past reads as was due", () => {
 test("a date from another year carries its year", () => {
 	const brief = buildDealSummaryBrief({
 		...quiet,
+		today: "2026-01-05",
 		correspondence: [email("2025-12-30T15:00:00.000Z", null)],
 	});
 	assert.equal(
@@ -726,7 +805,12 @@ test("a slash date names a real day and settles once it passes", () => {
 		...quiet,
 		today: "2026-12-09",
 		thread: [
-			note("walk", "2026-12-01T15:00:00Z", "Site walk scheduled for 12/4"),
+			note(
+				"walk",
+				"2026-12-01T15:00:00Z",
+				"Site walk scheduled for 12/4",
+				"partner",
+			),
 		],
 	});
 	assert.equal(brief?.last_note, "Site walk held 12/4");
@@ -742,8 +826,8 @@ test("counts, rates, ratios and round-the-clock hours are not dates", () => {
 		const brief = buildDealSummaryBrief({
 			...quiet,
 			today: "2026-12-09",
-			thread: [note("n", "2026-06-12T15:00:00Z", text, "partner")],
+			thread: [note("n", "2026-12-01T15:00:00Z", text, "partner")],
 		});
-		assert.equal(brief?.last_note, `${text} (Jun 12)`);
+		assert.equal(brief?.last_note, `${text} (Dec 1)`);
 	}
 });

@@ -189,11 +189,6 @@ function openSteps({ next_actions, today }: DealSummaryFacts) {
 		);
 }
 
-function latestEmail({ correspondence }: DealSummaryFacts) {
-	for (const entry of correspondence) if (entry.kind === "email") return entry;
-	return null;
-}
-
 type Signal = { kind: "offer" | "step" | "deadline"; text: string };
 
 function headlineSignal(facts: DealSummaryFacts): Signal | null {
@@ -268,6 +263,7 @@ function clause(text: Text, written: Text, today: string) {
 }
 
 const stamp = (time: Text) => (time ? Date.parse(time) : Number.NaN);
+const arcStart = (today: string) => Date.parse(today) - ARC_DAYS * DAY_MS;
 
 type Beat = { at: number; text: string };
 
@@ -312,19 +308,22 @@ function tourBeat({ properties, today }: DealSummaryFacts) {
 	);
 }
 
-function emailBeat(facts: DealSummaryFacts) {
-	const email = latestEmail(facts);
-	if (!email) return null;
-	const summary = clause(email.summary, email.happened_at, facts.today);
+function emailLine(email: EmailEntry, today: string, on: string) {
+	const summary = clause(email.summary, email.happened_at, today);
 	const subject = email.subject.trim();
 	const sender = senderOf(email);
-	return beat(email.happened_at, facts.today, (on) =>
-		summary
-			? `${sender} emailed ${on}: ${summary}`
-			: subject
-				? `${sender} emailed ${on} about ${clip(subject, CLAUSE_MAX)}`
-				: `${sender} emailed ${on}`,
-	);
+	return summary
+		? `${sender} emailed ${on}: ${summary}`
+		: subject
+			? `${sender} emailed ${on} about ${clip(subject, CLAUSE_MAX)}`
+			: `${sender} emailed ${on}`;
+}
+
+function emailBeat({ correspondence, today }: DealSummaryFacts) {
+	const email = correspondence.find((entry) => entry.kind === "email");
+	return email
+		? beat(email.happened_at, today, (on) => emailLine(email, today, on))
+		: null;
 }
 
 function meetingBeat({ correspondence, today }: DealSummaryFacts) {
@@ -383,7 +382,6 @@ function offerBeat({ offers, today }: DealSummaryFacts) {
 	);
 }
 
-// The newest beat of each kind within a month of the latest one, newest first.
 function movement(facts: DealSummaryFacts) {
 	const beats = [
 		tourBeat(facts),
@@ -393,9 +391,9 @@ function movement(facts: DealSummaryFacts) {
 		noteBeat(facts),
 		offerBeat(facts),
 	].filter((entry) => entry !== null);
-	const newest = Math.max(...beats.map(({ at }) => at));
+	const cutoff = arcStart(facts.today);
 	return beats
-		.filter(({ at }) => newest - at <= ARC_DAYS * DAY_MS)
+		.filter(({ at }) => at >= cutoff)
 		.sort((a, b) => b.at - a.at)
 		.slice(0, ARC_BEATS)
 		.map(({ text }) => text);
@@ -404,7 +402,6 @@ function movement(facts: DealSummaryFacts) {
 // Link captures are filing records, not something anyone said.
 const LINK_CAPTURE = /^links from /i;
 
-/** The newest note, meeting or call, in a few words with its day. */
 function lastNote({
 	thread,
 	correspondence,
@@ -414,33 +411,42 @@ function lastNote({
 	const notes = thread
 		.filter(
 			({ origin, text }) =>
-				origin !== "system" &&
+				origin === "partner" &&
 				lead(text, CLAUSE_MAX) &&
 				!LINK_CAPTURE.test(firstLine(text)),
 		)
-		.map(({ text, created_at }) => ({ at: created_at, text, meeting: false }));
-	const meetings = correspondence.flatMap((entry) =>
-		entry.kind === "meeting"
-			? [{ at: entry.happened_at, text: entry.title, meeting: true }]
-			: [],
-	);
+		.map(({ text, created_at }) => ({
+			kind: "note" as const,
+			happened_at: created_at,
+			text,
+		}));
 	const calls = activities
 		.filter(({ kind }) => kind === "call")
 		.map(({ occurred_at, summary }) => ({
-			at: occurred_at,
+			kind: "call" as const,
+			happened_at: occurred_at,
 			text: summary && `Call about ${lead(summary, NOTE_MAX)}`,
-			meeting: false,
 		}));
-	const latest = latestBy([...notes, ...meetings, ...calls], ({ at }) => at);
-	if (!latest?.at) return null;
-	const day = latest.at.slice(0, 10);
+	const latest = latestBy(
+		[...notes, ...correspondence, ...calls],
+		({ happened_at }) => happened_at,
+	);
+	const at = latest?.happened_at;
+	if (!latest || !at || stamp(at) < arcStart(today)) return null;
+	const day = at.slice(0, 10);
 	const on = shortDay(day, today);
-	const line = settled(lead(latest.text, NOTE_MAX), latest.at, today);
-	if (latest.meeting)
+	if (latest.kind === "email")
+		return clip(emailLine(latest, today, on), NOTE_MAX);
+	const line = settled(
+		lead(latest.kind === "meeting" ? latest.title : latest.text, NOTE_MAX),
+		at,
+		today,
+	);
+	if (latest.kind === "meeting")
 		return `${line || "Meeting"} ${day < today ? "held" : "planned for"} ${on}`;
 	if (!line) return `Call (${on})`;
 	const text = line.charAt(0).toUpperCase() + line.slice(1);
-	return mentionedDays(line, latest.at).length ? text : `${text} (${on})`;
+	return mentionedDays(line, at).length ? text : `${text} (${on})`;
 }
 
 function waitingOn(facts: DealSummaryFacts): DealSummaryBrief["waiting_on"] {
@@ -537,7 +543,8 @@ export function buildDealSummaryBrief(
 	};
 }
 
-const repeatKey = (line: string) => line.toLowerCase();
+const repeatKey = (origin: NonNullable<DealNote["origin"]>, line: string) =>
+	`${origin}:${line.toLowerCase()}`;
 
 function digestText(lines: string[], repeated: boolean) {
 	const [line = ""] = lines;
@@ -550,11 +557,6 @@ function digestText(lines: string[], repeated: boolean) {
 	);
 }
 
-/**
- * A condensed view of a newest-first note thread: imported notes that repeat
- * the same first line become one entry, and consecutive same-day imported
- * notes become one entry. Partner and system notes always stay their own.
- */
 export function noteDigests(thread: DealNote[]): DealNoteDigest[] {
 	const notes = thread.flatMap(
 		({ id, text, created_at, origin = "system" }) => {
@@ -562,17 +564,19 @@ export function noteDigests(thread: DealNote[]): DealNoteDigest[] {
 			return id && line ? [{ id, line, created_at, origin }] : [];
 		},
 	);
-	const imported = notes.filter(({ origin }) => origin === "ai_import");
-	const repeats = Map.groupBy(imported, ({ line }) => repeatKey(line));
+	const repeats = Map.groupBy(
+		notes.filter(({ origin }) => origin !== "partner"),
+		({ origin, line }) => repeatKey(origin, line),
+	);
 	const groups: { key: string; repeated: boolean; notes: typeof notes }[] = [];
 	for (const note of notes) {
-		const repeated = (repeats.get(repeatKey(note.line))?.length ?? 0) > 1;
-		const key =
-			note.origin !== "ai_import"
-				? `note:${note.id}`
-				: repeated
-					? `same:${repeatKey(note.line)}`
-					: `day:${note.created_at?.slice(0, 10)}`;
+		const repeat = repeatKey(note.origin, note.line);
+		const repeated = (repeats.get(repeat)?.length ?? 0) > 1;
+		const key = repeated
+			? `same:${repeat}`
+			: note.origin === "ai_import"
+				? `day:${note.created_at?.slice(0, 10)}`
+				: `note:${note.id}`;
 		const last = groups.at(-1);
 		const group = repeated
 			? groups.find((entry) => entry.key === key)

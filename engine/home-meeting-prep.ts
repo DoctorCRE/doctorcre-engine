@@ -129,11 +129,19 @@ async function readContext(
 			select * from (
 				select *, row_number() over (partition by deal_id order by happened_at desc, id) as n
 				from (
-					-- Each quoted reply once filed the same link note, so identical notes show once.
 					select distinct on (ab.deal_id, a.kind, a.summary) ab.deal_id, a.id, a.kind, a.happened_at, a.summary
 					from activity_about ab join activity a on a.id = ab.activity_id
-					where ab.deal_id = any(${ids}) and a.kind in ('note', 'call') and a.summary ~ '\\S'
+					where ab.deal_id = any(${ids}) and a.summary ~ '\\S'
 						and a.happened_at between ${now} - interval '30 days' and ${now}
+						and (a.kind = 'call' or (
+							a.kind = 'note' and a.changed_by_user_id is not null
+							and coalesce(a.changed_by_job, '') not in ('mail_capture', 'agent', 'old_system')
+							and jsonb_build_object('id', a.id) not in (
+								select c.record from change c
+								where c.table_name = 'activity'
+									and c.action = 'insert' and c.changed_by_job = 'old_system'
+							)
+						))
 					order by ab.deal_id, a.kind, a.summary, a.happened_at desc, a.id
 				) distinct_notes
 			) ranked where n <= ${SHOWN}
