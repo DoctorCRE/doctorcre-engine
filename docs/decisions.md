@@ -28,6 +28,8 @@
 
 **Only file mail about a record.** The mailbox stays the complete record. Shared filing needs a supported association to brokerage work, with sender and message evidence preserved.
 
+**Studio may file a clear single-deal email match.** The 2026-12-11 owner ruling supersedes Q4 for Studio routing. The router may file with verbatim evidence and confidence of at least 0.85 when no other open deal serves an external participant. A conversation already filed to one open deal may add outside participants unless an added participant is a client on a competing open deal. Partners review competing matches, and their existing suppressions stay in force. [DC-13 reconciliation](deal-capture-plan-linking/current-state.md#keep-or-drop-reconciliation-for-wave-2)
+
 **Not measured is a reason.** An unavailable marketing measurement explains why it is missing. A reported zero means the publisher measured zero.
 
 **Compare posts at day seven.** Compare equal-age observations and preserve the date when the observation was made. Keep the publisher's metric meaning attached to the evidence.

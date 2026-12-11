@@ -100,10 +100,11 @@ RESULT_PATH = f"/jobs/deals/{DEAL}/workflow/todos/market_survey/result"
 class DealFilingTests(unittest.TestCase):
     def test_clear_match_files_directly_and_lower_confidence_stays_a_proposal(self):
         mail = email()
-        [(path, request)] = writes(mail, owned(), proposals=[FILE_ROW])
+        deals = {**owned(parties=[CLIENT]), **owned(deal=STEP, parties=[OTHER_STEP])}
+        [(path, request)] = writes(mail, deals, proposals=[FILE_ROW])
         self.assertEqual(path, ABOUT_PATH)
         self.assertEqual(request["about"], [{"deal_id": DEAL}])
-        self.assertEqual(writes(mail, owned(), proposals=[FILE_ROW]), [(path, request)])
+        self.assertEqual(writes(mail, deals, proposals=[FILE_ROW]), [(path, request)])
         for confidence in (.60, .849):
             [(path, request)] = writes(mail, owned(), proposals=[{**FILE_ROW, "confidence": confidence}])
             self.assertEqual((path, request["kind"], request["deal_id"]), ("/jobs/proposals", "file_to_deal", DEAL))
@@ -113,6 +114,19 @@ class DealFilingTests(unittest.TestCase):
             self.assertEqual(writes(mail, owned(), proposals=[FILE_ROW]), [])
         self.assertEqual(writes(email(), owned(), proposals=[{**FILE_ROW, "deal_id": STEP}]), [])
         self.assertEqual(writes(email(), owned(), proposals=[{**FILE_ROW, "evidence": "Unsupported reason"}]), [])
+
+    def test_clear_match_stays_a_proposal_when_another_open_deal_serves_a_participant(self):
+        mail = email(subject=TODO_ROW["evidence"])
+        mail["recipients"].append({"address": "guest@example.net", "kind": "cc",
+                                   "party_id": STEP, "client_party_ids": [OTHER_STEP]})
+        target = owned(parties=[CLIENT])
+        target[DEAL]["workflow_todos"] = [{"todo_key": TODO_ROW["todo_key"]}]
+        for party in (CLIENT, COMPANY, STEP, OTHER_STEP):
+            with self.subTest(party=party):
+                deals = {**target, **owned(deal="00000000-0000-4000-8000-000000000099", parties=[party])}
+                rows = writes(mail, deals, proposals=[FILE_ROW], todo_results=[TODO_ROW])
+                self.assertEqual([path for path, _ in rows], ["/jobs/proposals"])
+                self.assertEqual((rows[0][1]["kind"], rows[0][1]["deal_id"]), ("file_to_deal", DEAL))
 
     def test_conversation_inherits_with_added_participants_unless_they_represent_a_competing_client(self):
         prior = {**email(), "activity_id": OTHER_STEP, "deal_id": DEAL, "conversation_id": "example-thread",

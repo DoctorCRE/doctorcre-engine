@@ -164,6 +164,13 @@ def contact_parties(mail):
     return {person["party_id"], *person.get("client_party_ids", [])} if person else set()
 
 
+def has_competing_open_deal(mail, open_deals, target_deal):
+    parties = {party_id for person in people(mail) if not person.get("internal")
+               for party_id in (person.get("party_id"), *person.get("client_party_ids", [])) if party_id}
+    return any(deal_id != target_deal and parties.intersection(deal.get("party_ids", []))
+               for deal_id, deal in open_deals.items())
+
+
 def to_addresses(mail):
     return [(r.get("address") or "").casefold() for r in mail.get("recipients", []) if r.get("kind") == "to"]
 
@@ -339,16 +346,18 @@ def proposed_writes(config, mail, open_deals, today, output, *, open_steps=(), i
             request = {**common, "kind": kind, "deal_id": deal}
         elif (kind == "file_to_deal" and not deal and not mail.get("several_deals") and not mail.get("lead_source")
                 and item.get("deal_id") in open_deals and item["deal_id"] not in mail.get("suppressed_deal_ids", [])):
-            if confidence >= .85:
-                result_deal = item["deal_id"]
+            target_deal = item["deal_id"]
+            high_confidence = confidence >= .85
+            if high_confidence and not has_competing_open_deal(mail, open_deals, target_deal):
+                result_deal = target_deal
                 seen.add(kind)
                 yield f"/jobs/activities/{event}/about", {
                     "idempotency_key": key("studio-mail-router", event, kind, result_deal, config.owner),
                     "about": [{"deal_id": result_deal}]}
                 continue
-            if partner_sent:
+            if partner_sent and not high_confidence:
                 continue
-            request = {**common, "kind": kind, "deal_id": item["deal_id"]}
+            request = {**common, "kind": kind, "deal_id": target_deal}
         elif kind == "possible_new_deal" and not (deal or mail.get("several_deals") or mail.get("lead_source")):
             request = {**common, "kind": kind}
         else:
