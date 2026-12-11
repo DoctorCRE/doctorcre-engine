@@ -207,7 +207,7 @@ test("a single-deal thread files once across retries and mailboxes, leaving its 
 	assert.deepEqual(rows, [{ status: "pending" }]);
 });
 
-test("conversation filing needs the exact conversation ID and covers every outside address", async () => {
+test("conversation filing needs the exact conversation ID and accepts a new outside participant", async () => {
 	const parent = mail(
 		"exact-parent",
 		"Outlook-Exact",
@@ -226,19 +226,25 @@ test("conversation filing needs the exact conversation ID and covers every outsi
 	assert.deepEqual((await store(different)).about, [{ party_id: contact }]);
 	const expanded = await store(mail("expanded", "Outlook-Exact"));
 	assert.deepEqual(expanded.link, {
-		outcome: "review",
-		reason: "participants_expanded",
+		outcome: "linked",
+		rule: "conversation",
+		deal_id: deal,
 	});
-	assert.deepEqual(expanded.about, [{ party_id: contact }]);
-	assert.equal((await cards(await propose(expanded.activity_id))).length, 1);
+	assert.deepEqual(expanded.about, [{ deal_id: deal }, { party_id: contact }]);
+	assert.deepEqual(await cards(await propose(expanded.activity_id)), []);
 });
 
 test("a reply files to the only client deal from party-only conversation history", async () => {
 	const conversation = "Outlook-single-client";
 	const earlier = await store(
-		clientMail("single-client-parent", conversation, true),
+		mail(
+			"single-client-parent",
+			conversation,
+			[{ party_id: singleClient }],
+			true,
+		),
 	);
-	assert.deepEqual(earlier.about, [{ party_id: singleClient }]);
+	assert.deepEqual(earlier.link, { outcome: "review", reason: "no_match" });
 
 	const reply = await store(clientMail("single-client-reply", conversation));
 	assert.deepEqual(reply.link, {
@@ -265,7 +271,7 @@ test("party-only conversation history for a client with two deals leaves the rep
 	const message = clientMail("multi-client-reply", conversation);
 	message.email.sender = earlier.email.sender;
 	const reply = await store(message);
-	assert.deepEqual(reply.link, { outcome: "review", reason: "no_match" });
+	assert.deepEqual(reply.link, { outcome: "review", reason: "several_deals" });
 	assert.deepEqual(reply.about, [{ party_id: multiClient }]);
 	assert.equal((await cards(await propose(reply.activity_id))).length, 1);
 });
@@ -303,36 +309,56 @@ test("a prior email filed to another deal does not provide evidence for the clie
 
 test("a partner unlink on a prior email prevents the party link from filing the reply", async () => {
 	const conversation = "Outlook-client-unlinked-history";
-	const message = clientMail("client-unlinked-parent", conversation, true);
-	const earlier = await store({ ...message, about: [{ deal_id: clientDeal }] });
+	const earlier = await store(
+		mail(
+			"client-unlinked-parent",
+			conversation,
+			[{ deal_id: clientDeal }, { party_id: singleClient }],
+			true,
+		),
+	);
 	await db.query(`begin; select set_config('engine.user_id', '${partnerA}', true);
 		delete from activity_about where activity_id = '${earlier.activity_id}' and deal_id = '${clientDeal}';
 		commit;`);
 
-	const reply = await store(clientMail("client-unlinked-reply", conversation));
+	const reply = await store(mail("client-unlinked-reply", conversation));
 	assert.deepEqual(reply.link, { outcome: "review", reason: "no_match" });
-	assert.deepEqual(reply.about, [{ party_id: singleClient }]);
+	assert.deepEqual(reply.about, [{ party_id: contact }]);
 	assert.equal(
 		(await cards(await propose(reply.activity_id, clientDeal))).length,
 		1,
 	);
 });
 
-test("a new outside recipient leaves a single-deal client reply in review", async () => {
+test("an added lender stays on the conversation deal and a competing client needs review", async () => {
 	const conversation = "Outlook-client-new-participant";
 	await store(clientMail("client-participant-parent", conversation, true));
 	const message = clientMail("client-participant-reply", conversation);
 	message.email.recipients.push({
-		address: "new-recipient@example.test",
+		address: "new-lender@example.test",
 		kind: "to",
 	});
 
-	const reply = await store(message);
+	const filed = await store(message);
+	assert.deepEqual(filed.link, {
+		outcome: "linked",
+		rule: "conversation",
+		deal_id: clientDeal,
+	});
+	const competing = clientMail("client-competitor-reply", conversation);
+	competing.email.recipients.push({
+		address: "multi-client@example.test",
+		kind: "to",
+	});
+	const reply = await store(competing);
 	assert.deepEqual(reply.link, {
 		outcome: "review",
 		reason: "participants_expanded",
 	});
-	assert.deepEqual(reply.about, [{ party_id: singleClient }]);
+	assert.deepEqual(
+		reply.about,
+		[singleClient, multiClient].sort().map((party_id) => ({ party_id })),
+	);
 	assert.equal(
 		(await cards(await propose(reply.activity_id, clientDeal))).length,
 		1,
@@ -342,7 +368,12 @@ test("a new outside recipient leaves a single-deal client reply in review", asyn
 test("a partner dismissal still prevents a reply from inheriting the client's only deal", async () => {
 	const conversation = "Outlook-client-dismissed-reply";
 	const message = clientMail("client-dismissed-reply", conversation);
-	const reply = await store(message);
+	const [saved, reply] = await save(partner, "activities", {
+		...message,
+		idempotency_key: randomUUID(),
+	});
+	assert.equal(saved, 201);
+	assert.ok(typeof reply.activity_id === "string");
 	const filing = await propose(reply.activity_id, clientDeal);
 	const [status] = await save(partner, `proposals/${filing}/decision`, {
 		idempotency_key: randomUUID(),
@@ -359,6 +390,47 @@ test("a partner dismissal still prevents a reply from inheriting the client's on
 	});
 	assert.deepEqual(retried.about, [{ party_id: singleClient }]);
 	assert.deepEqual(await cards(filing), []);
+});
+
+test("direct client addresses and current company contacts file without a property", async () => {
+	const direct = randomUUID();
+	const current = randomUUID();
+	const former = randomUUID();
+	await db.query(`begin; select set_config('engine.job', 'old_system', true);
+		insert into party (id, kind, name) values
+			('${direct}', 'person', 'Example Direct Contact'),
+			('${current}', 'person', 'Example Current Contact'),
+			('${former}', 'person', 'Example Former Contact');
+		insert into party_email (party_id, address, label) values
+			('${direct}', 'direct-client@example.test', 'work'),
+			('${current}', 'current-client@example.test', 'work'),
+			('${former}', 'former-client@example.test', 'work');
+		insert into role (slug, label) values ('client_contact', 'Client Contact') on conflict do nothing;
+		insert into deal_party (deal_id, party_id, role) values ('${clientDeal}', '${direct}', 'client_contact');
+		insert into party_company (person_id, company_id, ended_on) values
+			('${current}', '${singleClient}', null), ('${former}', '${singleClient}', '2026-10-01');
+		commit;`);
+	for (const [sender, party_id] of [
+		["single-client@example.test", singleClient],
+		["direct-client@example.test", direct],
+		["current-client@example.test", current],
+	] as const) {
+		const message = clientMail(`client-only-${sender}`, `Only ${sender}`);
+		message.email.sender = sender;
+		const filed = await store(message);
+		assert.deepEqual(filed.link, {
+			outcome: "linked",
+			rule: "client",
+			deal_id: clientDeal,
+		});
+		assert.deepEqual(filed.about, [{ deal_id: clientDeal }, { party_id }]);
+	}
+	const message = clientMail("former-client-only", "Former client contact");
+	message.email.sender = "former-client@example.test";
+	assert.deepEqual((await store(message)).link, {
+		outcome: "review",
+		reason: "no_match",
+	});
 });
 
 test("one current vendor contact files there while two vendor matches leave the filing question", async () => {
@@ -416,7 +488,7 @@ test("another mailbox copy keeps the vendor filed before the sender moved", asyn
 	assert.deepEqual(filed.about, about);
 });
 
-test("a newer stored conflicting deal leaves a backfill unfiled", async () => {
+test("a backfill uses the earlier conversation deal when a later message links elsewhere", async () => {
 	const conversation = "Outlook-backfill";
 	await store(mail("oldest", conversation, [{ deal_id: deal }], true));
 	await store({
@@ -426,6 +498,7 @@ test("a newer stored conflicting deal leaves a backfill unfiled", async () => {
 	const backfill = mail("backfill", conversation);
 	backfill.email.sender = "vendor-contact@example.test";
 	assert.deepEqual((await store(backfill)).about, [
+		{ deal_id: deal },
 		{ party_id: vendorContact },
 	]);
 });
@@ -1056,6 +1129,30 @@ async function captureForJudgment(
 	assert.ok(isArguments(body) && typeof body.activity_id === "string");
 	return body.activity_id;
 }
+
+test("a captured broker email with an ambiguous thread queues its filing choices", async () => {
+	await db.query(`begin; select set_config('engine.job', 'old_system', true);
+		insert into party_email (party_id, address, label) values
+			('${partnerA}', 'partner@broker-office.example.test', 'work');
+		commit;`);
+	const thread = "Broker filing choices";
+	await store(mail("broker-choice-first", thread, [{ deal_id: deal }], true));
+	await store(
+		mail("broker-choice-second", thread, [{ deal_id: otherDeal }], true),
+	);
+	const message = mail("broker-choice-reply", thread);
+	message.email.sender = "broker-alias@broker-office.example.test";
+	const activity = await captureForJudgment(message);
+	const { rows } = await db.query(
+		`select d.deal_id from doc_judgment_job j join doc_judgment_destination d on d.job_id = j.id
+		where j.activity_id = $1 and j.kind = 'email_filing' order by d.deal_id`,
+		[activity],
+	);
+	assert.deepEqual(
+		rows,
+		[deal, otherDeal].sort().map((deal_id) => ({ deal_id })),
+	);
+});
 
 async function claimFiling(owner: string, activity: string) {
 	await db.query(

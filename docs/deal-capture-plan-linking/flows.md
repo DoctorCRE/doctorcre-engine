@@ -137,61 +137,16 @@ Studio runs on each partner's Mac under the `mail_capture` job with `for_user` s
 
 ### DC-13. Deterministic deal link ladder
 
-- **Input.** One captured message and the facts `linkFacts(tx, mailbox, message)` in `engine/activity/filing-evidence.ts` reads for it. The pure decision is `linkLadder(facts)` in `engine/activity/link-ladder.ts`:
+The Engine resolves outside addresses against people and companies on the deal, including current company contacts. The client rule uses direct client and client-contact addresses and current contacts at the client company. See [filing evidence](../../engine/activity/filing-evidence.ts) and the [link ladder](../../engine/activity/link-ladder.ts).
 
-```ts
-type LinkFacts = {
-	item: {
-		mailbox: string;
-		occurred_on: string;
-		conversation_id: string | null;
-		external_addresses: string[];
-		explicit_deal_id: string | null;
-		corroborators: string[];
-	};
-	conversation: {
-		mailbox: string;
-		deal_id: string;
-		occurred_on: string;
-		external_addresses: string[];
-	}[];
-	deals: {
-		deal_id: string;
-		cohort: "open" | "closed_won" | "lost";
-		party_addresses: string[];
-		corroborators: string[];
-	}[];
-	decisions: { deal_id: string; decision: "unlinked" | "dismissed" }[];
-	reviewed_deal_id: string | null;
-};
-type LinkResult =
-	| {
-			outcome: "linked";
-			deal_id: string;
-			rule: "explicit" | "reviewed" | "conversation" | "compound";
-	  }
-	| {
-			outcome: "review";
-			reason:
-				| "remembered_decision"
-				| "participants_expanded"
-				| "several_deals"
-				| "no_match";
-	  }
-	| { outcome: "conflict"; code: "link_conflict"; reviewed_deal_id: string };
-```
+1. An explicit deal link takes precedence unless it conflicts with a partner-reviewed link. A reviewed link otherwise stands. A remembered partner unlink or dismissal stops inference for the message.
+2. A single deal in the same mailbox conversation over the preceding 180 days links with `conversation`. Earlier messages filed only to the client can supply that history when the client has one deal and the history has no conflicting link or recorded unlink. A newly added outside address sends the message to review with `participants_expanded` if it belongs to another deal's client or client contact. Two or more prior deals return `several_deals`.
+3. With no eligible conversation history, a participant address plus a matching property, attachment hash, or source ID can link with `compound`. Multiple matches return `several_deals` across all deal states.
+4. With no compound match, exactly one open deal matching an outside client address links with `client`. Multiple open matches return `several_deals`. Zero matches return `no_match`.
 
-- **Facts.** Addresses are lowercased. `explicit_deal_id` is a deal named by the capture request's own `about` (a known sent-draft origin or a partner-filed destination). `conversation` uses earlier messages in the same conversation that are filed to a deal or linked to a client party with exactly one client deal, provided the party-linked message has no conflicting deal link or partner unlink for that deal. `deals` lists every deal in `deal_state`, every cohort and parked included, whose `deal_party` people have an address among the item's. A corroborator is one of `property:<uuid>` (the deal property's street address appears in the subject or body, case and spacing ignored), `document:<sha256>` (an attachment already filed on that deal) or `source:<system>:<id>` (one of the deal's `outside_id` values appears as a word in the subject). `decisions` are this message's partner unlinks (deleted `activity_about` rows in `change` by a user) and dismissed `file_to_deal` proposals. `reviewed_deal_id` is a deal link on this message that a partner saved (its `change` insert row has a user).
-- **Rules, in order.**
-  1. An explicit binding links, unless a reviewed link names another deal, which returns `conflict`.
-  2. A reviewed link stands, with rule `reviewed`.
-  3. Any remembered decision returns `review` with `remembered_decision`. Steps 4 and 5 never run for that message.
-  4. Conversation. Keep only `conversation` rows from the same mailbox dated 0 to 180 days before the item. One distinct deal links with rule `conversation` when every item address is among those rows' addresses. A new outside address returns `participants_expanded`. Two or more deals return `several_deals`. No row falls through to step 5.
-  5. Compound. A deal qualifies when it shares an address and a corroborator with the item. Exactly one links with rule `compound`. Two or more return `several_deals`, even when the others are closed or lost. None returns `no_match`.
-- **Effects.** `recordEmail` inserts the `activity_about` deal link only for `linked`. `review` keeps today's filing review proposal path. The model router's `file_to_deal` output stays a proposal and never links. The first-delivery vendor party link stays as it is, because it links a vendor, not a deal. The receipt of `POST /jobs/activities` adds `link: LinkResult`.
-- **Saved fields.** `activity_about (activity_id, deal_id)` for `linked`. Nothing else.
-- **Errors.** `POST /jobs/activities/:activity_id/about` from a job refuses a deal link with `409 link_conflict` and `{ reviewed_deal_id }` when a reviewed link names another deal. Capture itself never refuses for a link outcome.
-- **Access.** Job `mail_capture`, acting mailbox only. Partner link saves are unchanged.
+Mail capture retains an otherwise unfiled message when its sender shares an app user's work domain or its subject or body clearly names an active, unparked deal, its client, or a linked street address. Obvious automated and bulk senders cannot qualify through this rule. The stored mailbox copy appears in the router queue and can queue a summary and eligible filing work. Mail with no qualifying reason still returns `422 about_nothing`. [Capture and queueing](../../engine/activity/next-record.ts)
+
+The router's inferred deal filings remain proposals. A job adding a deal link to an existing message needs the acting mailbox's copy. A link that conflicts with a partner-reviewed deal returns `409 link_conflict`.
 
 ### DC-14. Accepted-link attachment replay
 

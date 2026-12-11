@@ -1357,6 +1357,126 @@ test("an email about no record, or with a padded Message-ID, is not stored", asy
 	assert.deepEqual(await stored("made-up-3@example.com"), []);
 });
 
+test("broker correspondence with unknown participants is retained for routing and summary", async () => {
+	const message_id = "broker-note-with-new-contacts@example.test";
+	const sender = "broker-alias@example.com";
+	const message = mail(
+		message_id,
+		{
+			sender,
+			recipients: [
+				{ address: "joe@example.com", kind: "cc" },
+				{ address: "new-cobroker@example.test", kind: "to" },
+			],
+		},
+		{ happened_at: new Date().toISOString() },
+	);
+	await refused(viaApp(message), 422, "about_nothing");
+	const { status, body } = await viaJob(message);
+	assert.equal(status, 201, JSON.stringify(body));
+	assert.ok(typeof body.activity_id === "string");
+	assert.deepEqual(body.about, []);
+	assert.partialDeepStrictEqual((await stored(message_id))[0], { sender });
+	const queue = await jobRequest(
+		"router-queue?limit=200",
+		undefined,
+		MAIL_CAPTURE,
+	);
+	assert.equal(queue.status, 200);
+	assert.ok(Array.isArray(queue.body.emails));
+	assert.partialDeepStrictEqual(
+		queue.body.emails.find((email) => email.activity_id === body.activity_id),
+		{ message_id, about: [], sender: { address: sender, internal: true } },
+	);
+	const retry = await viaJob({ ...message, idempotency_key: randomUUID() });
+	assert.equal(retry.body.activity_id, body.activity_id);
+	await assertRows(
+		1,
+		`select from next.doc_judgment_job
+		where activity_id = $1 and owner_user_id = $2 and kind = 'email_summary'`,
+		body.activity_id,
+		JOE,
+	);
+});
+
+test("unlinked external mail requires a clear open deal mention from a human sender", async (t) => {
+	const [open, closed, generic, short, property, tinyProperty, client] = [
+		id(9000),
+		id(9001),
+		id(9002),
+		id(9003),
+		id(9004),
+		id(9005),
+		id(9006),
+	];
+	await db
+		.query(`begin; select set_config('engine.job', 'old_system', true);
+		select set_config('engine.user_id', '${JOE}', true);
+		insert into deal (id, name, owner_user_id) values
+			('${open}', 'Fablewing Annex', '${JOE}'), ('${closed}', 'Fablewing Depot', '${JOE}'),
+			('${generic}', 'Warehouse', '${JOE}'), ('${short}', 'Vireo', '${JOE}');
+		insert into deal (name, owner_user_id, parking_reason) values ('Fablewing Gallery', '${JOE}', 'client_paused');
+		insert into party_email (party_id, address, label) values ('${JOE}', 'person@personal.example.test', 'personal');
+		insert into property (id, address) values ('${property}', '375 Fablewing Lane'), ('${tinyProperty}', '7 A St');
+		insert into deal_property (deal_id, property_id) values ('${open}', '${property}'), ('${open}', '${tinyProperty}');
+		insert into phase (slug, label) values ('closed', 'Closed') on conflict do nothing;
+		insert into deal_phase_change (deal_id, happened_at, phase) values ('${closed}', '2026-11-01', 'closed');
+		insert into role (slug, label) values ('client', 'Client') on conflict do nothing;
+		insert into party (id, kind, name, how_found) values ('${client}', 'company', 'Thimblequill Works', 'inbound');
+		insert into party_role (party_id, role) values ('${client}', 'client');
+		insert into deal_party (deal_id, party_id, role) values ('${open}', '${client}', 'client');
+		commit;`)
+		.catch(async (error: unknown) => {
+			await db.query("rollback");
+			throw error;
+		});
+	for (const [name, fields] of [
+		["street", { body: "Can you meet at 375 Fablewing   LANE?" }],
+		["deal", { subject: "Re: (FABLEWING ANNEX)" }],
+		["client", { body: "Can we send it to Thimblequill Works?" }],
+	] as const) {
+		await t.test(name, async () => {
+			const message = mail(`deal-mention-${name}`, {
+				sender: "new-lender@example.test",
+				recipients: [],
+				...fields,
+			});
+			const { status, body } = await viaJob(message);
+			assert.equal(status, 201, JSON.stringify(body));
+			assert.deepEqual(body.about, []);
+			assert.equal((await stored(message.email.message_id)).length, 1);
+		});
+	}
+	for (const [name, fields] of [
+		["generic", { subject: "Warehouse available" }],
+		["short-name", { subject: "Vireo available" }],
+		["short-street", { subject: "Available at 7 A St" }],
+		["name-fragment", { body: "Fablewing Annexation" }],
+		["closed-deal", { subject: "Fablewing Depot" }],
+		["parked-deal", { subject: "Fablewing Gallery" }],
+		["personal-domain", { sender: "unknown@personal.example.test" }],
+		[
+			"unrelated-to-broker",
+			{ recipients: [{ address: "joe@example.com", kind: "to" }] },
+		],
+		[
+			"no-reply",
+			{ sender: "no-reply+update@example.test", subject: "Fablewing Annex" },
+		],
+		["bulk", { sender: "newsletter@example.com", subject: "Fablewing Annex" }],
+	] as const) {
+		await t.test(name, async () => {
+			const message = mail(`refused-deal-mention-${name}`, {
+				sender: "stranger@example.test",
+				recipients: [],
+				...fields,
+			});
+			await refused(viaJob(message), 422, "about_nothing");
+			assert.deepEqual(await stored(message.email.message_id), []);
+		});
+	}
+});
+
 for (const [mailbox, sender] of [
 	["invoice_mailbox", invoiceSender],
 	["payment_receipt_mailbox", receiptSender],
@@ -1799,7 +1919,17 @@ for (const bindingFirst of [true, false]) {
 			conversation_id: `${name}-thread`,
 			recipients: [{ address: to, kind: "to" }],
 		});
-		await refused(viaJob(request), 422, "about_nothing");
+		const withoutBinding = await viaJob({
+			...request,
+			idempotency_key: randomUUID(),
+			email: {
+				...request.email,
+				message_id: `${name}-no-binding`,
+				sent_capture: { ...capture, binding_id: null },
+			},
+		});
+		assert.equal(withoutBinding.status, 201);
+		assert.ok(typeof withoutBinding.body.activity_id === "string");
 		await refused(
 			viaJob(
 				{ ...request, email: { ...request.email, sent_capture: capture } },
