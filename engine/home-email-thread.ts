@@ -16,14 +16,19 @@ export function senderLabel(
 	email: "e" | "title_email",
 	fallbackToAddress = true,
 ) {
-	return sql<
-		string | null
-	>`coalesce(nullif(btrim(${sql.ref(`${email}.sender_name`)}), ''),
-		(select min(party.name) from party_email
+	const sender = sql.ref(`${email}.sender`);
+	const senderName = sql`nullif(btrim(${sql.ref(`${email}.sender_name`)}), '')`;
+	const resolvedName = sql`coalesce(${senderName}, min(party.name))`;
+	return sql<string | null>`coalesce((select case
+			when lower(split_part(btrim(${resolvedName}), ' ', 1)) = min(partner.slug)
+			then initcap(min(partner.slug)) else ${resolvedName} end
+			from party_email
 			join party on party.id = party_email.party_id
-			where party_email.address = ${sql.ref(`${email}.sender`)}
+			left join app_user partner on partner.id = party_email.party_id
+				and partner.is_account_partner and partner.slug in ('joe', 'dell')
+			where party_email.address = ${sender}
 			having count(*) = 1),
-		${fallbackToAddress ? sql.ref(`${email}.sender`) : null}::text)`;
+		${senderName}, ${fallbackToAddress ? sender : null}::text)`;
 }
 
 export function sourceInMailbox(

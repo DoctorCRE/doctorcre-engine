@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import pg from "pg";
 import { withSnapshot } from "../../scripts/test-database.ts";
+import { doorTest } from "../test-door.ts";
 import worker from "../test-worker.ts";
 
 const CORRELATION = "0b3c2a6e-1d4f-4a5b-9c8d-7e6f5a4b3c2d";
@@ -38,6 +39,28 @@ async function body(response: Response) {
 	const text = await response.text();
 	return { status: response.status, text, json: JSON.parse(text) };
 }
+
+test("the client directory describes the recorded client and deal status", async (t) => {
+	const { db, setup, cleanup, request } = doorTest();
+	await setup();
+	t.after(cleanup);
+	await db.query(`begin;
+		set local engine.job = 'old_system';
+		insert into party (id, kind, name) values ('${id(1)}', 'person', 'Joe Example');
+		insert into app_user (id, slug, is_account_partner) values ('${id(1)}', 'joe', true);
+		commit;`);
+	const answer = await request(
+		{ user: "joe" },
+		"clients?contract=vendor-directory.v2",
+		{ method: "GET" },
+		{ DIRECTORY_READ_SCHEMA: "next" },
+	);
+	assert.equal(answer.status, 200);
+	assert.partialDeepStrictEqual(await answer.json(), {
+		recorded_field_note: "Reflects client deals and recorded status.",
+		source: { safe_explanation: "Live database read; valid 60s." },
+	});
+});
 
 test("the client list refuses bad inputs with the old bodies, in the old order", async () => {
 	const invalid = (detail: object) => ({ error: "QUERY_INVALID", detail });
@@ -262,8 +285,7 @@ test("the client list answers the old JSON across pages, searches, sorts and fil
 						],
 					},
 					partial: null,
-					recorded_field_note:
-						"Status and ETL are what someone entered on this record. They are shown as entered, and they are not proof that an agreement was signed or that anyone was put on the work.",
+					recorded_field_note: "Entered on record; not a signed agreement.",
 					source: {
 						source: "client",
 						source_ref: "client+party+client_status+client_type",
@@ -271,8 +293,7 @@ test("the client list answers the old JSON across pages, searches, sorts and fil
 						valid_until,
 						freshness: "fresh",
 						correlation_id: CORRELATION,
-						safe_explanation:
-							"Fresh because this is a no-store request-time canonical database read of live business records; valid for 60 seconds.",
+						safe_explanation: "Live database read; valid 60s.",
 					},
 				}),
 			);
@@ -515,8 +536,7 @@ test("a client's details answer the old JSON for every branch the old read takes
 						"documents",
 						"history",
 					],
-					recorded_field_note:
-						"Status and ETL are what someone entered on this record. They are shown as entered, and they are not proof that an agreement was signed or that anyone was put on the work.",
+					recorded_field_note: "Entered on record; not a signed agreement.",
 					source: {
 						source: "client",
 						source_ref: "client+party+client_status+client_type",
@@ -524,8 +544,7 @@ test("a client's details answer the old JSON for every branch the old read takes
 						valid_until,
 						freshness: "fresh",
 						correlation_id: CORRELATION,
-						safe_explanation:
-							"Fresh because this is a no-store request-time canonical database read of live business records; valid for 60 seconds.",
+						safe_explanation: "Live database read; valid 60s.",
 					},
 				}),
 			);

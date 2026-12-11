@@ -877,10 +877,9 @@ test("the vendor list answers the old JSON for its rows, facets, filters and leg
 					kind: "unlabelled_recorded_codes",
 					count: 1,
 					fields: ["recorded_category"],
-					note: "Some entries use a code that is not in the current list of options. The stored value is shown exactly as it is, and has not been renamed.",
+					note: "Unlisted category code shown as stored.",
 				},
-				recorded_field_note:
-					"Stage, disposition and relationship level are what someone entered on this record. They are shown as entered, and they are not proof of a commitment either way.",
+				recorded_field_note: "Entered on record; not a commitment.",
 				source: {
 					...json.source,
 					source: "vendor",

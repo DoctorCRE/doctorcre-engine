@@ -106,12 +106,12 @@ const DATASETS = {
 	clients: {
 		source: "client",
 		source_ref: "client+party+client_status+client_type",
-		note: "Status and ETL are what someone entered on this record. They are shown as entered, and they are not proof that an agreement was signed or that anyone was put on the work.",
+		note: "Entered on record; not a signed agreement.",
 	},
 	vendors: {
 		source: "vendor",
 		source_ref: "vendor+party+vendor_category+vendor_stage+vendor_disposition",
-		note: "Stage, disposition and relationship level are what someone entered on this record. They are shown as entered, and they are not proof of a commitment either way.",
+		note: "Entered on record; not a commitment.",
 	},
 };
 const FRESH_FOR_MS = 60_000;
@@ -208,7 +208,7 @@ const ORDER = {
 const nextClientDataset = {
 	...DATASETS.clients,
 	source_ref: "client+party+deal+deal_party+deal_phase_change+client_type",
-	note: "Status reflects the client's deals and their recorded relationship status.",
+	note: "Reflects client deals and recorded status.",
 };
 
 const source = (
@@ -221,8 +221,7 @@ const source = (
 	valid_until: new Date(observedAt.valueOf() + FRESH_FOR_MS).toISOString(),
 	freshness: "fresh",
 	correlation_id: correlationId,
-	safe_explanation:
-		"Fresh because this is a no-store request-time canonical database read of live business records; valid for 60 seconds.",
+	safe_explanation: "Live database read; valid 60s.",
 });
 
 // The old list envelope, with the rows, facets and partial signal in between.

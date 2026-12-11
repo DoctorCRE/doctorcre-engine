@@ -119,13 +119,11 @@ test("a lead answers in the old keys, key order, nulls and formats", () =>
 			evidence_date: "2026-02-01",
 		});
 		const advice = {
-			handling_advice:
-				"Confirm the decision window, decision makers and an appropriate introduction. Research the handed record before preparing an outreach draft.",
+			handling_advice: "Research record before drafting outreach.",
 			strategy: {
 				basis: "stage_based_guidance",
 				hold: null,
-				objective:
-					"Confirm the decision window, decision makers and an appropriate introduction.",
+				objective: "Confirm decision timing, decision makers and introduction.",
 				discovery: [
 					"What has the practice already tried?",
 					"What constraints and timing are firm?",
@@ -135,10 +133,9 @@ test("a lead answers in the old keys, key order, nulls and formats", () =>
 				],
 				decision_window: null,
 				confidence: "medium",
-				next_step: "Respect the recorded next action date 2026-03-01.",
-				channel:
-					"Use a verified contact route. Keep outreach as a draft for a partner to send.",
-				risk: "Do not infer personal circumstances, intent, or a confirmed lease expiry from a sourcing signal.",
+				next_step: "Follow up on 2026-03-01.",
+				channel: "Draft for partner using verified contact route.",
+				risk: "Verify personal circumstances, intent and lease expiry.",
 				sent: false,
 			},
 		};
@@ -280,21 +277,19 @@ test("the advice text follows the hold, the stage and the next action date", () 
 		}));
 		const held = {
 			handling_advice:
-				"Do not contact. Review the recorded restriction or terminal stage with the owning partner.",
-			objective: "Resolve the recorded hold before any outreach.",
+				"Hold outreach pending owner's restriction or stage review.",
+			objective: "Resolve the hold before outreach.",
 			confidence: "unrecorded",
-			next_step: "Ask the owning partner to review the hold.",
+			next_step: "Ask owner to review the hold.",
 		};
-		const fresh = "Agree a next step and date; silence is not consent.";
+		const fresh = "Agree next step and date. Confirm consent.";
 		assert.deepEqual(advice, [
 			{
 				id: uuid(64),
 				contact_eligible: true,
-				handling_advice:
-					"Verify identity and discover whether the practice has a real estate decision. Research the handed record before preparing an outreach draft.",
+				handling_advice: "Research record before drafting outreach.",
 				hold: null,
-				objective:
-					"Verify identity and discover whether the practice has a real estate decision.",
+				objective: "Verify identity and identify real estate decisions.",
 				confidence: "unrecorded",
 				next_step: fresh,
 			},
@@ -307,11 +302,9 @@ test("the advice text follows the hold, the stage and the next action date", () 
 			{
 				id: uuid(63),
 				contact_eligible: true,
-				handling_advice:
-					"Closed won. Coordinate any post-close follow-up with the owning partner.",
+				handling_advice: "Closed won. Coordinate follow-up with owner.",
 				hold: null,
-				objective:
-					"Closed won. Coordinate any post-close follow-up with the owning partner.",
+				objective: "Closed won. Coordinate follow-up with owner.",
 				confidence: "unrecorded",
 				next_step: fresh,
 			},

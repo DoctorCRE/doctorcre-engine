@@ -92,7 +92,7 @@ test("Doc reads released Attention, exact links, and overdue work for its claim 
 	});
 	assert.partialDeepStrictEqual(own.items[ids.indexOf(deal)], {
 		kind: "deal",
-		attention: { reason: "A next step is late." },
+		attention: { reason: "Late step" },
 		href: `/deals?deal=${deal}`,
 	});
 	for (const id of [

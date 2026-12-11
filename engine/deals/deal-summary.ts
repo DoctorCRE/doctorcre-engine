@@ -453,13 +453,13 @@ function waitingOn(facts: DealSummaryFacts): DealSummaryBrief["waiting_on"] {
 	const [holder] = facts.holders;
 	if (holder)
 		return {
-			role: "partner",
+			role: "",
 			name: holder.display_name,
-			reason: "A proposal is waiting for review",
+			reason: "Proposal to review",
 		};
 	const step = openSteps(facts).find(({ owner }) => owner);
 	return step?.owner
-		? { role: "partner", name: partnerName(step.owner), reason: step.title }
+		? { role: "", name: partnerName(step.owner), reason: step.title }
 		: null;
 }
 

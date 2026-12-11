@@ -4,6 +4,7 @@ import { sql, type Transaction } from "kysely";
 import { answerNextRead, checkFields, Refusal, refuse } from "../answer.ts";
 import { PARTNERS } from "../clients/read.ts";
 import { checkInWording } from "../home-steps.ts";
+import { isVisibleLeadNote } from "../leads/note-noise.ts";
 import type { DB } from "../next-database.d.ts";
 import {
 	type OldRecordNames,
@@ -129,6 +130,7 @@ export function prospectQuery(
 				left join app_user writer on writer.id =
 					coalesce(a.from_party_id, a.changed_by_user_id, a.changed_for_user_id)
 				where link.party_id = p.id and a.kind = 'note'
+					and ${isVisibleLeadNote(sql.ref("a.summary"))}
 				order by a.happened_at desc, a.id desc
 				limit ${partyId === null ? 1 : null}
 			) n

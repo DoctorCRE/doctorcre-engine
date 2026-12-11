@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, beforeEach, test } from "node:test";
+import { senderLabel } from "./home-email-thread.ts";
+import { emailSuggestionTitle } from "./home-email-title.ts";
+import { nextPartnerRead } from "./next-connection.ts";
 import { isArguments } from "./save-door.ts";
 import { doorTest } from "./test-door.ts";
 import { blockedBy } from "./test-lock.ts";
 
-const { db, setup, cleanup, request, save } = doorTest();
+const { db, setup, cleanup, readerUrl, request, save } = doorTest();
 const id = (n: number) =>
 	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const partner = id(1);
@@ -1708,6 +1711,64 @@ test("Home uses recorded sender names and matches an unambiguous address", async
 		why: "Pat Example asked for tour times at Cedar Suite. Please file this. Suggested deal is Example Second Orthodontics.",
 		primary_action: "Choose deal",
 	});
+});
+
+test("Home proposal routing uses a partner's first name when it matches their saved name", async () => {
+	await db.query(`begin;
+		set local engine.job = 'old_system';
+		update app_user set slug = 'dell' where id = '${other}';
+		commit;`);
+	const filing = async () =>
+		(await inbox("dell")).find((card) => card.proposal_id === otherFiling);
+	assert.equal((await filing())?.ball_display_name, "Other Partner");
+	await db.query(`begin;
+		set local engine.job = 'old_system';
+		update party set name = 'Dell Example' where id = '${other}';
+		commit;`);
+	assert.equal((await filing())?.ball_display_name, "Dell");
+});
+
+test("email filing titles use the verified partner sender's first name", async () => {
+	await db.query(`begin;
+		set local engine.job = 'old_system';
+		update app_user set slug = 'joe' where id = '${partner}';
+		update app_user set slug = 'dell' where id = '${other}';
+		update party set name = 'Dell Example' where id = '${other}';
+		insert into party_email (party_id, address, label) values
+			('${partner}', 'joe@example.test', 'work'),
+			('${other}', 'dell@example.test', 'work');
+		commit;`);
+	for (const [sender, name, title] of [
+		["joe@example.test", "Joe Example", "File Joe's email"],
+		["dell@example.test", null, "File Dell's email"],
+		["joe@example.test", "Example Alias", "File Example Alias's email"],
+		["pat@example.test", "Joe Example", "File Joe Example's email"],
+		["shared@example.test", "Dell Example", "File Dell Example's email"],
+	]) {
+		await db.query("begin; set local engine.job = 'old_system';");
+		await db.query(
+			"update email set sender = $1, sender_name = $2 where activity_id = $3",
+			[sender, name, id(11)],
+		);
+		await db.query("commit");
+		const { email_sender } = await nextPartnerRead(readerUrl, "dell", (tx) =>
+			tx
+				.selectFrom("email as e")
+				.select(senderLabel("e").as("email_sender"))
+				.where("e.activity_id", "=", id(11))
+				.executeTakeFirstOrThrow(),
+		);
+		assert.equal(
+			emailSuggestionTitle({
+				kind: "file_to_deal",
+				email_sender,
+				email_action_title: null,
+				context_label: null,
+				decision_label: null,
+			}),
+			title,
+		);
+	}
 });
 
 test("Home reads the action title and summary from the exact leading message", async () => {

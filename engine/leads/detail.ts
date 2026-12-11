@@ -37,6 +37,7 @@ import {
 	nextLeadWorkspace,
 	readLeadBoard,
 } from "./board.ts";
+import { isVisibleLeadNote } from "./note-noise.ts";
 
 export type HistoryCursors = {
 	correspondence: LeadCorrespondenceCursor | null;
@@ -50,12 +51,9 @@ const NEXT_STEP: Record<
 	LeadBoardEntry["reachability"]["research_state"],
 	string
 > = {
-	needs_review:
-		"Review discrepancies against original sources before working this record.",
-	verified:
-		"Read the cited sources and confirm the practice decision before drafting outreach.",
-	needs_research:
-		"Check practice website, professional registry and public filings; record sourced findings with record-finding, including nothing found.",
+	needs_review: "Check discrepancies against original sources before work.",
+	verified: "Verify cited sources and practice decision before drafting.",
+	needs_research: "Log website, registry and filing findings, including none.",
 };
 
 function correspondenceCursor(text: string) {
@@ -179,7 +177,8 @@ const detailFields = (
 const legacyDetail = (leadId: string) => ({
 	sourceEmail: sql`select null::uuid`,
 	docJobsInstalled: sql<boolean>`false`,
-	lead: sql`select l.id, p.phone, p.email, l.notes
+	lead: sql`select l.id, p.phone, p.email,
+		case when ${isVisibleLeadNote(sql.ref("l.notes"))} then l.notes end as notes
 		from lead l join party p on p.id = l.party_id where l.id = ${leadId}::uuid`,
 	correspondence: sql`select * from v_lead_workspace_correspondence where lead_id = ${leadId}::uuid`,
 	stages: sql`select * from v_lead_workspace_stage_history where lead_id = ${leadId}::uuid`,
@@ -378,6 +377,7 @@ function readLeadNotes(db: Transaction<NextDB>, partyId: string) {
 		])
 		.where("link.party_id", "=", partyId)
 		.where("a.kind", "=", "note")
+		.where((eb) => isVisibleLeadNote(eb.ref("a.summary")))
 		.orderBy("a.happened_at", "desc")
 		.orderBy("a.id", "desc")
 		.execute();
@@ -494,7 +494,7 @@ export async function readNextLeadDetail(
 				...detail.research,
 				next_step:
 					detail.research.state === "needs_research"
-						? "Check the practice website, professional registry and public filings. Save what you find."
+						? "Save findings from practice website, registry and filings."
 						: detail.research.next_step,
 			},
 		},
