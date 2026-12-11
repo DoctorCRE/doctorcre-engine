@@ -43,7 +43,7 @@ const GROUP_LABELS = { vendor: "Vendors", client: "Clients", lead: "Leads", deal
 const CENTRE_CHOICES = 50;
 const NODE_WIDTH = 200;
 const FIT_FLOOR = 0.85;
-const SELECTION_FIT_FLOOR = 0.78;
+const SELECTION_FIT_FLOOR = 1;
 const NODE_HEIGHT = 56;
 /** A card and a 72px gap: the grid the map shows before its layout lands keeps links long enough to read. */
 const COL_STEP = 272;
@@ -179,7 +179,7 @@ function typeScale(document) {
 
 function canvasSummary({ connected, edges, nodes }) {
   if (!connected) return nodes.length ? "No relationships among these records" : "";
-  return `Showing ${connected} connected records · ${edges.length} ${edges.length === 1 ? "relationship" : "relationships"}`;
+  return `${connected} connected records · ${edges.length} ${edges.length === 1 ? "relationship" : "relationships"}`;
 }
 
 function layoutTopologyKey(paneWidth, paneHeight, graph, type) {
@@ -579,6 +579,7 @@ export function mountRelationshipNetwork({
     canvas.scrollTo({
       left: canvas.scrollLeft + visibleX - bounds.left,
       top: canvas.scrollTop + (top + bottom - canvas.clientHeight) / 2 - bounds.top,
+      behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
     });
   };
   const drawGraph = (key, computed) => {

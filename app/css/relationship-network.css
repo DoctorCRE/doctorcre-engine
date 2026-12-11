@@ -19,6 +19,9 @@
 .rel-header { display: flex; flex: 1; align-items: center; gap: var(--space-3); min-inline-size: 0; }
 .rel-views { display: flex; align-items: center; gap: 2px; padding: 2px 0; }
 .rel-views .v2-tab { flex: none; white-space: nowrap; }
+.rel-views .v2-tab[aria-selected="true"]:hover { box-shadow: inset 0 0 0 1px var(--ring), inset 0 0 0 99px var(--hover); }
+.rel-views .v2-tab[aria-selected="true"]:active { box-shadow: inset 0 0 0 1px var(--ring), inset 0 0 0 99px var(--pressed); }
+.rel-views .v2-tab:focus-visible { outline-offset: -2px; }
 #networkPaneToggle { margin-inline-start: auto; }
 
 /* Band: what the map is centered on, owner scope, Filter and its chips, then zoom at the trailing edge. */

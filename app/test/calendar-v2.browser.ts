@@ -23,6 +23,7 @@ const january = Array.from({ length: 5 }, (_, index) => ({
   due_on: "2027-01-14",
   done: false,
 }));
+const longWord = "ExampleUninterruptedCalendarTitle";
 const dates = {
   ...calendarDates,
   critical_dates: [
@@ -32,6 +33,12 @@ const dates = {
       id: "00000000-0000-4000-8000-0000000700090",
       kind: "Example site walk prep",
       due_on: "2026-12-08",
+    },
+    {
+      ...january[0],
+      id: "00000000-0000-4000-8000-0000000700080",
+      kind: longWord,
+      due_on: "2026-12-05",
     },
     ...january,
   ],
@@ -107,6 +114,40 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
           )?.[1];
           await expect.poll(() => cellReading(page, busy)).toEqual({ chips, more: Number(total) - chips, clipped: 0 });
           assert.deepEqual(await pageFits(page), { width: true, height: true });
+          await page.evaluate(() => document.fonts.ready.then(() => undefined));
+          const splitWords = await page.locator('#calGrid[data-view="month"] .cal-chip-label').evaluateAll((labels) => {
+            const range = document.createRange();
+            return labels.flatMap((label) => {
+              const text = label.firstChild;
+              if (!(label instanceof HTMLElement) || !(text instanceof Text))
+                throw Error("Expected calendar title text");
+              // Chromium returns two rects on the same line when an ellipsis hides part of a word.
+              label.style.textOverflow = "clip";
+              label.style.webkitLineClamp = "unset";
+              try {
+                return [...text.data.matchAll(/\S+/g)].flatMap((word) => {
+                  range.setStart(text, word.index);
+                  range.setEnd(text, word.index + word[0].length);
+                  return range.getClientRects().length === 1 ? [] : [word[0]];
+                });
+              } finally {
+                label.style.removeProperty("text-overflow");
+                label.style.removeProperty("-webkit-line-clamp");
+              }
+            });
+          });
+          assert.deepEqual(splitWords, []);
+          if (anchor === "2026-12-03") {
+            const label = cellOf(page, "2026-12-05").locator(".cal-chip-label");
+            await expect(label).toContainText(longWord);
+            assert.deepEqual(
+              await label.evaluate((node) => {
+                const { whiteSpace, textOverflow } = getComputedStyle(node);
+                return { whiteSpace, textOverflow, clipped: node.scrollWidth > node.clientWidth };
+              }),
+              { whiteSpace: "nowrap", textOverflow: "ellipsis", clipped: true },
+            );
+          }
         } finally {
           await page.close();
         }
@@ -534,4 +575,24 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
       await context.close();
     }
   });
+
+  for (const width of [375, 390, 414]) {
+    await t.test(`the phone band has no horizontal overflow at ${width}px`, async (t) => {
+      const page = await browser.newPage({ viewport: { width, height: 844 }, isMobile: true, hasTouch: true });
+      t.after(() => page.close());
+      await openCalendar(page, server, "/calendar?d=2026-12-03");
+      await expect(page.locator("#calViewSwitch")).toBeVisible();
+      const filter = page.getByRole("button", { name: "Filter", exact: true });
+      const box = await filter.boundingBox();
+      assert.ok(box && box.width >= 44 && box.height >= 44);
+      if (width < 400) {
+        assert.equal(box.width, 44);
+        await expect(filter.locator(".cal-filter-label")).toBeHidden();
+      } else {
+        await expect(filter.locator(".cal-filter-label")).toBeVisible();
+      }
+      assert.equal(await page.locator("#appToolsSlot").evaluate((slot) => slot.scrollWidth - slot.clientWidth), 0);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
+    });
+  }
 });

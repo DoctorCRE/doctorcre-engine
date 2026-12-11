@@ -131,6 +131,34 @@ test("a long relationship chain wraps to fit a desktop map", async () => {
   assert.equal(result.routes.size, edges.length);
 });
 
+test("a chain that fits the map keeps its links from doubling back", async () => {
+  const nodes = ["first", "second", "third", "fourth"].map((id) => ({ id }));
+  const edges = [
+    { from: "first", to: "second", kind: "knows" },
+    { from: "second", to: "third", kind: "knows" },
+    { from: "third", to: "fourth", kind: "knows" },
+  ];
+  const nodeWidth = 176;
+  const maxWidth = 1120;
+  const { routes, width } = await layoutRelationshipGraph({
+    nodes,
+    edges,
+    nodeWidth,
+    nodeHeight: 60,
+    maxWidth,
+    maxHeight: 650,
+  });
+  assert.equal(width, maxWidth);
+  assert.equal(routes.size, edges.length);
+  for (const { points } of routes.values()) {
+    for (const [index, point] of points.slice(1).entries()) {
+      const previous = points[index];
+      assert.ok(previous);
+      assert.ok(previous.x - point.x <= nodeWidth, `link doubles back from ${previous.x} to ${point.x}`);
+    }
+  }
+});
+
 test("three connected records keep short links across the map", async () => {
   const nodes = ["lender", "client", "contact"].map((id) => ({ id }));
   const edges = [

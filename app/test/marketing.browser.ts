@@ -1934,9 +1934,9 @@ test("a carousel's count and arrows show before Approve at 1280×640", async (t)
       });
       assert.ok(captionLines.length);
       for (const bottom of captionLines) {
-        assert.ok(bottom <= actions.y, `Caption line ends at ${bottom}, Approve starts at ${actions.y}`);
+        assert.ok(bottom <= paneBody.y + paneBody.height, `Caption line ends at ${bottom}, past the pane body`);
       }
-      assert.ok(image.height <= viewport.height - 448 + 0.5);
+      assert.ok(image.height <= viewport.height - 464 + 0.5);
       const artwork = await slide.evaluate((img) => {
         if (!(img instanceof HTMLImageElement)) throw Error("Expected a slide image");
         return {
@@ -1980,6 +1980,14 @@ test("the short desktop thumbnail rail cues more slides until the end", async (t
   const page = await openMarketing(t, { name: "short desktop", viewport, hasTouch: false }, engine, `post=${id(6)}`);
   const rail = workspace(page).locator(".marketing-thumbs");
   await rail.getByRole("button", { name: "Show slide 5" }).waitFor();
+  const railBox = await rail.boundingBox();
+  const third = await rail.getByRole("button", { name: "Show slide 3" }).boundingBox();
+  const fourth = await rail.getByRole("button", { name: "Show slide 4" }).boundingBox();
+  assert.ok(railBox && third && fourth);
+  assert.equal(railBox.height, 156);
+  assert.equal(railBox.height % 52, 0);
+  assert.ok(third.y + third.height <= railBox.y + railBox.height);
+  assert.ok(fourth.y >= railBox.y + railBox.height);
   const cue = (display: string) =>
     page.waitForFunction((expected) => {
       const thumbs = document.querySelector(".marketing-thumbs");

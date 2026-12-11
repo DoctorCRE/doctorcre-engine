@@ -94,6 +94,7 @@
  */
 .cal-grid { --cal-out-month: var(--bg-app); --cal-out-month-ink: var(--fg-3); --cal-chosen: var(--bg-overlay); }
 :root[data-theme="light"] .cal-grid { --cal-chosen: color-mix(in oklab, var(--bg-sheet) 94%, var(--info)); }
+:root[data-theme="light"] .cal-grid .cal-day { border-color: var(--line-2); }
 .cal-day[data-out-month="false"] { background-color: var(--bg-raised); }
 .cal-day[data-out-month="true"] { padding: 4px 6px; background-color: var(--cal-out-month); }
 .cal-day[aria-selected="true"] { position: relative; z-index: 1; background-color: var(--cal-chosen); outline: 1px solid var(--ring); outline-offset: -1px; }
@@ -152,7 +153,11 @@
 .cal-glyph[data-kind="tour"] { clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); }
 .cal-day-open[data-lines] .cal-chip { block-size: auto; min-block-size: var(--cal-chip); align-items: flex-start; padding-block: 1px; }
 .cal-day-open[data-lines] .cal-glyph { margin-block-start: 5px; }
-.cal-day-open[data-lines] .cal-chip-label { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: break-word; word-break: normal; hyphens: auto; }
+.cal-day-open[data-lines] .cal-chip-label { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: normal; word-break: normal; hyphens: manual; }
+/* A word wider than its chip never splits: the title becomes one line cut at its end; pointing still shows it whole. */
+.cal-day-open[data-lines] .cal-chip[data-one-line] { align-items: center; }
+.cal-chip[data-one-line] .cal-chip-label { display: block; white-space: nowrap; text-overflow: ellipsis; }
+.cal-day-open[data-lines] .cal-chip[data-one-line] .cal-glyph { margin-block-start: 0; }
 .cal-day-open[data-lines="3"] .cal-chip-label { -webkit-line-clamp: 3; }
 .cal-day-open[data-lines="4"] .cal-chip-label { -webkit-line-clamp: 4; }
 @container (min-width: 881px) {
@@ -170,6 +175,7 @@
 /* A narrow month gives a one-line title the width: the time goes first, then the chip's padding. The glyph stays, since its shape tells kinds apart without color. */
 @container (max-width: 880px) {
   .cal-chip-time { display: none; }
+  .cal-grid[data-view="month"] .cal-chip { gap: var(--space-1); padding-inline: var(--space-1); }
   .cal-grid:not([data-view="month"]) .cal-chip { gap: 2px; padding-inline: 2px; }
 }
 @container (max-width: 700px) {
@@ -267,11 +273,11 @@
   .calendar-page #appToolsSlot > .cal-band { gap: var(--space-1); }
   .calendar-page #calViewSwitch { margin-block-start: 2px; padding: 2px; }
   .calendar-page #appToolsSlot :is(#calFilter, #calToday) { inline-size: 44px; min-inline-size: 44px; padding-inline: 0; font-size: var(--font-size-small); line-height: var(--line-height-small); }
-  @media (min-width: 375px) {
+  @media (min-width: 400px) {
     .calendar-page #appToolsSlot #calFilter { inline-size: auto; padding-inline: var(--space-2); }
     .cal-filter-label { display: inline; }
   }
-  #calViewSwitch .v2-segment { padding-inline: 2px; font-size: var(--font-size-small); line-height: var(--line-height-small); }
+  #calViewSwitch .v2-segment { padding-inline: var(--space-2); font-size: var(--font-size-small); line-height: var(--line-height-small); }
   .calendar-page #appToolsSlot .cal-stepper { gap: 0; }
   .cal-state { position: static; padding: var(--space-4); }
   .cal-layout { display: block; }

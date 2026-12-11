@@ -37,9 +37,9 @@ async function openLeases(
 for (const width of [390, 1280]) {
   test(`Closing anniversaries with none in the next 30 days shows one quiet line under one heading at ${width}`, async (t) => {
     const { page, panel } = await openLeases(t, width, (route) => route.fulfill({ json: [] }));
-    const empty = panel.getByText("No closing anniversaries in the next 30 days.", { exact: true });
+    const empty = panel.getByText("None in the next 30 days.", { exact: true });
     await empty.waitFor();
-    assert.equal(await panel.textContent(), "No closing anniversaries in the next 30 days.");
+    assert.equal(await panel.textContent(), "None in the next 30 days.");
     assert.equal(await empty.evaluate((node) => getComputedStyle(node).textAlign), "center");
     await page.waitForURL(/\/clients\?tab=anniversaries/);
     assert.equal(await page.locator("#clientAnniversaries").getByRole("button").count(), 0, "no Show or Hide button");
@@ -56,9 +56,9 @@ for (const width of [390, 1280]) {
     [
       "known",
       { json: { next_anniversary_on: "2027-03-04" } },
-      "No closing anniversaries in the next 30 days. The next one is March 4, 2027.",
+      "None in the next 30 days. The next one is March 4, 2027.",
     ],
-    ["unreadable", { status: 503, json: {} }, "No closing anniversaries in the next 30 days."],
+    ["unreadable", { status: 503, json: {} }, "None in the next 30 days."],
   ] as const)
     test(`An empty window with the next date ${known} reads plainly at ${width}`, async (t) => {
       const { panel } = await openLeases(

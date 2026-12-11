@@ -168,6 +168,15 @@ function paintGrid(layout) {
   grid.replaceChildren(fragment(header, weeks));
 }
 
+/** A title whose longest word is wider than its chip reads as one cut line, never split inside a word. */
+function fitChipLabels() {
+  for (const label of $("calGrid").querySelectorAll(".cal-day-open[data-lines] .cal-chip-label")) {
+    const chip = label.closest(".cal-chip");
+    chip.removeAttribute("data-one-line");
+    if (label.scrollWidth > label.clientWidth + 1) chip.setAttribute("data-one-line", "");
+  }
+}
+
 /** List: the week as seven date buttons over its agenda, grouped by day. */
 function paintList(layout) {
   const chosen = selectedDay();
@@ -222,9 +231,9 @@ function dayRecord(day) {
     };
   }
   const rows = dayRows(day);
-  const status = phase === "unauthorized" || phase === "unavailable" ? "Calendar temporarily unavailable."
+  const status = phase === "unauthorized" || phase === "unavailable" ? "Calendar unavailable."
     : phase === "loading" || phase === "reading" ? "Reading Calendar…"
-    : phase === "partial" ? "This day may be incomplete. Refresh to try again." : "";
+    : phase === "partial" ? "Day may be incomplete. Refresh." : "";
   return {
     eyebrow: [rows.length ? eventCount(rows.length) : "Nothing scheduled", day === view.today ? "Today" : ""].filter(Boolean).join(" · "),
     title: formatCalendarDate(day),
@@ -408,7 +417,7 @@ function paintNotices(phase) {
   const rest = failed.length > 6 ? ` and ${failed.length - 6} more` : "";
   $("calNotices").replaceChildren(fragment(notices, failed.length ? el("div", { "class": "notice", "role": "status" },
     el("p", null, failed.length, " of ", view.result.dealCount, " deals temporarily unavailable. "),
-    el("p", null, "Their dates are not on this calendar: ", names, rest, "."),
+    el("p", null, "Not on this calendar: ", names, rest, "."),
   ) : ""));
 }
 
@@ -416,7 +425,7 @@ const STATE_COPY = {
   loading: "Reading Calendar…",
   reading: "Reading deal dates…",
   unauthorized: "Your session has ended.",
-  unavailable: "Calendar temporarily unavailable. Refresh to try again.",
+  unavailable: "Calendar unavailable. Refresh.",
 };
 
 function paintState(phase) {
@@ -467,6 +476,7 @@ function render() {
     paintGrid(layout);
     // The room depends on the rows just painted: a week holds more than a month, a six-week month less than five.
     if (measureRoom()) paintGrid(layout);
+    fitChipLabels();
   }
   paintPane();
   // A closed sheet's close event lands a task later; repainting it before then would reopen it.
@@ -616,6 +626,7 @@ function wire() {
   new ResizeObserver(() => {
     if (view.state.view === "list") return;
     if (measureRoom()) render();
+    else fitChipLabels();
   }).observe($("calGrid"));
   $("calNotices").addEventListener("click", event => {
     if (event.target.closest("#calRetry")) refreshCalendar();

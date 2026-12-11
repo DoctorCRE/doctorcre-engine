@@ -16,7 +16,8 @@
 #searchForm { display: flex; flex: 0 1000 26rem; gap: var(--space-2); min-inline-size: 15rem; }
 #searchQuery { flex: 1; min-inline-size: 0; padding-inline-start: var(--space-2); }
 #searchQuery::-webkit-search-cancel-button { cursor: pointer; }
-#searchCount { flex: none; margin-inline-start: auto; padding-inline-start: var(--space-2); color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); white-space: nowrap; font-variant-numeric: tabular-nums; }
+#searchCount { flex: none; display: inline-flex; align-items: center; gap: var(--space-3); margin-inline-start: auto; padding-inline-start: var(--space-3); color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); white-space: nowrap; font-variant-numeric: tabular-nums; }
+#searchCount::before { content: ""; inline-size: 1px; block-size: 16px; background-color: var(--line-2); }
 #searchCount:empty { display: none; }
 
 /* Pills: record-type filters, recent searches and saved views. A chosen pill is fill plus ring, never a stripe. */
@@ -164,9 +165,11 @@
 
 /* Phone and small touch screens: the pills slide under the field, rows clear 44px, the pane is a sheet. */
 @media (max-width: 1023px) {
+  body:has(.search-page) .app-shell-tools .app-shell-search[aria-current="page"] { box-shadow: inset 0 0 0 4px var(--bg-sheet), inset 0 0 0 5px var(--ring-on-state); }
   .search-toolbar { flex-wrap: wrap; padding: var(--space-2) var(--space-4); }
   #searchForm { flex: 1 1 0; order: 0; }
   #searchCount { order: 1; padding-inline-start: 0; }
+  #searchCount::before { display: none; }
   #searchChips { order: 2; flex: 1 1 100%; margin-inline: calc(-1 * var(--space-4)); padding-inline: var(--space-2) 0; scroll-padding-inline: var(--space-2) var(--space-6); font-size: var(--font-size-small); }
   #searchChips .chip:last-child { margin-inline-end: var(--space-2); }
   .search-results { overflow: visible; padding-inline: var(--space-1); }

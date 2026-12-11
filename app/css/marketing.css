@@ -227,7 +227,7 @@ body:has(.marketing-dock) .toast.v2-toast { right: calc(var(--pane-width, 400px)
 
 /* Leave room for the heading, preview controls, three caption lines and the pinned actions. */
 @media (min-width: 1024px) and (max-height: 760px) {
-  .marketing-dock { --marketing-media: max(160px, 100vh - 448px); }
+  .marketing-dock { --marketing-media: max(160px, 100vh - 464px); }
   .marketing-dock .marketing-slide img { max-block-size: var(--marketing-media); }
   .marketing-dock .marketing-slide iframe, .marketing-dock .marketing-video video { block-size: var(--marketing-media); }
   .marketing-dock .marketing-switcher { grid-template-columns: minmax(0, 1fr) auto; }
@@ -235,7 +235,7 @@ body:has(.marketing-dock) .toast.v2-toast { right: calc(var(--pane-width, 400px)
   .marketing-dock .marketing-switcher > .marketing-slide { justify-items: start; }
   .marketing-dock .marketing-thumbs {
     flex-direction: column; align-self: start; box-sizing: border-box;
-    max-block-size: var(--marketing-media); overflow: hidden auto; scrollbar-width: thin;
+    max-block-size: round(down, var(--marketing-media), 52px); overflow: hidden auto; scrollbar-width: thin;
   }
   .marketing-dock .marketing-thumbs::after {
     content: "⌄" / ""; inset-inline-end: auto; inset-block-end: 0;
@@ -460,6 +460,7 @@ dialog.marketing-sheet { grid-template-rows: minmax(0, 1fr); }
   /* The phone layout also applies to a narrow window with a fine pointer, so every target keeps 44px. */
   #appSheet:has(.marketing-band) { --touch: 44px; }
   .marketing-new, .marketing-tabs .v2-tab { min-block-size: 44px; }
+  .marketing-new { border-block: 4px solid transparent; background-clip: padding-box; }
   .marketing-band :is(.v2-btn, .v2-segment) { min-block-size: 44px; min-inline-size: 44px; }
   #appToolsSlot .marketing-band > .marketing-warning { order: 2; flex: 1 1 100%; justify-content: flex-start; margin-inline-start: 0; min-block-size: 44px; }
   #appToolsSlot .marketing-band > .marketing-warning .marketing-band-label { position: static; inline-size: auto; block-size: auto; overflow: visible; clip-path: none; }

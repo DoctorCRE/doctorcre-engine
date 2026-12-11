@@ -93,10 +93,7 @@ test("Opening page settings work at desktop and phone widths", async (t) => {
       await openingPage.waitFor();
       const devicePush = page.getByRole("switch", { name: "Device push" });
       await devicePush.waitFor();
-      assert.equal(
-        await page.locator("#deviceOptInHint").textContent(),
-        "Anything addressed to me · Takes effect when you save",
-      );
+      assert.equal(await page.locator("#deviceOptInHint").textContent(), "Anything addressed to me · Waits for Save");
       assert.equal(await devicePush.getAttribute("aria-describedby"), "deviceOptInHint");
       assert.equal(await openingPage.getAttribute("aria-describedby"), "openingPageHint");
       await page.getByText("Applies on this device", { exact: true }).waitFor();
@@ -218,7 +215,7 @@ test("Save preferences sits above the phone navigation at 390×844", async (t) =
           .evaluate((hint) =>
             Math.round(hint.getBoundingClientRect().height / parseFloat(getComputedStyle(hint).lineHeight)),
           );
-      assert.equal(await lines("#deviceOptInHint"), 2, "Device push hint uses two lines");
+      assert.equal(await lines("#deviceOptInHint"), 1, "Device push hint uses one line");
       assert.equal(await lines("#quietHoursHint"), 1, "Quiet hours hint uses one line");
       const save = await page.getByRole("button", { name: "Save preferences" }).boundingBox();
       const nav = await page.getByRole("navigation", { name: "Phone navigation" }).boundingBox();

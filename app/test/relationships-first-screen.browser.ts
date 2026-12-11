@@ -264,7 +264,7 @@ test("Relationships starts with connected records and still opens isolated recor
     "party:demo-lender",
   ]);
   assert.equal(await canvas.locator('path.rel-edge:not([data-edge="introducer"])').count(), 3);
-  assert.equal(await summary.textContent(), "Showing 4 connected records · 3 relationships");
+  assert.equal(await summary.textContent(), "4 connected records · 3 relationships");
   assert.equal(await more.isHidden(), true);
   await page.locator("#listTab").click();
   const opener = page.locator(`#networkNodes [data-node="${isolated}"]`);

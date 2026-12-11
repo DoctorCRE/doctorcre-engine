@@ -72,7 +72,7 @@ for(const width of [390,1440])for(const theme of ['light','dark'])test(`automati
     await page.screenshot({path:process.env.ANNIVERSARY_SCREENSHOT_DIR+'/'+width+'-'+theme+'.png',fullPage:true});
   }
 });
-for(const [value,text] of [[fixtures.unavailable.output,'Closing anniversaries are unavailable.'],[fixtures.needs_input.output,'Closing anniversaries need input.'],[{},'Closing anniversaries could not be loaded. Try again.']])test(`${text} retries explicitly`,async t=>{
+for(const [value,text] of [[fixtures.unavailable.output,'Closing anniversaries are unavailable.'],[fixtures.needs_input.output,'Closing anniversaries need input.'],[{},'Closing anniversaries unavailable.']])test(`${text} retries explicitly`,async t=>{
   const page=await open(t);
   await complete(page,value);
   await page.getByText(text,{exact:true}).waitFor();
@@ -118,7 +118,7 @@ test('boundary refuses oversized slices, changed query, invalid coverage, dates,
     {...more,rows:[...more.rows].reverse()},
   ])assert.throws(()=>ui.parseClientAnniversaries(payload));
 });
-for(const [value,text] of [[fixtures.empty.output,'No closing anniversaries in this slice.'],[fixtures.unavailable.output,'Closing anniversaries are unavailable.'],[fixtures.needs_input.output,'Closing anniversaries need input.'],[{},'Closing anniversaries could not be loaded. Try again.']])test(`page opens directly into ${text}`,async t=>{
+for(const [value,text] of [[fixtures.empty.output,'None in the first 20.'],[fixtures.unavailable.output,'Closing anniversaries are unavailable.'],[fixtures.needs_input.output,'Closing anniversaries need input.'],[{},'Closing anniversaries unavailable.']])test(`page opens directly into ${text}`,async t=>{
   const page=await open(t);
   await complete(page,value);
   await page.getByText(text,{exact:true}).waitFor();

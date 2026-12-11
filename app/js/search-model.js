@@ -57,7 +57,7 @@ export const SCOPE_CHIP_SENTENCE =
   "";
 
 /** §4.4 — most result kinds have no address to open into, and this says so. */
-const NO_PAGE_SENTENCE = "This record has no page that opens by address yet.";
+const NO_PAGE_SENTENCE = "No page yet.";
 
 /* ------------------------------------------------------------------ validation */
 
@@ -500,11 +500,11 @@ export const SEARCH_STATE_COPY = Object.freeze({
   // eslint-disable-next-line no-restricted-syntax -- Search state copy for stale only; 0 automatic attempts, and any retry requires a fresh user action.
   stale: Object.freeze({ title: "Updating…", copy: "", retry: false }),
   // eslint-disable-next-line no-restricted-syntax -- Search state copy for unavailable only; 0 automatic attempts, and any retry requires a fresh user action.
-  unavailable: Object.freeze({ title: "Search temporarily unavailable", copy: "", retry: false }),
+  unavailable: Object.freeze({ title: "Search unavailable", copy: "", retry: false }),
   // eslint-disable-next-line no-restricted-syntax -- Search state copy for refused only; 0 automatic attempts, and any retry requires a fresh user action.
   refused: Object.freeze({ title: "Sign-in required", copy: "", retry: false }),
   // eslint-disable-next-line no-restricted-syntax -- Search state copy for unknown only; 0 automatic attempts, and any retry requires a fresh user action.
-  unknown: Object.freeze({ title: "Search temporarily unavailable", copy: "", retry: false }),
+  unknown: Object.freeze({ title: "Search unavailable", copy: "", retry: false }),
   // eslint-disable-next-line no-restricted-syntax -- Search state copy for partial only; 0 automatic attempts, and any retry requires a fresh user action.
   partial: Object.freeze({ title: "Some results unavailable", copy: "", retry: false }),
   // eslint-disable-next-line no-restricted-syntax -- Search state copy for disambiguation only; 0 automatic attempts, and any retry requires a fresh user action.
