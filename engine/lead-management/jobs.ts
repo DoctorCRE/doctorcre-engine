@@ -4,6 +4,7 @@ import { sql } from "kysely";
 import { z } from "zod";
 import {
 	LEAD_RADAR_BATCH_LIMIT,
+	leadRadarEnrichSchema,
 	leadRadarIngestSchema,
 } from "../../shared/lead-management.ts";
 import { Refusal, refuse } from "../answer.ts";
@@ -16,7 +17,9 @@ import {
 	dueOutreach,
 	receiptSchema,
 	recordOutreachReceipt,
+	saveEmailChecks,
 } from "./campaigns.ts";
+import { enrichContacts, pendingEnrichment } from "./enrich.ts";
 import { sourceEmail } from "./hub.ts";
 import {
 	emailChecksSchema,
@@ -24,7 +27,6 @@ import {
 	LEAD_RADAR_TERRITORY,
 	LeadManagementError,
 	radarSources,
-	saveEmailChecks,
 } from "./ingest.ts";
 
 export const leadManagementJobs = new Hono<NextSaveEnv>();
@@ -84,6 +86,35 @@ leadManagementJobs.post("/lead-radar/ingest", async (c) => {
 	return c.json(receipt);
 });
 
+const enrichmentLimit = z.coerce.number().int().min(1).max(50).default(50);
+
+leadManagementJobs.get("/lead-radar/enrich/pending", async (c) => {
+	const limit = enrichmentLimit.safeParse(c.req.query("limit"));
+	if (!limit.success) return c.json({ error: "invalid_query" }, 400);
+	const writer = c.env.DATABASE_WRITER?.connectionString;
+	if (!writer) return c.json({ error: "database_unavailable" }, 503);
+	return c.json(
+		await nextTransaction(writer, "job", (tx) =>
+			pendingEnrichment(tx, limit.data),
+		),
+	);
+});
+
+leadManagementJobs.post("/lead-radar/enrich", async (c) => {
+	const batch = leadRadarEnrichSchema.safeParse(
+		await c.req.json().catch(() => undefined),
+	);
+	if (!batch.success) return c.json({ error: "invalid_enrichment" }, 400);
+	const writer = c.env.DATABASE_WRITER?.connectionString;
+	if (!writer) return c.json({ error: "database_unavailable" }, 503);
+	return c.json(
+		await nextTransaction(writer, "save", async (tx) => {
+			await stampNextSave(tx, c.get("stamp"));
+			return enrichContacts(tx, batch.data);
+		}),
+	);
+});
+
 const pendingLimit = z.coerce
 	.number()
 	.int()
@@ -91,20 +122,40 @@ const pendingLimit = z.coerce
 	.max(LEAD_RADAR_BATCH_LIMIT)
 	.default(500);
 
+const pendingEmailChecks = z.object({
+	limit: pendingLimit,
+	upgrade: z.literal("enrolled").optional(),
+});
+
 leadManagementJobs.get("/lead-radar/email-checks/pending", async (c) => {
-	const limit = pendingLimit.safeParse(c.req.query("limit"));
-	if (!limit.success) return c.json({ error: "invalid_query" }, 400);
+	const query = pendingEmailChecks.safeParse(c.req.query());
+	if (!query.success) return c.json({ error: "invalid_query" }, 400);
+	const { limit, upgrade } = query.data;
 	const writer = c.env.DATABASE_WRITER?.connectionString;
 	if (!writer) return c.json({ error: "database_unavailable" }, 503);
 	const { rows } = await nextTransaction(writer, "job", (tx) =>
-		sql<{ email: string }>`
+		(upgrade === "enrolled"
+			? sql<{ email: string }>`
+		select e.recipient_email as email from lead_sequence_enrollment e
+		join candidate_email_check ch on ch.email = e.recipient_email
+		left join lateral (
+			select changed_at, id from change
+			where table_name = 'lead_sequence_enrollment' and record = jsonb_build_object('id', e.id)
+				and action = 'insert'
+			order by id limit 1
+		) created on true
+		where e.status in ('draft_batch', 'active') and ch.status = 'mx_ok'
+		order by coalesce(created.changed_at, e.changed_at) desc, created.id desc nulls last, e.id desc limit ${limit}
+	`
+			: sql<{ email: string }>`
 		select distinct btrim(${sourceEmail}) as email from candidate c
 		where c.status = 'unreviewed' and btrim(${sourceEmail}) like '%@%'
 			and btrim(${sourceEmail}) !~ '[[:space:]]'
 			and not exists (select from candidate_email_check e where e.email = btrim(${sourceEmail})
 				and e.status <> 'unverified')
-		order by email limit ${limit.data}
-	`.execute(tx),
+		order by email limit ${limit}
+	`
+		).execute(tx),
 	);
 	return c.json({
 		emails: rows.map(({ email }) => email),

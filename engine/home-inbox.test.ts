@@ -1614,3 +1614,50 @@ test("covered Home names the other partner and exposes only exact ordinary share
 		);
 	}
 });
+
+test("v6 Home includes a warm reply until that partner logs follow-up", async (t) => {
+	const { db, request } = await homeFixture(t);
+	const enrollment = randomUUID();
+	await db.query(`
+		begin;
+		set local engine.job = 'lead_outreach';
+		with sequence as (
+			insert into lead_sequence (slug, name, play_category)
+			values ('home-warm-example', 'Example Sequence', 'associate') returning id
+		)
+		insert into lead_sequence_enrollment (id, sequence_id, party_id, owner_user_id,
+			recipient_email, batch_id, status, stopped_at)
+		select '${enrollment}', id, '${contact}', '${owner}', 'warm-home@example.test',
+			gen_random_uuid(), 'stopped_reply', now() - interval '1 day' from sequence;
+		commit;
+	`);
+	const read = async () => {
+		const response = await request(
+			user,
+			`${path}?view=dashboard&contract=home-inbox.v6`,
+			{ method: "GET" },
+			reader,
+		);
+		assert.equal(response.status, 200, await response.clone().text());
+		return (await response.json<{ warm_replies: unknown[] }>()).warm_replies;
+	};
+	assert.partialDeepStrictEqual(await read(), [
+		{
+			enrollment_id: enrollment,
+			party_id: contact,
+			open_url: `/leads/${contact}`,
+		},
+	]);
+	await db.query(`
+		begin;
+		set local engine.job = 'lead_outreach';
+		with contact as (
+			insert into activity (kind, happened_at, from_party_id, summary)
+			values ('note', now(), '${owner}', 'Followed up') returning id
+		)
+		insert into activity_about (activity_id, party_id)
+		select id, '${contact}' from contact;
+		commit;
+	`);
+	assert.deepEqual(await read(), []);
+});

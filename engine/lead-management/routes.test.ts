@@ -421,3 +421,364 @@ test("outreach approves eligible copy, gates jobs, promotes replies and pauses o
 		3,
 	);
 });
+
+test("FL DOH upload skips out-of-territory rows and batches a full import", async (t) => {
+	const { partner, db } = await setup(t);
+	const header =
+		"Profession\tLicense Number\tStatus\tOriginal Issue Date\tZIP\tLicensee Name";
+	const issued = new Date().toISOString().slice(0, 10);
+	assert.deepEqual(
+		await expectJson(
+			await partner(
+				"/imports/fl-doh",
+				`${header}\nDentist\tTEST-0\tActive\t${issued}\t32801\tExample Skipped`,
+			),
+		),
+		{ runs: [], read: 1, kept: 0, skipped: 1 },
+	);
+	assert.deepEqual(
+		await expectJson(
+			await partner("/imports/fl-doh", `${header}\n"broken`),
+			400,
+		),
+		{ error: "invalid_csv" },
+	);
+	assert.equal(
+		(await partner("/imports/fl-doh", "x".repeat(8 * 1024 * 1024 + 1))).status,
+		413,
+	);
+	const kept = Array.from(
+		{ length: 2001 },
+		(_, i) =>
+			`Dentist\tTEST-${i}\tActive\t${issued}\t32501\tExample License ${i}`,
+	);
+	const receipt = await expectJson<{
+		runs: { items_new: number }[];
+		read: number;
+		kept: number;
+		skipped: number;
+	}>(await partner("/imports/fl-doh", [header, ...kept].join("\n")));
+	assert.deepEqual(
+		receipt.runs.map(({ items_new }) => items_new),
+		[2000, 1],
+	);
+	assert.partialDeepStrictEqual(receipt, {
+		read: 2001,
+		kept: 2001,
+		skipped: 0,
+	});
+	assert.equal(
+		(
+			await db.query(
+				"select from candidate where source = 'fl-doh-licensure' and vertical = 'dental'",
+			)
+		).rowCount,
+		2001,
+	);
+});
+
+test("partner holds, profile contracts and paid verifier upgrade share the enrollment", async (t) => {
+	const { partner, job, db } = await setup(t);
+	const {
+		rows: [candidate],
+	} = await db.query<{ id: string }>(`
+		insert into candidate (source, source_key, source_row, name, qualification)
+		values ('nppes-weekly', 'hold', '{"email":"held@example.test"}', 'Example Associate', 'Example') returning id
+	`);
+	assert.ok(candidate);
+	await db.query(`
+		insert into candidate_email_check (email, status, provider, checked_at)
+		values ('held@example.test', 'mx_ok', 'local-mx', '2026-12-11T10:00:00Z'),
+			('bounce@example.test', 'invalid', 'outlook', now())
+	`);
+	const sources = () =>
+		partner("/sources").then((response) => expectJson(response));
+	assert.partialDeepStrictEqual(await sources(), {
+		verifier: { provider: "local-mx", paid: false },
+	});
+	const enroll = (slug?: string) =>
+		partner(
+			"/campaigns/enroll",
+			{ sequence_id: sequence, candidate_ids: [candidate.id] },
+			slug,
+		);
+	const draft = await expectJson<{ batch_id: string; previews: unknown[] }>(
+		await enroll(),
+	);
+	assert.partialDeepStrictEqual(draft.previews[0], {
+		email_status: "mx_ok",
+		checked_by: "local-mx",
+	});
+	assert.partialDeepStrictEqual(
+		await expectJson(await enroll("example_colleague")),
+		{
+			excluded: [
+				{
+					candidate_id: candidate.id,
+					reason: "held_by_partner",
+					first_name: "Example",
+				},
+			],
+			previews: [],
+		},
+	);
+	assert.partialDeepStrictEqual(
+		await expectJson(await partner("/candidates")),
+		{
+			candidates: [
+				{
+					id: candidate.id,
+					enrolled_by: { first_name: "Example", status: "draft" },
+				},
+			],
+		},
+	);
+	leadProfileSchema.parse(
+		await expectJson(await partner(`/profile/${candidate.id}`)),
+	);
+	assert.partialDeepStrictEqual(
+		await expectJson(
+			await partner(`/profile/${candidate.id}?contract=lead-profile.v2`),
+		),
+		{
+			schema_version: "lead-profile.v2",
+			enrolled_by: { first_name: "Example", status: "draft" },
+		},
+	);
+	const fresh = await expectJson<{ batch_id: string }>(await enroll());
+	assert.deepEqual(
+		await expectJson(
+			await partner("/campaigns/approve-batch", { batch_id: draft.batch_id }),
+			409,
+		),
+		{ error: "batch_superseded" },
+	);
+	const upgrade = () =>
+		job(
+			"/lead-radar/email-checks/pending?upgrade=enrolled",
+			undefined,
+			"lead_radar",
+		).then((response) => expectJson(response));
+	assert.deepEqual(await upgrade(), { emails: ["held@example.test"] });
+	await expectJson(
+		await partner("/campaigns/approve-batch", { batch_id: fresh.batch_id }),
+	);
+	assert.deepEqual(await upgrade(), { emails: ["held@example.test"] });
+	await expectJson(
+		await job(
+			"/lead-radar/email-checks",
+			{
+				checks: [
+					{
+						email: "held@example.test",
+						provider: "millionverifier",
+						status: "invalid",
+						checked_at: "2026-12-11T11:00:00Z",
+					},
+				],
+			},
+			"lead_radar",
+		),
+	);
+	assert.deepEqual(await upgrade(), { emails: [] });
+	assert.partialDeepStrictEqual(await sources(), {
+		verifier: { provider: "millionverifier", paid: true },
+	});
+	assert.deepEqual(
+		(
+			await db.query(
+				`
+		select e.status, e.stop_reason, array_agg(s.status order by s.step_order) as sends
+		from lead_sequence_enrollment e join lead_outreach_send s on e.id = s.enrollment_id where e.batch_id = $1
+		group by e.id
+	`,
+				[fresh.batch_id],
+			)
+		).rows,
+		[
+			{
+				status: "stopped_manual",
+				stop_reason: "email_invalid",
+				sends: ["cancelled", "cancelled"],
+			},
+		],
+	);
+	await db.query(
+		"update candidate_email_check set status = 'verified' where email = 'held@example.test'",
+	);
+	const stale = await expectJson<{ batch_id: string }>(await enroll());
+	await db.query(`
+		begin;
+		alter table lead_sequence_enrollment disable trigger stamp_change;
+		update lead_sequence_enrollment set changed_at = now() - interval '25 hours' where batch_id = '${stale.batch_id}';
+		alter table lead_sequence_enrollment enable trigger stamp_change;
+		commit;
+	`);
+	const colleague = await expectJson<{ previews: unknown[] }>(
+		await enroll("example_colleague"),
+	);
+	assert.equal(colleague.previews.length, 2);
+	assert.deepEqual(
+		await expectJson(
+			await partner("/campaigns/approve-batch", { batch_id: stale.batch_id }),
+			409,
+		),
+		{ error: "batch_superseded" },
+	);
+});
+
+test("queued replies and bounces stop outreach before receipt and ordinary captured mail is checked after receipt", async (t) => {
+	const { db, partner, job } = await setup(t);
+	const candidates = [
+		"queued-reply",
+		"queued-bounce",
+		"second-bounce",
+		"lookback",
+	];
+	const { rows } = await db.query<{ id: string }>(
+		`
+		insert into candidate (source, source_key, source_row, name, qualification)
+		select 'nppes-weekly', n, jsonb_build_object('email', n || '@example.test'), 'Example ' || n, 'Example'
+		from unnest($1::text[]) n returning id
+	`,
+		[candidates],
+	);
+	await db.query(
+		`
+		insert into candidate_email_check (email, status, provider, checked_at)
+		select n || '@example.test', 'verified', 'millionverifier', now() - interval '1 day' from unnest($1::text[]) n
+	`,
+		[candidates],
+	);
+	const batch = await expectJson<{ batch_id: string }>(
+		await partner("/campaigns/enroll", {
+			sequence_id: sequence,
+			candidate_ids: rows.map(({ id }) => id),
+		}),
+	);
+	await expectJson(
+		await partner("/campaigns/approve-batch", { batch_id: batch.batch_id }),
+	);
+	await db.query(
+		"update lead_outreach_send set scheduled_for = now() - interval '1 minute' where step_order = 1",
+	);
+	const sentAt = new Date(Date.now() - 30_000).toISOString();
+	const inbound = (sender: string, subject: string, body: string) =>
+		job(
+			"/activities",
+			{
+				idempotency_key: crypto.randomUUID(),
+				kind: "email",
+				happened_at: new Date().toISOString(),
+				email: {
+					message_id: `${crypto.randomUUID()}@example.test`,
+					sender,
+					subject,
+					body,
+					recipients: [],
+				},
+			},
+			"mail_capture",
+		);
+	const send = async (email: string) => {
+		const {
+			rows: [row],
+		} = await db.query<{ id: string; body_sha256: string }>(
+			"select id, body_sha256 from lead_outreach_send where recipient_email = $1 and step_order = 1",
+			[email],
+		);
+		assert.ok(row);
+		const receipt = {
+			status: "sent",
+			body_sha256: row.body_sha256,
+			sent_at: sentAt,
+			sent_item_id: `example-${row.id}`,
+		};
+		return job(`/lead-outreach/sends/${row.id}/receipt`, receipt).then(
+			(response) => expectJson(response),
+		);
+	};
+	const reply = await expectJson<{ party_id: string; outreach_status: string }>(
+		await inbound(
+			"queued-reply@example.test",
+			"Re: Example subject",
+			"Yes, send the example.",
+		),
+		201,
+	);
+	assert.equal(reply.outreach_status, "stopped_reply");
+	assert.ok(reply.party_id);
+	assert.partialDeepStrictEqual(await send("queued-reply@example.test"), {
+		status: "sent",
+		replayed: false,
+	});
+	for (const name of ["queued-bounce", "second-bounce"]) {
+		await expectJson(
+			await inbound(
+				"mailer-daemon@example.test",
+				"Undeliverable: Example subject",
+				`Final-Recipient: rfc822; ${name}@example.test\n550 5.1.1`,
+			),
+			201,
+		);
+		assert.partialDeepStrictEqual(await send(`${name}@example.test`), {
+			status: "bounced",
+			replayed: false,
+		});
+		assert.partialDeepStrictEqual(await send(`${name}@example.test`), {
+			status: "bounced",
+			replayed: true,
+		});
+	}
+	assert.partialDeepStrictEqual(
+		await expectJson(await partner("/outreach/control")),
+		{ control: { paused: true, pause_reason: "bounce_circuit_breaker" } },
+	);
+	await db.query(`
+		begin;
+		set local engine.job = 'mail_capture';
+		with captured as (
+			insert into activity (kind, happened_at) values ('email', now() - interval '40 seconds') returning id
+		), mail as (
+			insert into email (activity_id, message_id, sender, subject, body)
+			select id, 'lookback-message@example.test', 'lookback@example.test', 'Re: Example', 'Yes, send it.' from captured returning activity_id
+		)
+		insert into email_mailbox (activity_id, user_id) select activity_id, '${owner}' from mail;
+		commit;
+	`);
+	assert.partialDeepStrictEqual(await send("lookback@example.test"), {
+		status: "sent",
+		replayed: false,
+	});
+	assert.deepEqual(
+		(
+			await db.query(`
+		select e.recipient_email, e.status, array_agg(s.status order by s.step_order) as sends
+		from lead_sequence_enrollment e join lead_outreach_send s on e.id = s.enrollment_id
+		group by e.id order by e.recipient_email
+	`)
+		).rows,
+		[
+			{
+				recipient_email: "lookback@example.test",
+				status: "stopped_reply",
+				sends: ["sent", "cancelled"],
+			},
+			{
+				recipient_email: "queued-bounce@example.test",
+				status: "stopped_bounce",
+				sends: ["bounced", "cancelled"],
+			},
+			{
+				recipient_email: "queued-reply@example.test",
+				status: "stopped_reply",
+				sends: ["sent", "cancelled"],
+			},
+			{
+				recipient_email: "second-bounce@example.test",
+				status: "stopped_bounce",
+				sends: ["bounced", "cancelled"],
+			},
+		],
+	);
+});

@@ -102,3 +102,16 @@ test("recognizes delivery failures, opt-out requests, and automatic replies", ()
 		{ kind: "stopped_bounce", recipients: ["provider@example.test"] },
 	);
 });
+
+test("delivery reports match the failed recipient even when the copied message names other addresses", () => {
+	assert.deepEqual(
+		outreachResponse({
+			sender: "postmaster@example.test",
+			subject: "Undeliverable: Example subject",
+			authored:
+				"Final-Recipient: rfc822; intended@example.test\nFrom: partner@example.test\nCc: colleague@example.test",
+			happened_at: "2026-12-11T10:00:00Z",
+		}),
+		{ kind: "stopped_bounce", recipients: ["intended@example.test"] },
+	);
+});

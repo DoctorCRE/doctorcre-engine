@@ -3,11 +3,18 @@ import {
 	LEAD_PROFILE_VERSION,
 	type LeadProfile,
 	leadProfileSchema,
+	leadProfileV2Schema,
 } from "../../shared/lead-management.ts";
+import { LEAD_PROFILE_V2_VERSION } from "../../shared/lead-management-wire.ts";
 import type { DB } from "../next-database.d.ts";
 import { radarTimestamp } from "../territory-radar/snapshot.ts";
 import { candidateFields, classifyCandidate } from "./classify.ts";
-import { type CandidateRow, candidateById } from "./hub.ts";
+import {
+	type CandidateRow,
+	candidateById,
+	heldEnrollment,
+	type StoredClassification,
+} from "./hub.ts";
 
 type TimelineEntry = LeadProfile["timeline"][number];
 
@@ -27,6 +34,7 @@ async function workedLead(tx: Transaction<DB>, id: string) {
 			r.estimated_lease_on::text, r.lease_estimate_source, r.segment
 		from party p join party_role r on r.party_id = p.id and r.role = 'lead'
 		where p.id = coalesce((select survivor_id from merged_party where id = ${id}), ${id}::uuid)
+		limit 1
 	`.execute(tx);
 	return rows[0];
 }
@@ -114,7 +122,50 @@ async function nearbyRadar(
 }
 
 type WorkedLead = NonNullable<Awaited<ReturnType<typeof workedLead>>>;
-type ProfileFacts = ReturnType<typeof classifyCandidate>;
+type ProfileFacts = ReturnType<typeof classifyCandidate> & StoredClassification;
+
+const workedLeadPlays: [StoredClassification["play_category"], RegExp][] = [
+	["relocating", /\b(relocat\w*|out of state|inbound move\w*)\b/],
+	[
+		"lease_renewal",
+		/\b(lease renew\w*|lease expir\w*|lease event\w*|t[123])\b/,
+	],
+	["associate", /\bassociate\w*\b/],
+	[
+		"transition",
+		/\b(transition\w*|exit\w*|post sale|retir\w*|winding down|practice sale)\b/,
+	],
+	[
+		"startup",
+		/\b(start ?ups?|new entit\w*|new formation\w*|pre entity|new practice)\b/,
+	],
+	[
+		"expansion",
+		/\b(expansion|practice owners?|owner occup\w*|institutional|national accounts?|second location|2nd location|additional location)\b/,
+	],
+];
+
+function workedLeadClassification(party?: WorkedLead): StoredClassification {
+	const segment = (party?.segment ?? "")
+		.toLowerCase()
+		.replace(/[^a-z0-9]+/g, " ")
+		.trim();
+	const play_category =
+		workedLeadPlays.find(([, pattern]) => pattern.test(segment))?.[0] ??
+		(party?.estimated_lease_on ? "lease_renewal" : "unclassified");
+	return {
+		play_category,
+		vertical: "other",
+		action_channel:
+			play_category === "lease_renewal" ||
+			/\b(owner occup\w*|institutional)\b/.test(segment)
+				? "walk_in"
+				: "research",
+		city: party?.city ?? null,
+		county: null,
+		state: null,
+	};
+}
 
 async function resolveProfileRecords(tx: Transaction<DB>, id: string) {
 	const original = await candidateById(tx, id);
@@ -128,7 +179,7 @@ async function resolveProfileRecords(tx: Transaction<DB>, id: string) {
 		(
 			await sql<CandidateRow>`
 		select id, name, source, source_row, qualification, created_at, status, reason, promoted_party_id,
-			estimated_lease_on::text, lease_estimate_source
+			estimated_lease_on::text, lease_estimate_source, play_category, vertical, action_channel, county, state, city
 		from candidate where promoted_party_id = ${party?.id ?? null}
 		order by created_at, id limit 1
 	`.execute(tx)
@@ -170,7 +221,7 @@ async function loadProfileEvidence(
 		`.execute(tx),
 			sql<LeadProfile["provenance"]["signals"][number]>`
 			select id, source_id, signal_kind, signal_date::text, summary, source_url, payload
-			from candidate_signal where candidate_id = ${candidateId} order by signal_date desc nulls last, id
+			from candidate_signal where candidate_id = ${candidateId} order by signal_date desc nulls last, id limit 200
 		`.execute(tx),
 			candidate?.promoted_party_id
 				? sql<NonNullable<LeadProfile["provenance"]["promotion"]>>`
@@ -228,7 +279,8 @@ function buildProvenance(
 export async function leadProfile(
 	tx: Transaction<DB>,
 	id: string,
-): Promise<LeadProfile | null> {
+	contract?: string,
+) {
 	const resolved = await resolveProfileRecords(tx, id);
 	if (!resolved) return null;
 	const { candidate, party } = resolved;
@@ -237,7 +289,7 @@ export async function leadProfile(
 	const field = candidateFields(candidate?.source_row);
 	const estimated_lease_on =
 		party?.estimated_lease_on ?? candidate?.estimated_lease_on ?? null;
-	const facts = classifyCandidate(
+	const contact = classifyCandidate(
 		{
 			source_row: candidate?.source_row ?? {
 				city: party?.city,
@@ -247,10 +299,14 @@ export async function leadProfile(
 		},
 		new Date(),
 	);
+	const facts = {
+		...(candidate ?? workedLeadClassification(party)),
+		...contact,
+	};
 	const evidence = await loadProfileEvidence(tx, { candidate, party, facts });
 	const { reachable } = evidence;
 	const address = field("street_address", "practice_address", "address");
-	return leadProfileSchema.parse({
+	const profile = leadProfileSchema.parse({
 		schema_version: LEAD_PROFILE_VERSION,
 		id: partyId ?? id,
 		candidate_id: candidateId,
@@ -281,5 +337,17 @@ export async function leadProfile(
 		provenance: buildProvenance(candidate, party, evidence),
 		territory_radar: evidence.territory_radar,
 		timeline: evidence.timeline,
+	});
+	if (contract !== LEAD_PROFILE_V2_VERSION) return profile;
+	const {
+		rows: [enrolled_by],
+	} = await heldEnrollment(sql`
+		e.candidate_id = ${candidateId} or e.party_id = ${partyId}
+		or e.recipient_email = any(${profile.emails.map(({ email }) => email)}::text[])
+	`).execute(tx);
+	return leadProfileV2Schema.parse({
+		...profile,
+		schema_version: LEAD_PROFILE_V2_VERSION,
+		enrolled_by: enrolled_by ?? null,
 	});
 }

@@ -57,6 +57,7 @@ import {
 	stepTargetFields,
 } from "./home-steps.ts";
 import { readAgendaPreps } from "./home-today.ts";
+import { partnerWarmReplies } from "./lead-management/warm-replies.ts";
 import { partnerQuietFollowUps } from "./leads/quiet-follow-ups.ts";
 import type { DB } from "./next-database.d.ts";
 import { ordinarySharedStep, repeatUndoEligible } from "./next-steps.ts";
@@ -930,9 +931,12 @@ const quietFollowUp = (
 export async function readHomeInbox(
 	...args: Parameters<typeof readInboxSnapshot>
 ) {
-	const [, , view] = args;
-	const { items, attention, today, stepRows, preps, quiet } =
-		await readInboxSnapshot(...args);
+	const [db, userId, view, now] = args;
+	const [{ items, attention, today, stepRows, preps, quiet }, warm_replies] =
+		await Promise.all([
+			readInboxSnapshot(...args),
+			view === "home-inbox.v6" ? partnerWarmReplies(db, userId, 10, now) : [],
+		]);
 	const contract = {
 		ok: true,
 		home_mark_drop: true,
@@ -955,6 +959,7 @@ export async function readHomeInbox(
 			attention_sweep: attentionSweepCard(attention),
 			meeting_preps: preps,
 			quiet_follow_ups: quiet,
+			warm_replies,
 			reminders: group(open.filter((card) => card.tile === "reminders")),
 			inbox: group(open.filter((card) => card.tile === "inbox")),
 			waiting,
