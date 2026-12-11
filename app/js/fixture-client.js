@@ -143,6 +143,9 @@ function fixtureKnowledge(actor) {
           status: recorded.finished_on ? 'complete' : recorded.skip_reason ? 'skipped' : 'not_recorded',
           finished_on: recorded.finished_on ?? null, skip_reason: recorded.skip_reason ?? null, settled: Boolean(recorded.finished_on || recorded.skip_reason),
           evidence_ref: recorded.finished_on ? 'Partner checked' : null, owner: 'joe', document_type: null,
+          evidence_items: [],
+          result_summary: recorded.result_summary ?? null, result_detail: recorded.result_detail ?? null,
+          result_by: recorded.result_by ?? null, result_at: recorded.result_at ?? null,
           source: { record_verb: 'complete-deal-todo' }, completion_mode: 'partner_checked',
           position: step.position, notes: step.notes ?? null, guidance };
       }),
@@ -202,16 +205,27 @@ function fixtureKnowledge(actor) {
     },
     async saveWorkflowTodo(deal, todo, action, args) {
       const key = `${deal}:${todo}`;
-      const wasCompletedOrSkipped = Boolean(progress[key]?.finished_on || progress[key]?.skip_reason);
-      if (action === 'reopen') delete progress[key];
-      else if (action === 'skip') progress[key] = { ...progress[key], skip_reason: args.reason };
-      else progress[key] = { ...progress[key], finished_on: businessDay() };
-      if (action !== 'reopen' || wasCompletedOrSkipped) {
-        todoHistory[deal] = [{
-          todo_key: todo, action: { complete: 'completed', reopen: 'reopened', skip: 'skipped' }[action],
-          actor, changed_at: new Date().toISOString(), reason: action === 'skip' ? args.reason : null,
-        }, ...(todoHistory[deal] ?? [])];
+      const recorded = progress[key] ??= {};
+      const wasCompletedOrSkipped = Boolean(recorded.finished_on || recorded.skip_reason);
+      if (action === 'reopen') {
+        delete recorded.finished_on;
+        delete recorded.skip_reason;
+      } else if (action === 'skip') recorded.skip_reason = args.reason;
+      else if (action === 'complete') recorded.finished_on = businessDay();
+      if (action === 'result' || action === 'complete') {
+        const resultFields = ['result_summary', 'result_detail'].filter((field) => Object.hasOwn(args, field));
+        for (const field of resultFields) recorded[field] = args[field];
+        if (resultFields.length) {
+          recorded.result_by = actor;
+          recorded.result_at = new Date().toISOString();
+        }
       }
+      const historyAction = { complete: 'completed', reopen: 'reopened', skip: 'skipped' }[action];
+      if (historyAction && (action !== 'reopen' || wasCompletedOrSkipped))
+        todoHistory[deal] = [{
+          todo_key: todo, action: historyAction, actor, changed_at: new Date().toISOString(),
+          reason: action === 'skip' ? args.reason : null,
+        }, ...(todoHistory[deal] ?? [])];
       save();
       return { deal_id: deal, todo_key: todo, ...(action === 'complete' && { completion_id: uuidv4() }) };
     },

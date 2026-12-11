@@ -1,5 +1,15 @@
 import { dealPeople, type PeopleDeal } from "./deal-overview-side.ts";
-import { chartRow, dayText, PHASES, type Plan, partner, proofRecordLabel } from "./deal-plan-model.ts";
+import {
+  chartRow,
+  dayText,
+  type EvidenceItem,
+  PHASES,
+  type Plan,
+  partner,
+  plainText,
+  proofRecordLabel,
+  resultLine,
+} from "./deal-plan-model.ts";
 import { repeatMark } from "./repeat-cadence.ts";
 import type { TimelinePhase } from "./timeline.tsx";
 import { dayOf } from "./timeline-scale.ts";
@@ -33,6 +43,12 @@ type DealSummaryBrief = {
 
 /** Who wrote a deal note: a partner, an import of old AI notes, or the system itself. */
 type NoteOrigin = "partner" | "ai_import" | "system";
+type WorkflowItem = {
+  id: string;
+  position?: number | null;
+  result_summary?: string | null;
+  evidence_items?: readonly EvidenceItem[];
+};
 
 /**
  * The Deal Detail read fields the Command Center shows; every one is optional so an older read still renders.
@@ -47,6 +63,10 @@ export type CommandCenterInput = DealFacts & {
       phase: string | null;
     };
   plan?: Plan | null;
+  checklist?: {
+    workflow?: { state?: string | null } | null;
+    phases?: readonly { items?: readonly WorkflowItem[] }[];
+  } | null;
   next_actions?: readonly {
     id: string | null;
     description?: string | null;
@@ -120,6 +140,8 @@ export type StepView = {
   id: string;
   title: string;
   target: StepTarget | null;
+  card?: string;
+  result?: string;
   owner: string | null;
   due: string | null;
   dueSoon: boolean;
@@ -226,18 +248,6 @@ const stageName = (phase: string | null) => (isTimelinePhase(phase) ? PHASES[pha
 const daysUntil = (day: string, today: string) => dayOf(day) - dayOf(today);
 const plural = (count: number, word: string, many = `${word}s`) => `${count} ${count === 1 ? word : many}`;
 
-const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
-/** Record text can carry internal ids, such as "Proposal <uuid>"; a partner never needs to read them. */
-export function plainText(text: string | null | undefined, limit = 160): string {
-  const cleaned = (text ?? "")
-    .replace(new RegExp(`\\b(?:proposal|step|deal)\\s+${UUID}`, "gi"), "")
-    .replace(new RegExp(UUID, "gi"), "")
-    .replace(/\s+/g, " ")
-    .replace(/\s+([.,;:])/g, "$1")
-    .trim();
-  return cleaned.length > limit ? `${cleaned.slice(0, limit - 1).trimEnd()}…` : cleaned;
-}
-
 const touchDay = new Intl.DateTimeFormat("en-US", {
   timeZone: "America/Chicago",
   month: "short",
@@ -294,12 +304,20 @@ function dueFlags(due: string | null, today: string, ended = false) {
   return { dueSoon: days !== null && days <= DUE_SOON_DAYS, overdue: days !== null && days < 0 };
 }
 
-function classifyTodo(row: TodoRow, today: string, ended: boolean): Classified {
+function classifyTodo(
+  row: TodoRow,
+  today: string,
+  ended: boolean,
+  cards: ReadonlyMap<string, string | null>,
+): Classified {
   const phase = isTrackPhase(row.phase) ? row.phase : null;
+  const result = cards.get(row.id);
   const base: StepView = {
     id: row.id,
     title: row.label,
     target: { kind: "todo", id: row.id },
+    ...(result !== undefined && { card: row.id }),
+    ...(result && { result }),
     owner: null,
     due: null,
     dueSoon: false,
@@ -403,6 +421,17 @@ function phaseMeta(key: TrackPhase, state: PhaseView["state"], plan: Plan | null
   return span?.expected_from_on ? `Est. ${dayText(span.expected_from_on, today)}` : "";
 }
 
+function workflowCards(checklist: CommandCenterInput["checklist"]) {
+  const cards = new Map<string, string | null>();
+  if (checklist?.workflow?.state !== "current") return cards;
+  for (const phase of checklist.phases ?? []) {
+    for (const item of phase.items ?? []) {
+      if (item.position != null) cards.set(item.id, resultLine(item));
+    }
+  }
+  return cards;
+}
+
 function phases(input: CommandCenterInput, plan: Plan | null): PhaseView[] {
   const index = trackIndex(input.deal.phase);
   const current = shownPhase(input.deal.phase);
@@ -414,8 +443,9 @@ function phases(input: CommandCenterInput, plan: Plan | null): PhaseView[] {
   );
   const ended = input.deal.phase === "closed";
   const planRows = plan?.rows ?? [];
+  const cards = workflowCards(input.checklist);
   const rows = [...planRows, ...unplannedSteps(input, planRows)].flatMap((row): Classified[] => {
-    if (row.kind === "todo") return [classifyTodo(row, input.today, ended)];
+    if (row.kind === "todo") return [classifyTodo(row, input.today, ended, cards)];
     if (row.kind === "step") return [classifyStep(row, current, input, titles, ended)];
     return [];
   });

@@ -163,6 +163,12 @@
 .dcc-step { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: center; gap: var(--space-3); min-height: 28px; padding: 2px var(--space-2); border-radius: var(--radius-2); }
 .dcc-steps > li + li > .dcc-step, .dcc-step + .dcc-step { border-block-start: 1px solid var(--line-1); }
 .dcc-step-title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.dcc-open { display: block; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.dcc-open.dcc-strong { font-weight: var(--font-weight-strong); }
+.dcc-open:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius-2); }
+@media (hover: hover) { .dcc-open:hover { text-decoration: underline; text-underline-offset: 3px; } }
+.dcc-step:has(> .dcc-result) { row-gap: 0; }
+.dcc-result { grid-column: 2 / -1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--fg-3); font-size: var(--font-size-small); }
 .dcc-mark { display: grid; width: 16px; height: 16px; place-items: center; border: 1.5px solid var(--ring); border-radius: var(--radius-round); }
 .dcc-mark .dcc-icon { width: 10px; height: 10px; color: var(--bg-sheet); }
 .dcc-step[data-state="done"] .dcc-mark, .dcc-step-summary .dcc-mark { border-color: var(--ok); background: var(--ok); }
@@ -416,7 +422,7 @@ html[data-deal-doc-panel] .app-layout { padding-inline-end: calc(var(--deal-doc-
 }
 @media (pointer: coarse) {
   .dcc-who > a { box-sizing: border-box; min-inline-size: 44px; min-block-size: 44px; padding-block: 11px; }
-  .dcc-ask .btn, .dcc-chip, .dcc-more, .dcc-later, .dcc-link, .dcc-head-button, .dcc-drawer-head .btn { min-block-size: 44px; }
+  .dcc-ask .btn, .dcc-chip, .dcc-more, .dcc-later, .dcc-link, .dcc-head-button, .dcc-drawer-head .btn, .dcc-open { min-block-size: 44px; }
   .dcc-way { justify-content: center; min-inline-size: 44px; min-block-size: 44px; height: auto; }
 }
 @media (prefers-reduced-motion: reduce) { .dcc * { transition: none !important; } }

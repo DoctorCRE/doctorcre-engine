@@ -675,8 +675,9 @@ test("client deals share approved additions and client values, with one deal exc
     // The Command Center keeps the deal path in Edit details.
     await page.getByRole("button", { name: "Edit details" }).click();
   }
+  const dealPath = page.getByRole("region", { name: "Deal path" });
   async function guidance() {
-    await page.getByRole("button", { name: "Example space estimate", exact: true }).click();
+    await dealPath.getByRole("button", { name: "Example space estimate", exact: true }).click();
     await page.getByText("Example space study", { exact: true }).waitFor();
   }
 
@@ -697,7 +698,7 @@ test("client deals share approved additions and client values, with one deal exc
     .waitFor();
   await value("deal", "110", "Example deal reason");
   await page.getByRole("button", { name: "Close workflow details" }).click();
-  await page.getByRole("button", { name: "Example readiness", exact: true }).click();
+  await dealPath.getByRole("button", { name: "Example readiness", exact: true }).click();
   await page.getByRole("button", { name: "Skip to-do" }).click();
   await page.getByLabel("Reason for skipping").fill("Already reviewed outside this deal");
   await page.getByRole("button", { name: "Save skip" }).click();
@@ -716,6 +717,15 @@ test("client deals share approved additions and client values, with one deal exc
   await page.getByText("To-do reopened.", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Mark complete" }).click();
   await page.getByText("Partner checked", { exact: true }).waitFor();
+  const todoCard = page.locator("dialog.workflow-card");
+  await todoCard.getByRole("button", { name: "Add result" }).click();
+  await todoCard.getByLabel("Summary").fill("Example readiness confirmed");
+  await todoCard.getByRole("button", { name: "Save result" }).click();
+  await todoCard.getByText("Example readiness confirmed", { exact: true }).waitFor();
+  await todoCard.getByRole("button", { name: "Reopen to-do" }).click();
+  await todoCard.getByText("To-do reopened.", { exact: true }).waitFor();
+  await todoCard.getByRole("button", { name: "Mark complete" }).waitFor();
+  await todoCard.getByText("Example readiness confirmed", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Close workflow details" }).click();
   await rows.getByRole("button", { name: "Example space estimate", exact: true }).click();
   await plan.getByRole("button", { name: "Guidance and actions" }).click();

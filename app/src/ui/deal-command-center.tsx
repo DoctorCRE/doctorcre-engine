@@ -307,17 +307,47 @@ function StepMark() {
   );
 }
 
+function StepName({ step, className = "", children }: { step: StepView; className?: string; children?: ReactNode }) {
+  const buttonClass = className ? `dcc-open ${className}` : "dcc-open";
+  return step.card ? (
+    <button
+      className={buttonClass}
+      type="button"
+      aria-haspopup="dialog"
+      data-workflow-todo={step.card}
+      title={step.title}
+    >
+      {step.title}
+      {children}
+    </button>
+  ) : (
+    <span className={className} title={step.title}>
+      {step.title}
+      {children}
+    </span>
+  );
+}
+
+function StepResult({ step }: { step: StepView }) {
+  return step.result ? (
+    <span className="dcc-result" title={step.result}>
+      {step.result}
+    </span>
+  ) : null;
+}
+
 function ActiveStep({ step, ports, canSave }: { step: StepView; ports: CommandCenterPorts; canSave: boolean }) {
   const { target } = step;
+  const next = step.nextMove || step.result;
   return (
     <li className="dcc-step" data-state="active" {...focusTarget(step)}>
       <span className="dcc-mark" />
       <div>
-        <div className="dcc-strong">{step.title}</div>
-        {step.nextMove && (
+        <StepName step={step} className="dcc-strong" />
+        {next && (
           <dl className="dcc-next">
-            <dt>Next move</dt>
-            <dd title={step.nextMove}>{keepDatesWhole(step.nextMove)}</dd>
+            <dt>{step.nextMove ? "Next move" : "Result"}</dt>
+            <dd title={next}>{step.nextMove ? keepDatesWhole(next) : next}</dd>
           </dl>
         )}
         <div className="dcc-actions">
@@ -390,7 +420,7 @@ function Skipped({ steps }: { steps: StepView[] }) {
       <ul className="dcc-popover dcc-skipped" id="dcc-skipped" hidden={!open}>
         {steps.map((step) => (
           <li key={step.id}>
-            <span>{step.title}</span>
+            <StepName step={step} />
             <span>{step.skipReason}</span>
           </li>
         ))}
@@ -425,8 +455,9 @@ function Playbook({
         {phase.done.map((step) => (
           <li className="dcc-step" data-state="done" key={step.id}>
             <StepMark />
-            <span className="dcc-step-title">{step.title}</span>
+            <StepName step={step} className="dcc-step-title" />
             <span className="dcc-proof">{step.proof}</span>
+            <StepResult step={step} />
           </li>
         ))}
       </ul>
@@ -456,10 +487,12 @@ function Playbook({
           {phase.upcoming.map((step) => (
             <li className="dcc-step" key={step.id} {...focusTarget(step)}>
               <span className="dcc-mark" />
-              <span className={phase.state === "upcoming" ? "dcc-step-title dcc-muted" : "dcc-step-title"}>
-                {step.title}
-              </span>
+              <StepName
+                step={step}
+                className={phase.state === "upcoming" ? "dcc-step-title dcc-muted" : "dcc-step-title"}
+              />
               <Due step={step} />
+              <StepResult step={step} />
             </li>
           ))}
         </ul>
@@ -528,13 +561,13 @@ function DrawerStep({ step, state }: { step: StepView; state: "done" | "active" 
       data-skipped={state === "skipped" || undefined}
     >
       {state === "done" ? <StepMark /> : <span className="dcc-mark" />}
-      <span className="dcc-step-title" title={step.title}>
-        {step.title}
+      <StepName step={step} className="dcc-step-title">
         {state === "skipped" && <span className="sr-only"> (not needed)</span>}
-      </span>
+      </StepName>
       <span className="dcc-due" data-overdue={(state !== "done" && step.overdue) || undefined}>
         {note}
       </span>
+      <StepResult step={step} />
     </li>
   );
 }

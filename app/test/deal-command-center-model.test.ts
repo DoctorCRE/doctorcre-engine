@@ -1,13 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { NextDealTimeline } from "../../shared/deals.ts";
-import {
-  type CommandCenterInput,
-  dealCommandCenter,
-  plainText,
-  relativeDays,
-} from "../src/ui/deal-command-center-model.ts";
-import type { Plan } from "../src/ui/deal-plan-model.ts";
+import { type CommandCenterInput, dealCommandCenter, relativeDays } from "../src/ui/deal-command-center-model.ts";
+import { type Plan, plainText } from "../src/ui/deal-plan-model.ts";
 
 const today = "2026-12-07";
 const proposal = "Proposal 3f2b9c1e-0d4a-4b7e-9a51-2c6d8e7f0a12";
@@ -362,6 +357,55 @@ test("skipped template steps fold out with their reason and proved steps show th
     ["Tour route · Nov 14"],
   );
   assert.equal(view.phases[1]?.total, 1);
+});
+
+test("placed workflow to-dos keep their cards and show a clean summary or the newest evidence", () => {
+  const evidence = (detail: string, occurred_on: string | null) => ({
+    source_kind: "call_report",
+    source_id: detail,
+    occurred_on,
+    detail,
+  });
+  const items = [
+    { id: "requirements", position: 0, result_summary: "  Needs four\n  operatories " },
+    {
+      id: "loi_submission",
+      position: 1,
+      result_summary: " ",
+      evidence_items: [
+        evidence("Undated layout", null),
+        evidence("Earlier layout", "2026-11-12"),
+        evidence("Reviewed the revised layout", "2026-11-14"),
+      ],
+    },
+    { id: "client_signoff", position: 2, result_summary: `Approve ${proposal} today` },
+    { id: "plan_tour_route", result_summary: "Only for a placed to-do" },
+    { id: "sale_leaseback", position: 3, evidence_ref: "Legacy attestation" },
+  ];
+  const checklist = { workflow: { state: "current" }, phases: [{ items }] };
+  const view = dealCommandCenter(
+    input({
+      checklist,
+      next_actions: [],
+      plan: { ...plan, rows: plan.rows.filter((row) => row.kind !== "step") },
+    }),
+  );
+  const finished = view.phases[0]?.done[0];
+  assert.equal(finished?.card, "requirements");
+  assert.equal(finished?.target, null);
+  assert.equal(finished?.result, "Needs four operatories");
+  const active = view.phases[2]?.active;
+  assert.equal(active?.card, "loi_submission");
+  assert.deepEqual(active?.target, { kind: "todo", id: "loi_submission" });
+  assert.equal(active?.result, "Reviewed the revised layout");
+  assert.equal(view.phases[2]?.upcoming[0]?.result, "Approve today");
+  assert.equal(view.phases[1]?.done[0]?.card, undefined);
+  assert.equal(view.phases[1]?.skipped[0]?.card, "sale_leaseback");
+  assert.equal(view.phases[1]?.skipped[0]?.result, undefined);
+
+  const pending = dealCommandCenter(input({ checklist: { ...checklist, workflow: { state: "approval_pending" } } }));
+  assert.equal(pending.phases[0]?.done[0]?.card, undefined);
+  assert.equal(pending.phases[0]?.done[0]?.result, undefined);
 });
 
 test("where we stand lists the partners' open steps in short lines, never internal ids or the phase", () => {
