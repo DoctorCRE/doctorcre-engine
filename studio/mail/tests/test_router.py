@@ -36,9 +36,9 @@ REPLY_ROW = {"kind": "reply_draft", "evidence": BODY, "confidence": .9, "body": 
 
 
 def writes(mail, deals=None, steps=(), proposals=(STEP_ROW, REPLY_ROW), reconciliations=(), todo_results=(),
-           contact_updates=()):
+           contact_updates=(), offers=(), tour_plans=()):
     output = {"proposals": list(proposals), "reconciliations": list(reconciliations), "todo_results": list(todo_results),
-              "contact_updates": list(contact_updates)}
+              "contact_updates": list(contact_updates), "offers": list(offers), "tour_plans": list(tour_plans)}
     return list(proposed_writes(CONFIG, mail, deals or {}, TODAY, output, open_steps=list(steps)))
 
 
@@ -301,6 +301,104 @@ class ContactEnrichmentTests(unittest.TestCase):
                     self.assertTrue(route(CONFIG, state, lambda: None, door,
                                           lambda *_: self.fail("The contact plan was already classified"), NOW))
                     self.assertEqual([path for _, path, _ in door.calls], [*expected, queue, CONTACT_PATH])
+
+
+FIRST_PROPERTY = "00000000-0000-4000-8000-000000000030"
+SECOND_PROPERTY = "00000000-0000-4000-8000-000000000031"
+OFFER_PATH = f"/jobs/deals/{DEAL}/auto-offers"
+TOUR_PATH = f"/jobs/deals/{DEAL}/auto-tour-plans"
+OFFER_ROW = {"property_id": FIRST_PROPERTY, "from_party_id": CLIENT, "from_role": "client",
+             "rent_per_sf_yr": 25.5, "term_months": 36, "commencement_days_after_delivery": 0,
+             "evidence": "The example offer is $25.50 for 36 months.", "confidence": .85}
+TOUR_ROW = {"planned_on": "2026-12-08", "planned_start_time": "09:00",
+            "stops": [{"property_id": SECOND_PROPERTY, "planned_start_time": "09:00"},
+                      {"property_id": FIRST_PROPERTY, "planned_start_time": "10:00"}],
+            "evidence": "The example tour is confirmed for December 8.", "confidence": 1}
+
+
+class OfferTourTests(unittest.TestCase):
+    def setUp(self):
+        self.deals = owned(parties=[CLIENT])
+        self.deals[DEAL].update(properties=[{"property_id": FIRST_PROPERTY}, {"property_id": SECOND_PROPERTY}],
+                                participants=[{"party_id": CLIENT, "role": "client"}])
+        self.mail = {**email(deal=DEAL, subject=TOUR_ROW["evidence"], body=OFFER_ROW["evidence"]),
+                     "happened_at": "2026-12-02T03:00:00+00:00"}
+
+    def writes(self, offers=(), tours=(), mail=None):
+        return writes(mail or self.mail, self.deals, proposals=[], offers=offers, tour_plans=tours)
+
+    def test_classification_defaults_both_arrays_and_accepts_extractions(self):
+        with patch("studio.mail.router.subprocess.run") as call:
+            for value in ('{"proposals":[]}', '{"proposals":[], "offers":[{}], "tour_plans":[{}]}'):
+                call.return_value = subprocess.CompletedProcess([], 0, f'{{"structured_output":{value}}}')
+                result = classify("example-cli", "example-model", self.mail, [], [], TODAY)
+                expected = [{}] if "offers" in value else []
+                self.assertEqual((result["offers"], result["tour_plans"]), (expected, expected))
+            args = call.call_args.args[0]
+            schema = args[args.index("--json-schema") + 1]
+            self.assertIn('"offers": {"type": "array", "maxItems": 2', schema)
+            self.assertIn('"tour_plans": {"type": "array", "maxItems": 1', schema)
+
+    def test_extractions_send_only_save_fields_and_keep_stop_order(self):
+        offer = {**OFFER_ROW, "other_terms": "  Example option  ", "evidence": f"  {OFFER_ROW['evidence']}  "}
+        rows = self.writes([offer], [TOUR_ROW])
+        self.assertEqual([path for path, _ in rows], [OFFER_PATH, TOUR_PATH])
+        for (_, request), row in zip(rows, [{**OFFER_ROW, "other_terms": "Example option"}, TOUR_ROW]):
+            self.assertEqual(request, {"idempotency_key": request["idempotency_key"], "activity_id": DRAFT,
+                                       **{k: v for k, v in row.items() if k != "confidence"}})
+        self.assertNotEqual(rows[0][1]["idempotency_key"], rows[1][1]["idempotency_key"])
+        self.assertEqual(rows, self.writes([offer], [TOUR_ROW]))
+
+    def test_unfiled_ambiguous_or_ungrounded_candidates_do_not_write(self):
+        for fields in ({"deal_id": None}, {"several_deals": True}):
+            self.assertEqual(self.writes([OFFER_ROW], [TOUR_ROW], {**self.mail, **fields}), [])
+        for fields in ({"confidence": .849}, {"confidence": 1.01}, {"confidence": True},
+                       {"evidence": "Invented evidence"}, {"evidence": "example"}):
+            with self.subTest(fields=fields):
+                self.assertEqual(self.writes([{**OFFER_ROW, **fields}], [{**TOUR_ROW, **fields}]), [])
+        for fields in ({"property_id": STEP}, {"from_party_id": COMPANY}, {"from_role": "landlord_rep"},
+                       {"expires_on": "2026-02-29"}, {"offered_at": "2026-12-01T12:00:00"},
+                       {"commencement_on": "2026-12-08"}, {"status": "unknown"},
+                       {"rent_per_sf_yr": -1}, {"term_months": 1.5}):
+            with self.subTest(fields=fields):
+                self.assertEqual(self.writes([{**OFFER_ROW, **fields}]), [])
+        for fields in ({"planned_on": "0000-12-08"}, {"planned_on": "20261208"}, {"planned_start_time": "24:00"},
+                       {"stops": []}, {"stops": [{"property_id": STEP}]},
+                       {"stops": [{"property_id": FIRST_PROPERTY}] * 2},
+                       {"stops": [{"property_id": FIRST_PROPERTY, "planned_start_time": "9:00"}]}):
+            with self.subTest(fields=fields):
+                self.assertEqual(self.writes(tours=[{**TOUR_ROW, **fields}]), [])
+
+    def test_duplicates_use_the_central_offer_day_and_non_cancelled_tour_date(self):
+        context = self.deals[DEAL]
+        existing = {"property_id": FIRST_PROPERTY, "from_party_id": CLIENT, "offered_at": "2026-12-01T20:00:00Z"}
+        context["offers"] = [existing]
+        context["tour_plans"] = [{"planned_on": TOUR_ROW["planned_on"], "cancelled_at": None, "completed": True}]
+        self.assertEqual(self.writes([OFFER_ROW], [TOUR_ROW]), [])
+        self.assertEqual([path for path, _ in self.writes([{**OFFER_ROW, "offered_at": "2026-12-02T06:00:00Z"}])],
+                         [OFFER_PATH])
+        context["offers"] = [{**existing, "from_party_id": COMPANY}]
+        context["tour_plans"][0]["cancelled_at"] = "2026-12-06T20:00:00Z"
+        self.assertEqual([path for path, _ in self.writes([OFFER_ROW], [TOUR_ROW])], [OFFER_PATH, TOUR_PATH])
+
+    def test_offer_and_tour_wait_for_confirmed_filing_and_resume_after_a_lost_receipt(self):
+        queue = "/jobs/router-queue?days=3&limit=200"
+        for filing in (Reply(200, {"about": [{"deal_id": DEAL}]}), Reply(200, {"about": []}), Reply(409), Reply(503)):
+            with self.subTest(filing=filing):
+                mail = {**self.mail, "mailbox_user": CONFIG.owner, "deal_id": None,
+                        "body": f"{FILE_ROW['evidence']} {OFFER_ROW['evidence']}"}
+                door = Engine(**{queue: {"emails": [mail], "open_deals": list(self.deals.values())},
+                                 ABOUT_PATH: lambda _: filing, OFFER_PATH: {}, TOUR_PATH: {}})
+                model = lambda *_: {"proposals": [FILE_ROW], "offers": [OFFER_ROW], "tour_plans": [TOUR_ROW]}
+                state = {}
+                self.assertEqual(route(CONFIG, state, lambda: None, door, model, NOW), not filing.retry)
+                expected = [ABOUT_PATH, OFFER_PATH, TOUR_PATH] if filing.body.get("about") else [ABOUT_PATH]
+                self.assertEqual([path for _, path, _ in door.calls], [queue, *expected])
+                if filing.retry:
+                    mail["about"] = [{"deal_id": DEAL}]
+                    self.assertTrue(route(CONFIG, state, lambda: None, door,
+                                          lambda *_: self.fail("The saved extractions were already classified"), NOW))
+                    self.assertEqual([path for _, path, _ in door.calls], [queue, *expected, queue, OFFER_PATH, TOUR_PATH])
 
 
 class ReconciliationTests(unittest.TestCase):

@@ -71,7 +71,14 @@ export const routerQueue = new Hono<NextSaveEnv>().get(
     group by dp.deal_id
    ), open_deals as (
     select d.id as deal_id, d.name, ph.phase, d.kind, cl.party_id as client_party_id, cl.name as client_name,
-     prop.address as property, m.name as city, d.owner_user_id,
+     prop.properties->0->>'address' as property, coalesce(prop.properties, '[]') as properties,
+     coalesce((select jsonb_agg(jsonb_build_object('round', o.round, 'property_id', o.property_id,
+      'from_party_id', o.from_party_id, 'status', o.status, 'offered_at', o.offered_at) order by o.round)
+      from offer o where o.deal_id = d.id), '[]') as offers,
+     coalesce((select jsonb_agg(jsonb_build_object('planned_on', t.planned_on, 'cancelled_at', t.cancelled_at,
+      'completed', t.completed_activity_id is not null) order by t.planned_on, t.id)
+      from tour_plan t where t.deal_id = d.id), '[]') as tour_plans,
+     m.name as city, d.owner_user_id,
      d.owner_user_id = ${user.id}::uuid as owned_by_mailbox_user, d.parked_at is not null as parked,
      case when ${jobSlug} = 'mail_capture' then coalesce((select jsonb_agg(to_jsonb(todo))
       from next.router_deal_workflow_todos(d.id) todo), '[]') else '[]'::jsonb end as workflow_todos,
@@ -84,8 +91,9 @@ export const routerQueue = new Hono<NextSaveEnv>().get(
     left join deal_participants participants on participants.deal_id = d.id
     left join lateral (select p.id as party_id, p.name from deal_party dp join party p on p.id = dp.party_id
       where dp.deal_id = d.id and dp.role = 'client' order by p.id limit 1) cl on true
-    left join lateral (select p.address from deal_property dp join property p on p.id = dp.property_id
-      where dp.deal_id = d.id order by dp.created_at, p.id limit 1) prop on true
+    left join lateral (select jsonb_agg(jsonb_build_object('property_id', p.id, 'address', p.address, 'name', p.name)
+      order by dp.created_at, p.id) as properties from deal_property dp join property p on p.id = dp.property_id
+      where dp.deal_id = d.id) prop on true
     where coalesce(ph.phase, '') not in ('closed', 'dead')
    ), queued_mail as (
     select a.id, a.happened_at, e.message_id, e.conversation_id, e.sender, e.sender_name, e.subject, e.body

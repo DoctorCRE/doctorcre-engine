@@ -71,6 +71,7 @@
 		"engine/deals/attention-alerts.test.ts": 9128,
 		"engine/deals/attention.property.test.ts": 606,
 		"engine/deals/attention.test.ts": 5026,
+		"engine/deals/auto-offer-tour.test.ts": 1110,
 		"engine/deals/board.test.ts": 1293,
 		"engine/deals/calculators.property.test.ts": 23,
 		"engine/deals/calendar-plans.test.ts": 2426,
