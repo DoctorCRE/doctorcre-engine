@@ -417,7 +417,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
   const badge = (label, status, id) => el("span", { "class": "v2-tag lead-badge", "data-status": status ?? null, "id": id ?? null },
     status ? el("span", { "class": "v2-status-glyph", "aria-hidden": "true" }) : "", label);
   // A state, not an action: an outlined tag that never reads as the filled Claim button.
-  const unclaimedTag = id => el("span", { "class": "v2-tag lead-unclaimed", "id": id ?? null }, "Unclaimed");
+  const unclaimedTag = id => el("span", { "class": "v2-tag lead-unclaimed", "id": id ?? null, "title": "Unclaimed" }, "Unclaimed");
   // One tag at most: a late follow-up outranks a new inquiry, which outranks new mail.
   function leadStatus(lead, id) {
     if (followUp(lead)?.days_overdue > 0) return badge("Follow-up late", "danger", id);

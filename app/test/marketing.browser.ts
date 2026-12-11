@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
-import type { Page, Request, Route } from "playwright";
+import type { Locator, Page, Request, Route } from "playwright";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
 import type { ChannelRanking, QueuePost, VisualRevision } from "../src/ui/marketing.tsx";
 import type { Ad, AdVersion, PaidAds, PaidScorecard } from "../src/ui/marketing-ads-model.ts";
+import { marketingSlideSvg } from "../tests/fixtures/marketing-spatial.ts";
 import { chromium } from "./browser-harness.mjs";
 import { ownedServer } from "./fixture-probe.ts";
 
@@ -1881,6 +1882,35 @@ test("at 1280x640 the docked pane keeps the page still and the whole week in vie
   assert.equal(await page.locator(".v2-btn--primary:visible").count(), 1, "one orange decision");
 });
 
+async function captionWindow(page: Page, body: Locator) {
+  const caption = body.locator(".marketing-caption");
+  await page.waitForFunction(() => {
+    const caption = document.querySelector(".marketing-dock .marketing-caption");
+    return caption && getComputedStyle(caption, "::after").display === "grid";
+  });
+  return caption.evaluate((caption) => {
+    const text = caption.firstChild;
+    if (!(text instanceof Text)) throw Error("Expected caption text");
+    const box = caption.getBoundingClientRect();
+    const style = getComputedStyle(caption);
+    const cue = getComputedStyle(caption, "::after");
+    const cueLeft =
+      box.left +
+      caption.clientWidth -
+      parseFloat(style.paddingInlineEnd) -
+      parseFloat(cue.marginInlineEnd) -
+      parseFloat(cue.inlineSize);
+    const range = document.createRange();
+    range.selectNodeContents(text);
+    const lines = [...range.getClientRects()].filter((line) => line.top < box.bottom);
+    return {
+      rows: new Set(lines.map((line) => line.top)).size,
+      fits: lines.every((line) => line.right <= cueLeft && line.bottom <= box.bottom),
+      bottom: box.bottom,
+    };
+  });
+}
+
 test("a carousel's count and arrows show before Approve at 1280×640", async (t) => {
   const viewport = { width: 1280, height: 640 };
   for (const theme of ["light", "dark"] as const) {
@@ -1925,32 +1955,7 @@ test("a carousel's count and arrows show before Approve at 1280×640", async (t)
       const image = await slide.boundingBox();
       assert.ok(bar && image && bar.y < image.y);
       assert.ok(await noOverflow(page));
-      const caption = body.locator(".marketing-caption");
-      await page.waitForFunction(() => {
-        const caption = document.querySelector(".marketing-dock .marketing-caption");
-        return caption && getComputedStyle(caption, "::after").display === "grid";
-      });
-      const captionFit = await caption.evaluate((caption) => {
-        const text = caption.firstChild;
-        if (!(text instanceof Text)) throw Error("Expected caption text");
-        const box = caption.getBoundingClientRect();
-        const style = getComputedStyle(caption);
-        const cue = getComputedStyle(caption, "::after");
-        const cueLeft =
-          box.left +
-          caption.clientWidth -
-          parseFloat(style.paddingInlineEnd) -
-          parseFloat(cue.marginInlineEnd) -
-          parseFloat(cue.inlineSize);
-        const range = document.createRange();
-        range.selectNodeContents(text);
-        const lines = [...range.getClientRects()].filter((line) => line.top < box.bottom);
-        return {
-          rows: new Set(lines.map((line) => line.top)).size,
-          fits: lines.every((line) => line.right <= cueLeft && line.bottom <= box.bottom),
-          bottom: box.bottom,
-        };
-      });
+      const captionFit = await captionWindow(page, body);
       assert.equal(captionFit.rows, 3);
       assert.ok(captionFit.fits, "the caption clears the scroll cue");
       assert.ok(captionFit.bottom + 18.5 <= actions.y, "the caption clears the actions by 19px");
@@ -1977,6 +1982,32 @@ test("a carousel's count and arrows show before Approve at 1280×640", async (t)
       await body.getByText("Slide 2 of 3", { exact: true }).waitFor();
     });
   }
+});
+
+test("a docked carousel keeps a whole caption window above Approve at 1440×900", async (t) => {
+  const engine = controlRoomEngine();
+  const carousel = engine.posts.find((entry) => entry.id === id(6));
+  if (!carousel) throw Error("Missing fixture carousel");
+  carousel.text.body = "Example practice teams tour the new office before deciding on a move. ".repeat(5).trim();
+  const viewport = { width: 1440, height: 900 };
+  const page = await openMarketing(t, { name: "desktop", viewport, hasTouch: false }, engine, `post=${id(6)}`);
+  await page.route("**/api/engine/marketing/media/**", (route) =>
+    route.fulfill({ contentType: "image/svg+xml", body: marketingSlideSvg }),
+  );
+  await page.reload();
+  const panel = workspace(page);
+  await panel.getByRole("button", { name: "Approve", exact: true }).waitFor();
+  const body = panel.locator(".v2-pane-body");
+  await body.getByRole("img", { name: "Slide 1 of 3", exact: true }).evaluate(async (img) => {
+    if (!(img instanceof HTMLImageElement)) throw Error("Expected a slide image");
+    await img.decode();
+    await document.fonts.ready;
+  });
+  const caption = await captionWindow(page, body);
+  const actions = await panel.locator(".v2-pane-actions").boundingBox();
+  assert.equal(await body.evaluate((node) => node.scrollTop), 0);
+  assert.ok(caption.rows > 0 && caption.rows <= 3 && caption.fits, JSON.stringify(caption));
+  assert.ok(actions && caption.bottom + 18.5 <= actions.y, JSON.stringify({ caption, actions }));
 });
 
 test("carousel thumbnails stay below the slide at 1280×900", async (t) => {
@@ -2109,16 +2140,19 @@ for (const viewport of [
     const tags = await glyphs.evaluateAll((nodes) =>
       nodes.map((glyph) => {
         const tag = glyph.parentElement;
+        const artwork = tag?.closest(".marketing-tile")?.querySelector(".marketing-thumb");
         return {
           label: tag?.textContent,
           glyph: glyph.getBoundingClientRect().width,
           height: tag?.getBoundingClientRect().height,
           fits: !!tag && tag.scrollWidth <= tag.clientWidth,
+          inTile:
+            !!tag && !!artwork && tag.getBoundingClientRect().right <= artwork.getBoundingClientRect().right + 0.5,
         };
       }),
     );
     assert.deepEqual(
-      tags.filter(({ glyph, height, fits }) => !glyph || (height ?? 0) > 20 || !fits),
+      tags.filter(({ glyph, height, fits, inTile }) => !glyph || (height ?? 0) > 20 || !fits || !inTile),
       [],
     );
   });

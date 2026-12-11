@@ -317,6 +317,11 @@ function ChatActions({
   );
 }
 
+export function titleParts(title: string) {
+  const cut = title.lastIndexOf(" · ");
+  return cut < 1 || cut + 3 >= title.length ? null : { lead: title.slice(0, cut), topic: title.slice(cut + 3) };
+}
+
 export function ChatRow({
   chat,
   href,
@@ -331,6 +336,7 @@ export function ChatRow({
   onChange: (change: ChatChange) => void;
 }) {
   const [renaming, setRenaming] = useState(false);
+  const parts = titleParts(chat.title);
   return (
     <li className="doc-chat__chat-row" data-unseen={chat.unseen || undefined}>
       {renaming ? (
@@ -351,7 +357,17 @@ export function ChatRow({
               <span className="sr-only">Pinned</span>
             </span>
           )}
-          <span className="doc-chat__chat-name">{chat.title}</span>
+          <span className="doc-chat__chat-name">
+            {parts ? (
+              <>
+                <span className="doc-chat__chat-record">{parts.lead}</span>
+                <span className="doc-chat__chat-sep"> · </span>
+                <span className="doc-chat__chat-topic">{parts.topic}</span>
+              </>
+            ) : (
+              chat.title
+            )}
+          </span>
           {children}
           {chat.unseen && (
             <span className="doc-chat__unread">

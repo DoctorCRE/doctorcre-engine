@@ -59,6 +59,8 @@
 .rel-pane-host { display: grid; inline-size: 400px; min-block-size: 0; border-inline-start: 1px solid var(--line-1); }
 .rel-pane-host[hidden] { display: none; }
 .rel-pane-host > .v2-pane { inline-size: 100%; }
+@keyframes rel-pane-in { from { opacity: .6; } }
+.rel-pane-host > .v2-pane:not(dialog) { animation: rel-pane-in var(--duration-menu) var(--ease-out); }
 
 /* Map: the well, the drawing filling it, then the legend and More connections on one line at its foot. */
 .rel-map {
@@ -131,6 +133,7 @@
 .rel-edge.is-active:not([data-edge="introducer"]) { marker-end: url(#relationshipArrowActive); }
 /* With a record selected, everything not linked to it steps back while staying readable and focusable. */
 .rel-canvas svg[data-focused] .rel-node:not(.is-near) { opacity: .55; }
+.rel-canvas svg[data-focused] .rel-node:not(.is-near) .rel-node-meta { color: var(--fg-2); }
 .rel-canvas svg[data-focused] .rel-node:not(.is-near):focus-visible { opacity: 1; }
 .rel-canvas svg[data-focused] :is(.rel-edge, .rel-edge-halo):not(.is-active) { opacity: .25; }
 
@@ -287,4 +290,6 @@ body.relationships-page > dialog.introduction-review {
 
 @media (prefers-reduced-motion: reduce) {
   .rel-node, .rel-node-card, .rel-edge { transition: none; }
+  .rel-pane-host > .v2-pane:not(dialog) { animation: none; }
 }
+:root[data-motion="reduced"] .rel-pane-host > .v2-pane:not(dialog) { animation: none; }

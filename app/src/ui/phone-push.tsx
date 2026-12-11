@@ -6,7 +6,7 @@ import { markSaveWhenChanged } from "./settings-save.ts";
 
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object";
 const messages: Record<PushState["kind"], string> = {
-  off: "Off on this device.",
+  off: "Off on this device",
   unsupported: "Phone notifications need a supported browser. On iPhone or iPad, open the installed Home Screen app.",
   denied: "Notifications are blocked. Change this app’s notification permission in your phone or browser settings.",
   pending: "Waiting for permission and server confirmation…",
@@ -63,7 +63,7 @@ export function mountPhonePush(element: Element, options: Parameters<typeof crea
               {messages[state.kind]}
             </span>
             {state.kind === "off" && (
-              <span className="setting-hint">Needs browser permission and Device push saved.</span>
+              <span className="setting-hint">Needs browser permission and Device push saved</span>
             )}
           </div>
           <button

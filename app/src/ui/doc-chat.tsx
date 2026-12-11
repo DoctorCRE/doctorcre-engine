@@ -52,6 +52,7 @@ import {
   conversation,
   isDefaultView,
   TitleEditor,
+  titleParts,
   useChatView,
   viewedChats,
 } from "./doc-chat-list";
@@ -5218,13 +5219,13 @@ function LeadJobs({
 }
 
 function TitleText({ title }: { title: string }) {
-  const cut = title.lastIndexOf(" · ");
-  if (cut < 1 || cut + 3 >= title.length) return <span className="doc-chat__title-text">{title}</span>;
+  const parts = titleParts(title);
+  if (!parts) return <span className="doc-chat__title-text">{title}</span>;
   return (
     <span className="doc-chat__title-text">
-      <span className="doc-chat__title-lead">{title.slice(0, cut)}</span>
+      <span className="doc-chat__title-lead">{parts.lead}</span>
       <span className="doc-chat__title-sep"> · </span>
-      <span className="doc-chat__title-topic">{title.slice(cut + 3)}</span>
+      <span className="doc-chat__title-topic">{parts.topic}</span>
     </span>
   );
 }

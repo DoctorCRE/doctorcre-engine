@@ -227,6 +227,18 @@ test("an introducer lands perpendicular to the link it annotates", () => {
   assert.deepEqual(introducerRoute(from, to, [from], [], legs), route([40, 30], [120, 30], [120, 100]));
 });
 
+test("an introducer keeps its own lane beside a link 1px away", () => {
+  const from = { x: 0, y: 0, w: 40, h: 60 };
+  const to = { x: 120, y: 100 };
+  const legs: [Point, Point][] = [
+    [
+      { x: 21, y: 50 },
+      { x: 21, y: 110 },
+    ],
+  ];
+  assert.deepEqual(introducerRoute(from, to, [from], [], legs, []), route([40, 30], [120, 30], [120, 100]));
+});
+
 test("an introducer routes through a side gutter when cards block both L-turns", () => {
   const from = { x: 400, y: 0, w: 176, h: 68 };
   const leftCard = { x: 160, y: 0, w: 176, h: 68 };

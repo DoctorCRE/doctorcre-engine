@@ -107,6 +107,7 @@ const GUTTER = 12;
 const WIDE_GUTTER = 20;
 // With CARD_PADDING this keeps a leg 8px behind a 10.2px arrowhead.
 const HEAD_REACH = 15;
+const LANE_TOLERANCE = 6;
 const EXIT_SHIFTS = [0, -14, 14, -28, 28];
 const EXIT_INSET = 8;
 
@@ -175,7 +176,8 @@ function onLeg(point: RelationshipPoint, [a, b]: RelationshipLeg): boolean {
 
 function overlapsLeg(a: RelationshipPoint, b: RelationshipPoint, [start, end]: RelationshipLeg): boolean {
   const fixed = a.x === b.x ? "x" : "y";
-  if (start[fixed] !== a[fixed] || end[fixed] !== a[fixed]) return false;
+  if (Math.abs(start[fixed] - a[fixed]) > LANE_TOLERANCE || Math.abs(end[fixed] - a[fixed]) > LANE_TOLERANCE)
+    return false;
   const axis = fixed === "x" ? "y" : "x";
   const low = Math.max(Math.min(a[axis], b[axis]), Math.min(start[axis], end[axis]));
   const high = Math.min(Math.max(a[axis], b[axis]), Math.max(start[axis], end[axis]));
@@ -377,7 +379,11 @@ function spreadBends(routes: readonly Route[], boxes: readonly RelationshipBox[]
   for (const [index, segment] of segments.entries()) {
     for (const [otherIndex, other] of segments.entries()) {
       if (otherIndex >= index) break;
-      if (Math.abs(segment.a[axis] - other.a[axis]) <= 6 && segment.low < other.high && other.low < segment.high) {
+      if (
+        Math.abs(segment.a[axis] - other.a[axis]) <= LANE_TOLERANCE &&
+        segment.low < other.high &&
+        other.low < segment.high
+      ) {
         parents[root(index)] = root(otherIndex);
       }
     }

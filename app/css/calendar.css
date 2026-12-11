@@ -146,7 +146,7 @@
 }
 .cal-chip[data-kind="date"] { background-color: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--warn-ink); }
 .cal-chip[data-proposed="true"] { background-color: transparent; outline: 1px dashed var(--ring); outline-offset: -1px; }
-.cal-chip[data-past="true"] { background-color: transparent; color: var(--fg-2); }
+.cal-chip[data-past="true"] { background-color: transparent; box-shadow: inset 0 0 0 1px var(--line-2); color: var(--fg-2); }
 /* The chosen day's events lift onto the selected surface instead of greying on its tint. */
 .cal-day[aria-selected="true"] .cal-chip:not([data-kind="date"], [data-proposed="true"], [data-past="true"]) { background-color: var(--bg-thumb); box-shadow: inset 0 0 0 1px var(--line-1); }
 .cal-chip-label { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

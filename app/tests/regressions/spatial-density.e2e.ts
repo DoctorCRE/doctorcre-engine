@@ -872,6 +872,7 @@ for (const [state, board] of [
       await browser.setViewport(viewport);
       await app.open("/deals");
       await expect(browser.locator("#addDealOpen")).toBeVisible();
+      await expect(browser.locator("#kanban .kanban-column .kanban-card").first()).toBeVisible();
       await settled(browser);
       // The sparse board must hold two local deals, or it measures an empty board.
       if (state === "sparse") expect(await browser.locator("#kanban .kanban-column .kanban-card").count()).toBe(2);

@@ -523,6 +523,9 @@ body.workspace-open #appLayout > #appSheet:has(> .app-layout-tabbar .board-toolb
   #workspaceTabs .workspace-tab { padding-inline: 6px; }
   #workspaceFacts { flex: 0 1 auto; overflow-x: clip; }
   .workspace-facts { gap: 0 var(--space-2); }
+  html:not([data-deal-doc-panel]) .deal-detail > .workspace-header:not(:has(#workspacePlanStatus:not(:empty))) .workspace-facts::before {
+    content: ""; flex: none; align-self: center; inline-size: 1px; block-size: 16px; background-color: var(--line-1);
+  }
   /* The signing date never gives way: the client name gives way first so short facts stay whole at 1440px. */
   #workspaceStatus { flex-shrink: 0; }
   #workspaceStatus .deal-plan-signing-link { white-space: nowrap; }

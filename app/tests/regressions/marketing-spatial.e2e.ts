@@ -608,7 +608,20 @@ test("Marketing reads as an agenda on a phone and a small touch screen", spatial
             surface: getComputedStyle(ancestor).backgroundColor,
           };
         });
-        if (viewport.width === 390) expect(cap.slides, report).toBe(true);
+        if (viewport.width === 390) {
+          expect(cap.slides, report).toBe(true);
+          const bookFits = await browser.evaluate(() => {
+            const tabs = document.querySelector(".marketing-tabs");
+            const book = [...(tabs?.children ?? [])].find((tab) => tab.textContent?.trim() === "Campaign Book");
+            if (!tabs || !book) return false;
+            const cue = getComputedStyle(tabs, "::after");
+            return (
+              book.getBoundingClientRect().right <= tabs.getBoundingClientRect().right - parseFloat(cue.inlineSize)
+            );
+          });
+          expect(bookFits, report).toBe(true);
+          expect(phone.sideways, report).toBe(0);
+        }
         expect(cap.display, report).toBe(cap.slides ? "grid" : "none");
         if (cap.slides) {
           expect(cap.order, report).toBe("2");

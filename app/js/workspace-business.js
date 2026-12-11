@@ -1266,8 +1266,7 @@ function renderTiles() {
       el("span", { "class": "vendor-tile-head" },
         el("h2", { "class": "vendor-tile-name" }, tile.label),
         el("span", { "class": "vendor-tile-count" }, tile.count)),
-      tileMixHtml(tile),
-      !vendors && tile.count === 0 ? el("span", { "class": "vendor-tile-empty" }, "No clients yet") : null)))));
+      tileMixHtml(tile))))));
   if (sameChildren(dom.vendorTiles, content)) return;
   dom.vendorTiles.replaceChildren(content);
   for (const share of dom.vendorTiles.querySelectorAll("[data-share]")) share.style.setProperty("--share", share.dataset.share);

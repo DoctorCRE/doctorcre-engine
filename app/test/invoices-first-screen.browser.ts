@@ -306,6 +306,13 @@ test("Invoices at 390x844 puts a two-by-two aging grid above the tabs and opens 
   assert.ok(layout.segments.every(({ box }) => box.height >= 44));
   const tabs = await page.locator("#invoiceTabs").boundingBox();
   assert.ok(tabs && layout.strip.bottom <= tabs.y && tabs.y + tabs.height <= layout.firstRow.top);
+  await page.evaluate(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "instant" }));
+  const refresh = await page.locator("#appSyncRefresh").boundingBox();
+  const menu = await page.getByRole("navigation", { name: "Phone navigation" }).boundingBox();
+  assert.ok(
+    refresh && menu && refresh.height >= 44 && refresh.y + refresh.height <= menu.y - 7,
+    JSON.stringify({ refresh, menu }),
+  );
   await page.locator("[data-invoice]").first().click();
   const sheet = page.locator("#invoiceDetail:modal");
   assert.equal(await sheet.isVisible(), true);
@@ -340,6 +347,19 @@ test("Invoices separates Local and National accounts beside the title, as on Dea
   const national = page.locator('#invoiceScope [data-scope="national"]');
   assert.equal(await local.getAttribute("aria-pressed"), "true", "Local is the default, as on Deals");
   assert.equal(await page.locator("#appTopbar #invoiceScope").count(), 1);
+  const sizing = await page.locator("#invoiceScope, #invoiceTabs").evaluateAll((tracks) =>
+    tracks.map((track) => ({
+      track: track.getBoundingClientRect().height,
+      segments: [...track.children].map((tab) => tab.getBoundingClientRect().height),
+      selectedFill: getComputedStyle(track.querySelector('[aria-pressed="true"]') ?? track).backgroundColor,
+    })),
+  );
+  assert.equal(sizing.length, 2);
+  for (const track of sizing) {
+    assert.equal(track.track, 28, JSON.stringify(sizing));
+    assert.ok(track.segments.every((height) => height === 24));
+    assert.equal(track.selectedFill, sizing[0]?.selectedFill);
+  }
   const names = () =>
     rows.evaluateAll((nodes) => nodes.map((node) => node.querySelector(".v2-row-title")?.textContent));
   const localNames = await names();

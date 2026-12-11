@@ -40,10 +40,10 @@ a.vendor-tile:focus-visible { outline: 2px solid var(--focus); outline-offset: 2
 .vendor-tile-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); min-inline-size: 0; min-block-size: 32px; }
 .vendor-tile-name { margin: 0; min-inline-size: 0; font-size: var(--font-size-body); font-weight: var(--font-weight-strong); line-height: var(--line-height-title); overflow-wrap: anywhere; }
 .vendor-tile-count { flex: none; font-size: var(--font-size-figure); font-weight: var(--font-weight-strong); line-height: var(--line-height-figure); letter-spacing: var(--tracking-figure); font-variant-numeric: tabular-nums; }
-.vendor-tile-empty { color: var(--fg-3); font-size: var(--font-size-small); }
 [data-tile="all"] .vendor-tile-count { color: var(--accent-ink); }
 a.vendor-tile:not(:has(.vendor-tile-mix > li)) :is(.vendor-tile-strip, .vendor-tile-mix) { display: none; }
 a.vendor-tile:not(:has(.vendor-tile-mix > li)) .vendor-tile-count { color: var(--fg-3); font-size: var(--font-size-body); font-weight: var(--font-weight-regular); line-height: var(--line-height-title); }
+a.vendor-tile:not(:has(.vendor-tile-mix > li)) { align-content: center; gap: 0; block-size: auto; padding-block: var(--space-3); }
 .vendor-tile [data-relationship="established"] { --rel: color-mix(in oklab, var(--ok) 65%, var(--bg-raised)); }
 :root:not([data-theme="light"]) .vendor-tile [data-relationship="established"] { --rel: color-mix(in oklab, var(--ok) 58%, var(--bg-raised)); }
 .vendor-tile [data-relationship="not_rated"] { --rel: var(--fg-3); }
@@ -136,7 +136,6 @@ body[data-directory="vendors"] #recordPanel #recordDoc { display: block; }
   body[data-directory="clients"] .vendor-tile-mix { gap: var(--space-1) var(--space-2); }
   .vendor-tile-grid { grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
   .vendor-tile-head { min-block-size: 0; }
-  .vendor-tile-empty { display: none; }
   /* Match links so loading skeletons keep their height. */
   a.vendor-tile:not(:has(.vendor-tile-mix > li)) { align-content: center; gap: 0; min-block-size: 44px; padding-block: 0; }
   .vendor-scope:not([hidden]) { padding-inline: var(--space-4); }

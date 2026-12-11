@@ -815,7 +815,13 @@ for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[390,844,tr
  if(!touch) {
   assert.deepEqual(await practiceLabels.evaluateAll(nodes=>nodes.filter(node=>node.scrollWidth>node.clientWidth).map(node=>node.textContent)),[]);
   const milestones=chart.locator('.deal-plan-list li button > span');
-  assert.ok(await milestones.filter({hasText:'LOI response deadline'}).count()>0);
+  const deadline = milestones.filter({hasText:'LOI response deadline'}).first();
+  assert.equal(await deadline.evaluate((label) => {
+    const deal = label.querySelector('small')?.getBoundingClientRect();
+    const date = label.parentElement?.querySelector(':scope > small')?.getBoundingClientRect();
+    return Boolean(deal && date && deal.top >= date.bottom && Math.abs(deal.right - date.right) <= 0.5);
+  }), true, 'the deal subtitle spans the title and date columns');
+  assert.equal(await chart.locator('.deal-plan-list').evaluate(rail => getComputedStyle(rail).borderInlineEndWidth), '1px');
   assert.equal(await chart.locator('.deal-plan-list li button:has-text("LOI response deadline") i').first().getAttribute('data-tone'),'soon');
   assert.equal(await chart.locator('.deal-plan-legend').getByText('Due within 7 days').isVisible(),true);
   assert.equal(Math.round((await groups.first().boundingBox()).height),40);
@@ -874,7 +880,7 @@ for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[390,844,tr
    });
    assert.equal(under, 0, "no date label shows under the scroll cue");
    await scroller.evaluate(node=>{node.scrollLeft=node.scrollWidth;});
-   assert.equal((await cue()).display,'none','the cue leaves at the last date');
+   await page.waitForFunction(() => getComputedStyle(document.querySelector('.timeline-head'), '::after').display === 'none');
    assert.equal(await scroller.evaluate(node=>node.scrollWidth),span,'the cue never widens the chart');
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth),0);
    await scroller.evaluate(node=>{node.scrollLeft=0;});

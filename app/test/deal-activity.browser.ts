@@ -666,8 +666,19 @@ test("an Activity row opens beside the list, an email as its cleaned conversatio
         });
         assert.equal(sideBySide, true, `the open email sits beside the list at ${width}`);
         assert.equal(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight + 1), true);
+        const note = activity.locator(".activity-note");
+        const seamColor = () => note.evaluate((node) => getComputedStyle(node).borderInlineStartColor);
+        assert.doesNotMatch(await seamColor(), /, 0\)$/);
         await page.keyboard.press("Escape");
         assert.equal(await activity.locator(".activity-pane").count(), 0);
+        assert.match(await seamColor(), /, 0\)$/);
+        const gap = await page.locator("#workspace-activity .deal-freshness").evaluate((line) => {
+          const icon = line.querySelector("svg");
+          const time = line.querySelector("time");
+          if (!icon || !time) throw Error("Missing refresh icon or time");
+          return time.getBoundingClientRect().left - icon.getBoundingClientRect().right;
+        });
+        assert.ok(Math.abs(gap - 6) <= 0.5, `refresh icon precedes Updated with a 6px gap, measured ${gap}px`);
       } else {
         assert.equal(
           await activity.locator(".activity-list").isVisible(),

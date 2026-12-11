@@ -19,6 +19,88 @@ import {
   savedId,
 } from "./doc-chat-fixture.ts";
 
+test("On a computer a record chat's row shows the record above its whole topic", async (t) => {
+  const record = "Example Practice · North Office";
+  const topic = "Compare the renewal options";
+  const title = `${record} · ${topic}`;
+  const plainTitle =
+    "Review the renewal options and compare the signed estimates before the next meeting with the practice team";
+  const recordChat = { ...conversation, title };
+  const turn = {
+    ...answeredTurn,
+    idempotency_key: id,
+    answer: { ...answeredTurn.answer, text: "- Check the notice date.\n- Compare the renewal estimates." },
+  };
+  const { page, origin } = await docChatFixture(
+    t,
+    (request) => {
+      switch (new URL(request.url).pathname) {
+        case "/api/engine/doc/conversations":
+          return Response.json({
+            conversations: [recordChat, { ...conversation, id: otherId, title: plainTitle }],
+            next_before: null,
+          });
+        case detailPath:
+          return Response.json({ conversation: recordChat, turns: [turn] });
+        default:
+          return Response.json({}, { status: 404 });
+      }
+    },
+    undefined,
+    { viewport: { width: 1440, height: 900 }, hasTouch: false },
+  );
+  await page.goto(`${origin}/doc-chats?mode=live&chat=${id}`);
+  const row = page.locator(".doc-chat__chat-row").filter({ hasText: title });
+  const recordLabel = row.locator(".doc-chat__chat-record");
+  const topicLabel = row.locator(".doc-chat__chat-topic");
+  await expect(recordLabel).toHaveText(record);
+  await expect(topicLabel).toHaveText(topic);
+  assert.equal(await row.locator(".doc-chat__chat-name").textContent(), title);
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  const labels = await row.evaluate((element) => {
+    const box = (selector: string) => {
+      const child = element.querySelector(selector);
+      if (!child) throw Error(`Missing ${selector}`);
+      return child.getBoundingClientRect();
+    };
+    return {
+      row: box(".v2-row"),
+      record: box(".doc-chat__chat-record"),
+      topic: box(".doc-chat__chat-topic"),
+      time: box("time"),
+      menu: box(".doc-chat__row-menu svg"),
+    };
+  });
+  const centerY = ({ top, height }: { top: number; height: number }) => top + height / 2;
+  assert.ok(labels.record.bottom <= labels.topic.top && labels.topic.right > labels.time.right, JSON.stringify(labels));
+  assert.ok(labels.topic.right >= labels.menu.left, "the topic spans the menu column");
+  assert.ok(Math.abs(labels.record.left - labels.topic.left) <= 0.5);
+  assert.ok(Math.abs(centerY(labels.record) - centerY(labels.time)) <= 0.5);
+  assert.ok(Math.abs(centerY(labels.record) - centerY(labels.menu)) <= 2);
+  assert.ok(labels.row.height <= 56);
+  assert.ok(await topicLabel.evaluate((node) => node.scrollHeight <= node.clientHeight));
+  const plain = page.locator(".doc-chat__chat-name").filter({ hasText: plainTitle });
+  const clamp = await plain.evaluate((node) => {
+    const style = getComputedStyle(node);
+    return {
+      lines: style.webkitLineClamp,
+      exactlyTwoLines: Math.abs(node.clientHeight - 2 * parseFloat(style.lineHeight)) <= 0.5,
+      clipped: node.scrollHeight > node.clientHeight,
+    };
+  });
+  assert.deepEqual(clamp, { lines: "2", exactlyTwoLines: true, clipped: true });
+  await expect(page.locator(".doc-chat__answer > ul")).toHaveCSS("list-style-type", "disc");
+  const edit = page.getByRole("button", { name: "Edit from here" });
+  const delta = await edit.evaluate((button) => {
+    const question = button.parentElement?.querySelector(".doc-chat__question");
+    if (!question) throw Error("Missing the question");
+    const text = document.createRange();
+    text.selectNodeContents(button);
+    return text.getBoundingClientRect().right - question.getBoundingClientRect().right;
+  });
+  assert.ok(Math.abs(delta) <= 0.5, `the edit label meets the question edge: ${delta}px`);
+});
+
 for (const path of ["list", "detail"] as const) {
   test(`A malformed 200 from the Doc chat ${path} offers a load retry`, async (t) => {
     let malformed = true;

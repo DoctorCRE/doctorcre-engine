@@ -149,6 +149,18 @@ test("Leads at 1280x640 anchors every card's owner on its last row", async (t) =
       };
     }),
   );
+  const avatar = page.locator(".lead-card .lead-unclaimed").first();
+  await expect(avatar).toHaveAttribute("title", "Unclaimed");
+  await expect(avatar).toHaveText("Unclaimed");
+  await expect(avatar).toHaveCSS("outline-style", "dashed");
+  assert.deepEqual(await avatar.evaluate((tag) => [tag.clientWidth, tag.clientHeight]), [20, 20]);
+  const lane = page.locator('.stage-column[data-stage="new"]');
+  const cue = () => lane.evaluate((node) => getComputedStyle(node, "::after").display);
+  await expect.poll(cue).toBe("block");
+  await lane.evaluate((node) => {
+    node.scrollTop = node.scrollHeight;
+  });
+  await expect.poll(cue).toBe("none");
   assert.ok(cards.some((card) => card.claim) && cards.some((card) => !card.claim), JSON.stringify(cards));
   assert.ok(
     cards.some((card) => card.tags),

@@ -159,6 +159,11 @@
 .invoice-tabs { gap: 2px; padding: 2px; border-radius: var(--radius-2); background-color: var(--fill); }
 .invoice-tabs > .v2-tab { border-radius: var(--radius-1); }
 .invoice-tabs > .v2-tab[aria-pressed="true"] { background-color: var(--bg-thumb); }
+@media (min-width: 761px) and (pointer: fine) {
+  .invoice-scope .v2-tab { min-block-size: 24px; line-height: var(--leading-body); border-radius: var(--radius-1); }
+  .invoice-scope .v2-tab[aria-pressed="true"] { background-color: var(--bg-thumb); }
+  .invoice-header-actions > .invoice-tabs > .v2-tab { padding-inline: var(--space-2); }
+}
 @media (min-width: 761px) and (pointer: fine), (min-width: 1024px) {
   .invoices-page:has(#invoicePaneHost > #invoiceDetail.v2-pane:not(.v2-sheet)) #invoiceCount {
     margin-inline-end: calc(var(--space-5) - var(--space-4) + 400px);
@@ -310,10 +315,9 @@
 }
 
 @media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
-  /* The sheet fills the screen above the tab bar; its status line keeps 8px of air above the bar. */
   .invoices-page #appLayout > #appSheet:has(.invoice-controls) {
     min-block-size: calc(100dvh - var(--layout-bottom));
-    grid-template-rows: 52px auto minmax(0, 1fr) 32px;
+    grid-template-rows: 52px auto minmax(0, 1fr) auto;
   }
   .invoices-page #appStatusLine { padding-block-end: var(--space-2); }
   .invoices-page #appShell .app-shell-tools { flex-direction: row; }

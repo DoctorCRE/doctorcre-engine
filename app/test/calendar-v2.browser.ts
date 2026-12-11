@@ -359,6 +359,27 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
     }
   });
 
+  await t.test("the docked pane reveals a different day and respects reduced motion", async (t) => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "no-preference" });
+    t.after(() => page.close());
+    await openCalendar(page, server, "/calendar?view=month&d=2026-12-03");
+    const day = (date: string) =>
+      cellOf(page, date)
+        .locator(".cal-day-open")
+        .evaluate((button: HTMLButtonElement) => {
+          button.click();
+          return document
+            .querySelector("#dayPanel")
+            ?.getAnimations({ subtree: true })
+            .map((animation) => animation.effect?.getTiming().duration);
+        });
+    assert.deepEqual(await day("2026-12-03"), []);
+    assert.deepEqual(await day("2026-12-22"), [140, 140]);
+    assert.deepEqual(await day("2026-12-22"), []);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    assert.deepEqual(await day("2026-12-23"), []);
+  });
+
   await t.test("out-of-month day numbers are readable on the light app background", async (t) => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
     t.after(() => page.close());

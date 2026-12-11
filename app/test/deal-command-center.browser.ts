@@ -690,6 +690,13 @@ test("the deal header's tabs, facts and signing date never overlap, with all six
           return pairs;
         });
         assert.deepEqual(overlap, []);
+        assert.deepEqual(
+          await page.locator(".workspace-facts").evaluate((facts) => {
+            const divider = getComputedStyle(facts, "::before");
+            return [divider.inlineSize, divider.blockSize];
+          }),
+          ["1px", "16px"],
+        );
         if (dealId === separateClientDeal) {
           const signing = page.locator("#workspaceSigning .deal-plan-signing-link");
           await expect(signing).toHaveText("Lease signing expected Feb 15, 2027");
