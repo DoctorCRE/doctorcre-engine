@@ -99,16 +99,15 @@ leadManagementJobs.get("/lead-radar/email-checks/pending", async (c) => {
 	const { rows } = await nextTransaction(writer, "job", (tx) =>
 		sql<{ email: string }>`
 		select distinct btrim(${sourceEmail}) as email from candidate c
-		where c.status = 'unreviewed' and btrim(${sourceEmail}) ~ '^[^@[:space:]]+@[^@[:space:]]+\\.[a-z]{2,}$'
+		where c.status = 'unreviewed' and btrim(${sourceEmail}) like '%@%'
+			and btrim(${sourceEmail}) !~ '[[:space:]]'
 			and not exists (select from candidate_email_check e where e.email = btrim(${sourceEmail})
 				and e.status <> 'unverified')
 		order by email limit ${limit.data}
 	`.execute(tx),
 	);
 	return c.json({
-		emails: rows.flatMap(({ email }) =>
-			z.email().safeParse(email).success ? [email] : [],
-		),
+		emails: rows.map(({ email }) => email),
 	});
 });
 

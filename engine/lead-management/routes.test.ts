@@ -228,6 +228,28 @@ test("outreach approves eligible copy, gates jobs, promotes replies and pauses o
 	`,
 		[[...examples, "worked"]],
 	);
+	const malformed = (
+		await db.query<{ id: string }>(
+			`insert into candidate (source, source_key, source_row, name, qualification)
+			values ('fixture-pool', 'bad-syntax', '{"email":"bad..syntax@example.test","play_category":"associate","vertical":"dental"}'::jsonb,
+				'Example Bad Syntax', 'Associate') returning id`,
+		)
+	).rows[0];
+	assert.ok(malformed);
+	const malformedEnroll = await expectJson<{
+		excluded: { candidate_id: string; reason: string }[];
+		previews: unknown[];
+	}>(
+		await partner("/campaigns/enroll", {
+			sequence_id: sequence,
+			candidate_ids: [malformed.id],
+		}),
+	);
+	assert.deepEqual(malformedEnroll.excluded, [
+		{ candidate_id: malformed.id, reason: "invalid" },
+	]);
+	assert.equal(malformedEnroll.previews.length, 0);
+
 	const draft = await expectJson<{
 		batch_id: string;
 		excluded: { reason: string }[];
@@ -294,17 +316,20 @@ test("outreach approves eligible copy, gates jobs, promotes replies and pauses o
 	await expectJson(await partner("/outreach/control", { paused: false }));
 	assert.equal((await due()).sends.length, 3);
 
+	let offsetChecked = false;
 	for (const send of (
 		await db.query<{ id: string; body_sha256: string }>(
 			"select id, body_sha256 from lead_outreach_send where step_order = 1",
 		)
 	).rows) {
+		const iso = new Date(Date.now() - 2000).toISOString();
 		const receipt = {
 			status: "sent",
 			body_sha256: send.body_sha256,
 			sent_item_id: `example-${send.id}`,
-			sent_at: new Date(Date.now() - 2000).toISOString(),
+			sent_at: offsetChecked ? iso : iso.replace(/Z$/, "+00:00"),
 		};
+		offsetChecked = true;
 		await expectJson(
 			await job(`/lead-outreach/sends/${send.id}/receipt`, receipt),
 		);

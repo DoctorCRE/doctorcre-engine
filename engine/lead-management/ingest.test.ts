@@ -177,4 +177,104 @@ test("ingest serializes replay, preserves decisions and provenance, and suppress
 		sources.sources.find(({ id }) => id === "nppes-weekly")?.items_last_run,
 		3,
 	);
+
+	// F02 + F03 regression: cross-source CoStar dedupe & malformed email syntax check persistence.
+	await database.db.query(`
+		insert into candidate (source, source_key, source_row, name, qualification, estimated_lease_on, lease_estimate_source)
+		values
+			('fixture-pool', 'fx-lease', '{"address":"100 Example Way","phone":"850-555-0199","county":"Escambia"}'::jsonb,
+				'Example Family Clinic', 'Lease renewal', '2027-03-01', 'Fixture'),
+			('fixture-pool', 'fx-typo', '{"email":"kim..typo@example.test","segment":"ASSOCIATE — DENTAL"}'::jsonb,
+				'Example Typo DDS', 'Associate', null, null);
+	`);
+	const deduped = await post("ingest", {
+		schema_version: LEAD_RADAR_INGEST_VERSION,
+		run_key: "00000000-0000-4000-8000-000000002707",
+		source_id: "costar-lease-csv",
+		started_at: "2026-12-11T11:00:00Z",
+		finished_at: "2026-12-11T11:01:00Z",
+		items: [
+			{
+				source_key: "costar:example-family-clinic|100-example-way",
+				source_row: {
+					address: "100 Example Way",
+					phone: "850-555-0199",
+					county: null,
+				},
+				name: "Example Family Clinic",
+				qualification: "T1 lease event",
+				estimated_lease_on: "2027-03-01",
+				lease_estimate_source: "CoStar lease-event estimate, month precision",
+				signals: [
+					{
+						signal_kind: "lease_event",
+						signal_date: "2027-03-01",
+						summary: "Lease expires about 2027-03",
+						source_url: null,
+						payload: {},
+					},
+				],
+			},
+		],
+	});
+	assert.equal(deduped.status, 200, await deduped.clone().text());
+	assert.deepEqual(
+		await deduped.json<{
+			items_new: number;
+			items_updated: number;
+			signals_added: number;
+		}>(),
+		{
+			run_id: (
+				await database.db.query<{ id: string }>(
+					"select id from lead_radar_run where run_key = '00000000-0000-4000-8000-000000002707'",
+				)
+			).rows[0]?.id,
+			items_new: 0,
+			items_updated: 1,
+			signals_added: 1,
+			replayed: false,
+		},
+	);
+	assert.equal(
+		(
+			await database.db.query<{ count: number }>(
+				"select count(*)::int as count from candidate where name = 'Example Family Clinic'",
+			)
+		).rows[0]?.count,
+		1,
+	);
+	assert.deepEqual(await (await get("email-checks/pending?limit=50")).json(), {
+		emails: ["kim..typo@example.test"],
+	});
+	const invalidSaved = await post("email-checks", {
+		checks: [
+			{
+				email: "kim..typo@example.test",
+				status: "invalid",
+				provider: "local-mx",
+				checked_at: "2026-12-11T11:02:00+00:00",
+				mx_host: null,
+				reason: "syntax",
+			},
+		],
+	});
+	assert.equal(invalidSaved.status, 200, await invalidSaved.clone().text());
+	assert.equal(
+		(
+			await post("email-checks", {
+				checks: [
+					{
+						email: "kim..typo@example.test",
+						status: "verified",
+						provider: "example",
+						checked_at: "2026-12-11T11:03:00Z",
+						mx_host: null,
+						reason: null,
+					},
+				],
+			})
+		).status,
+		400,
+	);
 });

@@ -106,15 +106,69 @@ function captureRows(batch: LeadRadarIngest) {
 			row,
 			new Date(batch.finished_at),
 		);
-		const npi = candidateFields(row.source_row)("npi");
-		return { ...row, signals, email, phone: contactPhone(phone), npi };
+		const field = candidateFields(row.source_row);
+		const npi = field("npi");
+		const rawAddress = field(
+			"street_address",
+			"practice_address",
+			"property_address",
+			"address",
+		);
+		const address =
+			rawAddress && rawAddress.toLowerCase() !== email
+				? rawAddress.toLowerCase()
+				: null;
+		const normalizedPhone = contactPhone(phone);
+		const phoneDigits = normalizedPhone?.replace(/\D/g, "") || null;
+		return {
+			...row,
+			signals,
+			email,
+			phone: normalizedPhone,
+			phone_digits: phoneDigits,
+			address,
+			npi,
+		};
 	});
 }
 
 const inputRows = (rows: ReturnType<typeof captureRows>) => sql`
 	jsonb_to_recordset(${JSON.stringify(rows)}::jsonb)
 	as i(source_key text, source_row jsonb, name text, qualification text,
-		estimated_lease_on date, lease_estimate_source text, email text, phone text, npi text, signals jsonb)`;
+		estimated_lease_on date, lease_estimate_source text, email text, phone text,
+		phone_digits text, address text, npi text, signals jsonb)`;
+
+const existingAddress = sql`lower(btrim(coalesce(
+	c.source_row->>'street_address',
+	c.source_row->>'practice_address',
+	c.source_row->>'property_address',
+	c.source_row->>'address',
+	''
+)))`;
+
+const existingPhoneDigits = sql`regexp_replace(coalesce(
+	c.source_row->>'phone',
+	c.source_row->>'contact_phone',
+	c.source_row->>'tenant_phone',
+	c.source_row#>>'{pool,phone}',
+	''
+), '\\D', '', 'g')`;
+
+const candidateMatch = (sourceId: string) => sql`
+	select c.id as existing_id, (c.source = ${sourceId}) as same_source
+	from candidate c
+	where (c.source = ${sourceId} and c.source_key = i.source_key)
+		or (
+			lower(btrim(c.name)) = lower(btrim(i.name))
+			and (
+				(i.address is not null and i.address <> '' and ${existingAddress} = i.address)
+				or (i.estimated_lease_on is not null and c.estimated_lease_on = i.estimated_lease_on)
+				or (i.phone_digits is not null and length(i.phone_digits) >= 10
+					and right(${existingPhoneDigits}, 10) = right(i.phone_digits, 10))
+			)
+		)
+	order by (c.source = ${sourceId}) desc, c.created_at asc, c.id asc
+	limit 1`;
 
 export async function ingestLeadRadar(
 	tx: Transaction<DB>,
@@ -150,7 +204,8 @@ export async function ingestLeadRadar(
 	const counts = (
 		await sql<Pick<Run, "items_new" | "items_updated">>`
 		with facts as (
-			select i.*, match.match_reason as reason from ${inputRows(rows)}
+			select i.*, match.match_reason as reason, dup.existing_id, dup.same_source
+			from ${inputRows(rows)}
 			cross join lateral (
 				with matched as (
 					select party_id from party_email where address = i.email
@@ -162,20 +217,25 @@ export async function ingestLeadRadar(
 					when exists (select from matched) then 'existing_party'
 				end as match_reason
 			) match
+			left join lateral (${candidateMatch(batch.source_id)}) dup on true
 		), inserted as (
 			insert into candidate (source, source_key, source_row, name, qualification,
 				estimated_lease_on, lease_estimate_source, status, reason)
 			select ${batch.source_id}, source_key, source_row, name, qualification,
 				estimated_lease_on, lease_estimate_source, case when reason is null then 'unreviewed' else 'suppressed' end, reason
-			from facts order by source_key
+			from facts where existing_id is null order by source_key
 			on conflict (source, source_key) do nothing
 			returning source_key
 		), updated as (
-			update candidate c set source_row = f.source_row, name = f.name, qualification = f.qualification,
-				estimated_lease_on = f.estimated_lease_on, lease_estimate_source = f.lease_estimate_source,
-				status = case when f.reason is null then 'unreviewed' else 'suppressed' end, reason = f.reason
-			from facts f where c.source = ${batch.source_id} and c.source_key = f.source_key and c.status = 'unreviewed'
-			and not exists (select from inserted i where i.source_key = f.source_key)
+			update candidate c set
+				source_row = case when f.same_source then f.source_row else c.source_row || jsonb_strip_nulls(f.source_row) end,
+				name = case when f.same_source then f.name else c.name end,
+				qualification = case when f.same_source then f.qualification else c.qualification end,
+				estimated_lease_on = coalesce(f.estimated_lease_on, c.estimated_lease_on),
+				lease_estimate_source = coalesce(f.lease_estimate_source, c.lease_estimate_source),
+				status = case when f.reason is null then 'unreviewed' else 'suppressed' end,
+				reason = f.reason
+			from facts f where c.id = f.existing_id and c.status = 'unreviewed'
 			returning c.id
 		)
 		select (select count(*)::int from inserted) as items_new,
@@ -184,8 +244,9 @@ export async function ingestLeadRadar(
 	).rows[0];
 	const signals = await sql`
 		insert into candidate_signal (candidate_id, source_id, signal_kind, signal_date, summary, source_url, payload)
-		select c.id, c.source, s.signal_kind, s.signal_date, s.summary, s.source_url, s.payload
-		from ${inputRows(rows)} join candidate c on c.source = ${batch.source_id} and c.source_key = i.source_key
+		select target.existing_id, ${batch.source_id}, s.signal_kind, s.signal_date, s.summary, s.source_url, s.payload
+		from ${inputRows(rows)}
+		join lateral (${candidateMatch(batch.source_id)}) target on true
 		cross join lateral jsonb_to_recordset(i.signals)
 			as s(signal_kind text, signal_date date, summary text, source_url text, payload jsonb)
 		on conflict do nothing
@@ -210,14 +271,25 @@ export async function ingestLeadRadar(
 	return { ...result, replayed: false };
 }
 
-const emailCheck = z.strictObject({
-	email: z.string().trim().toLowerCase().pipe(z.email()),
-	status: emailCheckStatusSchema,
-	provider: z.string().trim().min(1),
-	checked_at: z.iso.datetime(),
-	mx_host: z.string().nullable().optional(),
-	reason: z.string().nullable().optional(),
-});
+const emailCheck = z
+	.strictObject({
+		email: z
+			.string()
+			.trim()
+			.toLowerCase()
+			.min(1)
+			.max(320)
+			.refine((value) => !/[\s\0]/.test(value)),
+		status: emailCheckStatusSchema,
+		provider: z.string().trim().min(1),
+		checked_at: z.iso.datetime({ offset: true }),
+		mx_host: z.string().nullable().optional(),
+		reason: z.string().nullable().optional(),
+	})
+	.refine(
+		({ email, status }) =>
+			status === "invalid" || z.email().safeParse(email).success,
+	);
 export const emailChecksSchema = z.strictObject({
 	checks: z.array(emailCheck).max(LEAD_RADAR_BATCH_LIMIT),
 });

@@ -371,10 +371,9 @@ type Prospect = Pick<
 type Recipient = Prospect & { recipient_email: string };
 
 function prospectEmail(row: Prospect) {
-	return (
-		z.email().safeParse(row.recipient_email?.trim().toLowerCase()).data ??
-		classifyCandidate(row, new Date()).email
-	);
+	const raw = row.recipient_email?.trim().toLowerCase();
+	if (raw?.includes("@")) return raw;
+	return classifyCandidate(row, new Date()).email;
 }
 
 type RecipientCheck = {
@@ -510,6 +509,7 @@ function exclusionReason(
 	if (row.status !== "unreviewed" && row.status !== "promoted")
 		return "candidate_already_reviewed";
 	if (!row.recipient_email) return "email_missing";
+	if (!z.email().safeParse(row.recipient_email).success) return "invalid";
 	if (seen.has(row.recipient_email)) return "duplicate_email";
 	return ineligible(checks.get(row.recipient_email), allowMx);
 }
@@ -854,7 +854,7 @@ export const receiptSchema = z.discriminatedUnion("status", [
 	z.strictObject({
 		status: z.literal("sent"),
 		sent_item_id: storedText,
-		sent_at: z.iso.datetime(),
+		sent_at: z.iso.datetime({ offset: true }),
 		body_sha256: sha256Schema,
 	}),
 	z.strictObject({
