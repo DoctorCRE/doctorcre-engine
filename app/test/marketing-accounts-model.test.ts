@@ -10,6 +10,8 @@ import {
   signInNotice,
 } from "../src/ui/marketing-accounts-model.ts";
 
+import { syncNoticeFor } from "../src/ui/marketing-view.ts";
+
 const id = (sequence: number) => `00000000-0000-4000-8000-${String(sequence).padStart(12, "0")}`;
 const partnerA = { id: id(91), kind: "person" as const };
 const partnerB = { id: id(92), kind: "person" as const };
@@ -138,4 +140,28 @@ test("the band shows one warning: broken accounts, then LinkedIn sign-in, then a
     ].map((shown) => shown?.short),
     ["Sign-in needed", "LinkedIn sync needs sign-in", "Sync stopped", "Sync stopped"],
   );
+});
+
+test("all LinkedIn failure reasons keep the sync stopped band warning", () => {
+  const owner = { id: "partner", slug: "partner", name: "Example", is_self: true };
+  for (const error of ["chrome_js_disabled", "chrome_unavailable", "chrome_timeout", "page_changed"]) {
+    const syncNotice = syncNoticeFor({
+      syncs: [
+        {
+          source: "linkedin_chrome",
+          run_on: "2026-12-02",
+          finished_at: "2026-12-02T12:00:00Z",
+          outcome: "failed",
+          owner,
+          error,
+        },
+      ],
+      partners: [owner],
+      view: { kind: "mine" },
+    });
+    assert.deepEqual(connectionWarning({ accounts: [], now, syncNotice, stale: [] }), {
+      label: "LinkedIn sync stopped",
+      short: "Sync stopped",
+    });
+  }
 });

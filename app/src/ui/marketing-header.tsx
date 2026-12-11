@@ -23,7 +23,7 @@ import {
 } from "./marketing-view.ts";
 
 /** What a stats pull's last run means for the partner, in the words of the source it pulls from. */
-export function syncBadge(source: Sync["source"], outcome: string | undefined): Badge {
+export function syncBadge(source: Sync["source"], outcome: string | undefined, error?: string | null): Badge {
   const linkedin = source === "linkedin_chrome";
   switch (outcome) {
     case "ok":
@@ -33,6 +33,9 @@ export function syncBadge(source: Sync["source"], outcome: string | undefined): 
     case "needs_sign_in":
       return { tone: "warn", label: linkedin ? "Needs sign-in on office Mac" : "Needs Meta sign-in" };
     case "failed":
+      if (linkedin && error === "chrome_js_disabled") return { tone: "warn", label: "Chrome setting off" };
+      if (linkedin && error === "chrome_unavailable") return { tone: "danger", label: "Chrome unavailable" };
+      if (linkedin && error === "chrome_timeout") return { tone: "danger", label: "Chrome timed out" };
       return { tone: "danger", label: linkedin ? "LinkedIn layout changed" : "Stats pull failed" };
     default:
       return { tone: "quiet", label: "No stats pulled yet" };
@@ -63,13 +66,24 @@ export function SyncNotice({
   const owner = view.kind === "owner" ? partners.find(({ id }) => id === view.id) : undefined;
   const ownerId = owner?.id ?? partners.find((partner) => partner.is_self)?.id ?? null;
   const sync = syncFor({ syncs, source: "linkedin_chrome", ownerId });
+  let message: string;
+  if (notice === "needs_sign_in") {
+    message = owner
+      ? `${owner.name}'s LinkedIn sync needs a sign-in on the office Mac.`
+      : "Sign in to LinkedIn in Chrome on the office Mac so your day-7 numbers keep syncing.";
+  } else if (sync?.error === "chrome_js_disabled") {
+    message = owner
+      ? `${owner.name}'s LinkedIn sync needs Chrome's Allow JavaScript from Apple Events setting turned on on the office Mac.`
+      : "Turn on View → Developer → Allow JavaScript from Apple Events in Chrome on the office Mac so your day-7 numbers keep syncing.";
+  } else if (sync?.error === "chrome_unavailable" || sync?.error === "chrome_timeout") {
+    const reason = sync.error === "chrome_timeout" ? "timed out" : "wasn't available";
+    message = `Chrome ${reason} on the office Mac, so ${owner ? `${owner.name}'s` : "your"} LinkedIn stats pull stopped.`;
+  } else {
+    message = `LinkedIn changed its layout, so ${owner ? `${owner.name}'s` : "the"} LinkedIn stats pull stopped (${words(sync?.error).toLowerCase()}).`;
+  }
   return (
     <p className="marketing-notice" role="status">
-      {notice === "needs_sign_in"
-        ? owner
-          ? `${owner.name}'s LinkedIn sync needs a sign-in on the office Mac.`
-          : "Sign in to LinkedIn in Chrome on the office Mac so your day-7 numbers keep syncing."
-        : `LinkedIn changed its layout, so ${owner ? `${owner.name}'s` : "the"} LinkedIn stats pull stopped (${words(sync?.error).toLowerCase()}).`}
+      {message}
     </p>
   );
 }
@@ -97,7 +111,7 @@ export function WeekSummary({
   const ownerId = view.kind === "owner" ? view.id : (partners.find((partner) => partner.is_self)?.id ?? null);
   const sync =
     syncs.state === "ready" && ownerId ? syncFor({ syncs: syncs.data, source: "linkedin_chrome", ownerId }) : null;
-  const linkedinBadge = syncs.state === "ready" ? syncBadge("linkedin_chrome", sync?.outcome) : undefined;
+  const linkedinBadge = syncs.state === "ready" ? syncBadge("linkedin_chrome", sync?.outcome, sync?.error) : undefined;
   return (
     <section className="v2-pane marketing-summary" aria-label="This week">
       <div className="v2-pane-body">
@@ -196,7 +210,10 @@ export function TeamSnapshot({
           </thead>
           <tbody>
             {rows.map((row) => {
-              const badge = row.linkedin_sync === null ? null : syncBadge("linkedin_chrome", row.linkedin_sync);
+              const badge =
+                row.linkedin_sync === null
+                  ? null
+                  : syncBadge("linkedin_chrome", row.linkedin_sync, row.linkedin_sync_error);
               const cells = [
                 String(row.awaiting_approval),
                 String(row.approved),
