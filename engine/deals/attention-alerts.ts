@@ -31,6 +31,25 @@ type AttentionAlertSweep = {
 	cleared: number;
 };
 
+const priorReasons = new Map<string, string>([
+	["A next step is late.", "Late step"],
+	[
+		"A critical date is within 7 days or past and not done.",
+		"Date due within 7d",
+	],
+	["This deal has no next step and no suggestion.", "No next step"],
+	[
+		"A client or broker email has had no answer for 2 working days.",
+		"Email unanswered · 2d",
+	],
+	["A suggestion has waited 2 days.", "Suggestion waiting 2d"],
+	["Nothing has happened for 14 days.", "Quiet 14d"],
+]);
+
+function canonicalReason(reason: string | null): string | null {
+	return reason === null ? null : (priorReasons.get(reason) ?? reason);
+}
+
 async function quietHolds(
 	tx: Transaction<DB>,
 	ownerIds: string[],
@@ -145,7 +164,7 @@ export async function sweepDealAttentionAlerts(
 	for (const row of initial) {
 		if (
 			row.reason === null ||
-			row.prior_reason !== row.reason ||
+			canonicalReason(row.prior_reason) !== row.reason ||
 			row.prior_owner !== row.owner_user_id
 		)
 			actionIds.add(row.deal_id);
@@ -169,7 +188,7 @@ export async function sweepDealAttentionAlerts(
 			if (row.reason === null) {
 				clearedIds.push(row.deal_id);
 			} else if (
-				row.prior_reason === row.reason &&
+				canonicalReason(row.prior_reason) === row.reason &&
 				row.prior_owner === row.owner_user_id
 			) {
 				unchanged += 1;
