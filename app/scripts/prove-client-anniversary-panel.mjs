@@ -75,7 +75,7 @@ export async function prove({origin,expectedCommit,cdpUrl,timeoutMs=30000}) {
       assert.equal(await row.locator('a').nth(1).getAttribute('href'),`/deals?deal=${encodeURIComponent(r.deal_id)}`);
     }
     assert.equal(text.includes('More anniversary rows exist'),snapshot.next_offset!==null);
-    if(snapshot.state==='empty')assert.ok(text.includes('No closing anniversaries in this slice.'));
+    if(snapshot.state==='empty')assert.ok(text.includes('None in the first 20.'));
     const after=await bounded(release());
     if(after.source_commit!==before.source_commit)throw insufficient('Release changed during observation');
     return {status:'passed',state:snapshot.state,rows:snapshot.rows.length,source_commit:before.source_commit};

@@ -6378,18 +6378,6 @@ function DocChat() {
       ? initialQuestion
       : initialTurn && turns.find((turn) => turn.id === initialTurn)?.id;
   useLayoutEffect(() => {
-    const pane = conversationPane.current;
-    if (!ready || linkedTurn || !pane) return;
-    const latest = pane.querySelector(".doc-chat__turns > li:last-child");
-    if (!latest) return;
-    const paneRect = pane.getBoundingClientRect();
-    const latestRect = latest.getBoundingClientRect();
-    const offset = latestRect.top - paneRect.top;
-    if (latestRect.height <= paneRect.height && offset < 0) {
-      pane.scrollBy({ top: offset - parseFloat(getComputedStyle(pane).scrollPaddingBlockStart) });
-    }
-  }, [ready, linkedTurn]);
-  useLayoutEffect(() => {
     if (!ready || !linkedTurn || openedLinkedTurn.current) return;
     const target = linkedTurnElement.current;
     if (!target) return;

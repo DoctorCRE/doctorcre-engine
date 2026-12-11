@@ -509,12 +509,13 @@ export function mountRelationshipNetwork({
     if (trigger) opener = { element: trigger, surface: trigger.closest("[data-relationship-surface]")?.id, node: trigger.dataset.node };
     address();
     if (phone.matches || trigger) paneOpen = true;
-    const drawn = [...$("networkCanvas").querySelectorAll("[data-node]")].some((node) => node.dataset.node === id);
+    const drawn = [...$("networkCanvas").querySelectorAll("[data-node]")].find((node) => node.dataset.node === id);
+    const before = drawn?.querySelector(".rel-node-card").getBoundingClientRect();
     if (paneOpen) showDetail();
     if (view === "map" && mapNetwork().nodes.some((node) => node.id === id)) {
       if (!drawn) positions.clear();
       zoom = 1;
-      render();
+      render(before);
     } else {
       highlight();
       paintChrome();
@@ -583,7 +584,7 @@ export function mountRelationshipNetwork({
     const hood = cardBounds(near);
     const currentScale = drawing.getScreenCTM().a;
     const scale = Math.max(MIN_ZOOM, Math.min(
-      currentScale,
+      Math.max(1, currentScale),
       currentScale * (canvasWidth - 2 * FRAME_INSET) / Math.max(1, hood.right - hood.left),
       currentScale * (canvasHeight - 2 * FRAME_INSET) / Math.max(1, hood.bottom - hood.top),
     ));
@@ -605,7 +606,6 @@ export function mountRelationshipNetwork({
     canvas.scrollLeft += x - (frame.left + canvas.clientWidth / 2);
     canvas.scrollTop += y - (frame.top + canvas.clientHeight / 2);
     if (!before || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    // One animation carries the map from where the record was to where it settles; nothing moves after it ends.
     const after = selected.getBoundingClientRect();
     if (!(before.width > 0 && after.width > 0)) return;
     const box = panSpace.getBoundingClientRect();
@@ -617,7 +617,7 @@ export function mountRelationshipNetwork({
       { transformOrigin: origin, transform: "none" },
     ], { duration: parseFloat(style.getPropertyValue("--duration-panel")), easing: style.getPropertyValue("--ease-out").trim() });
   };
-  const drawGraph = (key, computed) => {
+  const drawGraph = ({ key, computed, before } = {}) => {
     const canvas = $("networkCanvas");
     if (disposed || !snapshot || !canvas?.isConnected) return;
     const type = typeScale(document);
@@ -634,8 +634,6 @@ export function mountRelationshipNetwork({
     drawnWidth = canvas.clientWidth;
     drawnHeight = canvas.clientHeight;
     const elk = computed ?? (view === "map" ? requestElkLayout(layoutKey, paneWidth, paneHeight, graph, type) : drawn.layout);
-    // While the layout for a new size is worked out, the drawn map stays, so it moves once, when the layout lands.
-    if (view === "map" && !computed && elkInFlight === layoutKey && canvas.querySelector('svg[data-layout="layered"]')) return;
     const heights = cardHeights(graph.nodes, type);
     const cardHeight = Math.max(NODE_HEIGHT, ...heights.values());
     const height = elk
@@ -648,7 +646,7 @@ export function mountRelationshipNetwork({
     const drawing = nodes.length
       ? buildGraphDrawing({ width, height, canvasWidth, canvasHeight, layout: elk ? drawn.name : "grid", zoom, lines, nodes, svg })
       : null;
-    const before = [...canvas.querySelectorAll(".rel-node")].find((node) => node.dataset.node === focus)?.querySelector(".rel-node-card")?.getBoundingClientRect();
+    before ??= canvas.querySelector(".is-selected > .rel-node-card")?.getBoundingClientRect();
     canvas.replaceChildren(drawing || empty(drawn.empty));
     $("networkSummary").textContent = drawn.summary;
     $("networkMore").hidden = !(view === "map" && graph.edges.length > 0 && graph.nodes.length < graph.total);
@@ -674,7 +672,7 @@ export function mountRelationshipNetwork({
         elkInFlight = "";
         if (view === "map") {
           const restore = preserveRelationshipFocus(document.activeElement);
-          drawGraph(key, computed);
+          drawGraph({ key, computed });
           restore();
         }
       }
@@ -758,7 +756,7 @@ export function mountRelationshipNetwork({
     toggle.setAttribute("aria-expanded", String(detail.open));
     toggle.disabled = !snapshot || !focus;
   };
-  const paintNetwork = () => {
+  const paintNetwork = (before) => {
     paintChrome();
     if (!snapshot) {
       $("networkSummary").textContent = "";
@@ -776,18 +774,18 @@ export function mountRelationshipNetwork({
       paintChrome();
     }
     const filtered = filterNetwork(snapshot, currentFilters);
-    if (DRAWN_VIEWS.has(view)) drawGraph();
+    paintList(filtered);
+    paintReferrals(filtered);
+    if (DRAWN_VIEWS.has(view)) drawGraph({ before });
     else {
       $("networkCanvas").replaceChildren();
       $("networkSummary").textContent = `${filtered.nodes.length} ${filtered.nodes.length === 1 ? "record" : "records"}`;
+      highlight();
     }
-    paintList(filtered);
-    paintReferrals(filtered);
-    highlight();
   };
-  const render = () => {
+  const render = (before) => {
     const restoreFocus = preserveRelationshipFocus(document.activeElement);
-    paintNetwork();
+    paintNetwork(before);
     restoreFocus();
   };
   const paintOwners = () => {

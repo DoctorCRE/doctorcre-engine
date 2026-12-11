@@ -142,7 +142,7 @@ label.setting-row { cursor: pointer; }
   background-color: var(--bg-raised);
   box-shadow: inset 0 0 0 1px var(--ring);
 }
-.setting-switch:checked::before { border-color: transparent; background-color: var(--fg-1); }
+.setting-switch:checked::before { border-color: var(--fg-1); background-color: var(--fg-1); }
 .setting-switch:checked::after { background-color: var(--bg-raised); box-shadow: none; transform: translateX(calc(var(--switch-width) - var(--switch-height))); }
 .setting-switch:active::before { border-color: var(--ring-on-state); }
 /* The ring follows the drawn track, not the wider tap target around it. */

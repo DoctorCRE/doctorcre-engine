@@ -333,31 +333,50 @@ test("the selected card stays visible when the closed pane opens and the map sta
   const pane = page.locator("#networkPaneToggle");
   if ((await pane.getAttribute("aria-expanded")) === "true") await pane.click();
   assert.equal(await pane.getAttribute("aria-expanded"), "false");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
   const canvas = page.locator("#networkCanvas");
-  const visible = await canvas.evaluateHandle((canvas) => {
-    const starts: boolean[] = [];
-    const scrollTo = canvas.scrollTo.bind(canvas);
-    canvas.scrollTo = (...args: [options?: ScrollToOptions | undefined] | [x: number, y: number]) => {
-      const card = canvas.querySelector(".is-selected > .rel-node-card")?.getBoundingClientRect();
-      const frame = canvas.getBoundingClientRect();
-      starts.push(
-        Boolean(
-          card &&
-            card.left < frame.right &&
-            card.right > frame.left &&
-            card.top < frame.bottom &&
-            card.bottom > frame.top,
-        ),
+  const pan = await canvas.evaluateHandle((canvas) => {
+    const start = { x: canvas.scrollLeft, y: canvas.scrollTop };
+    const finished = new Promise<{ animated: boolean; scrolled: boolean; visible: boolean[] }>((resolve) => {
+      canvas.addEventListener(
+        "click",
+        () => {
+          const visible: boolean[] = [];
+          let animated = false;
+          const sample = () => {
+            const card = canvas.querySelector(".is-selected > .rel-node-card")?.getBoundingClientRect();
+            const frame = canvas.getBoundingClientRect();
+            visible.push(
+              Boolean(
+                card &&
+                  card.left < frame.right &&
+                  card.right > frame.left &&
+                  card.top < frame.bottom &&
+                  card.bottom > frame.top,
+              ),
+            );
+            const moving = Boolean(canvas.querySelector(".rel-pan-space")?.getAnimations().length);
+            animated ||= moving;
+            if (moving) requestAnimationFrame(sample);
+            else
+              resolve({ animated, scrolled: canvas.scrollLeft !== start.x || canvas.scrollTop !== start.y, visible });
+          };
+          sample();
+        },
+        { once: true },
       );
-      Reflect.apply(scrollTo, canvas, args);
-    };
-    return starts;
+    });
+    return { finished };
   });
   const map = canvas.locator('svg[data-layout="layered"]');
   await map.locator('[data-node="party:demo-lead"] > .rel-node-card').click();
   await map.locator('[data-node="party:demo-lead"].is-selected').waitFor();
-  const starts = await visible.jsonValue();
-  assert.ok(starts.length > 0 && starts.every(Boolean), JSON.stringify(starts));
+  const observation = await pan.evaluate(({ finished }) => finished);
+  assert.equal(await pane.getAttribute("aria-expanded"), "true");
+  assert.ok(
+    observation.animated && observation.scrolled && observation.visible.every(Boolean),
+    JSON.stringify(observation),
+  );
 });
 
 test("the desktop zoom track matches the owner control", async (t) => {
@@ -501,16 +520,19 @@ test("vendor cards on the map read as their type and city; clients stay Client",
   assert.equal(await page.locator("#networkDetail .v2-pane-eyebrow").textContent(), "Lender");
   await page.waitForFunction(() => {
     const canvas = document.getElementById("networkCanvas");
-    const selected = canvas?.querySelector(".rel-node.is-selected");
+    const selected = canvas?.querySelector('svg[data-layout="layered"] [data-node="party:demo-lender"].is-selected');
     if (!canvas || !selected) return false;
     const frame = canvas.getBoundingClientRect();
-    const card = selected.getBoundingClientRect();
+    const near = [...canvas.querySelectorAll(".is-near > .rel-node-card, .rel-edge.is-active")].map((node) =>
+      node.getBoundingClientRect(),
+    );
+    const left = Math.min(...near.map((box) => box.left));
+    const right = Math.max(...near.map((box) => box.right));
     return (
-      Math.abs((card.left + card.right - frame.left - frame.right) / 2) < 1 &&
-      [...canvas.querySelectorAll(".rel-node")].every((node) => {
-        const box = node.getBoundingClientRect();
-        return box.left >= frame.left && box.right <= frame.right && box.top >= frame.top && box.bottom <= frame.bottom;
-      })
+      Math.abs((left + right - frame.left - frame.right) / 2) <= 1 &&
+      left >= frame.left &&
+      right <= frame.right &&
+      near.every((box) => box.top >= frame.top && box.bottom <= frame.bottom)
     );
   });
 });

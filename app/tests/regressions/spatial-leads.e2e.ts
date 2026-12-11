@@ -394,7 +394,7 @@ for (const [theme, assist] of [
     expect(focus.measured, "the keyboard's rings were measured on real controls").toEqual(
       expect.arrayContaining([
         "Search leads focus ring",
-        "quietFilter focus ring",
+        "Needs attention, 6 focus ring",
         "Refresh leads focus ring",
         "lead focus ring",
       ]),
