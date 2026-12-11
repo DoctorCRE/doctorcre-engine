@@ -125,8 +125,10 @@ test("On a phone an anniversary's date sits on its own line outside both full-si
   const { page, panel } = await openLeases(t, 390, (route) => route.fulfill({ json: rows }));
   const row = panel.locator("tbody tr").first();
   await row.waitFor();
+  const clientLink = row.getByRole("link", { name: "Example Pediatric Dental", exact: true });
+  const dealLink = row.getByRole("link", { name: "Example clinic relocation", exact: true });
   const [client, deal, date] = await Promise.all(
-    ["td:nth-child(1) a", "td:nth-child(2) a", "td:nth-child(3)"].map((s) => row.locator(s).boundingBox()),
+    [clientLink, dealLink, row.locator("td:nth-child(3)")].map((locator) => locator.boundingBox()),
   );
   assert.ok(client && deal && date);
   for (const box of [client, deal]) assert.ok(box.width >= 44 && box.height >= 44, JSON.stringify(box));
@@ -140,8 +142,8 @@ test("On a phone an anniversary's date sits on its own line outside both full-si
     false,
     "the date is outside both links",
   );
-  for (const link of await row.getByRole("link").all()) {
-    assert.equal(await link.evaluate((a) => getComputedStyle(a).textDecorationLine), "none");
-  }
+  assert.equal(await clientLink.evaluate((a) => getComputedStyle(a).textDecorationLine), "none");
+  assert.equal(await dealLink.evaluate((a) => getComputedStyle(a).textDecorationLine), "underline");
+  assert.match(await dealLink.evaluate((a) => getComputedStyle(a, "::after").content), /›/u);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
 });

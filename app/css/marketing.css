@@ -228,6 +228,8 @@ body:has(.marketing-dock) .toast.v2-toast { right: calc(var(--pane-width, 400px)
 /* Leave room for the heading, preview controls, three caption lines and the pinned actions. */
 @media (min-width: 1024px) and (max-height: 760px) {
   .marketing-dock { --marketing-media: max(160px, 100vh - 464px); }
+  /* The caption is its own three-line window: it always stops on a whole line above the actions and scrolls for the rest. */
+  .marketing-dock .marketing-caption { max-block-size: 3lh; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
   .marketing-dock .marketing-slide img { max-block-size: var(--marketing-media); }
   .marketing-dock .marketing-slide iframe, .marketing-dock .marketing-video video { block-size: var(--marketing-media); }
   .marketing-dock .marketing-switcher { grid-template-columns: minmax(0, 1fr) auto; }

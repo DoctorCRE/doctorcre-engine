@@ -351,6 +351,9 @@ body:not([data-directory="vendors"]) #vendorTerritories { display: none; }
   .anniversary-table td:first-child a { padding-block: var(--space-3); }
   .anniversary-table td:nth-child(2) { grid-area: deal; }
   .anniversary-table td:nth-child(3) { grid-area: date; color: var(--fg-3); line-height: var(--line-height-small); white-space: nowrap; }
+  /* The deal is a second destination: primary ink and a quiet underline on its words, a chevron at the box's end. */
+  .anniversary-table td:nth-child(2) a { position: relative; padding-inline-end: var(--space-5); color: var(--fg-1); text-decoration: underline; text-decoration-color: var(--fg-3); text-decoration-thickness: 1px; text-underline-offset: 3px; }
+  .anniversary-table td:nth-child(2) a::after { content: "›" / ""; position: absolute; inset-block: 0; inset-inline-end: 0; display: grid; place-items: center; color: var(--fg-3); font-size: var(--font-size-body); }
 }
 
 @media (prefers-reduced-motion: reduce) {

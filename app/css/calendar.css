@@ -24,7 +24,7 @@
 }
 .cal-stepper > #calPrev { margin-inline-start: -6px; }
 .cal-header { flex: 1; gap: var(--space-3); }
-.cal-period { color: var(--fg-2); white-space: nowrap; }
+.cal-period { color: var(--fg-1); font-weight: var(--font-weight-medium); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .cal-count { color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); white-space: nowrap; }
 #calPaneToggle { margin-inline-start: auto; }
 #calNewMeeting { white-space: nowrap; }
@@ -134,7 +134,7 @@
 .cal-chip {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   block-size: var(--cal-chip);
   min-inline-size: 0;
   padding-inline: 6px;
@@ -150,12 +150,13 @@
 /* The chosen day's events lift onto the selected surface instead of greying on its tint. */
 .cal-day[aria-selected="true"] .cal-chip:not([data-kind="date"], [data-proposed="true"], [data-past="true"]) { background-color: var(--bg-thumb); box-shadow: inset 0 0 0 1px var(--line-1); }
 .cal-chip-label { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cal-chip:not([data-past="true"]) .cal-chip-label { font-weight: var(--font-weight-medium); }
 .cal-chip-time { flex: none; color: var(--fg-2); white-space: nowrap; }
 .cal-glyph { flex: none; inline-size: 6px; block-size: 6px; background-color: currentColor; clip-path: circle(50%); }
 .cal-glyph[data-kind="date"] { clip-path: polygon(50% 0, 100% 100%, 0 100%); }
 .cal-glyph[data-kind="tour"] { clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); }
 .cal-day-open[data-lines] .cal-chip { block-size: auto; min-block-size: var(--cal-chip); align-items: flex-start; padding-block: 1px; }
-.cal-day-open[data-lines] .cal-glyph { margin-block-start: 5px; }
+.cal-day-open[data-lines] .cal-glyph { margin-block-start: 6px; }
 .cal-day-open[data-lines] .cal-chip-label { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: normal; word-break: normal; hyphens: manual; }
 /* A word wider than its chip never splits: the title becomes one line cut at its end; pointing still shows it whole. */
 .cal-day-open[data-lines] .cal-chip[data-one-line] { align-items: center; }
@@ -243,8 +244,9 @@
 
 /* The pane and the sheet: the day's events in full. */
 .cal-day-entries { display: grid; gap: var(--space-4); }
-.cal-day-entry { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: var(--space-3); }
-.cal-day-entry .cal-agenda-time, .cal-day-entry > :first-child { font-variant-numeric: tabular-nums; color: var(--fg-2); }
+.cal-day-entry { display: grid; grid-template-columns: 64px minmax(0, 1fr); column-gap: var(--space-4); align-items: baseline; }
+.cal-day-entry > .cal-agenda-time { color: var(--fg-3); font-size: var(--font-size-small); font-variant-numeric: tabular-nums; text-align: end; white-space: nowrap; }
+#calUndatedList .cal-day-entry { grid-template-columns: minmax(0, 1fr); }
 .cal-day-entry h3 { margin: 0; font-size: var(--font-size-body); line-height: var(--line-height-body); font-weight: var(--font-weight-medium); overflow-wrap: anywhere; }
 .cal-day-entry[data-past="true"] h3 { color: var(--fg-2); }
 .cal-day-entry .v2-row-meta:empty { display: none; }

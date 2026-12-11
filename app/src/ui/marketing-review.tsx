@@ -831,18 +831,24 @@ export function Review({
             />
             <Changes before={post.text?.body ?? ""} after={editing.body} />
           </form>
-        ) : fold ? (
-          <>
-            <p className="marketing-caption">
-              {fold.shown}
-              <span className="marketing-fold-more">… more</span>
-            </p>
-            <p className="marketing-muted">
-              {platform} folds at {fold.limit} characters · {fold.hidden} hidden
-            </p>
-          </>
         ) : (
-          <p className="marketing-caption">{post.text?.body ?? "No text yet."}</p>
+          <>
+            <section
+              className="marketing-caption"
+              aria-label="Caption"
+              ref={(region) => {
+                if (region) region.tabIndex = 0;
+              }}
+            >
+              {fold?.shown ?? post.text?.body ?? "No text yet."}
+              {fold && <span className="marketing-fold-more">… more</span>}
+            </section>
+            {fold && (
+              <p className="marketing-muted">
+                {platform} folds at {fold.limit} characters · {fold.hidden} hidden
+              </p>
+            )}
+          </>
         )}
         {open && image && !editing && (
           <button
