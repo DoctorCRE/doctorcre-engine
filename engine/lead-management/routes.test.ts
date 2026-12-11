@@ -316,20 +316,18 @@ test("outreach approves eligible copy, gates jobs, promotes replies and pauses o
 	await expectJson(await partner("/outreach/control", { paused: false }));
 	assert.equal((await due()).sends.length, 3);
 
-	let offsetChecked = false;
-	for (const send of (
+	for (const [index, send] of (
 		await db.query<{ id: string; body_sha256: string }>(
 			"select id, body_sha256 from lead_outreach_send where step_order = 1",
 		)
-	).rows) {
+	).rows.entries()) {
 		const iso = new Date(Date.now() - 2000).toISOString();
 		const receipt = {
 			status: "sent",
 			body_sha256: send.body_sha256,
 			sent_item_id: `example-${send.id}`,
-			sent_at: offsetChecked ? iso : iso.replace(/Z$/, "+00:00"),
+			sent_at: index === 0 ? iso.replace(/Z$/, "+00:00") : iso,
 		};
-		offsetChecked = true;
 		await expectJson(
 			await job(`/lead-outreach/sends/${send.id}/receipt`, receipt),
 		);
