@@ -1,6 +1,6 @@
 \set ON_ERROR_STOP on
+set search_path = next, pg_temp;
 begin;
-set local search_path = next, pg_temp;
 set local engine.job = 'lead_outreach';
 set local engine.user_id = '';
 
@@ -110,15 +110,9 @@ alter table candidate
 	add column if not exists state text generated always as (candidate_state(source_row)) stored,
 	add column if not exists city text generated always as (candidate_city(source_row)) stored;
 
-create index if not exists candidate_reservoir_play on candidate (status, play_category, vertical);
-create index if not exists candidate_reservoir_channel on candidate (status, action_channel);
-create index if not exists candidate_reservoir_place on candidate (status, state, county);
-create index if not exists candidate_reservoir_lease on candidate (status, estimated_lease_on);
-create index if not exists candidate_npi on candidate ((coalesce(source_row->>'npi', source_row#>>'{pool,npi}')));
-drop index if exists candidate_status_segment, candidate_status_vertical;
-
-alter table lead_radar_source drop constraint lead_radar_source_cadence_check,
-	add constraint lead_radar_source_cadence_check check (cadence in ('daily', 'weekly', 'quarterly', 'manual'));
+alter table lead_radar_source drop constraint if exists lead_radar_source_cadence_check,
+	add constraint lead_radar_source_cadence_check check (cadence in ('daily', 'weekly', 'quarterly', 'manual')) not valid;
+alter table lead_radar_source validate constraint lead_radar_source_cadence_check;
 
 update lead_radar_source set enabled = true
 where id in ('pecos-quarterly', 'fl-doh-licensure') and not enabled;
@@ -166,10 +160,31 @@ begin
 	end loop;
 end $$;
 
-create unique index if not exists lead_sequence_enrollment_held_email
-	on lead_sequence_enrollment (recipient_email) where status in ('draft_batch', 'active');
-create unique index if not exists lead_sequence_enrollment_held_candidate
-	on lead_sequence_enrollment (candidate_id) where candidate_id is not null and status in ('draft_batch', 'active');
-drop index if exists lead_sequence_enrollment_active_email;
-
 commit;
+
+select format('drop index concurrently %s', indexrelid::regclass)
+from pg_index
+where not indisvalid and indexrelid in (
+	to_regclass('next.candidate_reservoir_play'),
+	to_regclass('next.candidate_reservoir_channel'),
+	to_regclass('next.candidate_reservoir_place'),
+	to_regclass('next.candidate_reservoir_lease'),
+	to_regclass('next.candidate_npi'),
+	to_regclass('next.lead_sequence_enrollment_held_email'),
+	to_regclass('next.lead_sequence_enrollment_held_candidate')
+)
+\gexec
+
+create index concurrently if not exists candidate_reservoir_play on candidate (status, play_category, vertical);
+create index concurrently if not exists candidate_reservoir_channel on candidate (status, action_channel);
+create index concurrently if not exists candidate_reservoir_place on candidate (status, state, county);
+create index concurrently if not exists candidate_reservoir_lease on candidate (status, estimated_lease_on);
+create index concurrently if not exists candidate_npi on candidate ((coalesce(source_row->>'npi', source_row#>>'{pool,npi}')));
+drop index concurrently if exists candidate_status_segment;
+drop index concurrently if exists candidate_status_vertical;
+
+create unique index concurrently if not exists lead_sequence_enrollment_held_email
+	on lead_sequence_enrollment (recipient_email) where status in ('draft_batch', 'active');
+create unique index concurrently if not exists lead_sequence_enrollment_held_candidate
+	on lead_sequence_enrollment (candidate_id) where candidate_id is not null and status in ('draft_batch', 'active');
+drop index concurrently if exists lead_sequence_enrollment_active_email;

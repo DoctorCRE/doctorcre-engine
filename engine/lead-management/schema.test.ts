@@ -6,7 +6,6 @@ import { promisify } from "node:util";
 import { loadNextSection } from "../../scripts/test-database.ts";
 import { LEAD_RADAR_SOURCE_IDS } from "../../shared/lead-management-wire.ts";
 import { copyTest } from "../test-copy.ts";
-import { classifyCandidate } from "./classify.ts";
 
 const tables = [
 	["lead_radar_source", "id"],
@@ -478,11 +477,121 @@ async function insertClassificationFixtures(client: typeof db) {
 	);
 }
 
-async function checkClassification(client: typeof db) {
+const expectedClassification: Record<
+	string,
+	{
+		play_category: string;
+		vertical: string;
+		action_channel: string;
+		county: string | null;
+		state: string | null;
+		city: string | null;
+	}
+> = {
+	pool: {
+		play_category: "lease_renewal",
+		vertical: "dental",
+		action_channel: "walk_in",
+		county: "Example",
+		state: "FL",
+		city: "Example City",
+	},
+	original: {
+		play_category: "transition",
+		vertical: "optometry",
+		action_channel: "email",
+		county: "Other County",
+		state: "AL",
+		city: "Example Town",
+	},
+	"alias-order": {
+		play_category: "startup",
+		vertical: "other",
+		action_channel: "research",
+		county: null,
+		state: "FL",
+		city: null,
+	},
+	relocating: {
+		play_category: "relocating",
+		vertical: "aprn",
+		action_channel: "research",
+		county: null,
+		state: "FL",
+		city: null,
+	},
+	owner: {
+		play_category: "expansion",
+		vertical: "medical",
+		action_channel: "walk_in",
+		county: null,
+		state: null,
+		city: null,
+	},
+	lease: {
+		play_category: "lease_renewal",
+		vertical: "therapy",
+		action_channel: "walk_in",
+		county: null,
+		state: null,
+		city: null,
+	},
+	institutional: {
+		play_category: "expansion",
+		vertical: "chiropractic",
+		action_channel: "walk_in",
+		county: null,
+		state: null,
+		city: null,
+	},
+	credentials: {
+		play_category: "startup",
+		vertical: "podiatry",
+		action_channel: "email",
+		county: null,
+		state: null,
+		city: null,
+	},
+	priority: {
+		play_category: "lease_renewal",
+		vertical: "behavioral",
+		action_channel: "walk_in",
+		county: null,
+		state: null,
+		city: null,
+	},
+	unicode: {
+		play_category: "startup",
+		vertical: "veterinary",
+		action_channel: "email",
+		county: null,
+		state: "STRASSE",
+		city: "Example City",
+	},
+	unknown: {
+		play_category: "unclassified",
+		vertical: "other",
+		action_channel: "research",
+		county: null,
+		state: null,
+		city: null,
+	},
+	"word-boundaries": {
+		play_category: "unclassified",
+		vertical: "medical",
+		action_channel: "email",
+		county: null,
+		state: null,
+		city: null,
+	},
+};
+
+async function checkClassification(
+	client: typeof db,
+	overrides: Partial<typeof expectedClassification> = {},
+) {
 	const { rows } = await client.query<{
 		source_key: string;
-		source_row: unknown;
-		estimated_lease_on: string | null;
 		play_category: string;
 		vertical: string;
 		action_channel: string;
@@ -490,27 +599,15 @@ async function checkClassification(client: typeof db) {
 		state: string | null;
 		city: string | null;
 	}>(`
-		select source_key, source_row, estimated_lease_on::text,
-			play_category, vertical, action_channel, county, state, city
+		select source_key, play_category, vertical, action_channel, county, state, city
 		from candidate order by source_key
 	`);
 	assert.equal(rows.length, classificationFixtures.length);
-	for (const {
-		source_key,
-		source_row,
-		estimated_lease_on,
-		...stored
-	} of rows) {
-		const { play_category, vertical, action_channel, county, state, city } =
-			classifyCandidate(
-				{ source_row, estimated_lease_on },
-				new Date("2026-07-01T00:00:00Z"),
-			);
-		assert.deepEqual(
-			stored,
-			{ play_category, vertical, action_channel, county, state, city },
-			source_key,
-		);
+	for (const { source_key, ...stored } of rows) {
+		const expected =
+			overrides[source_key] ?? expectedClassification[source_key];
+		assert.ok(expected, source_key);
+		assert.deepEqual(stored, expected, source_key);
 	}
 }
 
@@ -523,15 +620,16 @@ test("fresh generated classification agrees with Batch 1 and refreshes when sour
 			update candidate set source_row = source_row || '{"email":"refreshed@example.test","state":"Florida","vertical":"veterinary"}'
 			where source_key = 'unknown'
 		`);
-		await checkClassification(db);
-		assert.deepEqual(
-			(
-				await db.query(
-					"select action_channel, state, vertical from candidate where source_key = 'unknown'",
-				)
-			).rows,
-			[{ action_channel: "email", state: "FL", vertical: "veterinary" }],
-		);
+		await checkClassification(db, {
+			unknown: {
+				play_category: "unclassified",
+				vertical: "veterinary",
+				action_channel: "email",
+				county: null,
+				state: "FL",
+				city: null,
+			},
+		});
 	}));
 
 async function batch2Catalog(client: typeof db) {

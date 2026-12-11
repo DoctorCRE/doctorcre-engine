@@ -1150,10 +1150,6 @@ return case
 	else 'research'
 end;
 
-grant execute on function candidate_field(jsonb, text[]), candidate_play(jsonb, date),
-	candidate_vertical(jsonb), candidate_action_channel(jsonb, date),
-	candidate_county(jsonb), candidate_state(jsonb), candidate_city(jsonb) to engine;
-
 -- Candidates have no party until a user or their job promotes them.
 create table candidate (
 	id uuid primary key default gen_random_uuid(),
@@ -13887,6 +13883,9 @@ grant update (delay_days, subject_template, body_template, offer_label) on lead_
 grant update (party_id, status, approved_by_user_id, approved_at, stop_reason, stopped_at) on lead_sequence_enrollment to engine;
 grant update (scheduled_for, status, sent_at, sent_item_id, failure_reason) on lead_outreach_send to engine;
 grant update (daily_cap, paused, allow_mx_only, pause_reason, updated_at) on lead_outreach_control to engine;
+grant execute on function candidate_field(jsonb, text[]), candidate_play(jsonb, date),
+	candidate_vertical(jsonb), candidate_action_channel(jsonb, date),
+	candidate_county(jsonb), candidate_state(jsonb), candidate_city(jsonb) to engine;
 
 insert into lead_radar_source (id, name, adapter, enabled, cadence) values
 	('nppes-weekly', 'CMS NPPES weekly provider file', 'nppes', true, 'weekly'),

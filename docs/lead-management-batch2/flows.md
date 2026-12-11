@@ -163,7 +163,7 @@ Steps `LM-1`..`LM-21` extend the Batch 1 drawing in [../lead-management/flows.md
 ### LM-14 One CoStar parser (F06)
 
 - Inputs: CLI `runtime.ts import-costar <file>` and upload `POST /api/engine/lead-management/imports/costar`.
-- Result: both call `parseCoStar` from `shared/costar-csv.ts`. `engine/lead-management/hub.ts` drops `csvRecords`, `parseCoStar` and their helpers (`hub.ts:352-593`). `studio/lead-radar/costar-csv.ts` is deleted, and `nppes.ts` reads CSV through `shared/csv.ts`. Rules: `source_key` is `costar:<id>` from the first ID column, or else `costar:<name>|<address>|<suite>|<zip>` slugs. A row missing a name or with an unreadable lease date is skipped and counted. A file-level fault refuses `invalid_csv`. `source_row` keeps the Engine's Batch 1 shape plus `contact_name`.
+- Result: both call `parseCoStar` from `shared/costar-csv.ts`. `engine/lead-management/hub.ts` drops `csvRecords`, `parseCoStar` and their helpers (`hub.ts:352-593`). The old Studio CoStar CSV parser is deleted, and `nppes.ts` reads CSV through `shared/csv.ts`. Rules: `source_key` is `costar:<id>` from the first ID column, or else `costar:<name>|<address>|<suite>|<zip>` slugs. A row missing a name or with an unreadable lease date is skipped and counted. A file-level fault refuses `invalid_csv`. `source_row` keeps the Engine's Batch 1 shape plus `contact_name`.
 - Saved fields: unchanged ingest.
 - Effects: one synthetic file gives byte-identical items through both doors (tested), so a CLI import and a browser upload dedupe to the same candidate.
 
@@ -220,10 +220,10 @@ Steps `LM-1`..`LM-21` extend the Batch 1 drawing in [../lead-management/flows.md
 
 ## Access boundaries
 
-| Door | Caller | Reads | Writes |
-| --- | --- | --- | --- |
-| `/jobs/lead-radar/*` | Mac Studio collector (`JOBS_ACCESS_AUD`, `Engine-Job: lead_radar`) | sources, pending email checks, pending enrichment | runs, candidates, signals, email checks, enrichment |
-| `/jobs/lead-outreach/*` | Mac Studio Outlook outbox (`Engine-Job: lead_outreach`, `Engine-For-User`) | due sends | send receipts, in-flight bounce and reply stops |
-| `/api/engine/lead-management/*` | Signed-in partner (`userStamp`) | categories, candidates, profile v1/v2, sources with verifier, scorecard | CoStar and FL DOH imports, enroll with holds, approve |
-| `/api/engine/home/inbox` | Signed-in partner | warm replies | none |
-| Ask Doc `search_lead_reservoir` | Signed-in partner's Doc turn | unreviewed reservoir summaries | none |
+| Door                            | Caller                                                                     | Reads                                                                   | Writes                                                |
+| ------------------------------- | -------------------------------------------------------------------------- | ----------------------------------------------------------------------- | ----------------------------------------------------- |
+| `/jobs/lead-radar/*`            | Mac Studio collector (`JOBS_ACCESS_AUD`, `Engine-Job: lead_radar`)         | sources, pending email checks, pending enrichment                       | runs, candidates, signals, email checks, enrichment   |
+| `/jobs/lead-outreach/*`         | Mac Studio Outlook outbox (`Engine-Job: lead_outreach`, `Engine-For-User`) | due sends                                                               | send receipts, in-flight bounce and reply stops       |
+| `/api/engine/lead-management/*` | Signed-in partner (`userStamp`)                                            | categories, candidates, profile v1/v2, sources with verifier, scorecard | CoStar and FL DOH imports, enroll with holds, approve |
+| `/api/engine/home/inbox`        | Signed-in partner                                                          | warm replies                                                            | none                                                  |
+| Ask Doc `search_lead_reservoir` | Signed-in partner's Doc turn                                               | unreviewed reservoir summaries                                          | none                                                  |

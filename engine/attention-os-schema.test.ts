@@ -869,13 +869,16 @@ async function preparePreUpgrade() {
 		readSchema("add-attention-os.sql"),
 	]);
 	const section = schema.indexOf("-- Partner Attention OS.");
-	assert.ok(section > 0);
+	const leadSection = schema.indexOf(
+		"insert into job (slug, label) values\n\t('lead_radar'",
+	);
+	assert.ok(section > 0 && leadSection > section);
 	await preUpgrade.setup();
 	const { db } = preUpgrade;
 	await db.query("drop schema next_partner cascade");
 	await db.query("drop schema next cascade");
 	await db.query("create schema next");
-	await db.query(schema.slice(0, section));
+	await db.query(schema.slice(0, section) + schema.slice(leadSection));
 	// PostgreSQL requires the template to have no connected sessions.
 	await db.end();
 	return migration;

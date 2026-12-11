@@ -272,7 +272,6 @@ export const LEAD_CAMPAIGN_SCORECARD_VERSION = "lead-campaign-scorecard.v1";
 export const LEAD_PROFILE_V2_VERSION = "lead-profile.v2";
 export const LEAD_RADAR_ENRICH_VERSION = "lead-radar-enrich.v1";
 
-export type LeadRadarSourceId = (typeof LEAD_RADAR_SOURCE_IDS)[number];
 export type EmailVerifierProvider = (typeof EMAIL_VERIFIER_PROVIDERS)[number];
 
 export type EmailVerifierSummary = {

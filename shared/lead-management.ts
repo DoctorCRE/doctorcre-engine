@@ -258,8 +258,6 @@ export const leadProfileV2Schema = leadProfileSchema.extend({
 		.nullable(),
 });
 
-export type LeadProfileV2 = z.infer<typeof leadProfileV2Schema>;
-
 const sequenceStepSchema = z.strictObject({
 	id,
 	step_order: z.int().positive(),
