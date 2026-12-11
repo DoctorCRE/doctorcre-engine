@@ -82,6 +82,7 @@ test("On a computer a record chat's row shows its whole topic above the record",
   const menuCenter = labels.menu.top + labels.menu.height / 2;
   assert.ok(Math.abs(topicFirstLineCenter - menuCenter) <= 2);
   assert.ok(labels.row.height <= 68);
+  assert.ok(Math.abs(labels.topic.top - labels.row.top - (labels.row.bottom - labels.record.bottom)) <= 0.5);
   assert.ok(await topicLabel.evaluate((node) => node.scrollHeight <= node.clientHeight));
   const plain = page.locator(".doc-chat__chat-name").filter({ hasText: plainTitle });
   const clamp = await plain.evaluate((node) => {
@@ -1360,6 +1361,14 @@ test("Ask Doc opens inside the app shell with full-size targets on a phone", asy
   const toolbar = page.getByRole("region", { name: "App controls" });
   const title = toolbar.getByRole("heading", { level: 1 });
   await expect(title).toHaveText(question, { useInnerText: true });
+  const titleSize = await title
+    .locator(".doc-chat__title")
+    .evaluate((node) => parseFloat(getComputedStyle(node).fontSize));
+  const actionSize = await page
+    .locator("#docBand .doc-chat__band-action")
+    .first()
+    .evaluate((node) => parseFloat(getComputedStyle(node).fontSize));
+  assert.ok(actionSize < titleSize, "the phone toolbar label is smaller than the chat title");
   const [recentChats, heading, newChat] = await Promise.all(
     [toolbar.getByRole("button", { name: "Recent chats" }), title, toolbar.getByRole("link", { name: "New chat" })].map(
       (control) => control.boundingBox(),
@@ -1497,7 +1506,7 @@ test("On a computer the chats list stays open, newest first, with each chat's Ce
   const chats = (
     [
       ["Morning question", "2026-11-25T15:12:00Z", "9:12 AM"],
-      ["Late last night's question", "2026-11-25T05:30:00Z", "Tue"],
+      ["Night question", "2026-11-25T05:30:00Z", "Tue"],
       ["Six days ago", "2026-11-19T18:00:00Z", "Thu"],
       ["A week ago", "2026-11-18T18:00:00Z", "Nov 18"],
       ["Last year", "2025-12-30T18:00:00Z", "Dec 30, 2025"],
@@ -4013,6 +4022,9 @@ test("Lead jobs share one Doc chat with independent answers, retry, and cancel",
   }
   await expect(rows.nth(0).locator(".doc-chat__job-actions > *")).toHaveText(["Open question", "Open lead", "Cancel"]);
   await expect(rows.nth(1).locator(".doc-chat__job-actions > *").first()).toHaveText("View result");
+  for (const index of [0, 1]) {
+    await expect(rows.nth(index).locator(".doc-chat__job-main")).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  }
   for (const index of [0, 1, 2]) {
     const delta = await rows.nth(index).evaluate((row) => {
       const title = row.querySelector(":scope > p");

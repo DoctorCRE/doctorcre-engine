@@ -2,13 +2,13 @@
 
 Ask Doc is a private place to work with deal, lead and client records, the partner's own mailbox and attached evidence. The partner chooses when to send, share or confirm a business effect. Show enough provenance to let them assess the answer. [Doc conversations and turns](../new-database.md#doc-conversations-and-turns)
 
-The page stays fixed while the conversation and chat list scroll independently; a chat opens at its latest turn. Turns label the speakers You and Doc. Doc writes plain text on the sheet; the partner's questions sit on a soft fill, with no bubbles or avatars. The band above the conversation holds the source context, model choice and applicable lead-job and sharing actions.
+The page stays fixed while the conversation and chat list scroll independently. A chat opens at its latest turn. Turns label the speakers You and Doc. Each speaker line stays at the top while its turn scrolls under it. Doc writes plain text on the sheet. The partner's questions sit on a soft fill, with no bubbles or avatars. On a computer the header's right side, over the conversation, holds the source context, model choice and applicable lead-job and sharing actions.
 
 ## On a computer
 
 Keep the question, answer and composer available as the partner reads the conversation. Conversation selection stays in the surrounding workspace. Long answers and artifacts scroll in their own context. Keep record context visible without filling the answer with system steps.
 
-Three regions sit under the band and the page never scrolls: the 280px chats rail, the conversation on a 720px reading measure, and a context rail with the linked record and any lead jobs. Each region scrolls itself, and the context rail closes from the band. A wide table, written in an answer or drawn as a visual, slides sideways rather than breaking words.
+Three regions sit under one header row. The 280px chats rail, the conversation on a 720px reading measure, and the context rail each scroll independently. The context rail shows the linked record and any lead jobs. Close it from the header. A wide table in an answer or visual scrolls sideways to keep words whole.
 
 The chats pane searches every chat's name, questions and answers, and switches to Archived chats. Each chat's actions button renames, pins, archives or restores it and marks it read or unread; the chat's title in the heading also renames it. Clearing a name returns the first question. Pinned chats stay on top with a quiet pin, Archive offers Undo, and a still dot marks an answer the partner has not opened. On a computer a chat about a record shows its topic first, up to two lines beside its time, with the record's name on a quiet line below. Any other name takes up to two lines.
 

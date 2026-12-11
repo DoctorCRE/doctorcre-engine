@@ -5178,7 +5178,7 @@ function LeadJobs({
               <div className="doc-chat__job-actions">
                 {(job.question || job.result) && (
                   <button
-                    className="v2-btn v2-btn--secondary"
+                    className="v2-btn v2-btn--quiet doc-chat__job-main"
                     type="button"
                     aria-expanded={opened === job}
                     onClick={() => setSelected(opened === job ? undefined : job.id)}
@@ -5188,7 +5188,7 @@ function LeadJobs({
                 )}
                 {job.state === "failed" && !retried.has(job.id) && (
                   <button
-                    className="v2-btn v2-btn--secondary"
+                    className="v2-btn v2-btn--quiet doc-chat__job-main"
                     type="button"
                     disabled={busy}
                     onClick={() => change(job, { kind: "retry" })}
@@ -6444,7 +6444,7 @@ function DocChat() {
     return (
       <>
         <section aria-label="Conversation">
-          {/* Source, model and sharing sit in the band above the conversation; it holds its place while a chat loads. */}
+          {/* The shell's toolbar slot holds the conversation tools while the chat loads. */}
           {(() => {
             const toolbar = (
               <>
