@@ -43,7 +43,7 @@ a.vendor-tile:focus-visible { outline: 2px solid var(--focus); outline-offset: 2
 [data-tile="all"] .vendor-tile-count { color: var(--accent-ink); }
 a.vendor-tile:not(:has(.vendor-tile-mix > li)) :is(.vendor-tile-strip, .vendor-tile-mix) { display: none; }
 a.vendor-tile:not(:has(.vendor-tile-mix > li)) .vendor-tile-count { color: var(--fg-3); font-size: var(--font-size-body); font-weight: var(--font-weight-regular); line-height: var(--line-height-title); }
-a.vendor-tile:not(:has(.vendor-tile-mix > li)) { align-content: center; gap: 0; block-size: auto; padding-block: var(--space-3); }
+a.vendor-tile:not(:has(.vendor-tile-mix > li)) { align-content: center; gap: 0; block-size: auto; padding-block: var(--space-4) var(--space-3); }
 .vendor-tile [data-relationship="established"] { --rel: color-mix(in oklab, var(--ok) 65%, var(--bg-raised)); }
 :root:not([data-theme="light"]) .vendor-tile [data-relationship="established"] { --rel: color-mix(in oklab, var(--ok) 58%, var(--bg-raised)); }
 .vendor-tile [data-relationship="not_rated"] { --rel: var(--fg-3); }

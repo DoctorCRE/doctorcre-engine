@@ -651,7 +651,7 @@ body.has-app-layout:has(.toast) .receipt-dock { display: none; }
   .app-shell-header > :is(.app-shell-brand-row, .app-shell-navigation) { display: none; }
   .app-shell-tools, .app-shell-account {
     position: fixed;
-    inset: 4px 48px auto auto;
+    inset: calc((var(--mobile-topbar-height) - 44px) / 2) 48px auto auto;
     display: flex;
     flex-direction: row;
     align-items: center;
@@ -665,7 +665,7 @@ body.has-app-layout:has(.toast) .receipt-dock { display: none; }
     padding: 0;
   }
   .app-shell-header :is(.app-shell-search-label, kbd, .app-shell-account-name, .app-shell-avatar > svg) { display: none; }
-  .app-shell-account-menu { --menu-rise: -4px; inset: 52px var(--space-2) auto auto; inline-size: min(260px, calc(100vw - var(--space-4))); }
+  .app-shell-account-menu { --menu-rise: -4px; inset: var(--mobile-topbar-height) var(--space-2) auto auto; inline-size: min(260px, calc(100vw - var(--space-4))); }
   .app-phone-navigation {
     display: grid;
     grid-template-columns: repeat(5, minmax(0, 1fr));

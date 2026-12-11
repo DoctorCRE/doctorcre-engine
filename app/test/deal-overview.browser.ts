@@ -1147,6 +1147,28 @@ test("an expanded sidebar keeps the deal header on a single row at 1440px", asyn
     return Math.max(...rects) - Math.min(...rects);
   });
   assert.ok(headerRows <= 6, `deal header stays on one row at 1440px (top spread ${headerRows}px)`);
+  const plainFacts = await page
+    .locator("#workspaceFacts .workspace-facts > div:not([data-fact-tag], .workspace-client)")
+    .evaluateAll((facts) =>
+      facts.map((fact) => {
+        const value = fact.querySelector("dd");
+        if (!value) throw Error("Expected a plain fact value");
+        return {
+          separator: getComputedStyle(fact, "::before").content,
+          fits: value.scrollWidth <= value.clientWidth || getComputedStyle(value).textOverflow === "ellipsis",
+        };
+      }),
+    );
+  assert.equal(plainFacts.length, 3);
+  assert.equal(plainFacts[0]?.separator, "none");
+  assert.ok(
+    plainFacts.slice(1).every(({ separator }) => /^"·"(?: \/ "")?$/.test(separator)),
+    JSON.stringify(plainFacts),
+  );
+  assert.ok(
+    plainFacts.every(({ fits }) => fits),
+    JSON.stringify(plainFacts),
+  );
 });
 
 test("a short laptop screen keeps the Command Center on one screen, its columns scrolling inside", async (t) => {
@@ -1485,6 +1507,18 @@ for (const [width, height] of [
     const strip = page.locator("#workspaceFacts .workspace-facts");
     const name = strip.getByRole("link", { name: client });
     await name.waitFor();
+    if (width === 390) {
+      const [back, firstFact, title, topbar] = await Promise.all([
+        box(page.locator("#panelClose")),
+        box(strip.locator(":scope > div").first()),
+        box(page.locator("#panelTitle")),
+        box(page.locator(".app-layout-topbar")),
+      ]);
+      const top = title.y - topbar.y;
+      const bottom = topbar.y + topbar.height - title.y - title.height;
+      assert.ok(Math.abs(back.x - firstFact.x) <= 1, `back starts at ${back.x}px, facts at ${firstFact.x}px`);
+      assert.ok(top >= 10 && bottom >= 10 && Math.abs(top - bottom) <= 2, `title gaps: ${top}px and ${bottom}px`);
+    }
     const rows = await strip.evaluate((node) => {
       const tops = [...node.children].map((fact) => Math.round(fact.getBoundingClientRect().top));
       return { rows: new Set(tops).size, overflow: getComputedStyle(node).overflowX };

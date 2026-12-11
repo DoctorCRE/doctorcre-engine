@@ -355,8 +355,10 @@ for (const budget of budgets) {
     const report = `${budget.id} ${phone ? "phone" : "desktop"}: first ${round(first.firstRecord)}px, data ${round(data.dataShare)}%, chrome ${round(first.chrome)}%, page ${first.pageHeight}/${first.fold.height}px, overflow ${first.overflow}px`;
     expect(first.overflow, report).toBe(0);
     if (phone) {
+      // The 68px deal title bar has 16px more room than the 52px shell title bar.
+      const headerAllowance = budget.path.startsWith("/deals?deal=") ? 16 : 0;
       expect(first.firstRecord ?? Number.POSITIVE_INFINITY, report).toBeLessThanOrEqual(
-        (first.fold.height * budget.phoneChrome) / 100,
+        (first.fold.height * budget.phoneChrome) / 100 + headerAllowance,
       );
       return;
     }

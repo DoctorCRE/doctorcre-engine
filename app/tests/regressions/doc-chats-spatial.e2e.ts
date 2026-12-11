@@ -90,7 +90,7 @@ function docFit(browser: Browser) {
     ];
     const rail = document.querySelector(".doc-chat__chats");
     const times = [...(rail?.querySelectorAll(":scope > ul > li time") ?? [])].filter((node) => node.checkVisibility());
-    const topCue = pane ? getComputedStyle(pane, "::after").boxShadow : "";
+    const topStrip = pane ? getComputedStyle(pane, "::after").content : "";
     const lastRow = [...(rail?.querySelectorAll(":scope > ul > li") ?? [])].at(-1);
     let railTail = 0;
     if (rail && lastRow) {
@@ -100,7 +100,7 @@ function docFit(browser: Browser) {
       rail.scrollTop = previous;
     }
     return {
-      topCue,
+      topStrip,
       timeEdges: [...new Set(times.map((node) => Math.round(node.getBoundingClientRect().right)))],
       railTail,
       page: document.documentElement.scrollHeight - innerHeight,
@@ -229,8 +229,7 @@ test("B4 Ask Doc keeps long questions, open cards and lead jobs inside a compute
       expectComputerFits(fit, report);
       expect(fit.paneHeight, report).toBeGreaterThanOrEqual(name === "typing" ? 120 : 240);
     }
-    expect(fits.table?.topCue, "the cut edge has a hairline").toMatch(/0px 1px 0px/);
-    expect(fits.table?.topCue, "the line sits below the strip").not.toMatch(/inset/);
+    expect(fits.table?.topStrip, "the conversation scrolls flush under the toolbar line").toBe("none");
     expect(composer, "typing box height").toBeLessThanOrEqual(viewport.height * 0.4 + 80);
     await browser.locator("#docQuestion").fill("");
   }

@@ -176,7 +176,7 @@
   .search-body, .search-body[data-pane] { grid-template-columns: minmax(0, 1fr); }
   .search-row { min-block-size: 56px; }
   /* A phone wraps a long name or deal rather than cutting it. */
-  .search-row :is(h3, .search-meta, .search-deal-links li) { white-space: normal; overflow-wrap: anywhere; }
+  .search-row :is(h3, .search-deal-links li) { white-space: normal; overflow-wrap: anywhere; }
   .search-deal-links { flex-direction: column; }
   .search-views { padding-inline: var(--space-4); }
   #saveViewName { flex: 1 1 10rem; }

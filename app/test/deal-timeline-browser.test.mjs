@@ -790,12 +790,13 @@ for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[390,844,tr
  await page.evaluate(async ({planPhase,planRows,longDealName,practiceNames})=>{
   const {state}=await import('/js/pipeline.js');
   const get=state.client.getBoard.bind(state.client);
-  const dates=[{kind:'critical_date',id:'loi',phase:null,label:'LOI response deadline',on:'2026-10-10',status:'open',at_risk:false}];
-  const timeline={phase_spans:[planPhase],rows:planRows,arrows:[],dates,at_risk_count:0,expected_signing_on:'2026-10-22',stale:null};
+  const deadline={kind:'critical_date',id:'loi',phase:null,label:'LOI response deadline',on:'2026-10-10',status:'open',at_risk:false};
+  const walk={kind:'critical_date',id:'walk',phase:null,label:'Walk',on:'2026-10-27',status:'open',at_risk:false};
+  const timeline={phase_spans:[planPhase],rows:[...planRows,walk],arrows:[],dates:[deadline,walk],at_risk_count:0,expected_signing_on:'2026-10-22',stale:null};
   state.client.getBoard=async (...args)=>{
     const board=await get(...args);
     const rows=board.deals.filter(row=>row.id==='d14').map(row=>({...row,name:longDealName,short_name:null,owner:'dell',timeline}));
-    const more=Array.from({length:23},(_,index)=>({...rows[0],id:`sample-${index}`,name:practiceNames[index-20]??`Example deal ${index+1}`,short_name:null,owner:index%2?'joe':'dell'}));
+    const more=Array.from({length:23},(_,index)=>({...rows[0],id:`sample-${index}`,name:practiceNames[index-20]??`Example deal ${index+1}`,short_name:null,owner:index%2?'joe':'dell',timeline:{...timeline,dates:[],expected_signing_on:null}}));
     return {...board,board_from_engine:true,deals:[...rows,...more]};
   };
  },{planPhase,planRows,longDealName,practiceNames});
@@ -808,6 +809,27 @@ for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[390,844,tr
  if(!touch) await page.locator('#dealView [data-view="timeline"]').click();
  const chart=page.locator('#boardTimeline');
  assert.equal(await chart.locator('.deal-plan-legend [data-key="milestone"]').isVisible(),true);
+ const legendRadius=await chart.locator('.deal-plan-legend [data-key="milestone"]').evaluate(node=>
+  getComputedStyle(node,'::before').borderTopLeftRadius);
+ const diamonds=await chart.locator('.timeline-group-date > .timeline-glyph-diamond:not([data-tone]), .deal-plan-list li button > i:not([data-tone="soon"], [data-tone="late"])')
+  .filter({visible:true})
+  .evaluateAll(nodes=>nodes.map(node=> {
+   const {borderTopLeftRadius,transform}=getComputedStyle(node);
+   return {borderTopLeftRadius,transform};
+  }));
+ assert.ok(diamonds.length>0,'the fixture includes ordinary milestone marks');
+ for(const {borderTopLeftRadius,transform} of diamonds) {
+  assert.equal(borderTopLeftRadius,legendRadius);
+  assert.match(transform,/^matrix\(0\.7071\d*, 0\.7071\d*, -0\.7071\d*, 0\.7071\d*, 0, 0\)$/);
+ }
+ const slivers=await chart.locator('.timeline-group-date-label:not([data-covered])').evaluateAll(labels=>
+  labels.flatMap(label=> {
+   const bars=label.closest('.timeline-track').querySelectorAll('.timeline-phase-bar');
+   const barEnd=Math.max(...[...bars].map(bar=>bar.getBoundingClientRect().right));
+   const tail=barEnd-label.getBoundingClientRect().right;
+   return tail>0 && tail<24 ? [{name:label.textContent,tail}] : [];
+  }));
+ assert.deepEqual(slivers,[],'visible milestone labels leave a whole bar end or cover it');
  const initialZoom=page.locator('#boardTimelineTools').getByRole('button',{name:touch?'Month':'Week',exact:true});
  assert.equal(await initialZoom.getAttribute('aria-pressed'),'true');
  assert.equal(await chart.getByRole('link',{name:longDealName,exact:true}).count(),1);

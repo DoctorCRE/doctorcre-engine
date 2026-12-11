@@ -715,12 +715,15 @@ test("the deal header's tabs, facts and signing date never overlap, with all six
               const edge = document.querySelector("#workspaceFacts")?.getBoundingClientRect().right ?? 0;
               return facts
                 .filter(
-                  (fact) => fact.scrollWidth > fact.clientWidth || fact.getBoundingClientRect().right > edge + 0.5,
+                  (fact) =>
+                    fact.clientWidth === 0 ||
+                    fact.getBoundingClientRect().right > edge + 0.5 ||
+                    (fact.scrollWidth > fact.clientWidth && getComputedStyle(fact).textOverflow !== "ellipsis"),
                 )
                 .map((fact) => fact.textContent);
             }),
             [],
-            "the short facts read whole",
+            "plain facts fit inside the header and use an ellipsis if space runs out",
           );
           const centers = await page.evaluate(() => {
             const center = (selector: string) => {
@@ -761,18 +764,25 @@ test("the active phase shares the track's baseline on a computer", async (t) => 
   ] as const) {
     await t.test(`${width}x${height}`, async (t) => {
       const { page } = await openDeal(t, browser, negotiatingDeal, { width, height });
-      const tops = await page.locator(".dcc-phase:visible").evaluateAll((tabs) =>
+      const geometry = await page.locator(".dcc-phase:visible").evaluateAll((tabs) =>
         tabs.map((tab) => ({
+          active: tab.getAttribute("data-state") === "active",
+          width: tab.getBoundingClientRect().width,
           bar: tab.querySelector(".dcc-phase-bar")?.getBoundingClientRect().top,
           name: tab.querySelector(".dcc-phase-name")?.getBoundingClientRect().top,
         })),
       );
-      const [first] = tops;
+      const [first] = geometry;
       assert.ok(first?.bar !== undefined && first.name !== undefined);
-      for (const { bar, name } of tops) {
+      for (const { bar, name } of geometry) {
         assert.ok(bar !== undefined && name !== undefined);
-        assert.ok(Math.abs(bar - first.bar) <= 0.5 && Math.abs(name - first.name) <= 0.5, JSON.stringify(tops));
+        assert.ok(Math.abs(bar - first.bar) <= 0.5 && Math.abs(name - first.name) <= 0.5, JSON.stringify(geometry));
       }
+      const widths = geometry.filter((tab) => !tab.active).map((tab) => tab.width);
+      const active = geometry.find((tab) => tab.active);
+      const widest = Math.max(...widths);
+      assert.ok(widths.length > 1 && widest - Math.min(...widths) <= 0.5, JSON.stringify(geometry));
+      assert.ok(active && active.width >= widest - 0.5, JSON.stringify(geometry));
     });
   }
 });

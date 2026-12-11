@@ -525,6 +525,37 @@ test("a folded deal row shows named date diamonds without overlapping the signin
   assert.equal(await marks.count(), 0);
 });
 
+test("a folded milestone label gives way when only 10px of its phase bar would remain visible", async (t) => {
+  const { page, mount, scroller } = await open(t, { mountChart: false });
+  await mount({
+    ...CHART,
+    from: "2026-12-01",
+    to: "2027-01-01",
+    groups: [
+      {
+        id: "range-end",
+        name: "Example deal through the range end",
+        bar: phaseBar("closing", "2026-12-01", "2027-01-01"),
+        startsFolded: true,
+        rows: [dateRow("walk", "closing", "Final walk", "2026-12-22", "confirmed", "Dec 22")],
+      },
+    ],
+    links: [],
+  });
+  const label = page.locator(".timeline-group-date-label");
+  const name = await box(label);
+  assert.equal(await label.isVisible(), true);
+  await page.locator("#host").evaluate((host, right) => {
+    host.style.width = `${Math.ceil(right) + 18}px`;
+    window.dispatchEvent(new Event("resize"));
+  }, name.x + name.width);
+  const visibleEnd = await scroller.evaluate((node) => node.getBoundingClientRect().left + node.clientWidth);
+  const bar = await box(page.locator(".timeline-phase-bar"));
+  const tail = visibleEnd - name.x - name.width;
+  assert.ok(tail >= 10 && tail <= 11 && bar.x + bar.width > visibleEnd, `visible tail: ${tail}px`);
+  assert.equal(await label.getAttribute("data-covered"), "");
+});
+
 test("a folded deal row tells its date diamonds' names and days to screen readers, linked or not", async (t) => {
   const { page, mount } = await open(t, { mountChart: false });
   const folded = (id: string, name: string, href?: string): TimelineGroup => ({

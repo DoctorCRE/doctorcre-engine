@@ -145,6 +145,33 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
           });
           assert.deepEqual(splitWords, []);
           if (width === 1440 && anchor === "2026-12-03") {
+            const columns = await page.locator("#calGrid .cal-weekday").evaluateAll((headers) => {
+              const range = document.createRange();
+              const textLeft = (node: Element) => {
+                range.selectNodeContents(node);
+                return range.getBoundingClientRect().left;
+              };
+              return headers.map((header, index) => {
+                const cells = [...document.querySelectorAll(`#calGrid .cal-day:nth-child(${index + 1})`)];
+                return {
+                  header: textLeft(header),
+                  days: cells.flatMap((cell) =>
+                    [...cell.querySelectorAll('.cal-day-num:not([data-today="true"])')].map(textLeft),
+                  ),
+                  chips: cells.flatMap((cell) =>
+                    [...cell.querySelectorAll(".cal-chip")].map((chip) => chip.getBoundingClientRect().left),
+                  ),
+                };
+              });
+            });
+            assert.equal(columns.length, 7);
+            for (const { header, days, chips } of columns) {
+              assert.ok(days.length > 0 && chips.length > 0);
+              assert.ok(
+                [...days, ...chips].every((left) => Math.abs(left - header) <= 1),
+                JSON.stringify({ header, days, chips }),
+              );
+            }
             const tour = cellOf(page, "2026-12-10").locator(".cal-chip").filter({ hasText: tourTitle });
             const title = await tour.locator(".cal-chip-label").evaluate((label) => {
               const text = label.firstChild;

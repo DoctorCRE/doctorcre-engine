@@ -189,6 +189,8 @@ body:has(#main.knowledge) #appActionsSlot { flex: 1; margin: 0; }
 }
 @media (min-width: 761px) and (pointer: fine), (min-width: 1024px) {
   .knowledge-rows > :is(.knowledge-tiles, .knowledge-crumbs) { padding-inline: calc(var(--space-5) - var(--space-3)); }
+  .knowledge-rows > .knowledge-tiles { gap: var(--space-3); padding-block-start: var(--space-4); }
+  .knowledge-tile { padding: var(--space-4); border-radius: var(--radius-3); }
 }
 
 /* Phone: the grouped list scrolls the page and an opened revision is a full-width bottom sheet. */

@@ -206,6 +206,8 @@ const DIAMOND_HALF = 8.5;
 const BESIDE_CUTOUT_OFFSET = 13;
 const DIAMOND_LABEL_OFFSET = 13;
 const GROUP_LABEL_OFFSET = 9;
+// A folded date's name either covers its bar's end or leaves at least this much bar after it.
+const LABEL_TAIL = 24;
 const DIAMOND_DETAIL_GAP = 8;
 const CUTOUT_PAD_Y = 6;
 const TIP_LEFT_GAP = 4;
@@ -270,7 +272,13 @@ function useCoveredLabels(scroller: RefObject<HTMLElement | null>, corner: RefOb
       const textStart = bounds.left + parseFloat(getComputedStyle(label).paddingLeft);
       const monthSpan = label.matches(".timeline-month > span");
       const foldedDate = label.classList.contains("timeline-group-date-label");
-      const signing = foldedDate ? label.closest(".timeline-track")?.querySelector(".timeline-group-signing") : null;
+      const track = foldedDate ? label.closest(".timeline-track") : null;
+      const barEnd = Math.min(
+        cue,
+        ...[...(track?.querySelectorAll(".timeline-phase-bar") ?? [])].map((bar) => bar.getBoundingClientRect().right),
+      );
+      const stub = foldedDate && barEnd > bounds.right && barEnd - bounds.right < LABEL_TAIL;
+      const signing = track?.querySelector(".timeline-group-signing");
       const overlapsSigning = [...(signing?.children ?? [])].some((part) => {
         const box = part.getBoundingClientRect();
         return !part.hasAttribute("data-covered") && bounds.left < box.right + 2 && bounds.right > box.left - 2;
@@ -280,7 +288,7 @@ function useCoveredLabels(scroller: RefObject<HTMLElement | null>, corner: RefOb
           ? bounds.right > cue - 2
           : textStart < edge ||
             (label.classList.contains("timeline-date") && bounds.right > cue - 2) ||
-            (foldedDate && bounds.right > right) ||
+            (foldedDate && (bounds.right > right || stub)) ||
             overlapsSigning
       )
         label.dataset.covered = "";
@@ -707,7 +715,7 @@ function foldedDateMarks(
       center,
       tone: rowMeta(row, now).tone,
       state: row.state,
-      label: center + GROUP_LABEL_OFFSET + measure(row.name) + 10 <= limit,
+      label: center + GROUP_LABEL_OFFSET + measure(row.name) + LABEL_TAIL <= limit,
     };
   });
 }

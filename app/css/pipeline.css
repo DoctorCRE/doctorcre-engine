@@ -485,10 +485,12 @@ body.workspace-open #appLayout > #appSheet:has(> .app-layout-tabbar .board-toolb
 .deal-detail > .workspace-header { position: sticky; top: var(--scroll-edge, var(--tabbar-height)); z-index: 70; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 var(--space-5); min-block-size: 40px; padding: var(--space-1) 0; border-block-end: 1px solid var(--line-1); background-color: var(--bg-sheet); }
 #workspaceFacts { flex: 0 1 auto; min-width: 0; }
 /* The deal's facts read as one line of values: client · phase tag · owner badge · the rest. Screen readers keep the labels. */
-.workspace-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-3); inline-size: fit-content; max-inline-size: 100%; margin: 0 0 0 auto; padding-block: 2px; }
+.workspace-facts { --facts-gap: var(--space-3); display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--facts-gap); inline-size: fit-content; max-inline-size: 100%; margin: 0 0 0 auto; padding-block: 2px; }
 .workspace-facts > div { display: flex; align-items: center; min-width: 0; white-space: nowrap; }
-/* Only the client name gives way when the facts run out of room. */
-.workspace-facts > div:not(.workspace-client) { flex: none; }
+.workspace-facts > div[data-fact-tag] { flex: none; }
+.workspace-facts > .workspace-client { flex-shrink: 999; }
+/* Plain facts read as one list: Lease · Relocation · Tampa Bay. Tags and the client keep their own edges. */
+.workspace-facts > div:not([data-fact-tag], .workspace-client) + div:not([data-fact-tag], .workspace-client)::before { content: "·" / ""; margin-inline-end: var(--facts-gap); color: var(--fg-3); }
 .workspace-facts dt { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .workspace-facts dd { min-width: 0; margin: 0; overflow: hidden; color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--leading-body); text-overflow: ellipsis; }
 .workspace-facts .workspace-client dd { color: var(--fg-1); font-size: var(--font-size-body); font-weight: var(--font-weight-medium); }
@@ -522,11 +524,11 @@ body.workspace-open #appLayout > #appSheet:has(> .app-layout-tabbar .board-toolb
   #workspaceTabs { gap: 2px; }
   #workspaceTabs .workspace-tab { padding-inline: 6px; }
   #workspaceFacts { flex: 0 1 auto; overflow-x: clip; }
-  .workspace-facts { gap: 0 var(--space-1); }
+  .workspace-facts { --facts-gap: var(--space-1); }
   html:not([data-deal-doc-panel]) .deal-detail > .workspace-header:not(:has(#workspacePlanStatus:not(:empty))) .workspace-facts::before {
     content: ""; flex: none; align-self: center; inline-size: 1px; block-size: 16px; background-color: var(--line-1);
   }
-  /* The signing date never gives way: the client name gives way first so short facts stay whole at 1440px. */
+  /* Keep the signing date whole and leave room to identify a separate client. */
   #workspaceStatus { flex-shrink: 0; }
   #workspaceStatus .deal-plan-signing-link { white-space: nowrap; }
   .workspace-header:has(.deal-plan-signing-link) .workspace-facts .workspace-client { min-inline-size: min(9rem, 100%); }
@@ -591,8 +593,8 @@ body.workspace-open #appLayout > #appSheet:has(> .app-layout-tabbar .board-toolb
 @media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
   .deal-workspace #panelBody { padding-block-start: var(--space-2); }
   .workspace-open .deal-crumb { gap: var(--space-1); }
-  #panelClose { min-inline-size: 44px; min-block-size: 44px; justify-content: center; }
-  .workspace-facts { gap: 0 var(--space-2); inline-size: auto; padding-block: 0; font-size: var(--font-size-small); line-height: 1.3; }
+  #panelClose { min-inline-size: 44px; min-block-size: 44px; justify-content: flex-start; }
+  .workspace-facts { --facts-gap: var(--space-2); inline-size: auto; padding-block: 0; font-size: var(--font-size-small); line-height: 1.3; }
   .workspace-facts dd, .workspace-facts .workspace-client dd { font-size: var(--font-size-small); line-height: inherit; }
   /* A long client name may take two lines; its link is already a full touch target tall. */
   .workspace-facts .workspace-client dd { white-space: normal; overflow-wrap: anywhere; }
@@ -630,7 +632,9 @@ body.workspace-open #appLayout > #appSheet:has(> .app-layout-tabbar .board-toolb
     );
   }
   :root:has(#workspaceSigning > .deal-plan-signing-link) { --deal-header-rows: 3; }
-  .workspace-open .app-layout-topbar { position: sticky; top: 0; z-index: 71; }
+  /* A two-line deal name keeps the same top and bottom inset as a one-line title elsewhere. */
+  :root:has(> body.workspace-open) { --mobile-topbar-height: 68px; }
+  .workspace-open .app-layout-topbar { position: sticky; top: 0; z-index: 71; padding-inline-start: var(--space-3); }
   .workspace-open .app-layout-topbar .deal-crumb h1 { font-size: var(--font-size-title); line-height: 1.2; white-space: normal; max-block-size: 48px; overflow: auto; scrollbar-width: none; }
   .workspace-open .app-layout-topbar .deal-crumb h1[data-long] { font-size: var(--font-size-small); }
   .deal-detail > .workspace-header { top: var(--mobile-topbar-height); scroll-margin-block-start: var(--mobile-topbar-height); }

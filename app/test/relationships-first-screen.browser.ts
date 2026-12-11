@@ -323,7 +323,7 @@ test("the docked map fits the selected neighborhood with readable labels", async
   });
   assert.equal(cards.length, 5);
   assert.ok(
-    cards.every(({ left, right, top, bottom, scale }) => Math.min(left, right, top, bottom) >= 8 && scale >= 0.779),
+    cards.every(({ left, right, top, bottom, scale }) => Math.min(left, right, top, bottom) >= 8 && scale >= 0.899),
     JSON.stringify(cards),
   );
   assert.ok(Math.abs(Math.min(...cards.map(({ left }) => left)) - Math.min(...cards.map(({ right }) => right))) <= 2);
@@ -340,6 +340,7 @@ test("the selected card stays visible when the closed pane opens and the map sta
     const start = { x: canvas.scrollLeft, y: canvas.scrollTop };
     const finished = new Promise<{
       animations: number;
+      framedAtClick: boolean;
       layouts: string[];
       scrolled: boolean;
       obscured: { card: DOMRect | undefined; frame: DOMRect; elapsed: number }[];
@@ -351,6 +352,7 @@ test("the selected card stays visible when the closed pane opens and the map sta
           const layouts = new Set<string>();
           const animations = new Set<Animation>();
           const begin = performance.now();
+          const framedAtClick = Boolean(canvas.querySelector(".rel-pan-space"));
           const sample = () => {
             const card = canvas.querySelector(".is-selected > .rel-node-card")?.getBoundingClientRect();
             const frame = canvas.getBoundingClientRect();
@@ -370,6 +372,7 @@ test("the selected card stays visible when the closed pane opens and the map sta
             else
               resolve({
                 animations: animations.size,
+                framedAtClick,
                 layouts: [...layouts],
                 scrolled: canvas.scrollLeft !== start.x || canvas.scrollTop !== start.y,
                 obscured,
@@ -388,8 +391,15 @@ test("the selected card stays visible when the closed pane opens and the map sta
   const observation = await pan.evaluate(({ finished }) => finished);
   assert.equal(await pane.getAttribute("aria-expanded"), "true");
   assert.deepEqual(observation.layouts, ["layered"]);
+  assert.equal(observation.framedAtClick, true);
   assert.equal(observation.animations, 1);
   assert.ok(observation.scrolled && observation.obscured.length === 0, JSON.stringify(observation));
+  const fontSize = await map.locator(".is-selected .rel-node-name").evaluate((name) => {
+    const transform = name.closest("foreignObject")?.getScreenCTM();
+    if (!transform) throw Error("Expected a visible record name");
+    return parseFloat(getComputedStyle(name).fontSize) * transform.a;
+  });
+  assert.ok(fontSize >= 11.5, `selected record name renders at ${fontSize}px`);
 });
 
 test("the desktop zoom track matches the owner control", async (t) => {

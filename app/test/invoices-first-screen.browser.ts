@@ -141,6 +141,12 @@ for (const [width, height, partial] of [
     const report = JSON.stringify(layout);
     assert.equal(layout.topbar.height, 48, report);
     assert.equal(layout.command.height, 40, report);
+    if (width === 1440) {
+      const heights = await page
+        .locator("#invoiceOwner, #invoiceSearch")
+        .evaluateAll((controls) => controls.map((control) => control.getBoundingClientRect().height));
+      assert.deepEqual(heights, [28, 28], "owner scope and search share the same height");
+    }
     assert.equal(layout.stamp.height, 24, report);
     assert.equal(layout.pageOverflow, 0, report);
     assert.equal(layout.pageScroll, 0, report);

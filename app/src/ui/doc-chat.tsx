@@ -6508,7 +6508,7 @@ function DocChat() {
                         aria-expanded={contextOpen}
                         onClick={() => setContextOpen(!contextOpen)}
                       >
-                        <Icon path={icons.pane} />
+                        <Icon path={icons.context} />
                         <span>Context</span>
                       </button>
                     )}

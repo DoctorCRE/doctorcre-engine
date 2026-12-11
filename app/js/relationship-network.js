@@ -43,8 +43,10 @@ const GROUP_LABELS = { vendor: "Vendors", client: "Clients", lead: "Leads", deal
 const CENTRE_CHOICES = 50;
 const NODE_WIDTH = 200;
 const FIT_FLOOR = 0.85;
-/** The smallest zoom the controls allow; selection framing never goes below it either. */
+/** The smallest zoom the controls allow. */
 const MIN_ZOOM = 0.6;
+/** Selection framing never draws a record smaller than this, so names stay readable beside the pane. */
+const FRAME_FLOOR = 0.9;
 /** Clear space kept around a selected record's neighbourhood. */
 const FRAME_INSET = 12;
 const NODE_HEIGHT = 56;
@@ -554,7 +556,7 @@ export function mountRelationshipNetwork({
       else row.removeAttribute("aria-current");
     }
   };
-  const networkColumns = () => Math.max(2, Math.floor(($("networkCanvas").clientWidth - 20) / COL_STEP));
+  const networkColumns = (width) => Math.max(2, Math.floor((width - 20) / COL_STEP));
   /** The records the Network map draws from: the filtered network without its deals. */
   const mapNetwork = () => peopleNetwork(filterNetwork(snapshot, currentFilters));
   /** The deal Deal Teams shows: the one the address names while it still has people, else the deal with the most. */
@@ -588,7 +590,7 @@ export function mountRelationshipNetwork({
     const near = [...drawing.querySelectorAll(".is-near > .rel-node-card, .rel-edge.is-active")];
     const hood = cardBounds(near);
     const currentScale = drawing.getScreenCTM().a;
-    const scale = Math.max(MIN_ZOOM, Math.min(
+    const scale = Math.max(FRAME_FLOOR, Math.min(
       Math.max(1, currentScale),
       currentScale * (canvasWidth - 2 * FRAME_INSET) / Math.max(1, hood.right - hood.left),
       currentScale * (canvasHeight - 2 * FRAME_INSET) / Math.max(1, hood.bottom - hood.top),
@@ -616,9 +618,10 @@ export function mountRelationshipNetwork({
     const box = panSpace.getBoundingClientRect();
     const origin = `${after.left - box.left}px ${after.top - box.top}px`;
     const flipScale = Math.max(1, before.width / after.width);
+    const startLeft = Math.max(frame.left, Math.min(before.left, frame.right - before.width));
     const style = getComputedStyle(canvas);
     panSpace.animate([
-      { transformOrigin: origin, transform: `translate(${before.left - after.left}px, ${before.top - after.top}px) scale(${flipScale})` },
+      { transformOrigin: origin, transform: `translate(${startLeft - after.left}px, ${before.top - after.top}px) scale(${flipScale})` },
       { transformOrigin: origin, transform: "none" },
     ], { duration: parseFloat(style.getPropertyValue("--duration-panel")), easing: style.getPropertyValue("--ease-out").trim() });
   };
@@ -636,8 +639,10 @@ export function mountRelationshipNetwork({
     const canvas = $("networkCanvas");
     if (disposed || !snapshot || !canvas?.isConnected) return;
     const type = typeScale(document);
-    const cols = networkColumns();
-    const paneWidth = Math.max(cols * COL_STEP + 20, canvas.clientWidth);
+    // The docked pane never changes the layout; framing fits the record beside it, so opening the pane redraws at once.
+    const layoutWidth = canvas.clientWidth + $("networkPaneHost").offsetWidth;
+    const cols = networkColumns(layoutWidth);
+    const paneWidth = Math.max(cols * COL_STEP + 20, layoutWidth);
     const canvasStyle = window.getComputedStyle(canvas);
     const canvasWidth = canvas.clientWidth - parseFloat(canvasStyle.paddingLeft) - parseFloat(canvasStyle.paddingRight);
     const canvasHeight = canvas.clientHeight - parseFloat(canvasStyle.paddingTop) - parseFloat(canvasStyle.paddingBottom);

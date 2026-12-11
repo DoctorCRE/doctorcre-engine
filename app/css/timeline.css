@@ -77,7 +77,7 @@
 .timeline-glyph-ring[data-ring="dashed"] { border-style: dashed; opacity: 0.75; }
 .timeline-glyph-ring[data-ring="current"] { border-color: var(--fg-1); box-shadow: inset 0 0 0 2px var(--bg-sheet), inset 0 0 0 6px var(--fg-2); }
 .timeline-owner { width: 20px; height: 20px; border-radius: var(--radius-round); background: var(--pressed); color: var(--fg-1); font-size: var(--font-size-small); font-weight: var(--font-weight-medium); line-height: 1; display: grid; place-items: center; flex: none; }
-.timeline-glyph-diamond { display: block; width: 9px; height: 9px; transform: rotate(45deg); border-radius: var(--radius-1); background: var(--tone); }
+.timeline-glyph-diamond { display: block; width: 9px; height: 9px; transform: rotate(45deg); border-radius: 0; background: var(--tone); }
 .timeline-glyph-diamond[data-state="proposed"]:not([data-tone]) { background: none; box-shadow: inset 0 0 0 1.5px var(--tone); }
 .timeline-glyph-diamond[data-state="expected"] { background: none; outline: 1px dashed var(--tone); outline-offset: -1px; }
 .timeline-alert { width: 16px; height: 16px; border-radius: var(--radius-round); background: var(--danger-ink); color: var(--bg-sheet); font-size: var(--font-size-small); font-weight: var(--font-weight-strong); line-height: 1; display: grid; place-items: center; flex: none; }
@@ -113,7 +113,7 @@
 
 /* Milestone diamonds on critical dates. */
 .timeline-date-mark { position: absolute; top: 0; bottom: 0; margin-left: -9px; padding-left: 3px; display: inline-flex; align-items: center; gap: 7px; z-index: 2; white-space: nowrap; }
-.timeline-diamond { position: relative; flex: none; width: 12px; height: 12px; transform: rotate(45deg); border-radius: var(--radius-1); background: var(--tone); z-index: 2; transition: filter var(--duration-hover); }
+.timeline-diamond { position: relative; flex: none; width: 12px; height: 12px; transform: rotate(45deg); border-radius: 0; background: var(--tone); z-index: 2; transition: filter var(--duration-hover); }
 .timeline-diamond[data-state="proposed"]:not([data-tone]) { background: var(--bg-sheet); box-shadow: inset 0 0 0 1.5px var(--tone); }
 .timeline-diamond[data-state="expected"] { background: var(--bg-sheet); outline: 1px dashed var(--tone); outline-offset: -1px; }
 .timeline-diamond-label { position: relative; font-size: var(--font-size-small); color: var(--fg-1); white-space: nowrap; z-index: 2; line-height: var(--line-height-small); background-color: var(--bg-sheet); }
@@ -206,7 +206,7 @@
 .deal-plan-list button span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .deal-plan-list small { color: var(--fg-3); white-space: nowrap; }
 .deal-plan-list span > small { display: block; overflow: hidden; text-overflow: ellipsis; }
-.deal-plan-list button i { width: 8px; height: 8px; flex: none; transform: rotate(45deg); border-radius: var(--radius-1); background: var(--phase-closing); }
+.deal-plan-list button i { width: 8px; height: 8px; flex: none; transform: rotate(45deg); border-radius: 0; background: var(--phase-closing); }
 .deal-plan[data-board] .deal-plan-list button { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; column-gap: var(--space-2); align-items: baseline; }
 .deal-plan[data-board] .deal-plan-list button > i { grid-area: 1 / 1; align-self: start; margin-block-start: 6px; }
 .deal-plan[data-board] .deal-plan-list button i:not([data-tone="soon"], [data-tone="late"]) { background: var(--fg-1); }

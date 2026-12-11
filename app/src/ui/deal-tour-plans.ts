@@ -178,7 +178,7 @@ function searchProperties(
       noMatch.hidden = properties.length > 0;
       if (!noMatch.hidden) {
         status.textContent = "No properties match your search.";
-        noMatch.scrollIntoView({ block: "center" });
+        noMatch.scrollIntoView({ block: "start" });
         address.focus({ preventScroll: true });
       }
     } catch {

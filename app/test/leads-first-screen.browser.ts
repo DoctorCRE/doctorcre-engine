@@ -98,6 +98,12 @@ for (const [width, height] of [
     assert.equal(layout.pageScroll, 0, detail);
     assert.ok(layout.mainScroll <= 0, `the main region does not scroll: ${detail}`);
     assert.equal(new Set(layout.bandCenters).size, 1, `the band holds one row: ${detail}`);
+    if (width === 1440) {
+      const heights = await page
+        .locator("#ownerScope, #leadSearch")
+        .evaluateAll((controls) => controls.map((control) => control.getBoundingClientRect().height));
+      assert.deepEqual(heights, [28, 28], "owner scope and search share the same height");
+    }
     assert.ok(layout.board.top <= 140, `the board starts near the top: ${detail}`);
     assert.ok(
       layout.board.bottom <= height && layout.board.height >= height / 2,

@@ -19,7 +19,7 @@ import {
   savedId,
 } from "./doc-chat-fixture.ts";
 
-test("On a computer a record chat's row shows the record above its whole topic", async (t) => {
+test("On a computer a record chat's row shows its whole topic above the record", async (t) => {
   const record = "Example Practice · North Office";
   const topic = "Compare the renewal options";
   const title = `${record} · ${topic}`;
@@ -71,13 +71,17 @@ test("On a computer a record chat's row shows the record above its whole topic",
       menu: box(".doc-chat__row-menu svg"),
     };
   });
-  const centerY = ({ top, height }: { top: number; height: number }) => top + height / 2;
-  assert.ok(labels.record.bottom <= labels.topic.top && labels.topic.right > labels.time.right, JSON.stringify(labels));
-  assert.ok(labels.topic.right >= labels.menu.left, "the topic spans the menu column");
+  assert.ok(
+    labels.topic.bottom <= labels.record.top && labels.record.right > labels.time.right,
+    JSON.stringify(labels),
+  );
+  assert.ok(labels.record.right >= labels.menu.left, "the record spans the menu column");
   assert.ok(Math.abs(labels.record.left - labels.topic.left) <= 0.5);
-  assert.ok(Math.abs(centerY(labels.record) - centerY(labels.time)) <= 0.5);
-  assert.ok(Math.abs(centerY(labels.record) - centerY(labels.menu)) <= 2);
-  assert.ok(labels.row.height <= 56);
+  assert.ok(Math.abs(labels.topic.top - labels.time.top) <= 0.5);
+  const topicFirstLineCenter = labels.topic.top + labels.time.height / 2;
+  const menuCenter = labels.menu.top + labels.menu.height / 2;
+  assert.ok(Math.abs(topicFirstLineCenter - menuCenter) <= 2);
+  assert.ok(labels.row.height <= 68);
   assert.ok(await topicLabel.evaluate((node) => node.scrollHeight <= node.clientHeight));
   const plain = page.locator(".doc-chat__chat-name").filter({ hasText: plainTitle });
   const clamp = await plain.evaluate((node) => {
@@ -1492,7 +1496,7 @@ for (const { touch, fits } of [
 test("On a computer the chats list stays open, newest first, with each chat's Central time, day or date", async (t) => {
   const chats = (
     [
-      ["This morning's question", "2026-11-25T15:12:00Z", "9:12 AM"],
+      ["Morning question", "2026-11-25T15:12:00Z", "9:12 AM"],
       ["Late last night's question", "2026-11-25T05:30:00Z", "Tue"],
       ["Six days ago", "2026-11-19T18:00:00Z", "Thu"],
       ["A week ago", "2026-11-18T18:00:00Z", "Nov 18"],
@@ -1511,7 +1515,7 @@ test("On a computer the chats list stays open, newest first, with each chat's Ce
   await pausedClock(page, new Date("2026-11-25T18:00:00Z"));
   await page.goto(`${origin}/doc-chats?mode=live`);
   const list = page.getByRole("complementary", { name: "Chats" });
-  await expect(list.getByRole("link", { name: /^This morning's question/ })).toBeVisible();
+  await expect(list.getByRole("link", { name: /^Morning question/ })).toBeVisible();
   await expect(page.getByRole("button", { name: "Recent chats", exact: true })).toBeHidden();
   await expect(list.locator(".doc-chat__chat-name")).toHaveText(chats.map(({ chat }) => chat.title));
   await expect(list.locator("time")).toHaveText(
@@ -4009,15 +4013,28 @@ test("Lead jobs share one Doc chat with independent answers, retry, and cancel",
   }
   await expect(rows.nth(0).locator(".doc-chat__job-actions > *")).toHaveText(["Open question", "Open lead", "Cancel"]);
   await expect(rows.nth(1).locator(".doc-chat__job-actions > *").first()).toHaveText("View result");
-  const flush = await rows.nth(2).evaluate((row) => {
-    const title = row.querySelector(":scope > p");
-    const lead = row.querySelector(".doc-chat__job-actions > a");
-    if (!title || !lead) throw Error("Missing the working job");
-    const text = document.createRange();
-    text.selectNodeContents(lead);
-    return text.getBoundingClientRect().left - title.getBoundingClientRect().left;
-  });
-  assert.ok(Math.abs(flush) <= 0.5, `Open lead's label meets the job title: ${flush}px`);
+  for (const index of [0, 1, 2]) {
+    const delta = await rows.nth(index).evaluate((row) => {
+      const title = row.querySelector(":scope > p");
+      const label = row.querySelector(".doc-chat__job-actions > *")?.firstChild;
+      if (!title || !(label instanceof Text)) throw Error("Missing the job title or first action label");
+      const text = document.createRange();
+      text.selectNodeContents(label);
+      return text.getBoundingClientRect().left - title.getBoundingClientRect().left;
+    });
+    assert.ok(Math.abs(delta) <= 0.5, `Job ${index + 1}'s first action label meets its title: ${delta}px`);
+  }
+  for (const index of [0, 2]) {
+    const delta = await rows.nth(index).evaluate((row) => {
+      const number = row.querySelector(".doc-chat__job-number");
+      const label = row.querySelector(".doc-chat__job-cancel")?.firstChild;
+      if (!number || !(label instanceof Text)) throw Error("Missing the job number or Cancel label");
+      const text = document.createRange();
+      text.selectNodeContents(label);
+      return text.getBoundingClientRect().right - number.getBoundingClientRect().right;
+    });
+    assert.ok(Math.abs(delta) <= 0.5, `Job ${index + 1}'s Cancel label meets its number: ${delta}px`);
+  }
   await rows.nth(1).getByRole("button", { name: "View result" }).click();
   await expect(queue.getByText("The southern example result.")).toBeVisible();
   await expect(page.getByRole("region", { name: "Conversation" }).getByText(answeredTurn.answer.text)).toBeVisible();
@@ -4059,6 +4076,7 @@ test("Lead jobs share one Doc chat with independent answers, retry, and cancel",
   await expect(page.getByText("Check ordinary chat", { exact: true })).toBeVisible();
   assert.equal(ordinary, true);
 
+  const pane = page.locator(".doc-chat__context .v2-pane-body");
   for (const width of [1440, 1280, 390]) {
     await page.setViewportSize({ width, height: 900 });
     for (const theme of ["light", "dark"]) {
@@ -4069,7 +4087,7 @@ test("Lead jobs share one Doc chat with independent answers, retry, and cancel",
         page.getByRole("region", { name: "Conversation" }).getByText(answeredTurn.answer.text),
       ).toBeVisible();
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-      assert.ok(await queue.evaluate((element) => element.scrollWidth <= element.clientWidth + 1));
+      assert.ok(await pane.evaluate((element) => element.scrollWidth <= element.clientWidth + 1));
       if (width === 390) {
         const actions = await queue.locator("button:visible, a:visible").all();
         for (const action of actions) {
