@@ -129,8 +129,9 @@
 .rel-edge.is-active { stroke: var(--fg-1); stroke-width: 2; }
 .rel-edge.is-active[data-edge="referred"] { stroke-width: 3; }
 .rel-edge.is-active:not([data-edge="introducer"]) { marker-end: url(#relationshipArrowActive); }
-/* With a record selected, everything not linked to it steps back. */
-.rel-canvas svg[data-focused] .rel-node:not(.is-near) { opacity: .25; }
+/* With a record selected, everything not linked to it steps back while staying readable and focusable. */
+.rel-canvas svg[data-focused] .rel-node:not(.is-near) { opacity: .55; }
+.rel-canvas svg[data-focused] .rel-node:not(.is-near):focus-visible { opacity: 1; }
 .rel-canvas svg[data-focused] :is(.rel-edge, .rel-edge-halo):not(.is-active) { opacity: .25; }
 
 /* List and Referrals: one grouped table with sticky group headings and 36px rows on a 24px edge. */

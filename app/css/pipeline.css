@@ -518,13 +518,14 @@ body.workspace-open #appLayout > #appSheet:has(> .app-layout-tabbar .board-toolb
   .workspace-facts { flex-wrap: wrap; }
 }
 @media (min-width: 1200px) {
-  .deal-detail > .workspace-header:not(:has(#workspacePlanStatus:not(:empty))) { flex-wrap: nowrap; }
+  .deal-detail > .workspace-header:not(:has(#workspacePlanStatus:not(:empty))) { flex-wrap: nowrap; gap: 0 var(--space-3); }
   #workspaceTabs .workspace-tab { padding-inline: var(--space-2); }
   #workspaceFacts { flex: 0 1 auto; overflow-x: clip; }
-  /* The signing date never gives way: the client name does first, then the deal's kind, reason and market. */
+  .workspace-facts { gap: 0 var(--space-2); }
+  /* The signing date never gives way: the client name gives way first so short facts stay whole at 1440px. */
   #workspaceStatus { flex-shrink: 0; }
   #workspaceStatus .deal-plan-signing-link { white-space: nowrap; }
-  .workspace-facts > .workspace-client { flex: 0 8 auto; min-inline-size: 4rem; }
+  .workspace-facts > .workspace-client { flex: 0 24 auto; min-inline-size: 4rem; }
   .workspace-facts > div:not(.workspace-client, [data-fact-tag]) { flex: 0 1 auto; min-inline-size: 0; }
 }
 /* Below a wide screen the facts take their own line under the tabs. */

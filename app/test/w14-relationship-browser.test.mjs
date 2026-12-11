@@ -237,7 +237,7 @@ for (const width of [1440, 390])
       }));
       assert.equal(map.focused, true);
       assert.equal(map.selected, "party:demo-lender");
-      assert.ok(map.dimmed.length > 0 && map.dimmed.every(opacity => opacity === "0.25"), "records not linked to the selection step back");
+      assert.ok(map.dimmed.length > 0 && map.dimmed.every(opacity => opacity === "0.55"), "records not linked to the selection step back");
       assert.ok(map.active > 0, "the selection's links come forward");
       await page.waitForSelector('#networkCanvas .rel-pan-space svg[data-layout="layered"] .rel-node.is-selected');
       const settled = await page.locator("#networkCanvas").evaluate(async canvas => {
