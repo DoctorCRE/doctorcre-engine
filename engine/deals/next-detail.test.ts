@@ -755,13 +755,11 @@ test("Deal Detail reads saved contacts, actual visits, targets, and current stat
 			target_move_in_on: "2025-06-01",
 			estimated_fee: 1234.56,
 		},
-		stand_summary:
-			"Toured 100 Example Way Jan 17, 2025. sender@example.test emailed Jan 16, 2025 about Example update. Offer from Example Contact Jan 16, 2025.",
+		stand_summary: `Next: Review proposal ${id(923)} · Due diligence was due Feb 1, 2025.`,
 		deal_summary: {
 			headline: "Open offer from Example Contact",
-			narrative:
-				"Toured 100 Example Way Jan 17, 2025. sender@example.test emailed Jan 16, 2025 about Example update. Offer from Example Contact Jan 16, 2025.",
-			last_note: "Meeting held Jan 17, 2025",
+			narrative: `Next: Review proposal ${id(923)} · Due diligence was due Feb 1, 2025.`,
+			last_note: null,
 			context_line: `Next: Review proposal ${id(923)} · Due diligence was due Feb 1, 2025`,
 			waiting_on: null,
 			open_issues: [
@@ -779,14 +777,15 @@ test("Deal Detail summarizes the deal and tags who wrote each note", async (t) =
 	t.after(fixture.cleanup);
 	const owner = id(930);
 	const deal = id(931);
-	const [partnerNote, agentNote, importedNote, systemNote] = [
+	const [partnerNote, agentNote, importedNote, systemNote, attributedImport] = [
 		id(932),
 		id(933),
 		id(934),
 		id(935),
+		id(938),
 	];
 	const note = (activity: string, at: string, text: string) =>
-		`insert into activity (id, kind, happened_at, summary) values ('${activity}', 'note', '${at}', '${text}');
+		`insert into activity (id, kind, happened_at, summary) values ('${activity}', 'note', ${at}, '${text}');
 		insert into activity_about (activity_id, deal_id) values ('${activity}', '${deal}');`;
 	await fixture.db.query(`
 		begin;
@@ -798,16 +797,21 @@ test("Deal Detail summarizes the deal and tags who wrote each note", async (t) =
 		insert into deal (id, name, kind, owner_user_id) values ('${deal}', 'Example Summary Search', 'lease', '${owner}');
 		insert into deal_phase_change (deal_id, happened_at, phase) values ('${deal}', '2025-03-01T18:00Z', 'touring');
 		insert into next_step (deal_id, what, owner_party_id, due_on) values ('${deal}', 'Example send the tour list', '${owner}', '2999-01-01');
-		${note(importedNote, "2025-03-02T18:00Z", "Example imported note")}
-		${note(id(936), "2025-03-02T19:00Z", "Links from matched email\nlisting: https://example.test/one")}
-		${note(id(937), "2025-03-02T20:00Z", "Links from matched email\nlisting: https://example.test/two")}
+		${note(importedNote, "'2025-03-02T18:00Z'", "Example imported note")}
+		${note(id(936), "'2025-03-02T19:00Z'", "Links from matched email\nlisting: https://example.test/one")}
+		${note(id(937), "'2025-03-02T20:00Z'", "Links from matched email\nlisting: https://example.test/two")}
+		alter table activity disable trigger stamp_change;
+		insert into activity (id, kind, happened_at, summary, changed_by_user_id, changed_at)
+		values ('${attributedImport}', 'note', now() - interval '1 day', 'Example attributed import', '${owner}', now());
+		alter table activity enable trigger stamp_change;
+		insert into activity_about (activity_id, deal_id) values ('${attributedImport}', '${deal}');
 		set local engine.job = 'agent';
-		${note(agentNote, "2025-03-03T18:00Z", "Example agent note")}
+		${note(agentNote, "'2025-03-03T18:00Z'", "Example agent note")}
 		set local engine.job = 'mail_capture';
-		${note(systemNote, "2025-03-04T18:00Z", "Example filing note")}
+		${note(systemNote, "'2025-03-04T18:00Z'", "Example filing note")}
 		set local engine.job = '';
 		set local engine.user_id = '${owner}';
-		${note(partnerNote, "2025-03-05T18:00Z", "Example partner note")}
+		${note(partnerNote, "now() - interval '2 days'", "Example partner note")}
 		commit;
 	`);
 	const page = await nextPartnerRead(
@@ -819,6 +823,7 @@ test("Deal Detail summarizes the deal and tags who wrote each note", async (t) =
 	assert.deepEqual(
 		page.thread.map(({ id, origin }) => ({ id, origin })),
 		[
+			{ id: attributedImport, origin: "ai_import" },
 			{ id: partnerNote, origin: "partner" },
 			{ id: systemNote, origin: "system" },
 			{ id: agentNote, origin: "ai_import" },
@@ -834,6 +839,11 @@ test("Deal Detail summarizes the deal and tags who wrote each note", async (t) =
 			source_note_ids,
 		})),
 		[
+			{
+				text: "Example attributed import",
+				count: 1,
+				source_note_ids: [attributedImport],
+			},
 			{
 				text: "Example partner note",
 				count: 1,
@@ -853,13 +863,17 @@ test("Deal Detail summarizes the deal and tags who wrote each note", async (t) =
 			},
 		],
 	);
-	const narrative = "Dell noted Mar 5, 2025: Example partner note.";
+	assert.match(
+		page.stand_summary ?? "",
+		/^Dell noted .+: Example partner note\.$/,
+	);
+	assert.match(
+		page.deal_summary?.last_note ?? "",
+		/^Example partner note \(.+\)$/,
+	);
 	assert.partialDeepStrictEqual(page, {
-		stand_summary: narrative,
 		deal_summary: {
 			headline: "Next: Example send the tour list",
-			narrative,
-			last_note: "Example partner note (Mar 5, 2025)",
 			context_line: null,
 			waiting_on: {
 				role: "partner",
@@ -891,13 +905,13 @@ test("the deal summary shows each partner only their own mailbox follow-ups", as
 		insert into deal (id, name, kind, owner_user_id) values ('${deal}', 'Example Shared Search', 'lease', '${dell}');
 		insert into deal_phase_change (deal_id, happened_at, phase) values ('${deal}', '2025-03-01T18:00Z', 'touring');
 		insert into activity (id, kind, happened_at) values
-			('${privateStep}', 'email', '2025-03-02T18:00Z'), ('${unfiled}', 'email', '2025-03-03T18:00Z');
+			('${privateStep}', 'email', now() - interval '2 days'), ('${unfiled}', 'email', now() - interval '1 day');
 		insert into email (activity_id, message_id, sender, sender_name, subject, body) values
 			('${privateStep}', 'private-step@example.test', 'private-step@example.test', 'Example Private Broker', 'Example private terms', 'Example private body'),
 			('${unfiled}', 'unfiled@example.test', 'unfiled-sender@example.test', 'Example Unfiled Sender', 'Example unfiled note', 'Example unfiled body');
 		insert into email_summary (activity_id, source_activity_id, source_hash, generator_version, status, text, provenance, recorded_at)
 			values ('${privateStep}', '${privateStep}', 'sha256:' || repeat('a', 64), 'example.v1', 'available',
-				'Example private summary.', '{"action_title":"Example private counter for the broker"}', '2025-03-02');
+				'Example private summary.', '{"action_title":"Example private counter for the broker"}', now());
 		insert into email_mailbox (activity_id, user_id) values ('${privateStep}', '${joe}'), ('${unfiled}', '${joe}');
 		insert into party (id, kind, name) values ('${id(947)}', 'person', 'Example Unfiled Sender');
 		insert into activity_about (activity_id, deal_id) values ('${privateStep}', '${deal}');
@@ -926,7 +940,7 @@ test("the deal summary shows each partner only their own mailbox follow-ups", as
 	assert.match(own, /Example private counter for the broker/);
 	assert.match(
 		own,
-		/Example Private Broker emailed Mar 2, 2025: Example private summary/,
+		/Example Private Broker emailed [^:]+: Example private summary/,
 	);
 	assert.match(own, /Example Unfiled Sender/);
 	assert.doesNotMatch(await summaryOf("dell", dell), leaks);

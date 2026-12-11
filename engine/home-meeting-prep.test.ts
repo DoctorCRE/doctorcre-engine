@@ -18,8 +18,7 @@ const checkIn = id(21);
 const quietStep = id(22);
 const callFollowUp = id(23);
 const parkedStep = id(24);
-const listingNote =
-	"Links from matched email\nlisting: https://loopnet.com/example";
+const partnerNote = "Confirm the corner suite has two exam rooms.";
 
 // Central time in January is UTC-6.
 const central = (day: string, time: string) =>
@@ -132,10 +131,24 @@ before(async () => {
 		insert into tour_stop (tour_plan_id, property_id, position) values ('${id(30)}', '${id(10)}', 1);
 		insert into activity (id, kind, happened_at, summary) values
 			('${id(40)}', 'email', '2026-01-12T15:00:00Z', null), ('${id(41)}', 'email', '2026-01-12T16:00:00Z', null),
-			('${id(42)}', 'note', '2026-01-09T15:00:00Z', '${listingNote}'),
-			('${id(43)}', 'note', '2026-01-10T15:00:00Z', '${listingNote}'),
-			('${id(44)}', 'note', '2026-01-11T15:00:00Z', '${listingNote}'),
-			('${id(45)}', 'call', '2026-01-11T18:00:00Z', 'Pat Contact wants two exam rooms more than the last suite.');
+			('${id(45)}', 'call', '2026-01-11T18:00:00Z', 'Pat Contact wants two exam rooms more than the last suite.'),
+			('${id(46)}', 'note', '2026-01-12T14:00:00Z', 'Example old system note');
+		alter table activity disable trigger stamp_change;
+		insert into activity (id, kind, happened_at, summary, changed_by_user_id, changed_at)
+		values ('${id(47)}', 'note', '2026-01-12T15:00:00Z', 'Example attributed import', '${joe}', now());
+		alter table activity enable trigger stamp_change;
+		set local engine.job = 'mail_capture';
+		insert into activity (id, kind, happened_at, summary)
+		values ('${id(48)}', 'note', '2026-01-12T16:00:00Z', 'Links from matched email');
+		set local engine.job = 'agent';
+		insert into activity (id, kind, happened_at, summary)
+		values ('${id(49)}', 'note', '2026-01-12T17:00:00Z', 'Example agent note');
+		set local engine.job = '';
+		insert into activity (id, kind, happened_at, summary) values
+			('${id(42)}', 'note', '2026-01-09T15:00:00Z', '${partnerNote}'),
+			('${id(43)}', 'note', '2026-01-10T15:00:00Z', '${partnerNote}'),
+			('${id(44)}', 'note', '2026-01-11T15:00:00Z', '${partnerNote}');
+		set local engine.job = 'old_system';
 		insert into email (activity_id, message_id, sender, subject, body) values
 			('${id(40)}', 'joe-mail@example.test', 'pat.contact@example.test', 'Suite questions', 'Can we see the plan?'),
 			('${id(41)}', 'dell-mail@example.test', 'pat.contact@example.test', 'Private pricing', 'Only for Dell.');
@@ -146,7 +159,7 @@ before(async () => {
 			('${id(41)}', '${id(41)}', 'sha256:' || repeat('b', 64), 'example.v1', 'available',
 				'Pat Contact shared a private budget with Dell.', '{}', '2026-01-12T16:05:00Z');
 		insert into activity_about (activity_id, deal_id)
-		select unnest(array['${id(40)}', '${id(41)}', '${id(42)}', '${id(43)}', '${id(44)}', '${id(45)}']::uuid[]), '${deal}';
+		select unnest(array[${[40, 41, 42, 43, 44, 45, 46, 47, 48, 49].map((n) => `'${id(n)}'`).join(", ")}]::uuid[]), '${deal}';
 		insert into next_step (id, deal_id, owner_party_id, what, due_on, call_activity_id, call_evidence_quote) values
 			('${checkIn}', '${deal}', '${joe}', 'Check in with Pat Contact', '2026-01-10', null, null),
 			('${quietStep}', '${quietDeal}', '${joe}', 'Send the Quiet Clinic comps', '2026-01-10', null, null),
@@ -356,20 +369,6 @@ test("a meeting prep brief connects the tour, calendar, mailbox email, notes, pr
 				summary: "Pat Contact asked for the suite floor plan.",
 			},
 		],
-		recent_notes: [
-			{
-				activity_id: id(45),
-				kind: "call",
-				at: "2026-01-11T18:00:00.000Z",
-				text: "Pat Contact wants two exam rooms more than the last suite.",
-			},
-			{
-				activity_id: id(44),
-				kind: "note",
-				at: "2026-01-11T15:00:00.000Z",
-				text: listingNote,
-			},
-		],
 		properties: [
 			{
 				property_id: id(10),
@@ -392,6 +391,26 @@ test("a meeting prep brief connects the tour, calendar, mailbox email, notes, pr
 		day.meetings.items.find((item) => item.title === morning.title)?.prep,
 		null,
 	);
+});
+
+test("meeting prep hides imported and automated notes while keeping native notes and calls", async () => {
+	const { body } = await inbox(joe, afternoon);
+	const [prep] = body.meeting_preps ?? [];
+	assert.ok(prep);
+	assert.deepEqual(prep.recent_notes, [
+		{
+			activity_id: id(45),
+			kind: "call",
+			at: "2026-01-11T18:00:00.000Z",
+			text: "Pat Contact wants two exam rooms more than the last suite.",
+		},
+		{
+			activity_id: id(44),
+			kind: "note",
+			at: "2026-01-11T15:00:00.000Z",
+			text: partnerNote,
+		},
+	]);
 });
 
 test("each partner's prep uses only their own calendar and mailbox", async () => {
