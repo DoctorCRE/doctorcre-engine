@@ -12,18 +12,29 @@ const access = z.object({
 	ENGINE_ACCESS_CLIENT_SECRET: z.string().min(1),
 });
 
+const candidateAddress = z
+	.string()
+	.trim()
+	.min(1)
+	.max(320)
+	.refine((value) => !/[\s\0]/.test(value));
 const receipt = z.record(z.string(), z.json());
-const pending = z.strictObject({ emails: z.array(z.email()) });
+const pending = z.strictObject({ emails: z.array(candidateAddress) });
 const emailChecks = z.strictObject({
 	checks: z.array(
-		z.strictObject({
-			email: z.email(),
-			status: emailCheckStatusSchema.exclude(["unverified"]),
-			provider: z.string().min(1),
-			checked_at: z.iso.datetime(),
-			mx_host: z.string().nullable(),
-			reason: z.string().nullable(),
-		}),
+		z
+			.strictObject({
+				email: candidateAddress,
+				status: emailCheckStatusSchema.exclude(["unverified"]),
+				provider: z.string().min(1),
+				checked_at: z.iso.datetime({ offset: true }),
+				mx_host: z.string().nullable(),
+				reason: z.string().nullable(),
+			})
+			.refine(
+				({ email, status }) =>
+					status === "invalid" || z.email().safeParse(email).success,
+			),
 	),
 });
 
