@@ -178,7 +178,6 @@ test("ingest serializes replay, preserves decisions and provenance, and suppress
 		3,
 	);
 
-	// F02 + F03 regression: cross-source CoStar dedupe & malformed email syntax check persistence.
 	await database.db.query(`
 		insert into candidate (source, source_key, source_row, name, qualification, estimated_lease_on, lease_estimate_source)
 		values
@@ -243,6 +242,50 @@ test("ingest serializes replay, preserves decisions and provenance, and suppress
 			)
 		).rows[0]?.count,
 		1,
+	);
+	const sameSourceSuites = await post("ingest", {
+		schema_version: LEAD_RADAR_INGEST_VERSION,
+		run_key: "00000000-0000-4000-8000-000000002708",
+		source_id: "costar-lease-csv",
+		started_at: "2026-12-11T11:04:00Z",
+		finished_at: "2026-12-11T11:05:00Z",
+		items: ["100", "200"].map((suite) => ({
+			source_key: `costar:example-multi-suite|200-example-way|${suite}|32501`,
+			source_row: { address: "200 Example Way", suite },
+			name: "Example Multi Suite",
+			qualification: `Suite ${suite}`,
+			estimated_lease_on: "2027-06-01",
+			lease_estimate_source: "CoStar lease-event estimate, month precision",
+			signals: [
+				{
+					signal_kind: "lease_event",
+					signal_date: "2027-06-01",
+					summary: `Suite ${suite} lease`,
+					source_url: null,
+					payload: { suite },
+				},
+			],
+		})),
+	});
+	assert.equal(sameSourceSuites.status, 200);
+	assert.deepEqual(
+		(
+			await database.db.query<{ source_key: string; signals: number }>(
+				`select c.source_key, count(s.id)::int as signals
+				from candidate c left join candidate_signal s on s.candidate_id = c.id
+				where c.name = 'Example Multi Suite' group by c.source_key order by c.source_key`,
+			)
+		).rows,
+		[
+			{
+				source_key: "costar:example-multi-suite|200-example-way|100|32501",
+				signals: 1,
+			},
+			{
+				source_key: "costar:example-multi-suite|200-example-way|200|32501",
+				signals: 1,
+			},
+		],
 	);
 	assert.deepEqual(await (await get("email-checks/pending?limit=50")).json(), {
 		emails: ["kim..typo@example.test"],

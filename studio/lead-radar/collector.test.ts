@@ -407,6 +407,16 @@ test("LocalMxVerifier classifies syntax, disposable, role and MX results", async
 		"role_address",
 		null,
 	]);
+	assert.deepEqual(await status("kim..typo@example.test"), [
+		"invalid",
+		"syntax",
+		null,
+	]);
+	assert.deepEqual(await status("o'connor@example.test"), [
+		"invalid",
+		"syntax",
+		null,
+	]);
 	assert.deepEqual(await status("doc@nomx.example.test"), [
 		"invalid",
 		"no_mx",

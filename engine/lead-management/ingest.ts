@@ -155,11 +155,12 @@ const existingPhoneDigits = sql`regexp_replace(coalesce(
 ), '\\D', '', 'g')`;
 
 const candidateMatch = (sourceId: string) => sql`
-	select c.id as existing_id, (c.source = ${sourceId}) as same_source
+	select c.id as existing_id, (c.source = ${sourceId} and c.source_key = i.source_key) as same_source
 	from candidate c
 	where (c.source = ${sourceId} and c.source_key = i.source_key)
 		or (
-			lower(btrim(c.name)) = lower(btrim(i.name))
+			c.source <> ${sourceId}
+			and lower(btrim(c.name)) = lower(btrim(i.name))
 			and (
 				(i.address is not null and i.address <> '' and ${existingAddress} = i.address)
 				or (i.estimated_lease_on is not null and c.estimated_lease_on = i.estimated_lease_on)
@@ -167,7 +168,7 @@ const candidateMatch = (sourceId: string) => sql`
 					and right(${existingPhoneDigits}, 10) = right(i.phone_digits, 10))
 			)
 		)
-	order by (c.source = ${sourceId}) desc, c.created_at asc, c.id asc
+	order by (c.source = ${sourceId} and c.source_key = i.source_key) desc, c.created_at asc, c.id asc
 	limit 1`;
 
 export async function ingestLeadRadar(

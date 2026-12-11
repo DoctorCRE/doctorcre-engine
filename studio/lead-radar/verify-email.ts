@@ -1,3 +1,4 @@
+import { z } from "zod";
 import type { EmailCheckStatus } from "../../shared/lead-management.ts";
 
 export type EmailCheck = {
@@ -63,7 +64,8 @@ function validSyntax(email: string) {
 		LOCAL_PART.test(local) &&
 		labels.length >= 2 &&
 		labels.every((label) => DOMAIN_LABEL.test(label)) &&
-		/^[a-z]{2,}$/.test(labels.at(-1) ?? "")
+		/^[a-z]{2,}$/.test(labels.at(-1) ?? "") &&
+		z.email().safeParse(email).success
 	);
 }
 
