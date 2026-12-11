@@ -248,3 +248,92 @@ export type LeadSops = {
 		)[];
 	}[];
 };
+
+export const LEAD_RADAR_SOURCE_IDS = [
+	"nppes-weekly",
+	"costar-lease-csv",
+	"pecos-quarterly",
+	"sunbiz-fl-daily",
+	"fl-doh-licensure",
+	"practice-website",
+] as const;
+
+export const EMAIL_VERIFIER_PROVIDERS = [
+	"local-mx",
+	"millionverifier",
+	"neverbounce",
+	"zerobounce",
+] as const;
+
+export const FL_PANHANDLE_ZIP3 = ["323", "324", "325"] as const;
+export const LEAD_RESERVOIR_SEARCH_LIMIT = 25;
+
+export const LEAD_CAMPAIGN_SCORECARD_VERSION = "lead-campaign-scorecard.v1";
+export const LEAD_PROFILE_V2_VERSION = "lead-profile.v2";
+export const LEAD_RADAR_ENRICH_VERSION = "lead-radar-enrich.v1";
+
+export type LeadRadarSourceId = (typeof LEAD_RADAR_SOURCE_IDS)[number];
+export type EmailVerifierProvider = (typeof EMAIL_VERIFIER_PROVIDERS)[number];
+
+export type EmailVerifierSummary = {
+	provider: EmailVerifierProvider | null;
+	paid: boolean;
+	last_checked_at: string | null;
+};
+
+export type LeadEnrolledBy = {
+	first_name: string;
+	status: "draft" | "active";
+};
+
+export type LeadProfileV2 = Omit<LeadProfile, "schema_version"> & {
+	schema_version: typeof LEAD_PROFILE_V2_VERSION;
+	enrolled_by: LeadEnrolledBy | null;
+};
+
+export type LeadCampaignScorecardCounts = {
+	enrolled: number;
+	sent: number;
+	replied: number;
+	positive: number;
+	bounced: number;
+	promoted: number;
+	deals_opened: number;
+};
+
+export type LeadCampaignScorecard = {
+	schema_version: typeof LEAD_CAMPAIGN_SCORECARD_VERSION;
+	sequences: {
+		sequence_id: string;
+		slug: string;
+		name: string;
+		totals: LeadCampaignScorecardCounts;
+		touches: ({ step_order: number } & LeadCampaignScorecardCounts)[];
+	}[];
+	by_play: ({
+		play_category: LeadPlayCategory;
+	} & LeadCampaignScorecardCounts)[];
+	by_vertical: ({ vertical: LeadVertical } & LeadCampaignScorecardCounts)[];
+	by_county: ({ county: string } & LeadCampaignScorecardCounts)[];
+	generated_at: string;
+};
+
+type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
+type JsonObject = { [key: string]: Json };
+
+export type LeadRadarItem = {
+	source_key: string;
+	source_row: JsonObject;
+	name: string;
+	qualification: string;
+	estimated_lease_on: string | null;
+	lease_estimate_source: string | null;
+	match_only?: boolean;
+	signals: {
+		signal_kind: string;
+		signal_date: string | null;
+		summary: string;
+		source_url: string | null;
+		payload: JsonObject;
+	}[];
+};

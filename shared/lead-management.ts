@@ -2,12 +2,16 @@ import { z } from "zod";
 import {
 	ACTION_CHANNELS,
 	EMAIL_CHECK_STATUSES,
+	EMAIL_VERIFIER_PROVIDERS,
+	LEAD_CAMPAIGN_SCORECARD_VERSION,
 	LEAD_CAMPAIGNS_VERSION,
 	LEAD_HUB_CATEGORIES_VERSION,
 	LEAD_OUTREACH_DUE_VERSION,
 	LEAD_PLAY_CATEGORIES,
+	LEAD_PROFILE_V2_VERSION,
 	LEAD_PROFILE_VERSION,
 	LEAD_RADAR_BATCH_LIMIT,
+	LEAD_RADAR_ENRICH_VERSION,
 	LEAD_RADAR_INGEST_VERSION,
 	LEAD_SOPS_VERSION,
 	LEAD_VERTICALS,
@@ -72,6 +76,7 @@ const leadRadarItemSchema = z
 		qualification: text,
 		estimated_lease_on: date.nullable(),
 		lease_estimate_source: text.nullable(),
+		match_only: z.boolean().default(false),
 		signals: z.array(z.strictObject(signalFields)),
 	})
 	.refine(
@@ -93,7 +98,39 @@ export const leadRadarIngestSchema = z.strictObject({
 	items: z.array(leadRadarItemSchema).max(LEAD_RADAR_BATCH_LIMIT),
 });
 
-export type LeadRadarIngest = z.infer<typeof leadRadarIngestSchema>;
+export type LeadRadarIngest = z.input<typeof leadRadarIngestSchema>;
+
+const httpsUrl = z.url({ protocol: /^https$/ });
+const enrichmentCheckSchema = z.strictObject({
+	email: z.email(),
+	status: emailCheckStatusSchema,
+	provider: z.enum(EMAIL_VERIFIER_PROVIDERS),
+	checked_at: timestamp,
+	mx_host: text.nullable().optional(),
+	reason: text.nullable().optional(),
+});
+
+export const leadRadarEnrichSchema = z.strictObject({
+	schema_version: z.literal(LEAD_RADAR_ENRICH_VERSION),
+	items: z
+		.array(
+			z
+				.strictObject({
+					candidate_id: id,
+					email: z.email().nullable(),
+					website_url: httpsUrl,
+					found_on_url: httpsUrl.nullable(),
+					check: enrichmentCheckSchema.nullable(),
+				})
+				.refine(({ email, check }) => email === (check?.email ?? null), {
+					message: "The check must be for the email found",
+					path: ["check"],
+				}),
+		)
+		.max(LEAD_RADAR_BATCH_LIMIT),
+});
+
+export type LeadRadarEnrich = z.infer<typeof leadRadarEnrichSchema>;
 
 const tileCounts = {
 	total: count,
@@ -211,6 +248,18 @@ export const leadProfileSchema = z.strictObject({
 
 export type LeadProfile = z.infer<typeof leadProfileSchema>;
 
+export const leadProfileV2Schema = leadProfileSchema.extend({
+	schema_version: z.literal(LEAD_PROFILE_V2_VERSION),
+	enrolled_by: z
+		.strictObject({
+			first_name: text,
+			status: z.enum(["draft", "active"]),
+		})
+		.nullable(),
+});
+
+export type LeadProfileV2 = z.infer<typeof leadProfileV2Schema>;
+
 const sequenceStepSchema = z.strictObject({
 	id,
 	step_order: z.int().positive(),
@@ -267,6 +316,47 @@ const leadCampaignsSchema = z.strictObject({
 });
 
 export type LeadCampaigns = z.infer<typeof leadCampaignsSchema>;
+
+const scorecardCounts = {
+	enrolled: count,
+	sent: count,
+	replied: count,
+	positive: count,
+	bounced: count,
+	promoted: count,
+	deals_opened: count,
+};
+
+export const leadCampaignScorecardSchema = z.strictObject({
+	schema_version: z.literal(LEAD_CAMPAIGN_SCORECARD_VERSION),
+	sequences: z.array(
+		z.strictObject({
+			sequence_id: id,
+			slug: text,
+			name: text,
+			totals: z.strictObject(scorecardCounts),
+			touches: z.array(
+				z.strictObject({
+					step_order: z.int().positive(),
+					...scorecardCounts,
+				}),
+			),
+		}),
+	),
+	by_play: z.array(
+		z.strictObject({
+			play_category: leadPlayCategorySchema,
+			...scorecardCounts,
+		}),
+	),
+	by_vertical: z.array(
+		z.strictObject({ vertical: leadVerticalSchema, ...scorecardCounts }),
+	),
+	by_county: z.array(z.strictObject({ county: text, ...scorecardCounts })),
+	generated_at: timestamp,
+});
+
+export type LeadCampaignScorecard = z.infer<typeof leadCampaignScorecardSchema>;
 
 const dueSendSchema = z.strictObject({
 	...sendFields,

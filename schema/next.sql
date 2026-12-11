@@ -1059,6 +1059,101 @@ end $$;
 create trigger lead_contact_draft_review before update on lead_contact_draft
 	for each row execute function lead_contact_draft_review();
 
+create function candidate_field(source jsonb, keys text[]) returns text
+language sql immutable
+return (
+	select trimmed.value
+	from (values (1, source), (2, source->'pool'), (3, source->'row')) as records(priority, facts)
+	cross join unnest(keys) with ordinality as aliases(key, priority)
+	-- String.trim() includes Unicode whitespace and the BOM.
+	cross join lateral (values (btrim(records.facts->>aliases.key,
+		U&'\0009\000a\000b\000c\000d\0020\00a0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200a\2028\2029\202f\205f\3000\feff'))) as trimmed(value)
+	where jsonb_typeof(records.facts->aliases.key) = 'string' and trimmed.value <> ''
+	order by records.priority, aliases.priority
+	limit 1
+);
+
+create function candidate_county(source jsonb) returns text
+language sql immutable
+return regexp_replace(candidate_field(source, array['county']) collate "C", ' county$', '', 'i');
+
+create function candidate_state(source jsonb) returns text
+language sql immutable
+return case upper(candidate_field(source, array['state', 'practice_state']) collate pg_unicode_fast)
+	when 'FLORIDA' then 'FL' when 'ALABAMA' then 'AL'
+	else upper(candidate_field(source, array['state', 'practice_state']) collate pg_unicode_fast)
+end;
+
+create function candidate_city(source jsonb) returns text
+language sql immutable
+return candidate_field(source, array['city']);
+
+create function candidate_play(source jsonb, estimated date) returns text
+language sql immutable
+return (
+	select case
+		when state <> case origin when 'FLORIDA' then 'FL' when 'ALABAMA' then 'AL' else origin end then 'relocating'
+		when explicit_play in ('lease_renewal', 'associate', 'startup', 'expansion', 'relocating', 'transition', 'unclassified')
+			then explicit_play
+		when words ~ '\m(relocat[a-z0-9]*|out of state|inbound move[a-z0-9]*)\M' then 'relocating'
+		when words ~ '\m(lease renew[a-z0-9]*|lease expir[a-z0-9]*|lease event[a-z0-9]*|t[123])\M' then 'lease_renewal'
+		when words ~ '\massociate[a-z0-9]*\M' then 'associate'
+		when words ~ '\m(transition[a-z0-9]*|exit[a-z0-9]*|post sale|retir[a-z0-9]*|winding down|practice sale)\M' then 'transition'
+		when words ~ '\m(start ?ups?|new entit[a-z0-9]*|new formation[a-z0-9]*|pre entity|new practice)\M' then 'startup'
+		when words ~ '\m(expansion|practice owners?|owner occup[a-z0-9]*|institutional|national accounts?|second location|2nd location|additional location)\M'
+			then 'expansion'
+		when estimated is not null then 'lease_renewal'
+		else 'unclassified'
+	end
+	from (select candidate_state(source) as state,
+		upper(candidate_field(source, array['previous_state', 'from_state', 'origin_state']) collate pg_unicode_fast) as origin,
+		candidate_field(source, array['play_category', 'play']) as explicit_play) as facts
+	cross join lateral (values (regexp_replace(lower(concat_ws(' ',
+		candidate_field(source, array['segment']), candidate_field(source, array['segment_play']),
+		candidate_field(source, array['occupancy']), facts.explicit_play) collate pg_unicode_fast) collate "C",
+		'[^a-z0-9]+', ' ', 'g'))) as segment(words)
+);
+
+create function candidate_vertical(source jsonb) returns text
+language sql immutable
+return (
+	select case
+		when value in ('dental', 'medical', 'aprn', 'optometry', 'chiropractic', 'therapy', 'behavioral', 'podiatry', 'veterinary', 'other')
+			then value
+		when words ~ '\m(dent[a-z0-9]*|orthodont[a-z0-9]*|dds|dmd)\M' then 'dental'
+		when words ~ '\m(aprn|arnp|np|fnp|nurse practitioner|advanced practice registered nurse)\M' then 'aprn'
+		when words ~ '\m(behavioral|mental health|psycholog[a-z0-9]*|social work[a-z0-9]*|lcsw|csw|lpc|lmhc|lmft|counsel[a-z0-9]*)\M' then 'behavioral'
+		when words ~ '\m(pt|ot|dpt|physical therap[a-z0-9]*|occupational therap[a-z0-9]*|speech therap[a-z0-9]*|rehab[a-z0-9]*)\M' then 'therapy'
+		when words ~ '\m(optometr[a-z0-9]*|opto|od)\M' then 'optometry'
+		when words ~ '\m(chiro[a-z0-9]*|dc)\M' then 'chiropractic'
+		when words ~ '\m(podiatr[a-z0-9]*|dpm)\M' then 'podiatry'
+		when words ~ '\m(vet[a-z0-9]*|dvm)\M' then 'veterinary'
+		when words ~ '\m(medical|physician|osteopath[a-z0-9]*|md|do|medicine)\M' then 'medical'
+		else 'other'
+	end
+	from (values (candidate_field(source, array['vertical', 'specialty', 'taxonomy_label']))) as field(value)
+	cross join lateral (values (regexp_replace(lower(field.value collate pg_unicode_fast) collate "C",
+		'[^a-z0-9]+', ' ', 'g'))) as normalized(words)
+);
+
+create function candidate_action_channel(source jsonb, estimated date) returns text
+language sql immutable
+return case
+	-- The admission rule is the Batch 1 z.email() pattern on a lowercased string.
+	when lower(candidate_field(source, array['email', 'email_address', 'address']) collate pg_unicode_fast) collate "C"
+		~ $email$^(?:[a-z0-9_'+-]+\.)*[a-z0-9_'+-]*[a-z0-9_+-]@(?:[a-z0-9][a-z0-9-]*\.)+[a-z]{2,}$$email$ then 'email'
+	when candidate_play(source, estimated) = 'lease_renewal'
+		or regexp_replace(lower(concat_ws(' ', candidate_field(source, array['segment']),
+			candidate_field(source, array['segment_play']), candidate_field(source, array['occupancy']),
+			candidate_field(source, array['play_category', 'play'])) collate pg_unicode_fast) collate "C",
+			'[^a-z0-9]+', ' ', 'g') ~ '\m(owner occup[a-z0-9]*|institutional)\M' then 'walk_in'
+	else 'research'
+end;
+
+grant execute on function candidate_field(jsonb, text[]), candidate_play(jsonb, date),
+	candidate_vertical(jsonb), candidate_action_channel(jsonb, date),
+	candidate_county(jsonb), candidate_state(jsonb), candidate_city(jsonb) to engine;
+
 -- Candidates have no party until a user or their job promotes them.
 create table candidate (
 	id uuid primary key default gen_random_uuid(),
@@ -1074,6 +1169,15 @@ create table candidate (
 	reason text check (reason ~ '\S'),
 	promoted_party_id uuid references party,
 	lead_role text generated always as (case when status = 'promoted' then 'lead' end) stored,
+	play_category text generated always as (candidate_play(source_row, estimated_lease_on)) stored
+		check (play_category in ('lease_renewal', 'associate', 'startup', 'expansion', 'relocating', 'transition', 'unclassified')),
+	vertical text generated always as (candidate_vertical(source_row)) stored
+		check (vertical in ('dental', 'medical', 'aprn', 'optometry', 'chiropractic', 'therapy', 'behavioral', 'podiatry', 'veterinary', 'other')),
+	action_channel text generated always as (candidate_action_channel(source_row, estimated_lease_on)) stored
+		check (action_channel in ('email', 'walk_in', 'research')),
+	county text generated always as (candidate_county(source_row)) stored,
+	state text generated always as (candidate_state(source_row)) stored,
+	city text generated always as (candidate_city(source_row)) stored,
 	unique (source, source_key),
 	constraint candidate_estimate_has_source check ((estimated_lease_on is null) = (lease_estimate_source is null)),
 	constraint candidate_promoted_has_lead check ((status = 'promoted') = (promoted_party_id is not null)),
@@ -13561,19 +13665,18 @@ create index candidate_status_source on candidate (status, source);
 create index candidate_email on candidate (
 	(lower(coalesce(source_row->>'email', source_row#>>'{pool,email}', source_row->>'address')))
 );
-create index candidate_status_segment on candidate (
-	status, (lower(coalesce(source_row->>'segment', source_row#>>'{pool,segment}')))
-);
-create index candidate_status_vertical on candidate (
-	status, (lower(coalesce(source_row->>'vertical', source_row#>>'{pool,vertical}')))
-);
+create index candidate_reservoir_play on candidate (status, play_category, vertical);
+create index candidate_reservoir_channel on candidate (status, action_channel);
+create index candidate_reservoir_place on candidate (status, state, county);
+create index candidate_reservoir_lease on candidate (status, estimated_lease_on);
+create index candidate_npi on candidate ((coalesce(source_row->>'npi', source_row#>>'{pool,npi}')));
 
 create table lead_radar_source (
 	id text primary key,
 	name text not null,
 	adapter text not null,
 	enabled boolean not null default false,
-	cadence text not null check (cadence in ('weekly', 'quarterly', 'manual')),
+	cadence text not null check (cadence in ('daily', 'weekly', 'quarterly', 'manual')),
 	last_run_id uuid,
 	last_status text check (last_status in ('ok', 'failed', 'skipped')),
 	last_ok_at timestamptz,
@@ -13681,8 +13784,10 @@ create table lead_sequence_enrollment (
 		num_nonnulls(changed_by_user_id, changed_by_job) = 1 and (changed_by_job is not null or changed_for_user_id is null))
 );
 
-create unique index lead_sequence_enrollment_active_email
-	on lead_sequence_enrollment (recipient_email) where status = 'active';
+create unique index lead_sequence_enrollment_held_email
+	on lead_sequence_enrollment (recipient_email) where status in ('draft_batch', 'active');
+create unique index lead_sequence_enrollment_held_candidate
+	on lead_sequence_enrollment (candidate_id) where candidate_id is not null and status in ('draft_batch', 'active');
 create index lead_sequence_enrollment_batch on lead_sequence_enrollment (batch_id, owner_user_id);
 create index lead_sequence_enrollment_candidate on lead_sequence_enrollment (candidate_id);
 create index lead_sequence_enrollment_party on lead_sequence_enrollment (party_id);
@@ -13786,8 +13891,10 @@ grant update (daily_cap, paused, allow_mx_only, pause_reason, updated_at) on lea
 insert into lead_radar_source (id, name, adapter, enabled, cadence) values
 	('nppes-weekly', 'CMS NPPES weekly provider file', 'nppes', true, 'weekly'),
 	('costar-lease-csv', 'CoStar lease-event CSV', 'costar-csv', true, 'manual'),
-	('pecos-quarterly', 'CMS PECOS quarterly file', 'pecos', false, 'quarterly'),
-	('fl-doh-licensure', 'Florida health licensure', 'fl-doh-licensure', false, 'manual');
+	('pecos-quarterly', 'CMS PECOS quarterly file', 'pecos', true, 'quarterly'),
+	('fl-doh-licensure', 'Florida health licensure', 'fl-doh-licensure', true, 'manual'),
+	('sunbiz-fl-daily', 'Florida Sunbiz daily filings', 'sunbiz', true, 'daily'),
+	('practice-website', 'Practice website contact check', 'enrich-contact', true, 'daily');
 
 do $$
 declare

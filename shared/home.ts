@@ -32,8 +32,20 @@ export type HomeDashboard<Card extends HomeDashboardCard> =
 					attention_sweep?: HomeAttentionSweep | null;
 					meeting_preps?: MeetingPrepBrief[];
 					quiet_follow_ups?: HomeQuietFollowUp[];
+					warm_replies?: HomeWarmReply[];
 			  }
 		);
+
+export type HomeWarmReply = {
+	enrollment_id: string;
+	party_id: string;
+	name: string;
+	practice_name: string | null;
+	replied_at: string;
+	sequence_name: string;
+	touch: number | null;
+	open_url: string;
+};
 
 type HomeAttentionSweep = {
 	scheduled_at: string;
