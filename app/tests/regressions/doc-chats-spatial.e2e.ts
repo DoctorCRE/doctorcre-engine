@@ -345,6 +345,13 @@ test("B4 Ask Doc reads cleanly on a phone and a small touch screen", {
     const toggle = browser.locator(".doc-chat__jobs-toggle");
     await expect(toggle).toBeVisible();
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    const headingInset = await browser.evaluate(() => {
+      const title = document.querySelector(".doc-chat__jobs-head h2");
+      const turns = document.querySelector(".doc-chat__turns");
+      if (!title || !turns) throw Error("Missing Lead jobs or the conversation");
+      return title.getBoundingClientRect().left - turns.getBoundingClientRect().left;
+    });
+    expect(Math.abs(headingInset), `Lead jobs is ${headingInset}px from the conversation edge`).toBeLessThanOrEqual(1);
     await toggle.click();
     await expect(toggle).toHaveAttribute("aria-expanded", "true");
     const opened = await phoneFit(browser);
@@ -360,6 +367,47 @@ test("B4 Ask Doc reads cleanly on a phone and a small touch screen", {
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
   }
 });
+
+for (const state of ["during the answer", "after the answer"] as const)
+  test(`Ask Doc's speaker label clears the conversation ${state}`, {
+    tags: ["regression", "spatial"],
+    requires: ["browser"],
+    retries: 0,
+  }, async ({ app, browser }) => {
+    await browser.setViewport((await isPhone(browser)) ? { width: 390, height: 844 } : { width: 1440, height: 900 });
+    await stubChats(app, browser);
+    await openFull(app, browser);
+    const fit = await browser.evaluate((state) => {
+      const pane = document.querySelector(".doc-chat__scroll");
+      const turn = pane?.querySelector(".doc-chat__turns > li");
+      const answer = turn?.querySelector(".doc-chat__answer");
+      const speaker = turn?.querySelector(".doc-chat__speaker-row");
+      const text = speaker?.querySelector(".doc-chat__speaker");
+      const chip = turn?.querySelector(".doc-chat__sources a");
+      if (!pane || !answer || !speaker || !text || !chip) throw Error("Missing Doc answer or source chip");
+      const { top, bottom } = pane.getBoundingClientRect();
+      const answerBox = answer.getBoundingClientRect();
+      pane.scrollTop += (state === "during the answer" ? answerBox.top + 40 : answerBox.bottom + 4) - top;
+      const label = speaker.getBoundingClientRect();
+      const source = chip.getBoundingClientRect();
+      return {
+        stickyTop: label.top - top,
+        stickyBottom: label.bottom - top,
+        clearance: label.bottom - text.getBoundingClientRect().bottom,
+        answerEnd: answer.getBoundingClientRect().bottom - top,
+        sourceVisible: source.bottom > top && source.top < bottom,
+      };
+    }, state);
+    const report = JSON.stringify(fit);
+    if (state === "during the answer") {
+      expect(Math.abs(fit.stickyTop), report).toBeLessThanOrEqual(1);
+      expect(fit.clearance, report).toBeGreaterThanOrEqual(8);
+    } else {
+      expect(Math.abs(fit.answerEnd + 4), report).toBeLessThanOrEqual(1);
+      expect(fit.sourceVisible, report).toBe(true);
+      expect(fit.stickyBottom, report).toBeLessThanOrEqual(1);
+    }
+  });
 
 test("B4 Ask Doc keeps a drafted question across chat switches", {
   tags: ["regression", "spatial"],

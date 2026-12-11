@@ -79,14 +79,45 @@ function offers(network: LensNetwork) {
 function adjacency(links: (LensEdge | LensSuggestion)[], nodes: Map<string, LensNode>) {
   const byId = new Map([...nodes.keys()].map((id) => [id, new Set<string>()]));
   for (const link of links) {
-    const ids = participants(link);
-    for (const id of ids) {
-      for (const other of ids) {
-        if (other !== id && nodes.has(other)) byId.get(id)?.add(other);
+    const ids = [...new Set(participants(link).filter((id) => nodes.has(id)))];
+    for (const [index, id] of ids.entries()) {
+      for (const other of ids.slice(index + 1)) {
+        byId.get(id)?.add(other);
+        byId.get(other)?.add(id);
       }
     }
   }
   return byId;
+}
+
+function collectLensLink(
+  centre: LensNode,
+  edge: LensEdge,
+  nodes: Map<string, LensNode>,
+  add: (node: LensNode | undefined, inbound: boolean, link: LensLink) => void,
+) {
+  if (!participants(edge).includes(centre.id)) return;
+  const { id, kind, from, to, via } = edge;
+  const source = nodes.get(from);
+  const target = nodes.get(to);
+  const introducer = via && via !== from && via !== to ? nodes.get(via) : null;
+  const link = {
+    id,
+    kind,
+    label: EDGE_LABELS[kind] ?? kind,
+    time: relationshipTime(edge),
+    via: introducer ?? null,
+    route: null,
+  };
+  if (introducer === centre) {
+    add(source, true, { ...link, via: null, route: target ? { direction: "to", node: target } : null });
+    add(target, false, { ...link, via: null, route: source ? { direction: "from", node: source } : null });
+    return;
+  }
+  const directed = directional.has(kind);
+  if (!directed && !symmetric.has(kind)) return;
+  if (from === centre.id) add(target, false, link);
+  else if (to === centre.id) add(source, directed, link);
 }
 
 export function egoLens(network: LensNetwork, focus: string | null): Lens | null {
@@ -106,29 +137,7 @@ export function egoLens(network: LensNetwork, focus: string | null): Lens | null
     else if (link.kind === "can_introduce" && card.wire === "connection") card.wire = "can_introduce";
     cards.set(node.id, card);
   }
-  for (const edge of network.edges) {
-    if (!participants(edge).includes(centre.id)) continue;
-    const { id, kind, from, to, via } = edge;
-    const source = nodes.get(from);
-    const target = nodes.get(to);
-    const introducer = via && via !== from && via !== to ? nodes.get(via) : null;
-    const link = {
-      id,
-      kind,
-      label: EDGE_LABELS[kind] ?? kind,
-      time: relationshipTime(edge),
-      via: introducer ?? null,
-      route: null,
-    };
-    if (introducer === centre) {
-      add(source, true, { ...link, via: null, route: target ? { direction: "to", node: target } : null });
-      add(target, false, { ...link, via: null, route: source ? { direction: "from", node: source } : null });
-    } else if (from === centre.id && (symmetric.has(kind) || directional.has(kind))) {
-      add(target, false, link);
-    } else if (to === centre.id && (symmetric.has(kind) || directional.has(kind))) {
-      add(source, directional.has(kind), link);
-    }
-  }
+  for (const edge of network.edges) collectLensLink(centre, edge, nodes, add);
   const inbound: LensCard[] = [];
   const outbound: LensCard[] = [];
   for (const card of cards.values()) {
@@ -295,6 +304,29 @@ function collectTies(
   };
 }
 
+function assignCamps(
+  team: Team,
+  edges: LensEdge[],
+  { referrerCamp, ownerCamp, clientCamp }: { referrerCamp: Camp; ownerCamp: Camp; clientCamp: Camp },
+) {
+  const { referrer, client } = team;
+  const introduced = new Set(team.edges.map(({ to }) => to));
+  const clientLinks = new Set<string>();
+  for (const { from, to } of edges) {
+    if (from === client?.id) clientLinks.add(to);
+    if (to === client?.id) clientLinks.add(from);
+  }
+  const people = new Map<string, Camp>();
+  if (referrer) people.set(referrer.id, referrerCamp);
+  if (client) people.set(client.id, clientCamp);
+  for (const member of team.members) {
+    const camp =
+      referrer && introduced.has(member.id) ? referrerCamp : clientLinks.has(member.id) ? clientCamp : ownerCamp;
+    people.set(member.id, camp);
+  }
+  return people;
+}
+
 export function dealCamps(team: Team, network: LensNetwork, ownerName: (slug: string) => string): Camp[] {
   const { client, deal, referrer } = team;
   const referrerCamp: Camp = {
@@ -324,20 +356,7 @@ export function dealCamps(team: Team, network: LensNetwork, ownerName: (slug: st
   const teamNodes = new Map(
     [referrer, client, ...team.members].filter((node) => node !== null).map((node) => [node.id, node]),
   );
-  const introduced = new Set(team.edges.map(({ to }) => to));
-  const clientLinks = new Set<string>();
-  for (const { from, to } of network.edges) {
-    if (from === client?.id) clientLinks.add(to);
-    if (to === client?.id) clientLinks.add(from);
-  }
-  const people = new Map<string, Camp>();
-  if (referrer) people.set(referrer.id, referrerCamp);
-  if (client) people.set(client.id, clientCamp);
-  for (const member of team.members) {
-    const camp =
-      referrer && introduced.has(member.id) ? referrerCamp : clientLinks.has(member.id) ? clientCamp : ownerCamp;
-    people.set(member.id, camp);
-  }
+  const people = assignCamps(team, network.edges, { referrerCamp, ownerCamp, clientCamp });
   const { roles, history } = dealRolesAndHistory(people, deal, network.edges);
   const ties = collectTies(people, teamNodes, team, network.edges, history);
   if (referrer) referrerCamp.headTies = ties(referrer.id);

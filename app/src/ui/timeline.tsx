@@ -194,6 +194,7 @@ function writeFolds(key: string, folds: Folds) {
 const visibleTrack = (scroller: HTMLElement | null, corner: HTMLElement | null) =>
   (scroller?.clientWidth ?? 0) - (corner?.offsetWidth ?? 0);
 
+const DATE_ROW_BOTTOM = 40; // A 16px date label starts at 24px.
 // Half the widest date label, so a label only touches the Today pill when its text would.
 const DATE_LABEL_HALF = 12;
 const COVERABLE_LABELS =
@@ -1175,9 +1176,8 @@ export function Timeline({
   const { months, days, saturdays } = scale(start, dayOf(to), zoom);
   const width = x(dayOf(to));
   const labelCentre = (day: number) => x(day) + (zoom === "day" ? px / 2 : 0);
-  const pillCovers = (day: number) => Math.abs(labelCentre(day) - (x(now) + px / 2)) < pillWidth / 2 + DATE_LABEL_HALF;
-
-  useLayoutEffect(() => setPillWidth(pill.current?.offsetWidth ?? 0), []);
+  const pillCovers = (day: number) =>
+    pillWidth > 0 && Math.abs(labelCentre(day) - (x(now) + px / 2)) < pillWidth / 2 + DATE_LABEL_HALF;
 
   // Row height changes at the mobile breakpoint, so arrows read the live token value.
   useLayoutEffect(() => {
@@ -1186,6 +1186,8 @@ export function Timeline({
         ? parseFloat(getComputedStyle(rootRef.current).getPropertyValue("--row"))
         : Number.NaN;
       setRowHeight(Number.isFinite(value) && value > 0 ? value : DEFAULT_ROW_HEIGHT);
+      const node = pill.current;
+      setPillWidth(node && node.offsetTop < DATE_ROW_BOTTOM ? node.offsetWidth : 0);
     };
     read();
     window.addEventListener("resize", read);

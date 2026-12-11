@@ -117,55 +117,48 @@ function useDismiss(open: boolean, setOpen: (open: boolean) => void) {
 
 function Track({
   phases,
-  current,
   selected,
   choose,
   showAll,
 }: {
   phases: PhaseView[];
-  current: TrackPhase;
   selected: TrackPhase;
   choose(key: TrackPhase): void;
   showAll(key: TrackPhase): void;
 }) {
-  const first = Math.max(0, phases.findIndex((phase) => phase.key === current) - 1);
   return (
     <div className="dcc-track" role="tablist" aria-label="Phases">
-      {phases.map((phase, index) => {
-        const far = (index < first || index > first + 3) && phase.key !== selected;
-        return (
-          <button
-            key={phase.key}
-            className="dcc-phase"
-            data-state={phase.state}
-            data-far={far ? "" : undefined}
-            type="button"
-            role="tab"
-            aria-selected={phase.key === selected}
-            aria-controls="dcc-playbook"
-            style={{
-              ...phaseStyle(phase.key),
-              ...(phase.total ? { "--dcc-progress": String(phase.done.length / phase.total) } : {}),
-            }}
-            data-progress={phase.state === "active" && !phase.total ? "none" : undefined}
-            title={phase.key === selected ? `Show every ${phase.name} step` : undefined}
-            onClick={() => (phase.key === selected ? showAll(phase.key) : choose(phase.key))}
-          >
-            <span className="dcc-phase-bar" />
-            <span className="dcc-phase-name">{phase.name}</span>
-            {phase.meta && (
-              <span className="dcc-phase-meta">
-                {phase.state === "done" && (
-                  <span className="dcc-check" aria-hidden="true">
-                    ✓{" "}
-                  </span>
-                )}
-                {phase.meta}
-              </span>
-            )}
-          </button>
-        );
-      })}
+      {phases.map((phase) => (
+        <button
+          key={phase.key}
+          className="dcc-phase"
+          data-state={phase.state}
+          type="button"
+          role="tab"
+          aria-selected={phase.key === selected}
+          aria-controls="dcc-playbook"
+          style={{
+            ...phaseStyle(phase.key),
+            ...(phase.total ? { "--dcc-progress": String(phase.done.length / phase.total) } : {}),
+          }}
+          data-progress={phase.state === "active" && !phase.total ? "none" : undefined}
+          title={phase.key === selected ? `Show every ${phase.name} step` : undefined}
+          onClick={() => (phase.key === selected ? showAll(phase.key) : choose(phase.key))}
+        >
+          <span className="dcc-phase-bar" />
+          <span className="dcc-phase-name">{phase.name}</span>
+          {phase.meta && (
+            <span className="dcc-phase-meta">
+              {phase.state === "done" && (
+                <span className="dcc-check" aria-hidden="true">
+                  ✓{" "}
+                </span>
+              )}
+              {phase.meta}
+            </span>
+          )}
+        </button>
+      ))}
     </div>
   );
 }
@@ -196,7 +189,7 @@ function Stand({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts
         </div>
         <dl className="dcc-lines">
           <div>
-            <dt>Next steps</dt>
+            <dt>{nextSteps.length === 1 ? "Next step" : "Next steps"}</dt>
             <dd>
               {nextSteps.length ? (
                 <ul>
@@ -891,13 +884,7 @@ function CommandCenterView({ input, ports }: { input: CommandCenterInput; ports:
       <div className="dcc-body">
         <section className="dcc-col dcc-plan" aria-label="Deal plan">
           <CriticalDates dates={view.stand.dates} />
-          <Track
-            phases={view.phases}
-            current={view.currentPhase}
-            selected={selected}
-            choose={setSelected}
-            showAll={setDrawer}
-          />
+          <Track phases={view.phases} selected={selected} choose={setSelected} showAll={setDrawer} />
           <Stand view={view} ports={ports} />
           {view.completedStep && <CompletedStep step={view.completedStep} />}
           {phase && <Playbook key={phase.key} phase={phase} ports={ports} canSave={view.canSave} showAll={setDrawer} />}

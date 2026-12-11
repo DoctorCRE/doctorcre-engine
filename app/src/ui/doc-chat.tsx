@@ -1888,28 +1888,30 @@ function DocReply({
 }) {
   const rendered = useRef<HTMLDivElement>(null);
   const links = sourceLinks(sources);
-  return (
-    <>
-      {owned && (
-        <div className="doc-chat__speaker-row">
-          <p className="doc-chat__speaker" data-speaker="doc">
-            Doc
-          </p>
-          {text && <CopyButton label="Copy answer" clip={() => answerClip(text, rendered.current, links)} />}
-        </div>
-      )}
-      {text !== null && (
-        <div className="doc-chat__answer" ref={rendered}>
-          {answerBlocks(text).map(({ key, block, table }) =>
-            table ? (
-              <AnswerTableBlock key={key} table={table} />
-            ) : (
-              <DocMarkdown key={key} text={block} allowedExternalUrls={links} />
-            ),
-          )}
-        </div>
-      )}
-    </>
+  const answer =
+    text === null ? null : (
+      <div className="doc-chat__answer" ref={rendered}>
+        {answerBlocks(text).map(({ key, block, table }) =>
+          table ? (
+            <AnswerTableBlock key={key} table={table} />
+          ) : (
+            <DocMarkdown key={key} text={block} allowedExternalUrls={links} />
+          ),
+        )}
+      </div>
+    );
+  return owned ? (
+    <div className="doc-chat__speech">
+      <div className="doc-chat__speaker-row">
+        <p className="doc-chat__speaker" data-speaker="doc">
+          Doc
+        </p>
+        {text && <CopyButton label="Copy answer" clip={() => answerClip(text, rendered.current, links)} />}
+      </div>
+      {answer}
+    </div>
+  ) : (
+    answer
   );
 }
 
@@ -6662,12 +6664,14 @@ function DocChat() {
                               <blockquote>{sourceExcerptText(turn.context.quote)}</blockquote>
                             </div>
                           )}
-                          <p className="doc-chat__speaker" data-speaker="partner">
-                            You
-                          </p>
-                          <p className="doc-chat__question" id={questionId}>
-                            {turn.question}
-                          </p>
+                          <div className="doc-chat__speech">
+                            <p className="doc-chat__speaker" data-speaker="partner">
+                              You
+                            </p>
+                            <p className="doc-chat__question" id={questionId}>
+                              {turn.question}
+                            </p>
+                          </div>
                         </>
                       )}
                       {id && !opinionOf && !isPendingTurn(turn) && (
@@ -6863,7 +6867,7 @@ function DocChat() {
         {contextShown && (
           <aside id="docContext" className="v2-pane doc-chat__context" aria-label="Context" hidden={!contextOpen}>
             <header className="v2-pane-band">
-              <h2 className="doc-chat__context-title">{linked ? linkedRecordName[linked.kind] : "Lead jobs"}</h2>
+              <h2 className="doc-chat__context-title">Context</h2>
               <button
                 className="v2-btn v2-btn--quiet v2-btn--icon doc-chat__context-close"
                 type="button"

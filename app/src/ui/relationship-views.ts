@@ -66,22 +66,24 @@ function lensSide(dom: Dom, side: Side, cards: LensCard[], expanded: boolean, no
       side === "in" ? "Connected from " : "Connects to ",
       el("span", { class: "v2-count" }, cards.length),
     ),
-    el(
-      "ul",
-      { class: "rel-lens-list", role: "list" },
-      (expanded ? cards : cards.slice(0, LENS_CAP)).map((card) => {
-        const button = recordCard(
-          dom,
-          card.node,
-          nodeMeta,
-          "rel-node rel-card",
-          el("span", { class: "rel-card-link" }, linkText(card)),
-          card.offered ? el("span", { class: "v2-tag rel-card-offer" }, "Introduction on offer") : null,
-        );
-        button.dataset.wire = card.wire;
-        return el("li", null, button);
-      }),
-    ),
+    cards.length === 0
+      ? el("p", { class: "rel-lens-none" }, "None yet")
+      : el(
+          "ul",
+          { class: "rel-lens-list", role: "list" },
+          (expanded ? cards : cards.slice(0, LENS_CAP)).map((card) => {
+            const button = recordCard(
+              dom,
+              card.node,
+              nodeMeta,
+              "rel-node rel-card",
+              el("span", { class: "rel-card-link" }, linkText(card)),
+              card.offered ? el("span", { class: "v2-tag rel-card-offer" }, "Introduction on offer") : null,
+            );
+            button.dataset.wire = card.wire;
+            return el("li", null, button);
+          }),
+        ),
     !expanded && cards.length > LENS_CAP
       ? el(
           "button",
@@ -448,17 +450,15 @@ export function playPivot(grid: HTMLElement, before: DOMRect) {
   const length = style.getPropertyValue("--duration-panel").trim();
   const duration = parseFloat(length) * (length.endsWith("ms") ? 1 : 1000);
   const timing = { duration, easing: style.getPropertyValue("--ease-move").trim() };
+  const limit = 24; // Half the gutter keeps the card clear of each side column.
+  const settle = (delta: number) => Math.max(-limit, Math.min(limit, delta));
   focus.animate(
     [
-      {
-        transformOrigin: "top left",
-        transform: `translate(${before.left - after.left}px, ${before.top - after.top}px) scale(${before.width / after.width})`,
-      },
-      { transformOrigin: "top left", transform: "none" },
+      { transform: `translate(${settle(before.left - after.left)}px, ${settle(before.top - after.top)}px)` },
+      { transform: "none" },
     ],
     timing,
   );
-  for (const element of grid.querySelectorAll(".rel-lens-side, .rel-lens-wires")) {
-    element.animate([{ opacity: 0 }, { opacity: 1 }], timing);
-  }
+  for (const side of grid.querySelectorAll(".rel-lens-side")) side.animate([{ opacity: 0.4 }, { opacity: 1 }], timing);
+  grid.querySelector(".rel-lens-wires")?.animate([{ opacity: 0 }, { opacity: 1 }], timing);
 }

@@ -343,6 +343,17 @@ test("deal Activity separates tabs, opens call notes and returns from Overview's
         await activity.locator(".activity-row > button.activity-open").count(),
       );
       if (width === 1440 && theme === "light") {
+        const insets = await panel.evaluate((surface) => {
+          const time = surface.querySelector(".deal-freshness time");
+          const filters = surface.querySelector(".activity-side > .chip-bar");
+          if (!time || !filters) throw Error("Missing Activity toolbar");
+          const box = surface.getBoundingClientRect();
+          return {
+            right: box.right - time.getBoundingClientRect().right,
+            left: filters.getBoundingClientRect().left - box.left,
+          };
+        });
+        assert.ok(Math.abs(insets.right - insets.left) <= 1, JSON.stringify(insets));
         await chips.getByRole("button", { name: "Calls and meetings", exact: true }).click();
         const call = activity.getByRole("button", { name: /Called the landlord/ });
         assert.match((await call.locator("time").textContent()) ?? "", /Nov 15.*9:00 AM/);
@@ -1436,6 +1447,14 @@ test("on a touch screen every Activity control is a 44px target, listed or opene
       );
     assert.deepEqual(await small(), [], `listed at ${width}x${height}`);
     if (width === 390) {
+      const insets = await panel.locator("#activityNoteForm").evaluate((tray) => {
+        const box = tray.getBoundingClientRect();
+        return [box.left, innerWidth - box.right];
+      });
+      assert.ok(
+        insets.every((inset) => Math.abs(inset - 12) <= 1),
+        `note tray insets: ${insets}px`,
+      );
       const filters = panel.locator(".activity-side > .chip-bar");
       assert.ok(await filters.evaluate((strip) => strip.scrollWidth > strip.clientWidth));
       await page.waitForFunction(() => {

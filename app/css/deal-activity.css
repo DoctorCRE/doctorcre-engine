@@ -191,7 +191,7 @@
     overflow: clip;
   }
   #workspace-activity > .workspace-tab-heading > [data-activity-find] { grid-area: 1 / 4; align-self: center; }
-  #workspace-activity > .workspace-tab-heading > .deal-freshness { grid-area: 1 / 5; padding-inline: var(--space-1) var(--space-2); }
+  #workspace-activity > .workspace-tab-heading > .deal-freshness { grid-area: 1 / 5; padding-inline: var(--space-1) var(--space-3); }
   #workspace-activity > .deal-activity > .activity-side > .chip-bar { grid-area: 1 / 2; align-self: center; justify-self: start; max-inline-size: calc(100% - var(--space-3)); margin-inline-start: var(--space-3); }
   #workspace-activity > .deal-activity > .activity-side > .activity-note { grid-area: 1 / 3; align-self: center; max-inline-size: none; padding-inline: var(--space-3) var(--space-2); }
   #workspace-activity > .deal-activity > .activity-side > .activity-note { align-self: stretch; align-content: center; padding-block: var(--space-2); border-inline-start: 1px solid var(--line-1); }
@@ -278,7 +278,7 @@
 }
 /* A phone tall enough docks the note box above the bottom menu; the list keeps room so its last row clears it. */
 @media (width < 1024px) and (height > 500px) {
-  #workspace-activity > .deal-activity > .activity-side > .activity-note { position: fixed; inset: auto var(--space-4) calc(var(--layout-bottom, 0px) + var(--space-2)); z-index: 5; max-inline-size: none; padding: var(--space-2); border: 1px solid var(--line-1); border-radius: var(--radius-3); background: var(--bg-sheet); }
+  #workspace-activity > .deal-activity > .activity-side > .activity-note { position: fixed; inset: auto var(--space-3) calc(var(--layout-bottom, 0px) + var(--space-2)); z-index: 5; max-inline-size: none; padding: var(--space-2); border: 1px solid var(--line-1); border-radius: var(--radius-3); background: var(--bg-sheet); }
   /* A short list still fills the screen, and the update time sits just above the docked note box. */
   #appLayout > #appSheet:has(#workspace-activity:not([hidden]) > .deal-activity:not([data-open])) {
     min-block-size: calc(100dvh - var(--layout-bottom, 0px));

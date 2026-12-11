@@ -215,7 +215,7 @@
 
 /* ------------------------------------------------------ the docked pane and its phone sheet */
 #leadDetail:not([open]), #inquiryPane:not([open]) { display: none; }
-@keyframes lead-pane-in { from { opacity: 0; translate: 16px 0; } }
+@keyframes lead-pane-in { from { opacity: 0.45; translate: 12px 0; } }
 #leadDetail.v2-pane[open]:not([data-view="page"]) { animation: lead-pane-in var(--duration-panel) var(--ease-move); }
 :is(#leadDetail, #inquiryPane).v2-pane { position: static; box-sizing: border-box; inline-size: 400px; max-inline-size: none; block-size: auto; max-block-size: none; min-block-size: 0; margin: 0; padding: 0; border: 0; border-inline-start: 1px solid var(--line-1); color: var(--fg-1); }
 :is(#leadDetail, #inquiryPane).v2-sheet { box-sizing: border-box; }

@@ -143,11 +143,12 @@ body:has(.doc-chat-page) #appTabsSlot:empty { display: none; }
 }
 .doc-chat__turns { box-sizing: border-box; inline-size: 100%; max-inline-size: 720px; margin-inline: auto; }
 .doc-chat__turns { display: grid; gap: var(--space-6); margin-block: 0 auto; padding: var(--space-4) 0 var(--space-5); list-style: none; }
-.doc-chat__turns > li { display: grid; gap: var(--space-2); min-inline-size: 0; }
+.doc-chat__turns > li, .doc-chat__speech { display: grid; min-inline-size: 0; }
+.doc-chat__turns > li { gap: var(--space-2); }
 .doc-chat__speaker { margin: 0; color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); font-weight: var(--font-weight-medium); }
-.doc-chat__speaker[data-speaker="partner"] { margin-block: calc(var(--space-3) / -2); padding-block: calc(var(--space-3) / 2); text-align: end; }
-.doc-chat__speaker-row { display: flex; align-items: center; gap: var(--space-1); min-block-size: calc(var(--line-height-small) + var(--space-3)); }
-/* Each speaker line covers its scrolling turn at the top edge so the header never cuts through a line of text. */
+.doc-chat__speaker[data-speaker="partner"] { margin-block-start: calc(var(--space-3) / -2); padding-block: calc(var(--space-3) / 2) var(--space-2); text-align: end; }
+.doc-chat__speaker-row { display: flex; align-items: center; gap: var(--space-1); min-block-size: calc(var(--line-height-small) + var(--space-3) + var(--space-2)); padding-block-end: var(--space-2); }
+/* Each speaker line covers its scrolling words at the top edge so the header never cuts through a line of text. */
 :is(.doc-chat__speaker[data-speaker="partner"], .doc-chat__speaker-row) { position: sticky; inset-block-start: 0; z-index: var(--z-sticky); background-color: var(--bg-sheet); }
 .doc-chat__speaker-row > .doc-chat__copy {
   margin-inline-start: calc(var(--space-1) - (var(--touch) - 16px) / 2);
@@ -439,8 +440,6 @@ body:has(.doc-chat-page) #appTabsSlot:empty { display: none; }
 .doc-chat__jobs-head h2 { font-size: var(--font-size-body); font-weight: var(--font-weight-medium); }
 .doc-chat__jobs-count { flex: 1; min-inline-size: 0; color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); }
 .doc-chat__jobs-toggle { display: none; }
-/* With no linked record the pane band already reads Lead jobs; the section's own heading shows only on a phone. */
-.doc-chat__context:not(:has(.doc-chat__context-record)) .doc-chat__jobs-head h2 { display: none; }
 .doc-chat__job-detail { display: grid; gap: var(--space-2); padding: var(--space-3); border-radius: var(--radius-2); background-color: var(--fill); }
 .doc-chat__lead-jobs :is(ol, ul) { margin: 0; padding: 0; list-style: none; }
 .doc-chat__job-queue { display: grid; }
@@ -536,7 +535,7 @@ body:has(.doc-chat-page) #appTabsSlot:empty { display: none; }
   .doc-chat__context { grid-area: 2 / 1; inline-size: auto; max-block-size: 45dvh; border: 0; border-block-start: 1px solid var(--line-1); }
   .doc-chat__context > .v2-pane-band, .doc-chat__context-record, .doc-chat__context-toggle { display: none; }
   .doc-chat__context:not(:has(.doc-chat__lead-jobs)) { display: none; }
-  .doc-chat__context .v2-pane-body { padding: var(--space-2) var(--space-4); }
+  .doc-chat__context .v2-pane-body { padding-block: var(--space-2); padding-inline: max(var(--space-5), calc((100% - 720px) / 2)); }
   .doc-chat__dock { grid-area: 3 / 1; padding: var(--space-2) var(--space-3) var(--space-3); }
   .doc-chat__scroll { padding-inline: var(--space-4); }
   .doc-chat__turns { gap: var(--space-5); padding-block: var(--space-4); }
@@ -559,7 +558,6 @@ body:has(.doc-chat-page) #appTabsSlot:empty { display: none; }
   .doc-chat__title-edit { display: grid; align-items: center; min-block-size: var(--touch); max-inline-size: 100%; text-align: start; }
   .doc-chat__toolbar { justify-content: flex-start; }
   #docBand .doc-chat__toolbar > :is(.doc-chat__icon, .doc-chat__band-action) { font-size: var(--font-size-small); line-height: var(--line-height-small); }
-  .doc-chat__context:not(:has(.doc-chat__context-record)) .doc-chat__jobs-head h2 { display: block; }
   .doc-chat__chats {
     position: fixed;
     inset: 0 auto var(--layout-bottom) 0;

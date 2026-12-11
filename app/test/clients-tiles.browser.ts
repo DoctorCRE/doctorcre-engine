@@ -144,10 +144,13 @@ test("The tiles are reached and opened from the keyboard", async (t) => {
     ),
     "medical",
   );
-  const ring = await page.evaluate(() =>
-    document.activeElement ? getComputedStyle(document.activeElement).outlineStyle : null,
-  );
-  assert.equal(ring, "solid", "the focused tile shows its ring");
+  const ring = await page.locator("#vendorTiles :focus").evaluate(async (tile) => {
+    await Promise.all(tile.getAnimations().map((animation) => animation.finished));
+    const { outlineStyle, boxShadow } = getComputedStyle(tile);
+    return { outlineStyle, boxShadow };
+  });
+  assert.equal(ring.outlineStyle, "none", "one ring, drawn inside the tile");
+  assert.match(ring.boxShadow, /0px 0px 0px 2px inset$/, "one ring, drawn inside the tile");
   await page.keyboard.press("Enter");
   await page.waitForURL(/tile=medical/);
   await page.locator(".record-row").first().waitFor();

@@ -3993,9 +3993,15 @@ test("Lead jobs share one Doc chat with independent answers, retry, and cancel",
     );
   });
   page.setDefaultTimeout(4000);
+  await page.setViewportSize({ width: 1440, height: 900 });
   const live = await docSocket(page);
   await page.goto(`${origin}/doc-chats?mode=live&chat=${id}`);
   await page.getByRole("button", { name: "Add lead jobs" }).click();
+  const title = page.locator("#docContext .doc-chat__context-title");
+  const heading = page.locator("#docLeadJobs .doc-chat__jobs-head h2");
+  await expect(title).toHaveText("Context", { timeout: 2000 });
+  await expect(heading).toHaveText("Lead jobs");
+  await expect(heading).toBeVisible();
   const queue = page.getByRole("region", { name: "Lead jobs" });
   await queue.getByLabel("Instructions for each lead").fill("Review this lead");
   for (const [i, { label, city }] of leads.entries()) {

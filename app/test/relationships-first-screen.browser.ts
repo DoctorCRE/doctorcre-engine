@@ -50,6 +50,34 @@ function crowdedNetwork(now: string, more: number) {
 
 type Network = ReturnType<typeof crowdedNetwork>;
 
+function outboundNetwork(network: Network) {
+  const centre = "party:demo-lender";
+  const [offer] = network.edges;
+  if (!offer) throw Error("Missing introduction fixture");
+  network.edges = [
+    offer,
+    ...["party:demo-client", "party:demo-build"].map((to) => ({
+      ...offer,
+      id: `demo-to-${to}`,
+      from: centre,
+      to,
+      kind: "works_with",
+    })),
+    ...[
+      { from: "party:demo-lead", to: "party:demo-therapy" },
+      { from: "party:demo-client", to: "party:demo-coded" },
+      { from: "party:demo-build", to: "party:demo-tagged" },
+    ].map(({ from, to }) => ({
+      ...offer,
+      id: `demo-from-${from}`,
+      from,
+      to,
+      kind: "works_with",
+    })),
+  ];
+  return network;
+}
+
 async function openRelationships(
   t: TestContext,
   width: number,
@@ -57,6 +85,7 @@ async function openRelationships(
   more = 240,
   view = "",
   shape = (network: Network) => network,
+  centre = "",
 ) {
   const server = await ownedServer();
   t.after(() => server.stop());
@@ -79,7 +108,9 @@ async function openRelationships(
       json: { jsonrpc: "2.0", id: request.id, result: { content: [{ type: "text", text: "{}" }] } },
     });
   });
-  await page.goto(`${server.url}/relationships?mode=live${view ? `&view=${view}` : ""}`);
+  await page.goto(
+    `${server.url}/relationships?mode=live${view ? `&view=${view}` : ""}${centre ? `&node=${encodeURIComponent(centre)}` : ""}`,
+  );
   await page.locator("#networkNodes [data-node]").first().waitFor({ state: "attached" });
   return page;
 }
@@ -113,9 +144,42 @@ for (const [width, height] of [
   [1440, 900],
 ] as const)
   test(`Relationships fits one screen at ${width}x${height} and each view scrolls inside itself`, async (t) => {
-    const page = await openRelationships(t, width, height);
+    const page = await openRelationships(t, width, height, 240, "", outboundNetwork, "party:demo-lender");
     const lens = page.locator("#networkCanvas .rel-lens");
     await expect(lens).toBeVisible();
+    const outgoing = lens.locator("[data-side=out]");
+    await expect(outgoing.locator(".rel-node")).toHaveCount(3);
+    await expect(outgoing.getByText("Introduction on offer", { exact: true })).toBeVisible();
+    if (width === 1280) {
+      const list = await outgoing.locator(".rel-lens-list").evaluate((node) => ({
+        viewport: node.clientHeight,
+        content: node.scrollHeight,
+      }));
+      assert.ok(list.content <= list.viewport, `all three outbound cards fit: ${JSON.stringify(list)}`);
+    } else {
+      await expect(lens.locator("[data-side=in] .rel-lens-none")).toHaveText("None yet", { timeout: 2000 });
+      const gaps = await lens.evaluate((node) => {
+        const bounds = (selector: string) => {
+          const element = node.querySelector(selector);
+          if (!element) throw Error(`Missing ${selector}`);
+          return element.getBoundingClientRect();
+        };
+        const grid = bounds(".rel-lens-grid");
+        const paths = bounds(".rel-paths");
+        return {
+          heading: bounds("[data-side=out] .rel-node").top - bounds("#lensOut").bottom,
+          above: grid.top - bounds(".rel-trail").bottom,
+          below: paths.top - grid.bottom,
+          rowGap: parseFloat(getComputedStyle(node).rowGap),
+        };
+      });
+      assert.ok(gaps.heading <= 8, `heading gap: ${gaps.heading}px`);
+      assert.ok(
+        Math.min(gaps.above, gaps.below) > gaps.rowGap,
+        `the grid leaves room on both sides: ${JSON.stringify(gaps)}`,
+      );
+      assert.ok(Math.abs(gaps.above - gaps.below) <= 2, `the grid sits in the middle: ${JSON.stringify(gaps)}`);
+    }
     assert.equal(
       await page
         .locator("#networkCanvas svg[data-layout], #networkZoom, #networkLegend [data-edge=introducer]")
@@ -285,19 +349,38 @@ test("pivot keeps a breadcrumb and every wire stays between columns", async (t) 
   const demoLead = lens.locator(".rel-node").nth(1);
   await expect(demoLead).toHaveAttribute("data-node", "party:demo-lead");
   const animation = await lens.evaluateHandle((lens) => ({
-    finished: new Promise<number | null>((resolve) => {
+    started: new Promise<{ duration: number; transform: string; sideOpacity: number[] }>((resolve) => {
       lens.parentElement?.addEventListener(
         "click",
         () => {
-          const focus = document.querySelector(".rel-lens-focus");
-          resolve(Number(focus?.getAnimations()[0]?.effect?.getTiming().duration) || null);
+          const effect = document.querySelector(".rel-lens-focus")?.getAnimations()[0]?.effect;
+          const first = effect instanceof KeyframeEffect ? effect.getKeyframes()[0] : undefined;
+          const sideOpacity = [...document.querySelectorAll(".rel-lens-side")].map((side) => {
+            const effect = side.getAnimations()[0]?.effect;
+            return effect instanceof KeyframeEffect ? Number(effect.getKeyframes()[0]?.opacity) : NaN;
+          });
+          resolve({ duration: Number(effect?.getTiming().duration), transform: String(first?.transform), sideOpacity });
         },
         { once: true },
       );
     }),
   }));
   await demoLead.click();
-  assert.equal(await animation.evaluate(({ finished }) => finished), 220);
+  const { duration, translate, sideOpacity } = await animation.evaluate(async ({ started }) => {
+    const { duration, transform, sideOpacity } = await started;
+    const { m41, m42 } = new DOMMatrix(transform);
+    return { duration, translate: [m41, m42], sideOpacity };
+  });
+  assert.equal(duration, 220);
+  assert.ok(
+    translate.every((delta) => Math.abs(delta) <= 24),
+    `first focus translation: ${translate}`,
+  );
+  assert.equal(sideOpacity.length, 2);
+  assert.ok(
+    sideOpacity.every((opacity) => opacity >= 0.4),
+    `first side opacity: ${sideOpacity}`,
+  );
   await expect(lens.locator(".rel-lens-focus")).toHaveAttribute("data-node", "party:demo-lead");
   const left = lens.locator('[data-side=in] [data-node="party:demo-lender"]');
   await left.click();

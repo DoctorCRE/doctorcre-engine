@@ -86,6 +86,20 @@ test("B05-1 every rendered count is a field of the one payload, the render path 
 
 /* ------------------------------------------------------------------------ B05-2 */
 
+test("Search shows a lead's organization before city and specialty", () => {
+  const payload = syntheticCapture.captures[0].payload;
+  const party = {
+    ...payload.parties[0], kind: "lead", org_name: "Example Dental Group",
+    city: "Example City", specialty: "Orthodontics",
+  };
+  const leads = groupSearchResults({ ...payload, parties: [party] }).find(({ id }) => id === "leads");
+  assert.deepEqual(leads?.rows[0]?.facts, [
+    { label: "Organization", value: "Example Dental Group" },
+    { label: "City", value: "Example City" },
+    { label: "Specialty", value: "Orthodontics" },
+  ]);
+});
+
 test("B05-2 a null element inside refs renders no ref chip, no link, and never the word null", () => {
   assert.equal(validSearchPayload(nullRefPayload), true, "a null ref element is the producer's real shape and must be accepted");
   const [organizations] = groupSearchResults(nullRefPayload);

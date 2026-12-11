@@ -2,7 +2,7 @@
 
 Ask Doc is a private place to work with deal, lead and client records, the partner's own mailbox and attached evidence. The partner chooses when to send, share or confirm a business effect. Show enough provenance to let them assess the answer. [Doc conversations and turns](../new-database.md#doc-conversations-and-turns)
 
-The page stays fixed while the conversation and chat list scroll independently. A chat opens at its latest turn. Turns label the speakers You and Doc. Each speaker line stays at the top while its turn scrolls under it. Doc writes plain text on the sheet. The partner's questions sit on a soft fill, with no bubbles or avatars. On a computer the header's right side, over the conversation, holds the source context, model choice and applicable lead-job and sharing actions.
+The page stays fixed while the conversation and chat list scroll independently. A chat opens at its latest turn. Turns label the speakers You and Doc. Each speaker line stays at the top while its words scroll under it. Doc writes plain text on the sheet. The partner's questions sit on a soft fill, with no bubbles or avatars. On a computer the header's right side, over the conversation, holds the source context, model choice and applicable lead-job and sharing actions.
 
 ## On a computer
 

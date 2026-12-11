@@ -291,16 +291,20 @@ test("opening a lead slides the pane in and settles the board", async (t) => {
             .map((animation) => (animation instanceof CSSAnimation ? animation.animationName : "board"))
             .sort();
           const timing = animations.map(({ effect }) => Number(effect?.getComputedTiming().endTime));
+          const effect = pane.getAnimations()[0]?.effect;
+          const firstOpacity = effect instanceof KeyframeEffect ? Number(effect.getKeyframes()[0]?.opacity) : null;
           await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
           const firstWidth = board.getBoundingClientRect().width;
           await Promise.all(animations.map(({ finished }) => finished));
-          return { targets, timing, widthChange: board.getBoundingClientRect().width - firstWidth };
+          return { targets, timing, firstOpacity, widthChange: board.getBoundingClientRect().width - firstWidth };
         });
       assert.deepEqual(result.targets, motion === "no-preference" ? ["board", "lead-pane-in"] : []);
       assert.ok(
         result.timing.every((end) => end <= 260),
         `animation end times: ${result.timing.join(", ")}`,
       );
+      if (motion === "no-preference")
+        assert.ok(result.firstOpacity !== null && result.firstOpacity >= 0.4, `first opacity: ${result.firstOpacity}`);
       assert.ok(Math.abs(result.widthChange) <= 0.5, `board width change: ${result.widthChange}px`);
     });
   }

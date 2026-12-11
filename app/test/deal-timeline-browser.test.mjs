@@ -869,17 +869,33 @@ for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[390,844,tr
   assert.equal(await groups.count(),24);
  }
  if(touch) {
+  await t.test('Expected reads with its diamond, separate from Milestone',async()=>{
+   const gaps=await expected.evaluate(node=>{
+    const milestone=node.nextElementSibling;
+    const diamond=getComputedStyle(node,'::after');
+    const marker=getComputedStyle(milestone,'::before');
+    const protrusion=(parseFloat(diamond.inlineSize)*Math.SQRT2-parseFloat(diamond.inlineSize))/2;
+    const textToDiamond=parseFloat(diamond.marginInlineStart)-protrusion;
+    const diamondRight=node.getBoundingClientRect().right-parseFloat(diamond.marginInlineEnd)+protrusion;
+    const markerLeft=milestone.getBoundingClientRect().left+parseFloat(marker.marginInlineStart)-protrusion;
+    return {textToDiamond,between:markerLeft-diamondRight};
+   });
+   assert.ok(gaps.between>=3*gaps.textToDiamond,JSON.stringify(gaps));
+  });
   const dates=await chart.locator('.timeline-scroll').evaluate(node=>{
    const box=node.getBoundingClientRect();
    const corner=node.querySelector('.timeline-corner').getBoundingClientRect();
    const today=node.querySelector('.timeline-today').getBoundingClientRect();
    const visible=[...node.querySelectorAll('.timeline-date:not([data-covered])')]
-    .map(tick=>tick.getBoundingClientRect())
-    .filter(tick=>tick.left>=corner.right && tick.right<=box.right && tick.top>=box.top && tick.bottom<=box.bottom);
-   return {count:visible.length,overlap:visible.some(tick=>tick.left<today.right && tick.right>today.left)};
+    .map(tick=>({label:tick.textContent,rect:tick.getBoundingClientRect()}))
+    .filter(({rect})=>rect.left>=corner.right && rect.right<=box.right && rect.top>=box.top && rect.bottom<=box.bottom);
+   const overlap=visible.some(({rect})=>
+    rect.left<today.right && rect.right>today.left && rect.top<today.bottom && rect.bottom>today.top);
+   return {labels:visible.map(({label})=>label),overlap};
   });
-  assert.ok(dates.count>=2,`Month shows ${dates.count} full date labels`);
+  assert.ok(dates.labels.length>=2,`Month shows ${dates.labels.length} full date labels`);
   assert.equal(dates.overlap,false,'Date labels clear Today');
+  assert.ok(dates.labels.includes('5'),`Monday Oct 5 is visible after Sunday Oct 4: ${dates.labels}`);
   assert.ok(await chart.locator('.deal-plan-footer').evaluate(node=>node.scrollHeight<=node.clientHeight));
   const footer=await chart.locator('.deal-plan-footer').boundingBox();
   const nav=await page.locator('.app-phone-navigation').boundingBox();

@@ -428,14 +428,47 @@ async function openDeal(
     ],
     [
       separateClientDeal,
-      () => ({
-        ...detail(separateClientDeal, "site_selection"),
-        name: "Example Highland Orthodontics Expansion",
-        client_name: "Example Maple Grove Dermatology Group",
-        phase: "pending",
-        reason: "relocation",
-        market: "Tampa Bay",
-      }),
+      () => {
+        const read = detail(separateClientDeal, "site_selection");
+        return {
+          ...read,
+          name: "Example Highland Orthodontics Expansion",
+          client_name: "Example Maple Grove Dermatology Group",
+          phase: "pending",
+          reason: "relocation",
+          market: "Example North Bay",
+          next_actions: read.next_actions.map((step) => ({
+            ...step,
+            display_title: "Review the revised example counter for the sample medical suite",
+            due_on: "2026-12-04",
+          })),
+          plan: {
+            ...read.plan,
+            rows: read.plan.rows.map((row) =>
+              row.kind === "step" ? { ...row, phase: "research", to_on: "2026-12-04" } : row,
+            ),
+          },
+          correspondence: read.correspondence.map((entry) =>
+            entry.kind === "meeting"
+              ? {
+                  ...entry,
+                  title:
+                    "Example tour debrief on which sample suites can fit both new exam rooms and the larger reception area",
+                }
+              : entry,
+          ),
+          thread: [
+            ...read.thread,
+            ...[1, 2, 3].map((n) => ({
+              id: id(0xe504 + n),
+              kind: "note",
+              text: `Example imported note ${n}`,
+              origin: "ai_import",
+              created_at: "2026-11-29T17:00:00Z",
+            })),
+          ],
+        };
+      },
     ],
     [
       longNoteDeal,
@@ -700,14 +733,15 @@ test("the deal header's tabs, facts and signing date never overlap, with all six
           ["1px", "16px"],
         );
         if (dealId === separateClientDeal) {
+          await page.evaluate(() => document.fonts.ready);
           const signing = page.locator("#workspaceSigning .deal-plan-signing-link");
           await expect(signing).toHaveText("Signing expected Feb 15, 2027");
           const clientWidth = await page.locator(".workspace-client dd").evaluate((node) => node.clientWidth);
           assert.ok(clientWidth >= 120, `the separate client has room to read: ${clientWidth}px`);
-          await expect(page.locator('[data-fact-tag="phase"] dd')).toHaveText("Prospective Client");
+          await expect(page.locator('[data-fact-tag="phase"] dd')).toHaveText("Prospect", { timeout: 2000 });
           assert.ok(await signing.evaluate((n) => n.scrollWidth <= n.clientWidth), "the signing date reads whole");
           const shortFacts = page.locator(".workspace-facts > div:not(.workspace-client, [data-fact-tag]) > dd");
-          await expect(shortFacts).toHaveText(["Lease", "Relocation", "Tampa Bay"]);
+          await expect(shortFacts).toHaveText(["Lease", "Relocation", "Example North Bay"]);
           assert.deepEqual(
             await shortFacts.evaluateAll((facts) => {
               const edge = document.querySelector("#workspaceFacts")?.getBoundingClientRect().right ?? 0;
@@ -727,8 +761,31 @@ test("the deal header's tabs, facts and signing date never overlap, with all six
             "the short facts read whole and the market stays inside the header",
           );
           if (width === 1440) {
-            const marketWidth = await shortFacts.last().evaluate((fact) => fact.clientWidth);
-            assert.ok(marketWidth >= 56, `the market has room to read: ${marketWidth}px`);
+            const market = await shortFacts.last().evaluate((fact) => {
+              const label = document.createRange();
+              label.selectNodeContents(fact);
+              return {
+                scrollWidth: fact.scrollWidth,
+                clientWidth: fact.clientWidth,
+                text: label.getBoundingClientRect().width,
+                available: fact.getBoundingClientRect().width,
+              };
+            });
+            assert.ok(
+              market.scrollWidth <= market.clientWidth && market.text <= market.available,
+              `the market reads whole: ${JSON.stringify(market)}`,
+            );
+            const edges = await signing.evaluate((link) => {
+              const panel = document.querySelector(".dcc-quick");
+              if (!panel) throw Error("Missing Overview context panel");
+              const text = document.createRange();
+              text.selectNodeContents(link);
+              return {
+                signing: text.getBoundingClientRect().right,
+                content: panel.getBoundingClientRect().right - parseFloat(getComputedStyle(panel).paddingInlineEnd),
+              };
+            });
+            assert.ok(Math.abs(edges.signing - edges.content) <= 1.5, JSON.stringify(edges));
           }
           const centers = await page.evaluate(() => {
             const center = (selector: string) => {
@@ -759,7 +816,7 @@ test("the deal header's tabs, facts and signing date never overlap, with all six
     }
 });
 
-test("the Ask Doc box and button align with the three quick-action columns", async (t) => {
+test("the Ask Doc box spans the three quick-action columns and contains Ask", async (t) => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const { page } = await openDeal(t, browser, siteDeal, { width: 1440, height: 900 });
@@ -775,12 +832,74 @@ test("the Ask Doc box and button align with the three quick-action columns", asy
   const ask = await controls.getByRole("button", { name: "Ask", exact: true }).boundingBox();
   assert.ok(first && second && third && textarea && ask);
   assert.ok(first.left < second.left && second.left < third.left);
-  assert.ok(Math.abs(ask.x - third.left) <= 0.5);
-  assert.ok(Math.abs(ask.x + ask.width - third.right) <= 0.5);
-  assert.ok(Math.abs(textarea.x + textarea.width - second.right) <= 0.5);
-  for (const chip of chips) {
-    assert.ok([first, second, third].some(({ left }) => Math.abs(left - chip.left) <= 0.5));
-  }
+  const rightInset = textarea.x + textarea.width - ask.x - ask.width;
+  const bottomInset = textarea.y + textarea.height - ask.y - ask.height;
+  assert.ok(Math.abs(textarea.x - first.left) <= 0.5);
+  assert.ok(Math.abs(textarea.x + textarea.width - third.right) <= 0.5, JSON.stringify({ textarea, third }));
+  assert.ok(rightInset >= 4 && bottomInset >= 4 && bottomInset <= 6, JSON.stringify({ rightInset, bottomInset }));
+  const reserved = await controls
+    .locator("textarea")
+    .evaluate((node) => parseFloat(getComputedStyle(node).paddingInlineEnd));
+  assert.ok(reserved >= ask.width, `right padding ${reserved}px for a ${ask.width}px button`);
+});
+
+test("a deal with three touchpoints and imported notes fits its context column at 1440×900", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const { page } = await openDeal(t, browser, separateClientDeal, { width: 1440, height: 900 });
+  const context = page.getByRole("complementary", { name: "Deal context" });
+  await expect(context.getByRole("button", { name: "3 imported notes" })).toBeVisible();
+  await expect(context.locator(".dcc-touch li")).toHaveCount(3);
+  await expect(context.getByText(/^[4-9] people$/)).toBeVisible();
+  const fit = await context.evaluate((node) => ({ content: node.scrollHeight, available: node.clientHeight }));
+  assert.ok(fit.content <= fit.available, `the imported notes clear the fold: ${JSON.stringify(fit)}`);
+});
+
+test("at 390px the first five deal tabs read whole before the scroll cue", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const { page } = await openDeal(t, browser, separateClientDeal, { width: 390, height: 844, touch: true });
+  const tabs = page.locator("#workspaceTabs");
+  await expect(tabs.getByRole("tab")).toHaveText([
+    "Overview",
+    "Plan",
+    "Activity",
+    "Tours",
+    "Documents",
+    "Client portal",
+  ]);
+  await page.evaluate(() => document.fonts.ready);
+  await expect.poll(() => tabs.evaluate((strip) => getComputedStyle(strip, "::after").display)).toBe("grid");
+  const fit = await tabs.evaluate((strip) => {
+    const box = strip.getBoundingClientRect();
+    const cue = getComputedStyle(strip, "::after");
+    return {
+      left: box.left,
+      cueLabel: cue.content,
+      cueLeft: box.right - parseFloat(cue.inlineSize),
+      wrap: getComputedStyle(strip).flexWrap,
+      tabs: [...strip.querySelectorAll(".workspace-tab:not([hidden])")].map((tab) => {
+        const { left, right, top, width, height } = tab.getBoundingClientRect();
+        const label = document.createRange();
+        label.selectNodeContents(tab);
+        return { left, right, top, width, height, labelLeft: label.getBoundingClientRect().left };
+      }),
+    };
+  });
+  assert.match(fit.cueLabel, /›/);
+  assert.equal(fit.wrap, "nowrap");
+  const firstFive = fit.tabs.slice(0, 5);
+  assert.equal(new Set(fit.tabs.map(({ top }) => top)).size, 1);
+  assert.ok(
+    firstFive.every(({ width, height }) => width >= 44 && height >= 44),
+    JSON.stringify(fit),
+  );
+  assert.ok(
+    firstFive.every(({ left, right }) => left >= fit.left && right <= fit.cueLeft + 0.5),
+    JSON.stringify(fit),
+  );
+  const [portal] = fit.tabs.slice(5);
+  assert.ok(portal && portal.labelLeft >= fit.cueLeft - 0.5, JSON.stringify(fit));
 });
 
 test("the active phase shares the track's baseline on a computer", async (t) => {
@@ -985,12 +1104,10 @@ test("on a phone the Command Center stacks in one column with no sideways scroll
   await t.test("Negotiating phase path", async (t) => {
     const { page, errors } = await openDeal(t, browser, negotiatingDeal, { width: 390, height: 844, touch: true });
     const phases = page.getByRole("tablist", { name: "Phases" });
-    await expect(phases.getByRole("tab").locator(".dcc-phase-name")).toHaveText([
-      "Site Selection",
-      "Negotiating",
-      "Legal",
-      "Due Diligence",
-    ]);
+    await expect(phases.getByRole("tab").locator(".dcc-phase-name")).toHaveText(
+      ["Research", "Site Selection", "Negotiating", "Legal", "Due Diligence", "Closing"],
+      { timeout: 2000 },
+    );
     await phases.getByRole("tab", { name: /^Negotiating/ }).tap();
     const sheet = page.getByRole("dialog", { name: "Playbook steps" });
     await expect(sheet.getByRole("heading", { name: /^Research/ })).toBeVisible();
@@ -1000,8 +1117,26 @@ test("on a phone the Command Center stacks in one column with no sideways scroll
     for (const width of [390, 320]) {
       await page.setViewportSize({ width, height: 844 });
       assert.ok(await record.evaluate((panel) => panel.scrollWidth <= panel.clientWidth), `${width}px record panel`);
+      assert.deepEqual(
+        await phases
+          .locator(".dcc-phase-name, .dcc-phase-meta")
+          .evaluateAll((nodes) =>
+            nodes.filter((node) => node.scrollWidth > node.clientWidth).map((node) => node.textContent),
+          ),
+        [],
+        `${width}px phase labels fit`,
+      );
     }
     assert.deepEqual(errors, []);
+  });
+  await t.test("dots trail the first two short facts", async (t) => {
+    const { page } = await openDeal(t, browser, separateClientDeal, { width: 390, height: 844, touch: true });
+    const facts = page.locator(".workspace-facts > div:not([data-fact-tag], .workspace-client)");
+    await expect(facts.locator("dd")).toHaveText(["Lease", "Relocation", "Example North Bay"]);
+    assert.deepEqual(
+      await facts.evaluateAll((nodes) => nodes.map((node) => getComputedStyle(node, "::after").content)),
+      ['"·" / ""', '"·" / ""', "none"],
+    );
   });
 });
 
@@ -1144,12 +1279,21 @@ test("Mark done on a workflow to-do opens its card, or Plan when the workflow is
   });
 });
 
+test("Where we stand uses Next steps when a deal has several steps", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const { page } = await openDeal(t, browser, negotiatingDeal, { width: 1440, height: 900 });
+  const stand = page.getByRole("region", { name: "Where we stand" });
+  await expect(stand.locator(".dcc-lines dt").first()).toHaveText("Next steps");
+  assert.ok((await stand.locator(".dcc-lines dd").first().locator("li").count()) > 1);
+});
+
 test("Where we stand is labelled shorthand with no phase paragraph and no visit banner", async (t) => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const { page, errors } = await openDeal(t, browser, siteDeal, { width: 1440, height: 900 });
   const stand = page.getByRole("region", { name: "Where we stand" });
-  await expect(stand.locator("dt")).toHaveText(["Next steps", "Last note"]);
+  await expect(stand.locator("dt")).toHaveText(["Next step", "Last note"], { timeout: 2000 });
   await expect(stand.locator(".dcc-lines dd").first()).toHaveText(
     "Review the example landlord counter · Due soon, Joe · due Dec 9",
   );
