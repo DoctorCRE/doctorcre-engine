@@ -339,7 +339,7 @@ test("Day, Week and Month change how wide a day is and keep the middle of the vi
   const zooms: [string, number, number][] = [
     ["Day", 28, 28],
     ["Week", 12, 12 * 7],
-    ["Month", 4, 4 * 31],
+    ["Month", 4, 4 * 7],
   ];
   for (const [name, px, gap] of zooms) {
     const before = await middle();

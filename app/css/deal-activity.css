@@ -291,9 +291,8 @@
   #recordPanel:has(#workspace-activity:not([hidden])) > .workspace-header { position: static; }
   #workspace-activity > .deal-activity > .activity-side > .activity-note { max-inline-size: none; margin-block-end: var(--space-2); }
 }
-/* The narrowest phone keeps refresh in the bar; its time stays for screen readers. */
-@media (width < 360px) {
-  #workspace-activity .deal-freshness time { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (min-width: 761px) and (not ((hover: none) and (pointer: coarse) and (max-width: 1023px))) {
+  #workspace-activity .deal-freshness time { position: static; width: auto; height: auto; overflow: visible; clip-path: none; color: var(--fg-3); }
 }
 @media (hover: none) and (pointer: coarse) and (width < 1024px) {
   #workspace-activity .activity-note { align-items: center; }

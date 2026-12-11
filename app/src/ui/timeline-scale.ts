@@ -58,7 +58,7 @@ const daysLeftInMonth = (date: Date) =>
 
 // The header's month names and day numbers, and the weekends to shade, for the days from..to.
 // A month that starts too close to the left edge to fit its name gets no name there, and Month
-// zoom leaves weekends unshaded because a 4px day would turn them into stripes.
+// zoom leaves weekends unshaded because a 4px day would turn them into stripes. Week and Month tick Mondays.
 export function scale(from: number, to: number, zoom: Zoom): Scale {
   const months: Scale["months"] = [];
   const days: Tick[] = [];
@@ -76,7 +76,7 @@ export function scale(from: number, to: number, zoom: Zoom): Scale {
         label: label(d, { month: zoom === "month" ? "short" : "long", ...(withYear && { year: "numeric" }) }),
       });
     }
-    const tick = zoom === "day" || (zoom === "week" ? weekday === 1 : dayOfMonth === 15);
+    const tick = zoom === "day" || weekday === 1;
     if (tick) days.push({ day: d, label: String(dayOfMonth) });
   }
   return { months, days, saturdays };

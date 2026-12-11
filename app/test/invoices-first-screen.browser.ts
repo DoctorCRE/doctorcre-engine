@@ -42,13 +42,16 @@ function longTracker(partial: boolean, national: boolean) {
 
 let assets: ReturnType<typeof appAssetSnapshot> | undefined;
 
-async function openInvoices(width: number, height: number, { partial = false, national = false, path = "" } = {}) {
+async function openInvoices(
+  width: number,
+  height: number,
+  { partial = false, national = false, path = "", tracker = longTracker(partial, national) } = {},
+) {
   assets ??= appAssetSnapshot(undefined, fileURLToPath(new URL("../", import.meta.url)));
   const snapshot = await assets;
   const browser = await chromium.launch({ args: [...CHROMIUM_SAFETY_ARGS] });
   const page = await browser.newPage({ viewport: { width, height }, timezoneId: "UTC", reducedMotion: "reduce" });
   await page.clock.install({ time: new Date(`${today}T17:00:00Z`) });
-  const tracker = longTracker(partial, national);
   const env = {
     APP_ENV: "fixture",
     GIT_SHA: "",
@@ -225,6 +228,29 @@ for (const [width, height] of [
     assert.equal(layout.pageOverflow, 0, JSON.stringify(layout));
   });
 
+test("The invoice total counts unpaid invoices and marks overdue ones", async (t) => {
+  const tracker = invoiceTrackerFixture(today);
+  tracker.observed_at = `${today}T18:00:00.000Z`;
+  const { browser, page } = await openInvoices(1280, 800, { tracker });
+  t.after(() => browser.close());
+  const caption = page.locator("#invoiceUnpaid");
+  assert.match((await caption.textContent()) ?? "", /^4 unpaid · 3 overdue$/);
+  const overdue = caption.locator(".invoice-overdue");
+  assert.equal(
+    await overdue.evaluate((node) => {
+      const color = getComputedStyle(node).color;
+      const sample = document.createElement("span");
+      sample.style.color = "var(--danger-ink)";
+      node.append(sample);
+      const expected = getComputedStyle(sample).color;
+      sample.remove();
+      return color === expected;
+    }),
+    true,
+  );
+  assert.match((await page.locator("#appStatusLine button").textContent()) ?? "", /^Updated 1:00\s?PM$/);
+});
+
 test("Invoices filters with one owner click, a proportional aging strip, and the Filter shortcut", async (t) => {
   const { browser, page } = await openInvoices(1440, 900);
   t.after(() => browser.close());
@@ -257,11 +283,10 @@ test("Invoices filters with one owner click, a proportional aging strip, and the
   await clear.click();
   assert.equal(await rows.count(), original);
   assert.equal(await clear.isVisible(), false);
-  const { segments } = await measure(page);
-  assert.ok(
-    new Set(segments.map(({ bar }) => bar?.width)).size > 1,
-    `bar widths follow the bucket totals: ${JSON.stringify(segments)}`,
-  );
+  const fills = await page
+    .locator(".invoice-age-bar")
+    .evaluateAll((bars) => bars.map((bar) => getComputedStyle(bar, "::before").width));
+  assert.ok(new Set(fills).size > 1, `bar fill widths follow the bucket totals: ${JSON.stringify(fills)}`);
 });
 
 test("Invoices at 390x844 puts a two-by-two aging grid above the tabs and opens a bottom sheet", async (t) => {

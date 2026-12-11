@@ -1567,6 +1567,36 @@ for (const width of [360, 1280]) {
   });
 }
 
+for (const width of [390, 1280]) {
+  test(`Activity owns the visible refresh at ${width}px`, async (t) => {
+    const { page } = await openDeal(t, width, width === 390 ? 844 : 640, [], fourDates(), {}, { touch: width === 390 });
+    await page.getByRole("tab", { name: "Activity" }).click();
+    const activity = page.getByRole("tabpanel", { name: "Activity" });
+    const refresh = page.locator("[data-refresh-detail]:visible");
+    await expect(page.locator("#appStatusLine")).toBeHidden();
+    await expect(page.locator(".app-refresh-icon:visible")).toHaveCount(1);
+    await expect(refresh).toHaveCount(1);
+    const record = page.locator("#recordPanel");
+    await expect(record).toHaveAttribute("data-updated", "2026-11-25T17:00:00.000Z");
+    if (width === 1280) {
+      const stamp = activity.locator("#detailUpdated");
+      await expect(stamp).toBeVisible();
+      await expect(stamp).toHaveText(/^Updated \d/);
+      assert.equal(await stamp.evaluate((node) => getComputedStyle(node).clipPath), "none");
+      await page.evaluate(() => document.fonts.ready);
+      const chipRows = await activity
+        .getByRole("group", { name: "Activity filter" })
+        .getByRole("button")
+        .evaluateAll((chips) => new Set(chips.map((chip) => chip.getBoundingClientRect().top)).size);
+      assert.equal(chipRows, 1, "Activity filters fit on one row");
+    }
+    const refreshedAt = "2026-11-25T17:10:00.000Z";
+    await page.clock.setFixedTime(new Date(refreshedAt));
+    await refresh.click();
+    await expect(record).toHaveAttribute("data-updated", refreshedAt);
+  });
+}
+
 test("an invoice that starts while the deal is open offers Record installment on refresh", async (t) => {
   const invoice: { trigger: string; triggered_on: string | null; payments: never[] } = {
     trigger: "lease_signed",

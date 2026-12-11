@@ -28,6 +28,15 @@ test("week zoom names each month once, with the year on the first and on January
   assert.ok(days.every((d) => weekday(d.day) === 1));
 });
 
+test("month zoom ticks Mondays, as Week does", () => {
+  const { days } = scale(dayOf("2026-11-26"), dayOf("2027-01-01"), "month");
+  assert.deepEqual(
+    days.map((d) => d.label),
+    ["30", "7", "14", "21", "28"],
+  );
+  assert.ok(days.every((d) => weekday(d.day) === 1));
+});
+
 test("a month that starts too near the left edge gets no name there", () => {
   const { months } = scale(dayOf("2026-09-28"), dayOf("2026-12-01"), "month");
   assert.deepEqual(

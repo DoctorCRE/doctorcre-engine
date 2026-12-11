@@ -130,6 +130,7 @@ test("Leads at 1280x640 keeps control height only for Claim. Owner and tag rows 
       claim: card.querySelector("[data-claim]") !== null,
       meta: card.querySelector(".v2-card-meta")?.getBoundingClientRect().height,
       folded: getComputedStyle(card).display === "grid",
+      ownerOnly: card.querySelector(".v2-card-meta")?.firstElementChild?.matches(".lead-owner:only-child"),
       sourceTop: card.querySelector(".lead-source[id]")?.getBoundingClientRect().top,
       metaTop: card.querySelector(".v2-card-meta")?.getBoundingClientRect().top,
       title: card.querySelector(".v2-card-title")?.getBoundingClientRect().height ?? 0,
@@ -137,7 +138,12 @@ test("Leads at 1280x640 keeps control height only for Claim. Owner and tag rows 
     })),
   );
   assert.ok(cards.some((card) => card.claim) && cards.some((card) => !card.claim), JSON.stringify(cards));
+  assert.ok(
+    cards.some((card) => card.folded),
+    "owned cards fold in the fixture",
+  );
   for (const card of cards) {
+    assert.equal(card.folded, card.ownerOnly, JSON.stringify(card));
     assert.equal(card.meta, card.claim ? 28 : 20, JSON.stringify(card));
     assert.equal(card.height, card.title + (card.claim ? 72 : card.folded ? 44 : 64), JSON.stringify(card));
     if (card.folded && card.sourceTop !== undefined && card.metaTop !== undefined)

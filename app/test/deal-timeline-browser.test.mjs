@@ -831,6 +831,17 @@ for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[390,844,tr
   assert.equal(await groups.count(),24);
  }
  if(touch) {
+  const dates=await chart.locator('.timeline-scroll').evaluate(node=>{
+   const box=node.getBoundingClientRect();
+   const corner=node.querySelector('.timeline-corner').getBoundingClientRect();
+   const today=node.querySelector('.timeline-today').getBoundingClientRect();
+   const visible=[...node.querySelectorAll('.timeline-date:not([data-covered])')]
+    .map(tick=>tick.getBoundingClientRect())
+    .filter(tick=>tick.left>=corner.right && tick.right<=box.right && tick.top>=box.top && tick.bottom<=box.bottom);
+   return {count:visible.length,overlap:visible.some(tick=>tick.left<today.right && tick.right>today.left)};
+  });
+  assert.ok(dates.count>=2,`Month shows ${dates.count} full date labels`);
+  assert.equal(dates.overlap,false,'Date labels clear Today');
   const footer=await chart.locator('.deal-plan-footer').boundingBox();
   const nav=await page.locator('.app-phone-navigation').boundingBox();
   assert.ok(footer.y+footer.height<=nav.y-8,`legend ends ${footer.y+footer.height-nav.y}px below the menu top`);
