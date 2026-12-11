@@ -7,7 +7,12 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 import { act } from "react";
-import type { LeadCampaigns, LeadHubCategories, LeadProfile, LeadSops } from "../../../../shared/lead-management.ts";
+import type {
+  LeadCampaigns,
+  LeadHubCategories,
+  LeadProfile,
+  LeadSops,
+} from "../../../../shared/lead-management-wire.ts";
 import { FixtureHtmlRewriter } from "../../../test/fixtures/worker-html.ts";
 import worker from "../../worker.js";
 import { createLeadClient } from "./client.ts";

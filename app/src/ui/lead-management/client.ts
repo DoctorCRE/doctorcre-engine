@@ -1,18 +1,175 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import {
+  ACTION_CHANNELS,
   type ActionChannel,
-  actionChannelSchema,
+  EMAIL_CHECK_STATUSES,
   type EmailCheckStatus,
-  emailCheckStatusSchema,
+  LEAD_HUB_CATEGORIES_VERSION,
+  LEAD_PLAY_CATEGORIES,
+  LEAD_PROFILE_VERSION,
+  LEAD_SOPS_VERSION,
+  LEAD_VERTICALS,
+  type LeadHubCategories,
   type LeadPlayCategory,
+  type LeadProfile,
+  type LeadSops,
   type LeadVertical,
-  leadCampaignsSchema,
-  leadHubCategoriesSchema,
-  leadProfileSchema,
-  leadSopsSchema,
-  leadVerticalSchema,
-} from "../../../../shared/lead-management.ts";
+  OUTREACH_HARD_CAP,
+  OUTREACH_SEND_STATUSES,
+  SOP_IDS,
+  WALK_IN_OUTCOMES,
+} from "../../../../shared/lead-management-wire.ts";
+
+export const leadPlayCategorySchema = z.enum(LEAD_PLAY_CATEGORIES);
+export const leadVerticalSchema = z.enum(LEAD_VERTICALS);
+const actionChannelSchema = z.enum(ACTION_CHANNELS);
+export const emailCheckStatusSchema = z.enum(EMAIL_CHECK_STATUSES);
+const outreachSendStatusSchema = z.enum(OUTREACH_SEND_STATUSES);
+
+const id = z.uuid();
+const timestamp = z.iso.datetime({ offset: true });
+const date = z.iso.date();
+const text = z.string().regex(/\S/);
+const count = z.int().nonnegative();
+const httpUrl = z.url({ protocol: /^https?$/ });
+const jsonObject = z.record(z.string(), z.unknown());
+
+const tileCounts = {
+  total: count,
+  email_ready: count,
+  verified_email: count,
+  walk_in: count,
+  in_sequence: count,
+  lease_24m: count,
+};
+
+const leadHubCategoriesSchema: z.ZodType<LeadHubCategories> = z.strictObject({
+  schema_version: z.literal(LEAD_HUB_CATEGORIES_VERSION),
+  categories: z.array(z.strictObject({ play_category: leadPlayCategorySchema, ...tileCounts })),
+  associate_verticals: z.array(z.strictObject({ vertical: leadVerticalSchema, ...tileCounts })),
+});
+
+const leadProfileSchema: z.ZodType<LeadProfile> = z.strictObject({
+  schema_version: z.literal(LEAD_PROFILE_VERSION),
+  id,
+  candidate_id: id.nullable(),
+  party_id: id.nullable(),
+  name: text,
+  practice_name: text.nullable(),
+  play_category: leadPlayCategorySchema,
+  vertical: leadVerticalSchema,
+  county: text.nullable(),
+  city: text.nullable(),
+  state: text.nullable(),
+  license: text.nullable(),
+  npi: z
+    .string()
+    .regex(/^\d{10}$/)
+    .nullable(),
+  specialty: text.nullable(),
+  estimated_lease_on: date.nullable(),
+  lease_estimate_source: text.nullable(),
+  action_channel: actionChannelSchema,
+  emails: z.array(z.strictObject({ email: text, status: emailCheckStatusSchema })),
+  phones: z.array(text),
+  address: text.nullable(),
+  do_not_contact: z.boolean(),
+  provenance: z.strictObject({
+    source: text.nullable(),
+    first_seen_at: timestamp.nullable(),
+    signals: z.array(
+      z.strictObject({
+        id,
+        source_id: text,
+        signal_kind: text,
+        signal_date: date.nullable(),
+        summary: text,
+        source_url: httpUrl.nullable(),
+        payload: jsonObject,
+      }),
+    ),
+    promotion: z
+      .strictObject({
+        promoted_at: timestamp,
+        changed_by_user_id: id.nullable(),
+        changed_by_job: text.nullable(),
+        changed_for_user_id: id.nullable(),
+      })
+      .nullable(),
+  }),
+  territory_radar: z
+    .array(
+      z.strictObject({
+        id,
+        title: text,
+        summary: z.string(),
+        corridor: text,
+        source_url: httpUrl,
+        detected_at: timestamp,
+      }),
+    )
+    .max(3),
+  timeline: z.array(
+    z.discriminatedUnion("kind", [
+      z.strictObject({
+        kind: z.literal("activity"),
+        id,
+        happened_at: timestamp,
+        activity_kind: text,
+        summary: text.nullable(),
+      }),
+      z.strictObject({
+        kind: z.literal("outreach_send"),
+        id,
+        happened_at: timestamp,
+        status: outreachSendStatusSchema,
+        subject: text,
+      }),
+      z.strictObject({
+        kind: z.literal("walk_in"),
+        id,
+        happened_at: timestamp,
+        owner_user_id: id,
+        visited_at: timestamp,
+        staff_contact_name: text.nullable(),
+        outcome: z.enum(WALK_IN_OUTCOMES),
+        notes: text.nullable(),
+        next_visit_on: date.nullable(),
+      }),
+      z.strictObject({ kind: z.literal("marketing_inquiry"), id, happened_at: timestamp, summary: text }),
+    ]),
+  ),
+});
+
+const leadSopsSchema: z.ZodType<LeadSops> = z.strictObject({
+  schema_version: z.literal(LEAD_SOPS_VERSION),
+  sops: z.array(
+    z.strictObject({
+      id: z.enum(SOP_IDS),
+      title: text,
+      entry_step_id: text,
+      steps: z.array(
+        z.discriminatedUnion("kind", [
+          z.strictObject({
+            kind: z.literal("decision"),
+            id: text,
+            question: text,
+            choices: z.array(z.strictObject({ label: text, next_step_id: text })).min(2),
+          }),
+          z.strictObject({
+            kind: z.literal("instruction"),
+            id: text,
+            title: text,
+            instructions: z.array(text),
+            script: text.nullable(),
+            next_step_id: text.nullable(),
+          }),
+        ]),
+      ),
+    }),
+  ),
+});
 
 const api = "/api/engine/lead-management";
 type SessionRequest = (path: string, init: RequestInit) => Promise<Response>;
@@ -34,9 +191,57 @@ const candidateSchema = z.object({
 const candidatePage = z.object({ candidates: z.array(candidateSchema), next_cursor: z.string().nullable() });
 export type Candidate = z.infer<typeof candidateSchema>;
 
-const sequenceList = leadCampaignsSchema.pick({ sequences: true }).strip();
-const outreachControl = leadCampaignsSchema.pick({ control: true }).strip();
-const outreachQueue = leadCampaignsSchema.pick({ queue: true, counts: true }).strip();
+const sequenceList = z.object({
+  sequences: z.array(
+    z.object({
+      id,
+      slug: text,
+      name: text,
+      play_category: leadPlayCategorySchema,
+      vertical: leadVerticalSchema.nullable(),
+      description: z.string(),
+      active: z.boolean(),
+      updated_at: timestamp,
+      steps: z.array(
+        z.object({
+          id,
+          step_order: z.int().positive(),
+          delay_days: count,
+          subject_template: text,
+          body_template: text,
+          offer_label: text,
+        }),
+      ),
+    }),
+  ),
+});
+const outreachControl = z.object({
+  control: z
+    .object({
+      owner_user_id: id,
+      daily_cap: count.max(OUTREACH_HARD_CAP),
+      paused: z.boolean(),
+      allow_mx_only: z.boolean(),
+      pause_reason: text.nullable(),
+      updated_at: timestamp,
+    })
+    .nullable(),
+});
+const outreachQueue = z.object({
+  queue: z.array(
+    z.object({
+      id,
+      enrollment_id: id,
+      step_order: z.int().positive(),
+      owner_user_id: id,
+      recipient_email: z.email(),
+      subject: text,
+      scheduled_for: timestamp,
+      status: outreachSendStatusSchema,
+    }),
+  ),
+  counts: z.object({ sent: count, replied: count, bounced: count, auto_stopped: count }),
+});
 const enrollmentPreview = z.object({
   batch_id: z.uuid(),
   previews: z.array(

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { LeadSops } from "../../../../shared/lead-management.ts";
+import type { LeadSops } from "../../../../shared/lead-management-wire.ts";
 import { type LeadClient, useLeadRead } from "./client.ts";
 
 function Playbook({ sop }: { sop: LeadSops["sops"][number] }) {

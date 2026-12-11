@@ -1,6 +1,12 @@
 import { type FormEvent, useState } from "react";
-import { emailCheckStatusSchema } from "../../../../shared/lead-management.ts";
-import { emailLabels, type LeadClient, leadTime, useLeadMutation, useLeadRead } from "./client.ts";
+import {
+  emailCheckStatusSchema,
+  emailLabels,
+  type LeadClient,
+  leadTime,
+  useLeadMutation,
+  useLeadRead,
+} from "./client.ts";
 
 const SOURCE_LABELS: Record<string, string> = {
   "nppes-weekly": "Weekly NPPES",

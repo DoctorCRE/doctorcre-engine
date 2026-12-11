@@ -5,7 +5,7 @@ import {
   type LeadHubCategories,
   type LeadPlayCategory,
   type LeadVertical,
-} from "../../../../shared/lead-management.ts";
+} from "../../../../shared/lead-management-wire.ts";
 import { type Candidate, channelLabels, type LeadClient, playLabels, useLeadRead, verticalLabels } from "./client.ts";
 import { EmailBadge, LeadActions, ProfileLink } from "./profile-view.tsx";
 

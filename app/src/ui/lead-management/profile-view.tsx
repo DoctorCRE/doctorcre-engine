@@ -1,5 +1,5 @@
 import { type FormEvent, useCallback, useId, useState } from "react";
-import type { EmailCheckStatus, LeadProfile } from "../../../../shared/lead-management.ts";
+import type { EmailCheckStatus, LeadProfile } from "../../../../shared/lead-management-wire.ts";
 import {
   channelLabels,
   emailLabels,

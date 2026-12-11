@@ -4,15 +4,15 @@ import {
   LEAD_VERTICALS,
   type LeadCampaigns,
   type LeadPlayCategory,
-  leadPlayCategorySchema,
-  leadVerticalSchema,
   OUTREACH_HARD_CAP,
   OUTREACH_WEEK1_CAP,
-} from "../../../../shared/lead-management.ts";
+} from "../../../../shared/lead-management-wire.ts";
 import {
   type EnrollmentPreview,
   type LeadClient,
+  leadPlayCategorySchema,
   leadTime,
+  leadVerticalSchema,
   playLabels,
   useLeadMutation,
   useLeadRead,

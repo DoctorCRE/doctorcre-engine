@@ -1,72 +1,51 @@
 import { z } from "zod";
+import {
+	ACTION_CHANNELS,
+	EMAIL_CHECK_STATUSES,
+	LEAD_CAMPAIGNS_VERSION,
+	LEAD_HUB_CATEGORIES_VERSION,
+	LEAD_OUTREACH_DUE_VERSION,
+	LEAD_PLAY_CATEGORIES,
+	LEAD_PROFILE_VERSION,
+	LEAD_RADAR_BATCH_LIMIT,
+	LEAD_RADAR_INGEST_VERSION,
+	LEAD_SOPS_VERSION,
+	LEAD_VERTICALS,
+	LEASE_BUCKETS,
+	OUTREACH_HARD_CAP,
+	OUTREACH_SEND_STATUSES,
+	SOP_IDS,
+	WALK_IN_OUTCOMES,
+} from "./lead-management-wire.ts";
 
-export const LEAD_PLAY_CATEGORIES = [
-	"lease_renewal",
-	"associate",
-	"startup",
-	"expansion",
-	"relocating",
-	"transition",
-	"unclassified",
-] as const;
-
-export const LEAD_VERTICALS = [
-	"dental",
-	"medical",
-	"aprn",
-	"optometry",
-	"chiropractic",
-	"therapy",
-	"behavioral",
-	"podiatry",
-	"veterinary",
-	"other",
-] as const;
+export {
+	type ActionChannel,
+	type EmailCheckStatus,
+	LEAD_CAMPAIGNS_VERSION,
+	LEAD_HUB_CATEGORIES_VERSION,
+	LEAD_OUTREACH_DUE_VERSION,
+	LEAD_PLAY_CATEGORIES,
+	LEAD_PROFILE_VERSION,
+	LEAD_RADAR_BATCH_LIMIT,
+	LEAD_RADAR_INGEST_VERSION,
+	LEAD_SOPS_VERSION,
+	LEAD_VERTICALS,
+	type LeadPlayCategory,
+	type LeadVertical,
+	type LeaseBucket,
+	OUTREACH_BOUNCE_CIRCUIT_BREAKER,
+	OUTREACH_GAP_MAX_MINUTES,
+	OUTREACH_GAP_MIN_MINUTES,
+	OUTREACH_HARD_CAP,
+	OUTREACH_WEEK1_CAP,
+} from "./lead-management-wire.ts";
 
 export const leadPlayCategorySchema = z.enum(LEAD_PLAY_CATEGORIES);
 export const leadVerticalSchema = z.enum(LEAD_VERTICALS);
-export const actionChannelSchema = z.enum(["email", "walk_in", "research"]);
-export const emailCheckStatusSchema = z.enum([
-	"unverified",
-	"mx_ok",
-	"verified",
-	"role_address",
-	"invalid",
-]);
-const outreachSendStatusSchema = z.enum([
-	"queued",
-	"dispatched",
-	"sent",
-	"failed",
-	"cancelled",
-	"bounced",
-]);
-export const leaseBucketSchema = z.enum([
-	"0_12m",
-	"12_24m",
-	"24_36m",
-	"past_due",
-]);
-
-export type LeadPlayCategory = z.infer<typeof leadPlayCategorySchema>;
-export type LeadVertical = z.infer<typeof leadVerticalSchema>;
-export type ActionChannel = z.infer<typeof actionChannelSchema>;
-export type EmailCheckStatus = z.infer<typeof emailCheckStatusSchema>;
-export type LeaseBucket = z.infer<typeof leaseBucketSchema>;
-
-export const OUTREACH_WEEK1_CAP = 5;
-export const OUTREACH_HARD_CAP = 15;
-export const OUTREACH_GAP_MIN_MINUTES = 22;
-export const OUTREACH_GAP_MAX_MINUTES = 58;
-export const OUTREACH_BOUNCE_CIRCUIT_BREAKER = 2;
-export const LEAD_RADAR_BATCH_LIMIT = 2000;
-
-export const LEAD_RADAR_INGEST_VERSION = "lead-radar-ingest.v1";
-export const LEAD_HUB_CATEGORIES_VERSION = "lead-hub-categories.v1";
-export const LEAD_PROFILE_VERSION = "lead-profile.v1";
-export const LEAD_CAMPAIGNS_VERSION = "lead-campaigns.v1";
-export const LEAD_OUTREACH_DUE_VERSION = "lead-outreach-due.v1";
-export const LEAD_SOPS_VERSION = "lead-sops.v1";
+export const actionChannelSchema = z.enum(ACTION_CHANNELS);
+export const emailCheckStatusSchema = z.enum(EMAIL_CHECK_STATUSES);
+const outreachSendStatusSchema = z.enum(OUTREACH_SEND_STATUSES);
+export const leaseBucketSchema = z.enum(LEASE_BUCKETS);
 
 const id = z.uuid();
 const timestamp = z.iso.datetime();
@@ -141,14 +120,7 @@ const walkInFields = {
 	owner_user_id: id,
 	visited_at: timestamp,
 	staff_contact_name: text.nullable(),
-	outcome: z.enum([
-		"spoke_staff",
-		"met_office_mgr",
-		"met_doctor",
-		"left_materials",
-		"not_interested",
-		"wrong_address",
-	]),
+	outcome: z.enum(WALK_IN_OUTCOMES),
 	notes: text.nullable(),
 	next_visit_on: date.nullable(),
 };
@@ -270,7 +242,7 @@ const sendFields = {
 	scheduled_for: timestamp,
 };
 
-export const leadCampaignsSchema = z.strictObject({
+const leadCampaignsSchema = z.strictObject({
 	schema_version: z.literal(LEAD_CAMPAIGNS_VERSION),
 	sequences: z.array(sequenceSchema),
 	control: z
@@ -332,7 +304,7 @@ export const leadSopsSchema = z.strictObject({
 	schema_version: z.literal(LEAD_SOPS_VERSION),
 	sops: z.array(
 		z.strictObject({
-			id: z.enum(["inbound_speed_to_lead", "walk_in", "outbound_email"]),
+			id: z.enum(SOP_IDS),
 			title: text,
 			entry_step_id: text,
 			steps: z.array(sopStepSchema),
