@@ -170,7 +170,8 @@ Mounted on `partnerApi` under `/api/engine` as router `marketingInquiries` in `e
 			"timing": "one_to_three_years",
 			"note": "Renewal is next spring.",
 			"heard_about": "A colleague shared the link.",
-			"brief_opt_in": false
+			"brief_opt_in": false,
+			"sms_opt_in": true
 		}
 	]
 }
@@ -189,7 +190,7 @@ Each lead board row and the lead detail gain:
 "new_inquiry": true
 ```
 
-`inquiry` is the party's latest inquiry or `null`; `new_inquiry` is true while any of the party's inquiries is unseen. The lead detail also gains `inquiries`: every inquiry for the party, newest first, with the fields of the list route (including `source.post_name`) except `matches`, `practice_type` and `brief_opt_in`, plus `seen: boolean`.
+`inquiry` is the party's latest inquiry or `null`; `new_inquiry` is true while any of the party's inquiries is unseen. The lead detail also gains `inquiries`: every inquiry for the party, newest first, with the fields of the list route (including `source.post_name`) except `matches`, plus `seen: boolean`.
 
 ## Scorecard reads (MI-9)
 

@@ -76,14 +76,18 @@ before(async () => {
 		insert into marketing_attribution (party_id, post_id, how, link_code)
 		values ('${prospect}', '${id(201)}', 'tracked_link', 'aud0001');
 		insert into marketing_inquiry (id, received_at, link_code, post_id, offer, name, email, phone,
-			practice_name, practice_type, city, timing, note, heard_about, outcome, party_id) values
+			practice_name, practice_type, city, timing, note, heard_about, brief_opt_in,
+			sms_opt_in, sms_opt_in_at, sms_opt_in_route, sms_consent_version, outcome, party_id) values
 			('${newLead}', '2027-01-10T15:00:00Z', 'aud0001', '${id(201)}', 'lease_timeline_audit',
-				'Dr. Example Prospect', 'prospect@example.test', null, null, null, null, null, null, null, 'new_lead', '${prospect}'),
+				'Dr. Example Prospect', 'prospect@example.test', null, null, null, null, null, null, null,
+				default, default, null, null, null, 'new_lead', '${prospect}'),
 			('${knownContact}', '2027-01-11T15:00:00Z', 'aud0003', '${id(201)}', 'lease_timeline_audit',
-				'Dr. Example Prospect', 'prospect@example.test', null, null, null, null, 'not_sure', null, null, 'known_contact', '${prospect}'),
+				'Dr. Example Prospect', 'prospect@example.test', null, null, null, null, 'not_sure', null, null,
+				true, default, null, null, null, 'known_contact', '${prospect}'),
 			('${needsReview}', '2027-01-12T15:04:00Z', 'aud0003', '${id(201)}', 'lease_timeline_audit',
 				'Dr. Example Prospect', 'office@pine.example.test', '+12025550143', 'Oak Dental', 'dental', 'Harbor City',
-				'one_to_three_years', 'Renewal is next spring.', 'A colleague shared it in a group chat.', 'needs_review', null);
+				'one_to_three_years', 'Renewal is next spring.', 'A colleague shared it in a group chat.',
+				default, true, '2027-01-12T15:04:00Z', '/inquire/aud0003', 'v1', 'needs_review', null);
 		commit;
 	`);
 });
@@ -135,20 +139,38 @@ test("partners list unseen inquiries newest first with their source and matches"
 		note: "Renewal is next spring.",
 		heard_about: "A colleague shared it in a group chat.",
 		brief_opt_in: false,
+		sms_opt_in: true,
 	});
 	const party = { party_id: prospect, name: "Dr. Example Prospect" };
 	assert.deepEqual(
-		[inquiries[1]?.party, inquiries[1]?.matches, inquiries[1]?.source],
-		[party, [], paid],
+		[
+			inquiries[1]?.party,
+			inquiries[1]?.matches,
+			inquiries[1]?.source,
+			inquiries[1]?.brief_opt_in,
+			inquiries[1]?.sms_opt_in,
+		],
+		[party, [], paid, true, false],
 	);
 	assert.deepEqual(
 		[
 			inquiries[2]?.party,
 			inquiries[2]?.matches,
 			inquiries[2]?.source,
+			inquiries[2]?.practice_type,
 			inquiries[2]?.heard_about,
+			inquiries[2]?.brief_opt_in,
+			inquiries[2]?.sms_opt_in,
 		],
-		[party, [], { ...source, ad_id: null, ad_name: null }, null],
+		[
+			party,
+			[],
+			{ ...source, ad_id: null, ad_name: null },
+			null,
+			null,
+			false,
+			false,
+		],
 	);
 });
 

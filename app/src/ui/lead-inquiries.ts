@@ -12,6 +12,14 @@ const platformLabels: Record<string, string> = {
   facebook: "Facebook",
   x: "X",
 };
+const practiceTypeLabels = {
+  dental: "Dental",
+  medical: "Medical / Physician",
+  veterinary: "Veterinary",
+  optometry: "Optometry",
+  physical_therapy: "Physical therapy",
+  other: "Other",
+};
 const timingLabels = {
   within_12_months: "Within 12 months",
   twelve_to_24_months: "12–24 months",
@@ -22,10 +30,20 @@ const timingLabels = {
   over_three_years: "More than 3 years",
 } as const;
 
+type PracticeType = keyof typeof practiceTypeLabels;
 type Timing = keyof typeof timingLabels;
 type Party = { party_id: string; name: string };
 type Match = Party & { matched_on: "email" | "phone" };
-type BaseInquiry = { id: string; received_at: string; offer: { label: string }; name: string };
+type BaseInquiry = {
+  id: string;
+  received_at: string;
+  offer: { label: string };
+  name: string;
+  practice_type: PracticeType | undefined;
+  heard_about: string | null | undefined;
+  brief_opt_in: boolean;
+  sms_opt_in: boolean;
+};
 type DetailInquiry = BaseInquiry & {
   outcome: "new_lead" | "known_contact";
   seen: boolean;
@@ -89,12 +107,25 @@ function parseMatch(value: unknown): Match | undefined {
   return { ...base, matched_on: value.matched_on };
 }
 
+function isPracticeType(value: unknown): value is PracticeType {
+  return typeof value === "string" && Object.hasOwn(practiceTypeLabels, value);
+}
+
 function parseBase(value: unknown): BaseInquiry | undefined {
   if (!isRecord(value) || !isRecord(value.offer)) return undefined;
   const id = asUuid(value.id);
   const received_at = asIsoDate(value.received_at);
   if (!id || !received_at || typeof value.offer.label !== "string" || typeof value.name !== "string") return undefined;
-  return { id, received_at, offer: { label: value.offer.label }, name: value.name };
+  return {
+    id,
+    received_at,
+    offer: { label: value.offer.label },
+    name: value.name,
+    practice_type: isPracticeType(value.practice_type) ? value.practice_type : undefined,
+    heard_about: asOptionalString(value.heard_about),
+    brief_opt_in: value.brief_opt_in === true,
+    sms_opt_in: value.sms_opt_in === true,
+  };
 }
 
 function parseUnseenInquiry(value: unknown): Inquiry | undefined {
@@ -186,6 +217,15 @@ const received = new Intl.DateTimeFormat("en-US", {
 const newestFirst = (a: { received_at: string }, b: { received_at: string }) =>
   Date.parse(b.received_at) - Date.parse(a.received_at);
 const phoneDigits = (value: string | null | undefined) => value?.replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "");
+
+function submittedFields(row: BaseInquiry) {
+  return [
+    ["Practice type", row.practice_type && practiceTypeLabels[row.practice_type]],
+    ["How they found us", row.heard_about],
+    ["Quarterly brief", row.brief_opt_in ? "Opted in" : undefined],
+    ["Text messages", row.sms_opt_in ? "Opted in" : undefined],
+  ];
+}
 
 export function mountLeadInquiries({
   trigger,
@@ -288,6 +328,7 @@ export function mountLeadInquiries({
       el("h3", null, row.name),
       el("p", null, row.offer.label, " · ", receivedTime(row)),
       el("p", null, outcome),
+      submittedFields(row).flatMap(([label, value]) => (value ? [el("p", null, label, ": ", value)] : [])),
       row.outcome === "needs_review"
         ? el(
             "ul",
@@ -464,6 +505,7 @@ export function mountLeadInquiries({
               ["Practice", row.practice_name],
               ["City", row.city],
               ["Lease timing", row.timing && timingLabels[row.timing]],
+              ...submittedFields(row),
               ["Email", known && row.email?.toLowerCase() !== lead.email?.toLowerCase() && row.email],
               ["Phone", known && phoneDigits(row.phone) !== phoneDigits(lead.phone) && row.phone],
             ];

@@ -324,9 +324,13 @@ type LeadInquiry = Pick<
 	| "email"
 	| "phone"
 	| "practice_name"
+	| "practice_type"
 	| "city"
 	| "timing"
 	| "note"
+	| "heard_about"
+	| "brief_opt_in"
+	| "sms_opt_in"
 > & {
 	seen: boolean;
 	offer: { slug: string; label: string };
@@ -348,7 +352,8 @@ const leadInquiries = sql`select coalesce(jsonb_agg(jsonb_build_object(
 		'ad_id', l.ad_id, 'ad_name', a.name),
 	'party', jsonb_build_object('party_id', person.id, 'name', person.name),
 	'name', i.name, 'email', i.email, 'phone', i.phone, 'practice_name', i.practice_name,
-	'city', i.city, 'timing', i.timing, 'note', i.note
+	'practice_type', i.practice_type, 'city', i.city, 'timing', i.timing, 'note', i.note,
+	'heard_about', i.heard_about, 'brief_opt_in', i.brief_opt_in, 'sms_opt_in', i.sms_opt_in
 ) order by i.received_at desc, i.id desc), '[]')
 from marketing_inquiry i join inquiry_offer o on o.slug = i.offer
 join tracked_link l on l.code = i.link_code join post p on p.id = i.post_id

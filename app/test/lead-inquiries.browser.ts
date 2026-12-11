@@ -28,6 +28,10 @@ const newLead = {
   received_at: "2027-01-12T15:04:00Z",
   outcome: "new_lead",
   party: leadParty,
+  practice_type: "medical",
+  heard_about: "A colleague shared the link.",
+  sms_opt_in: true,
+  brief_opt_in: false,
 };
 const knownContact = {
   ...submission,
@@ -37,6 +41,9 @@ const knownContact = {
   outcome: "known_contact",
   party: leadParty,
   source: { ...submission.source, ad_id: id(43), ad_name: "Harbor City dental suites" },
+  practice_type: "physical_therapy",
+  brief_opt_in: true,
+  sms_opt_in: false,
 };
 const earlierContact = {
   ...knownContact,
@@ -46,6 +53,10 @@ const earlierContact = {
   email: "saved@example.test",
   phone: "+12025550144",
   seen: true,
+  practice_type: null,
+  heard_about: null,
+  brief_opt_in: null,
+  sms_opt_in: null,
 };
 const matches = [
   { party_id: id(811), name: "Pine Family Dental", matched_on: "phone" },
@@ -160,7 +171,23 @@ for (const theme of ["light", "dark"])
     }
     await pane.getByText("Jan 12, 2027, 9:04 AM CST").waitFor();
     await pane.getByText("From Oak Dental, already in DoctorCRE", { exact: true }).waitFor();
-    await pane.getByRole("link", { name: "Open record", exact: true }).waitFor();
+    const newRow = pane
+      .getByRole("listitem")
+      .filter({ has: page.getByRole("link", { name: "Open lead", exact: true }) });
+    const knownRow = pane
+      .getByRole("listitem")
+      .filter({ has: page.getByRole("link", { name: "Open record", exact: true }) });
+    await newRow.getByText("Practice type: Medical / Physician", { exact: true }).waitFor();
+    await newRow.getByText(`How they found us: ${newLead.heard_about}`, { exact: true }).waitFor();
+    await newRow.getByText("Text messages: Opted in", { exact: true }).waitFor();
+    await knownRow.getByText("Practice type: Physical therapy", { exact: true }).waitFor();
+    await knownRow.getByText("Quarterly brief: Opted in", { exact: true }).waitFor();
+    assert.equal(await newRow.getByText("Quarterly brief:").count(), 0);
+    assert.equal(await knownRow.getByText("Text messages:").count(), 0);
+    assert.equal(
+      await reviewRow.getByText(/Practice type:|How they found us:|Quarterly brief:|Text messages:/).count(),
+      0,
+    );
     await checkLayout(page, pane);
 
     const markReview = reviewRow.getByRole("button", { name: "Mark seen" });
@@ -184,6 +211,40 @@ for (const theme of ["light", "dark"])
     await history.getByText("Harbor City", { exact: true }).first().waitFor();
     await historyRows.first().getByText("12–24 months", { exact: true }).waitFor();
     await organicRow.getByText("1–3 years", { exact: true }).waitFor();
+    for (const [row, fields] of [
+      [
+        organicRow,
+        [
+          ["Practice type", "Medical / Physician"],
+          ["How they found us", newLead.heard_about],
+          ["Text messages", "Opted in"],
+        ],
+      ],
+      [
+        historyRows.first(),
+        [
+          ["Practice type", "Physical therapy"],
+          ["Quarterly brief", "Opted in"],
+        ],
+      ],
+    ] as const) {
+      for (const [label, value] of fields) {
+        await row
+          .getByText(label, { exact: true })
+          .locator("xpath=following-sibling::dd[1]")
+          .filter({ hasText: value })
+          .waitFor();
+      }
+    }
+    assert.equal(await organicRow.getByText("Quarterly brief", { exact: true }).count(), 0);
+    assert.equal(await historyRows.first().getByText("Text messages", { exact: true }).count(), 0);
+    assert.equal(
+      await historyRows
+        .last()
+        .getByText(/Practice type|How they found us|Quarterly brief|Text messages/)
+        .count(),
+      0,
+    );
     await history.getByText(submission.note, { exact: true }).first().waitFor();
     assert.equal(await history.getByText(submission.email, { exact: true }).count(), 1);
     assert.equal(await history.getByText(submission.phone, { exact: true }).count(), 0);
