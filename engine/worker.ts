@@ -87,8 +87,10 @@ import {
 	workflowJobSaves,
 	workflowSaves,
 } from "./knowledge/workflow-routes.ts";
+import { leadManagementJobs } from "./lead-management/jobs.ts";
+import { leadManagement } from "./lead-management/routes.ts";
 import { leadChanges } from "./leads/changes.ts";
-import { leadEmailIntake } from "./leads/email-intake.ts";
+import { leadEmailIntake, leadOutreachMail } from "./leads/email-intake.ts";
 import { leads } from "./leads/routes.ts";
 import { leadSourceSenders } from "./leads/source-senders.ts";
 import { livePublishContext } from "./live/publish.ts";
@@ -268,6 +270,7 @@ const engine = new Hono<WorkerEnv>()
 export const partnerApi = new Hono<WorkerEnv>();
 partnerApi.use("/api/engine/*", userStamp);
 partnerApi.route("/api/engine", territoryRadar);
+partnerApi.route("/api/engine", leadManagement);
 partnerApi.route("/api/engine", dealTours);
 partnerApi.route("/api/engine", dealSourceReads);
 partnerApi.route("/api/engine", leaseCandidates);
@@ -421,6 +424,7 @@ app.use(
 );
 app.route("/jobs", jobLive);
 app.route("/jobs", territoryRadarJobs);
+app.route("/jobs", leadManagementJobs);
 app.route("/jobs", cadence);
 app.route("/jobs", nextDeals);
 app.route("/jobs", notificationReads);
@@ -440,6 +444,7 @@ app.route("/jobs", leadEmailIntake);
 app.route("/jobs", leadSourceSenders);
 app.route("/jobs", routerQueue);
 app.route("/jobs", nextAgenda);
+app.use("/jobs/activities", leadOutreachMail);
 app.route("/jobs", activityDoor);
 app.route("/jobs", emailSummary);
 app.route("/jobs", dealNoteDoor);

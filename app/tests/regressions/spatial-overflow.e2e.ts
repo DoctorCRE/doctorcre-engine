@@ -26,6 +26,38 @@ const bound: Record<string, { path: string; ready: string; prepare?(app: App, br
       });
     },
   },
+  "/leads/:id": {
+    path: "/leads/00000000-0000-4000-8000-000000002705?mode=live",
+    ready: "Example Dental Associates",
+    async prepare(app, browser) {
+      await stubJson(app, browser, /\/api\/engine\/lead-management\/profile\/[^/?]+(\?.*)?$/, {
+        schema_version: "lead-profile.v1",
+        id: "00000000-0000-4000-8000-000000002705",
+        candidate_id: "00000000-0000-4000-8000-000000002705",
+        party_id: null,
+        name: "Dr. Example Dentist",
+        practice_name: "Example Dental Associates",
+        play_category: "associate",
+        vertical: "dental",
+        county: "Escambia",
+        city: "Pensacola",
+        state: "FL",
+        license: null,
+        npi: "1999999901",
+        specialty: "Dentist",
+        estimated_lease_on: "2027-06-01",
+        lease_estimate_source: "CoStar lease-event estimate, month precision",
+        action_channel: "email",
+        emails: [{ email: "example.dentist@example.test", status: "verified" }],
+        phones: ["850-555-0101"],
+        address: "100 Example Way, Pensacola, FL 32501",
+        do_not_contact: false,
+        provenance: { source: "fixture-pool", first_seen_at: "2026-12-01T12:00:00Z", signals: [], promotion: null },
+        territory_radar: [],
+        timeline: [],
+      });
+    },
+  },
 };
 const routes = routeEntries.map(([path]) => path).filter((path) => !path.includes(":"));
 const parameterized = routeEntries.map(([path]) => path).filter((path) => path.includes(":"));

@@ -14,6 +14,7 @@ export const routeEntries = [
   ["/invoices","invoices.html","/business"],
   ["/knowledge","knowledge.html","/business"],
   ["/leads","leads.html","/leads"],
+  ["/leads/:id","lead-profile.html","/leads"],
   ["/leases","lease-anniversaries.html","/business"],
   ["/marketing","marketing.html","/business"],
   ["/relationships","relationships.html","/business"],
@@ -101,6 +102,7 @@ export const sectionForRoute = {
   "/doc/conversations/:conversation_id/turns/:msg_id": "/doc-chats",
   "/inbox": "/",
   "/inbox/card/:item_id": "/",
+  "/leads/:id": "/leads",
   "/a/:ref": "/leads",
   "/pipeline": "/deals",
   "/conversations": "/doc-chats",
@@ -127,6 +129,7 @@ export function docRequestTarget(pathname) {
 
 export function routeKey(pathname) {
   if (docRequestTarget(pathname)) return '/doc/conversations/:conversation_id/turns/:msg_id';
+  if (/^\/leads\/[^/]+$/.test(pathname)) return '/leads/:id';
   const card = '/inbox/card/';
   return pathname.startsWith(card) && pathname.length > card.length && !pathname.slice(card.length).includes('/') ? '/inbox/card/:item_id' : pathname;
 }

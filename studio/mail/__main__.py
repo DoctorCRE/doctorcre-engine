@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 from .agenda import agenda
 from .engine import JobError, http_door, private_file
 from .intake import capture
+from .lead_outreach import lead_outreach_door
 from .live import run_live
 from .outbox import managed_bindings, sweep
 from .outlook import ADDRESS, press_outlook, sender_ready, snapshot, start_outlook
@@ -129,7 +130,7 @@ def run_router(config, door):
 
 
 def policy(config, draft, door, run=subprocess.run):
-    recipients = sorted({draft["to"], draft["cc"]})
+    recipients = sorted({addr for addr in (draft.get("to"), draft.get("cc")) if addr})
     reply = door("POST", "/jobs/mail-contact-policy", {"emails": recipients})
     if not reply.ok:
         raise JobError("studio_contact_policy_unavailable")
@@ -152,8 +153,10 @@ def run_outbox(config, door):
         with snapshot(config) as (copied, _):
             return copied.sent
 
+    outreach = lead_outreach_door(config.credentials, config.owner)
     run_live(config.credentials,
-             lambda: sweep(config, config.send_state, door, sent, press_outlook, lambda draft: policy(config, draft, door), now))
+             lambda: sweep(config, config.send_state, door, sent, press_outlook, lambda draft: policy(config, draft, door), now,
+                           outreach=outreach))
 
 
 def inspect(config):

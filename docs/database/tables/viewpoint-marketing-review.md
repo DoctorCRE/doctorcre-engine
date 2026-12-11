@@ -97,6 +97,21 @@ flowchart LR
   center --- n0
 ```
 
+### Inquiry page view
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Inquiry page view"]
+  n0["Tracked link"]
+  center --- n0
+```
+
 ### Marketing attribution
 
 ```mermaid

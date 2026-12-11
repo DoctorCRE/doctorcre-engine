@@ -11,6 +11,7 @@ from urllib.parse import urlencode
 from uuid import UUID, uuid4, uuid5
 
 from .engine import JobError, pages, private_file
+from .lead_outreach import sweep_lead_outreach
 from .outlook import ADDRESS, addresses, iso
 from .state import key, locked, read, save, sync
 
@@ -343,7 +344,7 @@ def stage_documents(config, door, endpoint, version, claim, attachments, directo
     return paths
 
 
-def sweep(config, root, door, sent, press, allowed, clock, managed=None):
+def sweep(config, root, door, sent, press, allowed, clock, managed=None, outreach=None):
     if not ADDRESS.fullmatch(config.partner_cc) or config.partner_cc == config.account:
         raise ValueError("partner_copy_required")
     folder = root / "outbox"
@@ -415,4 +416,11 @@ def sweep(config, root, door, sent, press, allowed, clock, managed=None):
                     retry |= dispatch_release(config, root, door, row, managed, allowed, clock)
                 except (JobError, ValueError, OSError):
                     retry = True
+        if outreach is not None:
+            try:
+                retry |= sweep_lead_outreach(config, root, outreach, observe, press, allowed, clock)
+            except (JobError, ValueError, OSError) as error:
+                print(f"outlook-outbox lead outreach deferred {error if isinstance(error, JobError) else type(error).__name__}",
+                      flush=True)
+                retry = True
         return retry

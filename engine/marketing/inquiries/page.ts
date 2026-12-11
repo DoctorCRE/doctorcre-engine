@@ -39,6 +39,8 @@ export type InquiryBindings = PushConfigBindings &
 		MARKETING_HUB_INTRO?: string | undefined;
 		MARKETING_HUB_PARTNER_NOTE?: string | undefined;
 		MARKETING_CHECKLIST_URL?: string | undefined;
+		MARKETING_CHECKLIST_PREVIEW_URL?: string | undefined;
+		MARKETING_PRECALL_URL?: string | undefined;
 		DATABASE?: { connectionString: string } | undefined;
 		DATABASE_WRITER?: { connectionString: string } | undefined;
 		POST_MEDIA?: R2Bucket | undefined;
@@ -72,7 +74,7 @@ export const pageText = {
 	hubDescription: "Explore lease and site resources for healthcare practices.",
 	formDescription: "Ask about a lease or site for your healthcare practice.",
 	checklistAsk:
-		"Enter your email to download the pre-signing lease and site checklist immediately.",
+		"Enter your name and email to download the three-page pre-signing checklist immediately.",
 	consent: "By sending this you agree to be contacted about your request.",
 	smsConsent:
 		"I agree to receive text messages about this inquiry at the phone number I provide. Reply STOP to opt out. (optional)",
@@ -89,7 +91,7 @@ header:has(.advisor-photo){display:grid;grid-template-columns:56px minmax(0,1fr)
 .advisor,.advisor-note,.advisor-contact{margin:4px 0 0;color:#4a5963;font-size:.9375rem;overflow-wrap:anywhere}
 .advisor-photo{border-radius:50%;object-fit:cover}
 .hub-card{display:block;min-height:44px;margin:0 0 12px;padding:16px;border:1px solid #8a969e;border-radius:8px;background:#fff;color:inherit;text-decoration:none}
-.hub-card:focus-visible,.primary:focus-visible{outline:3px solid #163868;outline-offset:2px}
+.hub-card:focus-visible,.primary:focus-visible,.optional-fields summary:focus-visible{outline:3px solid #163868;outline-offset:2px}
 .hub-card h2{margin:0 0 4px;color:#163868;font-size:1.125rem;line-height:1.3}
 .hub-card p{margin:0}
 .hub-intro{margin:0 0 24px;color:#4a5963}
@@ -100,6 +102,12 @@ header:has(.advisor-photo){display:grid;grid-template-columns:56px minmax(0,1fr)
 .partner-links a{display:inline-flex;align-items:center;min-height:44px;color:#163868}
 .ask{margin:0 0 8px}
 .next{margin:0 0 24px;color:#4a5963;font-size:.9375rem}
+.checklist-preview{max-width:220px;margin:0 0 20px;padding:8px;border:1px solid #c6cdd1;border-radius:8px;background:#fff;box-shadow:0 2px 6px #1d2a3314}
+.checklist-preview img{display:block;width:100%;height:auto;aspect-ratio:17/22;object-fit:contain}
+.checklist-preview figcaption{margin:8px 0 0;color:#4a5963;font-size:.875rem}
+.optional-fields{margin:0 0 16px;padding:0 12px;border:1px solid #8a969e;border-radius:8px}
+.optional-fields summary{min-height:44px;padding:10px 0;color:#163868;font-weight:600;cursor:pointer}
+.optional-fields[open] summary{margin-bottom:8px}
 .field{margin:0 0 16px}
 label{display:block;font-weight:600;margin:0 0 4px}
 input,select,textarea{width:100%;min-height:44px;padding:10px 12px;font:inherit;font-size:16px;border:1px solid #8a969e;border-radius:8px;background:#fff;color:inherit}
@@ -117,16 +125,19 @@ textarea{min-height:96px;resize:vertical}
 .cf-turnstile{margin:0 0 16px;min-height:65px}
 .primary{display:grid;place-items:center;width:100%;min-height:48px;padding:10px 12px;border:0;border-radius:8px;background:#163868;color:#fff;font:inherit;font-weight:700;cursor:pointer;text-decoration:none;text-align:center}
 .consent{margin:12px 0 0;color:#4a5963;font-size:.875rem}
-.consent a,footer a,.privacy-request a{color:#163868}
+.consent a,footer a,.privacy-request a,.thanks-next a,.thanks-precall a{color:#163868}
 .privacy-notice p{margin:0 0 16px}
 .disclosure{margin:0 0 12px;color:#4a5963;font-size:1rem;font-weight:600}`;
 
-function securityHeaders(styleNonce = randomToken(16), photoOrigin?: string) {
+function securityHeaders(
+	styleNonce = randomToken(16),
+	imageOrigins: string[] = [],
+) {
 	return new Headers({
 		"Cache-Control": "no-store",
 		"Referrer-Policy": "no-referrer",
 		"X-Content-Type-Options": "nosniff",
-		"Content-Security-Policy": `default-src 'none'; script-src https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; style-src 'nonce-${styleNonce}';${photoOrigin ? ` img-src ${photoOrigin};` : ""} form-action 'self'; frame-ancestors 'none'; base-uri 'none'`,
+		"Content-Security-Policy": `default-src 'none'; script-src https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; style-src 'nonce-${styleNonce}';${imageOrigins.length ? ` img-src ${imageOrigins.join(" ")};` : ""} form-action 'self'; frame-ancestors 'none'; base-uri 'none'`,
 	});
 }
 
@@ -196,6 +207,7 @@ type PublicHead = {
 	branding: Branding;
 	description: string;
 	hub?: true;
+	checklistPreview?: URL | undefined;
 };
 
 function documentHead(title: string, head: PublicHead | undefined) {
@@ -233,7 +245,11 @@ async function page(
 	const styleNonce = randomToken(16);
 	const document =
 		await html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${documentHead(title, head)}<style nonce="${styleNonce}">${raw(styles)}</style></head><body><main>${body}</main></body></html>`;
-	const headers = securityHeaders(styleNonce, head?.branding.photo?.origin);
+	const imageOrigins = [
+		head?.branding.photo?.origin,
+		head?.checklistPreview?.origin,
+	].filter((origin) => origin !== undefined);
+	const headers = securityHeaders(styleNonce, [...new Set(imageOrigins)]);
 	headers.set("Content-Type", "text/html; charset=utf-8");
 	if (cookie) headers.append("Set-Cookie", cookie);
 	return new Response(document.toString(), { status, headers });
@@ -299,14 +315,27 @@ function offerAsk(offer: InquiryOffer, hasDownload: boolean) {
 		: offer.ask;
 }
 
+const optionalPracticeFields = [
+	"phone",
+	"practice_type",
+	"city",
+	"timing",
+	"heard_about",
+] as const;
+
 function formBody(
 	view: FormView,
 	nonce: string,
 	env: InquiryBindings,
-	{ branding, description, download }: PublicHead & { download: boolean },
+	{
+		branding,
+		description,
+		checklistPreview,
+		download,
+		checklist,
+	}: PublicHead & { download: boolean; checklist: boolean },
 ) {
 	const disclosure = configured(env.MARKETING_INQUIRY_DISCLOSURE);
-	const checklist = Boolean(view.checklist || isChecklist(view.offer?.slug));
 	const emailLabel = checklist
 		? "Email (required)"
 		: view.offer
@@ -321,10 +350,13 @@ function formBody(
 	const privacy = checklist
 		? "We use your details to answer your inquiry and send the brief if you opt in."
 		: "Used only to answer your inquiry.";
-	return html`${brokerageHeader(branding)}${view.offer ? html`<h1>${view.offer.label}</h1><p class="ask">${description}</p><p class="next"><strong>What happens next</strong> · ${next}</p>` : html`<h1>Send your request</h1>`}${summary(view)}<form method="post" action="/inquire/${view.code}" novalidate>
-${field("name", "Your name (required)", view, html` type="text" autocomplete="name" maxlength="120" required`)}
-${field("email", emailLabel, view, html` type="email" autocomplete="email" inputmode="email" maxlength="254"${checklist ? " required" : ""}`)}
-${field("phone", "Phone (optional)", view, html` type="tel" autocomplete="tel" inputmode="tel"`)}
+	const preview = checklistPreview
+		? html`<figure class="checklist-preview"><img src="${checklistPreview.href}" alt="Preview of the three-page checklist" width="220" height="285" loading="eager"><figcaption>Page 1 of the three-page checklist — instant PDF download after submitting.</figcaption></figure>`
+		: "";
+	const openOptional = optionalPracticeFields.some(
+		(name) => view.values?.[name] || view.errors?.[name],
+	);
+	const practiceDetails = html`${field("phone", "Phone (optional)", view, html` type="tel" autocomplete="tel" inputmode="tel"`)}
 ${
 	checklist
 		? ""
@@ -336,7 +368,11 @@ ${field("practice_type", "Practice type (optional)", view)}
 ${field("city", "City (optional)", view, html` type="text" autocomplete="address-level2" maxlength="80"`)}
 ${field("timing", "When does your lease end? (optional)", view)}
 ${checklist ? "" : field("note", "Anything we should know? (optional)", view)}
-${field("heard_about", "Where did you first see or hear about us? (optional)", view, html` type="text" maxlength="${heardAboutMaxLength}"`)}
+${field("heard_about", "Where did you first see or hear about us? (optional)", view, html` type="text" maxlength="${heardAboutMaxLength}"`)}`;
+	return html`${brokerageHeader(branding)}${view.offer ? html`<h1>${view.offer.label}</h1><p class="ask">${description}</p><p class="next"><strong>What happens next</strong> · ${next}</p>` : html`<h1>Send your request</h1>`}${summary(view)}${preview}<form method="post" action="/inquire/${view.code}" novalidate>
+${field("name", "Your name (required)", view, html` type="text" autocomplete="name" maxlength="120" required`)}
+${field("email", emailLabel, view, html` type="email" autocomplete="email" inputmode="email" maxlength="254"${checklist ? " required" : ""}`)}
+${checklist ? html`<details class="optional-fields"${openOptional ? " open" : ""}><summary>Add practice details (optional)</summary>${practiceDetails}</details>` : practiceDetails}
 ${checklist ? field("brief_opt_in", pageText.briefConsent, view) : field("sms_opt_in", pageText.smsConsent, view)}
 <input type="hidden" name="nonce" value="${nonce}">${view.offer || checklist ? html`\n<input type="hidden" name="offer" value="${view.offer?.slug ?? "lease_checklist"}">` : ""}
 <div class="trap" aria-hidden="true"><label for="website">Website</label><input id="website" name="website" type="text" tabindex="-1" autocomplete="off"></div>
@@ -355,11 +391,13 @@ export function refillForm(
 	status: number,
 	cookie?: string,
 ) {
-	const download =
-		Boolean(view.checklist || isChecklist(view.offer?.slug)) &&
-		Boolean(httpsUrl(env.MARKETING_CHECKLIST_URL));
+	const checklist = Boolean(view.checklist || isChecklist(view.offer?.slug));
+	const download = checklist && Boolean(httpsUrl(env.MARKETING_CHECKLIST_URL));
 	const head = {
 		branding: pageBranding(env),
+		checklistPreview: checklist
+			? httpsUrl(env.MARKETING_CHECKLIST_PREVIEW_URL)
+			: undefined,
 		description: view.offer
 			? offerAsk(view.offer, download)
 			: pageText.formDescription,
@@ -367,7 +405,7 @@ export function refillForm(
 	return page(
 		status,
 		view.offer?.label ?? "Send your request",
-		formBody(view, nonce, env, { ...head, download }),
+		formBody(view, nonce, env, { ...head, download, checklist }),
 		{ cookie, head },
 	);
 }
@@ -444,8 +482,9 @@ export async function showThanks(env: InquiryBindings, code: string) {
 		? await readTimelineCode(connectionString, env.MARKETING_HUB_LINKS)
 		: undefined;
 	const bridge = timelineCode
-		? html`<p class="thanks-next">Want your renewal dates mapped? <a href="/inquire/${timelineCode}">Request a Lease timeline audit</a>.</p>`
+		? html`<p class="thanks-next">If your lease ends in the next 18 months, <a href="/inquire/${timelineCode}">request a Lease timeline audit</a>. Have your lease end date and renewal notice date handy.</p>`
 		: "";
+	const precall = httpsUrl(env.MARKETING_PRECALL_URL);
 	const branding = pageBranding(env);
 	const next = download
 		? html`<a class="primary" href="${download.href}" target="_blank" rel="noopener noreferrer">Download the checklist (PDF)</a><p>Your advisor will also follow up by email.</p>`
@@ -453,7 +492,7 @@ export async function showThanks(env: InquiryBindings, code: string) {
 	return page(
 		200,
 		offer.label,
-		html`${brokerageHeader(branding)}<h1>${offer.label}</h1>${next}${bridge}${disclosureFooter(env)}`,
+		html`${brokerageHeader(branding)}<h1>${offer.label}</h1>${next}${bridge}${precall ? html`<p class="thanks-precall">Preparing for a call? <a href="${precall.href}" target="_blank" rel="noopener noreferrer">Read Before your 15-minute call (PDF)</a>.</p>` : ""}${disclosureFooter(env)}`,
 		{ head: { branding, description: offerAsk(offer, Boolean(download)) } },
 	);
 }

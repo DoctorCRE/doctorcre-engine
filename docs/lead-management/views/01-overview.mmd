@@ -1,0 +1,34 @@
+%%{init: {"layout": "elk", "flowchart": {"htmlLabels": false}}}%%
+flowchart TD
+	sources(["Public provider feeds and lease exports arrive"])
+	verify["Email hygiene checks every address before outreach"]
+	reservoir["Ten thousand prospects stay organized by play and vertical"]
+	decide{{"Has a verified email address?"}}
+	walkin["Lease renewal without email enters Walk-In cold-call route"]
+	campaign["Partner approves weekly batch for play-specific sequence"]
+	stagger["Five to ten plain-text emails send staggered each weekday"]
+	reply(["Reply stops sequence and moves doctor to Engaged on Board"])
+	visit(["Partner logs in-person office visit with staff or doctor"])
+	client(["Doctor books consultation and converts to Deal and Client"])
+
+	sources --> verify
+	verify --> reservoir
+	reservoir --> decide
+	decide -.->|"No email on lease renewal"| walkin
+	decide -->|"Verified email"| campaign
+	campaign --> stagger
+	stagger -->|"Doctor replies"| reply
+	walkin --> visit
+	reply --> client
+	visit -->|"Doctor engages"| client
+
+	class sources,reply,visit,client terminal
+	class verify,reservoir,campaign stage
+	class walkin,stagger step
+	class decide gate
+
+	classDef stage fill:#dcebf8,stroke:#315675,color:#172939
+	classDef step fill:#edf3f8,stroke:#597187,color:#172939
+	classDef worker fill:#d7f0e8,stroke:#357369,color:#172939
+	classDef gate fill:#fff0c9,stroke:#89641f,color:#172939
+	classDef terminal fill:#f0f0f0,stroke:#666666,color:#172939

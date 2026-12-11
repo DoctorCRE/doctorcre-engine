@@ -1,7 +1,82 @@
 import { readFile } from "node:fs/promises";
 import { parseExpression } from "@babel/parser";
 import type { AxeResults } from "axe-core";
-import type { Frame, Page } from "playwright";
+import type { CDPSession, Frame, Page } from "playwright";
+
+declare const sendCdp: CDPSession["send"];
+type AccessibilitySnapshotSession = {
+  send: typeof sendCdp<"Accessibility.getFullAXTree"> &
+    typeof sendCdp<"DOM.getDocument"> &
+    typeof sendCdp<"DOM.resolveNode">;
+};
+
+export async function resolveAccessibleTargets(
+  cdp: AccessibilitySnapshotSession,
+  frameId: string,
+  executionContextId: number,
+): Promise<string[]> {
+  for (let retry = 0; retry < 2; retry++) {
+    try {
+      return await resolveAccessibleSnapshot(cdp, frameId, executionContextId);
+    } catch (error) {
+      if (
+        !(error instanceof Error) ||
+        !error.message.endsWith("Protocol error (DOM.resolveNode): No node with given id found")
+      )
+        throw error;
+    }
+  }
+  return resolveAccessibleSnapshot(cdp, frameId, executionContextId);
+}
+
+async function resolveAccessibleSnapshot(
+  cdp: AccessibilitySnapshotSession,
+  frameId: string,
+  executionContextId: number,
+): Promise<string[]> {
+  const interactiveRoles = new Set([
+    "button",
+    "link",
+    "textbox",
+    "checkbox",
+    "radio",
+    "combobox",
+    "listbox",
+    "slider",
+    "spinbutton",
+    "tab",
+    "DisclosureTriangle",
+    "menuitem",
+    "menuitemcheckbox",
+    "menuitemradio",
+    "switch",
+    "searchbox",
+    "treeitem",
+  ]);
+  const { nodes } = await cdp.send("Accessibility.getFullAXTree", { frameId });
+  const { root } = await cdp.send("DOM.getDocument", { depth: -1, pierce: true });
+  const nativeHosts = new Map<number, number>();
+  function visit(node: typeof root, nativeHost?: number) {
+    if (nativeHost) nativeHosts.set(node.backendNodeId, nativeHost);
+    for (const child of node.children || []) visit(child, nativeHost);
+    for (const shadow of node.shadowRoots || [])
+      visit(shadow, shadow.shadowRootType === "user-agent" ? node.backendNodeId : nativeHost);
+    if (node.contentDocument) visit(node.contentDocument);
+  }
+  visit(root);
+  const objectIds: string[] = [];
+  for (const node of nodes) {
+    if (node.ignored || !node.backendDOMNodeId || !interactiveRoles.has(String(node.role?.value))) continue;
+    const { object } = await cdp.send("DOM.resolveNode", {
+      backendNodeId: nativeHosts.get(node.backendDOMNodeId) || node.backendDOMNodeId,
+      executionContextId,
+      objectGroup: "phone-accessibility",
+    });
+    if (!object.objectId) throw Error("Accessible target has no DOM object");
+    objectIds.push(object.objectId);
+  }
+  return objectIds;
+}
 
 export async function inspectPhoneAccessibility(page: Page, frame: Frame = page.mainFrame(), reverse = false) {
   if (page.context().browser()?.browserType().name() !== "chromium")
@@ -289,26 +364,6 @@ export async function inspectPhoneAccessibility(page: Page, frame: Frame = page.
       frameId: frameTree.frame.id,
       worldName: "phone-accessibility",
     });
-    const { nodes } = await cdp.send("Accessibility.getFullAXTree", { frameId: frameTree.frame.id });
-    const interactiveRoles = new Set([
-      "button",
-      "link",
-      "textbox",
-      "checkbox",
-      "radio",
-      "combobox",
-      "listbox",
-      "slider",
-      "spinbutton",
-      "tab",
-      "DisclosureTriangle",
-      "menuitem",
-      "menuitemcheckbox",
-      "menuitemradio",
-      "switch",
-      "searchbox",
-      "treeitem",
-    ]);
     await cdp.send("Runtime.evaluate", { expression: axeSource, contextId: executionContextId });
     const { result: targets } = await cdp.send("Runtime.evaluate", {
       expression: "new Map()",
@@ -330,26 +385,8 @@ export async function inspectPhoneAccessibility(page: Page, frame: Frame = page.
       });
       if (exceptionDetails) throw Error("Could not collect phone tap target");
     }
-    const { root } = await cdp.send("DOM.getDocument", { depth: -1, pierce: true });
-    const nativeHosts = new Map<number, number>();
-    function visit(node: typeof root, nativeHost?: number) {
-      if (nativeHost) nativeHosts.set(node.backendNodeId, nativeHost);
-      for (const child of node.children || []) visit(child, nativeHost);
-      for (const shadow of node.shadowRoots || [])
-        visit(shadow, shadow.shadowRootType === "user-agent" ? node.backendNodeId : nativeHost);
-      if (node.contentDocument) visit(node.contentDocument);
-    }
-    visit(root);
-    for (const node of nodes) {
-      if (node.ignored || !node.backendDOMNodeId || !interactiveRoles.has(String(node.role?.value))) continue;
-      const { object } = await cdp.send("DOM.resolveNode", {
-        backendNodeId: nativeHosts.get(node.backendDOMNodeId) || node.backendDOMNodeId,
-        executionContextId,
-        objectGroup: "phone-accessibility",
-      });
-      if (!object.objectId) throw Error("Accessible target has no DOM object");
-      await collect(object.objectId, "accessibility");
-    }
+    for (const objectId of await resolveAccessibleTargets(cdp, frameTree.frame.id, executionContextId))
+      await collect(objectId, "accessibility");
     const { result: elements } = await cdp.send("Runtime.evaluate", {
       expression: `(() => {
         const elements = [];

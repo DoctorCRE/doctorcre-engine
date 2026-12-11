@@ -1,0 +1,579 @@
+import { type FormEvent, useState } from "react";
+import {
+  LEAD_PLAY_CATEGORIES,
+  LEAD_VERTICALS,
+  type LeadCampaigns,
+  type LeadPlayCategory,
+  OUTREACH_HARD_CAP,
+  OUTREACH_WEEK1_CAP,
+} from "../../../../shared/lead-management-wire.ts";
+import {
+  type EnrollmentPreview,
+  type LeadClient,
+  leadPlayCategorySchema,
+  leadTime,
+  leadVerticalSchema,
+  playLabels,
+  useLeadMutation,
+  useLeadRead,
+  verticalLabels,
+} from "./client.ts";
+import { ProfileLink } from "./profile-view.tsx";
+
+type Sequence = LeadCampaigns["sequences"][number];
+type Control = NonNullable<LeadCampaigns["control"]>;
+
+function OutreachControl({
+  client,
+  control,
+  refresh,
+}: {
+  client: LeadClient;
+  control: Control | null;
+  refresh: () => void;
+}) {
+  const [cap, setCap] = useState(String(control?.daily_cap ?? 0));
+  const [message, setMessage] = useState("");
+  const { busy, error, run } = useLeadMutation();
+  const capValue = Number(cap);
+  const valid = cap.trim() !== "" && Number.isInteger(capValue) && capValue >= 0 && capValue <= OUTREACH_HARD_CAP;
+  const paused = control?.paused ?? true;
+  function save(update: Parameters<LeadClient["control"]>[0], status: string) {
+    setMessage("");
+    void run(
+      () => client.control(update),
+      () => {
+        setMessage(status);
+        refresh();
+      },
+    );
+  }
+  return (
+    <section className="lead-management-card lead-management-form">
+      <div className="lead-management-section-head">
+        <h3>Outbound controls</h3>
+        <strong className="v2-tag" data-status={paused || !control?.daily_cap ? "warn" : "ok"}>
+          {paused ? "Paused" : control?.daily_cap ? "Sending enabled" : "Dispatch stopped"}
+        </strong>
+      </div>
+      {control?.pause_reason === "bounce_circuit_breaker" && <p>Outbound paused after two bounces in 24 hours.</p>}
+      <div className="lead-management-actions">
+        <button
+          className="v2-btn v2-btn--primary lead-management-pause"
+          disabled={busy || (paused && !!control)}
+          type="button"
+          onClick={() => save({ paused: true }, "Outbound paused.")}
+        >
+          Pause All Outbound
+        </button>
+        {paused && control && (
+          <button
+            className="v2-btn v2-btn--secondary"
+            disabled={busy || control.daily_cap === 0}
+            type="button"
+            onClick={() => save({ paused: false }, "Outbound resumed.")}
+          >
+            Resume outbound
+          </button>
+        )}
+      </div>
+      <form
+        className="lead-management-actions"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (valid) save({ daily_cap: capValue }, "Daily cap saved.");
+        }}
+      >
+        <label htmlFor="lead-daily-cap">Daily cap</label>
+        <input
+          id="lead-daily-cap"
+          className="v2-field"
+          type="number"
+          min="0"
+          max={OUTREACH_HARD_CAP}
+          required
+          value={cap}
+          onChange={(event) => setCap(event.currentTarget.value)}
+        />
+        <input
+          type="range"
+          aria-label="Adjust daily cap"
+          min="0"
+          max={OUTREACH_HARD_CAP}
+          value={valid ? capValue : 0}
+          onChange={(event) => setCap(event.currentTarget.value)}
+        />
+        <button
+          className="v2-btn v2-btn--secondary"
+          type="submit"
+          disabled={busy || !valid || control?.daily_cap === capValue}
+        >
+          Save cap
+        </button>
+      </form>
+      {error && (
+        <p className="v2-field-error" role="alert">
+          {error}
+        </p>
+      )}
+      {message && <p role="status">{message}</p>}
+    </section>
+  );
+}
+
+function SequenceEditor({
+  client,
+  sequences,
+  refresh,
+}: {
+  client: LeadClient;
+  sequences: Sequence[];
+  refresh: () => void;
+}) {
+  const { busy, error, run } = useLeadMutation();
+  const [message, setMessage] = useState("");
+  const [selectedId, setSelectedId] = useState("");
+  const sequence = sequences.find((item) => item.id === selectedId) ?? sequences[0];
+  if (!sequence) return <p>No sequences are available.</p>;
+  const steps = [...sequence.steps].sort((a, b) => a.step_order - b.step_order);
+  function save(event: FormEvent<HTMLFormElement>, selected: Sequence) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const value = (key: string, stepId: string) => String(form.get(`${key}-${stepId}`) ?? "").trim();
+    const changes = selected.steps.map(({ id }) => ({
+      id,
+      delay_days: Number(value("delay", id)),
+      subject_template: value("subject", id),
+      body_template: value("body", id),
+      offer_label: value("offer", id),
+    }));
+    if (changes.some((step) => !step.subject_template || !step.body_template || !step.offer_label)) {
+      setMessage("Enter a subject, message and offer for each touch.");
+      return;
+    }
+    setMessage("");
+    void run(
+      () => client.saveSequence({ sequence_id: selected.id, steps: changes }),
+      () => {
+        setMessage("Sequence saved.");
+        refresh();
+      },
+    );
+  }
+  return (
+    <section className="lead-management-card lead-management-form">
+      <h3>Sequences &amp; templates</h3>
+      <label>
+        Sequence
+        <select
+          className="v2-field"
+          disabled={busy}
+          value={sequence.id}
+          onChange={(event) => {
+            setSelectedId(event.currentTarget.value);
+            setMessage("");
+          }}
+        >
+          {sequences.map((item) => (
+            <option key={item.id} value={item.id}>
+              {item.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p className="lead-management-muted">
+        {playLabels[sequence.play_category]}
+        {sequence.vertical && ` · ${verticalLabels[sequence.vertical]}`}
+      </p>
+      {sequence.description && <p>{sequence.description}</p>}
+      {steps.length > 0 && (
+        <form
+          key={`${sequence.id}:${sequence.updated_at}`}
+          className="lead-management-form"
+          onSubmit={(event) => save(event, sequence)}
+        >
+          <p className="lead-management-muted">
+            Personalization fields{" "}
+            <code>
+              {"{{first_name}}, {{last_name}}, {{practice_name}}, {{city}}, {{corridor_signal}}, {{partner_name}}"}
+            </code>
+          </p>
+          {steps.map((step) => (
+            <fieldset className="lead-management-form" key={step.id} disabled={busy}>
+              <legend>Touch {step.step_order}</legend>
+              <div className="lead-management-actions">
+                <label>
+                  Delay in days
+                  <input
+                    className="v2-field"
+                    type="number"
+                    name={`delay-${step.id}`}
+                    min="0"
+                    max="365"
+                    defaultValue={step.delay_days}
+                    required
+                  />
+                </label>
+                <label>
+                  Offer
+                  <input className="v2-field" name={`offer-${step.id}`} defaultValue={step.offer_label} required />
+                </label>
+              </div>
+              <label>
+                Subject
+                <input className="v2-field" name={`subject-${step.id}`} defaultValue={step.subject_template} required />
+              </label>
+              <label>
+                Message
+                <textarea
+                  className="v2-field"
+                  name={`body-${step.id}`}
+                  rows={5}
+                  defaultValue={step.body_template}
+                  required
+                />
+              </label>
+            </fieldset>
+          ))}
+          <button className="v2-btn v2-btn--secondary" type="submit" disabled={busy}>
+            Save sequence
+          </button>
+        </form>
+      )}
+      {error && (
+        <p className="v2-field-error" role="alert">
+          {error}
+        </p>
+      )}
+      {message && <p role="status">{message}</p>}
+    </section>
+  );
+}
+
+type Recipient = { kind: "candidate" | "party"; id: string };
+function BatchWizard({
+  client,
+  sequences,
+  control,
+  recipient,
+  mode,
+  refresh,
+}: {
+  client: LeadClient;
+  sequences: Sequence[];
+  control: Control | null;
+  recipient: Recipient | null;
+  mode: string;
+  refresh: () => void;
+}) {
+  const active = sequences.filter((sequence) => sequence.active);
+  const [selectedId, setSelectedId] = useState("");
+  const sequence = active.find((item) => item.id === selectedId) ?? active[0];
+  const [play, setPlay] = useState<LeadPlayCategory | null>(null);
+  const [preview, setPreview] = useState<{ batch: EnrollmentPreview; allowMxOnly: boolean }>();
+  const [approval, setApproval] = useState("");
+  const { busy, error, run } = useLeadMutation();
+  if (!sequence) return <p>No active sequences can enroll prospects.</p>;
+  const currentPlay = play ?? sequence.play_category;
+  const mxAvailable = control?.daily_cap === OUTREACH_WEEK1_CAP;
+
+  function enroll(event: FormEvent<HTMLFormElement>, sequenceId: string) {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    const mxOnly = mxAvailable && fields.has("allow_mx_only");
+    const selection = recipient
+      ? recipient.kind === "candidate"
+        ? { candidate_ids: [recipient.id] }
+        : { party_ids: [recipient.id] }
+      : {
+          play: currentPlay,
+          verticals: fields.getAll("verticals").flatMap((value) => {
+            const result = leadVerticalSchema.safeParse(value);
+            return result.success ? [result.data] : [];
+          }),
+          counties: String(fields.get("counties") ?? "")
+            .split(",")
+            .map((county) => county.trim())
+            .filter(Boolean),
+        };
+    void run(async () => {
+      if (mxOnly !== (control?.allow_mx_only ?? false)) await client.control({ allow_mx_only: mxOnly });
+      setPreview({ batch: await client.enroll(sequenceId, selection, mxOnly), allowMxOnly: mxOnly });
+    }, refresh);
+  }
+
+  return (
+    <section className="lead-management-card lead-management-form">
+      <h3>Batch enrollment</h3>
+      {approval ? (
+        <>
+          <p role="status">{approval}</p>
+          <button
+            className="v2-btn v2-btn--secondary"
+            type="button"
+            onClick={() => {
+              setApproval("");
+              setPreview(undefined);
+            }}
+          >
+            Start another batch
+          </button>
+        </>
+      ) : preview ? (
+        <>
+          <p>
+            {preview.batch.previews.length} personalized messages · {preview.batch.excluded.length} excluded
+          </p>
+          {preview.batch.excluded.length > 0 && (
+            <details>
+              <summary>Excluded recipients</summary>
+              <ul>
+                {preview.batch.excluded.map((row) => (
+                  <li key={row.candidate_id}>
+                    <ProfileLink id={row.candidate_id} mode={mode}>
+                      Open prospect
+                    </ProfileLink>{" "}
+                    · {row.reason.replaceAll("_", " ")}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+          <div className="lead-management-preview">
+            {preview.batch.previews.map((message) => (
+              <details key={`${message.recipient_email}:${message.step_order}`}>
+                <summary>
+                  Touch {message.step_order} · {message.recipient_email} · {message.subject}
+                </summary>
+                <p className="lead-management-script">{message.body}</p>
+              </details>
+            ))}
+          </div>
+          <div className="lead-management-actions">
+            <button
+              className="v2-btn v2-btn--primary"
+              type="button"
+              disabled={busy || !preview.batch.previews.length}
+              onClick={() => {
+                void run(async () => {
+                  const result = await client.approve(preview.batch.batch_id, preview.allowMxOnly);
+                  setApproval(
+                    "replayed" in result
+                      ? "This batch was already processed."
+                      : `${result.approved} enrolled · ${result.sends_queued} sends scheduled`,
+                  );
+                }, refresh);
+              }}
+            >
+              Approve Batch
+            </button>
+            <button
+              className="v2-btn v2-btn--quiet"
+              type="button"
+              disabled={busy}
+              onClick={() => setPreview(undefined)}
+            >
+              Back to selection
+            </button>
+          </div>
+        </>
+      ) : (
+        <form className="lead-management-form" onSubmit={(event) => enroll(event, sequence.id)}>
+          {recipient && (
+            <p>
+              <ProfileLink id={recipient.id} mode={mode}>
+                Selected lead
+              </ProfileLink>
+            </p>
+          )}
+          <label>
+            Sequence
+            <select
+              className="v2-field"
+              value={sequence.id}
+              disabled={busy}
+              onChange={(event) => {
+                setSelectedId(event.currentTarget.value);
+                setPlay(null);
+              }}
+            >
+              {active.map((item) => (
+                <option value={item.id} key={item.id}>
+                  {item.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          {!recipient && (
+            <>
+              <label>
+                Play
+                <select
+                  className="v2-field"
+                  value={currentPlay}
+                  disabled={busy}
+                  onChange={(event) => {
+                    const result = leadPlayCategorySchema.safeParse(event.currentTarget.value);
+                    if (result.success) setPlay(result.data);
+                  }}
+                >
+                  {LEAD_PLAY_CATEGORIES.map((category) => (
+                    <option key={category} value={category}>
+                      {playLabels[category]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <fieldset key={sequence.id} className="lead-management-actions" disabled={busy}>
+                <legend>Verticals</legend>
+                {LEAD_VERTICALS.map((vertical) => (
+                  <label className="lead-management-check" key={vertical}>
+                    <input
+                      type="checkbox"
+                      name="verticals"
+                      value={vertical}
+                      defaultChecked={sequence.vertical === vertical}
+                    />{" "}
+                    {verticalLabels[vertical]}
+                  </label>
+                ))}
+              </fieldset>
+              <label>
+                Counties
+                <input
+                  className="v2-field"
+                  name="counties"
+                  disabled={busy}
+                  placeholder="Separate counties with commas"
+                />
+              </label>
+            </>
+          )}
+          {mxAvailable && (
+            <label className="lead-management-check">
+              <input type="checkbox" name="allow_mx_only" defaultChecked disabled={busy} /> Allow MX-only for Week 1 (
+              {OUTREACH_WEEK1_CAP}/day)
+            </label>
+          )}
+          <button className="v2-btn v2-btn--primary" type="submit" disabled={busy}>
+            {busy ? "Preparing preview…" : "Preview batch"}
+          </button>
+        </form>
+      )}
+      {error && (
+        <p className="v2-field-error" role="alert">
+          {error}
+        </p>
+      )}
+    </section>
+  );
+}
+
+function SendQueue({ queue, counts }: Pick<LeadCampaigns, "queue" | "counts">) {
+  return (
+    <section className="lead-management-card lead-management-form">
+      <h3>Today’s staggered queue</h3>
+      <dl className="lead-management-metrics">
+        <div>
+          <dt>Sent</dt>
+          <dd>{counts.sent}</dd>
+        </div>
+        <div>
+          <dt>Replied</dt>
+          <dd>{counts.replied}</dd>
+        </div>
+        <div>
+          <dt>Bounced</dt>
+          <dd>{counts.bounced}</dd>
+        </div>
+        <div>
+          <dt>Auto-stopped</dt>
+          <dd>{counts.auto_stopped}</dd>
+        </div>
+      </dl>
+      {queue.length ? (
+        <ul className="lead-management-list">
+          {[...queue]
+            .sort((a, b) => a.scheduled_for.localeCompare(b.scheduled_for))
+            .map((send) => (
+              <li key={send.id}>
+                <strong>{send.subject}</strong>
+                <p>
+                  {send.recipient_email} · Touch {send.step_order}
+                </p>
+                <small>
+                  {leadTime(send.scheduled_for)} CT · {send.status}
+                </small>
+              </li>
+            ))}
+        </ul>
+      ) : (
+        <p>No sends scheduled today.</p>
+      )}
+    </section>
+  );
+}
+
+export function CampaignsView({
+  client,
+  recipient,
+  mode,
+}: {
+  client: LeadClient;
+  recipient: Recipient | null;
+  mode: string;
+}) {
+  const control = useLeadRead(client.outreachControl);
+  const sequences = useLeadRead(client.sequences);
+  const queue = useLeadRead(client.outreachQueue);
+  const refreshDispatch = () => {
+    control.refresh();
+    queue.refresh();
+  };
+  return (
+    <>
+      <div className="lead-management-section-head">
+        <h2>Campaigns</h2>
+        <button
+          className="v2-btn v2-btn--quiet"
+          type="button"
+          onClick={() => {
+            refreshDispatch();
+            sequences.refresh();
+          }}
+        >
+          Refresh campaigns
+        </button>
+      </div>
+      <div className="lead-management-grid">
+        {control.state.kind === "ready" && (
+          <OutreachControl client={client} control={control.state.data.control} refresh={refreshDispatch} />
+        )}
+        {control.state.kind === "loading" && <p role="status">Loading outbound controls…</p>}
+        {control.state.kind === "error" && (
+          <p role="alert">Could not load outbound controls. {control.state.message}</p>
+        )}
+        {queue.state.kind === "ready" && <SendQueue {...queue.state.data} />}
+        {queue.state.kind === "loading" && <p role="status">Loading send queue…</p>}
+        {queue.state.kind === "error" && <p role="alert">Could not load today’s queue. {queue.state.message}</p>}
+      </div>
+      {sequences.state.kind === "loading" && <p role="status">Loading sequences…</p>}
+      {sequences.state.kind === "error" && <p role="alert">Could not load sequences. {sequences.state.message}</p>}
+      {sequences.state.kind === "ready" && (
+        <div className="lead-management-grid">
+          {control.state.kind === "ready" && (
+            <BatchWizard
+              client={client}
+              sequences={sequences.state.data.sequences}
+              control={control.state.data.control}
+              recipient={recipient}
+              mode={mode}
+              refresh={refreshDispatch}
+            />
+          )}
+          <SequenceEditor client={client} sequences={sequences.state.data.sequences} refresh={sequences.refresh} />
+        </div>
+      )}
+    </>
+  );
+}

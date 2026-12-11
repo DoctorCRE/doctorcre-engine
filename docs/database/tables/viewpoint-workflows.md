@@ -2,8 +2,6 @@
 
 Each line shows a connection. The foreign keys below name the exact columns.
 
-Plan and suggestions use [the same step evidence](../../../engine/deals/step-evidence.ts). A partner’s recorded skip or check takes precedence over linked evidence. The read leaves every saved choice intact.
-
 ### Deal todo progress
 
 ```mermaid
@@ -244,7 +242,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Deals](viewpoint-deals.md) (7) · [Knowledge](viewpoint-knowledge.md) (7) · [Offers](viewpoint-offers.md) (1) · [Relationships](viewpoint-relationships.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (20)
+[Activity](viewpoint-activity.md) (1) · [Deals](viewpoint-deals.md) (7) · [Knowledge](viewpoint-knowledge.md) (7) · [Offers](viewpoint-offers.md) (1) · [Relationships](viewpoint-relationships.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (20)
 
 ## Tables
 
