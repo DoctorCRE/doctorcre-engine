@@ -173,6 +173,7 @@
   --duration-fade: 60ms;
   --duration-confirm: 160ms;
   --ease-out: cubic-bezier(.2,.8,.2,1);
+  --ease-move: cubic-bezier(.3,0,.2,1);
   --press-scale: 0.98;
 
   /* Workspace panels (Trellis ruling 7); docking itself is V3. */
@@ -201,7 +202,7 @@
   color-scheme: light;
   --bg-app: #eff1f3; --bg-sheet: #fcfcfd; --bg-raised: #fff; --bg-overlay: #fff; --bg-thumb: #fff;
   --fg-1: #1b1e23; --fg-2: #4a5059; --fg-3: #636a73; --fg-4: #8a9099;
-  --line-1: rgba(16,20,28,.07); --line-2: rgba(16,20,28,.12); --ring: #747b85; --ring-on-state: #747b85;
+  --line-1: rgba(16,20,28,.07); --line-2: rgba(16,20,28,.12); --ring: #828891; --ring-on-state: #747b85;
   --card-edge: var(--line-2);
   --fill: rgba(16,20,28,.05); --hover: rgba(16,20,28,.05);
   --card-hover: rgba(16,20,28,.025); --tab-selected: var(--bg-raised);

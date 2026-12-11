@@ -440,42 +440,38 @@ function selectPartnerQueue(queue: Read<MarketingQueue>, view: PartnerView): Rea
   };
 }
 
-function PartnerSwitcher({
-  partners,
-  view,
-  choose,
-}: {
-  partners: MarketingPartner[];
-  view: PartnerView;
-  choose: (selection: string | null) => void;
-}) {
-  const scope = useRef<HTMLFieldSetElement>(null);
-  // scrollIntoView would also move the page.
-  useLayoutEffect(() => {
-    const pressed = scope.current?.querySelector<HTMLElement>('[aria-pressed="true"]');
-    const strip = pressed?.closest<HTMLElement>(".marketing-strip");
-    if (!pressed || !strip || strip.scrollWidth <= strip.clientWidth) return;
-    const [button, edge] = [pressed.getBoundingClientRect(), strip.getBoundingClientRect()];
-    if (button.left >= edge.left && button.right <= edge.right) return;
-    strip.scrollLeft += button.left + button.width / 2 - (edge.left + edge.width / 2);
-  });
-  if (partners.length <= 1) return null;
-  const options = [
-    { id: "all", value: "all", label: "All", pressed: view.kind === "all" },
-    { id: "mine", value: null, label: "Mine", pressed: view.kind === "mine" },
+function partnerViewOptions(partners: MarketingPartner[], view: PartnerView) {
+  if (partners.length <= 1) return [];
+  return [
+    { id: "all", label: "All", checked: view.kind === "all" },
+    { id: null, label: "Mine", checked: view.kind === "mine" },
     ...partners
       .filter((partner) => !partner.is_self)
       .map(({ id, slug, name }) => ({
-        id,
-        value: slug ?? id,
+        id: slug ?? id,
         label: name,
-        pressed: view.kind === "owner" && view.id === id,
+        checked: view.kind === "owner" && view.id === id,
       })),
   ];
+}
+
+type PartnerFilter = {
+  options: ReturnType<typeof partnerViewOptions>;
+  choose: (selection: string | null) => void;
+};
+
+function PartnerSwitcher({ options, choose }: PartnerFilter) {
+  if (options.length === 0) return null;
   return (
-    <fieldset ref={scope} className="v2-segmented marketing-scope" aria-label="Partner view">
-      {options.map(({ id, value, label, pressed }) => (
-        <button key={id} type="button" className="v2-segment" aria-pressed={pressed} onClick={() => choose(value)}>
+    <fieldset className="v2-segmented marketing-scope" aria-label="Partner view">
+      {options.map(({ id, label, checked }) => (
+        <button
+          key={id ?? "mine"}
+          type="button"
+          className="v2-segment"
+          aria-pressed={checked}
+          onClick={() => choose(id)}
+        >
           {label}
         </button>
       ))}
@@ -494,25 +490,34 @@ const views: { id: QueueView["mode"]; label: string }[] = [
   { id: "list", label: "List" },
 ];
 
-/** The Filter menu: one channel and one status, each a checkable item; choosing closes it. */
 function openFilter(
   anchor: HTMLElement,
-  current: { platform: Platform; focus: QueueFocus },
-  choose: (change: { platform?: Platform; focus?: QueueFocus }) => void,
+  partner: PartnerFilter | null,
+  queue: {
+    platform: Platform;
+    focus: QueueFocus;
+    setPlatform: (platform: Platform) => void;
+    setFocus: (focus: QueueFocus) => void;
+  } | null,
 ) {
   const menu = document.createElement("div");
+  menu.className = "marketing-filter-menu";
   menu.setAttribute("role", "menu");
-  menu.setAttribute("aria-label", "Filter posts");
-  const group = <T extends string>(
+  menu.setAttribute("aria-label", queue ? "Filter posts" : "Filter");
+  const group = <T extends string | null>(
     label: string,
     options: readonly { id: T; label: string }[],
-    selected: T,
+    selected: T | undefined,
     pick: (id: T) => void,
   ) => {
+    const section = document.createElement("div");
+    section.setAttribute("role", "group");
+    section.setAttribute("aria-label", label);
     const heading = document.createElement("p");
     heading.className = "marketing-menu-label";
     heading.textContent = label;
-    menu.append(heading);
+    heading.setAttribute("aria-hidden", "true");
+    section.append(heading);
     for (const option of options) {
       const item = document.createElement("button");
       item.type = "button";
@@ -524,11 +529,16 @@ function openFilter(
         pick(option.id);
         handle.close();
       });
-      menu.append(item);
+      section.append(item);
     }
+    menu.append(section);
   };
-  group("Channel", platforms, current.platform, (platform) => choose({ platform }));
-  group("Status", focuses, current.focus, (focus) => choose({ focus }));
+  if (partner?.options.length)
+    group("Partner", partner.options, partner.options.find(({ checked }) => checked)?.id, partner.choose);
+  if (queue) {
+    group("Channel", platforms, queue.platform, queue.setPlatform);
+    group("Status", focuses, queue.focus, queue.setFocus);
+  }
   const handle = popover(anchor, menu);
   menu.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
 }
@@ -644,12 +654,14 @@ function BackToAccounts({ tab, back }: { tab: Tab; back: () => void }) {
 /** The queue's review shortcut, Filter menu and the chips that undo each filter. */
 function QueueTools({
   waiting,
+  filter,
   platform,
   setPlatform,
   queueFocus,
   setQueueFocus,
 }: {
   waiting: number;
+  filter: ReactNode;
   platform: Platform;
   setPlatform: (platform: Platform) => void;
   queueFocus: QueueFocus;
@@ -667,21 +679,7 @@ function QueueTools({
       >
         {waiting} {waiting === 1 ? "needs" : "need"} approval
       </button>
-      <button
-        className="v2-btn v2-btn--quiet"
-        type="button"
-        aria-haspopup="menu"
-        aria-expanded="false"
-        onClick={(event) =>
-          openFilter(event.currentTarget, { platform, focus: queueFocus }, (change) => {
-            if (change.platform) setPlatform(change.platform);
-            if (change.focus) setQueueFocus(change.focus);
-          })
-        }
-      >
-        {glyph("M3 6h18M7 12h10M10 18h4")}
-        Filter
-      </button>
+      {filter}
       {platform !== "all" && (
         <span className="v2-chip">
           {platformLabel}
@@ -724,6 +722,55 @@ function MarketingWarningButton({
   );
 }
 
+function MarketingStrip({
+  phone,
+  partner,
+  queue,
+  warning,
+}: {
+  phone: boolean;
+  partner: PartnerFilter;
+  queue: Omit<Parameters<typeof QueueTools>[0], "filter"> | null;
+  warning: ReactNode;
+}) {
+  const filter = (queue || (phone && partner.options.length > 0)) && (
+    <button
+      className="v2-btn v2-btn--quiet"
+      type="button"
+      aria-haspopup="menu"
+      aria-expanded="false"
+      onClick={(event) =>
+        openFilter(
+          event.currentTarget,
+          phone ? partner : null,
+          queue && {
+            platform: queue.platform,
+            focus: queue.queueFocus,
+            setPlatform: queue.setPlatform,
+            setFocus: queue.setQueueFocus,
+          },
+        )
+      }
+    >
+      {glyph("M3 6h18M7 12h10M10 18h4")}
+      Filter
+    </button>
+  );
+  const phoneTools = (
+    <>
+      {filter}
+      {warning}
+    </>
+  );
+  return (
+    <div className="marketing-strip">
+      {!phone && <PartnerSwitcher {...partner} />}
+      {queue ? <QueueTools {...queue} filter={phone ? phoneTools : filter} /> : phone && phoneTools}
+      {!phone && warning}
+    </div>
+  );
+}
+
 function Marketing({ hosts }: { hosts: Record<"header" | "tabs" | "band" | "status", HTMLElement | null> }) {
   const today = businessDay();
   // A phone's header holds only the title and New post, so the tabs move to the row below it.
@@ -742,7 +789,7 @@ function Marketing({ hosts }: { hosts: Record<"header" | "tabs" | "band" | "stat
   const [opened, setOpened] = useState<ReadonlySet<Tab>>(() => new Set([tab]));
   const [week, setWeek] = useState(() => mondayOf(today));
   const [queue, setQueue] = useState<Read<MarketingQueue>>({ state: "loading" });
-  // The last loaded partner list keeps the switcher on screen while another week loads or a read fails.
+  // The last loaded partner list keeps view choices available while another week loads.
   const [partners, setPartners] = useState<MarketingPartner[] | null>(null);
   const [platform, setPlatform] = useState<Platform>("all");
   const [queueFocus, setQueueFocus] = useState<QueueFocus>("all");
@@ -797,6 +844,10 @@ function Marketing({ hosts }: { hosts: Record<"header" | "tabs" | "band" | "stat
 
   const partnerParam = params.get("partner");
   const view = resolvePartnerView({ selection: partnerParam, partners: partners ?? [] });
+  const partnerFilter: PartnerFilter = {
+    options: partnerViewOptions(partners ?? [], view),
+    choose: (selection) => setParams({ partner: selection }),
+  };
   // An explicit non-Mine partner in the address stays non-Mine until a partner list resolves it.
   const mine = (!partnerParam || partnerParam === "mine" || partners !== null) && view.kind === "mine";
   const queueView = resolveQueueView({ selection: params.get("view") });
@@ -899,23 +950,12 @@ function Marketing({ hosts }: { hosts: Record<"header" | "tabs" | "band" | "stat
           ))}
         </fieldset>
       )}
-      <div className="marketing-strip">
-        <PartnerSwitcher
-          partners={partners ?? []}
-          view={view}
-          choose={(selection) => setParams({ partner: selection })}
-        />
-        {tab === "queue" && (
-          <QueueTools
-            waiting={waiting}
-            platform={platform}
-            setPlatform={setPlatform}
-            queueFocus={queueFocus}
-            setQueueFocus={setQueueFocus}
-          />
-        )}
-      </div>
-      {warning !== null && <MarketingWarningButton warning={warning} onOpen={() => choose("accounts")} />}
+      <MarketingStrip
+        phone={phone}
+        partner={partnerFilter}
+        queue={tab === "queue" ? { waiting, platform, setPlatform, queueFocus, setQueueFocus } : null}
+        warning={warning && <MarketingWarningButton warning={warning} onOpen={() => choose("accounts")} />}
+      />
     </>
   );
 

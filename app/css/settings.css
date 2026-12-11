@@ -204,6 +204,7 @@ label.setting-row { cursor: pointer; }
   #appTopbar:has(.settings-nav) { flex-wrap: wrap; row-gap: 0; padding-block-end: var(--space-1); }
   #appTopbar:has(.settings-nav) > .app-layout-title { line-height: var(--mobile-topbar-height); }
   .app-layout-main:has(> #main.settings) { padding-inline: var(--space-4); }
+  .setting-row[for="deviceOptIn"] { column-gap: var(--space-2); }
   .settings #openOn { padding-block: var(--space-3); }
   /* The links' line runs under the pinned buttons too, so it takes the reserved room back as width. */
   #appActionsSlot:has(> .settings-nav) {

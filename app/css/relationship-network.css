@@ -277,10 +277,11 @@ body.relationships-page > dialog.introduction-review {
   .rel-map > #networkZoom .v2-btn { min-inline-size: 44px; min-block-size: 44px; }
   .rel-more { justify-self: start; }
   .rel-table { padding-inline: var(--space-1); }
-  .rel-row.v2-row, .rel-intro.v2-row { position: relative; grid-template-columns: repeat(3, auto) minmax(0, 1fr) auto; justify-content: start; gap: 2px 6px; }
-  .rel-row .v2-row-title { grid-column: 1 / -2; }
+  .rel-intro.v2-row { position: relative; grid-template-columns: repeat(3, auto) minmax(0, 1fr) auto; justify-content: start; gap: 2px 6px; }
+  .rel-row.v2-row { position: relative; display: flex; flex-wrap: wrap; gap: 2px 6px; padding-inline-start: calc(var(--space-3) + 18px); padding-inline-end: calc(var(--space-3) + 12px); }
+  .rel-row .v2-row-title { flex: 1 0 100%; margin-inline-start: -18px; }
   .rel-row-cell:not(:empty) ~ .rel-row-cell:not(:empty)::before { content: "·" / ""; margin-inline-end: 6px; color: var(--fg-3); }
-  .rel-row.v2-row::after { content: "›" / ""; grid-column: -2; grid-row: 1 / span 2; align-self: center; color: var(--fg-3); }
+  .rel-row.v2-row::after { content: "›" / ""; position: absolute; inset-block: 0; inset-inline-end: var(--space-3); display: grid; place-items: center; color: var(--fg-3); }
   .rel-group li + li { border-block-start: 0; }
   .rel-group li + li > .rel-row::before { content: ""; position: absolute; inset: 0 var(--space-3) auto; block-size: 1px; background-color: var(--line-1); pointer-events: none; }
   /* A phone row has the width to itself, so the whole name shows. */

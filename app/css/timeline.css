@@ -227,8 +227,9 @@
 .app-layout-main .deal-plan-footer { display: flex; align-items: center; gap: 12px; min-height: 30px; padding: 0 12px; }
 .deal-plan-legend { display: contents; }
 .deal-plan-legend > span::before { display: inline-block; box-sizing: border-box; content: ""; margin-right: 5px; width: 20px; height: 8px; border-radius: var(--radius-1); background: var(--fg-2); }
-.deal-plan-legend > span:nth-child(2)::before { border: 1.5px dashed var(--fg-2); background: color-mix(in oklab, var(--fg-2) 14%, var(--bg-sheet)); }
+.deal-plan-legend > [data-key="expected"]::before { border: 1.5px dashed var(--fg-2); background: color-mix(in oklab, var(--fg-2) 14%, var(--bg-sheet)); }
 .deal-plan[data-board] .deal-plan-legend > span::before { border-radius: 0; }
+.deal-plan[data-board] .deal-plan-legend > [data-key="expected"]::after { content: ""; display: inline-block; inline-size: 8px; block-size: 8px; margin-inline: 6px 2px; transform: rotate(45deg); outline: 1px dashed var(--fg-2); outline-offset: -1px; }
 .deal-plan-legend > [data-key="milestone"]::before { inline-size: 8px; block-size: 8px; margin-inline: 2px 7px; background: var(--fg-1); transform: rotate(45deg); }
 .deal-plan-legend > :is([data-key="soon"], [data-key="late"])::before { width: 8px; }
 :is(.deal-plan-list button i, .timeline-diamond, .timeline-glyph-diamond)[data-tone="soon"],
@@ -275,7 +276,7 @@
 .timeline-group-date > .timeline-glyph-diamond[data-state="proposed"]:not([data-tone]) { background-color: var(--bg-sheet); box-shadow: 0 0 0 2px var(--bg-sheet), inset 0 0 0 1.5px var(--tone); }
 .timeline-group-date > .timeline-glyph-diamond[data-state="expected"]:not([data-tone]) { background-color: var(--bg-sheet); }
 .timeline-group-date > .timeline-glyph-diamond:is([data-tone="soon"], [data-tone="late"]) { box-shadow: none; }
-.timeline-group-date-label { padding-inline: var(--space-1); border-radius: var(--radius-1); background: var(--bg-sheet); box-shadow: 0 0 0 2px var(--bg-sheet); color: var(--fg-1); font-size: var(--font-size-small); line-height: var(--line-height-small); }
+.timeline-group-date-label { padding-inline: var(--space-1); border-radius: var(--radius-1); background: var(--bg-sheet); box-shadow: var(--tail, 0px) 0 0 var(--bg-sheet); color: var(--fg-1); font-size: var(--font-size-small); line-height: var(--line-height-small); }
 .deal-plan[data-board] .timeline-group [data-phase] { --mark: color-mix(in oklab, var(--tone) 80%, var(--fg-1)); }
 :root[data-theme="light"] .deal-plan[data-board] .timeline-group [data-phase] { --mark: var(--tone); }
 .deal-plan[data-board] .timeline-group .timeline-phase-bar {

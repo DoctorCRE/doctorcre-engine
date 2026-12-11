@@ -254,6 +254,21 @@ function scrollCueWidth(scroller: HTMLElement, scrollLeft = scroller.scrollLeft)
   return parseFloat(getComputedStyle(head, "::after").inlineSize) || 0;
 }
 
+function foldedDateOverlapsSigning(label: HTMLElement, bounds: DOMRect, cue: number) {
+  const track = label.closest(".timeline-track");
+  const barEnd = Math.min(
+    cue,
+    ...[...(track?.querySelectorAll(".timeline-phase-bar") ?? [])].map((bar) => bar.getBoundingClientRect().right),
+  );
+  const tail = barEnd - bounds.right;
+  label.style.setProperty("--tail", tail > 0 && tail < LABEL_TAIL ? `${Math.ceil(tail)}px` : "0px");
+  const signing = track?.querySelector(".timeline-group-signing");
+  return [...(signing?.children ?? [])].some((part) => {
+    const box = part.getBoundingClientRect();
+    return !part.hasAttribute("data-covered") && bounds.left < box.right + 2 && bounds.right > box.left - 2;
+  });
+}
+
 // Hide labels whose text would be cut off by the sticky list column.
 function useCoveredLabels(scroller: RefObject<HTMLElement | null>, corner: RefObject<HTMLElement | null>) {
   const cover = useCallback(() => {
@@ -272,23 +287,13 @@ function useCoveredLabels(scroller: RefObject<HTMLElement | null>, corner: RefOb
       const textStart = bounds.left + parseFloat(getComputedStyle(label).paddingLeft);
       const monthSpan = label.matches(".timeline-month > span");
       const foldedDate = label.classList.contains("timeline-group-date-label");
-      const track = foldedDate ? label.closest(".timeline-track") : null;
-      const barEnd = Math.min(
-        cue,
-        ...[...(track?.querySelectorAll(".timeline-phase-bar") ?? [])].map((bar) => bar.getBoundingClientRect().right),
-      );
-      const stub = foldedDate && barEnd > bounds.right && barEnd - bounds.right < LABEL_TAIL;
-      const signing = track?.querySelector(".timeline-group-signing");
-      const overlapsSigning = [...(signing?.children ?? [])].some((part) => {
-        const box = part.getBoundingClientRect();
-        return !part.hasAttribute("data-covered") && bounds.left < box.right + 2 && bounds.right > box.left - 2;
-      });
+      const overlapsSigning = foldedDate && foldedDateOverlapsSigning(label, bounds, cue);
       if (
         monthSpan
           ? bounds.right > cue - 2
           : textStart < edge ||
             (label.classList.contains("timeline-date") && bounds.right > cue - 2) ||
-            (foldedDate && (bounds.right > right || stub)) ||
+            (foldedDate && bounds.right > right) ||
             overlapsSigning
       )
         label.dataset.covered = "";

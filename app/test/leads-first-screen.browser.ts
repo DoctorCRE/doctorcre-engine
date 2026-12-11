@@ -40,9 +40,14 @@ function fullBoard(boardStages = stages) {
   return board;
 }
 
-async function openBoard(width: number, height: number, getBoard: typeof workspace = fullBoard) {
+async function openBoard(
+  width: number,
+  height: number,
+  getBoard: typeof workspace = fullBoard,
+  reducedMotion: "reduce" | "no-preference" = "reduce",
+) {
   const browser = await chromium.launch();
-  const page = await browser.newPage({ viewport: { width, height }, reducedMotion: "reduce" });
+  const page = await browser.newPage({ viewport: { width, height }, reducedMotion });
   await page.addInitScript(() => localStorage.setItem("doctorcre:today:/leads", "open"));
   await routeLeads(page, { getBoard });
   await page.goto("http://localhost/leads");
@@ -257,6 +262,49 @@ for (const width of [1280, 1440])
     assert.equal(closed.open, false);
     assert.equal(closed.boardRight, start.boardRight, "closing returns the whole board");
   });
+
+test("opening a lead slides the pane in and settles the board", async (t) => {
+  for (const motion of ["no-preference", "reduce", "app reduced"] as const) {
+    await t.test(motion, async (t) => {
+      const { browser, page } = await openBoard(1440, 900, fullBoard, motion === "reduce" ? motion : "no-preference");
+      t.after(() => browser.close());
+      if (motion === "app reduced") {
+        await page.evaluate(() => {
+          document.documentElement.dataset.motion = "reduced";
+        });
+      }
+      const result = await page
+        .locator("#leadBoard .lead-card .lead-open")
+        .first()
+        .evaluate(async (button) => {
+          if (!(button instanceof HTMLElement)) throw Error("Missing lead opener");
+          button.click();
+          const pane = document.querySelector<HTMLDialogElement>("#leadDetail");
+          const board = document.querySelector(".lead-main");
+          if (!pane?.open || !board) throw Error("The board and docked pane must be open");
+          const animations = document
+            .getAnimations()
+            .filter(
+              ({ effect }) => effect instanceof KeyframeEffect && (effect.target === board || effect.target === pane),
+            );
+          const targets = animations
+            .map((animation) => (animation instanceof CSSAnimation ? animation.animationName : "board"))
+            .sort();
+          const timing = animations.map(({ effect }) => Number(effect?.getComputedTiming().endTime));
+          await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+          const firstWidth = board.getBoundingClientRect().width;
+          await Promise.all(animations.map(({ finished }) => finished));
+          return { targets, timing, widthChange: board.getBoundingClientRect().width - firstWidth };
+        });
+      assert.deepEqual(result.targets, motion === "no-preference" ? ["board", "lead-pane-in"] : []);
+      assert.ok(
+        result.timing.every((end) => end <= 260),
+        `animation end times: ${result.timing.join(", ")}`,
+      );
+      assert.ok(Math.abs(result.widthChange) <= 0.5, `board width change: ${result.widthChange}px`);
+    });
+  }
+});
 
 test("Leads board well sits on the ground tone", async (t) => {
   const { browser, page } = await openBoard(1440, 900);

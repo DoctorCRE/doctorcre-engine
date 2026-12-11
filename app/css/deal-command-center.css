@@ -249,13 +249,21 @@
 .deal-empty-tab { display: flex; align-items: baseline; gap: 4px; margin: 0; color: var(--fg-3); font-size: var(--font-size-small); white-space: nowrap; }
 .dcc-terms { display: flex; flex-wrap: wrap; gap: 1px var(--space-3); font-size: var(--font-size-small); font-variant-numeric: tabular-nums; }
 
-.dcc-quick { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 6px; }
+.dcc-quick { container: dcc-quick / inline-size; }
+.dcc-quick-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
 .dcc-ask { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; min-width: 0; }
 .dcc-ask label { color: var(--fg-2); font-size: var(--font-size-small); font-weight: var(--font-weight-medium); }
 .dcc-ask-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 6px; min-width: 0; }
 .dcc-ask textarea { box-sizing: border-box; inline-size: 100%; min-inline-size: 0; field-sizing: content; min-block-size: calc(2lh + 14px); max-block-size: calc(4lh + 14px); padding: 6px 10px; border: 1px solid var(--ring); border-radius: var(--radius-2); background: var(--bg-raised); color: var(--fg-1); font: inherit; line-height: 20px; overflow-wrap: break-word; overflow-y: auto; resize: none; scrollbar-width: thin; }
 .dcc-ask textarea:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .dcc-ask .btn { display: inline-flex; align-items: center; gap: 6px; height: 32px; min-height: 0; padding-inline: var(--space-3); }
+@container dcc-quick (min-width: 360px) {
+  .dcc-quick-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .dcc-ask, .dcc-ask-row { grid-template-columns: subgrid; }
+  .dcc-ask :is(label, .dcc-ask-row) { grid-column: 1 / -1; }
+  .dcc-ask textarea { grid-column: 1 / 3; }
+  .dcc-ask .btn { grid-column: 3; justify-content: center; }
+}
 .dcc-chip { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; min-inline-size: 0; overflow: hidden; padding: 0 10px; border: 0; border-radius: var(--radius-2); background: var(--bg-raised); box-shadow: inset 0 0 0 1px var(--card-edge); color: var(--fg-1); font: inherit; font-size: var(--font-size-small); font-weight: var(--font-weight-medium); white-space: nowrap; text-overflow: ellipsis; cursor: pointer; }
 @media (hover: hover) { .dcc-chip:hover { background: var(--bg-overlay); } }
 .dcc-chip .dcc-icon { color: var(--fg-2); }

@@ -703,10 +703,8 @@ test("the deal header's tabs, facts and signing date never overlap, with all six
           const signing = page.locator("#workspaceSigning .deal-plan-signing-link");
           await expect(signing).toHaveText("Signing expected Feb 15, 2027");
           const clientWidth = await page.locator(".workspace-client dd").evaluate((node) => node.clientWidth);
-          assert.ok(
-            clientWidth >= (width === 1200 ? 112 : 144),
-            `the separate client has room to read: ${clientWidth}px`,
-          );
+          assert.ok(clientWidth >= 120, `the separate client has room to read: ${clientWidth}px`);
+          await expect(page.locator('[data-fact-tag="phase"] dd')).toHaveText("Prospective Client");
           assert.ok(await signing.evaluate((n) => n.scrollWidth <= n.clientWidth), "the signing date reads whole");
           const shortFacts = page.locator(".workspace-facts > div:not(.workspace-client, [data-fact-tag]) > dd");
           await expect(shortFacts).toHaveText(["Lease", "Relocation", "Tampa Bay"]);
@@ -715,16 +713,23 @@ test("the deal header's tabs, facts and signing date never overlap, with all six
               const edge = document.querySelector("#workspaceFacts")?.getBoundingClientRect().right ?? 0;
               return facts
                 .filter(
-                  (fact) =>
+                  (fact, index) =>
                     fact.clientWidth === 0 ||
                     fact.getBoundingClientRect().right > edge + 0.5 ||
-                    (fact.scrollWidth > fact.clientWidth && getComputedStyle(fact).textOverflow !== "ellipsis"),
+                    (index < facts.length - 1 && fact.scrollWidth > fact.clientWidth) ||
+                    (index === facts.length - 1 &&
+                      fact.scrollWidth > fact.clientWidth &&
+                      getComputedStyle(fact).textOverflow !== "ellipsis"),
                 )
                 .map((fact) => fact.textContent);
             }),
             [],
-            "plain facts fit inside the header and use an ellipsis if space runs out",
+            "the short facts read whole and the market stays inside the header",
           );
+          if (width === 1440) {
+            const marketWidth = await shortFacts.last().evaluate((fact) => fact.clientWidth);
+            assert.ok(marketWidth >= 56, `the market has room to read: ${marketWidth}px`);
+          }
           const centers = await page.evaluate(() => {
             const center = (selector: string) => {
               const node = document.querySelector(selector);
@@ -743,15 +748,39 @@ test("the deal header's tabs, facts and signing date never overlap, with all six
             `one header row: ${JSON.stringify(centers)}`,
           );
         }
+        const header = await page.locator("#workspaceTabs").boundingBox();
+        assert.ok(header && header.y + header.height <= 208, "the deal tabs fit in the single-row header");
         if (width >= 1280) {
           assert.deepEqual(await overflow(page, { columns: height >= 900 }), { vertical: 0, horizontal: 0 });
         } else {
-          const header = await page.locator("#workspaceTabs").boundingBox();
-          assert.ok(header && header.y + header.height <= 208, "the deal tabs fit in the single-row header");
           assert.equal((await overflow(page)).horizontal, 0);
         }
       });
     }
+});
+
+test("the Ask Doc box and button align with the three quick-action columns", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const { page } = await openDeal(t, browser, siteDeal, { width: 1440, height: 900 });
+  const controls = page.getByRole("region", { name: "Quick actions" });
+  const chips = await controls.locator(".dcc-chip").evaluateAll((buttons) =>
+    buttons.map((button) => {
+      const { left, right } = button.getBoundingClientRect();
+      return { left, right };
+    }),
+  );
+  const [first, second, third] = chips;
+  const textarea = await controls.getByRole("textbox", { name: "Ask Doc about this deal" }).boundingBox();
+  const ask = await controls.getByRole("button", { name: "Ask", exact: true }).boundingBox();
+  assert.ok(first && second && third && textarea && ask);
+  assert.ok(first.left < second.left && second.left < third.left);
+  assert.ok(Math.abs(ask.x - third.left) <= 0.5);
+  assert.ok(Math.abs(ask.x + ask.width - third.right) <= 0.5);
+  assert.ok(Math.abs(textarea.x + textarea.width - second.right) <= 0.5);
+  for (const chip of chips) {
+    assert.ok([first, second, third].some(({ left }) => Math.abs(left - chip.left) <= 0.5));
+  }
 });
 
 test("the active phase shares the track's baseline on a computer", async (t) => {

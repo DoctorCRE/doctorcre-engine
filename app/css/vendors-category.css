@@ -20,6 +20,7 @@ body[data-directory-tab="tiles"] #appToolsSlot :is(#filterButton, #chipBar, #ven
 body[data-directory-tab="tiles"] #recordPaneToggle { visibility: hidden; }
 .vendor-tiles:not([hidden]) { flex: 1; min-block-size: 0; overflow: auto; overscroll-behavior: contain; padding: var(--space-4) var(--space-5) var(--space-5); }
 .vendor-tile-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); gap: var(--space-3); margin: 0; padding: 0; list-style: none; }
+:root:not([data-theme="light"]) .vendor-tile-grid { --card-edge: var(--line-2); }
 .vendor-tile {
   display: grid;
   align-content: start;
@@ -36,7 +37,8 @@ body[data-directory-tab="tiles"] #recordPaneToggle { visibility: hidden; }
 }
 a.vendor-tile:hover { box-shadow: inset 0 0 0 1px var(--ring), inset 0 0 0 99px var(--hover); }
 a.vendor-tile:active { box-shadow: inset 0 0 0 1px var(--ring), inset 0 0 0 99px var(--pressed); }
-a.vendor-tile:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+a.vendor-tile:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--focus); }
+[data-color-assist="on"] a.vendor-tile:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .vendor-tile-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); min-inline-size: 0; min-block-size: 32px; }
 .vendor-tile-name { margin: 0; min-inline-size: 0; font-size: var(--font-size-body); font-weight: var(--font-weight-strong); line-height: var(--line-height-title); overflow-wrap: anywhere; }
 .vendor-tile-count { flex: none; font-size: var(--font-size-figure); font-weight: var(--font-weight-strong); line-height: var(--line-height-figure); letter-spacing: var(--tracking-figure); font-variant-numeric: tabular-nums; }

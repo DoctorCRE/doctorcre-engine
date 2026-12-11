@@ -436,7 +436,8 @@ for (const theme of ["light", "dark"] as const) {
 
       await page.goto(`${origin}/knowledge?item=${observationId}&version=2&mode=live`);
       await page.getByRole("button", { name: "Publish", exact: true }).click();
-      await page.getByText("Version 2 · Current").waitFor();
+      await page.locator(".knowledge-detail").getByText("Version 2 · Current", { exact: true }).waitFor();
+      assert.equal(await page.locator(".knowledge-rows").getByText("Version 2 · Current").count(), 0);
       const cleared = page.waitForResponse((response) => response.url().includes("contract=home-inbox.v6"));
       await page.goto(`${origin}/?mode=live`);
       assert.deepEqual((await (await cleared).json()).inbox.items, []);

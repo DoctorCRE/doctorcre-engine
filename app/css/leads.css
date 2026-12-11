@@ -114,7 +114,7 @@
 .lead-card :is([data-claim], .directory-select, .lead-unclaimed) { position: relative; z-index: 1; }
 .lead-card [data-claim] { min-block-size: var(--touch); padding-inline: var(--space-2); }
 .lead-owner { display: inline-flex; align-items: center; }
-.lead-unclaimed { background: none; color: var(--fg-2); outline: 1px dashed var(--ring); outline-offset: -1px; }
+.lead-unclaimed { background: none; color: var(--fg-2); outline: 1px dashed var(--ring); outline-offset: -2px; }
 .lead-source { overflow: hidden; margin-block-start: var(--space-1); color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); white-space: nowrap; text-overflow: ellipsis; }
 .lead-card .lead-source { margin-block-start: var(--space-2); }
 /* Every card ends on one row: the source, then the owner's initial, Unclaimed or Claim at its end, as a Deals card
@@ -215,8 +215,8 @@
 
 /* ------------------------------------------------------ the docked pane and its phone sheet */
 #leadDetail:not([open]), #inquiryPane:not([open]) { display: none; }
-@keyframes lead-pane-in { from { opacity: .6; } }
-#leadDetail.v2-pane[open]:not([data-view="page"]) { animation: lead-pane-in var(--duration-menu) var(--ease-out); }
+@keyframes lead-pane-in { from { opacity: 0; translate: 16px 0; } }
+#leadDetail.v2-pane[open]:not([data-view="page"]) { animation: lead-pane-in var(--duration-panel) var(--ease-move); }
 :is(#leadDetail, #inquiryPane).v2-pane { position: static; box-sizing: border-box; inline-size: 400px; max-inline-size: none; block-size: auto; max-block-size: none; min-block-size: 0; margin: 0; padding: 0; border: 0; border-inline-start: 1px solid var(--line-1); color: var(--fg-1); }
 :is(#leadDetail, #inquiryPane).v2-sheet { box-sizing: border-box; }
 #leadDetail[data-view="page"] { inline-size: 100%; border: 0; }

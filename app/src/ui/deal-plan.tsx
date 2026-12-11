@@ -944,7 +944,7 @@ function PlanScreen(props: Inputs) {
   const legend = (
     <span className="deal-plan-legend">
       <span>Recorded</span>
-      <span>Expected</span>
+      <span data-key="expected">Expected</span>
       {board && <span data-key="milestone">Milestone</span>}
       <span data-key="soon">Due within 7 days</span>
       <span data-key="late">At risk</span>

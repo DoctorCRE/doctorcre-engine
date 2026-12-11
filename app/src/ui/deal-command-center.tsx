@@ -818,18 +818,20 @@ function Rail({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts 
   return (
     <aside className="dcc-col" aria-label="Deal context">
       <section className="dcc-panel dcc-quick" aria-label="Quick actions">
-        <AskDocBox view={view} ports={ports} />
-        {view.askDoc.map(({ label, prompt, skill }) =>
-          chip(
-            "spark",
-            label,
-            () => ports.askDoc(prompt, skill ? { skill } : undefined),
-            `Ask Doc about ${view.dealName}: ${prompt}`,
-          ),
-        )}
-        {chip("mail", "New email", () => ports.draftEmail(null))}
-        {chip("note", "Add note", ports.addNote)}
-        {view.canPark && chip("pause", "Park deal", ports.parkDeal)}
+        <div className="dcc-quick-grid">
+          <AskDocBox view={view} ports={ports} />
+          {view.askDoc.map(({ label, prompt, skill }) =>
+            chip(
+              "spark",
+              label,
+              () => ports.askDoc(prompt, skill ? { skill } : undefined),
+              `Ask Doc about ${view.dealName}: ${prompt}`,
+            ),
+          )}
+          {chip("mail", "New email", () => ports.draftEmail(null))}
+          {chip("note", "Add note", ports.addNote)}
+          {view.canPark && chip("pause", "Park deal", ports.parkDeal)}
+        </div>
       </section>
       <Contacts view={view} ports={ports} />
       <section className="dcc-panel" aria-labelledby="dcc-touch-heading">

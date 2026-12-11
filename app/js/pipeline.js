@@ -2301,8 +2301,9 @@ function renderWorkspaceFacts(detail) {
   const host = $('workspaceFacts');
   const markup = el("dl", { "class": "workspace-facts" },
     workspaceFacts(detail).map(({ label, value, href, note, tag }) => {
-    const text = note ? `${value} · ${note}` : value;
-    return el("div", { class: label === "Client" ? "workspace-client" : null, "data-fact-tag": tag },
+      const text = note ? `${value} · ${note}` : value;
+      const factClass = label === "Client" ? "workspace-client" : label === "Market" ? "workspace-market" : null;
+      return el("div", { class: factClass, "data-fact-tag": tag },
         el("dt", null, label),
         el("dd", { "title": text }, href ? el("a", { "href": href, "data-detail-focus": `workspace-fact:${label}` }, text) : text),
       );

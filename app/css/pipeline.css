@@ -99,7 +99,7 @@ body.has-app-layout .pipeline-layout { display: flex; flex: 1; align-items: stre
   .app-layout-tabbar:has(.board-toolbar) { padding-block: 0; }
   .app-layout-tabbar:has(.board-toolbar) > #appToolsSlot:empty { display: none; }
   /* The line break is its own empty flex line between the rows. */
-  .app-layout-tabs:has(> .board-toolbar) { flex-wrap: wrap; column-gap: var(--space-1); row-gap: 0; max-block-size: none; padding: 0; overflow: visible; }
+  .app-layout-tabs:has(> .board-toolbar) { flex-wrap: wrap; column-gap: var(--space-1); row-gap: var(--space-1); max-block-size: none; padding: 0; overflow: visible; }
   .app-layout-tabs:has(> .board-toolbar) :is(.v2-segment, #dealFilterOpen) { padding-inline: var(--space-2); }
   .app-layout-tabs:has(> .board-toolbar)::before { content: ""; order: -1; flex-basis: 100%; }
   .app-layout-tabs > .deals-tabs, #dealView { order: -2; }
@@ -524,6 +524,7 @@ body.workspace-open #appLayout > #appSheet:has(> .app-layout-tabbar .board-toolb
   #workspaceTabs .workspace-tab { padding-inline: 6px; }
   #workspaceFacts { flex: 0 1 auto; overflow-x: clip; }
   .workspace-facts { --facts-gap: var(--space-1); }
+  .workspace-facts > div:not([data-fact-tag], .workspace-client, .workspace-market) { flex-shrink: 0; }
   html:not([data-deal-doc-panel]) .workspace-facts > div:not([data-fact-tag], .workspace-client) + div:not([data-fact-tag], .workspace-client)::before {
     content: "·" / ""; margin-inline-end: var(--facts-gap); color: var(--fg-3);
   }
@@ -533,12 +534,11 @@ body.workspace-open #appLayout > #appSheet:has(> .app-layout-tabbar .board-toolb
   /* Keep the signing date whole and leave room to identify a separate client. */
   #workspaceStatus { flex-shrink: 0; }
   #workspaceStatus .deal-plan-signing-link { white-space: nowrap; }
-  .workspace-header:has(.deal-plan-signing-link) .workspace-facts .workspace-client { min-inline-size: min(9rem, 100%); }
+  .workspace-header:has(.deal-plan-signing-link) .workspace-facts .workspace-client { min-inline-size: min(7.5rem, 100%); }
 }
 @media (min-width: 1200px) and (max-width: 1279px) {
   .deal-detail > .workspace-header:not(:has(#workspacePlanStatus:not(:empty))) { column-gap: var(--space-1); }
   #workspaceTabs .workspace-tab { padding-inline: 5px; }
-  .workspace-header:has(.deal-plan-signing-link) .workspace-facts .workspace-client { min-inline-size: min(7rem, 100%); }
 }
 /* Below a wide screen the facts take their own line under the tabs. */
 @media (max-width: 1199px) {
@@ -598,6 +598,7 @@ body.workspace-open #appLayout > #appSheet:has(> .app-layout-tabbar .board-toolb
   #panelClose { min-inline-size: 44px; min-block-size: 44px; justify-content: flex-start; }
   .workspace-facts { --facts-gap: var(--space-2); inline-size: auto; padding-block: 0; font-size: var(--font-size-small); line-height: var(--line-height-small); }
   .workspace-facts dd, .workspace-facts .workspace-client dd { font-size: var(--font-size-small); line-height: inherit; }
+  .workspace-facts [data-fact-tag] dd { padding-block: 1px; line-height: var(--line-height-small); }
   /* A long client name may take two lines; its link is already a full touch target tall. */
   .workspace-facts .workspace-client dd { white-space: normal; overflow-wrap: anywhere; }
   #workspaceTabs { flex-wrap: nowrap; max-inline-size: none; margin-inline-start: calc(-1 * var(--space-3)); padding-inline-start: var(--space-3); scroll-padding-inline-start: var(--space-3); overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; container-type: scroll-state; }

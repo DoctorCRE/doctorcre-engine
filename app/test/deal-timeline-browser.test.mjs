@@ -809,6 +809,8 @@ for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[390,844,tr
  if(!touch) await page.locator('#dealView [data-view="timeline"]').click();
  const chart=page.locator('#boardTimeline');
  assert.equal(await chart.locator('.deal-plan-legend [data-key="milestone"]').isVisible(),true);
+ const expected=chart.locator('.deal-plan-legend').getByText('Expected',{exact:true});
+ assert.equal(await expected.evaluate(node=>getComputedStyle(node,'::after').outlineStyle),'dashed');
  const legendRadius=await chart.locator('.deal-plan-legend [data-key="milestone"]').evaluate(node=>
   getComputedStyle(node,'::before').borderTopLeftRadius);
  const diamonds=await chart.locator('.timeline-group-date > .timeline-glyph-diamond:not([data-tone]), .deal-plan-list li button > i:not([data-tone="soon"], [data-tone="late"])')
@@ -827,7 +829,8 @@ for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[390,844,tr
    const bars=label.closest('.timeline-track').querySelectorAll('.timeline-phase-bar');
    const barEnd=Math.max(...[...bars].map(bar=>bar.getBoundingClientRect().right));
    const tail=barEnd-label.getBoundingClientRect().right;
-   return tail>0 && tail<24 ? [{name:label.textContent,tail}] : [];
+   const mask=parseFloat(getComputedStyle(label).getPropertyValue('--tail'));
+   return tail>0 && tail<24 && !(mask>=Math.ceil(tail)) ? [{name:label.textContent,tail,mask}] : [];
   }));
  assert.deepEqual(slivers,[],'visible milestone labels leave a whole bar end or cover it');
  const initialZoom=page.locator('#boardTimelineTools').getByRole('button',{name:touch?'Month':'Week',exact:true});

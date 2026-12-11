@@ -813,7 +813,7 @@ function RevisionRows({
                 </span>
               )}
               <span>
-                {revisionLabel(row)}
+                {row.current ? `Version ${row.version}` : revisionLabel(row)}
                 {" · "}
                 {row.last_checked_on ? `Last checked ${reviewDate(row.last_checked_on, today)}` : "Never checked"}
               </span>

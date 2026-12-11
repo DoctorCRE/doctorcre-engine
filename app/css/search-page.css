@@ -76,17 +76,18 @@
 .search-results { min-inline-size: 0; min-block-size: 0; padding: 2px var(--space-3) var(--space-4); overflow: auto; overscroll-behavior: contain; scroll-padding-block: var(--space-6) var(--space-2); }
 .search-results:empty { display: none; }
 .search-results ul { margin: 0; padding: 0; list-style: none; }
-.search-results > section + section { margin-block-start: var(--space-2); }
+.search-results > section + section { margin-block-start: var(--space-5); }
 .search-group-title {
   position: sticky;
   inset-block-start: 0;
   z-index: var(--z-sticky);
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   gap: 6px;
   min-block-size: 32px;
   margin: 0;
   padding-inline: var(--space-3);
+  padding-block-end: var(--space-1);
   background-color: var(--bg-sheet);
   color: var(--fg-1);
   font-size: var(--font-size-small);
@@ -155,9 +156,11 @@
   @container scroll-state(scrollable: block-end) {
     .search-results::after { display: block; }
   }
-  .search-results > section + section { margin-block-start: 0; }
-  .search-group-title { box-sizing: border-box; align-items: flex-end; min-block-size: 28px; padding-block-end: 2px; }
+  .search-group-title { min-block-size: 28px; }
   .search-row { min-block-size: 48px; padding-block: 6px; }
+}
+@media (min-width: 1024px) and (max-height: 760px) {
+  .search-results > section + section { margin-block-start: 0; }
 }
 
 /* A row or button scrolled to the page end stops above the phone tab bar, never under it. */

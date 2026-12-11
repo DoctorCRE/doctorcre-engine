@@ -248,8 +248,18 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     $("leadDetail").close();
     closingSilently = false;
   };
+  const settleBoard = () => {
+    const root = doc.documentElement;
+    if (root.dataset.motion === "reduced" || win.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    const style = win.getComputedStyle(root);
+    doc.querySelector(".lead-main")?.animate([{ opacity: .72 }, { opacity: 1 }], {
+      duration: parseFloat(style.getPropertyValue("--duration-panel")),
+      easing: style.getPropertyValue("--ease-move").trim(),
+    });
+  };
   const openDetailDialog = mode => {
     const dialog = $("leadDetail");
+    const wasClosed = !dialog.open;
     detailMode = mode;
     dialog.dataset.view = mode;
     doc.body.dataset.leadView = mode;
@@ -268,6 +278,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
         // show() would pull focus into the docked pane; the lead's own reader moves focus only when asked.
         const keep = doc.activeElement;
         dialog.show();
+        if (wasClosed && mode !== "page") settleBoard();
         if (keep instanceof win.HTMLElement && keep !== doc.body) keep.focus({ preventScroll: true });
         else if (dialog.contains(doc.activeElement)) doc.activeElement.blur();
       }
@@ -1912,6 +1923,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     if (id === "leadDetail" && switchingDialog) return;
     if (id === "stageDialog") { ++state.reviewEpoch; state.reviewTarget = null; state.proposal = null; }
     else {
+      if (detailMode !== "page" && $("leadDetail").classList.contains("v2-pane")) settleBoard();
       retireLeadDetail();
       $("leadPaneToggle").setAttribute("aria-pressed", "false");
     }

@@ -525,7 +525,7 @@ test("a folded deal row shows named date diamonds without overlapping the signin
   assert.equal(await marks.count(), 0);
 });
 
-test("a folded milestone label gives way when only 10px of its phase bar would remain visible", async (t) => {
+test("a folded milestone label stays visible and masks the short tail of its phase bar", async (t) => {
   const { page, mount, scroller } = await open(t, { mountChart: false });
   await mount({
     ...CHART,
@@ -553,7 +553,10 @@ test("a folded milestone label gives way when only 10px of its phase bar would r
   const bar = await box(page.locator(".timeline-phase-bar"));
   const tail = visibleEnd - name.x - name.width;
   assert.ok(tail >= 10 && tail <= 11 && bar.x + bar.width > visibleEnd, `visible tail: ${tail}px`);
-  assert.equal(await label.getAttribute("data-covered"), "");
+  assert.equal(await label.isVisible(), true);
+  assert.equal(await label.getAttribute("data-covered"), null);
+  const mask = await label.evaluate((node) => parseFloat(getComputedStyle(node).getPropertyValue("--tail")));
+  assert.ok(mask >= 10 && mask <= 11, `tail mask: ${mask}px`);
 });
 
 test("a folded deal row tells its date diamonds' names and days to screen readers, linked or not", async (t) => {
