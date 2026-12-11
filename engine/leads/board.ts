@@ -39,41 +39,19 @@ export const STAGE_ORDER = [
 	"opportunity",
 	"archived",
 ];
-const DEAL_OBJECTIVE =
-	"Coordinate with the linked client and deal before creating competing follow-up.";
+const DEAL_OBJECTIVE = "Coordinate with linked client and deal first.";
 const OPEN_OBJECTIVES = new Map([
-	[
-		"new",
-		"Verify identity and discover whether the practice has a real estate decision.",
-	],
-	[
-		"qualified",
-		"Confirm the decision window, decision makers and an appropriate introduction.",
-	],
-	[
-		"outreach_active",
-		"Follow the agreed next step and offer one useful reason to respond.",
-	],
-	[
-		"engaged",
-		"Understand requirements and agree the next decision with the practice.",
-	],
-	[
-		"nurture_drip",
-		"Respect the requested timing and return with useful, relevant information.",
-	],
+	["new", "Verify identity and identify real estate decisions."],
+	["qualified", "Confirm decision timing, decision makers and introduction."],
+	["outreach_active", "Follow agreed step. Give reason to respond."],
+	["engaged", "Confirm requirements and agree the next decision."],
+	["nurture_drip", "Follow up when requested with relevant information."],
 	["opportunity", DEAL_OBJECTIVE],
 	["active_deal", DEAL_OBJECTIVE],
 ]);
 const CLOSED_OBJECTIVES = new Map([
-	[
-		"closed_won",
-		"Closed won. Coordinate any post-close follow-up with the owning partner.",
-	],
-	[
-		"closed_lost",
-		"Closed lost. Review the recorded close with the owning partner before any future outreach.",
-	],
+	["closed_won", "Closed won. Coordinate follow-up with owner."],
+	["closed_lost", "Closed lost. Check close record before outreach."],
 ]);
 const DISCOVERY = [
 	"What has the practice already tried?",
@@ -142,26 +120,22 @@ function advise<Lead extends LeadWorkspaceRow>(lead: Lead) {
 		...lead,
 		contact_eligible,
 		handling_advice: hold
-			? "Do not contact. Review the recorded restriction or terminal stage with the owning partner."
-			: (closed ??
-				`${open} Research the handed record before preparing an outreach draft.`),
+			? "Hold outreach pending owner's restriction or stage review."
+			: (closed ?? "Research record before drafting outreach."),
 		strategy: {
 			basis: "stage_based_guidance",
 			hold,
-			objective: hold
-				? "Resolve the recorded hold before any outreach."
-				: (closed ?? open),
+			objective: hold ? "Resolve the hold before outreach." : (closed ?? open),
 			discovery: DISCOVERY,
 			decision_window: lead.est_lease_event,
 			confidence: lead.event_confidence || "unrecorded",
 			next_step: hold
-				? "Ask the owning partner to review the hold."
+				? "Ask owner to review the hold."
 				: lead.next_action_date
-					? `Respect the recorded next action date ${lead.next_action_date}.`
-					: "Agree a next step and date; silence is not consent.",
-			channel:
-				"Use a verified contact route. Keep outreach as a draft for a partner to send.",
-			risk: "Do not infer personal circumstances, intent, or a confirmed lease expiry from a sourcing signal.",
+					? `Follow up on ${lead.next_action_date}.`
+					: "Agree next step and date. Confirm consent.",
+			channel: "Draft for partner using verified contact route.",
+			risk: "Verify personal circumstances, intent and lease expiry.",
 			sent: false,
 		},
 	} satisfies LeadHandlingAdvice;

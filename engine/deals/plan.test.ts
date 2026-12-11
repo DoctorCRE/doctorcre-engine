@@ -894,12 +894,12 @@ test("forecast attention starts the first day the current phase overruns enough 
 		"2030-06-29",
 	);
 	for (const reason of [
-		"A next step is late.",
-		"A critical date is within 7 days or past and not done.",
-		"This deal has no next step and no suggestion.",
-		"A client or broker email has had no answer for 2 working days.",
-		"A suggestion has waited 2 days.",
-		"Nothing has happened for 14 days.",
+		"Late step",
+		"Date due within 7d",
+		"No next step",
+		"Email unanswered · 2d",
+		"Suggestion waiting 2d",
+		"Quiet 14d",
 	]) {
 		const concrete = { reason, since: "2030-06-19" };
 		assert.equal(

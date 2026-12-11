@@ -150,9 +150,19 @@ test("an opened lead merges the board row and detail in jsonb key order", () =>
 			evidence: [],
 			coverage: "recorded_findings_only",
 			external_search_performed: false,
-			next_step:
-				"Check practice website, professional registry and public filings; record sourced findings with record-finding, including nothing found.",
+			next_step: "Log website, registry and filing findings, including none.",
 		});
+	}));
+
+test("legacy Lead detail hides an imported roster note", () =>
+	withRollback(async (tx) => {
+		await seed(tx);
+		await sql`update lead set notes = 'Roster L-101' where id = ${uuid(12)}::uuid`.execute(
+			tx,
+		);
+		const { detail } = await opened(tx, uuid(12));
+		assert.ok(detail);
+		assert.equal(detail.notes, null);
 	}));
 
 test("history pages walk 100 at a time to a null cursor", () =>
@@ -238,8 +248,8 @@ test("Lead detail returns the older shared note by ID alongside the latest note"
 		await db.query("rollback");
 		await cleanup();
 	});
-	const [joe, dell, lead, source, reply, unrelated] = Array.from(
-		{ length: 6 },
+	const [joe, dell, lead, source, reply, unrelated, migration] = Array.from(
+		{ length: 7 },
 		randomUUID,
 	);
 	await db.query(`begin;
@@ -253,12 +263,13 @@ test("Lead detail returns the older shared note by ID alongside the latest note"
 		insert into stage (role, slug, label) values ('lead', 'new', 'New');
 		insert into party_role (party_id, role, stage) values ('${lead}', 'lead', 'new');
 		insert into activity (id, kind, happened_at, summary, from_party_id)
-			values ('${source}', 'note', '2026-01-01', 'Original question', '${joe}'),
+			values ('${source}', 'note', '2026-01-01', '[Web sweep 11/10] New private practice opening', '${joe}'),
+				('${migration}', 'note', '2026-01-03', '  Roster C-101/L-102 (legacy); imported', '${joe}'),
 				('${unrelated}', 'note', '2026-01-03', 'Unrelated note', '${joe}');
-		insert into activity_about (activity_id, party_id) values ('${source}', '${lead}'), ('${unrelated}', '${joe}');
+		insert into activity_about (activity_id, party_id) values ('${source}', '${lead}'), ('${migration}', '${lead}'), ('${unrelated}', '${joe}');
 		set local engine.job = '';
 		set local engine.user_id = '${dell}';
-		insert into activity (id, kind, happened_at, summary) values ('${reply}', 'note', '2026-01-02', 'Shared reply');
+		insert into activity (id, kind, happened_at, summary) values ('${reply}', 'note', '2026-01-02', 'Spoke with practice about relocation');
 		insert into activity_about (activity_id, party_id) values ('${reply}', '${lead}');
 		commit;`);
 	const response = await request(
@@ -271,11 +282,20 @@ test("Lead detail returns the older shared note by ID alongside the latest note"
 	const page: unknown = await response.json();
 	assert.ok(isArguments(page) && isArguments(page.detail));
 	assert.partialDeepStrictEqual(page.detail, {
-		notes: "Shared reply",
+		notes: "Spoke with practice about relocation",
+		plans: "Spoke with practice about relocation",
 		correspondence: [],
 		note_entries: [
-			{ id: reply, summary: "Shared reply", author_name: "Example Dell" },
-			{ id: source, summary: "Original question", author_name: "Example Joe" },
+			{
+				id: reply,
+				summary: "Spoke with practice about relocation",
+				author_name: "Example Dell",
+			},
+			{
+				id: source,
+				summary: "[Web sweep 11/10] New private practice opening",
+				author_name: "Example Joe",
+			},
 		],
 	});
 	assert.ok(Array.isArray(page.detail.note_entries));
@@ -596,8 +616,7 @@ test("lead detail reads its board facts with its history and Doc storage check",
 				evidence: [],
 				coverage: "recorded_findings_only",
 				external_search_performed: false,
-				next_step:
-					"Check the practice website, professional registry and public filings. Save what you find.",
+				next_step: "Save findings from practice website, registry and filings.",
 			},
 			inquiries: [],
 			documents: [],

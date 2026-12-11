@@ -62,6 +62,23 @@ before(async () => {
 			('${note}', 'note', '${dellId}', '2024-02-01', E'Newest note\\nMore text'),
 			('${olderNote}', 'note', '${joeId}', '2023-11-30', 'Older note');
 		insert into activity_about (activity_id, party_id) values ('${note}', '${earlier}'), ('${olderNote}', '${earlier}'), ('${note}', '${newest}'), ('${olderNote}', '${newest}');
+		with imported as (
+			insert into activity (kind, happened_at, summary) values
+				('note', '2024-02-03', 'roster L-101'),
+				('note', '2024-02-03', 'Roster C-102/C-103 (legacy) | duplicate'),
+				('note', '2024-02-03', '⚠NAME-FIXED: Example Practice'),
+				('note', '2024-02-03', '⚠EMAIL-UNVERIFIED: old entry'),
+				('note', '2024-02-03', '⚠ shared/placeholder email'),
+				('note', '2024-02-03', 'Example Practice appears in deals.md'),
+				('note', '2024-02-03', 'Example Practice was on the vendor tab'),
+				('note', '2024-02-03', 'MERGED C-102: absorbed C-103'),
+				('note', '2024-02-03', 'Backfilled contact details from the Salesforce read'),
+				('note', '2024-02-03', E'Dossier header (legacy import)\\n---\\nkind: practice'),
+				('note', '2024-02-03', 'Fixed tab switching for the board')
+			returning id
+		) insert into activity_about (activity_id, party_id)
+			select id, party_id from imported
+			cross join unnest(array['${earlier}', '${newest}']::uuid[]) as targets(party_id);
 		-- Exercise the reader's scope independently of the storage constraints.
 		alter table next_step drop constraint next_step_one_record, drop constraint next_step_item_shape;
 		insert into property (id, address) values ('${property}', '100 Example Way');

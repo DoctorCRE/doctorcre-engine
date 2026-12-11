@@ -93,7 +93,7 @@ test("the latest email summary and open offer drive the synthesis", () => {
 			"Example Landlord emailed Mar 9: the landlord accepted the TI ask",
 		context_line: "Next: Example send the counter, due Mar 20",
 		waiting_on: {
-			role: "partner",
+			role: "",
 			name: "Joe",
 			reason: "Example send the counter",
 		},
@@ -110,9 +110,9 @@ test("a proposal holder is who the deal waits on before any step owner", () => {
 		next_actions: [step("Example call the client", null, "joe")],
 	});
 	assert.deepEqual(brief?.waiting_on, {
-		role: "partner",
+		role: "",
 		name: "Dell",
-		reason: "A proposal is waiting for review",
+		reason: "Proposal to review",
 	});
 });
 

@@ -185,7 +185,7 @@ test("a late open step is the reason, and a due-today or checklist step is not",
 
 	const lateSeen = await seen(late);
 	assert.deepEqual(lateSeen.attention, {
-		reason: "A next step is late.",
+		reason: "Late step",
 		since: addDays(today, -2),
 	});
 	assert.equal(lateSeen.onBoard, true);
@@ -218,7 +218,7 @@ test("a critical date inside 7 days is the reason, and a later or dropped one is
 
 	const soonSeen = await seen(soon);
 	assert.deepEqual(soonSeen.attention, {
-		reason: "A critical date is within 7 days or past and not done.",
+		reason: "Date due within 7d",
 		since: addDays(today, -4),
 	});
 	assert.equal(soonSeen.cardAttention?.label, "Date in 3d");
@@ -244,16 +244,16 @@ test("a deal with no step and no suggestion says so, from the day the work stopp
 
 	const bareSeen = await seen(bare);
 	assert.deepEqual(bareSeen.attention, {
-		reason: "This deal has no next step and no suggestion.",
+		reason: "No next step",
 		since: today,
 	});
 	assert.equal(bareSeen.cardAttention, null);
 	assert.deepEqual((await seen(finished)).attention, {
-		reason: "This deal has no next step and no suggestion.",
+		reason: "No next step",
 		since: addDays(today, -4),
 	});
 	assert.deepEqual((await seen(cancelled)).attention, {
-		reason: "This deal has no next step and no suggestion.",
+		reason: "No next step",
 		since: addDays(today, -3),
 	});
 	assert.equal((await seen(covered)).attention, null);
@@ -304,7 +304,7 @@ test("an unanswered client or broker email waits two working days", async () => 
 	await mail(stillOpen, sentOn, "clinic@example.test", null);
 
 	const expected = {
-		reason: "A client or broker email has had no answer for 2 working days.",
+		reason: "Email unanswered · 2d",
 		since,
 	};
 	assert.deepEqual((await seen(waiting)).attention, expected);
@@ -326,7 +326,7 @@ test("a suggestion that has waited two calendar days is the reason", async () =>
 
 	const waitedSeen = await seen(waited);
 	assert.deepEqual(waitedSeen.attention, {
-		reason: "A suggestion has waited 2 days.",
+		reason: "Suggestion waiting 2d",
 		since: today,
 	});
 	assert.equal(waitedSeen.cardAttention, null);
@@ -351,7 +351,7 @@ test("fourteen quiet days is the reason when a step is still open, and it sorts 
 
 	const quietSeen = await seen(quiet);
 	assert.deepEqual(quietSeen.attention, {
-		reason: "Nothing has happened for 14 days.",
+		reason: "Quiet 14d",
 		since: today,
 	});
 	assert.equal(quietSeen.cardAttention, null);
@@ -414,11 +414,11 @@ test("the first matching rule wins when two rules match", async () => {
 	const quiet = await deal("Example quiet and stepless", addDays(today, -30));
 
 	assert.deepEqual((await seen(lateAndDated)).attention, {
-		reason: "A next step is late.",
+		reason: "Late step",
 		since: today,
 	});
 	assert.deepEqual((await seen(quiet)).attention, {
-		reason: "This deal has no next step and no suggestion.",
+		reason: "No next step",
 		since: addDays(today, -30),
 	});
 });
@@ -440,7 +440,7 @@ for (const { offset, label } of urgentDates) {
 			('${id}', 'loi_expiry', '${due}', 'Example lease');`);
 
 		const result = await seen(id);
-		assert.equal(result.attention?.reason, "A next step is late.");
+		assert.equal(result.attention?.reason, "Late step");
 		assert.deepEqual(result.cardAttention, {
 			label,
 			reason: `Critical date due ${due}.`,
@@ -462,10 +462,10 @@ for (const { sender, role } of [
 		await mail(id, addDays(today, -7), sender, "example-reply");
 
 		const result = await seen(id);
-		assert.equal(result.attention?.reason, "A next step is late.");
+		assert.equal(result.attention?.reason, "Late step");
 		assert.deepEqual(result.cardAttention, {
 			label: "Reply due",
-			reason: "A client or broker email has had no answer for 2 working days.",
+			reason: "Email unanswered · 2d",
 		});
 	});
 }

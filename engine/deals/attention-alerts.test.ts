@@ -69,6 +69,48 @@ async function setupFixture(t: TestContext) {
 	};
 }
 
+test("old alert wording does not re-alert until the attention reason changes", async (t) => {
+	const { db, runSql, joeId, sweep, today } = await setupFixture(t);
+	const dealId = randomUUID();
+	await runSql(`begin;
+		select set_config('engine.job', 'old_system', true);
+		insert into deal (id, name, owner_user_id) values ('${dealId}', 'Example Deal', '${joeId}');
+		insert into next_step (deal_id, owner_party_id, what, due_on)
+			values ('${dealId}', '${joeId}', 'Send survey', '${addDays(today, -1)}');
+		insert into deal_attention_alert (deal_id, owner_user_id, reason)
+			values ('${dealId}', '${joeId}', 'A next step is late.');
+		commit;`);
+	assert.deepEqual(await sweep(), [
+		200,
+		{ alerted: 0, unchanged: 1, cleared: 0 },
+	]);
+	assert.equal((await db.query("select from home_update")).rowCount, 0);
+	await runSql(`begin;
+		select set_config('engine.user_id', '${joeId}', true);
+		update next_step set due_on = '${addDays(today, 10)}' where deal_id = '${dealId}';
+		insert into critical_date (deal_id, kind, due_on, source)
+			values ('${dealId}', 'loi_expiry', '${addDays(today, 3)}', 'Example offer');
+		commit;`);
+	assert.deepEqual(await sweep(), [
+		200,
+		{ alerted: 1, unchanged: 0, cleared: 0 },
+	]);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select reason from deal_attention_alert where deal_id = $1",
+				[dealId],
+			)
+		).rows,
+		[{ reason: "Date due within 7d" }],
+	);
+	assert.equal(
+		(await db.query("select from home_update where deal_id = $1", [dealId]))
+			.rowCount,
+		1,
+	);
+});
+
 test("new attention reasons alert once on Updates, stay off Home, and re-alert after clearing or owner change", async (t) => {
 	const { db, runSql, request, save, joeId, dellId, otherId, sweep, today } =
 		await setupFixture(t);
@@ -114,7 +156,7 @@ test("new attention reasons alert once on Updates, stay off Home, and re-alert a
 	assert.equal(joeUpdates.unread_count, 1);
 	assert.ok(Array.isArray(joeUpdates.updates));
 	assert.partialDeepStrictEqual(joeUpdates.updates[0], {
-		title: "A next step is late.",
+		title: "Late step",
 		context_label: "Example Dental",
 		open_url: `/deals?deal=${openDeal}`,
 		unseen: true,
@@ -421,7 +463,7 @@ test("locking acted-on deals prevents alerting a stale owner or newly parked dea
 	assert.equal(dellUpdates.unread_count, 1);
 	assert.ok(Array.isArray(dellUpdates.updates));
 	assert.partialDeepStrictEqual(dellUpdates.updates[0], {
-		title: "A next step is late.",
+		title: "Late step",
 		context_label: "Example Reassign",
 		open_url: `/deals?deal=${ownerDeal}`,
 	});
@@ -521,7 +563,7 @@ for (const migrated of [false, true]) {
 			);
 			await rules.query(
 				`insert into deal_attention_alert (deal_id, reason, owner_user_id)
-				values ('${dealId}', 'A next step is late.', '${joeId}')`,
+				values ('${dealId}', 'Late step', '${joeId}')`,
 			);
 			await assert.rejects(
 				rules.query(
@@ -530,7 +572,7 @@ for (const migrated of [false, true]) {
 				{ code: "42501" },
 			);
 			await rules.query(
-				`update deal_attention_alert set reason = 'Nothing has happened for 14 days.' where deal_id = '${dealId}'`,
+				`update deal_attention_alert set reason = 'Quiet 14d' where deal_id = '${dealId}'`,
 			);
 			await rules.query(
 				`delete from deal_attention_alert where deal_id = '${dealId}'`,

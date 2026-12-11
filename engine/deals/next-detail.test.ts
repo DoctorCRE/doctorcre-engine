@@ -762,10 +762,7 @@ test("Deal Detail reads saved contacts, actual visits, targets, and current stat
 			last_note: null,
 			context_line: `Next: Review proposal ${id(923)} · Due diligence was due Feb 1, 2025`,
 			waiting_on: null,
-			open_issues: [
-				"A critical date is within 7 days or past and not done.",
-				"Due diligence was due Feb 1, 2025",
-			],
+			open_issues: ["Date due within 7d", "Due diligence was due Feb 1, 2025"],
 			source: "synthesized",
 		},
 	});
@@ -876,7 +873,7 @@ test("Deal Detail summarizes the deal and tags who wrote each note", async (t) =
 			headline: "Next: Example send the tour list",
 			context_line: null,
 			waiting_on: {
-				role: "partner",
+				role: "",
 				name: "Dell",
 				reason: "Example send the tour list",
 			},

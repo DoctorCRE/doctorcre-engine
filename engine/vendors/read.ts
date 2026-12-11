@@ -116,7 +116,7 @@ function unlabelled(
 				kind: "unlabelled_recorded_codes",
 				count,
 				fields: ["recorded_category"],
-				note: "Some entries use a code that is not in the current list of options. The stored value is shown exactly as it is, and has not been renamed.",
+				note: "Unlisted category code shown as stored.",
 			}
 		: null;
 }

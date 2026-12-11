@@ -386,7 +386,7 @@ test("the drawer returns readable plans and research without generic handling ad
 	assert.equal(opened.handling_advice, null);
 	assert.equal(
 		record(opened.research).next_step,
-		"Check the practice website, professional registry and public filings. Save what you find.",
+		"Save findings from practice website, registry and filings.",
 	);
 });
 

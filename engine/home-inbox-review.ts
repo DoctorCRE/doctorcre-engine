@@ -104,9 +104,13 @@ export const authorizedProposalRoutes = sql<
 	ProposalRouting & { proposal_id: string; deal_id: string | null }
 >`(
 	select route.proposal_id, route.deal_id, route.ball_user_id,
-		holder.name as ball_display_name, route.routing_revision::text as routing_revision
+		case when holder_user.is_account_partner and holder_user.slug in ('joe', 'dell')
+			and lower(split_part(btrim(holder.name), ' ', 1)) = holder_user.slug
+			then initcap(holder_user.slug) else holder.name end as ball_display_name,
+		route.routing_revision::text as routing_revision
 	from attention_proposal_routes() route
 	join party holder on holder.id = route.ball_user_id
+	join app_user holder_user on holder_user.id = route.ball_user_id
 )`;
 
 const isAuthorizedProposalHolder = (

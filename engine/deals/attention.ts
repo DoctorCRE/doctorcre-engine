@@ -7,8 +7,7 @@ export const activeOpenDeal = sql<boolean>`state.cohort = 'open' and not state.p
 const central = (at: ReturnType<typeof sql>) =>
 	sql`(${at} at time zone 'America/Chicago')::date`;
 const today = central(sql`now()`);
-const unansweredReason =
-	"A client or broker email has had no answer for 2 working days.";
+const unansweredReason = "Email unanswered · 2d";
 
 const urgentCriticalDate = (
 	dealId: Expression<string>,
@@ -101,19 +100,19 @@ export const attentionFrom = ({
 		select jsonb_build_object('reason', hit.reason, 'since', hit.since)
 		from (select ${today} as today) days
 		cross join lateral (
-			select 1 as rank, 'A next step is late.' as reason,
+			select 1 as rank, 'Late step' as reason,
 				(min(s.due_on) + 1)::text as since
 			from next_step s
 			where s.deal_id = d.id and s.status = 'open' and s.item_title is null
 				and s.due_on < days.today
 			having min(s.due_on) is not null
 			union all
-			select 2, 'A critical date is within 7 days or past and not done.',
+			select 2, 'Date due within 7d',
 				(critical.due - 7)::text
 			from (select ${urgentCriticalDate(sql<string>`d.id`, sql`days.today`)} as due) critical
 			where critical.due is not null
 			union all
-			select 3, 'This deal has no next step and no suggestion.', quiet.since::text
+			select 3, 'No next step', quiet.since::text
 			from (
 				select max(day) as since from (
 					select ${central(sql`d.created_at`)} as day
@@ -142,14 +141,14 @@ export const attentionFrom = ({
 			from (select ${unansweredDue} as due) waiting
 			where waiting.due <= days.today
 			union all
-			select 5, 'A suggestion has waited 2 days.',
+			select 5, 'Suggestion waiting 2d',
 				(min(${central(sql`pr.created_at`)}) + 2)::text
 			from proposal pr
 			where pr.deal_id = d.id and pr.status = 'pending'
 				and ${central(sql`pr.created_at`)} + 2 <= days.today
 			having min(${central(sql`pr.created_at`)}) is not null
 			union all
-			select 6, 'Nothing has happened for 14 days.', (quiet.last_on + 14)::text
+			select 6, 'Quiet 14d', (quiet.last_on + 14)::text
 			from (
 				select max(${central(sql`moment`)}) as last_on from (
 					select d.created_at as moment
