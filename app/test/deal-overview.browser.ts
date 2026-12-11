@@ -1518,6 +1518,13 @@ for (const [width, height] of [
       const bottom = topbar.y + topbar.height - title.y - title.height;
       assert.ok(Math.abs(back.x - firstFact.x) <= 1, `back starts at ${back.x}px, facts at ${firstFact.x}px`);
       assert.ok(top >= 10 && bottom >= 10 && Math.abs(top - bottom) <= 2, `title gaps: ${top}px and ${bottom}px`);
+      const wrappedSeparators = await strip
+        .locator(":scope > div:not([data-fact-tag], .workspace-client)")
+        .evaluateAll((facts) => facts.map((fact) => getComputedStyle(fact, "::before").content));
+      assert.ok(
+        wrappedSeparators.every((content) => content === "none"),
+        `wrapped phone facts omit leading middots: ${JSON.stringify(wrappedSeparators)}`,
+      );
     }
     const rows = await strip.evaluate((node) => {
       const tops = [...node.children].map((fact) => Math.round(fact.getBoundingClientRect().top));
