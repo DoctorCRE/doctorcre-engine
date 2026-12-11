@@ -284,6 +284,10 @@
     .cal-filter-label { display: inline; }
   }
   #calViewSwitch .v2-segment { padding-inline: var(--space-2); font-size: var(--font-size-small); line-height: var(--line-height-small); }
+  @media (max-width: 389px) {
+    .calendar-page #appToolsSlot > .cal-band { gap: 2px; }
+    #calViewSwitch .v2-segment { padding-inline: 5px; }
+  }
   .calendar-page #appToolsSlot .cal-stepper { gap: 0; }
   .cal-state { position: static; padding: var(--space-4); }
   .cal-layout { display: block; }
