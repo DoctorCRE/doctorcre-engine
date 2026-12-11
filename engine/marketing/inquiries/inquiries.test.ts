@@ -326,7 +326,7 @@ test("the form input keeps only canonical contact details", () => {
 		phone: "1 (202) 555-0143",
 		practice_name: "",
 		city: "Harbor City",
-		timing: "one_to_three_years",
+		timing: "twelve_to_24_months",
 		note: "",
 		heard_about: "  A colleague forwarded the link. ",
 	});
@@ -336,7 +336,7 @@ test("the form input keeps only canonical contact details", () => {
 		phone: "+12025550143",
 		practice_name: undefined,
 		city: "Harbor City",
-		timing: "one_to_three_years",
+		timing: "twelve_to_24_months",
 		note: undefined,
 		heard_about: "A colleague forwarded the link.",
 	});
@@ -573,6 +573,11 @@ test("R-2 the inquiry page renders the offer form with a sealed form cookie", as
 		'<option value="medical">Medical / Physician</option>',
 		'<label for="city">City (optional)</label>',
 		'<label for="timing">When does your lease end? (optional)</label>',
+		'<option value="within_12_months">Within 12 months</option>',
+		'<option value="twelve_to_24_months">12–24 months</option>',
+		'<option value="twenty_four_to_48_months">24–48 months</option>',
+		'<option value="over_48_months">More than 48 months</option>',
+		'<option value="not_sure">Not sure</option>',
 		'<label for="note">Anything we should know? (optional)</label>',
 		'<label for="heard_about">Where did you first see or hear about us? (optional)</label>',
 		'<input id="heard_about" name="heard_about" value="" type="text" maxlength="300">',
@@ -592,6 +597,7 @@ test("R-2 the inquiry page renders the offer form with a sealed form cookie", as
 		'<a href="/privacy">Privacy notice</a>',
 	]);
 	assert.doesNotMatch(body, /<nav\b/);
+	assert.doesNotMatch(body, /value="(?:one_to_three_years|over_three_years)"/);
 	const head = await send("/inquire/aud0001", { method: "HEAD" });
 	assert.equal(head.status, 200);
 	assert.equal(await head.text(), "");
@@ -1037,7 +1043,8 @@ test("public metadata uses the branded title and publishes safely escaped struct
 			"@type": "RealEstateAgent",
 			name: brokerage,
 			description,
-			...(path === "/" ? { url: origin, "@id": `${origin}/#brokerage` } : {}),
+			url: origin,
+			"@id": `${origin}/#brokerage`,
 		});
 		assert.doesNotMatch(body, /<script>example\(\)<\/script>/);
 	}
@@ -1060,6 +1067,56 @@ test("public metadata uses the branded title and publishes safely escaped struct
 	const insecurePage = await insecure.text();
 	assert.match(insecurePage, /application\/ld\+json/);
 	assert.doesNotMatch(insecurePage, /"(?:url|@id)":/);
+});
+
+test("branded inquiry pages share the configured brokerage identity and service areas", async () => {
+	const brokerageUrl = "https://brokerage.example.test/";
+	const bindings = brokered({ MARKETING_HUB_LINKS: "aud0001" });
+	for (const path of [
+		"/",
+		"/inquire/aud0001",
+		"/inquire/list001/thanks",
+		"/privacy",
+	]) {
+		const response = await send(
+			path,
+			{},
+			{
+				...bindings,
+				MARKETING_BROKERAGE_URL: brokerageUrl,
+				MARKETING_BROKERAGE_AREAS: " North County, , South County, ",
+			},
+		);
+		assert.equal(response.status, 200, path);
+		const body = await response.text();
+		const data = /<script type="application\/ld\+json">([^<]+)<\/script>/.exec(
+			body,
+		)?.[1];
+		assert.ok(data, path);
+		const { url, "@id": id, areaServed } = JSON.parse(data);
+		assert.deepEqual(
+			{ url, id, areaServed },
+			{
+				url: brokerageUrl,
+				id: `${brokerageUrl}#brokerage`,
+				areaServed: ["North County", "South County"],
+			},
+			path,
+		);
+	}
+	const invalid = await (
+		await send(
+			"/",
+			{},
+			{
+				...bindings,
+				MARKETING_BROKERAGE_URL: "http://brokerage.example.test/",
+				MARKETING_BROKERAGE_AREAS: " , , ",
+			},
+		)
+	).text();
+	assert.ok(invalid.includes(`"url":"${origin}","@id":"${origin}/#brokerage"`));
+	assert.doesNotMatch(invalid, /"areaServed":/);
 });
 
 test("configured advisor details and partner copy stay adjacent and escaped", async () => {
@@ -1538,6 +1595,32 @@ test("checklist pre-save errors preserve the checklist form and brief opt-in", a
 		).rows,
 		[{ brief_opt_in: true }],
 	);
+});
+
+test("only checklist thanks links to the configured active timeline audit", async () => {
+	const bindings = brokered({
+		MARKETING_CHECKLIST_URL: "https://assets.example.test/checklist.pdf",
+		MARKETING_HUB_LINKS: "list001,missing,aud0001",
+	});
+	const checklist = await send("/inquire/list001/thanks", {}, bindings);
+	assert.equal(checklist.status, 200);
+	assert.match(
+		await checklist.text(),
+		/Your advisor will also follow up by email\.<\/p><p class="thanks-next">Want your renewal dates mapped\? <a href="\/inquire\/aud0001">Request a Lease timeline audit<\/a>\.<\/p>/,
+	);
+	for (const [path, links] of [
+		["/inquire/list001/thanks", undefined],
+		["/inquire/list001/thanks", "list001,missing"],
+		["/inquire/aud0001/thanks", "aud0001"],
+	] as const) {
+		const response = await send(
+			path,
+			{},
+			{ ...bindings, MARKETING_HUB_LINKS: links },
+		);
+		assert.equal(response.status, 200, path);
+		assert.doesNotMatch(await response.text(), /class="thanks-next"/, path);
+	}
 });
 
 test("only the checklist thanks page offers an HTTPS download", async () => {

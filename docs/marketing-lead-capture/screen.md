@@ -26,7 +26,7 @@ Served on the dedicated `go` host (`MARKETING_INQUIRY_ORIGIN`). The form uses on
 4. **Practice name (optional)**
 5. **Practice type (optional)**
 6. **City (optional)**
-7. **When does your lease end? (optional)** with choices Within 12 months, 1–3 years, More than 3 years, and Not sure.
+7. **When does your lease end? (optional)** with choices Within 12 months, 12–24 months, 24–48 months, More than 48 months, and Not sure.
 8. **Anything we should know? (optional)**
 9. **Where did you first see or hear about us? (optional)** (`heard_about`)
 10. The `sms_opt_in` checkbox starts unchecked. Its label reads "I agree to receive text messages about this inquiry at the phone number I provide. Reply STOP to opt out. (optional)"
@@ -35,7 +35,7 @@ The checklist requires name and email. It also asks for an optional phone number
 
 The advisory hint below Email and Phone reads "Enter at least one contact method." The Turnstile widget follows the fields. When `MARKETING_INQUIRY_DISCLOSURE` is set, the brokerage disclosure appears prominently directly above **Send**. The general contact consent line sits below **Send** or **Get the checklist**, beside **Privacy notice**.
 
-On a phone the form scrolls vertically. Input text is at least 16 pixels to prevent iOS from zooming. Errors appear below the affected fields and in a summary at the top that takes focus. The checklist thanks page offers **Download the checklist (PDF)** when the hosted HTTPS link is configured. The link opens in a new tab and the page tells the visitor an advisor will follow up by email. Thanks pages show the brokerage disclosure when configured. The thanks page omits the submitted values.
+On a phone the form scrolls vertically. Input text is at least 16 pixels to prevent iOS from zooming. Errors appear below the affected fields and in a summary at the top that takes focus. The checklist thanks page offers **Download the checklist (PDF)** when the hosted HTTPS link is configured. The link opens in a new tab and the page tells the visitor an advisor will follow up by email. The checklist confirmation also offers **Request a Lease timeline audit** when the hub has an active audit link. Thanks pages show the brokerage disclosure when configured and omit submitted values.
 
 Error pages never name the database, Turnstile or the reason a submission matched. Every accepted submission gets the same thanks page for its offer.
 

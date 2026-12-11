@@ -31,6 +31,7 @@ const newLead = {
 };
 const knownContact = {
   ...submission,
+  timing: "twelve_to_24_months",
   id: id(702),
   received_at: "2027-01-13T18:04:00Z",
   outcome: "known_contact",
@@ -181,7 +182,8 @@ for (const theme of ["light", "dark"])
     await historyRows.last().getByText(earlierContact.phone, { exact: true }).waitFor();
     assert.equal(await historyRows.last().getByRole("button", { name: "Mark seen" }).count(), 0);
     await history.getByText("Harbor City", { exact: true }).first().waitFor();
-    await history.getByText("1–3 years", { exact: true }).first().waitFor();
+    await historyRows.first().getByText("12–24 months", { exact: true }).waitFor();
+    await organicRow.getByText("1–3 years", { exact: true }).waitFor();
     await history.getByText(submission.note, { exact: true }).first().waitFor();
     assert.equal(await history.getByText(submission.email, { exact: true }).count(), 1);
     assert.equal(await history.getByText(submission.phone, { exact: true }).count(), 0);
