@@ -1,0 +1,180 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { Hono } from "hono";
+import { LEAD_RADAR_INGEST_VERSION } from "../../shared/lead-management.ts";
+import { jobStamp, type NextSaveEnv } from "../next-door.ts";
+import { copyTest } from "../test-copy.ts";
+import { leadManagementJobs } from "./jobs.ts";
+
+const payload = {
+	schema_version: LEAD_RADAR_INGEST_VERSION,
+	run_key: "00000000-0000-4000-8000-000000002705",
+	source_id: "nppes-weekly",
+	started_at: "2026-12-11T10:00:00Z",
+	finished_at: "2026-12-11T10:10:00Z",
+	items: ["new", "dnc", "existing"].map((key) => ({
+		source_key: key,
+		source_row: { email: `${key}@example.test`, play_category: "associate" },
+		name: `Example ${key}`,
+		qualification: "Example provider",
+		estimated_lease_on: null,
+		lease_estimate_source: null,
+		signals: [
+			{
+				signal_kind: "provider_created",
+				signal_date: null,
+				summary: "Example capture",
+				source_url: null,
+				payload: {},
+			},
+		],
+	})),
+};
+
+test("lead radar jobs require their own job stamp", async () => {
+	const app = new Hono<NextSaveEnv>()
+		.use("*", jobStamp)
+		.route("/jobs", leadManagementJobs);
+	assert.equal(
+		(
+			await app.request(
+				"/jobs/lead-radar/sources",
+				{ headers: { "Engine-Job": "mail_capture" } },
+				{},
+			)
+		).status,
+		403,
+	);
+	assert.equal(
+		(
+			await app.request(
+				"/jobs/lead-outreach/due",
+				{ headers: { "Engine-Job": "lead_outreach" } },
+				{},
+			)
+		).status,
+		403,
+	);
+});
+
+test("ingest serializes replay, preserves decisions and provenance, and suppresses known contacts", async (t) => {
+	const database = copyTest();
+	t.after(database.cleanup);
+	await database.setup();
+	await database.db.query(`
+		set engine.job = 'lead_radar';
+		with contacts as (
+			insert into party (name, kind) values ('Example DNC', 'person'), ('Example Existing', 'person')
+			returning name, id
+		)
+		insert into party_email (party_id, address, label)
+		select id, case when name = 'Example DNC' then 'dnc@example.test' else 'existing@example.test' end, 'work' from contacts;
+		insert into do_not_contact (party_id, reason) select id, 'Example opt-out' from party where name = 'Example DNC';
+	`);
+	const app = new Hono<NextSaveEnv>()
+		.use("*", jobStamp)
+		.route("/jobs", leadManagementJobs);
+	const env = {
+		DATABASE_WRITER: { connectionString: database.connectionString },
+	};
+	const headers = {
+		"Engine-Job": "lead_radar",
+		"Content-Type": "application/json",
+	};
+	const post = (path: string, value: unknown) =>
+		app.request(
+			`/jobs/lead-radar/${path}`,
+			{ method: "POST", headers, body: JSON.stringify(value) },
+			env,
+		);
+	const get = (path: string) =>
+		app.request(`/jobs/lead-radar/${path}`, { headers }, env);
+
+	const done = await Promise.all([
+		post("ingest", payload),
+		post("ingest", payload),
+	]);
+	for (const result of done)
+		assert.equal(result.status, 200, await result.clone().text());
+	const receipts = await Promise.all(
+		done.map((result) =>
+			result.json<{
+				run_id: string;
+				replayed: boolean;
+				signals_added: number;
+			}>(),
+		),
+	);
+	assert.equal(receipts[0]?.run_id, receipts[1]?.run_id);
+	assert.deepEqual(receipts.map(({ replayed }) => replayed).sort(), [
+		false,
+		true,
+	]);
+	assert.equal(receipts[0]?.signals_added, 3);
+	assert.equal((await post("ingest", { ...payload, items: [] })).status, 409);
+	assert.deepEqual(
+		(
+			await database.db.query(
+				"select source_key, status, reason from candidate order by source_key",
+			)
+		).rows,
+		[
+			{ source_key: "dnc", status: "suppressed", reason: "do_not_contact" },
+			{
+				source_key: "existing",
+				status: "suppressed",
+				reason: "existing_party",
+			},
+			{ source_key: "new", status: "unreviewed", reason: null },
+		],
+	);
+
+	const candidates = await get("email-checks/pending?limit=50");
+	assert.deepEqual(await candidates.json(), { emails: ["new@example.test"] });
+	const checks = await post("email-checks", {
+		checks: [
+			{
+				email: "new@example.test",
+				status: "verified",
+				provider: "example",
+				checked_at: "2026-12-11T10:15:00Z",
+				mx_host: null,
+				reason: null,
+			},
+		],
+	});
+	assert.equal(checks.status, 200, await checks.clone().text());
+	assert.deepEqual(await (await get("email-checks/pending?limit=50")).json(), {
+		emails: [],
+	});
+
+	const refreshed = await post("ingest", {
+		...payload,
+		run_key: "00000000-0000-4000-8000-000000002706",
+		items: payload.items.map((item) => ({
+			...item,
+			name: "Example Refreshed",
+		})),
+	});
+	assert.equal(refreshed.status, 200, await refreshed.clone().text());
+	const { items_new, items_updated, signals_added } = await refreshed.json<{
+		items_new: number;
+		items_updated: number;
+		signals_added: number;
+	}>();
+	assert.deepEqual(
+		{ items_new, items_updated, signals_added },
+		{
+			items_new: 0,
+			items_updated: 1,
+			signals_added: 0,
+		},
+	);
+	const sources = await (await get("sources")).json<{
+		sources: { id: string; items_last_run: number }[];
+	}>();
+	assert.equal(
+		sources.sources.find(({ id }) => id === "nppes-weekly")?.items_last_run,
+		3,
+	);
+});
