@@ -480,9 +480,12 @@ async function seedLeadInquiries() {
 		insert into tracked_link (code, post_id, destination, offer, ad_id) values
 			('aud0001', '${organicPost}', 'https://go.example.test/inquire/aud0001', '${offer}', null),
 			('aud0002', '${post}', 'https://go.example.test/inquire/aud0002', '${offer}', '${ad}');
-		insert into marketing_inquiry (id, received_at, link_code, post_id, offer, name, email, practice_name, city, outcome, party_id) values
-			('${older}', '2027-01-11T15:04:00Z', 'aud0001', '${organicPost}', '${offer}', 'Example Prospect', 'lead@example.test', 'Oak Dental', 'Harbor City', 'known_contact', '${copied}'),
-			('${latest}', '${receivedAt}', 'aud0002', '${post}', '${offer}', 'Example Prospect', 'lead@example.test', 'Oak Dental', 'Harbor City', 'known_contact', '${copied}');
+		insert into marketing_inquiry (id, received_at, link_code, post_id, offer, name, email, practice_name, city,
+			practice_type, heard_about, brief_opt_in, sms_opt_in, sms_opt_in_at, sms_opt_in_route, sms_consent_version, outcome, party_id) values
+			('${older}', '2027-01-11T15:04:00Z', 'aud0001', '${organicPost}', '${offer}', 'Example Prospect', 'lead@example.test', 'Oak Dental', 'Harbor City',
+				null, null, default, default, null, null, null, 'known_contact', '${copied}'),
+			('${latest}', '${receivedAt}', 'aud0002', '${post}', '${offer}', 'Example Prospect', 'lead@example.test', 'Oak Dental', 'Harbor City',
+				'dental', 'A colleague shared the link.', true, true, '${receivedAt}', '/inquire/aud0002', 'v1', 'known_contact', '${copied}');
 		insert into marketing_inquiry_seen (inquiry_id, seen_by_user_id) values ('${latest}', '${partner}');
 		commit;
 	`);
@@ -529,6 +532,10 @@ test("the board and detail show the latest inquiry and track older unseen inquir
 			id: latest,
 			seen: true,
 			received_at: receivedAt,
+			practice_type: "dental",
+			heard_about: "A colleague shared the link.",
+			brief_opt_in: true,
+			sms_opt_in: true,
 			source: {
 				post_id: post,
 				post_name: null,
@@ -542,6 +549,10 @@ test("the board and detail show the latest inquiry and track older unseen inquir
 			id: older,
 			seen: false,
 			received_at: "2027-01-11T15:04:00+00:00",
+			practice_type: null,
+			heard_about: null,
+			brief_opt_in: false,
+			sms_opt_in: false,
 			source: {
 				post_id: organicPost,
 				post_name: "Harbor City lease planning",

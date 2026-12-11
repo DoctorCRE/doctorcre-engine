@@ -54,7 +54,7 @@ An existing lead that sends another inquiry (`known_contact`) gets the same mark
 
 ## Lead drawer
 
-An **Inquiries** section above recent evidence lists each inquiry, newest first: received time (Central), offer label, Paid or Organic with the post or ad name, then practice name, city, lease timing and note as the prospect wrote them. Email and phone appear in the drawer's existing contact block; for a `known_contact` the inquiry's email or phone is shown under the inquiry when it differs from the saved one, so the partner can add it with the pin's contact tools. **Mark seen** sits on each unseen inquiry.
+An **Inquiries** section above recent evidence lists each inquiry, newest first: received time (Central), offer label, Paid or Organic with the post or ad name, then practice name, city, lease timing and note as the prospect wrote them. Both this section and the unseen **Inquiries** pane show the practice type and **How they found us** when provided. **Quarterly brief** and **Text messages** each show **Opted in** when the prospect gave that consent. Email and phone appear in the drawer's existing contact block; for a `known_contact` the inquiry's email or phone is shown under the inquiry when it differs from the saved one, so the partner can add it with the pin's contact tools. **Mark seen** sits on each unseen inquiry.
 
 ## Inquiries pane
 
