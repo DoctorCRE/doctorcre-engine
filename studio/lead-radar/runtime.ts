@@ -2,16 +2,15 @@ import { randomUUID } from "node:crypto";
 import { resolveMx as dnsResolveMx } from "node:dns/promises";
 import { readFile } from "node:fs/promises";
 import { setTimeout } from "node:timers/promises";
+import { parseCoStar } from "../../shared/costar-csv.ts";
+import { parseFlDohLicenses } from "../../shared/fl-doh-csv.ts";
 import {
 	LEAD_RADAR_BATCH_LIMIT,
 	LEAD_RADAR_INGEST_VERSION,
 } from "../../shared/lead-management.ts";
-import {
-	COSTAR_SOURCE_ID,
-	type LeadRadarItem,
-	readCostarCsv,
-} from "./costar-csv.ts";
+import type { LeadRadarItem } from "../../shared/lead-management-wire.ts";
 import { type LeadRadarClient, leadRadarClient } from "./engine-client.ts";
+import { runEnrichContacts } from "./enrich-contact.ts";
 import {
 	cmsUrl,
 	NPPES_INDEX_URL,
@@ -19,14 +18,20 @@ import {
 	readNppesZip,
 	selectWeeklyFile,
 } from "./nppes.ts";
+import { PECOS_SOURCE_ID, runPecosQuarterly } from "./pecos.ts";
+import { runSunbizDaily, SUNBIZ_SOURCE_ID } from "./sunbiz.ts";
 import {
 	type EmailCheck,
+	HttpApiVerifier,
+	LocalMxVerifier,
 	type ResolveMx,
 	verifierFromEnv,
 } from "./verify-email.ts";
 
 const NPPES_ZIP_MAX = 256 * 2 ** 20;
 const EMAIL_PASS_LIMIT = 500;
+const COSTAR_SOURCE_ID = "costar-lease-csv";
+const FL_DOH_SOURCE_ID = "fl-doh-licensure";
 
 type Runtime = {
 	env: Record<string, string | undefined>;
@@ -99,7 +104,7 @@ export async function runCostarImport({
 }: Runtime & { csv: string }) {
 	const started_at = new Date(now()).toISOString();
 	const engine = leadRadarClient(env, fetcher, sleep);
-	const { items, skipped } = readCostarCsv(csv, new Date(now()));
+	const { items, skipped } = parseCoStar(csv, new Date(started_at));
 	const receipts = await ingestAll(
 		engine,
 		COSTAR_SOURCE_ID,
@@ -110,16 +115,46 @@ export async function runCostarImport({
 	return { receipts, skipped };
 }
 
+export async function runFlDohImport({
+	env,
+	csv,
+	fetcher = fetch,
+	now = Date.now,
+	sleep = setTimeout,
+}: Runtime & { csv: string }) {
+	const started_at = new Date(now()).toISOString();
+	const { items, read, kept, skipped } = parseFlDohLicenses(
+		csv,
+		new Date(started_at),
+	);
+	const runs = items.length
+		? await ingestAll(
+				leadRadarClient(env, fetcher, sleep),
+				FL_DOH_SOURCE_ID,
+				items,
+				started_at,
+				now,
+			)
+		: [];
+	return { runs, read, kept, skipped };
+}
+
 export async function runVerifyEmails({
 	env,
 	fetcher = fetch,
 	now = Date.now,
 	sleep = setTimeout,
 	resolveMx = dnsResolveMx,
-}: Runtime & { resolveMx?: ResolveMx }) {
+	upgrade = false,
+}: Runtime & { resolveMx?: ResolveMx; upgrade?: boolean }) {
 	const engine = leadRadarClient(env, fetcher, sleep);
-	const verifier = verifierFromEnv(env, { fetcher, resolveMx, now });
-	const emails = await engine.pendingEmails(EMAIL_PASS_LIMIT);
+	const verifier = upgrade
+		? verifierFromEnv(env, { fetcher, resolveMx, now })
+		: new LocalMxVerifier(resolveMx, now);
+	if (upgrade && !(verifier instanceof HttpApiVerifier)) return null;
+	const emails = upgrade
+		? await engine.enrolledEmails()
+		: await engine.pendingEmails(EMAIL_PASS_LIMIT);
 	const checks: EmailCheck[] = [];
 	for (const email of emails) {
 		const check = await verifier.verify(email);
@@ -133,21 +168,99 @@ export async function runVerifyEmails({
 	};
 }
 
+async function collectPecos({
+	env,
+	fetcher = fetch,
+	now = Date.now,
+	sleep = setTimeout,
+}: Runtime) {
+	const engine = leadRadarClient(env, fetcher, sleep);
+	const startedAt = new Date(now()).toISOString();
+	return runPecosQuarterly({
+		fetcher,
+		lastOkAt: await engine.lastOkAt(PECOS_SOURCE_ID),
+		ingest: (items) =>
+			ingestAll(engine, PECOS_SOURCE_ID, items, startedAt, now),
+	});
+}
+
+async function collectSunbiz({
+	env,
+	fetcher = fetch,
+	now = Date.now,
+	sleep = setTimeout,
+}: Runtime) {
+	const engine = leadRadarClient(env, fetcher, sleep);
+	const startedAt = now();
+	return runSunbizDaily({
+		env,
+		now: startedAt,
+		lastOkAt: await engine.lastOkAt(SUNBIZ_SOURCE_ID),
+		ingest: (items) =>
+			ingestAll(
+				engine,
+				SUNBIZ_SOURCE_ID,
+				items,
+				new Date(startedAt).toISOString(),
+				now,
+			),
+	});
+}
+
+async function collectContacts({
+	env,
+	fetcher = fetch,
+	now = Date.now,
+	sleep = setTimeout,
+}: Runtime) {
+	return runEnrichContacts({
+		engine: leadRadarClient(env, fetcher, sleep),
+		verifier: verifierFromEnv({}, { fetcher, resolveMx: dnsResolveMx, now }),
+	});
+}
+
+const print = (value: unknown) =>
+	process.stdout.write(`${JSON.stringify(value)}\n`);
+
+async function runScheduled(jobs: Record<string, () => Promise<unknown>>) {
+	const failures: Error[] = [];
+	for (const [name, run] of Object.entries(jobs)) {
+		try {
+			const result = await run();
+			if (result !== null) print({ [name]: result });
+		} catch (error) {
+			failures.push(new Error(`${name} failed`, { cause: error }));
+		}
+	}
+	if (failures.length)
+		throw new AggregateError(failures, "Lead Radar jobs failed");
+}
+
 async function main() {
 	const [command, file] = process.argv.slice(2);
 	const env = process.env;
-	const print = (value: unknown) =>
-		process.stdout.write(`${JSON.stringify(value)}\n`);
 	if (command === "weekly") {
-		print(await runNppesWeekly({ env }));
-		print(await runVerifyEmails({ env }));
+		await runScheduled({
+			nppes: () => runNppesWeekly({ env }),
+			pecos: () => collectPecos({ env }),
+			email_checks: () => runVerifyEmails({ env }),
+		});
+	} else if (command === "daily") {
+		await runScheduled({
+			sunbiz: () => collectSunbiz({ env }),
+			contacts: () => collectContacts({ env }),
+			email_checks: () => runVerifyEmails({ env }),
+			enrolled_email_checks: () => runVerifyEmails({ env, upgrade: true }),
+		});
 	} else if (command === "import-costar" && file) {
 		print(await runCostarImport({ env, csv: await readFile(file, "utf8") }));
+	} else if (command === "import-fl-doh" && file) {
+		print(await runFlDohImport({ env, csv: await readFile(file, "utf8") }));
 	} else if (command === "verify-emails") {
 		print(await runVerifyEmails({ env }));
 	} else {
 		throw new Error(
-			"Usage: runtime.ts weekly | import-costar <file.csv> | verify-emails",
+			"Usage: runtime.ts weekly | daily | import-costar <file.csv> | import-fl-doh <file> | verify-emails",
 		);
 	}
 }
