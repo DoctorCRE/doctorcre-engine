@@ -40,6 +40,86 @@ const itemIds = (checklist: ReturnType<typeof checklistOf>) =>
 		checklist.phases.map((p) => [p.id, p.items.map((i) => i.id)]),
 	);
 
+test("workflow checklist items show recorded results and all matching evidence", () => {
+	const result = {
+		result_summary: "Intake confirmed",
+		result_detail: "Checked the intake with the practice.",
+		result_by: "example-partner",
+		result_at: "2030-06-10T15:00:00Z",
+	};
+	const sharedStep = {
+		phase: "research",
+		completion_mode: "evidence",
+		track: "main",
+		notes: null,
+		skipped: false,
+		skip_reason: null,
+		finished_on: null,
+		settled: false,
+		skip_by: null,
+		checked_by: null,
+		legacy_attestation: false,
+	} as const;
+	const evidence = [
+		{
+			source_kind: "call_report",
+			source_id: "example-call",
+			occurred_on: "2030-06-10",
+			detail: "Intake call recorded",
+		},
+		{
+			source_kind: "call_report",
+			source_id: "example-follow-up",
+			occurred_on: null,
+			detail: "Intake follow-up recorded",
+		},
+	] as const;
+	const { phases } = checklistOf(
+		facts({
+			workflow: {
+				id: "example-workflow",
+				version: 1,
+				state: "current",
+				selector: "standard",
+				deal_kind: "lease",
+				forecast_kind: "lease",
+				steps: [
+					{
+						...sharedStep,
+						todo_key: "requirements",
+						position: 1,
+						label: "Intake",
+						...result,
+					},
+					{
+						...sharedStep,
+						todo_key: "representation",
+						position: 2,
+						label: "Agreement",
+					},
+				],
+			},
+			stepEvidence: [
+				...evidence.map((row) => ({ todo_key: "requirements", ...row })),
+				{ todo_key: "tour_notes", ...evidence[0] },
+			],
+		}),
+	);
+	const items = phases.find(({ id }) => id === "research")?.items;
+	assert.partialDeepStrictEqual(items?.[0], {
+		...result,
+		evidence_ref: "Intake call recorded",
+	});
+	assert.deepEqual(items?.[0]?.evidence_items, evidence);
+	assert.partialDeepStrictEqual(items?.[1], {
+		result_summary: null,
+		result_detail: null,
+		result_by: null,
+		result_at: null,
+		evidence_items: [],
+	});
+});
+
 test("the deal type picks the items each phase lists", () => {
 	const checklist = checklistOf(facts());
 	assert.deepEqual(

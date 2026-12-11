@@ -311,7 +311,8 @@ before(async () => {
 			next.guard_deal_target_town(), next.merge_deal_town_agent(),
 			next.merge_lender_term_program(), next.settle_workflow_proposal(),
 			next.confirm_deal_town(uuid, uuid, uuid, text, next.county_fips, date, timestamptz, text, text, uuid, jsonb),
-			next.reopen_deal_todo(uuid, text), next.write_deal_todo_skip(uuid, text, text) cascade;
+			next.reopen_deal_todo(uuid, text), next.write_deal_todo_skip(uuid, text, text),
+			next.write_deal_todo_result(uuid, text, text, text) cascade;
 		alter table next.deal drop column market_city cascade;
 		alter table next.market_city drop column retired_on cascade;
 		drop policy home_mark_knowledge_owner on next.home_mark;

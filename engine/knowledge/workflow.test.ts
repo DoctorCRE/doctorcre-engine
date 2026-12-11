@@ -29,6 +29,7 @@ const refusalDeal = id(4);
 const guidance = id(5);
 const fallbackDeal = id(6);
 const skippedDeal = id(7);
+const resultsDeal = id(8);
 const overridePath = "/knowledge/workflow-overrides";
 
 let lease: string;
@@ -72,7 +73,8 @@ before(async () => {
 		insert into deal (id, name, kind, owner_user_id) values
 			('${progressDeal}', 'Example progress', 'lease', '${joe}'),
 			('${refusalDeal}', 'Example refusal', 'lease', '${joe}'),
-			('${fallbackDeal}', 'Example fallback', 'build_to_suit', '${joe}');
+			('${fallbackDeal}', 'Example fallback', 'build_to_suit', '${joe}'),
+			('${resultsDeal}', 'Example results', 'lease', '${joe}');
 		insert into deal_party (deal_id, party_id, role) values
 			('${progressDeal}', '${client}', 'client');
 		set engine.job = '';
@@ -470,4 +472,271 @@ test("the Plan still shows the eleven fallback to-dos without an approved workfl
 			.length,
 		11,
 	);
+});
+
+async function resultStep(todo: string) {
+	const {
+		rows: [row],
+	} = await db.query<{ step: Record<string, unknown> }>(
+		`select step from jsonb_array_elements(workflow_plan_for_deal($1) -> 'steps') step
+		where step ->> 'todo_key' = $2`,
+		[resultsDeal, todo],
+	);
+	assert.ok(row);
+	return row.step;
+}
+
+test("partners save, patch and clear a workflow result without changing task progress", async () => {
+	const todo = "representation";
+	const path = todoPath(resultsDeal, todo, "result");
+	const summary = "Agreement reviewed";
+	const detail =
+		"Compared the signed agreement with the agreed terms.\nAll terms matched.";
+	const response = await request(partner, `/api/engine${path}`, {
+		method: "POST",
+		body: JSON.stringify({
+			idempotency_key: randomUUID(),
+			result_summary: summary,
+			result_detail: detail,
+		}),
+	});
+	assert.equal(response.status, 200);
+	assert.partialDeepStrictEqual(await resultStep(todo), {
+		result_summary: summary,
+		result_detail: detail,
+		result_by: partner.user,
+		finished_on: null,
+	});
+	const resultAt = (await resultStep(todo)).result_at;
+	assert.ok(
+		typeof resultAt === "string" && Number.isFinite(Date.parse(resultAt)),
+	);
+
+	await db.query(
+		"update deal_todo_progress set settled = true where deal_id = $1 and todo_key = $2",
+		[resultsDeal, todo],
+	);
+	assert.equal(
+		(
+			await save(todoPath(resultsDeal, todo, "skip"), {
+				reason: "Example waiver",
+			})
+		).status,
+		200,
+	);
+	assert.partialDeepStrictEqual(await resultStep(todo), {
+		result_at: resultAt,
+	});
+	assert.equal(
+		(await save(path, { result_summary: "Agreement verified" })).status,
+		200,
+	);
+	assert.partialDeepStrictEqual(await resultStep(todo), {
+		result_summary: "Agreement verified",
+		result_detail: detail,
+		skip_reason: "Example waiver",
+		settled: true,
+	});
+	assert.equal((await save(todoPath(resultsDeal, todo, "reopen"))).status, 200);
+	assert.partialDeepStrictEqual(await resultStep(todo), {
+		result_summary: "Agreement verified",
+		result_detail: detail,
+		skip_reason: null,
+	});
+
+	const concurrent = await Promise.all([
+		save(path, { result_summary: "Agreement checked" }),
+		save(path, { result_detail: "Checked the signature page." }),
+	]);
+	assert.deepEqual(
+		concurrent.map(({ status }) => status),
+		[200, 200],
+	);
+	assert.partialDeepStrictEqual(await resultStep(todo), {
+		result_summary: "Agreement checked",
+		result_detail: "Checked the signature page.",
+	});
+	assert.equal((await save(path, { result_summary: null })).status, 200);
+	assert.partialDeepStrictEqual(await resultStep(todo), {
+		result_summary: null,
+		result_detail: "Checked the signature page.",
+	});
+	assert.equal((await save(path, { result_detail: null })).status, 200);
+	assert.partialDeepStrictEqual(await resultStep(todo), {
+		result_summary: null,
+		result_detail: null,
+		result_by: null,
+		result_at: null,
+	});
+	const { rows } = await db.query<{ actions: string[] }>(
+		`select array_agg(event ->> 'action') as actions from jsonb_array_elements(deal_todo_history($1)) event
+		where event ->> 'todo_key' = $2`,
+		[resultsDeal, todo],
+	);
+	assert.deepEqual(rows, [{ actions: ["reopened", "skipped"] }]);
+});
+
+test("the workflow result door refuses empty, blank, job and inapplicable writes", async () => {
+	const path = todoPath(resultsDeal, "representation", "result");
+	assert.equal((await save(path)).status, 400);
+	assert.equal((await save(path, { result_detail: " \t\n" })).status, 400);
+	assert.equal(
+		(
+			await save(
+				path,
+				{ result_summary: "Reviewed" },
+				{ job: "agent", for_user: partner.user },
+			)
+		).status,
+		403,
+	);
+	assert.equal(
+		(
+			await save(todoPath(resultsDeal, "example_readiness", "result"), {
+				result_summary: "Reviewed",
+			})
+		).status,
+		422,
+	);
+});
+
+test("completion can save a result in the same save and can still omit it", async () => {
+	const todo = "move_in";
+	const step = { workflow_id: lease, version: 2 };
+	const path = todoPath(resultsDeal, todo, "complete");
+	assert.equal(
+		(await save(path, { ...step, result_detail: " \t" })).status,
+		400,
+	);
+	await db.query(`alter table deal_todo_progress add constraint example_result_refusal
+		check (result_summary <> 'Example refused result')`);
+	try {
+		assert.equal(
+			(await save(path, { ...step, result_summary: "Example refused result" }))
+				.status,
+			422,
+		);
+	} finally {
+		await db.query(
+			"alter table deal_todo_progress drop constraint example_result_refusal",
+		);
+	}
+	assert.partialDeepStrictEqual(await resultStep(todo), { finished_on: null });
+	const body = {
+		...step,
+		result_summary: "Move-in confirmed",
+		result_detail: "Verified access.",
+	};
+	assert.equal((await save(path, body)).status, 200);
+	const completed = await resultStep(todo);
+	assert.ok(typeof completed.finished_on === "string");
+	assert.partialDeepStrictEqual(completed, {
+		result_summary: body.result_summary,
+		result_detail: body.result_detail,
+		result_by: partner.user,
+		checked_by: partner.user,
+	});
+	assert.equal(
+		(
+			await save(todoPath(resultsDeal, todo, "result"), {
+				result_summary: "Access confirmed",
+			})
+		).status,
+		200,
+	);
+	assert.partialDeepStrictEqual(await resultStep(todo), {
+		finished_on: completed.finished_on,
+		result_summary: "Access confirmed",
+		result_detail: body.result_detail,
+	});
+	assert.equal((await save(todoPath(resultsDeal, todo, "reopen"))).status, 200);
+	assert.equal(
+		(await save(path, { ...step, result_detail: "Rechecked access." })).status,
+		200,
+	);
+	assert.partialDeepStrictEqual(await resultStep(todo), {
+		result_summary: "Access confirmed",
+		result_detail: "Rechecked access.",
+	});
+	assert.equal((await complete(resultsDeal, "executed_comp", 2)).status, 200);
+	assert.partialDeepStrictEqual(await resultStep("executed_comp"), {
+		result_summary: null,
+		result_detail: null,
+	});
+});
+
+test("the database validates results and exposes them only to a direct partner", async () => {
+	const todo = "market_survey";
+	const write = (summary: string, detail: string) =>
+		db.query("select write_deal_todo_result($1, $2, $3, $4)", [
+			resultsDeal,
+			todo,
+			summary,
+			detail,
+		]);
+	await assert.rejects(write(" \t\n", "Compared listings."), { code: "23514" });
+	await assert.rejects(write("Survey complete", " \t\n"), { code: "23514" });
+	await write("Survey complete", "Compared listings.");
+	assert.partialDeepStrictEqual(await resultStep(todo), {
+		result_summary: "Survey complete",
+		result_detail: "Compared listings.",
+		result_by: partner.user,
+	});
+	await db.query("begin");
+	try {
+		await db.query(
+			"set local role engine_reader; set local engine.user_id = ''; set local engine.job = 'workflow_suggestions'",
+		);
+		assert.partialDeepStrictEqual(await resultStep(todo), {
+			result_summary: null,
+			result_detail: null,
+			result_by: null,
+			result_at: null,
+		});
+		await assert.rejects(write("Not permitted", "Not permitted."), {
+			code: "42501",
+		});
+	} finally {
+		await db.query("rollback");
+	}
+	await db.query("begin");
+	try {
+		await db.query(
+			"set local role engine; set local engine.job = 'workflow_suggestions'",
+		);
+		await assert.rejects(write("Not permitted", "Not permitted."), {
+			code: "23514",
+		});
+	} finally {
+		await db.query("rollback");
+	}
+});
+
+test("the result migration adds the columns to an existing workflow and can run twice", async () => {
+	const migration = (await readSchema("add-deal-todo-results.sql")).replace(
+		/^begin;$|^commit;$/gm,
+		"",
+	);
+	await db.query("begin");
+	try {
+		await db.query(`
+			create or replace function workflow_plan_for_deal(wanted_deal uuid) returns jsonb
+				language sql stable security definer return null::jsonb;
+			drop function write_deal_todo_result(uuid, text, text, text);
+			alter table deal_todo_progress drop column result_summary, drop column result_detail;
+		`);
+		await db.query(migration);
+		await db.query(
+			"select write_deal_todo_result($1, 'requirements', 'Intake reviewed', 'Checked all fields.')",
+			[resultsDeal],
+		);
+		await db.query(migration);
+		assert.partialDeepStrictEqual(await resultStep("requirements"), {
+			result_summary: "Intake reviewed",
+			result_detail: "Checked all fields.",
+			result_by: partner.user,
+		});
+	} finally {
+		await db.query("rollback");
+	}
 });
