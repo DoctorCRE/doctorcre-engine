@@ -696,7 +696,7 @@ function foldedDateMarks(
       center,
       tone: rowMeta(row, now).tone,
       state: row.state,
-      label: center + GROUP_LABEL_OFFSET + measure(row.name) + 6 <= limit,
+      label: center + GROUP_LABEL_OFFSET + measure(row.name) + 10 <= limit,
     };
   });
 }
@@ -1118,7 +1118,13 @@ export function Timeline({
   focus,
 }: TimelineViewProps) {
   // middle is the day to centre after a zoom change; null puts today a third of the way in.
-  const [view, setView] = useState<{ zoom: Zoom; middle: number | null }>({ zoom: "week", middle: null });
+  const [view, setView] = useState<{ zoom: Zoom; middle: number | null }>(() => ({
+    zoom:
+      board && matchMedia("(max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px)").matches
+        ? "month"
+        : "week",
+    middle: null,
+  }));
   const [folds, setFolds] = phaseFolds;
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const rootRef = useRef<HTMLElement>(null);

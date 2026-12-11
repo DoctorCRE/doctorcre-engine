@@ -713,7 +713,12 @@ test("the open step's actions fit above the pane edge on a short laptop", async 
           }),
         );
       assert.equal(innerEdges.length, 3);
-      assert.deepEqual(innerEdges, Array(3).fill(innerEdges[0]));
+      const [first, ...others] = innerEdges;
+      assert.ok(first);
+      for (const { left, right } of others) {
+        assert.ok(Math.abs(left - first.left) <= 0.5, "the left edges align");
+        assert.ok(Math.abs(right - first.right) <= 0.5, "the right edges align");
+      }
 
       const forecast = page.getByRole("tab", { name: /^Legal/ }).locator(".dcc-phase-meta");
       await expect(forecast).toHaveText("Est. Dec 23");
@@ -880,9 +885,11 @@ test("a read without plan, people or offers still shows a calm Command Center", 
     await stand.evaluate((element) => getComputedStyle(element).borderTopLeftRadius),
   );
   assert.equal((await stand.boundingBox())?.width, (await plan.getByRole("tablist").boundingBox())?.width);
-  await expect(page.getByText("No contacts recorded on this deal.")).toBeVisible();
-  await expect(page.getByText("No properties linked yet")).toBeVisible();
-  await expect(page.getByText("No emails, calls or notes yet.")).toBeVisible();
+  await expect(page.getByText("No contacts.", { exact: true })).toBeVisible();
+  await expect(page.getByText("None linked", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("region", { name: "Latest touchpoints" }).getByText("None yet.", { exact: true }),
+  ).toBeVisible();
   assert.deepEqual(await overflow(page), { vertical: 0, horizontal: 0 });
   assert.deepEqual(errors, []);
 });

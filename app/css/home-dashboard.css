@@ -108,6 +108,10 @@ summary.home-group-heading { cursor: pointer; }
 .home-move-record { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .home-move-due { margin-inline-start: auto; white-space: nowrap; }
 .home-move-due.urgent, .home-focus-host .v2-pane-facts dd[data-tone="danger"] { color: var(--danger-ink); }
+:is(.home-move-due.urgent, .home-focus-host .v2-pane-facts dd[data-tone="danger"])::before {
+  content: ""; display: inline-block; inline-size: 8px; block-size: 8px; margin-inline-end: 6px; vertical-align: middle;
+  background-color: var(--danger); clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+}
 .home-v2 [data-inbox-row] { overflow: clip; }
 
 .home-schedule { display: block; }

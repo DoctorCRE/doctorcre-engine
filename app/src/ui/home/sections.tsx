@@ -24,7 +24,7 @@ export function lateDays(due: string | null, today: string) {
 }
 
 export function completionLabel(item: InboxItem) {
-  if (!item.completed_at) return "Done, time not recorded";
+  if (!item.completed_at) return "Done, no time";
   const label = item.engine_marks && item.kind_label === "Reply draft" ? "Sent" : "Done";
   return `${label} ${completionFormat.format(new Date(item.completed_at))}`;
 }
@@ -274,13 +274,13 @@ export function CardTile<Item extends InboxItem>({
         : shown.map(row)}
       {folded.length > 0 &&
         (unfolded || folded.some(kept) ? (
-          <section aria-label="More than two weeks late">
-            <h3 className="home-group home-late">More than two weeks late</h3>
+          <section aria-label="15+ days late">
+            <h3 className="home-group home-late">15+ days late</h3>
             {folded.map(row)}
           </section>
         ) : (
           <button type="button" className="home-fold" onClick={() => setUnfolded(true)}>
-            {folded.length} more than two weeks late
+            {folded.length} more 15+ days late
           </button>
         ))}
       {expanded ? after : after.slice(0, Math.max(0, preview - live))}

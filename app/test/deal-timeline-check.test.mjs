@@ -541,7 +541,7 @@ test('refreshing Activity keeps an empty chosen filter and shows its empty line'
   assert.ok([...doc.querySelectorAll('[data-activity-group]')].every(group => group.hidden));
   const empty = doc.querySelector('.activity-empty');
   assert.equal(empty.hidden, false);
-  assert.equal(empty.textContent, 'No documents.');
+  assert.equal(empty.textContent, 'No files.');
 
   const emailsOnly = renderDealActivity(detail, { now: activityNow, filter: 'emails', ports: activityPorts });
   const emailsDoc = new JSDOM(emailsOnly.html).window.document;

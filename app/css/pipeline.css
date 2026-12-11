@@ -55,6 +55,9 @@ body.has-app-layout .pipeline-layout { display: flex; flex: 1; align-items: stre
 .v2-lane-heading > button > span:first-child { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .kanban-card.v2-card { display: block; flex: none; padding: var(--space-2); border: 0; border-radius: var(--radius-2); background-color: var(--bg-raised); cursor: pointer; }
 .kanban-card.v2-card:not(:hover, :active, .is-selected) { box-shadow: inset 0 0 0 1px var(--card-edge); }
+@media (min-width: 761px) {
+  .kanban-card.v2-card.is-selected { box-shadow: inset 0 0 0 1.5px var(--ring-on-state), inset 0 0 0 99px var(--selected); }
+}
 .kanban-card.v2-card:is([data-lifted="true"], [data-pending="true"])::before, .kanban-card.v2-card[data-pending="true"]::after { content: none; }
 .kanban-card[data-pending="true"] .v2-card-title { color: var(--fg-2); }
 .deal-card-heading { margin: 0; font-size: var(--font-size-body); font-weight: var(--font-weight-medium); }
@@ -451,7 +454,7 @@ button.client-portal-link:disabled { cursor: wait; }
 #detailUpdateStatus { overflow-wrap: anywhere; scroll-margin-bottom: 10rem; }
 
 @keyframes deal-workspace-enter {
-  from { opacity: 0; }
+  from { opacity: .6; }
   to { opacity: 1; }
 }
 .deal-workspace { width: 100%; max-width: none; min-width: 0; overflow-wrap: anywhere; }

@@ -188,6 +188,7 @@ select[data-review-deal]:disabled { border-color: var(--line-2); color: var(--fg
 .app-walkthrough { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; position: fixed; z-index: 1300; right: var(--space-4); width: min(360px, calc(100vw - 32px)); max-height: calc(100dvh - 160px); overflow-y: auto; box-sizing: border-box; padding: var(--space-4); border: var(--hairline-width) solid var(--hairline-strong); border-radius: var(--radius-3); background: var(--surface-2); color: var(--fg); box-shadow: var(--shadow-overlay); font-family: var(--font-text); }
 .app-walkthrough[data-position=top] { top: var(--space-4); bottom: auto; }
 .app-walkthrough[data-position=beside] { top: var(--walkthrough-top); left: calc(var(--layout-rail) + var(--space-3)); right: auto; bottom: auto; }
+body:has(.app-shell-account-menu .app-walkthrough-target) .app-walkthrough[data-position=beside] { left: calc(max(var(--layout-rail), 248px + var(--space-2)) + var(--space-3)); }
 body.has-app-layout:has(> .app-walkthrough[data-position=beside]) { padding-left: calc(var(--layout-rail) + 360px + 2 * var(--space-3)) !important; }
 body.has-app-layout:has(> .app-walkthrough[data-position=top]) { padding-top: calc(var(--walkthrough-room) + 2 * var(--space-4)) !important; }
 body.has-app-layout:has(> .app-walkthrough[data-position=bottom]) { padding-bottom: calc(var(--layout-bottom) + var(--walkthrough-room) + 2 * var(--space-4)) !important; }
@@ -411,8 +412,10 @@ body.has-app-layout, html[data-first-paint] body {
 .app-shell-nav-row[aria-current="page"] { background-color: var(--selected); box-shadow: inset 0 0 0 1px var(--ring-on-state); color: var(--fg-1); --fg-3: var(--fg-2); }
 .app-shell-avatar { position: relative; justify-content: flex-start; padding-inline: var(--space-2); inline-size: 100%; min-block-size: max(36px, var(--touch)); }
 .app-shell-avatar > svg { margin-inline-start: auto; }
+@keyframes app-shell-menu-rise { from { transform: translateY(var(--menu-rise)); } }
 /* Anchored above the account row, inside the sidebar edge. */
 .app-shell-account-menu {
+  --menu-rise: 4px;
   position: fixed;
   inset: auto auto calc(var(--space-2) + max(36px, var(--touch)) + var(--space-1)) var(--space-2);
   display: grid;
@@ -421,7 +424,7 @@ body.has-app-layout, html[data-first-paint] body {
   max-inline-size: calc(100vw - var(--space-4));
   gap: 2px;
   box-sizing: border-box;
-  transform-origin: bottom left;
+  animation: app-shell-menu-rise var(--duration-menu) var(--ease-out), v2-fade var(--duration-fade) linear;
 }
 .app-shell-account-menu[hidden], .app-shell-account-menu [hidden] { display: none; }
 .app-shell-account-menu strong, .app-shell-account-menu p, .app-shell-account-menu h3 { margin: 0; padding: var(--space-2); }
@@ -662,7 +665,7 @@ body.has-app-layout:has(.toast) .receipt-dock { display: none; }
     padding: 0;
   }
   .app-shell-header :is(.app-shell-search-label, kbd, .app-shell-account-name, .app-shell-avatar > svg) { display: none; }
-  .app-shell-account-menu { inset: 52px var(--space-2) auto auto; inline-size: min(260px, calc(100vw - var(--space-4))); transform-origin: top right; }
+  .app-shell-account-menu { --menu-rise: -4px; inset: 52px var(--space-2) auto auto; inline-size: min(260px, calc(100vw - var(--space-4))); }
   .app-phone-navigation {
     display: grid;
     grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -728,7 +731,12 @@ body.has-app-layout:has(.toast) .receipt-dock { display: none; }
   }
   /* A screen's header add takes the place of the shell add on phones. */
   body:is(.dealroom-page:not(.workspace-open), .leads-body, :has(.doc-chat-page), :has(#appActionsSlot [data-primary-add]:not([hidden]))) .app-shell-tools .quick-add-trigger { display: none; }
-  body:is(.dealroom-page:not(.workspace-open), .leads-body, :has(.doc-chat-page), :has(#appActionsSlot [data-primary-add]:not([hidden]))) #appTopbar { --topbar-reserve: 92px; }
+  body:is(.dealroom-page:not(.workspace-open), .leads-body) :is(#addDealOpen, #addLead) {
+    position: fixed; inset: 4px 48px auto auto; z-index: var(--z-sticky);
+    inline-size: 44px; min-block-size: 44px; padding: 0; justify-content: center; font-size: 0;
+  }
+  body:is(.dealroom-page:not(.workspace-open), .leads-body) .app-shell-tools { inset-inline-end: 92px; }
+  body:is(:has(.doc-chat-page), :has(#appActionsSlot [data-primary-add]:not([hidden]))) #appTopbar { --topbar-reserve: 92px; }
   .app-layout-topbar #appActionsSlot:empty { display: none; }
   .app-layout-main { padding: var(--space-3); }
   .app-layout-tabs, .app-layout-tools { max-block-size: 44px; flex-wrap: nowrap; }
@@ -743,9 +751,11 @@ body.has-app-layout:has(.toast) .receipt-dock { display: none; }
 }
 
 :root[data-motion="reduced"] { scroll-behavior: auto; }
+:root[data-motion="reduced"] .app-shell-account-menu { animation: v2-fade var(--duration-fade) linear !important; }
 :root[data-motion="reduced"] :is(.skeleton-line, .receipt, .app-walkthrough-target, #askDocLink.app-walkthrough-target) { animation: none; }
 @media (prefers-reduced-motion: reduce) {
   :root { scroll-behavior: auto; }
+  .app-shell-account-menu { animation: v2-fade var(--duration-fade) linear !important; }
   :is(.skeleton-line, .receipt, .app-walkthrough-target, #askDocLink.app-walkthrough-target) { animation: none; }
 }
 

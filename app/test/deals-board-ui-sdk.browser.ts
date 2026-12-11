@@ -230,9 +230,10 @@ test("the Deals band matches v2 tokens, navigates by keyboard, avoids overlap, a
           }
           return { count: controls.length, clipped, overlaps };
         });
-        // A phone shows one grouped list, so it drops the view switcher and moves Needs attention into Filter.
+        // This board has no timeline data. A phone also moves Needs attention into Filter.
+        assert.equal(await page.locator('#dealView [data-view="timeline"]').count(), 0);
         assert.ok(
-          toolbarOverlap.count >= (width > 760 ? 9 : 5),
+          toolbarOverlap.count >= (width > 760 ? 8 : 5),
           "the band renders view, owner, Needs attention, Filter and Display",
         );
         assert.deepEqual(toolbarOverlap.clipped, [], "no band control clips past the viewport");

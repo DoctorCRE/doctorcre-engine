@@ -445,6 +445,9 @@ for (const [width, height] of [[390, 960], [1440, 960], [390, 600], [390, 700]])
     assert.equal(await page.locator(selector).isVisible(), true, `${title} target visible`);
     await guide.getByRole('heading', { name: title, exact: true }).waitFor();
     assert.match(await guide.textContent(), new RegExp(`${index + 1} of ${steps.length}`));
+    if (title === 'Call mode') await page.locator('#accountMenu').evaluate(async node => {
+      await Promise.all(node.getAnimations().map(animation => animation.finished));
+    });
     const geometry = await page.evaluate(({ selector }) => {
       const target = document.querySelector(selector), guide = document.querySelector('[data-walkthrough]');
       const a = target.getBoundingClientRect(), b = guide.getBoundingClientRect();

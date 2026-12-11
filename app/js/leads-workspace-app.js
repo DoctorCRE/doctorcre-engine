@@ -636,6 +636,9 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     if (state.board && !markets.includes(state.filters.market)) state.filters.market = "";
     const cohort = state.filters.quiet ? leads.filter(followUp) : leads;
     const matching = visibleLeads(cohort, state.filters), shown = viewLeads(matching);
+    const quietCount = state.quiet?.rows ? visibleLeads(leads.filter(followUp), state.filters).length : null;
+    quietFilter.replaceChildren("Needs attention", ...(quietCount === null ? [] : [" ", el("span", { class: "v2-count" }, String(quietCount))]));
+    quietFilter.setAttribute("aria-label", quietCount === null ? "Needs attention" : `Needs attention, ${quietCount}`);
     keepVisibleLeadSelected(leads, shown);
     paintDetailFollowUp();
     const contactCohort = visibleLeads(cohort, { ...state.filters, reachability: "" });

@@ -269,7 +269,7 @@ test("deal Activity separates tabs, opens call notes and returns from Overview's
         );
       else assert.ok(noteBox.top > filters.bottom, `note box docks under the filters at ${width}`);
       const titles = () => activity.locator(".activity-row:not([hidden]) .activity-title").allTextContents();
-      const categories = ["Emails", "Notes", "Calls and meetings", "Documents", "Changes"];
+      const categories = ["Emails", "Notes", "Calls and meetings", "Files", "Changes"];
       const chips = activity.getByRole("group", { name: "Activity filter" });
       assert.deepEqual(await chips.getByRole("button").allTextContents(), categories);
       const fit = await chips.evaluate((bar, phone) => {
@@ -289,7 +289,7 @@ test("deal Activity separates tabs, opens call notes and returns from Overview's
       for (const [category, expected] of [
         ["Notes", ["Tour plans confirmed", "Called the landlord"]],
         ["Calls and meetings", ["Property tour", "Called the landlord"]],
-        ["Documents", ["Example plan.pdf"]],
+        ["Files", ["Example plan.pdf"]],
       ] as const) {
         await chips.getByRole("button", { name: category, exact: true }).click();
         assert.deepEqual(await titles(), expected);

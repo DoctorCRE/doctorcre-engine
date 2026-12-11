@@ -918,7 +918,7 @@ for (const width of [1440, 390]) test(`Timeline shows read-only history from the
   assert.match(await line(rows.nth(0)), /^Moved to Legal Written by the assistant · Nov 17, 7:00 PM$/);
   await chips.getByRole('button', { name: 'Notes', exact: true }).click();
   assert.match(await line(rows.first()), /^Tour plans confirmed [^·]+· Nov 17, 2:00 PM$/);
-  await chips.getByRole('button', { name: 'Documents', exact: true }).click();
+  await chips.getByRole('button', { name: 'Files', exact: true }).click();
   assert.match(await line(rows.first()), /^Example plan\.pdf Mail filing · Nov 16, 8:00 AM$/);
   await chips.getByRole('button', { name: 'Changes', exact: true }).click();
   const titleText = await titles();

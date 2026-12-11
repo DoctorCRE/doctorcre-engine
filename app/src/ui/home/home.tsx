@@ -1496,7 +1496,7 @@ function Inbox({
         : item.disposition === "settled"
           ? "Hidden from inbox by you"
           : item.source_state === "working"
-            ? "Dr. CRE is working. You can come back to this."
+            ? "Dr. CRE is working."
             : item.source_state === "done"
               ? completionLabel(item)
               : item.source_state === "failed"
@@ -2273,7 +2273,7 @@ function Inbox({
         <>
           {item_id && !placed.current && <p role="status">This card is not in your current inbox snapshot.</p>}
           {query.data && "truncated" in query.data && query.data.truncated && (
-            <p role="status">Showing the first 1,000 cards. More work is available.</p>
+            <p role="status">First 1,000 cards shown.</p>
           )}
           {!home && (
             <>

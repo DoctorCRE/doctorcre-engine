@@ -1374,7 +1374,7 @@ test("Deal Overview types each Ask Doc chip's request into Doc beside the deal o
   }
   for (const [chip, prompt] of [
     ["Update portal", "Draft a client portal update for this deal."],
-    ["New email draft", "Draft an email for this deal."],
+    ["New email", "Draft an email for this deal."],
   ] as const) {
     await actions.getByRole("button", { name: chip, exact: true }).click();
     await page.waitForURL(`**/doc-chats?deal=${dealId}*`);

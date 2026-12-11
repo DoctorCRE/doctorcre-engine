@@ -811,7 +811,7 @@ function boardControlsState() {
     owner: state.filter,
     view: state.view,
     // A timeline link still names its view, so the switcher always shows the view on screen.
-    timelineEnabled: state.boardFromEngine || state.view === 'timeline',
+    timelineEnabled: state.view === 'timeline' || [...state.deals.values()].some((deal) => deal.timeline),
     attention: state.attention,
     attentionCount: state.boardRead ? dealsNeedingAttention(filteredDeals()).length : 0,
     filters: [...state.filters],

@@ -6,8 +6,9 @@
 /* Local and National accounts sit beside the title, as on Deals; a phone moves them to the tab bar. */
 .invoice-title { gap: var(--space-4); }
 .invoice-title > h1 { flex: none; font-size: var(--font-size-title); line-height: var(--line-height-title); }
-.invoice-scope { display: flex; align-items: center; gap: var(--space-1); }
+.invoice-scope { display: flex; align-items: center; gap: 2px; padding: 2px; border-radius: var(--radius-2); background-color: var(--fill); }
 .invoice-scope .v2-tab { flex: none; min-block-size: var(--touch); padding-inline: var(--space-2); font-size: var(--font-size-body); white-space: nowrap; }
+.invoice-scope .v2-tab[aria-pressed="true"] { background-color: var(--tab-selected); }
 .invoice-scope .v2-tab:not([aria-pressed="true"]) { color: var(--fg-2); }
 
 .invoice-header-actions, .invoice-tabs {
