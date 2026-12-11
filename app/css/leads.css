@@ -348,7 +348,8 @@
   .leads-body #appToolsSlot #leadSearch { inline-size: 100%; block-size: 44px; }
   #ownerScope .v2-segment, #quietFilter, #leadFilter, #showInquiries, .leads-header-actions .v2-btn { min-block-size: 44px; padding-inline: var(--space-2); }
   #leadFilter.v2-btn { padding-inline: var(--space-1); }
-  :is(#quietFilter, #showInquiries).v2-btn { padding-inline: var(--space-3); }
+  #quietFilter.v2-btn { min-inline-size: 44px; padding-inline: 0 var(--space-3); }
+  #showInquiries.v2-btn { padding-inline: var(--space-3); }
   .leads-workspace { block-size: auto; }
   .lead-surface { display: block; }
   .lead-list { overflow: visible; padding-inline: var(--space-1); }

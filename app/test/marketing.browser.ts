@@ -1885,10 +1885,14 @@ test("a carousel's count and arrows show before Approve at 1280×640", async (t)
   const viewport = { width: 1280, height: 640 };
   for (const theme of ["light", "dark"] as const) {
     await t.test(theme, async (t) => {
+      const engine = controlRoomEngine();
+      const carousel = engine.posts.find((entry) => entry.id === id(6));
+      if (!carousel) throw Error("Missing fixture carousel");
+      carousel.text.body = "Example practice teams tour the new office before deciding on a move. ".repeat(5).trim();
       const page = await openMarketing(
         t,
         { name: "short desktop", viewport, hasTouch: false },
-        controlRoomEngine(),
+        engine,
         `post=${id(6)}`,
         [],
         theme,
@@ -1921,21 +1925,35 @@ test("a carousel's count and arrows show before Approve at 1280×640", async (t)
       const image = await slide.boundingBox();
       assert.ok(bar && image && bar.y < image.y);
       assert.ok(await noOverflow(page));
-      const captionLines = await body.locator(".marketing-caption").evaluate((caption) => {
+      const caption = body.locator(".marketing-caption");
+      await page.waitForFunction(() => {
+        const caption = document.querySelector(".marketing-dock .marketing-caption");
+        return caption && getComputedStyle(caption, "::after").display === "grid";
+      });
+      const captionFit = await caption.evaluate((caption) => {
         const text = caption.firstChild;
         if (!(text instanceof Text)) throw Error("Expected caption text");
+        const box = caption.getBoundingClientRect();
+        const style = getComputedStyle(caption);
+        const cue = getComputedStyle(caption, "::after");
+        const cueLeft =
+          box.left +
+          caption.clientWidth -
+          parseFloat(style.paddingInlineEnd) -
+          parseFloat(cue.marginInlineEnd) -
+          parseFloat(cue.inlineSize);
         const range = document.createRange();
         range.selectNodeContents(text);
-        const lines = new Map<number, number>();
-        for (const { top, bottom } of range.getClientRects()) {
-          lines.set(top, Math.max(lines.get(top) ?? bottom, bottom));
-        }
-        return [...lines.values()].slice(0, 3);
+        const lines = [...range.getClientRects()].filter((line) => line.top < box.bottom);
+        return {
+          rows: new Set(lines.map((line) => line.top)).size,
+          fits: lines.every((line) => line.right <= cueLeft && line.bottom <= box.bottom),
+          bottom: box.bottom,
+        };
       });
-      assert.ok(captionLines.length);
-      for (const bottom of captionLines) {
-        assert.ok(bottom <= paneBody.y + paneBody.height, `Caption line ends at ${bottom}, past the pane body`);
-      }
+      assert.equal(captionFit.rows, 3);
+      assert.ok(captionFit.fits, "the caption clears the scroll cue");
+      assert.ok(captionFit.bottom + 18.5 <= actions.y, "the caption clears the actions by 19px");
       assert.ok(image.height <= viewport.height - 464 + 0.5);
       const artwork = await slide.evaluate((img) => {
         if (!(img instanceof HTMLImageElement)) throw Error("Expected a slide image");

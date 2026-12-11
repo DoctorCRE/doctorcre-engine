@@ -430,27 +430,10 @@ function Playbook({
         ))}
       </ul>
     );
-  } else if (phase.state === "upcoming") {
-    body = (
-      <>
-        {phase.startsAfter && <p className="dcc-caption dcc-starts">Starts when {phase.startsAfter} is done.</p>}
-        <ul className="dcc-steps">
-          {phase.active && <ActiveStep step={phase.active} ports={ports} canSave={canSave} />}
-          {phase.upcoming.map((step) => (
-            <li className="dcc-step" key={step.id} {...focusTarget(step)}>
-              <span className="dcc-mark" />
-              <span className="dcc-step-title dcc-muted">{step.title}</span>
-              <Due step={step} />
-            </li>
-          ))}
-        </ul>
-        {phase.more > 0 && <MoreSteps phase={phase} showAll={showAll} />}
-        {!phase.active && !phase.upcoming.length && <p className="dcc-empty">No steps yet.</p>}
-      </>
-    );
   } else {
     body = (
       <>
+        {phase.startsAfter && <p className="dcc-caption dcc-starts">Starts when {phase.startsAfter} is done.</p>}
         <ul className="dcc-steps">
           {latest && (
             <li>
@@ -472,13 +455,17 @@ function Playbook({
           {phase.upcoming.map((step) => (
             <li className="dcc-step" key={step.id} {...focusTarget(step)}>
               <span className="dcc-mark" />
-              <span className="dcc-step-title">{step.title}</span>
+              <span className={phase.state === "upcoming" ? "dcc-step-title dcc-muted" : "dcc-step-title"}>
+                {step.title}
+              </span>
               <Due step={step} />
             </li>
           ))}
         </ul>
         {phase.more > 0 && <MoreSteps phase={phase} showAll={showAll} />}
-        {!latest && !phase.active && !phase.upcoming.length && <p className="dcc-empty">No steps.</p>}
+        {!latest && !phase.active && !phase.upcoming.length && (
+          <p className="dcc-empty">{phase.state === "upcoming" ? "No steps yet." : "No steps."}</p>
+        )}
       </>
     );
   }

@@ -213,7 +213,6 @@
   #workspace-activity :is(.activity-list, .activity-pane)::-webkit-scrollbar { display: none; }
   #workspace-activity :is(.activity-list, .activity-pane) > * { flex: none; }
   #workspace-activity > .deal-activity[data-open] > .activity-side > .activity-list { grid-column: 1 / 3; }
-  #workspace-activity > .deal-activity:not([data-open]) > .activity-side > .activity-list > * { max-inline-size: min(100%, 760px); }
   #workspace-activity > .deal-activity > .activity-pane { grid-column: 3 / -1; padding: var(--space-2) var(--space-3) var(--space-3); border-inline-start: 1px solid var(--line-1); }
   /* Each month's heading stays at the top of the list while its rows scroll under it. */
   #workspace-activity .activity-list h3 { position: sticky; top: 0; z-index: 1; background: var(--bg-sheet); }

@@ -229,7 +229,7 @@ body:has(.marketing-dock) .toast.v2-toast { right: calc(var(--pane-width, 400px)
 @media (min-width: 1024px) and (max-height: 760px) {
   .marketing-dock { --marketing-media: max(160px, 100vh - 464px); }
   /* The caption is its own three-line window: it stops on a whole line above the actions and shows a scroll cue when more text waits below. */
-  .marketing-dock .marketing-caption { max-block-size: 3lh; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; container-type: scroll-state; }
+  .marketing-dock .marketing-caption { max-block-size: 3lh; padding-inline-end: var(--space-5); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; container-type: scroll-state; }
   .marketing-dock .marketing-caption::after {
     content: "⌄" / "";
     display: none;
@@ -239,6 +239,7 @@ body:has(.marketing-dock) .toast.v2-toast { right: calc(var(--pane-width, 400px)
     block-size: 1lh;
     margin-block-start: -1lh;
     margin-inline-start: auto;
+    margin-inline-end: calc(-1 * var(--space-5));
     place-items: center;
     background-color: var(--bg-raised);
     color: var(--fg-3);

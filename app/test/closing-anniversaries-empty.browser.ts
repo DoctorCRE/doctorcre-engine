@@ -110,12 +110,13 @@ test("Closing anniversaries gives names equal room and shows the full date", asy
 });
 
 test("On a phone an anniversary's date sits on its own line outside both full-size links", async (t) => {
+  const dealTitle = "Example clinic relocation and expansion to a second practice location";
   const rows = [
     {
       client_id: "client-1",
       client_name: "Example Pediatric Dental",
       deal_id: "deal-1",
-      deal_name: "Example clinic relocation",
+      deal_name: dealTitle,
       closed_on: "2020-12-12",
       anniversary_on: "2026-12-12",
       days_until: 4,
@@ -126,14 +127,14 @@ test("On a phone an anniversary's date sits on its own line outside both full-si
   const row = panel.locator("tbody tr").first();
   await row.waitFor();
   const clientLink = row.getByRole("link", { name: "Example Pediatric Dental", exact: true });
-  const dealLink = row.getByRole("link", { name: "Example clinic relocation", exact: true });
+  const dealLink = row.getByRole("link", { name: dealTitle, exact: true });
   const [client, deal, date] = await Promise.all(
     [clientLink, dealLink, row.locator("td:nth-child(3)")].map((locator) => locator.boundingBox()),
   );
   assert.ok(client && deal && date);
   for (const box of [client, deal]) assert.ok(box.width >= 44 && box.height >= 44, JSON.stringify(box));
   assert.ok(client.y + client.height <= deal.y + 0.5, "client and deal targets do not overlap");
-  assert.ok(date.y >= deal.y + deal.height - 0.5, "the date starts below the deal link");
+  assert.ok(date.y >= deal.y + deal.height + 3.5, "the date has room below the deal link");
   assert.equal(
     await page.evaluate(({ x, y }) => Boolean(document.elementFromPoint(x, y)?.closest("a")), {
       x: date.x + 4,
@@ -142,8 +143,16 @@ test("On a phone an anniversary's date sits on its own line outside both full-si
     false,
     "the date is outside both links",
   );
-  assert.equal(await clientLink.evaluate((a) => getComputedStyle(a).textDecorationLine), "none");
-  assert.equal(await dealLink.evaluate((a) => getComputedStyle(a).textDecorationLine), "underline");
+  for (const link of [clientLink, dealLink]) {
+    const underline = await link.evaluate((a) => getComputedStyle(a).textDecorationLine);
+    assert.equal(underline, "underline");
+  }
+  const titleLines = await dealLink.evaluate((link) => {
+    const range = document.createRange();
+    range.selectNodeContents(link);
+    return range.getClientRects().length;
+  });
+  assert.equal(titleLines, 2);
   assert.match(await dealLink.evaluate((a) => getComputedStyle(a, "::after").content), /›/u);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
 });

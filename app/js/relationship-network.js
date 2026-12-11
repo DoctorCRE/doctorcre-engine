@@ -610,9 +610,10 @@ export function mountRelationshipNetwork({
     if (!(before.width > 0 && after.width > 0)) return;
     const box = panSpace.getBoundingClientRect();
     const origin = `${after.left - box.left}px ${after.top - box.top}px`;
+    const flipScale = Math.max(1, before.width / after.width);
     const style = getComputedStyle(canvas);
     panSpace.animate([
-      { transformOrigin: origin, transform: `translate(${before.left - after.left}px, ${before.top - after.top}px) scale(${before.width / after.width})` },
+      { transformOrigin: origin, transform: `translate(${before.left - after.left}px, ${before.top - after.top}px) scale(${flipScale})` },
       { transformOrigin: origin, transform: "none" },
     ], { duration: parseFloat(style.getPropertyValue("--duration-panel")), easing: style.getPropertyValue("--ease-out").trim() });
   };

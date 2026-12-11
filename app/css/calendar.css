@@ -134,10 +134,10 @@
 .cal-chip {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   block-size: var(--cal-chip);
   min-inline-size: 0;
-  padding-inline: 6px;
+  padding-inline: 4px;
   border-radius: var(--radius-1);
   background-color: var(--fill);
   color: var(--fg-1);
@@ -180,7 +180,7 @@
 /* A narrow month gives a one-line title the width: the time goes first, then the chip's padding. The glyph stays, since its shape tells kinds apart without color. */
 @container (max-width: 880px) {
   .cal-chip-time { display: none; }
-  .cal-grid[data-view="month"] .cal-chip { gap: var(--space-1); padding-inline: var(--space-1); }
+  .cal-grid[data-view="month"] .cal-chip { gap: 3px; padding-inline: 2px; }
   .cal-grid:not([data-view="month"]) .cal-chip { gap: 2px; padding-inline: 2px; }
 }
 @container (max-width: 700px) {

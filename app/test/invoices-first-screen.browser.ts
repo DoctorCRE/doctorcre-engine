@@ -212,8 +212,9 @@ for (const [width, height] of [
   [1280, 800],
   [1440, 900],
   [390, 844],
+  [358, 844],
 ] as const)
-  test(`Invoices names the aging clock beside the owed total at ${width}x${height}`, async (t) => {
+  test(`Invoices names the aging clock near the owed total at ${width}x${height}`, async (t) => {
     const { browser, page } = await openInvoices(width, height);
     t.after(() => browser.close());
     assert.equal(await page.getByRole("group", { name: "Owed by days open", exact: true }).count(), 1);
@@ -221,9 +222,15 @@ for (const [width, height] of [
       text: node.textContent,
       height: node.getBoundingClientRect().height,
       line: parseFloat(getComputedStyle(node).lineHeight),
+      bottom: node.getBoundingClientRect().bottom,
     }));
     assert.equal(caption.text, "Owed by days open");
     assert.equal(caption.height, caption.line, `the caption keeps one line: ${JSON.stringify(caption)}`);
+    if (width <= 390) {
+      const amount = await page.locator("#invoiceOwed").boundingBox();
+      const count = await page.locator("#invoiceUnpaid").boundingBox();
+      assert.ok(amount && count && caption.bottom <= Math.min(amount.y, count.y), "the label has its own line");
+    }
     const layout = await measure(page);
     assert.equal(layout.pageOverflow, 0, JSON.stringify(layout));
   });

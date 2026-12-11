@@ -21,6 +21,7 @@ const workflowDeal = id(0xd404);
 const negotiatingDeal = id(0xd405);
 const longNoteDeal = id(0xd406);
 const separateClientDeal = id(0xd407);
+const completedUpcomingDeal = id(0xd408);
 const stepId = id(0xa400);
 
 const todo = (key: string, phase: string, label: string, state: "finished" | "current" | "expected", n: number) =>
@@ -410,11 +411,30 @@ async function openDeal(
     [workflowDeal, () => todoLed(workflowDeal, true)],
     [negotiatingDeal, negotiating],
     [
+      completedUpcomingDeal,
+      () => {
+        const read = detail(completedUpcomingDeal, "site_selection");
+        return {
+          ...read,
+          plan: {
+            ...read.plan,
+            rows: [
+              ...read.plan.rows,
+              ...phaseTodos("negotiation", ["Example letter of intent", "Example counter", "Example final terms"], 3),
+            ],
+          },
+        };
+      },
+    ],
+    [
       separateClientDeal,
       () => ({
         ...detail(separateClientDeal, "site_selection"),
         name: "Example Highland Orthodontics Expansion",
         client_name: "Example Maple Grove Dermatology Group",
+        phase: "pending",
+        reason: "relocation",
+        market: "Tampa Bay",
       }),
     ],
     [
@@ -674,6 +694,20 @@ test("the deal header's tabs, facts and signing date never overlap, with all six
           const signing = page.locator("#workspaceSigning .deal-plan-signing-link");
           await expect(signing).toHaveText("Lease signing expected Feb 15, 2027");
           assert.ok(await signing.evaluate((n) => n.scrollWidth <= n.clientWidth), "the signing date reads whole");
+          const shortFacts = page.locator(".workspace-facts > div:not(.workspace-client, [data-fact-tag]) > dd");
+          await expect(shortFacts).toHaveText(["Lease", "Relocation", "Tampa Bay"]);
+          assert.deepEqual(
+            await shortFacts.evaluateAll((facts) => {
+              const edge = document.querySelector("#workspaceFacts")?.getBoundingClientRect().right ?? 0;
+              return facts
+                .filter(
+                  (fact) => fact.scrollWidth > fact.clientWidth || fact.getBoundingClientRect().right > edge + 0.5,
+                )
+                .map((fact) => fact.textContent);
+            }),
+            [],
+            "the short facts read whole",
+          );
           const centers = await page.evaluate(() => {
             const center = (selector: string) => {
               const node = document.querySelector(selector);
@@ -1057,6 +1091,21 @@ test("Where we stand is labelled shorthand with no phase paragraph and no visit 
   await expect(page.getByText("Since your last visit")).toHaveCount(0);
   await expect(page.locator(".since-last-visit")).toHaveCount(0);
   assert.deepEqual(errors, []);
+});
+
+test("an upcoming playbook with every step done shows its completed steps", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const { page } = await openDeal(t, browser, completedUpcomingDeal, { width: 1440, height: 900 });
+  await page
+    .getByRole("tablist", { name: "Phases" })
+    .getByRole("tab", { name: /^Negotiating/ })
+    .click();
+  const playbook = page.getByRole("tabpanel", { name: "Negotiating playbook" });
+  await expect(playbook.getByText("3 of 3 done", { exact: true })).toBeVisible();
+  await expect(playbook.getByText("No steps yet.", { exact: true })).toHaveCount(0);
+  await playbook.getByRole("button", { name: /^3 completed steps/ }).click();
+  await expect(playbook.getByText("Example final terms", { exact: true })).toBeVisible();
 });
 
 test("every playbook step opens in a scrolling sheet from the heading, +N more, or the current phase", async (t) => {

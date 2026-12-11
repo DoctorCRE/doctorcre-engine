@@ -146,18 +146,25 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
           assert.deepEqual(splitWords, []);
           if (width === 1440 && anchor === "2026-12-03") {
             const tour = cellOf(page, "2026-12-10").locator(".cal-chip").filter({ hasText: tourTitle });
-            await expect(tour).toHaveAttribute("data-one-line", "");
-            const line = await tour.locator(".cal-chip-label").evaluate((label) => {
+            const title = await tour.locator(".cal-chip-label").evaluate((label) => {
+              const text = label.firstChild;
+              if (!(text instanceof Text)) throw Error("Expected tour title text");
               const range = document.createRange();
-              range.selectNodeContents(label);
-              return {
-                rows: new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size,
-                height: label.getBoundingClientRect().height,
-                lineHeight: parseFloat(getComputedStyle(label).lineHeight),
-              };
+              const box = label.getBoundingClientRect();
+              const wordsByLine = new Map<number, string[]>();
+              const clipped = [];
+              for (const word of text.data.matchAll(/\S+/g)) {
+                range.setStart(text, word.index);
+                range.setEnd(text, word.index + word[0].length);
+                const rect = range.getBoundingClientRect();
+                if (rect.right > box.right + 0.5 || rect.bottom > box.bottom + 0.5) clipped.push(word[0]);
+                const words = wordsByLine.get(rect.top) ?? [];
+                words.push(word[0]);
+                wordsByLine.set(rect.top, words);
+              }
+              return { lines: [...wordsByLine.values()].map((words) => words.join(" ")), clipped };
             });
-            assert.equal(line.rows, 1);
-            assert.ok(line.height <= line.lineHeight + 0.5, JSON.stringify(line));
+            assert.deepEqual(title, { lines: ["Meadowbrook", "Surgical tour"], clipped: [] });
             const mismatched = await page.locator("#calGrid [data-lines] .cal-chip").evaluateAll((chips) => {
               const range = document.createRange();
               return chips.flatMap((chip) => {
