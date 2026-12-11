@@ -1,4 +1,6 @@
+import { createHash } from "node:crypto";
 import { Hono } from "hono";
+import { createMiddleware } from "hono/factory";
 import { sql, type Transaction } from "kysely";
 import {
 	lockEmail,
@@ -8,10 +10,12 @@ import {
 } from "../activity/next-record.ts";
 import { Refusal, refuse } from "../answer.ts";
 import type { JsonObject } from "../database.d.ts";
+import { failureKind } from "../failure.ts";
+import { stopOutreachOnReplyOrBounce } from "../lead-management/campaigns.ts";
 import { nextTransaction } from "../next-connection.ts";
 import type { DB } from "../next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
-import { ACTING_USER, stampNextSave } from "../next-save.ts";
+import { ACTING_USER, runNextSave, stampNextSave } from "../next-save.ts";
 import { lock, lockAddress } from "../parties/contact.ts";
 import {
 	fit,
@@ -208,6 +212,15 @@ async function saveIntake(tx: Transaction<DB>, request: Intake | StoredIntake) {
 	`.execute(tx);
 	const source = stored ?? (capture ? request.email : undefined);
 	if (!source) return reject("The source email is unavailable.");
+	if (capture && request.kind !== "internal") {
+		const outreach = await captureOutreachResponse(
+			tx,
+			request.email,
+			request.happened_at,
+		);
+		if (outreach) return outreach;
+	}
+
 	const internal = await sql`
 		select from party_email e join app_user u on u.id = e.party_id where e.address = ${source.sender} limit 1
 	`.execute(tx);
@@ -332,6 +345,113 @@ export const leadEmailIntake = new Hono<NextSaveEnv>().post(
 			saveIntake,
 			(result) => (result.error ? 422 : result.created_lead ? 201 : 200),
 		);
+	},
+);
+
+async function captureOutreachResponse(
+	tx: Transaction<DB>,
+	email: NonNullable<ReturnType<typeof parseCapturedEmail>>,
+	happened_at: string,
+) {
+	const stopped = await stopOutreachOnReplyOrBounce(tx, {
+		sender: email.sender,
+		subject: email.subject,
+		authored: email.split?.authored ?? beforeEmailHistory(email.body),
+		happened_at,
+	});
+	if (!stopped) return null;
+	if (!stopped.party_id)
+		return {
+			activity_id: null,
+			party_id: null,
+			existing: false,
+			about: [],
+			unmatched: [],
+			created_lead: false,
+			outreach_status: stopped.status,
+		};
+
+	const receipt = await recordEmail(
+		tx,
+		{
+			kind: "email",
+			happened_at,
+			from_party_id: null,
+			summary: null,
+			reached: null,
+		},
+		[{ party_id: stopped.party_id }],
+		email,
+	);
+	return {
+		...receipt,
+		party_id: stopped.party_id,
+		created_lead: false,
+		outreach_status: stopped.status,
+	};
+}
+
+class UnmatchedOutreach extends Error {}
+
+// Studio sends ordinary inbox captures to the activity door.
+export const leadOutreachMail = createMiddleware<NextSaveEnv>(
+	async (c, next) => {
+		const stamp = c.get("stamp");
+		if (stamp?.job !== "mail_capture" || !stamp.for_user) return next();
+		const raw = await c.req.text();
+		const body: unknown = await c.req.json().catch(() => undefined);
+		if (
+			!isArguments(body) ||
+			body.kind !== "email" ||
+			Object.keys(body).some(
+				(key) =>
+					!["kind", "email", "happened_at", "idempotency_key"].includes(key),
+			)
+		)
+			return next();
+		const { happened_at, idempotency_key } = body;
+		const email = parseCapturedEmail(body.email);
+		const writer = c.env.DATABASE_WRITER?.connectionString;
+		if (
+			!writer ||
+			!email ||
+			!isUuid(idempotency_key) ||
+			!isInstant(happened_at) ||
+			!isStoredText(email.message_id) ||
+			/[<>]/.test(email.message_id) ||
+			email.message_id.trim() !== email.message_id
+		)
+			return next();
+
+		try {
+			const receipt = await runNextSave(
+				writer,
+				{
+					stamp,
+					verb: "lead-outreach-inbound",
+					args: {
+						idempotency_key,
+						request_hash: createHash("sha256").update(raw).digest("hex"),
+					},
+				},
+				async (tx) => {
+					await lockEmail(tx, email.message_id);
+					const result = await captureOutreachResponse(tx, email, happened_at);
+					if (!result) throw new UnmatchedOutreach();
+					return result;
+				},
+			);
+			return c.json(receipt, 201, { "Cache-Control": "no-store" });
+		} catch (error) {
+			if (
+				error instanceof UnmatchedOutreach ||
+				(error instanceof SaveRefusal && error.refusal.error === "key_reuse")
+			)
+				return next();
+			if (error instanceof SaveRefusal) return refuse(c, error.refusal);
+			console.warn("Lead outreach inbox save failed:", failureKind(error));
+			return refuse(c, new Refusal(503, "database_unavailable"));
+		}
 	},
 );
 
