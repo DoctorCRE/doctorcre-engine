@@ -129,6 +129,7 @@ import {
 	claudeResource,
 	type OwnClaudeEnv,
 } from "./own-claude/routes.ts";
+import { contactEnrichment } from "./parties/contact-enrichment.ts";
 import { introductions } from "./parties/introductions.ts";
 import { partyLinks } from "./parties/links.ts";
 import { partyRoles } from "./parties/roles.ts";
@@ -443,6 +444,7 @@ app.route("/jobs", proposalJobs);
 app.route("/jobs", leadEmailIntake);
 app.route("/jobs", leadSourceSenders);
 app.route("/jobs", routerQueue);
+app.route("/jobs", contactEnrichment);
 app.route("/jobs", nextAgenda);
 app.use("/jobs/activities", leadOutreachMail);
 app.route("/jobs", activityDoor);

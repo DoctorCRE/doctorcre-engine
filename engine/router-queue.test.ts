@@ -48,6 +48,14 @@ test("the router queue names the records on open steps, including closed deals a
 		insert into deal (id, name, owner_user_id) values
 			('${openDeal}', 'Example Open Deal', '${owner}'),
 			('${closedDeal}', 'Example Closed Deal', '${owner}');
+		insert into role (slug, label) values ('vendor', 'Vendor'), ('attorney', 'Attorney');
+		insert into deal_party (deal_id, party_id, role) values
+			('${openDeal}', '${party}', 'vendor'), ('${openDeal}', '${owner}', 'attorney');
+		insert into party_email (party_id, address, label) values
+			('${party}', 'work@example.net', 'work'), ('${party}', 'other@example.net', 'personal');
+		insert into party_phone (party_id, number, extension, label) values
+			('${party}', '+12025550102', null, 'work'), ('${party}', '+12025550101', null, 'mobile'),
+			('${party}', '+12025550101', '2', 'work');
 		insert into phase (slug, label) values ('closed', 'Closed');
 		insert into deal_phase_change (deal_id, happened_at, phase) values ('${closedDeal}', '2026-01-01', 'closed');
 		insert into next_step (owner_party_id, deal_id, party_id, what, due_on, created_at) values
@@ -65,7 +73,27 @@ test("the router queue names the records on open steps, including closed deals a
 	assert.equal(status, 200, JSON.stringify(body));
 	assert.ok(Array.isArray(body.open_deals));
 	assert.equal(body.open_deals.length, 1);
-	assert.partialDeepStrictEqual(body.open_deals, [{ deal_id: openDeal }]);
+	assert.partialDeepStrictEqual(body.open_deals, [
+		{
+			deal_id: openDeal,
+			participants: [
+				{
+					party_id: party,
+					name: "Example Contact",
+					role: "vendor",
+					emails: ["other@example.net", "work@example.net"],
+					phones: ["+12025550101", "+12025550102"],
+				},
+				{
+					party_id: owner,
+					name: "Example Partner",
+					role: "attorney",
+					emails: [],
+					phones: [],
+				},
+			].sort((a, b) => a.party_id.localeCompare(b.party_id)),
+		},
+	]);
 	assert.partialDeepStrictEqual(body.open_steps, [
 		{
 			deal_id: openDeal,
