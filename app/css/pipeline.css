@@ -126,14 +126,14 @@ body.has-app-layout .pipeline-layout { display: flex; flex: 1; align-items: stre
   /* The phone header keeps Refresh and Recent changes; the sample-data badge shows on wider screens. */
   #deploymentBadge { display: none; }
   /* Phase names start on the 16px gutter (12px strip + 4px tab inset) and wrap so every phase reads whole.
-     The phase last jumped to, or the first, is marked; its rule separates the strip from the first lane heading. */
-  .deals-phase-jump { display: flex; flex-wrap: wrap; align-items: center; gap: 0; min-block-size: 44px; padding-inline: var(--space-3) var(--space-1); box-shadow: inset 0 -1px 0 var(--line-1); background-color: var(--bg-sheet); }
+     The phase last jumped to, or the first, is marked; the rule below the tabs separates the strip from the first lane heading. */
+  .deals-phase-jump { display: flex; flex-wrap: wrap; align-items: center; gap: 0; min-block-size: 44px; padding-inline: var(--space-3) var(--space-1); padding-block-end: var(--space-1); border-block-end: 1px solid var(--line-1); background-color: var(--bg-sheet); }
   .deals-phase-jump .v2-tab { flex: none; gap: var(--space-1); min-block-size: 32px; padding-inline: var(--space-1); color: var(--fg-2); }
   .deals-phase-jump .v2-tab:focus-visible { outline-offset: -2px; }
   .deals-phase-jump .v2-tab[aria-current] { color: var(--fg-1); font-weight: var(--font-weight-strong); }
   .kanban > .kanban-column > .v2-lane-heading { position: sticky; inset-block-start: var(--topbar-height); z-index: 1; min-block-size: 36px; padding-inline: var(--space-4); background-color: var(--bg-sheet); color: var(--fg-2); font-size: var(--font-size-small); }
   /* Focus scrolls a card clear of the pinned top bar and its lane heading. */
-  :root:has(> body.dealroom-page:not(.workspace-open) .deals-phase-jump) { scroll-padding-block-start: calc(var(--topbar-height) + 44px); }
+  :root:has(> body.dealroom-page:not(.workspace-open) .deals-phase-jump) { scroll-padding-block-start: calc(var(--topbar-height) + 44px + var(--space-1) + 1px); }
   .kanban .v2-lane-heading > button { min-block-size: 44px; padding-inline: 0; color: inherit; }
   .kanban .kanban-card.v2-card { display: flex; align-items: center; gap: var(--space-2); min-block-size: 44px; padding: 10px var(--space-4); border-radius: 0; background: none; box-shadow: none; }
   .kanban .kanban-card.v2-card + .kanban-card.v2-card { box-shadow: inset 0 1px 0 var(--line-1); }
@@ -522,13 +522,19 @@ body.workspace-open #appLayout > #appSheet:has(> .app-layout-tabbar .board-toolb
   #workspaceTabs { gap: 2px; }
   #workspaceTabs .workspace-tab { padding-inline: 6px; }
   #workspaceFacts { flex: 0 1 auto; overflow-x: clip; }
-  .workspace-facts { gap: 0 var(--space-2); }
+  .workspace-facts { gap: 0 var(--space-1); }
   html:not([data-deal-doc-panel]) .deal-detail > .workspace-header:not(:has(#workspacePlanStatus:not(:empty))) .workspace-facts::before {
     content: ""; flex: none; align-self: center; inline-size: 1px; block-size: 16px; background-color: var(--line-1);
   }
   /* The signing date never gives way: the client name gives way first so short facts stay whole at 1440px. */
   #workspaceStatus { flex-shrink: 0; }
   #workspaceStatus .deal-plan-signing-link { white-space: nowrap; }
+  .workspace-header:has(.deal-plan-signing-link) .workspace-facts .workspace-client { min-inline-size: min(9rem, 100%); }
+}
+@media (min-width: 1200px) and (max-width: 1279px) {
+  .deal-detail > .workspace-header:not(:has(#workspacePlanStatus:not(:empty))) { column-gap: var(--space-1); }
+  #workspaceTabs .workspace-tab { padding-inline: 5px; }
+  .workspace-header:has(.deal-plan-signing-link) .workspace-facts .workspace-client { min-inline-size: min(7rem, 100%); }
 }
 /* Below a wide screen the facts take their own line under the tabs. */
 @media (max-width: 1199px) {
@@ -583,7 +589,7 @@ body.workspace-open #appLayout > #appSheet:has(> .app-layout-tabbar .board-toolb
 }
 /* On a phone, upright or turned, the facts wrap so every fact shows; the tabs keep one line and scroll sideways. */
 @media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
-  .deal-workspace #panelBody { padding-block-start: 0; }
+  .deal-workspace #panelBody { padding-block-start: var(--space-2); }
   .workspace-open .deal-crumb { gap: var(--space-1); }
   #panelClose { min-inline-size: 44px; min-block-size: 44px; justify-content: center; }
   .workspace-facts { gap: 0 var(--space-2); inline-size: auto; padding-block: 0; font-size: var(--font-size-small); line-height: 1.3; }

@@ -420,6 +420,22 @@ test("B5 Knowledge scrolls each frame on its own", spatial, async ({ app, browse
   await openKnowledge(app, browser);
   // A narrow phone wraps the filter row rather than sliding the page sideways.
   if (phone) {
+    const gaps = await browser.evaluate(() => {
+      const tabs = document.querySelector(".knowledge-tabs");
+      const scope = document.querySelector(".knowledge-bar .v2-segmented");
+      const filter = document.querySelector(".knowledge-bar > .v2-btn");
+      const search = document.querySelector(".knowledge-search .v2-field");
+      if (!tabs || !scope || !filter || !search) throw Error("Missing Knowledge's phone controls");
+      const first = [scope, filter].map((node) => node.getBoundingClientRect());
+      return [
+        Math.min(...first.map((box) => box.top)) - tabs.getBoundingClientRect().bottom,
+        search.getBoundingClientRect().top - Math.max(...first.map((box) => box.bottom)),
+      ];
+    });
+    for (const gap of gaps) {
+      expect(gap, JSON.stringify(gaps)).toBeGreaterThanOrEqual(8);
+      expect(gap, JSON.stringify(gaps)).toBeLessThanOrEqual(10);
+    }
     await browser.locator(".knowledge-bar button").filter({ hasText: "Filter" }).click();
     await expect(browser.locator(".knowledge-filters")).toBeVisible();
     await settled(browser);

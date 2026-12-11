@@ -28,6 +28,7 @@ export const icons = {
   previous: "m6 15 6-6 6 6",
   next: "m6 9 6 6 6-6",
   latest: "M12 5v14M5 12l7 7 7-7",
+  send: "M12 19V5M5 12l7-7 7 7",
   more: "M5 12h.01M12 12h.01M19 12h.01",
   pin: "M12 16v5M8 4h8l-1 6 3 3v3H6v-3l3-3z",
   archive: "M3 4h18v4H3zM5 8v12h14V8m-9 5h4",

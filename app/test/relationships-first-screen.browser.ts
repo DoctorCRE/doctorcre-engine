@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import test, { type TestContext } from "node:test";
+import { expect } from "@playwright/test";
 import type { Page } from "playwright";
 import { relationshipNetworkFixture } from "../js/relationship-network-fixture.js";
 import { chromium } from "./browser-harness.mjs";
@@ -138,7 +139,7 @@ for (const [width, height] of [
     assert.ok(well && well.y + well.height <= height, "the map ends on screen");
     assert.ok((await bottom(page, "#networkLegend")) <= height, "the legend sits on screen");
     await map.locator(".rel-node-card").first().click();
-    const selectedName = map.locator(".is-selected .rel-node-name");
+    const selectedName = page.locator(".rel-pan-space .is-selected .rel-node-name");
     await selectedName.waitFor();
     const selectedSize = await selectedName.evaluate((node) => {
       const group = node.closest<SVGGElement>(".rel-node");
@@ -304,7 +305,7 @@ test("the docked map fits the selected neighborhood with readable labels", async
   });
   const map = page.locator('#networkCanvas svg[data-layout="layered"]');
   await map.locator(`[data-node="${hub}"] > .rel-node-card`).click();
-  const near = map.locator(".is-near > .rel-node-card");
+  const near = page.locator(".rel-pan-space .is-near > .rel-node-card");
   await near.first().waitFor();
   const cards = await near.evaluateAll((nodes) => {
     const frame = document.getElementById("networkCanvas")?.getBoundingClientRect();
@@ -329,7 +330,7 @@ test("the docked map fits the selected neighborhood with readable labels", async
 });
 
 test("the selected card stays visible when the closed pane opens and the map starts to pan", async (t) => {
-  const page = await openRelationships(t, 1280, 640, 0);
+  const page = await openRelationships(t, 1440, 900, 0);
   const pane = page.locator("#networkPaneToggle");
   if ((await pane.getAttribute("aria-expanded")) === "true") await pane.click();
   assert.equal(await pane.getAttribute("aria-expanded"), "false");
@@ -337,29 +338,42 @@ test("the selected card stays visible when the closed pane opens and the map sta
   const canvas = page.locator("#networkCanvas");
   const pan = await canvas.evaluateHandle((canvas) => {
     const start = { x: canvas.scrollLeft, y: canvas.scrollTop };
-    const finished = new Promise<{ animated: boolean; scrolled: boolean; visible: boolean[] }>((resolve) => {
+    const finished = new Promise<{
+      animations: number;
+      layouts: string[];
+      scrolled: boolean;
+      obscured: { card: DOMRect | undefined; frame: DOMRect; elapsed: number }[];
+    }>((resolve) => {
       canvas.addEventListener(
         "click",
         () => {
-          const visible: boolean[] = [];
-          let animated = false;
+          const obscured: { card: DOMRect | undefined; frame: DOMRect; elapsed: number }[] = [];
+          const layouts = new Set<string>();
+          const animations = new Set<Animation>();
+          const begin = performance.now();
           const sample = () => {
             const card = canvas.querySelector(".is-selected > .rel-node-card")?.getBoundingClientRect();
             const frame = canvas.getBoundingClientRect();
-            visible.push(
-              Boolean(
-                card &&
-                  card.left < frame.right &&
-                  card.right > frame.left &&
-                  card.top < frame.bottom &&
-                  card.bottom > frame.top,
-              ),
-            );
-            const moving = Boolean(canvas.querySelector(".rel-pan-space")?.getAnimations().length);
-            animated ||= moving;
-            if (moving) requestAnimationFrame(sample);
+            if (
+              !card ||
+              card.left >= frame.right ||
+              card.right <= frame.left ||
+              card.top >= frame.bottom ||
+              card.bottom <= frame.top
+            )
+              obscured.push({ card: card?.toJSON(), frame: frame.toJSON(), elapsed: performance.now() - begin });
+            layouts.add(canvas.querySelector("svg")?.dataset.layout ?? "");
+            for (const animation of canvas.querySelector(".rel-pan-space")?.getAnimations() ?? [])
+              animations.add(animation);
+            if (performance.now() - begin < 300 || canvas.querySelector(".rel-pan-space")?.getAnimations().length)
+              requestAnimationFrame(sample);
             else
-              resolve({ animated, scrolled: canvas.scrollLeft !== start.x || canvas.scrollTop !== start.y, visible });
+              resolve({
+                animations: animations.size,
+                layouts: [...layouts],
+                scrolled: canvas.scrollLeft !== start.x || canvas.scrollTop !== start.y,
+                obscured,
+              });
           };
           sample();
         },
@@ -373,10 +387,9 @@ test("the selected card stays visible when the closed pane opens and the map sta
   await map.locator('[data-node="party:demo-lead"].is-selected').waitFor();
   const observation = await pan.evaluate(({ finished }) => finished);
   assert.equal(await pane.getAttribute("aria-expanded"), "true");
-  assert.ok(
-    observation.animated && observation.scrolled && observation.visible.every(Boolean),
-    JSON.stringify(observation),
-  );
+  assert.deepEqual(observation.layouts, ["layered"]);
+  assert.equal(observation.animations, 1);
+  assert.ok(observation.scrolled && observation.obscured.length === 0, JSON.stringify(observation));
 });
 
 test("the desktop zoom track matches the owner control", async (t) => {
@@ -411,8 +424,10 @@ for (const theme of ["light", "dark"]) {
     assert.notEqual(hovered.fill, before.fill);
     assert.equal(hovered.strokeWidth, "1px");
     await card.click();
-    await map.locator('[data-node="party:demo-build"].is-selected').waitFor();
-    assert.equal((await appearance()).strokeWidth, "1.5px");
+    await expect(map.locator('[data-node="party:demo-build"].is-selected > .rel-node-card')).toHaveCSS(
+      "stroke-width",
+      "1.5px",
+    );
   });
 }
 
@@ -598,7 +613,10 @@ test("an introducer path leaves the card at a side and keeps its tooltip", async
     ...network,
     edges: network.edges.map((edge) => (edge.id === "demo-client-referral" ? { ...edge, via } : edge)),
   }));
-  const path = page.locator('svg[data-layout="layered"] [data-edge="introducer"]');
+  const path = page.locator('svg[data-layout="layered"] path[data-edge="introducer"]');
+  await path.first().waitFor();
+  const dots = page.locator('svg[data-layout="layered"] circle.rel-edge-junction[r="2.5"]');
+  assert.equal(await dots.count(), await path.count());
   await path.waitFor();
   const start = await path.evaluate((node, via) => {
     if (!(node instanceof SVGPathElement)) throw Error("The map needs an introducer path");

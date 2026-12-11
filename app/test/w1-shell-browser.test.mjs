@@ -219,6 +219,16 @@ for (const signoutMode of ['timeout-submit', 'timeout-verify']) test(`sign-out r
   assert.deepEqual(errors, []);
 });
 
+test('the desktop Home account menu rises from its trigger', async t => {
+  const { page } = await open(t, { width: 1440, height: 900 });
+  const offset = await page.evaluate(() => {
+    document.getElementById('selfAvatar').click();
+    return document.getElementById('accountMenu').getAnimations()
+      .find(animation => animation.animationName === 'app-shell-menu-rise')?.effect.getKeyframes()[0].transform;
+  });
+  assert.equal(offset, 'translateY(4px)');
+});
+
 test('desktop and phone navigation, account and Call mode work with reduced motion', async t => {
   await mkdir(new URL('out/test-artifacts/w1b/regression/', root), { recursive: true });
   const every = [...primary, ...secondary].sort();

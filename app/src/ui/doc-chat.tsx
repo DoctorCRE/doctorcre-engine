@@ -5168,17 +5168,14 @@ function LeadJobs({
           {jobs.map((job) => (
             <li key={job.id}>
               <div className="doc-chat__job-heading">
-                <strong>#{job.queue_position}</strong>
                 <span className="doc-chat__job-state" data-state={job.state}>
                   {job.state === "working" && <Icon path={icons.spinner} />}
                   {childStatus[job.state]}
                 </span>
+                <small className="doc-chat__job-number">#{job.queue_position}</small>
               </div>
               <p>{job.prompt.replace(/\.\s*$/, "")}</p>
               <div className="doc-chat__job-actions">
-                <a className="v2-btn v2-btn--quiet" href={`/leads?lead=${job.lead_id}`}>
-                  Open lead
-                </a>
                 {(job.question || job.result) && (
                   <button
                     className="v2-btn v2-btn--secondary"
@@ -5199,9 +5196,12 @@ function LeadJobs({
                     Retry
                   </button>
                 )}
+                <a className="v2-btn v2-btn--quiet" href={`/leads?lead=${job.lead_id}`}>
+                  Open lead
+                </a>
                 {activeChild(job) && (
                   <button
-                    className="v2-btn v2-btn--quiet"
+                    className="v2-btn v2-btn--quiet doc-chat__job-cancel"
                     type="button"
                     disabled={busy}
                     onClick={() => change(job, { kind: "cancel" })}
@@ -6285,8 +6285,10 @@ function DocChat() {
     showQuestion(text, caret);
   }
 
+  const quickActionsReady =
+    ready && !pendingAsk && !draftId && !filingRecord && !emailRevision && !emailQuote && !secondPick;
   const quickActions = useDocQuickActions({
-    enabled: ready && !pendingAsk && !draftId && !filingRecord && !emailRevision && !emailQuote && !secondPick,
+    enabled: quickActionsReady,
     accepts: (launch: WorkflowLaunch) =>
       (launch.kind === "deal" ||
         launch.kind === "lead" ||
@@ -7125,7 +7127,9 @@ function DocChat() {
                   ? documentPrompts[filingRecord.skill]
                   : newEmptyChat
                     ? "Ask about a deal, a lead, a client or your mail"
-                    : "Ask Doc"
+                    : quickActionsReady
+                      ? "Ask Doc · type / for quick actions"
+                      : "Ask Doc"
               }
               data-slash-search
               aria-keyshortcuts="/"
@@ -7258,11 +7262,13 @@ function DocChat() {
                 </button>
               ) : (
                 <button
-                  className={`v2-btn ${canSend && question.trim() ? "v2-btn--primary" : "v2-btn--secondary"} doc-chat__send`}
+                  className={`v2-btn v2-btn--icon ${canSend && question.trim() ? "v2-btn--primary" : "v2-btn--secondary"} doc-chat__send`}
                   type="submit"
                   disabled={!canSend}
+                  title="Send"
                 >
-                  Send
+                  <Icon path={icons.send} />
+                  <span className="sr-only">Send</span>
                 </button>
               )}
             </div>

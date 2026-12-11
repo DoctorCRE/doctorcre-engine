@@ -2032,9 +2032,9 @@ test("the short desktop thumbnail rail cues more slides until the end", async (t
   const railBox = await rail.boundingBox();
   const third = await rail.getByRole("button", { name: "Show slide 3" }).boundingBox();
   assert.ok(railBox && third);
-  assert.equal(railBox.height, 174);
-  assert.equal((railBox.height - 18) % 52, 0);
-  assert.ok(third.y + third.height <= railBox.y + railBox.height - 20);
+  assert.equal(railBox.width, 48);
+  assert.equal((railBox.height + 2) % 52, 0);
+  assert.ok(third.y + third.height <= railBox.y + railBox.height);
   const cue = (visible: boolean) =>
     page.waitForFunction((visible) => {
       const thumbs = document.querySelector(".marketing-thumbs");
@@ -3748,7 +3748,7 @@ for (const layout of viewports)
       "LinkedIn · 30 days",
       "Facebook · 30 days",
     ]);
-    await rankings.getByText("Median and counts cover the whole team.", { exact: true }).waitFor();
+    await rankings.getByText("Whole-team median and counts.", { exact: true }).waitFor();
     const linkedIn = channelBlock(page, "LinkedIn · 30 days");
     await linkedIn.getByText("6 posts · 7,200 views", { exact: true }).waitFor();
     assert.equal(await linkedIn.getByText("Too few posts to rank").count(), 0);
@@ -3785,7 +3785,7 @@ for (const layout of viewports)
       "Demo Facebook caption 901",
       "Demo Facebook caption 902",
     ]);
-    assert.equal(await rankings.getByText("Median and counts cover the whole team.").count(), 0);
+    assert.equal(await rankings.getByText("Whole-team median and counts.").count(), 0);
     assert.ok(await noOverflow(page), "no horizontal overflow");
   });
 
@@ -3793,7 +3793,7 @@ test("Scorecard says when no post is old enough to rank", async (t) => {
   const page = await openMarketing(t, viewports[0], freshEngine(), "tab=scorecard");
   await page
     .getByRole("region", { name: "Channel rankings" })
-    .getByText("No posts are old enough to rank yet. Rankings use posts 7 to 30 days old.", { exact: true })
+    .getByText("No posts 7–30 days old yet.", { exact: true })
     .waitFor();
 });
 
@@ -3841,9 +3841,6 @@ for (const layout of viewports)
     await page.getByRole("tab", { name: "Accounts", exact: true }).click();
     await accountList(page).waitFor();
     await syncsRegion(page).getByText("Your LinkedIn stats", { exact: true }).waitFor();
-    await syncsRegion(page)
-      .getByText("Automatic stats pulls that keep Scorecard numbers current.", { exact: true })
-      .waitFor();
     assert.equal(await bandWarning(page).count(), 0, "healthy shows nothing");
     assert.equal(await syncsRegion(page).getByText("No stats pulled in 48 hours").count(), 0);
 

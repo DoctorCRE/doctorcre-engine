@@ -395,11 +395,11 @@ for (const [width, height] of laptops) {
     );
     assert.equal(
       await page
-        .getByRole("region", { name: "Deal contacts" })
+        .getByRole("region", { name: "Contacts" })
         .getByRole("link", { name: "Example Cedar Dental", exact: true })
         .getAttribute("href"),
       "/clients?record=00000000-0000-4000-8000-00000000c150",
-      "the client's name in Deal contacts opens the client",
+      "the client's name in Contacts opens the client",
     );
     assert.equal(await page.locator(".deal-snapshot-facts dt").getByText("Market").count(), 0, "facts show once");
   });
@@ -736,13 +736,13 @@ for (const [width, height] of laptops)
     for (const gone of ["Deal watch settings", "Client & vendor context", "Updates"])
       assert.equal(await page.locator("#recordPanel").getByText(gone, { exact: true }).count(), 0, `no "${gone}"`);
 
-    const touches = overview.getByRole("region", { name: "Latest touchpoints" }).locator(".dcc-touch-text");
+    const touches = overview.getByRole("region", { name: "Touchpoints" }).locator(".dcc-touch-text");
     assert.deepEqual(
       await touches.allTextContents(),
       ["Example suite floor plan", "Example note 9", "Example note 8"],
       "the newest three, newest first",
     );
-    const people = overview.getByRole("region", { name: "Deal contacts" });
+    const people = overview.getByRole("region", { name: "Contacts" });
     assert.deepEqual(await people.locator(".dcc-who").filter({ visible: true }).allInnerTexts(), [
       "Example Cedar Dental\nClient",
       "Dr. Example\nClient contact",
@@ -858,7 +858,7 @@ test("the Plan header uses the singular for one step", async (t) => {
 });
 
 for (const width of [390, 1440]) {
-  test(`Overview opens both same-name, same-role Deal contacts at ${width}px`, async (t) => {
+  test(`Overview opens both same-name, same-role Contacts at ${width}px`, async (t) => {
     const parties = ["b011", "b012"].map((suffix) => ({
       role: "client_contact",
       name: "Sample Contact",
@@ -867,7 +867,7 @@ for (const width of [390, 1440]) {
     const { page } = await openDeal(t, width, 900, [], fourDates(), { participants: parties });
     const dealUrl = page.url();
     await page.route(/\/relationships\?node=party:/, (route) => route.fulfill({ body: "Sample relationship" }));
-    const people = page.getByRole("tabpanel", { name: "Overview" }).getByRole("region", { name: "Deal contacts" });
+    const people = page.getByRole("tabpanel", { name: "Overview" }).getByRole("region", { name: "Contacts" });
     const links = people.getByRole("link", { name: /Sample Contact/ });
     await links.first().waitFor();
     assert.equal(await links.count(), 2);
@@ -881,10 +881,10 @@ for (const width of [390, 1440]) {
   });
 }
 
-test("Overview Deal contacts omits website setup when the deal has no site", async (t) => {
+test("Overview Contacts omits website setup when the deal has no site", async (t) => {
   const { page } = await openDeal(t, 1440, 900, [], [], { client_portal_url: null });
   const overview = page.getByRole("tabpanel", { name: "Overview" });
-  await overview.getByRole("heading", { name: "Deal contacts", exact: true }).waitFor();
+  await overview.getByRole("heading", { name: "Contacts", exact: true }).waitFor();
   assert.equal(await overview.getByText("Set up client website", { exact: true }).count(), 0);
 });
 
@@ -902,7 +902,7 @@ const automaticMove = {
 test("at 320x568 an automatic move leaves the deal header and the forecast has its own tap target", async (t) => {
   const { page } = await openDeal(t, 320, 568, [], [], { plan: signingPlan, phase_change: automaticMove });
   const status = page.locator("#workspaceStatus");
-  await status.getByRole("button", { name: "Lease signing expected Dec 5" }).tap();
+  await status.getByRole("button", { name: "Signing expected Dec 5" }).tap();
   assert.equal(await page.locator("#workspacePhaseMove, #workspaceStatus summary").count(), 0);
   assert.equal(await page.getByRole("tabpanel", { name: "Plan" }).isVisible(), true);
 });
@@ -1088,7 +1088,7 @@ for (const height of [599, 640])
     ]);
     const outer = page.locator("#appMainSlot");
     const fits = () => outer.evaluate((node) => node.scrollHeight <= node.clientHeight && node.scrollTop === 0);
-    const signing = page.getByRole("button", { name: "Lease signing expected Dec 5" });
+    const signing = page.getByRole("button", { name: "Signing expected Dec 5" });
     await signing.waitFor();
     const controlHeight = await signing.evaluate((node) => node.getBoundingClientRect().height);
     assert.ok(
@@ -1134,7 +1134,7 @@ test("an expanded sidebar keeps the deal header on a single row at 1440px", asyn
     return color;
   });
   await expect(tabs.getByRole("tab", { selected: true })).toHaveCSS("background-color", fill);
-  const signing = page.getByRole("button", { name: "Lease signing expected Dec 5" });
+  const signing = page.getByRole("button", { name: "Signing expected Dec 5" });
   await expect(signing).toBeVisible();
   assert.equal(
     await page.locator("html").evaluate((node) => getComputedStyle(node).getPropertyValue("--layout-rail").trim()),
@@ -1175,14 +1175,7 @@ test("on a phone Overview is one column in the design's order with 16px text", a
     );
   assert.deepEqual(
     order.map(({ name }) => name),
-    [
-      "Where we stand",
-      "Site Selection playbook",
-      "Properties and offers",
-      "Quick actions",
-      "Deal contacts",
-      "Latest touchpoints",
-    ],
+    ["Where we stand", "Site Selection playbook", "Properties and offers", "Quick actions", "Contacts", "Touchpoints"],
   );
   for (let index = 1; index < order.length; index++) {
     const current = order[index];
@@ -1560,9 +1553,9 @@ for (const width of [360, 1280]) {
       Math.abs(findBox.y + findBox.height / 2 - (refreshBox.y + refreshBox.height / 2)) <= 1,
       "Find and Refresh align vertically",
     );
-    const refreshRight = refreshBox.x + refreshBox.width;
-    assert.ok(refreshRight <= width, "Refresh stays within the page");
-    const inset = headingBox.x + headingBox.width - refreshRight;
+    const freshnessRight = freshnessBox.x + freshnessBox.width;
+    assert.ok(freshnessRight <= width, "Refresh stays within the page");
+    const inset = headingBox.x + headingBox.width - freshnessRight;
     assert.ok(inset >= 0 && inset <= 12, `Refresh aligns with the right edge, measured ${inset}px in`);
   });
 }
@@ -1613,7 +1606,7 @@ test("an invoice that starts while the deal is open offers Record installment on
     {},
     { actor: () => "joe", respond: async () => undefined },
   );
-  await expect(page.getByRole("heading", { name: "Deal contacts" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Contacts" })).toBeVisible();
   await openDetails(page);
   await expect(page.getByRole("heading", { name: "Invoice", exact: true })).toHaveCount(0);
   invoice.triggered_on = "2026-11-25";

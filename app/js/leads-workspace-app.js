@@ -1298,7 +1298,6 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
         noteHistory,
       ) : "",
       !dealsSaveToEngine(doc) && detail.prospect_client_id && detail.prospect_engagement_status === "inactive" ? el("form", { "id": "activateProspect" },
-        el("p", null, "Mark active to return this prospect to the deal board."),
         el("label", null, "Reason", el("input", { "name": "reason", "maxlength": "1000", "required": "" })),
         el("button", { "type": "submit" }, "Mark active"),
       ) : "",

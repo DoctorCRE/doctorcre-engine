@@ -153,7 +153,7 @@
 
 /* Two-line rows: what happened, then who and when; the opened row is tinted and marked at its start. */
 #workspace-activity .activity-list :is(section, ol) { margin: 0; }
-#workspace-activity .activity-imported > summary { justify-content: space-between; }
+#workspace-activity .activity-imported > summary { justify-content: flex-start; gap: var(--space-1); }
 #workspace-activity .activity-imported .disclosure-chevron { order: 1; }
 #workspace-activity .activity-list h3 { margin: 0; padding: var(--space-2) var(--space-3) var(--space-1); color: var(--fg-2); font-size: var(--font-size-small); font-weight: var(--font-weight-strong); }
 #workspace-activity .activity-row { min-height: 0; max-height: none; }
@@ -221,7 +221,7 @@
     #workspace-activity .activity-list h3 { box-shadow: 0 1px 0 var(--line-1); }
   }
   #workspace-activity .activity-list .activity-row:last-child { border-block-end: 0; }
-  /* Each row ends in the same quiet › as the fold below it, on the same 12px inset, so a row reads as one that opens. */
+  /* Rows and the imported labels share the 12px inset. */
   #workspace-activity .activity-imported > summary { padding-inline: var(--space-3); }
   #workspace-activity .activity-open > .v2-row-next { display: block; inline-size: 12px; text-align: center; }
   /* A hairline fold marks rows or text hidden below the pane's frame. */

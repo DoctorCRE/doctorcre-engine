@@ -2223,7 +2223,6 @@ function Inbox({
         <header className="inbox-header">
           <div>
             <h1>Inbox</h1>
-            <p>Your attention, updates and work in progress.</p>
           </div>
           <button
             type="button"
@@ -2282,14 +2281,12 @@ function Inbox({
                   <h2>
                     Needs your attention <span>{placed.inbox.length}</span>
                   </h2>
-                  {!query.data?.engine_marks && <p>Mark done finishes a task. Hide from inbox leaves the task open.</p>}
                 </div>
                 {placed.inbox.length ? (
                   placed.inbox.map(row)
                 ) : (
                   <div className="inbox-empty">
                     <h3>You’re all caught up.</h3>
-                    <p>New work will appear here. Your shelves stay below.</p>
                   </div>
                 )}
               </section>

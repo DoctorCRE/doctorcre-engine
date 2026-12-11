@@ -1608,7 +1608,7 @@ for (const width of [1440, 390]) test(`the deal separates its emails and meeting
 
   await page.getByRole('tab', { name: 'Overview', exact: true }).click();
   const overview = page.getByRole('tabpanel', { name: 'Overview', exact: true });
-  await overview.getByRole('region', { name: 'Latest touchpoints' }).locator('.dcc-touch-text').first().waitFor();
+  await overview.getByRole('region', { name: 'Touchpoints' }).locator('.dcc-touch-text').first().waitFor();
   for (const text of [subject, title]) {
     assert.equal(await overview.locator('.dcc-step').getByText(text, { exact: true }).count(), 0, `The plan shows ${text}`);
   }

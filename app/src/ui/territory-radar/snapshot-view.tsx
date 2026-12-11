@@ -208,7 +208,7 @@ export function SnapshotView({
       )}
       {data.counts.stories === 0 ? (
         <div className="radar-state">
-          <p>Quiet week — no new development signals in this week's window.</p>
+          <p>Quiet week — no new signals.</p>
           <button type="button" className="v2-btn v2-btn--secondary" onClick={onBrowseAll}>
             Browse All Signals
           </button>

@@ -116,8 +116,8 @@ const budgets: Budget[] = [
     // The board well's 12px padding, then each lane's label and count (master spec 3.3).
     firstRecord: contentTop + 12 + headingRow,
     data: 25,
-    // On a phone the wrapped phase-jump strip keeps every phase name whole above the first lane (261px, 30.9% of 844px).
-    phoneChrome: 31,
+    // The wrapped phase strip includes 4px beneath its tabs and a 1px divider (266px on an 844px screen).
+    phoneChrome: 31.6,
     prepare: busyBoard,
   },
   {
@@ -224,9 +224,8 @@ const budgets: Budget[] = [
     // The 96px aging strip and the 32px table heading sit above the rows (master spec 1.3).
     firstRecord: contentTop + 96 + 32,
     data: 30,
-    // On a phone the 52px header, the band's two 44px lines, the figure over the 2 × 2 grid of 44px aging buttons and
-    // the status tabs all sit above the rows (master spec 3.5): 363px, 43% of an 844px screen.
-    phoneChrome: 44,
+    // The phone keeps 8px between controls and above the aging summary, leaving its first row at 391px.
+    phoneChrome: 47,
   },
 ];
 
@@ -239,7 +238,8 @@ function dealTab(name: string, tab: string, records: string, data?: number, shar
     records: share,
     firstRecord: dealTop,
     ...(data === undefined ? {} : { data }),
-    phoneChrome: 30,
+    // The pinned tabs leave 8px before the content on an 844px screen.
+    phoneChrome: 31,
     prepare: stubDealRoom,
   };
 }

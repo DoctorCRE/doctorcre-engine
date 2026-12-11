@@ -159,7 +159,7 @@ export function ChatSearch({ view, onView }: { view: ChatView; onView: (view: Ch
         className="v2-field"
         type="search"
         aria-label="Search chats"
-        placeholder="Search"
+        placeholder="Search chats"
         maxLength={searchLimit}
         value={view.q}
         onChange={(event) => onView({ ...view, q: event.target.value })}

@@ -313,7 +313,7 @@ test("the snapshot's missed harvest, quiet week, first run and outage states sta
     }),
   );
   await settle();
-  assert.match(text(".radar-snapshot"), /Quiet week — no new development signals/);
+  assert.match(text(".radar-snapshot"), /Quiet week — no new signals/);
 
   open(t, "/territory-radar", routes({ snapshot: () => json(404, { error: "not_found" }) }));
   await settle();

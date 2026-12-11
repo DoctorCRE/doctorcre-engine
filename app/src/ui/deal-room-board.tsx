@@ -142,7 +142,7 @@ function DealRoomBoard({ rows, phases, nationalAccountRows }: Props) {
                   {row.step.next ? (
                     <StepCaption label="Next: " caption={row.step.next} />
                   ) : (
-                    <span className="deal-summary-line">No next step set</span>
+                    <span className="deal-summary-line">No next step</span>
                   )}
                   {row.step.last && <StepCaption label="Last: " caption={row.step.last} />}
                 </button>

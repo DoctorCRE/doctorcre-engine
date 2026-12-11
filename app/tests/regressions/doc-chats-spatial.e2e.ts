@@ -21,6 +21,7 @@ type App = { open(path: string): Promise<void>; baseUrl?: string | undefined };
 const fullPath = `/doc-chats?mode=live&id=${fullChat.id}`;
 const computerSizes = [
   { width: 1024, height: 768 },
+  { width: 1280, height: 640 },
   { width: 1280, height: 720 },
   { width: 1280, height: 800 },
   { width: 1440, height: 900 },
@@ -87,7 +88,21 @@ function docFit(browser: Browser) {
       document.querySelector(".doc-chat__chats"),
       document.querySelector(".doc-chat__context:not([hidden]) .v2-pane-body"),
     ];
+    const rail = document.querySelector(".doc-chat__chats");
+    const times = [...(rail?.querySelectorAll(":scope > ul > li time") ?? [])].filter((node) => node.checkVisibility());
+    const topCue = pane ? getComputedStyle(pane, "::after").boxShadow : "";
+    const lastRow = [...(rail?.querySelectorAll(":scope > ul > li") ?? [])].at(-1);
+    let railTail = 0;
+    if (rail && lastRow) {
+      const previous = rail.scrollTop;
+      rail.scrollTop = rail.scrollHeight;
+      railTail = rail.getBoundingClientRect().bottom - lastRow.getBoundingClientRect().bottom;
+      rail.scrollTop = previous;
+    }
     return {
+      topCue,
+      timeEdges: [...new Set(times.map((node) => Math.round(node.getBoundingClientRect().right)))],
+      railTail,
       page: document.documentElement.scrollHeight - innerHeight,
       sideways: document.documentElement.scrollWidth - innerWidth,
       region: slot ? slot.scrollHeight - slot.clientHeight : 0,
@@ -169,6 +184,8 @@ for (const state of ["new", "full"] as const)
       expect(fit.composerClear, report).toBe(true);
       if (state === "full") {
         expect(fit.latestShown, report).toBe(true);
+        expect(fit.timeEdges, report).toHaveLength(1);
+        expect(fit.railTail, report).toBeGreaterThanOrEqual(12);
         expect(fit.paneHeight, report).toBeGreaterThanOrEqual(240);
       }
     }
@@ -212,6 +229,8 @@ test("B4 Ask Doc keeps long questions, open cards and lead jobs inside a compute
       expectComputerFits(fit, report);
       expect(fit.paneHeight, report).toBeGreaterThanOrEqual(name === "typing" ? 120 : 240);
     }
+    expect(fits.table?.topCue, "the cut edge has a hairline").toMatch(/0px 1px 0px/);
+    expect(fits.table?.topCue, "the line sits below the strip").not.toMatch(/inset/);
     expect(composer, "typing box height").toBeLessThanOrEqual(viewport.height * 0.4 + 80);
     await browser.locator("#docQuestion").fill("");
   }
@@ -407,6 +426,15 @@ for (const [theme, assist] of [
     });
     await settled(browser);
     const open = await docContrast(browser);
+    if (theme === "light") {
+      const edges = await browser.evaluate(() => {
+        const field = document.querySelector(".doc-chat__search .v2-field");
+        const current = document.querySelector("#docChats a[aria-current]");
+        if (!field || !current) throw Error("Missing the chat search or selection");
+        return { field: getComputedStyle(field).borderTopColor, ring: getComputedStyle(current).boxShadow };
+      });
+      expect(edges.ring.startsWith(edges.field), "the chosen chat's ring is heavier than the search edge").toBe(false);
+    }
     if (phone) {
       // The scrim's visible strip is to the right of the drawer.
       await browser.evaluate(() => {

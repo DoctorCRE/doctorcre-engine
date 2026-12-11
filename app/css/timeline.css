@@ -219,6 +219,8 @@
 }
 .deal-plan[data-board] .deal-plan-list span > small { grid-area: 2 / 1 / 3 / -1; white-space: normal; }
 .deal-plan[data-board] .deal-plan-list button > small { grid-area: 1 / 3; }
+.deal-plan[data-board] > .deal-plan-list > button { grid-template-columns: minmax(0, 1fr) auto; align-items: center; white-space: nowrap; }
+.deal-plan[data-board] > .deal-plan-list > button > small { grid-area: 1 / 2; }
 .deal-plan[data-board] > .deal-plan-list { padding-inline-end: var(--space-2); border-inline-end: 1px solid var(--line-1); }
 .deal-plan-gap { margin: 0; padding: var(--space-1) var(--space-2); overflow-wrap: anywhere; }
 .deal-plan-list p, .deal-plan-footer, .deal-plan-gap { color: var(--fg-3); font-size: var(--font-size-small); }
@@ -227,6 +229,7 @@
 .deal-plan-legend > span::before { display: inline-block; box-sizing: border-box; content: ""; margin-right: 5px; width: 20px; height: 8px; border-radius: var(--radius-1); background: var(--fg-2); }
 .deal-plan-legend > span:nth-child(2)::before { border: 1.5px dashed var(--fg-2); background: color-mix(in oklab, var(--fg-2) 14%, var(--bg-sheet)); }
 .deal-plan[data-board] .deal-plan-legend > span::before { border-radius: 0; }
+.deal-plan-legend > [data-key="milestone"]::before { inline-size: 8px; block-size: 8px; margin-inline: 2px 7px; background: var(--fg-1); transform: rotate(45deg); }
 .deal-plan-legend > :is([data-key="soon"], [data-key="late"])::before { width: 8px; }
 :is(.deal-plan-list button i, .timeline-diamond, .timeline-glyph-diamond)[data-tone="soon"],
 .deal-plan-legend > [data-key="soon"]::before {
@@ -329,7 +332,6 @@
 #boardTimelineTools .timeline-tools button { padding-inline: 6px; }
 .board-toolbar:has(#boardTimelineTools:not([hidden])) #dealsBoardControls .v2-segment {
   min-block-size: var(--touch);
-  font-size: var(--font-size-small);
 }
 .board-toolbar:has(#boardTimelineTools:not([hidden])) #dealsBoardControls > .v2-segmented { padding-block: 0; }
 /* Sort is a hairline menu field with the app's own chevron; Week and Month sit in one segmented control. */
@@ -371,7 +373,7 @@ body:not(.workspace-open) :is(#appMainSlot, #main, .pipeline-layout):has(#boardT
 @media (max-width: 760px) {
   #appTopbar #addDealOpen { padding-inline: var(--space-2); }
   .deal-plan[data-board] .timeline { --list: 216px; --row: 88px; }
-  .deal-plan[data-board] .deal-plan-legend { display: grid; grid-template-columns: repeat(2, max-content); gap: 0 var(--space-3); }
+  .deal-plan[data-board] .deal-plan-legend { display: grid; grid-template-columns: repeat(3, max-content); gap: 0 var(--space-3); }
   .deal-plan[data-board] .deal-plan-legend > span { display: inline-flex; align-items: center; white-space: nowrap; }
   .deal-plan[data-board] .timeline-group .timeline-label {
     grid-template-columns: 44px minmax(0, 1fr) 18px;

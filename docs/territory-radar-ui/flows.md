@@ -27,7 +27,7 @@ All shared vocabulary (`RADAR_APP_PATH`, `RADAR_CORRIDORS`, `RADAR_CATEGORY_LABE
 - Result: Renders one of three clear partner states:
   1. **Fresh snapshot (`counts.stories > 0`):** Displays `Week of <Mon D>`, Top Don't-Miss badge count (`top.length`), a summary count line (`<stories> stories · <stage_changes> moved stage`), up to 3 top highlights (each showing corridor pill, title, `Moved from <previous_stage>` badge when present, confidence label, and `[Pinned]` / `[Watching]` indicator when set), and one orange focal action (`Open Territory Radar` linking to `/territory-radar`). Clicking an individual highlight jumps directly to `/territory-radar?item=<item_id>`.
   2. **Collector stale or missing (`collector.missing === true`):** Shows a calm amber warning line (`Sunday harvest did not report on schedule` plus last finished timestamp in Central time when non-null) above any available highlights or quiet-week message.
-  3. **Quiet week (`counts.stories === 0`):** Shows a compact one-line quiet-week notice (`Quiet week — no new development signals in this week's window`) and a link to browse All Signals on `/territory-radar?view=all`.
+  3. **Quiet week (`counts.stories === 0`):** Shows a compact one-line quiet-week notice (`Quiet week — no new signals`) and a link to browse All Signals on `/territory-radar?view=all`.
 - Saved fields: None.
 - Effects: Partners scanning Home on Monday morning see the top development moves in seconds and jump straight into the full Territory Radar screen or a specific signal's reading pane.
 

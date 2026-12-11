@@ -46,6 +46,9 @@ fieldset:is(.v2-segmented, .marketing-stepper) { min-inline-size: 0; margin: 0; 
 .marketing-warning { flex: none; min-block-size: 28px; margin-inline-start: auto; }
 /* The strip groups the partner view and the queue tools so a phone can scroll them as one row; the id outranks the shell's slot rule. */
 #appToolsSlot .marketing-band > .marketing-strip { display: contents; }
+@media (min-width: 761px) {
+  .marketing-views + .marketing-strip::before { content: ""; flex: none; align-self: center; inline-size: 1px; block-size: 16px; background-color: var(--line-1); }
+}
 /* A band too narrow for every label keeps the warning's glyph; its words stay for screen readers and the tooltip. */
 .marketing-band.is-glyph .marketing-band-label,
 .marketing-band.is-tight .marketing-warning:has(.marketing-band-short) .marketing-band-label { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -157,6 +160,7 @@ body:has(.marketing-dock) .toast.v2-toast { right: calc(var(--pane-width, 400px)
 .marketing-section { margin-block-start: var(--space-5); }
 .marketing-preview { display: grid; gap: var(--space-3); padding: var(--space-3); border-radius: var(--radius-2); background-color: var(--bg-raised); box-shadow: inset 0 0 0 1px var(--line-1); }
 .marketing-preview > .v2-btn { justify-self: start; }
+.marketing-preview > .v2-btn--quiet { margin-inline-start: -10px; }
 .marketing-caption { white-space: pre-wrap; }
 .marketing-caption-label { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--space-1) var(--space-2); }
 .marketing-caption-label output { color: var(--fg-3); font-size: var(--font-size-small); }
@@ -249,21 +253,22 @@ body:has(.marketing-dock) .toast.v2-toast { right: calc(var(--pane-width, 400px)
   .marketing-dock .marketing-slide img { max-block-size: min(52vh, var(--marketing-media)); }
 }
 @media (min-width: 1024px) and (height > 760px) {
-  .marketing-dock { --marketing-media: min(480px, 100vh - 464px); }
+  .marketing-dock { --marketing-media: min(480px, 100vh - 488px); }
   .marketing-dock :is(.marketing-slide iframe, .marketing-video video) { max-block-size: var(--marketing-media); }
   /* The horizontal thumbnail row uses part of the preview's height budget. */
-  .marketing-dock .marketing-switcher:has(> .marketing-thumbs) { --marketing-media: min(480px, 100vh - 520px); }
+  .marketing-dock .marketing-switcher:has(> .marketing-thumbs) { --marketing-media: min(480px, 100vh - 544px); }
 }
 @media (min-width: 1024px) and (max-height: 760px) {
   .marketing-dock { --marketing-media: max(160px, 100vh - 464px); }
   .marketing-dock :is(.marketing-slide iframe, .marketing-video video) { block-size: var(--marketing-media); }
   .marketing-dock .marketing-switcher { grid-template-columns: minmax(0, 1fr) auto; }
   .marketing-dock .marketing-switcher > :not(.marketing-slide, .marketing-thumbs) { grid-column: 1 / -1; }
-  .marketing-dock .marketing-switcher > .marketing-slide { justify-items: start; }
+  .marketing-dock .marketing-switcher > .marketing-slide { justify-items: start; min-inline-size: 0; }
   .marketing-dock .marketing-thumbs {
     flex-direction: column; align-self: start; box-sizing: border-box;
-    max-block-size: calc(round(down, var(--marketing-media) - 18px, 52px) + 18px);
-    padding-block-end: 0; overflow: hidden auto; scrollbar-width: thin;
+    inline-size: 48px;
+    max-block-size: calc(round(down, var(--marketing-media) - 18px, 52px) - 2px);
+    padding-inline: 0; padding-block-end: 0; overflow: hidden auto; scrollbar-width: none;
   }
   .marketing-dock .marketing-thumbs::after {
     content: "⌄" / ""; inset-inline-end: auto; inset-block-end: 0;
@@ -455,7 +460,7 @@ dialog.marketing-sheet { grid-template-rows: minmax(0, 1fr); }
   #appLayout > #appSheet:has(.marketing-band) { min-block-size: calc(100dvh - var(--layout-bottom)); grid-template-rows: 52px auto minmax(0, 1fr) 32px; }
   #appSheet:has(.marketing-band) .app-layout-tabbar { flex-wrap: wrap; padding-block: var(--space-1); }
   #appSheet:has(.marketing-band) :is(.app-layout-tabs, .app-layout-tools) { flex: 1 1 100%; max-block-size: none; }
-  #appToolsSlot > .marketing-band { flex-wrap: wrap; gap: var(--space-1) var(--space-2); }
+  #appToolsSlot > .marketing-band { flex-wrap: wrap; gap: var(--space-2); }
   /* The tabs share one row, the week and its view share the next, and Review, Filter and the partner pills scroll on the third. */
   #appSheet:has(.marketing-band) .app-layout-tabbar { font-size: var(--font-size-small); line-height: var(--line-height-small); }
   #appSheet:has(.marketing-band) :is(.app-layout-tabs, .app-layout-tools) { overflow: visible; }

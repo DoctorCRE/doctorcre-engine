@@ -301,6 +301,7 @@ function buildGraphLines({ edges, visiblePositions, elkRoutes, draggedIds, viewN
       const d = roundedOrthogonalPath(introducerRoute(via, mid, obstacles, heads, legs, routeLegs[index]), 8);
       lines.push(svg("path", { class: "rel-edge", "data-edge": "introducer", ...ends, d },
         svg("title", null, "Introducer")));
+      lines.push(svg("circle", { class: "rel-edge-junction", ...ends, cx: mid.x, cy: mid.y, r: 2.5 }));
     }
     return { halo: svg("path", { class: "rel-edge-halo", "aria-hidden": "true", d }), lines };
   });
@@ -454,6 +455,7 @@ export function mountRelationshipNetwork({
     positions = new Map(),
     elkCache = new Map(),
     elkInFlight = "",
+    pendingBefore = null,
     openPopover = null;
   const params = new URLSearchParams(window.location.search);
   const currentFilters = {
@@ -504,7 +506,10 @@ export function mountRelationshipNetwork({
   };
   /** Selects a record: it takes the ring on the map and the row's selection, and shows in the pane or sheet. */
   const select = (id, trigger) => {
-    if (focus !== id) linkedEntry = null;
+    if (focus !== id) {
+      linkedEntry = null;
+      pendingBefore = null;
+    }
     focus = id;
     if (trigger) opener = { element: trigger, surface: trigger.closest("[data-relationship-surface]")?.id, node: trigger.dataset.node };
     address();
@@ -617,6 +622,16 @@ export function mountRelationshipNetwork({
       { transformOrigin: origin, transform: "none" },
     ], { duration: parseFloat(style.getPropertyValue("--duration-panel")), easing: style.getPropertyValue("--ease-out").trim() });
   };
+  const keepDrawing = (canvas, layoutKey, before) => {
+    const start = before ?? pendingBefore;
+    if (!start || view !== "map" || elkInFlight !== layoutKey) return false;
+    highlight();
+    const frame = canvas.getBoundingClientRect();
+    const left = Math.max(frame.left, Math.min(start.left, frame.right - start.width));
+    canvas.scrollLeft += start.left - left;
+    pendingBefore = new DOMRect(left, start.top, start.width, start.height);
+    return true;
+  };
   const drawGraph = ({ key, computed, before } = {}) => {
     const canvas = $("networkCanvas");
     if (disposed || !snapshot || !canvas?.isConnected) return;
@@ -634,6 +649,7 @@ export function mountRelationshipNetwork({
     drawnWidth = canvas.clientWidth;
     drawnHeight = canvas.clientHeight;
     const elk = computed ?? (view === "map" ? requestElkLayout(layoutKey, paneWidth, paneHeight, graph, type) : drawn.layout);
+    if (!elk && keepDrawing(canvas, layoutKey, before)) return;
     const heights = cardHeights(graph.nodes, type);
     const cardHeight = Math.max(NODE_HEIGHT, ...heights.values());
     const height = elk
@@ -646,7 +662,8 @@ export function mountRelationshipNetwork({
     const drawing = nodes.length
       ? buildGraphDrawing({ width, height, canvasWidth, canvasHeight, layout: elk ? drawn.name : "grid", zoom, lines, nodes, svg })
       : null;
-    before ??= canvas.querySelector(".is-selected > .rel-node-card")?.getBoundingClientRect();
+    before ??= pendingBefore ?? canvas.querySelector(".is-selected > .rel-node-card")?.getBoundingClientRect();
+    pendingBefore = null;
     canvas.replaceChildren(drawing || empty(drawn.empty));
     $("networkSummary").textContent = drawn.summary;
     $("networkMore").hidden = !(view === "map" && graph.edges.length > 0 && graph.nodes.length < graph.total);

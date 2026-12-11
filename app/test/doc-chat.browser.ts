@@ -101,6 +101,46 @@ test("On a computer a record chat's row shows the record above its whole topic",
   assert.ok(Math.abs(delta) <= 0.5, `the edit label meets the question edge: ${delta}px`);
 });
 
+test("On a phone Edit from here meets the question edge with a full tap target", async (t) => {
+  const { page, origin } = await docChatFixture(
+    t,
+    (request) => {
+      switch (new URL(request.url).pathname) {
+        case "/api/engine/doc/conversations":
+          return Response.json({ conversations: [conversation], next_before: null });
+        case detailPath:
+          return Response.json({ conversation, turns: [{ ...answeredTurn, idempotency_key: id }] });
+        default:
+          return Response.json({}, { status: 404 });
+      }
+    },
+    undefined,
+    { viewport: { width: 390, height: 844 }, hasTouch: true },
+  );
+  await page.goto(`${origin}/doc-chats?mode=live&chat=${id}`);
+  const edit = page.getByRole("button", { name: "Edit from here" });
+  const rhythm = await edit.evaluate((button) => {
+    const question = button.parentElement?.querySelector(".doc-chat__question")?.getBoundingClientRect();
+    const doc = button.nextElementSibling?.getBoundingClientRect();
+    const text = document.createRange();
+    text.selectNodeContents(button);
+    const label = text.getBoundingClientRect();
+    const box = button.getBoundingClientRect();
+    if (!question || !doc) throw Error("Missing the turn");
+    return {
+      edge: label.right - question.right,
+      above: box.top - question.bottom,
+      below: doc.top - box.bottom,
+      height: box.height,
+      gapAbove: label.top - question.bottom,
+    };
+  });
+  assert.ok(Math.abs(rhythm.edge) <= 0.5, JSON.stringify(rhythm));
+  assert.ok(rhythm.above >= -0.5 && rhythm.below >= -0.5, JSON.stringify(rhythm));
+  assert.ok(rhythm.height >= 44, "Edit from here keeps a full tap target");
+  assert.ok(rhythm.gapAbove <= 16, JSON.stringify(rhythm));
+});
+
 for (const path of ["list", "detail"] as const) {
   test(`A malformed 200 from the Doc chat ${path} offers a load retry`, async (t) => {
     let malformed = true;
@@ -2201,6 +2241,9 @@ test("A new chat asks its question right above the typing box at the bottom; the
     return color;
   });
   await expect(send).toHaveText("Send");
+  await expect(send).toHaveCSS("border-radius", /^(9999px|50%)$/);
+  const disc = await send.boundingBox();
+  assert.ok(disc && Math.abs(disc.width - disc.height) <= 0.5, "Send is a round button");
   await expect(send).not.toHaveCSS("background-color", accent);
   await box.fill("Which deals close this month?");
   await expect(send).toHaveCSS("background-color", accent);
@@ -2243,13 +2286,21 @@ test("A new chat asks its question right above the typing box at the bottom; the
   await box.fill(question);
   await send.click();
   await expect(page.getByText(answeredTurn.answer.text)).toBeVisible();
-  await expect(box).toHaveAttribute("placeholder", "Ask Doc");
+  await expect(box).toHaveAttribute("placeholder", "Ask Doc · type / for quick actions");
   const docked = await card.boundingBox();
   assert.ok(
-    // The shell's 24px status line sits under the thread.
-    docked && 772 - (docked.y + docked.height) < 40 + 24,
+    // The Mac's status line and the shell's 24px status line sit under the box.
+    docked && 772 - (docked.y + docked.height) < 44 + 24,
     `after the first question the box sits at the bottom, at ${docked?.y}`,
   );
+  await page.setViewportSize({ width: 320, height: 568 });
+  const hint = await box.evaluate((node) => {
+    const style = getComputedStyle(node);
+    const line = parseFloat(style.lineHeight);
+    const pad = parseFloat(style.paddingBlockStart) + parseFloat(style.paddingBlockEnd);
+    return { height: node.clientHeight, oneLine: Math.max(parseFloat(style.minBlockSize), line + pad) };
+  });
+  assert.ok(hint.height <= hint.oneLine + 1, `the hint stays on one line at 320px: ${hint.height}px`);
 });
 
 test("On a phone the typing box stays just above the bottom menu in a long chat", async (t) => {
@@ -2968,6 +3019,22 @@ for (const [width, height, hasTouch] of [
     if (hasTouch) assert.ok(pickerBox.height >= 44 && sendBox.height >= 44, "both are touch size");
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
     if (hasTouch) {
+      const edges = await page.evaluate(() => {
+        const box = document.querySelector("#docQuestion");
+        const clip = document.querySelector(".doc-chat__tools > .doc-chat__icon:first-child");
+        const glyph = clip?.querySelector("svg");
+        if (!box || !clip || !glyph) throw Error("Missing the composer");
+        return {
+          text: box.getBoundingClientRect().left + parseFloat(getComputedStyle(box).paddingInlineStart),
+          glyph: glyph.getBoundingClientRect().left,
+          size: clip.getBoundingClientRect().toJSON(),
+        };
+      });
+      assert.ok(
+        Math.abs(edges.glyph - edges.text) <= 1,
+        `the paperclip meets the text edge: ${edges.glyph - edges.text}px`,
+      );
+      assert.ok(edges.size.width >= 44 && edges.size.height >= 44, "the paperclip keeps a full tap target");
       await expect(page.getByText("Choose Codex before asking Doc.")).toBeVisible();
       await expect(page.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
       await picker.tap({ timeout: 5000 });
@@ -3940,6 +4007,17 @@ test("Lead jobs share one Doc chat with independent answers, retry, and cancel",
       `/leads?lead=${leads[index]?.ref.id}`,
     );
   }
+  await expect(rows.nth(0).locator(".doc-chat__job-actions > *")).toHaveText(["Open question", "Open lead", "Cancel"]);
+  await expect(rows.nth(1).locator(".doc-chat__job-actions > *").first()).toHaveText("View result");
+  const flush = await rows.nth(2).evaluate((row) => {
+    const title = row.querySelector(":scope > p");
+    const lead = row.querySelector(".doc-chat__job-actions > a");
+    if (!title || !lead) throw Error("Missing the working job");
+    const text = document.createRange();
+    text.selectNodeContents(lead);
+    return text.getBoundingClientRect().left - title.getBoundingClientRect().left;
+  });
+  assert.ok(Math.abs(flush) <= 0.5, `Open lead's label meets the job title: ${flush}px`);
   await rows.nth(1).getByRole("button", { name: "View result" }).click();
   await expect(queue.getByText("The southern example result.")).toBeVisible();
   await expect(page.getByRole("region", { name: "Conversation" }).getByText(answeredTurn.answer.text)).toBeVisible();

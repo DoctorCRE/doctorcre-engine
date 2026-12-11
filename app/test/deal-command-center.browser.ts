@@ -658,12 +658,14 @@ test("the deal header's tabs, facts and signing date never overlap, with all six
   for (const [width, height] of [
     [1440, 900],
     [1280, 800],
+    [1200, 800],
   ] as const)
     for (const [dealId, name] of [
       [siteDeal, "site"],
       [bareDeal, "bare"],
       [separateClientDeal, "separate client"],
-    ] as const)
+    ] as const) {
+      if (width === 1200 && dealId !== separateClientDeal) continue;
       await t.test(`${width}x${height} ${name}`, async (t) => {
         const { page } = await openDeal(t, browser, dealId, { width, height });
         const tabs = page.getByRole("tablist", { name: "Deal workspace tabs" }).getByRole("tab");
@@ -699,7 +701,12 @@ test("the deal header's tabs, facts and signing date never overlap, with all six
         );
         if (dealId === separateClientDeal) {
           const signing = page.locator("#workspaceSigning .deal-plan-signing-link");
-          await expect(signing).toHaveText("Lease signing expected Feb 15, 2027");
+          await expect(signing).toHaveText("Signing expected Feb 15, 2027");
+          const clientWidth = await page.locator(".workspace-client dd").evaluate((node) => node.clientWidth);
+          assert.ok(
+            clientWidth >= (width === 1200 ? 112 : 144),
+            `the separate client has room to read: ${clientWidth}px`,
+          );
           assert.ok(await signing.evaluate((n) => n.scrollWidth <= n.clientWidth), "the signing date reads whole");
           const shortFacts = page.locator(".workspace-facts > div:not(.workspace-client, [data-fact-tag]) > dd");
           await expect(shortFacts).toHaveText(["Lease", "Relocation", "Tampa Bay"]);
@@ -733,8 +740,41 @@ test("the deal header's tabs, facts and signing date never overlap, with all six
             `one header row: ${JSON.stringify(centers)}`,
           );
         }
-        assert.deepEqual(await overflow(page, { columns: height >= 900 }), { vertical: 0, horizontal: 0 });
+        if (width >= 1280) {
+          assert.deepEqual(await overflow(page, { columns: height >= 900 }), { vertical: 0, horizontal: 0 });
+        } else {
+          const header = await page.locator("#workspaceTabs").boundingBox();
+          assert.ok(header && header.y + header.height <= 208, "the deal tabs fit in the single-row header");
+          assert.equal((await overflow(page)).horizontal, 0);
+        }
       });
+    }
+});
+
+test("the active phase shares the track's baseline on a computer", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const [width, height] of [
+    [1280, 640],
+    [1280, 720],
+    [1440, 900],
+  ] as const) {
+    await t.test(`${width}x${height}`, async (t) => {
+      const { page } = await openDeal(t, browser, negotiatingDeal, { width, height });
+      const tops = await page.locator(".dcc-phase:visible").evaluateAll((tabs) =>
+        tabs.map((tab) => ({
+          bar: tab.querySelector(".dcc-phase-bar")?.getBoundingClientRect().top,
+          name: tab.querySelector(".dcc-phase-name")?.getBoundingClientRect().top,
+        })),
+      );
+      const [first] = tops;
+      assert.ok(first?.bar !== undefined && first.name !== undefined);
+      for (const { bar, name } of tops) {
+        assert.ok(bar !== undefined && name !== undefined);
+        assert.ok(Math.abs(bar - first.bar) <= 0.5 && Math.abs(name - first.name) <= 0.5, JSON.stringify(tops));
+      }
+    });
+  }
 });
 
 test("the open step's actions fit above the pane edge on a short laptop", async (t) => {
@@ -893,6 +933,14 @@ test("on a phone the Command Center stacks in one column with no sideways scroll
       assert.ok(await nextMove.evaluate((text) => text.scrollWidth <= text.clientWidth));
       assert.equal((await overflow(page)).horizontal, 0);
       await page.screenshot({ path: `${shots}/phone-${theme}.png`, fullPage: true });
+      for (const tab of ["Overview", "Activity"]) {
+        if (tab === "Activity") await page.getByRole("tab", { name: tab, exact: true }).click();
+        const first = page.locator(tab === "Activity" ? "#workspace-activity .chip-bar" : "#workspace-overview .dcc");
+        await first.waitFor();
+        const [tabs, body] = await Promise.all([page.locator("#workspaceTabs").boundingBox(), first.boundingBox()]);
+        assert.ok(tabs && body && body.y >= tabs.y + tabs.height + 8, JSON.stringify({ tab, tabs, body }));
+        assert.equal((await overflow(page)).horizontal, 0);
+      }
       assert.deepEqual(errors, []);
     });
   await t.test("Negotiating phase path", async (t) => {
@@ -960,9 +1008,7 @@ test("a read without plan, people or offers still shows a calm Command Center", 
   assert.equal((await stand.boundingBox())?.width, (await plan.getByRole("tablist").boundingBox())?.width);
   await expect(page.getByText("No contacts.", { exact: true })).toBeVisible();
   await expect(page.getByText("None linked", { exact: true })).toBeVisible();
-  await expect(
-    page.getByRole("region", { name: "Latest touchpoints" }).getByText("None yet.", { exact: true }),
-  ).toBeVisible();
+  await expect(page.getByRole("region", { name: "Touchpoints" }).getByText("None yet.", { exact: true })).toBeVisible();
   assert.deepEqual(await overflow(page), { vertical: 0, horizontal: 0 });
   assert.deepEqual(errors, []);
 });
@@ -1111,7 +1157,7 @@ test("an upcoming playbook with every step done shows its completed steps", asyn
   const playbook = page.getByRole("tabpanel", { name: "Negotiating playbook" });
   await expect(playbook.getByText("3 of 3 done", { exact: true })).toBeVisible();
   await expect(playbook.getByText("No steps yet.", { exact: true })).toHaveCount(0);
-  await playbook.getByRole("button", { name: /^3 completed steps/ }).click();
+  await playbook.getByRole("button", { name: /^3 done/ }).click();
   await expect(playbook.getByText("Example final terms", { exact: true })).toBeVisible();
 });
 
@@ -1211,7 +1257,7 @@ test("every property shows with live offers first, and contacts expand down in p
   await expect(offer).toHaveCSS("outline-width", "2px");
   await expect(offer).toHaveCSS("outline-offset", "-2px");
 
-  const contacts = page.getByRole("region", { name: "Deal contacts" });
+  const contacts = page.getByRole("region", { name: "Contacts" });
   const quick = await page.getByRole("region", { name: "Quick actions" }).boundingBox();
   const more = contacts.getByRole("button", { name: "+3 more" });
   const before = await more.boundingBox();
@@ -1232,7 +1278,7 @@ test("Call and Email open outside the app and never replace its tab", async (t) 
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const { page, errors } = await openDeal(t, browser, siteDeal, { width: 1440, height: 900 });
-  const contacts = page.getByRole("region", { name: "Deal contacts" });
+  const contacts = page.getByRole("region", { name: "Contacts" });
   const ways = contacts.locator("a.dcc-way");
   assert.ok((await ways.count()) > 0);
   for (const way of await ways.all()) {

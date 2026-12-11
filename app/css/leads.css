@@ -92,6 +92,12 @@
 .stage-column[data-drop-active="true"] .lead-stack::after { content: ""; block-size: 64px; border: 1px dashed var(--ring); border-radius: var(--radius-2); }
 .lead-stack { display: flex; flex-direction: column; gap: var(--space-2); }
 .lead-stack > .v2-btn { align-self: flex-start; min-block-size: var(--touch); }
+
+/* The last control on a short screen needs the lane's padding for content. */
+@media (min-width: 761px) and (max-height: 700px) {
+  .stage-column.v2-lane { padding-block-end: 0; }
+  #leadBoard .lead-stack { row-gap: 6px; }
+}
 .stage-empty { padding-inline: var(--space-2); color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); }
 
 .lead-card.v2-card { position: relative; flex: none; cursor: pointer; }

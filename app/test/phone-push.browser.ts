@@ -65,13 +65,15 @@ test("phone push controls at phone and desktop sizes in both themes", async (t) 
           Reflect.set(window, "pushView", view);
         }, theme);
         assert.equal(await page.evaluate(() => Reflect.get(window, "pushCalls").length), 0);
-        await page.getByText("Needs browser permission and Device push saved", { exact: true }).waitFor();
+        await page
+          .getByText("Allow browser alerts, then turn on Device push under Notifications", { exact: true })
+          .waitFor();
         const turnOn = page.getByRole("button", { name: "Turn on", exact: true });
         assert.equal(await turnOn.getAttribute("aria-describedby"), "browserNotificationsName");
         assert.equal(await page.locator("#browserNotificationsName").textContent(), "Browser notifications");
         await turnOn.click();
         await page.getByRole("button", { name: "Turn off" }).waitFor();
-        assert.match((await page.getByRole("status").textContent()) ?? "", /enabled on this device/);
+        assert.match((await page.getByRole("status").textContent()) ?? "", /^On for this device\.$/);
         await page.screenshot({ path: `out/test-artifacts/phone-push/${width}-${theme}.png` });
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
         await page.getByRole("button", { name: "Turn off" }).click();

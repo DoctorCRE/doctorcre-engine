@@ -307,6 +307,24 @@ const frames = (page: Page) =>
   page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
 const dayWidth = async (page: Page) => Number(await page.locator(".timeline").getAttribute("data-day-width"));
 
+test("Negotiating and Due Diligence have distinct dark timeline colors", async (t) => {
+  const { page } = await open(t);
+  const colors = await page.evaluate(() => {
+    const style = getComputedStyle(document.documentElement);
+    return ["--phase-negotiation", "--phase-due-diligence"].map((name) => style.getPropertyValue(name));
+  });
+  const [negotiating, diligence] = colors.map((color) => {
+    const [light, chroma, degrees] = color.match(/[\d.]+/g)?.map(Number) ?? [];
+    assert.ok(light !== undefined && chroma !== undefined && degrees !== undefined);
+    const hue = (degrees * Math.PI) / 180;
+    return { light, a: chroma * Math.cos(hue), b: chroma * Math.sin(hue) };
+  });
+  assert.ok(negotiating && diligence);
+  assert.ok(
+    Math.hypot(negotiating.light - diligence.light, negotiating.a - diligence.a, negotiating.b - diligence.b) >= 0.08,
+  );
+});
+
 test("the list column and date header stay put while the chart scrolls both ways, and the page itself does not scroll", async (t) => {
   const { page, scroller } = await open(t, { width: 1280, height: 640 });
   await scroller.evaluate((n) => n.scrollTo({ left: 900, top: 60 }));

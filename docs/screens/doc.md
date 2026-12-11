@@ -24,7 +24,7 @@ Lead jobs fold to one line above the composer, with how many need an answer, so 
 
 Start with the partner's question and the exact active record when one was intentionally selected. Show the linked record as a tag in the composer. Send turns orange only once the composer holds text. A clean chat is a separate work surface. Draft text should not become a submitted question without the partner's action.
 
-An empty chat shows “What do you need?” at the top and the composer at the bottom, with a suggested prompt; after the first question its hint reads “Ask Doc”. On a phone the composer sits above the bottom menu. Chat uses three text sizes.
+An empty chat shows “What do you need?” at the top and the composer at the bottom, with a suggested prompt; after the first question the hint names the slash shortcut when quick actions are available. On a phone the composer sits above the bottom menu. Chat uses three text sizes.
 
 ## Ask a question
 

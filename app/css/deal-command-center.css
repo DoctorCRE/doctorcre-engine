@@ -269,7 +269,7 @@
 .dcc-ways > .dcc-way:last-child { justify-content: flex-end; padding-inline-end: 0; }
 @media (hover: hover) { .dcc-way:hover { background: var(--bg-raised); color: var(--fg-1); } }
 .dcc-more { display: block; width: 100%; margin-block-start: 2px; padding: 4px 0 0; border-block-start: 1px solid var(--line-1); text-align: start; }
-.dcc-touch li { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: var(--space-2); padding: var(--space-1) 0; }
+.dcc-touch li { position: relative; display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: var(--space-2); padding: var(--space-1) 0; }
 .dcc-touch li + li { border-block-start: 1px solid var(--line-1); }
 .dcc-touch .dcc-icon { width: 14px; height: 14px; margin-block-start: 3px; color: var(--fg-2); }
 .dcc-touch-text { display: -webkit-box; overflow: hidden; line-height: 1.4; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }

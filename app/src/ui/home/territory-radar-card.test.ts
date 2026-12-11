@@ -314,7 +314,7 @@ test("a quiet week shows one line and a link to All Signals, under any harvest w
     }),
   });
   const text = card.text();
-  assert.match(text, /Quiet week — no new development signals in this week's window/);
+  assert.match(text, /Quiet week — no new signals/);
   assert.ok(text.indexOf("Sunday harvest") < text.indexOf("Quiet week"));
   assert.equal(card.host.querySelector(".home-radar-link")?.getAttribute("href"), "/territory-radar?view=all");
   assert.equal(card.host.querySelector(".home-radar-row"), null);

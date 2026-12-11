@@ -376,7 +376,7 @@ test("canceling a deferred edit shows the remaining suggestion's pending handoff
 
 test("a saved next step keeps keyboard focus on the unchanged client link", async (t) => {
   const { page, data, notice } = await openDeals(t, `&deal=${dealId}`);
-  const link = page.getByRole("region", { name: "Deal contacts" }).getByRole("link", { name: client, exact: true });
+  const link = page.getByRole("region", { name: "Contacts" }).getByRole("link", { name: client, exact: true });
   await link.focus();
   data.step = nextStep;
   notice("next_step", stepId);

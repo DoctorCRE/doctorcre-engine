@@ -254,6 +254,7 @@ test("R1 Relationships reads top to bottom on a phone and a small touch screen",
     );
     await browser.locator("#networkFilter").click();
     await expect(browser.locator("#networkTerritory")).toBeVisible();
+    await settled(browser);
     const menu = await targets(browser, ".rel-filter-menu");
     if (touch) expect(menu.small, `${size} filter controls under 44×44`).toEqual([]);
     expect(menu.measured, size).toEqual(expect.arrayContaining(["Name or practice", "Clear filters"]));

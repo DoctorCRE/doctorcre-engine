@@ -241,7 +241,7 @@ test("The invoice total counts unpaid invoices and marks overdue ones", async (t
   const { browser, page } = await openInvoices(1280, 800, { tracker });
   t.after(() => browser.close());
   const caption = page.locator("#invoiceUnpaid");
-  assert.match((await caption.textContent()) ?? "", /^4 unpaid · 3 overdue$/);
+  assert.match((await caption.textContent()) ?? "", /^4 unpaid \(3 overdue\)$/);
   const overdue = caption.locator(".invoice-overdue");
   assert.equal(
     await overdue.evaluate((node) => {
@@ -300,6 +300,14 @@ test("Invoices at 390x844 puts a two-by-two aging grid above the tabs and opens 
   const { browser, page } = await openInvoices(390, 844);
   t.after(() => browser.close());
   await capture(page, "invoices-390x844");
+  const [label, aging, search, owner] = await Promise.all(
+    ["#invoiceOwedLabel", "#invoiceAging", "#invoiceSearch", "#invoiceOwner"].map((id) =>
+      page.locator(id).boundingBox(),
+    ),
+  );
+  assert.ok(label && aging && search && owner);
+  assert.deepEqual([label.x, aging.x, search.x], [16, 16, 16]);
+  assert.ok(search.y - owner.y - owner.height >= 8);
   const layout = await measure(page);
   assert.equal(layout.pageOverflow, 0);
   assert.equal(new Set(layout.segments.map(({ box }) => box.y)).size, 2);
@@ -379,7 +387,7 @@ test("Invoices with no national accounts says so plainly", async (t) => {
   const { browser, page } = await openInvoices(1440, 900, { path: "&view=national" });
   t.after(() => browser.close());
   assert.equal(await page.locator('#invoiceScope [data-scope="national"]').getAttribute("aria-pressed"), "true");
-  assert.equal(await page.locator("#invoiceRows").textContent(), "No national account invoices yet");
+  assert.equal(await page.locator("#invoiceRows").textContent(), "No national invoices");
 });
 
 for (const theme of ["light", "dark"] as const)

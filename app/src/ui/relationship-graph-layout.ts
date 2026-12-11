@@ -102,7 +102,7 @@ function manhattanLength(points: readonly RelationshipPoint[]): number {
 }
 
 const CARD_PADDING = 4;
-const WIDE_PADDING = 8;
+const INTRODUCER_CLEARANCE = 10;
 const GUTTER = 12;
 const WIDE_GUTTER = 20;
 // With CARD_PADDING this keeps a leg 8px behind a 10.2px arrowhead.
@@ -212,15 +212,12 @@ export function introducerRoute(
     others.every((box) => legsClear(candidate, box, padding));
   const clearOfHeads = (candidate: Candidate) => headBoxes.every((box) => legsClear(candidate, box, CARD_PADDING));
   const centered = candidates.filter(({ shift, gutter }) => shift === 0 && gutter !== WIDE_GUTTER);
-  const original = centered.find((candidate) => clearOfCards(candidate, CARD_PADDING)) ?? centered[0];
+  const original = centered.find((candidate) => clearOfCards(candidate, INTRODUCER_CLEARANCE));
   if (original && clearOfHeads(original)) return original.points;
 
   const chosen =
-    candidates.find(
-      (candidate) =>
-        clearOfCards(candidate, candidate.gutter === WIDE_GUTTER ? WIDE_PADDING : CARD_PADDING) &&
-        clearOfHeads(candidate),
-    ) ??
+    candidates.find((candidate) => clearOfCards(candidate, INTRODUCER_CLEARANCE) && clearOfHeads(candidate)) ??
+    candidates.find((candidate) => clearOfCards(candidate, INTRODUCER_CLEARANCE)) ??
     candidates.find((candidate) => clearOfCards(candidate, CARD_PADDING)) ??
     candidates[0];
   return chosen?.points ?? [];

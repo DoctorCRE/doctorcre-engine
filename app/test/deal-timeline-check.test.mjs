@@ -663,13 +663,54 @@ test('imported and system notes fold under one closed disclosure while partner n
   assert.ok(feed.includes('Client wants six rooms'));
   assert.equal(feed.some(title => /Imported call fragment|Reminder generated/.test(title)), false);
   const [notes, history] = element.querySelectorAll('details.activity-imported');
-  assert.equal(notes.querySelector('summary').textContent, 'Imported and automated notes (2)');
+  assert.equal(notes.querySelector('summary').textContent, 'Imported and automated 2');
   assert.ok(notes.querySelector('summary svg.disclosure-chevron'), 'a drawn chevron, not a text triangle');
   assert.equal(notes.open, false, 'closed while partner notes fill the feed');
   assert.equal(notes.hidden, false);
   assert.deepEqual([...notes.querySelectorAll('.activity-title')].map(node => node.textContent), ['Reminder generated', 'Imported call fragment']);
   assert.equal(history.dataset.activityKind, 'changes');
   assert.equal(history.hidden, true, 'another filter keeps its fold hidden');
+});
+
+test('repeated system captures show one row with the newest full note', () => {
+  const dates = ['2026-11-17T22:00:00Z', '2026-11-17T21:00:00Z', '2026-11-17T20:00:00Z'];
+  const detail = {
+    ...activitySample(),
+    thread: [
+      ...dates.map((created_at, index) => ({
+        id: `sample-note-${index}`, kind: 'note', origin: 'system', created_at,
+        text: 'Example link captured\nFull example capture',
+      })),
+      { id: 'sample-import', kind: 'note', origin: 'ai_import', text: 'Example import', created_at: dates[2] },
+    ],
+    note_digests: [{
+      text: 'Example link captured (3 notes)', origin: 'system', count: 3, latest_at: dates[0],
+      source_note_ids: ['sample-note-0', 'sample-note-1', 'sample-note-2'],
+    }],
+  };
+  const render = (open) => activityView(activityDocument, detail, { now: activityNow, filter: 'notes', ports: activityPorts, open }).element;
+  const fold = render().querySelector('[data-activity-kind="notes"].activity-imported');
+  assert.equal(fold.querySelector('summary').textContent, 'Imported and automated 2');
+  assert.deepEqual([...fold.querySelectorAll('.activity-title')].map(node => node.textContent), ['Example link captured (3 notes)', 'Example import']);
+  const first = fold.querySelector('[data-activity-open]');
+  assert.equal(first.dataset.activityOpen, 'notes:sample-note-0');
+  assert.match(render(first.dataset.activityOpen).querySelector('.activity-pane').textContent, /Full example capture/);
+});
+
+test('a digest of distinct same-day imports keeps each note', () => {
+  const created_at = '2026-11-17T22:00:00Z';
+  const thread = ['Example first import', 'Example second import'].map((text, index) => ({
+    id: `sample-import-${index}`, kind: 'note', origin: 'ai_import', created_at, text,
+  }));
+  const { element } = activityView(activityDocument, {
+    ...activitySample(), thread,
+    note_digests: [{
+      text: '2 imported notes: Example first import; Example second import', origin: 'ai_import',
+      count: 2, latest_at: created_at, source_note_ids: thread.map(note => note.id),
+    }],
+  }, { now: activityNow, filter: 'notes', ports: activityPorts });
+  const titles = element.querySelectorAll('[data-activity-kind="notes"].activity-imported .activity-title');
+  assert.deepEqual([...titles].map(node => node.textContent).sort(), thread.map(note => note.text));
 });
 
 test('a filter holding only imported rows opens its fold', () => {

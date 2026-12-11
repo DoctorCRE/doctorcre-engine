@@ -189,16 +189,16 @@ test("three connected records keep short links across the map", async () => {
 type Box = { x: number; y: number; w: number; h: number };
 type Point = { x: number; y: number };
 
-function assertClear(points: Point[], obstacles: Box[]) {
+function assertClear(points: Point[], obstacles: Box[], clearance = 4) {
   for (const [index, a] of points.slice(0, -1).entries()) {
     const b = points[index + 1];
     assert.ok(b && (a.x === b.x || a.y === b.y), "each leg is orthogonal");
     for (const box of obstacles) {
       assert.ok(
-        Math.max(a.x, b.x) <= box.x - 4 ||
-          Math.min(a.x, b.x) >= box.x + box.w + 4 ||
-          Math.max(a.y, b.y) <= box.y - 4 ||
-          Math.min(a.y, b.y) >= box.y + box.h + 4,
+        Math.max(a.x, b.x) <= box.x - clearance ||
+          Math.min(a.x, b.x) >= box.x + box.w + clearance ||
+          Math.max(a.y, b.y) <= box.y - clearance ||
+          Math.min(a.y, b.y) >= box.y + box.h + clearance,
         `the route clears the card: ${JSON.stringify({ a, b, box })}`,
       );
     }
@@ -212,6 +212,13 @@ test("an introducer takes a clear right-angle route around a card", () => {
   const points = introducerRoute(from, to, [from, obstacle]);
   assert.deepEqual(points, route([20, 40], [20, 100], [120, 100]));
   assertClear(points, [obstacle]);
+});
+
+test("an introducer keeps 10px from neighboring cards", () => {
+  const from = { x: 0, y: 0, w: 40, h: 60 };
+  const to = { x: 120, y: 100 };
+  const neighbor = { x: 60, y: 106, w: 24, h: 44 };
+  assertClear(introducerRoute(from, to, [from, neighbor]), [neighbor], 10);
 });
 
 test("an introducer lands perpendicular to the link it annotates", () => {
@@ -291,10 +298,10 @@ test("a distant arrowhead leaves a crowded introducer route unchanged", () => {
   const left = { x: 216, y: 16, w: 176, h: 68 };
   const below = { x: 400, y: 92, w: 176, h: 68 };
   const to = { x: 222, y: 92 };
-  assert.deepEqual(
-    introducerRoute(from, to, [from, left, below], [{ x: 576, y: 34 }]),
-    route([400, 34], [222, 34], [222, 92]),
-  );
+  const points = introducerRoute(from, to, [from, left, below], [{ x: 576, y: 34 }]);
+  assert.deepEqual(points, introducerRoute(from, to, [from, left, below]));
+  assert.deepEqual(points, route([488, 68], [488, 88], [222, 88], [222, 92]));
+  assertClear(points, [left, below]);
 });
 
 test("introducer paths clear cards in a twelve-record network", async () => {

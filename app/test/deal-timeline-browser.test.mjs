@@ -209,7 +209,7 @@ async function providePlan(page, plan, {canSave=false,dealFields={}}={}) {
 // Date grips show at Day and Week; beside the sidebar the chart may open at Month.
 async function showPlan(page, options={}) {
  await providePlan(page,plan,options);
- await page.getByRole('button',{name:'Lease signing expected Oct 17'}).click({timeout:3000});
+ await page.getByRole('button',{name:'Signing expected Oct 17'}).click({timeout:3000});
  const tab=page.getByRole('tabpanel',{name:'Plan'});
  if(options.zoom) {
   await tab.getByRole('button',{name:options.zoom,exact:true}).click();
@@ -613,7 +613,7 @@ for (const {width,height,dismiss} of [
  });
  const deadline={id:'critical_date:example',kind:'critical_date',phase:'legal',label:'Example deadline',status:'open',on:'2026-10-15'};
  await providePlan(page,{...plan,rows:[...planRows,deadline],own_dates:{sign:'2026-10-17'},base_version:1},{canSave:true});
- await page.getByRole('button',{name:'Lease signing expected Oct 17',exact:true}).click();
+ await page.getByRole('button',{name:'Signing expected Oct 17',exact:true}).click();
  const tab=page.getByRole('tabpanel',{name:'Plan'});
  const status=page.locator('#workspacePlanStatus');
  const items=width<1024?tab.getByRole('list',{name:'Plan items'}):tab.locator('.timeline-scroll');
@@ -672,7 +672,7 @@ for (const {width,height,filter} of [
  });
  const deadline={id:'critical_date:example',kind:'critical_date',phase:'legal',label:'Example deadline',status:'open',on:'2026-10-15'};
  await providePlan(page,{...plan,rows:[...planRows,deadline],own_dates:{sign:'2026-10-17'},base_version:1},{canSave:true});
- await page.getByRole('button',{name:'Lease signing expected Oct 17',exact:true}).click();
+ await page.getByRole('button',{name:'Signing expected Oct 17',exact:true}).click();
  const tab=page.getByRole('tabpanel',{name:'Plan'});
  const status=page.locator('#workspacePlanStatus');
  const items=width<1024?tab.getByRole('list',{name:'Plan items'}):tab.locator('.timeline-scroll');
@@ -800,11 +800,14 @@ for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[390,844,tr
   };
  },{planPhase,planRows,longDealName,practiceNames});
  await page.getByRole('button',{name:'Back to deals',exact:true}).click();
+ const segmentSizes=()=>page.locator('#dealsBoardControls .v2-segment').evaluateAll(nodes=>[...new Set(nodes.map(node=>getComputedStyle(node).fontSize))]);
+ const boardSizes=touch ? [] : await segmentSizes();
  // A phone has no view switcher; a ?view=timeline link opens the Timeline there.
  if(touch) await page.evaluate(async()=>{(await import('/js/pipeline.js')).state.view='timeline';});
  await page.getByRole('button',{name:'Refresh',exact:true}).click();
  if(!touch) await page.locator('#dealView [data-view="timeline"]').click();
  const chart=page.locator('#boardTimeline');
+ assert.equal(await chart.locator('.deal-plan-legend [data-key="milestone"]').isVisible(),true);
  const initialZoom=page.locator('#boardTimelineTools').getByRole('button',{name:touch?'Month':'Week',exact:true});
  assert.equal(await initialZoom.getAttribute('aria-pressed'),'true');
  assert.equal(await chart.getByRole('link',{name:longDealName,exact:true}).count(),1);
@@ -824,6 +827,10 @@ for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[390,844,tr
   assert.equal(await chart.locator('.deal-plan-list').evaluate(rail => getComputedStyle(rail).borderInlineEndWidth), '1px');
   assert.equal(await chart.locator('.deal-plan-list li button:has-text("LOI response deadline") i').first().getAttribute('data-tone'),'soon');
   assert.equal(await chart.locator('.deal-plan-legend').getByText('Due within 7 days').isVisible(),true);
+  const savedViews=chart.locator('.deal-plan-list > button');
+  assert.deepEqual(await savedViews.evaluateAll(nodes=>nodes.map(button=>Math.round(button.getBoundingClientRect().height))),[32,32,32,32]);
+  assert.deepEqual(await segmentSizes(),boardSizes);
+  assert.deepEqual(boardSizes,['14px']);
   assert.equal(Math.round((await groups.first().boundingBox()).height),40);
   assert.deepEqual(await milestones.evaluateAll(nodes=>nodes.filter(node=>node.scrollWidth>node.clientWidth).map(node=>node.textContent)),[]);
   const count=chart.locator('.deal-plan-count');
@@ -848,6 +855,7 @@ for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[390,844,tr
   });
   assert.ok(dates.count>=2,`Month shows ${dates.count} full date labels`);
   assert.equal(dates.overlap,false,'Date labels clear Today');
+  assert.ok(await chart.locator('.deal-plan-footer').evaluate(node=>node.scrollHeight<=node.clientHeight));
   const footer=await chart.locator('.deal-plan-footer').boundingBox();
   const nav=await page.locator('.app-phone-navigation').boundingBox();
   assert.ok(footer.y+footer.height<=nav.y-8,`legend ends ${footer.y+footer.height-nav.y}px below the menu top`);

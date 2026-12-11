@@ -1006,7 +1006,7 @@ for (const width of [1440, 390]) {
         assert.doesNotMatch(visibleText, /Call the architect|\d+ days late|overdue|Still needed|Last:/);
         assert.equal(await card.locator('.auto-move time').innerText(), 'Mon, Nov 16, 2026');
         assert.equal(await card.getByRole('button', { name: 'Undo', exact: true }).count(), 0);
-        assert.match(await empty.innerText(), /No next step set/);
+        assert.match(await empty.innerText(), /No next step/);
         assert.match(await onlyStep.innerText(), /Call the architect.*Due Nov 15/s);
       }
       assert.ok(await card.evaluate(el => el.scrollWidth <= el.clientWidth));

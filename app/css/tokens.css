@@ -96,9 +96,9 @@
   --phase-pending: oklch(0.78 0.02 250);
   --phase-research: oklch(0.78 0.105 240);
   --phase-site-selection: oklch(0.78 0.105 195);
-  --phase-negotiation: oklch(0.78 0.105 282);
+  --phase-negotiation: oklch(0.80 0.12 295);
   --phase-legal: oklch(0.78 0.105 320);
-  --phase-due-diligence: oklch(0.78 0.105 265);
+  --phase-due-diligence: oklch(0.68 0.09 265);
   --phase-closing: oklch(0.78 0.105 160);
   --phase-closed: oklch(0.78 0.105 110);
 

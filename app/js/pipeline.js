@@ -196,7 +196,7 @@ function parkingAttributionHtml(deal) {
   return parker ? el("p", null, "Parked by ", parker) : '';
 }
 function parkingNoteText(deal) {
-  return deal.parking_note === 'unverified import — 2026-10-01 records audit; revive if active' ? 'Imported Oct 1, not yet confirmed. Revive if still active.' : deal.parking_note;
+  return deal.parking_note === 'unverified import — 2026-10-01 records audit; revive if active' ? 'Unconfirmed import · Oct 1' : deal.parking_note;
 }
 function parkingDetailsHtml(deal) {
   const note = parkingNoteText(deal);
@@ -253,7 +253,7 @@ function listNextStepHtml(deal, { text, day }) {
   const age = overdue ? overdueFlagNode(el, deal.id, dealTitle(deal), overdue)
     : late ? [el("span", null, " · "), el("span", null, late)] : '';
   const caption = label ? el("span", { "class": "deal-row-due", "data-tone": due?.tone || '' }, label, age) : age;
-  const missing = state.boardFromEngine ? 'No next step set' : 'Next step missing';
+  const missing = 'No next step';
   return el("div", { "class": "deal-row-next" },
     el("p", { "class": "next-line deal-list-next-step", ...(text ? { "title": text } : null) }, text || missing),
     state.list.columns.has('step-date') ? '' : caption,
@@ -919,7 +919,7 @@ function dealRecord(deal) {
     facts: [
       { label: 'Owner', value: actorName(deal.owner) },
       { label: 'Market', value: deal.market || 'Not recorded' },
-      { label: 'Next step', value: step.text ? [step.text, formatCalendarDate(step.day)].filter(Boolean).join(' · ') : 'No next step set' },
+      { label: 'Next step', value: step.text ? [step.text, formatCalendarDate(step.day)].filter(Boolean).join(' · ') : 'No next step' },
       { label: 'Critical date', value: critical?.due_on ? [critical.label, formatCalendarDate(critical.due_on)].filter(Boolean).join(' · ') : 'None' },
       { label: 'Last contact', value: formatCalendarDate(deal.last_touch) || 'Not recorded' },
     ],

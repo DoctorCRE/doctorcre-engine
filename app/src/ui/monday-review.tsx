@@ -470,7 +470,7 @@ function Item({
             {due && ` · Due ${due}`}
           </>
         ) : deal ? (
-          "No next step set."
+          "No next step"
         ) : (
           "No follow-up set."
         )}

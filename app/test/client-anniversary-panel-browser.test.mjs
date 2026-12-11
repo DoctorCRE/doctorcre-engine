@@ -56,7 +56,7 @@ for(const width of [390,1440])for(const theme of ['light','dark'])test(`automati
   await page.locator('[aria-busy="true"] .skeleton-line').first().waitFor({state:'attached'});
   assert.doesNotMatch(await page.locator('section').innerText(),/Loading/,'a skeleton, not loading text');
   await complete(page,fixtures.more.output);
-  await page.getByText('More anniversary rows exist.',{exact:false}).waitFor();
+  await page.getByText('First 20 shown.',{exact:true}).waitFor();
   assert.equal(await page.locator('tbody tr').count(),20);
   assert.deepEqual(await page.locator('tbody tr td:nth-child(2) a').evaluateAll(links=>links.map(link=>link.getAttribute('href'))),fixtures.more.output.rows.map(row=>`/deals?deal=${encodeURIComponent(row.deal_id)}`));
   await page.clock.install();
@@ -132,6 +132,6 @@ for (const [date, width, label] of [['2025-06-12', 1440, 'Jun 12, 2025'], ['', 3
     await panel.getByText(`Covers deals closed before ${label}.`, { exact: true }).waitFor({ timeout: 2500 });
     await complete(page, fixtures.ready.output);
     await panel.locator('tbody tr').first().waitFor();
-    assert.doesNotMatch(await panel.innerText(), /first slice|scanned|skipped invalid/i);
+    assert.doesNotMatch(await panel.innerText(), /scanned|skipped invalid/i);
   });
 }

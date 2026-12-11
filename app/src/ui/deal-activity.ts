@@ -3,6 +3,7 @@ import type {
   DealActivity,
   DealCorrespondence,
   DealNote,
+  DealNoteDigest,
   DealStep,
   NextDealChangeEvent,
   NextDealTimeline,
@@ -271,6 +272,23 @@ function push(items: ActivityItem[], row: ItemFacts, now: Date, ports: ActivityP
   items.push({ ...row, ...stamp, key, title, text: row.text?.trim() || row.title.trim() });
 }
 
+function collapseRepeats(items: ActivityItem[], digests: unknown): ActivityItem[] {
+  const byId = new Map(items.filter((item) => item.filter === "notes" && item.imported).map((item) => [item.id, item]));
+  const dropped = new Set<ActivityItem>();
+  for (const digest of rows<DealNoteDigest>(digests)) {
+    const ids: unknown[] = Array.isArray(digest.source_note_ids) ? digest.source_note_ids : [];
+    const members = ids.flatMap((id) => (typeof id === "string" ? (byId.get(id) ?? []) : []));
+    const [newest, ...older] = members;
+    const label = text(digest.text);
+    if (!newest || !older.length || !label) continue;
+    const title = newest.title.toLowerCase();
+    if (older.some((item) => item.title.toLowerCase() !== title)) continue;
+    newest.title = label;
+    for (const item of older) dropped.add(item);
+  }
+  return dropped.size ? items.filter((item) => !dropped.has(item)) : items;
+}
+
 export function activityItems(
   detail: unknown,
   options: { planTours?: boolean; now?: Date; fold?: EmailFold; ports: ActivityPorts },
@@ -489,7 +507,9 @@ export function activityItems(
       ports,
     );
   }
-  return items.sort((left, right) => right.day.localeCompare(left.day) || ports.compareInstants(left.when, right.when));
+  return collapseRepeats(items, source.note_digests).sort(
+    (left, right) => right.day.localeCompare(left.day) || ports.compareInstants(left.when, right.when),
+  );
 }
 
 function groups(items: ActivityItem[], now: Date, ports: ActivityPorts): { label: string; items: ActivityItem[] }[] {
@@ -622,7 +642,7 @@ function importedFolds(document: Document, items: ActivityItem[], options: RowOp
     const mine = items.filter((item) => item.imported && item.filter === filter);
     if (!mine.length) return [];
     const alone = !items.some((item) => !item.imported && item.filter === filter);
-    const label = filter === "notes" ? "Imported and automated notes" : "Imported deal history";
+    const label = filter === "notes" ? "Imported and automated" : "Imported history";
     return el(
       "details",
       {
@@ -631,7 +651,13 @@ function importedFolds(document: Document, items: ActivityItem[], options: RowOp
         hidden: filter === options.selected ? null : "",
         open: alone || mine.some((item) => item.key === options.open) ? "" : null,
       },
-      el("summary", null, disclosureChevron(document), `${label} (${mine.length})`),
+      el(
+        "summary",
+        null,
+        disclosureChevron(document),
+        `${label} `,
+        el("span", { class: "v2-count" }, String(mine.length)),
+      ),
       el(
         "ol",
         null,

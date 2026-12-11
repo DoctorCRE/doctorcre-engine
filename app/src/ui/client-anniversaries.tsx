@@ -288,11 +288,7 @@ function Panel({ load, fromEngine, cutover, win, dispose }: PanelProps) {
               </p>
             )}
             {snapshot && snapshot.next_offset !== null && (
-              <p className="anniversary-note">
-                {cutover
-                  ? "Showing the next 20 closing anniversaries."
-                  : "More anniversary rows exist. This first slice shows at most 20."}
-              </p>
+              <p className="anniversary-note">{cutover ? "Next 20 shown." : "First 20 shown."}</p>
             )}
             {rows.length > 0 && (
               <div className="anniversary-scroll">
