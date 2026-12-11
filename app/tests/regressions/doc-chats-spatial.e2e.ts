@@ -13,14 +13,15 @@ import {
 import { isPhone, spatialTest, stubJson } from "./spatial.ts";
 
 // The owner's rule for Ask Doc (flows B4, v2 §3.10): on a computer the page never scrolls, however long the chat or
-// whatever card is open. Three regions sit under the band: the 280px chats rail, the thread on a 720px measure and the
-// context rail; each scrolls inside itself and the question box docks at the bottom of the thread. A phone keeps the
-// question box above the bottom menu.
+// whatever card is open. Three regions sit under one header row and one hairline. The 280px chats rail, the thread on
+// a 720px measure and the context rail each scroll inside themselves. The question box docks under the thread, above
+// the bottom menu on a phone.
 const test = spatialTest();
 type App = { open(path: string): Promise<void>; baseUrl?: string | undefined };
 const fullPath = `/doc-chats?mode=live&id=${fullChat.id}`;
 const computerSizes = [
   { width: 1024, height: 768 },
+  { width: 1280, height: 640 },
   { width: 1280, height: 720 },
   { width: 1280, height: 800 },
   { width: 1440, height: 900 },
@@ -77,25 +78,66 @@ function docFit(browser: Browser) {
     const frame = document.querySelector(".doc-chat-page");
     const pane = document.querySelector(".doc-chat__scroll");
     const composer = document.querySelector(".doc-chat__composer");
+    const rail = document.querySelector(".doc-chat__chats");
+    const thread = document.querySelector(".doc-chat__layout > section");
+    const context = document.querySelector(".doc-chat__context:not([hidden])");
     const box = (node: Element | null | undefined) => node?.getBoundingClientRect();
+    const sheetBox = box(document.getElementById("appSheet"));
+    const slotBox = box(slot);
+    const topbarBox = box(document.getElementById("appTopbar"));
+    const tabbarBox = box(document.querySelector(".app-layout-tabbar"));
     const frameBox = box(frame);
     const paneBox = box(pane);
+    const turnsBox = box(document.querySelector(".doc-chat__turns"));
     const lastBox = box([...document.querySelectorAll(".doc-chat__turns > li")].at(-1));
     const composerBox = box(composer);
-    const panes = [
-      pane,
-      document.querySelector(".doc-chat__chats"),
-      document.querySelector(".doc-chat__context:not([hidden]) .v2-pane-body"),
-    ];
+    const panes = [pane, rail, context?.querySelector(".v2-pane-body")];
+    const times = [...(rail?.querySelectorAll(":scope > ul > li time") ?? [])].filter((node) => node.checkVisibility());
+    const marks = [...(rail?.querySelectorAll(".doc-chat__chat-mark[data-mark]") ?? [])];
+    const topStrip = pane ? getComputedStyle(pane, "::after").content : "";
+    const lastRow = [...(rail?.querySelectorAll(":scope > ul > li") ?? [])].at(-1);
+    let railTail = 0;
+    if (rail && lastRow) {
+      const previous = rail.scrollTop;
+      rail.scrollTop = rail.scrollHeight;
+      railTail = rail.getBoundingClientRect().bottom - lastRow.getBoundingClientRect().bottom;
+      rail.scrollTop = previous;
+    }
     return {
+      headerRow: Boolean(
+        topbarBox &&
+          tabbarBox &&
+          Math.abs(topbarBox.top - tabbarBox.top) <= 1 &&
+          Math.abs(topbarBox.bottom - tabbarBox.bottom) <= 1,
+      ),
+      chrome: slotBox && sheetBox ? slotBox.top - sheetBox.top : Number.POSITIVE_INFINITY,
+      columnTops: [
+        ...new Set(
+          [rail, thread, context]
+            .filter((node) => node?.checkVisibility())
+            .map((node) => Math.round(node?.getBoundingClientRect().top ?? 0)),
+        ),
+      ],
+      markEdges: [...new Set(marks.map((node) => Math.round(node.getBoundingClientRect().left)))],
+      topSliced: Boolean(
+        paneBox &&
+          turnsBox &&
+          document
+            .elementFromPoint(turnsBox.left + turnsBox.width / 2, paneBox.top + 1)
+            ?.closest(
+              ".doc-chat__answer, .doc-chat__question, .doc-chat__record-chips, .doc-chat__sources, .doc-chat__follow-ups",
+            ),
+      ),
+      topStrip,
+      timeEdges: [...new Set(times.map((node) => Math.round(node.getBoundingClientRect().right)))],
+      railTail,
       page: document.documentElement.scrollHeight - innerHeight,
       sideways: document.documentElement.scrollWidth - innerWidth,
       region: slot ? slot.scrollHeight - slot.clientHeight : 0,
       frameBottom: frameBox ? frameBox.bottom - innerHeight : Number.POSITIVE_INFINITY,
-      // The chats rail, the thread's measure and whether the toolbar sits in the band above all three.
-      rail: Math.round(box(document.querySelector(".doc-chat__chats"))?.width ?? 0),
-      measure: Math.round(box(document.querySelector(".doc-chat__turns, .doc-chat__empty"))?.width ?? 0),
-      thread: Math.round(box(document.querySelector(".doc-chat__layout > section"))?.width ?? 0),
+      rail: Math.round(box(rail)?.width ?? 0),
+      measure: Math.round(turnsBox?.width ?? box(document.querySelector(".doc-chat__empty"))?.width ?? 0),
+      thread: Math.round(box(thread)?.width ?? 0),
       toolbarInBand: Boolean(document.querySelector("#appToolsSlot .doc-chat__toolbar")),
       paneHeight: paneBox?.height ?? 0,
       // The chat opens at its latest turn, which shows whole above the question box.
@@ -160,7 +202,10 @@ for (const state of ["new", "full"] as const)
       const fit = await docFit(browser);
       const report = `${state} ${viewport.width}x${viewport.height}: ${JSON.stringify(fit)}`;
       expectComputerFits(fit, report);
-      // The toolbar sits in the band; from 1280px the rail is 280px, and the thread reads at 720px wherever it has room.
+      expect(fit.headerRow, report).toBe(true);
+      expect(fit.chrome, report).toBeLessThanOrEqual(49);
+      expect(fit.columnTops, report).toHaveLength(1);
+      // From 1280px the rail is 280px, and the thread reads at 720px wherever it has room.
       expect(fit.toolbarInBand, report).toBe(true);
       expect(fit.measure, report).toBeLessThanOrEqual(720);
       if (viewport.width >= 1280) expect(fit.rail, report).toBe(280);
@@ -169,6 +214,10 @@ for (const state of ["new", "full"] as const)
       expect(fit.composerClear, report).toBe(true);
       if (state === "full") {
         expect(fit.latestShown, report).toBe(true);
+        expect(fit.timeEdges, report).toHaveLength(1);
+        expect(fit.markEdges.length, report).toBeLessThanOrEqual(1);
+        expect(fit.topSliced, report).toBe(false);
+        expect(fit.railTail, report).toBeGreaterThanOrEqual(12);
         expect(fit.paneHeight, report).toBeGreaterThanOrEqual(240);
       }
     }
@@ -198,7 +247,7 @@ test("B4 Ask Doc keeps long questions, open cards and lead jobs inside a compute
       }, index);
       fits[name] = await docFit(browser);
     }
-    await browser.locator(".doc-chat__job-queue .v2-btn--secondary").first().click();
+    await browser.locator(".doc-chat__job-queue .doc-chat__job-main").first().click();
     await expect(browser.locator(".doc-chat__job-detail")).toBeVisible();
     fits["open job"] = await docFit(browser);
     // A long question grows the box a few lines at most, never the page.
@@ -212,6 +261,7 @@ test("B4 Ask Doc keeps long questions, open cards and lead jobs inside a compute
       expectComputerFits(fit, report);
       expect(fit.paneHeight, report).toBeGreaterThanOrEqual(name === "typing" ? 120 : 240);
     }
+    expect(fits.table?.topStrip, "the conversation scrolls flush under the toolbar line").toBe("none");
     expect(composer, "typing box height").toBeLessThanOrEqual(viewport.height * 0.4 + 80);
     await browser.locator("#docQuestion").fill("");
   }
@@ -295,6 +345,13 @@ test("B4 Ask Doc reads cleanly on a phone and a small touch screen", {
     const toggle = browser.locator(".doc-chat__jobs-toggle");
     await expect(toggle).toBeVisible();
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    const headingInset = await browser.evaluate(() => {
+      const title = document.querySelector(".doc-chat__jobs-head h2");
+      const turns = document.querySelector(".doc-chat__turns");
+      if (!title || !turns) throw Error("Missing Lead jobs or the conversation");
+      return title.getBoundingClientRect().left - turns.getBoundingClientRect().left;
+    });
+    expect(Math.abs(headingInset), `Lead jobs is ${headingInset}px from the conversation edge`).toBeLessThanOrEqual(1);
     await toggle.click();
     await expect(toggle).toHaveAttribute("aria-expanded", "true");
     const opened = await phoneFit(browser);
@@ -310,6 +367,47 @@ test("B4 Ask Doc reads cleanly on a phone and a small touch screen", {
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
   }
 });
+
+for (const state of ["during the answer", "after the answer"] as const)
+  test(`Ask Doc's speaker label clears the conversation ${state}`, {
+    tags: ["regression", "spatial"],
+    requires: ["browser"],
+    retries: 0,
+  }, async ({ app, browser }) => {
+    await browser.setViewport((await isPhone(browser)) ? { width: 390, height: 844 } : { width: 1440, height: 900 });
+    await stubChats(app, browser);
+    await openFull(app, browser);
+    const fit = await browser.evaluate((state) => {
+      const pane = document.querySelector(".doc-chat__scroll");
+      const turn = pane?.querySelector(".doc-chat__turns > li");
+      const answer = turn?.querySelector(".doc-chat__answer");
+      const speaker = turn?.querySelector(".doc-chat__speaker-row");
+      const text = speaker?.querySelector(".doc-chat__speaker");
+      const chip = turn?.querySelector(".doc-chat__sources a");
+      if (!pane || !answer || !speaker || !text || !chip) throw Error("Missing Doc answer or source chip");
+      const { top, bottom } = pane.getBoundingClientRect();
+      const answerBox = answer.getBoundingClientRect();
+      pane.scrollTop += (state === "during the answer" ? answerBox.top + 40 : answerBox.bottom + 4) - top;
+      const label = speaker.getBoundingClientRect();
+      const source = chip.getBoundingClientRect();
+      return {
+        stickyTop: label.top - top,
+        stickyBottom: label.bottom - top,
+        clearance: label.bottom - text.getBoundingClientRect().bottom,
+        answerEnd: answer.getBoundingClientRect().bottom - top,
+        sourceVisible: source.bottom > top && source.top < bottom,
+      };
+    }, state);
+    const report = JSON.stringify(fit);
+    if (state === "during the answer") {
+      expect(Math.abs(fit.stickyTop), report).toBeLessThanOrEqual(1);
+      expect(fit.clearance, report).toBeGreaterThanOrEqual(8);
+    } else {
+      expect(Math.abs(fit.answerEnd + 4), report).toBeLessThanOrEqual(1);
+      expect(fit.sourceVisible, report).toBe(true);
+      expect(fit.stickyBottom, report).toBeLessThanOrEqual(1);
+    }
+  });
 
 test("B4 Ask Doc keeps a drafted question across chat switches", {
   tags: ["regression", "spatial"],
@@ -407,6 +505,15 @@ for (const [theme, assist] of [
     });
     await settled(browser);
     const open = await docContrast(browser);
+    if (theme === "light") {
+      const edges = await browser.evaluate(() => {
+        const field = document.querySelector(".doc-chat__search .v2-field");
+        const current = document.querySelector("#docChats a[aria-current]");
+        if (!field || !current) throw Error("Missing the chat search or selection");
+        return { field: getComputedStyle(field).borderTopColor, ring: getComputedStyle(current).boxShadow };
+      });
+      expect(edges.ring.startsWith(edges.field), "the chosen chat's ring is heavier than the search edge").toBe(false);
+    }
     if (phone) {
       // The scrim's visible strip is to the right of the drawer.
       await browser.evaluate(() => {
@@ -415,7 +522,7 @@ for (const [theme, assist] of [
       });
       await expect(browser.locator(".doc-chat__chats[data-open]")).toHaveCount(0);
     }
-    await browser.locator(".doc-chat__job-queue .v2-btn--secondary").first().click();
+    await browser.locator(".doc-chat__job-queue .doc-chat__job-main").first().click();
     await expect(browser.locator(".doc-chat__job-detail textarea")).toBeVisible();
     await browser.locator(".doc-chat__job-detail textarea").fill("Example answer for the sample lead");
     // An emptied subject shows its placeholder.

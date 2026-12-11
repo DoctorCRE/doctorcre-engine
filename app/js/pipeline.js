@@ -196,7 +196,7 @@ function parkingAttributionHtml(deal) {
   return parker ? el("p", null, "Parked by ", parker) : '';
 }
 function parkingNoteText(deal) {
-  return deal.parking_note === 'unverified import — 2026-10-01 records audit; revive if active' ? 'Imported Oct 1, not yet confirmed. Revive if still active.' : deal.parking_note;
+  return deal.parking_note === 'unverified import — 2026-10-01 records audit; revive if active' ? 'Unconfirmed import · Oct 1' : deal.parking_note;
 }
 function parkingDetailsHtml(deal) {
   const note = parkingNoteText(deal);
@@ -253,7 +253,7 @@ function listNextStepHtml(deal, { text, day }) {
   const age = overdue ? overdueFlagNode(el, deal.id, dealTitle(deal), overdue)
     : late ? [el("span", null, " · "), el("span", null, late)] : '';
   const caption = label ? el("span", { "class": "deal-row-due", "data-tone": due?.tone || '' }, label, age) : age;
-  const missing = state.boardFromEngine ? 'No next step set' : 'Next step missing';
+  const missing = 'No next step';
   return el("div", { "class": "deal-row-next" },
     el("p", { "class": "next-line deal-list-next-step", ...(text ? { "title": text } : null) }, text || missing),
     state.list.columns.has('step-date') ? '' : caption,
@@ -919,7 +919,7 @@ function dealRecord(deal) {
     facts: [
       { label: 'Owner', value: actorName(deal.owner) },
       { label: 'Market', value: deal.market || 'Not recorded' },
-      { label: 'Next step', value: step.text ? [step.text, formatCalendarDate(step.day)].filter(Boolean).join(' · ') : 'No next step set' },
+      { label: 'Next step', value: step.text ? [step.text, formatCalendarDate(step.day)].filter(Boolean).join(' · ') : 'No next step' },
       { label: 'Critical date', value: critical?.due_on ? [critical.label, formatCalendarDate(critical.due_on)].filter(Boolean).join(' · ') : 'None' },
       { label: 'Last contact', value: formatCalendarDate(deal.last_touch) || 'Not recorded' },
     ],
@@ -2281,7 +2281,8 @@ function workspaceFacts(detail) {
   const fromEngine = isEngineDealDetail(detail);
   const client = d.client_name || d.client_ref;
   const parked = fromEngine && !isClosedDeal(d) && d.operating_state === 'parked';
-  const phase = fromEngine && d.outcome === 'lost' ? 'Lost' : columnByValue(d.phase)?.label || d.phase || 'Not recorded';
+  const column = columnByValue(d.phase);
+  const phase = fromEngine && d.outcome === 'lost' ? 'Lost' : column?.slug === 'pending' ? 'Prospect' : column?.label || d.phase || 'Not recorded';
   const national = d.workspace_kind === 'national_account' || d.account_client_id;
   const marketId = d.closing_market_id ?? d.market_id;
   const recordedMarket = fromEngine && national ? nationalMarketLabel(d.market) : d.market;
@@ -2301,8 +2302,9 @@ function renderWorkspaceFacts(detail) {
   const host = $('workspaceFacts');
   const markup = el("dl", { "class": "workspace-facts" },
     workspaceFacts(detail).map(({ label, value, href, note, tag }) => {
-    const text = note ? `${value} · ${note}` : value;
-    return el("div", { class: label === "Client" ? "workspace-client" : null, "data-fact-tag": tag },
+      const text = note ? `${value} · ${note}` : value;
+      const factClass = label === "Client" ? "workspace-client" : label === "Market" ? "workspace-market" : null;
+      return el("div", { class: factClass, "data-fact-tag": tag },
         el("dt", null, label),
         el("dd", { "title": text }, href ? el("a", { "href": href, "data-detail-focus": `workspace-fact:${label}` }, text) : text),
       );

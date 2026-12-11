@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
 import test, { type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
-import type { Page, Request, Route } from "playwright";
+import type { Locator, Page, Request, Route } from "playwright";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
 import type { ChannelRanking, QueuePost, VisualRevision } from "../src/ui/marketing.tsx";
 import type { Ad, AdVersion, PaidAds, PaidScorecard } from "../src/ui/marketing-ads-model.ts";
+import { marketingSlideSvg } from "../tests/fixtures/marketing-spatial.ts";
 import { chromium } from "./browser-harness.mjs";
 import { ownedServer } from "./fixture-probe.ts";
 
@@ -904,7 +906,10 @@ const reviewFilter = (page: Page) => band(page).getByRole("button", { name: /^\d
 const toast = (page: Page) => page.locator("#toast");
 async function filterBy(page: Page, name: string) {
   await band(page).getByRole("button", { name: "Filter", exact: true }).click();
-  await page.getByRole("menuitemradio", { name, exact: true }).click();
+  await page
+    .getByRole("group", { name: /^(Channel|Status)$/ })
+    .getByRole("menuitemradio", { name, exact: true })
+    .click();
 }
 
 for (const layout of viewports) {
@@ -1063,16 +1068,12 @@ for (const layout of viewports) {
       });
     }
     const page = await openMarketing(t, layout, engine);
-    const switcher = page.getByRole("group", { name: "Partner view" });
-    const choose = (name: string) => switcher.getByRole("button", { name, exact: true }).click();
+    const choose = (name: string) => choosePartner(page, name);
     const tab = (name: string) => openView(page, name);
     await queueRow(page, /Example post 1 for/).click();
     await detail(page).getByRole("button", { name: "Approve", exact: true }).waitFor();
     await page.keyboard.press("Escape");
-    assert.equal(
-      await switcher.getByRole("button", { name: "Mine", exact: true }).getAttribute("aria-pressed"),
-      "true",
-    );
+    await assertSelectedPartner(page, "Mine");
     await queueRow(page, /Example post 5 for/).waitFor();
     assert.equal(await queueRow(page, /Example post [34] for/).count(), 0);
 
@@ -1142,10 +1143,7 @@ for (const layout of viewports) {
     direct.searchParams.set("partner", ownerB.id);
     await page.goto(direct.href);
     await queueRow(page, /Example post 3 for/).waitFor();
-    assert.equal(
-      await switcher.getByRole("button", { name: ownerB.name, exact: true }).getAttribute("aria-pressed"),
-      "true",
-    );
+    await assertSelectedPartner(page, ownerB.name);
     await choose(company.name);
     assert.equal(new URL(page.url()).searchParams.get("partner"), company.id);
     await queueRow(page, /Example post 5 for/).waitFor();
@@ -1241,6 +1239,28 @@ const card = (page: Page, text: RegExp) => calendar(page).getByRole("button", { 
 const workspace = (page: Page) => page.locator('[aria-label="Review workspace"]');
 const partnerButton = (page: Page, name: string) =>
   page.getByRole("group", { name: "Partner view" }).getByRole("button", { name, exact: true });
+const phoneLayout = (page: Page) =>
+  page.evaluate(
+    () => matchMedia("(max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px)").matches,
+  );
+async function partnerMenuItem(page: Page, name: string) {
+  await band(page).getByRole("button", { name: "Filter", exact: true }).click();
+  return page.getByRole("group", { name: "Partner", exact: true }).getByRole("menuitemradio", { name, exact: true });
+}
+async function choosePartner(page: Page, name: string) {
+  const control = (await phoneLayout(page)) ? await partnerMenuItem(page, name) : partnerButton(page, name);
+  await control.click();
+}
+async function assertSelectedPartner(page: Page, name: string) {
+  if (await phoneLayout(page)) {
+    const selected = await partnerMenuItem(page, name);
+    await selected.waitFor();
+    assert.equal(await selected.getAttribute("aria-checked"), "true");
+    await page.keyboard.press("Escape");
+  } else {
+    assert.equal(await partnerButton(page, name).getAttribute("aria-pressed"), "true");
+  }
+}
 const param = (page: Page, key: string) => new URL(page.url()).searchParams.get(key);
 
 /** Text nodes inside Marketing whose color, composited over the backgrounds beneath it, falls below 4.5:1. */
@@ -1383,13 +1403,34 @@ for (const layout of viewports) {
     } else {
       assert.equal(param(page, "post"), null, "a phone opens on the agenda");
       const rows = await page.evaluate(() => {
-        const selectors = [".marketing-tabs", ".marketing-stepper", ".marketing-strip", ".marketing-warning"];
+        const selectors = [
+          ".marketing-tabs",
+          ".marketing-stepper",
+          ".marketing-strip",
+          ".marketing-warning",
+          ".marketing-day-heading",
+        ];
         return selectors.map((selector) => document.querySelector(selector)?.getBoundingClientRect());
       });
-      const [tabs, week, strip, warning] = rows;
-      assert.ok(tabs && week && strip && warning);
-      assert.ok(tabs.top < week.top && week.top < strip.top && strip.top < warning.top);
-      assert.ok(strip.height <= 44, "review, filter and partners share one control row");
+      const [tabs, week, strip, warning, monday] = rows;
+      assert.ok(tabs && week && strip && warning && monday);
+      const tabsFit = await page.locator(".marketing-tabs").evaluate((node) => node.scrollWidth <= node.clientWidth);
+      assert.ok(tabsFit, "all tabs fit without scrolling");
+      const accounts = await page.locator(".marketing-tabs").getByRole("tab", { name: "Accounts" }).boundingBox();
+      assert.ok(accounts && accounts.x + accounts.width <= tabs.right, "Accounts fits inside the tab strip");
+      const targets = await page.locator(".marketing-tabs .v2-tab").evaluateAll((nodes) =>
+        nodes.map((node) => {
+          const { width, height } = node.getBoundingClientRect();
+          return { width, height };
+        }),
+      );
+      assert.ok(targets.length === 5 && targets.every(({ width, height }) => width >= 44 && height >= 44));
+      assert.ok(tabs.top < week.top && week.top < strip.top);
+      assert.ok(Math.abs(warning.top - strip.top) <= 4);
+      assert.ok(Math.abs(warning.right - strip.right) <= 0.5);
+      assert.ok(warning.width >= 44 && warning.height >= 44, "the glyph keeps a full tap target");
+      assert.ok(strip.height <= 44, "review, Filter and the warning share one control row");
+      assert.ok(monday.top <= 232, `Monday starts at ${monday.top}px`);
     }
     const week = docked ? summary(page) : page.getByRole("region", { name: "Week summary" });
     await week.getByText("2 posts need approval", { exact: true }).waitFor();
@@ -1408,21 +1449,21 @@ for (const layout of viewports) {
     await reviewFilter(page).click();
     await card(page, /Example post 5 for/).waitFor();
 
-    await partnerButton(page, ownerB.name).click();
+    await choosePartner(page, ownerB.name);
     await band(page).getByText("LinkedIn sync needs sign-in", { exact: true }).waitFor();
     await openView(page, "LinkedIn day 7");
     await page
       .getByText(`${ownerB.name}'s LinkedIn sync needs a sign-in on the office Mac.`, { exact: true })
       .waitFor();
     await page.getByText(`${ownerB.name}'s LinkedIn Chrome sync: needs sign in today`, { exact: true }).waitFor();
-    await partnerButton(page, ownerC.name).click();
+    await choosePartner(page, ownerC.name);
     await band(page).getByText("LinkedIn sync stopped", { exact: true }).waitFor();
     await page
       .getByText(`LinkedIn changed its layout, so ${ownerC.name}'s LinkedIn stats pull stopped (page changed).`, {
         exact: true,
       })
       .waitFor();
-    await partnerButton(page, "Mine").click();
+    await choosePartner(page, "Mine");
     await page.getByText("LinkedIn Chrome sync: Today", { exact: true }).waitFor();
     assert.equal(
       await page
@@ -1597,10 +1638,10 @@ for (const layout of viewports) {
     await page.getByRole("toolbar", { name: "Approval" }).getByRole("button", { name: "All" }).click();
     assert.equal(param(page, "approval"), null);
 
-    await partnerButton(page, ownerB.name).click();
+    await choosePartner(page, ownerB.name);
     await first.getByText("Resting on Facebook · example-partner-b until Dec 17", { exact: true }).waitFor();
     assert.equal(await gallery.getByText(/example-dental-co/).count(), 0);
-    await partnerButton(page, "All").click();
+    await choosePartner(page, "All");
     await first.getByText(/example-dental-co/).waitFor();
     await first.getByText(/example-partner-b/).waitFor();
     await page.waitForLoadState("networkidle");
@@ -1634,7 +1675,7 @@ for (const layout of viewports) {
     await lessons.getByRole("button", { name: "Decline", exact: true }).waitFor();
 
     for (const view of [ownerB.name, "All", company.name]) {
-      await partnerButton(page, view).click();
+      await choosePartner(page, view);
       const voice = page.getByRole("region", { name: "Your voice" });
       await voice.getByText("Each partner's voice guide is private.", { exact: true }).waitFor();
       assert.equal(await page.getByText(voiceTitle).count(), 0, `${view} renders no voice rows`);
@@ -1647,7 +1688,7 @@ for (const layout of viewports) {
         0,
       );
     }
-    await partnerButton(page, "Mine").click();
+    await choosePartner(page, "Mine");
     await lessons.getByRole("button", { name: "Decline", exact: true }).click();
     await page.getByText("Declined.", { exact: true }).waitFor();
     await lessons.waitFor({ state: "detached" });
@@ -1657,23 +1698,22 @@ for (const layout of viewports) {
   });
 }
 
-test("a phone reveals the partner from the address within the switcher strip", async (t) => {
+test("a phone checks the partner from the address inside Filter", async (t) => {
   const page = await openMarketing(t, viewports[1], controlRoomEngine(), `partner=${ownerC.slug}`);
-  const selected = partnerButton(page, ownerC.name);
+  await band(page).getByRole("button", { name: "LinkedIn sync stopped", exact: true }).waitFor();
+  assert.equal(await page.getByRole("group", { name: "Partner view" }).count(), 0);
+  const selected = await partnerMenuItem(page, ownerC.name);
   await selected.waitFor();
-  assert.equal(await selected.getAttribute("aria-pressed"), "true");
-  assert.deepEqual(
-    await selected.evaluate((node) => {
-      const pill = node.getBoundingClientRect();
-      const strip = node.closest(".marketing-strip")?.getBoundingClientRect();
-      return {
-        visible: Boolean(strip && pill.left >= strip.left - 1 && pill.right <= strip.right + 1),
-        top: document.scrollingElement?.scrollTop,
-        overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-      };
-    }),
-    { visible: true, top: 0, overflow: 0 },
+  assert.equal(await selected.getAttribute("aria-checked"), "true");
+  assert.ok((await selected.boundingBox())?.height === 44, "the partner item has a full tap target");
+  assert.ok(await noOverflow(page));
+  const axe = createRequire(import.meta.url).resolve("axe-core/axe.min.js");
+  await page.route("**/__axe.js", (route) => route.fulfill({ path: axe, contentType: "text/javascript" }));
+  await page.addScriptTag({ url: `${new URL(page.url()).origin}/__axe.js` });
+  const violations = await page.evaluate<string[]>(
+    'axe.run(".marketing-filter-menu").then((result) => result.violations.map(({ id }) => id))',
   );
+  assert.deepEqual(violations, []);
 });
 
 test("a phone agenda shows one opening line with or without an image", async (t) => {
@@ -1721,7 +1761,7 @@ test("unusable address values are rewritten once and the partner switcher stays 
   await page.getByRole("button", { name: "Next week", exact: true }).click();
   await page.getByText("Reading the queue…", { exact: true }).waitFor();
   await partnerButton(page, "All").waitFor();
-  await partnerButton(page, ownerB.name).click();
+  await choosePartner(page, ownerB.name);
   assert.equal(param(page, "partner"), ownerB.slug);
   release();
   await calendar(page).getByText("No posts").first().waitFor();
@@ -1749,7 +1789,7 @@ for (const width of [1440, 1280, 390])
       await workspace(page).getByText("AI writing: flagged 62").click();
       await checkpoint("review workspace");
       await page.keyboard.press("Escape");
-      await partnerButton(page, "All").click();
+      await choosePartner(page, "All");
       await page.getByRole("region", { name: "Team snapshot" }).waitFor();
       await checkpoint("team snapshot");
       await page.getByRole("tab", { name: "Campaign Book", exact: true }).click();
@@ -1758,7 +1798,7 @@ for (const width of [1440, 1280, 390])
       await openView(page, "Brain & voice");
       await page.getByRole("region", { name: "Your voice" }).waitFor();
       await checkpoint("shared brain");
-      await partnerButton(page, "Mine").click();
+      await choosePartner(page, "Mine");
       await page.getByRole("button", { name: "Approve all (4)", exact: true }).waitFor();
       await checkpoint("Mine brain");
       await page.getByRole("button", { name: "Add rule", exact: true }).click();
@@ -1776,7 +1816,7 @@ for (const width of [1440, 1280, 390])
       await accountCard(page, "example-company-page").getByRole("button", { name: "Disconnect" }).click();
       await accountCard(page, "example-company-page").getByRole("button", { name: "Yes, disconnect" }).waitFor();
       await checkpoint("Mine accounts");
-      await partnerButton(page, "All").click();
+      await choosePartner(page, "All");
       await accountCard(page, "example-partner-b").waitFor();
       await checkpoint("All partners accounts");
     });
@@ -1860,8 +1900,23 @@ for (const layout of viewports)
 
 test("at 1280x640 the docked pane keeps the page still and the whole week in view", async (t) => {
   const layout: Layout = { name: "short desktop", viewport: { width: 1280, height: 640 }, hasTouch: false };
-  const page = await openMarketing(t, layout, controlRoomEngine(), "");
+  const engine = controlRoomEngine();
+  const carousel = engine.posts.find((entry) => entry.id === id(6));
+  if (!carousel) throw Error("Missing fixture carousel");
+  carousel.quality_checks.push(check("compliance_firewall", "flagged"));
+  const page = await openMarketing(t, layout, engine, "");
   await workspace(page).getByRole("button", { name: "Approve", exact: true }).waitFor();
+  const quality = page.locator(".marketing-quality > summary");
+  const body = page.locator(".marketing-detail > .v2-pane-body");
+  assert.match((await quality.textContent()) ?? "", /checks flagged/);
+  await body.getByRole("img", { name: "Slide 1 of 3", exact: true }).evaluate(async (img) => {
+    if (!(img instanceof HTMLImageElement)) throw Error("Expected a slide image");
+    await img.decode();
+    await document.fonts.ready;
+  });
+  const [summaryBox, bodyBox] = await Promise.all([quality.boundingBox(), body.boundingBox()]);
+  assert.ok(summaryBox && bodyBox);
+  assert.ok(summaryBox.y + summaryBox.height <= bodyBox.y + bodyBox.height, JSON.stringify({ summaryBox, bodyBox }));
   const fit = await page.evaluate(() => {
     const frame = document.querySelector(".marketing-week-scroll");
     const root = document.documentElement;
@@ -1880,6 +1935,35 @@ test("at 1280x640 the docked pane keeps the page still and the whole week in vie
   );
   assert.equal(await page.locator(".v2-btn--primary:visible").count(), 1, "one orange decision");
 });
+
+async function captionWindow(page: Page, body: Locator) {
+  const caption = body.locator(".marketing-caption");
+  await page.waitForFunction(() => {
+    const caption = document.querySelector(".marketing-dock .marketing-caption");
+    return caption && getComputedStyle(caption, "::after").display === "grid";
+  });
+  return caption.evaluate((caption) => {
+    const text = caption.firstChild;
+    if (!(text instanceof Text)) throw Error("Expected caption text");
+    const box = caption.getBoundingClientRect();
+    const style = getComputedStyle(caption);
+    const cue = getComputedStyle(caption, "::after");
+    const cueLeft =
+      box.left +
+      caption.clientWidth -
+      parseFloat(style.paddingInlineEnd) -
+      parseFloat(cue.marginInlineEnd) -
+      parseFloat(cue.inlineSize);
+    const range = document.createRange();
+    range.selectNodeContents(text);
+    const lines = [...range.getClientRects()].filter((line) => line.top < box.bottom);
+    return {
+      rows: new Set(lines.map((line) => line.top)).size,
+      fits: lines.every((line) => line.right <= cueLeft && line.bottom <= box.bottom),
+      bottom: box.bottom,
+    };
+  });
+}
 
 test("a carousel's count and arrows show before Approve at 1280×640", async (t) => {
   const viewport = { width: 1280, height: 640 };
@@ -1925,33 +2009,8 @@ test("a carousel's count and arrows show before Approve at 1280×640", async (t)
       const image = await slide.boundingBox();
       assert.ok(bar && image && bar.y < image.y);
       assert.ok(await noOverflow(page));
-      const caption = body.locator(".marketing-caption");
-      await page.waitForFunction(() => {
-        const caption = document.querySelector(".marketing-dock .marketing-caption");
-        return caption && getComputedStyle(caption, "::after").display === "grid";
-      });
-      const captionFit = await caption.evaluate((caption) => {
-        const text = caption.firstChild;
-        if (!(text instanceof Text)) throw Error("Expected caption text");
-        const box = caption.getBoundingClientRect();
-        const style = getComputedStyle(caption);
-        const cue = getComputedStyle(caption, "::after");
-        const cueLeft =
-          box.left +
-          caption.clientWidth -
-          parseFloat(style.paddingInlineEnd) -
-          parseFloat(cue.marginInlineEnd) -
-          parseFloat(cue.inlineSize);
-        const range = document.createRange();
-        range.selectNodeContents(text);
-        const lines = [...range.getClientRects()].filter((line) => line.top < box.bottom);
-        return {
-          rows: new Set(lines.map((line) => line.top)).size,
-          fits: lines.every((line) => line.right <= cueLeft && line.bottom <= box.bottom),
-          bottom: box.bottom,
-        };
-      });
-      assert.equal(captionFit.rows, 3);
+      const captionFit = await captionWindow(page, body);
+      assert.equal(captionFit.rows, 2);
       assert.ok(captionFit.fits, "the caption clears the scroll cue");
       assert.ok(captionFit.bottom + 18.5 <= actions.y, "the caption clears the actions by 19px");
       assert.ok(image.height <= viewport.height - 464 + 0.5);
@@ -1979,6 +2038,32 @@ test("a carousel's count and arrows show before Approve at 1280×640", async (t)
   }
 });
 
+test("a docked carousel keeps a whole caption window above Approve at 1440×900", async (t) => {
+  const engine = controlRoomEngine();
+  const carousel = engine.posts.find((entry) => entry.id === id(6));
+  if (!carousel) throw Error("Missing fixture carousel");
+  carousel.text.body = "Example practice teams tour the new office before deciding on a move. ".repeat(5).trim();
+  const viewport = { width: 1440, height: 900 };
+  const page = await openMarketing(t, { name: "desktop", viewport, hasTouch: false }, engine, `post=${id(6)}`);
+  await page.route("**/api/engine/marketing/media/**", (route) =>
+    route.fulfill({ contentType: "image/svg+xml", body: marketingSlideSvg }),
+  );
+  await page.reload();
+  const panel = workspace(page);
+  await panel.getByRole("button", { name: "Approve", exact: true }).waitFor();
+  const body = panel.locator(".v2-pane-body");
+  await body.getByRole("img", { name: "Slide 1 of 3", exact: true }).evaluate(async (img) => {
+    if (!(img instanceof HTMLImageElement)) throw Error("Expected a slide image");
+    await img.decode();
+    await document.fonts.ready;
+  });
+  const caption = await captionWindow(page, body);
+  const actions = await panel.locator(".v2-pane-actions").boundingBox();
+  assert.equal(await body.evaluate((node) => node.scrollTop), 0);
+  assert.ok(caption.rows > 0 && caption.rows <= 3 && caption.fits, JSON.stringify(caption));
+  assert.ok(actions && caption.bottom + 18.5 <= actions.y, JSON.stringify({ caption, actions }));
+});
+
 test("carousel thumbnails stay below the slide at 1280×900", async (t) => {
   const page = await openMarketing(t, viewports[0], controlRoomEngine(), `post=${id(6)}`);
   const thumbnails = workspace(page).locator("ol.marketing-thumbs");
@@ -1999,11 +2084,11 @@ test("the short desktop thumbnail rail cues more slides until the end", async (t
   const rail = workspace(page).locator(".marketing-thumbs");
   await rail.getByRole("button", { name: "Show slide 5" }).waitFor();
   const railBox = await rail.boundingBox();
-  const third = await rail.getByRole("button", { name: "Show slide 3" }).boundingBox();
-  assert.ok(railBox && third);
-  assert.equal(railBox.height, 174);
-  assert.equal((railBox.height - 18) % 52, 0);
-  assert.ok(third.y + third.height <= railBox.y + railBox.height - 20);
+  const first = await rail.getByRole("button", { name: "Show slide 1" }).boundingBox();
+  assert.ok(railBox && first);
+  assert.equal(railBox.width, 48);
+  assert.equal((railBox.height + 2) % 52, 0);
+  assert.ok(first.y + first.height <= railBox.y + railBox.height);
   const cue = (visible: boolean) =>
     page.waitForFunction((visible) => {
       const thumbs = document.querySelector(".marketing-thumbs");
@@ -2109,16 +2194,19 @@ for (const viewport of [
     const tags = await glyphs.evaluateAll((nodes) =>
       nodes.map((glyph) => {
         const tag = glyph.parentElement;
+        const artwork = tag?.closest(".marketing-tile")?.querySelector(".marketing-thumb");
         return {
           label: tag?.textContent,
           glyph: glyph.getBoundingClientRect().width,
           height: tag?.getBoundingClientRect().height,
           fits: !!tag && tag.scrollWidth <= tag.clientWidth,
+          inTile:
+            !!tag && !!artwork && tag.getBoundingClientRect().right <= artwork.getBoundingClientRect().right + 0.5,
         };
       }),
     );
     assert.deepEqual(
-      tags.filter(({ glyph, height, fits }) => !glyph || (height ?? 0) > 20 || !fits),
+      tags.filter(({ glyph, height, fits, inTile }) => !glyph || (height ?? 0) > 20 || !fits || !inTile),
       [],
     );
   });
@@ -2146,7 +2234,7 @@ test("a company post is read only in its owner view and reviewable in Mine", asy
   await panel.getByText("Approved", { exact: true }).waitFor();
   assert.deepEqual(await paneButtons(page), ["Details", "Doc", "Close", "Full", "Feed"]);
 
-  await partnerButton(page, "Mine").click();
+  await choosePartner(page, "Mine");
   await panel.getByRole("button", { name: "Edit", exact: true }).waitFor();
   await panel.getByRole("button", { name: "Cancel post", exact: true }).waitFor();
   assert.equal(engine.writes.length, 0);
@@ -2295,7 +2383,7 @@ test("Brain adds a shared claim and a private voice guide in Mine", async (t) =>
       [`${brainPath}/rules`, "marketing_voice"],
     ],
   );
-  await partnerButton(page, "All").click();
+  await choosePartner(page, "All");
   assert.equal(await page.getByText("Example new voice", { exact: true }).count(), 0);
   await page.getByRole("listitem", { name: "Example new claim" }).waitFor();
 });
@@ -2434,7 +2522,7 @@ test("an owner view and All partners list accounts read only with their owners",
   };
   await noActions("owner view");
 
-  await partnerButton(page, "All").click();
+  await choosePartner(page, "All");
   await accountCard(page, "example-partner-a-x").waitFor();
   assert.equal((await accountHandles(page)).length, socialAccounts.length);
   await accountCard(page, "example-company-photos").getByText("Example Company", { exact: true }).waitFor();
@@ -2705,7 +2793,7 @@ for (const viewport of [
     await page.getByRole("button", { name: "Add rule", exact: true }).click();
     await page.getByRole("form", { name: "Add rule" }).waitFor();
     await expectTargets("Add rule");
-    await partnerButton(page, "All").click();
+    await choosePartner(page, "All");
     await page.getByRole("tab", { name: "Queue", exact: true }).click();
     await page.getByRole("region", { name: "Team snapshot" }).waitFor();
     await expectTargets("team snapshot");
@@ -2768,9 +2856,9 @@ test("Paid ads reads on first open, keeps its address and shares the same list a
   const monthly = page.getByRole("region", { name: "Monthly ad spending" });
   await monthly.getByText("$42.10 of $1,000.00", { exact: true }).waitFor();
   await monthly.getByText("$500.00 of $1,000.00", { exact: true }).waitFor();
-  await partnerButton(page, "All").click();
+  await choosePartner(page, "All");
   await card.waitFor();
-  await partnerButton(page, ownerB.name).click();
+  await choosePartner(page, ownerB.name);
   await card.waitFor();
   assert.equal(param(page, "tab"), "ads");
   assert.deepEqual(engine.paidReads, [adsPath, `${adsPath}/scorecard?month=2026-12`]);
@@ -3236,6 +3324,7 @@ test("Scorecard shows paid and organic results for the current Central month bel
   await page.reload();
   await results.getByText("Inquiries: 3 new leads, 2 already known, 1 to review", { exact: true }).waitFor();
   await page.setViewportSize({ width: 390, height: 844 });
+  await nextFrames(page);
   assert.ok(await noOverflow(page));
   assert.equal(await organic.evaluate((dl) => getComputedStyle(dl).display), "grid");
 });
@@ -3714,7 +3803,7 @@ for (const layout of viewports)
       "LinkedIn · 30 days",
       "Facebook · 30 days",
     ]);
-    await rankings.getByText("Median and counts cover the whole team.", { exact: true }).waitFor();
+    await rankings.getByText("Whole-team median and counts.", { exact: true }).waitFor();
     const linkedIn = channelBlock(page, "LinkedIn · 30 days");
     await linkedIn.getByText("6 posts · 7,200 views", { exact: true }).waitFor();
     assert.equal(await linkedIn.getByText("Too few posts to rank").count(), 0);
@@ -3739,7 +3828,7 @@ for (const layout of viewports)
     assert.equal(await page.getByRole("region", { name: "How they heard about us" }).count(), 0, "an older Engine");
     assert.ok(await noOverflow(page), "no horizontal overflow");
 
-    await partnerButton(page, "All").click();
+    await choosePartner(page, "All");
     await facebook.getByText("Demo Facebook caption 901", { exact: true }).waitFor();
     assert.deepEqual(await rankedCaptions(page, "LinkedIn · 30 days"), [
       "Demo LinkedIn caption 911",
@@ -3751,7 +3840,7 @@ for (const layout of viewports)
       "Demo Facebook caption 901",
       "Demo Facebook caption 902",
     ]);
-    assert.equal(await rankings.getByText("Median and counts cover the whole team.").count(), 0);
+    assert.equal(await rankings.getByText("Whole-team median and counts.").count(), 0);
     assert.ok(await noOverflow(page), "no horizontal overflow");
   });
 
@@ -3759,7 +3848,7 @@ test("Scorecard says when no post is old enough to rank", async (t) => {
   const page = await openMarketing(t, viewports[0], freshEngine(), "tab=scorecard");
   await page
     .getByRole("region", { name: "Channel rankings" })
-    .getByText("No posts are old enough to rank yet. Rankings use posts 7 to 30 days old.", { exact: true })
+    .getByText("No posts 7–30 days old yet.", { exact: true })
     .waitFor();
 });
 
@@ -3807,9 +3896,6 @@ for (const layout of viewports)
     await page.getByRole("tab", { name: "Accounts", exact: true }).click();
     await accountList(page).waitFor();
     await syncsRegion(page).getByText("Your LinkedIn stats", { exact: true }).waitFor();
-    await syncsRegion(page)
-      .getByText("Automatic stats pulls that keep Scorecard numbers current.", { exact: true })
-      .waitFor();
     assert.equal(await bandWarning(page).count(), 0, "healthy shows nothing");
     assert.equal(await syncsRegion(page).getByText("No stats pulled in 48 hours").count(), 0);
 

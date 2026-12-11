@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import test, { type TestContext } from "node:test";
+import { expect } from "@playwright/test";
 import type { Page } from "playwright";
 import { relationshipNetworkFixture } from "../js/relationship-network-fixture.js";
 import { chromium } from "./browser-harness.mjs";
@@ -49,6 +50,34 @@ function crowdedNetwork(now: string, more: number) {
 
 type Network = ReturnType<typeof crowdedNetwork>;
 
+function outboundNetwork(network: Network) {
+  const centre = "party:demo-lender";
+  const [offer] = network.edges;
+  if (!offer) throw Error("Missing introduction fixture");
+  network.edges = [
+    offer,
+    ...["party:demo-client", "party:demo-build"].map((to) => ({
+      ...offer,
+      id: `demo-to-${to}`,
+      from: centre,
+      to,
+      kind: "works_with",
+    })),
+    ...[
+      { from: "party:demo-lead", to: "party:demo-therapy" },
+      { from: "party:demo-client", to: "party:demo-coded" },
+      { from: "party:demo-build", to: "party:demo-tagged" },
+    ].map(({ from, to }) => ({
+      ...offer,
+      id: `demo-from-${from}`,
+      from,
+      to,
+      kind: "works_with",
+    })),
+  ];
+  return network;
+}
+
 async function openRelationships(
   t: TestContext,
   width: number,
@@ -56,18 +85,15 @@ async function openRelationships(
   more = 240,
   view = "",
   shape = (network: Network) => network,
+  centre = "",
 ) {
   const server = await ownedServer();
   t.after(() => server.stop());
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width, height }, reducedMotion: "reduce" });
+  const page = await browser.newPage({ viewport: { width, height }, reducedMotion: "reduce", hasTouch: width <= 760 });
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  page.on("console", (message) => {
-    if (["warning", "error"].includes(message.type()) && /\belk\b|elkjs/i.test(message.text()))
-      errors.push(message.text());
-  });
   t.after(() => assert.deepEqual(errors, [], "the page raised no errors"));
   await page.route("https://**", (route) => route.abort());
   await page.route("**/api/v1/business/relationships**", async (route) =>
@@ -82,7 +108,9 @@ async function openRelationships(
       json: { jsonrpc: "2.0", id: request.id, result: { content: [{ type: "text", text: "{}" }] } },
     });
   });
-  await page.goto(`${server.url}/relationships?mode=live${view ? `&view=${view}` : ""}`);
+  await page.goto(
+    `${server.url}/relationships?mode=live${view ? `&view=${view}` : ""}${centre ? `&node=${encodeURIComponent(centre)}` : ""}`,
+  );
   await page.locator("#networkNodes [data-node]").first().waitFor({ state: "attached" });
   return page;
 }
@@ -111,45 +139,109 @@ const groups = (page: Page) =>
   );
 const placeholder = /^(?:An old record|Unnamed )/;
 
+test("Warm paths display all three routes to the same record", async (t) => {
+  const centre = "party:demo-lender";
+  const target = "party:demo-therapy";
+  const page = await openRelationships(
+    t,
+    1440,
+    900,
+    0,
+    "",
+    (network) => {
+      const graph = outboundNetwork(network);
+      const [edge] = graph.edges;
+      if (!edge) throw Error("Missing relationship fixture");
+      graph.edges.push(
+        ...["party:demo-client", "party:demo-build"].map((from) => ({
+          ...edge,
+          id: `demo-to-therapy-${from}`,
+          from,
+          to: target,
+          kind: "works_with",
+        })),
+      );
+      return graph;
+    },
+    centre,
+  );
+  const path = page.locator(".rel-path").filter({ has: page.locator(`button[data-node="${target}"]`) });
+  await expect(path.locator(".rel-path-tag")).toHaveText("3 routes");
+});
+
 for (const [width, height] of [
   [1280, 640],
   [1440, 900],
 ] as const)
   test(`Relationships fits one screen at ${width}x${height} and each view scrolls inside itself`, async (t) => {
-    const page = await openRelationships(t, width, height);
-    const map = page.locator('#networkCanvas svg[data-layout="layered"]');
-    const name = map.locator(".rel-node-name").first();
-    await name.waitFor();
-    assert.equal(await page.locator("#appToolsSlot #networkZoom").isVisible(), true);
-    const renderedSize = await name.evaluate((node) => {
-      const group = node.closest<SVGGElement>(".rel-node");
-      return parseFloat(getComputedStyle(node).fontSize) * (group?.getScreenCTM()?.a ?? 0);
-    });
-    assert.ok(renderedSize >= 12.5, `map labels render at ${renderedSize}px`);
-    const strokes = await map
-      .locator(".rel-edge")
-      .evaluateAll((edges) => edges.map((edge) => getComputedStyle(edge).vectorEffect));
-    assert.ok(strokes.length > 0 && strokes.every((stroke) => stroke === "non-scaling-stroke"));
-    assert.equal(await page.locator('#networkLegend [data-edge="introducer"]').count(), 1);
-    await page.screenshot({ path: `${shots}/relationships-${width}.png` });
-    assert.deepEqual(await pageScrolls(page), { down: false, sideways: false }, "the page itself never scrolls");
+    const page = await openRelationships(t, width, height, 240, "", outboundNetwork, "party:demo-lender");
+    const lens = page.locator("#networkCanvas .rel-lens");
+    await expect(lens).toBeVisible();
+    const outgoing = lens.locator("[data-side=out]");
+    await expect(outgoing.locator(".rel-node")).toHaveCount(3);
+    await expect(outgoing.getByText("Introduction on offer", { exact: true })).toBeVisible();
+    if (width === 1280) {
+      const list = await outgoing.locator(".rel-lens-list").evaluate((node) => ({
+        viewport: node.clientHeight,
+        content: node.scrollHeight,
+      }));
+      assert.ok(list.content <= list.viewport, `all three outbound cards fit: ${JSON.stringify(list)}`);
+    } else {
+      await expect(lens.locator("[data-side=in] .rel-lens-none")).toHaveText("None yet", { timeout: 2000 });
+      const gaps = await lens.evaluate((node) => {
+        const bounds = (selector: string) => {
+          const element = node.querySelector(selector);
+          if (!element) throw Error(`Missing ${selector}`);
+          return element.getBoundingClientRect();
+        };
+        const grid = bounds(".rel-lens-grid");
+        return {
+          heading: bounds("[data-side=out] .rel-node").top - bounds("#lensOut").bottom,
+          above: grid.top - bounds(".rel-trail").bottom,
+          rowGap: parseFloat(getComputedStyle(node).rowGap),
+          headings: Math.abs(bounds("#lensIn").top - bounds("#lensOut").top),
+          lists: Math.abs(bounds("[data-side=in] .rel-lens-none").top - bounds("[data-side=out] .rel-lens-list").top),
+        };
+      });
+      assert.ok(gaps.heading <= 8, `heading gap: ${gaps.heading}px`);
+      assert.ok(gaps.above <= gaps.rowGap + 8 + 1, `the columns start below the trail: ${JSON.stringify(gaps)}`);
+      assert.ok(gaps.headings <= 0.5 && gaps.lists <= 1, `the columns align: ${JSON.stringify(gaps)}`);
+      await expect(lens.locator(".rel-lens-focus")).not.toContainText(/\bconnections?\b/);
+    }
+    assert.equal(
+      await page
+        .locator("#networkCanvas svg[data-layout], #networkZoom, #networkLegend [data-edge=introducer]")
+        .count(),
+      0,
+    );
+    const size = await lens
+      .locator(".rel-card-name")
+      .first()
+      .evaluate((name) => parseFloat(getComputedStyle(name).fontSize));
+    assert.ok(size >= 14, `card names render at ${size}px`);
+    assert.deepEqual(await pageScrolls(page), { down: false, sideways: false });
     const well = await page.locator(".rel-map").boundingBox();
-    assert.ok(well && well.y <= 112, `the map starts near the top, not at ${well?.y}px`);
-    assert.ok(well && well.y + well.height <= height, "the map ends on screen");
-    assert.ok((await bottom(page, "#networkLegend")) <= height, "the legend sits on screen");
-    await map.locator(".rel-node-card").first().click();
-    const selectedName = map.locator(".is-selected .rel-node-name");
-    await selectedName.waitFor();
-    const selectedSize = await selectedName.evaluate((node) => {
-      const group = node.closest<SVGGElement>(".rel-node");
-      return parseFloat(getComputedStyle(node).fontSize) * (group?.getScreenCTM()?.a ?? 0);
-    });
-    assert.ok(selectedSize >= 12.5, `selected map labels render at ${selectedSize}px`);
-    const selectedCard = await map.locator(".is-selected .rel-node-card").boundingBox();
-    const canvas = await page.locator("#networkCanvas").boundingBox();
-    assert.ok(selectedCard && canvas && selectedCard.x >= canvas.x && selectedCard.y >= canvas.y);
-    assert.ok(selectedCard.x + selectedCard.width <= canvas.x + canvas.width);
-    assert.ok(selectedCard.y + selectedCard.height <= canvas.y + canvas.height);
+    assert.ok(well && well.y <= 112 && well.y + well.height <= height);
+    assert.ok((await bottom(page, "#networkLegend")) <= height);
+    const card = lens.locator(".rel-node").first();
+    const id = await card.getAttribute("data-node");
+    await card.click();
+    await expect(lens.locator(".rel-lens-focus")).toHaveAttribute("data-node", id ?? "");
+    await expect(lens.locator(".rel-crumb")).toHaveCount(2);
+    assert.equal((await page.locator("#networkPaneHost").boundingBox())?.width, 400);
+    assert.deepEqual(
+      await lens.locator(".rel-card").evaluateAll((cards) => {
+        const frame = document.getElementById("networkCanvas")?.getBoundingClientRect();
+        if (!frame) throw Error("Missing canvas");
+        return cards
+          .filter((node) => {
+            const box = node.getBoundingClientRect();
+            return box.left < frame.left || box.right > frame.right || box.top < frame.top || box.bottom > frame.bottom;
+          })
+          .map((node) => node.getAttribute("data-node"));
+      }),
+      [],
+    );
     await page.keyboard.press("Escape");
     await page.locator("#networkFilter").click();
     const clipped = await page.evaluate(() => {
@@ -238,34 +330,26 @@ test("placeholder names do not lead and never read as people or companies", asyn
 test("Relationships starts with connected records and still opens isolated records", async (t) => {
   const page = await openRelationships(t, 1440, 900, 1_000);
   const canvas = page.locator("#networkCanvas");
-  const nodes = canvas.locator("[data-node]");
-  const more = page.locator("#networkMore");
+  const centre = canvas.locator(".rel-lens-focus");
   const summary = page.locator("#networkSummary");
   const isolated = "party:demo-coded";
-  await nodes.first().waitFor();
-  const listed = await groups(page);
-  for (const group of listed) {
+  await expect(centre).toHaveAttribute("data-node", "party:demo-client");
+  await expect(canvas.locator('[data-side="in"] .rel-node')).toHaveAttribute("data-node", "party:demo-build");
+  await expect(canvas.locator('[data-side="out"] .rel-node')).toHaveAttribute("data-node", "party:demo-lead");
+  await expect(canvas.locator(".rel-path")).toContainText("Demo Healthcare Lending");
+  assert.equal(await canvas.locator("path.rel-edge").count(), 2);
+  assert.equal(await summary.textContent(), "4 connected records · 3 relationships");
+  const listed = (await groups(page)).flatMap((group) => {
     const counts = group.rows.map((row) => row.connections);
     assert.deepEqual(
       counts,
       [...counts].sort((a, b) => b - a),
-      `${group.heading} lead with the most connected`,
+      group.heading,
     );
-  }
-  const all = listed.flatMap((group) => group.rows);
-  assert.equal(Math.max(...all.map((row) => row.connections)), 4);
-  assert.equal(all.find((row) => row.connections === 4)?.id, "party:demo-client");
-  assert.equal(all.find((row) => row.id === isolated)?.connections, 0);
-  // The Network is people only: deals, and a record whose only link is a deal, stay on Deal Teams.
-  assert.deepEqual((await nodes.evaluateAll((rows) => rows.map((row) => row.getAttribute("data-node")))).sort(), [
-    "party:demo-build",
-    "party:demo-client",
-    "party:demo-lead",
-    "party:demo-lender",
-  ]);
-  assert.equal(await canvas.locator('path.rel-edge:not([data-edge="introducer"])').count(), 3);
-  assert.equal(await summary.textContent(), "4 connected records · 3 relationships");
-  assert.equal(await more.isHidden(), true);
+    return group.rows;
+  });
+  assert.equal(listed.find((row) => row.connections === 4)?.id, "party:demo-client");
+  assert.equal(listed.find((row) => row.id === isolated)?.connections, 0);
   await page.locator("#listTab").click();
   const opener = page.locator(`#networkNodes [data-node="${isolated}"]`);
   await opener.focus();
@@ -275,144 +359,192 @@ test("Relationships starts with connected records and still opens isolated recor
   await page.locator("#networkDetail").waitFor({ state: "detached" });
   assert.equal(await opener.evaluate((row) => row === document.activeElement), true);
   await page.locator("#mapTab").click();
-  assert.equal(await nodes.first().getAttribute("data-node"), isolated, "the chosen record leads the map");
-  assert.equal(await nodes.first().evaluate((node) => node.classList.contains("is-selected")), true);
-  assert.equal(await page.locator("#networkCentreName").textContent(), "Demo Coded Dental");
+  await expect(centre).toHaveAttribute("data-node", isolated);
+  await expect(canvas.locator(".rel-node")).toHaveCount(0);
+  await expect(page.locator("#networkCentreName")).toHaveText("Demo Coded Dental");
   await page.locator("#networkFilter").click();
   await page.locator("#networkSearch").fill("Demo Practice 00");
-  assert.equal(await nodes.count(), 10);
-  assert.equal(await canvas.locator("path.rel-edge").count(), 0);
-  assert.equal(await summary.textContent(), "No relationships among these records");
-  assert.equal(await more.isHidden(), true);
+  await expect(canvas.locator("path.rel-edge")).toHaveCount(0);
+  await expect(summary).toHaveText("No relationships among these records");
+  await expect(page.locator("#networkCentreName")).toHaveText("Most connected");
 });
 
-test("the docked map fits the selected neighborhood with readable labels", async (t) => {
-  const hub = "party:demo-lender";
-  const page = await openRelationships(t, 1280, 640, 0, "", (network) => {
-    const [edge] = network.edges;
-    if (!edge) throw Error("Missing fixture edge");
-    const leaves = ["party:demo-client", "party:demo-lead", "party:demo-build", "party:demo-therapy"];
-    return {
-      ...network,
-      edges: [
-        ...leaves.map((from, index) => ({ ...edge, id: `demo-hub-${index}`, from, to: hub, via: null })),
-        { ...edge, id: "demo-neighbor-link", from: "party:demo-client", to: "party:demo-lead", via: null },
-      ],
-      referrals: [],
-      suggestions: [],
-    };
-  });
-  const map = page.locator('#networkCanvas svg[data-layout="layered"]');
-  await map.locator(`[data-node="${hub}"] > .rel-node-card`).click();
-  const near = map.locator(".is-near > .rel-node-card");
-  await near.first().waitFor();
-  const cards = await near.evaluateAll((nodes) => {
-    const frame = document.getElementById("networkCanvas")?.getBoundingClientRect();
-    if (!frame) throw Error("Missing canvas");
-    return nodes.map((node) => {
-      const { left, right, top, bottom, width } = node.getBoundingClientRect();
-      return {
-        left: left - frame.left,
-        right: frame.right - right,
-        top: top - frame.top,
-        bottom: frame.bottom - bottom,
-        scale: width / Number(node.getAttribute("width")),
-      };
-    });
-  });
-  assert.equal(cards.length, 5);
-  assert.ok(
-    cards.every(({ left, right, top, bottom, scale }) => Math.min(left, right, top, bottom) >= 8 && scale >= 0.779),
-    JSON.stringify(cards),
-  );
-  assert.ok(Math.abs(Math.min(...cards.map(({ left }) => left)) - Math.min(...cards.map(({ right }) => right))) <= 2);
-});
-
-test("the selected card stays visible when the closed pane opens and the map starts to pan", async (t) => {
-  const page = await openRelationships(t, 1280, 640, 0);
-  const pane = page.locator("#networkPaneToggle");
-  if ((await pane.getAttribute("aria-expanded")) === "true") await pane.click();
-  assert.equal(await pane.getAttribute("aria-expanded"), "false");
+test("pivot keeps a breadcrumb and every wire stays between columns", async (t) => {
+  const page = await openRelationships(t, 1280, 640);
+  const lens = page.locator(".rel-lens");
   await page.emulateMedia({ reducedMotion: "no-preference" });
-  const canvas = page.locator("#networkCanvas");
-  const pan = await canvas.evaluateHandle((canvas) => {
-    const start = { x: canvas.scrollLeft, y: canvas.scrollTop };
-    const finished = new Promise<{ animated: boolean; scrolled: boolean; visible: boolean[] }>((resolve) => {
-      canvas.addEventListener(
+  await page.locator("html").evaluate((root) => root.setAttribute("data-motion", "full"));
+  const demoLead = lens.locator(".rel-node").nth(1);
+  await expect(demoLead).toHaveAttribute("data-node", "party:demo-lead");
+  const animation = await lens.evaluateHandle((lens) => ({
+    started: new Promise<{ duration: number; transform: string; sideOpacity: number[] }>((resolve) => {
+      lens.parentElement?.addEventListener(
         "click",
         () => {
-          const visible: boolean[] = [];
-          let animated = false;
-          const sample = () => {
-            const card = canvas.querySelector(".is-selected > .rel-node-card")?.getBoundingClientRect();
-            const frame = canvas.getBoundingClientRect();
-            visible.push(
-              Boolean(
-                card &&
-                  card.left < frame.right &&
-                  card.right > frame.left &&
-                  card.top < frame.bottom &&
-                  card.bottom > frame.top,
-              ),
-            );
-            const moving = Boolean(canvas.querySelector(".rel-pan-space")?.getAnimations().length);
-            animated ||= moving;
-            if (moving) requestAnimationFrame(sample);
-            else
-              resolve({ animated, scrolled: canvas.scrollLeft !== start.x || canvas.scrollTop !== start.y, visible });
-          };
-          sample();
+          const effect = document.querySelector(".rel-lens-focus")?.getAnimations()[0]?.effect;
+          const first = effect instanceof KeyframeEffect ? effect.getKeyframes()[0] : undefined;
+          const sideOpacity = [...document.querySelectorAll(".rel-lens-side")].map((side) => {
+            const effect = side.getAnimations()[0]?.effect;
+            return effect instanceof KeyframeEffect ? Number(effect.getKeyframes()[0]?.opacity) : NaN;
+          });
+          resolve({ duration: Number(effect?.getTiming().duration), transform: String(first?.transform), sideOpacity });
         },
         { once: true },
       );
-    });
-    return { finished };
+    }),
+  }));
+  await demoLead.click();
+  const { duration, translate, sideOpacity } = await animation.evaluate(async ({ started }) => {
+    const { duration, transform, sideOpacity } = await started;
+    const { m41, m42 } = new DOMMatrix(transform);
+    return { duration, translate: [m41, m42], sideOpacity };
   });
-  const map = canvas.locator('svg[data-layout="layered"]');
-  await map.locator('[data-node="party:demo-lead"] > .rel-node-card').click();
-  await map.locator('[data-node="party:demo-lead"].is-selected').waitFor();
-  const observation = await pan.evaluate(({ finished }) => finished);
-  assert.equal(await pane.getAttribute("aria-expanded"), "true");
+  assert.equal(duration, 220);
   assert.ok(
-    observation.animated && observation.scrolled && observation.visible.every(Boolean),
-    JSON.stringify(observation),
+    translate.every((delta) => Math.abs(delta) <= 24),
+    `first focus translation: ${translate}`,
   );
+  assert.equal(sideOpacity.length, 2);
+  assert.ok(
+    sideOpacity.every((opacity) => opacity >= 0.4),
+    `first side opacity: ${sideOpacity}`,
+  );
+  await expect(lens.locator(".rel-lens-focus")).toHaveAttribute("data-node", "party:demo-lead");
+  const left = lens.locator('[data-side=in] [data-node="party:demo-lender"]');
+  await left.click();
+  await expect(lens.locator(".rel-crumb")).toHaveCount(3);
+  await lens.locator(".rel-crumb").first().click();
+  await expect(lens.locator(".rel-crumb")).toHaveCount(1);
+  await expect(lens.locator(".rel-lens-focus")).toBeFocused();
+
+  await lens.locator(".rel-lens-focus").press("ArrowRight");
+  await expect(lens.locator("[data-side=out] .rel-node").first()).toBeFocused();
+  await page.keyboard.press("ArrowLeft");
+  await expect(lens.locator(".rel-lens-focus")).toBeFocused();
+  await lens.locator(".rel-lens-focus").press("ArrowRight");
+  await page.keyboard.press("Enter");
+  await expect(lens.locator(".rel-lens-focus")).toHaveAttribute("data-node", "party:demo-lead");
+  const wires = lens.locator(".rel-lens-wires");
+  await expect(wires.locator(".rel-edge")).toHaveCount(2);
+  const geometry = await wires.evaluate((svg) => {
+    const frame = svg.getBoundingClientRect();
+    const column = svg.parentElement?.querySelector("[data-side=in]")?.getBoundingClientRect();
+    const focus = svg.parentElement?.querySelector(".rel-lens-centre")?.getBoundingClientRect();
+    const paths = [...svg.querySelectorAll("path")];
+    if (!column || !focus) throw Error("Missing lens columns");
+    const start = focus.left - frame.left;
+    const end = column.right - frame.left;
+    const inGutter = (x: number) => x <= start + 1 && x >= end - 16;
+    const yAt = (path: SVGPathElement, x: number) => {
+      let low = 0,
+        high = path.getTotalLength();
+      for (let i = 0; i < 16; i++) {
+        const middle = (low + high) / 2;
+        if (path.getPointAtLength(middle).x > x) low = middle;
+        else high = middle;
+      }
+      return path.getPointAtLength((low + high) / 2).y;
+    };
+    const [first, second] = paths;
+    if (!first || !second) throw Error("Expected two wires sharing one anchor");
+    const order = Math.sign(yAt(first, end) - yAt(second, end));
+    return {
+      inGutter: paths.every(
+        (path) => inGutter(path.getPointAtLength(0).x) && inGutter(path.getPointAtLength(path.getTotalLength()).x),
+      ),
+      ordered:
+        order !== 0 &&
+        Array.from({ length: 25 }, (_, i) => end + ((start - end) * i) / 26).every(
+          (x) => Math.sign(yAt(first, x) - yAt(second, x)) === order,
+        ),
+    };
+  });
+  assert.deepEqual(geometry, { inGutter: true, ordered: true });
+  await expect(wires.locator('.rel-edge.is-active[data-edge-from="party:demo-client"]')).toHaveCount(1);
 });
 
-test("the desktop zoom track matches the owner control", async (t) => {
-  const page = await openRelationships(t, 1440, 900, 0);
-  const track = (id: string) =>
-    page.locator(`#appToolsSlot #${id}`).evaluate((node) => {
-      const { backgroundColor, borderRadius } = getComputedStyle(node);
-      return { backgroundColor, borderRadius, height: node.getBoundingClientRect().height };
-    });
-  const [zoom, owner] = await Promise.all([track("networkZoom"), track("networkOwner")]);
-  assert.equal(zoom.backgroundColor, owner.backgroundColor);
-  assert.equal(zoom.borderRadius, owner.borderRadius);
-  assert.ok(Math.abs(zoom.height - owner.height) <= 0.5, JSON.stringify({ zoom, owner }));
+test("Show N more expands one side and scrolls inside it", async (t) => {
+  const page = await openRelationships(t, 1280, 640, 12, "", (network) => {
+    const [template] = network.edges;
+    if (!template) throw Error("Missing fixture edge");
+    network.edges = network.nodes
+      .filter((node) => node.id.startsWith("party:demo-many-"))
+      .slice(0, 9)
+      .map(({ id }) => ({
+        ...template,
+        id: `from-${id}`,
+        from: id,
+        to: "party:demo-client",
+        kind: "introduced",
+        via: null,
+      }));
+    network.referrals = [];
+    network.suggestions = [];
+    return network;
+  });
+  const side = page.locator('[data-side="in"]');
+  const cards = side.locator(".rel-node");
+  await expect(cards).toHaveCount(6);
+  await side.getByRole("button", { name: "Show 3 more" }).click();
+  await expect(cards).toHaveCount(9);
+  await expect(cards.nth(6)).toBeFocused();
+  assert.ok(
+    await side
+      .locator(".rel-lens-list")
+      .evaluate((node) => node.scrollTop > 0 && node.scrollHeight > node.clientHeight),
+  );
+  assert.deepEqual(await pageScrolls(page), { down: false, sideways: false });
+  await expect(page.locator('[data-side="out"] .rel-node')).toHaveCount(0);
+  await expect(page.locator(".rel-lens-wires .rel-edge")).not.toHaveCount(9);
 });
 
 for (const theme of ["light", "dark"]) {
   test(`network cards give hover feedback and retain a selection ring in ${theme} mode`, async (t) => {
     const page = await openRelationships(t, 1440, 900, 0);
     await page.locator("html").evaluate((root, theme) => root.setAttribute("data-theme", theme), theme);
-    const map = page.locator('#networkCanvas svg[data-layout="layered"]');
-    const node = map.locator('[data-node="party:demo-build"]');
-    const card = node.locator(".rel-node-card");
+    const tab = page.locator("#mapTab");
+    const shadow = () => tab.evaluate((node) => getComputedStyle(node).boxShadow);
+    const rest = await shadow();
+    await tab.hover();
+    if (theme === "dark") {
+      await expect.poll(shadow).toMatch(/rgba\(255, 255, 255, 0\.1\) 0px 0px 0px 99px inset/);
+    } else {
+      await expect.poll(shadow).not.toBe(rest);
+    }
+    await page.mouse.move(0, 0);
+    const lens = page.locator(".rel-lens");
+    const card = lens.locator('.rel-node[data-node="party:demo-build"]');
     const appearance = () =>
       card.evaluate((node) => {
-        const { fill, stroke, strokeWidth } = getComputedStyle(node);
-        return { fill, stroke, strokeWidth };
+        const { backgroundColor, borderTopColor } = getComputedStyle(node);
+        return { backgroundColor, borderTopColor };
       });
     const before = await appearance();
     await card.hover();
     const hovered = await appearance();
-    assert.notEqual(hovered.stroke, before.stroke);
-    assert.notEqual(hovered.fill, before.fill);
-    assert.equal(hovered.strokeWidth, "1px");
+    assert.notEqual(hovered.backgroundColor, before.backgroundColor);
+    assert.notEqual(hovered.borderTopColor, before.borderTopColor);
+    await lens.locator(".rel-crumb").first().focus();
+    await page.keyboard.press("Tab");
+    await expect(card).toBeFocused();
+    const outline = await card.evaluate((node) => {
+      const style = getComputedStyle(node);
+      const sample = document.createElement("span");
+      sample.style.color = "var(--focus)";
+      node.append(sample);
+      const expected = getComputedStyle(sample).color;
+      sample.remove();
+      return { expected, shown: style.outlineColor, width: style.outlineWidth };
+    });
+    assert.deepEqual(outline, { expected: outline.expected, shown: outline.expected, width: "2px" });
     await card.click();
-    await map.locator('[data-node="party:demo-build"].is-selected').waitFor();
-    assert.equal((await appearance()).strokeWidth, "1.5px");
+    const crumb = lens.locator(".rel-crumb[aria-current] .rel-crumb-name");
+    await expect(crumb).toHaveText("Demo Practice Builders");
+    assert.ok(await crumb.evaluate((node) => node.scrollWidth <= node.clientWidth));
+    const selected = lens.locator('.rel-lens-focus[data-node="party:demo-build"]');
+    await expect(selected).toHaveClass(/is-selected/);
+    const accent = await selected.evaluate((node) => getComputedStyle(node).borderTopColor);
+    assert.ok((await selected.evaluate((node) => getComputedStyle(node).boxShadow)).includes(accent));
   });
 }
 
@@ -455,26 +587,41 @@ test("Relationships stays usable on a phone", async (t) => {
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   await page.locator("#networkDetailClose").click();
   await sheet.waitFor({ state: "detached" });
-  for (const name of ["Network", "Deal Teams"]) {
-    await page.getByRole("tab", { name }).click();
-    const canvas = page.locator("#networkCanvas");
-    await canvas.locator(".rel-node").first().waitFor();
-    const zoom = page.getByRole("group", { name: "Zoom" });
-    assert.ok(await zoom.isVisible(), `zoom shows on ${name}`);
-    for (const control of ["Zoom out", "Fit", "Zoom in"]) {
-      const target = await zoom.getByRole("button", { name: control, exact: true }).boundingBox();
-      assert.ok(target && target.width >= 44 && target.height >= 44, `${control} is a 44px target`);
-    }
-    const [controls, drawing] = await Promise.all([zoom.boundingBox(), canvas.boundingBox()]);
-    assert.ok(controls && drawing);
-    assert.ok(controls.x >= 0 && controls.x + controls.width <= 390, "zoom sits whole on screen");
-    assert.ok(controls.y + controls.height <= drawing.y + 0.5, "zoom sits above the map, over no card");
-    await zoom.getByRole("button", { name: "Zoom in" }).click();
-    assert.match((await page.locator("#networkScene").getAttribute("transform")) ?? "", /scale\(1\.2\)/);
-    await zoom.getByRole("button", { name: "Fit" }).click();
-    await canvas.locator('svg[data-fitted="true"]').waitFor();
-    assert.equal((await pageScrolls(page)).sideways, false, "the phone map never scrolls sideways");
-  }
+  await page.getByRole("tab", { name: "Network" }).click();
+  const canvas = page.locator("#networkCanvas");
+  const lens = canvas.locator(".rel-lens");
+  await expect(lens).toBeVisible();
+  assert.equal(await page.locator("#networkZoom").count(), 0);
+  await expect(lens.locator(".rel-lens-wires")).toHaveCSS("display", "none");
+  const lensColumns = await lens
+    .locator(".rel-lens-grid > :is(section, div)")
+    .evaluateAll((columns) => columns.map((column) => column.getBoundingClientRect().x));
+  assert.ok(lensColumns.every((x) => x === lensColumns[0]));
+  assert.deepEqual(
+    await lens.locator("button").evaluateAll((buttons) =>
+      buttons
+        .filter((button) => {
+          const box = button.getBoundingClientRect();
+          return box.width < 44 || box.height < 44;
+        })
+        .map((button) => button.textContent),
+    ),
+    [],
+  );
+  await lens.locator(".rel-node").first().click();
+  await expect(lens.locator(".rel-crumb")).toHaveCount(2);
+  await expect(sheet).toHaveCount(0);
+  await lens.locator(".rel-lens-focus").click();
+  await expect(sheet).toBeVisible();
+  assert.equal((await sheet.boundingBox())?.width, 390);
+  await page.locator("#networkDetailClose").click();
+  assert.equal(await canvas.evaluate((node) => node.scrollWidth <= node.clientWidth), true);
+  await page.getByRole("tab", { name: "Deal Teams" }).click();
+  const camps = await canvas
+    .locator(".rel-camp")
+    .evaluateAll((columns) => columns.map((column) => column.getBoundingClientRect().x));
+  assert.ok(camps.length > 1 && camps.every((x) => x === camps[0]));
+  assert.equal((await pageScrolls(page)).sideways, false);
 });
 
 test("the keyboard moves through the views and rows without the map", async (t) => {
@@ -497,122 +644,29 @@ test("the keyboard moves through the views and rows without the map", async (t) 
   );
 });
 
-test("vendor cards on the map read as their type and city; clients stay Client", async (t) => {
+test("vendor cards read as their type and city and clients stay Client", async (t) => {
   const page = await openRelationships(t, 1440, 900, 0, "", (network) => {
+    const [offer] = network.edges;
+    if (!offer) throw Error("Missing fixture edge");
     network.nodes = network.nodes.map((node) =>
       node.id === "party:demo-lender" ? { ...node, vendor_type: "Lender", city: "Demo City" } : node,
     );
+    network.edges.push({
+      ...offer,
+      id: "demo-vendor-client",
+      kind: "knows",
+      from: "party:demo-client",
+      to: "party:demo-lender",
+    });
     return network;
   });
-  const meta = (id: string) => page.locator(`#networkCanvas [data-node="${id}"] .rel-node-meta`).textContent();
-  await page.locator('#networkCanvas [data-node="party:demo-lender"]').waitFor();
-  assert.equal(await meta("party:demo-lender"), "Lender · Demo City");
-  assert.equal(await meta("party:demo-build"), "Vendor · Demo Coast", "a vendor without a type keeps the kind");
-  assert.equal(await meta("party:demo-client"), "Client · Demo Coast");
-  assert.match(
-    (await page.locator('#networkCanvas [data-node="party:demo-lender"]').getAttribute("aria-label")) ?? "",
-    /, Lender · Demo City$/,
-  );
-  await page.locator("#networkZoomIn").click();
-  const lender = page.locator('#networkCanvas [data-node="party:demo-lender"]');
+  const lens = page.locator(".rel-lens");
+  const meta = (id: string) => lens.locator(`.rel-card[data-node="${id}"] .rel-card-meta`);
+  await expect(meta("party:demo-lender")).toHaveText("Lender · Demo City");
+  await expect(meta("party:demo-build")).toHaveText("Vendor · Demo Coast");
+  await expect(meta("party:demo-client")).toHaveText("Client · Demo Coast");
+  const lender = lens.getByRole("button", { name: /^Demo Healthcare Lending, Lender · Demo City\b/ });
+  await expect(lender).toHaveCount(1);
   await lender.click();
-  await page.locator("#networkDetail").waitFor();
-  assert.equal(await page.locator("#networkDetail .v2-pane-eyebrow").textContent(), "Lender");
-  await page.waitForFunction(() => {
-    const canvas = document.getElementById("networkCanvas");
-    const selected = canvas?.querySelector('svg[data-layout="layered"] [data-node="party:demo-lender"].is-selected');
-    if (!canvas || !selected) return false;
-    const frame = canvas.getBoundingClientRect();
-    const near = [...canvas.querySelectorAll(".is-near > .rel-node-card, .rel-edge.is-active")].map((node) =>
-      node.getBoundingClientRect(),
-    );
-    const left = Math.min(...near.map((box) => box.left));
-    const right = Math.max(...near.map((box) => box.right));
-    return (
-      Math.abs((left + right - frame.left - frame.right) / 2) <= 1 &&
-      left >= frame.left &&
-      right <= frame.right &&
-      near.every((box) => box.top >= frame.top && box.bottom <= frame.bottom)
-    );
-  });
-});
-
-test("selecting a record whose arrowhead merged still highlights its own arrowhead", async (t) => {
-  const page = await openRelationships(t, 1440, 900, 0, "", (network) => {
-    const [template] = network.edges;
-    if (!template) throw Error("the fixture has no edges");
-    network.edges = [
-      ...network.edges,
-      { ...template, id: "demo-merged-arrow-1", from: "party:demo-build", to: "party:demo-lead", kind: "referred" },
-      {
-        ...template,
-        id: "demo-merged-arrow-2",
-        from: "party:demo-build",
-        to: "party:demo-lead",
-        kind: "can_introduce",
-      },
-      { ...template, id: "demo-merged-arrow-3", from: "party:demo-build", to: "party:demo-lead", kind: "introduced" },
-    ];
-    return network;
-  });
-  await page.locator('#networkCanvas [data-node="party:demo-build"]').waitFor();
-  await page.locator('#networkCanvas [data-node="party:demo-build"]').click();
-  await page.locator('#networkCanvas [data-node="party:demo-build"].is-selected').waitFor();
-  await page.waitForFunction(() =>
-    [...document.querySelectorAll<SVGPathElement>("#networkCanvas path.rel-edge.is-active")].some(
-      (path) => path.dataset.edge !== "introducer" && !path.hasAttribute("marker-end"),
-    ),
-  );
-  const marker = await page.evaluate(() => {
-    const actives = [...document.querySelectorAll<SVGPathElement>("#networkCanvas path.rel-edge.is-active")];
-    const merged = actives.find((path) => path.dataset.edge !== "introducer" && !path.hasAttribute("marker-end"));
-    const intro = document.querySelector<SVGPathElement>(
-      '#networkCanvas path.rel-edge.is-active[data-edge="introducer"]',
-    );
-    return {
-      activeCount: actives.length,
-      found: Boolean(merged),
-      activeMarker: merged ? getComputedStyle(merged).getPropertyValue("marker-end") : "",
-      introMarker: intro ? getComputedStyle(intro).getPropertyValue("marker-end") : "none",
-      referralWidths: actives
-        .filter((path) => path.dataset.edge === "referred")
-        .map((path) => getComputedStyle(path).strokeWidth),
-      otherWidths: actives
-        .filter((path) => path.dataset.edge !== "referred" && path.dataset.edge !== "introducer")
-        .map((path) => getComputedStyle(path).strokeWidth),
-    };
-  });
-  assert.match(
-    marker.activeMarker,
-    /relationshipArrowActive/,
-    `selected merged link restores active arrowhead (${JSON.stringify(marker)})`,
-  );
-  assert.equal(marker.introMarker, "none", "introducer link stays without an arrowhead");
-  assert.ok(marker.referralWidths.length > 0 && marker.referralWidths.every((width) => width === "3px"));
-  assert.ok(marker.otherWidths.length > 0 && marker.otherWidths.every((width) => width === "2px"));
-});
-
-test("an introducer path leaves the card at a side and keeps its tooltip", async (t) => {
-  const via = "party:demo-build";
-  const page = await openRelationships(t, 1440, 900, 0, "", (network) => ({
-    ...network,
-    edges: network.edges.map((edge) => (edge.id === "demo-client-referral" ? { ...edge, via } : edge)),
-  }));
-  const path = page.locator('svg[data-layout="layered"] [data-edge="introducer"]');
-  await path.waitFor();
-  const start = await path.evaluate((node, via) => {
-    if (!(node instanceof SVGPathElement)) throw Error("The map needs an introducer path");
-    const card = node.ownerSVGElement?.querySelector(`[data-node="${via}"]`);
-    const rect = card?.querySelector(".rel-node-card");
-    if (!(card instanceof SVGGElement) || !(rect instanceof SVGRectElement)) {
-      throw Error("The map needs an introducer path and card");
-    }
-    const matrix = card.transform.baseVal.getItem(0).matrix;
-    const { x, y } = node.getPointAtLength(0);
-    const dx = x - matrix.e;
-    const dy = y - matrix.f;
-    return Math.min(dx, dy, Math.abs(rect.width.baseVal.value + 1 - dx), Math.abs(rect.height.baseVal.value + 1 - dy));
-  }, via);
-  assert.ok(start >= 0 && start <= 1, `the link starts on a card edge: ${start}`);
-  assert.equal(await path.locator("title").textContent(), "Introducer");
+  await expect(page.locator("#networkDetail .v2-pane-eyebrow")).toHaveText("Lender");
 });

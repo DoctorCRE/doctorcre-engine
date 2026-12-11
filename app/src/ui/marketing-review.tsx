@@ -467,9 +467,9 @@ function Quality({ post }: { post: QueuePost }) {
   const flagged = all.filter(({ badge }) => badge.tone === "warn").length;
   return (
     <section className="marketing-section" aria-label="Quality">
-      <h3>Quality</h3>
       <details className="marketing-quality">
         <summary>
+          <h3>Quality</h3>
           <BadgeView
             badge={
               flagged
@@ -861,6 +861,7 @@ export function Review({
           </button>
         )}
       </section>
+      <Quality post={post} />
       {!post.can_review && <p className="marketing-muted">Read only. Owned by {post.owner.name}.</p>}
       {open && blocked && (
         <p className="marketing-muted" id="marketing-approval-block">
@@ -873,7 +874,6 @@ export function Review({
           {post.approval_reasons.map((reason) => reasonLabels[reason] ?? words(reason).toLowerCase()).join(", ")}.
         </p>
       )}
-      <Quality post={post} />
       {idea && <Angle idea={idea} />}
       <section className="marketing-section" aria-label="Schedule">
         <h3>Schedule</h3>

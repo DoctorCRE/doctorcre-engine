@@ -83,7 +83,7 @@ function signingRecorded(plan: Plan | null | undefined) {
 }
 export function signingCaption(plan: Plan | null | undefined, today: string) {
   if (!plan?.expected_signing_on) return "";
-  const label = signingRecorded(plan) ? "Lease signed" : "Lease signing expected";
+  const label = signingRecorded(plan) ? "Lease signed" : "Signing expected";
   return `${label} ${shortDate(dayOf(plan.expected_signing_on), yearOf(dayOf(today)))}`;
 }
 const signingName = (recorded: boolean) => (recorded ? "Lease signed" : "Lease signing");
@@ -944,7 +944,8 @@ function PlanScreen(props: Inputs) {
   const legend = (
     <span className="deal-plan-legend">
       <span>Recorded</span>
-      <span>Expected</span>
+      <span data-key="expected">Expected</span>
+      {board && <span data-key="milestone">Milestone</span>}
       <span data-key="soon">Due within 7 days</span>
       <span data-key="late">At risk</span>
     </span>

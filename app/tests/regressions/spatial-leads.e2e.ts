@@ -201,6 +201,29 @@ for (const [state, board] of boards)
     }
   });
 
+test("B5 Leads keeps the last control clear on a short computer screen", {
+  tags: ["regression", "spatial"],
+  requires: ["browser"],
+  retries: 0,
+}, async ({ app, browser }) => {
+  if (await isPhone(browser)) return;
+  await browser.setViewport({ width: 1280, height: 640 });
+  await openBoard(app, browser);
+  const lane = await browser.evaluate(() => {
+    const first = document.querySelector("#leadBoard .stage-column.v2-lane");
+    const more = first?.querySelector("[data-expand-stage]");
+    if (!first || !more) throw Error("Missing the first lane's Show all");
+    return {
+      scroll: first.scrollHeight - first.clientHeight,
+      cue: getComputedStyle(first, "::after").display,
+      clearance: first.getBoundingClientRect().bottom - more.getBoundingClientRect().bottom,
+    };
+  });
+  expect(lane.scroll).toBeLessThanOrEqual(0);
+  expect(lane.cue).toBe("none");
+  expect(lane.clearance).toBeGreaterThanOrEqual(4);
+});
+
 test("B5 Leads keeps an open lead beside the board and a connection warning inside a computer screen", {
   tags: ["regression", "spatial"],
   requires: ["browser"],
@@ -552,6 +575,25 @@ test("B5 Leads reads top to bottom on a phone and a small touch screen", {
   ]) {
     await browser.setViewport(viewport);
     await openBoard(app, browser);
+    if (viewport.width === 390) {
+      const add = await browser.evaluate(() => {
+        const action = document.querySelector("#addLead");
+        if (!action) throw Error("Missing Add lead");
+        const { backgroundColor, color } = getComputedStyle(action);
+        const { left, width, height } = action.getBoundingClientRect();
+        return { backgroundColor, color, left, width, height };
+      });
+      await app.open("/");
+      const shell = await browser.evaluate(() => {
+        const action = document.querySelector(".quick-add-trigger");
+        if (!action) throw Error("Missing Quick add");
+        const { backgroundColor, color } = getComputedStyle(action);
+        const { left, width, height } = action.getBoundingClientRect();
+        return { backgroundColor, color, left, width, height };
+      });
+      expect(add).toEqual(shell);
+      await openBoard(app, browser);
+    }
     const first = await leadsPhone(browser, true);
     const report = `${viewport.width}x${viewport.height}: ${JSON.stringify(first)}`;
     // A lead's name and its owner line show on the first screen, above the bottom menu.

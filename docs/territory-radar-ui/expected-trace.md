@@ -69,7 +69,7 @@ The partner ends on the sign-in notice with `Session: Retired` and `Read: Hidden
 
 - **Drawing** TRU-3 (flows.md:29-30)
 - **Inputs** Run 1: snapshot with `collector { missing true, last_run_finished_at "2026-12-12T02:12:00.000Z" }` and `counts.stories 14`. Run 2: `collector.missing true` with `last_run_finished_at null`. Run 3: `counts.stories 0`, `collector.missing false`.
-- **Result** Run 1: an amber line `Sunday harvest did not report on schedule` with the last finished time in Central above the highlights. Run 2: the same line with no timestamp. Run 3: the one-line notice `Quiet week — no new development signals in this week's window` and a link to `/territory-radar?view=all`.
+- **Result** Run 1: an amber line `Sunday harvest did not report on schedule` with the last finished time in Central above the highlights. Run 2: the same line with no timestamp. Run 3: the one-line notice `Quiet week — no new signals` and a link to `/territory-radar?view=all`.
 - **Saved fields** None.
 - **Effects** In Run 1 the highlights still render below the warning. In Run 3 there are no highlights and no `Open Territory Radar` action is required by the drawing.
 - **Next** S06

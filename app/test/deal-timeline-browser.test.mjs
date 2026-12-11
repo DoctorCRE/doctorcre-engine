@@ -209,7 +209,7 @@ async function providePlan(page, plan, {canSave=false,dealFields={}}={}) {
 // Date grips show at Day and Week; beside the sidebar the chart may open at Month.
 async function showPlan(page, options={}) {
  await providePlan(page,plan,options);
- await page.getByRole('button',{name:'Lease signing expected Oct 17'}).click({timeout:3000});
+ await page.getByRole('button',{name:'Signing expected Oct 17'}).click({timeout:3000});
  const tab=page.getByRole('tabpanel',{name:'Plan'});
  if(options.zoom) {
   await tab.getByRole('button',{name:options.zoom,exact:true}).click();
@@ -613,7 +613,7 @@ for (const {width,height,dismiss} of [
  });
  const deadline={id:'critical_date:example',kind:'critical_date',phase:'legal',label:'Example deadline',status:'open',on:'2026-10-15'};
  await providePlan(page,{...plan,rows:[...planRows,deadline],own_dates:{sign:'2026-10-17'},base_version:1},{canSave:true});
- await page.getByRole('button',{name:'Lease signing expected Oct 17',exact:true}).click();
+ await page.getByRole('button',{name:'Signing expected Oct 17',exact:true}).click();
  const tab=page.getByRole('tabpanel',{name:'Plan'});
  const status=page.locator('#workspacePlanStatus');
  const items=width<1024?tab.getByRole('list',{name:'Plan items'}):tab.locator('.timeline-scroll');
@@ -672,7 +672,7 @@ for (const {width,height,filter} of [
  });
  const deadline={id:'critical_date:example',kind:'critical_date',phase:'legal',label:'Example deadline',status:'open',on:'2026-10-15'};
  await providePlan(page,{...plan,rows:[...planRows,deadline],own_dates:{sign:'2026-10-17'},base_version:1},{canSave:true});
- await page.getByRole('button',{name:'Lease signing expected Oct 17',exact:true}).click();
+ await page.getByRole('button',{name:'Signing expected Oct 17',exact:true}).click();
  const tab=page.getByRole('tabpanel',{name:'Plan'});
  const status=page.locator('#workspacePlanStatus');
  const items=width<1024?tab.getByRole('list',{name:'Plan items'}):tab.locator('.timeline-scroll');
@@ -790,21 +790,49 @@ for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[390,844,tr
  await page.evaluate(async ({planPhase,planRows,longDealName,practiceNames})=>{
   const {state}=await import('/js/pipeline.js');
   const get=state.client.getBoard.bind(state.client);
-  const dates=[{kind:'critical_date',id:'loi',phase:null,label:'LOI response deadline',on:'2026-10-10',status:'open',at_risk:false}];
-  const timeline={phase_spans:[planPhase],rows:planRows,arrows:[],dates,at_risk_count:0,expected_signing_on:'2026-10-22',stale:null};
+  const deadline={kind:'critical_date',id:'loi',phase:null,label:'LOI response deadline',on:'2026-10-10',status:'open',at_risk:false};
+  const walk={kind:'critical_date',id:'walk',phase:null,label:'Walk',on:'2026-10-27',status:'open',at_risk:false};
+  const timeline={phase_spans:[planPhase],rows:[...planRows,walk],arrows:[],dates:[deadline,walk],at_risk_count:0,expected_signing_on:'2026-10-22',stale:null};
   state.client.getBoard=async (...args)=>{
     const board=await get(...args);
     const rows=board.deals.filter(row=>row.id==='d14').map(row=>({...row,name:longDealName,short_name:null,owner:'dell',timeline}));
-    const more=Array.from({length:23},(_,index)=>({...rows[0],id:`sample-${index}`,name:practiceNames[index-20]??`Example deal ${index+1}`,short_name:null,owner:index%2?'joe':'dell'}));
+    const more=Array.from({length:23},(_,index)=>({...rows[0],id:`sample-${index}`,name:practiceNames[index-20]??`Example deal ${index+1}`,short_name:null,owner:index%2?'joe':'dell',timeline:{...timeline,dates:[],expected_signing_on:null}}));
     return {...board,board_from_engine:true,deals:[...rows,...more]};
   };
  },{planPhase,planRows,longDealName,practiceNames});
  await page.getByRole('button',{name:'Back to deals',exact:true}).click();
+ const segmentSizes=()=>page.locator('#dealsBoardControls .v2-segment').evaluateAll(nodes=>[...new Set(nodes.map(node=>getComputedStyle(node).fontSize))]);
+ const boardSizes=touch ? [] : await segmentSizes();
  // A phone has no view switcher; a ?view=timeline link opens the Timeline there.
  if(touch) await page.evaluate(async()=>{(await import('/js/pipeline.js')).state.view='timeline';});
  await page.getByRole('button',{name:'Refresh',exact:true}).click();
  if(!touch) await page.locator('#dealView [data-view="timeline"]').click();
  const chart=page.locator('#boardTimeline');
+ assert.equal(await chart.locator('.deal-plan-legend [data-key="milestone"]').isVisible(),true);
+ const expected=chart.locator('.deal-plan-legend').getByText('Expected',{exact:true});
+ assert.equal(await expected.evaluate(node=>getComputedStyle(node,'::after').outlineStyle),'dashed');
+ const legendRadius=await chart.locator('.deal-plan-legend [data-key="milestone"]').evaluate(node=>
+  getComputedStyle(node,'::before').borderTopLeftRadius);
+ const diamonds=await chart.locator('.timeline-group-date > .timeline-glyph-diamond:not([data-tone]), .deal-plan-list li button > i:not([data-tone="soon"], [data-tone="late"])')
+  .filter({visible:true})
+  .evaluateAll(nodes=>nodes.map(node=> {
+   const {borderTopLeftRadius,transform}=getComputedStyle(node);
+   return {borderTopLeftRadius,transform};
+  }));
+ assert.ok(diamonds.length>0,'the fixture includes ordinary milestone marks');
+ for(const {borderTopLeftRadius,transform} of diamonds) {
+  assert.equal(borderTopLeftRadius,legendRadius);
+  assert.match(transform,/^matrix\(0\.7071\d*, 0\.7071\d*, -0\.7071\d*, 0\.7071\d*, 0, 0\)$/);
+ }
+ const slivers=await chart.locator('.timeline-group-date-label:not([data-covered])').evaluateAll(labels=>
+  labels.flatMap(label=> {
+   const bars=label.closest('.timeline-track').querySelectorAll('.timeline-phase-bar');
+   const barEnd=Math.max(...[...bars].map(bar=>bar.getBoundingClientRect().right));
+   const tail=barEnd-label.getBoundingClientRect().right;
+   const mask=parseFloat(getComputedStyle(label).getPropertyValue('--tail'));
+   return tail>0 && tail<24 && !(mask>=Math.ceil(tail)) ? [{name:label.textContent,tail,mask}] : [];
+  }));
+ assert.deepEqual(slivers,[],'visible milestone labels leave a whole bar end or cover it');
  const initialZoom=page.locator('#boardTimelineTools').getByRole('button',{name:touch?'Month':'Week',exact:true});
  assert.equal(await initialZoom.getAttribute('aria-pressed'),'true');
  assert.equal(await chart.getByRole('link',{name:longDealName,exact:true}).count(),1);
@@ -815,9 +843,19 @@ for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[390,844,tr
  if(!touch) {
   assert.deepEqual(await practiceLabels.evaluateAll(nodes=>nodes.filter(node=>node.scrollWidth>node.clientWidth).map(node=>node.textContent)),[]);
   const milestones=chart.locator('.deal-plan-list li button > span');
-  assert.ok(await milestones.filter({hasText:'LOI response deadline'}).count()>0);
+  const deadline = milestones.filter({hasText:'LOI response deadline'}).first();
+  assert.equal(await deadline.evaluate((label) => {
+    const deal = label.querySelector('small')?.getBoundingClientRect();
+    const date = label.parentElement?.querySelector(':scope > small')?.getBoundingClientRect();
+    return Boolean(deal && date && deal.top >= date.bottom && Math.abs(deal.right - date.right) <= 0.5);
+  }), true, 'the deal subtitle spans the title and date columns');
+  assert.equal(await chart.locator('.deal-plan-list').evaluate(rail => getComputedStyle(rail).borderInlineEndWidth), '1px');
   assert.equal(await chart.locator('.deal-plan-list li button:has-text("LOI response deadline") i').first().getAttribute('data-tone'),'soon');
   assert.equal(await chart.locator('.deal-plan-legend').getByText('Due within 7 days').isVisible(),true);
+  const savedViews=chart.locator('.deal-plan-list > button');
+  assert.deepEqual(await savedViews.evaluateAll(nodes=>nodes.map(button=>Math.round(button.getBoundingClientRect().height))),[32,32,32,32]);
+  assert.deepEqual(await segmentSizes(),boardSizes);
+  assert.deepEqual(boardSizes,['14px']);
   assert.equal(Math.round((await groups.first().boundingBox()).height),40);
   assert.deepEqual(await milestones.evaluateAll(nodes=>nodes.filter(node=>node.scrollWidth>node.clientWidth).map(node=>node.textContent)),[]);
   const count=chart.locator('.deal-plan-count');
@@ -831,17 +869,34 @@ for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[390,844,tr
   assert.equal(await groups.count(),24);
  }
  if(touch) {
+  await t.test('Expected reads with its diamond, separate from Milestone',async()=>{
+   const gaps=await expected.evaluate(node=>{
+    const milestone=node.nextElementSibling;
+    const diamond=getComputedStyle(node,'::after');
+    const marker=getComputedStyle(milestone,'::before');
+    const protrusion=(parseFloat(diamond.inlineSize)*Math.SQRT2-parseFloat(diamond.inlineSize))/2;
+    const textToDiamond=parseFloat(diamond.marginInlineStart)-protrusion;
+    const diamondRight=node.getBoundingClientRect().right-parseFloat(diamond.marginInlineEnd)+protrusion;
+    const markerLeft=milestone.getBoundingClientRect().left+parseFloat(marker.marginInlineStart)-protrusion;
+    return {textToDiamond,between:markerLeft-diamondRight};
+   });
+   assert.ok(gaps.between>=3*gaps.textToDiamond,JSON.stringify(gaps));
+  });
   const dates=await chart.locator('.timeline-scroll').evaluate(node=>{
    const box=node.getBoundingClientRect();
    const corner=node.querySelector('.timeline-corner').getBoundingClientRect();
    const today=node.querySelector('.timeline-today').getBoundingClientRect();
    const visible=[...node.querySelectorAll('.timeline-date:not([data-covered])')]
-    .map(tick=>tick.getBoundingClientRect())
-    .filter(tick=>tick.left>=corner.right && tick.right<=box.right && tick.top>=box.top && tick.bottom<=box.bottom);
-   return {count:visible.length,overlap:visible.some(tick=>tick.left<today.right && tick.right>today.left)};
+    .map(tick=>({label:tick.textContent,rect:tick.getBoundingClientRect()}))
+    .filter(({rect})=>rect.left>=corner.right && rect.right<=box.right && rect.top>=box.top && rect.bottom<=box.bottom);
+   const overlap=visible.some(({rect})=>
+    rect.left<today.right && rect.right>today.left && rect.top<today.bottom && rect.bottom>today.top);
+   return {labels:visible.map(({label})=>label),overlap};
   });
-  assert.ok(dates.count>=2,`Month shows ${dates.count} full date labels`);
+  assert.ok(dates.labels.length>=2,`Month shows ${dates.labels.length} full date labels`);
   assert.equal(dates.overlap,false,'Date labels clear Today');
+  assert.ok(dates.labels.includes('5'),`Monday Oct 5 is visible after Sunday Oct 4: ${dates.labels}`);
+  assert.ok(await chart.locator('.deal-plan-footer').evaluate(node=>node.scrollHeight<=node.clientHeight));
   const footer=await chart.locator('.deal-plan-footer').boundingBox();
   const nav=await page.locator('.app-phone-navigation').boundingBox();
   assert.ok(footer.y+footer.height<=nav.y-8,`legend ends ${footer.y+footer.height-nav.y}px below the menu top`);
@@ -874,7 +929,7 @@ for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[390,844,tr
    });
    assert.equal(under, 0, "no date label shows under the scroll cue");
    await scroller.evaluate(node=>{node.scrollLeft=node.scrollWidth;});
-   assert.equal((await cue()).display,'none','the cue leaves at the last date');
+   await page.waitForFunction(() => getComputedStyle(document.querySelector('.timeline-head'), '::after').display === 'none');
    assert.equal(await scroller.evaluate(node=>node.scrollWidth),span,'the cue never widens the chart');
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth),0);
    await scroller.evaluate(node=>{node.scrollLeft=0;});

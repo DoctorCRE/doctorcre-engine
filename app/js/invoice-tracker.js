@@ -171,8 +171,9 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     const knownTotal = totals.unpaid === 0 || totals.unpaid > totals.unknown;
     $('invoiceOwed').textContent = knownTotal ? summaryMoney(totals.owed) : '—';
     const overdue = owned.filter(row => row.overdue).length;
-    $('invoiceUnpaid').replaceChildren(`${totals.unpaid} unpaid${missingAmounts(totals.unknown)}`,
-      ...(overdue ? [' · ', element('span', { class: 'invoice-overdue' }, `${overdue} overdue`)] : []));
+    $('invoiceUnpaid').replaceChildren(`${totals.unpaid} unpaid`,
+      ...(overdue ? [' (', element('span', { class: 'invoice-overdue' }, `${overdue} overdue`), ')'] : []),
+      missingAmounts(totals.unknown));
     const largest = Math.max(0, ...totals.buckets.map(bucket => bucket.amount));
     paint($('invoiceAging'), ...totals.buckets.map(({ label, index, count, unknown, amount }) => {
       const money = count === 0 || count > unknown ? summaryMoney(amount) : '—';
@@ -262,7 +263,7 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     $('invoiceCount').textContent = `${visible.length} ${visible.length === 1 ? 'invoice' : 'invoices'}`;
     toggle.disabled = !selected && !visible.length;
     toggle.setAttribute('aria-expanded', String(Boolean(selected)));
-    const empty = scoped.length ? 'No invoices match' : `No ${scope === 'national' ? 'national account' : 'local'} invoices yet`;
+    const empty = scoped.length ? 'No invoices match' : `No ${scope === 'national' ? 'national' : 'local'} invoices`;
     paint($('invoiceRows'), ...(visible.length ? visible.map(renderRow) : [element('p', {}, empty)]));
     if (selected) renderDetail();
     if (requested && !requestHandled && rows.some(row => row.key === requested)) {
@@ -399,7 +400,7 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     const reminder = element('a', { id: 'invoiceReminder', class: 'v2-btn v2-btn--secondary' }, 'Send reminder');
     view.querySelector('.v2-pane-actions').append(mark, installment, reminder);
     // Open deal sits in the header band beside Details | Doc, as on Home.
-    close.before(element('a', { id: 'invoiceOpenDeal', class: 'v2-btn v2-btn--quiet' }, 'Open deal'));
+    close.before(element('a', { id: 'invoiceOpenDeal', class: 'v2-btn v2-btn--quiet' }, 'Open deal', icon('arrow-up-right')));
     paneHost.hidden = false;
     paneHost.replaceChildren(view);
     render();

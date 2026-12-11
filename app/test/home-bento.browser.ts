@@ -274,13 +274,13 @@ async function openBentoHome(t: TestContext, options: OpenOptions): Promise<Page
   const dealRows = options.deals ?? [
     makeDeal(1, "Research", { attention: { reason: "A suggestion has waited 2 days." } }),
     makeDeal(2, "Legal", {
-      attention: { reason: "No next step set." },
+      attention: { reason: "No next step" },
       next_step_required: true,
       open_actions: [],
     }),
     makeDeal(3, "Negotiation", { attention: { reason: "Counter step is overdue." } }),
     makeDeal(4, "Site Selection", {
-      attention: { reason: "No next step set." },
+      attention: { reason: "No next step" },
       next_step_required: true,
       open_actions: [],
     }),

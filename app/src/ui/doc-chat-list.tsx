@@ -159,7 +159,7 @@ export function ChatSearch({ view, onView }: { view: ChatView; onView: (view: Ch
         className="v2-field"
         type="search"
         aria-label="Search chats"
-        placeholder="Search"
+        placeholder="Search chats"
         maxLength={searchLimit}
         value={view.q}
         onChange={(event) => onView({ ...view, q: event.target.value })}
@@ -317,20 +317,33 @@ function ChatActions({
   );
 }
 
+export function titleParts(title: string, record?: string) {
+  const cut = title.lastIndexOf(" · ");
+  if (cut < 1 || cut + 3 >= title.length) return null;
+  const lead = title.slice(0, cut);
+  return {
+    lead: record && lead.localeCompare(record, "en", { sensitivity: "base" }) === 0 ? record : lead,
+    topic: title.slice(cut + 3),
+  };
+}
+
 export function ChatRow({
   chat,
+  record,
   href,
   current,
   children,
   onChange,
 }: {
   chat: Conversation;
+  record?: string | undefined;
   href: string;
   current: boolean;
   children: ReactNode;
   onChange: (change: ChatChange) => void;
 }) {
   const [renaming, setRenaming] = useState(false);
+  const parts = titleParts(chat.title, record);
   return (
     <li className="doc-chat__chat-row" data-unseen={chat.unseen || undefined}>
       {renaming ? (
@@ -351,7 +364,17 @@ export function ChatRow({
               <span className="sr-only">Pinned</span>
             </span>
           )}
-          <span className="doc-chat__chat-name">{chat.title}</span>
+          <span className="doc-chat__chat-name">
+            {parts ? (
+              <>
+                <span className="doc-chat__chat-record">{parts.lead}</span>
+                <span className="doc-chat__chat-sep"> · </span>
+                <span className="doc-chat__chat-topic">{parts.topic}</span>
+              </>
+            ) : (
+              chat.title
+            )}
+          </span>
           {children}
           {chat.unseen && (
             <span className="doc-chat__unread">

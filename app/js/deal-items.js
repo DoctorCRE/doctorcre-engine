@@ -120,7 +120,7 @@ export function dealLastCaption(last) {
 export function renderDealSummary(deal, options = {}) {
   const next = dealNextCaption(deal, options);
   const last = renderLastDealStep(deal.last_step);
-  if (!next) return '<span class="deal-summary-line">No next step set</span>' + last;
+  if (!next) return '<span class="deal-summary-line">No next step</span>' + last;
   const { text, when, date, overdue, owner, item } = next;
   const label = options.board && item ? renderDealItemButton(deal.id, item, text, 'deal-summary-text') : `<span class="deal-summary-text">${esc(text)}</span>`;
   return `<span class="deal-summary-line"><span class="deal-summary-label">Next: </span>${label}<span class="deal-summary-facts">${date ? ` · <time data-overdue="${overdue}" datetime="${esc(when)}">${esc(date)}</time>` : ''}${esc(owner)}</span></span>` + last;

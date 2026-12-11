@@ -109,7 +109,7 @@ test("a vendor's card counts and draws who they sent us, who we sent them and wh
     .evaluateAll((nodes) => nodes.map((node) => [node.getAttribute("data-tone"), node.textContent]));
   assert.deepEqual(boxes, [
     ["client", `${vendorName}Vendor`],
-    ["person", "JJoeRelationship partner"],
+    ["person", "JJoe"],
     ["chosen", "Example Client 1Example first office · Deal closed"],
     ["introduced", "Example Client 2No deal yet"],
     ["chosen", "Example Client 3Example second office · Chosen"],
@@ -172,7 +172,7 @@ test("a vendor with nothing recorded has no Relationships section", async (t) =>
   await settle(page);
   assert.equal(await section.textContent(), "");
   assert.equal(await section.isVisible(), false);
-  assert.doesNotMatch((await panel.locator("#recordBody").textContent()) ?? "", /Relationships|Relationship partner/);
+  assert.doesNotMatch((await panel.locator("#recordBody").textContent()) ?? "", /Relationships/);
 });
 
 test("the card says it is loading, then a failed read says so and Try again reads again", async (t) => {

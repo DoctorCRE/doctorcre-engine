@@ -30,6 +30,7 @@ const NARROW = window.matchMedia("(max-width:359px)");
 const openingView = () => (PHONE.matches ? "list" : "month");
 /** A month day shows at most this many chips; more fold into "N more". */
 const MONTH_CHIPS = 3;
+let paintedDay = null;
 
 /** One place holds what this page believes. */
 const view = {
@@ -356,6 +357,21 @@ function headInBand(panel) {
   if (title && count) panel.querySelector(".v2-pane-band")?.prepend(el("div", { "class": "cal-pane-heading" }, title, count));
 }
 
+function revealDay(panel) {
+  if (document.documentElement.dataset.motion === "reduced" || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const style = getComputedStyle(document.documentElement);
+  const duration = style.getPropertyValue("--duration-menu").trim();
+  const timing = {
+    duration: parseFloat(duration) * (duration.endsWith("ms") ? 1 : 1000),
+    easing: style.getPropertyValue("--ease-out").trim(),
+  };
+  panel.querySelector(".v2-pane-body")?.animate?.(
+    [{ opacity: 0.6, transform: "translateY(4px)" }, { opacity: 1, transform: "none" }],
+    timing,
+  );
+  panel.querySelector(".cal-pane-heading")?.animate?.([{ opacity: 0.6 }, { opacity: 1 }], timing);
+}
+
 /** The docked pane follows the chosen day; a narrow screen uses the sheet instead. */
 function paintPane() {
   const host = $("calPaneHost");
@@ -364,13 +380,19 @@ function paintPane() {
   toggle.hidden = SHEET.matches;
   toggle.setAttribute("aria-expanded", String(docked));
   host.hidden = !docked;
-  if (!docked) { host.replaceChildren(); return; }
+  if (!docked) {
+    host.replaceChildren();
+    paintedDay = null;
+    return;
+  }
   const day = selectedDay();
   const focused = host.contains(document.activeElement) ? focusAddress(document.activeElement) : null;
   const panel = withActions(pane({ record: dayRecord(day), docTab: false, onClose: closePane }), day);
   panel.id = "dayPanel";
   headInBand(panel);
   host.replaceChildren(panel);
+  if (paintedDay && paintedDay !== day) revealDay(panel);
+  paintedDay = day;
   if (focused) document.querySelector(focused)?.focus({ preventScroll: true });
 }
 

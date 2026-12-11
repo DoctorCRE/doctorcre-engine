@@ -52,9 +52,9 @@ function ChannelRankings({
     <section className="marketing-scroll marketing-score-channels" aria-label="Channel rankings">
       <h2>Channel rankings</h2>
       {blocks.length === 0 ? (
-        <p className="marketing-muted">No posts are old enough to rank yet. Rankings use posts 7 to 30 days old.</p>
+        <p className="marketing-muted">No posts 7–30 days old yet.</p>
       ) : (
-        filtered && <p className="marketing-muted">Median and counts cover the whole team.</p>
+        filtered && <p className="marketing-muted">Whole-team median and counts.</p>
       )}
       <div className="marketing-score-grid">
         {blocks.map((block) => {

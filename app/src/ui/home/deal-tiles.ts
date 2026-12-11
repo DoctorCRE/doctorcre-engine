@@ -71,7 +71,7 @@ export function dealsAtAGlance(board: unknown, rules: BoardRules) {
   const { columns } = rules.groupByColumn(rules.localDeals(board.deals));
   const open = columns.flatMap((column) => column.deals);
   const attention = open.flatMap((deal) => {
-    const reason = rules.attentionReason(deal) ?? (rules.missingNextStep(deal) ? "No next step set." : null);
+    const reason = rules.attentionReason(deal) ?? (rules.missingNextStep(deal) ? "No next step" : null);
     return reason ? [{ id: deal.id, name: rules.dealName(deal.name), reason }] : [];
   });
   const stages: Record<Stage, number> = { siteSelection: 0, negotiating: 0, closingSoon: 0 };

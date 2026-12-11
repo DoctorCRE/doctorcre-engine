@@ -144,10 +144,13 @@ test("The tiles are reached and opened from the keyboard", async (t) => {
     ),
     "medical",
   );
-  const ring = await page.evaluate(() =>
-    document.activeElement ? getComputedStyle(document.activeElement).outlineStyle : null,
-  );
-  assert.equal(ring, "solid", "the focused tile shows its ring");
+  const ring = await page.locator("#vendorTiles :focus").evaluate(async (tile) => {
+    await Promise.all(tile.getAnimations().map((animation) => animation.finished));
+    const { outlineStyle, boxShadow } = getComputedStyle(tile);
+    return { outlineStyle, boxShadow };
+  });
+  assert.equal(ring.outlineStyle, "none", "one ring, drawn inside the tile");
+  assert.match(ring.boxShadow, /0px 0px 0px 2px inset$/, "one ring, drawn inside the tile");
   await page.keyboard.press("Enter");
   await page.waitForURL(/tile=medical/);
   await page.locator(".record-row").first().waitFor();
@@ -215,6 +218,7 @@ for (const [width, height] of [
             key: tile.getAttribute("data-tile"),
             empty: count?.textContent === "0",
             top: box.top,
+            rowTop: tile.parentElement?.getBoundingClientRect().top ?? box.top,
             bottom: box.bottom,
             height: box.height,
             strip: tile.querySelector(".vendor-tile-strip")?.checkVisibility() ?? false,
@@ -244,13 +248,15 @@ for (const [width, height] of [
           shape.every((tile) => tile.strip === !tile.empty && tile.mix === !tile.empty),
           `a computer shows the strip and mix only for populated tiles: ${report}`,
         );
-        const rows = Map.groupBy(shape, (tile) => Math.round(tile.top));
-        for (const row of rows.values())
-          assert.equal(
-            new Set(row.map((tile) => Math.round(tile.height))).size,
-            1,
-            `each row keeps one height: ${report}`,
-          );
+        const rows = Map.groupBy(shape, (tile) => tile.rowTop);
+        for (const row of rows.values()) {
+          const populated = row.filter((tile) => !tile.empty);
+          assert.ok(new Set(populated.map((tile) => Math.round(tile.height))).size <= 1, report);
+          for (const tile of row.filter((tile) => tile.empty)) {
+            assert.ok(tile.oneLine && tile.height >= 44 && tile.height <= 64, report);
+            assert.ok(Math.abs(tile.top - tile.rowTop) <= 0.5, report);
+          }
+        }
       }
       await page.locator('#vendorTiles [data-tile="dental"]').click();
       await page.locator(".record-row").first().waitFor();

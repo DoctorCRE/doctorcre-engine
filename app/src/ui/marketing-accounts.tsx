@@ -122,7 +122,6 @@ function Syncs({
   return (
     <section aria-label="Syncs">
       <h2>Syncs</h2>
-      <p className="marketing-muted">Automatic stats pulls that keep Scorecard numbers current.</p>
       <ul className="marketing-rows">
         {syncRows(read.data, partners, view).map(({ label, source, sync }) => (
           <li key={label}>

@@ -189,6 +189,8 @@ body:has(#main.knowledge) #appActionsSlot { flex: 1; margin: 0; }
 }
 @media (min-width: 761px) and (pointer: fine), (min-width: 1024px) {
   .knowledge-rows > :is(.knowledge-tiles, .knowledge-crumbs) { padding-inline: calc(var(--space-5) - var(--space-3)); }
+  .knowledge-rows > .knowledge-tiles { gap: var(--space-3); padding-block-start: var(--space-4); }
+  .knowledge-tile { padding: var(--space-4); border-radius: var(--radius-3); }
 }
 
 /* Phone: the grouped list scrolls the page and an opened revision is a full-width bottom sheet. */
@@ -202,7 +204,7 @@ body:has(#main.knowledge) #appActionsSlot { flex: 1; margin: 0; }
   /* The sheet reaches the navigation however short the list, so no second tone shows under it. */
   body:has(#main.knowledge) #appLayout > #appSheet { min-block-size: calc(100dvh - var(--layout-bottom)); }
   /* Search wraps below Scope and Filter when its row has less than 12rem left. */
-  .knowledge-bar { box-sizing: border-box; inline-size: 100%; max-inline-size: 100%; flex-wrap: wrap; gap: 6px; padding: var(--space-1) var(--space-4); }
+  .knowledge-bar { box-sizing: border-box; inline-size: 100%; max-inline-size: 100%; flex-wrap: wrap; gap: var(--space-1); padding: var(--space-1) var(--space-4) 0; }
   .knowledge-bar .v2-segmented { flex: none; }
   .knowledge-bar .v2-segment { padding-inline: var(--space-2); }
   .knowledge-bar > .v2-btn { flex: none; gap: 4px; padding-inline: var(--space-2); }
@@ -210,9 +212,16 @@ body:has(#main.knowledge) #appActionsSlot { flex: 1; margin: 0; }
   .knowledge-rows > :is(.knowledge-tiles, .knowledge-crumbs) { padding-inline: var(--space-3); }
   .knowledge-count { flex: none; font-size: var(--font-size-small); line-height: var(--line-height-small); }
   .knowledge-tabs .v2-tab { padding-inline: var(--space-2); white-space: nowrap; }
+  .knowledge-tabs:has([aria-controls="knowledgeReview"][aria-selected="true"]) .v2-tab { min-block-size: 44px; }
   .knowledge-list .v2-row { min-block-size: 56px; }
   .knowledge-detail .v2-pane-actions .v2-btn { min-block-size: 44px; }
   #main.knowledge .playbook-lanes { grid-template-columns: repeat(8, minmax(11rem, 1fr)); min-inline-size: calc(8 * 11rem + 2 * var(--space-4)); }
+}
+
+@media (max-width: 360px) {
+  .knowledge-bar { row-gap: var(--space-2); padding-block-start: var(--space-2); }
+  .knowledge-bar .v2-segment { padding-inline: var(--space-1); }
+  .knowledge-search { flex-basis: calc(100% - 5rem); }
 }
 
 @media (max-width: 760px) {

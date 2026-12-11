@@ -28,7 +28,6 @@ type DealSummaryBrief = {
   open_issues: string[];
   updated_at: string;
   last_note?: string | null;
-  last_movement?: string | null;
   context_line?: string | null;
 };
 
@@ -241,7 +240,6 @@ export function plainText(text: string | null | undefined, limit = 160): string 
 
 const touchDay = new Intl.DateTimeFormat("en-US", {
   timeZone: "America/Chicago",
-  weekday: "short",
   month: "short",
   day: "numeric",
 });
@@ -402,7 +400,7 @@ function phaseMeta(key: TrackPhase, state: PhaseView["state"], plan: Plan | null
     const day = span?.from_on ? `Day ${daysUntil(today, span.from_on) + 1}` : null;
     return [day, counts].filter(Boolean).join(" · ") || "In progress";
   }
-  return span?.expected_from_on ? `Est. ${dayText(span.expected_from_on, today)}` : "Not started";
+  return span?.expected_from_on ? `Est. ${dayText(span.expected_from_on, today)}` : "";
 }
 
 function phases(input: CommandCenterInput, plan: Plan | null): PhaseView[] {
@@ -594,18 +592,16 @@ const touchDayOf = (at: string) => {
 function correspondenceTouch(entry: NonNullable<CommandCenterInput["correspondence"]>[number]): Touch | null {
   const at = entry.happened_at;
   if (entry.kind === "meeting")
-    return { kind: "meeting", text: plainText(entry.title) || "Meeting", at, source: `Meeting · ${touchDayOf(at)}` };
+    return { kind: "meeting", text: plainText(entry.title) || "Meeting", at, source: touchDayOf(at) };
   const text = plainText(entry.summary) || plainText(entry.subject);
   const from = entry.sender_name?.trim() || entry.sender?.trim();
-  return text
-    ? { kind: "email", text, at, source: `${from ? `Email from ${from}` : "Email"} · ${touchDayOf(at)}` }
-    : null;
+  const day = touchDayOf(at);
+  return text ? { kind: "email", text, at, source: from ? `${from} · ${day}` : day } : null;
 }
 
 function recordTouch(kind: "note" | "activity", text: string | null, at: string | null | undefined): Touch | null {
   const plain = plainText(text);
-  const label = kind === "note" ? "Note" : "Activity";
-  return plain && at ? { kind, text: plain, at, source: `${label} · ${touchDayOf(at)}` } : null;
+  return plain && at ? { kind, text: plain, at, source: touchDayOf(at) } : null;
 }
 
 /** An activity the correspondence already shows, or a repeat of one, is left out as Activity does. */
@@ -693,24 +689,34 @@ function standContext(text: string | null | undefined, hasNextSteps: boolean): s
   return parts.length ? parts.join(" · ") : null;
 }
 
+const PARTNER_ROLE = /\bpartners?\b/i;
+
+function waitingParty(waiting: DealSummaryBrief["waiting_on"] | undefined): WaitingView | null {
+  const name = plainText(waiting?.name, 80);
+  if (!waiting || !name) return null;
+  const role = plainText(waiting.role, 60);
+  const own = PARTNER_ROLE.test(role);
+  return {
+    name: (own && partner(nameKey(name).split(/\s+/)[0] ?? null)) || name,
+    role: own ? "" : role,
+    reason: plainText(waiting.reason, 120) || null,
+  };
+}
+
 /** The Engine's brief adds its waiting party, issues and shorthand lines; its waiting party is not repeated as a ball holder. */
 function stand(input: CommandCenterInput, note: Touch | undefined, holders: string[], hasNextSteps: boolean) {
   const brief = input.deal_summary ?? input.deal.deal_summary;
-  const recorded = shorthand(brief?.last_note) ?? shorthand(brief?.last_movement);
+  // Only older reads omit last_note. An explicit null suppresses the thread fallback.
+  const decided = brief?.last_note !== undefined;
+  const recorded = shorthand(brief?.last_note);
   const noted = note ? shorthand(note.text) : null;
   const notedLine = note && noted ? `${noted} · ${dayText(touchDayKey(note.at), input.today)}` : null;
-  const waiting = brief?.waiting_on?.name.trim()
-    ? {
-        name: plainText(brief.waiting_on.name, 80),
-        role: plainText(brief.waiting_on.role, 60),
-        reason: plainText(brief.waiting_on.reason, 120) || null,
-      }
-    : null;
+  const waiting = waitingParty(brief?.waiting_on);
   const ball = holders.filter((holder) => !waiting || nameKey(holder) !== nameKey(waiting.name));
   const updated = brief?.updated_at ? touchDayKey(brief.updated_at) : null;
   return {
-    lastNote: recorded ?? notedLine,
-    noteFromTouch: !recorded && Boolean(notedLine),
+    lastNote: decided ? recorded : notedLine,
+    noteFromTouch: !decided && Boolean(notedLine),
     context: standContext(brief?.context_line, hasNextSteps),
     waitingOn: waiting,
     openIssues: (brief?.open_issues ?? [])

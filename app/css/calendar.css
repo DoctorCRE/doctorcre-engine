@@ -73,7 +73,7 @@
 .cal-grid[hidden] { display: none; }
 .cal-week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); min-block-size: 0; }
 .cal-weekday {
-  padding-inline: var(--space-3);
+  padding-inline: calc(2px + var(--space-1));
   color: var(--fg-3);
   font-size: var(--font-size-small);
   line-height: 40px;
@@ -126,6 +126,7 @@
   font-weight: var(--font-weight-medium);
 }
 .cal-strip-day .cal-day-num:not([data-today="true"]) { color: var(--fg-1); }
+.cal-grid .cal-day-num:not([data-today="true"]) { justify-items: start; }
 .cal-day-num[data-today="true"] { background-color: var(--accent-mark); color: var(--on-accent); font-weight: var(--font-weight-strong); }
 .cal-day[data-out-month="true"] .cal-day-num { color: var(--cal-out-month-ink); font-weight: var(--font-weight-regular); }
 .cal-chips { display: flex; flex-direction: column; gap: 2px; min-inline-size: 0; }
@@ -146,7 +147,7 @@
 }
 .cal-chip[data-kind="date"] { background-color: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--warn-ink); }
 .cal-chip[data-proposed="true"] { background-color: transparent; outline: 1px dashed var(--ring); outline-offset: -1px; }
-.cal-chip[data-past="true"] { background-color: transparent; color: var(--fg-2); }
+.cal-chip[data-past="true"] { background-color: transparent; box-shadow: inset 0 0 0 1px var(--line-2); color: var(--fg-2); }
 /* The chosen day's events lift onto the selected surface instead of greying on its tint. */
 .cal-day[aria-selected="true"] .cal-chip:not([data-kind="date"], [data-proposed="true"], [data-past="true"]) { background-color: var(--bg-thumb); box-shadow: inset 0 0 0 1px var(--line-1); }
 .cal-chip-label { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -184,6 +185,7 @@
   .cal-grid:not([data-view="month"]) .cal-chip { gap: 2px; padding-inline: 2px; }
 }
 @container (max-width: 700px) {
+  :is(.cal-weekday, .cal-day[data-out-month="true"]) { padding-inline: 4px; }
   .cal-more-word { display: none; }
   .cal-more::before { content: "+"; }
   .cal-day-open.v2-day { padding-inline: 2px; }
@@ -193,6 +195,7 @@
 @media (min-width: 1024px) {
   .cal-grid[data-view="month"] .cal-day { padding-inline: 1px; }
   .cal-grid[data-view="month"] .cal-day-open.v2-day { padding-inline: 2px; }
+  .cal-grid[data-view="month"] :is(.cal-weekday, .cal-day[data-out-month="true"]) { padding-inline: 3px; }
 }
 
 /* Two events can each use two lines in a short desktop month. Keep the bottom padding that covers the gap under the day heading. */

@@ -307,6 +307,24 @@ const frames = (page: Page) =>
   page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
 const dayWidth = async (page: Page) => Number(await page.locator(".timeline").getAttribute("data-day-width"));
 
+test("Negotiating and Due Diligence have distinct dark timeline colors", async (t) => {
+  const { page } = await open(t);
+  const colors = await page.evaluate(() => {
+    const style = getComputedStyle(document.documentElement);
+    return ["--phase-negotiation", "--phase-due-diligence"].map((name) => style.getPropertyValue(name));
+  });
+  const [negotiating, diligence] = colors.map((color) => {
+    const [light, chroma, degrees] = color.match(/[\d.]+/g)?.map(Number) ?? [];
+    assert.ok(light !== undefined && chroma !== undefined && degrees !== undefined);
+    const hue = (degrees * Math.PI) / 180;
+    return { light, a: chroma * Math.cos(hue), b: chroma * Math.sin(hue) };
+  });
+  assert.ok(negotiating && diligence);
+  assert.ok(
+    Math.hypot(negotiating.light - diligence.light, negotiating.a - diligence.a, negotiating.b - diligence.b) >= 0.08,
+  );
+});
+
 test("the list column and date header stay put while the chart scrolls both ways, and the page itself does not scroll", async (t) => {
   const { page, scroller } = await open(t, { width: 1280, height: 640 });
   await scroller.evaluate((n) => n.scrollTo({ left: 900, top: 60 }));
@@ -505,6 +523,40 @@ test("a folded deal row shows named date diamonds without overlapping the signin
   assert.equal(await signingDate.isVisible(), false, "the signing label gives way when its other side has a diamond");
   await page.getByRole("button", { name: "Example deal" }).click();
   assert.equal(await marks.count(), 0);
+});
+
+test("a folded milestone label stays visible and masks the short tail of its phase bar", async (t) => {
+  const { page, mount, scroller } = await open(t, { mountChart: false });
+  await mount({
+    ...CHART,
+    from: "2026-12-01",
+    to: "2027-01-01",
+    groups: [
+      {
+        id: "range-end",
+        name: "Example deal through the range end",
+        bar: phaseBar("closing", "2026-12-01", "2027-01-01"),
+        startsFolded: true,
+        rows: [dateRow("walk", "closing", "Final walk", "2026-12-22", "confirmed", "Dec 22")],
+      },
+    ],
+    links: [],
+  });
+  const label = page.locator(".timeline-group-date-label");
+  const name = await box(label);
+  assert.equal(await label.isVisible(), true);
+  await page.locator("#host").evaluate((host, right) => {
+    host.style.width = `${Math.ceil(right) + 18}px`;
+    window.dispatchEvent(new Event("resize"));
+  }, name.x + name.width);
+  const visibleEnd = await scroller.evaluate((node) => node.getBoundingClientRect().left + node.clientWidth);
+  const bar = await box(page.locator(".timeline-phase-bar"));
+  const tail = visibleEnd - name.x - name.width;
+  assert.ok(tail >= 10 && tail <= 11 && bar.x + bar.width > visibleEnd, `visible tail: ${tail}px`);
+  assert.equal(await label.isVisible(), true);
+  assert.equal(await label.getAttribute("data-covered"), null);
+  const mask = await label.evaluate((node) => parseFloat(getComputedStyle(node).getPropertyValue("--tail")));
+  assert.ok(mask >= 10 && mask <= 11, `tail mask: ${mask}px`);
 });
 
 test("a folded deal row tells its date diamonds' names and days to screen readers, linked or not", async (t) => {

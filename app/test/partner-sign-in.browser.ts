@@ -854,7 +854,7 @@ test("Closing anniversaries shows all 21 engine matches and opens records with b
   const panel = page.getByRole("region", { name: "Closing anniversaries" });
   await panel.getByRole("link", { name: "Demo closing 21" }).or(panel.getByRole("alert")).waitFor({ timeout: 5000 });
   assert.equal(await panel.locator("tbody tr").count(), 21);
-  assert.equal(await panel.getByText(/covers deals closed before|showing the next 20|first slice/i).count(), 0);
+  assert.equal(await panel.getByText(/covers deals closed before|next 20 shown|first 20 shown/i).count(), 0);
   assert.equal(partnerReads.get(closingAnniversaries), `${cookieName}=first`);
   // Closing anniversaries is a Clients tab, not a destination of its own.
   const navigation = page.getByRole("navigation", { name: "Primary navigation" });
@@ -881,7 +881,7 @@ test("Closing anniversaries shows the plain empty state with an empty engine win
   await page.goto(server.origin + "/leases?mode=live");
   const panel = page.getByRole("region", { name: "Closing anniversaries" });
   await panel.getByText("None in the next 30 days.", { exact: true }).waitFor({ timeout: 5000 });
-  assert.equal(await panel.getByText(/covers deals closed before|showing the next 20|first slice/i).count(), 0);
+  assert.equal(await panel.getByText(/covers deals closed before|next 20 shown|first 20 shown/i).count(), 0);
   assert.equal(await panel.getByRole("listitem").count(), 0);
   assert.equal(partnerReads.get(closingAnniversaries), `${cookieName}=first`);
 });
@@ -1396,7 +1396,7 @@ test("the engine deal page makes no legacy requests", async (t) => {
   await page.goto(server.origin + dealPage);
   const room = page.getByRole("main", { name: "Deal Workspace" });
   await page.getByRole("heading", { name: dealName }).waitFor({ timeout: 4000 });
-  await room.getByRole("region", { name: "Latest touchpoints" }).waitFor({ timeout: 4000 });
+  await room.getByRole("region", { name: "Touchpoints" }).waitFor({ timeout: 4000 });
   await room
     .getByRole("tab", { name: "Tours", exact: true })
     .or(room.getByRole("button", { name: "Plan a tour" }))
@@ -2799,13 +2799,12 @@ test("engine session changes fence old tabs and offline navigation shows the pub
 
 test("an engine login opens the original page after clearing the previous session state", async (t) => {
   const { server, context } = await app(t);
-  await context.addInitScript(() => {
-    if (localStorage.getItem("fixture-previous-session-seeded")) return;
-    localStorage.setItem("fixture-previous-session-seeded", "true");
+  const page = await context.newPage();
+  await page.goto(server.origin + "/tours/property-panel.css");
+  await page.evaluate(() => {
     localStorage.setItem("doctorcre-session-binding-v1", "0".repeat(64));
     localStorage.setItem("doctorcre:previous-session-draft", "Old synthetic draft");
   });
-  const page = await context.newPage();
   const target = server.origin + deepLink;
   await page.goto(target);
   await page.locator('#selfAvatar[aria-label*="account and settings"]').waitFor({ timeout: 3500 });

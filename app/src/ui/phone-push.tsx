@@ -6,12 +6,12 @@ import { markSaveWhenChanged } from "./settings-save.ts";
 
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object";
 const messages: Record<PushState["kind"], string> = {
-  off: "Off on this device.",
-  unsupported: "Phone notifications need a supported browser. On iPhone or iPad, open the installed Home Screen app.",
+  off: "Off on this device",
+  unsupported: "Not supported here. On iPhone or iPad, use the Home Screen app.",
   denied: "Notifications are blocked. Change this app’s notification permission in your phone or browser settings.",
   pending: "Waiting for permission and server confirmation…",
   unknown: "Registration is unconfirmed. Check the outcome before trying another registration.",
-  enabled: "Phone notifications are enabled on this device. Phone delivery has not been verified.",
+  enabled: "On for this device.",
   revoking: "Turning off this device on the server…",
   "revoke-unknown": "Revocation is unconfirmed. Check the outcome. The browser subscription is retained.",
   "local-cleanup": "Server registration is revoked. Browser cleanup needs another attempt.",
@@ -63,7 +63,7 @@ export function mountPhonePush(element: Element, options: Parameters<typeof crea
               {messages[state.kind]}
             </span>
             {state.kind === "off" && (
-              <span className="setting-hint">Needs browser permission and Device push saved.</span>
+              <span className="setting-hint">Allow browser alerts, then turn on Device push under Notifications</span>
             )}
           </div>
           <button

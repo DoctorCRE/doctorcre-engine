@@ -974,10 +974,10 @@ for (const width of [390, 1440]) test(`missing action items stay visible across 
     await page.evaluate(value => { window.demoNextStep = value; window.demoItems = []; }, value);
     await refresh(page);
     const card = page.locator('.kanban-column [data-id="d14"]');
-    assert.equal(await card.getByText('No next step set', { exact: true }).count(), 0);
+    assert.equal(await card.getByText('No next step', { exact: true }).count(), 0);
     if (!phone) {
       await showView(page, 'list');
-      assert.equal(await page.locator('.deal-row[data-id="d14"]').getByText('Next step missing', { exact: true }).isVisible(), true);
+      assert.equal(await page.locator('.deal-row[data-id="d14"]').getByText('No next step', { exact: true }).isVisible(), true);
     }
     await openDeal();
     const snapshot = page.locator('.deal-opening-snapshot');
@@ -1005,17 +1005,17 @@ for (const width of [390, 1440]) test(`missing action items stay visible across 
     await showView(page, 'list');
     const row = page.locator('.deal-row[data-id="d14"]');
     assert.equal(await row.getByText('Confirm the demo appointment', { exact: true }).isVisible(), true);
-    assert.equal(await row.getByText('Next step missing', { exact: true }).count(), 0);
+    assert.equal(await row.getByText('No next step', { exact: true }).count(), 0);
   }
   await page.evaluate(() => { window.demoNextStep = null; window.demoParked = true; });
   await openDeal();
   await page.locator('.deal-opening-snapshot').waitFor();
-  assert.equal(await page.locator('#recordPanel').getByText('Next step missing', { exact: true }).count(), 0);
+  assert.equal(await page.locator('#recordPanel').getByText('No next step', { exact: true }).count(), 0);
   await page.getByRole('button', { name: 'Back to deals', exact: true }).click();
   await showArchive(page, 'Closed deals');
   await page.locator('.closed-deal[data-id="d20"] .card-open').click();
   await page.locator('.deal-opening-snapshot').waitFor();
-  assert.equal(await page.locator('#recordPanel').getByText('Next step missing', { exact: true }).count(), 0);
+  assert.equal(await page.locator('#recordPanel').getByText('No next step', { exact: true }).count(), 0);
   assert.deepEqual(errors, []);
 });
 
@@ -1323,7 +1323,7 @@ test('Park and Revive keep the reason, note, date and original phase on the new 
     await automatic.screenshot({ path: new URL(`${width}-import-card.png`, artifacts).pathname });
     await automatic.locator('.card-open').press('Enter');
     await parking.getByText('Parked automatically', { exact: true }).waitFor();
-    const importNote = 'Imported Oct 1, not yet confirmed. Revive if still active.';
+    const importNote = 'Unconfirmed import · Oct 1';
     assert.deepEqual({
       cardNote: await automatic.getByText(importNote, { exact: true }).count(),
       pageNote: await parking.getByText(importNote, { exact: true }).count(),
@@ -1359,7 +1359,7 @@ test('parked import note uses plain words on the deal page', async t => {
   await refresh(page);
   await showParked(page);
   await page.locator('[data-column="parked"] [data-id="d14"] .card-open').click();
-  await page.locator('#recordPanel').getByText('Imported Oct 1, not yet confirmed. Revive if still active.', { exact: true }).waitFor();
+  await page.locator('#recordPanel').getByText('Unconfirmed import · Oct 1', { exact: true }).waitFor();
 });
 
 test('deal email threads show latest message dates and escape subjects', async t => {

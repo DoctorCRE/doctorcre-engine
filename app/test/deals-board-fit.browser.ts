@@ -319,13 +319,17 @@ test("the phone phase strip fits seven phases in two rows", async (t) => {
       await page.evaluate(() => document.fonts.ready);
       const layout = await tabs.evaluateAll((tabs) => {
         const boxes = tabs.map((tab) => tab.getBoundingClientRect());
+        const strip = tabs[0]?.closest(".deals-phase-jump");
+        if (!strip) throw Error("Missing the phase strip");
         return {
+          tail: strip.getBoundingClientRect().bottom - Math.max(...boxes.map((box) => box.bottom)),
           rows: new Set(boxes.map((box) => Math.round(box.top))).size,
           fullSize: boxes.every((box) => box.width >= 44 && box.height >= 44),
           labelLeft: tabs[0]?.querySelector("span")?.getBoundingClientRect().left,
           count: boxes.length,
         };
       });
+      assert.ok(layout.tail <= 1, "the wrapped strip ends with its last row");
       assert.equal(layout.count, 7);
       assert.equal(layout.rows, 2);
       assert.ok(layout.fullSize);
@@ -657,9 +661,17 @@ test("a phone or touch screen offers one add control on the Deals board", async 
           .evaluateAll((nodes) => nodes.filter((node) => node.checkVisibility()).map((node) => node.id || "Quick add"));
       // The board's Add deal opens its form in one tap, so the shell's Quick add steps aside until a deal opens.
       assert.deepEqual(await adds(), ["addDealOpen"], "Add deal is the board's only add control");
+      const paint = (selector: string) =>
+        page.locator(selector).evaluate((node) => {
+          const { backgroundColor, color } = getComputedStyle(node);
+          const { left, width } = node.getBoundingClientRect();
+          return { backgroundColor, color, left, width };
+        });
+      const boardAdd = await paint("#addDealOpen");
       await page.locator(".kanban-column[data-column] .kanban-card .card-open").first().click();
       await page.locator("#recordPanel:not([hidden])").waitFor();
       assert.deepEqual(await adds(), ["Quick add"], "an open deal offers the shell's Quick add alone");
+      assert.deepEqual(await paint(".quick-add-trigger"), boardAdd);
     });
 });
 

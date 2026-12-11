@@ -204,6 +204,7 @@ test('Global Search shows openable records with one count in both themes', async
         throw new Error(JSON.stringify({reads, screen: await page.locator('main').innerText()}), { cause: error });
       }
       assert.deepEqual(reads, ['find']);
+      assert.equal(await page.locator('.search-results > section').nth(1).evaluate(node => getComputedStyle(node).marginBlockStart), '16px');
       assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
       assert.equal(await page.getByRole('link', { name: parties[0].name, exact: true }).count(), 1);
       assert.match(await page.locator('#searchResults').innerText(), /Client · Lead/);
@@ -625,7 +626,7 @@ for (const [width, height] of [[390, 844], [900, 700]]) {
     const page = await browser.newPage({ viewport: { width, height }, hasTouch: width === 390 });
     const id = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
     const deals = [{ id: id(90), name: 'Demo Deal Alpha With A Very Long Linked Deal Name Here' }, { id: id(91), name: 'Demo Deal Beta With Another Long Name' }];
-    const parties = Array.from({ length: 4 }, (_, n) => ({ id: id(n + 1), name: `Demo Practice With A Long Made Up Name Number ${n + 1}`, kind: 'company', roles: ['client'], city: 'Demo City', lead_id: null, deals }));
+    const parties = Array.from({ length: 4 }, (_, n) => ({ id: id(n + 1), name: `Demo Practice With A Long Made Up Name Number ${n + 1}`, kind: 'company', roles: ['client'], city: 'Example North Basin and Greater Meadow Valley Metropolitan Area', lead_id: null, deals }));
     await page.route('**/mcp', route => {
       const { id: rid, params } = route.request().postDataJSON();
       const payload = params.name === 'find' ? { schema_version: 'search.v1', parties, deals: [] } : {};
@@ -643,6 +644,12 @@ for (const [width, height] of [[390, 844], [900, 700]]) {
     assert.equal(fit.results, 0, 'the results do not scroll sideways');
     assert.ok(fit.linkRight <= fit.inner, 'the second linked deal sits inside the window');
     if (width === 390) {
+      const meta = await page.locator('.search-meta').evaluateAll(nodes => nodes.map(node => {
+        const text = document.createRange();
+        text.selectNodeContents(node);
+        return { boxes: node.getClientRects().length, lines: new Set([...text.getClientRects()].map(rect => rect.top)).size };
+      }));
+      assert.deepEqual(meta, Array.from({length: 4}, () => ({ boxes: 1, lines: 1 })));
       const [first, second] = await page.locator('.search-deal-links').first().getByRole('link').evaluateAll(links =>
         links.map(link => {
           const { top, bottom, height } = link.getBoundingClientRect();

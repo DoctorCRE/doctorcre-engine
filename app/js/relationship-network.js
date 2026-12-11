@@ -1,7 +1,12 @@
 import { dom } from "./ui-dom.generated.js";
 import { BUSINESS_TIME_ZONE } from "./business-date.js";
 import { partnerName } from "./visual-system.js";
-import { introducerRoute, layoutRelationshipGraph, mountIntroductionRequest, mountRelationshipKindFilter, mountRelationshipPane, relationshipKind, roundedOrthogonalPath } from "./ui-relationship-kind-filter.generated.js";
+import {
+  dealCamps, drawCampBridges, drawLensWires, egoLens, LENS_CAP,
+  mountIntroductionRequest, mountRelationshipKindFilter, mountRelationshipPane,
+  nextTrail, nodeGlyph, playPivot, relationshipKind, renderLens, renderTeams, warmPaths,
+} from "./ui-relationship-kind-filter.generated.js";
+import { participants } from "./ui-relationship-shapes.generated.js";
 import { mountLiveRefresh as subscribeLive } from "./ui-live-channel.generated.js";
 import { icon, popover } from "./ui-primitives.generated.js";
 import { mountLocalTicker } from './visibility-poll.mjs';
@@ -14,18 +19,15 @@ import {
   updatedLabel,
 } from "./auto-refresh.mjs";
 import {
-  EDGE_LABELS,
   NODE_LABELS,
   nodeMeta,
   nodeKindLabel,
-  arrowheadEnds,
   validNetwork,
   filterNetwork,
   introductionSuggestions,
   introductionRouteLabel,
   indexConnections,
   directoryNodes,
-  focusedNetwork,
   readableNetwork,
   shortSummary,
   closestFocus,
@@ -41,34 +43,10 @@ const DRAWN_VIEWS = new Set(["map", "teams"]);
 const KIND_ORDER = ["vendor", "client", "lead", "deal", "contact"];
 const GROUP_LABELS = { vendor: "Vendors", client: "Clients", lead: "Leads", deal: "Deals", contact: "Contacts" };
 const CENTRE_CHOICES = 50;
-const NODE_WIDTH = 200;
-const FIT_FLOOR = 0.85;
-/** The smallest zoom the controls allow; selection framing never goes below it either. */
-const MIN_ZOOM = 0.6;
-/** Clear space kept around a selected record's neighbourhood. */
-const FRAME_INSET = 12;
-const NODE_HEIGHT = 56;
-/** A card and a 72px gap: the grid the map shows before its layout lands keeps links long enough to read. */
-const COL_STEP = 272;
-const ROW_STEP = 104;
-const HALF_X = NODE_WIDTH / 2 + 5;
-/** The arrowhead's tip reaches this far past its link's end: (9.5 - 5) of its 10-unit box, drawn 12px wide. */
-const ARROW_REACH = 5.4;
-const NAME_WIDTH = NODE_WIDTH - 40;
 const relationshipDate = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric", year: "numeric" });
 const RECORD_PAGES = { deal: ["deals", "deal", "Open deal"], client: ["clients", "record", "Open client"], vendor: ["vendors", "record", "Open vendor"] };
 
 const focusKey = node => node.dataset.node ?? node.dataset.cardKey;
-
-function cardBounds(cards) {
-  const rects = cards.map((card) => card.getBoundingClientRect());
-  return {
-    left: Math.min(...rects.map((rect) => rect.left)),
-    right: Math.max(...rects.map((rect) => rect.right)),
-    top: Math.min(...rects.map((rect) => rect.top)),
-    bottom: Math.max(...rects.map((rect) => rect.bottom)),
-  };
-}
 
 /** Returns a function that puts focus back on the same item, or its nearest neighbour, after a repaint. */
 function preserveRelationshipFocus(element, surface = element?.closest("[data-relationship-surface]")) {
@@ -150,263 +128,6 @@ function recordView(snapshot, node) {
   };
 }
 
-/** A card's content height: 8px padding, the name in one or two body lines, then one small meta line. */
-function nodeHeight(node, type) {
-  const scale = type.body / 14;
-  const charWidth = (ch) => scale * (/[ilIjt1.,' ]/.test(ch) ? 4.2 : /[mwMWGDOQ@]/.test(ch) ? 11 : 8.2);
-  const wordWidth = (word) => [...word].reduce((sum, ch) => sum + charWidth(ch), 0);
-  let lines = 1, lineWidth = 0;
-  for (const word of String(node?.name || "").trim().split(/\s+/).filter(Boolean)) {
-    const w = wordWidth(word);
-    const next = lineWidth ? lineWidth + 4 * scale + w : w;
-    if (lineWidth && next > NAME_WIDTH) {
-      lines = 2;
-      break;
-    }
-    lineWidth = next;
-  }
-  return 16 + lines * type.bodyLine + type.smallLine;
-}
-
-/** Every card on one drawing takes the tallest card's height, so a row of cards lines up top and bottom. */
-function cardHeights(nodes, type) {
-  const height = Math.max(NODE_HEIGHT, ...nodes.map((node) => nodeHeight(node, type)));
-  return new Map(nodes.map((node) => [node.id, height]));
-}
-
-function typeScale(document) {
-  const style = document.defaultView.getComputedStyle(document.documentElement);
-  const body = parseFloat(style.getPropertyValue("--font-size-body")) || 14;
-  return { body, bodyLine: body >= 16 ? 24 : 20, smallLine: body >= 16 ? 18 : 16 };
-}
-
-function canvasSummary({ connected, edges, nodes }) {
-  if (!connected) return nodes.length ? "No relationships among these records" : "";
-  return `${connected} connected records · ${edges.length} ${edges.length === 1 ? "relationship" : "relationships"}`;
-}
-
-function layoutTopologyKey(paneWidth, paneHeight, graph, type) {
-  const nodeIds = graph.nodes.map((n) => n.id).join(",");
-  const edgeIds = graph.edges.map((e) => `${e.from}>${e.to}:${e.kind}`).join(",");
-  return `${Math.round(paneWidth / 40)}|${Math.round(paneHeight / 40)}|${type.body}|${nodeIds}|${edgeIds}`;
-}
-
-function gridPositions({ nodes, cols, width, positions }) {
-  const left = (width - cols * COL_STEP + (COL_STEP - NODE_WIDTH)) / 2;
-  return new Map(nodes.map((node, index) => {
-    const row = Math.floor(index / cols);
-    // Turn at the end of each row so neighbors on either side of the turn still sit together.
-    const column = row % 2 === 0 ? index % cols : cols - 1 - index % cols;
-    return [node.id, positions.get(`${cols}:${node.id}`) || { x: left + column * COL_STEP, y: 16 + row * ROW_STEP }];
-  }));
-}
-
-/** A deal team on the map: the client in the middle of the top row with the partner beside them, everyone else below. */
-function teamLayout(team, width, heights) {
-  const cols = Math.max(1, Math.floor((width - 20) / COL_STEP));
-  const top = 16;
-  const centre = (width - NODE_WIDTH) / 2;
-  const lead = [team.partner, team.client].filter(Boolean);
-  const leftmost = lead.length === 2 && centre - COL_STEP < 8 ? (width - COL_STEP - NODE_WIDTH) / 2 : centre - (lead.length - 1) * COL_STEP;
-  const rows = [];
-  if (lead.length) rows.push(lead.map((node, index) => ({ node, x: leftmost + index * COL_STEP })));
-  const memberRows = Array.from({ length: Math.ceil(team.members.length / cols) }, (_, index) =>
-    team.members.slice(index * cols, (index + 1) * cols));
-  for (const row of memberRows) {
-    const left = (width - row.length * COL_STEP + (COL_STEP - NODE_WIDTH)) / 2;
-    rows.push(row.map((node, index) => ({ node, x: left + index * COL_STEP })));
-  }
-  const positions = new Map();
-  let y = top;
-  for (const row of rows) {
-    for (const { node, x } of row) positions.set(node.id, { x, y });
-    // The gap under the top row leaves the partner's arrows room to turn.
-    y += Math.max(...row.map(({ node }) => heights.get(node.id))) + (row === rows[0] && lead.length ? 64 : 48);
-  }
-  return { positions, width, height: y - 32 };
-}
-
-function mergeVisiblePositions({ nodes, cols, width, positions, elk }) {
-  const fallback = gridPositions({ nodes, cols, width, positions });
-  const draggedIds = new Set();
-  const visiblePositions = new Map(nodes.map((node) => {
-    const dragged = positions.get(`${cols}:${node.id}`);
-    if (dragged) {
-      draggedIds.add(node.id);
-      return [node.id, dragged];
-    }
-    return [node.id, elk?.positions.get(node.id) || fallback.get(node.id)];
-  }));
-  return { visiblePositions, draggedIds };
-}
-
-/** A dragged card loses its computed route, so its links fall back to one orthogonal elbow between the two cards. */
-function elbowRoute(a, b, height) {
-  const halfY = height / 2 + 5;
-  const start = { x: a.x + NODE_WIDTH / 2, y: a.y + height / 2 };
-  const end = { x: b.x + NODE_WIDTH / 2, y: b.y + height / 2 };
-  const horizontal = Math.abs(end.x - start.x) >= Math.abs(end.y - start.y);
-  const from = horizontal
-    ? { x: start.x + Math.sign(end.x - start.x) * HALF_X, y: start.y }
-    : { x: start.x, y: start.y + Math.sign(end.y - start.y) * halfY };
-  const to = horizontal
-    ? { x: end.x - Math.sign(end.x - start.x) * (HALF_X + 2), y: end.y }
-    : { x: end.x, y: end.y - Math.sign(end.y - start.y) * (halfY + 2) };
-  const points = horizontal
-    ? [from, { x: (from.x + to.x) / 2, y: from.y }, { x: (from.x + to.x) / 2, y: to.y }, to]
-    : [from, { x: from.x, y: (from.y + to.y) / 2 }, { x: to.x, y: (from.y + to.y) / 2 }, to];
-  return { points, mid: { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 } };
-}
-
-/** A link with an arrowhead stops where the head's body begins, so its stroke never shows through the head's notch. */
-function stopShort(points, by) {
-  const end = points.at(-1);
-  const before = points.at(-2);
-  const length = Math.hypot(end.x - before.x, end.y - before.y);
-  if (length <= by) return points;
-  const kept = (length - by) / length;
-  return [...points.slice(0, -1), { x: before.x + (end.x - before.x) * kept, y: before.y + (end.y - before.y) * kept }];
-}
-
-function edgeKind(kind) {
-  if (kind === "referred" || kind === "referral") return "referred";
-  return kind === "can_introduce" ? "can_introduce" : "connection";
-}
-
-/** Every halo goes down before any link, so no link's halo can paint over another link's arrowhead. */
-function buildGraphLines({ edges, visiblePositions, elkRoutes, draggedIds, viewNodes, cardHeight, svg }) {
-  const routes = edges.map((e, index) => {
-    const route = !draggedIds.has(e.from) && !draggedIds.has(e.to) ? elkRoutes?.get(`e${index}`) : null;
-    return route ?? elbowRoute(visiblePositions.get(e.from), visiblePositions.get(e.to), cardHeight);
-  });
-  const boxes = new Map([...visiblePositions].map(([id, p]) => [id, { ...p, w: NODE_WIDTH, h: cardHeight }]));
-  const obstacles = [...boxes.values()];
-  const routeLegs = routes.map(({ points }) => points.slice(1).map((point, index) => [points[index], point]));
-  const legs = routeLegs.flat();
-  const tipped = arrowheadEnds(routes.map(({ points }, index) => ({ to: edges[index].to, ...points.at(-1) })));
-  const heads = routes.flatMap(({ points }, index) => (tipped[index] ? [points.at(-1)] : []));
-  const drawn = edges.map((e, index) => {
-    const { points, mid } = routes[index];
-    const d = roundedOrthogonalPath(tipped[index] ? stopShort(points, ARROW_REACH) : points, 12);
-    const label = EDGE_LABELS[e.kind];
-    const introducer = e.via && viewNodes.find((node) => node.id === e.via)?.name;
-    const ends = { "data-edge-from": e.from, "data-edge-to": e.to, "data-edge-via": e.via || "" };
-    const arrow = tipped[index] ? "url(#relationshipArrow)" : null;
-    const lines = [
-      svg("path", { class: "rel-edge", "data-kind": e.kind, "data-edge": edgeKind(e.kind), ...ends, d, "marker-end": arrow },
-        svg("title", null, e.via ? `${label} · via ${introducer || ""}` : label)),
-    ];
-    const via = e.via && boxes.get(e.via);
-    if (via) {
-      const d = roundedOrthogonalPath(introducerRoute(via, mid, obstacles, heads, legs, routeLegs[index]), 8);
-      lines.push(svg("path", { class: "rel-edge", "data-edge": "introducer", ...ends, d },
-        svg("title", null, "Introducer")));
-    }
-    return { halo: svg("path", { class: "rel-edge-halo", "aria-hidden": "true", d }), lines };
-  });
-  return [...drawn.map(({ halo }) => halo), ...drawn.flatMap(({ lines }) => lines)];
-}
-
-function nodeGlyph(kind, svg) {
-  const group = (...children) => svg("svg", { class: "rel-glyph", viewBox: "0 0 12 12", "aria-hidden": "true" }, ...children);
-  if (kind === "vendor") return group(svg("polygon", { points: "6,1.2 10.8,6 6,10.8 1.2,6" }));
-  if (kind === "client") return group(svg("circle", { cx: 6, cy: 6, r: 4.3 }));
-  if (kind === "deal") return group(svg("rect", { x: 1.8, y: 1.8, width: 8.4, height: 8.4, rx: 1.8 }));
-  if (kind === "contact") return group(svg("path", { d: "M6 1.4 10.6 10.2H1.4Z" }));
-  return group(svg("circle", { cx: 6, cy: 6, r: 4.3 }), svg("circle", { class: "rel-glyph-dot", cx: 6, cy: 6, r: 1.7 }));
-}
-
-/** A card's name and meta sit centred in the shared card height, with the glyph on the name's first line. */
-function buildGraphNodes({ nodes, visiblePositions, heights, svg, el }) {
-  return nodes.map((n) => {
-    const p = visiblePositions.get(n.id);
-    const height = heights.get(n.id);
-    const meta = nodeMeta(n);
-    return svg("g", {
-      class: "rel-node",
-      "data-node": n.id,
-      "data-kind": n.kind,
-      role: "button",
-      tabindex: 0,
-      "aria-label": `${n.name}, ${meta}`,
-      transform: `translate(${p.x} ${p.y})`,
-    },
-      svg("rect", { class: "rel-node-card", x: 0.5, y: 0.5, width: NODE_WIDTH - 1, height: height - 1, rx: 6 }),
-      svg("foreignObject", { x: 10, y: 0, width: NAME_WIDTH + 20, height },
-        el("div", { xmlns: "http://www.w3.org/1999/xhtml", class: "rel-node-text" },
-          nodeGlyph(n.kind, svg),
-          el("div", { class: "rel-node-name", title: n.name }, `${n.name} `),
-          el("div", { class: "rel-node-meta", title: meta }, meta),
-        ),
-      ),
-    );
-  });
-}
-
-function buildGraphDrawing({ width, height, canvasWidth, canvasHeight, layout, zoom, lines, nodes, svg }) {
-  const drawing = svg("svg", {
-    viewBox: `0 0 ${width} ${height}`,
-    preserveAspectRatio: "xMidYMid meet",
-    "data-layout": layout,
-    ...(zoom === 1 ? { "data-fitted": "true" } : {}),
-    role: "group",
-    "aria-labelledby": "networkHeading",
-    "aria-describedby": "networkSummary",
-  },
-    svg("defs", null,
-      svg("marker", { id: "relationshipArrow", markerUnits: "userSpaceOnUse", viewBox: "0 0 10 10", refX: 5, refY: 5, markerWidth: 12, markerHeight: 12, orient: "auto-start-reverse" },
-        svg("path", { class: "rel-arrow", d: "M1 1.2L9.5 5L1 8.8L3.4 5Z" })),
-      svg("marker", { id: "relationshipArrowActive", markerUnits: "userSpaceOnUse", viewBox: "0 0 10 10", refX: 5, refY: 5, markerWidth: 12, markerHeight: 12, orient: "auto-start-reverse" },
-        svg("path", { class: "rel-arrow rel-arrow-active", d: "M1 1.2L9.5 5L1 8.8L3.4 5Z" })),
-    ),
-    svg("g", { id: "networkScene", transform: `translate(${width * (1 - zoom) / 2} ${height * (1 - zoom) / 2}) scale(${zoom})` },
-      svg("g", { id: "networkEdges" }, lines), nodes),
-  );
-  if (zoom === 1 && Math.min(canvasWidth / width, canvasHeight / height) < FIT_FLOOR) {
-    drawing.style.minInlineSize = `${Math.ceil(width * FIT_FLOOR)}px`;
-    drawing.style.minBlockSize = `${Math.ceil(height * FIT_FLOOR)}px`;
-  }
-  return drawing;
-}
-
-function bindCanvasNodeHandlers({ canvas, visiblePositions, width, height, cardHeight, cols, positions, select, render }) {
-  for (const g of canvas.querySelectorAll("[data-node]")) {
-    g.onclick = () => {
-      if (!g.dataset.dragged) select(g.dataset.node, g);
-      delete g.dataset.dragged;
-    };
-    g.onkeydown = (e) => {
-      if (["Enter", " "].includes(e.key)) {
-        e.preventDefault();
-        select(g.dataset.node, g);
-      }
-    };
-    g.onpointerdown = (e) => {
-      if (e.button !== 0) return;
-      g.setPointerCapture(e.pointerId);
-      const start = { x: e.clientX, y: e.clientY };
-      const p = visiblePositions.get(g.dataset.node);
-      const matrix = g.getScreenCTM();
-      g.onpointermove = (event) => {
-        const dx = (event.clientX - start.x) / matrix.a;
-        const dy = (event.clientY - start.y) / matrix.d;
-        if (Math.abs(dx) + Math.abs(dy) > 5) g.dataset.dragged = "true";
-        const next = {
-          x: Math.max(0, Math.min(width - NODE_WIDTH, p.x + dx)),
-          y: Math.max(0, Math.min(height - cardHeight, p.y + dy)),
-        };
-        positions.set(`${cols}:${g.dataset.node}`, next);
-        g.setAttribute("transform", `translate(${next.x} ${next.y})`);
-      };
-      g.onpointerup = () => {
-        g.onpointermove = null;
-        if (g.dataset.dragged) render();
-      };
-    };
-  }
-}
-
-/** The step or note the address asks to open with a party; anything else in it is ignored. */
 function linkedEntryFromAddress(focus, step, activity) {
   if (!focus?.startsWith("party:")) return null;
   if (step && UUID.test(step)) return { step: step.toLowerCase() };
@@ -420,13 +141,16 @@ export function mountRelationshipNetwork({
   client,
   intervalMs,
 }) {
-  const { el, svg, fragment } = dom(document);
+  const builders = dom(document);
+  const { el, svg, fragment } = builders;
   const $ = (id) => document.getElementById(id);
   const phone = window.matchMedia(TOUCH_LAYOUT);
   const wide = window.matchMedia("(min-width: 1280px)");
   const filterMenu = $("networkFilterMenu").content.firstElementChild.cloneNode(true);
   const field = (id) => filterMenu.querySelector(`#${id}`);
   const paneHost = $("networkPaneHost");
+  const canvas = $("networkCanvas");
+  const localEvents = new window.AbortController();
   const empty = message => el("p", { class: "rel-empty" }, message);
   const intro = mountIntroductionRequest({ document, client, validNetwork, onConfirmed: () => auto.refresh(), recoveryHost: $("networkNotice").parentElement });
   const detail = mountRelationshipPane({
@@ -447,13 +171,8 @@ export function mountRelationshipNetwork({
     disposed = false,
     focus = null,
     opener = null,
-    limit = 12,
-    zoom = 1,
-    drawnWidth = 0,
-    drawnHeight = 0,
-    positions = new Map(),
-    elkCache = new Map(),
-    elkInFlight = "",
+    trail = [],
+    expanded = { in: false, out: false },
     openPopover = null;
   const params = new URLSearchParams(window.location.search);
   const currentFilters = {
@@ -502,186 +221,122 @@ export function mountRelationshipNetwork({
     const record = focusedRecord();
     if (record) detail.show(record, focus, { touch: phone.matches });
   };
-  /** Selects a record: it takes the ring on the map and the row's selection, and shows in the pane or sheet. */
-  const select = (id, trigger) => {
+  const collapseSides = () => { expanded = { in: false, out: false }; };
+  const mapNetwork = () => peopleNetwork(filterNetwork(snapshot, currentFilters));
+  const chosenDeal = (deals) => deals.find((deal) => deal.id === teamDealId) ?? deals[0] ?? null;
+  const redrawWires = () => {
+    const grid = canvas.querySelector(".rel-lens-grid, .rel-camps");
+    if (!grid) return;
+    if (grid.classList.contains("rel-lens-grid")) drawLensWires(svg, grid);
+    else drawCampBridges(svg, grid);
+  };
+  const canvasResize = window.ResizeObserver ? new window.ResizeObserver(redrawWires) : null;
+  let wireFrame = 0;
+  canvas.addEventListener("scroll", () => {
+    if (wireFrame) return;
+    // eslint-disable-next-line no-restricted-syntax -- Scroll redraws wires only once per animation frame without network reads.
+    wireFrame = window.requestAnimationFrame(() => {
+      wireFrame = 0;
+      redrawWires();
+    });
+  }, { capture: true, passive: true, signal: localEvents.signal });
+
+  const highlight = () => {
+    const selectedSeat = [...canvas.querySelectorAll(".rel-seat > .rel-node")].find((node) => node.dataset.node === focus);
+    const ties = new Set([...selectedSeat?.parentElement.querySelectorAll(".rel-tie") ?? []].map((tie) => tie.dataset.node));
+    for (const node of document.querySelectorAll("#networkCanvas :is(.rel-node, .rel-lens-focus), .rel-table [data-node]")) {
+      const current = node.dataset.node === focus;
+      node.classList.toggle("is-selected", current);
+      if (node.matches(".rel-node")) node.classList.toggle("is-near", ties.has(node.dataset.node));
+      if (current) node.setAttribute("aria-current", "true");
+      else node.removeAttribute("aria-current");
+    }
+    redrawWires();
+  };
+
+  const select = (id, trigger, { sheet = true } = {}) => {
     if (focus !== id) linkedEntry = null;
     focus = id;
-    if (trigger) opener = { element: trigger, surface: trigger.closest("[data-relationship-surface]")?.id, node: trigger.dataset.node };
+    if (trigger) opener = { element: trigger, surface: trigger.closest("[data-relationship-surface]")?.id, node: id };
     address();
-    if (phone.matches || trigger) paneOpen = true;
-    const drawn = [...$("networkCanvas").querySelectorAll("[data-node]")].find((node) => node.dataset.node === id);
-    const before = drawn?.querySelector(".rel-node-card").getBoundingClientRect();
-    if (paneOpen) showDetail();
-    if (view === "map" && mapNetwork().nodes.some((node) => node.id === id)) {
-      if (!drawn) positions.clear();
-      zoom = 1;
-      render(before);
+    if ((phone.matches && sheet) || (!phone.matches && trigger)) paneOpen = true;
+    if (paneOpen && (!phone.matches || sheet)) showDetail();
+    const centre = canvas.querySelector(".rel-lens-focus");
+    if (view === "map" && centre?.dataset.node !== id && mapNetwork().nodes.some((node) => node.id === id)) {
+      render();
     } else {
       highlight();
       paintChrome();
     }
   };
-  const neighbours = (id) => {
-    const near = new Set([id]);
-    for (const edge of $("networkCanvas").querySelectorAll("[data-edge-from]")) {
-      const ends = [edge.dataset.edgeFrom, edge.dataset.edgeTo, edge.dataset.edgeVia].filter(Boolean);
-      if (ends.includes(id)) for (const end of ends) near.add(end);
-    }
-    return near;
-  };
-  const highlight = () => {
-    const canvas = $("networkCanvas");
-    const drawn = [...canvas.querySelectorAll("[data-node]")].some((n) => n.dataset.node === focus);
-    const near = drawn ? neighbours(focus) : new Set();
-    canvas.querySelector("svg")?.toggleAttribute("data-focused", drawn);
-    for (const node of canvas.querySelectorAll("[data-node]")) {
-      node.classList.toggle("is-selected", node.dataset.node === focus);
-      node.classList.toggle("is-near", near.has(node.dataset.node));
-      if (node.dataset.node === focus) node.setAttribute("aria-current", "true");
-      else node.removeAttribute("aria-current");
-    }
-    for (const edge of canvas.querySelectorAll("[data-edge-from]"))
-      edge.classList.toggle("is-active", drawn && [edge.dataset.edgeFrom, edge.dataset.edgeTo, edge.dataset.edgeVia].includes(focus));
-    for (const row of document.querySelectorAll(".rel-table [data-node]")) {
-      const current = row.dataset.node === focus;
-      row.classList.toggle("is-selected", current);
-      if (current) row.setAttribute("aria-current", "true");
-      else row.removeAttribute("aria-current");
-    }
-  };
-  const networkColumns = () => Math.max(2, Math.floor(($("networkCanvas").clientWidth - 20) / COL_STEP));
-  /** The records the Network map draws from: the filtered network without its deals. */
-  const mapNetwork = () => peopleNetwork(filterNetwork(snapshot, currentFilters));
-  /** The deal Deal Teams shows: the one the address names while it still has people, else the deal with the most. */
-  const chosenDeal = (deals) => deals.find((deal) => deal.id === teamDealId) ?? deals[0] ?? null;
-  const networkGraph = () => {
-    const filtered = mapNetwork();
-    const graph = focusedNetwork(filtered, focus, phone.matches ? Math.max(6, limit - 6) : limit);
-    return { graph, viewNodes: filtered.nodes, layout: null, name: "layered", summary: canvasSummary(graph), empty: "No matching relationships" };
-  };
-  const teamGraph = (type, paneWidth) => {
-    const filtered = filterNetwork(snapshot, currentFilters);
+
+  const renderTeamCanvas = (filtered) => {
     const deal = chosenDeal(teamDeals(filtered));
     const team = deal && dealTeam(filtered, deal.id);
-    const nodes = team ? [team.partner, team.client, ...team.members].filter(Boolean) : [];
-    const graph = { nodes, edges: team?.edges ?? [], total: nodes.length };
-    const heights = cardHeights(nodes, type);
-    const people = `${nodes.length} ${nodes.length === 1 ? "person" : "people"}`;
-    return {
-      graph,
-      viewNodes: filtered.nodes,
-      layout: nodes.length ? teamLayout(team, paneWidth, heights) : null,
-      name: "team",
-      summary: deal ? `${people} on ${deal.name}` : "",
-      empty: "No deals with people on them",
-    };
+    if (!team) return [empty("No deals with people on them"), ""];
+    const camps = dealCamps(team, filtered, partnerName);
+    const count = camps.reduce((total, camp) => total + camp.seats.length + Number(Boolean(camp.head)), 0);
+    const summary = `${count} ${count === 1 ? "person" : "people"} on ${deal.name}`;
+    return [renderTeams(builders, { ...team, camps, nodeMeta, ownerName: partnerName }), summary];
   };
-  const centerSelection = (canvas, drawing, canvasWidth, canvasHeight, before) => {
-    const selected = drawing.querySelector(".is-selected > .rel-node-card");
-    if (!selected) return;
-    // The record, its direct connections and the links between them come into view together.
-    const near = [...drawing.querySelectorAll(".is-near > .rel-node-card, .rel-edge.is-active")];
-    const hood = cardBounds(near);
-    const currentScale = drawing.getScreenCTM().a;
-    const scale = Math.max(MIN_ZOOM, Math.min(
-      Math.max(1, currentScale),
-      currentScale * (canvasWidth - 2 * FRAME_INSET) / Math.max(1, hood.right - hood.left),
-      currentScale * (canvasHeight - 2 * FRAME_INSET) / Math.max(1, hood.bottom - hood.top),
-    ));
-    const { width, height } = drawing.viewBox.baseVal;
-    drawing.style.removeProperty("min-inline-size");
-    drawing.style.removeProperty("min-block-size");
-    drawing.style.inlineSize = `${width * scale}px`;
-    drawing.style.blockSize = `${height * scale}px`;
-    const panSpace = el("div", { class: "rel-pan-space" });
-    panSpace.style.padding = `${canvas.clientHeight / 2}px ${canvas.clientWidth / 2}px`;
-    drawing.replaceWith(panSpace);
-    panSpace.append(drawing);
-    const { left, right, top, bottom } = cardBounds(near);
-    const card = selected.getBoundingClientRect();
-    const frame = canvas.getBoundingClientRect();
-    // A neighbourhood too big even at the floor keeps the record itself in the middle.
-    const x = right - left <= canvasWidth ? (left + right) / 2 : (card.left + card.right) / 2;
-    const y = bottom - top <= canvasHeight ? (top + bottom) / 2 : (card.top + card.bottom) / 2;
-    canvas.scrollLeft += x - (frame.left + canvas.clientWidth / 2);
-    canvas.scrollTop += y - (frame.top + canvas.clientHeight / 2);
-    if (!before || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const after = selected.getBoundingClientRect();
-    if (!(before.width > 0 && after.width > 0)) return;
-    const box = panSpace.getBoundingClientRect();
-    const origin = `${after.left - box.left}px ${after.top - box.top}px`;
-    const flipScale = Math.max(1, before.width / after.width);
-    const style = getComputedStyle(canvas);
-    panSpace.animate([
-      { transformOrigin: origin, transform: `translate(${before.left - after.left}px, ${before.top - after.top}px) scale(${flipScale})` },
-      { transformOrigin: origin, transform: "none" },
-    ], { duration: parseFloat(style.getPropertyValue("--duration-panel")), easing: style.getPropertyValue("--ease-out").trim() });
-  };
-  const drawGraph = ({ key, computed, before } = {}) => {
-    const canvas = $("networkCanvas");
-    if (disposed || !snapshot || !canvas?.isConnected) return;
-    const type = typeScale(document);
-    const cols = networkColumns();
-    const paneWidth = Math.max(cols * COL_STEP + 20, canvas.clientWidth);
-    const canvasStyle = window.getComputedStyle(canvas);
-    const canvasWidth = canvas.clientWidth - parseFloat(canvasStyle.paddingLeft) - parseFloat(canvasStyle.paddingRight);
-    const canvasHeight = canvas.clientHeight - parseFloat(canvasStyle.paddingTop) - parseFloat(canvasStyle.paddingBottom);
-    const paneHeight = Math.max(240, canvasHeight);
-    const drawn = view === "teams" ? teamGraph(type, paneWidth) : networkGraph();
-    const { graph } = drawn;
-    const layoutKey = layoutTopologyKey(paneWidth, paneHeight, graph, type);
-    if (key && (view !== "map" || layoutKey !== key)) return;
-    drawnWidth = canvas.clientWidth;
-    drawnHeight = canvas.clientHeight;
-    const elk = computed ?? (view === "map" ? requestElkLayout(layoutKey, paneWidth, paneHeight, graph, type) : drawn.layout);
-    const heights = cardHeights(graph.nodes, type);
-    const cardHeight = Math.max(NODE_HEIGHT, ...heights.values());
-    const height = elk
-      ? Math.max(NODE_HEIGHT + 48, elk.height)
-      : Math.max(NODE_HEIGHT + 48, Math.ceil(graph.nodes.length / cols) * ROW_STEP + 24);
-    const width = elk ? Math.max(paneWidth, elk.width) : paneWidth;
-    const { visiblePositions, draggedIds } = mergeVisiblePositions({ nodes: graph.nodes, cols, width, positions, elk });
-    const lines = buildGraphLines({ edges: graph.edges, visiblePositions, elkRoutes: elk?.routes, draggedIds, viewNodes: drawn.viewNodes, cardHeight, svg });
-    const nodes = buildGraphNodes({ nodes: graph.nodes, visiblePositions, heights, svg, el });
-    const drawing = nodes.length
-      ? buildGraphDrawing({ width, height, canvasWidth, canvasHeight, layout: elk ? drawn.name : "grid", zoom, lines, nodes, svg })
-      : null;
-    before ??= canvas.querySelector(".is-selected > .rel-node-card")?.getBoundingClientRect();
-    canvas.replaceChildren(drawing || empty(drawn.empty));
-    $("networkSummary").textContent = drawn.summary;
-    $("networkMore").hidden = !(view === "map" && graph.edges.length > 0 && graph.nodes.length < graph.total);
-    bindCanvasNodeHandlers({ canvas, visiblePositions, width, height, cardHeight, cols, positions, select, render });
-    highlight();
-    if (drawing && view === "map" && zoom === 1 && detail.open && !phone.matches) centerSelection(canvas, drawing, canvasWidth, canvasHeight, before);
-  };
-  const requestElkLayout = (key, paneWidth, paneHeight, graph, type) => {
-    if (!graph.nodes.length) return null;
-    if (elkCache.has(key) || elkInFlight === key) return elkCache.get(key) || null;
-    elkInFlight = key;
-    void layoutRelationshipGraph({
-      nodes: [...cardHeights(graph.nodes, type)].map(([id, height]) => ({ id, height })),
-      edges: graph.edges,
-      nodeWidth: NODE_WIDTH,
-      nodeHeight: NODE_HEIGHT,
-      maxWidth: paneWidth,
-      maxHeight: paneHeight,
-    }).then((computed) => {
-      if (disposed) return;
-      elkCache.set(key, computed);
-      if (elkInFlight === key) {
-        elkInFlight = "";
-        if (view === "map") {
-          const restore = preserveRelationshipFocus(document.activeElement);
-          drawGraph({ key, computed });
-          restore();
-        }
-      }
-    }, () => {
-      elkCache.set(key, null);
-      if (elkInFlight === key) { elkInFlight = ""; if (view === "map") drawGraph(); }
+
+  const renderPeopleCanvas = (network) => {
+    const lens = egoLens(network, focus);
+    if (!lens) return [empty("No matching relationships"), ""];
+    const { centre } = lens;
+    if (trail.at(-1) !== centre.id) {
+      trail = [centre.id];
+      collapseSides();
+    }
+    const nodes = new Map(network.nodes.map((node) => [node.id, node]));
+    const rendered = renderLens(builders, {
+      lens, paths: warmPaths(network, centre.id), trail: trail.map((id) => nodes.get(id)).filter(Boolean),
+      focus, expanded, nodeMeta, ownerName: partnerName,
     });
-    return null;
+    const connected = new Set(network.edges.flatMap(participants)).size;
+    const summary = connected
+      ? `${connected} connected records · ${network.edges.length} ${network.edges.length === 1 ? "relationship" : "relationships"}`
+      : "No relationships among these records";
+    return [rendered, summary];
   };
+
+  const paintCanvas = (filtered) => {
+    const [rendered, summary] = view === "teams" ? renderTeamCanvas(filtered) : renderPeopleCanvas(peopleNetwork(filtered));
+    canvasResize?.disconnect();
+    canvas.replaceChildren(rendered);
+    $("networkSummary").textContent = summary;
+    highlight();
+    const grid = canvas.querySelector(".rel-lens-grid, .rel-camps");
+    if (grid) canvasResize?.observe(grid);
+  };
+
+  const pivot = (id, trigger) => {
+    const before = trigger.getBoundingClientRect();
+    if (trail.at(-1) !== id) collapseSides();
+    trail = nextTrail(trail, id);
+    select(id, trigger, { sheet: false });
+    const grid = canvas.querySelector(".rel-lens-grid");
+    if (!grid) return;
+    const centre = grid.querySelector(".rel-lens-focus");
+    centre.focus({ preventScroll: true });
+    if (phone.matches) centre.scrollIntoView({ block: "nearest" });
+    playPivot(grid, before);
+  };
+  canvas.onclick = (event) => {
+    const button = event.target.closest("button");
+    if (!button) return;
+    if (button.dataset.more) {
+      const side = button.dataset.more;
+      expanded[side] = true;
+      paintCanvas(filterNetwork(snapshot, currentFilters));
+      canvas.querySelectorAll(`[data-side="${side}"] .rel-node`)[LENS_CAP]?.focus();
+    } else if (button.dataset.crumb || button.matches(".rel-lens-side .rel-node, .rel-path-node")) {
+      pivot(button.dataset.crumb ?? button.dataset.node, button);
+    } else if (button.dataset.node) {
+      select(button.dataset.node, button);
+    }
+  };
+
   const row = (node, ...cells) => el("button", { type: "button", class: "v2-row rel-row", "data-node": node.id },
     el("span", { class: "v2-row-title" }, nodeGlyph(node.kind, svg), el("span", { class: "rel-row-name" }, node.name)),
     cells.map((cell) => el("span", { class: "rel-row-cell" }, cell)),
@@ -741,8 +396,6 @@ export function mountRelationshipNetwork({
     $("networkCentre").querySelector(".rel-centre-label").textContent = teams ? "Deal" : "Centered on";
     $("networkCentreName").textContent = teams ? deal?.name ?? "None yet" : centre?.name ?? "Most connected";
     $("networkCentre").disabled = !snapshot || (teams && !deal);
-    for (const id of ["networkZoomIn", "networkZoomOut", "networkFit"]) $(id).disabled = !snapshot || !DRAWN_VIEWS.has(view);
-    $("networkZoom").hidden = !DRAWN_VIEWS.has(view);
     const chips = [
       ["q", currentFilters.q && `“${currentFilters.q}”`],
       ["kind", currentFilters.kind && GROUP_LABELS[currentFilters.kind]],
@@ -756,16 +409,17 @@ export function mountRelationshipNetwork({
     toggle.setAttribute("aria-expanded", String(detail.open));
     toggle.disabled = !snapshot || !focus;
   };
-  const paintNetwork = (before) => {
+  const paintNetwork = () => {
     paintChrome();
     if (!snapshot) {
+      trail = [];
+      collapseSides();
+      canvasResize?.disconnect();
       $("networkSummary").textContent = "";
-      $("networkMore").hidden = true;
       for (const id of ["networkCanvas", "networkNodes", "networkIntroductions", "networkReferrals"]) $(id).replaceChildren();
       $("networkReferralCount").textContent = $("networkIntroductionCount").textContent = "";
       return;
     }
-    // A record hidden by the filters stays selected; only its removal from the network drops it.
     if (focus && !snapshot.nodes.some((n) => n.id === focus)) {
       focus = null;
       linkedEntry = null;
@@ -776,16 +430,17 @@ export function mountRelationshipNetwork({
     const filtered = filterNetwork(snapshot, currentFilters);
     paintList(filtered);
     paintReferrals(filtered);
-    if (DRAWN_VIEWS.has(view)) drawGraph({ before });
+    if (DRAWN_VIEWS.has(view)) paintCanvas(filtered);
     else {
-      $("networkCanvas").replaceChildren();
+      canvasResize?.disconnect();
+      canvas.replaceChildren();
       $("networkSummary").textContent = `${filtered.nodes.length} ${filtered.nodes.length === 1 ? "record" : "records"}`;
       highlight();
     }
   };
-  const render = (before) => {
+  const render = () => {
     const restoreFocus = preserveRelationshipFocus(document.activeElement);
-    paintNetwork(before);
+    paintNetwork();
     restoreFocus();
   };
   const paintOwners = () => {
@@ -825,7 +480,6 @@ export function mountRelationshipNetwork({
       focus = null;
       linkedEntry = null;
     }
-    positions.clear();
     openPopover?.close();
     detail.close();
     facets();
@@ -860,6 +514,8 @@ export function mountRelationshipNetwork({
       const network = readableNetwork(next);
       const indexed = { ...network, connectionsByNode: indexConnections(network) };
       snapshot = { ...indexed, nodes: directoryNodes(indexed) };
+      const ids = new Set(snapshot.nodes.map(({ id }) => id));
+      trail = trail.filter((id) => ids.has(id));
       facets();
       $("networkNotice").hidden = true;
       $("networkUpdated").textContent = updatedLabel(next.observed_at, BUSINESS_TIME_ZONE);
@@ -886,7 +542,6 @@ export function mountRelationshipNetwork({
   const auto = mountAutoRefresh({ document, window, refresh: liveRefresh.refresh, intervalMs, periodic: false });
   const selectView = (next) => {
     view = next;
-    positions.clear();
     address();
     render();
   };
@@ -903,7 +558,6 @@ export function mountRelationshipNetwork({
     selectView(VIEWS[next]);
     $("networkViews").querySelector(`[data-view="${VIEWS[next]}"]`).focus();
   };
-  const localEvents = new window.AbortController();
   window.addEventListener('doctorcre-session-invalidated', () => intro.retire(), { signal: localEvents.signal });
   // Escape closes the docked pane from anywhere except a field or an open menu, which close themselves first.
   document.addEventListener("keydown", (event) => {
@@ -914,25 +568,21 @@ export function mountRelationshipNetwork({
   }, { signal: localEvents.signal });
   /** A phone header has no room beside the shell's search and account, so the views take the band's first line, above Owner and Filter. */
   const placeViews = () => (phone.matches && $("appTabsSlot") || $("networkPaneToggle").parentElement).prepend($("networkViews"));
-  const placeZoom = () =>
-    phone.matches ? $("networkCanvas").before($("networkZoom")) : $("networkChips").after($("networkZoom"));
   phone.addEventListener("change", () => {
     detail.close();
     placeViews();
-    placeZoom();
     render();
   }, { signal: localEvents.signal });
   placeViews();
-  placeZoom();
   const applyFilters = () => {
     if (disposed) return;
+    collapseSides();
     if (snapshot && focus && !filterNetwork(snapshot, currentFilters).nodes.some((n) => n.id === focus)) {
+      trail = [];
       focus = null;
       linkedEntry = null;
       detail.close();
     }
-    limit = 12;
-    positions.clear();
     render();
     address();
   };
@@ -1005,14 +655,20 @@ export function mountRelationshipNetwork({
     const choice = event.target.closest("[data-centre]");
     if (!choice) return;
     openPopover?.close();
-    positions.clear();
-    limit = 12;
     if (view === "teams") {
       teamDealId = choice.dataset.centre;
       address();
       render();
-    } else if (choice.dataset.centre) select(choice.dataset.centre, $("networkCentre"));
-    else {
+    } else if (choice.dataset.centre) {
+      trail = [choice.dataset.centre];
+      collapseSides();
+      if (canvas.querySelector(".rel-lens-focus")?.dataset.node === choice.dataset.centre) {
+        paintCanvas(filterNetwork(snapshot, currentFilters));
+      }
+      select(choice.dataset.centre, $("networkCentre"));
+    } else {
+      trail = [];
+      collapseSides();
       focus = null;
       linkedEntry = null;
       detail.close();
@@ -1051,36 +707,6 @@ export function mountRelationshipNetwork({
       if (target) select(target.dataset.node, target);
     };
   $("networkRefresh").onclick = auto.refresh;
-  $("networkMore").onclick = () => {
-    const canvas = $("networkCanvas");
-    const visible = new Set([...canvas.querySelectorAll("[data-node]")].map((node) => node.dataset.node));
-    limit += 12;
-    render();
-    [...canvas.querySelectorAll("[data-node]")].find((node) => !visible.has(node.dataset.node))?.focus();
-  };
-  $("networkZoomIn").onclick = () => {
-    zoom = Math.min(2, zoom + 0.2);
-    render();
-  };
-  $("networkZoomOut").onclick = () => {
-    zoom = Math.max(MIN_ZOOM, zoom - 0.2);
-    render();
-  };
-  $("networkFit").onclick = () => {
-    zoom = 1;
-    positions.clear();
-    render();
-  };
-  // The pane can resize the map without resizing the window.
-  const canvasResize = window.ResizeObserver
-    ? new window.ResizeObserver(([entry]) => {
-        // A signed-out page removes the canvas, which reports one last size.
-        const canvas = entry?.target;
-        if (snapshot && DRAWN_VIEWS.has(view) && canvas?.isConnected
-          && (canvas.clientWidth !== drawnWidth || canvas.clientHeight !== drawnHeight)) render();
-      })
-    : null;
-  canvasResize?.observe($("networkCanvas"));
   let expiryReadPending = false;
   const expiry = mountLocalTicker({ document, window, intervalMs: 1000, tick: () => {
     const expired = snapshot;
@@ -1110,6 +736,8 @@ export function mountRelationshipNetwork({
       intro.dispose();
       expiry.dispose();
       canvasResize?.disconnect();
+      window.cancelAnimationFrame(wireFrame);
+      canvas.onclick = null;
     },
   };
 }

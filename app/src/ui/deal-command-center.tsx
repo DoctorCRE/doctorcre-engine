@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type CSSProperties, type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { type CSSProperties, type FormEvent, Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { z } from "zod";
@@ -66,6 +66,7 @@ const ICONS = {
   meeting: <path d="M8 14s4.5-4.2 4.5-7.5a4.5 4.5 0 10-9 0C3.5 9.8 8 14 8 14z" />,
 };
 type IconName = keyof typeof ICONS;
+const TOUCH_LABEL = { email: "Email", meeting: "Meeting", note: "Note", activity: "Activity" } as const;
 const TOUCH_ICONS = { email: "mail", meeting: "meeting", note: "note", activity: "phone" } as const;
 
 function Icon({ name }: { name: IconName }) {
@@ -116,53 +117,53 @@ function useDismiss(open: boolean, setOpen: (open: boolean) => void) {
 
 function Track({
   phases,
-  current,
   selected,
   choose,
   showAll,
 }: {
   phases: PhaseView[];
-  current: TrackPhase;
   selected: TrackPhase;
   choose(key: TrackPhase): void;
   showAll(key: TrackPhase): void;
 }) {
-  const first = Math.max(0, phases.findIndex((phase) => phase.key === current) - 1);
   return (
     <div className="dcc-track" role="tablist" aria-label="Phases">
-      {phases.map((phase, index) => {
-        const far = (index < first || index > first + 3) && phase.key !== selected;
-        return (
-          <button
-            key={phase.key}
-            className="dcc-phase"
-            data-state={phase.state}
-            data-far={far ? "" : undefined}
-            type="button"
-            role="tab"
-            aria-selected={phase.key === selected}
-            aria-controls="dcc-playbook"
-            style={{
-              ...phaseStyle(phase.key),
-              ...(phase.total ? { "--dcc-progress": String(phase.done.length / phase.total) } : {}),
-            }}
-            data-progress={phase.state === "active" && !phase.total ? "none" : undefined}
-            title={phase.key === selected ? `Show every ${phase.name} step` : undefined}
-            onClick={() => (phase.key === selected ? showAll(phase.key) : choose(phase.key))}
-          >
-            <span className="dcc-phase-bar" />
-            <span className="dcc-phase-name">{phase.name}</span>
+      {phases.map((phase) => (
+        <button
+          key={phase.key}
+          className="dcc-phase"
+          data-state={phase.state}
+          type="button"
+          role="tab"
+          aria-selected={phase.key === selected}
+          aria-controls="dcc-playbook"
+          style={{
+            ...phaseStyle(phase.key),
+            ...(phase.total ? { "--dcc-progress": String(phase.done.length / phase.total) } : {}),
+          }}
+          data-progress={phase.state === "active" && !phase.total ? "none" : undefined}
+          title={phase.key === selected ? `Show every ${phase.name} step` : undefined}
+          onClick={() => (phase.key === selected ? showAll(phase.key) : choose(phase.key))}
+        >
+          <span className="dcc-phase-bar" />
+          <span className="dcc-phase-name">{phase.name}</span>
+          {phase.meta && (
             <span className="dcc-phase-meta">
               {phase.state === "done" && (
                 <span className="dcc-check" aria-hidden="true">
                   ✓{" "}
                 </span>
               )}
-              {phase.meta}
+              {phase.meta.split(" · ").map((part, index) => (
+                <Fragment key={part}>
+                  {index > 0 && <span className="dcc-phase-sep"> · </span>}
+                  <span className="dcc-phase-part">{part}</span>
+                </Fragment>
+              ))}
             </span>
-          </button>
-        );
-      })}
+          )}
+        </button>
+      ))}
     </div>
   );
 }
@@ -193,7 +194,7 @@ function Stand({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts
         </div>
         <dl className="dcc-lines">
           <div>
-            <dt>Next steps</dt>
+            <dt>{nextSteps.length === 1 ? "Next step" : "Next steps"}</dt>
             <dd>
               {nextSteps.length ? (
                 <ul>
@@ -270,7 +271,7 @@ function Stand({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts
               onClick={ports.reviewSuggestions}
             >
               <Icon name="spark" />
-              Review {plural(suggested, "suggested step")}
+              {plural(suggested, "suggestion")}
             </button>
           )}
         </div>
@@ -384,7 +385,7 @@ function Skipped({ steps }: { steps: StepView[] }) {
         onClick={() => setOpen(!open)}
       >
         <Icon name="chevron" />
-        {plural(steps.length, "template step")} not needed
+        {steps.length} skipped
       </button>
       <ul className="dcc-popover dcc-skipped" id="dcc-skipped" hidden={!open}>
         {steps.map((step) => (
@@ -433,7 +434,7 @@ function Playbook({
   } else {
     body = (
       <>
-        {phase.startsAfter && <p className="dcc-caption dcc-starts">Starts when {phase.startsAfter} is done.</p>}
+        {phase.startsAfter && <p className="dcc-caption dcc-starts">After {phase.startsAfter}</p>}
         <ul className="dcc-steps">
           {latest && (
             <li>
@@ -445,7 +446,7 @@ function Playbook({
               >
                 <StepMark />
                 <span className="dcc-step-title">
-                  {plural(phase.done.length, "completed step")} <Icon name="chevron" />
+                  {phase.done.length} done <Icon name="chevron" />
                 </span>
                 <span className="dcc-latest">Latest · {latest.proof}</span>
               </button>
@@ -567,7 +568,7 @@ function StepsDrawer({ phases, focus, close }: { phases: PhaseView[]; focus: Tra
             >
               <h3 id={`dcc-drawer-${phase.key}`}>
                 {phase.name}
-                <span className="dcc-caption">{phase.meta}</span>
+                {phase.meta && <span className="dcc-caption">{phase.meta}</span>}
               </h3>
               {phase.total + phase.skipped.length > 0 ? (
                 <ul className="dcc-steps">
@@ -734,7 +735,7 @@ function Contacts({ view, ports }: { view: CommandCenter; ports: CommandCenterPo
   return (
     <section className={total ? "dcc-panel" : "dcc-panel dcc-compact"} aria-labelledby="dcc-contacts-heading">
       <div className="dcc-panel-head">
-        <h2 id="dcc-contacts-heading">Deal contacts</h2>
+        <h2 id="dcc-contacts-heading">Contacts</h2>
         {total > 0 ? (
           <span className="dcc-caption">
             {total} {total === 1 ? "person" : "people"}
@@ -815,23 +816,25 @@ function Rail({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts 
   return (
     <aside className="dcc-col" aria-label="Deal context">
       <section className="dcc-panel dcc-quick" aria-label="Quick actions">
-        <AskDocBox view={view} ports={ports} />
-        {view.askDoc.map(({ label, prompt, skill }) =>
-          chip(
-            "spark",
-            label,
-            () => ports.askDoc(prompt, skill ? { skill } : undefined),
-            `Ask Doc about ${view.dealName}: ${prompt}`,
-          ),
-        )}
-        {chip("mail", "New email", () => ports.draftEmail(null))}
-        {chip("note", "Add note", ports.addNote)}
-        {view.canPark && chip("pause", "Park deal", ports.parkDeal)}
+        <div className="dcc-quick-grid">
+          <AskDocBox view={view} ports={ports} />
+          {view.askDoc.map(({ label, prompt, skill }) =>
+            chip(
+              "spark",
+              label,
+              () => ports.askDoc(prompt, skill ? { skill } : undefined),
+              `Ask Doc about ${view.dealName}: ${prompt}`,
+            ),
+          )}
+          {chip("mail", "New email", () => ports.draftEmail(null))}
+          {chip("note", "Add note", ports.addNote)}
+          {view.canPark && chip("pause", "Park deal", ports.parkDeal)}
+        </div>
       </section>
       <Contacts view={view} ports={ports} />
       <section className="dcc-panel" aria-labelledby="dcc-touch-heading">
         <div className="dcc-panel-head">
-          <h2 id="dcc-touch-heading">Latest touchpoints</h2>
+          <h2 id="dcc-touch-heading">Touchpoints</h2>
           {ports.reviewCalls && (
             <button className="dcc-link dcc-calls" type="button" aria-haspopup="dialog" onClick={ports.reviewCalls}>
               Review calls
@@ -844,11 +847,14 @@ function Rail({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts 
         {view.touchpoints.length ? (
           <ul className="dcc-touch">
             {view.touchpoints.map((touch) => (
-              <li key={`${touch.source}|${touch.text}`}>
+              <li key={`${touch.kind}|${touch.source}|${touch.text}`}>
                 <Icon name={TOUCH_ICONS[touch.kind]} />
                 <div>
                   <div className="dcc-touch-text">{touch.text}</div>
-                  <div className="dcc-caption">{touch.source}</div>
+                  <div className="dcc-caption">
+                    <span className="sr-only">{TOUCH_LABEL[touch.kind]} · </span>
+                    {touch.source}
+                  </div>
                 </div>
               </li>
             ))}
@@ -858,7 +864,7 @@ function Rail({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts 
         )}
         {view.hiddenNotes > 0 && (
           <button className="dcc-more" type="button" onClick={ports.showActivity}>
-            {plural(view.hiddenNotes, "imported note")} in Activity
+            {plural(view.hiddenNotes, "imported note")}
           </button>
         )}
       </section>
@@ -883,13 +889,7 @@ function CommandCenterView({ input, ports }: { input: CommandCenterInput; ports:
       <div className="dcc-body">
         <section className="dcc-col dcc-plan" aria-label="Deal plan">
           <CriticalDates dates={view.stand.dates} />
-          <Track
-            phases={view.phases}
-            current={view.currentPhase}
-            selected={selected}
-            choose={setSelected}
-            showAll={setDrawer}
-          />
+          <Track phases={view.phases} selected={selected} choose={setSelected} showAll={setDrawer} />
           <Stand view={view} ports={ports} />
           {view.completedStep && <CompletedStep step={view.completedStep} />}
           {phase && <Playbook key={phase.key} phase={phase} ports={ports} canSave={view.canSave} showAll={setDrawer} />}

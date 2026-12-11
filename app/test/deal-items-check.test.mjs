@@ -134,7 +134,7 @@ test('field audit writes preserve the recorded Last step', async () => {
 
 test('a field edit date never becomes a recorded last step', () => {
   const doc = new JSDOM(renderDealSummary({ id: 'empty', last_touch: '2026-10-22' })).window.document;
-  assert.match(doc.body.textContent, /No next step set/);
+  assert.match(doc.body.textContent, /No next step/);
   assert.doesNotMatch(doc.body.textContent, /Last:|Contact recorded/);
 });
 

@@ -18,12 +18,9 @@ test("Relationships switch referrals/list and inspect a connection", async ({ pa
   await expect(page.locator("#networkDetail")).toBeHidden();
 });
 
-test("Relationships search and clear filters after zoom and fit", async ({ page }) => {
+test("Relationships search and clear filters", async ({ page }) => {
   await page.goto("/relationships?view=map");
   await expect(page.locator("#networkCanvas [data-node]").first()).toBeVisible();
-  await page.getByRole("button", { name: "Zoom in", exact: true }).click();
-  await page.getByRole("button", { name: "Zoom out", exact: true }).click();
-  await page.getByRole("button", { name: "Fit", exact: true }).click();
   await page.getByRole("tab", { name: "List", exact: true }).click();
   await page.locator("#networkFilter").click();
   await page.locator("#networkSearch").fill("V2 no connection 35f9009c");

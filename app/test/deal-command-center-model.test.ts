@@ -207,7 +207,7 @@ test("phase track marks done, active and upcoming phases from the deal's phase",
   assert.equal(view.phases[0]?.meta, "Done Nov 6");
   assert.equal(view.phases[2]?.meta, "Day 14 · 1 of 6 done");
   assert.equal(view.phases[3]?.meta, "Est. Dec 21");
-  assert.equal(view.phases[4]?.meta, "Not started");
+  assert.equal(view.phases[4]?.meta, "");
   assert.equal(view.phases[3]?.startsAfter, "Negotiating");
 });
 
@@ -402,7 +402,7 @@ test("Where we stand lists other open steps before repeating the Playbook's lead
   assert.equal(dealCommandCenter(scenario, "research").stand.nextSteps[0]?.title, "Example follow-up 1");
 });
 
-test("Last note reads the Engine's last note, then its last movement, then the latest partner note, in one short line", () => {
+test("Last note follows the Engine brief and falls back to the thread on older reads", () => {
   const briefed = (fields: object) =>
     dealCommandCenter(
       input({
@@ -415,10 +415,8 @@ test("Last note reads the Engine's last note, then its last movement, then the l
       .lastNote,
     "Lunch planned for Dec 12",
   );
-  assert.equal(
-    briefed({ last_note: " ", last_movement: `Site walk completed Dec 4. ${proposal}` }).lastNote,
-    "Site walk completed Dec 4",
-  );
+  assert.equal(briefed({ last_note: null }).lastNote, null);
+  assert.equal(briefed({ last_note: " " }).lastNote, null);
   assert.equal(briefed({}).lastNote, "Client wants street signage · Dec 4");
   assert.equal(briefed({ context_line: "  " }).context, null);
   assert.equal(briefed({ context_line: "Client wants to open by March." }).context, "Client wants to open by March");
@@ -725,9 +723,9 @@ test("touchpoints merge emails, meetings, notes and activity newest first, cappe
     }),
   );
   assert.deepEqual(view.touchpoints, [
-    { kind: "activity", text: "Call with the landlord's broker about", source: "Activity · Mon, Dec 7" },
-    { kind: "email", text: "LOI round two", source: "Email from avery@example.com · Tue, Dec 1" },
-    { kind: "note", text: "Client needs six operatories.", source: "Note · Mon, Nov 30" },
+    { kind: "activity", text: "Call with the landlord's broker about", source: "Dec 7" },
+    { kind: "email", text: "LOI round two", source: "avery@example.com · Dec 1" },
+    { kind: "note", text: "Client needs six operatories.", source: "Nov 30" },
   ]);
   assert.equal(view.stand.lastNote, "Client needs six operatories · Nov 30", "a newer activity or email is not a note");
 });
@@ -757,6 +755,11 @@ test("Communication fills its three places after skipping the top note shown in 
     },
   });
   assert.equal(recorded.touchpoints[0]?.text, note.text);
+  const suppressed = dealCommandCenter({
+    ...scenario,
+    deal_summary: { waiting_on: null, open_issues: [], last_note: null, updated_at: note.created_at },
+  });
+  assert.equal(suppressed.touchpoints[0]?.text, note.text);
 });
 
 test("Last note stays empty when a deal only has other kinds of touchpoints", () => {
@@ -882,6 +885,22 @@ test("Where we stand takes the Engine brief's waiting party, three issues, its d
   assert.equal(view.stand.ballInCourt, "Example Landlord", "the waiting party is not named twice");
 });
 
+test("Where we stand shows the partners by first name alone", () => {
+  for (const [name, role, reason, firstName] of [
+    ["joe", "partner", "Review the counter", "Joe"],
+    ["Dell Sample", "Partner", null, "Dell"],
+  ] as const) {
+    const { stand } = dealCommandCenter(
+      input({
+        deal_summary: { ...brief, waiting_on: { name, role, reason } },
+        proposal_ball_holders: [{ display_name: firstName }],
+      }),
+    );
+    assert.deepEqual(stand.waitingOn, { name: firstName, role: "", reason });
+    assert.equal(stand.ballInCourt, null);
+  }
+});
+
 test("Where we stand drops a leading Next segment from context_line when Next steps already shows open steps", () => {
   const withOtherContext = dealCommandCenter(
     input({
@@ -1003,7 +1022,6 @@ test("an open issue that names a missed date reads as overdue, like the step's O
       deal_summary: {
         updated_at: "2026-12-06T15:00:00Z",
         last_note: null,
-        last_movement: null,
         context_line: null,
         waiting_on: null,
         open_issues: ["Counter on Building A is past due", "Rent proposal overdue", "Parking ratio"],

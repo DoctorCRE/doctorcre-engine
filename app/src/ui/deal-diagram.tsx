@@ -165,7 +165,7 @@ export function Box({ tone, lead, name, caption, detail, trail, boxRef, toggle }
       {lead}
       <span className="deal-diagram-text">
         <b>{name}</b>
-        <span>{caption}</span>
+        {caption != null && caption !== "" && <span>{caption}</span>}
         {detail && <span className="deal-diagram-date">{detail}</span>}
       </span>
       {trail}

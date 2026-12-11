@@ -36,6 +36,7 @@
   --pressed: rgba(255,255,255,.11);
   --card-hover: var(--hover);
   --tab-selected: var(--selected);
+  --tab-selected-hover: rgba(255,255,255,.10);
 
   /* accent */
   --accent: #f57f29;
@@ -96,9 +97,9 @@
   --phase-pending: oklch(0.78 0.02 250);
   --phase-research: oklch(0.78 0.105 240);
   --phase-site-selection: oklch(0.78 0.105 195);
-  --phase-negotiation: oklch(0.78 0.105 282);
+  --phase-negotiation: oklch(0.80 0.12 295);
   --phase-legal: oklch(0.78 0.105 320);
-  --phase-due-diligence: oklch(0.78 0.105 265);
+  --phase-due-diligence: oklch(0.68 0.09 265);
   --phase-closing: oklch(0.78 0.105 160);
   --phase-closed: oklch(0.78 0.105 110);
 
@@ -173,6 +174,7 @@
   --duration-fade: 60ms;
   --duration-confirm: 160ms;
   --ease-out: cubic-bezier(.2,.8,.2,1);
+  --ease-move: cubic-bezier(.3,0,.2,1);
   --press-scale: 0.98;
 
   /* Workspace panels (Trellis ruling 7); docking itself is V3. */
@@ -201,15 +203,15 @@
   color-scheme: light;
   --bg-app: #eff1f3; --bg-sheet: #fcfcfd; --bg-raised: #fff; --bg-overlay: #fff; --bg-thumb: #fff;
   --fg-1: #1b1e23; --fg-2: #4a5059; --fg-3: #636a73; --fg-4: #8a9099;
-  --line-1: rgba(16,20,28,.07); --line-2: rgba(16,20,28,.12); --ring: #747b85; --ring-on-state: #747b85;
+  --line-1: rgba(16,20,28,.07); --line-2: rgba(16,20,28,.12); --ring: #828891; --ring-on-state: #747b85;
   --card-edge: var(--line-2);
   --fill: rgba(16,20,28,.05); --hover: rgba(16,20,28,.05);
-  --card-hover: rgba(16,20,28,.025); --tab-selected: var(--bg-raised);
-  --selected: rgba(16,20,28,.05); --pressed: rgba(16,20,28,.08);
+  --card-hover: rgba(16,20,28,.025); --tab-selected: var(--bg-raised); --tab-selected-hover: var(--hover);
+  --selected: rgba(16,20,28,.05); --pressed: rgba(16,20,28,.11);
   --accent: #c2550a; --accent-hover: #ab4b09; --accent-pressed: #973f06; --on-accent: #ffffff;
   --accent-ink: #9a440a; --accent-mark: #c2550a; --focus: #b4520c;
-  --ok: #2f7a4f; --ok-ink: #24613e; --warn: #946100; --warn-ink: #734b00;
-  --danger: #b23a30; --danger-ink: #962f26; --info: #2a6a99; --info-ink: #22587f;
+  --ok: #2f7a4f; --ok-ink: #245f3c; --warn: #946100; --warn-ink: #734b00;
+  --danger: #b23a30; --danger-ink: #952e25; --info: #2a6a99; --info-ink: #22587f;
   --hold: #6151a3; --hold-ink: #4f4189;
   --age-0: #747b85; --age-2: #bf4f45; --age-3: #b23a30;
   --shadow: 0 12px 32px rgba(16,20,28,.14), 0 2px 6px rgba(16,20,28,.08);

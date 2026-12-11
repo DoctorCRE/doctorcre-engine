@@ -1,9 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile, mkdir } from "node:fs/promises";
-import { setTimeout as delay } from "node:timers/promises";
 import { expect } from "@playwright/test";
-import { componentDocument, animationsSettled, chromium, returnToTab, waitForAsync } from "./browser-harness.mjs";
+import { animationsSettled, chromium, returnToTab } from "./browser-harness.mjs";
 import { isUiAsset, uiAssets } from "../scripts/ui-bundle.mjs";
 import { relationshipNetworkFixture } from "../js/relationship-network-fixture.js";
 import axe from "axe-core";
@@ -103,6 +102,7 @@ async function open(t, width = 1440) {
       if (mode === "twins") {
         payload.nodes[0].name = "Demo Healthcare Lending North Partners (V-SUP-901)";
         payload.nodes[3].name = "Demo Healthcare Lending South Partners";
+        payload.edges.push({ id: "demo-lender-client", from: "party:demo-lender", to: "party:demo-client", kind: "knows", via: null });
       }
       return r.fulfill({ json: payload });
     }
@@ -157,37 +157,9 @@ async function open(t, width = 1440) {
     },
   };
 }
-async function dragLender(page) {
-  // Let the shared harness finish layout motion and retry false samples.
-  await animationsSettled(page);
-  await waitForAsync(
-    page,
-    () =>
-      new Promise((resolve) => {
-        const read = () => {
-          const r = document
-            .querySelector('[data-node="party:demo-lender"]')
-            .getBoundingClientRect();
-          return `${document.querySelector("#networkScene").getAttribute("transform")} ${r.x} ${r.y} ${r.width} ${r.height}`;
-        };
-        const first = read();
-        requestAnimationFrame(() =>
-          requestAnimationFrame(() => resolve(read() === first)),
-        );
-      }),
-  );
-  const dragged = page.locator('[data-node="party:demo-lender"]').first();
-  const box = await dragged.boundingBox();
-  const x = box.x + box.width / 2, y = box.y + box.height / 2;
-  await page.mouse.move(x, y);
-  await page.mouse.down();
-  await page.mouse.move(x + 35, y + 25, { steps: 4 });
-  await page.mouse.up();
-}
-
 const PANE = "#networkDetail";
-// The fixture's people with a person-to-person link; deals and deal-only links stay off the Network.
-const PEOPLE_ON_MAP = 4;
+const LENS_CARDS = 3;
+const lensCards = "#networkCanvas :is(.rel-node, .rel-lens-focus)";
 const nodeIds = (page, scope) => page.locator(`${scope} [data-node]`).evaluateAll(nodes => nodes.map(node => node.dataset.node));
 /** Filter opens a menu; its fields exist only while it is open. */
 async function filters(page) {
@@ -217,7 +189,7 @@ for (const width of [1440, 390])
     assert.equal(await page.getByRole("tab", { name: width === 390 ? "List" : "Network" }).getAttribute("aria-selected"), "true");
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     await page.screenshot({ path: `out/test-artifacts/w14/network-${width}.png`, animations: "disabled" });
-    const lender = page.locator(width === 390 ? '#networkNodes [data-node="party:demo-lender"]' : '#networkCanvas [data-node="party:demo-lender"]');
+    const lender = page.locator(width === 390 ? '#networkNodes [data-node="party:demo-lender"]' : '#networkCanvas .rel-path-node[data-node="party:demo-lender"]');
     await lender.focus();
     await page.keyboard.press("Enter");
     const pane = page.locator(PANE);
@@ -227,43 +199,19 @@ for (const width of [1440, 390])
     if (width === 390) assert.ok(box.width >= width * 0.95, "the phone sheet is full width");
     else {
       assert.ok(Math.abs(box.width - 400) <= 1, `the docked pane is 400px, got ${box.width}`);
-      // The step back fades in, so the map is read once it settles.
-      await page.evaluate(() => Promise.all(document.getAnimations().map((animation) => animation.finished.catch(() => null))));
-      const map = await page.locator("#networkCanvas").evaluate(canvas => ({
-        focused: canvas.querySelector("svg").hasAttribute("data-focused"),
-        selected: canvas.querySelector(".rel-node.is-selected")?.dataset.node,
-        dimmed: [...canvas.querySelectorAll(".rel-node:not(.is-near)")].map(node => getComputedStyle(node).opacity),
-        active: canvas.querySelectorAll(".rel-edge.is-active").length,
-      }));
-      assert.equal(map.focused, true);
-      assert.equal(map.selected, "party:demo-lender");
-      assert.ok(map.dimmed.length > 0 && map.dimmed.every(opacity => opacity === "0.55"), "records not linked to the selection step back");
-      assert.ok(map.active > 0, "the selection's links come forward");
-      await page.waitForSelector('#networkCanvas .rel-pan-space svg[data-layout="layered"] .rel-node.is-selected');
-      const settled = await page.locator("#networkCanvas").evaluate(async canvas => {
-        await Promise.all(canvas.getAnimations({ subtree: true }).map(animation => animation.finished));
-        await new Promise(requestAnimationFrame);
+      await animationsSettled(page);
+      await expect(page.locator(".rel-lens-focus")).toHaveAttribute("data-node", "party:demo-lender");
+      await expect(page.locator('.rel-path.is-active [data-node="party:demo-client"]')).toHaveCount(1);
+      const settled = await page.locator("#networkCanvas").evaluate(canvas => {
         const frame = canvas.getBoundingClientRect();
-        const boxes = [...canvas.querySelectorAll(".rel-node.is-near > .rel-node-card, .rel-edge.is-active")]
-          .map(node => node.getBoundingClientRect());
-        const left = Math.min(...boxes.map(box => box.left));
-        const right = Math.max(...boxes.map(box => box.right));
-        const top = Math.min(...boxes.map(box => box.top));
-        const bottom = Math.max(...boxes.map(box => box.bottom));
-        const scroll = [canvas.scrollLeft, canvas.scrollTop];
-        await new Promise(requestAnimationFrame);
+        const cards = [...canvas.querySelectorAll(".rel-card")].map(card => card.getBoundingClientRect());
         return {
-          inside: left >= frame.left && right <= frame.right && top >= frame.top && bottom <= frame.bottom,
-          centerOffset: [(left + right - frame.left - frame.right) / 2, (top + bottom - frame.top - frame.bottom) / 2],
-          scroll,
-          nextScroll: [canvas.scrollLeft, canvas.scrollTop],
+          inside: cards.every(card => card.left >= frame.left && card.right <= frame.right &&
+            card.top >= frame.top && card.bottom <= frame.bottom),
           running: canvas.getAnimations({ subtree: true }).filter(animation => animation.playState === "running").length,
         };
       });
-      assert.ok(settled.inside, "selected records, their neighbours and active links fit inside the canvas");
-      assert.ok(settled.centerOffset.every(offset => Math.abs(offset) <= 1), "the neighbourhood is centered in the canvas");
-      assert.equal(settled.running, 0);
-      assert.deepEqual(settled.nextScroll, settled.scroll, "the framed map stays still");
+      assert.deepEqual(settled, { inside: true, running: 0 });
     }
     await pane.locator('details[data-entry="demo-offer"] summary').click();
     assert.match(await pane.locator("details[open]").innerText(), /Original synthetic email/);
@@ -294,11 +242,12 @@ for (const width of [1440, 320])
     await page.goto("http://localhost/relationships?mode=live");
     const scope = width === 320 ? "#networkNodes" : "#networkCanvas";
     await page.waitForSelector(`${scope} [data-node]`);
-    const shown = await page.locator(`${scope} [data-node]`).evaluateAll(nodes => nodes.map(node => node.querySelector(".rel-node-name, .rel-row-name").textContent));
+    const names = width === 320 ? `${scope} .rel-row-name` : `${scope} .rel-card-name`;
+    const shown = await page.locator(names).allTextContents();
     assert.equal(shown.filter(text => text.startsWith("Demo Healthcare Lending")).length, 2, "both similar names remain present for accessible identification");
     for (const side of ["North", "South"]) {
       const name = width === 1440
-        ? new RegExp(`^Demo Healthcare Lending ${side} Partners, Vendor · Demo Coast$`)
+        ? new RegExp(`^Demo Healthcare Lending ${side} Partners, Vendor · Demo Coast\\b`)
         : new RegExp(`^Demo Healthcare Lending ${side} Partners\\b`);
       assert.equal(await page.locator(scope).getByRole("button", { name }).count(), 1);
     }
@@ -313,9 +262,6 @@ for (const width of [1440, 320])
     const audit = await page.evaluate(scope => window.axe.run(document.querySelector(scope), { runOnly: ["label-content-name-mismatch"] }), scope);
     assert.deepEqual(audit.violations, []);
     assert.deepEqual(audit.incomplete, []);
-    const passed = (audit.passes[0]?.nodes || []).map(node => node.html);
-    if (width === 1440) for (const id of ["party:demo-lender", "party:demo-build"])
-      assert.ok(passed.some(html => html.includes(`data-node="${id}"`)), `${id} shows a label contained in its name`);
     assert.deepEqual(h.errors, []);
   });
 
@@ -405,7 +351,7 @@ test("Expiry clears a relationship when the idle poller cannot revalidate on ret
   assert.equal(reads, 0);
 });
 
-test("W14 malformed data, zoom fit and measured reduced motion", async (t) => {
+test("W14 malformed data and measured reduced motion", async (t) => {
   const h = await open(t),
     { page } = h;
   h.setMode("malformed");
@@ -415,21 +361,11 @@ test("W14 malformed data, zoom fit and measured reduced motion", async (t) => {
   h.setMode("ok");
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await page.waitForSelector(".rel-node");
-  await page.locator("#networkZoomIn").click();
-  assert.match(await page.locator("#networkScene").getAttribute("transform"), /scale\(1.2\)/);
-  await page.locator("#networkFit").click();
-  assert.match(await page.locator("#networkScene").getAttribute("transform"), /scale\(1\)/);
-  const dragged = page.locator('#networkCanvas [data-node="party:demo-lender"]');
-  const before = await dragged.getAttribute("transform");
-  await dragLender(page);
-  assert.notEqual(await dragged.getAttribute("transform"), before);
-  assert.equal(await page.locator(PANE).count(), 0, "a drag never selects");
-  const animated = () => page.locator("#networkCanvas").evaluate((root) => [...root.querySelectorAll("*")].filter((n) => getComputedStyle(n).animationName !== "none").length);
-  assert.equal(await animated(), 0);
   await page.emulateMedia({ reducedMotion: "reduce" });
-  assert.equal(await animated(), 0);
-  assert.equal(await page.locator(".rel-node-card").first().evaluate((n) => getComputedStyle(n).transitionDuration), "0s");
-  assert.equal(await page.locator(".rel-node").count(), PEOPLE_ON_MAP);
+  assert.equal(await page.locator(".rel-card").first().evaluate((n) => getComputedStyle(n).transitionDuration), "0s");
+  assert.equal(await page.locator(lensCards).count(), LENS_CARDS);
+  await page.locator(".rel-node").first().click();
+  assert.equal(await page.locator(".rel-lens-focus").evaluate((node) => node.getAnimations().length), 0);
   assert.deepEqual(h.errors, []);
 });
 
@@ -454,7 +390,7 @@ test("R2 relationship URL filters survive boot and intentional reset survives ta
   await page.waitForSelector(".rel-node");
   await filters(page);
   assert.equal(await page.locator("#networkTerritory").inputValue(), "");
-  assert.equal(await page.locator(".rel-node").count(), PEOPLE_ON_MAP);
+  assert.equal(await page.locator(lensCards).count(), LENS_CARDS);
   assert.deepEqual(h.errors, []);
 });
 
@@ -479,8 +415,7 @@ for (const failure of ["auth", "expiry"])
     assert.equal(await page.locator(PANE).count(), 0);
     assert.equal(await page.locator("#networkNodes [data-node], #networkCanvas [data-node]").count(), 0);
     assert.equal(await page.locator("#networkSummary").textContent(), "");
-    assert.equal(await page.locator("#networkMore").isVisible(), false);
-    for (const id of ["networkZoomIn", "networkCentre", "networkPaneToggle"])
+    for (const id of ["networkCentre", "networkPaneToggle"])
       assert.equal(await page.locator(`#${id}`).isDisabled(), true, `${id} waits for records`);
     await filters(page);
     assert.equal(await page.locator("#networkTerritory option").count(), 1);
@@ -612,53 +547,10 @@ test("R7 malformed optional field is rejected without poisoning retained snapsho
   await page.locator("#networkReset").click();
   await closeMenu(page);
   await page.setViewportSize({ width: 1000, height: 900 });
-  await page.locator("#networkZoomIn").click();
+  await expect(page.locator(".rel-lens")).toBeVisible();
   assert.deepEqual(h.errors, []);
-  assert.equal(await page.locator(".rel-node").count(), PEOPLE_ON_MAP);
+  assert.equal(await page.locator(lensCards).count(), LENS_CARDS);
   assert.equal(await page.locator("#networkUpdated").isVisible(), true);
-});
-
-test("W14 drag stays pending during graph resizing and uses the settled center", async (t) => {
-  const browser = await chromium.launch();
-  let dragging;
-  // Drain input before closing its page, including on assertion failure.
-  t.after(async () => {
-    try { await dragging; } finally { await browser.close(); }
-  });
-  const page = await browser.newPage();
-  await page.clock.install({ time: new Date() });
-  await componentDocument(page, 'http://localhost', {html: `
-    <style>
-      #canvas { width: 820px; transition: width 2s linear; }
-      svg { display: block; width: 100%; height: 200px; }
-    </style>
-    <div id="canvas"><svg viewBox="0 0 820 200">
-      <g id="networkScene" transform="translate(0 0)">
-        <rect data-node="party:demo-lender" x="300" y="50" width="100" height="100" />
-      </g>
-    </svg></div>
-  `});
-  await page.evaluate(() => {
-    window.dragInputs = [];
-    document.querySelector('[data-node="party:demo-lender"]').addEventListener("pointerdown", event => {
-      window.dragInputs.push({ x: event.clientX, y: event.clientY, width: document.querySelector("#canvas").getBoundingClientRect().width });
-    });
-    document.querySelector("#canvas").getBoundingClientRect();
-    document.querySelector("#canvas").style.width = "320px";
-  });
-  await page.waitForFunction(() => document.getAnimations().some(animation => animation.playState === "running"));
-  let completed = false;
-  dragging = dragLender(page).then(() => { completed = true; });
-  await delay(150);
-  assert.equal(completed, false, "drag must stay pending while the target is moving");
-  assert.deepEqual(await page.evaluate(() => window.dragInputs), [], "no input before geometry settles");
-  await dragging;
-  const box = await page.locator('[data-node="party:demo-lender"]').boundingBox();
-  const inputs = await page.evaluate(() => window.dragInputs);
-  assert.equal(inputs.length, 1);
-  assert.equal(inputs[0].width, 320, "measure only after the resize finishes");
-  assert.ok(Math.abs(inputs[0].x - (box.x + box.width / 2)) <= 1);
-  assert.ok(Math.abs(inputs[0].y - (box.y + box.height / 2)) <= 1);
 });
 
 for (const width of [1440, 390])
@@ -666,23 +558,18 @@ for (const width of [1440, 390])
     const { page, setMode } = await open(t, width);
     setMode("labels");
     await page.goto("http://localhost/relationships?mode=live");
-    // The map first draws a grid, then replaces it with the layered layout; measure the final drawing.
-    await page.waitForSelector(width === 390 ? "#networkNodes [data-node]" : '#networkCanvas svg[data-layout="layered"] .rel-node');
+    await page.waitForSelector(width === 390 ? "#networkNodes [data-node]" : ".rel-lens-focus");
     assert.doesNotMatch(await page.locator("#networkNodes").textContent(), /"value"/);
     assert.match(await page.locator("#networkNodes").textContent(), /Demo Dental Relocation/);
-    const overflow = await page.locator(".rel-node").evaluateAll(nodes => nodes.flatMap(n => {
-      const box = n.querySelector(".rel-node-card").getBoundingClientRect();
-      return [...n.querySelectorAll("foreignObject")].filter(text => {
-        const r = text.getBoundingClientRect();
-        return r.left < box.left - 1 || r.right > box.right + 1 || r.bottom > box.bottom + 1;
-      }).map(text => text.textContent);
-    }));
+    const names = page.locator(width === 390 ? "#networkNodes .rel-row-name" : ".rel-card-name");
+    const overflow = await names.evaluateAll(nodes => nodes.filter(name => {
+      const card = name.closest("button").getBoundingClientRect();
+      const box = name.getBoundingClientRect();
+      return box.left < card.left - 1 || box.right > card.right + 1 || box.bottom > card.bottom + 1;
+    }).map((name) => name.textContent));
     assert.deepEqual(overflow, []);
-    const font = await page.locator(width === 390 ? "#networkNodes .rel-row-name" : ".rel-node").first().evaluate(n => {
-      if (!n.ownerSVGElement) return parseFloat(getComputedStyle(n).fontSize);
-      return parseFloat(getComputedStyle(n.querySelector(".rel-node-name")).fontSize) * n.ownerSVGElement.getScreenCTM().a;
-    });
-    assert.ok(font >= 12, `rendered record name ${font}px`);
+    const font = await names.first().evaluate(n => parseFloat(getComputedStyle(n).fontSize));
+    assert.ok(font >= 14, `rendered record name ${font}px`);
   });
 
 test("Relationships live boot loads its selected adapter without the fixture adapter", async (t) => {
@@ -755,12 +642,11 @@ test("H05 dates identify the recorded relationship without inventing a meeting",
 test("H05 Relationships renders route names as literal text", async (t) => {
   const { page, errors, setMode } = await open(t);
   setMode("route-text");
-  await page.goto("http://localhost/relationships?mode=live");
-  const graphName = page.locator("#networkCanvas .rel-node-name").filter({ hasText: "Demo <em>Lending</em> & Partners" });
+  await page.goto("http://localhost/relationships?mode=live&node=party:demo-lender");
+  const graphName = page.locator("#networkCanvas .rel-card-name").filter({ hasText: "Demo <em>Lending</em> & Partners" });
   await graphName.waitFor();
   assert.equal((await graphName.textContent()).trim(), "Demo <em>Lending</em> & Partners");
   assert.equal(await graphName.locator("em").count(), 0);
-  assert.equal(await graphName.evaluate(node => node.closest("foreignObject").namespaceURI), "http://www.w3.org/2000/svg");
   await page.locator("#referralsTab").click();
   const route = page.locator("#networkIntroductions .v2-row-title");
   assert.equal(await route.innerText(), "Demo <em>Lending</em> & Partners → Demo Dental Expansion");
@@ -799,7 +685,7 @@ for (const view of ["map", "list"]) for (const [refresh, removed, expected] of [
   const { page, setMode } = await open(t);
   const scope = view === "map" ? "#networkCanvas" : "#networkNodes";
   await page.goto(`http://localhost/relationships?mode=live&view=${view}`);
-  if (view === "map") await page.waitForSelector('#networkCanvas svg[data-layout="layered"] [data-node="party:demo-build"]');
+  if (view === "map") await page.waitForSelector('#networkCanvas .rel-lens [data-node="party:demo-build"]');
   const opener = page.locator(`${scope} [data-node="party:demo-build"]`);
   await opener.focus();
   const before = await nodeIds(page, scope);
@@ -844,7 +730,7 @@ test("Centered on finds any record and puts it at the centre of the map", async 
   await page.keyboard.press("Enter");
   assert.equal(await page.locator("#networkCentreName").innerText(), "Demo Healthcare Lending");
   assert.equal(new URL(page.url()).searchParams.get("node"), "party:demo-lender");
-  assert.equal(await page.locator("#networkCanvas .rel-node.is-selected").getAttribute("data-node"), "party:demo-lender");
+  assert.equal(await page.locator("#networkCanvas .rel-lens-focus.is-selected").getAttribute("data-node"), "party:demo-lender");
   assert.equal(await page.locator("#relationshipTitle").innerText(), "Demo Healthcare Lending");
   assert.equal(await page.locator("#networkCentre").evaluate(node => node === document.activeElement), true);
   await page.locator("#networkCentre").click();

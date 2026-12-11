@@ -236,9 +236,9 @@ function partyRow(row) {
     // Each of these prints ONLY when the producer sent one. A null never
     // reaches a line of its own, and the word "null" is never rendered.
     facts: Object.freeze([
+      row.org_name === null ? null : { label: "Organization", value: row.org_name },
       row.city === null ? null : { label: "City", value: row.city },
       row.specialty === null ? null : { label: "Specialty", value: row.specialty },
-      row.org_name === null ? null : { label: "Organization", value: row.org_name },
     ].filter(Boolean)),
     refs: refChips([row.ref]),
     retired: row.merged === true,

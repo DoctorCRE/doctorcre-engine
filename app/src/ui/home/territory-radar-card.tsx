@@ -68,7 +68,7 @@ function RadarBody({ snapshot }: { snapshot: RadarSnapshot }) {
       </p>
       {counts.stories === 0 ? (
         <>
-          <p className="home-read-message">Quiet week — no new development signals in this week's window</p>
+          <p className="home-read-message">Quiet week — no new signals</p>
           <a className="v2-btn v2-btn--quiet home-radar-link" href={`${RADAR_APP_PATH}?view=all`}>
             Browse All Signals
           </a>

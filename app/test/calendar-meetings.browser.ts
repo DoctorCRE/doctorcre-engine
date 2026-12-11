@@ -434,7 +434,9 @@ test("A meeting both partners attend shows once, sync notes stay quiet, and Refr
   await expect(joint.locator(".cal-entry-for")).toHaveText("Deals Example lease, Example expansion");
   await expect(joint.getByRole("link", { name: "Example lease" })).toHaveAttribute("href", "/deals?deal=qa-deal-1");
   await expect(joint.getByRole("link", { name: "Example expansion" })).toHaveAttribute("href", "/deals?deal=qa-deal-2");
-  await expect(page.locator('.cal-chip[data-entry="meeting:0123456789abcdef"]')).toHaveAttribute("data-past", "true");
+  const past = page.locator('.cal-chip[data-entry="meeting:0123456789abcdef"]');
+  await expect(past).toHaveAttribute("data-past", "true");
+  await expect(past).toHaveCSS("box-shadow", /0px 0px 0px 1px inset/);
 });
 
 test("November meetings show Central standard time, all-day meetings say so, and a failed refresh keeps them", async (t) => {

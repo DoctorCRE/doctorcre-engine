@@ -159,6 +159,11 @@
 .invoice-tabs { gap: 2px; padding: 2px; border-radius: var(--radius-2); background-color: var(--fill); }
 .invoice-tabs > .v2-tab { border-radius: var(--radius-1); }
 .invoice-tabs > .v2-tab[aria-pressed="true"] { background-color: var(--bg-thumb); }
+@media (min-width: 761px) and (pointer: fine) {
+  .invoice-scope .v2-tab { min-block-size: 24px; line-height: var(--leading-body); border-radius: var(--radius-1); }
+  .invoice-scope .v2-tab[aria-pressed="true"] { background-color: var(--bg-thumb); }
+  .invoice-header-actions > .invoice-tabs > .v2-tab { padding-inline: var(--space-2); }
+}
 @media (min-width: 761px) and (pointer: fine), (min-width: 1024px) {
   .invoices-page:has(#invoicePaneHost > #invoiceDetail.v2-pane:not(.v2-sheet)) #invoiceCount {
     margin-inline-end: calc(var(--space-5) - var(--space-4) + 400px);
@@ -310,16 +315,16 @@
 }
 
 @media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
-  /* The sheet fills the screen above the tab bar; its status line keeps 8px of air above the bar. */
   .invoices-page #appLayout > #appSheet:has(.invoice-controls) {
     min-block-size: calc(100dvh - var(--layout-bottom));
-    grid-template-rows: 52px auto minmax(0, 1fr) 32px;
+    grid-template-rows: 52px auto minmax(0, 1fr) auto;
   }
-  .invoices-page #appStatusLine { padding-block-end: var(--space-2); }
+  .invoices-page #appStatusLine { padding-block: var(--space-3) var(--space-2); }
   .invoices-page #appShell .app-shell-tools { flex-direction: row; }
   /* The status tabs belong under the summary on a phone; until the script moves them they would widen the header past the screen. */
   .invoice-header-actions > .invoice-tabs { display: none; }
-  .invoices-page #appSheet .app-layout-tabbar { flex-wrap: wrap; row-gap: 0; min-block-size: 44px; padding-inline: var(--space-4); }
+  /* The scope's 2px frame overhangs its 44px slot. */
+  .invoices-page #appSheet .app-layout-tabbar { flex-wrap: wrap; row-gap: calc(var(--space-2) + 2px); min-block-size: 44px; padding-inline: var(--space-4); }
   /* Local and National accounts take their own line, so the owner and count keep the full width below. */
   .invoices-page #appTabsSlot { flex-basis: 100%; padding-block: 0; }
   #invoicePaneToggle { display: none; }
@@ -331,8 +336,8 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
-    gap: 2px var(--space-2);
-    padding-block: 0 2px;
+    gap: var(--space-2);
+    padding-block: 0;
   }
   #invoiceOwner { grid-row: 1; grid-column: 1; justify-self: start; flex-wrap: nowrap; }
   #invoiceCount { grid-row: 1; grid-column: 2; }
@@ -353,7 +358,7 @@
   .invoice-ledger { display: block; }
   .invoice-table { overflow: visible; padding-inline: var(--space-1); }
   .invoice-row .v2-row-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
-  .invoice-summary { grid-template-columns: minmax(0, 1fr); row-gap: 0; padding: 2px var(--space-2); }
+  .invoice-summary { grid-template-columns: minmax(0, 1fr); row-gap: 0; padding: var(--space-2) var(--space-4); }
   #invoiceTotals { grid-template-columns: minmax(0, max-content) minmax(min-content, 1fr); align-items: baseline; column-gap: var(--space-2); }
   #invoiceOwedLabel { grid-column: 1 / -1; }
   #invoiceOwed { line-height: 1; }

@@ -459,8 +459,8 @@ body:has(#callModeButton.recording) #selfAvatar::after {
   clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
 }
 .app-shell-phone-title, .app-phone-navigation { display: none; }
-/* A directory row rings its rounded container, so the shell's ring skips the row link instead of adding a square one. */
-.app-shell-header :focus-visible, .app-phone-navigation :focus-visible, .app-layout :is(button, a):not(.v2-row, .v2-day, .v2-menu-item, .v2-card, .record-row):focus-visible {
+/* Directory rows and tiles draw their own focus rings. */
+.app-shell-header :focus-visible, .app-phone-navigation :focus-visible, .app-layout :is(button, a):not(.v2-row, .v2-day, .v2-menu-item, .v2-card, .record-row, .vendor-tile):focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
@@ -651,7 +651,7 @@ body.has-app-layout:has(.toast) .receipt-dock { display: none; }
   .app-shell-header > :is(.app-shell-brand-row, .app-shell-navigation) { display: none; }
   .app-shell-tools, .app-shell-account {
     position: fixed;
-    inset: 4px 48px auto auto;
+    inset: calc((var(--mobile-topbar-height) - 44px) / 2) 48px auto auto;
     display: flex;
     flex-direction: row;
     align-items: center;
@@ -665,7 +665,7 @@ body.has-app-layout:has(.toast) .receipt-dock { display: none; }
     padding: 0;
   }
   .app-shell-header :is(.app-shell-search-label, kbd, .app-shell-account-name, .app-shell-avatar > svg) { display: none; }
-  .app-shell-account-menu { --menu-rise: -4px; inset: 52px var(--space-2) auto auto; inline-size: min(260px, calc(100vw - var(--space-4))); }
+  .app-shell-account-menu { --menu-rise: -4px; inset: var(--mobile-topbar-height) var(--space-2) auto auto; inline-size: min(260px, calc(100vw - var(--space-4))); }
   .app-phone-navigation {
     display: grid;
     grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -734,6 +734,7 @@ body.has-app-layout:has(.toast) .receipt-dock { display: none; }
   body:is(.dealroom-page:not(.workspace-open), .leads-body) :is(#addDealOpen, #addLead) {
     position: fixed; inset: 4px 48px auto auto; z-index: var(--z-sticky);
     inline-size: 44px; min-block-size: 44px; padding: 0; justify-content: center; font-size: 0;
+    background-color: transparent; color: var(--fg-2);
   }
   body:is(.dealroom-page:not(.workspace-open), .leads-body) .app-shell-tools { inset-inline-end: 92px; }
   body:is(:has(.doc-chat-page), :has(#appActionsSlot [data-primary-add]:not([hidden]))) #appTopbar { --topbar-reserve: 92px; }

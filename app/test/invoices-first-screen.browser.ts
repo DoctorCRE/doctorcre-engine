@@ -141,6 +141,12 @@ for (const [width, height, partial] of [
     const report = JSON.stringify(layout);
     assert.equal(layout.topbar.height, 48, report);
     assert.equal(layout.command.height, 40, report);
+    if (width === 1440) {
+      const heights = await page
+        .locator("#invoiceOwner, #invoiceSearch")
+        .evaluateAll((controls) => controls.map((control) => control.getBoundingClientRect().height));
+      assert.deepEqual(heights, [28, 28], "owner scope and search share the same height");
+    }
     assert.equal(layout.stamp.height, 24, report);
     assert.equal(layout.pageOverflow, 0, report);
     assert.equal(layout.pageScroll, 0, report);
@@ -241,7 +247,7 @@ test("The invoice total counts unpaid invoices and marks overdue ones", async (t
   const { browser, page } = await openInvoices(1280, 800, { tracker });
   t.after(() => browser.close());
   const caption = page.locator("#invoiceUnpaid");
-  assert.match((await caption.textContent()) ?? "", /^4 unpaid · 3 overdue$/);
+  assert.match((await caption.textContent()) ?? "", /^4 unpaid \(3 overdue\)$/);
   const overdue = caption.locator(".invoice-overdue");
   assert.equal(
     await overdue.evaluate((node) => {
@@ -300,12 +306,27 @@ test("Invoices at 390x844 puts a two-by-two aging grid above the tabs and opens 
   const { browser, page } = await openInvoices(390, 844);
   t.after(() => browser.close());
   await capture(page, "invoices-390x844");
+  const [label, aging, search, owner] = await Promise.all(
+    ["#invoiceOwedLabel", "#invoiceAging", "#invoiceSearch", "#invoiceOwner"].map((id) =>
+      page.locator(id).boundingBox(),
+    ),
+  );
+  assert.ok(label && aging && search && owner);
+  assert.deepEqual([label.x, aging.x, search.x], [16, 16, 16]);
+  assert.ok(search.y - owner.y - owner.height >= 8);
   const layout = await measure(page);
   assert.equal(layout.pageOverflow, 0);
   assert.equal(new Set(layout.segments.map(({ box }) => box.y)).size, 2);
   assert.ok(layout.segments.every(({ box }) => box.height >= 44));
   const tabs = await page.locator("#invoiceTabs").boundingBox();
   assert.ok(tabs && layout.strip.bottom <= tabs.y && tabs.y + tabs.height <= layout.firstRow.top);
+  await page.evaluate(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "instant" }));
+  const refresh = await page.locator("#appSyncRefresh").boundingBox();
+  const menu = await page.getByRole("navigation", { name: "Phone navigation" }).boundingBox();
+  assert.ok(
+    refresh && menu && refresh.height >= 44 && refresh.y + refresh.height <= menu.y - 7,
+    JSON.stringify({ refresh, menu }),
+  );
   await page.locator("[data-invoice]").first().click();
   const sheet = page.locator("#invoiceDetail:modal");
   assert.equal(await sheet.isVisible(), true);
@@ -340,6 +361,19 @@ test("Invoices separates Local and National accounts beside the title, as on Dea
   const national = page.locator('#invoiceScope [data-scope="national"]');
   assert.equal(await local.getAttribute("aria-pressed"), "true", "Local is the default, as on Deals");
   assert.equal(await page.locator("#appTopbar #invoiceScope").count(), 1);
+  const sizing = await page.locator("#invoiceScope, #invoiceTabs").evaluateAll((tracks) =>
+    tracks.map((track) => ({
+      track: track.getBoundingClientRect().height,
+      segments: [...track.children].map((tab) => tab.getBoundingClientRect().height),
+      selectedFill: getComputedStyle(track.querySelector('[aria-pressed="true"]') ?? track).backgroundColor,
+    })),
+  );
+  assert.equal(sizing.length, 2);
+  for (const track of sizing) {
+    assert.equal(track.track, 28, JSON.stringify(sizing));
+    assert.ok(track.segments.every((height) => height === 24));
+    assert.equal(track.selectedFill, sizing[0]?.selectedFill);
+  }
   const names = () =>
     rows.evaluateAll((nodes) => nodes.map((node) => node.querySelector(".v2-row-title")?.textContent));
   const localNames = await names();
@@ -359,7 +393,7 @@ test("Invoices with no national accounts says so plainly", async (t) => {
   const { browser, page } = await openInvoices(1440, 900, { path: "&view=national" });
   t.after(() => browser.close());
   assert.equal(await page.locator('#invoiceScope [data-scope="national"]').getAttribute("aria-pressed"), "true");
-  assert.equal(await page.locator("#invoiceRows").textContent(), "No national account invoices yet");
+  assert.equal(await page.locator("#invoiceRows").textContent(), "No national invoices");
 });
 
 for (const theme of ["light", "dark"] as const)

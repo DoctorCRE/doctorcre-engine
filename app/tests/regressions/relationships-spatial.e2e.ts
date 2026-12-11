@@ -70,39 +70,38 @@ test("Relationships keeps freshness and Refresh in the status line", spatial, as
   expect(line).toEqual({ stampOutsideMain: true, refreshShown: true, refreshOutsideMain: true });
 });
 
-test(
-  "More connections reveals connected clusters and focuses the first added record",
-  spatial,
-  async ({ app, browser }) => {
-    if (await isPhone(browser)) return;
-    await serve(browser, fullNetwork);
-    await open(app, browser);
-    const nodes = () =>
-      browser.evaluate(() =>
-        [...document.querySelectorAll("#networkCanvas .rel-node[data-node]")].map((node) =>
-          node.getAttribute("data-node"),
-        ),
-      );
-    const before = await nodes();
-    expect(before).toHaveLength(12);
-    const more = browser.locator("#networkMore");
-    await more.focus();
-    await browser.keyboard.press("Enter");
-    const after = await nodes();
-    // Deals stay off the people map, so a page can end on a record whose only link waits on the next page.
-    expect(after.length).toBeGreaterThan(12);
-    expect(after.length).toBeLessThanOrEqual(24);
-    expect(after.slice(0, 12)).toEqual(before);
-    const active = await browser.evaluate(() => document.activeElement?.getAttribute("data-node") ?? null);
-    expect(active).toBe(after[12] ?? "");
-    const shown = () => browser.evaluate(() => !document.querySelector<HTMLElement>("#networkMore")?.hidden);
-    for (let page = 24; page < 90 && (await shown()); page += 12) await more.click();
-    await expect(more).toBeHidden();
-    const drawn = await nodes();
-    expect(drawn.length).toBeGreaterThan(24);
-    expect(drawn.some((id) => id?.startsWith("deal:"))).toBe(false);
-  },
-);
+test("Show N more reveals the rest of a side and focuses the first added card", spatial, async ({ app, browser }) => {
+  if (await isPhone(browser)) return;
+  const uuid = (index: number) => `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`;
+  await serve(browser, {
+    ...fullNetwork,
+    edges: [2, 3, 5, 6, 7, 8, 10, 11, 12].map((index) => ({
+      id: `example-hub-${index}`,
+      from: `party:${uuid(index)}`,
+      to: lenderId,
+      kind: "introduced",
+      via: null,
+      when: null,
+    })),
+    suggestions: [],
+  });
+  await open(app, browser);
+  const nodes = () =>
+    browser.evaluate(() =>
+      [...document.querySelectorAll('[data-side="in"] .rel-node')].map((node) => node.getAttribute("data-node")),
+    );
+  const before = await nodes();
+  expect(before).toHaveLength(6);
+  const more = browser.locator('[data-side="in"] .rel-lens-more');
+  await expect(more).toHaveText("Show 3 more");
+  await more.focus();
+  await browser.keyboard.press("Enter");
+  const after = await nodes();
+  expect(after).toHaveLength(9);
+  expect(after.slice(0, 6)).toEqual(before);
+  expect(await browser.evaluate(() => document.activeElement?.getAttribute("data-node") ?? null)).toBe(after[6] ?? "");
+  await expect(more).toBeHidden();
+});
 
 for (const [state, network] of states)
   test(
@@ -225,7 +224,7 @@ for (const [theme, assist] of [
       await check("the outage notice");
       const marks = ["chosen row", "chosen segment", "chosen tab", "field edge", "focus ring"];
       expect([...new Set(measured)].sort(), "every open control was measured").toEqual(
-        (phone ? marks : [...marks, "link", "node ring"]).sort(),
+        (phone ? marks : [...marks, "link"]).sort(),
       );
     },
   );
@@ -254,6 +253,7 @@ test("R1 Relationships reads top to bottom on a phone and a small touch screen",
     );
     await browser.locator("#networkFilter").click();
     await expect(browser.locator("#networkTerritory")).toBeVisible();
+    await settled(browser);
     const menu = await targets(browser, ".rel-filter-menu");
     if (touch) expect(menu.small, `${size} filter controls under 44×44`).toEqual([]);
     expect(menu.measured, size).toEqual(expect.arrayContaining(["Name or practice", "Clear filters"]));
@@ -296,9 +296,16 @@ function surfaceFit(browser: Browser) {
     const round = (value: number) => Math.round(value * 10) / 10;
     const shown = (node: Element | null): node is Element => Boolean(node?.checkVisibility());
     const views = ["map", "list", "referrals"].filter((name) => shown(document.getElementById(`${name}View`)));
-    const scrollers = ["#mapView", "#listView", "#referralsView", "#networkDetail .v2-pane-body"]
-      .map((selector) => [selector, document.querySelector(selector)] as const)
-      .filter((entry): entry is readonly [string, Element] => shown(entry[1]));
+    const scrollers = [
+      "#mapView",
+      "#listView",
+      "#referralsView",
+      "#networkDetail .v2-pane-body",
+      "#networkCanvas .rel-lens-list",
+      ".rel-camp > ul",
+    ].flatMap((selector) =>
+      [...document.querySelectorAll(selector)].filter(shown).map((node) => [selector, node] as const),
+    );
     const band = document.querySelector(".app-layout-tabbar")?.getBoundingClientRect() ?? new DOMRect();
     const well = document.getElementById("mapView")?.getBoundingClientRect();
     const legend = document.getElementById("networkLegend")?.getBoundingClientRect();
@@ -406,17 +413,12 @@ function relationshipContrast(browser: Browser) {
     /** Focuses each control as a keyboard would; its ring must show and clear 3:1. */
     const focusRings = () => {
       const before = document.activeElement;
-      const rings = pick("button, a[href], input, select, textarea, summary, .rel-node")
+      const rings = pick("button, a[href], input, select, textarea, summary")
         .filter((node) => !node.matches(":disabled"))
         .map((node): Mark => {
           if (!(node instanceof HTMLElement || node instanceof SVGElement)) return ["focus ring", node, 0];
           node.focus({ preventScroll: true });
           node.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
-          if (node.matches(".rel-node")) {
-            const card = node.querySelector("rect");
-            const stroke = card ? getComputedStyle(card).stroke : "transparent";
-            return ["node ring", node, node.matches(":focus-visible") ? inside(node, stroke) : 0];
-          }
           const style = getComputedStyle(node);
           const width = Number.parseFloat(style.outlineWidth);
           const reach = width + Number.parseFloat(style.outlineOffset);
@@ -437,8 +439,6 @@ function relationshipContrast(browser: Browser) {
         (node) =>
           !node.closest(".sr-only, [aria-hidden='true'], :disabled, option") &&
           node.getBoundingClientRect().width > 1 &&
-          // A record the selection set back is a dimmed backdrop, not text to read.
-          !node.closest("svg[data-focused] .rel-node:not(.is-near)") &&
           [...node.childNodes].some((child) => child.nodeType === Node.TEXT_NODE && child.textContent?.trim()),
       )
       .map((node) => ({ node, value: ratio(channels(getComputedStyle(node).color), backdrop(node)) }))
@@ -464,7 +464,6 @@ function relationshipContrast(browser: Browser) {
           ),
         ],
       ),
-      // Links and the legend's line samples are what the map says; a dimmed link is set back on purpose.
       ...pick("svg:not([data-focused]) .rel-edge, .rel-legend .rel-line").map((node): Mark => {
         const style = getComputedStyle(node);
         const color = channels(style.stroke);

@@ -248,8 +248,18 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     $("leadDetail").close();
     closingSilently = false;
   };
+  const settleBoard = () => {
+    const root = doc.documentElement;
+    if (root.dataset.motion === "reduced" || win.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    const style = win.getComputedStyle(root);
+    doc.querySelector(".lead-main")?.animate?.([{ opacity: .72 }, { opacity: 1 }], {
+      duration: parseFloat(style.getPropertyValue("--duration-panel")),
+      easing: style.getPropertyValue("--ease-move").trim(),
+    });
+  };
   const openDetailDialog = mode => {
     const dialog = $("leadDetail");
+    const wasClosed = !dialog.open;
     detailMode = mode;
     dialog.dataset.view = mode;
     doc.body.dataset.leadView = mode;
@@ -268,6 +278,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
         // show() would pull focus into the docked pane; the lead's own reader moves focus only when asked.
         const keep = doc.activeElement;
         dialog.show();
+        if (wasClosed && mode !== "page") settleBoard();
         if (keep instanceof win.HTMLElement && keep !== doc.body) keep.focus({ preventScroll: true });
         else if (dialog.contains(doc.activeElement)) doc.activeElement.blur();
       }
@@ -417,7 +428,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
   const badge = (label, status, id) => el("span", { "class": "v2-tag lead-badge", "data-status": status ?? null, "id": id ?? null },
     status ? el("span", { "class": "v2-status-glyph", "aria-hidden": "true" }) : "", label);
   // A state, not an action: an outlined tag that never reads as the filled Claim button.
-  const unclaimedTag = id => el("span", { "class": "v2-tag lead-unclaimed", "id": id ?? null }, "Unclaimed");
+  const unclaimedTag = id => el("span", { "class": "v2-tag lead-unclaimed", "id": id ?? null, "title": "Unclaimed" }, "Unclaimed");
   // One tag at most: a late follow-up outranks a new inquiry, which outranks new mail.
   function leadStatus(lead, id) {
     if (followUp(lead)?.days_overdue > 0) return badge("Follow-up late", "danger", id);
@@ -1298,7 +1309,6 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
         noteHistory,
       ) : "",
       !dealsSaveToEngine(doc) && detail.prospect_client_id && detail.prospect_engagement_status === "inactive" ? el("form", { "id": "activateProspect" },
-        el("p", null, "Mark active to return this prospect to the deal board."),
         el("label", null, "Reason", el("input", { "name": "reason", "maxlength": "1000", "required": "" })),
         el("button", { "type": "submit" }, "Mark active"),
       ) : "",
@@ -1913,6 +1923,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     if (id === "leadDetail" && switchingDialog) return;
     if (id === "stageDialog") { ++state.reviewEpoch; state.reviewTarget = null; state.proposal = null; }
     else {
+      if (detailMode !== "page" && $("leadDetail").classList.contains("v2-pane")) settleBoard();
       retireLeadDetail();
       $("leadPaneToggle").setAttribute("aria-pressed", "false");
     }

@@ -1,32 +1,74 @@
 import assert from "node:assert/strict";
+import { mkdir } from "node:fs/promises";
 import test, { type TestContext } from "node:test";
+import { expect } from "@playwright/test";
 import type { Page } from "playwright";
 import { relationshipNetworkFixture } from "../js/relationship-network-fixture.js";
 import { chromium } from "./browser-harness.mjs";
 import { ownedServer } from "./fixture-probe.ts";
 
-// The synthetic fixture, plus the referring lender introducing the builder who later worked the relocation.
+const shots = "out/test-artifacts/relationships-hybrid";
+
 function teamNetwork(now: string) {
   const network = relationshipNetworkFixture(now);
-  network.edges.push({
-    id: "demo-lender-builder",
-    from: "party:demo-lender",
-    to: "party:demo-build",
-    kind: "introduced",
-    summary: "Introduced the builder for the relocation.",
-    detail: "Introduced the builder for the relocation.",
+  const template = network.nodes[0];
+  if (!template) throw Error("Missing fixture vendor");
+  const lender = "party:demo-lender";
+  const client = "party:demo-client";
+  const builder = "party:demo-build";
+  const ownerSeat = "party:demo-counsel";
+  const clientSeat = "party:demo-adviser";
+  const won = "deal:demo-won";
+  const open = "deal:demo-open";
+  network.nodes.push(
+    { ...template, id: ownerSeat, record_id: "demo-counsel", name: "Demo Lease Counsel" },
+    { ...template, id: clientSeat, record_id: "demo-adviser", name: "Demo Practice Adviser" },
+  );
+  const link = (id: string, from: string, to: string, kind: string, summary = "") => ({
+    id,
+    from,
+    to,
+    kind,
+    summary,
+    detail: summary,
     via: null,
     when: "2026-10-02T15:00:00Z",
   });
+  network.edges.push(
+    link("demo-lender-builder", lender, builder, "introduced"),
+    link("demo-counsel-won", ownerSeat, won, "worked", "Legal counsel"),
+    link("demo-adviser-won", clientSeat, won, "worked", "Practice adviser"),
+    link("demo-client-adviser", client, clientSeat, "knows"),
+    link("demo-builder-counsel", builder, ownerSeat, "knows"),
+    link("demo-counsel-adviser", ownerSeat, clientSeat, "knows"),
+    link("demo-builder-adviser", builder, clientSeat, "works_with"),
+    link("demo-builder-open", builder, open, "worked"),
+    link("demo-counsel-open", ownerSeat, open, "worked"),
+  );
   return network;
 }
 
-async function openRelationships(t: TestContext, view = "") {
+async function openRelationships(
+  t: TestContext,
+  view = "",
+  width = 1440,
+  height = 900,
+  theme: "light" | "dark" = "light",
+) {
   const server = await ownedServer();
   t.after(() => server.stop());
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
+  const page = await browser.newPage({
+    viewport: { width, height },
+    colorScheme: theme,
+    reducedMotion: "reduce",
+    hasTouch: width < 761,
+  });
+  await page.addInitScript(
+    (theme) => localStorage.setItem("doctorcre.visual-preferences", JSON.stringify({ theme })),
+    theme,
+  );
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   t.after(() => assert.deepEqual(errors, [], "the page raised no errors"));
@@ -48,85 +90,112 @@ async function openRelationships(t: TestContext, view = "") {
   return page;
 }
 
-/** Each drawn card as its record and the top-left corner the map placed it at. */
 const cards = (page: Page) =>
-  page.locator("#networkCanvas g[data-node]").evaluateAll((nodes) =>
-    nodes.map((node) => {
-      const [x, y] = (node.getAttribute("transform")?.match(/-?[\d.]+/g) ?? []).map(Number);
-      return {
-        id: node.getAttribute("data-node") ?? "",
-        kind: node.getAttribute("data-kind"),
-        x: x ?? 0,
-        y: y ?? 0,
-        width: Number(node.querySelector(".rel-node-card")?.getAttribute("width")) + 1,
-      };
-    }),
-  );
-const arrows = (page: Page) =>
-  page
-    .locator("#networkCanvas path.rel-edge[marker-end]")
-    .evaluateAll((paths) =>
-      paths.map((path) => [path.getAttribute("data-edge-from"), path.getAttribute("data-edge-to")]),
-    );
+  page.locator("#networkCanvas .rel-node").evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-node")));
 
-test("Network maps people without deals, and the views read Network and Deal Teams", async (t) => {
+test("Network shows people while Deal Teams groups seats into their sponsor camps", async (t) => {
   const page = await openRelationships(t);
   assert.deepEqual((await page.locator("#networkViews [role=tab]").allTextContents()).slice(0, 2), [
     "Network",
     "Deal Teams",
   ]);
-  const drawn = await cards(page);
-  assert.ok(drawn.length > 1);
-  assert.ok(
-    drawn.every((card) => card.kind !== "deal"),
-    "no deal cards on Network",
-  );
-  assert.ok(
-    await page
-      .locator("#networkCanvas [data-edge-from]")
-      .evaluateAll((paths) =>
-        paths.every(
-          (path) => !`${path.getAttribute("data-edge-from")} ${path.getAttribute("data-edge-to")}`.includes("deal:"),
-        ),
-      ),
-    "no links end on a deal",
-  );
-});
-
-test("Deal Teams centres the client, sets the referring partner beside them and draws the partner's introductions", async (t) => {
-  const page = await openRelationships(t);
+  assert.ok((await cards(page)).every((id) => id?.startsWith("party:")));
   await page.getByRole("tab", { name: "Deal Teams" }).click();
-  await page.locator('#networkCanvas svg[data-layout="team"]').waitFor();
+  await expect(page.locator(".rel-camps")).toHaveAttribute("data-camps", "3");
+  await expect(page.locator("#networkCentreName")).toHaveText("Demo Dental Relocation");
   assert.equal(new URL(page.url()).searchParams.get("view"), "teams");
-  assert.equal(await page.locator("#networkCentre .rel-centre-label").textContent(), "Deal");
-  assert.equal(await page.locator("#networkCentreName").textContent(), "Demo Dental Relocation");
-
-  const drawn = await cards(page);
-  const at = (id: string) => drawn.find((card) => card.id === id);
-  assert.deepEqual(drawn.map((card) => card.id).sort(), ["party:demo-build", "party:demo-client", "party:demo-lender"]);
-  const client = at("party:demo-client");
-  const partner = at("party:demo-lender");
-  const builder = at("party:demo-build");
-  assert.ok(client && partner && builder);
-  const width = Number(
-    (await page.locator('#networkCanvas svg[data-layout="team"]').getAttribute("viewBox"))?.split(" ")[2],
+  assert.deepEqual(await page.locator(".rel-provenance li").allTextContents(), [
+    "Demo Healthcare Lending",
+    "→ referred ",
+    "Demo Coastal Dental",
+    "→ deal owned by ",
+    "Joe",
+    "Closed · Won",
+  ]);
+  const camp = (key: string) => page.locator(`[data-camp="${key}"]`);
+  await expect(camp("referrer").locator(".rel-card--head .v2-tag")).toHaveText("Referrer");
+  await expect(camp("referrer").locator('.rel-card[data-node="party:demo-build"]')).toContainText(
+    "Brought by Demo Healthcare Lending",
   );
-  assert.ok(Math.abs(client.x + client.width / 2 - width / 2) <= 1, "the client sits in the middle");
-  assert.equal(partner.y, client.y, "the partner stands beside the client");
-  assert.ok(partner.x < client.x);
-  assert.ok(builder.y > client.y, "the rest of the team sits below");
-  assert.deepEqual(await arrows(page), [["party:demo-lender", "party:demo-build"]]);
+  await expect(camp("referrer").locator('.rel-card[data-node="party:demo-build"]')).toContainText(
+    "Managed the buildout.",
+  );
+  await expect(camp("owner").locator("h3")).toContainText("Joe's team");
+  await expect(camp("owner").locator(".rel-card .v2-tag")).toHaveText("Legal counsel");
+  await expect(camp("client").locator(".rel-card--head .v2-tag")).toHaveText("Referred client");
+  await expect(camp("client").locator('.rel-card[data-node="party:demo-adviser"]')).toContainText("Client's own");
+  assert.deepEqual((await cards(page)).sort(), [
+    "party:demo-adviser",
+    "party:demo-build",
+    "party:demo-client",
+    "party:demo-counsel",
+    "party:demo-lender",
+  ]);
 });
 
-test("choosing another deal swaps in only its people and the address keeps it", async (t) => {
+test("ties select the other seat and only adjacent camps get bridges", async (t) => {
+  const page = await openRelationships(t, "teams");
+  const bridges = page.locator(".rel-camp-bridges path");
+  const card = (id: string) => page.locator(`.rel-node[data-node="party:demo-${id}"]`);
+  await expect(bridges).toHaveCount(0);
+  await card("build").click();
+  await expect(bridges).toHaveCount(1);
+  await expect(page.locator('.rel-camp-bridges path[data-edge-to="party:demo-adviser"]')).toHaveCount(0);
+  await expect(card("adviser")).toHaveClass(/is-near/);
+  const tie = card("build")
+    .locator("..")
+    .getByRole("button", { name: /Knows Demo Lease Counsel · 1 deal together/ });
+  await tie.click();
+  await expect(card("counsel")).toHaveClass(/is-selected/);
+  await expect(page.locator("#relationshipTitle")).toHaveText("Demo Lease Counsel");
+  await expect(bridges).toHaveCount(2);
+  assert.deepEqual(
+    await bridges.evaluateAll((paths) => paths.map((path) => path.getAttribute("data-edge-to")).sort()),
+    ["party:demo-adviser", "party:demo-build"],
+  );
+});
+
+test("choosing another deal swaps its seats and the address keeps it", async (t) => {
   const page = await openRelationships(t, "teams");
   await page.locator("#networkCentre").click();
   await page
     .locator("#networkCentreChoices")
     .getByRole("button", { name: /Demo Therapy Search/ })
     .click();
-  await page.waitForFunction(() => document.querySelector("#networkCentreName")?.textContent === "Demo Therapy Search");
-  assert.deepEqual((await cards(page)).map((card) => card.id).sort(), ["party:demo-client", "party:demo-therapy"]);
+  await expect(page.locator("#networkCentreName")).toHaveText("Demo Therapy Search");
+  assert.deepEqual((await cards(page)).sort(), ["party:demo-client", "party:demo-therapy"]);
   assert.equal(new URL(page.url()).searchParams.get("deal"), "deal:demo-lost");
-  assert.equal(await page.locator("#networkSummary").textContent(), "2 people on Demo Therapy Search");
+  await expect(page.locator("#networkSummary")).toHaveText("2 people on Demo Therapy Search");
 });
+
+for (const theme of ["light", "dark"] as const) {
+  for (const [width, height] of [
+    [1280, 640],
+    [1440, 900],
+    [390, 844],
+  ] as const) {
+    test(`Network and Deal Teams fit at ${width}×${height} in ${theme}`, async (t) => {
+      const page = await openRelationships(t, width === 390 ? "map" : "", width, height, theme);
+      await mkdir(shots, { recursive: true });
+      if (width === 1280) await page.locator(".rel-lens-focus").click();
+      await page.screenshot({ path: `${shots}/network-${width}x${height}-${theme}.png`, animations: "disabled" });
+      await page.getByRole("tab", { name: "Deal Teams" }).click();
+      await expect(page.locator(".rel-camps")).toBeVisible();
+      if (width === 1280) await page.locator('.rel-camp[data-camp="owner"] .rel-node').click();
+      if (width === 390) {
+        await expect(page.locator(".rel-camp-bridges")).toHaveCSS("display", "none");
+        const small = await page.locator(".rel-tie").evaluateAll((buttons) =>
+          buttons
+            .filter((button) => {
+              const box = button.getBoundingClientRect();
+              return box.width < 44 || box.height < 44;
+            })
+            .map((button) => button.textContent),
+        );
+        assert.deepEqual(small, []);
+      }
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await page.screenshot({ path: `${shots}/teams-${width}x${height}-${theme}.png`, animations: "disabled" });
+    });
+  }
+}

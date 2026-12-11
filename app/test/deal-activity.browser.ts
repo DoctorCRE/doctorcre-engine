@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import test from "node:test";
+import { expect } from "@playwright/test";
 import type { Locator, WebSocketRoute } from "playwright";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
@@ -258,16 +259,20 @@ test("deal Activity separates tabs, opens call notes and returns from Overview's
       assert.equal(await panel.getByRole("region", { name: "History from the old system" }).count(), 0);
       assert.equal(await panel.getByText("Check the floor plan", { exact: true }).count(), 0);
       assert.equal(await panel.getByText("Due diligence", { exact: false }).count(), 0);
-      const noteBox = await activity
-        .locator("#activityNoteForm")
-        .evaluate((node) => node.getBoundingClientRect().toJSON());
-      const filters = await activity.locator(".chip-bar").evaluate((node) => node.getBoundingClientRect().toJSON());
-      if (width > 650)
-        assert.ok(
-          noteBox.top < filters.bottom && filters.top < noteBox.bottom,
-          `note box shares the filters' row at ${width}`,
-        );
-      else assert.ok(noteBox.top > filters.bottom, `note box docks under the filters at ${width}`);
+      await expect
+        .poll(
+          () =>
+            activity.evaluate((node, desktop) => {
+              const noteBox = node.querySelector("#activityNoteForm")?.getBoundingClientRect();
+              const filters = node.querySelector(".chip-bar")?.getBoundingClientRect();
+              if (!noteBox?.height || !filters?.height) return false;
+              return desktop
+                ? noteBox.top < filters.bottom && filters.top < noteBox.bottom
+                : noteBox.top > filters.bottom;
+            }, width > 650),
+          { message: `the note box aligns with its filters at ${width}px` },
+        )
+        .toBe(true);
       const titles = () => activity.locator(".activity-row:not([hidden]) .activity-title").allTextContents();
       const categories = ["Emails", "Notes", "Calls and meetings", "Files", "Changes"];
       const chips = activity.getByRole("group", { name: "Activity filter" });
@@ -306,7 +311,7 @@ test("deal Activity separates tabs, opens call notes and returns from Overview's
       // Old imported history waits under its own fold after the partners' changes.
       assert.equal(
         await activity.locator(".activity-imported:not([hidden]) > summary").textContent(),
-        "Imported deal history (1)",
+        "Imported history 1",
       );
       if (width >= 1024) {
         const rails = await activity.evaluate((node) => {
@@ -317,22 +322,38 @@ test("deal Activity separates tabs, opens call notes and returns from Overview's
           const next = row?.querySelector(".v2-row-next");
           const fold = node.querySelector(".activity-imported:not([hidden]) > summary");
           const chevron = fold?.querySelector(".disclosure-chevron");
-          if (!title || !next || !fold || !chevron) throw Error("Missing activity row or imported history fold");
+          const count = fold?.querySelector(".v2-count");
+          if (!title || !next || !fold || !chevron || !count)
+            throw Error("Missing activity row or imported history fold");
           const nextBox = next.getBoundingClientRect();
           const foldStart = fold.getBoundingClientRect().left + parseFloat(getComputedStyle(fold).paddingInlineStart);
           return {
             shown: nextBox.width > 0 && nextBox.height > 0,
-            ends: Math.abs(nextBox.right - chevron.getBoundingClientRect().right),
+            chevronGap: chevron.getBoundingClientRect().left - count.getBoundingClientRect().right,
             starts: Math.abs(title.getBoundingClientRect().left - foldStart),
           };
         });
-        assert.ok(rails.shown && rails.ends <= 0.5 && rails.starts <= 0.5, JSON.stringify(rails));
+        assert.ok(
+          rails.shown && rails.chevronGap >= 0 && rails.chevronGap <= 4.5 && rails.starts <= 0.5,
+          JSON.stringify(rails),
+        );
       }
       assert.equal(
         await activity.locator(".activity-row").count(),
         await activity.locator(".activity-row > button.activity-open").count(),
       );
       if (width === 1440 && theme === "light") {
+        const insets = await panel.evaluate((surface) => {
+          const time = surface.querySelector(".deal-freshness time");
+          const filters = surface.querySelector(".activity-side > .chip-bar");
+          if (!time || !filters) throw Error("Missing Activity toolbar");
+          const box = surface.getBoundingClientRect();
+          return {
+            right: box.right - time.getBoundingClientRect().right,
+            left: filters.getBoundingClientRect().left - box.left,
+          };
+        });
+        assert.ok(Math.abs(insets.right - insets.left) <= 1, JSON.stringify(insets));
         await chips.getByRole("button", { name: "Calls and meetings", exact: true }).click();
         const call = activity.getByRole("button", { name: /Called the landlord/ });
         assert.match((await call.locator("time").textContent()) ?? "", /Nov 15.*9:00 AM/);
@@ -351,10 +372,7 @@ test("deal Activity separates tabs, opens call notes and returns from Overview's
           .locator('[data-activity-kind="notes"] [aria-current], [data-activity-kind="notes"] button:focus')
           .waitFor();
         await page.getByRole("tab", { name: "Overview" }).click();
-        await page
-          .getByRole("region", { name: "Latest touchpoints" })
-          .getByRole("button", { name: "All activity" })
-          .click();
+        await page.getByRole("region", { name: "Touchpoints" }).getByRole("button", { name: "All activity" }).click();
         await activity.waitFor();
       }
       assert.equal(
@@ -666,8 +684,19 @@ test("an Activity row opens beside the list, an email as its cleaned conversatio
         });
         assert.equal(sideBySide, true, `the open email sits beside the list at ${width}`);
         assert.equal(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight + 1), true);
+        const note = activity.locator(".activity-note");
+        const seamColor = () => note.evaluate((node) => getComputedStyle(node).borderInlineStartColor);
+        assert.doesNotMatch(await seamColor(), /, 0\)$/);
         await page.keyboard.press("Escape");
         assert.equal(await activity.locator(".activity-pane").count(), 0);
+        assert.match(await seamColor(), /, 0\)$/);
+        const gap = await page.locator("#workspace-activity .deal-freshness").evaluate((line) => {
+          const icon = line.querySelector("svg");
+          const time = line.querySelector("time");
+          if (!icon || !time) throw Error("Missing refresh icon or time");
+          return time.getBoundingClientRect().left - icon.getBoundingClientRect().right;
+        });
+        assert.ok(Math.abs(gap - 6) <= 0.5, `refresh icon precedes Updated with a 6px gap, measured ${gap}px`);
       } else {
         assert.equal(
           await activity.locator(".activity-list").isVisible(),
@@ -756,7 +785,7 @@ test("an opened imported change shows each fact once, and native suggestions are
   await page.getByRole("tab", { name: "Activity" }).click();
   const activity = page.getByRole("tabpanel", { name: "Activity" }).locator(".deal-activity");
   await activity.getByRole("button", { name: "Changes", exact: true }).click();
-  await activity.getByText("Imported deal history (1)").click();
+  await activity.getByText("Imported history 1").click();
   await activity.getByRole("button", { name: /^Opened the deal/ }).click();
   const change = activity.locator(".activity-pane");
   assert.equal(await change.locator("h3").textContent(), "Opened the deal");
@@ -1418,6 +1447,14 @@ test("on a touch screen every Activity control is a 44px target, listed or opene
       );
     assert.deepEqual(await small(), [], `listed at ${width}x${height}`);
     if (width === 390) {
+      const insets = await panel.locator("#activityNoteForm").evaluate((tray) => {
+        const box = tray.getBoundingClientRect();
+        return [box.left, innerWidth - box.right];
+      });
+      assert.ok(
+        insets.every((inset) => Math.abs(inset - 12) <= 1),
+        `note tray insets: ${insets}px`,
+      );
       const filters = panel.locator(".activity-side > .chip-bar");
       assert.ok(await filters.evaluate((strip) => strip.scrollWidth > strip.clientWidth));
       await page.waitForFunction(() => {

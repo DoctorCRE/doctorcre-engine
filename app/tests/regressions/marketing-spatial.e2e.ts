@@ -119,6 +119,41 @@ for (const [state, query, opens] of computerStates)
       expect(fit.selected, detail).toBe(1);
       expect(fit.selectedInView, detail).toBe(true);
       expect(fit.primary, detail).toBe(1);
+      if (state === "Mine calendar" && viewport.width === 1440) {
+        const qualityCut = await browser.evaluate(() => {
+          const body = document.querySelector(".marketing-detail > .v2-pane-body")?.getBoundingClientRect();
+          const row = document.querySelector(".marketing-quality > summary")?.getBoundingClientRect();
+          if (!body || !row) throw Error("Missing the Quality row");
+          return row.top < body.bottom && row.bottom > body.bottom;
+        });
+        expect(qualityCut, detail).toBe(false);
+      }
+      if (state === "Mine calendar" && viewport.width === 1280 && viewport.height === 640) {
+        const preview = await browser.evaluate(() => {
+          const thumbs = document.querySelector(".marketing-thumbs");
+          const slide = document.querySelector(".marketing-slide img");
+          const caption = document.querySelector(".marketing-caption");
+          const annotate = document.querySelector(".marketing-preview > .v2-btn--quiet");
+          if (!thumbs || !slide || !caption || !annotate) throw Error("Missing the preview controls");
+          const box = thumbs.getBoundingClientRect();
+          const end = box.top + thumbs.clientHeight;
+          const partial = [...thumbs.querySelectorAll("button")].some((button) => {
+            const rect = button.getBoundingClientRect();
+            return (rect.top < end && rect.bottom > end) || (rect.top < box.top && rect.bottom > box.top);
+          });
+          return {
+            partial,
+            overlap: slide.getBoundingClientRect().right - box.left,
+            labelOffset:
+              annotate.getBoundingClientRect().left +
+              parseFloat(getComputedStyle(annotate).paddingInlineStart) -
+              caption.getBoundingClientRect().left,
+          };
+        });
+        expect(preview.partial, JSON.stringify(preview)).toBe(false);
+        expect(preview.overlap).toBeLessThanOrEqual(0);
+        expect(Math.abs(preview.labelOffset)).toBeLessThanOrEqual(1);
+      }
       await browser.keyboard.press("Escape");
       await expect(browser.locator(pane)).toHaveCount(0);
       await expect(browser.locator('[aria-label="Week summary"]')).toBeVisible();
@@ -142,6 +177,17 @@ test("Marketing keeps the LinkedIn sign-in warning whole in the compact band", s
       sideways: host ? host.scrollWidth - host.clientWidth : null,
     };
   });
+  const divider = await browser.evaluate(() => {
+    const strip = document.querySelector(".marketing-views + .marketing-strip");
+    const scope = strip?.querySelector(".marketing-scope");
+    if (!strip || !scope || !strip.previousElementSibling) throw Error("Missing the scope controls");
+    return {
+      width: getComputedStyle(strip, "::before").inlineSize,
+      gap: scope.getBoundingClientRect().left - strip.previousElementSibling.getBoundingClientRect().right,
+    };
+  });
+  expect(divider.width).toBe("1px");
+  expect(divider.gap).toBeGreaterThanOrEqual(8);
   expect(band, JSON.stringify(band)).toEqual({
     glyph: false,
     label: "LinkedIn sync needs sign-in",
@@ -579,59 +625,25 @@ test("Marketing reads as an agenda on a phone and a small touch screen", spatial
       const touch = viewport.width <= 760;
       if (touch) expect(phone.small, report).toEqual([]);
       if (touch && viewport.width >= 375 && query === "") {
-        const cap = await browser.evaluate(() => {
-          const strip = document.querySelector("#appToolsSlot .marketing-band > .marketing-strip");
-          if (!strip) throw Error("Expected the owner strip");
-          strip.scrollIntoView({ block: "center", behavior: "instant" });
-          const { display, order, pointerEvents, backgroundColor } = getComputedStyle(strip, "::after");
-          let ancestor = strip.parentElement;
-          while (ancestor && getComputedStyle(ancestor).backgroundColor === "rgba(0, 0, 0, 0)") {
-            ancestor = ancestor.parentElement;
-          }
-          if (!ancestor) throw Error("Expected the owner strip to sit on a solid surface");
-          const box = strip.getBoundingClientRect();
-          const y = box.top + box.height / 2;
-          const buttons = [...strip.querySelectorAll("button")].map((button) => button.getBoundingClientRect());
-          let hit = null;
-          for (let x = box.right - 2; x > box.right - 30; x -= 2) {
-            if (!buttons.some((button) => button.left <= x && button.right >= x)) continue;
-            hit = document.elementFromPoint(x, y) === strip;
-            break;
-          }
-          return {
-            slides: strip.scrollWidth > strip.clientWidth,
-            display,
-            order,
-            pointerEvents,
-            hit,
-            backgroundColor,
-            surface: getComputedStyle(ancestor).backgroundColor,
-          };
+        const gap = await browser.evaluate(() => {
+          const views = document.querySelector(".marketing-views")?.getBoundingClientRect();
+          const strip = document.querySelector(".marketing-strip")?.getBoundingClientRect();
+          if (!views || !strip) throw Error("Missing Marketing's phone controls");
+          return strip.top - views.bottom;
         });
-        if (viewport.width === 390) expect(cap.slides, report).toBe(true);
-        expect(cap.display, report).toBe(cap.slides ? "grid" : "none");
-        if (cap.slides) {
-          expect(cap.order, report).toBe("2");
-          expect(cap.hit, report).toBe(true);
-          expect(cap.pointerEvents, report).toBe("auto");
-          expect(cap.backgroundColor, report).toBe(cap.surface);
-          await browser.evaluate(() => {
-            const strip = document.querySelector("#appToolsSlot .marketing-band > .marketing-strip");
-            if (!strip) throw Error("Expected the owner strip");
-            strip.scrollLeft = strip.scrollWidth;
-            return null;
+        expect(gap, report).toBeGreaterThanOrEqual(8);
+        expect(gap, report).toBeLessThanOrEqual(10);
+        if (viewport.width === 390) {
+          const fit = await browser.evaluate(() => {
+            const tabs = document.querySelector(".marketing-tabs");
+            const strip = document.querySelector(".marketing-strip");
+            if (!tabs || !strip) throw Error("Missing Marketing's phone controls");
+            return { tabs: tabs.scrollWidth - tabs.clientWidth, tools: strip.scrollWidth - strip.clientWidth };
           });
-          await expect
-            .poll(() =>
-              browser.evaluate(() => {
-                const strip = document.querySelector("#appToolsSlot .marketing-band > .marketing-strip");
-                return strip && getComputedStyle(strip, "::after").display;
-              }),
-            )
-            .toBe("none");
+          expect(fit, report).toEqual({ tabs: 0, tools: 0 });
         }
       }
-      // Week and view, one strip of review, Filter and the partners, and a warning only when a sync broke;
+      // Week and view, one strip of review and Filter, and a warning only when a sync broke;
       // a 320px phone has no room for the view switch beside the week.
       if (touch && viewport.width >= 375)
         expect(phone.bandRows, `${report}: ${JSON.stringify(phone)}`).toBeLessThanOrEqual(3);

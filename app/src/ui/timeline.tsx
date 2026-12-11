@@ -194,6 +194,7 @@ function writeFolds(key: string, folds: Folds) {
 const visibleTrack = (scroller: HTMLElement | null, corner: HTMLElement | null) =>
   (scroller?.clientWidth ?? 0) - (corner?.offsetWidth ?? 0);
 
+const DATE_ROW_BOTTOM = 40; // A 16px date label starts at 24px.
 // Half the widest date label, so a label only touches the Today pill when its text would.
 const DATE_LABEL_HALF = 12;
 const COVERABLE_LABELS =
@@ -206,6 +207,8 @@ const DIAMOND_HALF = 8.5;
 const BESIDE_CUTOUT_OFFSET = 13;
 const DIAMOND_LABEL_OFFSET = 13;
 const GROUP_LABEL_OFFSET = 9;
+// A folded date's name either covers its bar's end or leaves at least this much bar after it.
+const LABEL_TAIL = 24;
 const DIAMOND_DETAIL_GAP = 8;
 const CUTOUT_PAD_Y = 6;
 const TIP_LEFT_GAP = 4;
@@ -252,6 +255,21 @@ function scrollCueWidth(scroller: HTMLElement, scrollLeft = scroller.scrollLeft)
   return parseFloat(getComputedStyle(head, "::after").inlineSize) || 0;
 }
 
+function foldedDateOverlapsSigning(label: HTMLElement, bounds: DOMRect, cue: number) {
+  const track = label.closest(".timeline-track");
+  const barEnd = Math.min(
+    cue,
+    ...[...(track?.querySelectorAll(".timeline-phase-bar") ?? [])].map((bar) => bar.getBoundingClientRect().right),
+  );
+  const tail = barEnd - bounds.right;
+  label.style.setProperty("--tail", tail > 0 && tail < LABEL_TAIL ? `${Math.ceil(tail)}px` : "0px");
+  const signing = track?.querySelector(".timeline-group-signing");
+  return [...(signing?.children ?? [])].some((part) => {
+    const box = part.getBoundingClientRect();
+    return !part.hasAttribute("data-covered") && bounds.left < box.right + 2 && bounds.right > box.left - 2;
+  });
+}
+
 // Hide labels whose text would be cut off by the sticky list column.
 function useCoveredLabels(scroller: RefObject<HTMLElement | null>, corner: RefObject<HTMLElement | null>) {
   const cover = useCallback(() => {
@@ -270,11 +288,7 @@ function useCoveredLabels(scroller: RefObject<HTMLElement | null>, corner: RefOb
       const textStart = bounds.left + parseFloat(getComputedStyle(label).paddingLeft);
       const monthSpan = label.matches(".timeline-month > span");
       const foldedDate = label.classList.contains("timeline-group-date-label");
-      const signing = foldedDate ? label.closest(".timeline-track")?.querySelector(".timeline-group-signing") : null;
-      const overlapsSigning = [...(signing?.children ?? [])].some((part) => {
-        const box = part.getBoundingClientRect();
-        return !part.hasAttribute("data-covered") && bounds.left < box.right + 2 && bounds.right > box.left - 2;
-      });
+      const overlapsSigning = foldedDate && foldedDateOverlapsSigning(label, bounds, cue);
       if (
         monthSpan
           ? bounds.right > cue - 2
@@ -707,7 +721,7 @@ function foldedDateMarks(
       center,
       tone: rowMeta(row, now).tone,
       state: row.state,
-      label: center + GROUP_LABEL_OFFSET + measure(row.name) + 10 <= limit,
+      label: center + GROUP_LABEL_OFFSET + measure(row.name) + LABEL_TAIL <= limit,
     };
   });
 }
@@ -1162,9 +1176,8 @@ export function Timeline({
   const { months, days, saturdays } = scale(start, dayOf(to), zoom);
   const width = x(dayOf(to));
   const labelCentre = (day: number) => x(day) + (zoom === "day" ? px / 2 : 0);
-  const pillCovers = (day: number) => Math.abs(labelCentre(day) - (x(now) + px / 2)) < pillWidth / 2 + DATE_LABEL_HALF;
-
-  useLayoutEffect(() => setPillWidth(pill.current?.offsetWidth ?? 0), []);
+  const pillCovers = (day: number) =>
+    pillWidth > 0 && Math.abs(labelCentre(day) - (x(now) + px / 2)) < pillWidth / 2 + DATE_LABEL_HALF;
 
   // Row height changes at the mobile breakpoint, so arrows read the live token value.
   useLayoutEffect(() => {
@@ -1173,6 +1186,8 @@ export function Timeline({
         ? parseFloat(getComputedStyle(rootRef.current).getPropertyValue("--row"))
         : Number.NaN;
       setRowHeight(Number.isFinite(value) && value > 0 ? value : DEFAULT_ROW_HEIGHT);
+      const node = pill.current;
+      setPillWidth(node && node.offsetTop < DATE_ROW_BOTTOM ? node.offsetWidth : 0);
     };
     read();
     window.addEventListener("resize", read);

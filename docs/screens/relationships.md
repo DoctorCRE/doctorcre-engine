@@ -6,7 +6,15 @@ Relationships shows who knows whom: vendors, clients, leads, deals and contacts,
 
 Open **Relationships** from the sidebar under People.
 
-The header holds the views **Network**, **Deal Teams**, **List** and **Referrals**, then the pane toggle. The band holds **Centred on** (**Deal** on Deal Teams), the owner scope, **Filter** with a chip for each chosen filter, and the zoom controls (**−**, **Fit**, **+**) when a map is showing. On a phone the zoom controls sit at the top of the open map. Filter chooses a name, a kind of record, a territory and a vertical. The address keeps the view, the chosen record and every filter. The status line shows when Relationships was last updated and how much of the network the view shows.
+The header holds the views **Network** fills the screen without page scroll and maps people. One record sits in the middle. **Connected from** on the left shows who introduced, referred or links to it. **Connects to** on the right shows who it introduced, referred, knows, works with or can introduce. Each card shows the name, kind and territory, and how the two are linked, including **via** and the introducer's name when available. A vendor reads as its type and city, such as **CPA · City**. Lines run between each side and the middle through separate gutters. A referral uses a heavier line and an offered introduction uses dashes. The legend names each shape and line. A side with no links says **None yet**.
+
+Each side shows six records first. **Show N more** shows the rest inside that column. The middle starts on the most connected record or the record named by **Centered on** or the address. Choosing a side card moves it to the middle and adds it to the trail. Choosing a name in the trail returns to that record. **Warm paths** shows up to three people two or three steps away, with a fork when two people lead to the same record and a label when an introduction is on offer.
+
+**Deal Teams** shows one deal's people in up to three columns. The referrer and the people they brought appear on the left, the deal owner's team in the middle, and the client and the client's own people on the right. **Deal** chooses among deals with people on them, largest team first. The address keeps the choice. A strip shows who referred the client, who owns the deal and its phase. Each card names the person and their kind and territory. Seats show the person's role on the deal and how they joined when a recorded link shows it. When people in different columns have a relationship, both cards show it. Selecting one draws a link to connected people in neighboring columns. Empty columns are omitted.
+
+Choosing a card selects it in the reading pane. The pane shows the record's territory, owner and referral record, any note or next step the address named, then **Introductions on offer** and **Connections**. Each connection is a row that selects that record. **Open deal**, **Open client** or **Open vendor** opens the full record page where one exists.
+
+**List** and **Referrals**, then the pane toggle. The band holds **Centred on** (**Deal** on Deal Teams), the owner scope and **Filter** with a chip for each chosen filter. Filter chooses a name, a kind of record, a territory and a vertical. The address keeps the view, the chosen record and every filter. The status line shows when Relationships was last updated and how much of the network the view shows.
 
 A computer opens on Network and a phone on List unless the address names a view.
 
@@ -18,7 +26,7 @@ Clicking a card selects it: the card takes the ring, its links brighten and ever
 
 **List** shows every record that matches the filters as one table, grouped by kind with a count, one line each: name, territory, owner and number of connections. **Referrals** shows who has sent deals, with won, lost and open counts and the win rate, then the introductions on offer. Clicking a row selects it into the pane.
 
-On a phone the views sit above the content, rows read in two lines, and a record opens in a bottom sheet with the same contents as the pane.
+On a phone the views sit above the content and List rows read in two lines. Network and Deal Teams stack their columns. Tapping a side card moves it to the middle. Tapping the focused record opens a bottom sheet with the same contents as the pane.
 
 **Review introduction** opens a short form that records a requested introduction. It sends no message. Willingness to introduce stays unconfirmed until the partner hears back.
 

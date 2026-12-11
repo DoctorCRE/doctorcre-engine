@@ -225,7 +225,7 @@ function PartnerBox({ partner }: { partner: Partner }) {
       {PARTNER[partner][0]}
     </span>
   );
-  return <Box tone="person" lead={lead} name={PARTNER[partner]} caption="Relationship partner" />;
+  return <Box tone="person" lead={lead} name={PARTNER[partner]} caption={null} />;
 }
 
 interface DiagramProps {

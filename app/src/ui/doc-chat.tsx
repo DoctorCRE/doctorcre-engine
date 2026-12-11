@@ -52,6 +52,7 @@ import {
   conversation,
   isDefaultView,
   TitleEditor,
+  titleParts,
   useChatView,
   viewedChats,
 } from "./doc-chat-list";
@@ -1887,28 +1888,30 @@ function DocReply({
 }) {
   const rendered = useRef<HTMLDivElement>(null);
   const links = sourceLinks(sources);
-  return (
-    <>
-      {owned && (
-        <div className="doc-chat__speaker-row">
-          <p className="doc-chat__speaker" data-speaker="doc">
-            Doc
-          </p>
-          {text && <CopyButton label="Copy answer" clip={() => answerClip(text, rendered.current, links)} />}
-        </div>
-      )}
-      {text !== null && (
-        <div className="doc-chat__answer" ref={rendered}>
-          {answerBlocks(text).map(({ key, block, table }) =>
-            table ? (
-              <AnswerTableBlock key={key} table={table} />
-            ) : (
-              <DocMarkdown key={key} text={block} allowedExternalUrls={links} />
-            ),
-          )}
-        </div>
-      )}
-    </>
+  const answer =
+    text === null ? null : (
+      <div className="doc-chat__answer" ref={rendered}>
+        {answerBlocks(text).map(({ key, block, table }) =>
+          table ? (
+            <AnswerTableBlock key={key} table={table} />
+          ) : (
+            <DocMarkdown key={key} text={block} allowedExternalUrls={links} />
+          ),
+        )}
+      </div>
+    );
+  return owned ? (
+    <div className="doc-chat__speech">
+      <div className="doc-chat__speaker-row">
+        <p className="doc-chat__speaker" data-speaker="doc">
+          Doc
+        </p>
+        {text && <CopyButton label="Copy answer" clip={() => answerClip(text, rendered.current, links)} />}
+      </div>
+      {answer}
+    </div>
+  ) : (
+    answer
   );
 }
 
@@ -4940,10 +4943,22 @@ function LeadJobAnswer({
   );
 }
 
-function leadJobCountLabel(total: number, waiting: number): string {
-  const jobs = `${total} ${total === 1 ? "job" : "jobs"}`;
-  if (!waiting) return jobs;
-  return `${jobs} · ${waiting} ${waiting === 1 ? "needs" : "need"} an answer`;
+function LeadJobCount({ total, waiting }: { total: number; waiting: number }) {
+  return (
+    total > 0 && (
+      <span className="doc-chat__jobs-count">
+        {total} {total === 1 ? "job" : "jobs"}
+        {waiting > 0 && (
+          <>
+            {" · "}
+            <span className="doc-chat__jobs-waiting">
+              {waiting} {waiting === 1 ? "needs" : "need"} an answer
+            </span>
+          </>
+        )}
+      </span>
+    )
+  );
 }
 
 function LeadJobs({
@@ -5061,7 +5076,7 @@ function LeadJobs({
     <section id="docLeadJobs" className="doc-chat__lead-jobs" aria-label="Lead jobs" data-shown={expanded || undefined}>
       <div className="doc-chat__jobs-head">
         <h2>Lead jobs</h2>
-        {jobs.length > 0 && <span className="doc-chat__jobs-count">{leadJobCountLabel(jobs.length, waiting)}</span>}
+        <LeadJobCount total={jobs.length} waiting={waiting} />
         {!parent && (
           <button
             className="v2-btn v2-btn--quiet doc-chat__jobs-toggle"
@@ -5167,20 +5182,17 @@ function LeadJobs({
           {jobs.map((job) => (
             <li key={job.id}>
               <div className="doc-chat__job-heading">
-                <strong>#{job.queue_position}</strong>
                 <span className="doc-chat__job-state" data-state={job.state}>
                   {job.state === "working" && <Icon path={icons.spinner} />}
                   {childStatus[job.state]}
                 </span>
+                <small className="doc-chat__job-number">#{job.queue_position}</small>
               </div>
               <p>{job.prompt.replace(/\.\s*$/, "")}</p>
               <div className="doc-chat__job-actions">
-                <a className="v2-btn v2-btn--quiet" href={`/leads?lead=${job.lead_id}`}>
-                  Open lead
-                </a>
                 {(job.question || job.result) && (
                   <button
-                    className="v2-btn v2-btn--secondary"
+                    className="v2-btn v2-btn--quiet doc-chat__job-main"
                     type="button"
                     aria-expanded={opened === job}
                     onClick={() => setSelected(opened === job ? undefined : job.id)}
@@ -5190,7 +5202,7 @@ function LeadJobs({
                 )}
                 {job.state === "failed" && !retried.has(job.id) && (
                   <button
-                    className="v2-btn v2-btn--secondary"
+                    className="v2-btn v2-btn--quiet doc-chat__job-main"
                     type="button"
                     disabled={busy}
                     onClick={() => change(job, { kind: "retry" })}
@@ -5198,9 +5210,12 @@ function LeadJobs({
                     Retry
                   </button>
                 )}
+                <a className="v2-btn v2-btn--quiet" href={`/leads?lead=${job.lead_id}`}>
+                  Open lead
+                </a>
                 {activeChild(job) && (
                   <button
-                    className="v2-btn v2-btn--quiet"
+                    className="v2-btn v2-btn--quiet doc-chat__job-cancel"
                     type="button"
                     disabled={busy}
                     onClick={() => change(job, { kind: "cancel" })}
@@ -5217,14 +5232,14 @@ function LeadJobs({
   );
 }
 
-function TitleText({ title }: { title: string }) {
-  const cut = title.lastIndexOf(" · ");
-  if (cut < 1 || cut + 3 >= title.length) return <span className="doc-chat__title-text">{title}</span>;
+function TitleText({ title, record }: { title: string; record?: string | undefined }) {
+  const parts = titleParts(title, record);
+  if (!parts) return <span className="doc-chat__title-text">{title}</span>;
   return (
     <span className="doc-chat__title-text">
-      <span className="doc-chat__title-lead">{title.slice(0, cut)}</span>
+      <span className="doc-chat__title-lead">{parts.lead}</span>
       <span className="doc-chat__title-sep"> · </span>
-      <span className="doc-chat__title-topic">{title.slice(cut + 3)}</span>
+      <span className="doc-chat__title-topic">{parts.topic}</span>
     </span>
   );
 }
@@ -6284,8 +6299,10 @@ function DocChat() {
     showQuestion(text, caret);
   }
 
+  const quickActionsReady =
+    ready && !pendingAsk && !draftId && !filingRecord && !emailRevision && !emailQuote && !secondPick;
   const quickActions = useDocQuickActions({
-    enabled: ready && !pendingAsk && !draftId && !filingRecord && !emailRevision && !emailQuote && !secondPick,
+    enabled: quickActionsReady,
     accepts: (launch: WorkflowLaunch) =>
       (launch.kind === "deal" ||
         launch.kind === "lead" ||
@@ -6441,7 +6458,7 @@ function DocChat() {
     return (
       <>
         <section aria-label="Conversation">
-          {/* Source, model and sharing sit in the band above the conversation; it holds its place while a chat loads. */}
+          {/* The shell's toolbar slot holds the conversation tools while the chat loads. */}
           {(() => {
             const toolbar = (
               <>
@@ -6505,7 +6522,7 @@ function DocChat() {
                         aria-expanded={contextOpen}
                         onClick={() => setContextOpen(!contextOpen)}
                       >
-                        <Icon path={icons.pane} />
+                        <Icon path={icons.context} />
                         <span>Context</span>
                       </button>
                     )}
@@ -6659,12 +6676,14 @@ function DocChat() {
                               <blockquote>{sourceExcerptText(turn.context.quote)}</blockquote>
                             </div>
                           )}
-                          <p className="doc-chat__speaker" data-speaker="partner">
-                            You
-                          </p>
-                          <p className="doc-chat__question" id={questionId}>
-                            {turn.question}
-                          </p>
+                          <div className="doc-chat__speech">
+                            <p className="doc-chat__speaker" data-speaker="partner">
+                              You
+                            </p>
+                            <p className="doc-chat__question" id={questionId}>
+                              {turn.question}
+                            </p>
+                          </div>
                         </>
                       )}
                       {id && !opinionOf && !isPendingTurn(turn) && (
@@ -6860,7 +6879,7 @@ function DocChat() {
         {contextShown && (
           <aside id="docContext" className="v2-pane doc-chat__context" aria-label="Context" hidden={!contextOpen}>
             <header className="v2-pane-band">
-              <h2 className="doc-chat__context-title">{linked ? linkedRecordName[linked.kind] : "Lead jobs"}</h2>
+              <h2 className="doc-chat__context-title">Context</h2>
               <button
                 className="v2-btn v2-btn--quiet v2-btn--icon doc-chat__context-close"
                 type="button"
@@ -7124,7 +7143,9 @@ function DocChat() {
                   ? documentPrompts[filingRecord.skill]
                   : newEmptyChat
                     ? "Ask about a deal, a lead, a client or your mail"
-                    : "Ask Doc"
+                    : quickActionsReady
+                      ? "Ask Doc · type / for quick actions"
+                      : "Ask Doc"
               }
               data-slash-search
               aria-keyshortcuts="/"
@@ -7257,11 +7278,13 @@ function DocChat() {
                 </button>
               ) : (
                 <button
-                  className={`v2-btn ${canSend && question.trim() ? "v2-btn--primary" : "v2-btn--secondary"} doc-chat__send`}
+                  className={`v2-btn v2-btn--icon ${canSend && question.trim() ? "v2-btn--primary" : "v2-btn--secondary"} doc-chat__send`}
                   type="submit"
                   disabled={!canSend}
+                  title="Send"
                 >
-                  Send
+                  <Icon path={icons.send} />
+                  <span className="sr-only">Send</span>
                 </button>
               )}
             </div>
@@ -7351,10 +7374,10 @@ function DocChat() {
                 aria-label={chatTitle}
                 onClick={() => setRenamingTitle(true)}
               >
-                <TitleText title={chatTitle} />
+                <TitleText title={chatTitle} record={linkedLabel} />
               </button>
             ) : (
-              <TitleText title={chatTitle} />
+              <TitleText title={chatTitle} record={linkedLabel} />
             )}
           </span>,
           topbarTitle,
@@ -7394,6 +7417,7 @@ function DocChat() {
                 <ChatRow
                   key={chat.id}
                   chat={chat}
+                  record={chat.id === id ? linkedLabel : undefined}
                   href={chatHref(chat.id)}
                   current={chat.id === id}
                   onChange={(change) => changeChat(chat.id, change)}

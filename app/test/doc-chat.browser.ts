@@ -19,6 +19,161 @@ import {
   savedId,
 } from "./doc-chat-fixture.ts";
 
+test("a linked deal supplies the display casing in the selected chat's titles", async (t) => {
+  const record = "Example Practice Relocation";
+  const chat = { ...conversation, title: "Example practice relocation · Compare options" };
+  const { page, origin } = await docChatFixture(
+    t,
+    (request) => {
+      switch (new URL(request.url).pathname) {
+        case "/api/engine/doc/conversations":
+          return Response.json({ conversations: [chat], next_before: null });
+        case detailPath:
+          return Response.json({
+            conversation: chat,
+            turns: [{ ...answeredTurn, idempotency_key: id, context: { kind: "deal", id: otherId } }],
+          });
+        case `/api/engine/deals/${otherId}`:
+          return Response.json({ name: record });
+        default:
+          return Response.json({}, { status: 404 });
+      }
+    },
+    undefined,
+    { viewport: { width: 1440, height: 900 } },
+  );
+  await page.goto(`${origin}/doc-chats?mode=live&chat=${id}`);
+  await expect(page.locator(".doc-chat__chat-record")).toHaveText(record);
+  await expect(page.locator(".doc-chat__title-lead")).toHaveText(record);
+});
+
+test("On a computer a record chat's row shows its whole topic above the record", async (t) => {
+  const record = "Example Practice · North Office";
+  const topic = "Compare the renewal options";
+  const title = `${record} · ${topic}`;
+  const plainTitle =
+    "Review the renewal options and compare the signed estimates before the next meeting with the practice team";
+  const recordChat = { ...conversation, title };
+  const turn = {
+    ...answeredTurn,
+    idempotency_key: id,
+    answer: { ...answeredTurn.answer, text: "- Check the notice date.\n- Compare the renewal estimates." },
+  };
+  const { page, origin } = await docChatFixture(
+    t,
+    (request) => {
+      switch (new URL(request.url).pathname) {
+        case "/api/engine/doc/conversations":
+          return Response.json({
+            conversations: [recordChat, { ...conversation, id: otherId, title: plainTitle }],
+            next_before: null,
+          });
+        case detailPath:
+          return Response.json({ conversation: recordChat, turns: [turn] });
+        default:
+          return Response.json({}, { status: 404 });
+      }
+    },
+    undefined,
+    { viewport: { width: 1440, height: 900 }, hasTouch: false },
+  );
+  await page.goto(`${origin}/doc-chats?mode=live&chat=${id}`);
+  const row = page.locator(".doc-chat__chat-row").filter({ hasText: title });
+  const recordLabel = row.locator(".doc-chat__chat-record");
+  const topicLabel = row.locator(".doc-chat__chat-topic");
+  await expect(recordLabel).toHaveText(record);
+  await expect(topicLabel).toHaveText(topic);
+  assert.equal(await row.locator(".doc-chat__chat-name").textContent(), title);
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  const labels = await row.evaluate((element) => {
+    const box = (selector: string) => {
+      const child = element.querySelector(selector);
+      if (!child) throw Error(`Missing ${selector}`);
+      return child.getBoundingClientRect();
+    };
+    return {
+      row: box(".v2-row"),
+      record: box(".doc-chat__chat-record"),
+      topic: box(".doc-chat__chat-topic"),
+      time: box("time"),
+      menu: box(".doc-chat__row-menu svg"),
+    };
+  });
+  assert.ok(
+    labels.topic.bottom <= labels.record.top && labels.record.right > labels.time.right,
+    JSON.stringify(labels),
+  );
+  assert.ok(labels.record.right >= labels.menu.left, "the record spans the menu column");
+  assert.ok(Math.abs(labels.record.left - labels.topic.left) <= 0.5);
+  assert.ok(Math.abs(labels.topic.top - labels.time.top) <= 0.5);
+  const topicFirstLineCenter = labels.topic.top + labels.time.height / 2;
+  const menuCenter = labels.menu.top + labels.menu.height / 2;
+  assert.ok(Math.abs(topicFirstLineCenter - menuCenter) <= 2);
+  assert.ok(labels.row.height <= 68);
+  assert.ok(Math.abs(labels.topic.top - labels.row.top - (labels.row.bottom - labels.record.bottom)) <= 0.5);
+  assert.ok(await topicLabel.evaluate((node) => node.scrollHeight <= node.clientHeight));
+  const plain = page.locator(".doc-chat__chat-name").filter({ hasText: plainTitle });
+  const clamp = await plain.evaluate((node) => {
+    const style = getComputedStyle(node);
+    return {
+      lines: style.webkitLineClamp,
+      exactlyTwoLines: Math.abs(node.clientHeight - 2 * parseFloat(style.lineHeight)) <= 0.5,
+      clipped: node.scrollHeight > node.clientHeight,
+    };
+  });
+  assert.deepEqual(clamp, { lines: "2", exactlyTwoLines: true, clipped: true });
+  await expect(page.locator(".doc-chat__answer > ul")).toHaveCSS("list-style-type", "disc");
+  const edit = page.getByRole("button", { name: "Edit from here" });
+  const delta = await edit.evaluate((button) => {
+    const question = button.parentElement?.querySelector(".doc-chat__question");
+    if (!question) throw Error("Missing the question");
+    const text = document.createRange();
+    text.selectNodeContents(button);
+    return text.getBoundingClientRect().right - question.getBoundingClientRect().right;
+  });
+  assert.ok(Math.abs(delta) <= 0.5, `the edit label meets the question edge: ${delta}px`);
+});
+
+test("On a phone Edit from here meets the question edge with a full tap target", async (t) => {
+  const { page, origin } = await docChatFixture(
+    t,
+    (request) => {
+      switch (new URL(request.url).pathname) {
+        case "/api/engine/doc/conversations":
+          return Response.json({ conversations: [conversation], next_before: null });
+        case detailPath:
+          return Response.json({ conversation, turns: [{ ...answeredTurn, idempotency_key: id }] });
+        default:
+          return Response.json({}, { status: 404 });
+      }
+    },
+    undefined,
+    { viewport: { width: 390, height: 844 }, hasTouch: true },
+  );
+  await page.goto(`${origin}/doc-chats?mode=live&chat=${id}`);
+  const edit = page.getByRole("button", { name: "Edit from here" });
+  const rhythm = await edit.evaluate((button) => {
+    const question = button.parentElement?.querySelector(".doc-chat__question")?.getBoundingClientRect();
+    const doc = button.nextElementSibling?.getBoundingClientRect();
+    const text = document.createRange();
+    text.selectNodeContents(button);
+    const label = text.getBoundingClientRect();
+    const box = button.getBoundingClientRect();
+    if (!question || !doc) throw Error("Missing the turn");
+    return {
+      edge: label.right - question.right,
+      above: box.top - question.bottom,
+      below: doc.top - box.bottom,
+      height: box.height,
+      gapAbove: label.top - question.bottom,
+    };
+  });
+  assert.ok(Math.abs(rhythm.edge) <= 0.5, JSON.stringify(rhythm));
+  assert.ok(rhythm.above >= -0.5 && rhythm.below >= -0.5, JSON.stringify(rhythm));
+  assert.ok(rhythm.height >= 44, "Edit from here keeps a full tap target");
+  assert.ok(rhythm.gapAbove <= 16, JSON.stringify(rhythm));
+});
+
 for (const path of ["list", "detail"] as const) {
   test(`A malformed 200 from the Doc chat ${path} offers a load retry`, async (t) => {
     let malformed = true;
@@ -1234,6 +1389,14 @@ test("Ask Doc opens inside the app shell with full-size targets on a phone", asy
   const toolbar = page.getByRole("region", { name: "App controls" });
   const title = toolbar.getByRole("heading", { level: 1 });
   await expect(title).toHaveText(question, { useInnerText: true });
+  const titleSize = await title
+    .locator(".doc-chat__title")
+    .evaluate((node) => parseFloat(getComputedStyle(node).fontSize));
+  const actionSize = await page
+    .locator("#docBand .doc-chat__band-action")
+    .first()
+    .evaluate((node) => parseFloat(getComputedStyle(node).fontSize));
+  assert.ok(actionSize < titleSize, "the phone toolbar label is smaller than the chat title");
   const [recentChats, heading, newChat] = await Promise.all(
     [toolbar.getByRole("button", { name: "Recent chats" }), title, toolbar.getByRole("link", { name: "New chat" })].map(
       (control) => control.boundingBox(),
@@ -1370,8 +1533,8 @@ for (const { touch, fits } of [
 test("On a computer the chats list stays open, newest first, with each chat's Central time, day or date", async (t) => {
   const chats = (
     [
-      ["This morning's question", "2026-11-25T15:12:00Z", "9:12 AM"],
-      ["Late last night's question", "2026-11-25T05:30:00Z", "Tue"],
+      ["Morning question", "2026-11-25T15:12:00Z", "9:12 AM"],
+      ["Night question", "2026-11-25T05:30:00Z", "Tue"],
       ["Six days ago", "2026-11-19T18:00:00Z", "Thu"],
       ["A week ago", "2026-11-18T18:00:00Z", "Nov 18"],
       ["Last year", "2025-12-30T18:00:00Z", "Dec 30, 2025"],
@@ -1389,7 +1552,7 @@ test("On a computer the chats list stays open, newest first, with each chat's Ce
   await pausedClock(page, new Date("2026-11-25T18:00:00Z"));
   await page.goto(`${origin}/doc-chats?mode=live`);
   const list = page.getByRole("complementary", { name: "Chats" });
-  await expect(list.getByRole("link", { name: /^This morning's question/ })).toBeVisible();
+  await expect(list.getByRole("link", { name: /^Morning question/ })).toBeVisible();
   await expect(page.getByRole("button", { name: "Recent chats", exact: true })).toBeHidden();
   await expect(list.locator(".doc-chat__chat-name")).toHaveText(chats.map(({ chat }) => chat.title));
   await expect(list.locator("time")).toHaveText(
@@ -2119,6 +2282,9 @@ test("A new chat asks its question right above the typing box at the bottom; the
     return color;
   });
   await expect(send).toHaveText("Send");
+  await expect(send).toHaveCSS("border-radius", /^(9999px|50%)$/);
+  const disc = await send.boundingBox();
+  assert.ok(disc && Math.abs(disc.width - disc.height) <= 0.5, "Send is a round button");
   await expect(send).not.toHaveCSS("background-color", accent);
   await box.fill("Which deals close this month?");
   await expect(send).toHaveCSS("background-color", accent);
@@ -2161,13 +2327,21 @@ test("A new chat asks its question right above the typing box at the bottom; the
   await box.fill(question);
   await send.click();
   await expect(page.getByText(answeredTurn.answer.text)).toBeVisible();
-  await expect(box).toHaveAttribute("placeholder", "Ask Doc");
+  await expect(box).toHaveAttribute("placeholder", "Ask Doc · type / for quick actions");
   const docked = await card.boundingBox();
   assert.ok(
-    // The shell's 24px status line sits under the thread.
-    docked && 772 - (docked.y + docked.height) < 40 + 24,
+    // The Mac's status line and the shell's 24px status line sit under the box.
+    docked && 772 - (docked.y + docked.height) < 44 + 24,
     `after the first question the box sits at the bottom, at ${docked?.y}`,
   );
+  await page.setViewportSize({ width: 320, height: 568 });
+  const hint = await box.evaluate((node) => {
+    const style = getComputedStyle(node);
+    const line = parseFloat(style.lineHeight);
+    const pad = parseFloat(style.paddingBlockStart) + parseFloat(style.paddingBlockEnd);
+    return { height: node.clientHeight, oneLine: Math.max(parseFloat(style.minBlockSize), line + pad) };
+  });
+  assert.ok(hint.height <= hint.oneLine + 1, `the hint stays on one line at 320px: ${hint.height}px`);
 });
 
 test("On a phone the typing box stays just above the bottom menu in a long chat", async (t) => {
@@ -2886,6 +3060,22 @@ for (const [width, height, hasTouch] of [
     if (hasTouch) assert.ok(pickerBox.height >= 44 && sendBox.height >= 44, "both are touch size");
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
     if (hasTouch) {
+      const edges = await page.evaluate(() => {
+        const box = document.querySelector("#docQuestion");
+        const clip = document.querySelector(".doc-chat__tools > .doc-chat__icon:first-child");
+        const glyph = clip?.querySelector("svg");
+        if (!box || !clip || !glyph) throw Error("Missing the composer");
+        return {
+          text: box.getBoundingClientRect().left + parseFloat(getComputedStyle(box).paddingInlineStart),
+          glyph: glyph.getBoundingClientRect().left,
+          size: clip.getBoundingClientRect().toJSON(),
+        };
+      });
+      assert.ok(
+        Math.abs(edges.glyph - edges.text) <= 1,
+        `the paperclip meets the text edge: ${edges.glyph - edges.text}px`,
+      );
+      assert.ok(edges.size.width >= 44 && edges.size.height >= 44, "the paperclip keeps a full tap target");
       await expect(page.getByText("Choose Codex before asking Doc.")).toBeVisible();
       await expect(page.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
       await picker.tap({ timeout: 5000 });
@@ -3831,9 +4021,19 @@ test("Lead jobs share one Doc chat with independent answers, retry, and cancel",
     );
   });
   page.setDefaultTimeout(4000);
+  await page.setViewportSize({ width: 1440, height: 900 });
   const live = await docSocket(page);
   await page.goto(`${origin}/doc-chats?mode=live&chat=${id}`);
   await page.getByRole("button", { name: "Add lead jobs" }).click();
+  const title = page.locator("#docContext .doc-chat__context-title");
+  const heading = page.locator("#docLeadJobs .doc-chat__jobs-head h2");
+  await expect(title).toHaveText("Context", { timeout: 2000 });
+  const context = page.getByRole("button", { name: "Context", exact: true });
+  await expect(context).toHaveAttribute("aria-expanded", "true");
+  await expect(context).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  assert.match(await context.evaluate((node) => getComputedStyle(node).boxShadow), /inset/);
+  await expect(heading).toHaveText("Lead jobs");
+  await expect(heading).toBeVisible();
   const queue = page.getByRole("region", { name: "Lead jobs" });
   await queue.getByLabel("Instructions for each lead").fill("Review this lead");
   for (const [i, { label, city }] of leads.entries()) {
@@ -3850,6 +4050,35 @@ test("Lead jobs share one Doc chat with independent answers, retry, and cancel",
   await expect(rows).toHaveCount(5);
   const warning = rows.nth(0).locator(".doc-chat__job-state");
   assert.match(await warning.evaluate((node) => getComputedStyle(node, "::before").maskImage), /data:image/);
+  const waiting = queue.locator(".doc-chat__jobs-waiting");
+  await expect(waiting).toHaveText("1 needs an answer");
+  assert.match(await waiting.evaluate((node) => getComputedStyle(node, "::before").maskImage), /data:image/);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await queue.getByRole("button", { name: "Hide", exact: true }).click();
+  await expect(waiting).toBeVisible();
+  const ink = await waiting.evaluate((node) => {
+    const probe = document.createElement("span");
+    probe.style.color = "var(--warn-ink)";
+    node.append(probe);
+    const color = getComputedStyle(probe).color;
+    probe.remove();
+    return color;
+  });
+  await expect(waiting).toHaveCSS("color", ink);
+  const show = queue.getByRole("button", { name: "Show", exact: true });
+  const toggle = await show.evaluate((node) => {
+    const body = node.closest(".v2-pane-body");
+    const label = node.firstChild;
+    if (!body || !(label instanceof Text)) throw Error("Missing the pane body or toggle label");
+    const text = document.createRange();
+    text.selectNodeContents(label);
+    const contentRight = body.getBoundingClientRect().right - parseFloat(getComputedStyle(body).paddingRight);
+    const { width, height } = node.getBoundingClientRect();
+    return { delta: text.getBoundingClientRect().right - contentRight, width, height };
+  });
+  assert.ok(Math.abs(toggle.delta) <= 0.5 && toggle.width >= 44 && toggle.height >= 44, JSON.stringify(toggle));
+  await show.click();
+  await page.setViewportSize({ width: 1440, height: 900 });
   for (const [index, status] of ["Needs answer", "Ready", "Working", "Working", "Queued"].entries()) {
     await expect(rows.nth(index)).toContainText(`#${index + 1}`);
     await expect(rows.nth(index)).toContainText(status);
@@ -3857,6 +4086,33 @@ test("Lead jobs share one Doc chat with independent answers, retry, and cancel",
       "href",
       `/leads?lead=${leads[index]?.ref.id}`,
     );
+  }
+  await expect(rows.nth(0).locator(".doc-chat__job-actions > *")).toHaveText(["Open question", "Open lead", "Cancel"]);
+  await expect(rows.nth(1).locator(".doc-chat__job-actions > *").first()).toHaveText("View result");
+  for (const index of [0, 1]) {
+    await expect(rows.nth(index).locator(".doc-chat__job-main")).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  }
+  for (const index of [0, 1, 2]) {
+    const delta = await rows.nth(index).evaluate((row) => {
+      const title = row.querySelector(":scope > p");
+      const label = row.querySelector(".doc-chat__job-actions > *")?.firstChild;
+      if (!title || !(label instanceof Text)) throw Error("Missing the job title or first action label");
+      const text = document.createRange();
+      text.selectNodeContents(label);
+      return text.getBoundingClientRect().left - title.getBoundingClientRect().left;
+    });
+    assert.ok(Math.abs(delta) <= 0.5, `Job ${index + 1}'s first action label meets its title: ${delta}px`);
+  }
+  for (const index of [0, 2]) {
+    const delta = await rows.nth(index).evaluate((row) => {
+      const number = row.querySelector(".doc-chat__job-number");
+      const label = row.querySelector(".doc-chat__job-cancel")?.firstChild;
+      if (!number || !(label instanceof Text)) throw Error("Missing the job number or Cancel label");
+      const text = document.createRange();
+      text.selectNodeContents(label);
+      return text.getBoundingClientRect().right - number.getBoundingClientRect().right;
+    });
+    assert.ok(Math.abs(delta) <= 0.5, `Job ${index + 1}'s Cancel label meets its number: ${delta}px`);
   }
   await rows.nth(1).getByRole("button", { name: "View result" }).click();
   await expect(queue.getByText("The southern example result.")).toBeVisible();
@@ -3899,6 +4155,7 @@ test("Lead jobs share one Doc chat with independent answers, retry, and cancel",
   await expect(page.getByText("Check ordinary chat", { exact: true })).toBeVisible();
   assert.equal(ordinary, true);
 
+  const pane = page.locator(".doc-chat__context .v2-pane-body");
   for (const width of [1440, 1280, 390]) {
     await page.setViewportSize({ width, height: 900 });
     for (const theme of ["light", "dark"]) {
@@ -3909,7 +4166,7 @@ test("Lead jobs share one Doc chat with independent answers, retry, and cancel",
         page.getByRole("region", { name: "Conversation" }).getByText(answeredTurn.answer.text),
       ).toBeVisible();
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-      assert.ok(await queue.evaluate((element) => element.scrollWidth <= element.clientWidth + 1));
+      assert.ok(await pane.evaluate((element) => element.scrollWidth <= element.clientWidth + 1));
       if (width === 390) {
         const actions = await queue.locator("button:visible, a:visible").all();
         for (const action of actions) {

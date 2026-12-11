@@ -279,6 +279,7 @@ async function noPageScroll(page: Page) {
 test("Search chats reads the Engine, keeps the newest search, says No chats match and clears with Escape", async (t) => {
   const { page, searches, served, errors, releaseSearch } = await docPage(t, { heldSearch: "ex" });
   const search = page.getByRole("searchbox", { name: "Search chats" });
+  await expect(search).toHaveAttribute("placeholder", "Search chats");
   await search.fill("ex");
   await expect.poll(() => searches).toEqual(["ex"]);
   await search.fill("lease");
