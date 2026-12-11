@@ -18,7 +18,7 @@ export function dealTeam<T extends People>(
 ): {
   deal: T["nodes"][number];
   client: T["nodes"][number] | null;
-  partner: T["nodes"][number] | null;
+  referrer: T["nodes"][number] | null;
   members: T["nodes"];
   edges: T["edges"];
 } | null;

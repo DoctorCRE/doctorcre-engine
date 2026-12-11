@@ -7,11 +7,9 @@ import {
   filterNetwork,
   introductionSuggestions,
   introductionRouteLabel,
-  focusedNetwork,
   indexConnections,
   escapeHtml,
   nodeMeta,
-  arrowheadEnds,
 } from "../js/relationship-network-model.js";
 import { escapeText } from "../js/change-receipts.mjs";
 import { createLiveClient } from "../js/live-client.js";
@@ -19,55 +17,6 @@ import { createLiveClient } from "../js/live-client.js";
 const node = (id) => ({ id, name: id });
 const link = (from, to, when = null, via = null) => ({
   id: `${from}-${to}`, from, to, when, via, kind: "knows",
-});
-
-test("the default canvas puts a hub, its neighbors and the next strongest cluster ahead of isolated records", () => {
-  const snapshot = {
-    nodes: [
-      "A isolated", "B outer", "C small", "D neighbor", "E small", "F hub", "G neighbor", "H neighbor",
-      "I middle", "J medium", "K medium", "L medium",
-    ].map(node),
-    edges: [
-      link("C small", "E small"),
-      link("I middle", "D neighbor"),
-      link("I middle", "B outer"),
-      link("F hub", "G neighbor"),
-      link("F hub", "H neighbor"),
-      link("F hub", "I middle"),
-      link("J medium", "K medium"),
-      link("J medium", "L medium"),
-    ],
-    suggestions: [],
-  };
-  const graph = focusedNetwork(snapshot, null);
-  assert.deepEqual(graph.nodes.map(({ id }) => id), [
-    "F hub", "I middle", "G neighbor", "H neighbor", "B outer", "D neighbor",
-    "J medium", "K medium", "L medium", "C small", "E small",
-  ]);
-  assert.equal(graph.edges.length, 8);
-  assert.equal(graph.total, 11);
-  assert.deepEqual(focusedNetwork(snapshot, "missing").nodes, graph.nodes);
-  assert.deepEqual(focusedNetwork(snapshot, "A isolated").nodes.map(({ id }) => id), [
-    "A isolated", ...graph.nodes.map(({ id }) => id),
-  ]);
-  assert.deepEqual(focusedNetwork({ ...snapshot, edges: [] }, "A isolated", 2).nodes.map(({ id }) => id), [
-    "A isolated", "B outer",
-  ]);
-});
-
-test("the canvas favors recent hubs and keeps the whole suggested introduction visible", () => {
-  const introduction = { ...link("Y source", "Z target", null, "X connector"), kind: "can_introduce" };
-  const snapshot = {
-    nodes: ["A older", "B older", "C recent", "D recent", "X connector", "Y source", "Z target"].map(node),
-    edges: [link("A older", "B older", "2026-01-01"), link("C recent", "D recent", "2026-02-01")],
-    suggestions: [],
-  };
-  assert.deepEqual(focusedNetwork(snapshot, null, 2).nodes.map(({ id }) => id), ["C recent", "D recent"]);
-  const offered = { ...snapshot, edges: [...snapshot.edges, introduction], suggestions: [introduction] };
-  const graph = focusedNetwork(offered, null, 4);
-  assert.deepEqual(graph.nodes.map(({ id }) => id), ["X connector", "Y source", "Z target"]);
-  assert.deepEqual(graph.edges, [introduction]);
-  assert.equal(graph.total, 7);
 });
 
 test("Directory ranks by connection count, warm intros, named records, then name and ID", () => {
@@ -134,10 +83,7 @@ test("Home shares graph reason, exact endpoints and owner scope", () => {
     introductionSuggestions(value, { scope: "mine", actor: "dell" }).length,
     0,
   );
-  const graph = focusedNetwork(value, "party:demo-lender", 4);
-  assert.equal(graph.nodes.length, 4);
-  assert.ok(graph.nodes.some((n) => n.id === "party:demo-lead"));
-  assert.equal(graph.total, 8);
+
 });
 test("live read pins selector, abort and authenticated transport; auth status survives", async () => {
   let request;
@@ -203,14 +149,4 @@ test("a vendor card reads as its type and city, falling back to Vendor and its t
   assert.equal(nodeMeta(vendor), "Vendor · Demo Coast");
   assert.equal(nodeMeta({ kind: "vendor", territory: null }), "Vendor");
   assert.equal(nodeMeta({ kind: "client", territory: "Demo Coast", vendor_type: "CPA", city: "Demo City" }), "Client · Demo Coast");
-});
-
-test("links landing within a head's height on one record share one arrowhead", () => {
-  assert.deepEqual(arrowheadEnds([
-    { to: "deal:a", x: 100, y: 50 },
-    { to: "deal:a", x: 100, y: 50 },
-    { to: "deal:a", x: 100, y: 60 },
-    { to: "deal:a", x: 100, y: 70 },
-    { to: "deal:b", x: 100, y: 52 },
-  ]), [true, false, false, true, true]);
 });

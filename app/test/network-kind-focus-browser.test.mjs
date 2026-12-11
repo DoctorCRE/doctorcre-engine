@@ -153,21 +153,23 @@ test('invalid kind normalizes to All; malformed and empty recover; expiry and au
  assert.equal(await page.locator(rows).count(),0);assert.deepEqual(h.errors,[]);
 });
 
-test('kind removes selected node safely and resets expanded graph limit',async t=>{
+test('kind clears an excluded center and resets Show more',async t=>{
  const h=await open(t),{page}=h;h.mode('many');
- await page.goto('http://localhost/relationships?mode=live');await page.locator('#networkMore').waitFor();
- await page.locator('#networkMore').click();assert.equal(await page.locator('.rel-node').count(),24);
- await page.locator('#listTab').click();
- await page.locator('#networkNodes [data-node="party:demo-client"]').click();
- await page.locator('#networkDetail').waitFor();
+ await page.goto('http://localhost/relationships?mode=live&node=party:demo-lender');
+ const side=page.locator('[data-side="out"]');
+ const cards=side.locator('.rel-node');
+ await side.getByRole('button',{name:/Show .* more/}).click();
+ assert.equal(await cards.count(),21);
  await filters(page);
- await page.locator('#networkKind').selectOption('vendor');
- assert.equal(await page.locator('#networkDetail').count(),0,'the pane closes with the record it showed');
+ await page.locator('#networkKind').selectOption('client');
+ assert.equal(await page.locator('#networkDetail').count(),0);
  assert.equal(new URL(page.url()).searchParams.has('node'),false);
  assert.equal(await page.locator('#networkKind').evaluate(n=>n===document.activeElement),true);
+ assert.equal(await page.locator('.rel-lens-focus').getAttribute('data-node'),'party:demo-client');
+ await page.locator('#networkKind').selectOption('vendor');
  await closeMenu(page);
- await page.locator('#mapTab').click();
- assert.equal(await page.locator('.rel-node').count(),12);
+ await side.getByRole('button',{name:'Show 14 more'}).waitFor();
+ assert.equal(await cards.count(),6);
 });
 for (const phase of ['initial load','ready','refresh']) test(`disposal during ${phase} ignores late completion and retires local control`,async t=>{
  const h=await open(t),{page}=h;

@@ -1,0 +1,204 @@
+import assert from "node:assert/strict";
+import { performance } from "node:perf_hooks";
+import test from "node:test";
+import { dealCamps, egoLens, fanPaths, nextTrail, warmPaths } from "../src/ui/relationship-lens.ts";
+
+const person = (key: string, name = `Demo ${key}`) => ({ id: `party:demo-${key}`, name, kind: "vendor" });
+const edge = (from: string, to: string, kind = "knows", via: string | null = null, when: string | null = null) => ({
+  id: `${from}/${to}/${kind}`,
+  from,
+  to,
+  kind,
+  via,
+  when,
+});
+const focus = person("focus", "Demo Focus");
+const alpha = person("alpha", "Demo Alpha");
+const beta = person("beta", "Demo Beta");
+const delta = person("delta", "Demo Delta");
+const other = person("other", "Demo Other");
+const target = person("target", "Demo Target");
+const remote = person("remote", "Demo Remote");
+const ids = (nodes: { id: string }[]) => nodes.map(({ id }) => id);
+const nodes = [other, focus, alpha, beta, delta, target, remote];
+
+test("the lens splits directions and groups a record with inbound and outbound links on the left", () => {
+  const lens = egoLens(
+    {
+      nodes,
+      suggestions: [],
+      edges: [
+        edge(alpha.id, focus.id, "referred", beta.id, "2026-02-01"),
+        edge(focus.id, alpha.id),
+        edge(beta.id, focus.id, "works_with"),
+        edge(delta.id, target.id, "introduced", focus.id),
+        edge(focus.id, remote.id, "intro_received"),
+      ],
+    },
+    focus.id,
+  );
+  assert.ok(lens);
+  assert.deepEqual(ids(lens.inbound.map(({ node }) => node)), [alpha.id, delta.id]);
+  assert.deepEqual(ids(lens.outbound.map(({ node }) => node)), [beta.id, remote.id, target.id]);
+  assert.deepEqual(
+    lens.inbound[0]?.links.map(({ label }) => label),
+    ["Referred", "Knows"],
+  );
+  assert.equal(lens.inbound[0]?.links[0]?.via?.id, beta.id);
+  assert.equal(lens.inbound[0]?.wire, "referred");
+  assert.equal(lens.inbound[1]?.links[0]?.route?.node.id, target.id);
+  assert.equal(lens.outbound[2]?.links[0]?.route?.node.id, delta.id);
+});
+
+test("the default skips isolated records and cards rank by offer, time, name and ID", () => {
+  const earlierId = person("aa", beta.name);
+  const edges = [
+    edge(focus.id, beta.id),
+    edge(focus.id, earlierId.id, "knows", null, "invalid"),
+    edge(focus.id, alpha.id, "knows", null, "2026-02-01"),
+    edge(focus.id, delta.id, "can_introduce"),
+    edge(focus.id, target.id),
+  ];
+  const network = { nodes: [...nodes, earlierId], edges, suggestions: [edge(focus.id, delta.id, "can_introduce")] };
+  const lens = egoLens(network, null);
+  assert.equal(lens?.centre.id, focus.id);
+  assert.equal(lens?.offers, 1);
+  assert.deepEqual(
+    lens?.outbound.map(({ node }) => node.id),
+    [delta.id, alpha.id, earlierId.id, beta.id, target.id],
+  );
+  assert.equal(lens?.outbound[0]?.wire, "can_introduce");
+  const isolated = egoLens(network, other.id);
+  assert.equal(isolated?.centre.id, other.id);
+  assert.deepEqual([isolated?.inbound, isolated?.outbound], [[], []]);
+  const closed = egoLens({ ...network, can_request_introductions: false }, null);
+  assert.equal(closed?.offers, null);
+  assert.equal(closed?.outbound[0]?.node.id, alpha.id);
+  assert.ok(closed?.outbound.every(({ offered }) => !offered));
+  assert.equal(egoLens({ nodes: [], edges: [], suggestions: [] }, null), null);
+});
+
+test("warm paths rank offers first, then convergence, and choose deterministic forks and lines", () => {
+  const far = person("far");
+  const edges = [
+    edge(focus.id, beta.id),
+    edge(focus.id, alpha.id),
+    edge(beta.id, target.id),
+    edge(alpha.id, target.id),
+    edge(alpha.id, remote.id),
+    edge(remote.id, far.id),
+    edge(beta.id, delta.id),
+  ];
+  const network = { nodes: [...nodes, far], edges, suggestions: [edge(remote.id, far.id, "can_introduce")] };
+  const paths = warmPaths(network, focus.id);
+  assert.deepEqual(ids(paths.map((path) => path.target)), [far.id, target.id, delta.id]);
+  assert.equal(paths[0]?.shape, "line");
+  assert.ok(paths[0]?.shape === "line");
+  assert.deepEqual(ids(paths[0].chain), [alpha.id, remote.id, far.id]);
+  assert.equal(paths[0]?.offered, true);
+  assert.equal(paths[0]?.hops, 3);
+  assert.ok(paths[1]?.shape === "fork");
+  assert.equal(paths[1]?.routes, 2);
+  assert.deepEqual(ids(paths[1]?.middles), [alpha.id, beta.id]);
+  assert.deepEqual(warmPaths({ ...network, edges: [...edges].reverse() }, focus.id), paths);
+  assert.equal(warmPaths({ ...network, can_request_introductions: false }, focus.id)[0]?.target.id, target.id);
+  assert.equal(warmPaths({ ...network, edges: [edge(focus.id, beta.id, "introduced", alpha.id)] }, focus.id).length, 0);
+});
+
+test("warm paths cap route counts on a 200-neighbor hub within 50 ms", () => {
+  const hubs = Array.from({ length: 200 }, (_, index) => person(`hub-${index}`));
+  const network = {
+    nodes: [focus, target, ...hubs],
+    edges: hubs.flatMap(({ id }) => [edge(focus.id, id), edge(id, target.id)]),
+    suggestions: [],
+  };
+  const start = performance.now();
+  const [path] = warmPaths(network, focus.id);
+  assert.ok(performance.now() - start < 50);
+  assert.ok(path?.shape === "fork");
+  assert.equal(path.target.id, target.id);
+  assert.equal(path.routes, 99);
+  assert.equal(path.middles.length, 2);
+});
+
+test("the trail appends, truncates on a revisit and keeps the latest six records", () => {
+  assert.deepEqual(nextTrail([], focus.id), [focus.id]);
+  assert.deepEqual(nextTrail([focus.id, alpha.id, beta.id], alpha.id), [focus.id, alpha.id]);
+  assert.deepEqual(nextTrail(ids(nodes.slice(0, -1)), remote.id), ids(nodes.slice(1)));
+});
+
+test("deal camps group seats by provenance, show roles and count work shared across camps", () => {
+  const deal = { id: "deal:demo-move", name: "Demo Move", kind: "deal", owner: "joe" };
+  const old = { id: "deal:demo-previous", name: "Demo Previous", kind: "deal" };
+  const introduction = edge(alpha.id, delta.id, "introduced");
+  const team = { deal, referrer: alpha, client: beta, members: [delta, other, target], edges: [introduction] };
+  const network = {
+    nodes: [...nodes, deal, old],
+    suggestions: [],
+    edges: [
+      introduction,
+      edge(beta.id, delta.id),
+      edge(alpha.id, beta.id, "referred"),
+      edge(beta.id, target.id),
+      edge(delta.id, other.id),
+      edge(other.id, delta.id, "works_with"),
+      { ...edge(delta.id, deal.id, "worked"), summary: "Lender" },
+      edge(other.id, deal.id, "worked"),
+      edge(target.id, deal.id, "works_with"),
+      edge(delta.id, old.id, "worked"),
+      edge(other.id, old.id, "worked"),
+    ],
+  };
+  const camps = dealCamps(team, network, () => "Joe");
+  assert.deepEqual(
+    camps.map(({ key, seats }) => [key, ids(seats.map(({ node }) => node))]),
+    [
+      ["referrer", [delta.id]],
+      ["owner", [other.id]],
+      ["client", [target.id]],
+    ],
+  );
+  assert.equal(camps[0]?.headBadge, "Referrer");
+  assert.equal(camps[2]?.headBadge, "Referred client");
+  assert.equal(camps[1]?.title, "Joe's team");
+  assert.deepEqual(camps[0]?.seats[0]?.badges, ["Brought by Demo Alpha", "Lender"]);
+  assert.deepEqual(camps[1]?.seats[0]?.badges, ["Worked on"]);
+  assert.deepEqual(camps[2]?.seats[0]?.badges, ["Client's own", "Works with"]);
+  assert.deepEqual(camps[1]?.seats[0]?.ties, [{ other: delta, label: "Knows · Works with", sharedDeals: 1 }]);
+  assert.deepEqual(camps[0]?.headTies, []);
+  assert.deepEqual(
+    camps[2]?.headTies.map(({ other: { id } }) => id),
+    [delta.id],
+  );
+  assert.deepEqual(
+    dealCamps({ ...team, members: [] }, network, () => "Joe").map(({ key }) => key),
+    ["referrer", "client"],
+  );
+  assert.deepEqual(
+    dealCamps({ ...team, referrer: null, members: [] }, network, () => "Joe").map(({ key }) => key),
+    ["client"],
+  );
+});
+
+test("a fan preserves the order of its curves up to their shared point", () => {
+  let seed = 37;
+  const next = () => {
+    seed = (seed * 48271) % 2147483647;
+    return (seed / 2147483647) * 500;
+  };
+  for (let round = 0; round < 20; round++) {
+    const ends = Array.from({ length: 10 }, () => ({ x: round % 2 ? 20 : 60, y: next() })).sort((a, b) => a.y - b.y);
+    const curves = fanPaths({ x: 40, y: next() }, ends).map((path) =>
+      [...path.matchAll(/-?[\d.]+(?:e[+-]?\d+)?/g)].map(([coordinate]) => Number(coordinate)),
+    );
+    for (let i = 1; i <= 50; i++) {
+      const t = i / 51;
+      const s = 1 - t;
+      const y = curves.map(([, y0, , y1, , y2, , y3]) => {
+        assert.ok(y0 !== undefined && y1 !== undefined && y2 !== undefined && y3 !== undefined);
+        return s ** 3 * y0 + 3 * s * s * t * y1 + 3 * s * t * t * y2 + t ** 3 * y3;
+      });
+      assert.ok(y.every((value, index) => !index || value > (y[index - 1] ?? Infinity)));
+    }
+  }
+});

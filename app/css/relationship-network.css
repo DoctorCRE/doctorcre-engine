@@ -31,10 +31,7 @@
 #networkFilterCount:empty { display: none; }
 /* The shell lays out every band group; these ids outrank it where a group hides or folds. */
 #appToolsSlot #networkChips { flex: 0 1 auto; flex-wrap: nowrap; gap: var(--space-2); min-inline-size: 0; overflow: hidden; }
-#appToolsSlot #networkZoom { gap: 2px; margin-inline-start: auto; padding: 2px; border-radius: var(--radius-2); background-color: var(--fill); }
-#appToolsSlot #networkZoom .v2-btn { min-block-size: 24px; border-radius: var(--radius-1); }
-#appToolsSlot #networkZoom .v2-btn--icon { inline-size: 24px; min-inline-size: 24px; padding: 0; }
-#appToolsSlot :is(#networkChips:empty, #networkZoom[hidden], #networkOwner[hidden]) { display: none; }
+#appToolsSlot :is(#networkChips:empty, #networkOwner[hidden]) { display: none; }
 .rel-chips .v2-chip { flex: none; }
 
 .rel-filter-menu, .rel-centre-menu { display: grid; gap: var(--space-2); inline-size: 280px; padding: var(--space-2); }
@@ -62,53 +59,91 @@
 @keyframes rel-pane-in { from { opacity: .6; } }
 .rel-pane-host > .v2-pane:not(dialog) { animation: rel-pane-in var(--duration-menu) var(--ease-out); }
 
-/* Map: the well, the drawing filling it, then the legend and More connections on one line at its foot. */
+/* Network and Deal Teams share the well. */
 .rel-map {
   display: grid;
   flex: 1;
-  grid-template: minmax(0, 1fr) auto / minmax(0, 1fr) auto;
+  grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
+  container-type: inline-size;
   min-block-size: 0;
   margin: var(--space-2) var(--space-3);
   border-radius: var(--radius-2);
   background-color: var(--bg-app);
 }
-.rel-canvas { grid-column: 1 / -1; min-block-size: 0; min-inline-size: 0; overflow: auto; padding: var(--space-3); scrollbar-width: none; touch-action: pan-x pan-y; }
-.rel-canvas svg { display: block; inline-size: 100%; block-size: auto; }
-.rel-canvas svg[data-fitted="true"] { block-size: 100%; }
-.rel-pan-space { inline-size: max-content; }
+.rel-canvas { min-block-size: 0; min-inline-size: 0; overflow: hidden; padding: var(--space-3); }
 .rel-legend { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); padding: var(--space-2) var(--space-3); color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); }
 .rel-legend li { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
-.rel-more { align-self: center; margin: var(--space-1) var(--space-3); }
-.rel-more[hidden] { display: none; }
 
 .rel-glyph { flex: none; inline-size: 12px; block-size: 12px; fill: none; stroke: var(--fg-2); stroke-width: 1.5; stroke-linejoin: round; }
 .rel-glyph .rel-glyph-dot { fill: var(--fg-2); stroke: none; }
-/* Each legend sample ends in the same arrowhead its link carries on the map. */
 .rel-line { flex: none; inline-size: 24px; block-size: 12px; fill: none; stroke: var(--fg-2); stroke-width: 1.5; }
 .rel-line[data-edge="referred"] { stroke-width: 3; }
 .rel-line[data-edge="can_introduce"] { stroke-dasharray: 4 3; }
-.rel-line[data-edge="introducer"] { stroke-dasharray: 2 4; }
-.rel-line .rel-line-head { fill: var(--fg-2); stroke: none; }
 
-/* Cards: the record's glyph, its name in up to two lines, then kind and territory. */
-.rel-node { cursor: pointer; outline: none; transition: opacity var(--duration-panel) var(--ease-out); }
-.rel-node-card { fill: var(--bg-raised); stroke: var(--card-edge); stroke-width: 1; transition: stroke var(--duration-hover) var(--ease-out), fill var(--duration-hover) var(--ease-out); }
-:root:not([data-theme="light"]) .rel-node-card { fill: color-mix(in oklab, var(--bg-raised), var(--fg-1) 5%); stroke: var(--line-2); }
-.rel-node:hover:not(.is-selected) .rel-node-card { fill: color-mix(in oklab, var(--bg-raised), var(--fg-1) 3%); stroke: var(--ring-on-state); }
-:root:not([data-theme="light"]) .rel-node:hover:not(.is-selected) .rel-node-card { fill: color-mix(in oklab, var(--bg-raised), var(--fg-1) 9%); }
-.rel-node.is-selected .rel-node-card { stroke: var(--ring); stroke-width: 1.5; }
-.rel-node:focus-visible .rel-node-card { stroke: var(--focus); stroke-width: 2; transition: none; }
-.rel-node-text {
+.rel-lens, .rel-teams {
+  display: grid;
+  grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
+  gap: var(--space-3);
+  block-size: 100%;
+  min-block-size: 0;
+}
+.rel-teams { grid-template-rows: auto minmax(0, 1fr); }
+.rel-lens :where(ol, ul), .rel-teams :where(ol, ul) { margin: 0; padding: 0; list-style: none; }
+.rel-lens h3, .rel-teams h3 {
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-body);
+  font-weight: var(--font-weight-medium);
+}
+.rel-lens-grid, .rel-camps { position: relative; display: grid; min-block-size: 0; }
+.rel-lens-grid {
+  grid-template-columns: minmax(0, 1fr) var(--space-7) minmax(0, 1.1fr) var(--space-7) minmax(0, 1fr);
+}
+.rel-lens-side[data-side="in"] { grid-column: 1; }
+.rel-lens-centre { grid-column: 3; align-self: center; }
+.rel-lens-side[data-side="out"] { grid-column: 5; }
+.rel-lens-side, .rel-camp { display: grid; gap: var(--space-1); min-block-size: 0; }
+.rel-lens-side { grid-template-rows: auto minmax(0, 1fr) auto; }
+.rel-lens-list, .rel-camp > ul {
+  display: grid;
+  gap: var(--space-2);
+  min-block-size: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+  padding: 4px;
+}
+.rel-lens-list { align-content: safe center; }
+.rel-lens-more { justify-self: start; }
+
+.rel-lens-wires, .rel-camp-bridges {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  pointer-events: none;
+}
+.rel-edge { fill: none; stroke: var(--fg-2); stroke-width: 1.5; }
+.rel-edge[data-edge="referred"] { stroke-width: 3; }
+.rel-edge[data-edge="can_introduce"] { stroke-dasharray: 6 4; }
+.rel-edge.is-active { stroke: var(--accent); }
+
+.rel-card {
   display: grid;
   grid-template-columns: 12px minmax(0, 1fr);
   column-gap: var(--space-2);
-  align-content: center;
-  block-size: 100%;
+  inline-size: 100%;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--card-edge);
+  border-radius: var(--radius-2);
+  background-color: var(--bg-raised);
   color: var(--fg-1);
+  text-align: start;
+  font: inherit;
+  cursor: pointer;
+  transition: border-color var(--duration-hover) var(--ease-out), background-color var(--duration-hover) var(--ease-out);
 }
-.rel-node-text .rel-glyph { margin-block-start: calc((var(--font-size-body) * var(--line-height-body) - 12px) / 2); }
-.rel-node-meta { grid-column: 2; }
-.rel-node-name {
+.rel-card > :not(svg) { grid-column: 2; }
+.rel-card .rel-glyph { margin-block-start: calc((var(--font-size-body) * var(--line-height-body) - 12px) / 2); }
+.rel-card-name {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -118,26 +153,106 @@
   line-height: var(--line-height-body);
   font-weight: var(--font-weight-medium);
 }
-.rel-node-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); }
+.rel-card-meta, .rel-card-link, .rel-card-stat, .rel-card-owner, .rel-path-empty {
+  color: var(--fg-2);
+  font-size: var(--font-size-small);
+  line-height: var(--line-height-small);
+}
+.rel-card-name::after, .rel-card-meta::after { content: ","; color: transparent; }
+.rel-card-meta, .rel-card-link { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* Links: one quiet tone that still reads at 3:1 on the well; a referral is heavier and an offered introduction is dashed. */
-.rel-edge-halo { fill: none; stroke: var(--bg-app); stroke-width: 5; vector-effect: non-scaling-stroke; pointer-events: none; }
-.rel-edge { fill: none; stroke: var(--fg-2); stroke-width: 1.5; vector-effect: non-scaling-stroke; transition: stroke var(--duration-panel) var(--ease-out), opacity var(--duration-panel) var(--ease-out); }
-.rel-edge[data-edge="referred"] { stroke-width: 3; }
-.rel-edge[data-edge="can_introduce"] { stroke-dasharray: 6 4; }
-.rel-edge[data-edge="introducer"] { stroke-dasharray: 2 4; }
-.rel-arrow { fill: var(--fg-2); }
-.rel-arrow-active { fill: var(--fg-1); }
-.rel-edge.is-active { stroke: var(--fg-1); stroke-width: 2; }
-.rel-edge.is-active[data-edge="referred"] { stroke-width: 3; }
-.rel-edge-junction { fill: var(--fg-2); transition: fill var(--duration-panel) var(--ease-out), opacity var(--duration-panel) var(--ease-out); }
-.rel-edge-junction.is-active { fill: var(--fg-1); }
-.rel-edge.is-active:not([data-edge="introducer"]) { marker-end: url(#relationshipArrowActive); }
-/* With a record selected, everything not linked to it steps back while staying readable and focusable. */
-.rel-canvas svg[data-focused] .rel-node:not(.is-near) { opacity: .55; }
-.rel-canvas svg[data-focused] .rel-node:not(.is-near) .rel-node-meta { color: var(--fg-2); }
-.rel-canvas svg[data-focused] .rel-node:not(.is-near):focus-visible { opacity: 1; }
-.rel-canvas svg[data-focused] :is(.rel-edge, .rel-edge-halo, .rel-edge-junction):not(.is-active) { opacity: .25; }
+.rel-card:hover:not(.is-selected, .rel-lens-focus) {
+  border-color: var(--ring-on-state);
+  background-color: color-mix(in oklab, var(--bg-raised), var(--fg-1) 3%);
+}
+.rel-card.is-near { border-color: var(--ring); }
+.rel-card.is-selected, .rel-lens-focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.rel-lens-focus { padding: var(--space-3); border-radius: var(--radius-3); }
+.rel-card-offer { justify-self: start; margin-block-start: var(--space-1); }
+
+:is(.rel-card, .rel-crumb, .rel-path-node, .rel-tie, .rel-provenance-chip, .rel-lens-more):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.rel-trail ol, .rel-provenance {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  color: var(--fg-2);
+  font-size: var(--font-size-small);
+  line-height: var(--line-height-small);
+}
+.rel-crumb, .rel-path-node, .rel-tie, .rel-provenance-chip {
+  min-block-size: var(--touch);
+  min-inline-size: var(--touch);
+  max-inline-size: 100%;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--card-edge);
+  border-radius: var(--radius-2);
+  background-color: var(--bg-raised);
+  color: var(--fg-1);
+  font: inherit;
+  cursor: pointer;
+  transition: border-color var(--duration-hover) var(--ease-out), background-color var(--duration-hover) var(--ease-out);
+}
+:is(.rel-crumb, .rel-path-node, .rel-tie, .rel-provenance-chip):hover {
+  border-color: var(--ring-on-state);
+  background-color: color-mix(in oklab, var(--bg-raised), var(--fg-1) 3%);
+}
+.rel-crumb[aria-current] { box-shadow: inset 0 0 0 1px var(--accent); }
+.rel-crumb-name { display: block; max-inline-size: 18ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rel-paths ol { display: grid; gap: var(--space-1); }
+.rel-path {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-block-size: 32px;
+  padding-inline: var(--space-2);
+  border: 1px solid var(--card-edge);
+  border-radius: var(--radius-2);
+  color: var(--fg-2);
+  font-size: var(--font-size-small);
+  line-height: var(--line-height-small);
+}
+.rel-path.is-active { box-shadow: inset 0 0 0 1px var(--accent); }
+.rel-path-start, .rel-path-node > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rel-path-node { display: inline-grid; }
+.rel-path-start { min-inline-size: 0; }
+.rel-path-fork {
+  display: inline-flex;
+  gap: var(--space-1);
+  align-items: center;
+  min-inline-size: 0;
+  padding-inline: var(--space-1);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-2);
+}
+.rel-path-tag { flex: none; margin-inline-start: auto; }
+.rel-path-extra { white-space: nowrap; }
+
+.rel-provenance > li { min-inline-size: 0; }
+.rel-provenance-chip { overflow-wrap: anywhere; }
+.rel-provenance-phase { margin-inline-start: auto; }
+.rel-camps { gap: var(--space-5); }
+.rel-camps[data-camps="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.rel-camps[data-camps="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.rel-camp { grid-template-rows: auto minmax(0, 1fr); min-inline-size: 0; }
+.rel-camp > ul { align-content: start; }
+.rel-camp h3 { overflow-wrap: anywhere; }
+.rel-card-badges, .rel-teams .rel-ties { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-block-start: var(--space-1); }
+.rel-card-badges .v2-tag, .rel-card-offer { min-inline-size: 0; white-space: normal; overflow-wrap: anywhere; }
+.rel-ties li { min-inline-size: 0; max-inline-size: 100%; }
+.rel-tie { text-align: start; overflow-wrap: anywhere; color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); }
+
+@container (max-width: 560px) {
+  .rel-canvas { overflow: auto; }
+  .rel-lens, .rel-teams { block-size: auto; grid-template-rows: auto; }
+  .rel-lens-grid, .rel-map .rel-camps { grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
+  .rel-lens-grid > :is(.rel-lens-side, .rel-lens-centre) { grid-column: 1; }
+  .rel-lens-wires, .rel-camp-bridges { display: none; }
+  .rel-path { flex-wrap: wrap; }
+}
 
 /* List and Referrals: one grouped table with sticky group headings and 36px rows on a 24px edge. */
 .rel-table { flex: 1; min-block-size: 0; overflow: auto; padding: 2px var(--space-3) var(--space-4); scroll-padding-block: var(--space-6) var(--space-2); }
@@ -253,7 +368,7 @@ body.relationships-page > dialog.introduction-review {
 /* Phone: the views and band stay on one line each, rows read in two lines, and a record opens in the sheet. */
 @media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
   .relationships-page #appMainSlot { padding: 0; }
-  #networkPaneToggle, .rel-centre-label, #networkSummary, #appToolsSlot :is(#networkZoom, #networkChips) { display: none; }
+  #networkPaneToggle, .rel-centre-label, #networkSummary, #appToolsSlot #networkChips { display: none; }
   /* The views take the band's first line and Owner and Filter the second, as on Deals and Invoices. */
   .relationships-page #appLayout > #appSheet { grid-template-rows: 52px auto minmax(0, 1fr) 24px; }
   .relationships-page #appSheet .app-layout-tabbar { flex-wrap: wrap; row-gap: var(--space-2); }
@@ -270,12 +385,16 @@ body.relationships-page > dialog.introduction-review {
   /* The sheet sits in the top layer, so its host takes no room in the page. */
   .rel-pane-host { display: contents; }
   .rel-map { margin: var(--space-2) 0; border-radius: 0; }
-  .rel-canvas { padding: var(--space-2); }
-  .rel-map { grid-template: repeat(4, auto) / minmax(0, 1fr); }
-  .rel-map > #networkZoom { display: flex; justify-self: end; gap: 2px; padding: var(--space-1) var(--space-1) 0; }
-  .rel-map > #networkZoom[hidden] { display: none; }
-  .rel-map > #networkZoom .v2-btn { min-inline-size: 44px; min-block-size: 44px; }
-  .rel-more { justify-self: start; }
+  .rel-canvas { overflow: auto; padding: var(--space-2); }
+  .rel-lens, .rel-teams { block-size: auto; grid-template-rows: auto; }
+  .rel-lens-grid, .rel-map .rel-camps { grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
+  .rel-lens-grid > :is(.rel-lens-side, .rel-lens-centre) { grid-column: 1; }
+  .rel-lens-wires, .rel-camp-bridges { display: none; }
+  .rel-path { flex-wrap: wrap; }
+  :is(.rel-card, .rel-crumb, .rel-path-node, .rel-tie, .rel-provenance-chip, .rel-lens-more) {
+    min-inline-size: var(--touch);
+    min-block-size: var(--touch);
+  }
   .rel-table { padding-inline: var(--space-1); }
   .rel-intro.v2-row { position: relative; grid-template-columns: repeat(3, auto) minmax(0, 1fr) auto; justify-content: start; gap: 2px 6px; }
   .rel-row.v2-row { position: relative; display: flex; flex-wrap: wrap; gap: 2px 6px; padding-inline-start: calc(var(--space-3) + 18px); padding-inline-end: calc(var(--space-3) + 12px); }
@@ -292,7 +411,8 @@ body.relationships-page > dialog.introduction-review {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .rel-node, .rel-node-card, .rel-edge, .rel-edge-junction { transition: none; }
+  :is(.rel-card, .rel-crumb, .rel-path-node, .rel-tie, .rel-provenance-chip, .rel-lens-more) { transition: none; }
   .rel-pane-host > .v2-pane:not(dialog) { animation: none; }
 }
 :root[data-motion="reduced"] .rel-pane-host > .v2-pane:not(dialog) { animation: none; }
+:root[data-motion="reduced"] :is(.rel-card, .rel-crumb, .rel-path-node, .rel-tie, .rel-provenance-chip, .rel-lens-more) { transition: none; }

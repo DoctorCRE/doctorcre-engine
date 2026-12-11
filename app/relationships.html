@@ -36,11 +36,6 @@
         <div id="networkOwner" class="v2-segmented" role="group" aria-label="Owner" hidden></div>
         <button id="networkFilter" class="v2-btn v2-btn--quiet" type="button" aria-haspopup="dialog" aria-expanded="false" aria-keyshortcuts="F" data-shortcut-filter><span>Filter</span> <span id="networkFilterCount" class="v2-count"></span></button>
         <div id="networkChips" class="rel-chips"></div>
-        <div id="networkZoom" class="rel-zoom" role="group" aria-label="Zoom">
-          <button id="networkZoomOut" class="v2-btn v2-btn--quiet v2-btn--icon" type="button" aria-label="Zoom out">−</button>
-          <button id="networkFit" class="v2-btn v2-btn--quiet" type="button">Fit</button>
-          <button id="networkZoomIn" class="v2-btn v2-btn--quiet v2-btn--icon" type="button" aria-label="Zoom in">+</button>
-        </div>
       </div>
       <span data-layout-slot="freshness" id="networkUpdated">Updating…</span>
       <span data-layout-slot="status"><span id="networkSummary"></span></span>
@@ -68,12 +63,10 @@
               <li><svg class="rel-glyph" viewBox="0 0 12 12" aria-hidden="true" data-kind="client"><circle cx="6" cy="6" r="4.3"/></svg>Client</li>
               <li><svg class="rel-glyph" viewBox="0 0 12 12" aria-hidden="true" data-kind="lead"><circle cx="6" cy="6" r="4.3"/><circle class="rel-glyph-dot" cx="6" cy="6" r="1.7"/></svg>Lead</li>
               <li><svg class="rel-glyph" viewBox="0 0 12 12" aria-hidden="true" data-kind="contact"><path d="M6 1.4 10.6 10.2H1.4Z"/></svg>Contact</li>
-              <li><svg class="rel-line" viewBox="0 0 24 12" aria-hidden="true" data-edge="connection"><path d="M1 6H17.6"/><path class="rel-line-head" d="M12.8 1.4L23 6L12.8 10.6L15.7 6Z"/></svg>Link</li>
-              <li><svg class="rel-line" viewBox="0 0 24 12" aria-hidden="true" data-edge="referred"><path d="M1 6H17.6"/><path class="rel-line-head" d="M12.8 1.4L23 6L12.8 10.6L15.7 6Z"/></svg>Referred</li>
-              <li><svg class="rel-line" viewBox="0 0 24 12" aria-hidden="true" data-edge="can_introduce"><path d="M1 6H17.6"/><path class="rel-line-head" d="M12.8 1.4L23 6L12.8 10.6L15.7 6Z"/></svg>Can introduce</li>
-              <li><svg class="rel-line" viewBox="0 0 24 12" aria-hidden="true" data-edge="introducer"><path d="M1 6H23"/></svg>Introducer</li>
+              <li><svg class="rel-line" viewBox="0 0 24 12" aria-hidden="true" data-edge="connection"><path d="M1 6H23"/></svg>Link</li>
+              <li><svg class="rel-line" viewBox="0 0 24 12" aria-hidden="true" data-edge="referred"><path d="M1 6H23"/></svg>Referred</li>
+              <li><svg class="rel-line" viewBox="0 0 24 12" aria-hidden="true" data-edge="can_introduce"><path d="M1 6H23"/></svg>Can introduce</li>
             </ul>
-            <button id="networkMore" class="v2-btn v2-btn--secondary rel-more" type="button" hidden>More connections</button>
           </section>
           <section id="listView" class="rel-table" role="tabpanel" aria-labelledby="listTab" data-relationship-surface hidden>
             <h2 class="sr-only" tabindex="-1">Every relationship</h2>

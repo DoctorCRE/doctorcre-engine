@@ -1,0 +1,363 @@
+import type { RelationshipEdge, RelationshipNetwork, RelationshipNode } from "../../../shared/relationships.ts";
+import { compareIds, compareNames, EDGE_LABELS, participants, relationshipTime } from "./relationship-shapes.ts";
+
+export type LensNode = Pick<RelationshipNode, "id" | "name"> &
+  Partial<Pick<RelationshipNode, "owner" | "summary">> & { kind: string; unnamed?: boolean };
+type LensEdge = Pick<RelationshipEdge, "id" | "from" | "to" | "via" | "kind" | "when"> &
+  Partial<Pick<RelationshipEdge, "summary">>;
+type LensSuggestion = Pick<RelationshipNetwork["suggestions"][number], "id" | "from" | "via" | "to">;
+type LensNetwork = {
+  nodes: LensNode[];
+  edges: LensEdge[];
+  suggestions: LensSuggestion[];
+  can_request_introductions?: boolean;
+};
+
+export const LENS_CAP = 6;
+
+type LensLink = {
+  id: string;
+  kind: string;
+  label: string;
+  via: LensNode | null;
+  route: { direction: "to" | "from"; node: LensNode } | null;
+  time: number;
+};
+export type LensCard = {
+  node: LensNode;
+  links: LensLink[];
+  wire: "referred" | "can_introduce" | "connection";
+  offered: boolean;
+};
+export type Lens = { centre: LensNode; inbound: LensCard[]; outbound: LensCard[]; offers: number | null };
+export type WarmPath = {
+  target: LensNode;
+  hops: 2 | 3;
+  routes: number;
+  offered: boolean;
+} & ({ shape: "fork"; middles: LensNode[]; moreMiddles: number } | { shape: "line"; chain: LensNode[] });
+
+type Tie = { other: LensNode; label: string; sharedDeals: number };
+export type Camp = {
+  key: "referrer" | "owner" | "client";
+  title: string;
+  head: LensNode | null;
+  headBadge: string | null;
+  headTies: Tie[];
+  seats: { node: LensNode; badges: string[]; ties: Tie[] }[];
+};
+type Team = {
+  deal: LensNode;
+  client: LensNode | null;
+  referrer: LensNode | null;
+  members: LensNode[];
+  edges: LensEdge[];
+};
+export type Point = { x: number; y: number };
+
+const symmetric = new Set(["knows", "works_with"]);
+const directional = new Set([
+  "introduced",
+  "intro",
+  "intro_received",
+  "intro_requested",
+  "referred",
+  "referral",
+  "can_introduce",
+]);
+
+const compareLinks = (a: LensLink, b: LensLink) => b.time - a.time || compareIds(a, b);
+const compareCards = (a: LensCard, b: LensCard) =>
+  Number(b.offered) - Number(a.offered) ||
+  (b.links[0]?.time ?? -Infinity) - (a.links[0]?.time ?? -Infinity) ||
+  compareNames(a.node, b.node);
+
+function offers(network: LensNetwork) {
+  return network.can_request_introductions === false ? [] : network.suggestions;
+}
+
+function adjacency(links: (LensEdge | LensSuggestion)[], nodes: Map<string, LensNode>) {
+  const byId = new Map([...nodes.keys()].map((id) => [id, new Set<string>()]));
+  for (const link of links) {
+    const ids = participants(link);
+    for (const id of ids) {
+      for (const other of ids) {
+        if (other !== id && nodes.has(other)) byId.get(id)?.add(other);
+      }
+    }
+  }
+  return byId;
+}
+
+export function egoLens(network: LensNetwork, focus: string | null): Lens | null {
+  const nodes = new Map(network.nodes.map((node) => [node.id, node]));
+  const linked = new Set(network.edges.flatMap(participants));
+  const centre = (focus && nodes.get(focus)) || network.nodes.find(({ id }) => linked.has(id)) || network.nodes[0];
+  if (!centre) return null;
+  const centreOffers = offers(network).filter((link) => participants(link).includes(centre.id));
+  const offered = new Set(centreOffers.flatMap(participants));
+  const cards = new Map<string, LensCard & { inbound: boolean }>();
+  function add(node: LensNode | undefined, inbound: boolean, link: LensLink) {
+    if (!node || node.id === centre?.id) return;
+    const card = cards.get(node.id) ?? { node, links: [], wire: "connection", offered: offered.has(node.id), inbound };
+    card.links.push(link);
+    card.inbound ||= inbound;
+    if (link.kind === "referred" || link.kind === "referral") card.wire = "referred";
+    else if (link.kind === "can_introduce" && card.wire === "connection") card.wire = "can_introduce";
+    cards.set(node.id, card);
+  }
+  for (const edge of network.edges) {
+    if (!participants(edge).includes(centre.id)) continue;
+    const { id, kind, from, to, via } = edge;
+    const source = nodes.get(from);
+    const target = nodes.get(to);
+    const introducer = via && via !== from && via !== to ? nodes.get(via) : null;
+    const link = {
+      id,
+      kind,
+      label: EDGE_LABELS[kind] ?? kind,
+      time: relationshipTime(edge),
+      via: introducer ?? null,
+      route: null,
+    };
+    if (introducer === centre) {
+      add(source, true, { ...link, via: null, route: target ? { direction: "to", node: target } : null });
+      add(target, false, { ...link, via: null, route: source ? { direction: "from", node: source } : null });
+    } else if (from === centre.id && (symmetric.has(kind) || directional.has(kind))) {
+      add(target, false, link);
+    } else if (to === centre.id && (symmetric.has(kind) || directional.has(kind))) {
+      add(source, directional.has(kind), link);
+    }
+  }
+  const inbound: LensCard[] = [];
+  const outbound: LensCard[] = [];
+  for (const card of cards.values()) {
+    card.links.sort(compareLinks);
+    (card.inbound ? inbound : outbound).push(card);
+  }
+  return {
+    centre,
+    inbound: inbound.sort(compareCards),
+    outbound: outbound.sort(compareCards),
+    offers: centreOffers.length || null,
+  };
+}
+
+type Visit = { node: LensNode; hops: number; routes: number; predecessors: Visit[] };
+
+function shortestRoutes(nodes: Map<string, LensNode>, edges: LensEdge[], centre: LensNode) {
+  const neighbors = adjacency(edges, nodes);
+  const first: Visit = { node: centre, hops: 0, routes: 1, predecessors: [] };
+  const visited = new Map([[centre.id, first]]);
+  const queue = [first];
+  for (const from of queue) {
+    if (from.hops === 3) continue;
+    for (const id of neighbors.get(from.node.id) ?? []) {
+      const node = nodes.get(id);
+      if (!node) continue;
+      const visit = visited.get(id);
+      if (!visit) {
+        const next = { node, hops: from.hops + 1, routes: from.routes, predecessors: [from] };
+        visited.set(id, next);
+        queue.push(next);
+      } else if (visit.hops === from.hops + 1) {
+        visit.routes = Math.min(99, visit.routes + from.routes);
+        visit.predecessors.push(from);
+      }
+    }
+  }
+  return queue;
+}
+
+function firstPredecessors(visit: Visit, count: number) {
+  const first: Visit[] = [];
+  for (const from of visit.predecessors) {
+    const index = first.findIndex((candidate) => compareNames(from.node, candidate.node) < 0);
+    first.splice(index === -1 ? first.length : index, 0, from);
+    if (first.length > count) first.pop();
+  }
+  return first;
+}
+
+function pathTo(
+  visit: Visit,
+  hops: 2 | 3,
+  centre: LensNode,
+  suggestions: Set<string> | undefined,
+  predecessors: Map<Visit, Visit[]>,
+): WarmPath {
+  const { node: target, routes } = visit;
+  const onOffer = (steps: LensNode[]) =>
+    Boolean(suggestions?.has(centre.id) || steps.some(({ id }) => suggestions?.has(id)));
+  if (hops === 2 && routes >= 2) {
+    const middles = (predecessors.get(visit) ?? []).map(({ node }) => node);
+    return {
+      target,
+      shape: "fork",
+      hops,
+      routes,
+      middles,
+      moreMiddles: visit.predecessors.length - middles.length,
+      offered: onOffer(middles),
+    };
+  }
+  const previous = predecessors.get(visit)?.[0];
+  const first = hops === 3 && previous ? predecessors.get(previous)?.[0]?.node : undefined;
+  const chain = [first, previous?.node, target].filter((node) => node !== undefined);
+  return { target, shape: "line", hops, routes, chain, offered: onOffer(chain) };
+}
+
+export function warmPaths(network: LensNetwork, centre: string, limit = 3): WarmPath[] {
+  const nodes = new Map(network.nodes.map((node) => [node.id, node]));
+  const start = nodes.get(centre);
+  if (!start || limit <= 0) return [];
+  const suggested = adjacency(offers(network), nodes);
+  const compare = (a: WarmPath, b: WarmPath) =>
+    Number(b.offered) - Number(a.offered) || b.routes - a.routes || a.hops - b.hops || compareNames(a.target, b.target);
+  const paths: WarmPath[] = [];
+  const visits = shortestRoutes(nodes, network.edges, start);
+  const predecessors = new Map(visits.map((visit) => [visit, firstPredecessors(visit, 2)]));
+  for (const visit of visits) {
+    if (visit.hops !== 2 && visit.hops !== 3) continue;
+    const path = pathTo(visit, visit.hops, start, suggested.get(visit.node.id), predecessors);
+    const index = paths.findIndex((candidate) => compare(path, candidate) < 0);
+    paths.splice(index === -1 ? paths.length : index, 0, path);
+    if (paths.length > limit) paths.pop();
+  }
+  return paths;
+}
+
+export function nextTrail(trail: readonly string[], id: string, cap = 6): string[] {
+  const index = trail.indexOf(id);
+  return index < 0 ? [...trail, id].slice(-cap) : trail.slice(0, index + 1);
+}
+
+function dealRolesAndHistory(people: Map<string, Camp>, deal: LensNode, edges: LensEdge[]) {
+  const roles = new Map<string, LensEdge>();
+  const history = new Map<string, Set<string>>();
+  for (const edge of edges) {
+    const { from, to } = edge;
+    const [person, dealId] = from.startsWith("deal:") ? [to, from] : [from, to];
+    if (!dealId.startsWith("deal:") || !people.has(person)) continue;
+    if (dealId === deal.id) {
+      const previous = roles.get(person);
+      if (
+        !previous ||
+        (Number(Boolean(edge.summary?.trim())) - Number(Boolean(previous.summary?.trim())) ||
+          relationshipTime(edge) - relationshipTime(previous) ||
+          compareIds(previous, edge)) > 0
+      ) {
+        roles.set(person, edge);
+      }
+    } else {
+      const deals = history.get(person) ?? new Set<string>();
+      deals.add(dealId);
+      history.set(person, deals);
+    }
+  }
+  return { roles, history };
+}
+
+function collectTies(
+  people: Map<string, Camp>,
+  teamNodes: Map<string, LensNode>,
+  { referrer, client }: Team,
+  edges: LensEdge[],
+  history: Map<string, Set<string>>,
+) {
+  const links = new Map<string, Map<LensNode, LensEdge[]>>();
+  function add(person: LensNode, other: LensNode, edge: LensEdge) {
+    const ties = links.get(person.id) ?? new Map();
+    const pair = ties.get(other) ?? [];
+    pair.push(edge);
+    ties.set(other, pair);
+    links.set(person.id, ties);
+  }
+  for (const edge of edges) {
+    const from = teamNodes.get(edge.from);
+    const to = teamNodes.get(edge.to);
+    if (!from || !to || people.get(from.id) === people.get(to.id)) continue;
+    if ((from === referrer && to === client) || (from === client && to === referrer)) continue;
+    add(from, to, edge);
+    add(to, from, edge);
+  }
+  return (id: string): Tie[] => {
+    const ownDeals = history.get(id) ?? new Set();
+    return [...(links.get(id) ?? [])]
+      .map(([other, edges]) => {
+        const labels = edges
+          .sort((a, b) => relationshipTime(b) - relationshipTime(a) || compareIds(a, b))
+          .map(({ kind }) => EDGE_LABELS[kind] ?? kind);
+        const sharedDeals = [...(history.get(other.id) ?? [])].filter((deal) => ownDeals.has(deal)).length;
+        return { other, label: [...new Set(labels)].join(" · "), sharedDeals };
+      })
+      .sort((a, b) => compareNames(a.other, b.other));
+  };
+}
+
+export function dealCamps(team: Team, network: LensNetwork, ownerName: (slug: string) => string): Camp[] {
+  const { client, deal, referrer } = team;
+  const referrerCamp: Camp = {
+    key: "referrer",
+    title: referrer ? `Brought by ${referrer.name}` : "",
+    head: referrer,
+    headBadge: "Referrer",
+    headTies: [],
+    seats: [],
+  };
+  const ownerCamp: Camp = {
+    key: "owner",
+    title: deal.owner ? `${ownerName(deal.owner)}'s team` : "Deal team",
+    head: null,
+    headBadge: null,
+    headTies: [],
+    seats: [],
+  };
+  const clientCamp: Camp = {
+    key: "client",
+    title: "Client's own",
+    head: client,
+    headBadge: referrer ? "Referred client" : "Client",
+    headTies: [],
+    seats: [],
+  };
+  const teamNodes = new Map(
+    [referrer, client, ...team.members].filter((node) => node !== null).map((node) => [node.id, node]),
+  );
+  const introduced = new Set(team.edges.map(({ to }) => to));
+  const clientLinks = new Set<string>();
+  for (const { from, to } of network.edges) {
+    if (from === client?.id) clientLinks.add(to);
+    if (to === client?.id) clientLinks.add(from);
+  }
+  const people = new Map<string, Camp>();
+  if (referrer) people.set(referrer.id, referrerCamp);
+  if (client) people.set(client.id, clientCamp);
+  for (const member of team.members) {
+    const camp =
+      referrer && introduced.has(member.id) ? referrerCamp : clientLinks.has(member.id) ? clientCamp : ownerCamp;
+    people.set(member.id, camp);
+  }
+  const { roles, history } = dealRolesAndHistory(people, deal, network.edges);
+  const ties = collectTies(people, teamNodes, team, network.edges, history);
+  if (referrer) referrerCamp.headTies = ties(referrer.id);
+  if (client) clientCamp.headTies = ties(client.id);
+  for (const node of team.members) {
+    const camp = people.get(node.id);
+    if (!camp) continue;
+    const badges = [];
+    if (camp.key === "referrer") badges.push(referrerCamp.title);
+    if (camp.key === "client") badges.push(clientCamp.title);
+    const edge = roles.get(node.id);
+    if (edge) badges.push(edge.summary?.trim() || EDGE_LABELS[edge.kind] || edge.kind);
+    camp.seats.push({ node, badges, ties: ties(node.id) });
+  }
+  return [referrerCamp, ownerCamp, clientCamp].filter(({ head, seats }) => head || seats.length);
+}
+
+export function fanPaths(anchor: Point, ends: Point[]): string[] {
+  return ends.map(({ x, y }) => {
+    const middle = (anchor.x + x) / 2;
+    return `M ${anchor.x} ${anchor.y} C ${middle} ${anchor.y}, ${middle} ${y}, ${x} ${y}`;
+  });
+}

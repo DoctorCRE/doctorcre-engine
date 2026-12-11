@@ -1,9 +1,27 @@
 export { mountIntroductionRequest } from "./introduction-request";
-export { introducerRoute, layoutRelationshipGraph, roundedOrthogonalPath } from "./relationship-graph-layout";
+
+import { dealCamps, egoLens, fanPaths, LENS_CAP, nextTrail, warmPaths } from "./relationship-lens";
+import { drawCampBridges, drawLensWires, nodeGlyph, playPivot, renderLens, renderTeams } from "./relationship-views";
+
 export { mountRelationshipPane } from "./relationship-pane";
 
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
+
+export {
+  dealCamps,
+  drawCampBridges,
+  drawLensWires,
+  egoLens,
+  fanPaths,
+  LENS_CAP,
+  nextTrail,
+  nodeGlyph,
+  playPivot,
+  renderLens,
+  renderTeams,
+  warmPaths,
+};
 
 type RelationshipKind = "" | "vendor" | "client" | "lead" | "deal" | "contact";
 const options: { value: RelationshipKind; label: string }[] = [
