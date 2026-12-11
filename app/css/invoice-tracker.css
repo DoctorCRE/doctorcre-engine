@@ -319,7 +319,7 @@
     min-block-size: calc(100dvh - var(--layout-bottom));
     grid-template-rows: 52px auto minmax(0, 1fr) auto;
   }
-  .invoices-page #appStatusLine { padding-block-end: var(--space-2); }
+  .invoices-page #appStatusLine { padding-block: var(--space-3) var(--space-2); }
   .invoices-page #appShell .app-shell-tools { flex-direction: row; }
   /* The status tabs belong under the summary on a phone; until the script moves them they would widen the header past the screen. */
   .invoice-header-actions > .invoice-tabs { display: none; }

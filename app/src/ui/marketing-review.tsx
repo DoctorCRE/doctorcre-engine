@@ -467,9 +467,9 @@ function Quality({ post }: { post: QueuePost }) {
   const flagged = all.filter(({ badge }) => badge.tone === "warn").length;
   return (
     <section className="marketing-section" aria-label="Quality">
-      <h3>Quality</h3>
       <details className="marketing-quality">
         <summary>
+          <h3>Quality</h3>
           <BadgeView
             badge={
               flagged

@@ -220,7 +220,9 @@ body:has(.marketing-dock) .toast.v2-toast { right: calc(var(--pane-width, 400px)
 .marketing-image-button { display: block; max-inline-size: 100%; padding: 0; border: 0; border-radius: var(--radius-1); background: none; cursor: zoom-in; }
 .marketing-revision-banner { display: grid; gap: var(--space-2); margin-block-end: var(--space-4); padding: var(--space-3); border-radius: var(--radius-2); background-color: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger-ink); }
 .marketing-revision-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.marketing-section:has(> .marketing-quality) { margin-block-start: var(--space-3); }
 .marketing-quality > summary, .marketing-checks summary { display: flex; align-items: center; gap: var(--space-2); min-block-size: 28px; list-style: none; cursor: pointer; }
+.marketing-quality > summary > h3 { margin: 0; }
 :is(.marketing-quality, .marketing-checks details) > summary::-webkit-details-marker { display: none; }
 .marketing-checks { display: grid; gap: var(--space-1); margin-block-start: var(--space-2); }
 .marketing-findings { margin-block: var(--space-1) var(--space-2); padding-inline-start: var(--space-5); color: var(--fg-2); font-size: var(--font-size-small); }
