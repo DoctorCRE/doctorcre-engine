@@ -151,6 +151,10 @@ type WorkflowStep = {
 	notes: string | null;
 	skipped: boolean;
 	skip_reason: string | null;
+	result_summary?: string | null;
+	result_detail?: string | null;
+	result_by?: string | null;
+	result_at?: string | null;
 	finished_on: string | null;
 	settled: boolean;
 	skip_by: string | null;
@@ -174,6 +178,7 @@ type Item = {
 	status: Status;
 	due_on: string | null;
 	evidence_ref: string | null;
+	evidence_items?: Omit<EvidenceRow, "todo_key">[];
 	finished_on: string | null;
 	owner: string | null;
 	document_type: string | null;
@@ -185,7 +190,10 @@ type Item = {
 	settled?: boolean;
 	settlement?: SettledStep;
 	track?: WorkflowStep["track"];
-};
+} & Pick<
+	WorkflowStep,
+	"result_summary" | "result_detail" | "result_by" | "result_at"
+>;
 type Deal = {
 	id: string;
 	owner: string | null;
@@ -471,11 +479,8 @@ export function checklistOf(facts: Facts) {
 			const { todo_key: key, label } = step;
 			const settlement = settlements.get(key);
 			const progress = step.position === undefined ? null : step;
-			const finished = checklistProof(
-				settlement,
-				progress,
-				evidenceByKey.get(key),
-			);
+			const stepEvidence = evidenceByKey.get(key);
+			const finished = checklistProof(settlement, progress, stepEvidence);
 			const item = withRequest(
 				{
 					id: key,
@@ -492,6 +497,17 @@ export function checklistOf(facts: Facts) {
 						sources.has(key) && !NOT_DOCUMENTS.has(key) ? key : null,
 					source: sources.get(key) ?? recordedBy("complete-deal-todo"),
 					...(facts.stepEvidence && settlement && { settlement }),
+					...(facts.stepEvidence && {
+						evidence_items:
+							stepEvidence?.map(
+								({ source_kind, source_id, occurred_on, detail }) => ({
+									source_kind,
+									source_id,
+									occurred_on,
+									detail,
+								}),
+							) ?? [],
+					}),
 				},
 				finished,
 				requests.get(key),
@@ -505,6 +521,10 @@ export function checklistOf(facts: Facts) {
 						completion_mode: progress.completion_mode,
 						notes: progress.notes,
 						skip_reason: progress.skip_reason,
+						result_summary: progress.result_summary ?? null,
+						result_detail: progress.result_detail ?? null,
+						result_by: progress.result_by ?? null,
+						result_at: progress.result_at ?? null,
 						settled: progress.settled,
 					}
 				: item;

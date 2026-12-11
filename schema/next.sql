@@ -6859,6 +6859,8 @@ create table deal_todo_progress (
 	settled boolean not null default false,
 	skip_reason text check (skip_reason ~ '\S'),
 	completed_at timestamptz check (isfinite(completed_at)),
+	result_summary text check (result_summary is null or result_summary ~ '\S'),
+	result_detail text check (result_detail is null or result_detail ~ '\S'),
 	primary key (deal_id, todo_key)
 );
 
@@ -7935,9 +7937,13 @@ begin atomic
 			'notes', case when knowledge_partner() is not null then s.notes end,
 			'skipped', p.skip_reason is not null,
 			'skip_reason', case when knowledge_partner() is not null then p.skip_reason end,
+			'result_summary', case when knowledge_partner() is not null then p.result_summary end,
+			'result_detail', case when knowledge_partner() is not null then p.result_detail end,
+			'result_by', attribution.result_by,
+			'result_at', attribution.result_at,
 			'finished_on', (p.completed_at at time zone 'America/Chicago')::date,
-			'skip_by', attribution.skip_by,
-			'checked_by', coalesce(checker.slug, attribution.checked_by),
+			'skip_by', checks.skip_by,
+			'checked_by', coalesce(checker.slug, checks.checked_by),
 			'legacy_attestation', p.completed_at is not null and todo.completion_mode = 'evidence' and completion.id is null,
 			'settled', coalesce(p.settled, false))
 			order by array_position(array['pending', 'research', 'site_selection', 'negotiation', 'legal',
@@ -7958,6 +7964,15 @@ begin atomic
 			where knowledge_partner() is not null and (p.skip_reason is not null or p.completed_at is not null)
 				and c.table_name = 'deal_todo_progress'
 				and c.record = jsonb_build_object('deal_id', p.deal_id, 'todo_key', p.todo_key)
+		) checks on true
+		left join lateral (
+			select coalesce(u.slug, c.changed_by_job) as result_by, c.changed_at as result_at
+			from change c left join app_user u on u.id = c.changed_by_user_id
+			where knowledge_partner() is not null and (p.result_summary is not null or p.result_detail is not null)
+				and c.table_name = 'deal_todo_progress'
+				and c.record = jsonb_build_object('deal_id', p.deal_id, 'todo_key', p.todo_key)
+				and (c.new_value ->> 'result_summary' is not null or c.new_value ->> 'result_detail' is not null)
+			order by c.id desc limit 1
 		) attribution on true) end
 	)
 	from workflow_for_deal(wanted_deal) w
@@ -8327,6 +8342,21 @@ begin
 	on conflict (deal_id, todo_key) do update set skip_reason = excluded.skip_reason;
 end $$;
 
+create function write_deal_todo_result(wanted_deal uuid, wanted_todo text, summary text, detail text) returns void
+language plpgsql security definer as $$
+begin
+	perform from deal where id = wanted_deal for no key update;
+	if knowledge_partner() is null or not exists (
+		select from workflow_steps_for_deal(wanted_deal) w where w.todo_key = wanted_todo
+	) then
+		raise exception 'A direct partner must record the result of an applicable to-do' using errcode = 'check_violation';
+	end if;
+	insert into deal_todo_progress (deal_id, todo_key, result_summary, result_detail)
+	values (wanted_deal, wanted_todo, summary, detail)
+	on conflict (deal_id, todo_key) do update
+	set result_summary = excluded.result_summary, result_detail = excluded.result_detail;
+end $$;
+
 create function deal_todo_history(wanted_deal uuid) returns jsonb
 language sql stable security definer
 begin atomic
@@ -8662,6 +8692,7 @@ begin
 		'check_county_mutation()'::regprocedure,
 		'record_playbook_completion()'::regprocedure, 'complete_deal_todo(uuid,uuid,integer,text)'::regprocedure,
 		'reopen_deal_todo(uuid,text)'::regprocedure, 'write_deal_todo_skip(uuid,text,text)'::regprocedure,
+		'write_deal_todo_result(uuid,text,text,text)'::regprocedure,
 		'deal_todo_history(uuid)'::regprocedure, 'withdraw_workflow_suggestion()'::regprocedure,
 		'settle_workflow_proposal()'::regprocedure, 'guard_playbook_override()'::regprocedure,
 		'merge_playbook_overrides(uuid,uuid)'::regprocedure, 'workflow_todo_suppressed(uuid,text)'::regprocedure,
@@ -8716,7 +8747,8 @@ grant execute on function draft_workflow_knowledge(text,jsonb,jsonb,jsonb,text[]
 grant execute on function decide_knowledge_revision(uuid,integer,text,text,date,date) to engine;
 grant execute on function review_vendor_practice_type(uuid,text,text,text) to engine;
 grant execute on function complete_deal_todo(uuid,uuid,integer,text), reopen_deal_todo(uuid,text),
-	write_deal_todo_skip(uuid,text,text), workflow_todo_suppressed(uuid,text) to engine;
+	write_deal_todo_skip(uuid,text,text), write_deal_todo_result(uuid,text,text,text),
+	workflow_todo_suppressed(uuid,text) to engine;
 grant execute on function deal_todo_history(uuid) to engine, engine_reader;
 grant execute on function workflow_steps_for_deal(uuid), workflow_plan_for_deal(uuid) to engine, engine_reader;
 grant execute on function workflow_calendar_active() to engine;

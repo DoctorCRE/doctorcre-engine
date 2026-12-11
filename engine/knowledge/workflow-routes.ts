@@ -21,6 +21,7 @@ import {
 	reopenTodo,
 	skipTodo,
 	writeOverride,
+	writeTodoResult,
 } from "./workflow.ts";
 
 const directPartner = createMiddleware<NextSaveEnv>(async (c, next) => {
@@ -44,6 +45,7 @@ async function todoSave<S extends Shape>(
 		tx: Transaction<DB>,
 		request: Fitted<S> & WorkflowTodo,
 	) => Promise<JsonObject & WorkflowTodo>,
+	oneOf?: readonly (keyof S & string)[],
 ): Promise<Response> {
 	const deal_id = c.req.param("deal");
 	if (!isUuid(deal_id)) return refuse(c, new Refusal(404, "not_found"));
@@ -57,7 +59,7 @@ async function todoSave<S extends Shape>(
 		c,
 		verb,
 		(body) => {
-			const parsed = fit(body, shape, required);
+			const parsed = fit(body, shape, required, oneOf);
 			return parsed instanceof Refusal
 				? parsed
 				: { ...parsed, deal_id, todo_key };
@@ -78,13 +80,33 @@ export const workflowSaves = new Hono<NextSaveEnv>()
 			skipTodo,
 		),
 	)
+	.post(`${todoPath}/result`, directPartner, (c) =>
+		todoSave(
+			c,
+			"write-deal-todo-result",
+			{
+				idempotency_key: isUuid,
+				result_summary: clearable(isStoredText),
+				result_detail: clearable(isStoredText),
+			},
+			["idempotency_key"],
+			writeTodoResult,
+			["result_summary", "result_detail"],
+		),
+	)
 	.post(`${todoPath}/complete`, directPartner, (c) =>
 		todoSave(
 			c,
 			"complete-deal-todo",
-			{ idempotency_key: isUuid, workflow_id: isUuid, version: isVersion },
+			{
+				idempotency_key: isUuid,
+				workflow_id: isUuid,
+				version: isVersion,
+				result_summary: optional(isStoredText),
+				result_detail: optional(isStoredText),
+			},
 			["idempotency_key", "workflow_id", "version"],
-			completeTodo,
+			(tx, request) => completeTodo(tx, request),
 		),
 	)
 	.post(`${todoPath}/reopen`, directPartner, (c) =>

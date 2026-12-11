@@ -8,6 +8,11 @@ export type DealTodo = {
 	todo_key: string;
 };
 
+type TodoResult = {
+	result_summary?: string | null | undefined;
+	result_detail?: string | null | undefined;
+};
+
 export async function skipTodo(
 	tx: Transaction<DB>,
 	{ deal_id, todo_key, reason }: DealTodo & { reason: string },
@@ -25,17 +30,55 @@ export async function completeTodo(
 		todo_key,
 		workflow_id,
 		version,
+		result_summary,
+		result_detail,
 	}: DealTodo & {
 		workflow_id: string;
 		version: number;
-	},
+	} & TodoResult,
 ) {
 	const { rows } = await sql<{ completion_id: string }>`
 		select id as completion_id from complete_deal_todo(${deal_id}::uuid, ${workflow_id}::uuid, ${version}, ${todo_key})
 	`.execute(tx);
 	const completion = rows[0];
 	if (!completion) throw new Error("Completion was not recorded");
+	if (result_summary !== undefined || result_detail !== undefined)
+		await writeTodoResult(tx, {
+			deal_id,
+			todo_key,
+			result_summary,
+			result_detail,
+		});
 	return { deal_id, todo_key, ...completion };
+}
+
+export async function writeTodoResult(
+	tx: Transaction<DB>,
+	{ deal_id, todo_key, result_summary, result_detail }: DealTodo & TodoResult,
+) {
+	if (result_summary === undefined || result_detail === undefined) {
+		// Read the other field after taking the same lock as the SQL writer.
+		await tx
+			.selectFrom("deal")
+			.select("id")
+			.where("id", "=", deal_id)
+			.forNoKeyUpdate()
+			.executeTakeFirst();
+		const saved = await tx
+			.selectFrom("deal_todo_progress")
+			.select(["result_summary", "result_detail"])
+			.where("deal_id", "=", deal_id)
+			.where("todo_key", "=", todo_key)
+			.executeTakeFirst();
+		if (result_summary === undefined)
+			result_summary = saved?.result_summary ?? null;
+		if (result_detail === undefined)
+			result_detail = saved?.result_detail ?? null;
+	}
+	await sql`
+		select write_deal_todo_result(${deal_id}::uuid, ${todo_key}, ${result_summary}, ${result_detail})
+	`.execute(tx);
+	return { deal_id, todo_key };
 }
 
 export async function reopenTodo(
