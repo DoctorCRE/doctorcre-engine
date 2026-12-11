@@ -1,5 +1,6 @@
 import { sql, type Transaction } from "kysely";
 import { Refusal } from "../answer.ts";
+import { sqlState } from "../failure.ts";
 import type { DB } from "../next-database.d.ts";
 import { SaveRefusal } from "../save.ts";
 
@@ -79,6 +80,58 @@ export async function writeTodoResult(
 		select write_deal_todo_result(${deal_id}::uuid, ${todo_key}, ${result_summary}, ${result_detail})
 	`.execute(tx);
 	return { deal_id, todo_key };
+}
+
+type AutomaticTodoResult = DealTodo & {
+	result_summary: string;
+	result_detail: string;
+	completed?: boolean;
+	completed_on?: string;
+};
+
+export async function writeAutoTodoResult(
+	tx: Transaction<DB>,
+	{
+		deal_id,
+		todo_key,
+		result_summary,
+		result_detail,
+		completed,
+		completed_on,
+	}: AutomaticTodoResult,
+) {
+	const completedAt = completed
+		? sql`coalesce(${completed_on ?? null}::timestamp at time zone 'America/Chicago', now())`
+		: sql`null::timestamptz`;
+	const {
+		rows: [saved],
+	} = await sql<
+		DealTodo & {
+			status: "saved" | "skipped_preserved" | "partner_preserved";
+			completed: boolean;
+		}
+	>`
+		select deal_id, todo_key, status, completed from next.write_auto_deal_todo_result(
+			${deal_id}::uuid, ${todo_key}, ${result_summary}, ${result_detail}, ${completedAt}
+		)
+		limit 1
+	`
+		.execute(tx)
+		.catch((error: unknown) => {
+			if (sqlState(error) === "P0002")
+				throw new SaveRefusal(new Refusal(404, "not_found"));
+			if (sqlState(error) === "42501")
+				throw new SaveRefusal(new Refusal(403, "AUTHORIZATION_REFUSED"));
+			throw error;
+		});
+	if (!saved) throw new Error("Automatic to-do result returned no outcome");
+	return saved.status === "saved"
+		? saved
+		: {
+				deal_id: saved.deal_id,
+				todo_key: saved.todo_key,
+				status: saved.status,
+			};
 }
 
 export async function reopenTodo(

@@ -83,7 +83,10 @@ import { knowledgeDrafts } from "./knowledge/drafts.ts";
 import { marketKnowledge } from "./knowledge/market.ts";
 import { knowledgeReview } from "./knowledge/review.ts";
 import { playbookSnapshots } from "./knowledge/snapshots.ts";
-import { workflowSaves } from "./knowledge/workflow-routes.ts";
+import {
+	workflowJobSaves,
+	workflowSaves,
+} from "./knowledge/workflow-routes.ts";
 import { leadManagementJobs } from "./lead-management/jobs.ts";
 import { leadManagement } from "./lead-management/routes.ts";
 import { leadChanges } from "./leads/changes.ts";
@@ -429,6 +432,7 @@ app.route("/jobs", attentionAlertJobs);
 app.route("/jobs", contractDateWarningJobs);
 app.route("/jobs", morningDigestJobs);
 app.route("/jobs", workflowSuggestions);
+app.route("/jobs", workflowJobSaves);
 app.route("/jobs", dealJobs);
 app.route("/jobs", callContextJobs);
 app.route("/jobs", callCaptureJobs);

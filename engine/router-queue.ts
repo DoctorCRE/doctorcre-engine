@@ -46,7 +46,9 @@ export const routerQueue = new Hono<NextSaveEnv>().get(
 						.executeTakeFirst();
 					const job = await tx
 						.selectFrom("job")
-						.select("slug")
+						.select(
+							sql<string>`set_config('engine.job', slug, true)`.as("slug"),
+						)
 						.where("slug", "=", jobSlug)
 						.executeTakeFirst();
 					if (!job) throw new SaveRefusal(new Refusal(403, "unknown_job"));
@@ -58,6 +60,8 @@ export const routerQueue = new Hono<NextSaveEnv>().get(
     select d.id as deal_id, d.name, ph.phase, d.kind, cl.party_id as client_party_id, cl.name as client_name,
      prop.address as property, m.name as city, d.owner_user_id,
      d.owner_user_id = ${user.id}::uuid as owned_by_mailbox_user, d.parked_at is not null as parked,
+     case when ${jobSlug} = 'mail_capture' then coalesce((select jsonb_agg(to_jsonb(todo))
+      from next.router_deal_workflow_todos(d.id) todo), '[]') else '[]'::jsonb end as workflow_todos,
      coalesce((select jsonb_agg(linked.party_id order by linked.party_id) from (
       select dp.party_id from deal_party dp where dp.deal_id = d.id
       union select pc.company_id from deal_party dp join party_company pc on pc.person_id = dp.party_id and pc.ended_on is null

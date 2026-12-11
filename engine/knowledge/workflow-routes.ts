@@ -3,6 +3,7 @@ import { createMiddleware } from "hono/factory";
 import type { Transaction } from "kysely";
 import type { WorkflowTodo } from "../../shared/knowledge.ts";
 import { Refusal, refuse } from "../answer.ts";
+import { isCalendarDate } from "../calendar-date.ts";
 import type { JsonObject } from "../database.d.ts";
 import type { DB } from "../next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
@@ -11,6 +12,7 @@ import {
 	type Fitted,
 	fit,
 	isAmount,
+	isBoolean,
 	isStoredText,
 	isUuid,
 	optional,
@@ -20,6 +22,7 @@ import {
 	completeTodo,
 	reopenTodo,
 	skipTodo,
+	writeAutoTodoResult,
 	writeOverride,
 	writeTodoResult,
 } from "./workflow.ts";
@@ -69,6 +72,39 @@ async function todoSave<S extends Shape>(
 }
 
 const todoPath = "/deals/:deal/workflow/todos/:todo";
+
+const resultText =
+	(limit: number) =>
+	(value: unknown): value is string =>
+		isStoredText(value) &&
+		value.length <= limit * 2 &&
+		[...value].length <= limit;
+
+export const workflowJobSaves = new Hono<NextSaveEnv>().post(
+	`${todoPath}/result`,
+	async (c): Promise<Response> => {
+		if (c.get("stamp").job !== "mail_capture")
+			return refuse(c, new Refusal(403, "AUTHORIZATION_REFUSED"));
+		// A shared result can replay across mailboxes for the same source email.
+		c.set("stamp", { job: "mail_capture" });
+		return todoSave(
+			c,
+			"write-auto-deal-todo-result",
+			{
+				idempotency_key: isUuid,
+				result_summary: resultText(300),
+				result_detail: resultText(2000),
+				completed: optional(isBoolean),
+				completed_on: optional(
+					(value): value is string =>
+						isCalendarDate(value) && !value.startsWith("0000-"),
+				),
+			},
+			["idempotency_key", "result_summary", "result_detail"],
+			(tx, request) => writeAutoTodoResult(tx, request),
+		);
+	},
+);
 
 export const workflowSaves = new Hono<NextSaveEnv>()
 	.post(`${todoPath}/skip`, directPartner, (c) =>

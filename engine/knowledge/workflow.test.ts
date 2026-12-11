@@ -712,6 +712,152 @@ test("the database validates results and exposes them only to a direct partner",
 	}
 });
 
+test("the mail job saves partial and dated results, replays, and retains the first completion", async () => {
+	const job = { job: "mail_capture", for_user: "joe" };
+	const todo = "requirements";
+	const path = todoPath(refusalDeal, todo, "result").slice(1);
+	const update = {
+		idempotency_key: randomUUID(),
+		result_summary: "Two requirements confirmed",
+		result_detail: "The example practice confirmed parking and floor area.",
+	};
+	const [status, body] = await jobSave(job, path, update);
+	assert.equal(status, 200, JSON.stringify(body));
+	assert.deepEqual(body, {
+		deal_id: refusalDeal,
+		todo_key: todo,
+		status: "saved",
+		completed: false,
+	});
+	const read = async () =>
+		(
+			await db.query(
+				`select completed_at, result_summary, result_detail, changed_by_job
+				from deal_todo_progress where deal_id = $1 and todo_key = $2`,
+				[refusalDeal, todo],
+			)
+		).rows[0];
+	assert.deepEqual(await read(), {
+		completed_at: null,
+		result_summary: update.result_summary,
+		result_detail: update.result_detail,
+		changed_by_job: job.job,
+	});
+	const completion = {
+		...update,
+		idempotency_key: randomUUID(),
+		completed: true,
+		completed_on: "2026-07-03",
+	};
+	assert.deepEqual(await jobSave(job, path, completion), [
+		200,
+		{ ...body, completed: true },
+	]);
+	const completedAt = new Date("2026-07-03T05:00:00Z");
+	assert.deepEqual((await read()).completed_at, completedAt);
+	assert.deepEqual(
+		await jobSave(job, path, {
+			...update,
+			idempotency_key: randomUUID(),
+			result_summary: "Parking count updated",
+			completed: false,
+		}),
+		[200, { ...body, completed: true }],
+	);
+	assert.deepEqual(await jobSave({ job: job.job }, path, completion), [
+		200,
+		{ ...body, completed: true, replayed: true },
+	]);
+	assert.partialDeepStrictEqual(await read(), {
+		completed_at: completedAt,
+		result_summary: "Parking count updated",
+	});
+});
+
+test("the mail job preserves skipped and partner-edited tasks and refuses inapplicable results", async () => {
+	const job = { job: "mail_capture", for_user: "joe" };
+	const skipped = "representation";
+	const edited = "executed_comp";
+	assert.equal(
+		(
+			await save(todoPath(refusalDeal, skipped, "skip"), {
+				reason: "Example exception",
+			})
+		).status,
+		200,
+	);
+	assert.equal(
+		(
+			await save(todoPath(refusalDeal, edited, "result"), {
+				result_summary: "Partner verified",
+			})
+		).status,
+		200,
+	);
+	const request = (todo: string, fields: object = {}, caller = job) =>
+		jobSave(caller, todoPath(refusalDeal, todo, "result").slice(1), {
+			idempotency_key: randomUUID(),
+			result_summary: "Email summary",
+			result_detail: "The email confirmed the example step.",
+			completed: true,
+			...fields,
+		});
+	for (const { todo, status } of [
+		{ todo: skipped, status: "skipped_preserved" },
+		{ todo: edited, status: "partner_preserved" },
+	]) {
+		assert.deepEqual(await request(todo), [
+			200,
+			{ deal_id: refusalDeal, todo_key: todo, status },
+		]);
+	}
+	const { rows } = await db.query(
+		`select todo_key, skip_reason, result_summary, completed_at from deal_todo_progress
+			where deal_id = $1 and todo_key in ($2, $3) order by todo_key`,
+		[refusalDeal, skipped, edited],
+	);
+	assert.deepEqual(rows, [
+		{
+			todo_key: edited,
+			skip_reason: null,
+			result_summary: "Partner verified",
+			completed_at: null,
+		},
+		{
+			todo_key: skipped,
+			skip_reason: "Example exception",
+			result_summary: null,
+			completed_at: null,
+		},
+	]);
+	assert.equal((await request("example_readiness"))[0], 422);
+	assert.equal((await request(edited, {}, { ...job, job: "agent" }))[0], 403);
+	assert.equal(
+		(
+			await jobSave(job, todoPath(id(999), edited, "result").slice(1), {
+				idempotency_key: randomUUID(),
+				result_summary: "Email summary",
+				result_detail: "The email confirmed the example step.",
+			})
+		)[0],
+		404,
+	);
+	for (const invalid of [
+		{ result_summary: " " },
+		{ result_summary: "a".repeat(301) },
+		{ result_detail: "" },
+		{ result_detail: "a".repeat(2001) },
+		{ completed: "true" },
+		{ completed_on: "2026-02-30" },
+	]) {
+		assert.equal(
+			(await request(edited, invalid))[0],
+			400,
+			JSON.stringify(invalid),
+		);
+	}
+});
+
 test("the result migration adds the columns to an existing workflow and can run twice", async () => {
 	const migration = (await readSchema("add-deal-todo-results.sql")).replace(
 		/^begin;$|^commit;$/gm,
