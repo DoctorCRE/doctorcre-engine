@@ -19,6 +19,8 @@ Wire shapes for every route and binding this drawing adds or changes. Tests asse
 | `MARKETING_INQUIRY_DISCLOSURE`                           | Engine var, optional                           | Brokerage disclosure                                                               | Above **Send**, and in the thanks and hub footers.         |
 | `MARKETING_HUB_INTRO`                                    | Engine secret, optional                        | Hub positioning sentence                                                           | Shown below the hub heading.                               |
 | `MARKETING_CHECKLIST_URL`                                | Engine secret, optional                        | Absolute HTTPS URL of the hosted PDF                                               | Shown on the checklist thanks page.                        |
+| `MARKETING_CHECKLIST_PREVIEW_URL`                        | Engine binding, optional                       | Absolute HTTPS URL of the checklist preview image                                  | Shown above the checklist form.                            |
+| `MARKETING_PRECALL_URL`                                  | Engine binding, optional                       | Absolute HTTPS URL of the pre-call brief                                           | Shown on thanks pages.                                     |
 | `MARKETING_OG_IMAGE_URL`                                 | Engine binding, optional                       | Absolute HTTPS URL of a sharing image                                              | Sets the Open Graph image.                                 |
 | `MARKETING_INQUIRY_CONTACT`                              | Engine binding, optional                       | Public advisor contact line                                                        | Shown alongside the configured brokerage.                  |
 | `MARKETING_ADVISOR_NOTE`                                 | Engine binding, optional                       | Public credentials or territory                                                    | Shown below the displayed advisor name.                    |
@@ -84,6 +86,8 @@ Served on `MARKETING_INQUIRY_ORIGIN` through the dedicated `go` host. `HEAD` ans
 
 The form page shows the offer `label` as its heading, followed by the offer's `ask` and what happens after submission. Its fields are `name` (required), `email`, `phone`, `practice_name`, `practice_type` (select), `city`, `timing` (select), `note` (textarea), `heard_about` (text), and `sms_opt_in` (checkbox). The checklist requires name and email and offers optional phone, practice type, city, lease timing, `heard_about` and quarterly brief consent. Each form links to the privacy notice beside its consent copy. The form also includes a hidden `nonce`, a visually hidden `website` honeypot, the Turnstile widget (`data-sitekey` holds the inquiry site key, `data-action="marketing_inquiry"`, and `data-cdata` holds the nonce), and one submit button. It posts to its own URL as `application/x-www-form-urlencoded` and works without JavaScript beyond the widget.
 
+Configure the checklist preview alongside the hosted PDF. The preview renders above the checklist form and adds its HTTPS origin to `img-src` on that page. The inquiry host's `/assets/` route can serve both files. The five optional practice fields start collapsed and open on refill if any has a value or error. The quarterly brief checkbox stays outside that section.
+
 Form cookie: `__Host-inquiry_form`, sealed with `INQUIRY_FORM_SECRET` (the portal's `sealCookie` format), `{ nonce, submission_id, code }`, `Max-Age=1800`, `Path=/`, `Secure`, `HttpOnly`, `SameSite=Strict`. `submission_id` is a fresh UUID v4 and becomes `marketing_inquiry.id`.
 
 Headers on every response: `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, and `Content-Security-Policy: default-src 'none'; script-src https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; style-src 'nonce-<per-response>'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`. Pages with a displayed portrait also allow its HTTPS origin in `img-src`.
@@ -122,7 +126,7 @@ Success: `303 Location: /inquire/<code>/thanks`, clearing the form cookie. A rep
 
 ## GET /inquire/:code/thanks (MI-7)
 
-The `200` page shows the brokerage header and disclosure when configured, the offer label, and a thank-you. The checklist thanks page shows the PDF download and email follow-up message when the hosted PDF URL is configured. It offers a lease timeline audit when `MARKETING_HUB_LINKS` includes an active audit offer link. The page omits submitted values. An unknown or offer-less code returns a `404` plain page.
+The `200` page shows the brokerage header and disclosure when configured, the offer label, and a thank-you. The checklist thanks page shows the PDF download and email follow-up message when the hosted PDF URL is configured. It offers a lease timeline audit for leases ending in the next 18 months when `MARKETING_HUB_LINKS` includes an active audit offer link. Thanks pages link to the pre-call brief when a valid HTTPS URL is configured. The page omits submitted values. An unknown or offer-less code returns a `404` plain page.
 
 ## Partner routes (MI-8, MI-10)
 

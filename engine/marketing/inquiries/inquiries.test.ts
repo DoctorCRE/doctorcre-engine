@@ -12,7 +12,7 @@ import { readSchema } from "../../test-copy.ts";
 import { doorTest } from "../../test-door.ts";
 import app, { partnerApi } from "../../worker.ts";
 import { contactMissing, inquiryInput } from "./input.ts";
-import { type InquiryBindings, pageText } from "./page.ts";
+import { type InquiryBindings, pageText, refillForm } from "./page.ts";
 import { routeInquiry } from "./router.ts";
 import type { Waiter } from "./submit.ts";
 
@@ -1437,8 +1437,61 @@ test("only successful GETs of an inquiry form record a view and classify crawler
 	);
 });
 
+test("the checklist form alone shows the configured preview and allows its image origin", async () => {
+	const bindings = brokered({
+		MARKETING_HUB_LINKS: "list001",
+		MARKETING_CHECKLIST_PREVIEW_URL:
+			"https://assets.example.test:8443/preview.png?width=220&v=1",
+		MARKETING_ADVISOR_PHOTO_URL: "https://portraits.example.test/advisor.jpg",
+	});
+	const response = await send("/inquire/list001", {}, bindings);
+	assert.equal(response.status, 200);
+	assert.match(
+		await response.text(),
+		/<figure class="checklist-preview"><img src="https:\/\/assets\.example\.test:8443\/preview\.png\?width=220&amp;v=1" alt="Preview of the three-page checklist" width="220" height="285" loading="eager"><figcaption>Page 1 of the three-page checklist — instant PDF download after submitting\.<\/figcaption><\/figure><form\b/,
+	);
+	assert.match(
+		response.headers.get("content-security-policy") ?? "",
+		/; img-src https:\/\/portraits\.example\.test https:\/\/assets\.example\.test:8443;/,
+	);
+	for (const [path, url] of [
+		["/", bindings.MARKETING_CHECKLIST_PREVIEW_URL],
+		["/inquire/aud0001", bindings.MARKETING_CHECKLIST_PREVIEW_URL],
+		["/inquire/list001/thanks", bindings.MARKETING_CHECKLIST_PREVIEW_URL],
+		["/inquire/list001", undefined],
+		["/inquire/list001", "http://assets.example.test:8443/preview.png"],
+		["/inquire/list001", "https://assets.example.test;img-src/preview.png"],
+	] as const) {
+		const other = await send(
+			path,
+			{},
+			{ ...bindings, MARKETING_CHECKLIST_PREVIEW_URL: url },
+		);
+		assert.equal(other.status, 200, path);
+		assert.doesNotMatch(
+			await other.text(),
+			/<figure class="checklist-preview"/,
+		);
+		assert.match(
+			other.headers.get("content-security-policy") ?? "",
+			/; img-src https:\/\/portraits\.example\.test;/,
+		);
+	}
+});
+
 test("the checklist collects optional phone and attribution while requiring email", async () => {
 	const body = await (await send("/inquire/list001")).text();
+	const details =
+		/<details class="optional-fields"><summary>Add practice details \(optional\)<\/summary>([\s\S]*?)<\/details>/.exec(
+			body,
+		)?.[1];
+	assert.ok(details, "optional details start collapsed");
+	assert.deepEqual(
+		[...details.matchAll(/<(?:input|select)\b[^>]*\bname="([^"]+)"/g)].map(
+			([, name]) => name,
+		),
+		["phone", "practice_type", "city", "timing", "heard_about"],
+	);
 	const controls = [
 		...body.matchAll(/<(?:input|select|textarea)\b[^>]*\bname="([^"]+)"/g),
 	]
@@ -1485,6 +1538,7 @@ test("the checklist collects optional phone and attribution while requiring emai
 		assert.match(body, /Email \(required\)/);
 		assert.match(body, /Add an email address so we can send the checklist\./);
 		assert.match(body, /value="physical_therapy" selected/);
+		assert.match(body, /<details class="optional-fields" open>/);
 		assert.match(
 			body,
 			/name="brief_opt_in" type="checkbox" value="yes" checked/,
@@ -1533,6 +1587,23 @@ test("the checklist collects optional phone and attribution while requiring emai
 	);
 });
 
+test("a checklist refill opens optional details for a field error without a value", async () => {
+	const response = await refillForm(
+		env,
+		{
+			code: "list001",
+			checklist: true,
+			errors: { phone: "Check the phone number." },
+		},
+		"fixture-nonce",
+		400,
+	);
+	assert.match(
+		await response.text(),
+		/<details class="optional-fields" open>[\s\S]*?<p class="error" id="phone-error">Check the phone number\.<\/p>[\s\S]*?<\/details>/,
+	);
+});
+
 test("checklist pre-save errors preserve the checklist form and brief opt-in", async () => {
 	const form = await openForm("list001");
 	const values = {
@@ -1546,6 +1617,7 @@ test("checklist pre-save errors preserve the checklist form and brief opt-in", a
 	const expiredBody = await expired.text();
 	assert.match(expiredBody, /Email \(required\)/);
 	assert.match(expiredBody, /Get the checklist/);
+	assert.match(expiredBody, /<details class="optional-fields">/);
 	assert.match(
 		expiredBody,
 		/name="brief_opt_in" type="checkbox" value="yes" checked/,
@@ -1606,7 +1678,7 @@ test("only checklist thanks links to the configured active timeline audit", asyn
 	assert.equal(checklist.status, 200);
 	assert.match(
 		await checklist.text(),
-		/Your advisor will also follow up by email\.<\/p><p class="thanks-next">Want your renewal dates mapped\? <a href="\/inquire\/aud0001">Request a Lease timeline audit<\/a>\.<\/p>/,
+		/Your advisor will also follow up by email\.<\/p><p class="thanks-next">If your lease ends in the next 18 months, <a href="\/inquire\/aud0001">request a Lease timeline audit<\/a>\. Have your lease end date and renewal notice date handy\.<\/p>/,
 	);
 	for (const [path, links] of [
 		["/inquire/list001/thanks", undefined],
@@ -1623,6 +1695,41 @@ test("only checklist thanks links to the configured active timeline audit", asyn
 	}
 });
 
+test("thanks pages link to a configured HTTPS pre-call brief", async () => {
+	const url = "https://assets.example.test/pre-call.pdf?edition=1&lang=en";
+	for (const path of ["/inquire/list001/thanks", "/inquire/aud0001/thanks"]) {
+		const response = await send(
+			path,
+			{},
+			{ ...env, MARKETING_PRECALL_URL: url },
+		);
+		assert.equal(response.status, 200, path);
+		assert.match(
+			await response.text(),
+			/<p class="thanks-precall">Preparing for a call\? <a href="https:\/\/assets\.example\.test\/pre-call\.pdf\?edition=1&amp;lang=en" target="_blank" rel="noopener noreferrer">Read Before your 15-minute call \(PDF\)<\/a>\.<\/p>/,
+		);
+		for (const invalid of [
+			undefined,
+			"http://assets.example.test/pre-call.pdf",
+			"javascript:void(0)",
+		]) {
+			const other = await send(
+				path,
+				{},
+				{ ...env, MARKETING_PRECALL_URL: invalid },
+			);
+			assert.equal(other.status, 200, path);
+			assert.doesNotMatch(await other.text(), /class="thanks-precall"/);
+		}
+	}
+	const form = await send(
+		"/inquire/list001",
+		{},
+		{ ...env, MARKETING_PRECALL_URL: url },
+	);
+	assert.doesNotMatch(await form.text(), /class="thanks-precall"/);
+});
+
 test("only the checklist thanks page offers an HTTPS download", async () => {
 	const url = "https://assets.example.test/checklist.pdf?edition=1&lang=en";
 	const configured = brokered({
@@ -1630,7 +1737,7 @@ test("only the checklist thanks page offers an HTTPS download", async () => {
 		MARKETING_HUB_LINKS: "list001",
 	});
 	const ask =
-		"Enter your email to download the pre-signing lease and site checklist immediately.";
+		"Enter your name and email to download the three-page pre-signing checklist immediately.";
 	const hub = await (await send("/", {}, configured)).text();
 	assert.match(
 		hub,
