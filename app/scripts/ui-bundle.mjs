@@ -123,6 +123,8 @@ export const UI_ENTRIES = {
   'ui-since-last-visit': 'since-last-visit',
   'ui-deal-field-history': 'deal-field-history',
   'ui-territory-radar': 'territory-radar',
+  'ui-lead-management': 'lead-management/hub',
+  'ui-lead-profile': 'lead-management/profile-entry',
 };
 export const isUiAsset = path => path === 'public-shell/sw.js' || /^js\/ui-[^/]*\.generated\.js$/.test(path);
 

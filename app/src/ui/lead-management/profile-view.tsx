@@ -1,0 +1,446 @@
+import { type FormEvent, useCallback, useId, useState } from "react";
+import type { EmailCheckStatus, LeadProfile } from "../../../../shared/lead-management.ts";
+import {
+  channelLabels,
+  emailLabels,
+  type LeadClient,
+  leadProfileHref,
+  leadTime,
+  playLabels,
+  useLeadMutation,
+  useLeadRead,
+  verticalLabels,
+} from "./client.ts";
+
+const outcomes = {
+  spoke_staff: "Spoke with staff",
+  met_office_mgr: "Met office manager",
+  met_doctor: "Met doctor",
+  left_materials: "Left materials",
+  not_interested: "Not interested",
+  wrong_address: "Wrong address",
+};
+
+export function EmailBadge({ status }: { status: EmailCheckStatus }) {
+  const tone = { verified: "ok", mx_ok: "warn", invalid: "danger", role_address: "warn", unverified: undefined };
+  return (
+    <span className="v2-tag" data-status={tone[status]}>
+      {emailLabels[status]}
+    </span>
+  );
+}
+
+type Action = "claim" | "walk_in" | "decline" | "dnc" | "convert";
+type LeadRecord = Pick<LeadProfile, "id" | "candidate_id" | "party_id" | "do_not_contact">;
+const actionLabels: Record<Action, string> = {
+  claim: "Claim",
+  walk_in: "Log Walk-In",
+  decline: "Decline",
+  dnc: "Mark DNC",
+  convert: "Convert to deal",
+};
+
+export function LeadActions({
+  client,
+  record,
+  surface,
+  onSaved,
+  mode,
+}: {
+  client: LeadClient;
+  record: LeadRecord;
+  surface: "profile" | "categories";
+  onSaved: () => void;
+  mode: string;
+}) {
+  const [action, setAction] = useState<Action>();
+  const [message, setMessage] = useState("");
+  const { busy, error, run } = useLeadMutation();
+  const title = useId();
+  const { candidate_id: candidate, party_id: party, do_not_contact: blocked } = record;
+  const unclaimed = candidate !== null && party === null;
+  const enrollment = new URLSearchParams({
+    tab: "campaigns",
+    ...(candidate ? { candidate } : { party: party ?? record.id }),
+  });
+  if (mode) enrollment.set("mode", mode);
+  const deal = (partyId: string) => `/deals?${new URLSearchParams({ prospect: partyId, convert: "1" })}`;
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    const field = (name: string) => String(fields.get(name) ?? "").trim();
+    const reason = field("reason");
+    if ((action === "decline" || action === "dnc") && !reason) {
+      setMessage("Enter a reason.");
+      return;
+    }
+    setMessage("");
+    void run(
+      async () => {
+        switch (action) {
+          case "claim":
+            if (candidate) await client.claim(candidate);
+            break;
+          case "decline":
+            if (candidate) await client.decline(candidate, reason);
+            break;
+          case "dnc":
+            await client.markDnc(record.id, reason);
+            break;
+          case "walk_in":
+            await client.walkIn({
+              ...(party ? { party_id: party } : { candidate_id: candidate ?? record.id }),
+              visited_at: new Date().toISOString(),
+              staff_contact_name: field("staff") || null,
+              outcome: field("outcome"),
+              notes: field("notes") || null,
+              next_visit_on: field("next-visit") || null,
+              promote: unclaimed && fields.has("promote"),
+            });
+            break;
+          case "convert": {
+            if (!candidate) return;
+            await client.claim(candidate);
+            const profile = await client.profile(candidate, new AbortController().signal);
+            if (!profile.party_id) throw new Error("The claimed lead is unavailable. Refresh before converting.");
+            location.assign(deal(profile.party_id));
+            break;
+          }
+        }
+      },
+      () => {
+        setMessage(action === "walk_in" ? "Walk-in logged." : "Lead updated.");
+        setAction(undefined);
+        onSaved();
+      },
+    );
+  }
+
+  function button(choice: Action) {
+    return (
+      <button
+        type="button"
+        className="v2-btn v2-btn--secondary"
+        aria-expanded={action === choice}
+        disabled={busy}
+        onClick={() => {
+          setMessage("");
+          setAction(choice);
+        }}
+      >
+        {actionLabels[choice]}
+      </button>
+    );
+  }
+
+  return (
+    <>
+      <div className="lead-management-actions">
+        {unclaimed && !blocked && button("claim")}
+        {!blocked && (
+          <a className="v2-btn v2-btn--secondary" href={`/leads?${enrollment}`}>
+            Enroll
+          </a>
+        )}
+        {!blocked && button("walk_in")}
+        {surface === "categories" && unclaimed && button("decline")}
+        {surface === "profile" &&
+          !blocked &&
+          (party ? (
+            <a className="v2-btn v2-btn--secondary" href={deal(party)}>
+              Convert to deal
+            </a>
+          ) : (
+            unclaimed && button("convert")
+          ))}
+        {surface === "profile" && !blocked && button("dnc")}
+      </div>
+      {action && (
+        <form className="lead-management-form lead-management-card" aria-labelledby={title} onSubmit={submit}>
+          <h3 id={title}>{actionLabels[action]}</h3>
+          {action === "claim" && <p>Claim this prospect as your worked lead?</p>}
+          {action === "convert" && <p>Claim this prospect and open the new deal form?</p>}
+          {action === "dnc" && <p>Place a do-not-contact hold on this lead.</p>}
+          {(action === "decline" || action === "dnc") && (
+            <label>
+              Reason
+              <textarea className="v2-field" name="reason" required />
+            </label>
+          )}
+          {action === "walk_in" && (
+            <>
+              <label>
+                Outcome
+                <select className="v2-field" name="outcome">
+                  {Object.entries(outcomes).map(([value, label]) => (
+                    <option value={value} key={value}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Staff contact
+                <input className="v2-field" name="staff" />
+              </label>
+              <label>
+                Notes
+                <textarea className="v2-field" name="notes" />
+              </label>
+              <label>
+                Next visit
+                <input className="v2-field" type="date" name="next-visit" />
+              </label>
+              {unclaimed && (
+                <label className="lead-management-check">
+                  <input type="checkbox" name="promote" /> Claim as a worked lead
+                </label>
+              )}
+            </>
+          )}
+          {error && (
+            <p role="alert" className="v2-field-error">
+              {error}
+            </p>
+          )}
+          <div className="lead-management-actions">
+            <button className="v2-btn v2-btn--primary" disabled={busy} type="submit">
+              {busy ? "Saving…" : action === "walk_in" ? "Save visit" : "Confirm"}
+            </button>
+            <button
+              className="v2-btn v2-btn--quiet"
+              disabled={busy}
+              type="button"
+              onClick={() => {
+                setAction(undefined);
+                setMessage("");
+              }}
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
+      {message && <p role="status">{message}</p>}
+    </>
+  );
+}
+
+function TimelineEntry({ entry }: { entry: LeadProfile["timeline"][number] }) {
+  switch (entry.kind) {
+    case "activity":
+      return (
+        <>
+          <strong>{entry.activity_kind.replaceAll("_", " ")}</strong>
+          {entry.summary && <p>{entry.summary}</p>}
+        </>
+      );
+    case "outreach_send":
+      return (
+        <>
+          <strong>{entry.subject}</strong>
+          <p>Outreach · {entry.status}</p>
+        </>
+      );
+    case "walk_in":
+      return (
+        <>
+          <strong>Walk-in · {outcomes[entry.outcome]}</strong>
+          {entry.staff_contact_name && <p>{entry.staff_contact_name}</p>}
+          {entry.notes && <p>{entry.notes}</p>}
+          {entry.next_visit_on && (
+            <p>
+              Next visit <time dateTime={entry.next_visit_on}>{entry.next_visit_on}</time>
+            </p>
+          )}
+        </>
+      );
+    case "marketing_inquiry":
+      return (
+        <>
+          <strong>Marketing inquiry</strong>
+          <p>{entry.summary}</p>
+        </>
+      );
+  }
+}
+
+function ProfileView({
+  profile,
+  client,
+  refresh,
+  mode,
+}: {
+  profile: LeadProfile;
+  client: LeadClient;
+  refresh: () => void;
+  mode: string;
+}) {
+  const location = [profile.city, profile.county && `${profile.county} County`, profile.state]
+    .filter(Boolean)
+    .join(" · ");
+  const timeline = [...profile.timeline].sort((a, b) => b.happened_at.localeCompare(a.happened_at));
+  return (
+    <>
+      <header className="lead-management-form">
+        <div className="lead-management-actions">
+          <span className="v2-tag">{profile.party_id ? "Worked lead" : "Prospect"}</span>
+          {profile.do_not_contact && (
+            <span className="v2-tag" data-status="danger">
+              Do not contact
+            </span>
+          )}
+        </div>
+        <h2>{profile.name}</h2>
+        {profile.practice_name && profile.practice_name !== profile.name && <p>{profile.practice_name}</p>}
+        <LeadActions client={client} record={profile} surface="profile" onSaved={refresh} mode={mode} />
+      </header>
+      <div className="lead-management-grid">
+        <section className="lead-management-card">
+          <h3>Bio &amp; lease window</h3>
+          <dl className="lead-management-facts">
+            <dt>Play</dt>
+            <dd>{playLabels[profile.play_category]}</dd>
+            <dt>Vertical</dt>
+            <dd>{verticalLabels[profile.vertical]}</dd>
+            <dt>Location</dt>
+            <dd>{location || "Unknown"}</dd>
+            {profile.specialty && (
+              <>
+                <dt>Specialty</dt>
+                <dd>{profile.specialty}</dd>
+              </>
+            )}
+            {profile.license && (
+              <>
+                <dt>License</dt>
+                <dd>{profile.license}</dd>
+              </>
+            )}
+            {profile.npi && (
+              <>
+                <dt>NPI</dt>
+                <dd>{profile.npi}</dd>
+              </>
+            )}
+            <dt>Lease estimate</dt>
+            <dd>
+              {profile.estimated_lease_on ? (
+                <>
+                  <time dateTime={profile.estimated_lease_on}>{profile.estimated_lease_on.slice(0, 7)}</time>
+                  {profile.lease_estimate_source && <p>{profile.lease_estimate_source}</p>}
+                </>
+              ) : (
+                "Unknown"
+              )}
+            </dd>
+          </dl>
+        </section>
+        <section className="lead-management-card">
+          <h3>Contact &amp; email verification</h3>
+          <dl className="lead-management-facts">
+            <dt>Action channel</dt>
+            <dd>{channelLabels[profile.action_channel]}</dd>
+            <dt>Email</dt>
+            <dd>
+              {profile.emails.length
+                ? profile.emails.map(({ email, status }) => (
+                    <div className="lead-management-actions" key={email}>
+                      {email} <EmailBadge status={status} />
+                    </div>
+                  ))
+                : "No email on file"}
+            </dd>
+            <dt>Phone</dt>
+            <dd>{profile.phones.join(", ") || "No phone on file"}</dd>
+            <dt>Address</dt>
+            <dd>{profile.address || "No address on file"}</dd>
+          </dl>
+        </section>
+        <section className="lead-management-card">
+          <h3>Sourcing provenance</h3>
+          <p>{profile.provenance.source ?? "Unknown source"}</p>
+          {profile.provenance.first_seen_at && <p>First seen {leadTime(profile.provenance.first_seen_at)} CT</p>}
+          {profile.provenance.promotion && (
+            <p>
+              Promoted {leadTime(profile.provenance.promotion.promoted_at)} CT
+              {profile.provenance.promotion.changed_by_job &&
+                ` · ${profile.provenance.promotion.changed_by_job.replaceAll("_", " ")}`}
+            </p>
+          )}
+          {profile.provenance.signals.length > 0 ? (
+            <ul className="lead-management-list">
+              {profile.provenance.signals.map((signal) => (
+                <li key={signal.id}>
+                  {signal.source_url ? (
+                    <a href={signal.source_url}>{signal.summary}</a>
+                  ) : (
+                    <strong>{signal.summary}</strong>
+                  )}
+                  <small>{[signal.source_id, signal.signal_date].filter(Boolean).join(" · ")}</small>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p>No corroborating signals recorded.</p>
+          )}
+        </section>
+        <section className="lead-management-card">
+          <h3>Nearby Territory Radar signals</h3>
+          {profile.territory_radar.length ? (
+            <ul className="lead-management-list">
+              {profile.territory_radar.map((signal) => (
+                <li key={signal.id}>
+                  <a href={signal.source_url}>{signal.title}</a>
+                  <small>
+                    {signal.corridor} · {leadTime(signal.detected_at)} CT
+                  </small>
+                  {signal.summary && <p>{signal.summary}</p>}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p>No nearby signals recorded.</p>
+          )}
+        </section>
+      </div>
+      <section className="lead-management-card">
+        <h3>Touch history</h3>
+        {timeline.length ? (
+          <ol className="lead-management-list">
+            {timeline.map((entry) => (
+              <li key={`${entry.kind}:${entry.id}`}>
+                <time dateTime={entry.happened_at}>{leadTime(entry.happened_at)} CT</time>
+                <TimelineEntry entry={entry} />
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <p>No touches recorded yet.</p>
+        )}
+      </section>
+    </>
+  );
+}
+
+export function LeadProfileScreen({ client, id, mode }: { client: LeadClient; id: string; mode: string }) {
+  const read = useCallback((signal: AbortSignal) => client.profile(id, signal), [client, id]);
+  const { state, refresh } = useLeadRead(read);
+  if (state.kind === "loading") return <p role="status">Loading lead profile…</p>;
+  if (state.kind === "error")
+    return (
+      <div role="alert">
+        {state.message}{" "}
+        <button type="button" className="v2-btn v2-btn--secondary" onClick={refresh}>
+          Retry
+        </button>
+      </div>
+    );
+  return <ProfileView profile={state.data} client={client} refresh={refresh} mode={mode} />;
+}
+
+export function ProfileLink({ id, mode, children }: { id: string; mode: string; children: string }) {
+  const href = leadProfileHref(id);
+  return <a href={mode ? `${href}?${new URLSearchParams({ mode })}` : href}>{children}</a>;
+}
