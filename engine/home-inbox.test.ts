@@ -1108,6 +1108,34 @@ test("the focused deal step names its creator and source after a later edit", as
 	assert.ok(Number.isFinite(Date.parse(step.set_at)));
 });
 
+test("Home shows a verified partner's first name as the step setter", async (t) => {
+	const fixture = await homeFixture(t);
+	const step = randomUUID();
+	await fixture.db.query(`begin;
+		set local engine.job = 'old_system';
+		update party set name = 'Joe Example' where id = '${owner}';
+		update app_user set slug = 'joe', is_account_partner = true where id = '${owner}';
+		set local engine.job = '';
+		set local engine.user_id = '${owner}';
+		insert into next_step (id, deal_id, owner_party_id, what)
+			values ('${step}', '${lostDeal}', '${owner}', 'Check the plan');
+		commit;`);
+	const response = await fixture.request(
+		{ user: "joe" },
+		path,
+		{ method: "GET" },
+		reader,
+	);
+	assert.equal(response.status, 200);
+	const body: unknown = await response.json();
+	assert.ok(isArguments(body) && Array.isArray(body.items));
+	const card: unknown = body.items.find(
+		(item: unknown) => isArguments(item) && item.source_id === step,
+	);
+	assert.ok(isArguments(card));
+	assert.equal(card.why, "Set by Joe.");
+});
+
 test("each partner's Home link names their open step on the same deal", async () => {
 	const ownerItems = await inbox();
 	const otherItems = await inbox({ user: "other-partner" });

@@ -73,6 +73,15 @@ test("a deal with no phase and no activity has nothing to summarize", () => {
 	assert.equal(buildDealSummaryBrief({ ...quiet, phase_label: null }), null);
 });
 
+test("the last note clips at a word boundary", () => {
+	const text = `${"Example ".repeat(12)}extraordinary details`;
+	const brief = buildDealSummaryBrief({
+		...quiet,
+		thread: [note("one", "2026-03-09T15:00:00Z", text, "partner")],
+	});
+	assert.equal(brief?.last_note, `${"Example ".repeat(12).trimEnd()}… (Mar 9)`);
+});
+
 test("the latest email summary and open offer drive the synthesis", () => {
 	const brief = buildDealSummaryBrief({
 		...quiet,
@@ -166,7 +175,7 @@ test("the headline stays within 140 characters", () => {
 			next_actions: [step(title, null)],
 		});
 		assert.ok(brief);
-		assert.equal(brief.headline.length, 140);
+		assert.ok(brief.headline.length <= 140);
 		assert.ok(brief.headline.endsWith("…"));
 	}
 });

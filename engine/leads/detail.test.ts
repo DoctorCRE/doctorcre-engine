@@ -305,6 +305,23 @@ test("Lead detail returns the older shared note by ID alongside the latest note"
 			.map((note) => new Date(String(note.occurred_at)).toISOString()),
 		["2026-01-02T00:00:00.000Z", "2026-01-01T00:00:00.000Z"],
 	);
+	await db.query(`begin; set local engine.job = 'old_system';
+		update party set name = 'Joe Example' where id = '${joe}'; commit;`);
+	const renamed = await request(
+		{ user: "joe" },
+		`leads?workspace=leads&lead_id=${lead}`,
+		{ method: "GET" },
+		{ LEADS_READ_SCHEMA: "next" },
+	);
+	const renamedPage: unknown = await renamed.json();
+	assert.ok(isArguments(renamedPage) && isArguments(renamedPage.detail));
+	assert.ok(Array.isArray(renamedPage.detail.note_entries));
+	assert.deepEqual(
+		renamedPage.detail.note_entries
+			.filter(isArguments)
+			.map((entry) => entry.author_name),
+		["Example Dell", "Joe"],
+	);
 });
 
 test("Lead Activity marks only the exact outgoing email for its sending partner", async () => {

@@ -137,7 +137,10 @@ function stepSelect(
 	return sql`
 		select s.id, s.what, s.item_title, s.source_ref, s.status, s.deal_id, s.party_id, s.property_id,
 			${stepTargetFields(db, today)},
-			s.due_on, s.repeat_cadence, items.step_items, s.created_at, setter.name as set_by,
+			s.due_on, s.repeat_cadence, items.step_items, s.created_at,
+			case when setter_user.is_account_partner and setter_user.slug in ('joe', 'dell')
+				and lower(split_part(btrim(setter.name), ' ', 1)) = setter_user.slug
+				then initcap(setter_user.slug) else setter.name end as set_by,
 			coalesce(s.done_at, s.changed_at) as activity_at, s.done_at as completed_at,
 			case when s.hold_until > ${today}
 				then s.hold_until::timestamp at time zone 'America/Chicago' end as hold_until,
@@ -171,6 +174,7 @@ function stepSelect(
 			where action = 'insert' order by step_id, id
 		) origin on origin.step_id = s.id::text
 		left join party setter on setter.id = origin.changed_by_user_id
+		left join app_user setter_user on setter_user.id = setter.id
 		left join (
 			select distinct on (step_id) step_id, id, changed_by_user_id, old_value, new_value
 			from step_history order by step_id, id desc

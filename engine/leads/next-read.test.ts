@@ -225,6 +225,26 @@ test("the switch shows corrected and unclaimed owners, and opens copied and new 
 	);
 });
 
+test("the board uses a verified partner's first name when it matches their slug", async () => {
+	assert.equal(
+		(await read("", "next")).leads.find((row) => row.id === legacyId)
+			?.owner_label,
+		"Example Partner",
+	);
+	await db.query(`begin; set local engine.job = 'old_system';
+		update party set name = 'Dell Example' where id = '${partner}'; commit;`);
+	try {
+		assert.equal(
+			(await read("", "next")).leads.find((row) => row.id === legacyId)
+				?.owner_label,
+			"Dell",
+		);
+	} finally {
+		await db.query(`begin; set local engine.job = 'old_system';
+			update party set name = 'Example Partner' where id = '${partner}'; commit;`);
+	}
+});
+
 test("the copied drawer shows new correspondence and one entry for a stage move", async () => {
 	const { detail } = await read(`&lead_id=${legacyId}`, "next");
 	const opened = record(detail);
