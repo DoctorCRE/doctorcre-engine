@@ -191,13 +191,23 @@ viewpoints:
     distance: 0
     tables:
       - next.candidate
+      - next.candidate_email_check
+      - next.candidate_signal
       - next.lead_contact_draft
       - next.lead_email_attention
       - next.lead_email_evidence
       - next.lead_email_source
       - next.lead_lane
+      - next.lead_outreach_control
+      - next.lead_outreach_send
+      - next.lead_radar_run
+      - next.lead_radar_source
+      - next.lead_sequence
+      - next.lead_sequence_enrollment
+      - next.lead_sequence_step
       - next.lead_source_sender
       - next.lead_stage_move
+      - next.lead_walkin_log
   - id: activity
     name: Activity
     desc: Tables in this area and their foreign keys, including links to other areas.

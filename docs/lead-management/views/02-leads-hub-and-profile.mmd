@@ -1,0 +1,35 @@
+%%{init: {"layout": "elk", "flowchart": {"htmlLabels": false}}}%%
+flowchart TD
+	hub(["Partner opens the Leads workspace"])
+	tabs{{"Choose a tab inside Leads"}}
+	cats["Categories shows Play Tiles with counts"]
+	board["Board keeps the five-lane worked Kanban"]
+	camps["Campaigns manages sequences and daily send queue"]
+	sops["SOPs displays inbound five-minute and walk-in playbooks"]
+	srcs["Sources tracks weekly capture and lease imports"]
+	assoc["Associate Doctors drills into vertical tiles"]
+	lease["Lease Renewals highlights two-year windows and walk-ins"]
+	profile(["Dedicated Lead Profile shows bio, history, provenance, and signals"])
+
+	hub --> tabs
+	tabs -->|"Categories"| cats
+	tabs -->|"Board"| board
+	tabs -->|"Campaigns"| camps
+	tabs -->|"SOPs"| sops
+	tabs -->|"Sources"| srcs
+	cats -->|"Associates"| assoc
+	cats -->|"Renewals"| lease
+	assoc --> profile
+	lease --> profile
+	board --> profile
+
+	class hub,profile terminal
+	class cats,board,camps,sops,srcs stage
+	class assoc,lease step
+	class tabs gate
+
+	classDef stage fill:#dcebf8,stroke:#315675,color:#172939
+	classDef step fill:#edf3f8,stroke:#597187,color:#172939
+	classDef worker fill:#d7f0e8,stroke:#357369,color:#172939
+	classDef gate fill:#fff0c9,stroke:#89641f,color:#172939
+	classDef terminal fill:#f0f0f0,stroke:#666666,color:#172939

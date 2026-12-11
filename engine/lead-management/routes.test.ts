@@ -1,0 +1,423 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { Hono } from "hono";
+import {
+	leadHubCategoriesSchema,
+	leadOutreachDueSchema,
+	leadProfileSchema,
+} from "../../shared/lead-management.ts";
+import { activityDoor } from "../activity/next-record.ts";
+import { leadEmailIntake, leadOutreachMail } from "../leads/email-intake.ts";
+import { jobStamp, type NextSaveEnv } from "../next-door.ts";
+import { copyTest } from "../test-copy.ts";
+import { partnerApi } from "../worker.ts";
+import { leadManagementJobs } from "./jobs.ts";
+import { leadManagement } from "./routes.ts";
+
+const owner = "00000000-0000-4000-8000-000000000101";
+const other = "00000000-0000-4000-8000-000000000102";
+const lead = "00000000-0000-4000-8000-000000000103";
+const sequence = "00000000-0000-4000-8000-000000000104";
+const dnc = "00000000-0000-4000-8000-000000000105";
+const api = "/api/engine/lead-management";
+
+async function setup(t: { after: (run: () => Promise<void>) => void }) {
+	const database = copyTest();
+	t.after(database.cleanup);
+	await database.setup();
+	await database.db.query(`
+		set engine.job = 'lead_radar';
+		insert into party (id, name, kind) values
+			('${owner}', 'Example Partner', 'person'), ('${other}', 'Example Colleague', 'person'),
+			('${dnc}', 'Example DNC', 'person');
+		insert into app_user (id, slug, is_account_partner) values
+			('${owner}', 'example_partner', true), ('${other}', 'example_colleague', true);
+		insert into role (slug, label) values ('lead', 'Lead') on conflict do nothing;
+		insert into stage (role, slug, label) values ('lead', 'new', 'New'), ('lead', 'engaged', 'Engaged') on conflict do nothing;
+		insert into how_found (slug, label) values ('public_records', 'Public records') on conflict do nothing;
+		insert into party (id, name, kind, how_found) values ('${lead}', 'Example Worked', 'person', 'public_records');
+		insert into party_role (party_id, role, stage, owner_user_id) values ('${lead}', 'lead', 'engaged', '${owner}');
+		insert into party_email (party_id, address, label, is_primary) values
+			('${dnc}', 'dnc@example.test', 'work', true), ('${lead}', 'worked@example.test', 'work', true);
+		insert into do_not_contact (party_id, reason) values ('${dnc}', 'Example opt-out');
+		insert into lead_sequence (id, slug, name, play_category) values ('${sequence}', 'example', 'Example Sequence', 'associate');
+		insert into lead_sequence_step (sequence_id, step_order, delay_days, subject_template, body_template, offer_label) values
+			('${sequence}', 1, 0, 'Example subject', 'Hi {{first_name}}. Example note from {{partner_name}}.', 'Example offer'),
+			('${sequence}', 2, 7, 'Example follow-up', 'Example second note', 'Example offer');
+	`);
+	const router = new Hono<NextSaveEnv>();
+	router.use("/api/*", async (c, next) => {
+		const slug = c.req.header("Example-Partner");
+		if (slug) c.set("partner", { slug, display: slug });
+		await next();
+	});
+	router.route("/", partnerApi);
+	router.use("/jobs/*", jobStamp);
+	router.use("/jobs/activities", leadOutreachMail);
+	router.route("/jobs", leadManagementJobs);
+	router.route("/jobs", leadEmailIntake);
+	router.route("/jobs", activityDoor);
+	const binding = { connectionString: database.connectionString };
+	const env = { DATABASE: binding, DATABASE_WRITER: binding };
+	async function request(
+		path: string,
+		headers: Record<string, string>,
+		value?: unknown,
+	) {
+		return router.request(
+			path,
+			value === undefined
+				? { headers }
+				: {
+						method: "POST",
+						headers: {
+							...headers,
+							"Content-Type":
+								typeof value === "string" ? "text/csv" : "application/json",
+						},
+						body: typeof value === "string" ? value : JSON.stringify(value),
+					},
+			env,
+		);
+	}
+	const partner = (path: string, value?: unknown, slug = "example_partner") =>
+		request(api + path, { "Example-Partner": slug }, value);
+	const job = (
+		path: string,
+		value?: unknown,
+		as = "lead_outreach",
+		slug = "example_partner",
+	) =>
+		request(
+			`/jobs${path}`,
+			{ "Engine-Job": as, "Engine-For-User": slug },
+			value,
+		);
+	return { ...database, partner, job };
+}
+
+async function expectJson<T>(response: Response, status = 200) {
+	assert.equal(response.status, status, await response.clone().text());
+	return response.json<T>();
+}
+
+test("partner hub imports CoStar, filters candidates, logs visits, and follows the promoted lead", async (t) => {
+	const { partner, db } = await setup(t);
+	assert.equal(
+		(await leadManagement.request("/lead-management/categories", {}, {}))
+			.status,
+		403,
+	);
+
+	const csv =
+		"Tenant ID,Tenant Name,Property Address,Lease Expiration,Phone,City,County,State\r\nexample,Example Lease Practice,Example Suite,2028-05-14,850-555-0101,Pensacola,Escambia,FL";
+	const imported = await expectJson<{ items_new: number }>(
+		await partner("/imports/costar", csv),
+	);
+	assert.equal(imported.items_new, 1);
+	const repeated = await expectJson<{
+		items_new: number;
+		signals_added: number;
+	}>(await partner("/imports/costar", csv));
+	assert.equal(repeated.items_new, 0);
+	assert.equal(repeated.signals_added, 0);
+	const categories = leadHubCategoriesSchema.parse(
+		await expectJson(await partner("/categories")),
+	);
+	assert.equal(
+		categories.categories.find((tile) => tile.play_category === "lease_renewal")
+			?.walk_in,
+		1,
+	);
+
+	const page = await expectJson<{
+		candidates: { id: string }[];
+		next_cursor: string | null;
+	}>(
+		await partner(
+			"/candidates?play=lease_renewal&action_channel=walk_in&county=Escambia&state=FL&q=example&limit=1",
+		),
+	);
+	const id = page.candidates[0]?.id;
+	assert.ok(id);
+	assert.equal(page.next_cursor, null);
+	assert.equal(
+		(await partner(`/candidates/${id}/decline`, { reason: " " })).status,
+		400,
+	);
+	await expectJson(
+		await partner("/walk-ins", {
+			candidate_id: id,
+			outcome: "met_office_mgr",
+			next_visit_on: "2028-05-01",
+		}),
+	);
+	const first = await expectJson<{ party_id: string }>(
+		await partner(`/candidates/${id}/promote`, {}),
+	);
+	const again = await expectJson<{ party_id: string; promoted: boolean }>(
+		await partner(`/candidates/${id}/promote`, {}),
+	);
+	assert.equal(first.party_id, again.party_id);
+	assert.equal(again.promoted, false);
+
+	const fromCandidate = leadProfileSchema.parse(
+		await expectJson(await partner(`/profile/${id}`)),
+	);
+	const fromParty = leadProfileSchema.parse(
+		await expectJson(await partner(`/profile/${first.party_id}`)),
+	);
+	assert.deepEqual(fromCandidate, fromParty);
+	assert.equal(fromParty.party_id, first.party_id);
+	assert.equal(fromParty.estimated_lease_on, "2028-05-01");
+	assert.equal(fromParty.phones[0], "+18505550101");
+	assert.equal(fromParty.provenance.promotion?.changed_by_user_id, owner);
+	assert.equal(fromParty.provenance.signals.length, 1);
+	assert.equal(fromParty.timeline[0]?.kind, "walk_in");
+
+	await expectJson(
+		await partner(`/profile/${first.party_id}/dnc`, {
+			reason: "Example request",
+		}),
+	);
+	const blocked = leadProfileSchema.parse(
+		await expectJson(await partner(`/profile/${id}`)),
+	);
+	assert.equal(blocked.do_not_contact, true);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select stage, owner_user_id from party_role where party_id = $1",
+				[first.party_id],
+			)
+		).rows,
+		[{ stage: "new", owner_user_id: owner }],
+	);
+	await expectJson(await partner("/sources"));
+});
+
+test("outreach approves eligible copy, gates jobs, promotes replies and pauses on two bounces", async (t) => {
+	const { db, partner, job } = await setup(t);
+	const examples = [
+		"reply",
+		"bounce1",
+		"bounce2",
+		"dnc",
+		"invalid",
+		"mx",
+		"optout",
+	];
+	const anchors = (
+		await db.query<{ id: string; source_key: string }>(
+			`
+		insert into candidate (source, source_key, source_row, name, qualification)
+		select 'nppes-weekly', entry,
+			jsonb_build_object('email', entry || '@example.test', 'play_category', 'associate', 'vertical', 'dental'),
+			'Example ' || entry, 'Example provider' from unnest($1::text[]) entry
+		returning id, source_key
+	`,
+			[examples],
+		)
+	).rows;
+	await db.query(
+		`
+		insert into candidate_email_check (email, status, provider, checked_at)
+		select entry || '@example.test',
+			case entry when 'invalid' then 'invalid' when 'mx' then 'mx_ok' else 'verified' end,
+			'example', now() from unnest($1::text[]) entry
+	`,
+		[[...examples, "worked"]],
+	);
+	const malformed = (
+		await db.query<{ id: string }>(
+			`insert into candidate (source, source_key, source_row, name, qualification)
+			values ('fixture-pool', 'bad-syntax', '{"email":"bad..syntax@example.test","play_category":"associate","vertical":"dental"}'::jsonb,
+				'Example Bad Syntax', 'Associate') returning id`,
+		)
+	).rows[0];
+	assert.ok(malformed);
+	const malformedEnroll = await expectJson<{
+		excluded: { candidate_id: string; reason: string }[];
+		previews: unknown[];
+	}>(
+		await partner("/campaigns/enroll", {
+			sequence_id: sequence,
+			candidate_ids: [malformed.id],
+		}),
+	);
+	assert.deepEqual(malformedEnroll.excluded, [
+		{ candidate_id: malformed.id, reason: "invalid" },
+	]);
+	assert.equal(malformedEnroll.previews.length, 0);
+
+	const draft = await expectJson<{
+		batch_id: string;
+		excluded: { reason: string }[];
+		previews: { subject: string; body: string }[];
+	}>(
+		await partner("/campaigns/enroll", {
+			sequence_id: sequence,
+			candidate_ids: anchors.map(({ id }) => id),
+			allow_mx_only: false,
+		}),
+	);
+	assert.deepEqual(draft.excluded.map(({ reason }) => reason).sort(), [
+		"do_not_contact",
+		"invalid",
+		"mx_ok",
+	]);
+	assert.equal(draft.previews.length, 8);
+	assert.match(draft.previews[0]?.body ?? "", /Example Partner/);
+	assert.equal(
+		(
+			await partner(
+				"/campaigns/approve-batch",
+				{ batch_id: draft.batch_id },
+				"example_colleague",
+			)
+		).status,
+		404,
+	);
+	const approved = await expectJson<{ approved: number; sends_queued: number }>(
+		await partner("/campaigns/approve-batch", {
+			batch_id: draft.batch_id,
+			allow_mx_only: false,
+		}),
+	);
+	assert.equal(approved.approved, 4);
+	assert.equal(approved.sends_queued, 8);
+	const duplicate = await expectJson<{ replayed: boolean }>(
+		await partner("/campaigns/approve-batch", { batch_id: draft.batch_id }),
+	);
+	assert.equal(duplicate.replayed, true);
+	await expectJson(await partner("/outreach/queue"));
+	await expectJson(await partner("/sequences"));
+	const workingBatch = await expectJson<{ previews: unknown[] }>(
+		await partner("/campaigns/enroll", {
+			sequence_id: sequence,
+			party_ids: [lead],
+		}),
+	);
+	assert.equal(workingBatch.previews.length, 2);
+
+	await db.query(
+		"update lead_outreach_send set scheduled_for = now() - interval '1 minute' where step_order = 1",
+	);
+	await expectJson(await partner("/outreach/control", { paused: true }));
+	const due = async () =>
+		leadOutreachDueSchema.parse(
+			await expectJson(await job("/lead-outreach/due?owner=example_partner")),
+		);
+	assert.equal((await due()).sends.length, 0);
+	assert.equal(
+		(await job("/lead-outreach/due?owner=example_colleague")).status,
+		403,
+	);
+	await expectJson(await partner("/outreach/control", { paused: false }));
+	assert.equal((await due()).sends.length, 3);
+
+	for (const [index, send] of (
+		await db.query<{ id: string; body_sha256: string }>(
+			"select id, body_sha256 from lead_outreach_send where step_order = 1",
+		)
+	).rows.entries()) {
+		const iso = new Date(Date.now() - 2000).toISOString();
+		const receipt = {
+			status: "sent",
+			body_sha256: send.body_sha256,
+			sent_item_id: `example-${send.id}`,
+			sent_at: index === 0 ? iso.replace(/Z$/, "+00:00") : iso,
+		};
+		await expectJson(
+			await job(`/lead-outreach/sends/${send.id}/receipt`, receipt),
+		);
+		const again = await expectJson<{ replayed: boolean }>(
+			await job(`/lead-outreach/sends/${send.id}/receipt`, receipt),
+		);
+		assert.equal(again.replayed, true);
+	}
+	const mail = (sender: string, subject: string, body: string) => ({
+		idempotency_key: crypto.randomUUID(),
+		kind: "email",
+		happened_at: new Date().toISOString(),
+		email: {
+			message_id: `${crypto.randomUUID()}@example.test`,
+			sender,
+			subject,
+			body,
+			recipients: [],
+		},
+	});
+	const reply = mail(
+		"reply@example.test",
+		"Re: Example subject",
+		"Yes, please send the example.",
+	);
+	const received = await expectJson<{
+		party_id: string;
+		outreach_status: string;
+	}>(await job("/activities", reply, "mail_capture"), 201);
+	assert.equal(received.outreach_status, "stopped_reply");
+	assert.ok(received.party_id);
+	await expectJson(await job("/activities", reply, "mail_capture"), 201);
+
+	const optout = mail(
+		"optout@example.test",
+		"Re: Example subject",
+		"Please remove me.",
+	);
+	const optedOut = await expectJson<{ outreach_status: string }>(
+		await job(
+			"/leads/email-intake",
+			{ ...optout, kind: "uncertain" },
+			"mail_capture",
+		),
+	);
+	assert.equal(optedOut.outreach_status, "stopped_dnc");
+	const anchored = anchors.find(({ source_key }) => source_key === "reply");
+	assert.ok(anchored);
+	const profile = leadProfileSchema.parse(
+		await expectJson(await partner(`/profile/${anchored.id}`)),
+	);
+	assert.equal(profile.party_id, received.party_id);
+	assert.equal(profile.provenance.promotion?.changed_by_job, "lead_outreach");
+	assert.equal(profile.provenance.promotion?.changed_for_user_id, owner);
+	assert.ok(profile.timeline.some((entry) => entry.kind === "activity"));
+	assert.ok(
+		profile.timeline.some(
+			(entry) => entry.kind === "outreach_send" && entry.status === "cancelled",
+		),
+	);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select stage, owner_user_id from party_role where party_id = $1",
+				[received.party_id],
+			)
+		).rows,
+		[{ stage: "engaged", owner_user_id: owner }],
+	);
+
+	for (const email of ["bounce1", "bounce2"]) {
+		const ndr = mail(
+			"mailer-daemon@example.test",
+			"Undeliverable: Example subject",
+			`Final-Recipient: rfc822; ${email}@example.test\n550 5.1.1`,
+		);
+		await expectJson(await job("/activities", ndr, "mail_capture"), 201);
+	}
+	const control = await expectJson<{
+		control: { paused: boolean; pause_reason: string };
+	}>(await partner("/outreach/control"));
+	assert.equal(control.control.paused, true);
+	assert.equal(control.control.pause_reason, "bounce_circuit_breaker");
+	assert.equal((await due()).sends.length, 0);
+	assert.equal(
+		(
+			await db.query(
+				"select count(*)::int as invalid from candidate_email_check where status = 'invalid'",
+			)
+		).rows[0]?.invalid,
+		3,
+	);
+});
