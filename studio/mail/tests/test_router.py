@@ -1,6 +1,7 @@
 import unittest
 
-from studio.mail.router import PROMPT, proposed_writes, route
+from studio.mail.engine import Reply
+from studio.mail.router import PROMPT, proposed_writes, route, thread_predecessor
 
 from test_runtime import ACCOUNT, CONFIG, DEAL, DRAFT, Engine, NOW, PARTNER, SENDER
 
@@ -31,8 +32,8 @@ STEP_ROW = {"kind": "next_step", "evidence": BODY, "confidence": .9, "what": "Se
 REPLY_ROW = {"kind": "reply_draft", "evidence": BODY, "confidence": .9, "body": "I will send it today."}
 
 
-def writes(mail, deals=None, steps=(), proposals=(STEP_ROW, REPLY_ROW), reconciliations=()):
-    output = {"proposals": list(proposals), "reconciliations": list(reconciliations)}
+def writes(mail, deals=None, steps=(), proposals=(STEP_ROW, REPLY_ROW), reconciliations=(), todo_results=()):
+    output = {"proposals": list(proposals), "reconciliations": list(reconciliations), "todo_results": list(todo_results)}
     return list(proposed_writes(CONFIG, mail, deals or {}, TODAY, output, open_steps=list(steps)))
 
 
@@ -87,6 +88,124 @@ class AdmissionTests(unittest.TestCase):
     def test_a_reply_written_as_a_step_is_refused(self):
         row = {**STEP_ROW, "what": "Reply to the example clinic about the plan"}
         self.assertEqual(writes(email(deal=DEAL), owned(), proposals=[row]), [])
+
+
+FILE_ROW = {"kind": "file_to_deal", "deal_id": DEAL, "confidence": .85, "evidence": BODY}
+TODO_ROW = {"todo_key": "market_survey", "completed": True, "result_summary": "Survey sent",
+            "result_detail": "Sent the example market survey.", "evidence": "Market survey sent", "confidence": .8}
+ABOUT_PATH = f"/jobs/activities/{DRAFT}/about"
+RESULT_PATH = f"/jobs/deals/{DEAL}/workflow/todos/market_survey/result"
+
+
+class DealFilingTests(unittest.TestCase):
+    def test_clear_match_files_directly_and_lower_confidence_stays_a_proposal(self):
+        mail = email()
+        [(path, request)] = writes(mail, owned(), proposals=[FILE_ROW])
+        self.assertEqual(path, ABOUT_PATH)
+        self.assertEqual(request["about"], [{"deal_id": DEAL}])
+        self.assertEqual(writes(mail, owned(), proposals=[FILE_ROW]), [(path, request)])
+        for confidence in (.60, .849):
+            [(path, request)] = writes(mail, owned(), proposals=[{**FILE_ROW, "confidence": confidence}])
+            self.assertEqual((path, request["kind"], request["deal_id"]), ("/jobs/proposals", "file_to_deal", DEAL))
+
+    def test_filing_refuses_suppressed_ambiguous_or_unsupported_matches(self):
+        for mail in ({**email(), "several_deals": True}, {**email(), "suppressed_deal_ids": [DEAL]}):
+            self.assertEqual(writes(mail, owned(), proposals=[FILE_ROW]), [])
+        self.assertEqual(writes(email(), owned(), proposals=[{**FILE_ROW, "deal_id": STEP}]), [])
+        self.assertEqual(writes(email(), owned(), proposals=[{**FILE_ROW, "evidence": "Unsupported reason"}]), [])
+
+    def test_conversation_inherits_with_added_participants_unless_they_represent_a_competing_client(self):
+        prior = {**email(), "activity_id": OTHER_STEP, "deal_id": DEAL, "conversation_id": "example-thread",
+                 "happened_at": "2026-12-01T15:00:00+00:00"}
+        guest = {"address": "guest@example.net", "party_id": STEP, "client_party_ids": [], "kind": "cc"}
+        mail = {**email(), "conversation_id": "example-thread", "thread": [prior]}
+        mail["recipients"].append(guest)
+        competing = {**owned(), **owned(deal=CLIENT, parties=[STEP])}
+        competing[CLIENT]["participants"] = [{"party_id": STEP, "role": "attorney"}]
+        self.assertEqual(thread_predecessor(mail, competing), prior)
+        competing[CLIENT]["participants"] = [{"party_id": COMPANY, "role": "client"}]
+        guest["client_party_ids"] = [COMPANY]
+        self.assertIsNone(thread_predecessor(mail, competing))
+        competing[CLIENT]["participants"] = [{"party_id": STEP, "role": "client"}]
+        guest["client_party_ids"] = []
+        self.assertIsNone(thread_predecessor(mail, competing))
+        self.assertIsNone(thread_predecessor({**mail, "conversation_id": None,
+            "thread": [{**prior, "conversation_id": None}]}, owned()))
+
+
+class WorkflowResultTests(unittest.TestCase):
+    def setUp(self):
+        self.deals = owned(mine=False)
+        self.deals[DEAL]["workflow_todos"] = [
+            {"todo_key": "market_survey", "skipped": False, "partner_edited": False},
+            {"todo_key": "requirements", "skipped": True, "partner_edited": False},
+            {"todo_key": "representation", "skipped": False, "partner_edited": True},
+        ]
+
+    def test_copied_mail_updates_the_other_partners_deal_on_the_email_chicago_date(self):
+        mail = {**email(to=(PARTNER,), cc=(ACCOUNT,), deal=DEAL, subject=TODO_ROW["evidence"]),
+                "happened_at": "2026-12-02T03:05:00+00:00"}
+        [(path, request)] = writes(mail, self.deals, todo_results=[TODO_ROW])
+        self.assertEqual(path, RESULT_PATH)
+        self.assertEqual(request, {"idempotency_key": request["idempotency_key"], "result_summary": "Survey sent",
+                                   "result_detail": "Sent the example market survey.", "completed": True,
+                                   "completed_on": "2026-12-01"})
+        self.assertEqual(writes(mail, self.deals, todo_results=[TODO_ROW]), [(path, request)])
+
+    def test_results_require_a_filed_deal_applicable_unprotected_task_and_verbatim_evidence(self):
+        mail = email(deal=DEAL, body=TODO_ROW["evidence"])
+        for fields in ({"todo_key": "requirements"}, {"todo_key": "representation"}, {"todo_key": "missing"},
+                       {"confidence": .79}, {"evidence": "Invented evidence"}, {"evidence": "Survey"},
+                       {"result_summary": " "}, {"result_detail": ""}):
+            with self.subTest(fields=fields):
+                self.assertEqual(writes(mail, self.deals, proposals=[], todo_results=[{**TODO_ROW, **fields}]), [])
+        self.assertEqual(writes({**mail, "deal_id": None}, self.deals, proposals=[], todo_results=[TODO_ROW]), [])
+        [(path, request)] = writes(mail, self.deals, proposals=[], todo_results=[{**TODO_ROW, "completed": False}])
+        self.assertEqual(path, RESULT_PATH)
+        self.assertFalse(request["completed"])
+        self.assertNotIn("completed_on", request)
+
+    def test_result_posts_only_after_engine_confirms_the_filing(self):
+        mail = {**email(subject=TODO_ROW["evidence"]), "mailbox_user": CONFIG.owner}
+        for filing in (Reply(200, {"about": [{"deal_id": DEAL}]}), Reply(200, {"about": []}), Reply(409)):
+            with self.subTest(filing=filing):
+                door = Engine(**{"/jobs/router-queue?days=3&limit=200": {
+                    "emails": [mail], "open_deals": list(self.deals.values())},
+                    ABOUT_PATH: lambda _: filing, RESULT_PATH: {}})
+                self.assertTrue(route(CONFIG, {}, lambda: None, door,
+                                      lambda *_: {"proposals": [FILE_ROW], "todo_results": [TODO_ROW]}, NOW))
+                expected = [ABOUT_PATH, RESULT_PATH] if filing.body.get("about") else [ABOUT_PATH]
+                self.assertEqual([path for _, path, _ in door.calls][1:], expected)
+
+    def test_retry_uses_the_saved_result_plan_after_a_lost_filing_receipt(self):
+        queue = "/jobs/router-queue?days=3&limit=200"
+        mail = {**email(subject=TODO_ROW["evidence"]), "mailbox_user": CONFIG.owner}
+        door = Engine(**{queue: {"emails": [mail], "open_deals": list(self.deals.values())},
+                         ABOUT_PATH: lambda _: Reply(503), RESULT_PATH: {}})
+        state = {}
+        self.assertFalse(route(CONFIG, state, lambda: None, door,
+                               lambda *_: {"proposals": [FILE_ROW], "todo_results": [TODO_ROW]}, NOW))
+        self.assertEqual([path for _, path, _ in door.calls], [queue, ABOUT_PATH])
+        mail["about"] = [{"deal_id": DEAL}]
+        self.assertTrue(route(CONFIG, state, lambda: None, door,
+                              lambda *_: self.fail("The saved result was already classified"), NOW))
+        self.assertEqual([path for _, path, _ in door.calls], [queue, ABOUT_PATH, queue, RESULT_PATH])
+
+    def test_inherited_filing_and_sent_copy_can_supply_results(self):
+        prior = {**email(), "activity_id": OTHER_STEP, "deal_id": DEAL, "conversation_id": "example-thread",
+                 "happened_at": "2026-12-01T15:00:00+00:00"}
+        mail = {**email(subject=TODO_ROW["evidence"]), "mailbox_user": CONFIG.owner,
+                "conversation_id": "example-thread", "thread": [prior]}
+        sent = {**mail, "thread": [], "deals": [{"deal_id": DEAL}], "outgoing": True,
+                "sender": {"address": PARTNER, "internal": True}}
+        for message, expected in ((mail, [ABOUT_PATH, RESULT_PATH]), (sent, [RESULT_PATH])):
+            with self.subTest(message=message):
+                door = Engine(**{"/jobs/router-queue?days=3&limit=200": {
+                    "emails": [message], "open_deals": list(self.deals.values())},
+                    ABOUT_PATH: {"about": [{"deal_id": DEAL}]}, RESULT_PATH: {}})
+                self.assertTrue(route(CONFIG, {}, lambda: None, door,
+                                      lambda *_: {"proposals": [], "todo_results": [TODO_ROW]}, NOW))
+                self.assertEqual([path for _, path, _ in door.calls][1:], expected)
 
 
 class ReconciliationTests(unittest.TestCase):

@@ -89,3 +89,63 @@ test("the router queue names the records on open steps, including closed deals a
 		},
 	]);
 });
+
+test("the mail router queue includes applicable workflow to-dos and preserved progress", async (t) => {
+	const { db, setup, cleanup, save } = doorTest();
+	await setup();
+	t.after(cleanup);
+	const owner = randomUUID();
+	const deal = randomUUID();
+	await db.query(`
+		set engine.job = 'old_system';
+		insert into phase (slug, label)
+		select phase, phase from unnest(array['pending', 'research', 'site_selection', 'negotiation',
+			'legal', 'due_diligence', 'closing', 'closed']) phase;
+		insert into deal_kind (slug, label) values ('lease', 'Lease'), ('purchase', 'Purchase'), ('other', 'Other');
+		select seed_knowledge_workflows();
+		insert into party (id, kind, name) values ('${owner}', 'person', 'Example Partner');
+		insert into app_user (id, slug, is_account_partner) values ('${owner}', 'example', true);
+		insert into deal (id, name, kind, owner_user_id) values ('${deal}', 'Example Lease', 'lease', '${owner}');
+		insert into deal_todo_progress (deal_id, todo_key, completed_at, result_summary)
+		values ('${deal}', 'market_survey', '2026-01-02', 'Four listings compared');
+		set engine.job = '';
+		set engine.user_id = '${owner}';
+		select decide_knowledge_revision(id, 1, 'draft', 'proposed', null, null)
+		from workflow where deal_kind = 'lease' and selector = 'standard';
+		select decide_knowledge_revision(id, 1, 'proposed', 'approved', date '2000-01-01', date '2000-01-01')
+		from workflow where deal_kind = 'lease' and selector = 'standard';
+		select write_deal_todo_skip('${deal}', 'representation', 'Example exception');
+	`);
+	const [status, body] = await save(
+		{ job: "mail_capture", for_user: "example" },
+		"router-queue",
+		{},
+		"GET",
+	);
+	assert.equal(status, 200, JSON.stringify(body));
+	assert.partialDeepStrictEqual(body.open_deals, [
+		{
+			deal_id: deal,
+			workflow_todos: [
+				{
+					todo_key: "representation",
+					phase: "research",
+					label: "Signed representation agreement",
+					completed: false,
+					skipped: true,
+					partner_edited: true,
+					result_summary: null,
+				},
+				{
+					todo_key: "market_survey",
+					phase: "site_selection",
+					label: "Market survey and alternatives",
+					completed: true,
+					skipped: false,
+					partner_edited: false,
+					result_summary: "Four listings compared",
+				},
+			],
+		},
+	]);
+});
