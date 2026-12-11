@@ -1,0 +1,104 @@
+{
+	"base": "03265a063dda169bee6dfad46c1052c5a6550c01",
+	"slices": [
+		{
+			"title": "Shared lead management contracts and database migration",
+			"lane": "engine-core",
+			"steps": ["LM-1", "LM-2"],
+			"files": [
+				"shared/lead-management.ts",
+				"schema/add-lead-management.sql",
+				"schema/next.sql",
+				"engine/lead-management/schema.test.ts"
+			],
+			"depends_on": []
+		},
+		{
+			"title": "Engine classifier, ingest, hub API, lead profile, outreach campaigns, SOPs, and reply auto-stop",
+			"lane": "engine-core",
+			"steps": [
+				"LM-3",
+				"LM-7",
+				"LM-8",
+				"LM-9",
+				"LM-10",
+				"LM-11",
+				"LM-12",
+				"LM-13",
+				"LM-14",
+				"LM-16"
+			],
+			"files": [
+				"engine/lead-management/classify.ts",
+				"engine/lead-management/classify.test.ts",
+				"engine/lead-management/ingest.ts",
+				"engine/lead-management/ingest.test.ts",
+				"engine/lead-management/hub.ts",
+				"engine/lead-management/hub.test.ts",
+				"engine/lead-management/profile.ts",
+				"engine/lead-management/campaigns.ts",
+				"engine/lead-management/campaigns.test.ts",
+				"engine/lead-management/sops.ts",
+				"engine/lead-management/routes.ts",
+				"engine/lead-management/routes.test.ts",
+				"engine/lead-management/jobs.ts",
+				"engine/leads/email-intake.ts",
+				"engine/worker.ts"
+			],
+			"depends_on": ["Shared lead management contracts and database migration"]
+		},
+		{
+			"title": "Studio Lead Radar weekly NPPES collector, CoStar CSV importer, and pluggable email verifier",
+			"lane": "studio-collectors",
+			"steps": ["LM-4", "LM-5", "LM-6"],
+			"files": [
+				"studio/lead-radar/nppes.ts",
+				"studio/lead-radar/costar-csv.ts",
+				"studio/lead-radar/verify-email.ts",
+				"studio/lead-radar/engine-client.ts",
+				"studio/lead-radar/runtime.ts",
+				"studio/lead-radar/README.md",
+				"studio/lead-radar/launchd/com.doctorcre.lead-radar-weekly.plist",
+				"studio/lead-radar/collector.test.ts",
+				"engine/lead-management/studio-collector.test.ts"
+			],
+			"depends_on": ["Shared lead management contracts and database migration"]
+		},
+		{
+			"title": "Studio staggered Outlook outreach dispatcher and Sent reconciliation",
+			"lane": "studio-collectors",
+			"steps": ["LM-15"],
+			"files": [
+				"studio/mail/lead_outreach.py",
+				"studio/mail/outbox.py",
+				"studio/mail/tests/test_lead_outreach.py"
+			],
+			"depends_on": [
+				"Studio Lead Radar weekly NPPES collector, CoStar CSV importer, and pluggable email verifier"
+			]
+		},
+		{
+			"title": "Five-tab Leads Hub UI, nested vertical tiles, campaigns, SOPs, and dedicated Lead Profile page",
+			"lane": "app-hub",
+			"steps": ["LM-17", "LM-18"],
+			"files": [
+				"app/src/ui/lead-management/client.ts",
+				"app/src/ui/lead-management/tiles-view.tsx",
+				"app/src/ui/lead-management/profile-view.tsx",
+				"app/src/ui/lead-management/campaigns-view.tsx",
+				"app/src/ui/lead-management/sops-view.tsx",
+				"app/src/ui/lead-management/radar-view.tsx",
+				"app/src/ui/lead-management/hub.tsx",
+				"app/src/ui/lead-management/profile-entry.tsx",
+				"app/src/ui/lead-management/lead-management.test.ts",
+				"app/css/lead-management.css",
+				"app/leads.html",
+				"app/lead-profile.html",
+				"app/js/routes.js",
+				"app/scripts/ui-bundle.mjs",
+				"docs/screens/leads.md"
+			],
+			"depends_on": ["Shared lead management contracts and database migration"]
+		}
+	]
+}

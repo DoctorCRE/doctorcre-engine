@@ -1,0 +1,33 @@
+%%{init: {"layout": "elk", "flowchart": {"htmlLabels": false}}}%%
+flowchart TD
+	approve(["Partner clicks Approve Batch for weekly group"])
+	filter["Do-not-contact holds and bad emails are excluded"]
+	sched["Staggered weekday slots assigned twenty-two to fifty-eight minutes apart"]
+	pause{{"Outbound paused or daily cap reached?"}}
+	hold(["Queue waits cleanly until resumed or next weekday"])
+	policy["Live do-not-contact check and Sent folder check run before dispatch"]
+	send["Plain-text email sends from partner Outlook mailbox"]
+	intake["Mailbox intake watches for replies, opt-outs, and bounces"]
+	stop(["Reply promotes doctor to Engaged and cancels future touches"])
+	breaker(["Two bounces in twenty-four hours trip automatic pause"])
+
+	approve --> filter
+	filter --> sched
+	sched --> pause
+	pause -.->|"Paused or capped"| hold
+	pause -->|"Clear to send"| policy
+	policy --> send
+	send --> intake
+	intake -->|"Human reply"| stop
+	intake -.->|"Bounce threshold"| breaker
+
+	class approve,hold,stop,breaker terminal
+	class filter,sched,intake stage
+	class policy,send step
+	class pause gate
+
+	classDef stage fill:#dcebf8,stroke:#315675,color:#172939
+	classDef step fill:#edf3f8,stroke:#597187,color:#172939
+	classDef worker fill:#d7f0e8,stroke:#357369,color:#172939
+	classDef gate fill:#fff0c9,stroke:#89641f,color:#172939
+	classDef terminal fill:#f0f0f0,stroke:#666666,color:#172939

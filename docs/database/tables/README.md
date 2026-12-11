@@ -62,6 +62,8 @@
 | [next.calendar_review_dismissal](next.calendar_review_dismissal.md)                           | 7       |         | BASE TABLE |
 | [next.call_purpose](next.call_purpose.md)                                                     | 5       |         | BASE TABLE |
 | [next.candidate](next.candidate.md)                                                           | 17      |         | BASE TABLE |
+| [next.candidate_email_check](next.candidate_email_check.md)                                   | 6       |         | BASE TABLE |
+| [next.candidate_signal](next.candidate_signal.md)                                             | 8       |         | BASE TABLE |
 | [next.census_county](next.census_county.md)                                                   | 3       |         | BASE TABLE |
 | [next.change](next.change.md)                                                                 | 14      |         | BASE TABLE |
 | [next.claim_type](next.claim_type.md)                                                         | 6       |         | BASE TABLE |
@@ -118,7 +120,7 @@
 | [next.doc_chat_share](next.doc_chat_share.md)                                                 | 9       |         | BASE TABLE |
 | [next.doc_child_job](next.doc_child_job.md)                                                   | 18      |         | BASE TABLE |
 | [next.doc_conversation](next.doc_conversation.md)                                             | 10      |         | BASE TABLE |
-| [next.doc_email_draft](next.doc_email_draft.md)                                               | 11      |         | BASE TABLE |
+| [next.doc_email_draft](next.doc_email_draft.md)                                               | 12      |         | BASE TABLE |
 | [next.doc_judgment_destination](next.doc_judgment_destination.md)                             | 6       |         | BASE TABLE |
 | [next.doc_judgment_job](next.doc_judgment_job.md)                                             | 14      |         | BASE TABLE |
 | [next.doc_knowledge_revision](next.doc_knowledge_revision.md)                                 | 3       |         | BASE TABLE |
@@ -163,6 +165,7 @@
 | [next.imported_deal_owner](next.imported_deal_owner.md)                                       | 9       |         | BASE TABLE |
 | [next.imported_deal_party](next.imported_deal_party.md)                                       | 10      |         | BASE TABLE |
 | [next.inquiry_offer](next.inquiry_offer.md)                                                   | 4       |         | BASE TABLE |
+| [next.inquiry_page_view](next.inquiry_page_view.md)                                           | 4       |         | BASE TABLE |
 | [next.introduction](next.introduction.md)                                                     | 18      |         | BASE TABLE |
 | [next.invoice_email](next.invoice_email.md)                                                   | 22      |         | BASE TABLE |
 | [next.invoice_mailbox](next.invoice_mailbox.md)                                               | 5       |         | BASE TABLE |
@@ -184,8 +187,16 @@
 | [next.lead_email_evidence](next.lead_email_evidence.md)                                       | 5       |         | BASE TABLE |
 | [next.lead_email_source](next.lead_email_source.md)                                           | 6       |         | BASE TABLE |
 | [next.lead_lane](next.lead_lane.md)                                                           | 6       |         | BASE TABLE |
+| [next.lead_outreach_control](next.lead_outreach_control.md)                                   | 10      |         | BASE TABLE |
+| [next.lead_outreach_send](next.lead_outreach_send.md)                                         | 17      |         | BASE TABLE |
+| [next.lead_radar_run](next.lead_radar_run.md)                                                 | 9       |         | BASE TABLE |
+| [next.lead_radar_source](next.lead_radar_source.md)                                           | 9       |         | BASE TABLE |
+| [next.lead_sequence](next.lead_sequence.md)                                                   | 12      |         | BASE TABLE |
+| [next.lead_sequence_enrollment](next.lead_sequence_enrollment.md)                             | 16      |         | BASE TABLE |
+| [next.lead_sequence_step](next.lead_sequence_step.md)                                         | 11      |         | BASE TABLE |
 | [next.lead_source_sender](next.lead_source_sender.md)                                         | 6       |         | BASE TABLE |
 | [next.lead_stage_move](next.lead_stage_move.md)                                               | 13      |         | BASE TABLE |
+| [next.lead_walkin_log](next.lead_walkin_log.md)                                               | 13      |         | BASE TABLE |
 | [next.lease](next.lease.md)                                                                   | 10      |         | BASE TABLE |
 | [next.lease_ending](next.lease_ending.md)                                                     | 23      |         | VIEW       |
 | [next.lease_option](next.lease_option.md)                                                     | 10      |         | BASE TABLE |
@@ -196,7 +207,7 @@
 | [next.market_city](next.market_city.md)                                                       | 8       |         | BASE TABLE |
 | [next.market_county](next.market_county.md)                                                   | 7       |         | BASE TABLE |
 | [next.marketing_attribution](next.marketing_attribution.md)                                   | 4       |         | BASE TABLE |
-| [next.marketing_inquiry](next.marketing_inquiry.md)                                           | 14      |         | BASE TABLE |
+| [next.marketing_inquiry](next.marketing_inquiry.md)                                           | 21      |         | BASE TABLE |
 | [next.marketing_inquiry_seen](next.marketing_inquiry_seen.md)                                 | 3       |         | BASE TABLE |
 | [next.measurement](next.measurement.md)                                                       | 11      |         | BASE TABLE |
 | [next.merged_party](next.merged_party.md)                                                     | 7       |         | BASE TABLE |
@@ -405,6 +416,7 @@
 | next.decide_vendor_filing                        | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.doc_email_approval_copies                   | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.doc_email_destination                       | bool                | draft doc_email_draft                                                                                                                                                                                                       | FUNCTION |
+| next.doc_email_known_recipients                  | bool                | draft doc_email_draft, recipients text[]                                                                                                                                                                                    | FUNCTION |
 | next.doc_share_visible_turns                     | jsonb               | history jsonb, recipient uuid                                                                                                                                                                                               | FUNCTION |
 | next.doc_share_visible_turns_v2                  | jsonb               | history jsonb, recipient uuid                                                                                                                                                                                               | FUNCTION |
 | next.document_filed_once                         | trigger             |                                                                                                                                                                                                                             | FUNCTION |
@@ -800,6 +812,7 @@
 | next.settle_doc_email_skill                      | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.settle_doc_standing_turn                    | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.settle_filing_proposals                     | trigger             |                                                                                                                                                                                                                             | FUNCTION |
+| next.settle_next_step_by_email                   | void                | step_id uuid, email_id uuid, outcome text, quote text, reason text                                                                                                                                                          | FUNCTION |
 | next.settle_workflow_proposal                    | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.social_account_one_publisher                | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.stamp_change                                | trigger             |                                                                                                                                                                                                                             | FUNCTION |

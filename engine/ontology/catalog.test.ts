@@ -25,7 +25,13 @@ before(async () => {
 		drop table if exists next.territory_radar_delivery, next.territory_radar_item,
 			next.territory_radar_partner_state, next.territory_radar_run,
 			next.territory_radar_snapshot, next.territory_radar_source;
-		delete from next.job where slug in ('territory_radar', 'territory_radar_mail');
+		drop table if exists next.lead_walkin_log, next.lead_outreach_control,
+			next.lead_outreach_send, next.lead_sequence_enrollment,
+			next.lead_sequence_step, next.lead_sequence,
+			next.candidate_email_check, next.candidate_signal,
+			next.lead_radar_run, next.lead_radar_source;
+		delete from next.change where changed_by_job in ('lead_radar', 'lead_outreach');
+		delete from next.job where slug in ('territory_radar', 'territory_radar_mail', 'lead_radar', 'lead_outreach');
 		drop index next.doc_turn_question_trgm, next.doc_turn_answer_text_trgm;
 		drop trigger stamp_doc_turn_answer on next.doc_turn;
 		drop function next.stamp_doc_turn_answer();
@@ -313,6 +319,8 @@ before(async () => {
 			next.confirm_deal_town(uuid, uuid, uuid, text, next.county_fips, date, timestamptz, text, text, uuid, jsonb),
 			next.reopen_deal_todo(uuid, text), next.write_deal_todo_skip(uuid, text, text),
 			next.write_deal_todo_result(uuid, text, text, text) cascade;
+		drop function next.router_deal_workflow_todos(uuid),
+			next.write_auto_deal_todo_result(uuid, text, text, text, timestamptz);
 		alter table next.deal drop column market_city cascade;
 		alter table next.market_city drop column retired_on cascade;
 		drop policy home_mark_knowledge_owner on next.home_mark;

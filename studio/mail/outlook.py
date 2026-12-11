@@ -245,7 +245,13 @@ def script_string(value):
 
 
 def press_outlook(draft, run=subprocess.run, attachments=()):
-    subject, body, recipient, partner = (script_string(draft[name]) for name in ("subject", "body", "to", "cc"))
+    subject, body, recipient = (script_string(draft[name]) for name in ("subject", "body", "to"))
+    cc_value = (draft.get("cc") or "").strip()
+    cc_line = ""
+    cc_count = 0
+    if cc_value:
+        cc_line = f"\n            make new cc recipient at draftMessage with properties {{email address:{{address:{script_string(cc_value)}}}}}"
+        cc_count = 1
     if any(not Path(path).is_absolute() for path in attachments):
         raise ValueError("attachment_path_not_absolute")
     files = "".join(f"set attachmentFile{index} to POSIX file {script_string(str(path))}\n"
@@ -255,10 +261,9 @@ def press_outlook(draft, run=subprocess.run, attachments=()):
     script = f'''{files}tell application "Microsoft Outlook"
         set draftMessage to make new outgoing message with properties {{subject:{subject}, plain text content:{body}}}
         try
-            make new to recipient at draftMessage with properties {{email address:{{address:{recipient}}}}}
-            make new cc recipient at draftMessage with properties {{email address:{{address:{partner}}}}}
+            make new to recipient at draftMessage with properties {{email address:{{address:{recipient}}}}}{cc_line}
 {attach}            if (count of to recipients of draftMessage) is not 1 then error "Unexpected To count"
-            if (count of cc recipients of draftMessage) is not 1 then error "Unexpected Cc count"
+            if (count of cc recipients of draftMessage) is not {cc_count} then error "Unexpected Cc count"
             if (count of bcc recipients of draftMessage) is not 0 then error "Unexpected Bcc count"
             if (count of attachments of draftMessage) is not {len(attachments)} then error "Unexpected attachment count"
         on error

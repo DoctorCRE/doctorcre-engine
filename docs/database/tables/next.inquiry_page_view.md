@@ -5,9 +5,9 @@
 | Name      | Type                     | Default           | Nullable | Children | Parents                                   | Comment |
 | --------- | ------------------------ | ----------------- | -------- | -------- | ----------------------------------------- | ------- |
 | id        | uuid                     | gen_random_uuid() | false    |          |                                           |         |
+| is_bot    | boolean                  | false             | false    |          |                                           |         |
 | link_code | text                     |                   | true     |          | [next.tracked_link](next.tracked_link.md) |         |
 | viewed_at | timestamp with time zone | now()             | false    |          |                                           |         |
-| is_bot    | boolean                  | false             | false    |          |                                           |         |
 
 ## Viewpoints
 
@@ -17,17 +17,20 @@
 
 ## Constraints
 
-| Name                             | Type        | Definition                                            |
-| -------------------------------- | ----------- | ----------------------------------------------------- |
-| inquiry_page_view_pkey           | PRIMARY KEY | PRIMARY KEY (id)                                      |
-| inquiry_page_view_link_code_fkey | FOREIGN KEY | FOREIGN KEY (link_code) REFERENCES tracked_link(code) |
+| Name                                 | Type        | Definition                                            |
+| ------------------------------------ | ----------- | ----------------------------------------------------- |
+| inquiry_page_view_id_not_null        | n           | NOT NULL id                                           |
+| inquiry_page_view_is_bot_not_null    | n           | NOT NULL is_bot                                       |
+| inquiry_page_view_link_code_fkey     | FOREIGN KEY | FOREIGN KEY (link_code) REFERENCES tracked_link(code) |
+| inquiry_page_view_pkey               | PRIMARY KEY | PRIMARY KEY (id)                                      |
+| inquiry_page_view_viewed_at_not_null | n           | NOT NULL viewed_at                                    |
 
 ## Indexes
 
 | Name                         | Definition                                                                                                                |
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| inquiry_page_view_pkey       | CREATE UNIQUE INDEX inquiry_page_view_pkey ON next.inquiry_page_view USING btree (id)                                     |
 | inquiry_page_view_human_time | CREATE INDEX inquiry_page_view_human_time ON next.inquiry_page_view USING btree (viewed_at, link_code) WHERE (NOT is_bot) |
+| inquiry_page_view_pkey       | CREATE UNIQUE INDEX inquiry_page_view_pkey ON next.inquiry_page_view USING btree (id)                                     |
 
 ---
 

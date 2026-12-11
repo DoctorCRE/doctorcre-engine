@@ -1,0 +1,104 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { outreachResponse, scheduleStaggeredSends } from "./campaigns.ts";
+
+const central = new Intl.DateTimeFormat("sv-SE", {
+	timeZone: "America/Chicago",
+	year: "numeric",
+	month: "2-digit",
+	day: "2-digit",
+	hour: "2-digit",
+	minute: "2-digit",
+	hourCycle: "h23",
+});
+const touches = Array.from({ length: 12 }, (_, index) => ({
+	enrollment_id: `example-${index.toString().padStart(2, "0")}`,
+	step_order: 1,
+	delay_days: 0,
+}));
+
+test("schedules deterministic non-round Central time slots through a DST weekend", () => {
+	const request = {
+		sends: touches,
+		dailyCap: 5,
+		startAt: new Date("2026-03-06T12:00:00Z"),
+	};
+	const sends = scheduleStaggeredSends(request);
+	assert.deepEqual(sends, scheduleStaggeredSends(request));
+	const slots = sends.map((send) =>
+		central.format(new Date(send.scheduled_for)),
+	);
+	const byDay = Map.groupBy(slots, (slot) => slot.slice(0, 10));
+	assert.deepEqual(
+		[...byDay.entries()].map(([day, slots]) => [day, slots.length]),
+		[
+			["2026-03-06", 5],
+			["2026-03-09", 5],
+			["2026-03-10", 2],
+		],
+	);
+	for (const day of byDay.values()) {
+		const times = day.map(
+			(slot) => Number(slot.slice(11, 13)) * 60 + Number(slot.slice(14, 16)),
+		);
+		for (const [index, time] of times.entries()) {
+			assert.ok(time % 30 !== 0);
+			assert.ok((time >= 465 && time <= 675) || (time >= 810 && time <= 975));
+			const previous = times[index - 1];
+			if (previous !== undefined && previous < 810 === time < 810) {
+				assert.ok(
+					time - previous >= 22 && time - previous <= 58,
+					`${time} after ${previous}`,
+				);
+			}
+		}
+	}
+	assert.deepEqual(scheduleStaggeredSends({ ...request, dailyCap: 0 }), []);
+});
+
+test("follow-up delays start on the scheduled day of each first touch", () => {
+	const sends = scheduleStaggeredSends({
+		sends: [
+			...touches.slice(0, 2),
+			...touches
+				.slice(0, 2)
+				.map((touch) => ({ ...touch, step_order: 2, delay_days: 7 })),
+		],
+		dailyCap: 1,
+		startAt: new Date("2026-12-07T12:00:00Z"),
+	});
+	assert.deepEqual(
+		sends.map(({ scheduled_for }) => scheduled_for.slice(0, 10)),
+		["2026-12-07", "2026-12-08", "2026-12-14", "2026-12-15"],
+	);
+});
+
+test("recognizes delivery failures, opt-out requests, and automatic replies", () => {
+	const inbound = {
+		sender: "provider@example.test",
+		subject: "Re: Example subject",
+		authored: "Can you send the worksheet?",
+		happened_at: "2026-12-11T15:00:00Z",
+	};
+	assert.equal(outreachResponse(inbound)?.kind, "stopped_reply");
+	assert.equal(
+		outreachResponse({
+			...inbound,
+			authored: "Please remove me from this list",
+		})?.kind,
+		"stopped_dnc",
+	);
+	assert.equal(
+		outreachResponse({ ...inbound, subject: "Automatic reply: Example" }),
+		null,
+	);
+	assert.deepEqual(
+		outreachResponse({
+			...inbound,
+			sender: "mailer-daemon@example.test",
+			subject: "Undeliverable: Example",
+			authored: "Final-Recipient: rfc822; provider@example.test\n550 5.1.1",
+		}),
+		{ kind: "stopped_bounce", recipients: ["provider@example.test"] },
+	);
+});

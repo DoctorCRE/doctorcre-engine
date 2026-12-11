@@ -2,19 +2,20 @@
 
 ## Columns
 
-| Name            | Type            | Default | Nullable | Children                                                | Parents                                                                             | Comment |
-| --------------- | --------------- | ------- | -------- | ------------------------------------------------------- | ----------------------------------------------------------------------------------- | ------- |
-| approval_id     | uuid            |         | true     |                                                         | [next.save_receipt](next.save_receipt.md)                                           |         |
-| body            | text            |         | false    |                                                         |                                                                                     |         |
-| conversation_id | uuid            |         | false    |                                                         | [next.doc_conversation](next.doc_conversation.md)                                   |         |
-| id              | uuid            |         | false    | [next.reply_draft_release](next.reply_draft_release.md) | [next.doc_turn](next.doc_turn.md)                                                   |         |
-| owner_user_id   | uuid            |         | false    | [next.reply_draft_release](next.reply_draft_release.md) | [next.doc_conversation](next.doc_conversation.md) [next.doc_turn](next.doc_turn.md) |         |
-| plan_line_key   | uuid            |         | true     |                                                         | [next.save_receipt](next.save_receipt.md)                                           |         |
-| recipients      | email_address[] |         | false    |                                                         |                                                                                     |         |
-| subject         | text            |         | false    |                                                         |                                                                                     |         |
-| target_id       | uuid            |         | false    |                                                         |                                                                                     |         |
-| target_kind     | text            |         | false    |                                                         |                                                                                     |         |
-| version         | integer         | 1       | false    |                                                         |                                                                                     |         |
+| Name            | Type            | Default      | Nullable | Children                                                | Parents                                                                             | Comment |
+| --------------- | --------------- | ------------ | -------- | ------------------------------------------------------- | ----------------------------------------------------------------------------------- | ------- |
+| approval_id     | uuid            |              | true     |                                                         | [next.save_receipt](next.save_receipt.md)                                           |         |
+| body            | text            |              | false    |                                                         |                                                                                     |         |
+| conversation_id | uuid            |              | false    |                                                         | [next.doc_conversation](next.doc_conversation.md)                                   |         |
+| document_ids    | uuid[]          | '{}'::uuid[] | false    |                                                         |                                                                                     |         |
+| id              | uuid            |              | false    | [next.reply_draft_release](next.reply_draft_release.md) | [next.doc_turn](next.doc_turn.md)                                                   |         |
+| owner_user_id   | uuid            |              | false    | [next.reply_draft_release](next.reply_draft_release.md) | [next.doc_conversation](next.doc_conversation.md) [next.doc_turn](next.doc_turn.md) |         |
+| plan_line_key   | uuid            |              | true     |                                                         | [next.save_receipt](next.save_receipt.md)                                           |         |
+| recipients      | email_address[] |              | false    |                                                         |                                                                                     |         |
+| subject         | text            |              | false    |                                                         |                                                                                     |         |
+| target_id       | uuid            |              | false    |                                                         |                                                                                     |         |
+| target_kind     | text            |              | false    |                                                         |                                                                                     |         |
+| version         | integer         | 1            | false    |                                                         |                                                                                     |         |
 
 ## Viewpoints
 
@@ -33,6 +34,8 @@
 | doc_email_draft_body_not_null                      | n           | NOT NULL body                                                                                                                                                                                                         |
 | doc_email_draft_conversation_id_not_null           | n           | NOT NULL conversation_id                                                                                                                                                                                              |
 | doc_email_draft_conversation_id_owner_user_id_fkey | FOREIGN KEY | FOREIGN KEY (conversation_id, owner_user_id) REFERENCES doc_conversation(id, owner_user_id)                                                                                                                           |
+| doc_email_draft_document_ids_check                 | CHECK       | CHECK (((cardinality(document_ids) <= 10) AND (array_position(document_ids, NULL::uuid) IS NULL)))                                                                                                                    |
+| doc_email_draft_document_ids_not_null              | n           | NOT NULL document_ids                                                                                                                                                                                                 |
 | doc_email_draft_id_not_null                        | n           | NOT NULL id                                                                                                                                                                                                           |
 | doc_email_draft_id_owner_user_id_fkey              | FOREIGN KEY | FOREIGN KEY (id, owner_user_id) REFERENCES doc_turn(id, owner_user_id)                                                                                                                                                |
 | doc_email_draft_id_owner_user_id_key               | UNIQUE      | UNIQUE (id, owner_user_id)                                                                                                                                                                                            |

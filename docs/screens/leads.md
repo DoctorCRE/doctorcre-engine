@@ -2,6 +2,14 @@
 
 Leads are opportunities the partners may pursue. Unclaimed is a normal state. The board helps choose the next action and makes its evidence visible.
 
+## Lead Management
+
+Leads opens on **Board**. **Categories** shows the prospect reservoir as play tiles with total, email-ready, walk-in and sequence counts. **Associate Doctors** opens vertical tiles. Open a tile to see prospects grouped by county, with email verification, the available contact channel and actions to claim, enroll, log a visit or decline. Lease-renewal prospects without usable email route to in-person office visits. Phone callbacks belong to inbound inquiries.
+
+A prospect or worked lead opens at `/leads/:id`. Its profile keeps the estimated lease window and its source beside contact verification, sourcing evidence, nearby Territory Radar signals and touch history. The profile holds claim, enrollment, walk-in, conversion and do-not-contact actions. The prospect link still resolves after promotion.
+
+**Campaigns** holds play-specific sequences, personalized batch previews, approval, the daily cap, today’s staggered queue and **Pause All Outbound**. **SOPs** holds the interactive inbound callback decision tree, the walk-in playbook and outbound email rules. **Sources** shows capture health and receipts, email verification totals and the CoStar lease CSV import.
+
 ## Board
 
 Keep stage, source, ownership and reachability distinct. A stage says where work stands. A follow-up instruction says what the partner can do. Unknown reachability stays discoverable as research work. The count names the leads in the current view. Keep the selected lead and its context on a successful refresh where it remains in scope.

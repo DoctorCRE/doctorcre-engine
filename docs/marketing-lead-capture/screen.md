@@ -10,7 +10,7 @@ When `MARKETING_INQUIRY_BROKERAGE` is set, the brokerage name heads the hub, inq
 
 `GET /` on the `go` host is the bio link page. Under the heading "How we can help", the configured positioning sentence appears above one tappable card per offer listed in `MARKETING_HUB_LINKS` in that order. Each card shows the offer label above its ask and links to the inquiry page. The footer links to the privacy notice and shows the brokerage disclosure when configured. The six live offers are Lease timeline audit, Lease math review, Own-versus-lease model, Site benchmark, Florida rent tax check, and Healthcare lease and site checklist. With no active configured offer the hub answers "This page isn't available."
 
-With a hosted checklist PDF configured, the checklist card invites visitors to enter an email and download the PDF immediately. Below the cards, **For healthcare CPAs, attorneys, lenders & practice advisors** introduces client-ready reviews. It uses the configured partner note or neutral copy and shows **Request a lease math review** and **Request a site benchmark** when those offers are available. It also links to the advisor contact line when displayed.
+With a hosted checklist PDF configured, the checklist card invites visitors to enter their name and email and download the PDF immediately. Below the cards, **For healthcare CPAs, attorneys, lenders & practice advisors** introduces client-ready reviews. It uses the configured partner note or neutral copy and shows **Request a lease math review** and **Request a site benchmark** when those offers are available. It also links to the advisor contact line when displayed.
 
 ## Corridor market pages (public)
 
@@ -31,11 +31,11 @@ Served on the dedicated `go` host (`MARKETING_INQUIRY_ORIGIN`). The form uses on
 9. **Where did you first see or hear about us? (optional)** (`heard_about`)
 10. The `sms_opt_in` checkbox starts unchecked. Its label reads "I agree to receive text messages about this inquiry at the phone number I provide. Reply STOP to opt out. (optional)"
 
-The checklist requires name and email. It also asks for an optional phone number, practice type, city, lease timing, where the visitor first heard about the brokerage, and quarterly brief consent. The consent box starts unchecked.
+The checklist requires name and email. When configured, a preview of the first page appears above the form. **Add practice details (optional)** reveals phone, practice type, city, lease timing and where the visitor first heard about the brokerage. The section opens automatically on refill if it contains a value or error. The quarterly brief checkbox starts unchecked and stays visible when practice details are collapsed.
 
 The advisory hint below Email and Phone reads "Enter at least one contact method." The Turnstile widget follows the fields. When `MARKETING_INQUIRY_DISCLOSURE` is set, the brokerage disclosure appears prominently directly above **Send**. The general contact consent line sits below **Send** or **Get the checklist**, beside **Privacy notice**.
 
-On a phone the form scrolls vertically. Input text is at least 16 pixels to prevent iOS from zooming. Errors appear below the affected fields and in a summary at the top that takes focus. The checklist thanks page offers **Download the checklist (PDF)** when the hosted HTTPS link is configured. The link opens in a new tab and the page tells the visitor an advisor will follow up by email. The checklist confirmation also offers **Request a Lease timeline audit** when the hub has an active audit link. Thanks pages show the brokerage disclosure when configured and omit submitted values.
+On a phone the form scrolls vertically. Input text is at least 16 pixels to prevent iOS from zooming. Errors appear below the affected fields and in a summary at the top that takes focus. The checklist thanks page offers **Download the checklist (PDF)** when the hosted HTTPS link is configured. The link opens in a new tab and the page tells the visitor an advisor will follow up by email. When the hub has an active audit link, the checklist confirmation invites visitors whose leases end within 18 months to request an audit and have their lease end and renewal notice dates handy. Thanks pages also offer **Read Before your 15-minute call (PDF)** when configured. They show the brokerage disclosure when configured and omit submitted values.
 
 Error pages never name the database, Turnstile or the reason a submission matched. Every accepted submission gets the same thanks page for its offer.
 

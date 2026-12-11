@@ -1,0 +1,311 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<meta name="color-scheme" content="light dark">
+	<title>Lead Management System — Batch 1</title>
+	<script>
+		(() => {
+			const asked = new URLSearchParams(window.location.search).get("theme");
+			const dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+			const theme = asked === "light" || asked === "dark" ? asked : dark ? "dark" : "light";
+			document.documentElement.dataset.theme = theme;
+			document.documentElement.style.colorScheme = theme;
+		})();
+	</script>
+	<style>
+		:root {
+			--ink: #172939; --muted-ink: #435d6f; --line: #cbd9e2; --page: #ffffff; --panel: #f4f8fb; --card: #f8fbfd;
+			--canvas-dot: #d9e4eb; --diagram: #ffffff; --diagram-filter: none; --button: #ffffff; --hover: #e7f1f7;
+			--link: #184f68; --focus: #196482;
+			font-family: system-ui, sans-serif; color: var(--ink);
+		}
+		:root[data-theme="dark"] {
+			--ink: #e8f0f5; --muted-ink: #b5c7d3; --line: #3b4f60; --page: #141d27; --panel: #1b2733; --card: #1b2733;
+			--canvas-dot: #2a3a48; --diagram: #141d27; --diagram-filter: invert(0.9) hue-rotate(180deg); --button: #22313f;
+			--hover: #2b3e4f; --link: #a7d8f1; --focus: #a7d8f1;
+		}
+		* { box-sizing: border-box; }
+		[hidden] { display: none !important; }
+		html, body { background: var(--page); }
+		body { margin: 0; padding-inline: 16px; color: var(--ink); }
+		main { max-width: 1240px; margin: 0 auto; }
+		header.page { padding-block: 28px 20px; }
+		h1, h2, h3, p { margin: 0; }
+		h1 { font-size: clamp(1.65rem, 4vw, 2.55rem); line-height: 1.1; letter-spacing: -0.045em; }
+		h2 { font-size: 1.35rem; letter-spacing: -0.02em; }
+		h3 { font-size: 0.95rem; }
+		header.page p, .view > p { margin-top: 10px; color: var(--muted-ink); line-height: 1.55; max-width: 68ch; }
+		a { color: var(--link); text-underline-offset: 0.2em; }
+		:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+		.layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 28px; }
+		nav.sections { align-self: start; position: sticky; top: 16px; display: grid; gap: 6px; }
+		nav.sections a { display: block; border-radius: 5px; padding: 8px 10px; font-size: 0.9rem; text-decoration: none; }
+		nav.sections a[aria-current="location"], nav.sections a:hover { background: var(--hover); }
+		.view { margin-bottom: 28px; }
+		.frame { margin-top: 14px; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; background: var(--diagram); }
+		.diagram-tools { display: flex; gap: 7px; align-items: center; padding: 8px; background: var(--panel); border-bottom: 1px solid var(--line); }
+		.diagram-tools button { min-width: 44px; min-height: 36px; border: 1px solid var(--line); border-radius: 5px; padding-inline: 9px; color: var(--ink); background: var(--button); cursor: pointer; font: inherit; font-size: 0.88rem; }
+		.diagram-tools button:hover { background: var(--hover); }
+		.diagram-tools output { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--muted-ink); font-size: 0.82rem; }
+		.canvas { position: relative; height: 560px; overflow: hidden; background: radial-gradient(var(--canvas-dot) 1px, transparent 1px) 0 0 / 18px 18px; cursor: grab; touch-action: none; }
+		.canvas:active { cursor: grabbing; }
+		.canvas img { position: absolute; inset: 0 auto auto 0; max-width: none; transform-origin: 0 0; pointer-events: none; user-select: none; filter: var(--diagram-filter); }
+		.cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+		.cards article { border: 1px solid var(--line); border-radius: 9px; padding: 14px; background: var(--card); }
+		.cards p { margin-top: 6px; color: var(--muted-ink); line-height: 1.5; font-size: 0.92rem; }
+		.decisions { border-block: 1px solid var(--line); padding-block: 16px; line-height: 1.55; }
+		.decisions ul { padding-left: 20px; margin: 10px 0 0; }
+		.decisions li { margin-top: 6px; }
+		footer { padding-block: 20px 28px; font-size: 0.87rem; color: var(--muted-ink); }
+		footer a { margin-right: 12px; }
+		@media (max-width: 790px) {
+			.layout { display: block; }
+			nav.sections { position: static; display: flex; flex-wrap: wrap; margin-bottom: 22px; }
+			nav.sections a { border: 1px solid var(--line); }
+			.canvas { height: 440px; }
+			.cards { grid-template-columns: 1fr; }
+		}
+	</style>
+</head>
+<body>
+	<main>
+		<header class="page">
+			<h1>Lead Management System — Batch 1</h1>
+			<p>Brings nearly ten thousand healthcare prospects into a play-based Leads workspace, restores weekly public provider capture across Florida and South Alabama, routes no-email renewals to in-person walk-ins, and sends five to ten staggered emails per day safely from your brokerage Outlook mailbox.</p>
+		</header>
+		<div class="layout">
+			<nav class="sections" aria-label="Drawing sections">
+				<a href="#overview" aria-current="location">1. Prospecting Funnel</a>
+				<a href="#hub" >2. Leads Hub &amp; Profiles</a>
+				<a href="#outbound">3. Staggered Outreach Safety</a>
+				<a href="#decisions">Decisions &amp; Questions</a>
+			</nav>
+			<div>
+				<section class="view" id="overview">
+					<h2>1. End-to-End Prospecting Funnel</h2>
+					<p>Public provider updates and lease exports enter the reservoir, get checked for email hygiene, and branch cleanly into staggered email sequences or in-person office walk-in loops.</p>
+					<div class="frame">
+						<div class="diagram-tools" role="toolbar" aria-label="Diagram controls">
+							<button type="button" data-zoom="out" aria-label="Zoom out">−</button>
+							<button type="button" data-zoom="in" aria-label="Zoom in">+</button>
+							<button type="button" data-zoom="fit">Fit</button>
+							<output aria-label="Zoom level">100%</output>
+						</div>
+						<div class="canvas" role="application" aria-label="Prospecting funnel diagram. Arrow keys pan, plus and minus zoom, zero fits.">
+							<img src="views/01-overview.svg" alt="Public provider feeds and lease exports pass email hygiene checks into the ten-thousand-prospect reservoir organized by play and vertical. Verified email prospects enter partner-approved weekly batches that send five to ten staggered plain-text emails each weekday, stopping automatically when a doctor replies. Lease renewals without email route into in-person walk-in cold-call visits with office staff before converting to active deals and clients.">
+						</div>
+					</div>
+					<div class="cards">
+						<article><h3>What happens</h3><p>Your existing reservoir stays cleanly separated from active CRM contacts until you claim a prospect or they reply to outreach. Fresh weekly provider updates refill both Florida and South Alabama automatically.</p></article>
+						<article><h3>Why it matters</h3><p>You can launch disciplined, play-specific outreach Monday without drowning your active Leads board, while no-email lease renewals become structured in-person walk-in routes instead of dead phone calls.</p></article>
+						<article><h3>How edge cases are protected</h3><p>No background job can ever promote a cold name into your CRM or send an unapproved email. Every address is checked before enrollment and matched against do-not-contact holds.</p></article>
+					</div>
+				</section>
+
+				<section class="view" id="hub" hidden>
+					<h2>2. Five-Tab Leads Hub &amp; Dedicated Lead Profiles</h2>
+					<p>Leads expands into a full workspace modeled on Clients tiles while keeping your existing five-lane Kanban board completely intact.</p>
+					<div class="frame">
+						<div class="diagram-tools" role="toolbar" aria-label="Diagram controls">
+							<button type="button" data-zoom="out" aria-label="Zoom out">−</button>
+							<button type="button" data-zoom="in" aria-label="Zoom in">+</button>
+							<button type="button" data-zoom="fit">Fit</button>
+							<output aria-label="Zoom level">100%</output>
+						</div>
+						<div class="canvas" role="application" aria-label="Leads hub diagram. Arrow keys pan, plus and minus zoom, zero fits.">
+							<img src="views/02-leads-hub-and-profile.svg" alt="Opening Leads offers five tabs: Categories shows play tiles including Associate Doctors drilling into per-vertical tiles, Lease Renewals with walk-in candidates, Startups, Additional Locations, Relocating Doctors, and Practice Transitions; Board preserves the five-lane worked Kanban; Campaigns controls nurture sequences and daily sends; SOPs shows the five-minute inbound and walk-in playbooks; Sources monitors weekly capture. Every prospect opens a dedicated Lead Profile page showing bio, history, provenance, and nearby corridor signals.">
+						</div>
+					</div>
+					<div class="cards">
+						<article><h3>What happens</h3><p>Partners browse by brokerage play—drilling from Associate Doctors straight into Dental, Medical, Optometry, Veterinary, or Therapy—and click any doctor to open their full profile page with touch history, bio, and source record.</p></article>
+						<article><h3>Why it matters</h3><p>Every inbound script, walk-in playbook, nurture template, and prospect dossier sits in one place so Joe and Dell work leads consistently without hunting through separate documents.</p></article>
+						<article><h3>How edge cases are protected</h3><p>Opening a profile works seamlessly both before and after a prospect is promoted to a worked lead, so bookmarks and team links never break and sourcing provenance is never lost.</p></article>
+					</div>
+				</section>
+
+				<section class="view" id="outbound" hidden>
+					<h2>3. Staggered Outlook Outreach &amp; Domain Safeguards</h2>
+					<p>Every outgoing message is partner-approved by batch, spaced naturally across business hours, checked live against do-not-contact holds, and stopped automatically on reply or bounce.</p>
+					<div class="frame">
+						<div class="diagram-tools" role="toolbar" aria-label="Diagram controls">
+							<button type="button" data-zoom="out" aria-label="Zoom out">−</button>
+							<button type="button" data-zoom="in" aria-label="Zoom in">+</button>
+							<button type="button" data-zoom="fit">Fit</button>
+							<output aria-label="Zoom level">100%</output>
+						</div>
+						<div class="canvas" role="application" aria-label="Staggered outreach safety diagram. Arrow keys pan, plus and minus zoom, zero fits.">
+							<img src="views/03-outbound-and-safety.svg" alt="When a partner clicks Approve Batch, do-not-contact holds and bad emails are excluded and weekday send slots are staggered twenty-two to fifty-eight minutes apart within daily caps. Before sending, a live do-not-contact check and Sent folder duplicate check run, then plain-text mail sends from Outlook. Mailbox intake listens continuously: a human reply cancels remaining touches and moves the doctor to Engaged, while two bounces in twenty-four hours trip an automatic pause.">
+						</div>
+					</div>
+					<div class="cards">
+						<article><h3>What happens</h3><p>You review a weekly batch once and click Approve Batch. Your Mac Studio Outlook mailbox then sends five to ten plain-text emails per weekday with natural spacing and zero tracking pixels.</p></article>
+						<article><h3>Why it matters</h3><p>Your primary brokerage domain stays healthy and trusted while steady daily outreach puts high-value healthcare prospects into your pipeline every single week.</p></article>
+						<article><h3>How edge cases are protected</h3><p>A one-click Pause All Outbound switch halts sends immediately, Sent-folder checks prevent duplicate sends after any restart, and two bounces in twenty-four hours automatically pause dispatch.</p></article>
+					</div>
+				</section>
+
+				<section class="view decisions" id="decisions" hidden>
+					<h2>Decisions &amp; Open Questions</h2>
+					<h3>Settled Decisions</h3>
+					<ul>
+						<li>Keep the nearly ten-thousand-row prospect reservoir separate from active CRM parties until claimed or engaged.</li>
+						<li>Route lease renewal leads without email into in-person Walk-In cold-call routes rather than phoning clinic front desks.</li>
+						<li>Give Relocating Doctors (out-of-state doctors moving into territory) their own top-level Play Tile alongside Lease Renewals, Associate Doctors (with per-vertical sub-tiles), Startups, Additional Locations, and Practice Transitions.</li>
+						<li>Deliver in two batches: Batch 1 launches the full five-tab Leads Hub, Lead Profile page, embedded SOPs, weekly provider capture, lease CSV import, pluggable email verification, and five-to-ten-per-day staggered Outlook outreach for Monday; Batch 2 adds quarterly enrollment and state licensure corroboration, Ask Doc reservoir search, and Wave 2 sources.</li>
+						<li>Start Monday outreach with Dental and Optometry Associates plus confirmed Practice Owners using one-tap weekly Batch Approval and a conservative five-per-day Week 1 ramp.</li>
+					</ul>
+					<h3>Questions with Recommended Answers</h3>
+					<ul>
+						<li><strong>Week 1 email verification gate:</strong> Allow local mailbox-domain checks for the five-per-day Week 1 ramp when explicitly toggled at batch approval (protected by a two-bounce automatic pause), while keeping full third-party verification ready as soon as a provider key is added. <em>Recommended: Yes.</em></li>
+						<li><strong>Automatic promotion on positive reply:</strong> When an enrolled reservoir doctor replies directly to your outreach email, cancel future touches immediately and move them into Engaged on your worked Leads board assigned to you. <em>Recommended: Yes.</em></li>
+						<li><strong>Mailbox rollout order:</strong> Keep daily caps configurable per partner (starting with Joe at five per day and Dell paused at zero until Dell approves his first batch). <em>Recommended: Yes.</em></li>
+					</ul>
+				</section>
+
+				<footer>
+					<a href="README.md">Engineering drawing</a>
+					<a href="flows.md">Flows</a>
+					<a href="current-state.md">Current state</a>
+					<a href="questions.md">Questions</a>
+					<a href="decisions.md">Decision record</a>
+					<a href="verification.md">Verification</a>
+				</footer>
+			</div>
+		</div>
+	</main>
+	<script>
+		function applyTheme(theme) {
+			if (theme !== "light" && theme !== "dark") return;
+			document.documentElement.dataset.theme = theme;
+			document.documentElement.style.colorScheme = theme;
+		}
+
+		const askedTheme = new URLSearchParams(window.location.search).get("theme");
+		if (window.parent !== window) {
+			window.addEventListener("message", (event) => {
+				if (event.origin !== window.location.origin) return;
+				if (event.data?.type === "foreman-live") applyTheme(event.data.theme);
+			});
+			window.parent.postMessage({ type: "foreman-ready" }, window.location.origin);
+		} else if (askedTheme !== "light" && askedTheme !== "dark") {
+			window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", (event) => {
+				applyTheme(event.matches ? "dark" : "light");
+			});
+		}
+
+		function setupDiagram(view) {
+			const tools = view.querySelector(".diagram-tools");
+			const canvas = view.querySelector(".canvas");
+			const diagram = canvas.querySelector("img");
+			const output = tools.querySelector("output");
+			const pointers = new Map();
+			let x = 0;
+			let y = 0;
+			let scale = 1;
+			let fitted = true;
+			canvas.tabIndex = 0;
+
+			function draw() {
+				diagram.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
+				output.value = `${Math.round(scale * 100)}%`;
+			}
+			function fit() {
+				if (!diagram.naturalWidth || !canvas.clientWidth) return;
+				scale = Math.min(1, (canvas.clientWidth - 24) / diagram.naturalWidth, (canvas.clientHeight - 24) / diagram.naturalHeight);
+				x = (canvas.clientWidth - diagram.naturalWidth * scale) / 2;
+				y = (canvas.clientHeight - diagram.naturalHeight * scale) / 2;
+				fitted = true;
+				draw();
+			}
+			function zoom(factor, anchorX = canvas.clientWidth / 2, anchorY = canvas.clientHeight / 2) {
+				const next = Math.min(4, Math.max(0.1, scale * factor));
+				x = anchorX - ((anchorX - x) * next) / scale;
+				y = anchorY - ((anchorY - y) * next) / scale;
+				scale = next;
+				fitted = false;
+				draw();
+			}
+			function pan(dx, dy) {
+				x += dx;
+				y += dy;
+				fitted = false;
+				draw();
+			}
+			function point(event) {
+				const rect = canvas.getBoundingClientRect();
+				return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+			}
+
+			tools.addEventListener("click", (event) => {
+				const action = event.target.closest("button")?.dataset.zoom;
+				if (action === "fit") fit();
+				if (action === "in") zoom(1.25);
+				if (action === "out") zoom(0.8);
+			});
+			canvas.addEventListener("wheel", (event) => {
+				if (document.activeElement !== canvas && !event.ctrlKey) return;
+				event.preventDefault();
+				const anchor = point(event);
+				zoom(Math.exp(-event.deltaY * 0.002), anchor.x, anchor.y);
+			}, { passive: false });
+			canvas.addEventListener("pointerdown", (event) => {
+				if (event.button !== 0 || pointers.size >= 2) return;
+				canvas.focus({ preventScroll: true });
+				canvas.setPointerCapture(event.pointerId);
+				pointers.set(event.pointerId, point(event));
+			});
+			canvas.addEventListener("pointermove", (event) => {
+				const before = pointers.get(event.pointerId);
+				if (!before) return;
+				const after = point(event);
+				const other = [...pointers.entries()].find(([id]) => id !== event.pointerId)?.[1];
+				pointers.set(event.pointerId, after);
+				if (other) {
+					const distance = Math.hypot(before.x - other.x, before.y - other.y);
+					const nextDistance = Math.hypot(after.x - other.x, after.y - other.y);
+					zoom(nextDistance / Math.max(1, distance), (before.x + other.x) / 2, (before.y + other.y) / 2);
+					pan((after.x - before.x) / 2, (after.y - before.y) / 2);
+				} else {
+					pan(after.x - before.x, after.y - before.y);
+				}
+			});
+			canvas.addEventListener("lostpointercapture", (event) => pointers.delete(event.pointerId));
+			canvas.addEventListener("keydown", (event) => {
+				const actions = {
+					ArrowLeft: () => pan(-32, 0),
+					ArrowRight: () => pan(32, 0),
+					ArrowUp: () => pan(0, -32),
+					ArrowDown: () => pan(0, 32),
+					"+": () => zoom(1.25),
+					"=": () => zoom(1.25),
+					"-": () => zoom(0.8),
+					"0": fit,
+				};
+				if (!Object.hasOwn(actions, event.key)) return;
+				event.preventDefault();
+				actions[event.key]();
+			});
+			diagram.addEventListener("load", fit);
+			new ResizeObserver(() => {
+				if (fitted) fit();
+			}).observe(canvas);
+			if (diagram.complete) fit();
+		}
+		for (const view of document.querySelectorAll(".view")) if (view.querySelector(".canvas")) setupDiagram(view);
+
+		const navigation = document.querySelectorAll("nav.sections a");
+		function showCurrentSection() {
+			const active = [...navigation].find((link) => link.hash === location.hash) ?? navigation[0];
+			for (const link of navigation) {
+				document.getElementById(link.hash.slice(1)).hidden = link !== active;
+				if (link === active) link.setAttribute("aria-current", "location");
+				else link.removeAttribute("aria-current");
+			}
+		}
+		window.addEventListener("hashchange", showCurrentSection);
+		showCurrentSection();
+	</script>
+</body>
+</html>
