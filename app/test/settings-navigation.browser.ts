@@ -93,10 +93,7 @@ test("Opening page settings work at desktop and phone widths", async (t) => {
       await openingPage.waitFor();
       const devicePush = page.getByRole("switch", { name: "Device push" });
       await devicePush.waitFor();
-      assert.equal(
-        await page.locator("#deviceOptInHint").textContent(),
-        "Anything addressed to me · Applies when you save",
-      );
+      assert.equal(await page.locator("#deviceOptInHint").textContent(), "Addressed to me · Applies on save");
       assert.equal(await devicePush.getAttribute("aria-describedby"), "deviceOptInHint");
       assert.equal(await openingPage.getAttribute("aria-describedby"), "openingPageHint");
       await page.getByText("Applies on this device", { exact: true }).waitFor();

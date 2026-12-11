@@ -263,10 +263,17 @@
 
 @media (min-width: 761px) and (max-height: 700px) {
   .rel-canvas { padding-block: var(--space-2); }
-  .rel-lens { gap: var(--space-2); }
+  .rel-lens { gap: var(--space-1); }
+  .rel-lens-grid { margin-block-start: var(--space-1); }
   .rel-lens-side { gap: 0; }
   .rel-lens-list { gap: var(--space-1); }
   .rel-legend { padding-block: var(--space-1); }
+}
+
+@media (min-width: 761px) and (max-height: 700px) and (pointer: fine) {
+  .rel-lens-list .rel-card { padding: var(--space-1) var(--space-2); }
+  .rel-path { min-block-size: var(--touch); }
+  .rel-path-node { min-block-size: 24px; padding-block: 2px; }
 }
 
 /* List and Referrals: one grouped table with sticky group headings and 36px rows on a 24px edge. */

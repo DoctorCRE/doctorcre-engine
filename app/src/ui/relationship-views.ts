@@ -115,7 +115,11 @@ function renderPath(el: Dom["el"], centre: LensNode, path: WarmPath, active: boo
           button(path.target),
         ]
       : path.chain.map((node) => [railArrow(el, "→", "to"), button(node)]);
-  const tag = path.offered ? "Introduction on offer" : path.shape === "fork" ? "2 routes" : `${path.hops} hops`;
+  const tag = path.offered
+    ? "Introduction on offer"
+    : path.shape === "fork"
+      ? `${path.routes} routes`
+      : `${path.hops} hops`;
   return el(
     "li",
     { class: active ? "rel-path is-active" : "rel-path", "data-shape": path.shape },
@@ -450,13 +454,14 @@ export function playPivot(grid: HTMLElement, before: DOMRect) {
   const timing = { duration, easing: style.getPropertyValue("--ease-move").trim() };
   const limit = 24; // Half the gutter keeps the card clear of each side column.
   const settle = (delta: number) => Math.max(-limit, Math.min(limit, delta));
-  focus.animate(
+  focus.animate?.(
     [
       { transform: `translate(${settle(before.left - after.left)}px, ${settle(before.top - after.top)}px)` },
       { transform: "none" },
     ],
     timing,
   );
-  for (const side of grid.querySelectorAll(".rel-lens-side")) side.animate([{ opacity: 0.4 }, { opacity: 1 }], timing);
-  grid.querySelector(".rel-lens-wires")?.animate([{ opacity: 0 }, { opacity: 1 }], timing);
+  for (const side of grid.querySelectorAll(".rel-lens-side"))
+    side.animate?.([{ opacity: 0.4 }, { opacity: 1 }], timing);
+  grid.querySelector(".rel-lens-wires")?.animate?.([{ opacity: 0 }, { opacity: 1 }], timing);
 }

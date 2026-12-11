@@ -322,7 +322,6 @@ test("the phone phase strip fits seven phases in two rows", async (t) => {
         const strip = tabs[0]?.closest(".deals-phase-jump");
         if (!strip) throw Error("Missing the phase strip");
         return {
-          border: getComputedStyle(strip).borderBlockEndWidth,
           tail: strip.getBoundingClientRect().bottom - Math.max(...boxes.map((box) => box.bottom)),
           rows: new Set(boxes.map((box) => Math.round(box.top))).size,
           fullSize: boxes.every((box) => box.width >= 44 && box.height >= 44),
@@ -330,8 +329,7 @@ test("the phone phase strip fits seven phases in two rows", async (t) => {
           count: boxes.length,
         };
       });
-      assert.equal(layout.border, "1px");
-      assert.ok(layout.tail >= 4);
+      assert.ok(layout.tail <= 1, "the wrapped strip ends with its last row");
       assert.equal(layout.count, 7);
       assert.equal(layout.rows, 2);
       assert.ok(layout.fullSize);

@@ -365,11 +365,11 @@ function revealDay(panel) {
     duration: parseFloat(duration) * (duration.endsWith("ms") ? 1 : 1000),
     easing: style.getPropertyValue("--ease-out").trim(),
   };
-  panel.querySelector(".v2-pane-body")?.animate(
+  panel.querySelector(".v2-pane-body")?.animate?.(
     [{ opacity: 0.6, transform: "translateY(4px)" }, { opacity: 1, transform: "none" }],
     timing,
   );
-  panel.querySelector(".cal-pane-heading")?.animate([{ opacity: 0.6 }, { opacity: 1 }], timing);
+  panel.querySelector(".cal-pane-heading")?.animate?.([{ opacity: 0.6 }, { opacity: 1 }], timing);
 }
 
 /** The docked pane follows the chosen day; a narrow screen uses the sheet instead. */

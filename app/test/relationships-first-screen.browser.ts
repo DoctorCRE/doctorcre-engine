@@ -139,6 +139,36 @@ const groups = (page: Page) =>
   );
 const placeholder = /^(?:An old record|Unnamed )/;
 
+test("Warm paths display all three routes to the same record", async (t) => {
+  const centre = "party:demo-lender";
+  const target = "party:demo-therapy";
+  const page = await openRelationships(
+    t,
+    1440,
+    900,
+    0,
+    "",
+    (network) => {
+      const graph = outboundNetwork(network);
+      const [edge] = graph.edges;
+      if (!edge) throw Error("Missing relationship fixture");
+      graph.edges.push(
+        ...["party:demo-client", "party:demo-build"].map((from) => ({
+          ...edge,
+          id: `demo-to-therapy-${from}`,
+          from,
+          to: target,
+          kind: "works_with",
+        })),
+      );
+      return graph;
+    },
+    centre,
+  );
+  const path = page.locator(".rel-path").filter({ has: page.locator(`button[data-node="${target}"]`) });
+  await expect(path.locator(".rel-path-tag")).toHaveText("3 routes");
+});
+
 for (const [width, height] of [
   [1280, 640],
   [1440, 900],

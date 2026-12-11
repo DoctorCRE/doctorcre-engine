@@ -252,7 +252,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     const root = doc.documentElement;
     if (root.dataset.motion === "reduced" || win.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
     const style = win.getComputedStyle(root);
-    doc.querySelector(".lead-main")?.animate([{ opacity: .72 }, { opacity: 1 }], {
+    doc.querySelector(".lead-main")?.animate?.([{ opacity: .72 }, { opacity: 1 }], {
       duration: parseFloat(style.getPropertyValue("--duration-panel")),
       easing: style.getPropertyValue("--ease-move").trim(),
     });

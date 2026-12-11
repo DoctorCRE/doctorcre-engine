@@ -815,7 +815,7 @@ test("the shipped Deal Room carries Call Mode: button, consent, both call kinds,
   assert.match(html, /data-call-mode-start="other_call">Start another call</);
   assert.match(html, /id="callModeStop" hidden>Stop and process</);
   assert.match(html, /<section class="post-call" id="postCallPanel"[^>]*hidden>/);
-  assert.match(html, /stated plainly on a weekly pipeline call are applied to the deal and listed with Undo; anything unsettled waits for Joe or Dell\. No email draft is created until Joe or Dell approves it\./);
+  assert.match(html, /Clear next steps and phase moves apply with Undo; the rest waits for Joe or Dell\. No email goes out without approval\./);
   assert.doesNotMatch(html, /id="callsButton"|not part of this release/, "the inert Calls notice is gone");
   assert.match(html, /<tbody id="rows">/, "the sentinel the shell boots on");
   assert.equal((html.match(/<script/g) || []).length, 3, "theme boot, app, and shared shell scripts are self-hosted");

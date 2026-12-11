@@ -116,7 +116,7 @@ const budgets: Budget[] = [
     // The board well's 12px padding, then each lane's label and count (master spec 3.3).
     firstRecord: contentTop + 12 + headingRow,
     data: 25,
-    // The wrapped phase strip includes 4px beneath its tabs and a 1px divider (266px on an 844px screen).
+    // Allow a two-row phase strip (266px on an 844px screen).
     phoneChrome: 31.6,
     prepare: busyBoard,
   },

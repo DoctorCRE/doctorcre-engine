@@ -633,73 +633,17 @@ test("Marketing reads as an agenda on a phone and a small touch screen", spatial
         });
         expect(gap, report).toBeGreaterThanOrEqual(8);
         expect(gap, report).toBeLessThanOrEqual(10);
-        const cap = await browser.evaluate(async () => {
-          const strip = document.querySelector("#appToolsSlot .marketing-band > .marketing-strip");
-          if (!strip) throw Error("Expected the owner strip");
-          strip.scrollIntoView({ block: "center", behavior: "instant" });
-          await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
-          const { display, order, pointerEvents, backgroundColor } = getComputedStyle(strip, "::after");
-          let ancestor = strip.parentElement;
-          while (ancestor && getComputedStyle(ancestor).backgroundColor === "rgba(0, 0, 0, 0)") {
-            ancestor = ancestor.parentElement;
-          }
-          if (!ancestor) throw Error("Expected the owner strip to sit on a solid surface");
-          const box = strip.getBoundingClientRect();
-          const y = box.top + box.height / 2;
-          const buttons = [...strip.querySelectorAll("button")].map((button) => button.getBoundingClientRect());
-          let hit = null;
-          for (let x = box.right - 2; x > box.right - 30; x -= 2) {
-            if (!buttons.some((button) => button.left <= x && button.right >= x)) continue;
-            hit = document.elementFromPoint(x, y) === strip;
-            break;
-          }
-          return {
-            slides: strip.scrollWidth > strip.clientWidth,
-            display,
-            order,
-            pointerEvents,
-            hit,
-            backgroundColor,
-            surface: getComputedStyle(ancestor).backgroundColor,
-          };
-        });
         if (viewport.width === 390) {
-          expect(cap.slides, report).toBe(true);
-          const bookFits = await browser.evaluate(() => {
+          const fit = await browser.evaluate(() => {
             const tabs = document.querySelector(".marketing-tabs");
-            const book = [...(tabs?.children ?? [])].find((tab) => tab.textContent?.trim() === "Campaign Book");
-            if (!tabs || !book) return false;
-            const cue = getComputedStyle(tabs, "::after");
-            return (
-              book.getBoundingClientRect().right <= tabs.getBoundingClientRect().right - parseFloat(cue.inlineSize)
-            );
+            const strip = document.querySelector(".marketing-strip");
+            if (!tabs || !strip) throw Error("Missing Marketing's phone controls");
+            return { tabs: tabs.scrollWidth - tabs.clientWidth, tools: strip.scrollWidth - strip.clientWidth };
           });
-          expect(bookFits, report).toBe(true);
-          expect(phone.sideways, report).toBe(0);
-        }
-        expect(cap.display, report).toBe(cap.slides ? "grid" : "none");
-        if (cap.slides) {
-          expect(cap.order, report).toBe("2");
-          expect(cap.hit, report).toBe(true);
-          expect(cap.pointerEvents, report).toBe("auto");
-          expect(cap.backgroundColor, report).toBe(cap.surface);
-          await browser.evaluate(() => {
-            const strip = document.querySelector("#appToolsSlot .marketing-band > .marketing-strip");
-            if (!strip) throw Error("Expected the owner strip");
-            strip.scrollLeft = strip.scrollWidth;
-            return null;
-          });
-          await expect
-            .poll(() =>
-              browser.evaluate(() => {
-                const strip = document.querySelector("#appToolsSlot .marketing-band > .marketing-strip");
-                return strip && getComputedStyle(strip, "::after").display;
-              }),
-            )
-            .toBe("none");
+          expect(fit, report).toEqual({ tabs: 0, tools: 0 });
         }
       }
-      // Week and view, one strip of review, Filter and the partners, and a warning only when a sync broke;
+      // Week and view, one strip of review and Filter, and a warning only when a sync broke;
       // a 320px phone has no room for the view switch beside the week.
       if (touch && viewport.width >= 375)
         expect(phone.bandRows, `${report}: ${JSON.stringify(phone)}`).toBeLessThanOrEqual(3);

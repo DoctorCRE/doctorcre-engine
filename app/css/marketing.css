@@ -466,13 +466,13 @@ dialog.marketing-sheet { grid-template-rows: minmax(0, 1fr); }
 /* Phone: header holds the title and New post; tabs and the band wrap below; the week reads as an agenda. */
 @media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
   #appLayout > #appSheet:has(.marketing-band) { min-block-size: calc(100dvh - var(--layout-bottom)); grid-template-rows: 52px auto minmax(0, 1fr) 32px; }
-  #appSheet:has(.marketing-band) .app-layout-tabbar { flex-wrap: wrap; padding-block: var(--space-1); }
+  #appSheet:has(.marketing-band) .app-layout-tabbar { flex-wrap: wrap; padding-block: 2px; }
   #appSheet:has(.marketing-band) :is(.app-layout-tabs, .app-layout-tools) { flex: 1 1 100%; max-block-size: none; }
-  #appToolsSlot > .marketing-band { flex-wrap: wrap; row-gap: var(--space-1); }
+  #appToolsSlot > .marketing-band { flex-wrap: wrap; row-gap: var(--space-2); }
   #appSheet:has(.marketing-band) .app-layout-tabbar { font-size: var(--font-size-small); line-height: var(--line-height-small); }
   #appSheet:has(.marketing-band) :is(.app-layout-tabs, .app-layout-tools) { overflow: visible; }
   .marketing-tabs { flex: 1 1 100%; gap: 0; margin-inline-end: calc(-1 * var(--space-4)); padding-inline: 0; container-type: scroll-state; scroll-padding-inline-end: var(--space-5); }
-  .marketing-tabs > .v2-tab { flex: 1 0 auto; padding-inline: 6px; }
+  .marketing-tabs > .v2-tab { flex: 1 0 auto; padding-inline: var(--space-1); font-size: var(--font-size-small); }
   .marketing-tabs::after { margin-inline-start: calc(-1 * (var(--space-5) + 2px)); }
   .marketing-week-label { min-inline-size: 0; padding-inline: var(--space-1); }
   #appToolsSlot .marketing-band > .marketing-strip {
