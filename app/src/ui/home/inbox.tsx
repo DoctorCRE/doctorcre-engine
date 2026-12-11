@@ -3,6 +3,7 @@ import type {
   HomeInbox,
   HomeMarkReceipt,
   HomeQuietFollowUp,
+  HomeWarmReply,
   MeetingPrepBrief,
   ProposalDecisionReceipt,
   ReplyDraftReceipt,
@@ -264,6 +265,7 @@ export type DashboardSnapshot = Readonly<{
   engine_marks: true;
   items: InboxItem[];
   quiet_follow_ups: readonly HomeQuietFollowUp[];
+  warm_replies: readonly HomeWarmReply[];
   meeting_preps: readonly MeetingPrepBrief[];
 }>;
 export type InboxSnapshot = Snapshot | DashboardSnapshot;
