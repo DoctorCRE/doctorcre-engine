@@ -122,3 +122,4 @@
 .v2-sheet:has(.home-meeting-prep) .home-ask-doc :is(button, a, input) {
   min-block-size: max(44px, var(--touch));
 }
+.home-warm-reply-fact { display: contents; }

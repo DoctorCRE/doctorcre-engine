@@ -6,36 +6,56 @@ import {
   leadTime,
   useLeadMutation,
   useLeadRead,
+  verifierLabel,
 } from "./client.ts";
 
-const SOURCE_LABELS: Record<string, string> = {
-  "nppes-weekly": "Weekly NPPES",
-  "costar-lease-csv": "CoStar Lease CSV",
-  "pecos-quarterly": "PECOS",
-  "fl-doh-licensure": "FL DOH",
-};
+const sourceDetails = new Map([
+  ["nppes-weekly", { name: "Weekly NPPES", cadence: "Weekly" }],
+  ["costar-lease-csv", { name: "CoStar Lease CSV", cadence: "Drop-in" }],
+  ["pecos-quarterly", { name: "Medicare Enrollment", cadence: "Quarterly" }],
+  ["sunbiz-fl-daily", { name: "Sunbiz Formations", cadence: "Daily" }],
+  ["fl-doh-licensure", { name: "Florida Licensure", cadence: "Drop-in" }],
+  ["practice-website", { name: "Practice Website Check", cadence: "Daily" }],
+]);
+const sourceStatus = new Map([
+  ["ok", "Up to date"],
+  ["failed", "Last run failed"],
+  ["skipped", "Last run skipped"],
+]);
 
-function CoStarUpload({ client, onImported }: { client: LeadClient; onImported: () => void }) {
+function SourceUpload({
+  title,
+  florida = false,
+  uploadFile,
+  onImported,
+}: {
+  title: string;
+  florida?: boolean;
+  uploadFile: (file: File) => Promise<string>;
+  onImported: () => void;
+}) {
   const [file, setFile] = useState<File>();
   const [message, setMessage] = useState("");
   const { busy, error, run } = useLeadMutation();
+  const fileType = florida ? "CSV or TSV" : "CSV";
   function choose(next: File | undefined) {
     if (!next) return;
-    setMessage(/\.csv$/i.test(next.name) ? "" : "Choose a CSV file.");
-    setFile(/\.csv$/i.test(next.name) ? next : undefined);
+    const valid = /\.csv$/i.test(next.name) || (florida && /\.tsv$/i.test(next.name));
+    setMessage(valid ? "" : `Choose a ${fileType} file.`);
+    setFile(valid ? next : undefined);
   }
   function upload(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!file) return;
+    setMessage("");
     void run(async () => {
-      const receipt = await client.importCoStar(file);
-      setMessage(`${receipt.items_new} added · ${receipt.items_updated} updated · ${receipt.signals_added} signals`);
+      setMessage(await uploadFile(file));
       setFile(undefined);
     }, onImported);
   }
   return (
     <section className="lead-management-card">
-      <h3>Import CoStar lease CSV</h3>
+      <h3>{title}</h3>
       <form className="lead-management-form" onSubmit={upload}>
         <label
           className="lead-management-drop"
@@ -45,10 +65,11 @@ function CoStarUpload({ client, onImported }: { client: LeadClient; onImported: 
             if (!busy) choose(event.dataTransfer.files[0]);
           }}
         >
-          Drop a CSV here or choose a file
+          Drop a {fileType} here or choose a file
           <input
             type="file"
-            accept=".csv,text/csv"
+            aria-label={title}
+            accept={florida ? ".csv,.tsv,text/csv,text/tab-separated-values" : ".csv,text/csv"}
             className="v2-field"
             disabled={busy}
             onChange={(event) => {
@@ -59,7 +80,7 @@ function CoStarUpload({ client, onImported }: { client: LeadClient; onImported: 
         </label>
         {file && <p>{file.name}</p>}
         <button className="v2-btn v2-btn--primary" type="submit" disabled={!file || busy}>
-          {busy ? "Importing…" : "Import CSV"}
+          {busy ? "Importing…" : florida ? "Import licensure file" : "Import CSV"}
         </button>
         {error && (
           <p role="alert" className="v2-field-error">
@@ -82,25 +103,66 @@ export function SourcesView({ client }: { client: LeadClient }) {
           Refresh source health
         </button>
       </div>
-      <CoStarUpload client={client} onImported={refresh} />
+      <div className="lead-management-grid">
+        <SourceUpload
+          title="Import CoStar lease CSV"
+          uploadFile={async (file) => {
+            const receipt = await client.importCoStar(file);
+            return `${receipt.items_new} added · ${receipt.items_updated} updated · ${receipt.signals_added} signals`;
+          }}
+          onImported={refresh}
+        />
+        <SourceUpload
+          title="Import Florida licensure file"
+          florida
+          uploadFile={async (file) => {
+            const { read, kept, skipped } = await client.importFloridaLicensure(file);
+            return `${read} read · ${kept} kept · ${skipped} skipped`;
+          }}
+          onImported={refresh}
+        />
+      </div>
       {state.kind === "loading" && <p role="status">Loading source health…</p>}
       {state.kind === "error" && <p role="alert">{state.message}</p>}
       {state.kind === "ready" && (
         <>
           <div className="lead-management-grid">
-            {state.data.sources.map((source) => (
-              <section key={source.id} className="lead-management-card">
-                <h3>{SOURCE_LABELS[source.id] ?? source.name}</h3>
-                <span className="v2-tag" data-status={source.last_status === "ok" ? "ok" : undefined}>
-                  {source.enabled ? (source.last_status ?? "Awaiting first run") : "Upcoming"}
-                </span>
-                {source.last_ok_at && <p>Last successful run {leadTime(source.last_ok_at)} CT</p>}
-                {source.items_last_run !== null && <p>{source.items_last_run} records in latest run</p>}
-              </section>
-            ))}
+            {state.data.sources.map((source) => {
+              const details = sourceDetails.get(source.id);
+              const status = source.last_status
+                ? (sourceStatus.get(source.last_status) ?? "Run status unavailable")
+                : "Awaiting first run";
+              return (
+                <section key={source.id} className="lead-management-card lead-management-form">
+                  <h3>{details?.name ?? source.name}</h3>
+                  <div className="lead-management-actions">
+                    {details && <span className="lead-management-muted">{details.cadence}</span>}
+                    <span
+                      className="v2-tag"
+                      data-status={source.last_status === "ok" && source.enabled ? "ok" : undefined}
+                    >
+                      {source.enabled ? status : "Upcoming"}
+                    </span>
+                  </div>
+                  {source.last_ok_at && <p>Last successful run {leadTime(source.last_ok_at)} CT</p>}
+                  {source.items_last_run !== null && source.last_status && (
+                    <p>{source.items_last_run} records in latest run</p>
+                  )}
+                </section>
+              );
+            })}
           </div>
           <section className="lead-management-card">
             <h3>Email verification</h3>
+            <p>{verifierLabel(state.data.verifier)}</p>
+            {state.data.verifier?.last_checked_at && (
+              <p>
+                Last check{" "}
+                <time dateTime={state.data.verifier.last_checked_at}>
+                  {leadTime(state.data.verifier.last_checked_at)} CT
+                </time>
+              </p>
+            )}
             <dl className="lead-management-metrics">
               {emailCheckStatusSchema.options.map((status) => (
                 <div key={status}>
@@ -116,7 +178,7 @@ export function SourcesView({ client }: { client: LeadClient }) {
               <ul className="lead-management-list">
                 {state.data.runs.map((run) => (
                   <li key={run.id}>
-                    <strong>{SOURCE_LABELS[run.source_id] ?? run.source_id}</strong>
+                    <strong>{sourceDetails.get(run.source_id)?.name ?? "Source run"}</strong>
                     <time dateTime={run.finished_at}>{leadTime(run.finished_at)} CT</time>
                     <p>
                       {run.items_new} added · {run.items_updated} updated · {run.signals_added} signals

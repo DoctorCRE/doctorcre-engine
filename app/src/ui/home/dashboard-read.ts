@@ -1,4 +1,10 @@
-import type { HomeCardGroup, HomeDashboardCard, HomeQuietFollowUp, MeetingPrepBrief } from "../../../../shared/home.ts";
+import type {
+  HomeCardGroup,
+  HomeDashboardCard,
+  HomeQuietFollowUp,
+  HomeWarmReply,
+  MeetingPrepBrief,
+} from "../../../../shared/home.ts";
 import { reportAppFailure } from "../failure-report.ts";
 import { saveStepItemProgress } from "../step-item-progress.ts";
 import {
@@ -77,6 +83,7 @@ export async function readDashboardGroups(signal: AbortSignal, cover?: "other") 
     cover: answer.cover,
     attention_sweep: cover ? undefined : answer.attention_sweep,
     quiet_follow_ups: answer.quiet_follow_ups,
+    warm_replies: answer.warm_replies,
     meeting_preps: answer.meeting_preps,
     reminders,
     inbox,
@@ -130,6 +137,35 @@ const instant = (value: unknown): value is string =>
   typeof value === "string" &&
   /^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:?\d{2})$/.test(value) &&
   Number.isFinite(Date.parse(value));
+
+function warmReply(row: unknown): HomeWarmReply | null {
+  if (
+    !object(row) ||
+    !text(row.enrollment_id) ||
+    !text(row.party_id) ||
+    !uuid.test(row.party_id) ||
+    !text(row.name) ||
+    !textOrNull(row.practice_name) ||
+    !instant(row.replied_at) ||
+    !text(row.sequence_name) ||
+    !(row.touch === null || (typeof row.touch === "number" && Number.isSafeInteger(row.touch) && row.touch > 0))
+  )
+    return null;
+  const openUrl = `/leads/${row.party_id}`;
+  if (row.open_url !== openUrl) return null;
+  return {
+    enrollment_id: row.enrollment_id,
+    party_id: row.party_id,
+    name: row.name,
+    practice_name: row.practice_name,
+    replied_at: row.replied_at,
+    sequence_name: row.sequence_name,
+    touch: row.touch,
+    open_url: openUrl,
+  };
+}
+
+const warmReplies = (rows: unknown) => (Array.isArray(rows) ? rows.flatMap((row) => warmReply(row) ?? []) : []);
 
 function calendarDay(value: unknown): value is string {
   if (!day(value)) return false;
@@ -204,6 +240,7 @@ export async function readDashboard(signal: AbortSignal): Promise<DashboardSnaps
     engine_marks: true,
     items: [...items, ...automatic],
     quiet_follow_ups: quietFollowUps(groups.quiet_follow_ups),
+    warm_replies: warmReplies(groups.warm_replies),
     meeting_preps: meetingPreps(groups.meeting_preps),
   };
 }

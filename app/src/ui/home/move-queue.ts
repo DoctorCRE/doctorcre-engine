@@ -1,4 +1,4 @@
-import type { HomeQuietFollowUp, MeetingPrepBrief } from "../../../../shared/home.ts";
+import type { HomeQuietFollowUp, HomeWarmReply, MeetingPrepBrief } from "../../../../shared/home.ts";
 import { centralToday } from "../central-time.ts";
 import { formatClock } from "../primitives/formatters.ts";
 import type { Status } from "../primitives/tag.ts";
@@ -17,7 +17,7 @@ type MoveSource =
   | { kind: "prep"; prep: MeetingPrepBrief }
   | { kind: "quiet"; quiet: HomeQuietFollowUp };
 
-export type HomeMove = MoveSource & {
+type QueueRow = {
   id: string;
   title: string;
   record: string | null;
@@ -27,9 +27,21 @@ export type HomeMove = MoveSource & {
   group: "Overdue" | "Today" | "This week" | "Waiting";
   due: string | null;
 };
+export type HomeMove = MoveSource & QueueRow;
+export type WarmReplyMove = QueueRow & {
+  kind: "warm_reply";
+  facts: { label: string; value: string }[];
+  openHref: string;
+};
+export type QueueMove = HomeMove | WarmReplyMove;
 
 const weekday = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "short" });
 const monthDay = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric" });
+const replyTime = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/Chicago",
+  dateStyle: "medium",
+  timeStyle: "short",
+});
 export const moveGroups = ["Overdue", "Today", "This week", "Waiting"] as const;
 
 function dueText(due: string | null, today: string, late: number) {
@@ -58,7 +70,8 @@ export function queueMoves(
   today: string,
   partner: string,
   preps: readonly MeetingPrepBrief[] = [],
-): HomeMove[] {
+  warmReplies: readonly HomeWarmReply[] = [],
+): QueueMove[] {
   const reminders = tiles.reminders.filter((item) => !item.covered_by_meeting);
   const items = [...reminders, ...tiles.inbox, ...tiles.waiting].map((item): HomeMove => {
     const tile = tileOf(item);
@@ -153,7 +166,26 @@ export function queueMoves(
       due: groupDue(group, dueText(contact.due_on, today, contact.days_overdue)),
     };
   });
-  const moves = [...items, ...meetingMoves, ...dateMoves, ...quietMoves];
+  const warmReplyMoves = warmReplies.map(
+    (reply): WarmReplyMove => ({
+      kind: "warm_reply",
+      id: `warm-reply:${reply.enrollment_id}`,
+      title: `Warm reply from ${reply.name}`,
+      record: reply.practice_name === reply.name ? null : reply.practice_name,
+      category: "Lead",
+      status: "info",
+      filter: "tasks",
+      group: "Today",
+      due: "Today",
+      facts: [
+        { label: "Sequence", value: reply.sequence_name },
+        { label: "Touch", value: reply.touch === null ? "Unknown" : String(reply.touch) },
+        { label: "Replied", value: `${replyTime.format(new Date(reply.replied_at))} CT` },
+      ],
+      openHref: reply.open_url,
+    }),
+  );
+  const moves = [...items, ...meetingMoves, ...dateMoves, ...warmReplyMoves, ...quietMoves];
   return moveGroups.flatMap((group) => {
     const queued = moves.filter((move) => move.group === group);
     const preparations = prepMoves.filter((move) => move.group === group);
@@ -166,6 +198,6 @@ export function queueMoves(
   });
 }
 
-export function moveMatches(move: HomeMove, filter: MoveFilter) {
+export function moveMatches(move: QueueMove, filter: MoveFilter) {
   return filter === "all" || move.filter === filter;
 }
