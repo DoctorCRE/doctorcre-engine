@@ -22,6 +22,7 @@ const negotiatingDeal = id(0xd405);
 const longNoteDeal = id(0xd406);
 const separateClientDeal = id(0xd407);
 const completedUpcomingDeal = id(0xd408);
+const resultDeal = id(0xd409);
 const stepId = id(0xa400);
 
 const todo = (key: string, phase: string, label: string, state: "finished" | "current" | "expected", n: number) =>
@@ -66,13 +67,14 @@ const siteLabels = [
   "Example parking count",
   "Example signage check",
 ];
+const finishedResultTitle = "Example estoppel";
 const diligenceLabels = [
   "Example title review",
   "Example survey order",
   "Example zoning letter",
   "Example environmental report",
   "Example inspection",
-  "Example estoppel",
+  finishedResultTitle,
   "Example insurance quote",
   "Example lender package",
   "Example utility check",
@@ -357,6 +359,58 @@ function todoLed(dealId: string, workflow: boolean) {
   };
 }
 
+const callEvidence = {
+  source_kind: "call_report",
+  source_id: "example-layout-call",
+  occurred_on: "2026-11-14",
+  detail: "Reviewed the sample layout on the call.",
+};
+const savedResult = {
+  result_summary: "Needs four operatories",
+  result_detail: "Keep the existing sink.\nLeave room for a fifth chair.",
+  result_by: "joe",
+  result_at: "2026-12-05T02:00:00Z",
+};
+const workflowWritePath = `/api/engine/deals/${resultDeal}/workflow/todos/`;
+
+function resultFixture() {
+  const read = todoLed(resultDeal, false);
+  const items = diligenceLabels.map((label, position) => ({
+    id: `due_diligence_${position}`,
+    label,
+    position,
+    status: position < 6 ? "complete" : "not_recorded",
+    completion_mode: "partner_checked",
+    finished_on: position < 6 ? "2026-12-04" : null,
+    evidence_ref: null,
+    evidence_items: position === 5 ? [callEvidence, callEvidence] : position === 6 ? [callEvidence] : [],
+    result_summary:
+      position === 5 ? savedResult.result_summary : position === 8 ? "Example utility access confirmed" : null,
+    result_detail: position === 5 ? savedResult.result_detail : null,
+    result_by: position === 5 ? savedResult.result_by : position === 8 ? "mail_capture" : null,
+    result_at: position === 5 ? savedResult.result_at : null,
+  }));
+  return {
+    items,
+    read: () => ({
+      ...read,
+      plan: {
+        ...read.plan,
+        rows: read.plan.rows.map((row) => {
+          const item = items.find(({ id }) => id === row.id);
+          return item?.finished_on ? { ...row, state: "finished", to_on: item.finished_on } : row;
+        }),
+      },
+      checklist: {
+        schema_version: "deal-checklist.v1",
+        template_state: "current",
+        workflow: { id: id(0xf607), version: 1, state: "current" },
+        phases: [{ id: "due_diligence", phase: "due_diligence", label: "Due Diligence", items }],
+      },
+    }),
+  };
+}
+
 /** A read with none of the optional fields: no plan, people, contact details, offers or summaries. */
 const bare = () => ({
   id: bareDeal,
@@ -403,12 +457,14 @@ async function openDeal(
 ): Promise<Fixture> {
   const writes: [string, unknown][] = [];
   const docTurns: ReturnType<typeof docTurn>[] = [];
+  const results = resultFixture();
   const reads = new Map<string, () => unknown>([
     [siteDeal, () => detail(siteDeal, "site_selection")],
     [diligenceDeal, () => detail(diligenceDeal, "due_diligence")],
     [bareDeal, bare],
     [todoDeal, () => todoLed(todoDeal, false)],
     [workflowDeal, () => todoLed(workflowDeal, true)],
+    [resultDeal, results.read],
     [negotiatingDeal, negotiating],
     [
       completedUpcomingDeal,
@@ -499,6 +555,26 @@ async function openDeal(
           writes.push([path, body]);
           if (path === `/api/engine/next-steps/${stepId}/end`)
             return Response.json({ next_step_id: stepId, status: "done", change_id: 4 });
+          if (path.startsWith(workflowWritePath)) {
+            const [key, action] = path.slice(workflowWritePath.length).split("/");
+            const item = results.items.find(({ id }) => id === key);
+            assert.ok(item && body && typeof body === "object");
+            for (const field of ["result_summary", "result_detail"] as const) {
+              if (field in body) {
+                assert.ok(body[field] === null || typeof body[field] === "string");
+                item[field] = body[field];
+                item.result_by = "joe";
+                item.result_at = `${today}T17:00:00Z`;
+              }
+            }
+            if (action === "complete") {
+              item.status = "complete";
+              item.finished_on = today;
+            } else {
+              assert.equal(action, "result");
+            }
+            return Response.json({ deal_id: resultDeal, todo_key: key });
+          }
           if (path === "/api/engine/doc/turns" && body && typeof body === "object" && "question" in body) {
             const turn = docTurn(String(body.question));
             docTurns.push(turn);
@@ -661,6 +737,7 @@ test("the Command Center fits a computer screen with no scroll on every phase", 
       for (const [dealId, name] of [
         [siteDeal, "site"],
         [diligenceDeal, "diligence"],
+        [resultDeal, "results"],
       ] as const)
         await t.test(`${width}x${height} ${theme} ${name}`, async (t) => {
           const { page, errors } = await openDeal(t, browser, dealId, { width, height, theme });
@@ -1307,6 +1384,136 @@ test("Mark done on a workflow to-do opens its card, or Plan when the workflow is
     await page.getByRole("region", { name: "Deal plan" }).getByRole("button", { name: "Mark done" }).click();
     await expect(page.getByRole("tab", { name: "Plan" })).toHaveAttribute("aria-selected", "true");
   });
+});
+
+test("a completed to-do opens its result, attribution and evidence and returns focus on Escape", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const { page, writes, errors } = await openDeal(t, browser, resultDeal, { width: 1440, height: 900 });
+  const playbook = page.getByRole("tabpanel", { name: "Due Diligence playbook" });
+  await playbook.getByRole("button", { name: /^6 done/ }).click();
+  await expect(playbook.locator(".dcc-result")).toHaveText(savedResult.result_summary);
+  const opener = playbook.locator('[data-workflow-todo="due_diligence_5"]');
+  await opener.click();
+  const card = page.getByRole("dialog", { name: finishedResultTitle });
+  await expect(card.getByText(/^Complete ·/)).toBeVisible();
+  const result = card.getByRole("region", { name: "Result" });
+  await expect(result.getByText("Joe · Dec 4, 2026", { exact: true })).toBeVisible();
+  await expect(result.getByText(savedResult.result_summary, { exact: true })).toBeVisible();
+  await expect(result.locator(".workflow-detail")).toHaveText(/sink\.\nLeave room/, { useInnerText: true });
+  await expect(card.locator(".workflow-evidence li")).toHaveText([`Call report · Nov 14 ${callEvidence.detail}`]);
+  await page.keyboard.press("Escape");
+  await expect(card).toBeHidden();
+  await expect(opener).toBeFocused();
+
+  await playbook.getByRole("button", { name: "Back to active" }).click();
+  const emailResult = playbook.locator('[data-workflow-todo="due_diligence_8"]');
+  await emailResult.click();
+  await expect(page.locator("dialog.workflow-card .workflow-meta")).toHaveText("From email");
+  await page.keyboard.press("Escape");
+  assert.deepEqual(
+    writes.filter(([path]) => path.startsWith(workflowWritePath)),
+    [],
+  );
+  assert.deepEqual(errors, []);
+});
+
+test("adding and editing a workflow result posts only changed fields, including clears", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const { page, writes, errors } = await openDeal(t, browser, resultDeal, { width: 1440, height: 900 });
+  await page.locator('.dcc-playbook [data-workflow-todo="due_diligence_7"]').click();
+  const card = page.locator("dialog.workflow-card");
+  await card.getByRole("button", { name: "Add result" }).click();
+  const form = card.getByRole("form", { name: "Result" });
+  const save = form.getByRole("button", { name: "Save result", exact: true });
+  await expect(save).toBeDisabled();
+  await form.getByLabel("Summary").fill("Example package assembled");
+  await save.click();
+  await expect(card.getByText("Example package assembled", { exact: true })).toBeVisible();
+
+  await card.getByRole("button", { name: "Edit result" }).click();
+  await expect(form.getByRole("button", { name: "Save and complete" })).toHaveCount(0);
+  await save.click();
+  await expect(form).toBeHidden();
+  await card.getByRole("button", { name: "Edit result" }).click();
+  await form.getByLabel("Summary").clear();
+  await form.getByLabel("Details").fill("Example package sent.\nKeep a copy on file.");
+  await save.click();
+  await expect(card.locator(".workflow-detail")).toHaveText("Example package sent. Keep a copy on file.");
+  const results = writes.filter(([path]) => path === `${workflowWritePath}due_diligence_7/result`);
+  assert.equal(results.length, 2);
+  assert.partialDeepStrictEqual(results[0]?.[1], { result_summary: "Example package assembled" });
+  assert.ok(results[0]?.[1] && !Object.hasOwn(results[0][1], "result_detail"));
+  assert.partialDeepStrictEqual(results[1]?.[1], {
+    result_summary: null,
+    result_detail: "Example package sent.\nKeep a copy on file.",
+  });
+  assert.deepEqual(errors, []);
+});
+
+test("Mark complete posts without a result and Save and complete posts the new result", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const { page, writes, errors } = await openDeal(t, browser, resultDeal, { width: 1440, height: 900 });
+  const card = page.locator("dialog.workflow-card");
+  await page.locator('.dcc-playbook [data-workflow-todo="due_diligence_7"]').click();
+  await card.getByRole("button", { name: "Mark complete" }).click();
+  await expect(card.getByText(/^Complete ·/)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.locator('.dcc-playbook [data-workflow-todo="due_diligence_6"]').click();
+  await card.getByRole("button", { name: "Add result" }).click();
+  await card.getByLabel("Summary").fill("Example quote accepted");
+  await card.getByRole("button", { name: "Save and complete" }).click();
+  await expect(card.getByText(/^Complete ·/)).toBeVisible();
+  await expect(card.getByText("Example quote accepted", { exact: true })).toBeVisible();
+  const complete = writes.filter(([path]) => path.startsWith(workflowWritePath));
+  assert.deepEqual(
+    complete.map(([path]) => path),
+    [`${workflowWritePath}due_diligence_7/complete`, `${workflowWritePath}due_diligence_6/complete`],
+  );
+  const first = complete[0]?.[1];
+  assert.ok(first && !Object.hasOwn(first, "result_summary") && !Object.hasOwn(first, "result_detail"));
+  assert.partialDeepStrictEqual(complete[1]?.[1], { result_summary: "Example quote accepted" });
+  assert.deepEqual(errors, []);
+});
+
+test("workflow results fit the listing, sheet and card on phones and computers", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const [width, height] of [
+    [390, 844],
+    [1280, 800],
+    [1440, 900],
+  ] as const)
+    for (const theme of ["dark", "light"] as const)
+      await t.test(`${width}x${height} ${theme}`, async (t) => {
+        const touch = width === 390;
+        const { page, errors } = await openDeal(t, browser, resultDeal, { width, height, theme, touch });
+        const playbook = page.getByRole("tabpanel", { name: "Due Diligence playbook" });
+        await playbook.getByRole("button", { name: /^6 done/ }).click();
+        await expect(playbook.locator(".dcc-result")).toBeVisible();
+        assert.equal((await overflow(page)).horizontal, 0);
+        await playbook.getByRole("button", { name: "Due Diligence playbook" }).click();
+        const sheet = page.getByRole("dialog", { name: "Playbook steps" });
+        await expect(sheet.locator(".dcc-result").first()).toBeVisible();
+        assert.equal((await overflow(page)).horizontal, 0);
+        await sheet.getByRole("button", { name: finishedResultTitle }).click();
+        const card = page.getByRole("dialog", { name: finishedResultTitle });
+        await expect(card).toBeVisible();
+        assert.equal((await overflow(page)).horizontal, 0);
+        assert.ok(await card.evaluate((node) => node.scrollWidth <= node.clientWidth));
+        if (touch) {
+          const targets = page.locator(".dcc-open:visible, .workflow-card button:visible");
+          assert.deepEqual(
+            await targets.evaluateAll((nodes) =>
+              nodes.filter((node) => node.getBoundingClientRect().height < 44).map((node) => node.textContent),
+            ),
+            [],
+          );
+        }
+        assert.deepEqual(errors, []);
+      });
 });
 
 test("Where we stand uses Next steps when a deal has several steps", async (t) => {

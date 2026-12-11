@@ -68,6 +68,8 @@ The Ask Doc box holds a question that fits where the deal stands and grows to sh
 
 #### Next steps
 
+A to-do's result reads in one line under its name, and any to-do opens its card with the result, evidence and history.
+
 Show actionable steps with their instruction, owner, source and due date when known. A step is a plain row; Mark done is a labeled button, and a step's checklist items read as text with finished items struck through. Review calls opens a full-screen dialog that Escape or Close leaves. An ordinary step and a call follow-up can coexist for the same deal and partner. Completing one does not imply completing the other. A suggestion retains its evidence until reviewed and accepted. Suggested steps open in a sheet on the right under the top bar, and each accept button names what it does: Add step, File to this deal or Move phase. Closing or losing a deal leaves unfinished work visible as work that was open before the deal ended. Strict Undo respects a newer save. [Next steps](../new-database.md#18-next-steps)
 
 ### The rest of Overview

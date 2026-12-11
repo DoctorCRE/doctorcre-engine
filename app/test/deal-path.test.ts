@@ -85,8 +85,8 @@ test("a move asks for a reason and Closed also asks for the outcome", () => {
 
 test("a collapsed workflow tile shows the first two unfinished placements in approved order", () => {
   const items = [
-    item("signed", "complete"),
-    item("estimate"),
+    { ...item("signed", "complete"), result_summary: "Example terms accepted" },
+    { ...item("estimate"), result_summary: "Example estimate started" },
     item("invoice", "received"),
     item("layout"),
     item("review"),
@@ -100,4 +100,6 @@ test("a collapsed workflow tile shows the first two unfinished placements in app
     [...(markup ?? "").matchAll(/data-workflow-todo="([^"]+)"/g)].map((match) => match[1]);
   assert.deepEqual(keys(collapsed), ["estimate", "layout"]);
   assert.deepEqual(keys(folded), ["signed", "invoice", "review"]);
+  assert.doesNotMatch(collapsed ?? "", /workflow-result/);
+  assert.match(folded ?? "", /class="workflow-result"[^>]*>Example terms accepted<\/span>/);
 });

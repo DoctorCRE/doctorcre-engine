@@ -24,6 +24,7 @@ type PhaseSpan = { phase: TimelinePhase; to_on: string | null; expected_to_on: s
   | { from_on: null; expected_from_on: string | null }
 );
 export type ProofRecord = { source_kind: string; source_id: string; occurred_on: string | null };
+export type EvidenceItem = ProofRecord & { detail: string };
 type SettledStep = { todo_key: string } & (
   | { state: "open" }
   | { state: "partner_skipped"; by: string | null; skip_reason: string | null }
@@ -116,6 +117,33 @@ export const partner = (slug: string | null): TimelinePartner | undefined =>
 export const dayText = (day: string, today: string) => shortDate(dayOf(day), yearOf(dayOf(today)));
 export const dateAfter = (day: string, offset: number) =>
   new Date((dayOf(day) + offset) * 86400000).toISOString().slice(0, 10);
+
+const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+/** Record text can carry internal ids, such as "Proposal <uuid>"; a partner never needs to read them. */
+export function plainText(text: string | null | undefined, limit = 160): string {
+  const cleaned = (text ?? "")
+    .replace(new RegExp(`\\b(?:proposal|step|deal)\\s+${UUID}`, "gi"), "")
+    .replace(new RegExp(UUID, "gi"), "")
+    .replace(/\s+/g, " ")
+    .replace(/\s+([.,;:])/g, "$1")
+    .trim();
+  return cleaned.length > limit ? `${cleaned.slice(0, limit - 1).trimEnd()}…` : cleaned;
+}
+
+export function resultLine(item: unknown): string | null {
+  if (!item || typeof item !== "object") return null;
+  if ("result_summary" in item && typeof item.result_summary === "string" && item.result_summary.trim())
+    return plainText(item.result_summary, Infinity);
+  if (!("evidence_items" in item) || !Array.isArray(item.evidence_items)) return null;
+  const entries: readonly unknown[] = item.evidence_items;
+  let newest: { detail: string; day: string } | undefined;
+  for (const entry of entries) {
+    if (!entry || typeof entry !== "object" || !("detail" in entry) || typeof entry.detail !== "string") continue;
+    const day = "occurred_on" in entry && typeof entry.occurred_on === "string" ? entry.occurred_on : "";
+    if (!newest || day > newest.day) newest = { detail: entry.detail, day };
+  }
+  return newest?.detail ?? null;
+}
 
 const proofKinds = new Map([
   ["call_report", "Call report"],

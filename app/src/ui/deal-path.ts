@@ -1,3 +1,4 @@
+import { type EvidenceItem, resultLine } from "./deal-plan-model.ts";
 import { dom } from "./dom.ts";
 
 type Status = "complete" | "received" | "not_recorded" | "due" | "overdue" | "upcoming" | "skipped";
@@ -7,6 +8,8 @@ type Todo = {
   status: Status;
   due_on?: string | null;
   evidence_ref?: string | null;
+  result_summary?: string | null;
+  evidence_items?: readonly EvidenceItem[];
   position?: number;
 };
 type Phase = { slug: string; label: string };
@@ -59,27 +62,31 @@ function dayWords(day: string, today: string) {
 const SHOWN = 2;
 type ElementBuilder = ReturnType<typeof dom>["el"];
 
-function todoHtml(el: ElementBuilder, todo: Todo, today: string, focused: boolean) {
+function workflowTodoHtml(el: ElementBuilder, todo: Todo, status: string, folded: boolean) {
+  const result = folded ? resultLine(todo) : null;
+  return el(
+    "li",
+    { "data-todo": todo.id, "data-state": status },
+    el(
+      "button",
+      { class: "workflow-open", type: "button", "data-workflow-todo": todo.id, title: todo.label },
+      el("span", null, todo.label),
+      todo.status === "skipped" ? el("small", null, "Skipped") : "",
+      result ? el("span", { class: "workflow-result", title: result }, result) : "",
+    ),
+  );
+}
+
+function todoHtml(el: ElementBuilder, todo: Todo, today: string, focused: boolean, folded: boolean) {
   const finished = FINISHED.has(todo.status);
-  if (todo.position != null) {
-    const status = finished ? "done" : todo.status === "overdue" ? "late" : "open";
-    return el(
-      "li",
-      { "data-todo": todo.id, "data-state": status },
-      el(
-        "button",
-        { class: "workflow-open", type: "button", "data-workflow-todo": todo.id, title: todo.label },
-        el("span", null, todo.label),
-        todo.status === "skipped" ? el("small", null, "Skipped") : "",
-      ),
-    );
-  }
+  const status = finished ? "done" : todo.status === "overdue" ? "late" : "open";
+  if (todo.position != null) return workflowTodoHtml(el, todo, status, folded);
   const when = todo.due_on && !finished ? dayWords(todo.due_on, today) : "";
   const line = !when ? "" : todo.status === "overdue" ? `Was due ${when}` : `Due ${when}`;
   const detail = todo.evidence_ref || (finished ? "Recorded." : "Not filed yet.");
   return el(
     "li",
-    { "data-todo": todo.id, "data-state": finished ? "done" : todo.status === "overdue" ? "late" : "open" },
+    { "data-todo": todo.id, "data-state": status },
     el(
       "details",
       { ...(focused ? { open: "", "data-focused": "" } : null) },
@@ -90,12 +97,12 @@ function todoHtml(el: ElementBuilder, todo: Todo, today: string, focused: boolea
 }
 
 function todoListHtml(el: ElementBuilder, todos: Todo[], view: PathView) {
-  const items = (list: Todo[]) =>
+  const items = (list: Todo[], folded = false) =>
     list.length
       ? el(
           "ul",
           null,
-          list.map((todo) => todoHtml(el, todo, view.today, todo.id === view.focusedItem)),
+          list.map((todo) => todoHtml(el, todo, view.today, todo.id === view.focusedItem, folded)),
         )
       : "";
   const unfinished = todos.filter((todo) => !FINISHED.has(todo.status));
@@ -115,7 +122,7 @@ function todoListHtml(el: ElementBuilder, todos: Todo[], view: PathView) {
         "div",
         { class: "deal-path-list-panel" },
         el("button", { type: "button", "data-path-less": "" }, "Show less"),
-        items(rest),
+        items(rest, true),
       ),
     ),
   ];
