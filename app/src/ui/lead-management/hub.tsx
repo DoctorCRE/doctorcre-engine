@@ -1,58 +1,46 @@
-import { createRoot } from "react-dom/client";
-import { z } from "zod";
-import { markPageEntryLoaded, resolveDealroomBoot } from "../../../js/boot-mode.js";
-import { CampaignsView } from "./campaigns-view.tsx";
-import { createLeadClient, type LeadClient } from "./client.ts";
-import { SourcesView } from "./radar-view.tsx";
-import { SopsView } from "./sops-view.tsx";
-import { TilesView } from "./tiles-view.tsx";
+import { markPageEntryLoaded } from "../../../js/boot-mode.js";
+import type { LeadClient } from "./client.ts";
+import type { NonBoardTab } from "./hub-views.tsx";
 
-const tabs = {
-  categories: "Categories",
-  board: "Board",
-  campaigns: "Campaigns",
-  sops: "SOPs",
-  sources: "Sources",
-};
-const tabSchema = z.enum(["categories", "board", "campaigns", "sops", "sources"]);
-type Tab = z.infer<typeof tabSchema>;
+const tabs = [
+  ["categories", "Categories"],
+  ["board", "Board"],
+  ["campaigns", "Campaigns"],
+  ["sops", "SOPs"],
+  ["sources", "Sources"],
+] as const;
 
-function HubView({
-  tab,
-  client,
-  params,
-  mode,
-}: {
-  tab: Exclude<Tab, "board">;
-  client: LeadClient;
-  params: URLSearchParams;
-  mode: string;
-}) {
-  switch (tab) {
-    case "categories":
-      return <TilesView client={client} mode={mode} />;
-    case "campaigns": {
-      const candidate = z.uuid().safeParse(params.get("candidate"));
-      const party = z.uuid().safeParse(params.get("party"));
-      const recipient = candidate.success
-        ? { kind: "candidate" as const, id: candidate.data }
-        : party.success
-          ? { kind: "party" as const, id: party.data }
-          : null;
-      return <CampaignsView client={client} recipient={recipient} mode={mode} />;
+type Tab = (typeof tabs)[number][0];
+
+function parseTab(value: string | null): Tab {
+  return tabs.find(([key]) => key === value)?.[0] ?? "board";
+}
+
+function renderTabs(tabsHost: HTMLElement, active: Tab, params: URLSearchParams) {
+  const doc = tabsHost.ownerDocument;
+  const bar = doc.createElement("div");
+  bar.className = "v2-segmented lead-management-tabs";
+  for (const [key, label] of tabs) {
+    const query = new URLSearchParams({ tab: key });
+    for (const name of ["mode", "actor"]) {
+      const value = params.get(name);
+      if (value !== null) query.set(name, value);
     }
-    case "sops":
-      return <SopsView client={client} />;
-    case "sources":
-      return <SourcesView client={client} />;
+    const link = doc.createElement("a");
+    link.className = key === active ? "v2-segment is-selected" : "v2-segment";
+    link.href = `/leads?${query}`;
+    if (key === active) link.setAttribute("aria-current", "page");
+    link.textContent = label;
+    bar.append(link);
   }
+  tabsHost.replaceChildren(bar);
 }
 
 export function mountLeadHub({
   host,
   tabsHost,
   location,
-  client = createLeadClient(),
+  client,
 }: {
   host: HTMLElement;
   tabsHost: HTMLElement;
@@ -60,33 +48,11 @@ export function mountLeadHub({
   client?: LeadClient;
 }) {
   const params = new URLSearchParams(location.search);
-  const result = tabSchema.safeParse(params.get("tab"));
-  const tab = result.success ? result.data : "board";
+  const tab = parseTab(params.get("tab"));
   const mode = params.get("mode") ?? "";
 
-  const nav = createRoot(tabsHost);
-  nav.render(
-    <div className="v2-segmented lead-management-tabs">
-      {Object.entries(tabs).map(([key, label]) => {
-        const query = new URLSearchParams({ tab: key });
-        for (const name of ["mode", "actor"]) {
-          const value = params.get(name);
-          if (value !== null) query.set(name, value);
-        }
-        return (
-          <a
-            key={key}
-            className={key === tab ? "v2-segment is-selected" : "v2-segment"}
-            href={`/leads?${query}`}
-            aria-current={key === tab ? "page" : undefined}
-          >
-            {label}
-          </a>
-        );
-      })}
-    </div>,
-  );
-  if (tab === "board") return () => nav.unmount();
+  renderTabs(tabsHost, tab, params);
+  if (tab === "board") return () => tabsHost.replaceChildren();
 
   const doc = host.ownerDocument;
   // Shell slots can already have moved. Remove Board nodes before its entry looks for leadBoard.
@@ -98,17 +64,19 @@ export function mountLeadHub({
     skip.textContent = "Skip to lead management";
   }
   host.hidden = false;
-  const root = createRoot(host);
-  root.render(
-    resolveDealroomBoot(location).mode === "live" ? (
-      <HubView tab={tab} client={client} params={params} mode={mode} />
-    ) : (
-      <p>Sign in to the live DoctorCRE app to use Lead Management.</p>
-    ),
-  );
+
+  let disposed = false;
+  let unmountView: (() => void) | undefined;
+  const viewTab: NonBoardTab = tab;
+  void import("./hub-views.tsx").then(({ mountHubView }) => {
+    if (disposed) return;
+    unmountView = mountHubView({ host, tab: viewTab, params, mode, location, client });
+  });
+
   return () => {
-    root.unmount();
-    nav.unmount();
+    disposed = true;
+    unmountView?.();
+    tabsHost.replaceChildren();
   };
 }
 
