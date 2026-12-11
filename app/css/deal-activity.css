@@ -221,6 +221,9 @@
     #workspace-activity .activity-list h3 { box-shadow: 0 1px 0 var(--line-1); }
   }
   #workspace-activity .activity-list .activity-row:last-child { border-block-end: 0; }
+  /* Each row ends in the same quiet › as the fold below it, on the same 12px inset, so a row reads as one that opens. */
+  #workspace-activity .activity-imported > summary { padding-inline: var(--space-3); }
+  #workspace-activity .activity-open > .v2-row-next { display: block; inline-size: 12px; text-align: center; }
   /* A hairline fold marks rows or text hidden below the pane's frame. */
   #workspace-activity :is(.activity-list, .activity-pane)::after {
     content: "";

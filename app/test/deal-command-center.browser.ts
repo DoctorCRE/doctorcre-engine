@@ -20,6 +20,7 @@ const todoDeal = id(0xd403);
 const workflowDeal = id(0xd404);
 const negotiatingDeal = id(0xd405);
 const longNoteDeal = id(0xd406);
+const separateClientDeal = id(0xd407);
 const stepId = id(0xa400);
 
 const todo = (key: string, phase: string, label: string, state: "finished" | "current" | "expected", n: number) =>
@@ -409,6 +410,14 @@ async function openDeal(
     [workflowDeal, () => todoLed(workflowDeal, true)],
     [negotiatingDeal, negotiating],
     [
+      separateClientDeal,
+      () => ({
+        ...detail(separateClientDeal, "site_selection"),
+        name: "Example Highland Orthodontics Expansion",
+        client_name: "Example Maple Grove Dermatology Group",
+      }),
+    ],
+    [
       longNoteDeal,
       () => {
         const read = detail(longNoteDeal, "site_selection");
@@ -451,7 +460,7 @@ async function openDeal(
             turns: docTurns,
             child_jobs: [],
           });
-        if (path === `/api/engine/deals/${siteDeal}/tours`)
+        if (path === `/api/engine/deals/${siteDeal}/tours` || path === `/api/engine/deals/${separateClientDeal}/tours`)
           return Response.json({
             tours: [],
             past_tours: [
@@ -633,11 +642,12 @@ test("the deal header's tabs, facts and signing date never overlap, with all six
     for (const [dealId, name] of [
       [siteDeal, "site"],
       [bareDeal, "bare"],
+      [separateClientDeal, "separate client"],
     ] as const)
       await t.test(`${width}x${height} ${name}`, async (t) => {
         const { page } = await openDeal(t, browser, dealId, { width, height });
         const tabs = page.getByRole("tablist", { name: "Deal workspace tabs" }).getByRole("tab");
-        if (dealId === siteDeal) {
+        if (dealId !== bareDeal) {
           await expect(page.getByRole("tab", { name: "Tours", exact: true })).toBeVisible();
           await expect(tabs).toHaveText(["Overview", "Plan", "Activity", "Tours", "Documents", "Client portal"]);
         } else {
@@ -660,6 +670,28 @@ test("the deal header's tabs, facts and signing date never overlap, with all six
           return pairs;
         });
         assert.deepEqual(overlap, []);
+        if (dealId === separateClientDeal) {
+          const signing = page.locator("#workspaceSigning .deal-plan-signing-link");
+          await expect(signing).toHaveText("Lease signing expected Feb 15, 2027");
+          assert.ok(await signing.evaluate((n) => n.scrollWidth <= n.clientWidth), "the signing date reads whole");
+          const centers = await page.evaluate(() => {
+            const center = (selector: string) => {
+              const node = document.querySelector(selector);
+              if (!node) throw Error(`Missing workspace header item ${selector}`);
+              const box = node.getBoundingClientRect();
+              return box.top + box.height / 2;
+            };
+            return {
+              tabs: center("#workspaceTabs"),
+              facts: center("#workspaceFacts"),
+              status: center("#workspaceStatus"),
+            };
+          });
+          assert.ok(
+            [centers.facts, centers.status].every((center) => Math.abs(center - centers.tabs) <= 4),
+            `one header row: ${JSON.stringify(centers)}`,
+          );
+        }
         assert.deepEqual(await overflow(page, { columns: height >= 900 }), { vertical: 0, horizontal: 0 });
       });
 });

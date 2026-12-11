@@ -864,6 +864,15 @@ for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[390,844,tr
    await scroller.evaluate(node=>{node.scrollLeft=0;});
    const span=await scroller.evaluate(node=>node.scrollWidth);
    assert.deepEqual(await cue(),{display:'grid',image:'none',events:'none'},'a flat cue shows while dates lie to the right');
+   const under = await scroller.evaluate((node) => {
+     const style = getComputedStyle(node.querySelector(".timeline-head"), "::after");
+     const right = node.getBoundingClientRect().left + node.clientWidth;
+     const left = right - parseFloat(style.inlineSize);
+     return [...node.querySelectorAll(".timeline-date:not([data-covered]), .timeline-month > span:not([data-covered])")]
+       .map((t) => t.getBoundingClientRect())
+       .filter((t) => t.right > left + 0.5 && t.left < right).length;
+   });
+   assert.equal(under, 0, "no date label shows under the scroll cue");
    await scroller.evaluate(node=>{node.scrollLeft=node.scrollWidth;});
    assert.equal((await cue()).display,'none','the cue leaves at the last date');
    assert.equal(await scroller.evaluate(node=>node.scrollWidth),span,'the cue never widens the chart');

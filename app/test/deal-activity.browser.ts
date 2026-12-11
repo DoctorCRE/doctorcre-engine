@@ -308,6 +308,26 @@ test("deal Activity separates tabs, opens call notes and returns from Overview's
         await activity.locator(".activity-imported:not([hidden]) > summary").textContent(),
         "Imported deal history (1)",
       );
+      if (width >= 1024) {
+        const rails = await activity.evaluate((node) => {
+          const row = node.querySelector(
+            "[data-activity-group]:not([hidden]) .activity-row:not([hidden]) .activity-open",
+          );
+          const title = row?.querySelector(".activity-title");
+          const next = row?.querySelector(".v2-row-next");
+          const fold = node.querySelector(".activity-imported:not([hidden]) > summary");
+          const chevron = fold?.querySelector(".disclosure-chevron");
+          if (!title || !next || !fold || !chevron) throw Error("Missing activity row or imported history fold");
+          const nextBox = next.getBoundingClientRect();
+          const foldStart = fold.getBoundingClientRect().left + parseFloat(getComputedStyle(fold).paddingInlineStart);
+          return {
+            shown: nextBox.width > 0 && nextBox.height > 0,
+            ends: Math.abs(nextBox.right - chevron.getBoundingClientRect().right),
+            starts: Math.abs(title.getBoundingClientRect().left - foldStart),
+          };
+        });
+        assert.ok(rails.shown && rails.ends <= 0.5 && rails.starts <= 0.5, JSON.stringify(rails));
+      }
       assert.equal(
         await activity.locator(".activity-row").count(),
         await activity.locator(".activity-row > button.activity-open").count(),

@@ -209,6 +209,16 @@ for (const [width, height] of [
         assert.equal(sizes.day, 320);
         assert.equal(sizes.scroll, 0);
         assert.equal(new Set(sizes.bands).size, 1, JSON.stringify(sizes));
+        const edges = await page.evaluate(() => {
+          const filter = document.querySelector(".home-queue .home-band .v2-segmented");
+          const row = document.querySelector(".home-move-row");
+          if (!filter || !row) throw Error("Missing moves filter or row");
+          return {
+            filter: filter.getBoundingClientRect().right,
+            row: row.getBoundingClientRect().right - parseFloat(getComputedStyle(row).paddingInlineEnd),
+          };
+        });
+        assert.ok(Math.abs(edges.filter - edges.row) <= 0.5, JSON.stringify(edges));
       }
       await queue.getByRole("button", { name: /Email 1/ }).click();
       await expect(queue.getByRole("button", { name: /File the confirmation email/ })).toBeVisible();

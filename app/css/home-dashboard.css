@@ -53,6 +53,8 @@
 }
 .home-band h2 { white-space: nowrap; }
 .home-band .v2-segmented { margin: 0; border: 0; min-inline-size: 0; font-size: var(--font-size-small); }
+/* The filter's right edge sits on the moves' 24px inset, the same edge the due dates end on. */
+.home-queue .home-band { padding-inline-end: var(--space-5); }
 .home-queue, .home-focus, .home-schedule {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
@@ -94,6 +96,8 @@
   color: var(--fg-2);
 }
 summary.home-group-heading { cursor: pointer; }
+/* A group after the first opens with 16px of air, so Overdue, Today and Waiting read as separate blocks. */
+.home-move-list > * + * > .home-group-heading { padding-block-start: var(--space-4); }
 /* Selection paints on the press and the next move's details replace the last in the same frame, so stepping through moves never blanks the pane. */
 .home-move-row { min-block-size: 56px; transition: none; }
 .home-move-row .v2-row-title {
@@ -106,7 +110,7 @@ summary.home-group-heading { cursor: pointer; }
 }
 .home-move-row .home-whole-word { white-space: normal; }
 .home-move-record { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.home-move-due { margin-inline-start: auto; white-space: nowrap; }
+.home-move-due { margin-inline-start: auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .home-move-due.urgent, .home-focus-host .v2-pane-facts dd[data-tone="danger"] { color: var(--danger-ink); }
 :is(.home-move-due.urgent, .home-focus-host .v2-pane-facts dd[data-tone="danger"])::before {
   content: ""; display: inline-block; inline-size: 8px; block-size: 8px; margin-inline-end: 6px; vertical-align: middle;

@@ -163,9 +163,10 @@
   .invoices-page:has(#invoicePaneHost > #invoiceDetail.v2-pane:not(.v2-sheet)) #invoiceCount {
     margin-inline-end: calc(var(--space-5) - var(--space-4) + 400px);
   }
-  .invoice-summary { align-items: end; }
+  .invoice-summary { align-items: end; column-gap: var(--space-7); }
   #invoiceTotals { align-content: end; padding-block-end: var(--space-2); }
   #invoiceOwed { font-size: 28px; letter-spacing: var(--tracking-figure); }
+  .invoice-aging { gap: var(--space-2); }
   .invoice-age.v2-btn { grid-template-rows: 6px 20px 16px; align-content: end; gap: 4px; }
   .invoice-age-bar { block-size: 6px; }
   .invoice-age strong { grid-row: 2; font-size: var(--font-size-body); line-height: 20px; font-weight: var(--font-weight-strong); font-variant-numeric: tabular-nums; }
@@ -230,6 +231,7 @@
 /* The sub-line flows as text, so each " · " keeps one space either side and a long line ends in an ellipsis. */
 .invoice-row .invoice-sub { display: block; }
 .row-date, .row-age { color: var(--fg-2); }
+.row-date, .row-age, .row-money { font-variant-numeric: tabular-nums; }
 .row-date, .invoice-state, .row-age, .row-money { grid-row: 1 / span 2; }
 .row-date { grid-column: 2; }
 .invoice-state { grid-column: 3; }

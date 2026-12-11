@@ -441,15 +441,16 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     const owner = ownerMark(lead, lane, `lead-owner-${lead.id}`);
     const status = leadStatus(lead, `lead-status-${lead.id}`);
     const select = selectionControl(lead);
-    const fold = editable && lead.owner && source && !status && !select;
+    const tags = select || status ? el("div", { "class": "lead-tags" }, select, status) : "";
     const sourceId = `lead-source-${lead.id}`;
     // Claim has no ID and stays a separate control.
     const describedBy = [owner.id, status && status.id, source && sourceId].filter(Boolean).join(" ") || null;
-    return el("article", { "class": `v2-card lead-card${selected ? " is-selected" : ""}`, "data-lead-id": lead.id, "data-shortcut-card": "", "data-fold": fold ? "" : null, "draggable": editable, "data-status": followUp(lead)?.days_overdue > 0 ? "danger" : null },
+    return el("article", { "class": `v2-card lead-card${selected ? " is-selected" : ""}`, "data-lead-id": lead.id, "data-shortcut-card": "", "draggable": editable, "data-status": followUp(lead)?.days_overdue > 0 ? "danger" : null },
       el("h3", { "class": "v2-card-title" },
         el("button", { "type": "button", "class": "lead-open", "data-open": lead.id, "data-shortcut-open": "", "aria-pressed": selected, "aria-describedby": describedBy },
           el("span", { "id": `lead-name-${lead.id}`, "data-lead-name": "" }, leadTitle(lead)))),
-      el("div", { "class": "v2-card-meta" }, owner, select, status),
+      el("div", { "class": "v2-card-meta" }, owner),
+      tags,
       source ? el("p", { "class": "lead-source", "id": sourceId }, source) : "",
       editable ? "" : el("p", { "class": "lead-source" }, readOnlyMessage),
     );

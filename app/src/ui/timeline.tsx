@@ -245,6 +245,13 @@ function useScrollCue(scroller: RefObject<HTMLElement | null>) {
   }, [scroller]);
 }
 
+// The phone board pins a › over the dates' right end while later dates lie beyond it (timeline.css).
+function scrollCueWidth(scroller: HTMLElement, scrollLeft = scroller.scrollLeft) {
+  const head = scroller.querySelector(".timeline-head");
+  if (!head || Math.ceil(scrollLeft + scroller.clientWidth) >= scroller.scrollWidth) return 0;
+  return parseFloat(getComputedStyle(head, "::after").inlineSize) || 0;
+}
+
 // Hide labels whose text would be cut off by the sticky list column.
 function useCoveredLabels(scroller: RefObject<HTMLElement | null>, corner: RefObject<HTMLElement | null>) {
   const cover = useCallback(() => {
@@ -252,10 +259,11 @@ function useCoveredLabels(scroller: RefObject<HTMLElement | null>, corner: RefOb
     if (!node) return;
     const edge = (corner.current?.getBoundingClientRect().right ?? 0) + 1;
     const right = node.getBoundingClientRect().left + node.clientWidth;
+    const cue = right - scrollCueWidth(node);
     for (const label of node.querySelectorAll<HTMLElement>(COVERABLE_LABELS)) {
       const { monthWidth } = label.dataset;
       if (monthWidth) {
-        const fits = label.getBoundingClientRect().left + Number(monthWidth) <= right - 2;
+        const fits = label.getBoundingClientRect().left + Number(monthWidth) <= cue - 2;
         label.toggleAttribute("data-compact", !fits);
       }
       const bounds = label.getBoundingClientRect();
@@ -269,8 +277,11 @@ function useCoveredLabels(scroller: RefObject<HTMLElement | null>, corner: RefOb
       });
       if (
         monthSpan
-          ? bounds.right > right - 2
-          : textStart < edge || (foldedDate && bounds.right > right) || overlapsSigning
+          ? bounds.right > cue - 2
+          : textStart < edge ||
+            (label.classList.contains("timeline-date") && bounds.right > cue - 2) ||
+            (foldedDate && bounds.right > right) ||
+            overlapsSigning
       )
         label.dataset.covered = "";
       else delete label.dataset.covered;
@@ -1179,7 +1190,8 @@ export function Timeline({
   useCoveredLabels(scroller, corner);
 
   useLayoutEffect(() => {
-    const visible = visibleTrack(scroller.current, corner.current);
+    const node = scroller.current;
+    const visible = visibleTrack(node, corner.current);
     if (!fitted.current && opening && visible > 0) {
       fitted.current = true;
       const fit = fitView(opening, visible);
@@ -1189,8 +1201,15 @@ export function Timeline({
       }
     }
     if (isRevealing()) return;
-    const [day, at] = view.middle === null ? [now + 0.5, 1 / 3] : [view.middle, 1 / 2];
-    scroller.current?.scrollTo({ left: Math.max(0, (day - start) * DAY_WIDTH[view.zoom] - visible * at) });
+    const todayInset = visible / 3;
+    // Make room for later dates while keeping the whole Today pill clear of the sticky column.
+    const todayClearance = (pill.current?.offsetWidth ?? 0) / 2 + 2;
+    const cue = node ? scrollCueWidth(node, 0) : 0;
+    const [day, inset] =
+      view.middle === null
+        ? [now + 0.5, todayInset - Math.min(cue, Math.max(0, todayInset - todayClearance))]
+        : [view.middle, visible / 2];
+    node?.scrollTo({ left: Math.max(0, (day - start) * DAY_WIDTH[view.zoom] - inset) });
   }, [view, now, start, opening]);
 
   useLayoutEffect(() => {
