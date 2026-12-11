@@ -17,6 +17,7 @@ const cohort = z.enum(["open", "closed_won", "lost"]);
 const deals = ambiguity_deals.map((deal) => ({
 	...deal,
 	cohort: cohort.parse(deal.cohort),
+	client_addresses: deal.party_addresses,
 }));
 const conversation = {
 	item: conversation_item,
@@ -91,19 +92,83 @@ test("conversation uses the preceding 180 days from the acting mailbox", () => {
 			{ outcome: "review", reason: "no_match" },
 		);
 	}
+});
+
+test("a conversation accepts new participants unless they are clients of another deal", () => {
+	const lender = "added-lender@example.test";
+	const client = "added-client@example.test";
+	const expanded = {
+		...conversation,
+		item: {
+			...conversation.item,
+			external_addresses: [
+				...conversation.item.external_addresses,
+				lender,
+				client,
+			],
+		},
+	};
+	const other = {
+		deal_id: birch.deal_id,
+		cohort: cohort.enum.closed_won,
+		party_addresses: [lender, client],
+		client_addresses: conversation.item.external_addresses,
+		corroborators: [],
+	};
+	assert.deepEqual(linkLadder({ ...expanded, deals: [other] }), {
+		outcome: "linked",
+		rule: "conversation",
+		deal_id: cedar.deal_id,
+	});
+	const addedClient = { ...other, client_addresses: [client] };
+	assert.deepEqual(linkLadder({ ...expanded, deals: [addedClient] }), {
+		outcome: "review",
+		reason: "participants_expanded",
+	});
 	assert.deepEqual(
 		linkLadder({
-			...conversation,
-			item: {
-				...conversation.item,
-				external_addresses: [
-					...conversation.item.external_addresses,
-					"added@example.test",
-				],
-			},
+			...expanded,
+			deals: [{ ...addedClient, deal_id: cedar.deal_id }],
 		}),
-		{ outcome: "review", reason: "participants_expanded" },
+		{ outcome: "linked", rule: "conversation", deal_id: cedar.deal_id },
 	);
+});
+
+test("client filing needs exactly one open deal and yields to compound evidence", () => {
+	const [open, closed] = deals;
+	assert.ok(open && closed);
+	const client = { ...compound, item: { ...compound.item, corroborators: [] } };
+	assert.deepEqual(linkLadder(client), {
+		outcome: "linked",
+		rule: "client",
+		deal_id: open.deal_id,
+	});
+	assert.deepEqual(linkLadder({ ...client, deals: [closed] }), {
+		outcome: "review",
+		reason: "no_match",
+	});
+	const reopened = { ...closed, cohort: cohort.enum.open };
+	const bothOpen = [open, reopened];
+	assert.deepEqual(linkLadder({ ...client, deals: bothOpen }), {
+		outcome: "review",
+		reason: "several_deals",
+	});
+	assert.deepEqual(
+		linkLadder({
+			...compound,
+			deals: [open, { ...reopened, corroborators: [] }],
+		}),
+		{ outcome: "linked", rule: "compound", deal_id: open.deal_id },
+	);
+	for (const decision of ["unlinked", "dismissed"] as const) {
+		assert.deepEqual(
+			linkLadder({
+				...client,
+				decisions: [{ deal_id: open.deal_id, decision }],
+			}),
+			{ outcome: "review", reason: "remembered_decision" },
+		);
+	}
 });
 
 test("a lost or closed deal qualifies with both facts and remembered decisions block inference", () => {

@@ -471,13 +471,22 @@ export async function recordEmail(
 		}
 	}
 	const links = autoFile && stored ? [] : about;
+	let retainedForFiling = false;
 	if (
 		!stored &&
 		!links.length &&
 		!(await keepUnfiledDocSentCopy(tx, email)) &&
 		!(await keepUnfiledTrustedAccountingMail(tx, sender))
-	)
-		throw new UnfiledEmail(unmatched, link);
+	) {
+		// A bound Sent observation without a record settles through its release.
+		if (
+			!autoFile ||
+			email.sent_capture?.binding_id ||
+			!(await keepUnfiledDealRelevantMail(tx, email))
+		)
+			throw new UnfiledEmail(unmatched, link);
+		retainedForFiling = true;
+	}
 	const [from, another] = owners.filter((owner) => owner.address === sender);
 	const from_party_id =
 		activity.from_party_id ?? (another ? null : (from?.party_id ?? null));
@@ -494,7 +503,7 @@ export async function recordEmail(
 	if (
 		autoFile &&
 		mailboxAdded &&
-		(stored || links.length || email.sent_capture)
+		(stored || links.length || email.sent_capture || retainedForFiling)
 	) {
 		const {
 			rows: [storage],
@@ -613,6 +622,58 @@ async function keepUnfiledTrustedAccountingMail(
 		)
 		.executeTakeFirstOrThrow();
 	return Boolean(trusted);
+}
+
+const automatedMailSender =
+	/^(?:no-?reply|do-?not-?reply|auto-?reply|mailer-daemon|postmaster|bounce|notifications|alerts|newsletter|bulk)(?:[+._-][^@]*)?@/u;
+const genericDealNames = [
+	"client",
+	"company",
+	"property",
+	"new deal",
+	"new client",
+	"commercial",
+	"leasing",
+	"office space",
+	"retail",
+	"industrial",
+	"warehouse",
+];
+
+const normalizedMailText = (value: RawBuilder<string>) =>
+	sql<string>`btrim(regexp_replace(lower(${value}), '[^[:alnum:]_]+', ' ', 'g'))`;
+
+async function keepUnfiledDealRelevantMail(
+	tx: Transaction<DB>,
+	{ sender, subject, body }: CapturedEmail,
+) {
+	if (automatedMailSender.test(sender)) return false;
+	const { rows } = await sql<{ retained: boolean }>`
+		with open_deals as (
+			select d.id, d.name from deal d join deal_state s on s.deal_id = d.id
+			where s.cohort = 'open' and not s.parked
+		), mentions(value, minimum, is_name) as (
+			select p.address, 8, false from open_deals d
+			join deal_property dp on dp.deal_id = d.id join property p on p.id = dp.property_id
+			union all select d.name, 6, true from open_deals d
+			union all select p.name, 6, true from open_deals d
+			join deal_party dp on dp.deal_id = d.id and dp.role = 'client'
+			join party p on p.id = dp.party_id
+		), message_parts as (
+			select ' ' || ${normalizedMailText(sql.ref("part"))} || ' ' as text
+			from unnest(array[${subject}, ${body}]::text[]) as parts(part)
+		)
+		select exists (
+			select from app_user u join party_email pe on pe.party_id = u.id
+			where pe.label = 'work' and split_part(pe.address, '@', 2) = split_part(${sender}, '@', 2)
+		) or exists (
+			select from mentions m cross join lateral (select ${normalizedMailText(sql.ref("m.value"))} as value) normalized
+			where length(normalized.value) >= m.minimum
+				and (not m.is_name or normalized.value <> all(${genericDealNames}::text[]))
+				and exists (select from message_parts p where strpos(p.text, ' ' || normalized.value || ' ') > 0)
+		) as retained
+	`.execute(tx);
+	return rows[0]?.retained ?? false;
 }
 
 async function recordSentCapture(

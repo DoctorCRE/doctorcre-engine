@@ -241,18 +241,20 @@ export async function linkFacts(
 				and ${day(sql.ref("a.happened_at"))} between ${mail.occurred_on}::date - 180 and ${mail.occurred_on}::date
 		`.execute(tx);
 		facts.conversation = rows;
-		if (rows.length) return facts;
 	}
-	const compound = await compoundFacts(
+	const known = new Set(
+		facts.conversation.flatMap((row) => row.external_addresses),
+	);
+	const matched = await matchedDealFacts(
 		tx,
 		activity_id,
-		mail.external_addresses,
+		mail.external_addresses.filter((address) => !known.has(address)),
 		subject,
 		body,
 	);
-	facts.deals = compound;
+	facts.deals = matched;
 	facts.item.corroborators = [
-		...new Set(compound.flatMap((deal) => deal.corroborators)),
+		...new Set(matched.flatMap((deal) => deal.corroborators)),
 	];
 	return facts;
 }
@@ -267,7 +269,7 @@ function mentionsSource(subject: string, value: string) {
 	).test(subject);
 }
 
-async function compoundFacts(
+async function matchedDealFacts(
 	tx: Transaction<DB>,
 	activityId: string | null,
 	addresses: string[],
@@ -283,9 +285,16 @@ async function compoundFacts(
 		}
 	>`
 		with matches as (
-			select dp.deal_id, array_agg(distinct pe.address::text) as party_addresses
-			from party_email pe join party p on p.id = pe.party_id and p.kind = 'person'
-			join deal_party dp on dp.party_id = p.id
+			select dp.deal_id, array_agg(distinct pe.address::text) as party_addresses,
+				coalesce(array_agg(distinct pe.address::text) filter (where dp.role = 'client'
+					or (dp.role = 'client_contact' and dp.party_id = pe.party_id)), '{}') as client_addresses
+			from party_email pe
+			join lateral (
+				select pe.party_id
+				union all
+				select pc.company_id from party_company pc where pc.person_id = pe.party_id and pc.ended_on is null
+			) participant on true
+			join deal_party dp on dp.party_id = participant.party_id
 			where pe.address = any(${addresses}::text[])
 			group by dp.deal_id
 		)

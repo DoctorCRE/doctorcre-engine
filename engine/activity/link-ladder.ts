@@ -17,6 +17,7 @@ export type LinkFacts = {
 		deal_id: string;
 		cohort: "open" | "closed_won" | "lost";
 		party_addresses: string[];
+		client_addresses: string[];
 		corroborators: string[];
 	}[];
 	decisions: { deal_id: string; decision: "unlinked" | "dismissed" }[];
@@ -27,7 +28,7 @@ export type LinkResult =
 	| {
 			outcome: "linked";
 			deal_id: string;
-			rule: "explicit" | "reviewed" | "conversation" | "compound";
+			rule: "explicit" | "reviewed" | "conversation" | "compound" | "client";
 	  }
 	| {
 			outcome: "review";
@@ -78,25 +79,41 @@ export function linkLadder({
 		return { outcome: "review", reason: "several_deals" };
 	if (threadDeal !== undefined) {
 		const known = new Set(prior.flatMap((row) => row.external_addresses));
-		return external_addresses.every((address) => known.has(address))
-			? { outcome: "linked", deal_id: threadDeal, rule: "conversation" }
-			: { outcome: "review", reason: "participants_expanded" };
+		const added = new Set(
+			external_addresses.filter((address) => !known.has(address)),
+		);
+		const competing = deals.some(
+			(deal) =>
+				deal.deal_id !== threadDeal &&
+				deal.client_addresses.some((address) => added.has(address)),
+		);
+		return competing
+			? { outcome: "review", reason: "participants_expanded" }
+			: { outcome: "linked", deal_id: threadDeal, rule: "conversation" };
 	}
 
 	const addresses = new Set(external_addresses);
 	const corroborators = new Set(item.corroborators);
-	const [deal_id, another] = new Set(
-		deals
-			.filter(
-				(deal) =>
-					deal.party_addresses.some((address) => addresses.has(address)) &&
-					deal.corroborators.some((value) => corroborators.has(value)),
-			)
-			.map((deal) => deal.deal_id),
+	const compound = deals.filter(
+		(deal) =>
+			deal.party_addresses.some((address) => addresses.has(address)) &&
+			deal.corroborators.some((value) => corroborators.has(value)),
 	);
+	const candidates = compound.length
+		? compound
+		: deals.filter(
+				(deal) =>
+					deal.cohort === "open" &&
+					deal.client_addresses.some((address) => addresses.has(address)),
+			);
+	const [deal_id, another] = new Set(candidates.map((deal) => deal.deal_id));
 	if (another !== undefined)
 		return { outcome: "review", reason: "several_deals" };
 	return deal_id === undefined
 		? { outcome: "review", reason: "no_match" }
-		: { outcome: "linked", deal_id, rule: "compound" };
+		: {
+				outcome: "linked",
+				deal_id,
+				rule: compound.length ? "compound" : "client",
+			};
 }
