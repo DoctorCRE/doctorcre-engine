@@ -226,7 +226,12 @@ export class HttpApiVerifier implements EmailVerifier {
 				signal: AbortSignal.timeout(30_000),
 			});
 			return response.ok ? adapter.read(await response.json()) : null;
-		} catch {
+		} catch (error) {
+			console.error(
+				"lead-radar email verify failed",
+				this.#provider,
+				error instanceof Error ? error.name : "error",
+			);
 			return null;
 		}
 	}

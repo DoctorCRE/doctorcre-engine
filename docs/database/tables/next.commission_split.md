@@ -38,13 +38,14 @@ CREATE VIEW commission_split AS (
                  LIMIT 1) ladder ON (true))
              LEFT JOIN closed USING (deal_id))
         ), parts AS (
-         SELECT commission_share.deal_id,
-            commission_share.party_id,
-            commission_share.kind,
-            commission_share.share,
+         SELECT s.deal_id,
+            s.party_id,
+            s.kind,
+            s.share,
             0 AS part,
-            commission_share.id
-           FROM commission_share
+            s.id
+           FROM (commission_share s
+             JOIN users u ON ((u.deal_id = s.deal_id)))
         UNION ALL
          SELECT users.deal_id,
             users.owner_user_id,

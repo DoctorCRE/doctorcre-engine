@@ -86,9 +86,23 @@ const blankCounts = () => ({
 const leaseWithin24Months = (bucket: string | null) =>
 	bucket === "0_12m" || bucket === "12_24m";
 
-function categoryTiles(
-	items: Awaited<ReturnType<typeof reservoir>>,
-): LeadHubCategories {
+type TileCounts = ReturnType<typeof blankCounts>;
+type ReservoirCandidate = Awaited<ReturnType<typeof reservoir>>[number];
+
+function addCandidateToTile(tile: TileCounts, item: ReservoirCandidate) {
+	tile.total++;
+	if (item.email && item.email_status === "verified") tile.verified_email++;
+	if (
+		item.email &&
+		(item.email_status === "verified" || item.email_status === "mx_ok")
+	)
+		tile.email_ready++;
+	if (item.action_channel === "walk_in") tile.walk_in++;
+	if (item.in_sequence) tile.in_sequence++;
+	if (leaseWithin24Months(item.lease_bucket)) tile.lease_24m++;
+}
+
+function categoryTiles(items: ReservoirCandidate[]): LeadHubCategories {
 	const categories = new Map(
 		LEAD_PLAY_CATEGORIES.map((play_category) => [
 			play_category,
@@ -102,25 +116,13 @@ function categoryTiles(
 		]),
 	);
 	for (const item of items) {
-		const tiles = [
-			categories.get(item.play_category),
+		const categoryTile = categories.get(item.play_category);
+		if (categoryTile) addCandidateToTile(categoryTile, item);
+		const verticalTile =
 			item.play_category === "associate"
 				? associate_verticals.get(item.vertical)
-				: undefined,
-		];
-		for (const tile of tiles) {
-			if (!tile) continue;
-			tile.total++;
-			if (item.email && item.email_status === "verified") tile.verified_email++;
-			if (
-				item.email &&
-				(item.email_status === "verified" || item.email_status === "mx_ok")
-			)
-				tile.email_ready++;
-			if (item.action_channel === "walk_in") tile.walk_in++;
-			if (item.in_sequence) tile.in_sequence++;
-			if (leaseWithin24Months(item.lease_bucket)) tile.lease_24m++;
-		}
+				: undefined;
+		if (verticalTile) addCandidateToTile(verticalTile, item);
 	}
 	return {
 		schema_version: LEAD_HUB_CATEGORIES_VERSION,
@@ -191,6 +193,29 @@ export function candidateById(tx: Transaction<DB>, id: string, lock = false) {
 		.then(({ rows }) => rows[0]);
 }
 
+async function setCandidateStatus(
+	tx: Transaction<DB>,
+	{
+		id,
+		status,
+		reason = null,
+		promotedPartyId = null,
+	}: {
+		id: string;
+		status: "promoted" | "declined" | "suppressed";
+		reason?: string | null;
+		promotedPartyId?: string | null;
+	},
+) {
+	await sql`
+		update candidate
+		set status = ${status},
+			reason = coalesce(${reason}, reason),
+			promoted_party_id = coalesce(${promotedPartyId}::uuid, promoted_party_id)
+		where id = ${id} and status = 'unreviewed'
+	`.execute(tx);
+}
+
 export async function promoteCandidate(
 	tx: Transaction<DB>,
 	{ id, owner, stage }: { id: string; owner: string; stage: "new" | "engaged" },
@@ -216,8 +241,10 @@ export async function promoteCandidate(
 	const party = (
 		await sql<{ id: string }>`
 		insert into party (kind, name, city, npi, how_found)
-		values (${entity}, ${candidate.name}, ${facts.city},
-			case when pg_input_is_valid(${npi}, 'npi') then ${npi}::npi end, 'public_records')
+		select ${entity}, c.name, ${facts.city},
+			case when pg_input_is_valid(${npi}, 'npi') then ${npi}::npi end, 'public_records'
+		from candidate c
+		where c.id = ${id} and c.status = 'unreviewed'
 		returning id
 	`.execute(tx)
 	).rows[0];
@@ -225,17 +252,20 @@ export async function promoteCandidate(
 	const phone = contactPhone(facts.phone);
 	await sql`insert into party_email (party_id, address, label, is_primary)
 		select ${party.id}, ${facts.email}, 'work', true
-		where pg_input_is_valid(${facts.email}, 'email_address')`.execute(tx);
+		where pg_input_is_valid(${facts.email}, 'email_address')
+		on conflict do nothing`.execute(tx);
 	await sql`insert into party_phone (party_id, number, label, is_primary)
 		select ${party.id}, ${phone}, 'work', true
-		where pg_input_is_valid(${phone}, 'phone_number')`.execute(tx);
+		where pg_input_is_valid(${phone}, 'phone_number')
+		on conflict do nothing`.execute(tx);
 	await sql`insert into party_role (party_id, role, stage, owner_user_id, estimated_lease_on, lease_estimate_source)
-		values (${party.id}, 'lead', ${stage}, ${owner}, ${candidate.estimated_lease_on}, ${candidate.lease_estimate_source})`.execute(
-		tx,
-	);
-	await sql`update candidate set status = 'promoted', promoted_party_id = ${party.id} where id = ${id}`.execute(
-		tx,
-	);
+		values (${party.id}, 'lead', ${stage}, ${owner}, ${candidate.estimated_lease_on}, ${candidate.lease_estimate_source})
+		on conflict do nothing`.execute(tx);
+	await setCandidateStatus(tx, {
+		id,
+		status: "promoted",
+		promotedPartyId: party.id,
+	});
 	return { party_id: party.id, promoted: true };
 }
 
@@ -249,9 +279,7 @@ export async function declineCandidate(
 	if (candidate.status === "declined") return { id, status: "declined" };
 	if (candidate.status !== "unreviewed")
 		throw new LeadManagementError(409, "candidate_already_reviewed");
-	await sql`update candidate set status = 'declined', reason = ${reason} where id = ${id}`.execute(
-		tx,
-	);
+	await setCandidateStatus(tx, { id, status: "declined", reason });
 	return { id, status: "declined" };
 }
 
@@ -321,38 +349,65 @@ export async function logWalkIn(
 	).rows[0];
 }
 
+function readQuotedCsvField(csv: string, start: number) {
+	let field = "";
+	let index = start + 1;
+	while (index < csv.length) {
+		const quote = csv.indexOf('"', index);
+		if (quote < 0) throw new LeadManagementError(400, "invalid_csv");
+		field += csv.slice(index, quote);
+		if (csv[quote + 1] !== '"') {
+			const next = quote + 1;
+			const delimiter = csv[next];
+			if (
+				delimiter !== undefined &&
+				delimiter !== "," &&
+				delimiter !== "\n" &&
+				delimiter !== "\r"
+			)
+				throw new LeadManagementError(400, "invalid_csv");
+			return { field: field.trim(), next };
+		}
+		field += '"';
+		index = quote + 2;
+	}
+	throw new LeadManagementError(400, "invalid_csv");
+}
+
+function readPlainCsvField(csv: string, start: number) {
+	let index = start;
+	while (index < csv.length) {
+		const char = csv[index];
+		if (char === "," || char === "\n" || char === "\r") break;
+		if (char === '"') throw new LeadManagementError(400, "invalid_csv");
+		index++;
+	}
+	return { field: csv.slice(start, index).trim(), next: index };
+}
+
 function csvRecords(csv: string) {
 	const records: string[][] = [];
 	let fields: string[] = [];
-	let field = "";
-	let quoted = false;
-	let closed = false;
-	for (let index = 0; index < csv.length; index++) {
-		const char = csv[index];
-		if (quoted) {
-			if (char === '"' && csv[index + 1] === '"') {
-				field += '"';
-				index++;
-			} else if (char === '"') {
-				quoted = false;
-				closed = true;
-			} else field += char;
-		} else if (char === "," || char === "\n" || char === "\r") {
-			fields.push(field.trim());
-			field = "";
-			closed = false;
-			if (char !== ",") {
-				if (fields.some(Boolean)) records.push(fields);
-				fields = [];
-				if (char === "\r" && csv[index + 1] === "\n") index++;
-			}
-		} else if (char === '"' && !field && !closed) quoted = true;
-		else if (char === '"' || closed)
-			throw new LeadManagementError(400, "invalid_csv");
-		else field += char;
+	let index = 0;
+	while (index < csv.length) {
+		const cell =
+			csv[index] === '"'
+				? readQuotedCsvField(csv, index)
+				: readPlainCsvField(csv, index);
+		fields.push(cell.field);
+		const sep = csv[cell.next];
+		if (sep === ",") {
+			index = cell.next + 1;
+			if (index === csv.length) fields.push("");
+			continue;
+		}
+		if (fields.some(Boolean)) records.push(fields);
+		fields = [];
+		index =
+			sep === "\r" && csv[cell.next + 1] === "\n"
+				? cell.next + 2
+				: cell.next + 1;
 	}
-	if (quoted) throw new LeadManagementError(400, "invalid_csv");
-	fields.push(field.trim());
 	if (fields.some(Boolean)) records.push(fields);
 	return records;
 }
@@ -565,9 +620,11 @@ export async function markProfileDnc(
 		if (!saved.numAffectedRows) throw new LeadManagementError(404, "not_found");
 	}
 	if (candidate?.status === "unreviewed")
-		await sql`update candidate set status = 'suppressed', reason = 'do_not_contact' where id = ${id}`.execute(
-			tx,
-		);
+		await setCandidateStatus(tx, {
+			id,
+			status: "suppressed",
+			reason: "do_not_contact",
+		});
 	if (candidate || partyId) {
 		const address = candidate
 			? classifyCandidate(candidate, new Date()).email

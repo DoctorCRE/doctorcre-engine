@@ -196,6 +196,7 @@ export async function ingestLeadRadar(
 			items_new, items_updated, signals_added)
 		values (${batch.run_key}, ${batch.source_id}, ${requestHash}, ${batch.started_at}, ${batch.finished_at},
 			${counts?.items_new ?? 0}, ${counts?.items_updated ?? 0}, ${Number(signals.numAffectedRows ?? 0)})
+		on conflict (run_key) do nothing
 		returning ${runColumns}
 	`.execute(tx)
 	).rows[0];

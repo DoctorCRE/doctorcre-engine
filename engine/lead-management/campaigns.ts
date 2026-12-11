@@ -79,6 +79,46 @@ function nextMinute(wall: number) {
 	return wall % (30 * MINUTE) === 0 ? wall + MINUTE : wall;
 }
 
+function findWindowSlot({
+	day,
+	window: [startMinute, endMinute],
+	earliest,
+	previous,
+	gap,
+	reserved,
+}: {
+	day: number;
+	window: readonly [number, number];
+	earliest: number;
+	previous: number;
+	gap: number;
+	reserved: readonly number[];
+}) {
+	const start = day + startMinute * MINUTE;
+	const end = day + endMinute * MINUTE;
+	const sameWindow = previous >= start && previous <= end;
+	const minGap = OUTREACH_GAP_MIN_MINUTES * MINUTE;
+	const maxGap = OUTREACH_GAP_MAX_MINUTES * MINUTE;
+	const lower = Math.max(earliest, start, previous + minGap);
+	const preferred = Math.max(
+		lower,
+		sameWindow ? previous + gap * MINUTE : start + (gap % 13) * MINUTE,
+	);
+	const fits = (time: number) =>
+		reserved.every((other) => Math.abs(other - time) >= minGap);
+	const target = nextMinute(preferred);
+	if (
+		target <= end &&
+		(!sameWindow || target <= previous + maxGap) &&
+		fits(target)
+	)
+		return target;
+	const upper = Math.min(end, sameWindow ? previous + maxGap : end);
+	for (let time = lower; time <= upper; time += MINUTE)
+		if (time % (30 * MINUTE) !== 0 && fits(time)) return time;
+	return null;
+}
+
 export function scheduleStaggeredSends<Touch extends ScheduleTouch>({
 	sends,
 	dailyCap,
@@ -123,30 +163,17 @@ export function scheduleStaggeredSends<Touch extends ScheduleTouch>({
 			const weekday = new Date(day).getUTCDay();
 			if (!weekday || weekday === 6 || (dayCounts.get(day) ?? 0) >= cap)
 				continue;
-			for (const [startMinute, endMinute] of WINDOWS) {
-				const start = day + startMinute * MINUTE;
-				const end = day + endMinute * MINUTE;
-				const sameWindow = previous >= start && previous <= end;
-				const minGap = OUTREACH_GAP_MIN_MINUTES * MINUTE;
-				const maxGap = OUTREACH_GAP_MAX_MINUTES * MINUTE;
-				const lower = Math.max(earliest, start, previous + minGap);
-				const preferred = Math.max(
-					lower,
-					sameWindow ? previous + gap * MINUTE : start + (gap % 13) * MINUTE,
-				);
-				const reserved = byDay.get(day) ?? [];
-				const fits = (time: number) =>
-					reserved.every((other) => Math.abs(other - time) >= minGap);
-				const target = nextMinute(preferred);
-				if (
-					target <= end &&
-					(!sameWindow || target <= previous + maxGap) &&
-					fits(target)
-				)
-					return target;
-				const upper = Math.min(end, sameWindow ? previous + maxGap : end);
-				for (let time = lower; time <= upper; time += MINUTE)
-					if (time % (30 * MINUTE) !== 0 && fits(time)) return time;
+			const reserved = byDay.get(day) ?? [];
+			for (const window of WINDOWS) {
+				const found = findWindowSlot({
+					day,
+					window,
+					earliest,
+					previous,
+					gap,
+					reserved,
+				});
+				if (found !== null) return found;
 			}
 		}
 	}
@@ -193,10 +220,11 @@ type Control = NonNullable<LeadCampaigns["control"]>;
 
 export async function sequences(tx: Transaction<DB>, id?: string) {
 	const { rows } = await sql<Sequence>`
-		select s.id, s.slug, s.name, s.play_category, s.vertical, s.description, s.active, s.updated_at,
+		select s.id, s.slug, s.name, s.play_category, s.vertical, s.description, s.active,
+			greatest(s.updated_at, s.changed_at) as updated_at,
 			coalesce(jsonb_agg(jsonb_build_object('id', t.id, 'step_order', t.step_order, 'delay_days', t.delay_days,
 				'subject_template', t.subject_template, 'body_template', t.body_template, 'offer_label', t.offer_label)
-				order by t.step_order) filter (where t.id is not null), '[]') as steps
+				order by t.step_order, t.changed_at) filter (where t.id is not null), '[]') as steps
 		from lead_sequence s left join lead_sequence_step t on t.sequence_id = s.id
 		${id ? sql`where s.id = ${id}` : sql``}
 		group by s.id order by s.name, s.id
@@ -257,7 +285,8 @@ export async function outreachControl(
 	owner: string,
 ): Promise<Control> {
 	const { rows } = await sql<Control>`
-		select owner_user_id, daily_cap, paused, allow_mx_only, pause_reason, updated_at
+		select owner_user_id, daily_cap, paused, allow_mx_only, pause_reason,
+			greatest(updated_at, changed_at) as updated_at
 		from lead_outreach_control where owner_user_id = ${owner}
 	`.execute(tx);
 	const control = rows[0];
@@ -369,6 +398,7 @@ async function eligibility(
 				and a.batch_id is distinct from ${batch ?? null}::uuid) as active
 		from unnest(${recipients}::text[]) as e(email)
 		left join candidate_email_check ch on ch.email = e.email
+		limit 500
 	`.execute(tx);
 	return new Map(rows.map((row) => [row.email, row]));
 }
@@ -442,19 +472,10 @@ function matchesAudience(
 	);
 }
 
-export async function enrollCampaign(
+async function loadProspects(
 	tx: Transaction<DB>,
-	owner: string,
 	input: z.infer<typeof enrollmentSchema>,
 ) {
-	const [available, control, partner] = await Promise.all([
-		sequences(tx, input.sequence_id),
-		outreachControl(tx, owner),
-		partnerName(tx, owner),
-	]);
-	const sequence = available[0];
-	if (!sequence?.active || !sequence.steps.length)
-		throw new LeadManagementError(404, "sequence_not_found");
 	const { rows } =
 		"party_ids" in input
 			? await sql<Prospect>`
@@ -472,9 +493,65 @@ export async function enrollCampaign(
 		where ${"candidate_ids" in input ? sql`c.id = any(${input.candidate_ids}::uuid[])` : sql`c.status = 'unreviewed'`}
 		order by c.id
 	`.execute(tx);
-	const prospects = (
-		"play" in input ? rows.filter((row) => matchesAudience(row, input)) : rows
-	).map((row) => ({ ...row, recipient_email: prospectEmail(row) }));
+	const filtered =
+		"play" in input ? rows.filter((row) => matchesAudience(row, input)) : rows;
+	return filtered.map((row) => ({
+		...row,
+		recipient_email: prospectEmail(row),
+	}));
+}
+
+function exclusionReason(
+	row: Prospect,
+	seen: Set<string>,
+	checks: Map<string, RecipientCheck>,
+	allowMx: boolean,
+) {
+	if (row.status !== "unreviewed" && row.status !== "promoted")
+		return "candidate_already_reviewed";
+	if (!row.recipient_email) return "email_missing";
+	if (seen.has(row.recipient_email)) return "duplicate_email";
+	return ineligible(checks.get(row.recipient_email), allowMx);
+}
+
+function partitionProspects(
+	prospects: Prospect[],
+	checks: Map<string, RecipientCheck>,
+	allowMx: boolean,
+) {
+	const seen = new Set<string>();
+	const eligible: Recipient[] = [];
+	const excluded: { candidate_id: string; reason: string }[] = [];
+	for (const row of prospects) {
+		const reason = exclusionReason(row, seen, checks, allowMx);
+		if (reason || !row.recipient_email) {
+			excluded.push({
+				candidate_id: row.id,
+				reason: reason ?? "email_missing",
+			});
+			continue;
+		}
+		eligible.push({ ...row, recipient_email: row.recipient_email });
+		seen.add(row.recipient_email);
+		if (eligible.length === 50) break;
+	}
+	return { eligible, excluded };
+}
+
+export async function enrollCampaign(
+	tx: Transaction<DB>,
+	owner: string,
+	input: z.infer<typeof enrollmentSchema>,
+) {
+	const [available, control, partner] = await Promise.all([
+		sequences(tx, input.sequence_id),
+		outreachControl(tx, owner),
+		partnerName(tx, owner),
+	]);
+	const sequence = available[0];
+	if (!sequence?.active || !sequence.steps.length)
+		throw new LeadManagementError(404, "sequence_not_found");
+	const prospects = await loadProspects(tx, input);
 	const emails = [
 		...new Set(
 			prospects.flatMap(({ recipient_email }) =>
@@ -483,33 +560,11 @@ export async function enrollCampaign(
 		),
 	];
 	const checks = await eligibility(tx, emails);
-	const seen = new Set<string>();
-	const eligible: Recipient[] = [];
-	const excluded: { candidate_id: string; reason: string }[] = [];
-	for (const row of prospects) {
-		const email = row.recipient_email;
-		const reason =
-			row.status !== "unreviewed" && row.status !== "promoted"
-				? "candidate_already_reviewed"
-				: !email
-					? "email_missing"
-					: seen.has(email)
-						? "duplicate_email"
-						: ineligible(
-								checks.get(email),
-								input.allow_mx_only ?? control.allow_mx_only,
-							);
-		if (reason || !email)
-			excluded.push({
-				candidate_id: row.id,
-				reason: reason ?? "email_missing",
-			});
-		else {
-			eligible.push({ ...row, recipient_email: email });
-			seen.add(email);
-			if (eligible.length === 50) break;
-		}
-	}
+	const { eligible, excluded } = partitionProspects(
+		prospects,
+		checks,
+		input.allow_mx_only ?? control.allow_mx_only,
+	);
 	const batch_id = crypto.randomUUID();
 	await sql`
 		insert into lead_sequence_enrollment (sequence_id, candidate_id, party_id, owner_user_id, recipient_email, batch_id)
@@ -527,6 +582,71 @@ export async function enrollCampaign(
 		excluded,
 		previews: eligible.flatMap((row) => personalize(sequence, row, partner)),
 	};
+}
+
+type EnrollmentTransition = {
+	enrollment_id: string;
+	status:
+		| "active"
+		| "completed"
+		| "stopped_reply"
+		| "stopped_bounce"
+		| "stopped_dnc"
+		| "stopped_manual";
+	stop_reason?: string | null;
+	approved_by_user_id?: string | null;
+};
+
+async function transitionEnrollments(
+	tx: Transaction<DB>,
+	transitions: EnrollmentTransition[],
+	allowedFrom: readonly string[],
+) {
+	if (!transitions.length) return [] as string[];
+	const { rows } = await sql<{ id: string }>`
+		update lead_sequence_enrollment e
+		set status = i.status,
+			stop_reason = coalesce(i.stop_reason, e.stop_reason),
+			stopped_at = case when i.status like 'stopped_%' then now() else e.stopped_at end,
+			approved_by_user_id = coalesce(i.approved_by_user_id, e.approved_by_user_id),
+			approved_at = case when i.status = 'active' then now() else e.approved_at end
+		from jsonb_to_recordset(${JSON.stringify(transitions)}::jsonb)
+			as i(enrollment_id uuid, status text, stop_reason text, approved_by_user_id uuid)
+		where e.id = i.enrollment_id and e.status = any(${allowedFrom}::text[])
+		returning e.id
+	`.execute(tx);
+	return rows.map(({ id }) => id);
+}
+
+async function setOutreachSendStatus(
+	tx: Transaction<DB>,
+	{
+		sendIds,
+		status,
+		sentAt = null,
+		sentItemId = null,
+		failureReason = null,
+		allowedFrom,
+	}: {
+		sendIds: readonly string[];
+		status: "sent" | "failed" | "cancelled" | "bounced";
+		sentAt?: string | null;
+		sentItemId?: string | null;
+		failureReason?: string | null;
+		allowedFrom: readonly string[];
+	},
+) {
+	if (!sendIds.length) return [] as string[];
+	const { rows } = await sql<{ id: string }>`
+		update lead_outreach_send
+		set status = ${status},
+			sent_at = coalesce(${sentAt}::timestamptz, sent_at),
+			sent_item_id = coalesce(${sentItemId}, sent_item_id),
+			failure_reason = coalesce(${failureReason}, failure_reason)
+		where id = any(${sendIds}::uuid[]) and status = any(${allowedFrom}::text[])
+		returning id
+	`.execute(tx);
+	return rows.map(({ id }) => id);
 }
 
 export async function approveCampaign(
@@ -559,7 +679,8 @@ export async function approveCampaign(
 	// The active email uniqueness constraint spans partners. Lock shared recipients in the same order.
 	await sql`
 		select pg_advisory_xact_lock(hashtextextended('lead outreach email ' || email, 0))
-		from (select email from unnest(${draft.map(({ recipient_email }) => recipient_email)}::text[]) e(email) order by email) recipients
+		from (select email from unnest(${draft.map(({ recipient_email }) => recipient_email)}::text[]) e(email) order by email limit 50) recipients
+		limit 50
 	`.execute(tx);
 	const [control, partner, available, checks, occupied] = await Promise.all([
 		outreachControl(tx, owner),
@@ -575,6 +696,7 @@ export async function approveCampaign(
 			where owner_user_id = ${owner} and status in ('queued', 'dispatched', 'sent', 'bounced')
 				and scheduled_for >= date_trunc('day', now(), 'America/Chicago') - interval '1 day'
 				and coalesce(sent_at, scheduled_for) >= date_trunc('day', now(), 'America/Chicago')
+			limit 5000
 		`.execute(tx),
 	]);
 	if (!control.daily_cap)
@@ -609,18 +731,25 @@ export async function approveCampaign(
 		...send,
 		body_sha256: createHash("sha256").update(send.body).digest("hex"),
 	}));
-	await sql`
-		update lead_sequence_enrollment e set status = case when i.reason = 'do_not_contact' then 'stopped_dnc' else 'stopped_manual' end,
-			stop_reason = i.reason, stopped_at = now()
-		from jsonb_to_recordset(${JSON.stringify(excluded)}::jsonb) as i(enrollment_id uuid, reason text)
-		where e.id = i.enrollment_id and e.status = 'draft_batch'
-	`.execute(tx);
-	const { rows: activated } = await sql<{ id: string }>`
-		update lead_sequence_enrollment set status = 'active', approved_by_user_id = ${owner}, approved_at = now()
-		where id = any(${allowed.map(({ enrollment_id }) => enrollment_id)}::uuid[]) and status = 'draft_batch'
-		returning id
-	`.execute(tx);
-	const ids = new Set(activated.map(({ id }) => id));
+	await transitionEnrollments(
+		tx,
+		excluded.map(({ enrollment_id, reason }) => ({
+			enrollment_id,
+			status: reason === "do_not_contact" ? "stopped_dnc" : "stopped_manual",
+			stop_reason: reason,
+		})),
+		["draft_batch"],
+	);
+	const activated = await transitionEnrollments(
+		tx,
+		allowed.map(({ enrollment_id }) => ({
+			enrollment_id,
+			status: "active",
+			approved_by_user_id: owner,
+		})),
+		["draft_batch"],
+	);
+	const ids = new Set(activated);
 	const queued = sends.filter(({ enrollment_id }) => ids.has(enrollment_id));
 	await sql`
 		insert into lead_outreach_send (enrollment_id, step_order, owner_user_id, recipient_email,
@@ -655,7 +784,7 @@ export async function outreachQueue(tx: Transaction<DB>, owner: string) {
 		`.execute(tx),
 		sql<{ replied: number; auto_stopped: number }>`
 			select count(*) filter (where status = 'stopped_reply')::int as replied, count(*)::int as auto_stopped
-			from lead_sequence_enrollment where owner_user_id = ${owner} and stopped_at >= ${today}
+			from lead_sequence_enrollment where owner_user_id = ${owner} and coalesce(stopped_at, changed_at) >= ${today}
 				and status in ('stopped_reply', 'stopped_bounce', 'stopped_dnc')
 		`.execute(tx),
 	]);
@@ -775,49 +904,77 @@ export async function recordOutreachReceipt(
 	const reason = sent
 		? null
 		: (receipt.reason ?? receipt.failure_reason ?? null);
-	await sql`
-		update lead_outreach_send set status = ${receipt.status},
-			sent_at = ${sent ? receipt.sent_at : null}, sent_item_id = ${sent ? receipt.sent_item_id : null},
-			failure_reason = ${reason}
-		where id = ${id}
-	`.execute(tx);
+	const updated = await setOutreachSendStatus(tx, {
+		sendIds: [id],
+		status: receipt.status,
+		sentAt: sent ? receipt.sent_at : null,
+		sentItemId: sent ? receipt.sent_item_id : null,
+		failureReason: reason,
+		allowedFrom: ["queued", "dispatched"],
+	});
+	if (!updated.length)
+		throw new LeadManagementError(409, "send_already_decided");
 	if (sent && existing.party_id) {
 		await sql`
 			with saved as (
 				insert into activity (kind, happened_at, from_party_id, summary)
-				values ('note', ${receipt.sent_at}, ${owner}, ${`Outreach email sent: ${existing.subject}`}) returning id
+				select 'note', ${receipt.sent_at}, ${owner}, ${`Outreach email sent: ${existing.subject}`}
+				from lead_outreach_send s where s.id = ${id} and s.status = 'sent'
+				returning id
 			)
-			insert into activity_about (activity_id, party_id) select id, ${existing.party_id} from saved
+			insert into activity_about (activity_id, party_id)
+			select id, ${existing.party_id} from saved
+			on conflict do nothing
 		`.execute(tx);
 	}
 	if (reason === "do_not_contact") {
-		await stopEnrollment(tx, existing.enrollment_id, "stopped_dnc", reason);
+		await stopEnrollments(tx, [existing.enrollment_id], "stopped_dnc", reason);
 	} else {
-		await sql`
-			update lead_sequence_enrollment e set status = 'completed'
-			where e.id = ${existing.enrollment_id} and e.status = 'active'
-				and not exists (select from lead_outreach_send s where s.enrollment_id = e.id and s.status in ('queued', 'dispatched'))
+		const remaining = await sql<{ id: string }>`
+			select id from lead_outreach_send
+			where enrollment_id = ${existing.enrollment_id} and status in ('queued', 'dispatched')
+			limit 1
 		`.execute(tx);
+		if (!remaining.rows.length) {
+			await transitionEnrollments(
+				tx,
+				[{ enrollment_id: existing.enrollment_id, status: "completed" }],
+				["active"],
+			);
+		}
 	}
 	return { id, status: receipt.status, replayed: false };
 }
 
 type StopStatus = "stopped_reply" | "stopped_bounce" | "stopped_dnc";
 
-async function stopEnrollment(
+async function stopEnrollments(
 	tx: Transaction<DB>,
-	enrollmentId: string,
+	enrollmentIds: readonly string[],
 	status: StopStatus,
 	reason: string,
 ) {
-	await sql`
-		update lead_sequence_enrollment set status = ${status}, stop_reason = ${reason}, stopped_at = now()
-		where id = ${enrollmentId} and status in ('active', 'completed')
+	if (!enrollmentIds.length) return;
+	await transitionEnrollments(
+		tx,
+		enrollmentIds.map((enrollment_id) => ({
+			enrollment_id,
+			status,
+			stop_reason: reason,
+		})),
+		["active", "completed"],
+	);
+	const { rows: queued } = await sql<{ id: string }>`
+		select id from lead_outreach_send
+		where enrollment_id = any(${enrollmentIds}::uuid[]) and status in ('queued', 'dispatched')
+		limit 500
 	`.execute(tx);
-	await sql`
-		update lead_outreach_send set status = 'cancelled', failure_reason = ${reason}
-		where enrollment_id = ${enrollmentId} and status in ('queued', 'dispatched')
-	`.execute(tx);
+	await setOutreachSendStatus(tx, {
+		sendIds: queued.map(({ id }) => id),
+		status: "cancelled",
+		failureReason: reason,
+		allowedFrom: ["queued", "dispatched"],
+	});
 }
 
 type Incoming = {
@@ -869,19 +1026,26 @@ export function outreachResponse({ sender, subject, authored }: Incoming) {
 	} as const;
 }
 
-async function recordBounce(
+async function recordBounces(
 	tx: Transaction<DB>,
 	owner: string,
-	sendId: string,
-	recipient: string,
+	bounces: readonly { send_id: string; recipient_email: string }[],
 	happened_at: string,
 ) {
-	await sql`update lead_outreach_send set status = 'bounced', failure_reason = 'delivery_failed' where id = ${sendId}`.execute(
-		tx,
-	);
+	if (!bounces.length) return;
+	await setOutreachSendStatus(tx, {
+		sendIds: bounces.map(({ send_id }) => send_id),
+		status: "bounced",
+		failureReason: "delivery_failed",
+		allowedFrom: ["sent"],
+	});
+	const emails = [
+		...new Set(bounces.map(({ recipient_email }) => recipient_email)),
+	];
 	await sql`
 		insert into candidate_email_check (email, status, provider, checked_at, reason)
-		values (${recipient}, 'invalid', 'outlook', ${happened_at}, 'delivery_failed')
+		select email, 'invalid', 'outlook', ${happened_at}::timestamptz, 'delivery_failed'
+		from unnest(${emails}::text[]) as e(email)
 		on conflict (email) do update set status = excluded.status, provider = excluded.provider,
 			checked_at = greatest(candidate_email_check.checked_at, excluded.checked_at), mx_host = null, reason = excluded.reason
 	`.execute(tx);
@@ -937,41 +1101,34 @@ export async function stopOutreachOnReplyOrBounce(
 	`.execute(tx)
 		).rows[0]?.previous ?? "";
 	await sql`select set_config('engine.job', 'lead_outreach', true)`.execute(tx);
-	let partyId: string | null = null;
-	for (const enrollment of rows) {
-		const candidate =
-			response.kind === "stopped_reply" &&
-			enrollment.candidate_id &&
-			!enrollment.party_id
-				? await candidateById(tx, enrollment.candidate_id, true)
-				: undefined;
-		await stopEnrollment(
-			tx,
-			enrollment.enrollment_id,
-			response.kind,
-			response.kind,
-		);
-		if (response.kind === "stopped_bounce") {
-			await recordBounce(
-				tx,
-				mailbox.id,
-				enrollment.send_id,
-				enrollment.recipient_email,
-				mail.happened_at,
-			);
-		} else if (
-			candidate &&
-			(candidate.status === "unreviewed" || candidate.status === "promoted")
-		) {
-			const promoted = await promoteCandidate(tx, {
-				id: candidate.id,
-				owner: mailbox.id,
-				stage: "engaged",
-			});
-			partyId = promoted.party_id;
-			await sql`update lead_sequence_enrollment set party_id = ${partyId}
-				where id = ${enrollment.enrollment_id}`.execute(tx);
-		} else partyId = enrollment.party_id ?? partyId;
+	await stopEnrollments(
+		tx,
+		rows.map(({ enrollment_id }) => enrollment_id),
+		response.kind,
+		response.kind,
+	);
+	let partyId: string | null =
+		rows.find((row) => row.party_id)?.party_id ?? null;
+	if (response.kind === "stopped_bounce") {
+		await recordBounces(tx, mailbox.id, rows, mail.happened_at);
+	} else if (response.kind === "stopped_reply") {
+		const reply = rows[0];
+		if (reply?.candidate_id && !reply.party_id) {
+			const candidate = await candidateById(tx, reply.candidate_id, true);
+			if (
+				candidate &&
+				(candidate.status === "unreviewed" || candidate.status === "promoted")
+			) {
+				const promoted = await promoteCandidate(tx, {
+					id: candidate.id,
+					owner: mailbox.id,
+					stage: "engaged",
+				});
+				partyId = promoted.party_id;
+				await sql`update lead_sequence_enrollment set party_id = ${partyId}
+					where id = ${reply.enrollment_id}`.execute(tx);
+			}
+		}
 	}
 	await sql`select set_config('engine.job', ${stamp}, true)`.execute(tx);
 	return { status: response.kind, party_id: partyId };

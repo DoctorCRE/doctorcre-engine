@@ -187,80 +187,87 @@ function providerName(field: CsvField, organization: boolean): string | null {
 	return person && (credential ? `${person}, ${credential}` : person);
 }
 
+function nppesPlayCategory(
+	organization: boolean,
+	vertical: LeadVertical,
+): LeadPlayCategory {
+	if (organization) return "startup";
+	return vertical === "other" ? "unclassified" : "associate";
+}
+
+function buildNppesItem(
+	field: CsvField,
+	file: WeeklyFile,
+): LeadRadarItem | null {
+	const npi = field("NPI");
+	const state = field("Provider Business Practice Location Address State Name");
+	const zip =
+		field("Provider Business Practice Location Address Postal Code")?.slice(
+			0,
+			5,
+		) ?? null;
+	const enumerated = usDate(field("Provider Enumeration Date"));
+	const eligible =
+		npi &&
+		/^\d{10}$/.test(npi) &&
+		!field("NPI Deactivation Date") &&
+		enumerated &&
+		enumerated >= file.start &&
+		territory(state, zip);
+	if (!eligible) return null;
+	const taxonomy = primaryTaxonomy(field);
+	if (EXCLUDED_TAXONOMY.some((prefix) => taxonomy?.startsWith(prefix)))
+		return null;
+	const organization = field("Entity Type Code") === "2";
+	const name = providerName(field, organization);
+	if (!name) return null;
+	const vertical = verticalFor(taxonomy);
+	const play_category = nppesPlayCategory(organization, vertical);
+	const city = field("Provider Business Practice Location Address City Name");
+	const county = COUNTY_BY_CITY[city?.toLowerCase() ?? ""] ?? null;
+	const where = [city, state].filter(Boolean).join(", ");
+	return {
+		source_key: `npi:${npi}`,
+		source_row: {
+			source: NPPES_SOURCE_ID,
+			npi,
+			entity_type: organization ? "organization" : "individual",
+			name,
+			taxonomy_code: taxonomy,
+			vertical,
+			play_category,
+			address: field("Provider First Line Business Practice Location Address"),
+			suite: field("Provider Second Line Business Practice Location Address"),
+			city,
+			state,
+			zip,
+			county,
+			phone: field(
+				"Provider Business Practice Location Address Telephone Number",
+			),
+			enumerated_on: enumerated,
+		},
+		name,
+		qualification: `New ${organization ? "organization" : "provider"} NPI in ${where}`,
+		estimated_lease_on: null,
+		lease_estimate_source: null,
+		signals: [
+			{
+				signal_kind: "nppes_new_npi",
+				signal_date: enumerated,
+				summary: `NPI ${npi} enumerated ${enumerated}${taxonomy ? ` (taxonomy ${taxonomy})` : ""}`,
+				source_url: file.url,
+				payload: { npi, taxonomy_code: taxonomy, week_end: file.end },
+			},
+		],
+	};
+}
+
 function readNppesWeekly(csv: string, file: WeeklyFile): LeadRadarItem[] {
 	const items: LeadRadarItem[] = [];
 	for (const field of csvRecords(csv)) {
-		const npi = field("NPI");
-		const state = field(
-			"Provider Business Practice Location Address State Name",
-		);
-		const zip =
-			field("Provider Business Practice Location Address Postal Code")?.slice(
-				0,
-				5,
-			) ?? null;
-		const enumerated = usDate(field("Provider Enumeration Date"));
-		if (
-			!npi ||
-			!/^\d{10}$/.test(npi) ||
-			field("NPI Deactivation Date") ||
-			!enumerated ||
-			enumerated < file.start ||
-			!territory(state, zip)
-		)
-			continue;
-		const taxonomy = primaryTaxonomy(field);
-		if (EXCLUDED_TAXONOMY.some((prefix) => taxonomy?.startsWith(prefix)))
-			continue;
-		const organization = field("Entity Type Code") === "2";
-		const name = providerName(field, organization);
-		if (!name) continue;
-		const vertical = verticalFor(taxonomy);
-		const play_category: LeadPlayCategory = organization
-			? "startup"
-			: vertical === "other"
-				? "unclassified"
-				: "associate";
-		const city = field("Provider Business Practice Location Address City Name");
-		const county = COUNTY_BY_CITY[city?.toLowerCase() ?? ""] ?? null;
-		const where = [city, state].filter(Boolean).join(", ");
-		items.push({
-			source_key: `npi:${npi}`,
-			source_row: {
-				source: NPPES_SOURCE_ID,
-				npi,
-				entity_type: organization ? "organization" : "individual",
-				name,
-				taxonomy_code: taxonomy,
-				vertical,
-				play_category,
-				address: field(
-					"Provider First Line Business Practice Location Address",
-				),
-				suite: field("Provider Second Line Business Practice Location Address"),
-				city,
-				state,
-				zip,
-				county,
-				phone: field(
-					"Provider Business Practice Location Address Telephone Number",
-				),
-				enumerated_on: enumerated,
-			},
-			name,
-			qualification: `New ${organization ? "organization" : "provider"} NPI in ${where}`,
-			estimated_lease_on: null,
-			lease_estimate_source: null,
-			signals: [
-				{
-					signal_kind: "nppes_new_npi",
-					signal_date: enumerated,
-					summary: `NPI ${npi} enumerated ${enumerated}${taxonomy ? ` (taxonomy ${taxonomy})` : ""}`,
-					source_url: file.url,
-					payload: { npi, taxonomy_code: taxonomy, week_end: file.end },
-				},
-			],
-		});
+		const item = buildNppesItem(field, file);
+		if (item) items.push(item);
 	}
 	return items;
 }

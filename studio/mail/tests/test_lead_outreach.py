@@ -68,7 +68,7 @@ class LeadOutreachTests(unittest.TestCase):
         engine = Engine(**{DUE: due(), RECEIPT: {}})
         sent = []
         self.assertTrue(self.run_sweep(engine, sent))
-        self.assertEqual(self.presses, [{"to": DOCTOR, "cc": PARTNER, "subject": "Your lease window", "body": BODY}])
+        self.assertEqual(self.presses, [{"to": DOCTOR, "cc": "", "subject": "Your lease window", "body": BODY}])
         self.assertEqual(engine.calls[0], ("GET", DUE, None))
         self.run_sweep(engine, sent, press=self.fail, at=NOW + timedelta(minutes=1))
         self.assertEqual(engine.posted(), [])

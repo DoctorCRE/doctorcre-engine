@@ -273,12 +273,13 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Client portal](viewpoint-client-portal.md) (2) · [Deals](viewpoint-deals.md) (5) · [Documents](viewpoint-documents.md) (3) · [Email](viewpoint-email.md) (1) · [Home and calendar](viewpoint-home-calendar.md) (12) · [Knowledge](viewpoint-knowledge.md) (1) · [Leads](viewpoint-leads.md) (3) · [Offers](viewpoint-offers.md) (6) · [People](viewpoint-people.md) (5) · [Property](viewpoint-property.md) (2) · [Tours](viewpoint-tours.md) (2) · [Users and jobs](viewpoint-users-jobs.md) (15)
+[Client portal](viewpoint-client-portal.md) (2) · [Deals](viewpoint-deals.md) (6) · [Documents](viewpoint-documents.md) (3) · [Email](viewpoint-email.md) (1) · [Home and calendar](viewpoint-home-calendar.md) (12) · [Knowledge](viewpoint-knowledge.md) (1) · [Leads](viewpoint-leads.md) (3) · [Offers](viewpoint-offers.md) (6) · [People](viewpoint-people.md) (5) · [Property](viewpoint-property.md) (2) · [Tours](viewpoint-tours.md) (2) · [Users and jobs](viewpoint-users-jobs.md) (15) · [Workflows](viewpoint-workflows.md) (1)
 
 ## Tables
 
 - [Activity](next.activity.md)
 - [Activity about](next.activity_about.md)
 - [Activity document citation](next.activity_document_citation.md)
+- [Call purpose](next.call_purpose.md)
 - [Deal attention alert](next.deal_attention_alert.md)
 - [Next step](next.next_step.md)

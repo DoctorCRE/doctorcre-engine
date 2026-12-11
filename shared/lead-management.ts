@@ -33,7 +33,7 @@ export const emailCheckStatusSchema = z.enum([
 	"role_address",
 	"invalid",
 ]);
-export const outreachSendStatusSchema = z.enum([
+const outreachSendStatusSchema = z.enum([
 	"queued",
 	"dispatched",
 	"sent",
@@ -52,11 +52,9 @@ export type LeadPlayCategory = z.infer<typeof leadPlayCategorySchema>;
 export type LeadVertical = z.infer<typeof leadVerticalSchema>;
 export type ActionChannel = z.infer<typeof actionChannelSchema>;
 export type EmailCheckStatus = z.infer<typeof emailCheckStatusSchema>;
-export type OutreachSendStatus = z.infer<typeof outreachSendStatusSchema>;
 export type LeaseBucket = z.infer<typeof leaseBucketSchema>;
 
 export const OUTREACH_WEEK1_CAP = 5;
-export const OUTREACH_DEFAULT_CAP = 10;
 export const OUTREACH_HARD_CAP = 15;
 export const OUTREACH_GAP_MIN_MINUTES = 22;
 export const OUTREACH_GAP_MAX_MINUTES = 58;

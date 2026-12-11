@@ -43,6 +43,7 @@
 | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
 | record_change       | CREATE TRIGGER record_change AFTER INSERT OR DELETE OR UPDATE ON next.imported_deal_invoiced FOR EACH ROW EXECUTE FUNCTION record_change('deal_id') |
 | stamp_change        | CREATE TRIGGER stamp_change BEFORE INSERT OR UPDATE ON next.imported_deal_invoiced FOR EACH ROW EXECUTE FUNCTION stamp_change()                     |
+| sync_deal_invoice   | CREATE TRIGGER sync_deal_invoice AFTER INSERT ON next.imported_deal_invoiced FOR EACH ROW EXECUTE FUNCTION sync_deal_invoice()                      |
 | sync_deal_open_name | CREATE TRIGGER sync_deal_open_name AFTER INSERT ON next.imported_deal_invoiced FOR EACH ROW EXECUTE FUNCTION sync_deal_open_name('deal_id')         |
 
 ---

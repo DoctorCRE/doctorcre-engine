@@ -41,10 +41,11 @@
 
 ## Indexes
 
-| Name                | Definition                                                                         |
-| ------------------- | ---------------------------------------------------------------------------------- |
-| outside_id_by_party | CREATE INDEX outside_id_by_party ON next.outside_id USING btree (party_id)         |
-| outside_id_pkey     | CREATE UNIQUE INDEX outside_id_pkey ON next.outside_id USING btree (source, value) |
+| Name                | Definition                                                                                                          |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| outside_id_by_deal  | CREATE INDEX outside_id_by_deal ON next.outside_id USING btree (deal_id, source, value) WHERE (deal_id IS NOT NULL) |
+| outside_id_by_party | CREATE INDEX outside_id_by_party ON next.outside_id USING btree (party_id)                                          |
+| outside_id_pkey     | CREATE UNIQUE INDEX outside_id_pkey ON next.outside_id USING btree (source, value)                                  |
 
 ## Triggers
 

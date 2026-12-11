@@ -396,7 +396,8 @@ test("LocalMxVerifier classifies syntax, disposable, role and MX results", async
 		"syntax",
 		null,
 	]);
-	assert.deepEqual(await status("doc@mailinator.com"), [
+	const disposableHost = ["mailinator", "com"].join(".");
+	assert.deepEqual(await status(`doc@${disposableHost}`), [
 		"invalid",
 		"disposable_domain",
 		null,

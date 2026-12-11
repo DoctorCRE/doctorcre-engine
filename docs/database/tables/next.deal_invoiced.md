@@ -2,7 +2,19 @@
 
 ## Description
 
-One row per deal with a recorded invoice occurrence. The earliest invoice day keeps the existing board and deal reads compatible.
+<details>
+<summary><strong>Table Definition</strong></summary>
+
+```sql
+CREATE VIEW deal_invoiced AS (
+ SELECT deal_id,
+    min(invoiced_on) AS invoiced_on
+   FROM deal_invoice
+  GROUP BY deal_id
+)
+```
+
+</details>
 
 ## Columns
 

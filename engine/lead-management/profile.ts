@@ -37,37 +37,36 @@ async function leadTimeline(
 	party: string | null,
 ) {
 	const { rows } = await sql<{ entry: TimelineEntry }>`
-		select jsonb_build_object('kind', 'activity', 'id', a.id, 'happened_at', a.happened_at,
-			'activity_kind', a.kind, 'summary', a.summary) as entry
-		from activity_about aa join activity a on a.id = aa.activity_id where aa.party_id = ${party}
-		union all
-		select jsonb_build_object('kind', 'outreach_send', 'id', s.id,
-			'happened_at', coalesce(s.sent_at, s.scheduled_for), 'status', s.status, 'subject', s.subject)
-		from lead_sequence_enrollment e join lead_outreach_send s on s.enrollment_id = e.id
-		where e.party_id = ${party} or e.candidate_id = ${candidate}
-		union all
-		select jsonb_build_object('kind', 'walk_in', 'id', w.id, 'happened_at', w.visited_at,
-			'owner_user_id', w.owner_user_id, 'visited_at', w.visited_at, 'staff_contact_name', w.staff_contact_name,
-			'outcome', w.outcome, 'notes', w.notes, 'next_visit_on', w.next_visit_on)
-		from lead_walkin_log w where w.party_id = ${party} or w.candidate_id = ${candidate}
-		union all
-		select jsonb_build_object('kind', 'marketing_inquiry', 'id', i.id, 'happened_at', i.received_at,
-			'summary', coalesce(i.note, i.offer))
-		from marketing_inquiry i where i.party_id = ${party}
+		select entry from (
+			select a.happened_at, a.id, jsonb_build_object('kind', 'activity', 'id', a.id, 'happened_at', a.happened_at,
+				'activity_kind', a.kind, 'summary', a.summary) as entry
+			from activity_about aa join activity a on a.id = aa.activity_id where aa.party_id = ${party}
+			union all
+			select coalesce(s.sent_at, s.scheduled_for), s.id, jsonb_build_object('kind', 'outreach_send', 'id', s.id,
+				'happened_at', coalesce(s.sent_at, s.scheduled_for), 'status', s.status, 'subject', s.subject)
+			from lead_sequence_enrollment e join lead_outreach_send s on s.enrollment_id = e.id
+			where e.party_id = ${party} or e.candidate_id = ${candidate}
+			union all
+			select coalesce(w.visited_at, w.changed_at), w.id, jsonb_build_object('kind', 'walk_in', 'id', w.id,
+				'happened_at', coalesce(w.visited_at, w.changed_at), 'owner_user_id', w.owner_user_id,
+				'visited_at', w.visited_at, 'staff_contact_name', w.staff_contact_name, 'outcome', w.outcome,
+				'notes', w.notes, 'next_visit_on', w.next_visit_on)
+			from lead_walkin_log w where w.party_id = ${party} or w.candidate_id = ${candidate}
+			union all
+			select i.received_at, i.id, jsonb_build_object('kind', 'marketing_inquiry', 'id', i.id,
+				'happened_at', i.received_at, 'summary', coalesce(i.note, i.offer))
+			from marketing_inquiry i where i.party_id = ${party}
+		) events
+		order by happened_at desc, id asc
+		limit 200
 	`.execute(tx);
-	return rows
-		.map(({ entry }) => ({
-			...entry,
-			happened_at: radarTimestamp(entry.happened_at),
-			...(entry.kind === "walk_in" && {
-				visited_at: radarTimestamp(entry.visited_at),
-			}),
-		}))
-		.sort(
-			(left, right) =>
-				Date.parse(right.happened_at) - Date.parse(left.happened_at) ||
-				left.id.localeCompare(right.id),
-		);
+	return rows.map(({ entry }) => ({
+		...entry,
+		happened_at: radarTimestamp(entry.happened_at),
+		...(entry.kind === "walk_in" && {
+			visited_at: radarTimestamp(entry.visited_at),
+		}),
+	}));
 }
 
 const countyCorridors = new Map([
@@ -114,10 +113,10 @@ async function nearbyRadar(
 	}));
 }
 
-export async function leadProfile(
-	tx: Transaction<DB>,
-	id: string,
-): Promise<LeadProfile | null> {
+type WorkedLead = NonNullable<Awaited<ReturnType<typeof workedLead>>>;
+type ProfileFacts = ReturnType<typeof classifyCandidate>;
+
+async function resolveProfileRecords(tx: Transaction<DB>, id: string) {
 	const original = await candidateById(tx, id);
 	const party =
 		!original || original.promoted_party_id
@@ -134,22 +133,23 @@ export async function leadProfile(
 		order by created_at, id limit 1
 	`.execute(tx)
 		).rows[0];
+	return { candidate, party };
+}
+
+async function loadProfileEvidence(
+	tx: Transaction<DB>,
+	{
+		candidate,
+		party,
+		facts,
+	}: {
+		candidate: CandidateRow | undefined;
+		party: WorkedLead | undefined;
+		facts: ProfileFacts;
+	},
+) {
 	const partyId = party?.id ?? null;
 	const candidateId = candidate?.id ?? null;
-	const field = candidateFields(candidate?.source_row);
-	const estimated_lease_on =
-		party?.estimated_lease_on ?? candidate?.estimated_lease_on ?? null;
-	const facts = classifyCandidate(
-		{
-			source_row: candidate?.source_row ?? {
-				city: party?.city,
-				segment: party?.segment,
-			},
-			estimated_lease_on,
-		},
-		new Date(),
-	);
-
 	const [contact, signals, promotion, territory_radar, timeline] =
 		await Promise.all([
 			sql<Pick<LeadProfile, "emails" | "phones" | "do_not_contact">>`
@@ -185,10 +185,71 @@ export async function leadProfile(
 			nearbyRadar(tx, { ...facts, city: party?.city ?? facts.city }),
 			leadTimeline(tx, candidateId, partyId),
 		]);
-	const reachable = contact.rows[0];
-	const npi = party?.npi ?? field("npi");
-	const address = field("street_address", "practice_address", "address");
+	return {
+		reachable: contact.rows[0],
+		signals: signals.rows,
+		promotion,
+		territory_radar,
+		timeline,
+	};
+}
+
+function profileChannel(
+	emailCount: number,
+	factsChannel: ProfileFacts["action_channel"],
+) {
+	if (emailCount > 0) return "email" as const;
+	return factsChannel === "walk_in" ? "walk_in" : "research";
+}
+
+function normalizeNpi(value: string | null | undefined) {
+	return value && /^\d{10}$/.test(value) ? value : null;
+}
+
+function buildProvenance(
+	candidate: CandidateRow | undefined,
+	party: WorkedLead | undefined,
+	evidence: Awaited<ReturnType<typeof loadProfileEvidence>>,
+) {
 	const firstSeen = candidate?.created_at ?? party?.created_at;
+	return {
+		source: candidate?.source ?? party?.how_found ?? null,
+		first_seen_at: firstSeen ? radarTimestamp(firstSeen) : null,
+		signals: evidence.signals,
+		promotion: evidence.promotion
+			? {
+					...evidence.promotion,
+					promoted_at: radarTimestamp(evidence.promotion.promoted_at),
+				}
+			: null,
+	};
+}
+
+export async function leadProfile(
+	tx: Transaction<DB>,
+	id: string,
+): Promise<LeadProfile | null> {
+	const resolved = await resolveProfileRecords(tx, id);
+	if (!resolved) return null;
+	const { candidate, party } = resolved;
+	const partyId = party?.id ?? null;
+	const candidateId = candidate?.id ?? null;
+	const field = candidateFields(candidate?.source_row);
+	const estimated_lease_on =
+		party?.estimated_lease_on ?? candidate?.estimated_lease_on ?? null;
+	const facts = classifyCandidate(
+		{
+			source_row: candidate?.source_row ?? {
+				city: party?.city,
+				segment: party?.segment,
+			},
+			estimated_lease_on,
+		},
+		new Date(),
+	);
+	const evidence = await loadProfileEvidence(tx, { candidate, party, facts });
+	const { reachable } = evidence;
+	const address = field("street_address", "practice_address", "address");
 	return leadProfileSchema.parse({
 		schema_version: LEAD_PROFILE_VERSION,
 		id: partyId ?? id,
@@ -202,31 +263,23 @@ export async function leadProfile(
 		city: party?.city ?? facts.city,
 		state: facts.state,
 		license: field("license", "license_number"),
-		npi: npi && /^\d{10}$/.test(npi) ? npi : null,
+		npi: normalizeNpi(party?.npi ?? field("npi")),
 		specialty: field("specialty", "taxonomy_label"),
 		estimated_lease_on,
 		lease_estimate_source:
 			party?.lease_estimate_source ?? candidate?.lease_estimate_source ?? null,
-		action_channel: reachable?.emails.length
-			? "email"
-			: facts.action_channel === "walk_in"
-				? "walk_in"
-				: "research",
+		action_channel: profileChannel(
+			reachable?.emails.length ?? 0,
+			facts.action_channel,
+		),
 		emails: reachable?.emails ?? [],
 		phones: reachable?.phones ?? [],
 		address: address === facts.email ? null : address,
 		do_not_contact:
 			candidate?.reason === "do_not_contact" ||
 			reachable?.do_not_contact === true,
-		provenance: {
-			source: candidate?.source ?? party?.how_found ?? null,
-			first_seen_at: firstSeen ? radarTimestamp(firstSeen) : null,
-			signals: signals.rows,
-			promotion: promotion
-				? { ...promotion, promoted_at: radarTimestamp(promotion.promoted_at) }
-				: null,
-		},
-		territory_radar,
-		timeline,
+		provenance: buildProvenance(candidate, party, evidence),
+		territory_radar: evidence.territory_radar,
+		timeline: evidence.timeline,
 	});
 }

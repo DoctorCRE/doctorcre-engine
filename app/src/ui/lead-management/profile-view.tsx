@@ -40,6 +40,136 @@ const actionLabels: Record<Action, string> = {
   convert: "Convert to deal",
 };
 
+const dealHref = (partyId: string) => `/deals?${new URLSearchParams({ prospect: partyId, convert: "1" })}`;
+
+async function executeLeadAction({
+  action,
+  client,
+  record,
+  fields,
+  unclaimed,
+}: {
+  action: Action | undefined;
+  client: LeadClient;
+  record: LeadRecord;
+  fields: FormData;
+  unclaimed: boolean;
+}) {
+  const field = (name: string) => String(fields.get(name) ?? "").trim();
+  const { candidate_id: candidate, party_id: party } = record;
+  switch (action) {
+    case "claim":
+      if (candidate) await client.claim(candidate);
+      break;
+    case "decline":
+      if (candidate) await client.decline(candidate, field("reason"));
+      break;
+    case "dnc":
+      await client.markDnc(record.id, field("reason"));
+      break;
+    case "walk_in":
+      await client.walkIn({
+        ...(party ? { party_id: party } : { candidate_id: candidate ?? record.id }),
+        visited_at: new Date().toISOString(),
+        staff_contact_name: field("staff") || null,
+        outcome: field("outcome"),
+        notes: field("notes") || null,
+        next_visit_on: field("next-visit") || null,
+        promote: unclaimed && fields.has("promote"),
+      });
+      break;
+    case "convert": {
+      if (!candidate) return;
+      await client.claim(candidate);
+      const profile = await client.profile(candidate, new AbortController().signal);
+      if (!profile.party_id) throw new Error("The claimed lead is unavailable. Refresh before converting.");
+      location.assign(dealHref(profile.party_id));
+      break;
+    }
+  }
+}
+
+function WalkInFields({ unclaimed }: { unclaimed: boolean }) {
+  return (
+    <>
+      <label>
+        Outcome
+        <select className="v2-field" name="outcome">
+          {Object.entries(outcomes).map(([value, label]) => (
+            <option value={value} key={value}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        Staff contact
+        <input className="v2-field" name="staff" />
+      </label>
+      <label>
+        Notes
+        <textarea className="v2-field" name="notes" />
+      </label>
+      <label>
+        Next visit
+        <input className="v2-field" type="date" name="next-visit" />
+      </label>
+      {unclaimed && (
+        <label className="lead-management-check">
+          <input type="checkbox" name="promote" /> Claim as a worked lead
+        </label>
+      )}
+    </>
+  );
+}
+
+function LeadActionForm({
+  action,
+  busy,
+  error,
+  title,
+  unclaimed,
+  onSubmit,
+  onCancel,
+}: {
+  action: Action;
+  busy: boolean;
+  error: string | null;
+  title: string;
+  unclaimed: boolean;
+  onSubmit: (event: FormEvent<HTMLFormElement>) => void;
+  onCancel: () => void;
+}) {
+  return (
+    <form className="lead-management-form lead-management-card" aria-labelledby={title} onSubmit={onSubmit}>
+      <h3 id={title}>{actionLabels[action]}</h3>
+      {action === "claim" && <p>Claim this prospect as your worked lead?</p>}
+      {action === "convert" && <p>Claim this prospect and open the new deal form?</p>}
+      {action === "dnc" && <p>Place a do-not-contact hold on this lead.</p>}
+      {(action === "decline" || action === "dnc") && (
+        <label>
+          Reason
+          <textarea className="v2-field" name="reason" required />
+        </label>
+      )}
+      {action === "walk_in" && <WalkInFields unclaimed={unclaimed} />}
+      {error && (
+        <p role="alert" className="v2-field-error">
+          {error}
+        </p>
+      )}
+      <div className="lead-management-actions">
+        <button className="v2-btn v2-btn--primary" disabled={busy} type="submit">
+          {busy ? "Saving…" : action === "walk_in" ? "Save visit" : "Confirm"}
+        </button>
+        <button className="v2-btn v2-btn--quiet" disabled={busy} type="button" onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+}
+
 export function LeadActions({
   client,
   record,
@@ -64,51 +194,18 @@ export function LeadActions({
     ...(candidate ? { candidate } : { party: party ?? record.id }),
   });
   if (mode) enrollment.set("mode", mode);
-  const deal = (partyId: string) => `/deals?${new URLSearchParams({ prospect: partyId, convert: "1" })}`;
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
-    const field = (name: string) => String(fields.get(name) ?? "").trim();
-    const reason = field("reason");
+    const reason = String(fields.get("reason") ?? "").trim();
     if ((action === "decline" || action === "dnc") && !reason) {
       setMessage("Enter a reason.");
       return;
     }
     setMessage("");
     void run(
-      async () => {
-        switch (action) {
-          case "claim":
-            if (candidate) await client.claim(candidate);
-            break;
-          case "decline":
-            if (candidate) await client.decline(candidate, reason);
-            break;
-          case "dnc":
-            await client.markDnc(record.id, reason);
-            break;
-          case "walk_in":
-            await client.walkIn({
-              ...(party ? { party_id: party } : { candidate_id: candidate ?? record.id }),
-              visited_at: new Date().toISOString(),
-              staff_contact_name: field("staff") || null,
-              outcome: field("outcome"),
-              notes: field("notes") || null,
-              next_visit_on: field("next-visit") || null,
-              promote: unclaimed && fields.has("promote"),
-            });
-            break;
-          case "convert": {
-            if (!candidate) return;
-            await client.claim(candidate);
-            const profile = await client.profile(candidate, new AbortController().signal);
-            if (!profile.party_id) throw new Error("The claimed lead is unavailable. Refresh before converting.");
-            location.assign(deal(profile.party_id));
-            break;
-          }
-        }
-      },
+      () => executeLeadAction({ action, client, record, fields, unclaimed }),
       () => {
         setMessage(action === "walk_in" ? "Walk-in logged." : "Lead updated.");
         setAction(undefined);
@@ -148,7 +245,7 @@ export function LeadActions({
         {surface === "profile" &&
           !blocked &&
           (party ? (
-            <a className="v2-btn v2-btn--secondary" href={deal(party)}>
+            <a className="v2-btn v2-btn--secondary" href={dealHref(party)}>
               Convert to deal
             </a>
           ) : (
@@ -157,70 +254,18 @@ export function LeadActions({
         {surface === "profile" && !blocked && button("dnc")}
       </div>
       {action && (
-        <form className="lead-management-form lead-management-card" aria-labelledby={title} onSubmit={submit}>
-          <h3 id={title}>{actionLabels[action]}</h3>
-          {action === "claim" && <p>Claim this prospect as your worked lead?</p>}
-          {action === "convert" && <p>Claim this prospect and open the new deal form?</p>}
-          {action === "dnc" && <p>Place a do-not-contact hold on this lead.</p>}
-          {(action === "decline" || action === "dnc") && (
-            <label>
-              Reason
-              <textarea className="v2-field" name="reason" required />
-            </label>
-          )}
-          {action === "walk_in" && (
-            <>
-              <label>
-                Outcome
-                <select className="v2-field" name="outcome">
-                  {Object.entries(outcomes).map(([value, label]) => (
-                    <option value={value} key={value}>
-                      {label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                Staff contact
-                <input className="v2-field" name="staff" />
-              </label>
-              <label>
-                Notes
-                <textarea className="v2-field" name="notes" />
-              </label>
-              <label>
-                Next visit
-                <input className="v2-field" type="date" name="next-visit" />
-              </label>
-              {unclaimed && (
-                <label className="lead-management-check">
-                  <input type="checkbox" name="promote" /> Claim as a worked lead
-                </label>
-              )}
-            </>
-          )}
-          {error && (
-            <p role="alert" className="v2-field-error">
-              {error}
-            </p>
-          )}
-          <div className="lead-management-actions">
-            <button className="v2-btn v2-btn--primary" disabled={busy} type="submit">
-              {busy ? "Saving…" : action === "walk_in" ? "Save visit" : "Confirm"}
-            </button>
-            <button
-              className="v2-btn v2-btn--quiet"
-              disabled={busy}
-              type="button"
-              onClick={() => {
-                setAction(undefined);
-                setMessage("");
-              }}
-            >
-              Cancel
-            </button>
-          </div>
-        </form>
+        <LeadActionForm
+          action={action}
+          busy={busy}
+          error={error}
+          title={title}
+          unclaimed={unclaimed}
+          onSubmit={submit}
+          onCancel={() => {
+            setAction(undefined);
+            setMessage("");
+          }}
+        />
       )}
       {message && <p role="status">{message}</p>}
     </>

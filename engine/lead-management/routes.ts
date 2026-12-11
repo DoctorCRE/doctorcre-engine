@@ -49,11 +49,9 @@ type PartnerOperation<Result> = (
 	owner: string,
 ) => Promise<Result>;
 
-export const leadManagement = new Hono<WriterEnv>().basePath(
-	"/lead-management",
-);
+export const leadManagement = new Hono<WriterEnv>();
 
-leadManagement.use("*", async (c, next) => {
+leadManagement.use("/lead-management/*", async (c, next) => {
 	c.header("Cache-Control", "private, no-store");
 	if (!c.get("partner"))
 		return refuse(c, new Refusal(403, "AUTHORIZATION_REFUSED"));
@@ -122,19 +120,19 @@ function profileId(c: LeadContext) {
 	return id.data;
 }
 
-leadManagement.get("/categories", (c) => read(c, categories));
-leadManagement.get("/candidates", async (c) => {
+leadManagement.get("/lead-management/categories", (c) => read(c, categories));
+leadManagement.get("/lead-management/candidates", async (c) => {
 	const query = candidateQuery.safeParse(c.req.query());
 	if (!query.success) return c.json({ error: "invalid_query" }, 400);
 	return read(c, (tx) => candidates(tx, query.data));
 });
-leadManagement.get("/profile/:id", (c) => {
+leadManagement.get("/lead-management/profile/:id", (c) => {
 	const id = profileId(c);
 	return read(c, (tx) => leadProfile(tx, id));
 });
 
-leadManagement.get("/sops", (c) => c.json(leadSops));
-leadManagement.get("/sources", (c) =>
+leadManagement.get("/lead-management/sops", (c) => c.json(leadSops));
+leadManagement.get("/lead-management/sources", (c) =>
 	read(c, async (tx) => {
 		const [sources, runs, emailChecks] = await Promise.all([
 			radarSources(tx, false),
@@ -152,7 +150,7 @@ leadManagement.get("/sources", (c) =>
 			sql<{
 				status: string;
 				count: number;
-			}>`select status, count(*)::int from candidate_email_check group by status`.execute(
+			}>`select status, count(*)::int from candidate_email_check group by status limit 20`.execute(
 				tx,
 			),
 		]);
@@ -172,7 +170,7 @@ leadManagement.get("/sources", (c) =>
 	}),
 );
 
-leadManagement.post("/candidates/:id/promote", (c) => {
+leadManagement.post("/lead-management/candidates/:id/promote", (c) => {
 	const id = profileId(c);
 	return write(c, (tx, owner) =>
 		promoteCandidate(tx, { id, owner, stage: "new" }),
@@ -186,7 +184,7 @@ const reasonSchema = z.strictObject({
 		.min(1)
 		.refine((text) => !text.includes("\0")),
 });
-leadManagement.post("/candidates/:id/decline", async (c) => {
+leadManagement.post("/lead-management/candidates/:id/decline", async (c) => {
 	const id = profileId(c);
 	const body = reasonSchema.safeParse(
 		await c.req.json().catch(() => undefined),
@@ -195,7 +193,7 @@ leadManagement.post("/candidates/:id/decline", async (c) => {
 	return write(c, (tx) => declineCandidate(tx, id, body.data.reason));
 });
 
-leadManagement.post("/profile/:id/dnc", async (c) => {
+leadManagement.post("/lead-management/profile/:id/dnc", async (c) => {
 	const id = profileId(c);
 	const body = reasonSchema.safeParse(
 		await c.req.json().catch(() => undefined),
@@ -203,10 +201,13 @@ leadManagement.post("/profile/:id/dnc", async (c) => {
 	if (!body.success) return c.json({ error: "invalid_body" }, 400);
 	return write(c, (tx) => markProfileDnc(tx, id, body.data.reason));
 });
-leadManagement.post("/walk-ins", withBody(walkInSchema, logWalkIn));
+leadManagement.post(
+	"/lead-management/walk-ins",
+	withBody(walkInSchema, logWalkIn),
+);
 
 leadManagement.post(
-	"/imports/costar",
+	"/lead-management/imports/costar",
 	bodyLimit({ maxSize: 2 * 1024 * 1024 }),
 	async (c) => {
 		const csv = await c.req.text();
@@ -222,29 +223,31 @@ leadManagement.post(
 	},
 );
 
-leadManagement.get("/sequences", (c) =>
+leadManagement.get("/lead-management/sequences", (c) =>
 	read(c, async (tx) => ({
 		schema_version: LEAD_CAMPAIGNS_VERSION,
 		sequences: await sequences(tx),
 	})),
 );
 leadManagement.post(
-	"/sequences",
+	"/lead-management/sequences",
 	withBody(sequenceEditSchema, (tx, _owner, input) => editSequence(tx, input)),
 );
 leadManagement.post(
-	"/campaigns/enroll",
+	"/lead-management/campaigns/enroll",
 	withBody(enrollmentSchema, enrollCampaign),
 );
 leadManagement.post(
-	"/campaigns/approve-batch",
+	"/lead-management/campaigns/approve-batch",
 	withBody(approveSchema, approveCampaign),
 );
-leadManagement.get("/outreach/control", (c) =>
+leadManagement.get("/lead-management/outreach/control", (c) =>
 	read(c, async (tx, owner) => ({ control: await outreachControl(tx, owner) })),
 );
 leadManagement.post(
-	"/outreach/control",
+	"/lead-management/outreach/control",
 	withBody(controlSchema, setOutreachControl),
 );
-leadManagement.get("/outreach/queue", (c) => read(c, outreachQueue));
+leadManagement.get("/lead-management/outreach/queue", (c) =>
+	read(c, outreachQueue),
+);

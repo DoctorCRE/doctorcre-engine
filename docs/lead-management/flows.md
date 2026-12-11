@@ -86,7 +86,7 @@ Steps `LM-1`..`LM-18`. Every shared vocabulary, play taxonomy, vertical taxonomy
   - **Corridor Context**: up to 3 recent `next.territory_radar_item` development signals in the same market/corridor (read-only).
   - **Full Chronological Timeline**: merged stream of worked-lead `activity` rows (emails, notes, calls), `lead_outreach_send` rows (queued/sent/replied/bounced), `lead_walkin_log` visits (staff name, outcome, next visit date), and marketing inquiries.
 
-### LM-10 Human Actions: Claim/Promote, Decline & Log Walk-In (`POST /api/engine/lead-management/candidates/:id/*`)
+### LM-10 Human Actions: Claim/Promote, Decline & Log Walk-In (`POST /api/engine/lead-management/candidates/:id/promote`)
 
 - `POST /candidates/:id/promote`: inside one partner-stamped transaction, creates `party` + `party_email` + `party_phone` + `party_role (role='lead', stage='new', owner_user_id=partner, estimated_lease_on, lease_estimate_source)` and updates `candidate.status = 'promoted'`, `promoted_party_id`. Idempotent if already promoted.
 - `POST /candidates/:id/decline`: marks `candidate.status = 'declined'` with required `reason`.
@@ -157,8 +157,8 @@ Steps `LM-1`..`LM-18`. Every shared vocabulary, play taxonomy, vertical taxonomy
 
 ## Access boundaries
 
-| Door | Caller | Reads | Writes |
-| --- | --- | --- | --- |
-| `/jobs/lead-radar/*` | Mac Studio collector (`JOBS_ACCESS_AUD`, `Engine-Job: lead_radar`) | sources, territory config | runs, candidates, candidate signals, email checks, source health |
-| `/jobs/lead-outreach/*` | Mac Studio Outlook outbox (`JOBS_ACCESS_AUD`, `Engine-Job: lead_outreach`, `Engine-For-User`) | due sends, pause state | send receipts, bounce/cancel states |
-| `/api/engine/lead-management/*` | Signed-in partner (`userStamp`) | categories, candidates, profiles, sequences, outreach queue, SOPs, source health | promote, decline, walk-ins, sequence edits, batch enroll/approve, outreach control, CoStar CSV import |
+| Door                            | Caller                                                                                        | Reads                                                                            | Writes                                                                                                |
+| ------------------------------- | --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `/jobs/lead-radar/*`            | Mac Studio collector (`JOBS_ACCESS_AUD`, `Engine-Job: lead_radar`)                            | sources, territory config                                                        | runs, candidates, candidate signals, email checks, source health                                      |
+| `/jobs/lead-outreach/*`         | Mac Studio Outlook outbox (`JOBS_ACCESS_AUD`, `Engine-Job: lead_outreach`, `Engine-For-User`) | due sends, pause state                                                           | send receipts, bounce/cancel states                                                                   |
+| `/api/engine/lead-management/*` | Signed-in partner (`userStamp`)                                                               | categories, candidates, profiles, sequences, outreach queue, SOPs, source health | promote, decline, walk-ins, sequence edits, batch enroll/approve, outreach control, CoStar CSV import |

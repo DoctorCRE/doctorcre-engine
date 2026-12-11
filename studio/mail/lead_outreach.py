@@ -108,7 +108,7 @@ def dispatch(config, door, path, send, sent, press, allowed, at):
     if receipt:
         settle(door, path, {**record, "receipt": receipt})
         return
-    draft = {"to": send["recipient_email"], "cc": config.partner_cc, "subject": send["subject"], "body": send["body"]}
+    draft = {"to": send["recipient_email"], "cc": "", "subject": send["subject"], "body": send["body"]}
     try:
         if not allowed(draft):
             return
