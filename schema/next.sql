@@ -13696,53 +13696,133 @@ begin
 	)
 	insert into lead_sequence_step (sequence_id, step_order, delay_days, subject_template, body_template, offer_label)
 	select seeded.id, touch.step_order, touch.delay_days, touch.subject, touch.body
-		|| E'\n\n{{partner_name}}\n\nIf you prefer no further emails, reply and I will close the loop.', touch.offer
+		|| E'\n\nBest regards,\n{{partner_name}}\n\nIf you prefer no further emails, reply and I will close the loop.', touch.offer
 	from seeded join (values
-		('dental-opto-associates', 1, 0, 'Planning an office in {{city}}', $body$Hi {{first_name}},
+		('dental-opto-associates', 1, 0, '{{city}} market', $body$*Confidential*
 
-If an independent office is on your horizon, I can put together a startup budget that separates rent, build-out, and equipment. Would a short outline for {{city}} help?$body$, 'Startup Budget'),
-		('dental-opto-associates', 2, 7, 'An office build-out question', $body$Hi {{first_name}},
+{{first_name}},
 
-Before comparing asking rents, it helps to price the plumbing, power, and equipment layout each space needs. I can walk through two example layouts so you can compare the total cost.$body$, 'Build-Out Comparison'),
-		('dental-opto-associates', 3, 18, 'An opening timeline for {{city}}', $body$Hi {{first_name}},
+Good to connect with you.
 
-If you have a target opening month, I can work backward through site selection, lease review, and build-out to see when the search should start.$body$, 'Timeline Audit'),
-		('medical-aprn-associates', 1, 0, 'First office options in {{city}}', $body$Hi {{first_name}},
+Our team works with dental and optometry professionals along the Gulf Coast on their real estate plans for startups and independent offices, and we are currently working on a couple of projects in the {{city}} market.
 
-If you are weighing a first office, I can compare a small medical suite and a shared suite on monthly cost and room layout. Would that help you set a budget?$body$, 'Lease Math Review'),
-		('medical-aprn-associates', 2, 8, 'What a medical suite needs', $body$Hi {{first_name}},
+We stand in a fiduciary role and do not charge our clients a fee to help find and negotiate the space or property needed to open a practice.
 
-I can send a short checklist for exam rooms, accessible entrances, and parking. It is useful to have those requirements in hand before a tour.$body$, 'Tour Checklist'),
-		('medical-aprn-associates', 3, 20, 'Working backward from opening day', $body$Hi {{first_name}},
+We do not work for landlords or landowners, only for our clients with their interest as our priority.
 
-If your plans are taking shape, I can map the lease, permitting, and improvement dates against the month you want to open.$body$, 'Timeline Audit'),
-		('practice-owner-expansion', 1, 0, 'Comparing second-office locations', $body$Hi {{first_name}},
+We are glad to help you — just let us know a good time to talk.$body$, 'Confidential Consult'),
+		('dental-opto-associates', 2, 7, 'Re: {{city}} market', $body${{first_name}},
 
-If a second location is on the table for {{practice_name}}, I can compare two {{city}} corridors on drive times, parking, and occupancy costs. Is that a comparison you would use?$body$, 'Corridor Comparison'),
-		('practice-owner-expansion', 2, 7, 'Own or lease the next office', $body$Hi {{first_name}},
+Just floating this back up in case an independent office is on your radar in the next year or two.
 
-I can model the cash needed up front and the five-year occupancy cost for owning versus leasing a second office. A target suite size is enough to start.$body$, 'Own-vs-Lease Model'),
-		('practice-owner-expansion', 3, 21, 'A second-office shortlist', $body$Hi {{first_name}},
+Before comparing asking rents, we are happy to walk through total rent, build-out, and equipment layout math around {{city}} so you know what a first office actually takes.
 
-If you have a preferred area around {{city}}, I can outline the tradeoffs among existing medical suites, conversions, and new construction.$body$, 'Site Shortlist'),
-		('practice-transitions', 1, 0, 'Lease questions before a handoff', $body$Hi {{first_name}},
+No pressure at all — everything stays strictly confidential, and we are glad to talk whenever the timing makes sense.$body$, 'Startup Budget'),
+		('dental-opto-associates', 3, 18, 'Quick check-in', $body${{first_name}},
 
-If a practice handoff is on your horizon, I can help identify which lease dates, assignment terms, and landlord approvals belong on your timeline. Would a short review help?$body$, 'Timeline Audit'),
-		('practice-transitions', 2, 8, 'The property in a practice transition', $body$Hi {{first_name}},
+I do not want to crowd your inbox, so I will leave it here for now.
 
-If the practice and property have separate ownership plans, I can compare the occupancy costs a buyer would see under a lease or a purchase.$body$, 'Own-vs-Lease Model'),
-		('practice-transitions', 3, 22, 'A checklist for the real estate handoff', $body$Hi {{first_name}},
+Whenever you start thinking about a target opening window around {{city}}, feel free to reply anytime and we will gladly map the search and build-out timeline with you.$body$, 'Timeline Audit'),
+		('medical-aprn-associates', 1, 0, '{{city}} market', $body$*Confidential*
 
-I can send a short list of the lease documents and property questions a buyer will likely ask, so you can gather them before discussions begin.$body$, 'Handoff Checklist'),
-		('startup-practices', 1, 0, 'An opening budget for {{practice_name}}', $body$Hi {{first_name}},
+{{first_name}},
 
-If you are setting up a practice in {{city}}, I can help estimate what a first suite will cost before and after you open. Would a simple budget with rent and build-out on separate lines help?$body$, 'Startup Budget'),
-		('startup-practices', 2, 7, 'Comparing build-out terms', $body$Hi {{first_name}},
+Good to connect with you.
 
-A landlord allowance and free rent affect different parts of the opening budget. I can show how both change the cash you need before opening.$body$, 'Lease Math Review'),
-		('startup-practices', 3, 19, 'When to start the site search', $body$Hi {{first_name}},
+Our team works with medical professionals along the Gulf Coast on their real estate plans for startups and first offices, and we are currently active on a couple of projects in the {{city}} market.
 
-With a target opening month, I can estimate when you need to tour, sign a lease, and begin work on the space.$body$, 'Timeline Audit')
+We stand in a fiduciary role and do not charge our clients a fee to help find and negotiate the space or property needed to open a practice.
+
+We do not work for landlords or landowners, only for our clients with their interest as our priority.
+
+Please let me know if you have a few minutes to talk soon — we would be glad to learn about your plans.$body$, 'Confidential Consult'),
+		('medical-aprn-associates', 2, 8, 'Re: {{city}} market', $body${{first_name}},
+
+Just checking back in case launching your own clinic or comparing a first suite is on your horizon.
+
+We are glad to compare small medical suites around {{city}} on monthly occupancy cost, room layout, and parking before you ever step onto a tour.
+
+Everything stays completely confidential — just let us know a good time to talk.$body$, 'Lease Math Review'),
+		('medical-aprn-associates', 3, 20, 'Quick check-in', $body${{first_name}},
+
+I do not want to crowd your inbox, so I will leave it here for now.
+
+If an independent office or first suite ever comes up down the road around {{city}}, reply anytime and we will be glad to help.$body$, 'Timeline Audit'),
+		('practice-owner-expansion', 1, 0, '{{city}} market', $body$*Confidential*
+
+{{first_name}},
+
+Good to connect with you.
+
+Our team works with healthcare practice owners along the Gulf Coast on second locations, relocations, and growth plans, including active projects in the {{city}} market.
+
+We stand in a fiduciary role and do not charge our clients a fee to help find and negotiate the space or property for their next office.
+
+We do not work for landlords or landowners, only for our clients with their interest as our priority.
+
+We are glad to help {{practice_name}} — just let us know a good time to talk.$body$, 'Confidential Consult'),
+		('practice-owner-expansion', 2, 7, 'Re: {{city}} market', $body${{first_name}},
+
+Just floating this back up in case an additional location, renewal, or purchase is on the table for {{practice_name}}.
+
+We can put together a quick side-by-side of owning versus leasing around {{city}} so you can weigh upfront cash and five-year occupancy cost before anything goes public.
+
+Happy to keep it strictly confidential — just let us know whenever it is convenient to talk.$body$, 'Own-vs-Lease Model'),
+		('practice-owner-expansion', 3, 21, 'Quick check-in', $body${{first_name}},
+
+I do not want to crowd your inbox, so I will leave it here for now.
+
+If {{practice_name}} ever looks at another corridor, a renewal, or buying a building around {{city}}, reply anytime and we will be glad to help.$body$, 'Site Shortlist'),
+		('practice-transitions', 1, 0, 'Confidential — {{practice_name}}', $body$*Confidential*
+
+{{first_name}},
+
+Good to connect with you.
+
+Our team works with healthcare practice owners along the Gulf Coast on lease strategy and property planning ahead of a transition, partnership, or exit.
+
+We stand in a fiduciary role and do not charge our clients a fee when representing healthcare practices on their lease or real estate negotiations.
+
+We do not work for landlords or landowners, only for our clients with their interest as our priority.
+
+If a future transition is anywhere on your horizon, we are glad to talk confidentially — just let us know a good time.$body$, 'Confidential Consult'),
+		('practice-transitions', 2, 8, 'Re: Confidential — {{practice_name}}', $body${{first_name}},
+
+Just checking back in case lease assignment terms, renewal options, or real estate ownership structure are coming up ahead of a handoff.
+
+Reviewing those dates well before a buyer or landlord gets involved usually protects the most value and keeps the conversation quiet.
+
+No rush at all — just let us know if you would like a few minutes to talk through your timeline.$body$, 'Timeline Audit'),
+		('practice-transitions', 3, 22, 'Quick check-in', $body${{first_name}},
+
+I do not want to crowd your inbox, so I will leave it here for now.
+
+Whenever you start lining up the lease or property side of a future handoff, feel free to reply anytime and we will be glad to help confidentially.$body$, 'Handoff Checklist'),
+		('startup-practices', 1, 0, '{{city}} market', $body$*Confidential*
+
+{{first_name}},
+
+Good to connect with you.
+
+Our team works with healthcare professionals along the Gulf Coast on locating space and negotiating terms for startups and new practices, including active projects in the {{city}} market.
+
+We stand in a fiduciary role and do not charge our clients a fee to help find and negotiate the space or property needed to open a practice.
+
+We do not work for landlords or landowners, only for our clients with their interest as our priority.
+
+We are glad to help with {{practice_name}} — just let us know a good time to talk.$body$, 'Confidential Consult'),
+		('startup-practices', 2, 7, 'Re: {{city}} market', $body${{first_name}},
+
+Just floating this back up as your plans for {{practice_name}} take shape.
+
+We can separate rent, tenant improvement allowance, and free rent into a clean opening budget for {{city}} so you see the real cash needed before day one.
+
+Everything stays strictly confidential — please let me know if you have a few minutes to talk soon.$body$, 'Startup Budget'),
+		('startup-practices', 3, 19, 'Quick check-in', $body${{first_name}},
+
+I do not want to crowd your inbox, so I will leave it here for now.
+
+If you want to map out when to tour, sign, and build out around {{city}} for your target opening month, reply anytime and we will be glad to help.$body$, 'Timeline Audit')
 	) as touch(slug, step_order, delay_days, subject, body, offer) using (slug);
 	perform set_config('engine.job', previous_job, true), set_config('engine.user_id', previous_user, true);
 end $$;
