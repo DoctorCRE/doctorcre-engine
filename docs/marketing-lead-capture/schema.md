@@ -1,6 +1,6 @@
 # Schema
 
-The base inquiry migration is `schema/add-marketing-inquiries.sql`. Apply `schema/add-marketing-inquiry-views.sql` after the inquiry table exists. Fresh schemas define both in `schema/next.sql`. Constraint names are part of the contract: routes map them to refusals and tests assert them. Every table, column and constraint below is new at the [pin](keep-or-drop.md) unless it says otherwise.
+The base inquiry migration is `schema/add-marketing-inquiries.sql`. Apply `schema/add-marketing-inquiry-views.sql` and `schema/add-marketing-inquiry-timing-buckets.sql` after the inquiry table exists. Fresh schemas include these changes in `schema/next.sql`. Constraint names are part of the contract: routes map them to refusals and tests assert them. Every table, column and constraint below is new at the [pin](keep-or-drop.md) unless it says otherwise.
 
 ## Job
 
@@ -65,7 +65,8 @@ create table marketing_inquiry (
 	phone phone_number,
 	practice_name text check (practice_name ~ '^\S(.*\S)?$' and length(practice_name) <= 120),
 	city text check (city ~ '^\S(.*\S)?$' and length(city) <= 80),
-	timing text check (timing in ('within_12_months', 'one_to_three_years', 'over_three_years', 'not_sure')),
+	timing text check (timing in ('within_12_months', 'twelve_to_24_months', 'twenty_four_to_48_months',
+		'over_48_months', 'not_sure', 'one_to_three_years', 'over_three_years')),
 	note text check (note ~ '\S' and length(note) <= 2000),
 	outcome text not null check (outcome in ('new_lead', 'known_contact', 'needs_review')),
 	party_id uuid references party,

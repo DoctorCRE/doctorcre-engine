@@ -14,9 +14,12 @@ const platformLabels: Record<string, string> = {
 };
 const timingLabels = {
   within_12_months: "Within 12 months",
+  twelve_to_24_months: "12–24 months",
+  twenty_four_to_48_months: "24–48 months",
+  over_48_months: "More than 48 months",
+  not_sure: "Not sure",
   one_to_three_years: "1–3 years",
   over_three_years: "More than 3 years",
-  not_sure: "Not sure",
 } as const;
 
 type Timing = keyof typeof timingLabels;
@@ -117,16 +120,8 @@ function parseUnseenInquiries(value: unknown): { inquiries: Inquiry[] } {
   return { inquiries };
 }
 
-function asTiming(value: unknown): Timing | null | undefined | false {
-  if (value === undefined || value === null) return value;
-  if (
-    value === "within_12_months" ||
-    value === "one_to_three_years" ||
-    value === "over_three_years" ||
-    value === "not_sure"
-  )
-    return value;
-  return false;
+function isTiming(value: unknown): value is Timing {
+  return typeof value === "string" && Object.hasOwn(timingLabels, value);
 }
 
 function parseDetailInquiry(value: unknown): DetailInquiry | undefined {
@@ -138,8 +133,8 @@ function parseDetailInquiry(value: unknown): DetailInquiry | undefined {
   const ad_name = asNullableString(value.source.ad_name);
   const post_name = asNullableString(value.source.post_name);
   if (ad_id === undefined || ad_name === undefined || post_name === undefined) return undefined;
-  const timing = asTiming(value.timing);
-  if (timing === false) return undefined;
+  const timing = value.timing;
+  if (timing !== undefined && timing !== null && !isTiming(timing)) return undefined;
   const email = asOptionalString(value.email);
   const phone = asOptionalString(value.phone);
   const practice_name = asOptionalString(value.practice_name);

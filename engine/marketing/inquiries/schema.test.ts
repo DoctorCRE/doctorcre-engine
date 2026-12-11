@@ -94,6 +94,36 @@ test(
 );
 
 test(
+	"inquiry timing accepts the current buckets and legacy values",
+	transaction(async () => {
+		const timings = [
+			"within_12_months",
+			"twelve_to_24_months",
+			"twenty_four_to_48_months",
+			"over_48_months",
+			"not_sure",
+			"one_to_three_years",
+			"over_three_years",
+		];
+		const insert = (values: string[]) =>
+			db.query(
+				`insert into marketing_inquiry (id, link_code, post_id, offer, name, email, outcome, timing)
+			select gen_random_uuid(), $1, $2, $3, 'Example Prospect', 'prospect@example.test', 'needs_review', timing
+			from unnest($4::text[]) as value(timing) returning timing`,
+				[code, post, offer, values],
+			);
+		assert.deepEqual(
+			(await insert(timings)).rows.map(({ timing }) => timing).sort(),
+			timings.sort(),
+		);
+		await assert.rejects(insert(["soon"]), {
+			code: "23514",
+			constraint: "marketing_inquiry_timing_check",
+		});
+	}),
+);
+
+test(
 	"SMS consent requires a complete audit record only when opted in",
 	transaction(async () => {
 		const proof = ["2027-01-12T15:04:00Z", `/inquire/${code}`, "v1"];
@@ -285,6 +315,9 @@ test("the inquiry migrations match the fresh catalog and a repeat changes nothin
 	const conversion = await readSchema("add-marketing-inquiry-conversion.sql");
 	const offers = await readSchema("add-marketing-inquiry-offers.sql");
 	const views = await readSchema("add-marketing-inquiry-views.sql");
+	const timingBuckets = await readSchema(
+		"add-marketing-inquiry-timing-buckets.sql",
+	);
 	const catalog = async () =>
 		(
 			await migrated.query(`
@@ -329,9 +362,10 @@ test("the inquiry migrations match the fresh catalog and a repeat changes nothin
 		await migrated.query(migration);
 		await seed(migrated);
 		await migrated.query(
-			`insert into marketing_inquiry (id, link_code, post_id, offer, name, email, outcome)
-			values ($1, $2, $3, $4, 'Example Prospect', 'prospect@example.test', 'needs_review')`,
-			[id(5), code, post, offer],
+			`insert into marketing_inquiry (id, link_code, post_id, offer, name, email, outcome, timing)
+			values ($1, $3, $4, $5, 'Example Prospect', 'prospect@example.test', 'needs_review', 'one_to_three_years'),
+				($2, $3, $4, $5, 'Example Prospect', 'prospect@example.test', 'needs_review', 'over_three_years')`,
+			[id(5), id(6), code, post, offer],
 		);
 		await migrated.query(conversion);
 		// A later migration redefines marketing_week.
@@ -345,7 +379,14 @@ test("the inquiry migrations match the fresh catalog and a repeat changes nothin
 		`);
 		await migrated.query(views);
 		await migrated.query(views);
+		await migrated.query(timingBuckets);
+		await migrated.query(timingBuckets);
 		assert.deepEqual(await catalog(), fresh);
+		assert.deepEqual(
+			(await migrated.query("select timing from marketing_inquiry order by id"))
+				.rows,
+			[{ timing: "one_to_three_years" }, { timing: "over_three_years" }],
+		);
 		assert.deepEqual(
 			(
 				await migrated.query(

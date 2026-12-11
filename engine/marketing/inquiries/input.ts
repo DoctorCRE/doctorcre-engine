@@ -7,8 +7,9 @@ const phoneShape = /^\+(1[2-9][0-9]{2}[2-9][0-9]{6}|[2-9][0-9]{6,14})$/;
 
 export const leaseTimings = {
 	within_12_months: "Within 12 months",
-	one_to_three_years: "1–3 years",
-	over_three_years: "More than 3 years",
+	twelve_to_24_months: "12–24 months",
+	twenty_four_to_48_months: "24–48 months",
+	over_48_months: "More than 48 months",
 	not_sure: "Not sure",
 } as const;
 

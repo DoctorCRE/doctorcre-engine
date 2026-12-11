@@ -13,6 +13,8 @@ Wire shapes for every route and binding this drawing adds or changes. Tests asse
 | `INQUIRY_FORM_SECRET`                                    | `wrangler.jsonc` `secrets.required`            | Worker secret, 32 random bytes                                                     | Seals the form cookie and keys the IP digest.              |
 | `MARKETING_INQUIRY_ORIGIN`                               | `wrangler.jsonc` & `app/wrangler.jsonc` vars   | Engine & App var (`https://go.doctorcre.com` / `https://go-staging.doctorcre.com`) | Dedicated inquiry host; offer links are minted on it (Q1). |
 | `MARKETING_INQUIRY_BROKERAGE`                            | Engine var, optional                           | Brokerage name                                                                     | Heads the hub, form and thanks pages when set.             |
+| `MARKETING_BROKERAGE_URL`                                | Engine binding, optional                       | Absolute HTTPS URL of the brokerage website                                        | Identifies the brokerage in structured data.               |
+| `MARKETING_BROKERAGE_AREAS`                              | Engine binding, optional                       | Comma-separated service areas                                                      | Sets `areaServed` in structured data.                      |
 | `MARKETING_INQUIRY_ADVISOR`                              | Engine var, optional                           | Advisor line                                                                       | Shown under the brokerage; never without it.               |
 | `MARKETING_INQUIRY_DISCLOSURE`                           | Engine var, optional                           | Brokerage disclosure                                                               | Above **Send**, and in the thanks and hub footers.         |
 | `MARKETING_HUB_INTRO`                                    | Engine secret, optional                        | Hub positioning sentence                                                           | Shown below the hub heading.                               |
@@ -67,7 +69,7 @@ The public notice uses the configured brokerage header and disclosure. It explai
 
 ## Public page metadata
 
-The hub, inquiry forms and thanks pages include a title, description and Open Graph metadata. Branding prefixes the hub title and offer titles when a brokerage name is configured. The hub description uses the configured introduction or neutral fallback. Offer descriptions match the public ask, including instant download copy for the checklist. A valid sharing image adds `og:image`. A configured brokerage adds a `RealEstateAgent` JSON-LD record with the same description. On the hub, a valid HTTPS `MARKETING_INQUIRY_ORIGIN` also supplies the record's `url` and its `@id` with `/#brokerage` appended.
+The hub, inquiry forms, thanks pages and privacy notice include a title, description and Open Graph metadata. Branding prefixes their titles when a brokerage name is configured. The hub description uses the configured introduction or neutral fallback. Offer descriptions match the public ask, including instant download copy for the checklist. A valid sharing image adds `og:image`. A configured brokerage adds a `RealEstateAgent` JSON-LD record with the same description. The record uses the valid HTTPS brokerage URL when configured and falls back to the valid HTTPS inquiry origin. Its `@id` uses that URL's origin with `/#brokerage` appended. Service areas are trimmed and shared as `areaServed` when the list contains a non-empty entry.
 
 ## GET /inquire/:code (MI-4)
 
@@ -120,7 +122,7 @@ Success: `303 Location: /inquire/<code>/thanks`, clearing the form cookie. A rep
 
 ## GET /inquire/:code/thanks (MI-7)
 
-`200` page: the brokerage header when configured, the offer label and "Thanks. Your advisor will be in touch." and, when `MARKETING_INQUIRY_DISCLOSURE` is set, the brokerage disclosure line. The checklist thanks page shows the PDF download link and says an advisor will follow up by email when the hosted PDF URL is configured. It holds no submitted value. Unknown or offer-less code: `404` plain page.
+The `200` page shows the brokerage header and disclosure when configured, the offer label, and a thank-you. The checklist thanks page shows the PDF download and email follow-up message when the hosted PDF URL is configured. It offers a lease timeline audit when `MARKETING_HUB_LINKS` includes an active audit offer link. The page omits submitted values. An unknown or offer-less code returns a `404` plain page.
 
 ## Partner routes (MI-8, MI-10)
 

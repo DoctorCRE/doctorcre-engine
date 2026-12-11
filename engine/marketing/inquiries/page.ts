@@ -27,6 +27,8 @@ export type InquiryBindings = PushConfigBindings &
 		INQUIRY_SUBMIT_LIMIT: Pick<RateLimit, "limit">;
 		MARKETING_INQUIRY_DISCLOSURE?: string | undefined;
 		MARKETING_INQUIRY_BROKERAGE?: string | undefined;
+		MARKETING_BROKERAGE_URL?: string | undefined;
+		MARKETING_BROKERAGE_AREAS?: string | undefined;
 		MARKETING_INQUIRY_ADVISOR?: string | undefined;
 		MARKETING_INQUIRY_CONTACT?: string | undefined;
 		MARKETING_ADVISOR_NOTE?: string | undefined;
@@ -146,11 +148,19 @@ function httpsUrl(value: string | undefined) {
 
 function pageBranding(env: InquiryBindings) {
 	const brokerage = configured(env.MARKETING_INQUIRY_BROKERAGE);
+	const brokerageUrl = httpsUrl(env.MARKETING_BROKERAGE_URL);
+	const areas = (env.MARKETING_BROKERAGE_AREAS ?? "")
+		.split(",")
+		.map((area) => area.trim())
+		.filter(Boolean);
 	const advisor = brokerage
 		? configured(env.MARKETING_INQUIRY_ADVISOR)
 		: undefined;
 	return {
 		brokerage,
+		brokerageUrl,
+		areas,
+		origin: httpsUrl(env.MARKETING_INQUIRY_ORIGIN)?.origin,
 		advisor,
 		note: advisor ? configured(env.MARKETING_ADVISOR_NOTE) : undefined,
 		photo: advisor ? httpsUrl(env.MARKETING_ADVISOR_PHOTO_URL) : undefined,
@@ -185,28 +195,29 @@ function disclosureFooter(env: InquiryBindings, link?: Markup) {
 type PublicHead = {
 	branding: Branding;
 	description: string;
-	hub?: { origin: string };
+	hub?: true;
 };
 
 function documentHead(title: string, head: PublicHead | undefined) {
 	if (!head) return html`<title>${title}</title>`;
 	const {
-		branding: { brokerage, ogImage },
+		branding: { brokerage, brokerageUrl, areas, origin, ogImage },
 		description,
 		hub,
 	} = head;
 	const brandedTitle = brokerage
 		? `${brokerage} · ${hub ? "Healthcare Real Estate Resource Hub" : title}`
 		: title;
-	const origin = httpsUrl(hub?.origin)?.origin;
+	const brokerageOrigin = brokerageUrl?.origin ?? origin;
 	const structured = brokerage
 		? JSON.stringify({
 				"@context": "https://schema.org",
 				"@type": "RealEstateAgent",
 				name: brokerage,
 				description,
-				url: origin,
-				"@id": origin ? `${origin}/#brokerage` : undefined,
+				url: brokerageUrl?.href ?? origin,
+				"@id": brokerageOrigin ? `${brokerageOrigin}/#brokerage` : undefined,
+				areaServed: areas.length ? areas : undefined,
 			}).replaceAll("<", "\\u003c")
 		: undefined;
 	// Script elements treat their contents as raw text, including JSON-LD.
@@ -424,10 +435,17 @@ export async function showForm(
 
 export async function showThanks(env: InquiryBindings, code: string) {
 	if (!env.DATABASE) return plainPage(503, pageText.unavailableNow);
-	const offer = await readOffer(env.DATABASE.connectionString, code);
+	const { connectionString } = env.DATABASE;
+	const offer = await readOffer(connectionString, code);
 	if (!offer) return plainPage(404, pageText.notAvailable);
-	const download =
-		isChecklist(offer.slug) && httpsUrl(env.MARKETING_CHECKLIST_URL);
+	const checklist = isChecklist(offer.slug);
+	const download = checklist && httpsUrl(env.MARKETING_CHECKLIST_URL);
+	const timelineCode = checklist
+		? await readTimelineCode(connectionString, env.MARKETING_HUB_LINKS)
+		: undefined;
+	const bridge = timelineCode
+		? html`<p class="thanks-next">Want your renewal dates mapped? <a href="/inquire/${timelineCode}">Request a Lease timeline audit</a>.</p>`
+		: "";
 	const branding = pageBranding(env);
 	const next = download
 		? html`<a class="primary" href="${download.href}" target="_blank" rel="noopener noreferrer">Download the checklist (PDF)</a><p>Your advisor will also follow up by email.</p>`
@@ -435,7 +453,7 @@ export async function showThanks(env: InquiryBindings, code: string) {
 	return page(
 		200,
 		offer.label,
-		html`${brokerageHeader(branding)}<h1>${offer.label}</h1>${next}${disclosureFooter(env)}`,
+		html`${brokerageHeader(branding)}<h1>${offer.label}</h1>${next}${bridge}${disclosureFooter(env)}`,
 		{ head: { branding, description: offerAsk(offer, Boolean(download)) } },
 	);
 }
@@ -481,6 +499,20 @@ function readHubOffers(connectionString: string, codes: string[]) {
 			.where("o.active", "=", true)
 			.limit(codes.length)
 			.execute(),
+	);
+}
+
+async function readTimelineCode(
+	connectionString: string,
+	links: string | undefined,
+) {
+	const codes = hubCodes(links);
+	if (!codes.length) return;
+	const offers = await readHubOffers(connectionString, codes);
+	return codes.find((code) =>
+		offers.some(
+			(offer) => offer.code === code && offer.slug === "lease_timeline_audit",
+		),
 	);
 }
 
@@ -537,7 +569,7 @@ export async function showHub(
 			head: {
 				branding,
 				description: intro ?? pageText.hubDescription,
-				hub: { origin: env.MARKETING_INQUIRY_ORIGIN },
+				hub: true,
 			},
 		},
 	);
