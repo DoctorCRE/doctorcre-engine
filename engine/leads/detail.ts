@@ -369,11 +369,16 @@ function readLeadNotes(db: Transaction<NextDB>, partyId: string) {
 				),
 			),
 		)
+		.leftJoin("app_user as author_user", "author_user.id", "author.id")
 		.select([
 			"a.id",
 			"a.summary",
 			"a.happened_at as occurred_at",
-			"author.name as author_name",
+			sql<
+				string | null
+			>`case when author_user.is_account_partner and author_user.slug in ('joe', 'dell')
+				and lower(split_part(btrim(author.name), ' ', 1)) = author_user.slug
+				then initcap(author_user.slug) else author.name end`.as("author_name"),
 		])
 		.where("link.party_id", "=", partyId)
 		.where("a.kind", "=", "note")

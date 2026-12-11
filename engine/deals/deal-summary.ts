@@ -48,8 +48,14 @@ const NOTE_MAX = 100;
 const DIGEST_MAX = 200;
 const QUIET = "No recent activity";
 
-const clip = (text: string, max: number) =>
-	text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`;
+const clip = (text: string, max: number) => {
+	if (text.length <= max) return text;
+	const head = text.slice(0, max - 1);
+	const words = /^\s/.test(text.slice(head.length))
+		? head
+		: head.replace(/\s+\S*$/, "");
+	return `${(words || head).replace(/[\s,;:.·–—-]+$/, "")}…`;
+};
 
 const plural = (total: number, noun: string) =>
 	`${total} ${noun}${total === 1 ? "" : "s"}`;

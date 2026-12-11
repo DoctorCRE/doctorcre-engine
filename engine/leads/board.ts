@@ -206,7 +206,9 @@ export function nextLeadBoardRows(partyId?: RawBuilder<unknown>) {
 				s.label as stage_label, array_position(${STAGE_ORDER}::text[], r.stage) as stage_sort,
 				r.lane, r.segment, r.estimated_lease_on as est_lease_event,
 				r.lease_estimate_confidence as event_confidence,
-				u.slug as owner, owner.name as owner_label,
+				u.slug as owner, case when u.is_account_partner and u.slug in ('joe', 'dell')
+					and lower(split_part(btrim(owner.name), ' ', 1)) = u.slug
+					then initcap(u.slug) else owner.name end as owner_label,
 				attention.party_id is not null as new_from_email,
 				latest.inquiry, unseen.party_id is not null as new_inquiry,
 				versions.base_version,
