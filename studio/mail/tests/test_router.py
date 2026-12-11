@@ -1,7 +1,10 @@
+import subprocess
 import unittest
+from unittest.mock import patch
 
 from studio.mail.engine import Reply
-from studio.mail.router import PROMPT, proposed_writes, route, thread_predecessor
+from studio.mail.router import PROMPT, classify, proposed_writes, route, thread_predecessor
+from studio.mail.state import key
 
 from test_runtime import ACCOUNT, CONFIG, DEAL, DRAFT, Engine, NOW, PARTNER, SENDER
 
@@ -32,8 +35,10 @@ STEP_ROW = {"kind": "next_step", "evidence": BODY, "confidence": .9, "what": "Se
 REPLY_ROW = {"kind": "reply_draft", "evidence": BODY, "confidence": .9, "body": "I will send it today."}
 
 
-def writes(mail, deals=None, steps=(), proposals=(STEP_ROW, REPLY_ROW), reconciliations=(), todo_results=()):
-    output = {"proposals": list(proposals), "reconciliations": list(reconciliations), "todo_results": list(todo_results)}
+def writes(mail, deals=None, steps=(), proposals=(STEP_ROW, REPLY_ROW), reconciliations=(), todo_results=(),
+           contact_updates=()):
+    output = {"proposals": list(proposals), "reconciliations": list(reconciliations), "todo_results": list(todo_results),
+              "contact_updates": list(contact_updates)}
     return list(proposed_writes(CONFIG, mail, deals or {}, TODAY, output, open_steps=list(steps)))
 
 
@@ -220,6 +225,82 @@ class WorkflowResultTests(unittest.TestCase):
                 self.assertTrue(route(CONFIG, {}, lambda: None, door,
                                       lambda *_: {"proposals": [], "todo_results": [TODO_ROW]}, NOW))
                 self.assertEqual([path for _, path, _ in door.calls][1:], expected)
+
+
+CONTACT_PATH = f"/jobs/parties/{CLIENT}/contact-enrichment"
+CONTACT_PHONE = "(202) 555-0101"
+CONTACT_ROW = {"party_id": CLIENT, "email": SENDER.upper(), "phone": CONTACT_PHONE, "phone_label": "mobile",
+               "evidence": CONTACT_PHONE, "confidence": .85}
+
+
+class ContactEnrichmentTests(unittest.TestCase):
+    def setUp(self):
+        self.deals = owned(parties=[CLIENT])
+        self.participant = {"party_id": CLIENT, "name": "Example Contact", "emails": [], "phones": []}
+        self.deals[DEAL]["participants"] = [self.participant]
+
+    def test_classification_defaults_contact_updates_and_accepts_structured_results(self):
+        with patch("studio.mail.router.subprocess.run") as call:
+            call.return_value = subprocess.CompletedProcess([], 0, '{"structured_output":{"proposals":[]}}')
+            self.assertEqual(classify("example-cli", "example-model", email(), [], [], TODAY)["contact_updates"], [])
+            self.assertIn('"contact_updates"', call.call_args.args[0][call.call_args.args[0].index("--json-schema") + 1])
+            call.return_value = subprocess.CompletedProcess([], 0, '{"structured_output":{"proposals":[], '
+                                                                   '"contact_updates":[{"party_id":"example"}]}}')
+            self.assertEqual(classify("example-cli", "example-model", email(), [], [], TODAY)["contact_updates"],
+                             [{"party_id": "example"}])
+
+    def test_contact_extraction_keeps_new_values_and_uses_a_deterministic_key(self):
+        mail = email(deal=DEAL, body=f"Direct: {CONTACT_PHONE}")
+        [(path, request)] = writes(mail, self.deals, proposals=[], contact_updates=[CONTACT_ROW])
+        self.assertEqual(path, CONTACT_PATH)
+        self.assertEqual(request, {"idempotency_key": key("studio-mail-router", DRAFT, "contact-enrichment",
+                                                         CLIENT, SENDER, CONTACT_PHONE),
+                                   "activity_id": DRAFT, "email": SENDER, "phone": CONTACT_PHONE, "phone_label": "mobile"})
+        self.participant["phones"] = ["+12025550101"]
+        [(path, request)] = writes(email(deal=DEAL), self.deals, proposals=[], contact_updates=[CONTACT_ROW])
+        self.assertEqual(path, CONTACT_PATH)
+        self.assertEqual(request, {"idempotency_key": key("studio-mail-router", DRAFT, "contact-enrichment",
+                                                         CLIENT, SENDER, ""),
+                                   "activity_id": DRAFT, "email": SENDER})
+        self.participant["emails"] = [SENDER]
+        self.assertEqual(writes(mail, self.deals, proposals=[], contact_updates=[CONTACT_ROW]), [])
+
+    def test_contact_extraction_filters_unrelated_unsupported_and_internal_candidates(self):
+        mail = email(deal=DEAL, body=f"{CONTACT_PHONE} staff@internal.example.org no-reply+alerts@example.net",
+                     cc=("colleague@internal.example.org",))
+        mail["recipients"][-1]["internal"] = True
+        phone_row = {**CONTACT_ROW, "email": None}
+        for fields in ({"party_id": COMPANY}, {"confidence": .849}, {"confidence": 1.01},
+                       {"evidence": "Invented evidence"}):
+            with self.subTest(fields=fields):
+                self.assertEqual(writes(mail, self.deals, proposals=[], contact_updates=[{**phone_row, **fields}]), [])
+        for address in ("no-reply+alerts@example.net", "staff@internal.example.org", ACCOUNT):
+            self.assertEqual(writes(mail, self.deals, proposals=[], contact_updates=[
+                {**CONTACT_ROW, "phone": None, "email": address}]), [])
+        internal_sender = email(deal=DEAL, sender={"address": ACCOUNT, "internal": False})
+        self.assertEqual(writes(internal_sender, self.deals, proposals=[], contact_updates=[
+            {**CONTACT_ROW, "email": ACCOUNT, "evidence": "Invented evidence"}]), [])
+        self.assertEqual(writes({**mail, "several_deals": True}, self.deals, proposals=[],
+                                contact_updates=[CONTACT_ROW]), [])
+        self.assertEqual(writes({**mail, "deal_id": None}, self.deals, proposals=[], contact_updates=[CONTACT_ROW]), [])
+
+    def test_contacts_post_only_after_confirmed_filing_and_a_pending_plan_can_resume(self):
+        queue = "/jobs/router-queue?days=3&limit=200"
+        for filing in (Reply(200, {"about": [{"deal_id": DEAL}]}), Reply(200, {"about": []}), Reply(409), Reply(503)):
+            with self.subTest(filing=filing):
+                mail = {**email(), "mailbox_user": CONFIG.owner}
+                door = Engine(**{queue: {"emails": [mail], "open_deals": list(self.deals.values())},
+                                 ABOUT_PATH: lambda _: filing, CONTACT_PATH: {}})
+                state = {}
+                model = lambda *_: {"proposals": [FILE_ROW], "contact_updates": [{**CONTACT_ROW, "phone": None}]}
+                self.assertEqual(route(CONFIG, state, lambda: None, door, model, NOW), not filing.retry)
+                expected = [queue, ABOUT_PATH, CONTACT_PATH] if filing.body.get("about") else [queue, ABOUT_PATH]
+                self.assertEqual([path for _, path, _ in door.calls], expected)
+                if filing.retry:
+                    mail["about"] = [{"deal_id": DEAL}]
+                    self.assertTrue(route(CONFIG, state, lambda: None, door,
+                                          lambda *_: self.fail("The contact plan was already classified"), NOW))
+                    self.assertEqual([path for _, path, _ in door.calls], [*expected, queue, CONTACT_PATH])
 
 
 class ReconciliationTests(unittest.TestCase):
