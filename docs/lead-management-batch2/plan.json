@@ -1,0 +1,168 @@
+{
+  "base": "d59fd577a842e1039567d063ef69f018afec8aa7",
+  "slices": [
+    {
+      "title": "Shared Batch 2 contracts, CSV parsers and database migration",
+      "lane": "engine-core",
+      "steps": [
+        "LM-1",
+        "LM-2"
+      ],
+      "files": [
+        "shared/lead-management.ts",
+        "shared/lead-management-wire.ts",
+        "shared/csv.ts",
+        "shared/costar-csv.ts",
+        "shared/fl-doh-csv.ts",
+        "shared/home.ts",
+        "schema/add-lead-management-batch2.sql",
+        "schema/next.sql",
+        "engine/next-database.d.ts",
+        "engine/lead-management/schema.test.ts",
+        "engine/lead-management/shared-parsers.test.ts",
+        "docs/database/tables/next.candidate.md",
+        "docs/database/tables/next.lead_sequence_enrollment.md",
+        "docs/database/tables/next.lead_radar_source.md"
+      ],
+      "depends_on": []
+    },
+    {
+      "title": "Engine capture doors, contact enrichment, verifier mode, one CoStar parser and indexed reservoir reads",
+      "lane": "engine-core",
+      "steps": [
+        "LM-5",
+        "LM-6",
+        "LM-8",
+        "LM-9",
+        "LM-14",
+        "LM-15"
+      ],
+      "files": [
+        "engine/lead-management/classify.ts",
+        "engine/lead-management/classify.test.ts",
+        "engine/lead-management/ingest.ts",
+        "engine/lead-management/ingest.test.ts",
+        "engine/lead-management/hub.ts",
+        "engine/lead-management/hub.test.ts",
+        "engine/lead-management/profile.ts",
+        "engine/lead-management/enrich.ts",
+        "engine/lead-management/enrich.test.ts",
+        "engine/lead-management/jobs.ts",
+        "engine/lead-management/campaigns.ts",
+        "engine/lead-management/routes.ts",
+        "engine/lead-management/routes.test.ts"
+      ],
+      "depends_on": [
+        "Shared Batch 2 contracts, CSV parsers and database migration"
+      ]
+    },
+    {
+      "title": "Engine partner holds, send-window race fix, scorecard, Ask Doc reservoir search and Home warm replies",
+      "lane": "engine-core",
+      "steps": [
+        "LM-10",
+        "LM-11",
+        "LM-12",
+        "LM-13",
+        "LM-16"
+      ],
+      "files": [
+        "engine/lead-management/campaigns.ts",
+        "engine/lead-management/campaigns.test.ts",
+        "engine/lead-management/scorecard.ts",
+        "engine/lead-management/scorecard.test.ts",
+        "engine/lead-management/doc-tool.ts",
+        "engine/lead-management/doc-tool.test.ts",
+        "engine/lead-management/warm-replies.ts",
+        "engine/lead-management/warm-replies.test.ts",
+        "engine/lead-management/hub.ts",
+        "engine/lead-management/profile.ts",
+        "engine/lead-management/routes.ts",
+        "engine/lead-management/routes.test.ts",
+        "engine/doc-tools.ts",
+        "engine/home-inbox.ts",
+        "engine/home-inbox.test.ts",
+        "docs/decisions.md"
+      ],
+      "depends_on": [
+        "Engine capture doors, contact enrichment, verifier mode, one CoStar parser and indexed reservoir reads"
+      ]
+    },
+    {
+      "title": "Studio PECOS, Sunbiz and Florida licensure capture, NPPES websites, contact enrichment, verifier upgrade and daily schedule",
+      "lane": "studio-collectors",
+      "steps": [
+        "LM-3",
+        "LM-4",
+        "LM-5",
+        "LM-7",
+        "LM-8",
+        "LM-9",
+        "LM-14",
+        "LM-17"
+      ],
+      "files": [
+        "studio/lead-radar/pecos.ts",
+        "studio/lead-radar/sunbiz.ts",
+        "studio/lead-radar/enrich-contact.ts",
+        "studio/lead-radar/nppes.ts",
+        "studio/lead-radar/costar-csv.ts",
+        "studio/lead-radar/verify-email.ts",
+        "studio/lead-radar/engine-client.ts",
+        "studio/lead-radar/runtime.ts",
+        "studio/lead-radar/collector.test.ts",
+        "studio/lead-radar/batch2-collectors.test.ts",
+        "studio/lead-radar/launchd/com.doctorcre.lead-radar-daily.plist",
+        "studio/lead-radar/README.md",
+        "engine/lead-management/studio-collector.test.ts",
+        "package.json",
+        "package-lock.json"
+      ],
+      "depends_on": [
+        "Shared Batch 2 contracts, CSV parsers and database migration"
+      ]
+    },
+    {
+      "title": "Second partner Studio outbox setup guide",
+      "lane": "studio-collectors",
+      "steps": [
+        "LM-17"
+      ],
+      "files": [
+        "studio/mail/README.md"
+      ],
+      "depends_on": []
+    },
+    {
+      "title": "Leads Sources and Campaigns additions, partner hold badges and Home warm reply card",
+      "lane": "app-ui",
+      "steps": [
+        "LM-18",
+        "LM-19",
+        "LM-20",
+        "LM-21"
+      ],
+      "files": [
+        "app/src/ui/lead-management/client.ts",
+        "app/src/ui/lead-management/radar-view.tsx",
+        "app/src/ui/lead-management/campaigns-view.tsx",
+        "app/src/ui/lead-management/scorecard-view.tsx",
+        "app/src/ui/lead-management/tiles-view.tsx",
+        "app/src/ui/lead-management/profile-view.tsx",
+        "app/src/ui/lead-management/lead-management.test.ts",
+        "app/css/lead-management.css",
+        "app/src/ui/home/dashboard-read.ts",
+        "app/src/ui/home/move-queue.ts",
+        "app/src/ui/home/inbox.tsx",
+        "app/src/ui/home/home.tsx",
+        "app/src/ui/home/warm-replies.test.ts",
+        "app/css/home-today.css",
+        "docs/screens/leads.md",
+        "docs/screens/home-inbox.md"
+      ],
+      "depends_on": [
+        "Shared Batch 2 contracts, CSV parsers and database migration"
+      ]
+    }
+  ]
+}

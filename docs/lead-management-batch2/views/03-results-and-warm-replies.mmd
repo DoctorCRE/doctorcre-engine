@@ -1,0 +1,33 @@
+%%{init: {"layout": "elk", "flowchart": {"htmlLabels": false}}}%%
+flowchart TD
+	accTitle: Results, warm replies and Ask Doc
+	sent(["Outreach emails go out week after week"])
+	count["Sends, replies, bounces, promotions and new deals counted per touch"]
+	scorecard(["Campaigns scorecard shows which play, touch and county turn emails into deals"])
+	positive{{"Was it a positive human reply?"}}
+	warm["Doctor moves to Engaged and shows as a warm reply on Home Today"]
+	followed{{"Has the partner logged a call, email or note?"}}
+	gone(["Card leaves Home"])
+	stays(["Card stays for up to thirty days"])
+	ask(["Partner asks Doc how many dental associates are in a county"])
+	answer(["Doc answers with the count and up to twenty-five linked profiles, never an email or phone"])
+
+	sent --> count
+	count --> scorecard
+	count --> positive
+	positive -->|"Yes"| warm
+	warm --> followed
+	followed -->|"Yes"| gone
+	followed -.->|"Not yet"| stays
+	ask --> answer
+
+	class sent,scorecard,gone,stays,ask,answer terminal
+	class count stage
+	class warm step
+	class positive,followed gate
+
+	classDef stage fill:#dcebf8,stroke:#315675,color:#172939
+	classDef step fill:#edf3f8,stroke:#597187,color:#172939
+	classDef worker fill:#d7f0e8,stroke:#357369,color:#172939
+	classDef gate fill:#fff0c9,stroke:#89641f,color:#172939
+	classDef terminal fill:#f0f0f0,stroke:#666666,color:#172939
