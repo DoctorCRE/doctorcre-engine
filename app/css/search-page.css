@@ -76,7 +76,7 @@
 .search-results { min-inline-size: 0; min-block-size: 0; padding: 2px var(--space-3) var(--space-4); overflow: auto; overscroll-behavior: contain; scroll-padding-block: var(--space-6) var(--space-2); }
 .search-results:empty { display: none; }
 .search-results ul { margin: 0; padding: 0; list-style: none; }
-.search-results > section + section { margin-block-start: var(--space-5); }
+.search-results > section + section { margin-block-start: var(--space-4); }
 .search-group-title {
   position: sticky;
   inset-block-start: 0;

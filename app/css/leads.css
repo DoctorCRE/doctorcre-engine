@@ -115,6 +115,7 @@
 .lead-card [data-claim] { min-block-size: var(--touch); padding-inline: var(--space-2); }
 .lead-owner { display: inline-flex; align-items: center; }
 .lead-unclaimed { background: none; color: var(--fg-2); outline: 1px dashed var(--ring); outline-offset: -2px; }
+:root:not([data-theme="light"]) .lead-unclaimed { outline-color: var(--fg-2); }
 .lead-source { overflow: hidden; margin-block-start: var(--space-1); color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); white-space: nowrap; text-overflow: ellipsis; }
 .lead-card .lead-source { margin-block-start: var(--space-2); }
 /* Every card ends on one row: the source, then the owner's initial, Unclaimed or Claim at its end, as a Deals card

@@ -597,14 +597,17 @@ body.workspace-open #appLayout > #appSheet:has(> .app-layout-tabbar .board-toolb
   .deal-workspace #panelBody { padding-block-start: var(--space-2); }
   .workspace-open .deal-crumb { gap: var(--space-1); }
   #panelClose { min-inline-size: 44px; min-block-size: 44px; justify-content: flex-start; }
-  .workspace-facts { --facts-gap: var(--space-2); inline-size: auto; padding-block: 0; font-size: var(--font-size-small); line-height: var(--line-height-small); }
+  #workspaceFacts { overflow: clip; overflow-clip-margin: var(--space-1); }
+  .workspace-facts { --facts-gap: var(--space-3); inline-size: auto; padding-block: 0; font-size: var(--font-size-small); line-height: var(--line-height-small); }
+  .workspace-facts > div { position: relative; }
   .workspace-facts dd, .workspace-facts .workspace-client dd { font-size: var(--font-size-small); line-height: inherit; }
   .workspace-facts [data-fact-tag] dd { padding-block: 1px; line-height: var(--line-height-small); }
   /* A long client name may take two lines; its link is already a full touch target tall. */
   .workspace-facts .workspace-client dd { white-space: normal; overflow-wrap: anywhere; }
   #workspaceTabs { flex-wrap: nowrap; max-inline-size: none; margin-inline-start: calc(-1 * var(--space-3)); padding-inline-start: var(--space-3); scroll-padding-inline-start: var(--space-3); overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; container-type: scroll-state; }
-  .workspace-facts > div:not([data-fact-tag], .workspace-client):has(+ div:not([data-fact-tag], .workspace-client))::after {
-    content: "·" / ""; margin-inline-start: var(--facts-gap); color: var(--fg-3);
+  .workspace-facts > div:not([data-fact-tag], .workspace-client) + div:not([data-fact-tag], .workspace-client)::before {
+    content: "·" / ""; position: absolute; inset-block: 0; inset-inline-end: 100%; display: grid; place-items: center;
+    inline-size: var(--facts-gap); color: var(--fg-3);
   }
   #workspaceTabs .workspace-tab { min-block-size: var(--touch); padding-inline: 5px; }
   #workspaceTabs::after {

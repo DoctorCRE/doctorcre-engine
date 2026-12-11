@@ -1012,6 +1012,7 @@ test("Needs review labels today's deadline and retains the year on older dates",
       {
         ...shelfRevision(960, "Example overdue review", "lender_term"),
         due_on: "2025-12-10",
+        last_checked_on: "2026-11-02",
         stale_reasons: ["review_due"],
       },
       {
@@ -1025,6 +1026,13 @@ test("Needs review labels today's deadline and retains the year on older dates",
   const due = page.getByRole("region", { name: "Needs review 2" });
   await due.getByRole("button", { name: /^Example review today/ }).waitFor();
   assert.deepEqual(await due.locator(".v2-tag").allTextContents(), ["Overdue · Dec 10, 2025", "Due today"]);
+  assert.match(
+    (await due
+      .getByRole("button", { name: /^Example overdue review/ })
+      .locator(".v2-row-meta")
+      .textContent()) ?? "",
+    /Last checked Nov 2, 2026/,
+  );
 });
 
 const shelfLibrary = [
@@ -1083,7 +1091,9 @@ for (const [width, theme] of [
       const field = await search.boundingBox();
       assert.ok(scope && field && scope.height === 28 && field.height === 28, JSON.stringify({ scope, field }));
       const meta = tiles.locator(".knowledge-tile-meta");
-      await meta.getByText("2 due").first().waitFor();
+      const overdue = meta.getByText("2 overdue", { exact: true });
+      await overdue.waitFor();
+      assert.equal(await overdue.getAttribute("data-status"), "danger");
       const positions = await meta.evaluateAll((nodes) =>
         nodes.map((node) => ({
           tile: node.closest(".knowledge-tile")?.getBoundingClientRect().top,

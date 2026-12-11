@@ -109,6 +109,7 @@ test('phone invoice keeps its title and actions in view while details scroll', a
   const heading = page.locator('#invoiceDetail .v2-pane-band');
   const deal = page.getByRole('link', { name: 'Open deal', exact: true });
   assert.equal(await heading.getByRole('link', { name: 'Open deal', exact: true }).count(), 1);
+  assert.equal(await deal.locator('svg.v2-icon').count(), 1);
   assert.equal(await deal.getAttribute('href'), '/deals?deal=demo-invoice-deal-4');
   await page.locator('#invoiceClient').getByText('Demo Invoicing Client', { exact: true }).waitFor();
   const reminder = await page.getByRole('link', { name: 'Send reminder' }).getAttribute('href');

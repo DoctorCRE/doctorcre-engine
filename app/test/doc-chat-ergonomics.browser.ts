@@ -74,6 +74,8 @@ const longTurns = Array.from({ length: 10 }, (_, index) =>
 
 type Fixture = {
   title?: string;
+  createdAt?: string;
+  now?: string;
   turns?: () => TurnRow[];
   viewport?: { width: number; height: number };
   mobile?: boolean;
@@ -85,9 +87,9 @@ type Fixture = {
 
 async function docPage(
   t: TestContext,
-  { turns = () => baseTurns, viewport, mobile, theme, chat = true, platform, init, title }: Fixture,
+  { turns = () => baseTurns, viewport, mobile, theme, chat = true, platform, init, title, createdAt, now }: Fixture,
 ) {
-  const chatRecord = { ...conversation, title: title ?? conversation.title };
+  const chatRecord = { ...conversation, title: title ?? conversation.title, created_at: createdAt ?? created_at };
   const asks: unknown[] = [];
   const requests: string[] = [];
   const server = await startWorkerFixture({
@@ -136,6 +138,7 @@ async function docPage(
   });
   await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: server.origin });
   const page = await context.newPage();
+  if (now) await page.clock.setFixedTime(new Date(now));
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   page.on("console", (message) => {
@@ -380,6 +383,54 @@ test("opening a chat with a tall latest turn keeps its answer above the composer
     latest.y + latest.height <= pane.y + pane.height + 1 && latest.y + latest.height > pane.y,
     "the tall latest turn stays anchored above the composer",
   );
+});
+
+test("a working chat's weekday fits before its status and menu at 1280×640", async (t) => {
+  const { page } = await docPage(t, {
+    viewport: { width: 1280, height: 640 },
+    createdAt: "2026-01-01T18:00:00Z",
+    now: "2026-01-05T18:00:00Z",
+    turns: () => [working(1, "Review the example lease.")],
+  });
+  const row = page.locator(".doc-chat__chat-row").filter({ has: page.locator("[aria-current=page]") });
+  const time = row.locator("time");
+  await expect(time).toHaveText("Thu");
+  const bounds = await row.evaluate(async (node) => {
+    await document.fonts.ready;
+    const time = node.querySelector("time");
+    const mark = node.querySelector(".doc-chat__chat-mark[data-mark=working]");
+    const menu = node.querySelector(".doc-chat__row-menu");
+    if (!time || !mark || !menu) throw Error("Missing weekday, working status or row menu");
+    return {
+      timeRight: time.getBoundingClientRect().right,
+      markLeft: mark.getBoundingClientRect().left,
+      markRight: mark.getBoundingClientRect().right,
+      menuLeft: menu.getBoundingClientRect().left,
+      timeWidth: time.clientWidth,
+      textWidth: time.scrollWidth,
+    };
+  });
+  assert.ok(bounds.timeRight <= bounds.markLeft, JSON.stringify(bounds));
+  assert.ok(bounds.menuLeft >= bounds.markRight, JSON.stringify(bounds));
+  assert.ok(bounds.textWidth <= bounds.timeWidth, JSON.stringify(bounds));
+});
+
+test("the Doc speaker row draws a hairline only when stuck at 1280×640", async (t) => {
+  const question = "What happened with the example lease?";
+  const answer = Array(65).fill("Example lease review detail.").join("\n");
+  const { page } = await docPage(t, {
+    viewport: { width: 1280, height: 640 },
+    turns: () => [answered(1, question, answer)],
+  });
+  const pane = page.locator(".doc-chat__scroll");
+  const row = turn(page, question).locator(".doc-chat__speaker-row");
+  const hairline = () => row.evaluate((node) => getComputedStyle(node, "::after").content);
+  await pane.evaluate((node) => node.scrollTo({ top: -node.scrollHeight }));
+  await expect.poll(hairline).toBe("none");
+  await pane.evaluate((node) => node.scrollBy({ top: 240 }));
+  await expect.poll(hairline).not.toBe("none");
+  const [rowBox, paneBox] = await Promise.all([row.boundingBox(), pane.boundingBox()]);
+  assert.ok(rowBox && paneBox && Math.abs(rowBox.y - paneBox.y) <= 0.5);
 });
 
 test("Jump to latest shows while an answer arrives off screen and after it lands unseen", async (t) => {

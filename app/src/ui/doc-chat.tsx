@@ -4943,10 +4943,22 @@ function LeadJobAnswer({
   );
 }
 
-function leadJobCountLabel(total: number, waiting: number): string {
-  const jobs = `${total} ${total === 1 ? "job" : "jobs"}`;
-  if (!waiting) return jobs;
-  return `${jobs} · ${waiting} ${waiting === 1 ? "needs" : "need"} an answer`;
+function LeadJobCount({ total, waiting }: { total: number; waiting: number }) {
+  return (
+    total > 0 && (
+      <span className="doc-chat__jobs-count">
+        {total} {total === 1 ? "job" : "jobs"}
+        {waiting > 0 && (
+          <>
+            {" · "}
+            <span className="doc-chat__jobs-waiting">
+              {waiting} {waiting === 1 ? "needs" : "need"} an answer
+            </span>
+          </>
+        )}
+      </span>
+    )
+  );
 }
 
 function LeadJobs({
@@ -5064,7 +5076,7 @@ function LeadJobs({
     <section id="docLeadJobs" className="doc-chat__lead-jobs" aria-label="Lead jobs" data-shown={expanded || undefined}>
       <div className="doc-chat__jobs-head">
         <h2>Lead jobs</h2>
-        {jobs.length > 0 && <span className="doc-chat__jobs-count">{leadJobCountLabel(jobs.length, waiting)}</span>}
+        <LeadJobCount total={jobs.length} waiting={waiting} />
         {!parent && (
           <button
             className="v2-btn v2-btn--quiet doc-chat__jobs-toggle"
@@ -5220,8 +5232,8 @@ function LeadJobs({
   );
 }
 
-function TitleText({ title }: { title: string }) {
-  const parts = titleParts(title);
+function TitleText({ title, record }: { title: string; record?: string | undefined }) {
+  const parts = titleParts(title, record);
   if (!parts) return <span className="doc-chat__title-text">{title}</span>;
   return (
     <span className="doc-chat__title-text">
@@ -7362,10 +7374,10 @@ function DocChat() {
                 aria-label={chatTitle}
                 onClick={() => setRenamingTitle(true)}
               >
-                <TitleText title={chatTitle} />
+                <TitleText title={chatTitle} record={linkedLabel} />
               </button>
             ) : (
-              <TitleText title={chatTitle} />
+              <TitleText title={chatTitle} record={linkedLabel} />
             )}
           </span>,
           topbarTitle,
@@ -7405,6 +7417,7 @@ function DocChat() {
                 <ChatRow
                   key={chat.id}
                   chat={chat}
+                  record={chat.id === id ? linkedLabel : undefined}
                   href={chatHref(chat.id)}
                   current={chat.id === id}
                   onChange={(change) => changeChat(chat.id, change)}

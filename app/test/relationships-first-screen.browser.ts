@@ -165,20 +165,18 @@ for (const [width, height] of [
           return element.getBoundingClientRect();
         };
         const grid = bounds(".rel-lens-grid");
-        const paths = bounds(".rel-paths");
         return {
           heading: bounds("[data-side=out] .rel-node").top - bounds("#lensOut").bottom,
           above: grid.top - bounds(".rel-trail").bottom,
-          below: paths.top - grid.bottom,
           rowGap: parseFloat(getComputedStyle(node).rowGap),
+          headings: Math.abs(bounds("#lensIn").top - bounds("#lensOut").top),
+          lists: Math.abs(bounds("[data-side=in] .rel-lens-none").top - bounds("[data-side=out] .rel-lens-list").top),
         };
       });
       assert.ok(gaps.heading <= 8, `heading gap: ${gaps.heading}px`);
-      assert.ok(
-        Math.min(gaps.above, gaps.below) > gaps.rowGap,
-        `the grid leaves room on both sides: ${JSON.stringify(gaps)}`,
-      );
-      assert.ok(Math.abs(gaps.above - gaps.below) <= 2, `the grid sits in the middle: ${JSON.stringify(gaps)}`);
+      assert.ok(gaps.above <= gaps.rowGap + 8 + 1, `the columns start below the trail: ${JSON.stringify(gaps)}`);
+      assert.ok(gaps.headings <= 0.5 && gaps.lists <= 1, `the columns align: ${JSON.stringify(gaps)}`);
+      await expect(lens.locator(".rel-lens-focus")).not.toContainText(/\bconnections?\b/);
     }
     assert.equal(
       await page
@@ -474,6 +472,16 @@ for (const theme of ["light", "dark"]) {
   test(`network cards give hover feedback and retain a selection ring in ${theme} mode`, async (t) => {
     const page = await openRelationships(t, 1440, 900, 0);
     await page.locator("html").evaluate((root, theme) => root.setAttribute("data-theme", theme), theme);
+    const tab = page.locator("#mapTab");
+    const shadow = () => tab.evaluate((node) => getComputedStyle(node).boxShadow);
+    const rest = await shadow();
+    await tab.hover();
+    if (theme === "dark") {
+      await expect.poll(shadow).toMatch(/rgba\(255, 255, 255, 0\.1\) 0px 0px 0px 99px inset/);
+    } else {
+      await expect.poll(shadow).not.toBe(rest);
+    }
+    await page.mouse.move(0, 0);
     const lens = page.locator(".rel-lens");
     const card = lens.locator('.rel-node[data-node="party:demo-build"]');
     const appearance = () =>
@@ -500,6 +508,9 @@ for (const theme of ["light", "dark"]) {
     });
     assert.deepEqual(outline, { expected: outline.expected, shown: outline.expected, width: "2px" });
     await card.click();
+    const crumb = lens.locator(".rel-crumb[aria-current] .rel-crumb-name");
+    await expect(crumb).toHaveText("Demo Practice Builders");
+    assert.ok(await crumb.evaluate((node) => node.scrollWidth <= node.clientWidth));
     const selected = lens.locator('.rel-lens-focus[data-node="party:demo-build"]');
     await expect(selected).toHaveClass(/is-selected/);
     const accent = await selected.evaluate((node) => getComputedStyle(node).borderTopColor);

@@ -724,10 +724,8 @@ function TownReview({ id, client, close, phone }: { id: string; client: Client; 
 const reviewDay = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 const reviewDate = (date: string | null, today: string) =>
   knowledgeDate(date, date?.slice(0, 4) === today.slice(0, 4) ? reviewDay : undefined);
-const staleText = (reasons: string[], due: string | null, today: string) =>
-  [...reasons.map((reason) => staleLabels[reason] ?? words(reason)), reviewDate(due, today)]
-    .filter(Boolean)
-    .join(" · ");
+const staleText = (reasons: string[], due: string) =>
+  [...reasons.map((reason) => staleLabels[reason] ?? words(reason)), due].filter(Boolean).join(" · ");
 const overdue = (due: string | null, today: string) => Boolean(due && due.slice(0, 10) < today);
 const oldestOverdueFirst = (today: string) => (a: { due_on: string | null }, b: { due_on: string | null }) =>
   (a.due_on && overdue(a.due_on, today) ? a.due_on : today).localeCompare(
@@ -761,9 +759,14 @@ const townShelf = "Town confirmations";
 const shelfOf = (revision: ListedRevision) =>
   revision.category_group?.trim() || kindShelves[revision.kind] || words(revision.kind);
 const sectionOf = (revision: ListedRevision) => revision.subcategory?.trim() || words(revision.kind);
-type Tile = { name: string; count: number; due: number; parts: string[] };
+type Tile = { name: string; count: number; due: number; overdue: number; parts: string[] };
 
-function tiles(revisions: ListedRevision[], placeOf: (revision: ListedRevision) => string, partOf = sectionOf) {
+function tiles(
+  revisions: ListedRevision[],
+  placeOf: (revision: ListedRevision) => string,
+  today: string,
+  partOf = sectionOf,
+) {
   const shelves = new Map<string, ListedRevision[]>();
   for (const revision of revisions) {
     const name = placeOf(revision);
@@ -774,6 +777,7 @@ function tiles(revisions: ListedRevision[], placeOf: (revision: ListedRevision) 
       name,
       count: rows.length,
       due: rows.filter((row) => row.stale_reasons.length > 0).length,
+      overdue: rows.filter((row) => overdue(row.due_on, today)).length,
       parts: [...new Set(rows.map(partOf))].filter(Boolean),
     }),
   );
@@ -792,35 +796,41 @@ function RevisionRows({
 }) {
   return (
     <>
-      {rows.map((row) => (
-        <li key={revisionId(row)}>
-          <button
-            className={openId === revisionId(row) ? "v2-row is-selected" : "v2-row"}
-            type="button"
-            data-revision={revisionId(row)}
-            aria-current={openId === revisionId(row) ? "true" : undefined}
-            onClick={() => open(row)}
-          >
-            <span className="v2-row-title">{row.title}</span>
-            <span className="v2-row-meta">
-              {(row.due_on === today || row.stale_reasons.length > 0) && (
-                <span className="v2-tag knowledge-due" data-status={overdue(row.due_on, today) ? "danger" : "warn"}>
-                  {row.due_on === today
-                    ? "Due today"
-                    : overdue(row.due_on, today)
-                      ? `Overdue · ${reviewDate(row.due_on, today)}`
-                      : staleText(row.stale_reasons, row.due_on, today)}
+      {rows.map((row) => {
+        const short = [row.due_on, row.last_checked_on].every(
+          (date) => !date || date.slice(0, 4) === today.slice(0, 4),
+        );
+        const day = (date: string | null) => knowledgeDate(date, short ? reviewDay : undefined);
+        return (
+          <li key={revisionId(row)}>
+            <button
+              className={openId === revisionId(row) ? "v2-row is-selected" : "v2-row"}
+              type="button"
+              data-revision={revisionId(row)}
+              aria-current={openId === revisionId(row) ? "true" : undefined}
+              onClick={() => open(row)}
+            >
+              <span className="v2-row-title">{row.title}</span>
+              <span className="v2-row-meta">
+                {(row.due_on === today || row.stale_reasons.length > 0) && (
+                  <span className="v2-tag knowledge-due" data-status={overdue(row.due_on, today) ? "danger" : "warn"}>
+                    {row.due_on === today
+                      ? "Due today"
+                      : overdue(row.due_on, today)
+                        ? `Overdue · ${day(row.due_on)}`
+                        : staleText(row.stale_reasons, day(row.due_on))}
+                  </span>
+                )}
+                <span>
+                  {row.current ? `Version ${row.version}` : revisionLabel(row)}
+                  {" · "}
+                  {row.last_checked_on ? `Last checked ${day(row.last_checked_on)}` : "Never checked"}
                 </span>
-              )}
-              <span>
-                {row.current ? `Version ${row.version}` : revisionLabel(row)}
-                {" · "}
-                {row.last_checked_on ? `Last checked ${reviewDate(row.last_checked_on, today)}` : "Never checked"}
               </span>
-            </span>
-          </button>
-        </li>
-      ))}
+            </button>
+          </li>
+        );
+      })}
     </>
   );
 }
@@ -833,7 +843,7 @@ function TownConfirmationRows({ towns, today }: { towns: NonNullable<List["town_
           <span className="v2-row-title">{town.city}</span>
           <span className="v2-row-meta">
             <span className="v2-tag knowledge-due" data-status="warn">
-              {town.due_on === today ? "Due today" : staleText(town.stale_reasons, town.due_on, today)}
+              {town.due_on === today ? "Due today" : staleText(town.stale_reasons, reviewDate(town.due_on, today))}
             </span>
             <span>{town.source_locator}</span>
           </span>
@@ -861,10 +871,16 @@ function TileGrid({ label, entries, choose }: { label: string; entries: Tile[]; 
             {tile.parts.length > 0 && <span className="knowledge-tile-parts">{tile.parts.join(", ")}</span>}
             <span className="knowledge-tile-meta">
               <span>{plural(tile.count, "item")}</span>
-              {tile.due > 0 && (
-                <span className="v2-tag" data-status="warn">
-                  {tile.due} due
+              {tile.overdue > 0 ? (
+                <span className="v2-tag" data-status="danger">
+                  {tile.overdue} overdue
                 </span>
+              ) : (
+                tile.due > 0 && (
+                  <span className="v2-tag" data-status="warn">
+                    {tile.due} due
+                  </span>
+                )
               )}
             </span>
           </button>
@@ -1132,7 +1148,8 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
   const browsing = !stale && !applied && !needle;
   const [shelf, section] = browsing ? trail : [];
   const shelfRows = !shelf || shelf === everything ? read : read.filter((row) => shelfOf(row) === shelf);
-  const sections = shelf && shelf !== everything && shelf !== townShelf ? tiles(shelfRows, sectionOf, () => "") : [];
+  const sections =
+    shelf && shelf !== everything && shelf !== townShelf ? tiles(shelfRows, sectionOf, today, () => "") : [];
   const showShelves = browsing && !shelf && list.state === "ready";
   const byOverdue = oldestOverdueFirst(today);
   const due = showShelves ? read.filter((row) => row.stale_reasons.length > 0).sort(byOverdue) : [];
@@ -1144,9 +1161,19 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
     (town) => !needle || town.city.toLowerCase().includes(needle),
   );
   const shelves: Tile[] = [
-    { name: everything, count: read.length + allTowns.length, due: 0, parts: ["All shelves"] },
-    ...tiles(read, shelfOf),
-    ...(allTowns.length ? [{ name: townShelf, count: allTowns.length, due: allTowns.length, parts: [] }] : []),
+    { name: everything, count: read.length + allTowns.length, due: 0, overdue: 0, parts: ["All shelves"] },
+    ...tiles(read, shelfOf, today),
+    ...(allTowns.length
+      ? [
+          {
+            name: townShelf,
+            count: allTowns.length,
+            due: allTowns.length,
+            overdue: allTowns.filter((town) => overdue(town.due_on, today)).length,
+            parts: [],
+          },
+        ]
+      : []),
   ];
   const step = (next: string[], focus: NonNullable<typeof stepped.current>) => {
     stepped.current = focus;
@@ -1471,7 +1498,7 @@ function RevisionReview({
                   {shown.last_checked_on
                     ? `Last checked ${knowledgeDate(shown.last_checked_on)} · `
                     : "Never checked · "}
-                  {staleText(shown.stale_reasons, shown.due_on, today)}
+                  {staleText(shown.stale_reasons, reviewDate(shown.due_on, today))}
                 </p>
               )}
             </>

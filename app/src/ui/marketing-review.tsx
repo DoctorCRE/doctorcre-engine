@@ -861,6 +861,7 @@ export function Review({
           </button>
         )}
       </section>
+      <Quality post={post} />
       {!post.can_review && <p className="marketing-muted">Read only. Owned by {post.owner.name}.</p>}
       {open && blocked && (
         <p className="marketing-muted" id="marketing-approval-block">
@@ -873,7 +874,6 @@ export function Review({
           {post.approval_reasons.map((reason) => reasonLabels[reason] ?? words(reason).toLowerCase()).join(", ")}.
         </p>
       )}
-      <Quality post={post} />
       {idea && <Angle idea={idea} />}
       <section className="marketing-section" aria-label="Schedule">
         <h3>Schedule</h3>

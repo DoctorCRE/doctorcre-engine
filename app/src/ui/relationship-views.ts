@@ -168,13 +168,11 @@ export function renderLens(
   const { el, svg } = dom;
   const { centre, inbound, outbound, offers } = lens;
   const previous = trail.at(-2)?.id;
-  const count = inbound.length + outbound.length;
   const focusCard = recordCard(
     dom,
     centre,
     nodeMeta,
     "rel-card rel-lens-focus",
-    el("span", { class: "rel-card-stat" }, `${count} ${count === 1 ? "connection" : "connections"}`),
     offers
       ? el("span", { class: "rel-card-stat" }, `${offers} ${offers === 1 ? "introduction" : "introductions"} on offer`)
       : null,

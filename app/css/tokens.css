@@ -36,6 +36,7 @@
   --pressed: rgba(255,255,255,.11);
   --card-hover: var(--hover);
   --tab-selected: var(--selected);
+  --tab-selected-hover: rgba(255,255,255,.10);
 
   /* accent */
   --accent: #f57f29;
@@ -205,7 +206,7 @@
   --line-1: rgba(16,20,28,.07); --line-2: rgba(16,20,28,.12); --ring: #828891; --ring-on-state: #747b85;
   --card-edge: var(--line-2);
   --fill: rgba(16,20,28,.05); --hover: rgba(16,20,28,.05);
-  --card-hover: rgba(16,20,28,.025); --tab-selected: var(--bg-raised);
+  --card-hover: rgba(16,20,28,.025); --tab-selected: var(--bg-raised); --tab-selected-hover: var(--hover);
   --selected: rgba(16,20,28,.05); --pressed: rgba(16,20,28,.11);
   --accent: #c2550a; --accent-hover: #ab4b09; --accent-pressed: #973f06; --on-accent: #ffffff;
   --accent-ink: #9a440a; --accent-mark: #c2550a; --focus: #b4520c;

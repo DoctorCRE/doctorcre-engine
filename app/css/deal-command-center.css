@@ -381,6 +381,8 @@ html[data-deal-doc-panel] .app-layout { padding-inline-end: calc(var(--deal-doc-
   .dcc-track { grid-template-columns: repeat(3, minmax(0, 1fr)); padding-block: 0; }
   .dcc-phase { padding-inline: var(--space-1); }
   .dcc-phase-name, .dcc-phase-meta { white-space: normal; }
+  .dcc-phase-meta > .dcc-phase-part { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .dcc-phase-sep { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .dcc-date { padding-inline: var(--space-2); }
   .dcc-stand, .dcc-playbook { padding-block: 0; }
   .dcc-stand-head { row-gap: var(--space-1); }

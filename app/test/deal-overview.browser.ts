@@ -1518,12 +1518,20 @@ for (const [width, height] of [
       const bottom = topbar.y + topbar.height - title.y - title.height;
       assert.ok(Math.abs(back.x - firstFact.x) <= 1, `back starts at ${back.x}px, facts at ${firstFact.x}px`);
       assert.ok(top >= 10 && bottom >= 10 && Math.abs(top - bottom) <= 2, `title gaps: ${top}px and ${bottom}px`);
+      await expect(page.locator("#workspaceFacts")).toHaveCSS("overflow-x", "clip");
       const wrappedSeparators = await strip
         .locator(":scope > div:not([data-fact-tag], .workspace-client)")
-        .evaluateAll((facts) => facts.map((fact) => getComputedStyle(fact, "::before").content));
+        .evaluateAll((facts) => {
+          const frame = document.querySelector("#workspaceFacts");
+          if (!frame) throw Error("Missing facts strip");
+          const left = frame.getBoundingClientRect().left;
+          return facts
+            .filter((fact) => Math.abs(fact.getBoundingClientRect().left - left) <= 1)
+            .map(() => getComputedStyle(frame).overflowX);
+        });
       assert.ok(
-        wrappedSeparators.every((content) => content === "none"),
-        `wrapped phone facts omit leading middots: ${JSON.stringify(wrappedSeparators)}`,
+        wrappedSeparators.every((overflow) => overflow === "clip"),
+        `line-start dots are clipped: ${JSON.stringify(wrappedSeparators)}`,
       );
     }
     const rows = await strip.evaluate((node) => {

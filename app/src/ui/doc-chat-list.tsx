@@ -317,26 +317,33 @@ function ChatActions({
   );
 }
 
-export function titleParts(title: string) {
+export function titleParts(title: string, record?: string) {
   const cut = title.lastIndexOf(" · ");
-  return cut < 1 || cut + 3 >= title.length ? null : { lead: title.slice(0, cut), topic: title.slice(cut + 3) };
+  if (cut < 1 || cut + 3 >= title.length) return null;
+  const lead = title.slice(0, cut);
+  return {
+    lead: record && lead.localeCompare(record, "en", { sensitivity: "base" }) === 0 ? record : lead,
+    topic: title.slice(cut + 3),
+  };
 }
 
 export function ChatRow({
   chat,
+  record,
   href,
   current,
   children,
   onChange,
 }: {
   chat: Conversation;
+  record?: string | undefined;
   href: string;
   current: boolean;
   children: ReactNode;
   onChange: (change: ChatChange) => void;
 }) {
   const [renaming, setRenaming] = useState(false);
-  const parts = titleParts(chat.title);
+  const parts = titleParts(chat.title, record);
   return (
     <li className="doc-chat__chat-row" data-unseen={chat.unseen || undefined}>
       {renaming ? (

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type CSSProperties, type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { type CSSProperties, type FormEvent, Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { z } from "zod";
@@ -154,7 +154,12 @@ function Track({
                   ✓{" "}
                 </span>
               )}
-              {phase.meta}
+              {phase.meta.split(" · ").map((part, index) => (
+                <Fragment key={part}>
+                  {index > 0 && <span className="dcc-phase-sep"> · </span>}
+                  <span className="dcc-phase-part">{part}</span>
+                </Fragment>
+              ))}
             </span>
           )}
         </button>

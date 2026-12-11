@@ -93,7 +93,7 @@ body {
   background-color: var(--tab-selected);
 }
 .v2-tab:is([aria-selected="true"], [aria-pressed="true"], .is-selected, [aria-current="true"], [aria-current="page"]):is(:hover, [data-preview-state="hover"]) {
-  box-shadow: inset 0 0 0 1px var(--ring), inset 0 0 0 99px var(--hover);
+  box-shadow: inset 0 0 0 1px var(--ring), inset 0 0 0 99px var(--tab-selected-hover);
 }
 .v2-tab:is([aria-selected="true"], [aria-pressed="true"], .is-selected, [aria-current="true"], [aria-current="page"]):is(:active, [data-preview-state="active"]) {
   box-shadow: inset 0 0 0 1px var(--ring), inset 0 0 0 99px var(--pressed);

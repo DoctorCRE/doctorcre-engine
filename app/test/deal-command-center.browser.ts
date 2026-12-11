@@ -1117,6 +1117,14 @@ test("on a phone the Command Center stacks in one column with no sideways scroll
     for (const width of [390, 320]) {
       await page.setViewportSize({ width, height: 844 });
       assert.ok(await record.evaluate((panel) => panel.scrollWidth <= panel.clientWidth), `${width}px record panel`);
+      const parts = phases.locator(".dcc-phase[data-state=active] .dcc-phase-part");
+      await expect(parts).toHaveText([/^Day \d+$/, /^\d+ of \d+ done$/]);
+      assert.ok(
+        await parts.evaluateAll((nodes) =>
+          nodes.every((node) => node.getClientRects().length === 1 && node.scrollWidth <= node.clientWidth),
+        ),
+        `${width}px phase metadata fits one line per part`,
+      );
       assert.deepEqual(
         await phases
           .locator(".dcc-phase-name, .dcc-phase-meta")
@@ -1129,14 +1137,36 @@ test("on a phone the Command Center stacks in one column with no sideways scroll
     }
     assert.deepEqual(errors, []);
   });
-  await t.test("dots trail the first two short facts", async (t) => {
+  await t.test("dots sit between short facts and never dangle", async (t) => {
     const { page } = await openDeal(t, browser, separateClientDeal, { width: 390, height: 844, touch: true });
     const facts = page.locator(".workspace-facts > div:not([data-fact-tag], .workspace-client)");
     await expect(facts.locator("dd")).toHaveText(["Lease", "Relocation", "Example North Bay"]);
     assert.deepEqual(
       await facts.evaluateAll((nodes) => nodes.map((node) => getComputedStyle(node, "::after").content)),
-      ['"·" / ""', '"·" / ""', "none"],
+      ["none", "none", "none"],
     );
+    assert.deepEqual(
+      await facts.evaluateAll((nodes) => nodes.map((node) => getComputedStyle(node, "::before").content)),
+      ["none", '"·" / ""', '"·" / ""'],
+    );
+    const strip = page.locator("#workspaceFacts");
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      await expect(strip).toHaveCSS("overflow-x", "clip");
+      const starts = await facts.evaluateAll((nodes) => {
+        const strip = document.querySelector("#workspaceFacts");
+        if (!strip) throw Error("Missing facts strip");
+        const left = strip.getBoundingClientRect().left;
+        return nodes
+          .filter((node) => Math.abs(node.getBoundingClientRect().left - left) <= 1)
+          .map((node) => {
+            const dot = getComputedStyle(node, "::before");
+            return dot.content === "none" || node.getBoundingClientRect().left - parseFloat(dot.inlineSize) < left;
+          });
+      });
+      if (width === 320) assert.ok(starts.length > 0, "a plain fact wraps to the left edge");
+      assert.ok(starts.every(Boolean), `${width}px line-start dots stay outside the strip`);
+    }
   });
 });
 

@@ -19,6 +19,34 @@ import {
   savedId,
 } from "./doc-chat-fixture.ts";
 
+test("a linked deal supplies the display casing in the selected chat's titles", async (t) => {
+  const record = "Example Practice Relocation";
+  const chat = { ...conversation, title: "Example practice relocation · Compare options" };
+  const { page, origin } = await docChatFixture(
+    t,
+    (request) => {
+      switch (new URL(request.url).pathname) {
+        case "/api/engine/doc/conversations":
+          return Response.json({ conversations: [chat], next_before: null });
+        case detailPath:
+          return Response.json({
+            conversation: chat,
+            turns: [{ ...answeredTurn, idempotency_key: id, context: { kind: "deal", id: otherId } }],
+          });
+        case `/api/engine/deals/${otherId}`:
+          return Response.json({ name: record });
+        default:
+          return Response.json({}, { status: 404 });
+      }
+    },
+    undefined,
+    { viewport: { width: 1440, height: 900 } },
+  );
+  await page.goto(`${origin}/doc-chats?mode=live&chat=${id}`);
+  await expect(page.locator(".doc-chat__chat-record")).toHaveText(record);
+  await expect(page.locator(".doc-chat__title-lead")).toHaveText(record);
+});
+
 test("On a computer a record chat's row shows its whole topic above the record", async (t) => {
   const record = "Example Practice · North Office";
   const topic = "Compare the renewal options";
@@ -4000,6 +4028,10 @@ test("Lead jobs share one Doc chat with independent answers, retry, and cancel",
   const title = page.locator("#docContext .doc-chat__context-title");
   const heading = page.locator("#docLeadJobs .doc-chat__jobs-head h2");
   await expect(title).toHaveText("Context", { timeout: 2000 });
+  const context = page.getByRole("button", { name: "Context", exact: true });
+  await expect(context).toHaveAttribute("aria-expanded", "true");
+  await expect(context).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  assert.match(await context.evaluate((node) => getComputedStyle(node).boxShadow), /inset/);
   await expect(heading).toHaveText("Lead jobs");
   await expect(heading).toBeVisible();
   const queue = page.getByRole("region", { name: "Lead jobs" });
@@ -4018,6 +4050,35 @@ test("Lead jobs share one Doc chat with independent answers, retry, and cancel",
   await expect(rows).toHaveCount(5);
   const warning = rows.nth(0).locator(".doc-chat__job-state");
   assert.match(await warning.evaluate((node) => getComputedStyle(node, "::before").maskImage), /data:image/);
+  const waiting = queue.locator(".doc-chat__jobs-waiting");
+  await expect(waiting).toHaveText("1 needs an answer");
+  assert.match(await waiting.evaluate((node) => getComputedStyle(node, "::before").maskImage), /data:image/);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await queue.getByRole("button", { name: "Hide", exact: true }).click();
+  await expect(waiting).toBeVisible();
+  const ink = await waiting.evaluate((node) => {
+    const probe = document.createElement("span");
+    probe.style.color = "var(--warn-ink)";
+    node.append(probe);
+    const color = getComputedStyle(probe).color;
+    probe.remove();
+    return color;
+  });
+  await expect(waiting).toHaveCSS("color", ink);
+  const show = queue.getByRole("button", { name: "Show", exact: true });
+  const toggle = await show.evaluate((node) => {
+    const body = node.closest(".v2-pane-body");
+    const label = node.firstChild;
+    if (!body || !(label instanceof Text)) throw Error("Missing the pane body or toggle label");
+    const text = document.createRange();
+    text.selectNodeContents(label);
+    const contentRight = body.getBoundingClientRect().right - parseFloat(getComputedStyle(body).paddingRight);
+    const { width, height } = node.getBoundingClientRect();
+    return { delta: text.getBoundingClientRect().right - contentRight, width, height };
+  });
+  assert.ok(Math.abs(toggle.delta) <= 0.5 && toggle.width >= 44 && toggle.height >= 44, JSON.stringify(toggle));
+  await show.click();
+  await page.setViewportSize({ width: 1440, height: 900 });
   for (const [index, status] of ["Needs answer", "Ready", "Working", "Working", "Queued"].entries()) {
     await expect(rows.nth(index)).toContainText(`#${index + 1}`);
     await expect(rows.nth(index)).toContainText(status);

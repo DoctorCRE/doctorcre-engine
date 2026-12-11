@@ -400,7 +400,7 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     const reminder = element('a', { id: 'invoiceReminder', class: 'v2-btn v2-btn--secondary' }, 'Send reminder');
     view.querySelector('.v2-pane-actions').append(mark, installment, reminder);
     // Open deal sits in the header band beside Details | Doc, as on Home.
-    close.before(element('a', { id: 'invoiceOpenDeal', class: 'v2-btn v2-btn--quiet' }, 'Open deal'));
+    close.before(element('a', { id: 'invoiceOpenDeal', class: 'v2-btn v2-btn--quiet' }, 'Open deal', icon('arrow-up-right')));
     paneHost.hidden = false;
     paneHost.replaceChildren(view);
     render();

@@ -164,6 +164,17 @@ test("Leads at 1280x640 anchors every card's owner on its last row", async (t) =
   await expect(avatar).toHaveAttribute("title", "Unclaimed");
   await expect(avatar).toHaveText("Unclaimed");
   await expect(avatar).toHaveCSS("outline-style", "dashed");
+  if ((await page.locator("html").getAttribute("data-theme")) !== "light") {
+    const ink = await avatar.evaluate((node) => {
+      const probe = document.createElement("span");
+      probe.style.color = "var(--fg-2)";
+      node.append(probe);
+      const color = getComputedStyle(probe).color;
+      probe.remove();
+      return color;
+    });
+    await expect(avatar).toHaveCSS("outline-color", ink);
+  }
   assert.deepEqual(await avatar.evaluate((tag) => [tag.clientWidth, tag.clientHeight]), [20, 20]);
   const lane = page.locator('.stage-column[data-stage="new"]');
   const cue = () => lane.evaluate((node) => getComputedStyle(node, "::after").display);

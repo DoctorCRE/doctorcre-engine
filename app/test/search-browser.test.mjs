@@ -204,6 +204,7 @@ test('Global Search shows openable records with one count in both themes', async
         throw new Error(JSON.stringify({reads, screen: await page.locator('main').innerText()}), { cause: error });
       }
       assert.deepEqual(reads, ['find']);
+      assert.equal(await page.locator('.search-results > section').nth(1).evaluate(node => getComputedStyle(node).marginBlockStart), '16px');
       assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
       assert.equal(await page.getByRole('link', { name: parties[0].name, exact: true }).count(), 1);
       assert.match(await page.locator('#searchResults').innerText(), /Client · Lead/);

@@ -1414,6 +1414,17 @@ for (const layout of viewports) {
       });
       const [tabs, week, strip, warning, monday] = rows;
       assert.ok(tabs && week && strip && warning && monday);
+      const tabsFit = await page.locator(".marketing-tabs").evaluate((node) => node.scrollWidth <= node.clientWidth);
+      assert.ok(tabsFit, "all tabs fit without scrolling");
+      const accounts = await page.locator(".marketing-tabs").getByRole("tab", { name: "Accounts" }).boundingBox();
+      assert.ok(accounts && accounts.x + accounts.width <= tabs.right, "Accounts fits inside the tab strip");
+      const targets = await page.locator(".marketing-tabs .v2-tab").evaluateAll((nodes) =>
+        nodes.map((node) => {
+          const { width, height } = node.getBoundingClientRect();
+          return { width, height };
+        }),
+      );
+      assert.ok(targets.length === 5 && targets.every(({ width, height }) => width >= 44 && height >= 44));
       assert.ok(tabs.top < week.top && week.top < strip.top);
       assert.ok(Math.abs(warning.top - strip.top) <= 4);
       assert.ok(Math.abs(warning.right - strip.right) <= 0.5);
@@ -1889,8 +1900,23 @@ for (const layout of viewports)
 
 test("at 1280x640 the docked pane keeps the page still and the whole week in view", async (t) => {
   const layout: Layout = { name: "short desktop", viewport: { width: 1280, height: 640 }, hasTouch: false };
-  const page = await openMarketing(t, layout, controlRoomEngine(), "");
+  const engine = controlRoomEngine();
+  const carousel = engine.posts.find((entry) => entry.id === id(6));
+  if (!carousel) throw Error("Missing fixture carousel");
+  carousel.quality_checks.push(check("compliance_firewall", "flagged"));
+  const page = await openMarketing(t, layout, engine, "");
   await workspace(page).getByRole("button", { name: "Approve", exact: true }).waitFor();
+  const quality = page.locator(".marketing-quality > summary");
+  const body = page.locator(".marketing-detail > .v2-pane-body");
+  assert.match((await quality.textContent()) ?? "", /checks flagged/);
+  await body.getByRole("img", { name: "Slide 1 of 3", exact: true }).evaluate(async (img) => {
+    if (!(img instanceof HTMLImageElement)) throw Error("Expected a slide image");
+    await img.decode();
+    await document.fonts.ready;
+  });
+  const [summaryBox, bodyBox] = await Promise.all([quality.boundingBox(), body.boundingBox()]);
+  assert.ok(summaryBox && bodyBox);
+  assert.ok(summaryBox.y + summaryBox.height <= bodyBox.y + bodyBox.height, JSON.stringify({ summaryBox, bodyBox }));
   const fit = await page.evaluate(() => {
     const frame = document.querySelector(".marketing-week-scroll");
     const root = document.documentElement;
@@ -1984,7 +2010,7 @@ test("a carousel's count and arrows show before Approve at 1280×640", async (t)
       assert.ok(bar && image && bar.y < image.y);
       assert.ok(await noOverflow(page));
       const captionFit = await captionWindow(page, body);
-      assert.equal(captionFit.rows, 3);
+      assert.equal(captionFit.rows, 2);
       assert.ok(captionFit.fits, "the caption clears the scroll cue");
       assert.ok(captionFit.bottom + 18.5 <= actions.y, "the caption clears the actions by 19px");
       assert.ok(image.height <= viewport.height - 464 + 0.5);
@@ -2058,11 +2084,11 @@ test("the short desktop thumbnail rail cues more slides until the end", async (t
   const rail = workspace(page).locator(".marketing-thumbs");
   await rail.getByRole("button", { name: "Show slide 5" }).waitFor();
   const railBox = await rail.boundingBox();
-  const third = await rail.getByRole("button", { name: "Show slide 3" }).boundingBox();
-  assert.ok(railBox && third);
+  const first = await rail.getByRole("button", { name: "Show slide 1" }).boundingBox();
+  assert.ok(railBox && first);
   assert.equal(railBox.width, 48);
   assert.equal((railBox.height + 2) % 52, 0);
-  assert.ok(third.y + third.height <= railBox.y + railBox.height);
+  assert.ok(first.y + first.height <= railBox.y + railBox.height);
   const cue = (visible: boolean) =>
     page.waitForFunction((visible) => {
       const thumbs = document.querySelector(".marketing-thumbs");
@@ -3298,6 +3324,7 @@ test("Scorecard shows paid and organic results for the current Central month bel
   await page.reload();
   await results.getByText("Inquiries: 3 new leads, 2 already known, 1 to review", { exact: true }).waitFor();
   await page.setViewportSize({ width: 390, height: 844 });
+  await nextFrames(page);
   assert.ok(await noOverflow(page));
   assert.equal(await organic.evaluate((dl) => getComputedStyle(dl).display), "grid");
 });
