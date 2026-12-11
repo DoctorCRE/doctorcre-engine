@@ -31,7 +31,9 @@
 #networkFilterCount:empty { display: none; }
 /* The shell lays out every band group; these ids outrank it where a group hides or folds. */
 #appToolsSlot #networkChips { flex: 0 1 auto; flex-wrap: nowrap; gap: var(--space-2); min-inline-size: 0; overflow: hidden; }
-#appToolsSlot #networkZoom { gap: 2px; margin-inline-start: auto; }
+#appToolsSlot #networkZoom { gap: 2px; margin-inline-start: auto; padding: 2px; border-radius: var(--radius-2); background-color: var(--fill); }
+#appToolsSlot #networkZoom .v2-btn { min-block-size: 24px; border-radius: var(--radius-1); }
+#appToolsSlot #networkZoom .v2-btn--icon { inline-size: 24px; min-inline-size: 24px; padding: 0; }
 #appToolsSlot :is(#networkChips:empty, #networkZoom[hidden], #networkOwner[hidden]) { display: none; }
 .rel-chips .v2-chip { flex: none; }
 
@@ -88,9 +90,10 @@
 
 /* Cards: the record's glyph, its name in up to two lines, then kind and territory. */
 .rel-node { cursor: pointer; outline: none; transition: opacity var(--duration-panel) var(--ease-out); }
-.rel-node-card { fill: var(--bg-raised); stroke: var(--card-edge); stroke-width: 1; transition: stroke var(--duration-hover) var(--ease-out); }
+.rel-node-card { fill: var(--bg-raised); stroke: var(--card-edge); stroke-width: 1; transition: stroke var(--duration-hover) var(--ease-out), fill var(--duration-hover) var(--ease-out); }
 :root:not([data-theme="light"]) .rel-node-card { fill: color-mix(in oklab, var(--bg-raised), var(--fg-1) 5%); stroke: var(--line-2); }
-.rel-node:hover .rel-node-card { stroke: var(--line-2); }
+.rel-node:hover:not(.is-selected) .rel-node-card { fill: color-mix(in oklab, var(--bg-raised), var(--fg-1) 3%); stroke: var(--ring-on-state); }
+:root:not([data-theme="light"]) .rel-node:hover:not(.is-selected) .rel-node-card { fill: color-mix(in oklab, var(--bg-raised), var(--fg-1) 9%); }
 .rel-node.is-selected .rel-node-card { stroke: var(--ring); stroke-width: 1.5; }
 .rel-node:focus-visible .rel-node-card { stroke: var(--focus); stroke-width: 2; transition: none; }
 .rel-node-text {
@@ -124,6 +127,7 @@
 .rel-arrow { fill: var(--fg-2); }
 .rel-arrow-active { fill: var(--fg-1); }
 .rel-edge.is-active { stroke: var(--fg-1); stroke-width: 2; }
+.rel-edge.is-active[data-edge="referred"] { stroke-width: 3; }
 .rel-edge.is-active:not([data-edge="introducer"]) { marker-end: url(#relationshipArrowActive); }
 /* With a record selected, everything not linked to it steps back. */
 .rel-canvas svg[data-focused] .rel-node:not(.is-near) { opacity: .25; }

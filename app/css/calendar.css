@@ -77,7 +77,7 @@
   color: var(--fg-3);
   font-size: var(--font-size-small);
   line-height: 40px;
-  font-weight: var(--font-weight-medium);
+  font-weight: var(--font-weight-regular);
 }
 .cal-day {
   box-sizing: border-box;
@@ -122,10 +122,11 @@
   color: var(--fg-2);
   font-size: var(--font-size-small);
   line-height: var(--line-height-small);
+  font-variant-numeric: tabular-nums;
   font-weight: var(--font-weight-medium);
 }
 .cal-strip-day .cal-day-num:not([data-today="true"]) { color: var(--fg-1); }
-.cal-day-num[data-today="true"] { background-color: var(--accent-mark); color: var(--on-accent); }
+.cal-day-num[data-today="true"] { background-color: var(--accent-mark); color: var(--on-accent); font-weight: var(--font-weight-strong); }
 .cal-day[data-out-month="true"] .cal-day-num { color: var(--cal-out-month-ink); font-weight: var(--font-weight-regular); }
 .cal-chips { display: flex; flex-direction: column; gap: 2px; min-inline-size: 0; }
 
@@ -146,6 +147,8 @@
 .cal-chip[data-kind="date"] { background-color: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--warn-ink); }
 .cal-chip[data-proposed="true"] { background-color: transparent; outline: 1px dashed var(--ring); outline-offset: -1px; }
 .cal-chip[data-past="true"] { background-color: transparent; color: var(--fg-2); }
+/* The chosen day's events lift onto the selected surface instead of greying on its tint. */
+.cal-day[aria-selected="true"] .cal-chip:not([data-kind="date"], [data-proposed="true"], [data-past="true"]) { background-color: var(--bg-thumb); box-shadow: inset 0 0 0 1px var(--line-1); }
 .cal-chip-label { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cal-chip-time { flex: none; color: var(--fg-2); white-space: nowrap; }
 .cal-glyph { flex: none; inline-size: 6px; block-size: 6px; background-color: currentColor; clip-path: circle(50%); }
@@ -160,6 +163,7 @@
 .cal-day-open[data-lines] .cal-chip[data-one-line] .cal-glyph { margin-block-start: 0; }
 .cal-day-open[data-lines="3"] .cal-chip-label { -webkit-line-clamp: 3; }
 .cal-day-open[data-lines="4"] .cal-chip-label { -webkit-line-clamp: 4; }
+.cal-chip[data-measuring] .cal-chip-label { text-overflow: clip; -webkit-line-clamp: none; }
 @container (min-width: 881px) {
   .cal-day-open[data-lines] .cal-chip-time { display: block; }
 }
@@ -191,7 +195,7 @@
   .cal-weekday { line-height: 20px; }
   .cal-day { padding-block: 1px; }
   .cal-day-open.v2-day { padding-block-start: 1px; }
-  .cal-grid[data-view="month"] .cal-day-open[data-lines] .cal-chip-label { -webkit-line-clamp: 2; }
+  .cal-grid[data-view="month"] .cal-day-open[data-lines] .cal-chip:not([data-measuring]) .cal-chip-label { -webkit-line-clamp: 2; }
 }
 
 /* List: the week's seven dates over its agenda. */
@@ -238,7 +242,7 @@
 .cal-agenda-empty { margin: 0; padding: var(--space-2) var(--space-3); color: var(--fg-3); }
 
 /* The pane and the sheet: the day's events in full. */
-.cal-day-entries { display: grid; gap: var(--space-5); }
+.cal-day-entries { display: grid; gap: var(--space-4); }
 .cal-day-entry { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: var(--space-3); }
 .cal-day-entry .cal-agenda-time, .cal-day-entry > :first-child { font-variant-numeric: tabular-nums; color: var(--fg-2); }
 .cal-day-entry h3 { margin: 0; font-size: var(--font-size-body); line-height: var(--line-height-body); font-weight: var(--font-weight-medium); overflow-wrap: anywhere; }

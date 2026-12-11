@@ -328,6 +328,75 @@ test("the docked map fits the selected neighborhood with readable labels", async
   assert.ok(Math.abs(Math.min(...cards.map(({ left }) => left)) - Math.min(...cards.map(({ right }) => right))) <= 2);
 });
 
+test("the selected card stays visible when the closed pane opens and the map starts to pan", async (t) => {
+  const page = await openRelationships(t, 1280, 640, 0);
+  const pane = page.locator("#networkPaneToggle");
+  if ((await pane.getAttribute("aria-expanded")) === "true") await pane.click();
+  assert.equal(await pane.getAttribute("aria-expanded"), "false");
+  const canvas = page.locator("#networkCanvas");
+  const visible = await canvas.evaluateHandle((canvas) => {
+    const starts: boolean[] = [];
+    const scrollTo = canvas.scrollTo.bind(canvas);
+    canvas.scrollTo = (...args: [options?: ScrollToOptions | undefined] | [x: number, y: number]) => {
+      const card = canvas.querySelector(".is-selected > .rel-node-card")?.getBoundingClientRect();
+      const frame = canvas.getBoundingClientRect();
+      starts.push(
+        Boolean(
+          card &&
+            card.left < frame.right &&
+            card.right > frame.left &&
+            card.top < frame.bottom &&
+            card.bottom > frame.top,
+        ),
+      );
+      Reflect.apply(scrollTo, canvas, args);
+    };
+    return starts;
+  });
+  const map = canvas.locator('svg[data-layout="layered"]');
+  await map.locator('[data-node="party:demo-lead"] > .rel-node-card').click();
+  await map.locator('[data-node="party:demo-lead"].is-selected').waitFor();
+  const starts = await visible.jsonValue();
+  assert.ok(starts.length > 0 && starts.every(Boolean), JSON.stringify(starts));
+});
+
+test("the desktop zoom track matches the owner control", async (t) => {
+  const page = await openRelationships(t, 1440, 900, 0);
+  const track = (id: string) =>
+    page.locator(`#appToolsSlot #${id}`).evaluate((node) => {
+      const { backgroundColor, borderRadius } = getComputedStyle(node);
+      return { backgroundColor, borderRadius, height: node.getBoundingClientRect().height };
+    });
+  const [zoom, owner] = await Promise.all([track("networkZoom"), track("networkOwner")]);
+  assert.equal(zoom.backgroundColor, owner.backgroundColor);
+  assert.equal(zoom.borderRadius, owner.borderRadius);
+  assert.ok(Math.abs(zoom.height - owner.height) <= 0.5, JSON.stringify({ zoom, owner }));
+});
+
+for (const theme of ["light", "dark"]) {
+  test(`network cards give hover feedback and retain a selection ring in ${theme} mode`, async (t) => {
+    const page = await openRelationships(t, 1440, 900, 0);
+    await page.locator("html").evaluate((root, theme) => root.setAttribute("data-theme", theme), theme);
+    const map = page.locator('#networkCanvas svg[data-layout="layered"]');
+    const node = map.locator('[data-node="party:demo-build"]');
+    const card = node.locator(".rel-node-card");
+    const appearance = () =>
+      card.evaluate((node) => {
+        const { fill, stroke, strokeWidth } = getComputedStyle(node);
+        return { fill, stroke, strokeWidth };
+      });
+    const before = await appearance();
+    await card.hover();
+    const hovered = await appearance();
+    assert.notEqual(hovered.stroke, before.stroke);
+    assert.notEqual(hovered.fill, before.fill);
+    assert.equal(hovered.strokeWidth, "1px");
+    await card.click();
+    await map.locator('[data-node="party:demo-build"].is-selected').waitFor();
+    assert.equal((await appearance()).strokeWidth, "1.5px");
+  });
+}
+
 test("Relationships stays usable on a phone", async (t) => {
   const page = await openRelationships(t, 390, 844);
   await page.screenshot({ path: `${shots}/relationships-390.png` });
@@ -483,6 +552,12 @@ test("selecting a record whose arrowhead merged still highlights its own arrowhe
       found: Boolean(merged),
       activeMarker: merged ? getComputedStyle(merged).getPropertyValue("marker-end") : "",
       introMarker: intro ? getComputedStyle(intro).getPropertyValue("marker-end") : "none",
+      referralWidths: actives
+        .filter((path) => path.dataset.edge === "referred")
+        .map((path) => getComputedStyle(path).strokeWidth),
+      otherWidths: actives
+        .filter((path) => path.dataset.edge !== "referred" && path.dataset.edge !== "introducer")
+        .map((path) => getComputedStyle(path).strokeWidth),
     };
   });
   assert.match(
@@ -491,6 +566,8 @@ test("selecting a record whose arrowhead merged still highlights its own arrowhe
     `selected merged link restores active arrowhead (${JSON.stringify(marker)})`,
   );
   assert.equal(marker.introMarker, "none", "introducer link stays without an arrowhead");
+  assert.ok(marker.referralWidths.length > 0 && marker.referralWidths.every((width) => width === "3px"));
+  assert.ok(marker.otherWidths.length > 0 && marker.otherWidths.every((width) => width === "2px"));
 });
 
 test("an introducer path leaves the card at a side and keeps its tooltip", async (t) => {

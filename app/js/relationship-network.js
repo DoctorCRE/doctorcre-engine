@@ -549,6 +549,7 @@ export function mountRelationshipNetwork({
   const centerSelection = (canvas, drawing, canvasWidth, canvasHeight) => {
     const selected = drawing.querySelector(".is-selected > .rel-node-card");
     if (!selected) return;
+    const anchor = selected.getBoundingClientRect();
     const cards = [...drawing.querySelectorAll(".is-near > .rel-node-card")];
     const neighborhood = cardBounds(cards);
     const currentScale = drawing.getScreenCTM().a;
@@ -566,6 +567,10 @@ export function mountRelationshipNetwork({
     scrollSpace.style.padding = `${canvas.clientHeight / 2}px ${canvas.clientWidth / 2}px`;
     drawing.replaceWith(scrollSpace);
     scrollSpace.append(drawing);
+    // The pan padding and the new scale move the card; scroll by that much first so frame 0 still shows it where it was.
+    const moved = selected.getBoundingClientRect();
+    canvas.scrollLeft += (moved.left + moved.right - anchor.left - anchor.right) / 2;
+    canvas.scrollTop += (moved.top + moved.bottom - anchor.top - anchor.bottom) / 2;
 
     const { left, right, top, bottom } = cardBounds(cards);
     const bounds = canvas.getBoundingClientRect();

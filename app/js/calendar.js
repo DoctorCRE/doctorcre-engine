@@ -168,13 +168,32 @@ function paintGrid(layout) {
   grid.replaceChildren(fragment(header, weeks));
 }
 
+const wordRange = document.createRange();
+
+/** The widest word of a chip title, measured with the clamp and ellipsis lifted so neither hides how far it runs. */
+function widestWord(label) {
+  const text = label.firstChild;
+  if (!(text instanceof Text)) return 0;
+  let widest = 0;
+  for (const word of text.data.matchAll(/\S+/g)) {
+    wordRange.setStart(text, word.index);
+    wordRange.setEnd(text, word.index + word[0].length);
+    widest = Math.max(widest, wordRange.getBoundingClientRect().width);
+  }
+  return widest;
+}
+
 /** A title whose longest word is wider than its chip reads as one cut line, never split inside a word. */
 function fitChipLabels() {
-  for (const label of $("calGrid").querySelectorAll(".cal-day-open[data-lines] .cal-chip-label")) {
-    const chip = label.closest(".cal-chip");
-    chip.removeAttribute("data-one-line");
-    if (label.scrollWidth > label.clientWidth + 1) chip.setAttribute("data-one-line", "");
-  }
+  const chips = [...$("calGrid").querySelectorAll(".cal-day-open[data-lines] .cal-chip")];
+  for (const chip of chips) { chip.removeAttribute("data-one-line"); chip.setAttribute("data-measuring", ""); }
+  // Any overflow at all draws an ellipsis, so the comparison has no tolerance.
+  const cut = chips.filter(chip => {
+    const label = chip.querySelector(".cal-chip-label");
+    return widestWord(label) > label.getBoundingClientRect().width;
+  });
+  for (const chip of chips) chip.removeAttribute("data-measuring");
+  for (const chip of cut) chip.setAttribute("data-one-line", "");
 }
 
 /** List: the week as seven date buttons over its agenda, grouped by day. */
@@ -581,6 +600,12 @@ function toggleFilter() {
   menu.querySelector("button").focus();
 }
 
+const refit = () => {
+  if (!view.state || view.state.view === "list") return;
+  if (measureRoom()) render();
+  else fitChipLabels();
+};
+
 function wire() {
   $("calPrev").append(icon("left"));
   $("calNext").append(icon("right"));
@@ -623,11 +648,8 @@ function wire() {
   });
   SHEET.addEventListener("change", () => { view.sheet?.dialog.close(); paintPane(); });
   PHONE.addEventListener("change", render);
-  new ResizeObserver(() => {
-    if (view.state.view === "list") return;
-    if (measureRoom()) render();
-    else fitChipLabels();
-  }).observe($("calGrid"));
+  new ResizeObserver(refit).observe($("calGrid"));
+  document.fonts.addEventListener("loadingdone", refit);
   $("calNotices").addEventListener("click", event => {
     if (event.target.closest("#calRetry")) refreshCalendar();
   });
@@ -752,6 +774,7 @@ async function boot() {
   history.replaceState({ calendar: true }, "", calendarHref(view.state));
   wire();
   render();
+  void document.fonts.ready.then(refit);
   client = resolved.mode === "live" ? liveCalendarClient() : await (await import("./fixture-client.js")).createFixtureClient(resolved.options);
   await refreshCalendar();
   mountAutoRefresh({ document, window: globalThis.window, refresh: refreshCalendar, periodic: false });

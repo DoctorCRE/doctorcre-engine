@@ -2077,7 +2077,7 @@ function ShareChatDialog({ chatId, onClose }: { chatId: string; onClose(): void 
                 <h3 tabIndex={-1} ref={previewHeading}>
                   Preview for {preview.recipient.name}
                 </h3>
-                <p>Check the questions and answers below, including any text you typed or pasted.</p>
+                <p>Check each question and answer, including pasted text.</p>
                 <SharedTurns copy={preview.copy} preview />
                 <button
                   className="v2-btn v2-btn--secondary"
@@ -5085,7 +5085,7 @@ function LeadJobs({
             queueJobs();
           }}
         >
-          <p>Up to five active lead jobs across your chats. Doc works on two at a time.</p>
+          <p>Up to five active jobs across chats. Doc runs two at a time.</p>
           <label>
             Instructions for each lead
             <textarea

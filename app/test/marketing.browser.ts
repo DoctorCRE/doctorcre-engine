@@ -1982,22 +1982,22 @@ test("the short desktop thumbnail rail cues more slides until the end", async (t
   await rail.getByRole("button", { name: "Show slide 5" }).waitFor();
   const railBox = await rail.boundingBox();
   const third = await rail.getByRole("button", { name: "Show slide 3" }).boundingBox();
-  const fourth = await rail.getByRole("button", { name: "Show slide 4" }).boundingBox();
-  assert.ok(railBox && third && fourth);
-  assert.equal(railBox.height, 156);
-  assert.equal(railBox.height % 52, 0);
-  assert.ok(third.y + third.height <= railBox.y + railBox.height);
-  assert.ok(fourth.y >= railBox.y + railBox.height);
-  const cue = (display: string) =>
-    page.waitForFunction((expected) => {
+  assert.ok(railBox && third);
+  assert.equal(railBox.height, 174);
+  assert.equal((railBox.height - 18) % 52, 0);
+  assert.ok(third.y + third.height <= railBox.y + railBox.height - 20);
+  const cue = (visible: boolean) =>
+    page.waitForFunction((visible) => {
       const thumbs = document.querySelector(".marketing-thumbs");
-      return thumbs && getComputedStyle(thumbs, "::after").display === expected;
-    }, display);
-  await cue("grid");
+      if (!thumbs) return false;
+      const { display, color } = getComputedStyle(thumbs, "::after");
+      return display === "grid" && (color !== "rgba(0, 0, 0, 0)") === visible;
+    }, visible);
+  await cue(true);
   await rail.evaluate((node) => {
     node.scrollTop = node.scrollHeight;
   });
-  await cue("none");
+  await cue(false);
 });
 
 async function pixelAt(page: Page, x: number, y: number) {

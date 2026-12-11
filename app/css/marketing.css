@@ -235,17 +235,18 @@ body:has(.marketing-dock) .toast.v2-toast { right: calc(var(--pane-width, 400px)
   .marketing-dock .marketing-switcher > .marketing-slide { justify-items: start; }
   .marketing-dock .marketing-thumbs {
     flex-direction: column; align-self: start; box-sizing: border-box;
-    max-block-size: round(down, var(--marketing-media), 52px); overflow: hidden auto; scrollbar-width: thin;
+    max-block-size: calc(round(down, var(--marketing-media) - 18px, 52px) + 18px);
+    padding-block-end: 0; overflow: hidden auto; scrollbar-width: thin;
   }
   .marketing-dock .marketing-thumbs::after {
     content: "⌄" / ""; inset-inline-end: auto; inset-block-end: 0;
-    inline-size: auto; block-size: var(--space-5); margin-inline-start: 0;
-    margin-block-start: calc(-1 * (var(--space-5) + var(--space-1)));
+    inline-size: auto; block-size: 16px; margin: 0;
+    background-color: var(--bg-raised); color: transparent;
+    font-size: var(--font-size-small); line-height: 16px;
     pointer-events: none;
   }
-  @container scroll-state(scrollable: block-end) {
-    .marketing-dock .marketing-thumbs::after { display: grid; }
-  }
+  @container scroll-state(scrollable: block) { .marketing-dock .marketing-thumbs::after { display: grid; } }
+  @container scroll-state(scrollable: block-end) { .marketing-dock .marketing-thumbs::after { color: var(--fg-3); } }
 }
 
 /* The week summary when nothing waits, and the team table that holds one card per owner. */

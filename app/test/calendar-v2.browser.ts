@@ -24,6 +24,7 @@ const january = Array.from({ length: 5 }, (_, index) => ({
   done: false,
 }));
 const longWord = "ExampleUninterruptedCalendarTitle";
+const tourTitle = "Meadowbrook Surgical tour";
 const dates = {
   ...calendarDates,
   critical_dates: [
@@ -39,6 +40,12 @@ const dates = {
       id: "00000000-0000-4000-8000-0000000700080",
       kind: longWord,
       due_on: "2026-12-05",
+    },
+    {
+      ...january[0],
+      id: "00000000-0000-4000-8000-0000000700070",
+      kind: tourTitle,
+      due_on: "2026-12-10",
     },
     ...january,
   ],
@@ -137,6 +144,43 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
             });
           });
           assert.deepEqual(splitWords, []);
+          if (width === 1440 && anchor === "2026-12-03") {
+            const tour = cellOf(page, "2026-12-10").locator(".cal-chip").filter({ hasText: tourTitle });
+            await expect(tour).toHaveAttribute("data-one-line", "");
+            const line = await tour.locator(".cal-chip-label").evaluate((label) => {
+              const range = document.createRange();
+              range.selectNodeContents(label);
+              return {
+                rows: new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size,
+                height: label.getBoundingClientRect().height,
+                lineHeight: parseFloat(getComputedStyle(label).lineHeight),
+              };
+            });
+            assert.equal(line.rows, 1);
+            assert.ok(line.height <= line.lineHeight + 0.5, JSON.stringify(line));
+            const mismatched = await page.locator("#calGrid [data-lines] .cal-chip").evaluateAll((chips) => {
+              const range = document.createRange();
+              return chips.flatMap((chip) => {
+                const label = chip.querySelector(".cal-chip-label");
+                if (!(label instanceof HTMLElement) || !(label.firstChild instanceof Text))
+                  throw Error("Expected calendar title text");
+                const text = label.firstChild;
+                label.style.textOverflow = "clip";
+                label.style.webkitLineClamp = "none";
+                let widest = 0;
+                for (const word of text.data.matchAll(/\S+/g)) {
+                  range.setStart(text, word.index);
+                  range.setEnd(text, word.index + word[0].length);
+                  widest = Math.max(widest, range.getBoundingClientRect().width);
+                }
+                const expected = widest > label.getBoundingClientRect().width;
+                label.style.removeProperty("text-overflow");
+                label.style.removeProperty("-webkit-line-clamp");
+                return chip.hasAttribute("data-one-line") === expected ? [] : [text.data];
+              });
+            });
+            assert.deepEqual(mismatched, []);
+          }
           if (anchor === "2026-12-03") {
             const label = cellOf(page, "2026-12-05").locator(".cal-chip-label");
             await expect(label).toContainText(longWord);
