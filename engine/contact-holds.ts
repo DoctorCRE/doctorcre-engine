@@ -9,6 +9,10 @@ const restrictions = sql`
 		where e.status = 'stopped_dnc'
 	), refusals as (
 		select address, party_id from stopped
+		-- A phone match can introduce an address outside the saved contact.
+		union all select i.email::text, i.party_id
+		from marketing_inquiry i join marketing_inquiry_response r on r.inquiry_id = i.id
+		where r.action = 'opt_out'
 		-- An unreviewed prospect's source can refresh before promotion.
 		union all
 		select lower(btrim(facts ->> key, E' \\t\\r\\n')), c.promoted_party_id

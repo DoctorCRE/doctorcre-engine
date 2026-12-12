@@ -40,6 +40,7 @@ const reply: HomeWarmReply = {
 test("Today projects warm replies from Home v6 without interrupting the other dashboard cards", async (t) => {
   let payload: object = {
     ...homeReminderDashboard,
+    inquiry_count: 2,
     warm_replies: [
       { ...reply, open_url: "//example.test" },
       { ...reply, open_url: "/leads/someone-else" },
@@ -68,6 +69,7 @@ test("Today projects warm replies from Home v6 without interrupting the other da
       dashboard.warm_replies,
     );
   }
+  assert.equal((await readDashboard(new AbortController().signal)).inquiry_count, 2);
   const moves = await readMoves();
   const replies = moves.filter((move) => move.kind === "warm_reply");
   assert.equal(replies.length, 2);

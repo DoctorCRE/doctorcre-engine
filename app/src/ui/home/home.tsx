@@ -2427,6 +2427,11 @@ function Inbox({
               </fieldset>
             </header>
             <div className="home-move-list">
+              {query.data && "inquiry_count" in query.data && query.data.inquiry_count && filter !== "email" && (
+                <a className="v2-btn v2-btn--secondary" href="/leads?inquiries=1">
+                  Inquiries awaiting a response ({query.data.inquiry_count})
+                </a>
+              )}
               {moveGroups.map((group) => {
                 const rows = filteredMoves.filter((move) => move.group === group);
                 if (!rows.length) return null;

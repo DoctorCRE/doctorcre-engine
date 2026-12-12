@@ -265,6 +265,7 @@ export type DashboardSnapshot = Readonly<{
   engine_marks: true;
   items: InboxItem[];
   quiet_follow_ups: readonly HomeQuietFollowUp[];
+  inquiry_count?: number;
   warm_replies: readonly HomeWarmReply[];
   meeting_preps: readonly MeetingPrepBrief[];
 }>;

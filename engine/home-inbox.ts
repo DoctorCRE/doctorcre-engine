@@ -63,6 +63,7 @@ import {
 	partnerWarmRepliesSql,
 } from "./lead-management/warm-replies.ts";
 import { partnerQuietFollowUps } from "./leads/quiet-follow-ups.ts";
+import { pendingInquiryCount } from "./marketing/inquiries/policy.ts";
 import type { DB } from "./next-database.d.ts";
 import { ordinarySharedStep, repeatUndoEligible } from "./next-steps.ts";
 import { type OldRecordNames, readOldRecordNames } from "./old-record-names.ts";
@@ -694,6 +695,7 @@ async function readInboxSnapshot(
 		attention: ReleasedAttentionItem[];
 		agenda: unknown;
 		quiet_follow_ups: Omit<HomeQuietFollowUp, "open_url">[];
+		inquiry_count: number;
 		warm_replies: Omit<HomeWarmReply, "open_url">[];
 	}>`
 		with visible_steps as materialized (
@@ -777,6 +779,7 @@ async function readInboxSnapshot(
 					: sql`null`
 			} as agenda,
 			${quietFollowUpsColumn(view, userId)} as quiet_follow_ups,
+			${view === "home-inbox.v6" ? pendingInquiryCount(userId) : sql`0`} as inquiry_count,
 			${warmRepliesColumn(view, userId, now)} as warm_replies
 	`.execute(db);
 	const {
@@ -933,6 +936,7 @@ async function readInboxSnapshot(
 		stepRows: rows,
 		preps: preps.briefs,
 		quiet: quiet_follow_ups.map(quietFollowUp),
+		inquiry_count: bundle?.inquiry_count ?? 0,
 		warmReplies: warm_replies.map(formatWarmReply),
 	};
 }
@@ -958,6 +962,7 @@ export async function readHomeInbox(
 		stepRows,
 		preps,
 		quiet,
+		inquiry_count,
 		warmReplies: warm_replies,
 	} = await readInboxSnapshot(...args);
 	const contract = {
@@ -982,6 +987,7 @@ export async function readHomeInbox(
 			attention_sweep: attentionSweepCard(attention),
 			meeting_preps: preps,
 			quiet_follow_ups: quiet,
+			...(inquiry_count > 0 && { inquiry_count }),
 			warm_replies,
 			reminders: group(open.filter((card) => card.tile === "reminders")),
 			inbox: group(open.filter((card) => card.tile === "inbox")),

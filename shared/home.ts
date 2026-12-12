@@ -32,6 +32,7 @@ export type HomeDashboard<Card extends HomeDashboardCard> =
 					attention_sweep?: HomeAttentionSweep | null;
 					meeting_preps?: MeetingPrepBrief[];
 					quiet_follow_ups?: HomeQuietFollowUp[];
+					inquiry_count?: number;
 					warm_replies?: HomeWarmReply[];
 			  }
 		);

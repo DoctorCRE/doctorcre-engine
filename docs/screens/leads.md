@@ -38,6 +38,8 @@ A recognized notice can establish a likely lead source. A contact mentioned in a
 
 A marketing inquiry from a new contact appears in **New**, unclaimed. The card's source line shows the offer and whether it came from paid or organic marketing. **New inquiry** stays on the card while any inquiry is unseen. Claiming the lead leaves its inquiries unread.
 
-The lead's details show inquiries newest first above captured correspondence. For a known contact, they show any submitted email or phone that differs from the saved details.
+The lead's details show inquiries newest first above captured correspondence, including the latest recorded stage of each requested review. For a known contact, they show any submitted email or phone that differs from the saved details.
 
-Open **Inquiries** in the band to review unseen submissions beside the board. Each row opens the lead, the known contact, or the records that matched by email or phone. **Mark seen** clears the inquiry from the tray and keeps it in the lead's history. [Marketing lead capture](../marketing-lead-capture/screen.md)
+Open **Inquiries** in the band to review open requests beside the board. Each row opens the lead, the known contact, or the records that matched by email or phone. **Mark seen** clears the unread marker. The five-minute response clock starts at receipt and keeps running until the first reported attempt. Taking a request assigns only that inquiry. Existing owners get first responsibility. Resolve ambiguous identity or ownership before contact.
+
+Each request has a separate review, source references, review confirmation and delivery record. Check the prospect’s local time before a callback. Log calls and consented texts manually between 8 a.m. and 8 p.m. local time. A draft is available for email when permitted. Reminders follow days 0, 1, 3, 7 and 14, showing one current action after a missed day. Replies, reached contacts and opt-outs stop the reminders. [Marketing lead capture](../marketing-lead-capture/screen.md)

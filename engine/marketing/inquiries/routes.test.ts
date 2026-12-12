@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { Hono } from "hono";
-import type { NextSaveEnv } from "../../next-door.ts";
+import { mailContactPolicy } from "../../activity/mail-contact-policy.ts";
+import { jobStamp, type NextSaveEnv } from "../../next-door.ts";
 import type { WriterEnv } from "../../save.ts";
 import { copyTest } from "../../test-copy.ts";
 import { partnerApi } from "../../worker.ts";
@@ -187,6 +188,14 @@ test("the inquiry list refuses without a reader or a partner", async () => {
 	}
 });
 
+test("the inquiry list refuses unknown and repeated scopes", async () => {
+	for (const query of ["scope=other", "scope=response&scope=response"]) {
+		const response = await partnerA.request(`${path}?${query}`, {}, bindings);
+		assert.equal(response.status, 400);
+		assert.deepEqual(await response.json(), { error: "invalid_request" });
+	}
+});
+
 test("marking seen refuses in the drawn order", async () => {
 	const refusals = [
 		[
@@ -266,4 +275,209 @@ test("R-20 marking seen saves once, replays its key and keeps the first mark", a
 		(await listed()).map((inquiry) => inquiry.id),
 		[knownContact, newLead],
 	);
+});
+
+test("one responder owns a request, and seeing, responding and fulfilling are distinct", async () => {
+	const inquiry = id(770);
+	const second = id(771);
+	await db.query(`begin; set local engine.job = 'marketing_inquiry';
+		insert into tracked_link (code, post_id, destination, offer) values
+			('aud0004', '${id(201)}', 'https://go.example.test/inquire/aud0004', 'lease_math_review');
+		insert into marketing_inquiry(id, link_code, post_id, offer, name, email, phone, outcome, party_id) values
+		('${inquiry}', 'aud0001', '${id(201)}', 'lease_timeline_audit','Example', 'prospect@example.test', '+12025550100', 'known_contact', '${prospect}'),
+		('${second}', 'aud0004', '${id(201)}', 'lease_math_review','Example', 'prospect@example.test', null, 'known_contact', '${prospect}');
+		commit;`);
+	const respond = (
+		partner: typeof partnerA,
+		key: number,
+		revision: number,
+		action: string,
+		detail?: string,
+		target = inquiry,
+	) =>
+		partner.request(
+			`${path}/${target}/response`,
+			{
+				method: "POST",
+				body: JSON.stringify({
+					idempotency_key: id(key),
+					revision,
+					action,
+					detail,
+				}),
+			},
+			bindings,
+		);
+	const queue = async (partner: typeof partnerA) => {
+		const res = await partner.request(`${path}?scope=response`, {}, bindings);
+		assert.equal(res.status, 200);
+		return (
+			(await res.json()) as {
+				inquiries: {
+					id: string;
+					seen: boolean;
+					response: {
+						revision: number;
+						target_at: string;
+						first_attempt_at: string | null;
+						next: string;
+						actions: string[];
+						deliverable: string;
+					};
+				}[];
+			}
+		).inquiries;
+	};
+	const home = async (partner: typeof partnerA) => {
+		const res = await partner.request(
+			"/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6",
+			{},
+			{ ...bindings, HOME_INBOX_READ_SCHEMA: "next" },
+		);
+		assert.equal(res.status, 200, await res.clone().text());
+		return (
+			((await res.json()) as { inquiry_count?: number }).inquiry_count ?? 0
+		);
+	};
+	const before = await home(partnerA);
+	assert.ok(before >= 2);
+	const [a, b] = await Promise.all([
+		respond(partnerA, 8010, 0, "claim"),
+		respond(partnerB, 8011, 0, "claim"),
+	]);
+	assert.deepEqual([a.status, b.status].sort(), [200, 409]);
+	const owner = a.ok ? partnerA : partnerB;
+	const other = a.ok ? partnerB : partnerA;
+	assert.equal(await home(other), before - 1);
+	assert.equal(await home(owner), before);
+	assert.equal(
+		(await respond(owner, a.ok ? 8010 : 8011, 0, "claim")).status,
+		200,
+	);
+	assert.equal((await respond(other, 8012, 1, "email")).status, 409);
+	assert.equal((await markSeen(8013, inquiry, other)).status, 200);
+	const rows = await queue(owner);
+	const row = rows.find((item) => item.id === inquiry);
+	assert.ok(row?.seen);
+	assert.equal(row.response.revision, 1);
+	assert.ok(row.response.target_at);
+	assert.equal(row.response.first_attempt_at, null);
+	assert.match(row.response.next, /time zone/i);
+	assert.match(row.response.deliverable, /amendment/i);
+	assert.match(
+		rows.find((item) => item.id === second)?.response.deliverable ?? "",
+		/expenses/i,
+	);
+	assert.equal((await respond(owner, 8014, 1, "call")).status, 409);
+	assert.equal((await respond(owner, 8015, 1, "text")).status, 409);
+	assert.equal((await respond(owner, 8016, 1, "email")).status, 200);
+	assert.equal(await home(owner), before - 1);
+	assert.equal((await respond(owner, 8017, 2, "email")).status, 409);
+	assert.equal(
+		(await respond(owner, 8018, 2, "delivered", "Example proof")).status,
+		409,
+	);
+	assert.equal(
+		(
+			await respond(
+				owner,
+				8019,
+				2,
+				"prepared",
+				"Example lease and amendment, section 2",
+			)
+		).status,
+		200,
+	);
+	assert.equal((await respond(owner, 8020, 3, "reviewed")).status, 200);
+	assert.equal(
+		(await respond(owner, 8021, 4, "delivered", "Example receipt")).status,
+		200,
+	);
+	const history = await owner.request(
+		`/api/engine/leads/${prospect}`,
+		{},
+		bindings,
+	);
+	assert.equal(history.status, 200, await history.clone().text());
+	const { detail } = (await history.json()) as {
+		detail: { inquiries: { id: string; fulfillment?: string }[] };
+	};
+	assert.equal(
+		detail.inquiries.find((item) => item.id === inquiry)?.fulfillment,
+		"delivered",
+	);
+	assert.equal(
+		detail.inquiries.find((item) => item.id === second)?.fulfillment,
+		undefined,
+	);
+	assert.equal(
+		(await respond(owner, 8022, 0, "claim", undefined, needsReview)).status,
+		409,
+	);
+	assert.equal(
+		(await respond(owner, 8023, 0, "claim", undefined, second)).status,
+		200,
+	);
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into do_not_contact(party_id, reason) values ('${prospect}', 'Example stop'); commit;`);
+	assert.equal(
+		(await respond(owner, 8024, 1, "email", undefined, second)).status,
+		409,
+	);
+	assert.deepEqual(
+		(await queue(owner)).find((item) => item.id === second)?.response.actions,
+		[],
+	);
+});
+
+test("a phone match stays with the current owner and its newly supplied address follows an opt-out", async () => {
+	const inquiry = id(779);
+	await db.query(`begin; set local engine.job = 'old_system';
+		update party set how_found = 'marketing_post' where id = '${oak}';
+		insert into party_role (party_id, role, stage, owner_user_id, created_at)
+		values ('${oak}', 'lead', 'new','${id(1)}', now() - interval '90 days');
+		set local engine.job = 'marketing_inquiry';
+		insert into marketing_inquiry(id, link_code, post_id, offer, name, email, phone, outcome, party_id)
+		values ('${inquiry}', 'aud0001', '${id(201)}', 'lease_timeline_audit', 'Example', 'new@example.test', '+12025550143', 'known_contact','${oak}');
+		commit`);
+	const respond = (
+		partner: typeof partnerA,
+		key: number,
+		revision: number,
+		action: string,
+	) =>
+		partner.request(
+			`${path}/${inquiry}/response`,
+			{
+				method: "POST",
+				body: JSON.stringify({ idempotency_key: id(key), revision, action }),
+			},
+			bindings,
+		);
+	assert.equal((await respond(partnerB, 8201, 0, "claim")).status, 409);
+	assert.equal((await respond(partnerA, 8202, 0, "claim")).status, 200);
+	const quiet = await partnerA.request(
+		"/api/engine/quiet-follow-ups",
+		{},
+		bindings,
+	);
+	assert.equal(quiet.status, 200);
+	assert.doesNotMatch(await quiet.text(), new RegExp(oak));
+	assert.equal((await respond(partnerA, 8203, 1, "opt_out")).status, 200);
+	const policy = new Hono<NextSaveEnv>()
+		.use("*", jobStamp)
+		.route("/jobs", mailContactPolicy);
+	const answer = await policy.request(
+		"/jobs/mail-contact-policy",
+		{
+			method: "POST",
+			headers: { "Engine-Job": "mail_capture", "Engine-For-User": "partner_a" },
+			body: JSON.stringify({ emails: ["new@example.test"] }),
+		},
+		bindings,
+	);
+	assert.deepEqual(await answer.json(), {
+		recipients: [{ email: "new@example.test", blocked: true }],
+	});
 });

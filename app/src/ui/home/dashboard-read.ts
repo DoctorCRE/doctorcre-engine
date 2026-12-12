@@ -83,6 +83,7 @@ export async function readDashboardGroups(signal: AbortSignal, cover?: "other") 
     cover: answer.cover,
     attention_sweep: cover ? undefined : answer.attention_sweep,
     quiet_follow_ups: answer.quiet_follow_ups,
+    inquiry_count: cover ? undefined : answer.inquiry_count,
     warm_replies: answer.warm_replies,
     meeting_preps: answer.meeting_preps,
     reminders,
@@ -236,6 +237,9 @@ export async function readDashboard(signal: AbortSignal): Promise<DashboardSnaps
     }),
   );
   return {
+    ...(typeof groups.inquiry_count === "number" &&
+      Number.isSafeInteger(groups.inquiry_count) &&
+      groups.inquiry_count > 0 && { inquiry_count: groups.inquiry_count }),
     grouped: true,
     engine_marks: true,
     items: [...items, ...automatic],
