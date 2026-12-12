@@ -57,7 +57,13 @@ type DealClientPickerProps = {
   onPick: () => void;
   leaseDate: LeaseDate;
   labels: DealFieldLabels;
-} & ({ prospect: { party_id: string; name: string; review?:{client?:PickedClient;details:string[]} }; client?: never } | { prospect?: never; client?: PickedClient });
+} & (
+  | {
+      prospect: { party_id: string; name: string; review?: { client?: PickedClient; details: string[] } };
+      client?: never;
+    }
+  | { prospect?: never; client?: PickedClient }
+);
 
 export function DealClientPicker({ prospect, client, request, leaseDate, labels, onPick }: DealClientPickerProps) {
   const review = prospect?.review;
@@ -93,11 +99,19 @@ export function DealClientPicker({ prospect, client, request, leaseDate, labels,
 
   return (
     <div className="field">
-      {review && <section aria-label="Lead details">
-        <strong>From Leads</strong>
-        <ul>{review.details.map((line) => <li key={line}>{line}</li>)}</ul>
-        <small>For another location, use the existing client, give the deal a distinct name and choose Additional office.</small>
-      </section>}
+      {review && (
+        <section aria-label="Lead details">
+          <strong>From Leads</strong>
+          <ul>
+            {review.details.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+          <small>
+            For another location, use the existing client, give the deal a distinct name and choose Additional office.
+          </small>
+        </section>
+      )}
       <label htmlFor="prospectDealClient">Client</label>
       <input
         ref={input}
@@ -117,7 +131,11 @@ export function DealClientPicker({ prospect, client, request, leaseDate, labels,
       />
       <input type="hidden" name="client_id" value={picked?.id ?? ""} />
       <small id="prospectDealClientHint">
-        {review?.client ? "Client linked on Leads." : prospect ? "Search for a person or company, or use the prospect." : "Search for an existing client by name."}
+        {review?.client
+          ? "Client linked on Leads."
+          : prospect
+            ? "Search for a person or company, or use the prospect."
+            : "Search for an existing client by name."}
       </small>
       {prospect && !review?.client && (
         <button type="button" className="btn" onClick={() => select(prospect.party_id, prospect.name)}>

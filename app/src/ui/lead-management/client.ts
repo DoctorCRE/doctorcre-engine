@@ -404,7 +404,11 @@ export function createLeadClient(request: SessionRequest = sessionRequest) {
     categories: (signal: AbortSignal) => read("/categories", leadHubCategoriesSchema, signal),
     candidates: (params: URLSearchParams, signal: AbortSignal) => read(`/candidates?${params}`, candidatePage, signal),
     profile: (id: string, signal: AbortSignal) =>
-      read(`/profile/${encodeURIComponent(id)}?contract=${LEAD_PROFILE_V2_VERSION}&conversion=1`, leadProfileSchema, signal),
+      read(
+        `/profile/${encodeURIComponent(id)}?contract=${LEAD_PROFILE_V2_VERSION}&conversion=1`,
+        leadProfileSchema,
+        signal,
+      ),
     sops: (signal: AbortSignal) => read("/sops", leadSopsSchema, signal),
     sources: (signal: AbortSignal) => read("/sources", sourceHealth, signal),
     scorecard: (signal: AbortSignal) => read("/campaigns/scorecard", campaignScorecard, signal),

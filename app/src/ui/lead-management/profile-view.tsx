@@ -40,7 +40,7 @@ export function EnrollmentBadge({ enrollment }: { enrollment: LeadEnrolledBy | n
 }
 
 type Action = "claim" | "walk_in" | "decline" | "dnc";
-type LeadRecord = Pick<LeadProfile, "id" | "candidate_id" | "party_id" | "do_not_contact"> & { can_convert?:boolean };
+type LeadRecord = Pick<LeadProfile, "id" | "candidate_id" | "party_id" | "do_not_contact"> & { can_convert?: boolean };
 const actionLabels: Record<Action, string> = {
   claim: "Claim",
   walk_in: "Log Walk-In",
@@ -86,7 +86,6 @@ async function executeLeadAction({
         promote: unclaimed && fields.has("promote"),
       });
       break;
-
   }
 }
 
@@ -244,9 +243,9 @@ export function LeadActions({
         {!blocked && button("walk_in")}
         {surface === "categories" && unclaimed && button("decline")}
         {surface === "profile" && !blocked && record.can_convert && party && (
-            <a className="v2-btn v2-btn--secondary" href={dealHref(party)}>
-              Convert to deal
-            </a>
+          <a className="v2-btn v2-btn--secondary" href={dealHref(party)}>
+            Convert to deal
+          </a>
         )}
         {surface === "profile" && !blocked && button("dnc")}
       </div>

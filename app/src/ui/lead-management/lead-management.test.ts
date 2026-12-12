@@ -289,7 +289,7 @@ test("profile shows source and verification evidence and logs a visit into the t
     host.textContent,
     /CoStar lease-event estimate.*Verified.*Example medical office expansion.*Example lease inquiry/,
   );
-  assert.doesNotMatch(host.textContent,/Convert to deal/);
+  assert.doesNotMatch(host.textContent, /Convert to deal/);
   await view.click("Log Walk-In");
   await view.click("Save visit");
   assert.match(host.textContent, /Walk-in · Spoke with staff/);
@@ -557,17 +557,25 @@ test("Sources shows capture cadence and verifier mode and reports Florida import
   assert.doesNotMatch(view.document.body.textContent, /future_provider/);
 });
 
-
-test("the profile opens a qualified conversion without claiming or writing",async(t)=>{
+test("the profile opens a qualified conversion without claiming or writing", async (t) => {
   const view = browser(t, `/leads/${candidateId}?mode=live`, '<main id="host"></main>');
-  const host=view.document.getElementById("host");
+  const host = view.document.getElementById("host");
   assert.ok(host);
-  const client = fixtureClient((path,init) => {
-    assert.equal(path,`/profile/${candidateId}?contract=lead-profile.v2&conversion=1`);
-    assert.notEqual(init.method,"POST");
-    return {...profile,party_id:ownerId,schema_version:"lead-profile.v2",can_convert:true,enrolled_by:null} satisfies LeadProfileV2;
+  const client = fixtureClient((path, init) => {
+    assert.equal(path, `/profile/${candidateId}?contract=lead-profile.v2&conversion=1`);
+    assert.notEqual(init.method, "POST");
+    return {
+      ...profile,
+      party_id: ownerId,
+      schema_version: "lead-profile.v2",
+      can_convert: true,
+      enrolled_by: null,
+    } satisfies LeadProfileV2;
   });
   const root = await act(async () => mountProfile(host, view.window.location, client));
   view.cleanups.push(() => root.unmount());
-  assert.equal(host.querySelector('.lead-management-actions a[href*="convert=1"]')?.getAttribute("href"),`/deals?prospect=${ownerId}&convert=1`);
+  assert.equal(
+    host.querySelector('.lead-management-actions a[href*="convert=1"]')?.getAttribute("href"),
+    `/deals?prospect=${ownerId}&convert=1`,
+  );
 });
