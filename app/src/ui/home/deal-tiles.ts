@@ -41,17 +41,49 @@ export function comingUp(dates: readonly CriticalDate[], today: string): Critica
     .sort((a, b) => a.day.localeCompare(b.day) || a.kind.localeCompare(b.kind) || a.dealName.localeCompare(b.dealName));
 }
 
-type BoardDeal = { id: string; name: unknown; attention?: unknown; operating_state?: unknown };
+type BoardDeal = {
+  id: string;
+  name: unknown;
+  attention?: unknown;
+  operating_state?: unknown;
+  phase?: unknown;
+  open_actions?: unknown;
+  last_step?: unknown;
+  last_touch?: unknown;
+};
 /** The Deals board's own rules, which Home loads from the board's modules at run time. */
 export type BoardRules = {
   localDeals: (deals: unknown[]) => BoardDeal[];
   groupByColumn: (deals: BoardDeal[]) => {
-    columns: { slug: string; deals: BoardDeal[] }[];
+    columns: { slug: string; label: string; deals: BoardDeal[] }[];
   };
   attentionReason: (deal: BoardDeal) => string | null;
   missingNextStep: (deal: BoardDeal) => boolean;
   dealName: (name: unknown) => string;
 };
+
+export type DealGlance = Readonly<{
+  stage: string;
+  next: { text: string; due: string | null } | null;
+  last: { text: string | null; day: string | null } | null;
+}>;
+
+function nextStep(actions: unknown): DealGlance["next"] {
+  if (!Array.isArray(actions)) return null;
+  for (const action of actions) {
+    if (!record(action) || !text(action.description)) continue;
+    return { text: action.description.trim(), due: isDay(action.due_on) ? action.due_on : null };
+  }
+  return null;
+}
+
+function lastContact({ last_step, last_touch }: BoardDeal): DealGlance["last"] {
+  if (record(last_step) && text(last_step.summary) && text(last_step.occurred_at)) {
+    const day = last_step.occurred_at.slice(0, 10);
+    if (isDay(day)) return { text: last_step.summary.trim(), day };
+  }
+  return isDay(last_touch) ? { text: null, day: last_touch } : null;
+}
 
 // The board's phases from Research onward, by the stage the Deal Board counts them under; Prospects are left out.
 const STAGES = {
@@ -74,12 +106,18 @@ export function dealsAtAGlance(board: unknown, rules: BoardRules) {
     const reason = rules.attentionReason(deal) ?? (rules.missingNextStep(deal) ? "No next step" : null);
     return reason ? [{ id: deal.id, name: rules.dealName(deal.name), reason }] : [];
   });
+  const context: Readonly<Record<string, DealGlance>> = Object.fromEntries<DealGlance>(
+    columns.flatMap(({ label, deals }) =>
+      deals.map((deal) => [deal.id, { stage: label, next: nextStep(deal.open_actions), last: lastContact(deal) }]),
+    ),
+  );
   const stages: Record<Stage, number> = { siteSelection: 0, negotiating: 0, closingSoon: 0 };
   for (const { slug, deals } of columns)
     if (isStaged(slug))
       stages[STAGES[slug]] += deals.filter((deal) => (deal.operating_state ?? "active") === "active").length;
   return {
     attention,
+    context,
     stages: { active: stages.siteSelection + stages.negotiating + stages.closingSoon, ...stages },
   };
 }

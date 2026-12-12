@@ -10,13 +10,14 @@ import { readInvoicePayment } from './ui-record-contracts.generated.js';
 import { localToday, isCalendarDay } from './calendar-model.js';
 import { partnerName } from './visual-system.js';
 import { uuidv4 } from './uuid.js';
-import { AGES, projectInvoices, validInvoiceTracker, isInvoiceBaseVersion, invoiceSummary, invoiceMoney, invoiceDate, invoiceInstallmentVersion, SPLIT_PENDING } from './invoice-tracker-model.js';
+import { AGES, projectInvoices, validInvoiceTracker, isInvoiceBaseVersion, invoiceSummary, invoiceMoney, invoiceDate, invoiceInstallmentVersion, daysPastDue, SPLIT_PENDING } from './invoice-tracker-model.js';
 const compactMoney = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 0, maximumFractionDigits: 2 });
 const ownerLabel = owner => partnerName(owner) || 'Unassigned';
 const summaryMoney = amount => amount === 0 ? invoiceMoney(amount) : compactMoney.format(amount);
 const missingAmounts = count => count ? ` · ${count} without a recorded amount` : '';
 const statusLabel=row=>row.status==='paid'?'Paid':row.status==='awaiting'?'Awaiting invoice':row.overdue?'Overdue':'Unpaid';
 const ageText = row => row.age === null ? '—' : row.status === 'paid' ? `Paid in ${row.age} days` : `${row.age} days open`;
+const dayCount = days => `${days} ${days === 1 ? 'day' : 'days'}`;
 const isEarlierVersion = (version, current) => current != null && (version === null || version < current);
 const paymentRefusals = new Map([
   ['version_conflict', 'Invoice changed before the payment could be saved.'],
@@ -172,7 +173,7 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     $('invoiceOwed').textContent = knownTotal ? summaryMoney(totals.owed) : '—';
     const overdue = owned.filter(row => row.overdue).length;
     $('invoiceUnpaid').replaceChildren(`${totals.unpaid} unpaid`,
-      ...(overdue ? [' (', element('span', { class: 'invoice-overdue' }, `${overdue} overdue`), ')'] : []),
+      ...(overdue ? [' · ', element('span', { class: 'invoice-overdue' }, `${overdue} overdue`)] : []),
       missingAmounts(totals.unknown));
     const largest = Math.max(0, ...totals.buckets.map(bucket => bucket.amount));
     paint($('invoiceAging'), ...totals.buckets.map(({ label, index, count, unknown, amount }) => {
@@ -182,7 +183,7 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
         'data-invoice-key': `age:${index}`, 'aria-pressed': age === index,
         'aria-label': `${label}, ${money}, ${count} ${count === 1 ? 'invoice' : 'invoices'}${missingAmounts(unknown)}`,
       }, element('span', { class: 'invoice-age-bar', 'aria-hidden': 'true' }),
-      element('span', { class: 'invoice-age-label' }, element('span', { class: 'invoice-age-glyph', 'aria-hidden': 'true' }), label),
+      element('span', { class: 'invoice-age-label' }, label),
       element('strong', {}, money));
       const share = largest ? Math.max(0, amount) * 100 / largest : 0;
       segment.style.setProperty('--bucket-color', `var(--age-${index})`);
@@ -194,6 +195,10 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     const invoiceDay = invoiceDate(row.invoiceDay);
     const shortDay = invoiceDay.replace(/,\s*\d{4}$/, '');
     const amount = invoiceMoney(row.amount);
+    const decimal = amount.lastIndexOf('.');
+    const money = row.amount === null
+      ? element('span', { class: 'row-money', 'data-empty': 'true' }, amount)
+      : element('span', { class: 'row-money' }, amount.slice(0, decimal), element('span', { class: 'row-cents' }, amount.slice(decimal)));
     const ageLabel = ageText(row);
     const partner = ownerLabel(row.owner);
     return element('button', {
@@ -208,8 +213,7 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
       ...(row.age === null ? [] : [element('span', { class: 'invoice-sub-age' }, ` · ${ageLabel}`)])),
     element('span', { class: 'row-date' }, invoiceDay),
     element('span', { class: 'invoice-state' }, invoiceTag(row)),
-    element('span', { class: 'row-age' }, ageLabel),
-    element('span', { class: 'row-money', ...(row.amount === null ? { 'data-empty': 'true' } : {}) }, amount));
+    element('span', { class: 'row-age' }, ageLabel), money);
   }
   function renderFilters() {
     const chip = (label, key, remove) => {
@@ -299,7 +303,19 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     else open.href = `/deals?deal=${encodeURIComponent(row.deal_id)}`;
     paint(field('invoiceDetailStatus'), invoiceTag(row));
     field('invoiceDue').textContent = invoiceDate(row.due_on);
-    field('invoiceAgeLabel').textContent = row.status === 'paid' ? 'Days to payment' : 'Days open';
+    const currentDay = today();
+    const days = daysPastDue(row, currentDay);
+    const dueNote = field('invoiceDueNote');
+    let dueText = '';
+    if (row.overdue) dueText = `${dayCount(days)} overdue`;
+    else if (row.status === 'unpaid' && days !== null) {
+      if (days === 0) dueText = 'due today';
+      else if (days < 0) dueText = `due in ${dayCount(-days)}`;
+    }
+    dueNote.classList.toggle('invoice-overdue', row.overdue);
+    dueNote.textContent = dueText;
+    dueNote.hidden = !dueText;
+    field('invoiceAgeLabel').hidden = field('invoiceAge').hidden = row.status !== 'paid';
     field('invoiceAge').textContent = row.age ?? '—';
     field('invoiceSplit').hidden = !row.splitPending;
     const installments = rows.filter(entry => entry.deal_id === row.deal_id && entry.commission_id)
@@ -316,7 +332,7 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     reminder.hidden = row.status !== 'unpaid';
     reminder.href = docHref(row, `Draft a payment reminder for ${subject}.`);
     paint(field('invoiceTimeline'), ...[['Deal closed', row.closed_on], ['Invoice sent', row.invoiceDay], ['Payment received', row.received_on]]
-      .flatMap(([label, day]) => [element('dt', {}, label), element('dd', {}, day
+      .flatMap(([label, day]) => [element('dt', { 'data-step': day ? 'done' : 'pending' }, label), element('dd', {}, day
         ? element('time', { datetime: day }, invoiceDate(day)) : '—')]));
 
     if (!row.canMarkPaid) paymentForm.hidden = true;
@@ -327,7 +343,7 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     mark.textContent = intent ? 'Review payment' : 'Mark paid';
     field('invoicePaymentAmount').textContent = amount;
     paymentDate.min = row.invoiceDay || '';
-    paymentDate.max = today();
+    paymentDate.max = currentDay;
     paymentDate.disabled = Boolean(intent);
     if (intent) paymentDate.value = intent.args.received_on;
     cancelPayment.disabled = confirm.disabled = preparingPayments.has(row.key) || sending;
@@ -397,7 +413,7 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     installment.setAttribute('aria-controls', 'invoiceInstallment');
     installment.setAttribute('aria-expanded', String(Boolean(field('invoiceInstallment').firstElementChild?.open)));
     installment.addEventListener('click', showInstallment);
-    const reminder = element('a', { id: 'invoiceReminder', class: 'v2-btn v2-btn--secondary' }, 'Send reminder');
+    const reminder = element('a', { id: 'invoiceReminder', class: 'v2-btn v2-btn--secondary' }, 'Draft reminder');
     view.querySelector('.v2-pane-actions').append(mark, installment, reminder);
     // Open deal sits in the header band beside Details | Doc, as on Home.
     close.before(element('a', { id: 'invoiceOpenDeal', class: 'v2-btn v2-btn--quiet' }, 'Open deal', icon('arrow-up-right')));
@@ -426,13 +442,18 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
   function readClient(deal) {
     clientRead?.abort();
     const target = field('invoiceClient');
-    target.textContent = '—';
+    const label = field('invoiceClientLabel');
+    target.textContent = '';
+    label.hidden = target.hidden = true;
     if (!client.getDeal || !dealAvailable(deal)) return;
     const request = new window.AbortController();
     clientRead = request;
     void client.getDeal(deal, { signal: request.signal }).then(result => {
       const name = result?.deal?.client_name;
-      if (!request.signal.aborted && typeof name === 'string' && name.trim()) target.textContent = name;
+      if (!request.signal.aborted && typeof name === 'string' && name.trim()) {
+        target.textContent = name;
+        label.hidden = target.hidden = false;
+      }
     }).catch(error => {
       if (!request.signal.aborted) console.warn('Could not read invoice client name', { name: error?.name });
     });
