@@ -3,7 +3,7 @@ import { sql } from "kysely";
 export type MailDirection = "inbound" | "sent";
 /** A promise binds the email's sender. A request binds its recipient. */
 export type Speech = "promise" | "request";
-export type Obligor = "partner" | "counterparty";
+type Obligor = "partner" | "counterparty";
 export type Due = { on: string } | { ask: string };
 
 export type Commitment = {
@@ -15,7 +15,7 @@ export type Commitment = {
 	hold_until: string | null;
 };
 
-export function obligor(direction: MailDirection, speech: Speech): Obligor {
+function obligor(direction: MailDirection, speech: Speech): Obligor {
 	return (speech === "promise") === (direction === "inbound")
 		? "counterparty"
 		: "partner";
@@ -27,7 +27,7 @@ const requestForm =
 	/^\W*(?:please|kindly|can you|could you|would you|will you|let me know)\b/i;
 
 /** The form a quote clearly takes, or null when its wording alone cannot tell. */
-export function quotedSpeech(quote: string): Speech | null {
+function quotedSpeech(quote: string): Speech | null {
 	const promise = promiseForm.test(quote);
 	const request = requestForm.test(quote);
 	if (promise === request) return null;

@@ -831,3 +831,42 @@ test("a do-not-contact hold or a parked deal stops the follow-up", async (t) => 
 		[undefined, undefined, "queued"],
 	);
 });
+
+test("only the owner's own Sent mail starts a chase, and an answer to the other partner settles it", async (t) => {
+	const f = await fixture(t);
+	const sent = await partnerMail(f);
+	const {
+		rows: [dell],
+	} = await f.db.query<{ id: string }>(
+		`with stamp as (select set_config('engine.job', 'old_system', true)),
+		p as (insert into party (kind, name) select 'person', 'Dell Example' from stamp returning id),
+		u as (insert into app_user (id, slug, is_account_partner) select id, 'dell', true from p returning id),
+		mail as (insert into party_email (party_id, address, label, is_primary)
+			select id, id || '@partner.example.test', 'work', true from u)
+		select id from u`,
+	);
+	assert.ok(dell);
+	const contact = `${f.deal}@example.test`;
+	const fromDell = await quietEmail(f.db, f.deal, f.owner, "Dell asked", {
+		sender: `${dell.id}@partner.example.test`,
+		to: [contact],
+		subject: "Budget",
+		body: budgetRequest,
+	});
+	const answered = await sent("Answered to Dell", budgetRequest);
+	await quietEmail(f.db, f.deal, dell.id, "Answered to Dell", {
+		subject: "Re: Budget",
+		body: "Budget attached.",
+		age: 1,
+	});
+	const open = await sent("Still open", budgetRequest);
+	await f.sweep();
+	assert.deepEqual(
+		[
+			await f.state(fromDell),
+			await f.state(answered),
+			(await f.state(open))?.state,
+		],
+		[undefined, undefined, "queued"],
+	);
+});

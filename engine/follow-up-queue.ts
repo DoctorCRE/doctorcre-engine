@@ -38,8 +38,7 @@ function quietSources(tx: Tx, dealIds?: RawBuilder<string[]>) {
 	return selectDealState(tx)
 		.clearSelect()
 		.crossJoinLateral(
-			sql`(select *, 'inbound' as direction from (${unansweredDealMail}) inbound
-				union all select *, 'sent' from (${awaitedDealMail}) sent)`.as("quiet"),
+			sql`(${unansweredDealMail} union all ${awaitedDealMail})`.as("quiet"),
 		)
 		.select([
 			"d.id as deal_id",
@@ -202,11 +201,6 @@ export async function claimFollowUp(tx: Tx) {
 	const {
 		rows: [lease],
 	} = await sql<{ active: boolean }>`
-		with released as (
-			update doc_judgment_job set state = 'queued', result = null
-			where kind = 'follow_up_draft' and state = 'answered'
-				and (result ->> 'hold_until')::date <= (now() at time zone 'America/Chicago')::date
-		)
 		select exists (select from doc_judgment_job
 			where kind = 'follow_up_draft' and state = 'working' and ${liveLease}) as active
 	`.execute(tx);
@@ -232,7 +226,8 @@ export async function claimFollowUp(tx: Tx) {
 			cross join lateral (
 				select id, created_at, follow_up_deal_id, owner_user_id, activity_id
 				from doc_judgment_job
-				where kind = 'follow_up_draft' and state in ('queued', 'working')
+				where kind = 'follow_up_draft' and (state in ('queued', 'working')
+						or state = 'answered' and (result ->> 'hold_until')::date <= (now() at time zone 'America/Chicago')::date)
 					and previous.hash is null
 					and (previous.id is null or (created_at, id) > (previous.created_at, previous.id))
 				order by created_at, id limit 1 for update skip locked
@@ -243,7 +238,7 @@ export async function claimFollowUp(tx: Tx) {
 			set state = case when scanned.hash is null then 'failed' else 'working' end,
 				claim_id = case when scanned.hash is not null then ${claim_id}::uuid end,
 				claim_until = case when scanned.hash is not null then clock_timestamp() + interval '60 seconds' end,
-				claim_source_hash = scanned.hash
+				claim_source_hash = scanned.hash, result = null
 			from scanned where j.id = scanned.id
 			returning j.id, j.follow_up_deal_id, j.activity_id, j.owner_user_id,
 				j.claim_until::text, scanned.subject, scanned.body, scanned.recipient, scanned.direction,
