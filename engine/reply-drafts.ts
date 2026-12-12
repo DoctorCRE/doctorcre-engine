@@ -17,6 +17,7 @@ import {
 } from "./attachments.ts";
 import { assignAttentionRelease } from "./attention-sweeps.ts";
 import type { JsonObject } from "./database.d.ts";
+import { partnerAddress } from "./deals/attention.ts";
 import {
 	checkDocEmailDestination,
 	freezeDocEmailCopy,
@@ -555,9 +556,13 @@ replyDrafts
 					"r.body",
 					sql<
 						string | null
-					>`coalesce(cancelled.manifest ->> 'to', case when r.status = 'pending' then e.sender else r.to_address end)`.as(
-						"to",
-					),
+					>`coalesce(cancelled.manifest ->> 'to', case when r.status = 'pending' then coalesce((
+						select er.address from email_recipient er
+						where er.activity_id = e.activity_id and er.kind = 'to' and exists (
+							select from party_email pe where pe.party_id = r.owner_user_id and pe.address = e.sender)
+							and not ${partnerAddress("er.address")}
+						order by er.position limit 1
+					), e.sender) else r.to_address end)`.as("to"),
 					sql<
 						string | null
 					>`coalesce(cancelled.manifest ->> 'cc', case when r.status = 'pending' then (
