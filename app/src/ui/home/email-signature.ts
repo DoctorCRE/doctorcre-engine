@@ -130,7 +130,8 @@ function mainPoint(text: string) {
     /^(?:>|_{8,}|on .+ wrote:|sent from my |--\s)/i.test(start)
   )
     return "";
-  const [line = ""] = start.split(/\r?\n|(?<=[.!?])\s+|;\s+/, 1);
+  const pointBreak = /\r?\n|(?<=[.!?])(?<!\b(?:dr|mr|mrs|ms|st|inc|approx|vs|etc|e\.g|i\.e|no|[a-z])\.)\s+|;\s+/i;
+  const [line = ""] = start.split(pointBreak, 1);
   if (signOff.test(line) || legalNotice.test(line)) return "";
   const point = line.trim().replace(/\s+/g, " ");
   if (point.length <= 90) return point;
