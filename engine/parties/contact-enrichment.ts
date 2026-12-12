@@ -1,10 +1,12 @@
 import { Hono } from "hono";
-import { sql, type Transaction } from "kysely";
+import { type Expression, sql, type Transaction } from "kysely";
 import { z } from "zod";
 import { answerNextRead, checkFields, Refusal, refuse } from "../answer.ts";
 import type { JsonObject } from "../database.d.ts";
+import { sourceInMailbox } from "../home-email-thread.ts";
 import type { DB } from "../next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
+import { ACTING_USER } from "../next-save.ts";
 import {
 	fit,
 	isBoolean,
@@ -67,6 +69,7 @@ type ContactState = {
 	valid: boolean;
 	internal: boolean;
 	other_party: boolean;
+	personal_elsewhere: boolean;
 	already_present: boolean;
 	has_primary: boolean;
 };
@@ -90,11 +93,13 @@ function rejectContact(
 	);
 }
 
+// A partner reads only mail in their own mailbox. A job reads any, as mail capture filed it.
 async function readSource(
 	tx: Transaction<DB>,
 	activity_id: string,
 	party_id: string,
 	email: string | undefined,
+	viewer?: string | Expression<string>,
 ) {
 	const {
 		rows: [source],
@@ -119,7 +124,9 @@ async function readSource(
 				)
 			)
 		) as associated
-		from email e where e.activity_id = ${activity_id} limit 1
+		from email e where e.activity_id = ${activity_id}
+			and ${viewer === undefined ? sql`true` : sourceInMailbox(sql.ref("e.activity_id"), viewer, { requireMailbox: true })}
+		limit 1
 	`.execute(tx);
 	return source;
 }
@@ -130,9 +137,15 @@ async function sourceMail(
 		activity_id,
 		party_id,
 		email,
-	}: { activity_id: string; party_id: string; email?: string | undefined },
+		viewer,
+	}: {
+		activity_id: string;
+		party_id: string;
+		email?: string | undefined;
+		viewer?: Expression<string>;
+	},
 ) {
-	const source = await readSource(tx, activity_id, party_id, email);
+	const source = await readSource(tx, activity_id, party_id, email, viewer);
 	if (!source) throw new SaveRefusal(new Refusal(404, "not_found"));
 	if (!source.associated) rejectContact("party_not_on_activity");
 	return source;
@@ -155,6 +168,7 @@ async function emailState(
 			exists (select from party_email pe join app_user u on u.id = pe.party_id
 				where pe.label = 'work' and split_part(pe.address, '@', 2) = split_part(${email}, '@', 2)) as internal,
 			exists (select from party_email where address = ${email} and party_id <> ${party_id}) as other_party,
+			exists (select from party_email where address = ${email} and party_id <> ${party_id}) as personal_elsewhere,
 			exists (select from party_email where address = ${email} and party_id = ${party_id}) as already_present,
 			exists (select from party_email where party_id = ${party_id} and is_primary) as has_primary
 		limit 1
@@ -174,6 +188,8 @@ async function phoneState(
 			exists (select from party_phone p join app_user u on u.id = p.party_id
 				where p.number = ${value}) as internal,
 			exists (select from party_phone where number = ${value} and party_id <> ${party_id}) as other_party,
+			exists (select from party_phone where number = ${value} and party_id <> ${party_id}
+				and label <> 'work') as personal_elsewhere,
 			exists (select from party_phone where number = ${value} and party_id = ${party_id}
 				and extension is not distinct from ${extension}) as already_present,
 			exists (select from party_phone where party_id = ${party_id} and is_primary) as has_primary
@@ -237,6 +253,7 @@ async function assess(
 		verdict: verdictOf(candidate, state, evidence),
 		evidence,
 		has_primary: state?.has_primary ?? false,
+		personal_elsewhere: state?.personal_elsewhere ?? false,
 		present: state?.already_present ?? false,
 	};
 }
@@ -461,11 +478,20 @@ async function confirmChannel(tx: Transaction<DB>, request: Confirmation) {
 		activity_id: request.activity_id,
 		party_id,
 		email: channel.channel === "email" ? channel.value : undefined,
+		viewer: ACTING_USER,
 	});
 	await lockChannel(tx, channel);
-	const { verdict, present } = await assess(tx, party_id, channel, source);
+	const { verdict, present, personal_elsewhere } = await assess(
+		tx,
+		party_id,
+		channel,
+		source,
+	);
 	// An office line serves several people. A personal address or number identifies one.
-	const sharedOffice = channel.channel === "phone" && channel.label === "work";
+	const sharedOffice =
+		channel.channel === "phone" &&
+		channel.label === "work" &&
+		!personal_elsewhere;
 	if (verdict !== "held_by_other_party" || !sharedOffice)
 		refuseVerdict(channel, verdict);
 	const rows = channelRows(channel, party_id);
@@ -540,6 +566,7 @@ async function reviewChannels(
 	party_id: string,
 	activity_id: string,
 	candidates: Candidate[],
+	userId: string,
 ) {
 	const emails = await tx
 		.selectFrom("party_email")
@@ -563,6 +590,7 @@ async function reviewChannels(
 			activity_id,
 			party_id,
 			candidate.channel === "email" ? candidate.value : undefined,
+			userId,
 		);
 		if (!source) return new Refusal(404, "not_found");
 		if (!source.associated)
@@ -616,14 +644,14 @@ export const partyContactChannels = new Hono<NextSaveEnv>()
 						},
 					]),
 		];
-		return answerNextRead(c, "read-contact-review", async (db) => {
+		return answerNextRead(c, "read-contact-review", async (db, userId) => {
 			const exists = await db
 				.selectFrom("party")
 				.select("id")
 				.where("id", "=", party)
 				.executeTakeFirst();
 			return exists
-				? reviewChannels(db, party, activity_id, candidates)
+				? reviewChannels(db, party, activity_id, candidates, userId)
 				: new Refusal(404, "not_found");
 		});
 	})

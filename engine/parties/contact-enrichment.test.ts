@@ -37,6 +37,7 @@ async function fixture(t: TestContext) {
 	const former = randomUUID();
 	const unrelated = randomUUID();
 	const directlyLinked = randomUUID();
+	const rival = randomUUID();
 	const deal = randomUUID();
 	const activity_id = randomUUID();
 	await db.query(`
@@ -45,8 +46,9 @@ async function fixture(t: TestContext) {
 			('${owner}', 'person', 'Example Partner'), ('${party}', 'person', 'Example Contact'),
 			('${company}', 'company', 'Example Company'), ('${colleague}', 'person', 'Example Colleague'),
 			('${former}', 'person', 'Example Former Colleague'), ('${unrelated}', 'person', 'Example Unrelated'),
-			('${directlyLinked}', 'person', 'Example Direct Contact');
-		insert into app_user (id, slug, is_account_partner) values ('${owner}', 'example', true);
+			('${directlyLinked}', 'person', 'Example Direct Contact'), ('${rival}', 'person', 'Example Other Partner');
+		insert into app_user (id, slug, is_account_partner) values
+			('${owner}', 'example', true), ('${rival}', 'rival', true);
 		insert into party_email (party_id, address, label) values ('${owner}', 'owner@example.test', 'work');
 		insert into party_phone (party_id, number, label) values ('${owner}', '+12025550109', 'work');
 		insert into role (slug, label) values ('attorney', 'Attorney');
@@ -66,6 +68,7 @@ async function fixture(t: TestContext) {
 			('${activity_id}', 0, '${recipient}', 'to');
 		insert into activity_about (activity_id, deal_id) values ('${activity_id}', '${deal}');
 		insert into activity_about (activity_id, party_id) values ('${activity_id}', '${directlyLinked}');
+		insert into email_mailbox (activity_id, user_id) values ('${activity_id}', '${owner}');
 	`);
 	const path = (id: string) => `/jobs/parties/${id}/contact-enrichment`;
 	const enrich = (contact: object, id = party) =>
@@ -501,4 +504,63 @@ test("confirming a channel the person already holds relabels or promotes it, eve
 		)[0],
 		401,
 	);
+});
+
+test("a partner reviews and confirms contacts only from mail in their own mailbox", async (t) => {
+	const { db, party, activity_id, save, emails } = await fixture(t);
+	const other = { user: "rival" };
+	const query = new URLSearchParams({ activity_id, email: sender });
+	const path = `parties/${party}/contact-channels`;
+	const confirm = (caller: { user: string }) =>
+		save(caller, path, {
+			idempotency_key: randomUUID(),
+			activity_id,
+			person_id: party,
+			email: sender,
+			label: "work",
+			make_primary: false,
+			replaces: null,
+		});
+	for (const [status] of [
+		await save(other, `parties/${party}/contact-review?${query}`, {}, "GET"),
+		await confirm(other),
+	])
+		assert.equal(status, 404);
+	assert.deepEqual(await emails(), []);
+	await db.query(
+		"insert into email_mailbox (activity_id, user_id) select $1, id from app_user where slug = 'rival'",
+		[activity_id],
+	);
+	assert.equal(
+		(
+			await save(other, `parties/${party}/contact-review?${query}`, {}, "GET")
+		)[0],
+		200,
+	);
+	assert.equal((await confirm(other))[0], 200);
+});
+
+test("another person's mobile or home number is never shared as a work line", async (t) => {
+	const { db, party, colleague, activity_id, save, phones } = await fixture(t);
+	for (const label of ["mobile", "home"]) {
+		await db.query(`set engine.job = 'old_system';
+			delete from party_phone where party_id = '${colleague}';
+			insert into party_phone (party_id, number, label, is_primary) values ('${colleague}', '+12025550102', '${label}', true)`);
+		const [status, body] = await save(
+			partner,
+			`parties/${party}/contact-channels`,
+			{
+				idempotency_key: randomUUID(),
+				activity_id,
+				person_id: party,
+				phone: "2025550102",
+				label: "work",
+				make_primary: false,
+				replaces: null,
+			},
+		);
+		assert.equal(status, 409, JSON.stringify({ label, body }));
+		assert.equal(body.error, "contact_belongs_to_other_party");
+	}
+	assert.deepEqual(await phones(), []);
 });
