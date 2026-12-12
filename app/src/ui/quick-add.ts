@@ -1,6 +1,7 @@
 import { isStorageUnavailable, reportAppFailure } from "./failure-report.ts";
 import { blocksShortcut } from "./keyboard-input.ts";
 import { icon } from "./primitives/icons.ts";
+import { type CaptureHost, type CaptureTransport, capturePanel, createCaptureHost } from "./quick-capture.ts";
 
 type CreateKind = "prospect" | "deal";
 type RecordKind = "step" | "note" | "critical-date";
@@ -21,6 +22,7 @@ type Host = {
   canTarget(kind: RecordKind, target: Target): boolean;
   targets(kind: RecordKind): readonly Target[] | Promise<readonly Target[]>;
   openForm(request: AddRequest, opener: HTMLElement): boolean;
+  capture?: CaptureHost;
 };
 
 type DealAction = { kind: CreateKind } | { kind: RecordKind; deal: string };
@@ -56,6 +58,14 @@ function routeQuickAdd(action: DealAction) {
   }
   location.assign(url);
   return true;
+}
+
+export function createQuickAddCapture(transport: Omit<CaptureTransport, "openCriticalDate">) {
+  return createCaptureHost({
+    ...transport,
+    openCriticalDate: (subject) =>
+      subject.kind === "deal" && openQuickAddDealForm({ kind: "critical-date", deal: subject.id }),
+  });
 }
 
 export function openQuickAddDealForm(action: DealAction) {
@@ -233,6 +243,8 @@ export function mountQuickAdd(trigger: HTMLButtonElement, host: Host) {
         }
         content.append(row);
       }
+      if (host.capture)
+        content.append(makeButton("Capture a note or reminder", () => openCapture(host.capture, opener)));
       content.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
     }
     showDialog(dialog, opener);
@@ -242,6 +254,19 @@ export function mountQuickAdd(trigger: HTMLButtonElement, host: Host) {
 
   const openForm = (request: AddRequest, opener: HTMLElement) => {
     if (!host.openForm(request, opener)) show(opener, "Could not open the form. Try again.");
+  };
+
+  const openCapture = (capture: CaptureHost | undefined, opener: HTMLElement) => {
+    if (!capture) return;
+    dismiss();
+    const dialog = root.createElement("dialog");
+    dialog.className = "quick-add";
+    dialog.setAttribute("aria-label", "Capture a note or reminder");
+    const heading = root.createElement("h2");
+    heading.textContent = "Capture a note or reminder";
+    dialog.append(heading, capturePanel(root, capture, dismiss));
+    showDialog(dialog, opener);
+    dialog.querySelector("textarea")?.focus();
   };
 
   const editParty = (

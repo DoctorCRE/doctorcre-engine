@@ -190,7 +190,20 @@ for (const [width, height] of [
         await plus.tap();
       } else await plus.click();
       const labels = await picker.getByRole("button").allTextContents();
-      assert.deepEqual(labels, ["Step", "Note", "Prospect", "Deal", "Critical date", "Cancel"]);
+      assert.deepEqual(labels, [
+        "Step",
+        "Note",
+        "Prospect",
+        "Deal",
+        "Critical date",
+        "Capture a note or reminder",
+        "Cancel",
+      ]);
+      await picker.getByRole("button", { name: "Capture a note or reminder" }).click();
+      await page
+        .getByRole("dialog", { name: "Capture a note or reminder" })
+        .getByLabel("Say or type a note, reminder or tasks")
+        .waitFor();
       await page.keyboard.press("Escape");
       await picker.waitFor({ state: "detached" });
       assert.equal(await plus.evaluate((node) => node === document.activeElement), true);
