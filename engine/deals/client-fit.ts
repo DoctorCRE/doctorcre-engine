@@ -164,7 +164,7 @@ type Basis = Pick<
 	| "observed_on"
 > & { due_on: string };
 // A figure carries numbers only when every input is current and in matching units.
-type Figure = {
+type FigureBase = {
 	measure:
 		| "practice_area"
 		| "people_per_practice"
@@ -175,10 +175,12 @@ type Figure = {
 	unit: string;
 	territory: string;
 	basis: Basis[];
-} & (
-	| { status: "ranged"; low: number; high: number; unknowns: [] }
-	| { status: "stale" | "unit_mismatch" | "unknown"; unknowns: string[] }
-);
+};
+type Figure = FigureBase &
+	(
+		| { status: "ranged"; low: number; high: number; unknowns: [] }
+		| { status: "stale" | "unit_mismatch" | "unknown"; unknowns: string[] }
+	);
 
 const basisOf = (b: FeasibilityBenchmark): Basis => ({
 	item_id: b.item_id,
@@ -200,13 +202,13 @@ function areaFigure(
 ): Figure {
 	const range = `${plain(b.amount ?? "")}${b.upper_amount ? `–${plain(b.upper_amount)}` : ""}`;
 	const room = roomCountedBy(b);
-	const base = {
+	const base: Omit<FigureBase, "formula"> = {
 		measure: "practice_area",
 		label: b.title,
 		unit: "square_feet",
 		territory: b.territory,
 		basis: [basisOf(b)],
-	} as const;
+	};
 	if (!room)
 		return {
 			...base,
@@ -242,13 +244,14 @@ function areaFigure(
 					unknowns: [`${capitalized(room.one)} count is not recorded.`],
 				};
 	}
-	const low = count * Number(b.amount);
+	const perRoomLow = Number(b.amount);
+	const perRoomHigh = Number(b.upper_amount ?? b.amount);
 	return {
 		...base,
 		formula,
 		status: "ranged",
-		low,
-		high: b.upper_amount ? count * Number(b.upper_amount) : low,
+		low: count * perRoomLow,
+		high: count * perRoomHigh,
 		unknowns: [],
 	};
 }
@@ -259,7 +262,7 @@ const capitalized = (text: string) =>
 function peoplePerPractice(inputs: FeasibilityInputs): Figure {
 	const { population, practices } = inputs;
 	const kind = inputs.practice_type ?? "practice";
-	const base = {
+	const base: FigureBase = {
 		measure: "people_per_practice",
 		label: `People per ${kind} practice location`,
 		unit: "people_per_practice_location",
@@ -267,7 +270,7 @@ function peoplePerPractice(inputs: FeasibilityInputs): Figure {
 			population?.territory ?? inputs.territory ?? "No market recorded",
 		basis: [population, practices].flatMap((b) => (b ? [basisOf(b)] : [])),
 		formula: `${population?.amount ?? "?"} people ÷ ${practices?.amount ?? "?"} ${kind} practice locations`,
-	} as const;
+	};
 	if (!population || !practices)
 		return {
 			...base,
@@ -292,15 +295,15 @@ function peoplePerPractice(inputs: FeasibilityInputs): Figure {
 	const stale = [population, practices].filter((b) => b.freshness.stale);
 	if (stale.length)
 		return { ...base, status: "stale", unknowns: stale.map(staleNote) };
-	if (Number(practices.amount) === 0)
+	const people = Number(population.amount);
+	const locations = Number(practices.amount);
+	if (locations === 0)
 		return {
 			...base,
 			status: "unknown",
 			unknowns: [`No ${kind} practice locations are counted in this market.`],
 		};
-	const ratio = Math.round(
-		Number(population.amount) / Number(practices.amount),
-	);
+	const ratio = Math.round(people / locations);
 	return { ...base, status: "ranged", low: ratio, high: ratio, unknowns: [] };
 }
 

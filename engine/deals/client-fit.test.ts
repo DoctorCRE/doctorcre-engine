@@ -478,7 +478,10 @@ test("the feasibility brief reads approved benchmarks, market counts and the cli
 	const door = doorTest();
 	await door.setup();
 	t.after(door.cleanup);
-	const [joe, client, metro, deal] = [801, 802, 803, 804].map(id);
+	const joe = id(801);
+	const client = id(802);
+	const metro = id(803);
+	const deal = id(804);
 	await door.db.query(`
 		set engine.job = 'old_system';
 		insert into how_found values ('referral', 'Referral') on conflict do nothing;
