@@ -81,6 +81,7 @@ async function runNextTransaction<T>(
 							set_config('engine.user_id', coalesce(viewer.id::text, ''), true)
 						from (${protectedRead}) reader
 						left join app_user viewer on viewer.slug = ${slug}
+						limit 1
 					`;
 				const {
 					rows: [context],
