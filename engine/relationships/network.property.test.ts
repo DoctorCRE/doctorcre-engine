@@ -36,6 +36,11 @@ test("an introduction in either direction suppresses only suggestions for that p
 		summary: "Offer to introduce",
 	};
 	const independent = { ...introduction, id: "second", to: "party:other" };
+	const connections = ["knows", "works_with"].map((kind) => ({
+		...introduction,
+		id: kind,
+		kind,
+	}));
 	const nodes = [
 		"party:origin",
 		"party:recipient",
@@ -51,15 +56,17 @@ test("an introduction in either direction suppresses only suggestions for that p
 				"intro_requested",
 			),
 			fc.boolean(),
-			(kind, reverse) => {
+			fc.constantFrom(null, "party:broker", "party:other"),
+			(kind, reverse, via) => {
 				const recorded = {
 					...introduction,
 					id: "recorded",
 					kind,
 					from: reverse ? introduction.to : introduction.from,
 					to: reverse ? introduction.from : introduction.to,
+					via,
 				};
-				const edges = [independent, introduction];
+				const edges = [independent, introduction, ...connections];
 				const suggestions = (links: RelationshipEdge[]) =>
 					projectNetwork(
 						{ nodes, edges: links, referrals: [] },
