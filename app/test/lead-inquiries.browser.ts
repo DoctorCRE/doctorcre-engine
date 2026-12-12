@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import test from "node:test";
+import { expect } from "@playwright/test";
 import { chromium, type Locator, type Page } from "playwright";
 import { CHROMIUM_SAFETY_ARGS } from "../scripts/chromium-safety-args.mjs";
 import { routeLeads } from "./leads-browser-fixture.mjs";
@@ -157,6 +158,8 @@ for (const theme of ["light", "dark"])
     await toolbar.waitFor();
     await checkLayout(page, card);
     await checkLayout(page, page.locator(".leads-band"));
+    const attention = page.locator("#quietFilter");
+    await page.getByRole("button", { name: "Needs attention, 1", exact: true }).click();
 
     await toolbar.click();
     const pane = page.getByRole("dialog", { name: "Inquiries", exact: true });
@@ -250,11 +253,13 @@ for (const theme of ["light", "dark"])
     assert.equal(await history.getByText(submission.phone, { exact: true }).count(), 0);
     await checkLayout(page, history);
 
-    for (const row of [historyRows.first(), organicRow]) {
+    for (const [index, row] of [historyRows.first(), organicRow].entries()) {
       const mark = row.getByRole("button", { name: "Mark seen" });
       await mark.click();
       await mark.waitFor({ state: "hidden" });
       await page.waitForFunction(() => document.querySelector("#leadBoard")?.getAttribute("aria-busy") === "false");
+      await expect(attention).toHaveAttribute("aria-label", `Needs attention, ${1 - index}`);
+      await expect(drawer).toBeVisible();
     }
     await drawer.getByRole("button", { name: "Close lead details" }).click();
     await card.getByText("New inquiry", { exact: true }).waitFor({ state: "hidden" });
