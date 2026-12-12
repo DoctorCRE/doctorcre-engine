@@ -1,5 +1,5 @@
-import { readFile } from "node:fs/promises";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test, { type TestContext } from "node:test";
 import { expect } from "@playwright/test";
 import type { Page, Route, WebSocketRoute } from "playwright";

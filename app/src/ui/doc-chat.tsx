@@ -34,7 +34,6 @@ import {
   withQuote,
 } from "./doc-chat-composer";
 import { answerClip, answerTableClip, CopyButton } from "./doc-chat-copy";
-import { MistakeButton } from "./doc-mistake-button.tsx";
 import { FindBar } from "./doc-chat-find";
 import { JumpToLatest, useFollowLatest } from "./doc-chat-follow";
 import { Icon, icons } from "./doc-chat-icons";
@@ -71,6 +70,7 @@ import {
 } from "./doc-link";
 import { ApprovalDetails, type ApprovalScope, approvalScope } from "./doc-link-settings";
 import { type AnswerTable, answerBlocks, DocMarkdown, sourceLinks } from "./doc-markdown";
+import { MistakeButton } from "./doc-mistake-button.tsx";
 import { DocModelPicker, SecondOpinionPicker, secondOpinionProviders } from "./doc-model-picker";
 import { docWorkflowList, type QuickAction, useDocQuickActions, type WorkflowLaunch } from "./doc-quick-actions";
 import { DocVisuals, docVisuals } from "./doc-visuals";
