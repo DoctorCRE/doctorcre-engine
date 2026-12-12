@@ -267,6 +267,7 @@ export type DashboardSnapshot = Readonly<{
   quiet_follow_ups: readonly HomeQuietFollowUp[];
   warm_replies: readonly HomeWarmReply[];
   meeting_preps: readonly MeetingPrepBrief[];
+  incomplete?: readonly string[];
 }>;
 export type InboxSnapshot = Snapshot | DashboardSnapshot;
 type Readback = () => Promise<InboxSnapshot>;

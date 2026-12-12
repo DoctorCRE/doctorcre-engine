@@ -10,12 +10,12 @@ async function readDates(signal: AbortSignal) {
   return parseCriticalDates(await response.json());
 }
 
-export function useComingUpDates(enabled: boolean, today: string) {
+export function useComingUpDates(enabled: boolean, today: string, viewer?: string | null) {
   const dates = useQuery({
     queryKey: ["home-coming-up"],
     queryFn: ({ signal }) => readDates(signal),
     enabled,
   });
-  const rows = dates.data ? comingUp(dates.data, today) : [];
-  return { rows, isError: dates.isError, loaded: Boolean(dates.data) };
+  const rows = dates.data ? comingUp(dates.data, today, viewer) : [];
+  return { rows, isError: dates.isError, loaded: Boolean(dates.data) && !dates.isFetching };
 }

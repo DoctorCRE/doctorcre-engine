@@ -98,3 +98,35 @@ test("Today projects warm replies from Home v6 without interrupting the other da
   await expectOnlyReminder({ warm_replies: [] });
   await expectOnlyReminder({ warm_replies: { ...reply } });
 });
+
+test("a warm reply replaces only the same lead's older quiet reminder and replayed copy", () => {
+  const quiet = {
+    subject_type: "lead" as const,
+    subject_id: "sample-lead",
+    party_id: reply.party_id,
+    name: reply.name,
+    owner: "example",
+    last_contact_on: "2026-11-30",
+    last_contact_kind: "email" as const,
+    last_contact_summary: "Example update",
+    due_on: "2026-12-09",
+    days_overdue: 2,
+    open_url: reply.open_url,
+  };
+  const vendor = { ...quiet, subject_type: "vendor" as const };
+  const newer = { ...quiet, subject_id: "later", last_contact_on: "2026-12-10" };
+  const moves = queueMoves(
+    { reminders: [], inbox: [], waiting: [] },
+    [],
+    [],
+    [quiet, vendor, newer],
+    "2026-12-11",
+    "Partner",
+    [],
+    [reply, reply],
+  );
+  assert.deepEqual(
+    moves.map((move) => move.id),
+    ["quiet:vendor:sample-lead", "quiet:lead:later", `warm-reply:${reply.enrollment_id}`],
+  );
+});

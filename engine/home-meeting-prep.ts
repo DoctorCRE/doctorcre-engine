@@ -68,7 +68,15 @@ export function prepMeetings(snapshot: unknown, at: string) {
 		untilMs: now + 7 * DAY_MS,
 		reviews: false,
 	});
-	const items: Meeting[] = section ? [...section.items] : [];
+	// A stale calendar can still inform the rail, but cannot take an action out of the queue.
+	if (
+		!section ||
+		section.state === "unavailable" ||
+		section.sources.outlook_calendar.state === "stale" ||
+		Date.parse(section.observed_at) > now
+	)
+		return { upcoming: [], past: [] };
+	const items: Meeting[] = [...section.items];
 	return {
 		upcoming: items.filter((m) => Date.parse(m.end) > now),
 		past: items.filter((m) => Date.parse(m.end) <= now),
@@ -149,7 +157,7 @@ async function readContext(
 		steps as (
 			select s.id, s.deal_id, s.what, s.due_on
 			${datedPartnerSteps(now)}
-				and s.owner_party_id = ${userId}::uuid and s.call_activity_id is null
+				and s.owner_party_id = ${userId}::uuid and s.call_activity_id is null and m.waiting_reason is null
 				and s.deal_id = any(${ids}) and not ${stepOnHeldDeal}
 		)
 		select picked.deal_id, ph.label as phase,

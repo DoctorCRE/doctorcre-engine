@@ -221,27 +221,52 @@ function isMeetingPrep(row: unknown): row is MeetingPrepBrief {
 
 const meetingPreps = (rows: unknown): MeetingPrepBrief[] => (Array.isArray(rows) ? rows.filter(isMeetingPrep) : []);
 
+// Keep the action visible if the proposed replacement is absent, malformed or only covers one copy.
+function reconcilePrep(card: InboxItem, preps: readonly MeetingPrepBrief[]): InboxItem {
+  const { covered_by_meeting: meeting, ...uncovered } = card;
+  if (!meeting || !card.action_id) return card;
+  const id = meeting.key ?? `${meeting.start}|${meeting.title}`;
+  const prep = preps.find(
+    (row) =>
+      row.meeting_id === id &&
+      row.deal_id === card.deal_id &&
+      row.start_at === meeting.start &&
+      row.end_at === meeting.end,
+  );
+  if (!prep) return uncovered;
+  const steps = new Set(prep.talking_points.map((point) => point.step_id));
+  return steps.has(card.action_id) && card.merged_source_ids.every((step) => steps.has(step)) ? card : uncovered;
+}
+
 export async function readDashboard(signal: AbortSignal): Promise<DashboardSnapshot> {
   const [groups, automatic] = await Promise.all([
     readDashboardGroups(signal),
     readAutomaticCompletions(signal).catch((error: unknown) => {
       if (!signal.aborted) reportAppFailure("Could not read Home automatic completions.", error);
-      return [];
+      return null;
     }),
   ]);
+  const incomplete: string[] = [];
+  if (!automatic || automatic.incomplete) incomplete.push("Automatic completions");
+  function optionalRows<T>(raw: unknown, rows: T[], label: string) {
+    if (raw !== undefined && (!Array.isArray(raw) || rows.length !== raw.length)) incomplete.push(label);
+    return rows;
+  }
+  const preps = optionalRows(groups.meeting_preps, meetingPreps(groups.meeting_preps), "Meeting prep");
   const items = dashboardTiles.flatMap((tile) =>
     groups[tile].map((item): InboxItem => {
       const parsed = parseEngineDashboardCard(item, groups);
-      return { ...parsed, dashboard_tile: tile };
+      return { ...reconcilePrep(parsed, preps), dashboard_tile: tile };
     }),
   );
   return {
     grouped: true,
     engine_marks: true,
-    items: [...items, ...automatic],
-    quiet_follow_ups: quietFollowUps(groups.quiet_follow_ups),
-    warm_replies: warmReplies(groups.warm_replies),
-    meeting_preps: meetingPreps(groups.meeting_preps),
+    items: [...items, ...(automatic?.items ?? [])],
+    quiet_follow_ups: optionalRows(groups.quiet_follow_ups, quietFollowUps(groups.quiet_follow_ups), "Follow-ups"),
+    warm_replies: optionalRows(groups.warm_replies, warmReplies(groups.warm_replies), "Warm replies"),
+    meeting_preps: preps,
+    incomplete,
   };
 }
 
@@ -251,8 +276,9 @@ async function readAutomaticCompletions(signal: AbortSignal) {
   const response = await request("/api/engine/home/held-steps", { signal });
   if (!response.ok) throw Object.assign(Error("Home automatic completions unavailable."), { status: response.status });
   const answer: unknown = await response.json();
-  if (!object(answer) || !Array.isArray(answer.automatic_resolutions)) return [];
+  if (!object(answer) || !Array.isArray(answer.automatic_resolutions)) return null;
   const items = new Map<string, InboxItem>();
+  let incomplete = false;
   for (const row of answer.automatic_resolutions) {
     if (
       !object(row) ||
@@ -268,8 +294,10 @@ async function readAutomaticCompletions(signal: AbortSignal) {
       typeof row.deal_name !== "string" ||
       typeof row.done_at !== "string" ||
       !Number.isFinite(Date.parse(row.done_at))
-    )
+    ) {
+      incomplete = true;
       continue;
+    }
     const item_id = `automatic_completion:${row.next_step_id}:${row.change_id}`;
     items.set(item_id, {
       item_id,
@@ -300,7 +328,7 @@ async function readAutomaticCompletions(signal: AbortSignal) {
       automaticResolution: { next_step_id: row.next_step_id, change_id: row.change_id },
     });
   }
-  return [...items.values()];
+  return { items: [...items.values()], incomplete };
 }
 
 export async function undoAutomaticCompletion(resolution: AutomaticResolution, idempotencyKey: string) {

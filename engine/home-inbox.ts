@@ -698,7 +698,7 @@ async function readInboxSnapshot(
 	}>`
 		with visible_steps as materialized (
 			select s.*,
-				case when m.snoozed_until > now() then m.snoozed_until end as snoozed_until,
+				case when m.snoozed_until > ${now}::timestamptz then m.snoozed_until end as snoozed_until,
 				m.waiting_reason
 			from next_step s
 			left join home_mark m on m.user_id = ${userId}::uuid
