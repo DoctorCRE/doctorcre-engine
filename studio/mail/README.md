@@ -2,6 +2,12 @@
 
 Use a private checkout of this repository on the Mac Studio. Each configured job runs for one partner and reads that partner's existing Outlook profile. The intake job starts Outlook in the background if the process is absent. It captures through a disposable profile copy, replaces the mailbox's agenda, and runs the Engine router. The triage label runs the same router in the evening.
 
+## When a reply or next step needs Doc
+
+For each proposed reply or next step, the Engine checks the mailbox partner’s access, the message’s filed deals, current Knowledge for the task, required rules and any required reply template. The router gets no Knowledge text. An ambiguous filing, missing authority or applicable guidance leaves the message for partner review. The job receives `review_in_doc` without a stored draft or suggested step. A single filed deal gets one private Home reminder with a link to that email in Doc. For mail without a single deal, Doc can find the exact message in the partner’s mail priorities for seven days while mailbox access remains. The Engine checks guidance again before accepting a pending machine suggestion or approving a pending machine draft. A newly required rule leaves it pending for review. Filing and evidence extraction continue independently.
+
+The prepaid follow-up worker checks both reply and deal follow-up guidance before calling its provider and again before saving a pending reply. If review is required, the unanswered mail remains eligible for the existing deal warning. No outbound authorization changes.
+
 ## Prepare the new jobs
 
 1. Apply [the job registration migration](../../schema/add-carr-retirement-jobs.sql). The live connection needs `Engine-Job: outlook-outbox`. Mail and reply requests use the existing `mail_capture` job with `Engine-For-User` set to the configured partner.

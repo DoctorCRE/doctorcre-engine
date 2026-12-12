@@ -34,6 +34,11 @@ import {
 } from "./home-email-thread.ts";
 import { livePublishContext } from "./live/publish.ts";
 import { reconcileReplyDeadline } from "./live/reply-delivery.ts";
+import {
+	needsDocReview,
+	projectMailReview,
+	routeMailReview,
+} from "./mail-guidance.ts";
 import { nextTransaction, setNextReadViewer } from "./next-connection.ts";
 import type { DB, ReplyDraft } from "./next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
@@ -425,6 +430,18 @@ export const replyDrafts = new Hono<AttachmentEnv>().post(
 					if (!release?.review_required_at || !request.review_activity_id)
 						fail(draftChanged(draft.revision));
 				}
+				if (
+					draft.status === "pending" &&
+					(draft.proposed_by_job === "mail_capture" ||
+						draft.proposed_by_job === "follow_up_draft") &&
+					(await needsDocReview(c.env.DATABASE?.connectionString, {
+						owner_user_id: draft.owner_user_id,
+						activity_id: draft.email_activity_id,
+						kind: "reply_draft",
+						follow_up: draft.proposed_by_job === "follow_up_draft",
+					}))
+				)
+					fail(draftChanged(draft.revision, "review_in_doc"));
 				requireFilledEmail(request, draft.revision);
 				if (managed) return approveRelease(tx, draft, request, c.env);
 				// Attachments must change while the database still sees the editable draft.
@@ -686,6 +703,14 @@ export const replyJobs = new Hono<AttachmentEnv>()
 			async (tx, request) => {
 				const user = await owner(tx, c);
 				const { activity_id, evidence, subject, body } = request;
+				if (
+					await needsDocReview(c.env.DATABASE?.connectionString, {
+						owner_user_id: user.id,
+						activity_id,
+						kind: "reply_draft",
+					})
+				)
+					return routeMailReview(tx, activity_id, "reply_draft");
 				const { id, revision, existing } = await storeReplyDraft(
 					tx,
 					{ activity_id, owner_user_id: user.id },
@@ -697,10 +722,17 @@ export const replyJobs = new Hono<AttachmentEnv>()
 					...(existing && { existing }),
 				} satisfies ReplyDraftReceipt;
 			},
+			200,
+			undefined,
+			undefined,
+			projectMailReview,
 		);
 		if (!response.ok) return response;
 		const body: JsonObject = await response.json();
-		return c.json(body, body.existing ? 200 : 201);
+		return c.json(
+			body,
+			body.existing || body.status === "review_in_doc" ? 200 : 201,
+		);
 	})
 	.post("/reply-drafts/:id/delivery", (c) =>
 		answerNextSave(

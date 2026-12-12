@@ -1,13 +1,14 @@
 import { sql, type Transaction } from "kysely";
 import { z } from "zod";
 import { claimFollowUp, finishFollowUp } from "./follow-up-queue.ts";
+import { needsDocReview } from "./mail-guidance.ts";
 import { nextTransaction } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
 import type { WriterEnv } from "./save.ts";
 
 export type FollowUpOpenAiBindings = Pick<
 	WriterEnv["Bindings"],
-	"DATABASE_WRITER"
+	"DATABASE_WRITER" | "DATABASE"
 > & {
 	FOLLOW_UP_OPENAI_ENABLED?: string;
 	FOLLOW_UP_OPENAI_API_KEY?: string;
@@ -117,7 +118,14 @@ export async function dispatchFollowUp(env: FollowUpOpenAiBindings) {
 	const apiKey = env.FOLLOW_UP_OPENAI_API_KEY?.trim();
 	const model = env.FOLLOW_UP_OPENAI_MODEL?.trim();
 	const writer = env.DATABASE_WRITER?.connectionString;
-	if (env.FOLLOW_UP_OPENAI_ENABLED !== "true" || !apiKey || !model || !writer)
+	const reader = env.DATABASE?.connectionString;
+	if (
+		env.FOLLOW_UP_OPENAI_ENABLED !== "true" ||
+		!apiKey ||
+		!model ||
+		!writer ||
+		!reader
+	)
 		return;
 	const run = <T>(operation: (tx: Transaction<DB>) => Promise<T>) =>
 		nextTransaction(writer, "save", async (tx) => {
@@ -127,6 +135,15 @@ export async function dispatchFollowUp(env: FollowUpOpenAiBindings) {
 		});
 	const claim = await run(claimFollowUp);
 	if (!claim) return;
-	const outcome = await requestDraft(apiKey, model, claim);
-	await run((tx) => finishFollowUp(tx, claim, outcome));
+	const review = () =>
+		needsDocReview(reader, {
+			owner_user_id: claim.owner_user_id,
+			activity_id: claim.activity_id,
+			deal_id: claim.follow_up_deal_id,
+			kind: "reply_draft",
+		});
+	const outcome: Outcome = (await review())
+		? { kind: "failed" }
+		: await requestDraft(apiKey, model, claim);
+	await run((tx) => finishFollowUp(tx, claim, outcome, review));
 }
