@@ -339,6 +339,10 @@ test("Doc keeps revision metadata out of the proposed edits and distinguishes ca
 		assert.match(prompt, /State a material uncertainty once/);
 		assert.match(
 			prompt,
+			/next_step.*proposal\.source.*"kind:id".*omit proposal\.target/i,
+		);
+		assert.match(
+			prompt,
 			/recipients.*array of lowercase email address strings/,
 		);
 	}
