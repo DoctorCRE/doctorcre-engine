@@ -3329,6 +3329,36 @@ test("Scorecard shows paid and organic results for the current Central month bel
   assert.equal(await organic.evaluate((dl) => getComputedStyle(dl).display), "grid");
 });
 
+test("Paid ads keeps every status visible and tappable at 390px", async (t) => {
+  const engine = freshEngine();
+  engine.paidAds.ads = [
+    sampleAd(301, "Example running ad", "live"),
+    sampleAd(302, "Example stopped ad", "stopped"),
+  ];
+  const page = await openMarketing(t, viewports[1], engine, "tab=ads");
+  const filters = page.getByRole("group", { name: "Ad status" });
+  const targets = filters.getByRole("button");
+  await targets.first().waitFor();
+  const clipped = await targets.evaluateAll((buttons) =>
+    buttons.flatMap((target) => {
+      const bounds = target.getBoundingClientRect();
+      const group = target.parentElement?.getBoundingClientRect();
+      const label = document.createRange();
+      label.selectNodeContents(target);
+      const text = label.getBoundingClientRect();
+      return group && bounds.right <= group.right && text.left >= bounds.left && text.right <= bounds.right
+        ? []
+        : [target.textContent];
+    }),
+  );
+  assert.deepEqual(clipped, [], "every status label and target fits inside the filter group");
+  const stopped = filters.getByRole("button", { name: "Paused / Stopped" });
+  await stopped.tap();
+  assert.equal(await stopped.getAttribute("aria-pressed"), "true");
+  await adRow(page, "Example stopped ad").waitFor();
+  assert.equal(await adRow(page, "Example running ad").count(), 0);
+});
+
 for (const theme of ["light", "dark"] as const)
   test(`Paid ads fits 390px in ${theme} with at least 4.5:1 text contrast`, async (t) => {
     const engine = freshEngine();
