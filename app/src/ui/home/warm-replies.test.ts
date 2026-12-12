@@ -73,7 +73,7 @@ test("Today projects warm replies from Home v6 without interrupting the other da
   assert.equal(replies.length, 2);
   const [first, second] = replies;
   assert.ok(first && second);
-  assert.equal(first.title, "Warm reply from Example Doctor");
+  assert.equal(first.title, "Campaign reply from Example Doctor");
   assert.equal(first.group, "Today");
   assert.equal(first.record, "Example Practice");
   assert.ok(moveMatches(first, "tasks"));

@@ -170,7 +170,7 @@ export function queueMoves(
     (reply): WarmReplyMove => ({
       kind: "warm_reply",
       id: `warm-reply:${reply.enrollment_id}`,
-      title: `Warm reply from ${reply.name}`,
+      title: `Campaign reply from ${reply.name}`,
       record: reply.practice_name === reply.name ? null : reply.practice_name,
       category: "Lead",
       status: "info",
