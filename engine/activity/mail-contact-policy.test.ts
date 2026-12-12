@@ -74,3 +74,68 @@ for (const { state, reason } of [
 		]);
 	});
 }
+
+test("the last policy read checks exact opt-outs, aliases and current firm holds without sharing the reason", async (t) => {
+	const { db, setup, cleanup, save } = doorTest();
+	await setup();
+	t.after(cleanup);
+	const held = "00000000-0000-4000-8000-000000000010";
+	const firm = "00000000-0000-4000-8000-000000000011";
+	const contact = "00000000-0000-4000-8000-000000000012";
+	const colleague = "00000000-0000-4000-8000-000000000013";
+	await db.query(`
+		set engine.job='old_system';
+		insert into party(id,name,kind) values ('${held}','Example held','person'), ('${firm}','Example firm','company'),
+			('${contact}', 'Example contact','person'), ('${colleague}', 'Example colleague','person');
+		insert into app_user (id,slug,is_account_partner) values ('${colleague}', 'example-partner',true);
+		insert into party_company (person_id,company_id) values ('${contact}', '${firm}');
+		insert into party_email (party_id, address,label)
+		values ('${held}','alias@example.test','personal'), ('${held}','other@example.test','work'), ('${contact}','staff@example.test','work'),
+			('${held}', 'shared@example.test', 'work'), ('${colleague}', 'shared@example.test', 'work'),
+			('${colleague}', 'private@example.test', 'personal');
+	`);
+	const emails = [
+		"alias@example.test",
+		"other@example.test",
+		"private@example.test",
+		"shared@example.test",
+		"staff@example.test",
+		"unknown@example.test",
+		"unregistered@example.test",
+	];
+	const read = () =>
+		save(
+			{ job: "mail_capture", for_user: "example-partner" },
+			"/jobs/mail-contact-policy",
+			{ emails: [...emails, " OTHER@EXAMPLE.TEST "] },
+		);
+	const expected = (...blocked: string[]) => [
+		200,
+		{
+			recipients: emails.map((email) => ({
+				email,
+				blocked: blocked.includes(email),
+			})),
+		},
+	];
+	assert.deepEqual(await read(), expected());
+	await db.query(`
+		insert into do_not_contact (party_id, reason) values ('${firm}', 'Example private hold');
+		insert into candidate(source,source_key,source_row,name,qualification,status,reason)
+		values ('example','alias','{"address":"Example Street","pool":{"email":" Alias@Example.test "}}','Example','Example','suppressed','do_not_contact'),
+		('example','unregistered','{"row":{"email_address":"unregistered@example.test"}}','Example','Example','suppressed','do_not_contact'),
+		('example','shared','{"email":"shared@example.test"}','Example','Example','suppressed','do_not_contact'),
+		('example','unknown','{"email":"unknown@example.test"}','Example','Example','suppressed','existing_party');
+	`);
+	const optedOut = [
+		"alias@example.test",
+		"other@example.test",
+		"shared@example.test",
+		"unregistered@example.test",
+	];
+	assert.deepEqual(await read(), expected(...optedOut, "staff@example.test"));
+	await db.query(
+		`update party_company set ended_on = current_date where person_id = '${contact}'`,
+	);
+	assert.deepEqual(await read(), expected(...optedOut));
+});

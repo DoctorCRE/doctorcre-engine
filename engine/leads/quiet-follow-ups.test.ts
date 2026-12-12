@@ -291,6 +291,13 @@ test("leads count only in open stages when contact is allowed", () =>
 		for (const [i, stage] of open.entries()) await lead(tx, 10 + i, { stage });
 		await lead(tx, 30, { stage: "opportunity" });
 		await lead(tx, 31, { restricted: true });
+		await lead(tx, 32);
+		await sql`insert into party_email (party_id, address, label)
+			values (${uuid(32)}, 'stopped@example.test', 'work')`.execute(tx);
+		await sql`insert into candidate (source, source_key, source_row, name, qualification, status, reason)
+			values ('example', 'stopped', '{"email":"stopped@example.test"}', 'Example', 'Example', 'suppressed', 'do_not_contact')`.execute(
+			tx,
+		);
 		assert.deepEqual(await ids(tx), [10, 11, 12, 13, 14].map(uuid));
 	}));
 

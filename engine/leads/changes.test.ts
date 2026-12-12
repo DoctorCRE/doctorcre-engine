@@ -493,6 +493,14 @@ test("a selected claim and Undo refuse stale reviews and newly ineligible or arc
 		"refused",
 	);
 
+	const stopped = await selectionLead();
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into party_email (party_id, address, label) values ('${stopped}', 'stopped@example.test', 'work');
+		insert into candidate (source, source_key, source_row, name, qualification, status, reason)
+		values ('example', 'stopped', '{"email":"stopped@example.test"}', 'Example', 'Example', 'suppressed', 'do_not_contact');
+		commit;`);
+	assert.equal((await selection(await claimIntent(stopped))).status, "refused");
+
 	const archive = await selectionLead();
 	const archivedIntent = await claimIntent(archive);
 	assert.equal(

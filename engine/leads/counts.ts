@@ -1,5 +1,6 @@
 import { sql, type Transaction } from "kysely";
 import { LEAD_COUNTS_VERSION, type LeadCounts } from "../../shared/leads.ts";
+import { heldParties } from "../contact-holds.ts";
 import type { DB } from "../next-database.d.ts";
 import { STAGE_ORDER } from "./board.ts";
 import { chicagoDay } from "./follow-up-reads.ts";
@@ -47,7 +48,7 @@ export async function readLeadCounts(
 			and not exists (select from client c where c.party_id = r.party_id)
 			and not exists (select from deal_party d where d.party_id = r.party_id
 				and d.role in ('client', 'client_contact'))
-			and not exists (select from active_do_not_contact dnc where dnc.party_id = r.party_id)`.execute(
+			and not exists (select from (${heldParties}) dnc where dnc.party_id = r.party_id)`.execute(
 		db,
 	);
 	const [counts] = rows;
