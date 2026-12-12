@@ -565,18 +565,23 @@ export function CampaignsView({
     <>
       <div className="lead-management-section-head">
         <h2>Campaigns</h2>
-        <button
-          className="v2-btn v2-btn--quiet"
-          type="button"
-          onClick={() => {
-            refreshDispatch();
-            sequences.refresh();
-            sources.refresh();
-            scorecard.refresh();
-          }}
-        >
-          Refresh campaigns
-        </button>
+        <div className="lead-management-actions">
+          <a id="campaign-controls" className="v2-btn v2-btn--secondary" href="#campaign-scorecard">
+            View scorecard
+          </a>
+          <button
+            className="v2-btn v2-btn--quiet"
+            type="button"
+            onClick={() => {
+              refreshDispatch();
+              sequences.refresh();
+              sources.refresh();
+              scorecard.refresh();
+            }}
+          >
+            Refresh campaigns
+          </button>
+        </div>
       </div>
       <div className="lead-management-card">
         {sources.state.kind === "ready" && <p>{verifierLabel(sources.state.data.verifier)}</p>}
@@ -613,7 +618,14 @@ export function CampaignsView({
         </div>
       )}
       <section className="lead-management-stack">
-        <h3>Scorecard</h3>
+        <div className="lead-management-section-head">
+          <h3 id="campaign-scorecard" tabIndex={-1}>
+            Scorecard
+          </h3>
+          <a className="v2-btn v2-btn--quiet" href="#campaign-controls">
+            Back to campaign controls
+          </a>
+        </div>
         {scorecard.state.kind === "ready" && <ScorecardView scorecard={scorecard.state.data} />}
         {scorecard.state.kind === "loading" && <p role="status">Loading scorecard…</p>}
         {scorecard.state.kind === "error" && (
