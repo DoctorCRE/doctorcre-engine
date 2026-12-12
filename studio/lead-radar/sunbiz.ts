@@ -83,7 +83,8 @@ function readCorpFile(text: string) {
 			!document ||
 			!vertical ||
 			read("status") !== "A" ||
-			state !== "FL" ||
+			// Daily corporate files often leave Principal State blank while filling Principal ZIP.
+			(state && state !== "FL") ||
 			!/^\d{5}$/.test(zip) ||
 			!FL_PANHANDLE_ZIP3.some((prefix) => zip.startsWith(prefix))
 		)
